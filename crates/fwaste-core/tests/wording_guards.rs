@@ -1,8 +1,8 @@
 //! BD-014 / GATE-CORE-03 (wording-guard part): guards 490–497 on the M0 corpus of 40 seeded sentences.
 //!
 //! The gate needs recall 1.0 and precision ≥ 0.9. A sentence counts as a true positive when the guard it is labelled
-//! with fires on it; precision is true positives over every sentence any guard fires on. Each guard is also shown to
-//! be load-bearing: with its rules removed, recall falls below 1.0 (a planted miss).
+//! with fires on it; precision is true positives over every sentence any guard fires on. That every individual rule
+//! fires on some sentence labelled with its guard is a unit test in `wording.rs`, which can see the rules.
 //!
 //! Not covered here: the CLI, MCP and verifier legs of GATE-CORE-03 (eight `false` literals through each), which
 //! need those surfaces. Each test prints one ADR-VER-04 line when its assertions pass.
@@ -134,28 +134,6 @@ fn m0_corpus_scores_recall_one_and_precision_at_least_0_9() {
 }
 
 #[test]
-fn each_guard_is_load_bearing_on_the_corpus() {
-    let t = Instant::now();
-    for code in RefCode::WORDING {
-        let without: Vec<RefCode> = RefCode::WORDING
-            .into_iter()
-            .filter(|c| *c != code)
-            .collect();
-        let s = score(&without);
-        assert!(
-            s.recall() < 1.0,
-            "removing {code} left recall at 1.0: the corpus does not exercise it"
-        );
-    }
-    step(
-        "each_guard_is_load_bearing_on_the_corpus",
-        t,
-        CORPUS.as_bytes(),
-        &[],
-    );
-}
-
-#[test]
 fn every_registered_rewrite_scans_clean() {
     let t = Instant::now();
     let mut texts = String::new();
@@ -186,6 +164,12 @@ fn a_guarded_phrase_is_refused_in_a_checked_envelope() {
     assert_eq!(refusal.code, RefCode::Ref492);
     assert_eq!(refusal.exit().code(), 3);
     assert!(refusal.evidence[0].contains("\"Remaining capacity is 4.2\""));
+    // The cause names the registry's guarded phrasing, the rule that fired (ADR-CORE-08).
+    assert!(
+        refusal.cause.contains(RefCode::Ref492.def().condition),
+        "{}",
+        refusal.cause
+    );
     let next = refusal.next();
     assert_eq!(next.kind, NextActionKind::Human);
     assert!(

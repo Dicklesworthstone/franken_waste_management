@@ -2,8 +2,9 @@
 //! on a clean checkout.
 //!
 //! The checked commands are the lines of fenced blocks whose info string is `sh check`; blank lines and `#`
-//! comments are skipped. The check clones the committed `HEAD` into a temporary directory (so uncommitted and
-//! untracked files cannot make a command pass), runs each command there with `sh -c` in its own process group and
+//! comments are skipped. The check clones the committed `HEAD` into a fresh directory under
+//! `target/check-agents-md/` (so uncommitted and untracked files cannot make a command pass; it is removed after
+//! the run), runs each command there with `sh -c` in its own process group and
 //! under a timeout, and prints one ADR-VER-04 line per command. On timeout it signals only the process group it
 //! created.
 
@@ -115,8 +116,8 @@ pub enum Failure {
     Missing(String),
 }
 
-/// A temporary clean checkout, removed on drop (even on panic): on an rch worker the temp directory sits inside
-/// the synced project, and a stray `.git` there breaks later syncs.
+/// A temporary clean checkout, removed on drop (even on panic): it sits inside the project, and a stray clone with
+/// its own `.git` would be left behind in `target/` (`.rchignore` keeps it off build workers meanwhile).
 pub struct Checkout {
     pub dir: PathBuf,
     pub revision: String,

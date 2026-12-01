@@ -3,8 +3,9 @@
 //! Until the registry compiler exists (BD-008, §60.3), the plan's Appendix I catalog is the source of truth.
 //! [`extract`] reads it, [`render_toml`] writes `registries/refusals.toml`, and [`render_rust`] writes the static
 //! table `fwaste-core` raises refusals from. The `refusal_registry` test keeps both files equal to the catalog.
-//! [`lint`] applies GATE-CORE-02's static conditions; whether each `cmd` next action runs is a separate check that
-//! needs the verbs (BD-030).
+//! [`lint`] applies GATE-CORE-02's static conditions. Its other two conditions, that each `cmd` next action runs
+//! and exits 0 or 4 and that every registered verb has a refusal KA, need the verbs (BD-030) and are not checked
+//! here.
 
 use std::collections::BTreeSet;
 

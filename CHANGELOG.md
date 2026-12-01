@@ -309,8 +309,15 @@ franken_accounting, and the workspace with its first checks.
     registry's rewrite.
   - Results on the 40-sentence M0 corpus: recall 1.000 (26 of 26), precision 0.963 (26 of 27). The one false
     positive is "The job queue was cleared before the replay.": the "cleared" rule has no context.
-  - Every guard is load-bearing: removing any one of them drops recall below 1.0. Every registered rewrite scans
-    clean.
+  - Every one of the 23 rules fires on a sentence labelled with its guard: 20 on corpus sentences, 3 on sentences
+    in `wording.rs`'s unit test. A misspelt rule is caught as dead. Every registered rewrite scans clean.
+  - Correction: the first version claimed "every guard is load-bearing" from a test that removed a guard's rules
+    and saw recall drop. That test could not fail, since a sentence counts only when its own guard fires. It was
+    replaced by the per-rule check above. Review fixes in the same change:
+    - a wording refusal's cause now names the registry's guarded phrasing, where it had said "asserts a no-claim
+      flag", which is wrong for 497;
+    - a registry-agreement test now plants real mismatches;
+    - stale doc comments were corrected.
   - The guards and the corpus were written by the same agent, so the scores are not independent evidence.
   - Still to do: the CLI, MCP and verifier legs of GATE-CORE-03, and the gate e2e scripts.
 

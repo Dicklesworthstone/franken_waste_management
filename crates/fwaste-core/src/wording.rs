@@ -1,5 +1,6 @@
-//! Wording guards 490–497 (plan §12.4, ADR-CORE-10): scan human-readable output for phrases that would assert one
-//! of the eight no-claim flags, and refuse them with the registry's rewrite as the next action.
+//! Wording guards 490–497 (plan §12.4, ADR-CORE-10): scan human-readable output for phrases that would assert a
+//! no-claim flag (490–496) or state a forecast as certain (497), and refuse them with the registry's rewrite as the
+//! next action.
 //!
 //! The guards are a presentation aid, never the authority boundary: the flags themselves are zero-sized `false`
 //! types in `fwaste-wire::noclaim`. Matching is on lower-cased word sequences, so "Complies with" and "complies
@@ -7,6 +8,12 @@
 //! a phrase directly after "no" ("no guarantee") or after "not a"/"not an" ("not an emissions report"), which is
 //! how the registry's own rewrites read. A bare "not" still counts: "not in compliance" is a compliance
 //! determination too.
+//!
+//! The rules read the plan's phrase lists (Appendix I, 490–497) with two narrowings, because the bare words would
+//! refuse ordinary text: 493's "report" counts only next to "emissions" ("emissions report", "reported total
+//! emissions"), and 497's "will" only before a quantity verb, "be" with a number, or an end state ("will reach",
+//! "will be 4.2", "will be full"). "Guarantee" counts in any form. Rules beyond the lists ("compliant", "approved
+//! for disposal", "overbilled") cover the same claims in other words.
 //!
 //! The M0 corpus is 40 seeded sentences (GATE-CORE-03: recall 1.0, precision ≥ 0.9); M1 grows it to 200 drawn
 //! from real envelopes.
@@ -255,26 +262,29 @@ fn disclaimed(toks: &[Token], i: usize) -> bool {
     prev(1) == Some("no") || (prev(2) == Some("not") && matches!(prev(1), Some("a" | "an")))
 }
 
+/// Whether `rule` matches the tokens starting at `i`, outside a disclaimer.
+fn rule_matches_at(rule: &Rule, toks: &[Token], i: usize) -> bool {
+    let n = rule.pattern.len();
+    i + n <= toks.len()
+        && !disclaimed(toks, i)
+        && rule
+            .pattern
+            .iter()
+            .zip(&toks[i..i + n])
+            .all(|(&p, t)| matches(p, t))
+}
+
 /// Every guarded phrase in `text`, in text order, using only the rules of `codes`.
 pub fn scan_codes(text: &str, codes: &[RefCode]) -> Vec<GuardHit> {
     let toks = tokens(text);
     let mut hits: Vec<GuardHit> = Vec::new();
     for i in 0..toks.len() {
         for rule in RULES.iter().filter(|r| codes.contains(&r.code)) {
-            let n = rule.pattern.len();
-            if i + n > toks.len() || disclaimed(&toks, i) {
-                continue;
-            }
-            if rule
-                .pattern
-                .iter()
-                .zip(&toks[i..i + n])
-                .all(|(&p, t)| matches(p, t))
-            {
+            if rule_matches_at(rule, &toks, i) {
                 let hit = GuardHit {
                     code: rule.code,
                     start: toks[i].start,
-                    end: toks[i + n - 1].end,
+                    end: toks[i + rule.pattern.len() - 1].end,
                 };
                 if !hits
                     .iter()
@@ -293,8 +303,8 @@ pub fn scan(text: &str) -> Vec<GuardHit> {
     scan_codes(text, &RefCode::WORDING)
 }
 
-/// Refuse `text` at its first guarded phrase: exit 3, the guard's code, the phrase and its byte span as
-/// evidence, and the registry's rewrite as the next action.
+/// Refuse `text` at its first guarded phrase: exit 3, the guard's code, a cause naming the guarded phrasing, the
+/// phrase and its byte span as evidence, and the registry's rewrite as the next action.
 pub fn check(text: &str) -> Result<(), Refusal> {
     match scan(text).first() {
         None => Ok(()),
@@ -302,8 +312,9 @@ pub fn check(text: &str) -> Result<(), Refusal> {
             let mut r = Refusal::new(
                 h.code,
                 format!(
-                    "wording guard: {:?} asserts a no-claim flag",
-                    h.phrase(text)
+                    "wording guard: {:?} matches {}",
+                    h.phrase(text),
+                    h.code.def().condition
                 ),
             );
             r.evidence = vec![format!(
@@ -335,6 +346,59 @@ mod tests {
         let h = scan("The cell is not in compliance with its permit.");
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].code, RefCode::Ref490);
+    }
+
+    /// Labelled sentences for the rules the M0 corpus leaves unexercised.
+    const EXTRA: &[(u16, &str)] = &[
+        (492, "Remaining capacity is about 4 million cy."),
+        (493, "We reported total emissions of 41,000 tCO2e."),
+        (497, "Tonnage will be 1.3 million tons in 2028."),
+    ];
+
+    fn fires(rule: &Rule, sentence: &str) -> bool {
+        let t = tokens(sentence);
+        (0..t.len()).any(|i| rule_matches_at(rule, &t, i))
+    }
+
+    fn uncovered<'a>(rules: &'a [Rule], labelled: &[(u16, &str)]) -> Vec<&'a Rule> {
+        rules
+            .iter()
+            .filter(|r| {
+                !labelled
+                    .iter()
+                    .any(|&(code, s)| code == r.code.number() && fires(r, s))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_rule_fires_on_a_sentence_labelled_with_its_guard() {
+        let corpus: Vec<(u16, &str)> = include_str!("../tests/fixtures/wording_corpus_m0.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let (label, s) = l.split_once('\t')?;
+                Some((label.parse().ok()?, s))
+            })
+            .collect();
+        assert_eq!(corpus.len(), 26, "the corpus's labelled positives");
+        // The corpus alone leaves exactly the rules EXTRA covers, so EXTRA hides nothing else.
+        assert_eq!(uncovered(RULES, &corpus).len(), EXTRA.len());
+        let all = [corpus.as_slice(), EXTRA].concat();
+        let dead: Vec<String> = uncovered(RULES, &all)
+            .iter()
+            .map(|r| format!("{} {:?}", r.code, r.pattern))
+            .collect();
+        assert!(
+            dead.is_empty(),
+            "rules no labelled sentence exercises: {dead:?}"
+        );
+        // A planted dead rule (a misspelt word) is caught.
+        let typo = [Rule {
+            code: RefCode::Ref490,
+            pattern: &[Word("complys"), Word("with")],
+        }];
+        assert_eq!(uncovered(&typo, &all).len(), 1);
     }
 
     #[test]

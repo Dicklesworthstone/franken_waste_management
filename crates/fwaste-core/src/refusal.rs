@@ -137,8 +137,8 @@ impl RefCode {
         }
     }
 
-    /// The registry's next action. Until the verb registry exists (BD-014) only REF-906 names a verb; the rest
-    /// are steps a human or calling agent takes on its input.
+    /// This code's next action. Of the codes typed here only REF-906's registered action names a verb; the rest
+    /// are steps a human or the calling agent takes on its input.
     pub fn next(self) -> NextAction {
         match self {
             RefCode::Ref100 => {
@@ -293,27 +293,34 @@ mod tests {
         }
     }
 
+    /// Whether a raised refusal agrees with a registry entry: code, exit, next-action kind and, for a command, argv.
+    fn agrees(code: RefCode, def: &RefusalDef) -> bool {
+        let next = code.next();
+        format!("FWASTE-REF-{}", def.code) == code.code()
+            && def.exit == Refusal::new(code, "t").exit().code()
+            && match def.next {
+                NextDef::Cmd { argv, .. } => next.kind == NextActionKind::Cmd && next.argv == argv,
+                NextDef::Human { .. } => next.kind == NextActionKind::Human,
+            }
+    }
+
     #[test]
     fn every_code_matches_its_registry_entry() {
         for code in RefCode::ALL {
-            let def = code.def();
-            assert_eq!(format!("FWASTE-REF-{}", def.code), code.code());
-            assert_eq!(def.exit, Refusal::new(code, "t").exit().code(), "{code}");
-            let next = code.next();
-            match def.next {
-                NextDef::Cmd { argv, .. } => {
-                    assert_eq!(next.kind, NextActionKind::Cmd, "{code}");
-                    assert_eq!(next.argv, argv, "{code}");
-                }
-                NextDef::Human { .. } => assert_eq!(next.kind, NextActionKind::Human, "{code}"),
-            }
+            assert!(
+                agrees(code, code.def()),
+                "{code} disagrees with its registry entry"
+            );
         }
-        // A planted mismatch is caught: REF-906's registered action is a command, REF-100's is not.
-        assert_ne!(
-            RefCode::Ref906.def().next,
-            RefCode::Ref100.def().next,
-            "the registry distinguishes the two"
-        );
+        // Planted mismatches are caught: REF-906 held to REF-100's entry (wrong code, and a command where the
+        // entry is human), and REF-906 held to a copy of its own entry with a different argv.
+        assert!(!agrees(RefCode::Ref906, RefCode::Ref100.def()));
+        let mut other_argv = *RefCode::Ref906.def();
+        other_argv.next = NextDef::Cmd {
+            argv: &["fwaste", "robot-docs", "time"],
+            text: "",
+        };
+        assert!(!agrees(RefCode::Ref906, &other_argv));
     }
 
     #[test]
