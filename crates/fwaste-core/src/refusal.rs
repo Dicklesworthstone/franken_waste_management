@@ -1,6 +1,6 @@
-//! The refusals `fwaste-core` raises (§12.3). All are exit 3, "refused by rule". [`crate::registry`] holds every code
-//! in the plan's catalog; this module types the ones the units, money and time layers (BD-012) and the wording guards
-//! (BD-014, [`crate::wording`]) raise. The wording guards' next actions are read from the registry. The BD-012 codes
+//! The typed refusals (§12.3). [`crate::registry`] holds every code in the plan's catalog; this module types the ones
+//! raised so far: by the units, money and time layers (BD-012) and the wording guards (BD-014, [`crate::wording`]),
+//! all exit 3, and by `fwaste-ledger` (BD-015), exits 5–9. Each refusal's exit comes from its registry entry. The wording guards' next actions are read from the registry. The BD-012 codes
 //! keep hand-written next actions that spell out the registry's terse text; a test holds each to its registry entry's
 //! exit, kind and argv.
 
@@ -49,10 +49,28 @@ pub enum RefCode {
     Ref496,
     /// Wording guard: certainty applied to a forecast ("will reach", "guarantees").
     Ref497,
+    /// Mandate scope or exposure exceeded; here, a status lookup by a requester whose mandate has expired (ADR-LEDGER-02).
+    Ref301,
+    /// Inclusion offered as completeness, or a census manifest missing or mismatched (ADR-LEDGER-04).
+    Ref509,
+    /// Ledger on an unqualified remote filesystem, or a stale fenced writer (ADR-LEDGER-06).
+    Ref510,
+    /// Payload expired or its key destroyed under its retention authority (ADR-LEDGER-08).
+    Ref511,
+    /// CAS digest mismatch: a stored artifact does not re-hash to its address (INV-LEDGER-2).
+    Ref530,
+    /// Replay mismatch at the same determinism class (ADR-LEDGER-03).
+    Ref531,
+    /// Occurrence id reused with a different payload (ADR-LEDGER-01).
+    Ref532,
+    /// Outcome unknown after a lost acknowledgement (ADR-LEDGER-02).
+    Ref533,
+    /// A commit's planned digest differs from the current one; here, an `ExpectedState` that is no longer the ledger head.
+    Ref539,
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 18] = [
+    pub const ALL: [RefCode; 27] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -71,6 +89,15 @@ impl RefCode {
         RefCode::Ref495,
         RefCode::Ref496,
         RefCode::Ref497,
+        RefCode::Ref301,
+        RefCode::Ref509,
+        RefCode::Ref510,
+        RefCode::Ref511,
+        RefCode::Ref530,
+        RefCode::Ref531,
+        RefCode::Ref532,
+        RefCode::Ref533,
+        RefCode::Ref539,
     ];
 
     /// The wording guards, in code order.
@@ -106,6 +133,15 @@ impl RefCode {
             RefCode::Ref495 => 495,
             RefCode::Ref496 => 496,
             RefCode::Ref497 => 497,
+            RefCode::Ref301 => 301,
+            RefCode::Ref509 => 509,
+            RefCode::Ref510 => 510,
+            RefCode::Ref511 => 511,
+            RefCode::Ref530 => 530,
+            RefCode::Ref531 => 531,
+            RefCode::Ref532 => 532,
+            RefCode::Ref533 => 533,
+            RefCode::Ref539 => 539,
         }
     }
 
@@ -134,11 +170,20 @@ impl RefCode {
             RefCode::Ref495 => "FWASTE-REF-495",
             RefCode::Ref496 => "FWASTE-REF-496",
             RefCode::Ref497 => "FWASTE-REF-497",
+            RefCode::Ref301 => "FWASTE-REF-301",
+            RefCode::Ref509 => "FWASTE-REF-509",
+            RefCode::Ref510 => "FWASTE-REF-510",
+            RefCode::Ref511 => "FWASTE-REF-511",
+            RefCode::Ref530 => "FWASTE-REF-530",
+            RefCode::Ref531 => "FWASTE-REF-531",
+            RefCode::Ref532 => "FWASTE-REF-532",
+            RefCode::Ref533 => "FWASTE-REF-533",
+            RefCode::Ref539 => "FWASTE-REF-539",
         }
     }
 
-    /// This code's next action. Of the codes typed here only REF-906's registered action names a verb; the rest
-    /// are steps a human or the calling agent takes on its input.
+    /// This code's registered next action, `<placeholders>` unresolved ([`Refusal::next`] binds them). The BD-012
+    /// codes keep hand-written human steps that spell out the registry's terse text (a test holds them to it).
     pub fn next(self) -> NextAction {
         match self {
             RefCode::Ref100 => {
@@ -178,6 +223,16 @@ impl RefCode {
             | RefCode::Ref495
             | RefCode::Ref496
             | RefCode::Ref497 => registered_next(self.def()),
+            // The ledger's codes (BD-015): the registry's action, with `<placeholders>` bound where raised.
+            RefCode::Ref301
+            | RefCode::Ref509
+            | RefCode::Ref510
+            | RefCode::Ref511
+            | RefCode::Ref530
+            | RefCode::Ref531
+            | RefCode::Ref532
+            | RefCode::Ref533
+            | RefCode::Ref539 => registered_next(self.def()),
         }
     }
 }
@@ -196,17 +251,33 @@ impl fmt::Display for RefCode {
     }
 }
 
-/// When a refused call may be retried.
+/// When a refused call may be retried (ADR-CORE-08).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RetryClass {
     /// Only with changed input; the same call refuses again.
     AfterInputChange,
+    /// The same call is safe to repeat once the next action has run: it returns the committed result rather than a
+    /// second effect (a lost acknowledgement, REF-533).
+    Idempotent,
+    /// Retrying cannot help: the stored evidence itself failed verification.
+    Never,
 }
 
 impl RetryClass {
     pub fn as_str(self) -> &'static str {
         match self {
             RetryClass::AfterInputChange => "after_input_change",
+            RetryClass::Idempotent => "idempotent",
+            RetryClass::Never => "never",
+        }
+    }
+
+    /// The retry class a code is raised with.
+    pub fn of(code: RefCode) -> RetryClass {
+        match code {
+            RefCode::Ref533 => RetryClass::Idempotent,
+            RefCode::Ref509 | RefCode::Ref530 | RefCode::Ref531 => RetryClass::Never,
+            _ => RetryClass::AfterInputChange,
         }
     }
 }
@@ -218,6 +289,8 @@ pub struct Refusal {
     pub cause: String,
     pub evidence: Vec<String>,
     pub retry: RetryClass,
+    /// Values for the `<placeholders>` in the registered next action's argv, bound where the refusal is raised.
+    pub args: Vec<(String, String)>,
 }
 
 impl Refusal {
@@ -226,16 +299,38 @@ impl Refusal {
             code,
             cause: cause.into(),
             evidence: Vec::new(),
-            retry: RetryClass::AfterInputChange,
+            retry: RetryClass::of(code),
+            args: Vec::new(),
         }
     }
 
-    pub fn exit(&self) -> ExitCode {
-        ExitCode::Refused
+    /// Bind `placeholder` (written with its brackets, `"<key>"`) in the next action's argv.
+    pub fn with_arg(mut self, placeholder: &str, value: impl Into<String>) -> Refusal {
+        self.args.push((placeholder.to_string(), value.into()));
+        self
     }
 
+    /// Add one line of evidence.
+    pub fn with_evidence(mut self, line: impl Into<String>) -> Refusal {
+        self.evidence.push(line.into());
+        self
+    }
+
+    /// The registered exit: 3 for a rule (units, money, time, wording), 5–9 for the ledger's codes.
+    pub fn exit(&self) -> ExitCode {
+        ExitCode::from_code(self.code.def().exit).expect("registry exits are 2–9 (tested)")
+    }
+
+    /// The next action with this refusal's bound arguments. An unbound `<placeholder>` stays, and the wire check
+    /// refuses it, so a raising site cannot forget one silently.
     pub fn next(&self) -> NextAction {
-        self.code.next()
+        let mut next = self.code.next();
+        for a in &mut next.argv {
+            if let Some((_, v)) = self.args.iter().find(|(p, _)| p == a) {
+                *a = v.clone();
+            }
+        }
+        next
     }
 
     pub fn to_wire(&self) -> WireRefusal {
@@ -285,12 +380,43 @@ mod tests {
     #[test]
     fn every_code_crosses_the_wire_with_a_checked_next_action() {
         for code in RefCode::ALL {
-            let r = Refusal::new(code, "test");
+            let mut r = Refusal::new(code, "test");
+            let placeholders: Vec<String> = code
+                .next()
+                .argv
+                .into_iter()
+                .filter(|a| a.starts_with('<'))
+                .collect();
+            if !placeholders.is_empty() {
+                // Unbound, the placeholder is refused on the wire; bound, it crosses.
+                assert!(r.to_wire().check().is_err(), "{code}: unbound placeholder");
+                for p in &placeholders {
+                    r = r.with_arg(p, "sha256-0123");
+                }
+            }
             r.to_wire().check().unwrap();
-            let env = r.envelope("units.convert", "2027-01-01T00:00:00Z");
+            let env = r.envelope("ledger.admit", "2027-01-01T00:00:00Z");
             env.check().unwrap();
-            assert_eq!(env.exit.code(), 3);
+            assert_eq!(env.exit.code(), code.def().exit, "{code}");
         }
+        assert_eq!(Refusal::new(RefCode::Ref100, "t").exit().code(), 3);
+        assert_eq!(Refusal::new(RefCode::Ref533, "t").exit().code(), 9);
+    }
+
+    #[test]
+    fn a_bound_argument_replaces_its_placeholder_and_nothing_else() {
+        let r = Refusal::new(RefCode::Ref533, "lost ack").with_arg("<key>", "occ-1:sha256:ab");
+        assert_eq!(
+            r.next().argv,
+            ["fwaste", "effect", "status", "occ-1:sha256:ab"]
+        );
+        assert_eq!(r.retry, RetryClass::Idempotent);
+        let r = Refusal::new(RefCode::Ref533, "lost ack").with_arg("<other>", "x");
+        assert_eq!(
+            r.next().argv[3],
+            "<key>",
+            "a wrong placeholder binds nothing"
+        );
     }
 
     /// Whether a raised refusal agrees with a registry entry: code, exit, next-action kind and, for a command, argv.

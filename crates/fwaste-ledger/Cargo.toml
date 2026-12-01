@@ -1,0 +1,33 @@
+# The ledger (BD-015; plan §13): CAS, journal, the three effect identities, the ADR-LEDGER-06 crash protocol,
+# census manifests, semantic manifests and retention. Depends on fwaste-wire, fwaste-core, serde and sha2 only.
+
+[package]
+name = "fwaste-ledger"
+description = "FrankenWaste ledger: content-addressed store, append-only journal with exactly-once admission, crash recovery, census and retention"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[features]
+# The seeded Analog journal generator, bulk (unsynced) writing and the 10^6-entry replay test. GATE-LEDGER-01's
+# command is `cargo test -p fwaste-ledger --features lab`; the crash matrix runs without it.
+lab = []
+
+[dependencies]
+fwaste-core = { path = "../fwaste-core" }
+fwaste-wire = { path = "../fwaste-wire" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[[test]]
+name = "gate_ledger_01_lab"
+path = "tests/gate_ledger_01_lab.rs"
+required-features = ["lab"]
+
+[lints]
+workspace = true

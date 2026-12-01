@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire` and `fwaste-core` |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core` and `fwaste-ledger` |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -320,6 +320,76 @@ franken_accounting, and the workspace with its first checks.
     - stale doc comments were corrected.
   - The guards and the corpus were written by the same agent, so the scores are not independent evidence.
   - Still to do: the CLI, MCP and verifier legs of GATE-CORE-03, and the gate e2e scripts.
+- **BD-015 in progress: `fwaste-ledger`, the effect journal.** It is the first link of the critical path
+  BD-015 → BD-021 (verifier) → BD-028 (gate runner) → BD-023 (e2e harness).
+  - **What exists**, in [`crates/fwaste-ledger/`](crates/fwaste-ledger/):
+    - An append-only, hash-chained `journal.jsonl`.
+    - A content-addressed payload store. Payloads are written to a temporary file, synced, renamed into place,
+      and their directories synced, before any commit names them.
+    - Exactly-once admission keyed by occurrence id and payload digest, following the five steps of ADR-LEDGER-06.
+      A crash can be injected at each of nine boundaries.
+    - Fencing leases (REF-510), torn-tail truncation, and a status lookup that checks the requester's mandate
+      (REF-301).
+    - Receipt verification against the journal (REF-531).
+    - Retention, legal holds, garbage collection and backups that count only once they replay (REF-511, REF-530).
+    - Census manifests that inclusion proofs cannot satisfy (REF-509), and semantic manifests.
+    - A seeded Analog journal generator (feature `lab`).
+  - **GATE-LEDGER-01 evidence.** `cargo test -p fwaste-ledger --features lab` passes on a remote worker:
+    - 16 gate tests and 5 unit tests;
+    - a 10⁶-entry seeded journal that replays bitwise, with each record's payload address re-derived from the seed.
+      In a debug build that took 212 s to write and 260 s to replay and check; the journal is 466 MB.
+    - The JavaScript leg is `bash tests/e2e/gate-ledger-01/bd-015.sh`. It runs node's `JSON.parse` and
+      `JSON.stringify` and BigInt over 2^53 ± 1 and the i128 extrema, plus a planted bare-number copy that must be
+      caught. It runs on the local host, not a worker.
+  - **An independent review found 11 defects and 5 test gaps. All are fixed in this change except the one noted
+    at the end.** The review was a fresh-context subagent given only the code and the plan.
+    - Recovery acknowledged a commit record that a crashed writer had written but never synced. Recovery and every
+      reader now sync the journal first, and readers trust only the prefix they synced.
+    - A torn line in `retention.jsonl` or `holds.jsonl` fused with the next append and made the ledger unreadable.
+      Torn lines are now cut on open and before every append.
+    - The census checked ticket ids, not contents. Two masses swapped so the total held, or a reversal repointed,
+      passed. So did a fold whose published root did not match its tickets. Manifests now carry a digest of the
+      full tickets, and the fold's own summary is recomputed.
+    - Read-only paths created the directory they were asked to read, so a mistyped backup source "verified" as
+      empty. Readers now create nothing, and a missing ledger is a usage error.
+    - Backups were never synced, and could be polluted by a non-empty destination. Both are fixed.
+    - Fencing tokens restarted at 1 if `lease.json` was deleted. Tokens now go above every fence the journal
+      records. Garbage collection gained the "another writer appended" check that commits already had.
+    - Expired payload bytes could be admitted again, and then silently collected. They are now refused (REF-511).
+    - A retry with the same key but a different kind, world, cell or parents got the original receipt. It is now
+      REF-532.
+    - A reused CAS object was not re-synced. Two directories were never synced.
+    - On the test side: syncs are now recorded by the call that performs them, so deleting one fails
+      `every_acknowledgement_follows_its_syncs_in_protocol_order`. The census cases assert which check catches
+      them. The property test checks that a crash commits the in-flight effect exactly when it struck after the
+      record's write. The planted-loss case is caught through `verify_receipt`.
+    - To check that the new tests can fail, four of the fixes were reverted in one run: the recovery sync, the
+      census content check, the torn-line cut and the expired-bytes refusal. Exactly the four matching tests
+      failed. The fixes were then restored.
+    - Not changed: a complete but corrupt *last* line is still refused (REF-531), not truncated. It may be an
+      acknowledged record, and the plan forbids silent repair.
+  - **Changes to code from closed beads, made for the ledger:**
+    - `Decimal::parse` (BD-011) could not read `i128::MIN`, a value the encoder writes, because it parsed the
+      magnitude as an i128. The extrema test found it; a unit test now covers it.
+    - A `cmd` next action may run `fwaste-verify` or `fwaste-gaterun` as well as `fwaste` (BD-011). REF-509 and
+      REF-530 name the verifier.
+    - `Refusal::exit()` now comes from the registry; it had been hard-coded to 3. Refusals carry bound arguments,
+      so REF-533's next action is `fwaste effect status <key>` with the key filled in.
+    - `RetryClass` gains `idempotent` and `never`.
+  - **Choices the owner should confirm:**
+    - The CAS uses SHA-256 with domain-separated `sha256:` digests. The plan says BLAKE3, but
+      `registries/scope.toml` allows only `sha2` for CAS addresses.
+    - REF-539 is used for an `ExpectedState` that is no longer the head. REF-301 is used for a status lookup after
+      the requester's mandate ended. REF-532 also covers a reused key with a changed intent.
+  - **Still open; the bead stays in progress:**
+    - the MCP and verifier legs of the wire condition (BD-030, BD-021);
+    - a worker commit followed by a parent crash (BD-017);
+    - REF-111 and REF-121, and boundary propagation of REF-404, 411 and 446;
+    - INV-P13 (BD-018).
+
+    The crash tests stop the writer but cannot drop the page cache. A power cut is not simulated; the sync-order
+    trace is the only check on syncs.
+  - The code, the tests and the fixes were written by the same agent. The review was a single pass by one subagent.
 
 ## Closed workstreams
 
@@ -364,6 +434,12 @@ work-package epics in
   - WP-03 has no M1–M1.5 time for BD-034 and BD-035;
   - WP-11 has 2 staff-weeks at M2 but nothing due after M1.5;
   - WP-15 has 2 staff-weeks at M3 but nothing due at M3.
+- Raised during implementation:
+  - GATE-CORE-02's 25% cap on `human` next actions fails on plan v1.2 (66%). Either about 101 more command
+    actions are needed, or the cap must be amended (BD-014).
+  - The CAS digest is SHA-256, as `registries/scope.toml` allows, where the plan says BLAKE3 (BD-015).
+  - Refusal codes chosen for cases the catalog does not name: REF-539 for a stale `ExpectedState`, REF-301 for a
+    status lookup after the mandate ended, and REF-532 for a reused key with a changed intent (BD-015).
 
 ## Representative commits
 

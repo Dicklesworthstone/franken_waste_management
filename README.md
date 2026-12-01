@@ -20,6 +20,15 @@ from free public data, and a gym in which AI agents run a waste company end to e
 > - **BD-014** is in progress. The refusal registry (`registries/refusals.toml`, 248 codes) is generated from the
 >   plan's catalog. Wording guards 490–497 refuse phrases that would assert a no-claim flag. GATE-CORE-02 fails on the
 >   plan as written: 66% of next actions are `human`, against a 25% cap.
+> - **BD-015** (`fwaste-ledger`) is in progress. It provides:
+>   - an append-only, hash-chained effect journal and a content-addressed payload store;
+>   - exactly-once admission keyed by occurrence id and payload digest;
+>   - fencing leases and crash recovery;
+>   - retention, legal holds and verified backups;
+>   - a monthly census that inclusion proofs cannot fake.
+>
+>   GATE-LEDGER-01's Rust and JavaScript legs pass, including a 10⁶-entry journal that replays bitwise. The MCP and
+>   verifier legs wait for BD-030 and BD-021.
 >
 > Agents start from [`AGENTS.md`](AGENTS.md) and `br ready`.
 
@@ -83,7 +92,7 @@ prerequisites.
 
 ```
 AGENTS.md                                            rules and commands for implementation agents
-Cargo.toml, crates/                                  the main Rust workspace: xtask, fwaste-wire, fwaste-core (more M0 crates follow)
+Cargo.toml, crates/                                  the main Rust workspace: xtask, fwaste-wire, fwaste-core, fwaste-ledger (more M0 crates follow)
 registries/scope.toml                                crate and dependency allowlist per milestone (GATE-SCOPE-01)
 registries/refusals.toml                             every refusal code, exit and typed next action (generated; BD-014)
 tests/e2e/                                           end-to-end scripts; bootstrap.sh writes evidence/bootstrap/BD-xxx/

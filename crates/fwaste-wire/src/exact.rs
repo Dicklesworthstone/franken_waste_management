@@ -69,16 +69,20 @@ impl Decimal {
             return Err(bad("scale too large"));
         }
         let digits = format!("{int}{frac}");
-        let magnitude: i128 = digits
+        // The magnitude is read unsigned: |i128::MIN| = 2^127 does not fit an i128, but i128::MIN is a value.
+        let magnitude: u128 = digits
             .parse()
             .map_err(|_| bad("more digits than an i128 holds"))?;
         if negative && magnitude == 0 {
             return Err(bad("negative zero"));
         }
-        Ok(Decimal {
-            mantissa: if negative { -magnitude } else { magnitude },
-            scale,
-        })
+        let mantissa = if negative {
+            0i128.checked_sub_unsigned(magnitude)
+        } else {
+            i128::try_from(magnitude).ok()
+        }
+        .ok_or_else(|| bad("outside the i128 range"))?;
+        Ok(Decimal { mantissa, scale })
     }
 }
 
@@ -221,6 +225,21 @@ impl<'de> Deserialize<'de> for Exact {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_i128_extrema_round_trip_and_one_past_them_is_refused() {
+        // Found by GATE-LEDGER-01 (BD-015): the parser had read the magnitude as an i128, so i128::MIN, which the
+        // encoder writes, could not be read back.
+        for m in [i128::MIN, i128::MIN + 1, -1, 0, 1, i128::MAX] {
+            for scale in [0, 2, 18] {
+                let d = Decimal::new(m, scale).unwrap();
+                assert_eq!(Decimal::parse(&d.to_string()).unwrap(), d, "{d}");
+            }
+        }
+        assert!(Decimal::parse("-170141183460469231731687303715884105729").is_err());
+        assert!(Decimal::parse("170141183460469231731687303715884105728").is_err());
+        assert!(Decimal::parse("-340282366920938463463374607431768211456").is_err());
+    }
 
     #[test]
     fn canonical_decimals_round_trip() {

@@ -102,6 +102,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fwaste-ledger"
+version = "0.1.0"
+dependencies = [
+ "fwaste-core",
+ "fwaste-wire",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "fwaste-wire"
 version = "0.1.0"
 dependencies = [

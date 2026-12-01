@@ -2,3 +2,5 @@
 # issue_prefix: fw
 # default_priority: 2
 # default_type: task
+# Comments are authored by a generic actor, never a local username (AGENTS.md: no usernames in public artifacts).
+actor: fwaste-agent

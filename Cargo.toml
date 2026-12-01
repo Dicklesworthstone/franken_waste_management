@@ -8,6 +8,7 @@
 resolver = "3"
 members = [
     "crates/fwaste-core",
+    "crates/fwaste-ledger",
     "crates/fwaste-wire",
     "crates/xtask",
 ]
@@ -30,6 +31,17 @@ serde_json = "1.0"
 sha2 = "0.10"
 toml = "1"
 unicode-normalization = "0.1.26"
+
+# Tests hash and encode millions of records (GATE-LEDGER-01's 10^6-entry replay); optimise the hashing and JSON
+# dependencies even in test builds. Workspace crates stay at the dev profile's opt-level.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.unicode-normalization]
+opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -146,7 +146,11 @@ pub enum NextActionKind {
     Human,
 }
 
-/// A typed next action: a resolved `fwaste` argv to run, or a step only a human can take.
+/// The programs a `cmd` next action may run: the CLI, the offline verifier and the gate runner (the plan's refusal
+/// catalog, Appendix I, names all three).
+pub const NEXT_ACTION_PROGRAMS: [&str; 3] = ["fwaste", "fwaste-verify", "fwaste-gaterun"];
+
+/// A typed next action: a resolved argv of one of [`NEXT_ACTION_PROGRAMS`], or a step only a human can take.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NextAction {
@@ -180,9 +184,14 @@ impl NextAction {
             NextActionKind::Human if !self.argv.is_empty() => {
                 Err(WireError::invalid("a human next action has no argv"))
             }
-            NextActionKind::Cmd if self.argv.first().map(String::as_str) != Some("fwaste") => {
+            NextActionKind::Cmd
+                if !self
+                    .argv
+                    .first()
+                    .is_some_and(|p| NEXT_ACTION_PROGRAMS.contains(&p.as_str())) =>
+            {
                 Err(WireError::invalid(format!(
-                    "a cmd next action runs fwaste, not {:?}",
+                    "a cmd next action runs one of {NEXT_ACTION_PROGRAMS:?}, not {:?}",
                     self.argv
                 )))
             }
@@ -384,4 +393,29 @@ pub fn check_as_of(s: &str) -> Result<(), WireError> {
         return Err(bad());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cmd_next_action_may_run_the_cli_the_verifier_or_the_gate_runner_only() {
+        for p in NEXT_ACTION_PROGRAMS {
+            NextAction::cmd(&[p, "status"], "why").check().unwrap();
+        }
+        for p in ["rm", "fwaste-foo", "sh", ""] {
+            assert!(
+                NextAction::cmd(&[p, "status"], "why").check().is_err(),
+                "{p:?} was accepted"
+            );
+        }
+        assert!(NextAction::cmd(&[], "why").check().is_err());
+        assert!(
+            NextAction::cmd(&["fwaste-verify", "census", "<manifest>"], "why")
+                .check()
+                .is_err(),
+            "placeholders are still refused"
+        );
+    }
 }

@@ -1,0 +1,1164 @@
+//! GATE-LEDGER-01 (BD-015): the six identity cases, a crash at every ADR-LEDGER-06 boundary, I/O faults, stale and
+//! duplicate writers, a status query during recovery, the census against inclusion proofs, retention and backups,
+//! exact extrema through the journal, and the INV-LEDGER properties. Every test runs against a real ledger
+//! directory; faults are injected at the protocol's boundaries, never by mocking the filesystem. Each test prints
+//! one ADR-VER-04 line when its assertions pass.
+//!
+//! The 10⁶-entry replay is in `gate_ledger_01_lab.rs` (feature `lab`). Not covered: the MCP projection and the
+//! offline verifier legs of the wire check (BD-030, BD-021), and a worker commit followed by a parent crash
+//! (BD-017).
+
+use fwaste_core::refusal::{RefCode, Refusal};
+use fwaste_core::time::{Date, TxTime};
+use fwaste_ledger::census::{
+    CensusManifest, Exclusion, Fold, Month, Ticket, check_census, verify_inclusion,
+};
+use fwaste_ledger::journal::{self, JOURNAL, Requester};
+use fwaste_ledger::{
+    EffectKey, EffectKind, ExpectedState, Fault, Intent, LedgerError, OccurrenceId, Stage, Writer,
+};
+use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
+use fwaste_wire::envelope::{NextActionKind, World};
+use fwaste_wire::exact::{Decimal, Exact};
+use proptest::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest as _, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+const T0: i64 = 1_800_000_000;
+
+fn at(s: i64) -> TxTime {
+    TxTime::from_unix_seconds(T0 + s)
+}
+
+fn fresh(name: &str) -> PathBuf {
+    let n = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("gate-ledger-01")
+        .join(format!("{name}-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn ticket(n: u64) -> Vec<u8> {
+    to_canonical_bytes(&json!({"ticket": n, "net_ug": (n * 1_000_000).to_string()})).unwrap()
+}
+
+fn intent(occurrence: OccurrenceId, payload: &[u8]) -> Intent<'_> {
+    Intent {
+        occurrence,
+        kind: EffectKind::CustodyMove,
+        world: World::Sim,
+        cell: "cell-1",
+        payload,
+        parents: &[],
+        expected: None,
+    }
+}
+
+fn occ(n: u8) -> OccurrenceId {
+    OccurrenceId::from_bytes([n; 16])
+}
+
+fn writer(dir: &Path, holder: &str, t: i64) -> Writer {
+    Writer::open(dir, holder, at(t), 3600).unwrap().0
+}
+
+fn keys(dir: &Path) -> Vec<EffectKey> {
+    journal::records(dir)
+        .unwrap()
+        .into_iter()
+        .map(|(b, _)| b.key())
+        .collect()
+}
+
+fn current(principal: &str) -> Requester<'_> {
+    Requester {
+        principal,
+        authorized_until: at(1_000_000),
+    }
+}
+
+/// `e` is the refusal `code` at its registered exit, and it crosses the wire in a checked envelope whose next
+/// action is runnable (every placeholder bound).
+fn refused(e: LedgerError, code: RefCode) -> Refusal {
+    let r = match e {
+        LedgerError::Refused(r) => r,
+        other => panic!("expected {code}, got {other}"),
+    };
+    assert_eq!(r.code, code, "{r}");
+    assert_eq!(r.exit().code(), code.def().exit, "{code}");
+    let env = r.envelope("ledger.admit", "2027-01-01T00:00:00Z");
+    env.check()
+        .unwrap_or_else(|e| panic!("{code}'s envelope: {e:?}"));
+    assert_eq!(env.refusals[0].code, code.code());
+    let next = r.next();
+    if next.kind == NextActionKind::Cmd {
+        assert!(next.argv.iter().all(|a| !a.contains('<')), "{next:?}");
+    }
+    r
+}
+
+fn step(test: &str, started: Instant, artifact: &[u8], codes: &[RefCode]) {
+    let line = json!({
+        "log": "ADR-VER-04",
+        "gate": "GATE-LEDGER-01",
+        "bead": "BD-015",
+        "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into()),
+        "step": test,
+        "command": format!("cargo test -p fwaste-ledger --test gate_ledger_01 {test}"),
+        "exit_code": 0,
+        "envelope_digest": format!("sha256:{:x}", Sha256::digest(artifact)),
+        "duration_ms": started.elapsed().as_millis() as u64,
+        "refusal_codes": codes.iter().map(|c| c.code()).collect::<Vec<_>>(),
+        "next_actions": [],
+    });
+    println!("{line}");
+}
+
+#[test]
+fn identity_cases_each_have_one_expected_result() {
+    let t = Instant::now();
+    let dir = fresh("identity");
+    let mut w = writer(&dir, "w", 0);
+
+    // 1. Retry after a lost ACK: the commit is durable, the caller never heard; the retry returns it.
+    let x = ticket(1);
+    w.arm_fault(Fault::Crash(Stage::CommitDurable));
+    assert!(matches!(
+        w.admit(&intent(occ(1), &x), at(1)),
+        Err(LedgerError::Crashed(Stage::CommitDurable))
+    ));
+    drop(w);
+    let mut w = writer(&dir, "w", 2);
+    let key_x = EffectKey {
+        occurrence: occ(1),
+        payload: fwaste_ledger::PayloadDigest::of(&x),
+    };
+    let seen = journal::status(&dir, &key_x, &current("ops"), at(2))
+        .unwrap()
+        .expect("committed before the ACK was lost");
+    assert_eq!(w.admit(&intent(occ(1), &x), at(3)).unwrap(), seen);
+    assert_eq!(keys(&dir), [key_x]);
+
+    // 2. Retry after an unrelated state change: same key, no second entry, ExpectedState ignored for identity.
+    let y = ticket(2);
+    let planned = ExpectedState(w.head());
+    let first = w
+        .admit(
+            &Intent {
+                expected: Some(planned),
+                ..intent(occ(2), &y)
+            },
+            at(4),
+        )
+        .unwrap();
+    w.admit(&intent(occ(3), &ticket(3)), at(5)).unwrap();
+    let again = w
+        .admit(
+            &Intent {
+                expected: Some(planned),
+                ..intent(occ(2), &y)
+            },
+            at(6),
+        )
+        .unwrap();
+    assert_eq!(again, first);
+    assert_eq!(keys(&dir).len(), 3);
+    // A *new* occurrence planned against a stale head is refused (FWASTE-REF-539).
+    let stale = w
+        .admit(
+            &Intent {
+                expected: Some(planned),
+                ..intent(occ(9), &ticket(9))
+            },
+            at(6),
+        )
+        .unwrap_err();
+    refused(stale, RefCode::Ref539);
+
+    // 3. Two distinct lifts with identical payloads are two effects.
+    let lift = ticket(4);
+    let a = w.admit(&intent(occ(4), &lift), at(7)).unwrap();
+    let b = w.admit(&intent(occ(5), &lift), at(7)).unwrap();
+    assert_ne!(a.seq, b.seq);
+    assert_eq!(a.key.payload, b.key.payload);
+
+    // 4. A reused id with a changed payload is a conflict (FWASTE-REF-532), and nothing is written.
+    let before = keys(&dir);
+    let e = w.admit(&intent(occ(4), &ticket(40)), at(8)).unwrap_err();
+    let r532 = refused(e, RefCode::Ref532);
+    assert_eq!(keys(&dir), before);
+
+    // 5. Concurrent duplicate submissions. One writer serves a ledger (the lease), so callers on many threads share
+    // it; they get one entry and one receipt. A second writer is refused below; fencing and another process's
+    // append are exercised in their own tests.
+    let dup = ticket(6);
+    let shared = Arc::new(Mutex::new(w));
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let (w, dup) = (Arc::clone(&shared), dup.clone());
+            std::thread::spawn(move || w.lock().unwrap().admit(&intent(occ(6), &dup), at(9)))
+        })
+        .collect();
+    let receipts: Vec<_> = handles
+        .into_iter()
+        .map(|h| h.join().unwrap().unwrap())
+        .collect();
+    assert!(receipts.iter().all(|r| *r == receipts[0]));
+    assert_eq!(
+        keys(&dir).iter().filter(|k| k.occurrence == occ(6)).count(),
+        1
+    );
+    // A second writer while the lease is live is refused (FWASTE-REF-510).
+    let e = Writer::open(&dir, "intruder", at(10), 3600).unwrap_err();
+    refused(e, RefCode::Ref510);
+
+    // 6. A status lookup after the requester's mandate expired: refused, and the receipt is not disclosed.
+    let expired = Requester {
+        principal: "agent-7",
+        authorized_until: at(5),
+    };
+    let e = journal::status(&dir, &receipts[0].key, &expired, at(11)).unwrap_err();
+    let r301 = refused(e, RefCode::Ref301);
+    assert!(!r301.cause.contains(&receipts[0].key.to_string()));
+    assert!(
+        r301.evidence.is_empty(),
+        "nothing about the effect leaks: {r301:?}"
+    );
+    assert_eq!(
+        journal::status(&dir, &receipts[0].key, &current("ops"), at(11)).unwrap(),
+        Some(receipts[0])
+    );
+    step(
+        "identity_cases_each_have_one_expected_result",
+        t,
+        r532.cause.as_bytes(),
+        &[
+            RefCode::Ref539,
+            RefCode::Ref532,
+            RefCode::Ref510,
+            RefCode::Ref301,
+        ],
+    );
+}
+
+#[test]
+fn a_crash_at_every_protocol_boundary_loses_and_duplicates_nothing() {
+    let t = Instant::now();
+    let mut log = String::new();
+    for stage in Stage::ALL {
+        let dir = fresh(&format!("crash-{stage:?}"));
+        let (a, b) = (ticket(1), ticket(2));
+        let mut w = writer(&dir, "w", 0);
+        let ra = w.admit(&intent(occ(1), &a), at(1)).unwrap();
+        w.arm_fault(Fault::Crash(stage));
+        assert!(
+            matches!(w.admit(&intent(occ(2), &b), at(2)), Err(LedgerError::Crashed(s)) if s == stage),
+            "{stage:?}"
+        );
+        assert!(
+            matches!(
+                w.admit(&intent(occ(3), &ticket(3)), at(2)),
+                Err(LedgerError::Poisoned)
+            ),
+            "a crashed writer admits nothing more"
+        );
+        drop(w);
+
+        // A status query during recovery reads the committed prefix and changes nothing.
+        let bytes_before = std::fs::read(dir.join(JOURNAL)).unwrap();
+        let key_b = EffectKey {
+            occurrence: occ(2),
+            payload: fwaste_ledger::PayloadDigest::of(&b),
+        };
+        let during = journal::status(&dir, &key_b, &current("ops"), at(3)).unwrap();
+        assert_eq!(during.is_some(), stage.committed(), "{stage:?}");
+        assert_eq!(
+            journal::status(&dir, &ra.key, &current("ops"), at(3)).unwrap(),
+            Some(ra)
+        );
+        assert_eq!(std::fs::read(dir.join(JOURNAL)).unwrap(), bytes_before);
+
+        let (mut w, rec) = Writer::open(&dir, "w", at(4), 3600).unwrap();
+        assert_eq!(
+            rec.truncated_bytes > 0,
+            stage == Stage::CommitPartial,
+            "{stage:?}: {rec:?}"
+        );
+        assert_eq!(w.committed(&key_b).is_some(), stage.committed());
+        let rb = w.admit(&intent(occ(2), &b), at(5)).unwrap();
+        if let Some(d) = during {
+            assert_eq!(rb, d, "the retry returns the commit that was durable");
+        }
+        assert_eq!(keys(&dir), [ra.key, key_b], "{stage:?}");
+        let rep = journal::replay(&dir, true).unwrap();
+        rep.check().unwrap();
+        assert_eq!((rep.entries, rep.payloads_verified), (2, 2));
+        assert_eq!(rep.head, w.head());
+        log.push_str(&format!("{stage:?}:{} ", rec.truncated_bytes));
+    }
+    step(
+        "a_crash_at_every_protocol_boundary_loses_and_duplicates_nothing",
+        t,
+        log.as_bytes(),
+        &[],
+    );
+}
+
+#[test]
+fn io_faults_commit_nothing_or_report_an_unknown_outcome() {
+    let t = Instant::now();
+    let dir = fresh("io-faults");
+    let mut w = writer(&dir, "w", 0);
+    w.admit(&intent(occ(1), &ticket(1)), at(1)).unwrap();
+    for (i, fault) in [Fault::DiskFull, Fault::RenameFails, Fault::PayloadSyncFails]
+        .into_iter()
+        .enumerate()
+    {
+        let p = ticket(10 + i as u64);
+        let before = std::fs::read(dir.join(JOURNAL)).unwrap();
+        w.arm_fault(fault);
+        assert!(
+            matches!(
+                w.admit(&intent(occ(10 + i as u8), &p), at(2)),
+                Err(LedgerError::NotCommitted { .. })
+            ),
+            "{fault:?}"
+        );
+        assert_eq!(std::fs::read(dir.join(JOURNAL)).unwrap(), before);
+        w.admit(&intent(occ(10 + i as u8), &p), at(3))
+            .expect("a definite failure is safely retried");
+    }
+
+    // A failed sync of the commit record: the outcome is unknown (FWASTE-REF-533, exit 9); the next action is the
+    // status lookup with the key bound; the writer must reopen; the retry returns the one commit.
+    let p = ticket(20);
+    w.arm_fault(Fault::CommitSyncFails);
+    let e = w.admit(&intent(occ(20), &p), at(4)).unwrap_err();
+    let r533 = refused(e, RefCode::Ref533);
+    let key = EffectKey {
+        occurrence: occ(20),
+        payload: fwaste_ledger::PayloadDigest::of(&p),
+    };
+    assert_eq!(
+        r533.next().argv,
+        ["fwaste", "effect", "status", &key.to_string()]
+    );
+    assert!(matches!(
+        w.admit(&intent(occ(21), &ticket(21)), at(4)),
+        Err(LedgerError::Poisoned)
+    ));
+    drop(w);
+    let status = journal::status(&dir, &key, &current("ops"), at(5)).unwrap();
+    let mut w = writer(&dir, "w", 5);
+    let retry = w.admit(&intent(occ(20), &p), at(6)).unwrap();
+    assert_eq!(Some(retry), status);
+    assert_eq!(keys(&dir).iter().filter(|k| **k == key).count(), 1);
+
+    // A truncated CAS payload is caught on read and on replay (FWASTE-REF-530).
+    let obj = w.cas().object_path(&key.payload.0);
+    let full = std::fs::read(&obj).unwrap();
+    std::fs::write(&obj, &full[..full.len() - 3]).unwrap();
+    refused(w.payload(&key).unwrap_err(), RefCode::Ref530);
+    let rep = journal::replay(&dir, true).unwrap();
+    assert_eq!(rep.payload_failures.len(), 1, "{rep:?}");
+    assert_eq!(rep.check().unwrap_err().code, RefCode::Ref530);
+    step(
+        "io_faults_commit_nothing_or_report_an_unknown_outcome",
+        t,
+        r533.cause.as_bytes(),
+        &[RefCode::Ref533, RefCode::Ref530],
+    );
+}
+
+#[test]
+fn a_stale_fenced_writer_is_rejected_and_its_successor_commits_alone() {
+    let t = Instant::now();
+    let dir = fresh("fencing");
+    let (mut w1, _) = Writer::open(&dir, "w1", at(0), 60).unwrap();
+    let ra = w1.admit(&intent(occ(1), &ticket(1)), at(1)).unwrap();
+    refused(
+        Writer::open(&dir, "w2", at(30), 60).unwrap_err(),
+        RefCode::Ref510,
+    );
+    // w1's lease lapses (a paused process); w2 takes over with a higher fencing token.
+    let (mut w2, _) = Writer::open(&dir, "w2", at(120), 60).unwrap();
+    assert_eq!((w1.token(), w2.token()), (1, 2));
+    let e = w1.admit(&intent(occ(2), &ticket(2)), at(121)).unwrap_err();
+    let r510 = refused(e, RefCode::Ref510);
+    assert!(r510.cause.contains("stale fenced writer"), "{r510}");
+    refused(w1.gc().unwrap_err(), RefCode::Ref510);
+    let rb = w2.admit(&intent(occ(2), &ticket(2)), at(122)).unwrap();
+    assert_eq!(keys(&dir), [ra.key, rb.key]);
+    let recs = journal::records(&dir).unwrap();
+    assert_eq!((recs[0].0.fence, recs[1].0.fence), (1, 2));
+    step(
+        "a_stale_fenced_writer_is_rejected_and_its_successor_commits_alone",
+        t,
+        r510.cause.as_bytes(),
+        &[RefCode::Ref510],
+    );
+}
+
+#[test]
+fn torn_tails_are_truncated_and_mid_journal_damage_is_refused() {
+    let t = Instant::now();
+    let dir = fresh("damage");
+    let mut w = writer(&dir, "w", 0);
+    for i in 1..=3 {
+        w.admit(&intent(occ(i), &ticket(i.into())), at(1)).unwrap();
+    }
+    let head = w.head();
+    drop(w);
+    let path = dir.join(JOURNAL);
+    let good = std::fs::read(&path).unwrap();
+    // A torn tail: half a record, no newline.
+    let mut torn = good.clone();
+    torn.extend_from_slice(&good[..good.len() / 5]);
+    std::fs::write(&path, &torn).unwrap();
+    let (w, rec) = Writer::open(&dir, "w", at(2), 3600).unwrap();
+    assert_eq!(rec.truncated_bytes as usize, good.len() / 5);
+    assert_eq!((w.len(), w.head()), (3, head));
+    assert_eq!(std::fs::read(&path).unwrap(), good);
+    drop(w);
+    // Damage inside a committed record: every reader refuses (FWASTE-REF-531); nothing is repaired silently.
+    let mut bad = good.clone();
+    let second = good.iter().position(|b| *b == b'\n').unwrap() + 40;
+    bad[second] = if bad[second] == b'1' { b'2' } else { b'1' };
+    std::fs::write(&path, &bad).unwrap();
+    let r531 = refused(
+        Writer::open(&dir, "w", at(3), 3600).unwrap_err(),
+        RefCode::Ref531,
+    );
+    refused(
+        journal::status(
+            &dir,
+            &EffectKey {
+                occurrence: occ(1),
+                payload: fwaste_ledger::PayloadDigest::of(&ticket(1)),
+            },
+            &current("ops"),
+            at(3),
+        )
+        .unwrap_err(),
+        RefCode::Ref531,
+    );
+    let rep = journal::replay(&dir, false).unwrap();
+    assert!(!rep.mismatches.is_empty());
+    assert_eq!(rep.check().unwrap_err().code, RefCode::Ref531);
+    assert_eq!(std::fs::read(&path).unwrap(), bad, "readers never write");
+    step(
+        "torn_tails_are_truncated_and_mid_journal_damage_is_refused",
+        t,
+        r531.cause.as_bytes(),
+        &[RefCode::Ref531],
+    );
+}
+
+fn tk(id: &str, date: &str, net: i128, reverses: Option<&str>) -> Ticket {
+    Ticket {
+        id: id.into(),
+        date: Date::parse(date).unwrap(),
+        net_ug: net,
+        reverses: reverses.map(str::to_string),
+    }
+}
+
+#[test]
+fn the_census_catches_what_inclusion_proofs_pass() {
+    let t = Instant::now();
+    let dir = fresh("census");
+    let mut w = writer(&dir, "w", 0);
+    let source = [
+        tk("t-001", "2027-01-03", 12_500_000_000, None),
+        tk("t-002", "2027-01-17", 9_000_000_000, None),
+        tk("t-003", "2027-01-31", 7_250_000_000, None),
+        tk("t-004", "2027-01-31", -9_000_000_000, Some("t-002")),
+        tk("t-005", "2027-02-01", 4_000_000_000, None),
+    ];
+    for (i, tkt) in source.iter().enumerate() {
+        let p = to_canonical_bytes(tkt).unwrap();
+        w.admit(&intent(occ(i as u8 + 1), &p), at(i as i64))
+            .unwrap();
+    }
+    // The population is read back from the journal and the CAS, not from the test's own list.
+    let recs = journal::records(&dir).unwrap();
+    let population: Vec<Ticket> = recs
+        .iter()
+        .map(|(b, _)| {
+            from_canonical_json(&journal::load_payload(&dir, &b.payload).unwrap()).unwrap()
+        })
+        .collect();
+    assert_eq!(population, source);
+    let (jan, feb) = (
+        Month {
+            year: 2027,
+            month: 1,
+        },
+        Month {
+            year: 2027,
+            month: 2,
+        },
+    );
+    let range = (0, recs.len() as u64 - 1);
+    let manifest = |m: Month| {
+        CensusManifest::build("site-7/msw", m, w.head().0, range, &population, vec![]).unwrap()
+    };
+    let honest = Fold::build(jan, population[..4].to_vec());
+    check_census(&honest, Some(&manifest(jan))).unwrap();
+
+    let jan_ = |ix: &[usize]| {
+        ix.iter()
+            .map(|&i| population[i].clone())
+            .collect::<Vec<_>>()
+    };
+    let mut moved = population[2].clone();
+    moved.date = Date::parse("2027-02-01").unwrap();
+    let mut swapped = jan_(&[0, 1, 2, 3]);
+    swapped[0].net_ug += 1_000_000_000;
+    swapped[2].net_ug -= 1_000_000_000;
+    let mut repointed = jan_(&[0, 1, 2, 3]);
+    repointed[3].reverses = Some("t-001".into());
+    // (case, month, the fold's tickets, evidence it must produce, whether that is its only disagreement)
+    let tampered: Vec<(&str, Month, Vec<Ticket>, &str, bool)> = vec![
+        (
+            "omission",
+            jan,
+            jan_(&[0, 1, 3]),
+            "holds 3 tickets, the census 4",
+            false,
+        ),
+        (
+            "aliased duplicate",
+            jan,
+            jan_(&[0, 1, 1, 3]),
+            "t-002 appears more than once",
+            false,
+        ),
+        (
+            "moved out of January, still in its fold",
+            jan,
+            vec![
+                population[0].clone(),
+                population[1].clone(),
+                moved.clone(),
+                population[3].clone(),
+            ],
+            "t-003 is dated 2027-02-01 outside 2027-01",
+            false,
+        ),
+        (
+            "moved into February",
+            feb,
+            vec![moved, population[4].clone()],
+            "holds 2 tickets, the census 1",
+            false,
+        ),
+        (
+            "dropped reversal",
+            jan,
+            jan_(&[0, 1, 2]),
+            "control total reversals: fold 0, census 1",
+            false,
+        ),
+        (
+            "masses swapped, total kept",
+            jan,
+            swapped,
+            "ticket contents differ",
+            true,
+        ),
+        (
+            "reversal repointed",
+            jan,
+            repointed,
+            "ticket contents differ",
+            true,
+        ),
+    ];
+    let mut evidence = String::new();
+    let mut check = |name: &str, fold: &Fold, m: &CensusManifest, want: &str, only: bool| {
+        let r = check_census(fold, Some(m)).expect_err(name);
+        let r = refused(LedgerError::Refused(r), RefCode::Ref509);
+        assert_eq!(
+            r.next().argv,
+            ["fwaste-verify", "census", &m.digest().to_string()]
+        );
+        assert!(
+            r.evidence.iter().any(|e| e.contains(want)),
+            "{name}: {:?}",
+            r.evidence
+        );
+        if only {
+            assert_eq!(r.evidence.len(), 1, "{name}: {:?}", r.evidence);
+        }
+        evidence.push_str(&format!("{name}: {:?}\n", r.evidence));
+    };
+    for (name, month, tickets, want, only) in tampered {
+        let fold = Fold::build(month, tickets);
+        for (i, tkt) in fold.tickets.iter().enumerate() {
+            assert!(
+                verify_inclusion(&fold.root, tkt, &fold.prove(i).unwrap()),
+                "{name}: every ticket the fold holds still proves inclusion"
+            );
+        }
+        check(name, &fold, &manifest(month), want, only);
+    }
+    // A fold that carries the honest tickets but publishes the root and totals of a fold with one left out.
+    let mut forged = honest.clone();
+    let short = Fold::build(jan, jan_(&[0, 1, 3]));
+    (forged.root, forged.count, forged.net_ug) = (short.root, short.count, short.net_ug);
+    check(
+        "forged summary",
+        &forged,
+        &manifest(jan),
+        "its tickets give",
+        true,
+    );
+    // Each control total is checked on its own: a manifest whose total disagrees with keys and contents that match.
+    let mut wrong_total = manifest(jan);
+    wrong_total
+        .control_totals
+        .insert("net_ug".into(), "1".into());
+    check(
+        "control total",
+        &honest,
+        &wrong_total,
+        "control total net_ug",
+        true,
+    );
+    // A fold with no census at all is not complete, however many proofs it carries.
+    refused(
+        LedgerError::Refused(check_census(&honest, None).unwrap_err()),
+        RefCode::Ref509,
+    );
+    // An exclusion with a reason is honoured; one without a reason is refused when built and when checked.
+    let excl = |reason: &str| {
+        vec![Exclusion {
+            id: "t-003".into(),
+            reason: reason.into(),
+        }]
+    };
+    let m = CensusManifest::build(
+        "site-7/msw",
+        jan,
+        w.head().0,
+        range,
+        &population,
+        excl("weighbridge test load"),
+    )
+    .unwrap();
+    check_census(&Fold::build(jan, jan_(&[0, 1, 3])), Some(&m)).unwrap();
+    check(
+        "excluded ticket kept",
+        &honest,
+        &m,
+        "t-003 is excluded by the census",
+        false,
+    );
+    let e = CensusManifest::build("site-7/msw", jan, w.head().0, range, &population, excl(" "))
+        .unwrap_err();
+    refused(LedgerError::Refused(e), RefCode::Ref509);
+    let mut blank = m.clone();
+    blank.exclusions = excl("");
+    check(
+        "blank exclusion reason",
+        &Fold::build(jan, jan_(&[0, 1, 3])),
+        &blank,
+        "gives no reason",
+        true,
+    );
+    step(
+        "the_census_catches_what_inclusion_proofs_pass",
+        t,
+        evidence.as_bytes(),
+        &[RefCode::Ref509],
+    );
+}
+
+#[test]
+fn retention_holds_gc_and_backups_never_touch_the_journal() {
+    let t = Instant::now();
+    let dir = fresh("retention");
+    let mut w = writer(&dir, "w", 0);
+    let rs: Vec<_> = (1..=3)
+        .map(|i| w.admit(&intent(occ(i), &ticket(i.into())), at(1)).unwrap())
+        .collect();
+    let journal_bytes = std::fs::read(dir.join(JOURNAL)).unwrap();
+    let d2 = rs[1].key.payload.0;
+    w.hold(&d2, "litigation-2027-04", true, at(2)).unwrap();
+    assert!(matches!(
+        w.expire(&d2, "privacy-officer", "consent withdrawn", at(3)),
+        Err(LedgerError::Held { .. })
+    ));
+    w.hold(&d2, "litigation-2027-04", false, at(4)).unwrap();
+    let d1 = rs[0].key.payload.0;
+    w.expire(&d1, "privacy-officer", "retention period ended", at(5))
+        .unwrap();
+    // The reference reads Expired (FWASTE-REF-511, exit 5); the journal is byte-identical (INV-LEDGER-3).
+    let r511 = refused(w.payload(&rs[0].key).unwrap_err(), RefCode::Ref511);
+    assert!(r511.cause.contains("Expired"));
+    assert_eq!(std::fs::read(dir.join(JOURNAL)).unwrap(), journal_bytes);
+    let rep = journal::replay(&dir, true).unwrap();
+    rep.check().unwrap();
+    assert_eq!((rep.payloads_verified, rep.payloads_expired), (2, 1));
+
+    // Reachability: an unreferenced object is collected unless held.
+    let stray = w.cas().put("effect-payload", b"{\"stray\":1}").unwrap();
+    let kept = w.cas().put("effect-payload", b"{\"evidence\":1}").unwrap();
+    w.hold(&kept.digest, "regulator-request", true, at(6))
+        .unwrap();
+    let gc = w.gc().unwrap();
+    assert_eq!((gc.removed, gc.kept_held), (1, 1), "{gc:?}");
+    assert!(!w.cas().contains(&stray.digest) && w.cas().contains(&kept.digest));
+    assert!(w.payload(&rs[2].key).is_ok(), "referenced payloads survive");
+
+    // A backup counts once it replays; the restored copy opens as a ledger with the same head.
+    let dest = fresh("retention-backup");
+    let b = journal::backup(&dir, &dest).unwrap();
+    assert_eq!((b.entries, b.head), (3, w.head()));
+    let (restored, _) = Writer::open(&dest, "restore-drill", at(7), 3600).unwrap();
+    assert_eq!(restored.head(), w.head());
+    refused(
+        journal::load_payload(&dest, &journal::records(&dest).unwrap()[0].0.payload).unwrap_err(),
+        RefCode::Ref511,
+    );
+    step(
+        "retention_holds_gc_and_backups_never_touch_the_journal",
+        t,
+        &journal_bytes,
+        &[RefCode::Ref511],
+    );
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Extremum {
+    label: String,
+    value: Exact,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Extrema {
+    extrema: Vec<Extremum>,
+}
+
+const FIXTURE: &str = include_str!("fixtures/wire_extrema.json");
+
+#[test]
+fn exact_extrema_round_trip_through_the_journal_and_match_the_js_fixture() {
+    let t = Instant::now();
+    let one = Decimal::new(1, 0).unwrap();
+    let values: [(&str, i128); 5] = [
+        ("2^53-1", (1 << 53) - 1),
+        ("2^53", 1 << 53),
+        ("2^53+1", (1 << 53) + 1),
+        ("i128::MIN", i128::MIN),
+        ("i128::MAX", i128::MAX),
+    ];
+    let ex = Extrema {
+        extrema: values
+            .iter()
+            .map(|(l, v)| Extremum {
+                label: l.to_string(),
+                value: Exact::from_quanta(*v, one, "ug", "net").unwrap(),
+            })
+            .collect(),
+    };
+    let bytes = to_canonical_bytes(&ex).unwrap();
+    // tests/e2e/gate-ledger-01/bd-015.sh feeds this same file to node's JSON.parse/JSON.stringify and BigInt.
+    assert_eq!(
+        String::from_utf8(bytes.clone()).unwrap(),
+        FIXTURE,
+        "the fixture is Rust's canonical encoding"
+    );
+    let dir = fresh("extrema");
+    let mut w = writer(&dir, "w", 0);
+    let r = w.admit(&intent(occ(1), &bytes), at(1)).unwrap();
+    drop(w);
+    let w = writer(&dir, "w", 2);
+    let back: Extrema = from_canonical_json(&w.payload(&r.key).unwrap()).unwrap();
+    assert_eq!(back, ex);
+    for (e, (_, v)) in back.extrema.iter().zip(values) {
+        assert_eq!(e.value.quanta(), v);
+    }
+    step(
+        "exact_extrema_round_trip_through_the_journal_and_match_the_js_fixture",
+        t,
+        &bytes,
+        &[],
+    );
+}
+
+#[derive(Debug, Clone)]
+enum Op {
+    /// Admit occurrence `occ` with payload variant `variant`.
+    Admit { occ: u8, variant: u8 },
+    /// Crash at a boundary on the next admission, then reopen.
+    CrashNext { stage: usize, occ: u8, variant: u8 },
+}
+
+fn op() -> impl Strategy<Value = Op> {
+    prop_oneof![
+        4 => (0u8..6, 0u8..2).prop_map(|(occ, variant)| Op::Admit { occ, variant }),
+        1 => (0usize..Stage::ALL.len(), 0u8..6, 0u8..2)
+            .prop_map(|(stage, occ, variant)| Op::CrashNext { stage, occ, variant }),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+
+    /// INV-LEDGER-1 and -2 over generated admission histories with crashes: every acknowledged effect is in the
+    /// journal exactly once; a crash commits the in-flight effect exactly when it struck at or after the commit
+    /// record's write; the journal holds nothing else; and a replay re-derives the head.
+    #[test]
+    fn inv_ledger_1_and_2_hold_over_generated_histories(ops in proptest::collection::vec(op(), 1..16)) {
+        let dir = fresh("prop");
+        let mut w = writer(&dir, "w", 0);
+        let mut acked = std::collections::BTreeMap::new();
+        let mut crash_committed = std::collections::BTreeSet::new();
+        for (i, o) in ops.iter().enumerate() {
+            let (o_occ, variant, crash) = match *o {
+                Op::Admit { occ, variant } => (occ, variant, None),
+                Op::CrashNext { stage, occ, variant } => (occ, variant, Some(Stage::ALL[stage])),
+            };
+            let p = ticket(u64::from(o_occ) * 10 + u64::from(variant));
+            let it = intent(occ(o_occ), &p);
+            if let Some(s) = crash {
+                w.arm_fault(Fault::Crash(s));
+            }
+            match w.admit(&it, at(i as i64)) {
+                Ok(r) => {
+                    let prev = acked.insert(r.key.occurrence, r);
+                    prop_assert!(prev.is_none_or(|p| p == r), "an acknowledged receipt changed");
+                }
+                Err(LedgerError::Refused(r)) => prop_assert_eq!(r.code, RefCode::Ref532),
+                Err(LedgerError::Crashed(s)) => {
+                    drop(w);
+                    w = writer(&dir, "w", i as i64);
+                    let key = EffectKey { occurrence: it.occurrence, payload: fwaste_ledger::PayloadDigest::of(&p) };
+                    prop_assert_eq!(w.committed(&key).is_some(), s.committed(), "crash at {:?}", s);
+                    if s.committed() {
+                        crash_committed.insert(it.occurrence);
+                    }
+                }
+                Err(e) => prop_assert!(false, "unexpected {e}"),
+            }
+        }
+        let recs = journal::records(&dir).unwrap();
+        let mut in_journal = std::collections::BTreeSet::new();
+        for (b, _) in &recs {
+            prop_assert!(in_journal.insert(b.occurrence), "an occurrence committed twice");
+            prop_assert!(
+                acked.contains_key(&b.occurrence) || crash_committed.contains(&b.occurrence),
+                "an entry that was neither acknowledged nor committed by a crash after its write"
+            );
+        }
+        for (o, r) in &acked {
+            prop_assert!(in_journal.contains(o));
+            prop_assert_eq!(recs[r.seq as usize].0.key(), r.key);
+            prop_assert_eq!(recs[r.seq as usize].1, r.root);
+        }
+        let rep = journal::replay(&dir, true).unwrap();
+        prop_assert!(rep.check().is_ok(), "{:?}", rep);
+        prop_assert_eq!(rep.head, w.head());
+    }
+}
+
+#[test]
+fn planted_invariant_violations_are_caught() {
+    let t = Instant::now();
+    let dir = fresh("planted");
+    let mut w = writer(&dir, "w", 0);
+    let rs: Vec<_> = (1..=3)
+        .map(|i| w.admit(&intent(occ(i), &ticket(i.into())), at(1)).unwrap())
+        .collect();
+    drop(w);
+    let path = dir.join(JOURNAL);
+    let good = std::fs::read(&path).unwrap();
+    let lines: Vec<&[u8]> = good.split_inclusive(|b| *b == b'\n').collect();
+    // INV-LEDGER-1: an acknowledged effect whose entry is removed. The chain breaks at the next record.
+    let removed: Vec<u8> = [lines[0], lines[2]].concat();
+    std::fs::write(&path, &removed).unwrap();
+    assert_eq!(
+        journal::replay(&dir, true)
+            .unwrap()
+            .check()
+            .unwrap_err()
+            .code,
+        RefCode::Ref531
+    );
+    // Removing the last entry leaves a chain that replays clean: only the acknowledgement can show the loss, and
+    // checking the receipt against the ledger does.
+    std::fs::write(&path, [lines[0], lines[1]].concat()).unwrap();
+    journal::replay(&dir, true).unwrap().check().unwrap();
+    journal::verify_receipt(&dir, &rs[1]).unwrap();
+    let lost = refused(
+        journal::verify_receipt(&dir, &rs[2]).unwrap_err(),
+        RefCode::Ref531,
+    );
+    assert!(lost.cause.contains("holds 2 record(s)"), "{lost}");
+    // A receipt the journal contradicts (another root at its position) is caught too.
+    std::fs::write(&path, &good).unwrap();
+    let mut forged = rs[2];
+    forged.root = rs[1].root;
+    refused(
+        journal::verify_receipt(&dir, &forged).unwrap_err(),
+        RefCode::Ref531,
+    );
+    // INV-LEDGER-2: a payload altered in place no longer re-hashes.
+    std::fs::write(&path, &good).unwrap();
+    let w = writer(&dir, "w", 3);
+    std::fs::write(w.cas().object_path(&rs[1].key.payload.0), ticket(99)).unwrap();
+    assert_eq!(
+        journal::replay(&dir, true)
+            .unwrap()
+            .check()
+            .unwrap_err()
+            .code,
+        RefCode::Ref530
+    );
+    step(
+        "planted_invariant_violations_are_caught",
+        t,
+        &good,
+        &[RefCode::Ref531, RefCode::Ref530],
+    );
+}
+
+#[test]
+fn a_ledger_on_a_network_filesystem_is_refused() {
+    let t = Instant::now();
+    let mi = "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n30 22 0:40 / /mnt/share rw - nfs4 srv:/x rw\n";
+    let r510 = refused(
+        journal::qualify_mounts(Path::new("/mnt/share/ledger"), mi).unwrap_err(),
+        RefCode::Ref510,
+    );
+    assert!(r510.cause.contains("nfs4"), "{r510}");
+    journal::qualify_mounts(Path::new("/srv/ledger"), mi).unwrap();
+    // The test's own ledger directory (on Linux, read from the real mountinfo) is local and qualifies.
+    journal::qualify_filesystem(&fresh("qualify")).unwrap();
+    step(
+        "a_ledger_on_a_network_filesystem_is_refused",
+        t,
+        mi.as_bytes(),
+        &[RefCode::Ref510],
+    );
+}
+
+#[test]
+fn every_acknowledgement_follows_its_syncs_in_protocol_order() {
+    use fwaste_ledger::SyncEvent::*;
+    let t = Instant::now();
+    let dir = fresh("sync-order");
+    let mut w = writer(&dir, "w", 0);
+    w.record_syncs(true);
+    w.admit(&intent(occ(1), &ticket(1)), at(1)).unwrap();
+    let first = w.take_syncs();
+    assert_eq!(
+        first,
+        [PayloadFile, PayloadShardDir, ObjectsDir, CommitRecord]
+    );
+    // The same bytes under a new occurrence reuse the stored object, and sync it again before the commit names it.
+    w.admit(&intent(occ(2), &ticket(1)), at(2)).unwrap();
+    assert_eq!(w.take_syncs(), first);
+    // A retry of a committed effect touches nothing.
+    w.admit(&intent(occ(1), &ticket(1)), at(3)).unwrap();
+    assert!(w.take_syncs().is_empty());
+    // A crash after the record's write and before its sync: recovery syncs the journal before any retry hears
+    // "committed".
+    w.arm_fault(Fault::Crash(Stage::CommitWritten));
+    assert!(w.admit(&intent(occ(3), &ticket(3)), at(4)).is_err());
+    assert_eq!(w.take_syncs(), [PayloadFile, PayloadShardDir, ObjectsDir]);
+    drop(w);
+    let (w, rec) = Writer::open(&dir, "w", at(5), 3600).unwrap();
+    assert_eq!(rec.synced, [Recovery]);
+    let key = EffectKey {
+        occurrence: occ(3),
+        payload: fwaste_ledger::PayloadDigest::of(&ticket(3)),
+    };
+    assert!(w.committed(&key).is_some());
+    step(
+        "every_acknowledgement_follows_its_syncs_in_protocol_order",
+        t,
+        format!("{first:?}").as_bytes(),
+        &[],
+    );
+}
+
+#[test]
+fn torn_retention_and_hold_logs_are_cut_before_the_next_append() {
+    use fwaste_ledger::retention::{HOLD_LOG, RETENTION_LOG, Retention};
+    let t = Instant::now();
+    let dir = fresh("torn-logs");
+    let mut w = writer(&dir, "w", 0);
+    let rs: Vec<_> = (1..=3)
+        .map(|i| w.admit(&intent(occ(i), &ticket(i.into())), at(1)).unwrap())
+        .collect();
+    w.hold(&rs[0].key.payload.0, "audit", true, at(2)).unwrap();
+    drop(w);
+    // A crash mid-append left half a line in each log.
+    const TORN: &[u8] = br#"{"at":1800000003,"digest":"sha256:00"#;
+    let torn = |log: &str| {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(dir.join(log))
+            .unwrap();
+        std::io::Write::write_all(&mut f, TORN).unwrap();
+    };
+    torn(HOLD_LOG);
+    torn(RETENTION_LOG);
+    let (mut w, rec) = Writer::open(&dir, "w", at(3), 3600).unwrap();
+    assert_eq!(rec.truncated_log_bytes, 2 * TORN.len() as u64, "{rec:?}");
+    // The writer appends again, and every log still reads.
+    w.hold(&rs[1].key.payload.0, "audit", true, at(4)).unwrap();
+    w.expire(
+        &rs[2].key.payload.0,
+        "privacy-officer",
+        "consent withdrawn",
+        at(5),
+    )
+    .unwrap();
+    // A torn line written while the writer is open (a failed append) is cut before the next append too.
+    torn(HOLD_LOG);
+    w.hold(&rs[1].key.payload.0, "audit", false, at(6)).unwrap();
+    let r = Retention::load(&dir).unwrap();
+    assert!(r.is_held(&rs[0].key.payload.0) && !r.is_held(&rs[1].key.payload.0));
+    assert!(r.expired(&rs[2].key.payload.0).is_some());
+    journal::replay(&dir, true).unwrap().check().unwrap();
+    step(
+        "torn_retention_and_hold_logs_are_cut_before_the_next_append",
+        t,
+        &std::fs::read(dir.join(HOLD_LOG)).unwrap(),
+        &[],
+    );
+}
+
+#[test]
+fn readers_create_nothing_and_backups_need_an_empty_destination() {
+    let t = Instant::now();
+    let root = fresh("readers");
+    let missing = root.join("no-such-ledger");
+    let usage = |e: LedgerError| assert!(matches!(e, LedgerError::Usage(_)), "{e}");
+    usage(journal::replay(&missing, true).unwrap_err());
+    usage(journal::records(&missing).unwrap_err());
+    usage(
+        journal::status(
+            &missing,
+            &EffectKey {
+                occurrence: occ(1),
+                payload: fwaste_ledger::PayloadDigest::of(b"{}"),
+            },
+            &current("ops"),
+            at(0),
+        )
+        .unwrap_err(),
+    );
+    usage(journal::backup(&missing, &root.join("copy")).unwrap_err());
+    assert!(
+        !missing.exists(),
+        "a reader created the ledger it was asked to read"
+    );
+    assert!(!root.join("copy").exists());
+
+    let dir = root.join("ledger");
+    let mut w = writer(&dir, "w", 0);
+    w.admit(&intent(occ(1), &ticket(1)), at(1)).unwrap();
+    let full = root.join("full");
+    std::fs::create_dir_all(&full).unwrap();
+    std::fs::write(full.join("retention.jsonl"), b"").unwrap();
+    usage(journal::backup(&dir, &full).unwrap_err());
+    let b = journal::backup(&dir, &root.join("copy")).unwrap();
+    assert_eq!((b.entries, b.payloads_verified), (1, 1));
+    step(
+        "readers_create_nothing_and_backups_need_an_empty_destination",
+        t,
+        b"readers",
+        &[],
+    );
+}
+
+#[test]
+fn fencing_tokens_never_repeat_and_another_writers_append_is_refused() {
+    let t = Instant::now();
+    let dir = fresh("tokens");
+    let (mut w1, _) = Writer::open(&dir, "w1", at(0), 60).unwrap();
+    w1.admit(&intent(occ(1), &ticket(1)), at(1)).unwrap();
+    // An operator deletes the lease file to clear a stuck lease: the next writer still takes a token above every
+    // token the journal records, so w1 stays fenced out of commits and collection alike.
+    std::fs::remove_file(dir.join(journal::LEASE)).unwrap();
+    let (mut w2, _) = Writer::open(&dir, "w2", at(2), 60).unwrap();
+    assert_eq!((w1.token(), w2.token()), (1, 2));
+    refused(
+        w1.admit(&intent(occ(2), &ticket(2)), at(3)).unwrap_err(),
+        RefCode::Ref510,
+    );
+    refused(w1.gc().unwrap_err(), RefCode::Ref510);
+    // Something outside the lease appends to the journal: the holder refuses to commit or collect on top of it.
+    w2.admit(&intent(occ(3), &ticket(3)), at(4)).unwrap();
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join(JOURNAL))
+        .unwrap();
+    std::io::Write::write_all(&mut f, b"{}\n").unwrap();
+    let r510 = refused(
+        w2.admit(&intent(occ(4), &ticket(4)), at(5)).unwrap_err(),
+        RefCode::Ref510,
+    );
+    assert!(r510.cause.contains("another writer appended"), "{r510}");
+    refused(w2.gc().unwrap_err(), RefCode::Ref510);
+    step(
+        "fencing_tokens_never_repeat_and_another_writers_append_is_refused",
+        t,
+        r510.cause.as_bytes(),
+        &[RefCode::Ref510],
+    );
+}
+
+#[test]
+fn expired_bytes_and_changed_intents_are_refused_with_nothing_written() {
+    let t = Instant::now();
+    let dir = fresh("refusals");
+    let mut w = writer(&dir, "w", 0);
+    let r = w.admit(&intent(occ(1), &ticket(1)), at(1)).unwrap();
+    // The same occurrence and payload with a different cell is a different intent (FWASTE-REF-532).
+    let before = std::fs::read(dir.join(JOURNAL)).unwrap();
+    let p1 = ticket(1);
+    let moved = Intent {
+        cell: "cell-2",
+        ..intent(occ(1), &p1)
+    };
+    refused(w.admit(&moved, at(2)).unwrap_err(), RefCode::Ref532);
+    // Bytes expired under a retention authority cannot come back under a new occurrence (FWASTE-REF-511), and the
+    // CAS does not store them again. The original effect's retry still returns its receipt.
+    w.expire(
+        &r.key.payload.0,
+        "privacy-officer",
+        "consent withdrawn",
+        at(3),
+    )
+    .unwrap();
+    let r511 = refused(
+        w.admit(&intent(occ(2), &ticket(1)), at(4)).unwrap_err(),
+        RefCode::Ref511,
+    );
+    assert!(!w.cas().contains(&r.key.payload.0));
+    assert_eq!(w.admit(&intent(occ(1), &ticket(1)), at(5)).unwrap(), r);
+    assert_eq!(std::fs::read(dir.join(JOURNAL)).unwrap(), before);
+    step(
+        "expired_bytes_and_changed_intents_are_refused_with_nothing_written",
+        t,
+        r511.cause.as_bytes(),
+        &[RefCode::Ref532, RefCode::Ref511],
+    );
+}
