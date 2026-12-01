@@ -42,7 +42,9 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   vintages never reach an earlier cut.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
 >   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, recorded placement comparisons,
->   and a v3 fixed-charge billing screen with both discrepancy directions and dispute handling. Run the synthetic
+>   and a v3 fixed-charge billing screen with both discrepancy directions and dispute handling. Saved inspections
+>   carry source and evaluator fingerprints; `replay` recomputes their complete results under current authorization.
+>   Run the synthetic
 >   example in [`docs/field/operator-sample-contract.md`](docs/field/operator-sample-contract.md). This owner
 >   tool prepares the April sample work; production ingestion and the real-operator checkpoints remain open.
 >

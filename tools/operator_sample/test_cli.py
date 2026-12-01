@@ -261,7 +261,7 @@ class CliTests(unittest.TestCase):
         code, payload = self.run_cli("--help")
         self.assertEqual(code, 0)
         self.assertEqual(payload["status"], "help")
-        self.assertEqual(payload["commands"], ["verify", "inspect"])
+        self.assertEqual(payload["commands"], ["verify", "inspect", "replay"])
 
 
 class BillingCliTests(unittest.TestCase):
