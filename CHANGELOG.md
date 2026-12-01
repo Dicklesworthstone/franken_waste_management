@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture tooling, the BD-152 ask set filed upstream, the workspace and its first checks |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire` and `fwaste-core` |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -231,10 +231,51 @@ franken_accounting, and the workspace with its first checks.
   *(This check was written by a Codex pane that had been asked for a read-only review and committed instead. Its
   first version failed UA-FA-WM-03's reasoned "none" and passed its own positive control only by substituting an
   invented reference; both were corrected.)*
+- **The Rust workspace and its first checks** ([`Cargo.toml`](Cargo.toml), [`crates/`](crates/),
+  [`AGENTS.md`](AGENTS.md)). Cargo builds run only on remote workers through rch. `AGENTS.md` holds the build,
+  lint and test commands, and `xtask check-agents-md` runs them.
+  - **BD-010 `xtask check-allowlist`** (GATE-SCOPE-01) checks every manifest in the repository against
+    [`registries/scope.toml`](registries/scope.toml): crates, closures, dependencies, users, kinds and forbidden
+    packages, by milestone. The self-check once counted fixture crates under a worker's target directory as
+    strays. Build-output directories are now recognised by their `CACHEDIR.TAG` or `.rustc_info.json` marker, not
+    by name.
+  - **BD-010a `xtask check-agents-md`** runs the fenced `sh check` commands in `AGENTS.md` from a clean clone of
+    HEAD. Each runs in its own process group with a timeout and logs one ADR-VER-04 line.
+  - **BD-011 `fwaste-wire`**:
+    - the `FMT-ENV-1` envelope with its invariants (ok iff exit 0; exit 3 names its refusal; typed next actions);
+    - `NoClaimFlags`, whose eight flags serialize only as `false` and decode only from `false` (`compile_fail`
+      doctests show `true` cannot be written);
+    - exact quantities as `{amount, quantum, unit, basis}` decimal strings;
+    - a canonical JSON encoder and a strict decoder: sorted keys, no duplicates, NFC, no floats, integers within
+      ±(2^53 − 1).
+
+    The §44.4 example envelope is a hand-written golden.
+  - **BD-012 `fwaste-core`**:
+    - `CustodyMass` in µg over the admitted input quanta (0.1 lb, 1 kg, 0.001 st, 0.001 t). A finer literal is
+      refused (REF-126) or quantized with a typed `RoundingResidual`.
+    - State-indexed volumes and density claims (intervals, never constants).
+    - Explicit moisture, mass, energy, price and accounting bases.
+    - `Money(i128)`, `PvMoney` and `ObjectiveConvention`.
+    - Bitemporal `WasteTime` and the as-known-at read.
+    - Ten refusal codes (REF-100, -101, -103, -120, -123, -126, -141, -173, -179, -906) that cross the wire in
+      checked envelopes.
+
+    GATE-CORE-01's suite covers:
+    - KA-WST-01/02/03/66, computed in exact rationals and matched at the printed precision;
+    - 10⁶ random tickets that round-trip with zero residual, singly and in aggregate (1.9 s);
+    - INV-CORE-1..5 and INV-P13 as fixed-seed property tests, each oracle also shown a planted violation;
+    - a REF-906 golden envelope, written independently in Python.
+
+    REF-405 has no type in this crate to arise from. Fault injection does not apply to a crate without I/O.
+  - **Verified on a remote worker.** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+    and `cargo test --workspace` pass: 88 tests (fwaste-core 40, fwaste-wire 17, xtask 31). The first full run
+    caught a broken BD-011 test case. The escaped `"\u0041"` had been written as `"A"`, so the non-canonical case
+    was in fact canonical.
 
 ## Closed workstreams
 
-None yet: no bead is closed. The open workstreams are the work-package epics in
+BD-000 (`fw-94u.1`) is closed under the bootstrap route (above). No epic is closed. The open workstreams are the
+work-package epics in
 [`.beads/issues.jsonl`](.beads/issues.jsonl):
 
 | Epic | br id | Scope |

@@ -1,0 +1,4 @@
+# Main closure toolchain (ADR-SUB-02: stable; GATE-SUB-STABLE-01).
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]

@@ -1,0 +1,22 @@
+# Core types (BD-012; plan §8–§13): ids, units with exact custody mass, money, time. Depends only on fwaste-wire and
+# serde; proptest is a dev-dependency for the invariant property tests (ADR-SUB-01).
+
+[package]
+name = "fwaste-core"
+description = "FrankenWaste core types: typed ids, exact custody mass in micrograms, state-indexed volumes, explicit bases, Money(i128), PvMoney, bitemporal WasteTime"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+fwaste-wire = { path = "../fwaste-wire" }
+serde.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

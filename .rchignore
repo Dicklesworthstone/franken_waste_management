@@ -1,0 +1,23 @@
+# rch copies the working tree to build workers and does not read .gitignore.
+# Keep data, the local beads database and planning archives off the workers; keep in step with .gitignore.
+.beads/*.db
+.beads/*.db-*
+.beads/*.lock
+.mor/
+.ntm/
+.ee/
+.bv/
+.claude/
+.brenner_workspace/
+planning/
+data/
+mirror/
+cas/
+evidence/bootstrap/BD-000/warc/
+*.warc
+*.warc.gz
+*.zip
+*.xlsx
+*.pdf
+.env
+.env.*

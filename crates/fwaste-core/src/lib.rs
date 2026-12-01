@@ -1,0 +1,76 @@
+//! FrankenWaste core types (BD-012; plan §8–§13, §9 units, ADR-CORE-01..07, -11, -12).
+//!
+//! - [`ids`]: typed identifiers.
+//! - [`units`]: `CustodyMass` in µg over a declared input-resolution domain, state-indexed volumes, density
+//!   claims, explicit moisture, mass and energy bases.
+//! - [`money`]: `Money(i128)` micro-units with price and accounting bases, `PvMoney`, `ObjectiveConvention`.
+//! - [`time`]: `WasteTime` (bitemporal), year bases, the as-known-at read.
+//! - [`ratio`]: the exact rationals conversions use. [`refusal`]: the typed refusals the layers raise.
+//!
+//! Every quantity a decision could mix up carries its basis in its type. An operation that would cross a basis
+//! returns a [`Refusal`] (exit 3) with its next action, never a number. Exact values cross the wire as canonical
+//! decimal strings through `fwaste-wire`.
+
+pub mod ids;
+pub mod money;
+pub mod ratio;
+pub mod refusal;
+pub mod time;
+pub mod units;
+
+pub use ratio::{ArithError, Ratio, Rounding};
+pub use refusal::{RefCode, Refusal};
+
+use fwaste_wire::WireError;
+use std::fmt;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoreError {
+    /// A rule refused the operation (exit 3).
+    Refused(Refusal),
+    /// Exact arithmetic overflowed or divided by zero.
+    Arith(ArithError),
+    /// The input is malformed.
+    Invalid(String),
+}
+
+impl CoreError {
+    pub fn refusal(&self) -> Option<&Refusal> {
+        match self {
+            CoreError::Refused(r) => Some(r),
+            _ => None,
+        }
+    }
+}
+
+impl From<Refusal> for CoreError {
+    fn from(r: Refusal) -> CoreError {
+        CoreError::Refused(r)
+    }
+}
+
+impl From<ArithError> for CoreError {
+    fn from(e: ArithError) -> CoreError {
+        CoreError::Arith(e)
+    }
+}
+
+impl From<WireError> for CoreError {
+    fn from(e: WireError) -> CoreError {
+        CoreError::Invalid(e.to_string())
+    }
+}
+
+impl fmt::Display for CoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CoreError::Refused(r) => write!(f, "refused: {r}"),
+            CoreError::Arith(e) => write!(f, "{e}"),
+            CoreError::Invalid(s) => f.write_str(s),
+        }
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+pub type CoreResult<T> = Result<T, CoreError>;

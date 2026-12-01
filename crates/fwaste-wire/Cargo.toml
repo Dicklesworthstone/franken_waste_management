@@ -1,0 +1,19 @@
+# The wire leaf crate (BD-011; plan §9.3, §12, §44.4). Every closure may link it, so it depends only on the
+# serde family, sha2 and unicode-normalization, and never on another fwaste crate.
+
+[package]
+name = "fwaste-wire"
+description = "FrankenWaste wire formats: the FMT-ENV-1 envelope, false-only no-claim flags, exact decimal-string quantities and the canonical JSON codec"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,295 @@
+# Milestone-locked allowlists: crates, closures and dependencies (ADR-SCOPE-02, ADR-SCOPE-04, ADR-SUB-01..05;
+# plan §45.2, §46.2, §46.4). Checked by `cargo xtask check-allowlist` (BD-010, GATE-SCOPE-01).
+#
+# Change control (§0.5): a crate added to any workspace without a row here, or before its `from` milestone,
+# meets KILL-SCOPE-1's trigger. Remove it, or amend this file and the spine together.
+# Verbs are allowlisted per milestone in registries/verbs.toml (BD-030); the check refuses an exposed verb that is
+# not registered for the current milestone with FWASTE-REF-535.
+
+milestone = "M0"
+
+# Directories the stray-manifest scan skips (build output, test fixtures that are workspaces on purpose).
+ignore_paths = ["target", ".git", ".beads", "planning"]
+
+# ---------------------------------------------------------------- closures (ADR-SUB-02)
+# `may_link`: closures whose crates this closure's crates may depend on by path. Main links nothing outside itself:
+# ingest, mcp and oracle code never enters the main closure.
+
+[[closure]]
+name = "main"
+manifest = "Cargo.toml"
+from = "M0"
+may_link = []
+uncounted = ["xtask"]                              # "≤ 12 crates through M1, excluding xtask" (ADR-SCOPE-02)
+caps = [{ through = "M0", max = 7 }, { through = "M1", max = 12 }]
+
+[[closure]]
+name = "ingest"
+manifest = "ingest/Cargo.toml"
+from = "M0"
+may_link = ["main"]
+caps = [{ through = "M1", max = 2 }]
+
+[[closure]]
+name = "mcp"
+manifest = "mcp/Cargo.toml"
+from = "M2"
+may_link = ["main"]
+
+[[closure]]
+name = "oracle"                                    # dev-only; never a runtime dependency
+manifest = "oracle/Cargo.toml"
+from = "M0"
+may_link = ["main"]
+
+# ---------------------------------------------------------------- crates (atlas §46.2)
+
+[[crate]]
+name = "xtask"
+closure = "main"
+from = "M0"
+
+[[crate]]
+name = "fwaste-wire"
+closure = "main"
+from = "M0"
+
+[[crate]]
+name = "fwaste-core"
+closure = "main"
+from = "M0"
+
+[[crate]]
+name = "fwaste-ledger"
+closure = "main"
+from = "M0"
+
+[[crate]]
+name = "fwaste-runtime"
+closure = "main"
+from = "M0"
+
+[[crate]]
+name = "fwaste-sealer"
+closure = "main"
+from = "M0"
+
+[[crate]]
+name = "fwaste-verify"
+closure = "main"
+from = "M0"
+
+[[crate]]
+name = "fwaste-cli"
+closure = "main"
+from = "M0"
+
+[[crate]]
+name = "fwaste-mirror"
+closure = "ingest"
+from = "M0"
+
+[[crate]]
+name = "fwaste-ingest"
+closure = "ingest"
+from = "M0"
+
+[[crate]]
+name = "fwaste-stream"
+closure = "main"
+from = "M1"
+
+[[crate]]
+name = "fwaste-collect"
+closure = "main"
+from = "M1"
+
+[[crate]]
+name = "fwaste-disposal"
+closure = "main"
+from = "M1"
+
+[[crate]]
+name = "fwaste-gym"
+closure = "main"
+from = "M1"
+
+[[crate]]
+name = "fwaste-twin"
+closure = "main"
+from = "M2"
+
+[[crate]]
+name = "fwaste-market"
+closure = "main"
+from = "M2"
+
+[[crate]]
+name = "fwaste-recover"
+closure = "main"
+from = "M2"
+
+[[crate]]
+name = "fwaste-authz"
+closure = "main"
+from = "M2"
+
+[[crate]]
+name = "fwaste-field"
+closure = "main"
+from = "M2"
+
+[[crate]]
+name = "fwaste-decide"
+closure = "main"
+from = "M2"
+
+[[crate]]
+name = "fwaste-mcp"
+closure = "mcp"
+from = "M2"
+
+[[crate]]
+name = "fwaste-geo"
+closure = "ingest"
+from = "M2"
+
+[[crate]]
+name = "fwaste-tui"
+closure = "main"
+from = "M3"
+
+[[crate]]
+name = "fwaste-capital"
+closure = "main"
+from = "M3"
+
+[[crate]]
+name = "fwaste-remote"
+closure = "ingest"
+from = "M3"
+
+[[crate]]
+name = "fwaste-fa-bridge"
+closure = "main"
+from = "M4"
+
+[[crate]]
+name = "fwaste-acctpack"
+closure = "main"
+from = "M4"
+
+# ---------------------------------------------------------------- external dependencies
+# `users`: the only crates that may depend on it (absent = any crate in the listed closures).
+# `kinds`: allowed dependency kinds (absent = normal, build and dev). `version`: the exact requirement string.
+# A new row also needs its qualification row in franken-stack.lock (ADR-SUB-06; BD-009).
+
+[[dependency]]
+name = "asupersync"
+class = "runtime"
+closures = ["main"]
+from = "M0"
+version = "=0.7.0"
+users = ["fwaste-runtime"]                         # sole asupersync owner (§46.2; ADR-SUB-04)
+
+[[dependency]]
+name = "fsqlite"
+class = "runtime"
+closures = ["ingest"]
+from = "M0"
+version = "=0.5.1"
+users = ["fwaste-mirror", "fwaste-ingest"]
+
+[[dependency]]
+name = "fastmcp"
+class = "runtime"
+closures = ["mcp"]
+from = "M2"
+version = "=0.14.0"
+users = ["fwaste-mcp"]
+
+[[dependency]]
+name = "ftui*"                                     # frankentui 0.11.1
+class = "runtime"
+closures = ["main"]
+from = "M3"
+users = ["fwaste-tui"]
+
+[[dependency]]
+name = "serde"
+closures = ["main", "ingest", "mcp", "oracle"]
+from = "M0"
+
+[[dependency]]
+name = "serde_json"
+closures = ["main", "ingest", "mcp", "oracle"]
+from = "M0"
+
+[[dependency]]
+name = "unicode-normalization"                     # NFC check for canonical wire strings (fwaste-wire; ADR-CORE-11)
+closures = ["main", "ingest", "mcp", "oracle"]
+from = "M0"
+
+[[dependency]]
+name = "sha2"                                      # SHA-256 for CAS addresses and manifests
+closures = ["main", "ingest", "oracle"]
+from = "M0"
+
+[[dependency]]
+name = "toml"                                      # registry compiler and allowlists (xtask only)
+closures = ["main"]
+from = "M0"
+users = ["xtask"]
+
+[[dependency]]
+name = "proptest"
+class = "test"
+closures = ["main", "ingest", "oracle"]
+from = "M0"
+kinds = ["dev"]
+
+[[dependency]]
+name = "highs"                                     # HiGHS LP/MIP reference (ADR-SUB-01 Oracle row)
+class = "oracle"
+closures = ["main", "oracle"]
+from = "M0"
+kinds = ["dev"]
+
+[[dependency]]
+name = "fsci-*"
+class = "oracle"
+closures = ["main", "oracle"]
+from = "M0"
+kinds = ["dev"]
+
+# ---------------------------------------------------------------- never linked (ADR-SUB-05), anywhere in a closure
+
+[[forbidden]]
+name = "fs-*"
+closures = ["*"]
+reason = "FrankenSim is never linked in v1 (ADR-SUB-05)"
+next = "cross the data boundary: author wastedb as matdb TSV (§47) or run `xtask matdb-pack` as a Worker"
+
+[[forbidden]]
+name = "frankensim*"
+closures = ["*"]
+reason = "FrankenSim is never linked in v1 (ADR-SUB-05)"
+next = "cross the data boundary: author wastedb as matdb TSV (§47) or run `xtask matdb-pack` as a Worker"
+
+[[forbidden]]
+name = "fa"
+closures = ["*"]
+reason = "franken_accounting is never linked in v1 (ADR-SUB-05)"
+next = "call the pinned `fa --json` binary as a Worker through fwaste-runtime (§49)"
+
+[[forbidden]]
+name = "fa-*"
+closures = ["*"]
+reason = "franken_accounting is never linked in v1 (ADR-SUB-05)"
+next = "call the pinned `fa --json` binary as a Worker through fwaste-runtime (§49)"
+
+[[forbidden]]
+name = "fsqlite*"
+closures = ["main", "mcp", "oracle"]
+reason = "fsqlite lives only in the isolated ingest closure (ADR-SUB-02)"
+next = "read ingest output through its exported snapshots, never by linking fsqlite"

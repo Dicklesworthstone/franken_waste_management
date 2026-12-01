@@ -6,11 +6,19 @@ from free public data, and a gym in which AI agents run a waste company end to e
 [franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and adds waste materials to
 [FrankenSim](https://github.com/Dicklesworthstone/frankensim)'s materials database.
 
-> **Status: plan complete, implementation not started.** The repository holds the design plan (v1.2, about
-> 10,200 lines), the evidence it rests on, the full review record and a bead graph of 177 tasks. There is no code
-> yet. Work starts from `br ready`: BD-000 (the day-1 web-archive capture of at-risk public data), BD-010 (the
-> milestone allowlists), BD-136a (the operator-data feasibility request) and BD-152 (the upstream ask set for
-> franken_accounting).
+> **Status: implementation started (M0).** The repository holds the design plan (v1.2, about 10,200 lines), the
+> evidence it rests on, the full review record and a bead graph of 177 tasks. Implementation began on 2026-12-01:
+> - **BD-000** (the day-1 web-archive capture of at-risk public data) is captured, verified and anchored with RFC 3161
+>   timestamps ([`evidence/bootstrap/BD-000/`](evidence/bootstrap/BD-000/)).
+> - The ask set for franken_accounting (**BD-152**) is filed as
+>   [franken_accounting#19](https://github.com/Dicklesworthstone/franken_accounting/issues/19).
+> - The Rust workspace has `xtask check-allowlist` (**BD-010**), `xtask check-agents-md` (**BD-010a**),
+>   `fwaste-wire` (**BD-011**: the `FMT-ENV-1` envelope, false-only no-claim flags, exact decimal strings and the
+>   canonical JSON codec) and `fwaste-core` (**BD-012**: exact custody mass in micrograms over the admitted input
+>   quanta, state-indexed volumes, explicit moisture, energy, price and accounting bases, `PvMoney`, bitemporal
+>   time, and the typed refusals that stop a basis from being crossed).
+>
+> Agents start from [`AGENTS.md`](AGENTS.md) and `br ready`.
 
 ## Why waste
 
@@ -71,6 +79,13 @@ prerequisites.
 ## Repository layout
 
 ```
+AGENTS.md                                            rules and commands for implementation agents
+Cargo.toml, crates/                                  the main Rust workspace: xtask, fwaste-wire, fwaste-core (more M0 crates follow)
+registries/scope.toml                                crate and dependency allowlist per milestone (GATE-SCOPE-01)
+tests/e2e/                                           end-to-end scripts; bootstrap.sh writes evidence/bootstrap/BD-xxx/
+evidence/bootstrap/                                  bootstrap closure bundles (ADR-VER-05)
+tools/week1_capture/                                 the BD-000 day-1 capture: inventory, wget --warc, WARC-only report, anchoring
+docs/upstream/, docs/field/                          upstream ask filings; owner drafts for field-data requests
 COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md   the plan (assembled from planning/plan_parts; do not hand-edit)
 MOR_CASE.md                                          neutral evidence case file (E### rows; Appendix J)
 MOR_CLAIMS.jsonl                                     audited claims from the modes-of-reasoning run (Appendix C)
