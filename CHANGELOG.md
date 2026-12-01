@@ -1,0 +1,208 @@
+# Changelog
+
+This file records the history of FrankenWaste for agents and people who need to know what exists, when it landed,
+why it changed and where the evidence lives.
+
+## Scope and method
+
+- **Scope window:** from the owner's deep-research prompt (2026-11-25) to the first public commit (2026-11-30).
+- **Sources, in order of trust:**
+  1. the plan's own change log and method table, plan §0.2 and §0.5
+     ([`COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md`](COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md));
+  2. the review files in [`planning/reviews/`](planning/reviews/) and the Brenner record in
+     [`planning/brenner/`](planning/brenner/);
+  3. the bead graph in [`.beads/issues.jsonl`](.beads/issues.jsonl);
+  4. file modification times of the planning artifacts, in US Eastern time (EST). The bead-review files carry the
+     UTC date, 2026-12-01, because they were written after 19:00 EST.
+- **No git history before the first commit.** The whole planning record was imported in one commit
+  ([`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590)),
+  so each entry cites the artifact that carries the change, not a commit.
+- **No tags or GitHub Releases exist.** There is no code yet, so there are no software versions. The version
+  numbers below are versions of the plan document.
+
+## Version Timeline
+
+| Version | Date | Kind | Summary |
+|---|---|---|---|
+| Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
+| Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
+| Plan v1.2 | 2026-11-30 | plan document version (no tag) | External deep review integrated in place; every item dispositioned in Appendix L; Part IX added |
+| Plan v1.1 | 2026-11-30 | plan document version (no tag) | Fresh-eyes reviews R-A and R-B integrated |
+| Plan v1.0 | 2026-11-30 | plan document version (no tag) | First complete plan |
+| Spine v0.2 | 2026-11-30 | plan skeleton (frozen) | [`planning/PLAN_SPINE.md`](planning/PLAN_SPINE.md); the parts were written against it |
+
+## Planning timeline
+
+| When (EST) | Phase | Artifact |
+|---|---|---|
+| 2026-11-25 13:53 | Owner intent and the research prompt | [`deep_research_prompt.md`](deep_research_prompt.md) |
+| 2026-11-25 23:33 | Deep-research report (an input, not verified fact) | [`deep-research-results-chatgpt.md`](deep-research-results-chatgpt.md) |
+| 2026-11-30 15:59–16:30 | Research memos R1–R3 | [`planning/research/`](planning/research/) |
+| 2026-11-30 16:40 | Brenner question of record | [`planning/brenner/intake/question_of_record.md`](planning/brenner/intake/question_of_record.md) |
+| 2026-11-30 17:03–17:23 | Brenner passes B1–B4, evidence case file, Codex cross-exam X1 | [`planning/brenner/analyses/`](planning/brenner/analyses/), [`MOR_CASE.md`](MOR_CASE.md) |
+| 2026-11-30 17:34–17:46 | MOR claims audited; idea wizard; lead adjudication ADJ-01..28; MOR report | [`MOR_CLAIMS.jsonl`](MOR_CLAIMS.jsonl), [`planning/idea_wizard/IW_30_5_15.md`](planning/idea_wizard/IW_30_5_15.md), [`ADJ_lead.md`](planning/brenner/analyses/ADJ_lead.md) |
+| 2026-11-30 17:38 | Plan spine v0.2 | [`planning/PLAN_SPINE.md`](planning/PLAN_SPINE.md) |
+| 2026-11-30 18:39 | Fresh-eyes reviews R-A (Parts 0–IV) and R-B (Parts V–VIII); plan v1.1 | [`planning/reviews/R-A_domain_parts_0_IV.md`](planning/reviews/R-A_domain_parts_0_IV.md), [`R-B_build_parts_V_VIII.md`](planning/reviews/R-B_build_parts_V_VIII.md) |
+| 2026-11-30 20:06 | External deep review EXT-1; plan v1.2 | [`planning/reviews/EXT-1_deep_review_2026-11-30.md`](planning/reviews/EXT-1_deep_review_2026-11-30.md) |
+| 2026-11-30 20:50 | Bead compiler and first bead load | [`planning/beads_gen/`](planning/beads_gen/) |
+| 2026-11-30 21:41–22:48 | Four Codex bead-review rounds and their fixes | [`planning/reviews/BEADS_REVIEW_*`](planning/reviews/) |
+| 2026-11-30 23:44 | Portable tooling paths, the plan's change-log entry for the bead review, first public commit | [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) |
+
+## Research corpus
+
+Three memos establish what FrankenWaste can reuse and which public data exists.
+
+**Delivered capability**
+- R1: FrankenSim's materials database and what waste materials it needs.
+- R2: franken_accounting as the book of record for a waste company (landfill closure liabilities, GASB 18, ASU
+  2026-02).
+- R3: free US and Canadian landfill data: GHGRP, LMOP, FRS, ECHO, and state files from CA SWIS, TX TCEQ, OH, PA,
+  NC, NJ and WA.
+
+## Evidence case file and modes-of-reasoning analysis
+
+A neutral case file came first, then two targeted passes and an independent audit (run `20261130T2200Z`).
+
+**Delivered capability**
+- [`MOR_CASE.md`](MOR_CASE.md): `E###` evidence rows that the plan cites as Appendix J.
+- [`MOR_CLAIMS.jsonl`](MOR_CLAIMS.jsonl): audited claims that the plan cites as Appendix C.
+- Pass P01 (value levers) and pass P02 (a twin bench on Texas and California data). Both are reproducible from
+  the scripts and public-data extracts in [`.mor/run-20261130T2200Z/repro/`](.mor/run-20261130T2200Z/repro/).
+
+## Brenner hypothesis session and idea wizard
+
+**Delivered capability**
+- Four domain passes: B1 (material, airspace and physics); B2 (collection, fleet, transfer, MRF and scrap); B3
+  (markets, money and capital); B4 (twin, gym, agency and the wedge).
+- One cross-family cross-examination (X1, Codex) and 28 lead adjudication rulings (ADJ-01..28). On a conflict the
+  rulings govern.
+- The idea wizard winnowed 30 ideas to 5, then expanded to 15 (IW-nn). Each idea maps to a section, a bead and a
+  gate.
+
+## The plan
+
+The plan is assembled from [`planning/plan_parts/`](planning/plan_parts/) by
+[`planning/plan_tools/assemble.py`](planning/plan_tools/assemble.py) and runs to about 10,200 lines.
+
+**Plan v1.0.** Parts I–VIII and the appendices: the thesis, the epistemic core, the waste enterprise end to end,
+the national twin, the gym and agent surface, the substrate and data, verification and kills, and the milestones
+and beads.
+
+**Plan v1.1 (fresh-eyes reviews integrated)**
+- The score uses unlevered cash, with net debt, working capital and construction capex in the stock.
+- The worked example E124 uses short tons throughout, with one airspace-value basis and revised known answers.
+- The gym gains the `verbplan-v1` policy format, sealer-drawn seeds and Δ-only held-out receipts.
+- The build gains the BD-000 day-1 WARC capture, 12 more beads and an M1.5 checkpoint.
+
+**Plan v1.2 (external deep review integrated; Appendix L dispositions every item)**
+- Objective: an `ObjectiveConvention` with one valuation date. Enterprise and equity charters are never mixed
+  (v1.1's score counted operating cash twice).
+- Gym: value-error certification, the exact-oracle family OR-WST-01..08, absorbing endpoints by level and
+  state-conditioned bridges.
+- Decisions: a `ShadowPriceVector`, NetEVSI over nonanticipative policies, and declared criteria for
+  `Indeterminate`.
+- Physics: open-system wet-mass and carbon balances, and a model-conditioned L0.
+- Build: `fwaste-gaterun` separate from the std-only `fwaste-verify`, and four gate classes (ADR-VER-08).
+- Ambition: Part IX adds journeys X01–X12 and further extensions, each with a first slice, a gate and beads.
+
+**Bead-review amendments (still v1.2)**
+- §55.3 makes a gate's milestone a deadline, not a start date.
+- ADR-VER-05 gains the bootstrap route and the Records route.
+- ADR-VER-04 gains the rule that scripts signal only processes they started.
+- 35 dependency edges were added.
+- Mixed-stage beads were split (BD-006b, BD-045b, BD-103b, BD-119b), and BD-010a and BD-099b (`wasm-v1`) were added.
+- GATE-TWIN-03 and GATE-GYM-04 were each given one register row per arm.
+- KA-WST-05 rev 4 was added.
+
+## Review rounds
+
+| Round | Scope | Artifact |
+|---|---|---|
+| R-A | Domain soundness, Parts 0–IV; arithmetic recomputed | [`planning/reviews/R-A_domain_parts_0_IV.md`](planning/reviews/R-A_domain_parts_0_IV.md) |
+| R-B | Buildability, verification and ergonomics, Parts V–VIII | [`planning/reviews/R-B_build_parts_V_VIII.md`](planning/reviews/R-B_build_parts_V_VIII.md) |
+| EXT-1 | External deep review of economics, operations, architecture and pins (R01–R11, X01–X12, E01–E39, P01–P31, A01–A25) | [`planning/reviews/EXT-1_deep_review_2026-11-30.md`](planning/reviews/EXT-1_deep_review_2026-11-30.md) |
+| Beads, cod | Codex review of 31 sampled beads, then a recheck | [`BEADS_REVIEW_cod_2026-12-01.md`](planning/reviews/BEADS_REVIEW_cod_2026-12-01.md), [`…_recheck.md`](planning/reviews/BEADS_REVIEW_cod_2026-12-01_recheck.md) |
+| Beads, cod2 | Self-containment review of 14 sampled beads, then a recheck | [`BEADS_REVIEW_cod2_2026-12-01.md`](planning/reviews/BEADS_REVIEW_cod2_2026-12-01.md), [`…_recheck_2026-12-01.md`](planning/reviews/BEADS_REVIEW_cod2_recheck_2026-12-01.md) |
+
+## Bead graph
+
+The beads are compiled from the plan, never written by hand. [`planning/beads_gen/gen.py`](planning/beads_gen/gen.py)
+reads the §57 bead tables and the definitions they cite, and writes one self-contained body per bead to
+[`planning/beads_gen/desc/`](planning/beads_gen/desc/). [`sync.py`](planning/beads_gen/sync.py) pushes the bodies
+and dependencies into br.
+
+**Delivered capability**
+- 177 task beads, 19 work-package epics (WP-01..WP-19) and 6 milestone beads (M0, M1, M1.5, M2, M3, M4). The graph
+  has 533 blocking edges and no cycles (`br dep cycles`, `bv --robot-insights`).
+- Each bead quotes verbatim what an engineer needs: its deliverable, closing evidence, closing gates by arm and
+  class, governing decisions, invariants, refusal codes, kills, known answers, Appendix D math, Appendix J
+  evidence rows and home-section design text. It also lists its tests.
+- [`coverage.py`](planning/beads_gen/coverage.py) fails if any ADR, invariant, kill, gate, planted exploit,
+  oracle, refusal code or OPEN item reaches no bead. It also fails if any implementation subsection is less than
+  half present across the beads.
+- Estimates come from the §56.1a staff-week allocations (152 staff-weeks).
+
+**Fixes from the bead reviews** (the compiler changes are recorded in `planning/beads_gen/patchNN.py`)
+- Gate arms: per-arm register rows, so stage-split beads close only their own arm. Gate deadlines are pulled
+  forward correctly in the milestone beads.
+- Bootstrap: beads that build the verifier and gate runner close on hash-addressed evidence bundles. Their kill
+  drills move to GATE-KILL-01's suite.
+- Tests: known-answer tests honour stated tolerances, typed verdicts and display rounding. Each closing gate gets
+  its own e2e suite.
+- Truncation: a Rust `#[derive]` line had been read as a heading, and definitions were cut off at embedded tables.
+  Both had silently dropped plan text.
+
+## Closed workstreams
+
+None yet: no bead is closed. The open workstreams are the work-package epics in
+[`.beads/issues.jsonl`](.beads/issues.jsonl):
+
+| Epic | br id | Scope |
+|---|---|---|
+| WP-01 | `fw-ddb` | Spine: wire, core, ledger, runtime |
+| WP-02 | `fw-zjh` | Sealer, verifier, KA register |
+| WP-03 | `fw-rew` | Agent surface |
+| WP-04 | `fw-94u` | Mirror and ingest |
+| WP-05 | `fw-2an` | Twin cards TX/CA and F3 |
+| WP-06 | `fw-78b` | Stream and custody |
+| WP-07 | `fw-icm` | Collection: accounts to labour |
+| WP-08 | `fw-4pa` | Disposal: cells to obligations |
+| WP-09 | `fw-xzi` | Transfer, MRF, scrap, organics |
+| WP-10 | `fw-kbq` | Gym |
+| WP-11 | `fw-jjw` | Agency and decisions |
+| WP-12 | `fw-05n` | Markets, wall, municipal |
+| WP-13 | `fw-v91` | FrankenSim and wastedb |
+| WP-14 | `fw-fjk` | Field connectors and Shadow |
+| WP-15 | `fw-b2k` | National twin, Canada, remote |
+| WP-16 | `fw-zde` | Capital and cockpit |
+| WP-17 | `fw-had` | Accounting fold and FA bridge |
+| WP-18 | `fw-h0p` | Operator-data feasibility: consent, consented sample, JoinReport |
+| WP-19 | `fw-xp2` | Part IX first slices |
+
+## Open owner decisions
+
+- BD-087 (GATE-CLOSE-01) and BD-122 (GATE-WALL-01) must pass by M1 under the §55.3 deadline rule, although their
+  register milestone is M1.5.
+- GATE-TWIN-03's M2 scoring arm is a `review` entry and never blocks a milestone.
+- BD-099b (`wasm-v1`) shares WP-10's existing M2 staff-weeks.
+- Three allocations do not match the schedule:
+  - WP-03 has no M1–M1.5 time for BD-034 and BD-035;
+  - WP-11 has 2 staff-weeks at M2 but nothing due after M1.5;
+  - WP-15 has 2 staff-weeks at M3 but nothing due at M3.
+
+## Representative commits
+
+- [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590)
+  Import FrankenWaste plan v1.2, evidence record, reviews and bead graph.
+
+## Notes for agents
+
+- **Start here:** [`README.md`](README.md), then plan §0.1, then `br ready --json`. The first ready beads are
+  BD-000 (day-1 capture), BD-010 (allowlists), BD-136a (operator-data consent request) and BD-152 (the
+  franken_accounting ask set).
+- **The plan governs and is assembled.** Edit `planning/plan_parts/`, rebuild it with
+  `planning/plan_tools/assemble.py`, then recompile the beads with `gen.py`, `coverage.py` and `sync.py`. Never
+  hand-edit a bead: the next sync overwrites it.
+- **Do not rerun** `planning/plan_tools/editNN.py` or `planning/beads_gen/patchNN.py`. They were one-time edits
+  and their assertions fail on the current files.
+- **Known answers are immutable** (ADR-VER-06). A correction is a new revision, for example KA-WST-05 rev 4.
