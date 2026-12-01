@@ -1,0 +1,6 @@
+id,account_id,agreement_id,rate,dispute_state
+C-under,account-under,agreement-under,20,undisputed
+C-over,account-over,agreement-over,20,undisputed
+C-disputed,account-disputed,agreement-disputed,25,disputed
+C-no-invoice,account-no-invoice,agreement-no-invoice,12,undisputed
+C-no-service,account-no-service,agreement-no-service,8,undisputed

@@ -1,0 +1,7 @@
+id,account_id,agreement_id,invoice_id,line_kind,amount
+I-under,account-under,agreement-under,INV-under,service,40
+I-over,account-over,agreement-over,INV-over,service,70
+I-credit,account-over,agreement-over,INV-over,credit,-10
+I-refund,account-over,agreement-over,INV-over,refund,-5
+I-disputed,account-disputed,agreement-disputed,INV-disputed,service,120
+I-no-service,account-no-service,agreement-no-service,INV-no-service,service,8

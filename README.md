@@ -32,7 +32,8 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   GATE-LEDGER-01's Rust and JavaScript legs pass, including a 10⁶-entry journal that replays bitwise. The MCP and
 >   verifier legs wait for BD-030 and BD-021; `fwaste-gaterun` reruns the gate once BD-028 and BD-021 close.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
->   correction-aware ticket and invoice totals plus an honest many-to-many `JoinReport`. Run the synthetic
+>   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, recorded placement comparisons,
+>   and a v3 fixed-charge billing screen with both discrepancy directions and dispute handling. Run the synthetic
 >   example in [`docs/field/operator-sample-contract.md`](docs/field/operator-sample-contract.md). This owner
 >   tool prepares the April sample work; production ingestion and the real-operator checkpoints remain open.
 >

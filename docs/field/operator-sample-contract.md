@@ -84,8 +84,9 @@ python3 -I tools/operator_sample/inspect_sample.py inspect \
 declared headers and mapping. Its output contains inventory metadata, not source
 rows. `inspect` also projects the correction history at the requested knowledge
 cut, computes exact ticket and signed invoice totals at native record grain, and
-reports relationship coverage, multiplicity, ambiguity, control residuals and
-ticket-to-placement recorded-amount comparisons.
+reports relationship coverage, multiplicity, ambiguity, control residuals,
+ticket-to-placement recorded-amount comparisons and fixed-charge billing
+comparisons when the package supplies reviewed clauses and service evidence.
 The analysis appears under the envelope's `report` member.
 
 Each command emits one JSON object on stdout, including errors and `--help`.
@@ -138,20 +139,23 @@ total data rows, 128 columns, 4,096 characters per cell, a 1 MiB manifest and a
 64 KiB authorization. Larger exports require an explicitly redesigned supported
 profile, not bypassing these limits.
 
-## Manifest schema: v1 and v2
+## Manifest schema: v1, v2 and v3
 
 Use `fwaste-operator-sample-v1` for immutable relationship observations, or
 `fwaste-operator-sample-v2` when the source supplies corrections or retractions
 of those relationships. Both profiles use the same entity, package and grant
 rules. V2 additionally requires relationship revision and status fields; it does
 not infer missing history from a current export. Existing v1 packages remain
-valid without modification.
+valid without modification. Use `fwaste-operator-sample-v3` to add structured
+fixed-charge clauses and service agreement references for the billing screen.
+V3 retains v2 relationship history and adds no write capability. Changing the
+profile requires a newly reviewed grant bound to the new manifest bytes.
 
 Required top-level keys:
 
 | Key | Meaning |
 |---|---|
-| `format` | `fwaste-operator-sample-v1` or `fwaste-operator-sample-v2`. |
+| `format` | `fwaste-operator-sample-v1`, `fwaste-operator-sample-v2` or `fwaste-operator-sample-v3`. |
 | `sample_id`, `tenant_id` | Stable non-personal scope tokens. |
 | `provenance` | `operator` or `synthetic`. This is a declaration, not authenticated provenance. |
 | `period_start`, `period_end` | Event/service period, start inclusive and end exclusive. |
@@ -168,7 +172,7 @@ digits, underscore, period, colon and hyphen, starting with a letter or digit.
 
 Each `files` entry requires `dataset_id`, `kind`, `source_system`, `path`,
 `sha256`, `rows` and `columns`. `kind` is `tickets`, `stops`, `invoices`,
-`placements` or `links`. The optional keys are `defaults`, `ignored_columns`
+`placements` or `links`; v3 also permits `clauses`. The optional keys are `defaults`, `ignored_columns`
 and `value_maps`.
 
 - `columns` maps **canonical field to native CSV header**, for example
@@ -207,10 +211,14 @@ equal amounts or row order.
 | `invoices` | `account_id`, `invoice_id`, `line_kind`, `amount`, `currency`, `billed_quantity`, `billed_unit`, `unit_rate`, `price_basis`, `agreement_id`, `service_start`, `service_end` |
 | `placements` | `ticket_id`, `cell_id`, `zone_id`, `lift_id`, `role`, `mass`, `unit`, `resolution`, `mass_basis`, `measurement_kind` |
 
+V3 additionally permits `agreement_id` on stops and the `clauses` fields described
+under fixed-charge billing below. V1 and v2 reject these additions.
+
 These field lists define what v1 can map. Presence in the list does not mean the
 tool validates every domain-specific meaning or implements the corresponding
 decision. Account/agreement reference exports and payment evidence remain
-separate private evidence; v1 calculates invoice-line totals only.
+separate private evidence; v1 calculates invoice-line totals only. V3 can evaluate
+the narrow structured fixed-charge profile below.
 
 ### Ticket quantities
 
@@ -285,7 +293,7 @@ Direct and attested links are reported separately; inferred pairs remain
 candidates. A candidate-set label or confidence string is not calibrated
 probability. Native one-to-many and many-to-many relations are valid.
 
-V1 links are immutable evidence observations and reject history fields. V2 link
+V1 links are immutable evidence observations and reject history fields. V2 and v3 link
 rows additionally require `revision` and `status` (`active` or `void`) and permit
 `supersedes`, which names the preceding revision of the same link ID in the same
 source dataset. The endpoint, relation kind and evidence method can be corrected
@@ -304,7 +312,7 @@ redeliveries count once. A void does not require its historical endpoint to rema
 present. Missing `known_at` still uses extraction time, so it cannot manufacture
 earlier relationship knowledge.
 
-All v2 relationship history rows are included in the physical `rows` count and
+All v2/v3 relationship history rows are included in the physical `rows` count and
 file digest. Changing the profile, history or mapping requires a newly reviewed
 manifest-bound grant. The report includes `sample_format` and a tool version so
 its relationship semantics are explicit.
@@ -391,6 +399,129 @@ references per side of a component. Full component counts, unmatched counts and
 status histograms remain available when detail is truncated. Component identities
 are hashes; native record identifiers are not echoed in these diagnostics.
 
+## Fixed-charge billing comparison (v3)
+
+The report's `billing_comparison` implements a source-supported fixed-charge
+screen for BD-070 / BD-071 / BD-136. Its consumer is the operator reviewing which
+recorded charge discrepancies merit investigation. It evaluates supplied
+structured terms; it does not extract clauses from PDFs or determine a legal
+entitlement. A fixed $20 pull charge evaluates without an index. Indexed,
+own-cost, minimum, tiered and other clause kinds remain unsupported.
+
+### Clause records and service evidence
+
+A `clauses` CSV uses the common versioned entity fields and requires mappings or
+explicit defaults for every field in this table. References to the actual
+reviewed terms remain private source evidence.
+
+| Field | Meaning |
+|---|---|
+| `scope_role` | Exactly `support`. Clauses are reference evidence and may predate the sampled month. |
+| `event_at`, `effective_to` | Effective interval, start inclusive and end exclusive; both have explicit time offsets. |
+| `account_id`, `agreement_id` | The account and agreement to which this charge applies. |
+| `rule_edition` | Explicit edition of the supplied structured rule. |
+| `clause_kind` | The implemented calculation is `fixed_unit`. |
+| `service_kind`, `service_unit` | Required kind and measure of the actual service. Units are `Lift`, `Pull`, `LooseCy` or `ContainerDay`. |
+| `rate`, `currency`, `price_basis` | Nonnegative decimal rate per service unit, uppercase three-letter currency, and `Contracted`. |
+| `line_kind` | The charge component: `base`, `service`, `volume`, `surcharge`, `tax` or `other`. Components remain separate. |
+| `dispute_state` | `undisputed` or `disputed`; an unknown or missing state cannot authorize a counted candidate. |
+
+Every clause still has `id`, `revision` and `status`, and may have `known_at` and
+`supersedes`. Revision means correction of that occurrence. A new rate covering a
+different effective interval needs its own clause occurrence; do not erase a
+historical rate by overwriting its effective interval. Missing knowledge times
+still use extraction time. Future corrections and dispute resolutions cannot
+change a report at an earlier evidence cut.
+
+Actual primary stop records need `planned_or_actual: "actual"`, `account_id`,
+`agreement_id`, `service_kind`, `service_unit` and nonnegative `service_quantity`.
+The account, agreement, kind and unit must match the linked clause, and the
+service event must lie inside its effective interval. Lift, pull and
+container-day quantities are whole numbers; loose cubic yards may be decimal.
+There is no conversion between these service measures or from service measures
+to mass. Planned or supporting services do not become actual billable quantities.
+An unresolved service exception or a service event later than the evidence cut
+also blocks the comparison; a missing pickup is not silently priced as completed.
+
+Each service amount is calculated as exact quantity × rate. The result must be
+representable in currency micro-units within the checked range. The tool does not
+round to a currency's minor unit or infer a contractual rounding policy.
+
+### Explicit assignment and comparison population
+
+Declare `service_clause` joins from stops to clauses and `invoice_clause` joins
+from invoices to clauses. Supply direct or attested links for those declarations.
+Equal account identifiers, an invoice's `unit_rate`, and existing service/invoice
+membership do not create a clause assignment.
+
+This profile admits at most one clause per service occurrence and invoice-line
+occurrence. It cannot allocate one aggregated invoice amount across clauses or
+interpret multiple clause links as additive fees. Inferred candidates,
+conflicting assignment histories, unresolved endpoints and multiple assignments
+block the affected comparisons. Duplicate observed evidence still counts the
+native service or invoice once. Corrected assignments use the same knowledge-cut
+rules as all other v3 relationships.
+
+Invoice lines must be active primary rows with qualified signed amounts. Account,
+agreement, currency and contracted price basis must match the clause. Ordinary
+charge lines must match its `line_kind`; explicitly linked credits and refunds
+are netted as separate nonpositive occurrences. They do not disappear because
+their amounts are negative.
+
+For this initial monthly profile, each contributing invoice line's
+`service_start` and `service_end` must equal the manifest period. This prevents a
+prior-period credit or a differently scoped invoice from creating a false
+comparison. The full period must have ended by the evidence cut; otherwise a
+partial month of actual services cannot be compared with a full-month invoice.
+The native event-period rules still apply: supporting or
+out-of-period invoice records do not enter a numeric comparison. Other billing
+windows, invoicing lags and partial-period allocation require a wider reviewed
+profile; this tool reports the limitation instead of moving source dates.
+
+An unassigned primary observation that could contribute to a clause's account,
+agreement and charge scope blocks that comparison. This is a completeness guard:
+matching identifiers do not assign the record or allocate its quantity. An
+unmatched charge therefore cannot disappear while its remaining linked credits
+are treated as the whole invoice population. Visible quarantined histories and
+records assigned to an incompatible account or agreement also keep their
+potential source scope incomplete. Future histories never block an earlier cut.
+
+### Results and their limits
+
+Each visible clause produces a bounded case with source row references,
+`expected_amount`, `net_billed_amount`, `difference`, missing-evidence counts and
+blockers. `difference` is net billed minus calculated expected amount. An absent
+side stays `null`; an explicit observed zero stays zero. Known partial amounts
+are separately identified and do not establish a complete comparison.
+
+| Status | Meaning |
+|---|---|
+| `RecordedAmountsAgree` | Comparable supplied service and billing evidence yields zero difference. |
+| `CustomerOwesCandidate` | Recorded billing is below the calculated fixed charge; investigate the candidate. |
+| `OperatorOwesCandidate` | Recorded billing exceeds the calculated fixed charge; investigate the candidate. |
+| `Disputed` | The supplied clause is disputed. Valid arithmetic can remain visible, but no candidate amount is counted. |
+| `IncompleteEvidence` | Required service, invoice or applicable supporting evidence is missing or invalid. |
+| `AmbiguousRelationships` | The supplied relationships cannot establish one unambiguous assignment. |
+| `UnsupportedClause` | The clause kind or required terms cannot be evaluated by this profile. |
+
+Candidate totals keep both directions and currencies separate. They are detected
+recorded-charge differences, not collectible money, refunds paid, recovery
+forecasts or causal lift. Every case and the summary keep billing-entitlement,
+collected-cash and financial-lift claims false. A dispute-resolution correction
+can make a later comparison eligible; it cannot retroactively change an earlier
+view. Missing rows never prove that a service or invoice did not exist.
+
+Detail is bounded to 1,000 cases and 128 source row references per type per case.
+Complete status counts, population counts and candidate totals remain available
+when detail is truncated. Case identities are hashes; diagnostics do not echo
+native account, agreement or clause identifiers. As with all sample outputs,
+the report remains tenant-private.
+
+The [synthetic billing example](../../tools/operator_sample/fixtures/synthetic-billing/README.md)
+demonstrates both directions, signed credits/refunds, a disputed difference and
+missing counterparts through the real CLI. It supplies no operator consent or
+field-gate evidence.
+
 ## Authorization schema and lifecycle
 
 The separate file has exactly these keys:
@@ -432,7 +563,7 @@ The preflight implements a source-accounting and relationship-feasibility slice.
 Use it to identify which records support ticket or invoice totals and which
 joins need correction or additional evidence. It does not promise the whole
 ticket-month quickstart: airspace burn needs site/state/period-specific evidence;
-billing discrepancy calculations need applicable terms and service evidence;
+fixed-charge billing comparisons need applicable reviewed terms and service evidence;
 causal lift needs a separately identified evaluation design.
 
 The M1 decision contract must identify each supported decision's eligible

@@ -44,6 +44,11 @@ _TIME = re.compile(
 
 _ENTITY_REQUIRED = {"id", "revision", "event_at", "status"}
 _ENTITY_FIELDS = _ENTITY_REQUIRED | {"known_at", "supersedes", "scope_role"}
+_CLAUSE_REQUIRED = _ENTITY_REQUIRED | {
+    "scope_role", "account_id", "agreement_id", "rule_edition", "clause_kind",
+    "service_kind", "service_unit", "rate", "currency", "price_basis",
+    "effective_to", "dispute_state", "line_kind",
+}
 _LINK_REQUIRED = {
     "id", "left_dataset", "left_id", "right_dataset", "right_id",
     "relation_kind", "method",
@@ -69,6 +74,7 @@ _FIELDS = {
         "ticket_id", "cell_id", "zone_id", "lift_id", "role", "mass", "unit",
         "resolution", "mass_basis", "measurement_kind",
     },
+    "clauses": _ENTITY_FIELDS | _CLAUSE_REQUIRED,
     "links": _LINK_REQUIRED | {"known_at", "candidate_set", "confidence", "evidence_ref"},
 }
 
@@ -316,7 +322,9 @@ def _validate_manifest(manifest: dict[str, Any], now: datetime) -> None:
     _shape(manifest, {"format", "sample_id", "tenant_id", "provenance", "period_start",
                      "period_end", "as_known_at", "extracted_at", "files"},
            {"joins", "controls"}, "manifest")
-    if manifest["format"] not in ("fwaste-operator-sample-v1", "fwaste-operator-sample-v2"):
+    profile = manifest["format"]
+    if profile not in ("fwaste-operator-sample-v1", "fwaste-operator-sample-v2",
+                       "fwaste-operator-sample-v3"):
         _refuse("unsupported_format", "The sample format is unsupported.")
     if not _is_token(manifest["sample_id"]) or not _is_token(manifest["tenant_id"]):
         _refuse("invalid_scope", "The sample needs bounded sample and tenant identifiers.")
@@ -339,7 +347,8 @@ def _validate_manifest(manifest: dict[str, Any], now: datetime) -> None:
         if not _is_token(spec["dataset_id"]) or not _is_token(spec["source_system"]):
             _refuse("invalid_dataset_id", "Datasets and source systems need bounded namespace identifiers.")
         kind = spec["kind"]
-        if not isinstance(kind, str) or kind not in _FIELDS:
+        if (not isinstance(kind, str) or kind not in _FIELDS
+                or (kind == "clauses" and profile != "fwaste-operator-sample-v3")):
             _refuse("unsupported_kind", "An export kind is unsupported.")
         _relative_parts(spec["path"])
         if spec["dataset_id"] in datasets or spec["path"] in paths:
@@ -362,8 +371,13 @@ def _validate_manifest(manifest: dict[str, Any], now: datetime) -> None:
             _refuse("invalid_mapping", "Column mappings, defaults or ignored-column declarations are malformed.")
         fields = _FIELDS[kind]
         required = _LINK_REQUIRED if kind == "links" else _ENTITY_REQUIRED
-        if kind == "links" and manifest["format"] == "fwaste-operator-sample-v2":
-            # V1 links are immutable observations. A V2 declaration explicitly
+        if kind == "clauses":
+            required = _CLAUSE_REQUIRED
+        elif kind == "stops" and profile == "fwaste-operator-sample-v3":
+            fields = fields | {"agreement_id"}
+        elif kind == "links" and profile in ("fwaste-operator-sample-v2",
+                                            "fwaste-operator-sample-v3"):
+            # V1 links are immutable observations. A V2 or V3 declaration explicitly
             # opts every link dataset into source revision and retraction history.
             fields = fields | _LINK_HISTORY_FIELDS
             required = required | _LINK_HISTORY_REQUIRED
@@ -374,7 +388,7 @@ def _validate_manifest(manifest: dict[str, Any], now: datetime) -> None:
                 or set(ignored) & set(columns.values())):
             _refuse("invalid_mapping", "The mapping contains unknown, duplicate, overlapping or non-string fields.")
         if not required <= columns.keys() | defaults.keys():
-            _refuse("missing_identity_mapping", "The mapping omits a required identity or relationship field.")
+            _refuse("missing_identity_mapping", "The mapping omits a required identity, relationship or clause field.")
         value_maps = spec.get("value_maps", {})
         if not isinstance(value_maps, dict) or not value_maps.keys() <= columns.keys() | defaults.keys():
             _refuse("invalid_value_mapping", "Value maps must name a mapped or defaulted canonical field.")

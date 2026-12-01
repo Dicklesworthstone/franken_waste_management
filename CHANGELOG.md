@@ -183,6 +183,29 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
 
 ## Implementation begins (2026-12-01)
 
+### Fixed-charge billing screen (BD-070 / BD-071 / BD-136, in progress)
+
+The v3 operator-sample profile adds versioned structured clauses and explicit
+service/clause and invoice/clause relationships. Fixed rates evaluate against
+actual service quantities without requiring an index, with effective intervals,
+rule editions, account/agreement boundaries and exact monetary arithmetic.
+Older sample profiles retain their schema and behavior.
+
+The report screens both recorded-charge discrepancy directions, nets distinct
+credit/refund observations, and excludes disputed comparisons from candidate
+totals. Missing evidence remains unknown. Ambiguous assignments, wrong billing
+windows, supporting quantities and unassigned potential contributors block the
+affected comparison rather than manufacturing a zero or multiplying a charge.
+Relationship and clause corrections preserve earlier knowledge-cut reports.
+
+A separate 27-row synthetic CSV package exercises the actual CLI: a $20 customer
+candidate, a $15 operator candidate after credits/refunds, a disputed $20
+difference excluded from totals, and two cases with missing counterparts. Unit
+and CLI tests cover exact quantities, revision history, boundary conditions,
+both directions and report privacy. These are detected source comparisons;
+collected cash, billing entitlement, production admission and gate closure
+remain unclaimed.
+
 ### Ticket-to-placement recorded-amount comparison (BD-064 / BD-136, in progress)
 
 The sample report now compares exact recorded mass over projected ticket/placement

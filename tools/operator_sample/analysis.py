@@ -131,7 +131,8 @@ def _project(dataset: Dataset, manifest: dict, issues: Issues, *,
         try:
             event = None if link_history else parse_time(row.get("event_at", ""))
             if (not identifier or not row.get("revision") or row.get("status") not in {"active", "void"}
-                    or (not link_history and (row.get("scope_role") or "primary") not in {"primary", "support"})):
+                    or (not link_history and (row.get("scope_role") or "primary") not in {"primary", "support"})
+                    or (dataset.spec["kind"] == "clauses" and row.get("scope_role") != "support")):
                 raise ValueError("invalid occurrence")
         except (ContractError, ValueError):
             dispositions[position] = "quarantined"
@@ -296,6 +297,7 @@ def _invoice_totals(projections: dict[str, Projected], issues: Issues):
     groups: dict[tuple, list] = defaultdict(lambda: [Fraction(0), 0])
     native: dict[tuple, Fraction] = defaultdict(Fraction)
     incomplete: set[str] = set()
+    observations: dict[tuple[str, str], int] = {}
     for dataset_id, projection in sorted(projections.items()):
         if projection.dataset.spec["kind"] != "invoices":
             continue
@@ -320,18 +322,19 @@ def _invoice_totals(projections: dict[str, Projected], issues: Issues):
             groups[key][0] += amount
             groups[key][1] += 1
             native[(dataset_id, row["currency"], row["price_basis"])] += amount
+            observations[(dataset_id, identifier)] = int(micro)
             quality["admitted"] += 1
     totals = [
         {"currency": currency, "price_basis": basis, "line_kind": kind,
          "amount": _decimal_text(values[0]), "lines": values[1]}
         for (currency, basis, kind), values in sorted(groups.items())
     ]
-    return totals, quality, native, incomplete
+    return totals, quality, native, incomplete, observations
 
 
 def _relationship_rows(dataset: Dataset, manifest: dict, issues: Issues, count_edge):
     """Return only current visible link observations for endpoint validation."""
-    if manifest["format"] == "fwaste-operator-sample-v2":
+    if manifest["format"] in {"fwaste-operator-sample-v2", "fwaste-operator-sample-v3"}:
         projection = _project(dataset, manifest, issues, link_history=True)
         for row, disposition in zip(dataset.rows, projection.dispositions):
             if disposition == "future":
@@ -520,18 +523,22 @@ def analyze_package(package: Package) -> dict:
         for identifier, dataset in sorted(package.datasets.items()) if dataset.spec["kind"] != "links"
     }
     ticket_totals, ticket_quality, mass_native, mass_incomplete, ticket_masses = _ticket_totals(projections, issues)
-    invoice_totals, invoice_quality, invoice_native, invoice_incomplete = _invoice_totals(projections, issues)
+    invoice_totals, invoice_quality, invoice_native, invoice_incomplete, invoice_amounts = _invoice_totals(projections, issues)
     joins, link_summaries, relation_graphs = _joins(package, projections, issues)
     from placement import reconcile_placements
 
     placement_comparison = reconcile_placements(package, projections, relation_graphs,
                                                 ticket_masses, _exact_mass, issues)
+    from billing import analyze_billing
+
+    billing_comparison = analyze_billing(package, projections, relation_graphs,
+                                         invoice_amounts, _number, _decimal_text, issues)
     controls, completeness = _controls(package, projections, mass_native, invoice_native,
                                        mass_incomplete | invoice_incomplete, issues)
     summaries = [projection.summary for projection in projections.values()] + link_summaries
     manifest = package.manifest
     return {
-        "format": "fwaste-operator-sample-report-v1", "tool_version": "0.3.0",
+        "format": "fwaste-operator-sample-report-v1", "tool_version": "0.4.0",
         "sample_format": manifest["format"],
         **{key: manifest[key] for key in ("sample_id", "tenant_id", "provenance",
                                          "as_known_at", "period_start", "period_end")},
@@ -541,6 +548,7 @@ def analyze_package(package: Package) -> dict:
         "ticket_totals": ticket_totals, "ticket_quality": ticket_quality,
         "invoice_totals": invoice_totals, "invoice_quality": invoice_quality,
         "placement_comparison": placement_comparison,
+        "billing_comparison": billing_comparison,
         "joins": joins, "controls": controls, "completeness": completeness,
         "issues": issues.rows, "issue_count": issues.count, "issues_truncated": issues.count > len(issues.rows),
         "issues_by_reason": dict(sorted(issues.by_reason.items())),
@@ -554,6 +562,10 @@ def analyze_package(package: Package) -> dict:
             {"decision": "ticket_placement_comparison",
              "status": "conditional" if placement_comparison["joins"] else "unsupported",
              "reason": "Distinct recorded amounts over declared relationship components; physical flow completeness and conservation are not established."},
+            {"decision": "fixed_charge_billing_comparison",
+             "status": "conditional" if any(billing_comparison["status_counts"][status] for status in (
+                 "RecordedAmountsAgree", "CustomerOwesCandidate", "OperatorOwesCandidate", "Disputed")) else "unsupported",
+             "reason": "Reviewed fixed clauses and actual service evidence can support bidirectional recorded-charge comparisons; disputes, missing evidence and ambiguous relationships remain explicit."},
             {"decision": "airspace_burn", "status": "unsupported",
              "reason": "No state-indexed density, placement reconciliation or survey evidence is admitted by this tool."},
             {"decision": "financial_lift", "status": "unsupported",

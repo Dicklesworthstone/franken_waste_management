@@ -126,6 +126,193 @@ class PackageContractTests(unittest.TestCase):
         self.manifest["files"].append(spec)
         return spec
 
+    def add_clause_export(self) -> dict:
+        columns = {
+            "id": "Clause No", "revision": "Revision", "event_at": "Effective From",
+            "status": "State", "known_at": "Known", "account_id": "Account",
+            "agreement_id": "Agreement", "rule_edition": "Rule Edition",
+            "service_kind": "Service", "service_unit": "Measure", "rate": "Rate",
+            "currency": "Currency", "effective_to": "Effective Until",
+            "dispute_state": "Dispute", "line_kind": "Charge Type",
+        }
+        values = [
+            "fixture-clause-1", "original", "2026-01-01T00:00:00Z", "LIVE",
+            "2026-01-02T00:00:00Z", "fixture-account", "fixture-agreement",
+            "fixture-rule-edition", "container_pull", "PULL", "20.00", "USD",
+            "2027-01-01T00:00:00Z", "CLEAR", "service",
+        ]
+        raw = self.make_csv(headers=list(columns.values()), rows=[values])
+        (self.root / "clauses.csv").write_bytes(raw)
+        spec = {
+            "dataset_id": "agreements", "kind": "clauses", "source_system": "fixture-contracts",
+            "path": "clauses.csv", "sha256": hashlib.sha256(raw).hexdigest(), "rows": 1,
+            "columns": columns,
+            "defaults": {"scope_role": "support", "clause_kind": "fixed_unit", "price_basis": "Contracted"},
+            "value_maps": {"status": {"LIVE": "active"}, "service_unit": {"PULL": "Pull"},
+                           "dispute_state": {"CLEAR": "undisputed"}},
+        }
+        self.manifest["files"].append(spec)
+        return spec
+
+    def add_service_export(self) -> dict:
+        columns = {"id": "Service No", "agreement_id": "Agreement"}
+        raw = self.make_csv(headers=list(columns.values()),
+                            rows=[["fixture-service-1", "fixture-agreement"]])
+        (self.root / "services.csv").write_bytes(raw)
+        spec = {
+            "dataset_id": "services", "kind": "stops", "source_system": "fixture-dispatch",
+            "path": "services.csv", "sha256": hashlib.sha256(raw).hexdigest(), "rows": 1,
+            "columns": columns,
+            "defaults": {
+                "revision": "original", "event_at": "2026-03-02T10:00:00Z", "status": "active",
+                "account_id": "fixture-account", "service_kind": "container_pull",
+                "service_unit": "Pull", "service_quantity": "1", "planned_or_actual": "actual",
+            },
+        }
+        self.manifest["files"].append(spec)
+        return spec
+
+    def test_v3_clause_mapping_preserves_terms_and_external_authorization(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v3"
+        self.add_clause_export()
+        self.seal()
+        package = self.load()
+        self.assertEqual(package.datasets["agreements"].rows, [{
+            "id": "fixture-clause-1", "revision": "original", "status": "active",
+            "event_at": "2026-01-01T00:00:00Z", "known_at": "2026-01-02T00:00:00Z",
+            "effective_to": "2027-01-01T00:00:00Z", "account_id": "fixture-account",
+            "agreement_id": "fixture-agreement", "rule_edition": "fixture-rule-edition",
+            "service_kind": "container_pull", "service_unit": "Pull", "rate": "20.00",
+            "currency": "USD", "dispute_state": "undisputed", "line_kind": "service",
+            "scope_role": "support", "clause_kind": "fixed_unit", "price_basis": "Contracted",
+            "__row__": "1", "__dataset__": "agreements",
+        }])
+        self.assertEqual(package.manifest["format"], "fwaste-operator-sample-v3")
+        self.assertEqual(self.grant["format"], "fwaste-operator-authorization-v1")
+        self.assertEqual(package.manifest_sha256, self.grant["manifest_sha256"])
+        self.assertEqual(package.datasets["scale"].rows[0]["net"], "5")
+
+    def test_v1_and_v2_refuse_clause_exports(self) -> None:
+        self.add_clause_export()
+        for profile in ("fwaste-operator-sample-v1", "fwaste-operator-sample-v2"):
+            with self.subTest(profile=profile):
+                self.manifest["format"] = profile
+                self.seal()
+                self.refused(reason="unsupported_kind")
+
+    def test_v3_clauses_require_each_identity_and_term_mapping(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v3"
+        spec = self.add_clause_export()
+        original_columns = dict(spec["columns"])
+        original_defaults = dict(spec["defaults"])
+        for field in (
+            "id", "revision", "event_at", "status", "scope_role", "account_id",
+            "agreement_id", "rule_edition", "clause_kind", "service_kind", "service_unit",
+            "rate", "currency", "price_basis", "effective_to", "dispute_state", "line_kind",
+        ):
+            with self.subTest(field=field):
+                spec["columns"] = {key: value for key, value in original_columns.items() if key != field}
+                spec["defaults"] = {key: value for key, value in original_defaults.items() if key != field}
+                self.seal()
+                self.refused(reason="missing_identity_mapping")
+
+    def test_v3_clause_defaults_are_canonical_and_history_fields_are_optional(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v3"
+        spec = self.add_clause_export()
+        spec["ignored_columns"] = [spec["columns"].pop(field) for field in ("known_at", "service_unit", "rate")]
+        spec["defaults"].update(service_unit="Pull", rate="20.00", supersedes="prior-revision")
+        self.seal()
+        row = self.load().datasets["agreements"].rows[0]
+        self.assertEqual((row["service_unit"], row["rate"]), ("Pull", "20.00"))
+        self.assertEqual(row["supersedes"], "prior-revision")
+        self.assertNotIn("known_at", row)
+
+    def test_v3_clause_semantic_values_remain_available_for_quality_analysis(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v3"
+        spec = self.add_clause_export()
+        spec["defaults"]["scope_role"] = "primary"
+        spec["defaults"]["clause_kind"] = "unsupported-fixture-rule"
+        spec["value_maps"]["dispute_state"]["CLEAR"] = ""
+        spec["ignored_columns"] = [spec["columns"].pop("effective_to")]
+        spec["defaults"]["effective_to"] = "invalid-fixture-time"
+        self.seal()
+        row = self.load().datasets["agreements"].rows[0]
+        self.assertEqual(row["scope_role"], "primary")
+        self.assertEqual(row["clause_kind"], "unsupported-fixture-rule")
+        self.assertEqual(row["dispute_state"], "")
+        self.assertEqual(row["effective_to"], "invalid-fixture-time")
+
+    def test_v3_stops_accept_mapped_or_defaulted_agreement_reference(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v3"
+        spec = self.add_service_export()
+        self.seal()
+        row = self.load().datasets["services"].rows[0]
+        self.assertEqual(row["agreement_id"], "fixture-agreement")
+        spec["ignored_columns"] = [spec["columns"].pop("agreement_id")]
+        spec["defaults"]["agreement_id"] = "fixture-default-agreement"
+        self.seal()
+        self.assertEqual(self.load().datasets["services"].rows[0]["agreement_id"], "fixture-default-agreement")
+        del spec["defaults"]["agreement_id"]
+        self.seal()
+        self.assertNotIn("agreement_id", self.load().datasets["services"].rows[0])
+
+    def test_v1_and_v2_stops_refuse_agreement_mapping_and_default(self) -> None:
+        spec = self.add_service_export()
+        original_columns = dict(spec["columns"])
+        original_defaults = dict(spec["defaults"])
+        for profile in ("fwaste-operator-sample-v1", "fwaste-operator-sample-v2"):
+            for mapping in ("columns", "defaults"):
+                with self.subTest(profile=profile, mapping=mapping):
+                    self.manifest["format"] = profile
+                    spec["columns"] = {key: value for key, value in original_columns.items() if key != "agreement_id"}
+                    spec["defaults"] = dict(original_defaults)
+                    spec[mapping]["agreement_id"] = "fixture-agreement"
+                    self.seal()
+                    self.refused(reason="invalid_mapping")
+
+    def test_v3_explicit_clause_join_declarations_are_accepted(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v3"
+        self.add_clause_export()
+        self.add_service_export()
+        raw = self.make_csv(headers=["Invoice No"], rows=[["fixture-invoice-line-1"]])
+        (self.root / "invoices.csv").write_bytes(raw)
+        self.manifest["files"].append({
+            "dataset_id": "billing", "kind": "invoices", "source_system": "fixture-billing",
+            "path": "invoices.csv", "sha256": hashlib.sha256(raw).hexdigest(), "rows": 1,
+            "columns": {"id": "Invoice No"},
+            "defaults": {"revision": "original", "event_at": "2026-03-02T12:00:00Z", "status": "active"},
+        })
+        self.manifest["joins"] = [
+            {"id": "service-terms", "left_dataset": "services", "right_dataset": "agreements",
+             "kind": "service_clause"},
+            {"id": "invoice-terms", "left_dataset": "billing", "right_dataset": "agreements",
+             "kind": "invoice_clause"},
+        ]
+        self.seal()
+        self.assertEqual(self.load().manifest["joins"], self.manifest["joins"])
+
+    def test_v3_links_keep_revision_and_retraction_mappings(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v3"
+        self.add_link_export()
+        self.seal()
+        row = self.load().datasets["relationships"].rows[0]
+        self.assertEqual((row["revision"], row["status"], row["supersedes"]), ("r2", "void", "r1"))
+
+    def test_v3_links_require_revision_and_status_mapping_or_default(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v3"
+        spec = self.add_link_export(versioned=False)
+        for defaults in ({}, {"revision": "original"}, {"status": "active"}):
+            with self.subTest(defaults=defaults):
+                spec["defaults"].pop("revision", None)
+                spec["defaults"].pop("status", None)
+                spec["defaults"].update(defaults)
+                self.seal()
+                self.refused(reason="missing_identity_mapping")
+        spec["defaults"].update(revision="original", status="active")
+        self.seal()
+        row = self.load().datasets["relationships"].rows[0]
+        self.assertEqual((row["revision"], row["status"]), ("original", "active"))
+
     def test_v2_link_history_fields_and_native_status_mapping_are_preserved(self) -> None:
         self.manifest["format"] = "fwaste-operator-sample-v2"
         self.add_link_export()
@@ -197,7 +384,7 @@ class PackageContractTests(unittest.TestCase):
         self.assertEqual((row["revision"], row["status"], row["net"]), ("1", "active", "5"))
 
     def test_unsupported_profile_is_a_typed_schema_refusal(self) -> None:
-        for profile in ("fwaste-operator-sample-v0", "fwaste-operator-sample-v3", "v2", None, []):
+        for profile in ("fwaste-operator-sample-v0", "fwaste-operator-sample-v4", "v2", None, []):
             with self.subTest(profile=profile):
                 self.manifest["format"] = profile
                 self.seal()
