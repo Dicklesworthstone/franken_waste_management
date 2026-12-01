@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed) and `fwaste-verify`, the forecast registry, the claim model with GATE-CLAIM-01's check, and the operator-sample preflight tools |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed) and `fwaste-verify`, the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, and the operator-sample preflight tools |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -698,11 +698,61 @@ franken_accounting, and the workspace with its first checks.
     - a property test (256 cases): a registration on day D is refused exactly when its horizon starts on or
       before D, and otherwise reads back unchanged.
   - **Not in this slice; BD-016 stays open:**
-    - scoring and monitors (ADR-FCST-03), and censored outcomes;
+    - scoring and monitors (ADR-FCST-03; they landed in the next entry), and censored outcomes;
     - the `fwaste forecast` verbs, which need BD-030;
     - the bead's e2e script, which drives those verbs;
     - closure itself, which waits on BD-028, BD-021, BD-023 and BD-022.
     `register` and `resolve` scan the journal to find a record, which is linear in its length.
+
+- **BD-016: proper scores and model monitors.** In
+  [`crates/fwaste-ledger/src/forecast_score.rs`](crates/fwaste-ledger/src/forecast_score.rs):
+  - **Each resolution carries its score.** `score(record, outcome)` is a pure function of the frozen record and one
+    resolved outcome. `known_at` attaches it to every `ResolutionView`, so first-release and later-vintage scores
+    stay separate and a revision never rewrites an earlier score. Scores are negatively oriented.
+  - **The four registered rules:**
+    - **CRPS** from quantiles: twice the mean quantile (pinball) score over the registered levels;
+    - **Brier**: the sum of squared errors over the categories; an outcome outside the listed categories had
+      probability 0;
+    - **Interval score** at α: the width plus 2/α times any miss, using the α/2 and 1 − α/2 quantiles;
+    - **Log score**: −ln p of the outcome; infinite when the forecast gave it probability 0.
+  - **Exactness.** CRPS, Brier and the interval score use exact rational arithmetic. They are written at 18
+    decimal places, half-even, and `exact` says whether rounding happened. A logarithm has no exact decimal, so
+    the log score uses deterministic 18-digit integer arithmetic and is written at 12 places. It is reproducible on
+    every platform and is never marked exact unless it is 0.
+  - **Monitors (ADR-FCST-03).** A `Monitor` names a model, its declared baseline, a vintage, a minimum number of
+    pairs and a threshold. It pairs each model forecast with the baseline's forecast for the same estimand,
+    subject and horizon, and averages the exact score differences. The result is `Insufficient`, `Within` or
+    `Breached`. A breach demotes the model's `Known` claims to `Estimated` (`MonitorStatus::demote`).
+    Infinite and not-computable scores are left out of the pairs, so they never improve a model's standing.
+  - **Tests** ([`tests/forecast_score.rs`](crates/fwaste-ledger/tests/forecast_score.rs), 7, plus a unit test for
+    −ln; passing on a remote worker together with the registry suite):
+    - hand-computed CRPS, interval, Brier and log scores, including a point forecast scoring 0 and an unlisted
+      category;
+    - −ln at nine probabilities against known values to 12 places;
+    - the Brier score's strict propriety (256 generated forecast and truth pairs): the expected-score gap is
+      exactly Σ(q − p)²;
+    - the log score's monotonicity (256 cases);
+    - an end-to-end monitor: six forecasts registered and resolved in a real ledger, read with `known_at`, and
+      breached, within or insufficient by threshold, pair count and vintage. A later final vintage that favours
+      the model does not reach the first-release monitor.
+  - **Mutation check** (three remote runs, sources restored byte-identical each time). Six mutations:
+    - CRPS without its factor 2;
+    - Brier ignoring an unlisted outcome;
+    - −ln without the series' factor 2;
+    - the interval score without the upper miss;
+    - the breach comparison reversed;
+    - the monitor's vintage filter dropped.
+
+    Each failed its targeted test. The propriety and monotonicity properties survive the scoring mutations, as
+    they should: halving −ln keeps it monotone, and every outcome in the propriety test is listed. The
+    hand-computed tests catch those mutations instead.
+  - **Not in this slice; BD-016 stays open:**
+    - the "widened interval" half of a breach (the plan does not say by how much), and the baseline models
+      themselves (seasonal naive, LandGEM, survey-ratio). A monitor compares against whatever baseline forecasts
+      are registered;
+    - scores for sample distributions, which need the stored sample read from the CAS (`NotComputable` for
+      now), and censored outcomes;
+    - the `fwaste forecast score|monitor` verbs (BD-030), the e2e script and closure.
 
 - **Test scratch directories are removed when dropped (AGENTS.md).** The ledger, verifier and forecast-registry
   suites created a fresh directory under `CARGO_TARGET_TMPDIR` for every case and never removed it. On a worker
@@ -853,6 +903,11 @@ work-package epics in
     checked (BD-013).
   - REF-201's "`Estimated` ceiling" is read as a consumer that admits only `Known` values. REF-213's next action
     names `--rule union`, the combination that is always legal (BD-013).
+  - "CRPS for continuous" forecasts is computed from the registered quantiles as twice the mean quantile score.
+    That is the usual quantile approximation; an exact CRPS needs a distribution family the registry does not
+    record. The log score is written at 12 decimal places, because a logarithm has no exact decimal (BD-016).
+  - ADR-FCST-03 demotes a breached model's claims to `Estimated` "with a widened interval" but gives no widening
+    rule. Demotion is implemented; widening waits for a rule (BD-016).
 
 ## Representative commits
 

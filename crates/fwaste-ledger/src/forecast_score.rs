@@ -1,0 +1,380 @@
+//! Proper scores and monitors for registered forecasts (BD-016; plan §11, ADR-FCST-01 and 03).
+//!
+//! A score is a pure function of the frozen [`ForecastRecord`] and one resolved [`Outcome`], so each vintage's
+//! resolution has its own score and a later revision never rewrites an earlier one. Scores are negatively oriented:
+//! lower is better.
+//! - **CRPS** from quantiles: twice the mean quantile score over the registered levels,
+//!   `(2/K) Σ (1{y < q_k} − τ_k)(q_k − y)`. This is the standard quantile approximation of CRPS. It is exact
+//!   rational arithmetic, written to 18 decimal places half-even, and `exact` says whether rounding happened.
+//! - **Brier**: `Σ_c (p_c − 1{c = y})²`, exact. An outcome outside the listed categories had probability 0.
+//! - **Interval score** at α: `(u − l) + (2/α)(l − y)·1{y < l} + (2/α)(y − u)·1{y > u}`, with `l` and `u` the
+//!   α/2 and 1 − α/2 quantiles; exact.
+//! - **Log score**: `−ln p_y`. A logarithm has no exact decimal, so this one score is computed with deterministic
+//!   integer arithmetic (18-digit fixed point) and written to 12 decimal places, half-even. It is reproducible bit
+//!   for bit on every platform. An outcome given probability 0 has an infinite log score.
+//! - A sample distribution is scored from its stored values, which are not read here yet, so its score is
+//!   [`Score::NotComputable`]. An unresolved outcome has no score.
+//!
+//! A [`Monitor`] (ADR-FCST-03) compares a model's scores with its declared baseline's on paired forecasts (same
+//! estimand, subject, horizon and vintage). When the mean excess over at least `min_pairs` pairs is above the
+//! threshold, the monitor is breached, and the model's claims are demoted to `Estimated` until it is recalibrated
+//! and registered anew.
+
+use crate::error::LedgerError;
+use crate::forecast_registry::{
+    Distribution, ForecastRecord, ForecastView, Outcome, ScoringRule, Vintage,
+};
+use fwaste_core::claim::{Estimation, KnowledgeStatus};
+use fwaste_core::{Ratio, Rounding};
+use fwaste_wire::exact::Decimal;
+use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+
+/// The scale exact scores are written at.
+pub const SCORE_SCALE: u8 = 18;
+/// The scale the log score is written at.
+pub const LOG_SCALE: u8 = 12;
+
+/// A forecast's score against one resolution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Score {
+    /// The score, lower is better. `exact` is false when it was rounded to its scale.
+    Value { score: Decimal, exact: bool },
+    /// The log score of an outcome the forecast gave probability 0.
+    Infinite,
+    /// A score that needs data not read here.
+    NotComputable { reason: String },
+}
+
+fn usage(s: impl Into<String>) -> LedgerError {
+    LedgerError::Usage(s.into())
+}
+
+fn arith(e: fwaste_core::ArithError) -> LedgerError {
+    usage(format!("score arithmetic: {e:?}"))
+}
+
+fn r(d: &Decimal) -> Result<Ratio, LedgerError> {
+    Ratio::from_decimal(*d).map_err(arith)
+}
+
+/// A score before it is written: exact, a log score already at its scale, infinite, or not computable.
+enum Raw {
+    Exact(Ratio),
+    Log(Decimal),
+    Infinite,
+    NotComputable(String),
+}
+
+fn write(raw: Raw) -> Result<Score, LedgerError> {
+    Ok(match raw {
+        Raw::Exact(x) => {
+            let score = x
+                .to_decimal(SCORE_SCALE, Rounding::HalfEven)
+                .map_err(arith)?;
+            Score::Value {
+                score,
+                exact: r(&score)? == x,
+            }
+        }
+        Raw::Log(score) => Score::Value {
+            exact: score.mantissa() == 0,
+            score,
+        },
+        Raw::Infinite => Score::Infinite,
+        Raw::NotComputable(reason) => Score::NotComputable { reason },
+    })
+}
+
+/// The score of `rec` against `outcome`, under the rule it registered. `None` when the outcome is unresolved.
+pub fn score(rec: &ForecastRecord, outcome: &Outcome) -> Result<Option<Score>, LedgerError> {
+    raw(rec, outcome)?.map(write).transpose()
+}
+
+fn raw(rec: &ForecastRecord, outcome: &Outcome) -> Result<Option<Raw>, LedgerError> {
+    let s = match (&rec.rule, &rec.dist, outcome) {
+        (_, _, Outcome::Unresolved { .. }) => return Ok(None),
+        (_, Distribution::Sample { n, .. }, Outcome::Value { .. }) => Raw::NotComputable(format!(
+            "the {n} sample values are stored in the CAS and not read here yet"
+        )),
+        (ScoringRule::Crps, Distribution::Quantiles { points }, Outcome::Value { value }) => {
+            let y = r(value)?;
+            let mut sum = Ratio::int(0).map_err(arith)?;
+            for p in points {
+                let q = r(&p.value)?;
+                let tau = r(&p.level)?;
+                let below = if y < q { Ratio::int(1) } else { Ratio::int(0) }.map_err(arith)?;
+                let term = below
+                    .checked_sub(tau)
+                    .and_then(|a| a.checked_mul(q.checked_sub(y)?))
+                    .map_err(arith)?;
+                sum = sum.checked_add(term).map_err(arith)?;
+            }
+            let k = i128::try_from(points.len()).map_err(|_| usage("too many quantiles"))?;
+            Raw::Exact(
+                sum.checked_mul(Ratio::new(2, k).map_err(arith)?)
+                    .map_err(arith)?,
+            )
+        }
+        (
+            ScoringRule::IntervalScore { alpha },
+            Distribution::Quantiles { points },
+            Outcome::Value { value },
+        ) => {
+            let a = r(alpha)?;
+            let half = a
+                .checked_div(Ratio::int(2).map_err(arith)?)
+                .map_err(arith)?;
+            let one = Ratio::int(1).map_err(arith)?;
+            let upper_level = one.checked_sub(half).map_err(arith)?;
+            let at = |level: Ratio| -> Result<Ratio, LedgerError> {
+                for p in points {
+                    if r(&p.level)? == level {
+                        return r(&p.value);
+                    }
+                }
+                Err(usage(format!(
+                    "the interval score at alpha {alpha} needs the quantile at level {level}"
+                )))
+            };
+            let (l, u) = (at(half)?, at(upper_level)?);
+            let y = r(value)?;
+            let two_over_alpha = Ratio::int(2)
+                .and_then(|t| t.checked_div(a))
+                .map_err(arith)?;
+            let mut s = u.checked_sub(l).map_err(arith)?;
+            if y < l {
+                s = s
+                    .checked_add(
+                        two_over_alpha
+                            .checked_mul(l.checked_sub(y).map_err(arith)?)
+                            .map_err(arith)?,
+                    )
+                    .map_err(arith)?;
+            }
+            if y > u {
+                s = s
+                    .checked_add(
+                        two_over_alpha
+                            .checked_mul(y.checked_sub(u).map_err(arith)?)
+                            .map_err(arith)?,
+                    )
+                    .map_err(arith)?;
+            }
+            Raw::Exact(s)
+        }
+        (
+            ScoringRule::Brier,
+            Distribution::Categorical { probabilities },
+            Outcome::Category { category },
+        ) => {
+            let mut sum = Ratio::int(0).map_err(arith)?;
+            let mut listed = false;
+            for c in probabilities {
+                let hit = c.category == *category;
+                listed |= hit;
+                let o = Ratio::int(i128::from(hit)).map_err(arith)?;
+                let d = r(&c.p)?.checked_sub(o).map_err(arith)?;
+                sum = sum
+                    .checked_add(d.checked_mul(d).map_err(arith)?)
+                    .map_err(arith)?;
+            }
+            if !listed {
+                sum = sum
+                    .checked_add(Ratio::int(1).map_err(arith)?)
+                    .map_err(arith)?;
+            }
+            Raw::Exact(sum)
+        }
+        (
+            ScoringRule::Log,
+            Distribution::Categorical { probabilities },
+            Outcome::Category { category },
+        ) => match probabilities.iter().find(|c| c.category == *category) {
+            Some(c) if r(&c.p)?.num() > 0 => Raw::Log(neg_ln(r(&c.p)?)?),
+            _ => Raw::Infinite,
+        },
+        (rule, _, outcome) => {
+            return Err(usage(format!(
+                "rule {rule:?} cannot score outcome {outcome:?} against this distribution"
+            )));
+        }
+    };
+    Ok(Some(s))
+}
+
+// --------------------------------------------------------------------------------------------- fixed-point ln
+
+/// 10^18, the fixed-point unit.
+const ONE: i128 = 1_000_000_000_000_000_000;
+/// ln 2 × 10^18, rounded (0.693147180559945309417…).
+const LN2: i128 = 693_147_180_559_945_309;
+
+/// ln m × 10^18 for an integer 1 ≤ m ≤ 10^19, by m = r·2^k with r in [1, 2) and ln r = 2·atanh((r − 1)/(r + 1)).
+fn ln_int(m: i128) -> Result<i128, LedgerError> {
+    if !(1..=10 * ONE).contains(&m) {
+        return Err(usage(format!("ln of {m} is outside the fixed-point range")));
+    }
+    let k = 127 - m.leading_zeros() as i128; // 2^k ≤ m < 2^(k+1)
+    // r = m / 2^k in fixed point; m · 10^18 ≤ 10^37 fits.
+    let r = (m * ONE) >> k;
+    let z = (r - ONE) * ONE / (r + ONE); // in [0, 1/3)
+    let z2 = z * z / ONE;
+    let (mut term, mut sum, mut n) = (z, 0i128, 1i128);
+    while term != 0 {
+        sum += term / n;
+        term = term * z2 / ONE;
+        n += 2;
+    }
+    Ok(k * LN2 + 2 * sum)
+}
+
+/// −ln p for a probability 0 < p ≤ 1, written to [`LOG_SCALE`] places half-even.
+pub fn neg_ln(p: Ratio) -> Result<Decimal, LedgerError> {
+    if p.num() <= 0 || p.num() > p.den() {
+        return Err(usage(format!("{p} is not a probability in (0, 1]")));
+    }
+    let fixed = ln_int(p.den())? - ln_int(p.num())?;
+    Ratio::new(fixed, ONE)
+        .and_then(|x| x.to_decimal(LOG_SCALE, Rounding::HalfEven))
+        .map_err(arith)
+}
+
+// --------------------------------------------------------------------------------------------------- monitors
+
+/// A running comparison of a model with its declared baseline (ADR-FCST-03).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Monitor {
+    pub model: String,
+    pub baseline: String,
+    /// Which resolution is scored: first release, a named vintage, or final.
+    pub vintage: Vintage,
+    /// The fewest scored pairs that can breach.
+    pub min_pairs: u32,
+    /// The mean excess score (model − baseline) above which the monitor is breached.
+    pub threshold: Decimal,
+}
+
+/// Where a monitor stands at a cut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum MonitorStatus {
+    /// Fewer than `min_pairs` scored pairs.
+    Insufficient {
+        pairs: u32,
+    },
+    Within {
+        pairs: u32,
+        mean_excess: Decimal,
+    },
+    /// The model's claims are demoted to `Estimated` until it is recalibrated and registered anew.
+    Breached {
+        pairs: u32,
+        mean_excess: Decimal,
+    },
+}
+
+impl MonitorStatus {
+    /// The knowledge state a breached model's claims carry: `Estimated`, whatever they claimed.
+    pub fn demote(&self, k: &KnowledgeStatus) -> KnowledgeStatus {
+        let mut k = k.clone();
+        if matches!(self, MonitorStatus::Breached { .. }) && k.estimation == Estimation::Known {
+            k.estimation = Estimation::Estimated;
+        }
+        k
+    }
+}
+
+fn same_target(a: &ForecastRecord, b: &ForecastRecord) -> bool {
+    a.estimand == b.estimand
+        && a.subject == b.subject
+        && a.horizon_start == b.horizon_start
+        && a.horizon_end == b.horizon_end
+}
+
+fn scored(v: &ForecastView, vintage: &Vintage) -> Result<Option<Ratio>, LedgerError> {
+    let Some(res) = v
+        .resolutions
+        .iter()
+        .rev()
+        .find(|x| x.record.vintage == *vintage)
+    else {
+        return Ok(None);
+    };
+    match raw(&v.record, &res.record.outcome)? {
+        Some(Raw::Exact(x)) => Ok(Some(x)),
+        Some(Raw::Log(d)) => Ok(Some(r(&d)?)),
+        _ => Ok(None),
+    }
+}
+
+impl Monitor {
+    /// Evaluate the monitor over forecasts known at a cut, on exact scores (the log score at its written scale). A model forecast pairs with the baseline forecast of the
+    /// same estimand, subject and horizon; a pair counts when both have a finite score at the monitor's vintage.
+    /// Infinite and not-computable scores are left out, so they never improve a model's standing.
+    pub fn evaluate(&self, views: &[ForecastView]) -> Result<MonitorStatus, LedgerError> {
+        let mut pairs: u32 = 0;
+        let mut excess = Ratio::int(0).map_err(arith)?;
+        for m in views
+            .iter()
+            .filter(|v| v.record.model == self.model && v.record.baseline == self.baseline)
+        {
+            let Some(b) = views
+                .iter()
+                .find(|v| v.record.model == self.baseline && same_target(&v.record, &m.record))
+            else {
+                continue;
+            };
+            if let (Some(sm), Some(sb)) = (scored(m, &self.vintage)?, scored(b, &self.vintage)?) {
+                excess = excess
+                    .checked_add(sm.checked_sub(sb).map_err(arith)?)
+                    .map_err(arith)?;
+                pairs += 1;
+            }
+        }
+        if pairs < self.min_pairs.max(1) {
+            return Ok(MonitorStatus::Insufficient { pairs });
+        }
+        let mean = excess
+            .checked_div(Ratio::int(i128::from(pairs)).map_err(arith)?)
+            .map_err(arith)?;
+        let mean_excess = mean
+            .to_decimal(SCORE_SCALE, Rounding::HalfEven)
+            .map_err(arith)?;
+        Ok(if mean.cmp(&r(&self.threshold)?) == Ordering::Greater {
+            MonitorStatus::Breached { pairs, mean_excess }
+        } else {
+            MonitorStatus::Within { pairs, mean_excess }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(s: &str) -> Ratio {
+        Ratio::from_decimal(Decimal::parse(s).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn neg_ln_matches_known_values_to_12_places() {
+        for (prob, want) in [
+            ("1", "0.000000000000"),
+            ("0.5", "0.693147180560"),
+            ("0.25", "1.386294361120"),
+            ("0.1", "2.302585092994"),
+            ("0.9", "0.105360515658"),
+            ("0.3", "1.203972804326"),
+            ("0.7", "0.356674943939"),
+            ("0.05", "2.995732273554"),
+            ("0.000000000000000001", "41.446531673893"),
+        ] {
+            assert_eq!(neg_ln(p(prob)).unwrap().to_string(), want, "-ln {prob}");
+        }
+        for bad in ["0", "1.5", "-0.5"] {
+            assert!(neg_ln(p(bad)).is_err(), "{bad}");
+        }
+    }
+}

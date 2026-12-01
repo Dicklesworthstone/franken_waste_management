@@ -14,7 +14,9 @@
 //!
 //! Event time (the horizon), publication time, retrieval time and commit sequence are four separate stamps.
 //!
-//! Not here yet: scoring and monitors (ADR-FCST-03), censored outcomes, the `fwaste forecast` verbs (BD-030), and any
+//! Each resolution read by [`known_at`] carries its score ([`crate::forecast_score`], with the monitors of ADR-FCST-03).
+//!
+//! Not here yet: censored outcomes, the `fwaste forecast` verbs (BD-030), and any
 //! external anchor. Which anchor serves `IndependentlyWitnessedBefore` is OPEN-FCST-1 (LEDGER lead, due M1), so the
 //! registry itself never yields a witness stronger than `LocalSequence`.
 
@@ -591,12 +593,13 @@ pub fn resolve(
     w.admit(&it, now)
 }
 
-/// One resolution as committed.
+/// One resolution as committed, with the forecast's score against it (`None` when unresolved).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolutionView {
     pub record: ResolutionRecord,
     pub seq: u64,
     pub tx_time: i64,
+    pub score: Option<crate::forecast_score::Score>,
 }
 
 /// A registered forecast and its resolutions, as known at a cut.
@@ -632,10 +635,12 @@ pub fn known_at(ledger: &Path, cut: TxTime) -> Result<Vec<ForecastView>, LedgerE
                 let record: ResolutionRecord = read_payload(ledger, b)?;
                 let parent = b.parents.first().copied();
                 if let Some(f) = out.iter_mut().find(|f| Some(f.forecast) == parent) {
+                    let score = crate::forecast_score::score(&f.record, &record.outcome)?;
                     f.resolutions.push(ResolutionView {
                         record,
                         seq: b.seq,
                         tx_time: b.tx_time,
+                        score,
                     });
                 }
             }
