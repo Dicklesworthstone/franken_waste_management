@@ -183,6 +183,24 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
 
 ## Implementation begins (2026-12-01)
 
+### Ticket-to-placement recorded-amount comparison (BD-064 / BD-136, in progress)
+
+The sample report now compares exact recorded mass over projected ticket/placement
+components. Split, merged and many-to-many relationships count each native
+observation once. Missing counterparts and estimates remain incomplete; compatible
+recorded amounts retain their signed difference. Placement roles preserve Waste,
+Adc and DailyCover mass, and supporting records, unresolved in-motion qualification,
+inferred candidates and invalid current relationship evidence block affected
+comparisons. Future evidence cannot poison an earlier comparison.
+
+Ticket and placement parsing share one exact mass validator. Qualification is
+counted once per dataset, with source row references and bounded component detail
+that preserve complete population counts. The synthetic example now identifies two
+agreements and an unmatched 5-short-ton ticket. New independent tests exercise
+graph multiplicities, historical changes, malformed observations, source privacy
+and truncation. These are recorded-amount comparisons with conservation and
+airspace claims false; production ingestion and the physical-flow gates stay open.
+
 ### Versioned operator relationships (BD-136, in progress)
 
 The sample inspector now accepts a v2 profile with revision chains and voids for

@@ -207,11 +207,32 @@ def _project(dataset: Dataset, manifest: dict, issues: Issues, *,
     return Projected(dataset, active, primary, summary, dispositions)
 
 
+def _exact_mass(row: dict, fields: tuple[str, ...]) -> tuple[int, ...]:
+    """Read source quantities in one explicit basis, without rounding."""
+    if row.get("unit") not in MASS_UG or row.get("mass_basis") not in MASS_BASES:
+        raise ContractError("FWASTE-REF-100", 3, "mass_basis",
+                            "Mass unit and basis must be explicit and supported.")
+    try:
+        resolution = _number(row.get("resolution", ""))
+        amounts = [_number(row.get(field, "")) for field in fields]
+        factor = MASS_UG[row["unit"]]
+        quanta = [resolution * factor] + [value * factor for value in amounts]
+        if (resolution <= 0 or any(value < 0 for value in amounts)
+                or any(value.denominator != 1 or value > I128_MAX for value in quanta)
+                or any((value / resolution).denominator != 1 for value in amounts)):
+            raise ValueError("invalid quantum")
+    except (ValueError, ZeroDivisionError):
+        raise ContractError("FWASTE-REF-126", 3, "mass_quantum",
+                            "Mass must be exact in micrograms at the declared source resolution.") from None
+    return tuple(int(value) for value in quanta[1:])
+
+
 def _ticket_totals(projections: dict[str, Projected], issues: Issues):
     quality = dict.fromkeys(("active", "measured", "estimated", "unscaled", "quarantined"), 0)
     groups: dict[tuple, list[int]] = defaultdict(lambda: [0, 0, 0])
     native: dict[tuple, int] = defaultdict(int)
     incomplete: set[str] = set()
+    observations: dict[tuple[str, str], int] = {}
     for dataset_id, projection in sorted(projections.items()):
         if projection.dataset.spec["kind"] != "tickets":
             continue
@@ -240,20 +261,11 @@ def _ticket_totals(projections: dict[str, Projected], issues: Issues):
             elif row.get("movement") not in {"inbound", "outbound", "internal"}:
                 reason, message = "movement", "Ticket movement must be inbound, outbound or internal."
             else:
-                code, reason, message = "FWASTE-REF-126", "mass_quantum", "Mass must be exact in micrograms at the declared source resolution."
                 try:
-                    resolution = _number(row.get("resolution", ""))
-                    amounts = [_number(row.get(field, "")) for field in ("gross", "tare", "net")]
-                    factor = MASS_UG[row["unit"]]
-                    quanta = [resolution * factor] + [value * factor for value in amounts]
-                    if (resolution <= 0 or any(value < 0 for value in amounts)
-                            or any(value.denominator != 1 or value > I128_MAX for value in quanta)
-                            or any((value / resolution).denominator != 1 for value in amounts)):
-                        raise ValueError("invalid quantum")
-                except (ValueError, ZeroDivisionError):
-                    pass
+                    gross, tare, net = _exact_mass(row, ("gross", "tare", "net"))
+                except ContractError as error:
+                    code, reason, message = error.code, error.reason, error.message
                 else:
-                    gross, tare, net = (int(value) for value in quanta[1:])
                     residual = gross - tare - net
                     group = (row["mass_basis"], row["movement"])
                     totals = groups[group]
@@ -261,6 +273,7 @@ def _ticket_totals(projections: dict[str, Projected], issues: Issues):
                     totals[1] += 1
                     totals[2] += residual
                     native[(dataset_id, *group)] += net
+                    observations[(dataset_id, identifier)] = net
                     quality["measured"] += 1
                     if residual:
                         issues.add(row, "FWASTE-REF-146", "scale_residual",
@@ -275,7 +288,7 @@ def _ticket_totals(projections: dict[str, Projected], issues: Issues):
          "tickets": values[1], "gross_minus_tare_minus_net_ug": str(values[2])}
         for (basis, movement), values in sorted(groups.items())
     ]
-    return totals, quality, native, incomplete
+    return totals, quality, native, incomplete, observations
 
 
 def _invoice_totals(projections: dict[str, Projected], issues: Issues):
@@ -383,6 +396,7 @@ def _joins(package: Package, projections: dict[str, Projected], issues: Issues):
         states[identifier] = {
             "declaration": declaration, "direct": set(), "attested": set(), "inferred": set(),
             "observed_evidence": 0, "orphan_edges": 0, "invalid_edges": 0, "future_edges": 0,
+            "blocked_left": set(), "blocked_right": set(),
         }
         endpoints = (declaration["left_dataset"], declaration["right_dataset"])
         by_signature[(*endpoints, declaration["kind"])] = identifier
@@ -396,6 +410,11 @@ def _joins(package: Package, projections: dict[str, Projected], issues: Issues):
     def count_edge(row, category):
         for identifier in related(row):
             states[identifier][category] += 1
+            if category == "invalid_edges":
+                for side in ("left", "right"):
+                    endpoint = row.get(side + "_id")
+                    if endpoint:
+                        states[identifier]["blocked_" + side].add(endpoint)
 
     summaries = []
     for dataset_id, dataset in sorted(package.datasets.items()):
@@ -408,8 +427,7 @@ def _joins(package: Package, projections: dict[str, Projected], issues: Issues):
             declaration_id = by_signature.get((*endpoints, row.get("relation_kind")))
             if declaration_id is None or row.get("method") not in {"direct", "attested", "inferred"}:
                 counts["quarantined"] += 1
-                for identifier in related(row):
-                    states[identifier]["invalid_edges"] += 1
+                count_edge(row, "invalid_edges")
                 issues.add(row, "FWASTE-REF-254", "link_relation", "Link evidence must name a declared relationship and method.")
                 continue
             state = states[declaration_id]
@@ -418,6 +436,8 @@ def _joins(package: Package, projections: dict[str, Projected], issues: Issues):
             if pair[0] not in left.active or pair[1] not in right.active:
                 counts["quarantined"] += 1
                 state["orphan_edges"] += 1
+                state["blocked_left"].add(pair[0])
+                state["blocked_right"].add(pair[1])
                 issues.add(row, "FWASTE-REF-254", "orphan_link", "A link endpoint is absent from the selected visible population.")
                 continue
             counts["active"] += 1
@@ -454,7 +474,7 @@ def _joins(package: Package, projections: dict[str, Projected], issues: Issues):
             "duplicate_evidence": state["observed_evidence"] - len(observed), **sides,
             **{key: state[key] for key in ("orphan_edges", "invalid_edges", "future_edges")},
         })
-    return reports, summaries
+    return reports, summaries, states
 
 
 def _controls(package: Package, projections: dict[str, Projected], mass_native: dict,
@@ -499,15 +519,19 @@ def analyze_package(package: Package) -> dict:
         identifier: _project(dataset, package.manifest, issues)
         for identifier, dataset in sorted(package.datasets.items()) if dataset.spec["kind"] != "links"
     }
-    ticket_totals, ticket_quality, mass_native, mass_incomplete = _ticket_totals(projections, issues)
+    ticket_totals, ticket_quality, mass_native, mass_incomplete, ticket_masses = _ticket_totals(projections, issues)
     invoice_totals, invoice_quality, invoice_native, invoice_incomplete = _invoice_totals(projections, issues)
-    joins, link_summaries = _joins(package, projections, issues)
+    joins, link_summaries, relation_graphs = _joins(package, projections, issues)
+    from placement import reconcile_placements
+
+    placement_comparison = reconcile_placements(package, projections, relation_graphs,
+                                                ticket_masses, _exact_mass, issues)
     controls, completeness = _controls(package, projections, mass_native, invoice_native,
                                        mass_incomplete | invoice_incomplete, issues)
     summaries = [projection.summary for projection in projections.values()] + link_summaries
     manifest = package.manifest
     return {
-        "format": "fwaste-operator-sample-report-v1", "tool_version": "0.2.0",
+        "format": "fwaste-operator-sample-report-v1", "tool_version": "0.3.0",
         "sample_format": manifest["format"],
         **{key: manifest[key] for key in ("sample_id", "tenant_id", "provenance",
                                          "as_known_at", "period_start", "period_end")},
@@ -516,6 +540,7 @@ def analyze_package(package: Package) -> dict:
         "report_scope": "tenant_only", "datasets": sorted(summaries, key=lambda value: value["dataset_id"]),
         "ticket_totals": ticket_totals, "ticket_quality": ticket_quality,
         "invoice_totals": invoice_totals, "invoice_quality": invoice_quality,
+        "placement_comparison": placement_comparison,
         "joins": joins, "controls": controls, "completeness": completeness,
         "issues": issues.rows, "issue_count": issues.count, "issues_truncated": issues.count > len(issues.rows),
         "issues_by_reason": dict(sorted(issues.by_reason.items())),
@@ -526,6 +551,9 @@ def analyze_package(package: Package) -> dict:
              "reason": "Measured source net amounts and signed scale residuals; population completeness needs separate evidence."},
             {"decision": "invoice_accounting", "status": "conditional" if invoice_quality["admitted"] else "unsupported",
              "reason": "Signed invoice lines by currency and price basis; these are not collected cash."},
+            {"decision": "ticket_placement_comparison",
+             "status": "conditional" if placement_comparison["joins"] else "unsupported",
+             "reason": "Distinct recorded amounts over declared relationship components; physical flow completeness and conservation are not established."},
             {"decision": "airspace_burn", "status": "unsupported",
              "reason": "No state-indexed density, placement reconciliation or survey evidence is admitted by this tool."},
             {"decision": "financial_lift", "status": "unsupported",

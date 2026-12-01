@@ -22,6 +22,10 @@ and obtaining a newly reviewed authorization for the changed manifest.
   match. Candidate links do not become authoritative custody allocations.
 - T1 has two placement links with separately recorded synthetic weights of 6 and
   4 short tons; T2 has one 20-short-ton placement. T3 has no placement link.
+- Placement comparison therefore has two `RecordedAmountsAgree` components
+  (10 and 20 short tons) and one `IncompleteObservations` component for T3's
+  recorded 5 short tons. The unmatched ticket's difference is null, not a claim
+  that 5 tons vanished. All conservation and airspace claims remain false.
 - One invoice line covers two stops, one stop has both a charge and credit link,
   and I4 has no service link. Joining these tables must not multiply ticket mass
   or invoice amounts.

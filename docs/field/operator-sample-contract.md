@@ -84,7 +84,8 @@ python3 -I tools/operator_sample/inspect_sample.py inspect \
 declared headers and mapping. Its output contains inventory metadata, not source
 rows. `inspect` also projects the correction history at the requested knowledge
 cut, computes exact ticket and signed invoice totals at native record grain, and
-reports relationship coverage, multiplicity, ambiguity and control residuals.
+reports relationship coverage, multiplicity, ambiguity, control residuals and
+ticket-to-placement recorded-amount comparisons.
 The analysis appears under the envelope's `report` member.
 
 Each command emits one JSON object on stdout, including errors and `--help`.
@@ -313,8 +314,8 @@ counts, inferred ambiguity, degree histograms, duplicate evidence and invalid,
 future or orphan edges. Every count has its own population; joined row counts
 are not ticket or invoice counts. Membership never establishes per-account mass.
 Amounts are aggregated once at their own occurrence grain, not after a Cartesian
-join. Placement relations are inspected, but placement mass, cover and airspace
-are not reconciled by this version.
+join. Placement comparisons use the component rules below; airspace remains
+unsupported.
 
 Optional `controls` entries have `dataset_id`, `kind`, decimal-string `amount`,
 `unit` and `basis`, plus:
@@ -330,6 +331,65 @@ Controls refer to the same event period, evidence cut and primary population as
 the manifest. Reconciliation reports actual minus expected. Missing controls
 mean completeness is unverified. Matching declared controls are not independent
 attestation of completeness; a hash proves bytes, not population coverage.
+
+## Ticket-to-placement recorded amounts
+
+The report's `placement_comparison` evaluates declarations whose `kind` is
+`ticket_placement`, with a ticket dataset on the left and placement dataset on
+the right. A placement's optional `ticket_id` field does not create an implicit
+relationship. Use explicit link observations with the reviewed source mapping.
+
+After entity and relationship history are projected at the same knowledge cut,
+the tool finds connected components of direct and attested relationships. It
+counts each ticket and placement once per comparison, including isolated
+records. A single ticket can split into several placements, several tickets can
+feed one placement, and a fully connected many-to-many graph does not multiply
+either side's mass. An inferred pair already established by observed evidence
+adds no ambiguity; remaining candidates do not merge components or allocate mass.
+
+Placement `measurement_kind` is explicitly mapped to `measured`, `estimated`,
+`allocated` or `unmeasured`. Only `measured` primary records with a valid cell,
+zone, lift and role contribute a recorded amount. Roles are `Waste`, `Adc` and
+`DailyCover`; all three retain their mass. The shared exact quantity checker
+requires a supported unit/basis and source resolution, just as for tickets.
+Numeric estimates, ticket allocations, blank measurements and unknown kinds
+cannot become measured mass. Qualification counts are computed once per dataset,
+even if it participates in several comparison requests.
+
+Comparable ticket observations must be qualified primary inbound tickets.
+In-motion source quantities remain visible, but comparison is blocked while
+their conservation qualification is unresolved (OPEN-STREAM-2). Supporting or
+out-of-period contributors, missing observations, unresolved endpoints and invalid
+current relationship evidence leave the affected comparison incomplete. Future
+invalid evidence cannot invalidate an earlier knowledge-cut comparison.
+
+Each component reports exact recorded amounts by mass basis, missing-amount
+counts, source row references and one of these statuses:
+
+| Status | Meaning |
+|---|---|
+| `RecordedAmountsAgree` | Both complete sets of supplied recorded amounts use one basis and have zero numerical difference. |
+| `RecordedAmountsDiffer` | Both supplied sets are comparable; the signed difference is retained. |
+| `IncompleteObservations` | A counterpart, qualified amount or required support is missing or invalid. |
+| `IncompatibleMassBasis` | Different mass bases cannot be summed into one comparison. |
+| `AmbiguousRelationships` | Unresolved candidate relationships affect the component. |
+
+For a comparable component, `observed_difference_ug` equals ticket recorded mass
+minus placement recorded mass. Otherwise it is `null`. A known numeric zero
+remains zero; an absent side is `null`. Partial known totals are accompanied by
+missing-amount counts and cannot establish a complete comparison.
+
+These are source-recorded amount comparisons. A measured label does not prove
+independent weighing, accurate certification, complete source populations, aligned
+physical boundaries or absence of storage/rehandling. Every component and summary
+keeps `conservation_claim: false` and `airspace_claim: false`. No residual is
+plugged, no tonnage is assigned to a customer, and no mass-to-volume conversion
+is inferred.
+
+Detail is bounded to 1,000 components across the report and 128 source row
+references per side of a component. Full component counts, unmatched counts and
+status histograms remain available when detail is truncated. Component identities
+are hashes; native record identifiers are not echoed in these diagnostics.
 
 ## Authorization schema and lifecycle
 

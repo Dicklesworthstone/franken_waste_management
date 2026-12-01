@@ -113,6 +113,18 @@ class CliTests(unittest.TestCase):
         self.assertEqual(relation["inferred_pairs"], 2)
         self.assertEqual(relation["left"]["unmatched"], 1)
         self.assertEqual(relation["right"]["unmatched"], 1)
+        comparison = report["placement_comparison"]
+        self.assertEqual(comparison["component_count"], 3)
+        self.assertEqual(comparison["placement_quality"]["measured"], 3)
+        placement_join = comparison["joins"][0]
+        self.assertEqual(placement_join["status_counts"],
+                         {"IncompleteObservations": 1, "RecordedAmountsAgree": 2})
+        unmatched = next(row for row in placement_join["components"] if row["placement_count"] == 0)
+        self.assertEqual(unmatched["ticket_mass_ug"], str(5 * 907_184_740_000))
+        self.assertIsNone(unmatched["placement_mass_ug"])
+        self.assertIsNone(unmatched["observed_difference_ug"])
+        self.assertIs(comparison["conservation_claim"], False)
+        self.assertIs(comparison["airspace_claim"], False)
         self.assertIs(report["field_checkpoint_met"], False)
         self.assertIs(report["production_admission_performed"], False)
         self.assertIs(report["financial_lift_claim"], False)
