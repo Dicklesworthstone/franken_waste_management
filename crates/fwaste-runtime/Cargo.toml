@@ -1,0 +1,15 @@
+[package]
+name = "fwaste-runtime"
+description = "The sole asupersync owner: the FrankenWaste runtime and supervised subprocesses with native timeout and reap (BD-017; ADR-SUB-02 to 04)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The slim stable profile plus process supervision (ADR-SUB-02). Default features are off: they include
+# `nightly-outcome-try`, and the main closure builds on stable (GATE-SUB-STABLE-01).
+asupersync = { version = "=0.7.0", default-features = false, features = ["slim-runtime-profile", "process"] }
+
+[lints]
+workspace = true

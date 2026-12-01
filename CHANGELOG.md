@@ -790,6 +790,68 @@ franken_accounting, and the workspace with its first checks.
       now), and censored outcomes;
     - the `fwaste forecast score|monitor` verbs (BD-030), the e2e script and closure.
 
+- **BD-017 in progress: `fwaste-runtime`, the sole asupersync owner.** New crate
+  [`crates/fwaste-runtime`](crates/fwaste-runtime/src/lib.rs). It is the only crate that names asupersync, pinned
+  `=0.7.0` with default features off and `slim-runtime-profile` plus `process` on (ADR-SUB-02). The defaults
+  include `nightly-outcome-try`, and the main closure builds on stable.
+  - **`Runtime`** owns one current-thread asupersync executor. Callers pass a plain `Spec` and get a plain
+    `Outcome`, so no caller sees a `Cx` (ADR-SUB-04).
+  - **`Runtime::supervise`** runs a pinned binary out of process, the Worker posture of ADR-SUB-01 (`fa --json`,
+    `matdb-pack`, the oracles).
+    - The program must be an absolute path; nothing is looked up on `PATH`. The environment is cleared to the
+      variables the spec names. There is no stdin, and both output streams are drained while the child runs.
+    - The child leads its own process group. The deadline comes from the runtime's timer. When it passes, the
+      group is killed and the child reaped. On Linux the outcome reports whether any group member was still in
+      `/proc` within 5 s.
+  - **`cargo xtask check-stack-use`** (ADR-SUB-03, GATE-SUB-ADMIT-01) reports the six admission conditions. Two
+    are checked from the repository:
+    - one asupersync package id per closure lockfile, at the pinned version, with `fwaste-runtime` its only direct
+      dependent. This is also the package-id arm of GATE-SUB-STABLE-01.
+    - a non-test `asupersync::` call site that a product binary reaches.
+
+    The other four need recorded runs, from `fwaste-gaterun` (BD-028). They are reported `unproven`, never
+    `pass`, so the check exits 3 until then. Today the second condition fails as well: no product binary links
+    the runtime yet. The `fwaste` CLI is BD-030.
+  - The main closure's lockfile now resolves 198 packages, up from about 55: asupersync's mandatory dependencies,
+    including `franken-kernel`, `franken-decision` and `franken-evidence`. None is banned by the transitive bans in
+    `registries/scope.toml` (FrankenSim, `fa`, fsqlite).
+  - **Tests**, passing in the remote `cargo test --workspace` run, which also built asupersync on stable:
+    - [`tests/supervise.rs`](crates/fwaste-runtime/tests/supervise.rs), 5 tests with real processes:
+      - exit status and both streams, including 1 MB of output drained without deadlock;
+      - an environment containing only what the spec names;
+      - a missing program as a spawn error, and a relative program refused;
+      - a deadline that kills a shell's foreground sleep and a background grandchild holding the pipes, with the
+        child, the grandchild and the group all gone from `/proc` and the test process untouched;
+      - a reusable runtime after a timeout.
+    - one unit test for the refused specs;
+    - [`crates/xtask/tests/stack_use.rs`](crates/xtask/tests/stack_use.rs), 4 tests: this repository, plus
+      planted repositories with each of the following:
+      - two versions;
+      - the wrong version;
+      - a second direct user;
+      - asupersync absent;
+      - two versions in another closure's lockfile;
+      - a call site only under `#[cfg(test)]`;
+      - no binary;
+      - a binary that does not link the runtime.
+  - **Mutation check** (sources restored byte-identical each time). Six mutations, each failing its own
+    assertion:
+    - deadline kill aimed at the direct child only, with the group kept: "a group member outlived the kill";
+    - no own process group: the deadline test fails;
+    - the cleared environment dropped: the environment test fails;
+    - the sole-owner rule dropped: the "second direct user" case;
+    - `#[cfg(test)]` call sites counted: the "only-tests" case;
+    - an unproven condition reported as passing: both the real-repository test and the planted-good test.
+
+    One remote worker could not build the runtime at all. See the toolchain note under open owner decisions.
+  - **Not in this slice; BD-017 stays open:**
+    - a normal command reaching the runtime (BD-030);
+    - one durable event through retry, and exact retry after a lost acknowledgement, both driven through the
+      runtime;
+    - the `LabRuntime` determinism protocol;
+    - the stack-use conditions that read recorded runs;
+    - closure, which waits on BD-028, BD-021, BD-023 and BD-022.
+
 - **Test scratch directories are removed when dropped (AGENTS.md).** The ledger, verifier and forecast-registry
   suites created a fresh directory under `CARGO_TARGET_TMPDIR` for every case and never removed it. On a worker
   that directory sits inside the synced project, so each run left about 256 ledgers and 80 bundles behind. Each
@@ -944,6 +1006,11 @@ work-package epics in
     record. The log score is written at 12 decimal places, because a logarithm has no exact decimal (BD-016).
   - ADR-FCST-03 demotes a breached model's claims to `Estimated` "with a widened interval" but gives no widening
     rule. Demotion is implemented; widening waits for a rule (BD-016).
+  - asupersync 0.7.0 needs rustc 1.95 or later: every `sysinfo` 0.40 release, which it requires, declares
+    rust-version 1.95. `rust-toolchain.toml` names only `stable`, so a build worker whose installed stable is
+    older cannot build the main closure. One remote worker had 1.93.1. Pinning an exact toolchain belongs to
+    ADR-SUB-06's qualification matrix (BD-009). Until then, GATE-SUB-STABLE-01 holds on a current stable only
+    (BD-017).
 
 ## Representative commits
 

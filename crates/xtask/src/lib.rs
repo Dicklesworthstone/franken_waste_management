@@ -7,9 +7,12 @@
 //! - [`envelopes`]: `check-envelopes`, GATE-CLAIM-01's schema check over envelope files (BD-013).
 //! - [`refusals`]: the refusal registry generated from the plan's Appendix I, and GATE-CORE-02's static conditions
 //!   (BD-014).
+//! - [`stack_use`]: `check-stack-use`, ADR-SUB-03's six conditions for admitting asupersync (GATE-SUB-ADMIT-01) and
+//!   the one-package-id arm of GATE-SUB-STABLE-01 (BD-017).
 #![forbid(unsafe_code)]
 
 pub mod agents_md;
 pub mod allowlist;
 pub mod envelopes;
 pub mod refusals;
+pub mod stack_use;

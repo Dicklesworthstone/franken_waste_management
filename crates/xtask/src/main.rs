@@ -12,6 +12,7 @@ use xtask::allowlist::{self, Milestone};
 const USAGE: &str = "usage: cargo xtask check-allowlist [--root DIR] [--milestone M] [--exposed-verbs FILE]
        cargo xtask check-agents-md [--root DIR] [--list] [--checkout DIR] [--timeout-secs N]
        cargo xtask check-envelopes PATH...
+       cargo xtask check-stack-use [--root DIR]
 
   check-allowlist   refuse a crate, closure, dependency or verb not allowed at the current milestone
                     (registries/scope.toml; ADR-SCOPE-04; GATE-SCOPE-01). Prints one JSON report on stdout.
@@ -33,6 +34,12 @@ const USAGE: &str = "usage: cargo xtask check-allowlist [--root DIR] [--mileston
                     basis, evidence class and knowledge state (BD-013). Prints one JSON report on stdout. Finding no
                     envelope at all is missing input, never a pass.
 
+  check-stack-use   ADR-SUB-03 (GATE-SUB-ADMIT-01): is asupersync admitted? Checks one package id per closure at
+                    the pinned version with fwaste-runtime its only user, and a non-test call site a product
+                    binary reaches; the four conditions that need recorded runs are reported unproven (BD-017).
+                    Prints one JSON report on stdout; exit 0 only when all six pass.
+    --root DIR          repository root (default: nearest ancestor holding registries/scope.toml)
+
 exit: 0 pass, 2 usage, 3 violations (refused by rule), 5 missing input, 8 a checked command failed";
 
 fn main() -> ExitCode {
@@ -41,6 +48,7 @@ fn main() -> ExitCode {
         Some("check-allowlist") => check_allowlist(&args[1..]),
         Some("check-agents-md") => check_agents_md(&args[1..]),
         Some("check-envelopes") => check_envelopes(&args[1..]),
+        Some("check-stack-use") => check_stack_use(&args[1..]),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -52,6 +60,37 @@ fn main() -> ExitCode {
 fn usage(msg: &str) -> ExitCode {
     eprintln!("xtask: {msg}\n\n{USAGE}");
     ExitCode::from(2)
+}
+
+fn check_stack_use(args: &[String]) -> ExitCode {
+    let root = match args {
+        [] => std::env::current_dir()
+            .ok()
+            .and_then(|d| allowlist::find_root(&d)),
+        [flag, dir] if flag == "--root" => Some(PathBuf::from(dir)),
+        _ => return usage("check-stack-use takes only --root DIR"),
+    };
+    let Some(root) = root else {
+        eprintln!("xtask: check-stack-use: no registries/scope.toml above the current directory");
+        return ExitCode::from(5);
+    };
+    match xtask::stack_use::check(&root) {
+        Ok(report) => {
+            println!(
+                "{}",
+                serde_json::to_string(&report).expect("the report serializes")
+            );
+            if report.admitted {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(3)
+            }
+        }
+        Err(e) => {
+            eprintln!("xtask: check-stack-use: {e}");
+            ExitCode::from(5)
+        }
+    }
 }
 
 fn check_envelopes(args: &[String]) -> ExitCode {
