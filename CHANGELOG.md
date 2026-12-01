@@ -371,6 +371,9 @@ franken_accounting, and the workspace with its first checks.
       `wire_extrema_check.js`. A defect found on the way: the wire check called `process.exit()` right after
       printing its step line. On a pipe, that cut the line short and fused it with the next one, so the
       evidence log could hold a line that is not JSON. It now sets `process.exitCode` instead.
+    - **`tests/e2e/bootstrap.sh`** can now run a bead's e2e script (`BOOTSTRAP_E2E=<script>`) under the bundle's
+      run id. The bead requires that run to be kept in its bundle. The script's step lines join `e2e.jsonl`, and
+      a failing script fails the bundle. `tests/` joined the paths that must be committed before a run.
     - **Mutation check.** The transaction-time order check and the debit-kind filter were each disabled in one
       run. Exactly the two matching tests failed: the forged journal was accepted, and a custody move counted as a
       debit. Both were restored.
