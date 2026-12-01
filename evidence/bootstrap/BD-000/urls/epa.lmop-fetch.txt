@@ -1,0 +1,12 @@
+https://www.epa.gov/lmop/lmop-landfill-and-project-database
+https://www.epa.gov/lmop/landfill-technical-data
+https://www.epa.gov/lmop/landfill-gas-energy-project-data
+https://www.epa.gov/lmop/voluntary-data-collection-lmop-partners
+https://www.epa.gov/system/files/documents/2024-09/landfilllmopdata.xlsx
+https://www.epa.gov/system/files/documents/2024-09/lmopdata.xlsx
+https://www.epa.gov/system/files/documents/2024-09/candlfslmopdata.xlsx
+https://www.epa.gov/system/files/documents/2024-09/opprjslmopdata-detailed.xlsx
+https://www.epa.gov/system/files/documents/2024-09/opprjslmopdata-aggregated.xlsx
+https://www.epa.gov/system/files/documents/2024-09/underconsplannedlmopdata.xlsx
+https://www.epa.gov/system/files/documents/2024-09/lmopcompositedata.xlsx
+https://www.epa.gov/system/files/other-files/2024-03/national_lmopdata_files_2001-2023.zip

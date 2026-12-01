@@ -1,0 +1,15 @@
+2026-12-01 00:46:21 URL:https://www.epa.gov/lmop/lmop-landfill-and-project-database [68419/68419] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/lmop-landfill-and-project-database.tmp" [1]
+2026-12-01 00:46:21 URL:https://www.epa.gov/lmop/landfill-technical-data [64342/64342] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/landfill-technical-data.tmp" [1]
+2026-12-01 00:46:21 URL:https://www.epa.gov/lmop/landfill-gas-energy-project-data [78387/78387] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/landfill-gas-energy-project-data.tmp" [1]
+2026-12-01 00:46:21 URL:https://www.epa.gov/lmop/voluntary-data-collection-lmop-partners [66388/66388] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/voluntary-data-collection-lmop-partners.tmp" [1]
+2026-12-01 00:46:22 URL:https://www.epa.gov/system/files/documents/2024-09/landfilllmopdata.xlsx [768750/768750] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/landfilllmopdata.xlsx.tmp" [1]
+2026-12-01 00:46:22 URL:https://www.epa.gov/system/files/documents/2024-09/lmopdata.xlsx [787132/787132] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/lmopdata.xlsx.tmp" [1]
+2026-12-01 00:46:22 URL:https://www.epa.gov/system/files/documents/2024-09/candlfslmopdata.xlsx [132985/132985] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/candlfslmopdata.xlsx.tmp" [1]
+2026-12-01 00:46:23 URL:https://www.epa.gov/system/files/documents/2024-09/opprjslmopdata-detailed.xlsx [216052/216052] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/opprjslmopdata-detailed.xlsx.tmp" [1]
+2026-12-01 00:46:23 URL:https://www.epa.gov/system/files/documents/2024-09/opprjslmopdata-aggregated.xlsx [110761/110761] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/opprjslmopdata-aggregated.xlsx.tmp" [1]
+2026-12-01 00:46:24 URL:https://www.epa.gov/system/files/documents/2024-09/underconsplannedlmopdata.xlsx [49946/49946] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/underconsplannedlmopdata.xlsx.tmp" [1]
+2026-12-01 00:46:24 URL:https://www.epa.gov/system/files/documents/2024-09/lmopcompositedata.xlsx [1465367/1465367] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/lmopcompositedata.xlsx.tmp" [1]
+2026-12-01 00:46:25 URL:https://www.epa.gov/system/files/other-files/2024-03/national_lmopdata_files_2001-2023.zip [10676293/10676293] -> "data/week1/week1-20261201/tmp/epa.lmop-fetch/national_lmopdata_files_2001-2023.zip.tmp" [1]
+FINISHED --2026-12-01 00:46:25--
+Total wall clock time: 4.1s
+Downloaded: 12 files, 14M in 0.3s (42.5 MB/s)

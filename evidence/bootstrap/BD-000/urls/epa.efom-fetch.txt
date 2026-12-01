@@ -1,0 +1,3 @@
+https://www.epa.gov/sustainable-management-food/excess-food-opportunities-map
+https://www.arcgis.com/sharing/rest/content/items/62103e6a6f004217b9ee49fdfd1c2615?f=json
+https://www.arcgis.com/sharing/rest/content/items/62103e6a6f004217b9ee49fdfd1c2615/data

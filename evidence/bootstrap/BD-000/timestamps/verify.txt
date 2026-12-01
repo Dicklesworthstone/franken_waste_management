@@ -1,0 +1,8 @@
+manifest_sha256 75dc868d567886e3d01b505732653f081c13c9e7bff0e01e6d10325bf562ac14
+== freetsa: Time stamp: Dec  1 05:56:24 2026 GMT
+== digicert: Time stamp: Dec  1 05:56:24 2026 GMT
+Using configuration from /opt/homebrew/etc/openssl@4/openssl.cnf
+Warning: certificate from 'evidence/bootstrap/BD-000/timestamps/freetsa-tsa.crt' with subject '/O=Free TSA/OU=TSA/description=This certificate digitally signs documents and time stamp requests made using the freetsa.org online services/CN=www.freetsa.org/emailAddress=busilezas@mailbox.org/L=Wuerzburg/C=DE/ST=Bayern' is not a CA cert
+Verification: OK
+Using configuration from /opt/homebrew/etc/openssl@4/openssl.cnf
+Verification: OK

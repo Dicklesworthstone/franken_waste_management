@@ -1,0 +1,7 @@
+https://echo.epa.gov/tools/data-downloads
+https://echo.epa.gov/files/echodownloads/echo_exporter.zip
+https://echo.epa.gov/files/echodownloads/case_downloads.zip
+https://echo.epa.gov/files/echodownloads/rcra_downloads.zip
+https://echo.epa.gov/files/echodownloads/npdes_downloads.zip
+https://echo.epa.gov/files/echodownloads/ICIS-AIR_downloads.zip
+https://echo.epa.gov/files/echodownloads/frs_downloads.zip

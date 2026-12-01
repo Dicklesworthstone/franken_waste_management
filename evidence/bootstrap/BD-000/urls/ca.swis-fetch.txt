@@ -1,0 +1,6 @@
+https://www2.calrecycle.ca.gov/SolidWaste/Site/DataExport
+https://www2.calrecycle.ca.gov/SolidWaste/Site/SitesExports?format=2
+https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteActivityExports?format=2
+https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteOperatorsExports?format=2
+https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteOwnersExports?format=2
+https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteWasteExports?format=2

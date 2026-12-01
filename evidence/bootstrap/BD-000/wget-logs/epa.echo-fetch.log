@@ -1,0 +1,10 @@
+2026-12-01 00:47:03 URL:https://echo.epa.gov/tools/data-downloads [99966/99966] -> "data/week1/week1-20261201/tmp/epa.echo-fetch/data-downloads.tmp" [1]
+2026-12-01 00:47:37 URL:https://echo.epa.gov/files/echodownloads/echo_exporter.zip [448423429/448423429] -> "data/week1/week1-20261201/tmp/epa.echo-fetch/echo_exporter.zip.tmp" [1]
+2026-12-01 00:47:42 URL:https://echo.epa.gov/files/echodownloads/case_downloads.zip [81325112/81325112] -> "data/week1/week1-20261201/tmp/epa.echo-fetch/case_downloads.zip.tmp" [1]
+2026-12-01 00:47:55 URL:https://echo.epa.gov/files/echodownloads/rcra_downloads.zip [118914107/118914107] -> "data/week1/week1-20261201/tmp/epa.echo-fetch/rcra_downloads.zip.tmp" [1]
+2026-12-01 00:48:30 URL:https://echo.epa.gov/files/echodownloads/npdes_downloads.zip [360517695/360517695] -> "data/week1/week1-20261201/tmp/epa.echo-fetch/npdes_downloads.zip.tmp" [1]
+2026-12-01 00:48:39 URL:https://echo.epa.gov/files/echodownloads/ICIS-AIR_downloads.zip [70079145/70079145] -> "data/week1/week1-20261201/tmp/epa.echo-fetch/ICIS-AIR_downloads.zip.tmp" [1]
+2026-12-01 00:49:19 URL:https://echo.epa.gov/files/echodownloads/frs_downloads.zip [375711220/375711220] -> "data/week1/week1-20261201/tmp/epa.echo-fetch/frs_downloads.zip.tmp" [1]
+FINISHED --2026-12-01 00:49:19--
+Total wall clock time: 2m 17s
+Downloaded: 7 files, 1.4G in 1m 28s (15.7 MB/s)

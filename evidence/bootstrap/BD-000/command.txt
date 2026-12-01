@@ -1,0 +1,6 @@
+# The exact commands of this bootstrap closure (ADR-VER-05 as amended), run from the repository root.
+python3 -I tools/week1_capture/capture.py --run-id week1-20261201
+python3 -I tools/week1_capture/report.py week1-20261201
+bash tools/week1_capture/finalize.sh week1-20261201
+# Verify (offline; needs the WARCs under data/week1/week1-20261201):
+bash tests/e2e/gate-data-01/bd-000.sh week1-20261201

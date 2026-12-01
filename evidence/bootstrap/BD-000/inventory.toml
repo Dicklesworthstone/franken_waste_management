@@ -1,0 +1,220 @@
+# BD-000 / GATE-DATA-01: the day-1 capture inventory, committed before the capture runs (bead polishing note;
+# ADR-DATA-06 order; review R10). One family per source, in the at-risk mirror order of plan §48.2.
+#
+# Every endpoint below was probed on 2026-12-01 before this file was written. `capture.py` fetches each family
+# with `wget --warc-file`; `report.py` then reads the WARC bytes only (never re-fetching) and compares what was
+# captured with this file. A source that returns nothing is a failed fetch, never zero rows (INV-TWIN-8).
+
+user_agent = "fwaste-week1-capture/0.1 (+https://github.com/Dicklesworthstone/franken_waste_management)"
+deadline = "2026-12-31"
+
+# ------------------------------------------------------------------------------------------------ 1. GHGRP HH/TT
+
+[[family]]
+order = 1
+id = "epa.ghgrp_hh_tt"
+tier = "T1"
+in_gate = true
+title = "EPA GHGRP Subparts HH (MSW landfills) and TT (industrial waste landfills): every Envirofacts table, all public reporting years (2010-2023), plus the facility dimension"
+kind = "envirofacts"
+base = "https://data.epa.gov/efservice"
+page_rows = 10000                       # 20,000-row pages fail server-side (HTTP 500, probed 2026-12-01)
+# Tables found by probing Envirofacts COUNT on 2026-12-01; candidate names hh_waste_depth_details,
+# hh_mgmt_practices, hh_landfill_waste_info, tt_ann_waste_disposal_qty, tt_hist_yr_waste_qty, tt_landfill_info
+# and tt_subpart_level_information do not exist. A table EPA has not named in any public list may be missing.
+tables = [
+    "hh_subpart_level_information",
+    "hh_landfill_info",
+    "hh_gas_collection_system_detls",
+    "hh_gas_collection_mnthly_detls",
+    "hh_ann_waste_disposal_qty",
+    "hh_hist_yr_waste_qty",
+    "hh_hist_yr_waste_qty_detl",
+    "hh_hist_waste_qty_method",
+    "hh_waste_qty_details",
+    "hh_cover_type_details",
+    "hh_active_aeration_sys_detls",
+    "tt_subpart_ghg_info",
+    "tt_landfill_details",
+    "tt_lf_gas_coll_details",
+    "tt_waste_depth_details",
+    "tt_wastestream_detls",
+    "tt_hist_waste_method",
+    "pub_dim_facility",
+]
+# Counts the plan or its research memo states (R3 §2.1; plan §36 base rates E201). Checked from the captured rows.
+plan_checks = [
+    { table = "hh_landfill_info", where = "reporting_year=2023", rows = 1125, source = "plan §36 E201: 1,125 MSW landfills in RY2023" },
+    { table = "hh_ann_waste_disposal_qty", where = "reporting_year=2023", rows = 13146, source = "R3 §2.1: 13,146 rows in RY2023" },
+    { table = "hh_hist_yr_waste_qty", where = "reporting_year=2023", rows = 32877, source = "R3 §2.1: 32,877 rows in RY2023" },
+]
+at_risk = "GHGRP reporting change and rescission proposal; RY2024 withheld by EPA (plan §48.2, R3 §8.1)"
+alternate = "EPA GHGRP data sets page (annual summary spreadsheets) and FLIGHT; RY2024 only via the EIP FOIA release (family 2)"
+
+# ------------------------------------------------------------------------------------------------ 1b. EIP RY2024 (T3)
+
+[[family]]
+order = 2
+id = "eip.ghgrp_ry2024"
+tier = "T3"
+isolated = true                         # T3 isolated copy (REF-252 refuses it in a T1 lane)
+in_gate = true
+title = "Environmental Integrity Project FOIA release of GHGRP RY2024: Envirofacts views export, summary workbook, close-out letter"
+kind = "urls"
+urls = [
+    "https://environmentalintegrity.org/2024-greenhouse-gas-reporting-program-data/",
+    "https://drive.google.com/embeddedfolderview?id=1ACGjP7VoyEfteeVS-kgPBz3etfBQXY-u",
+    "https://drive.google.com/embeddedfolderview?id=1IjJdQ83jDj416rKbiUk_swXv8952j8Jr",
+    "https://drive.usercontent.google.com/download?id=1qdGIkGnqFgbv0CHDIbieIBtQByNdNPxi&export=download&confirm=t",
+    "https://drive.usercontent.google.com/download?id=12fJLtZ8vTwKU5Abw5HIxJz9wFe_Rc8dr&export=download&confirm=t",
+    "https://drive.usercontent.google.com/download?id=1mxxTjqoLaerk7WSfCUrowsIEKRZ7sEXJ&export=download&confirm=t",
+]
+not_captured = "RY24_HTML_Submissions and RY24_XML_Submissions (per-facility submission folders) are not enumerated in week 1; EF_Views_20251027.zip carries the tabular views"
+at_risk = "Third-party Google Drive folder with no stated licence or retention"
+alternate = "None for RY2024 while EPA withholds it; a later EPA publication would supersede"
+
+# ------------------------------------------------------------------------------------------------ 2. LMOP
+
+[[family]]
+order = 3
+id = "epa.lmop"
+tier = "T1"
+in_gate = true
+title = "EPA LMOP landfill and LFG energy project database: landfill, project and composite workbooks (Sep 2024) and the 2001-2023 history archive"
+kind = "urls"
+urls = [
+    "https://www.epa.gov/lmop/lmop-landfill-and-project-database",
+    "https://www.epa.gov/lmop/landfill-technical-data",
+    "https://www.epa.gov/lmop/landfill-gas-energy-project-data",
+    "https://www.epa.gov/lmop/voluntary-data-collection-lmop-partners",
+    "https://www.epa.gov/system/files/documents/2024-09/landfilllmopdata.xlsx",
+    "https://www.epa.gov/system/files/documents/2024-09/lmopdata.xlsx",
+    "https://www.epa.gov/system/files/documents/2024-09/candlfslmopdata.xlsx",
+    "https://www.epa.gov/system/files/documents/2024-09/opprjslmopdata-detailed.xlsx",
+    "https://www.epa.gov/system/files/documents/2024-09/opprjslmopdata-aggregated.xlsx",
+    "https://www.epa.gov/system/files/documents/2024-09/underconsplannedlmopdata.xlsx",
+    "https://www.epa.gov/system/files/documents/2024-09/lmopcompositedata.xlsx",
+    "https://www.epa.gov/system/files/other-files/2024-03/national_lmopdata_files_2001-2023.zip",
+]
+at_risk = "LMOP information-collection approval (ICR 1849.10, OMB 2060-0446) expires 2026-12-31"
+alternate = "Internet Archive snapshots of the same epa.gov URLs"
+
+# ------------------------------------------------------------------------------------------------ 3. EFOM, AD, RIMOM, F&F
+
+[[family]]
+order = 4
+id = "epa.efom"
+tier = "T1"
+in_gate = true
+title = "EPA Excess Food Opportunities Map v3.1 data download (file geodatabase: AD, composting, food banks, generator estimates)"
+kind = "urls"
+urls = [
+    "https://www.epa.gov/sustainable-management-food/excess-food-opportunities-map",
+    "https://www.arcgis.com/sharing/rest/content/items/62103e6a6f004217b9ee49fdfd1c2615?f=json",
+    "https://www.arcgis.com/sharing/rest/content/items/62103e6a6f004217b9ee49fdfd1c2615/data",
+]
+at_risk = "Program pages under review; the AD survey is EPA's final collection"
+alternate = "EFOM web map layers on EPA's GeoPlatform"
+
+[[family]]
+order = 5
+id = "epa.ad_survey"
+tier = "T1"
+in_gate = false
+title = "EPA anaerobic digestion data collection project: survey reports 2015-2019 data years"
+kind = "urls"
+urls = [
+    "https://www.epa.gov/anaerobic-digestion/anaerobic-digestion-data-collection-project",
+    "https://www.epa.gov/sites/default/files/2018-08/documents/ad_data_report_final_508_compliant_no_password.pdf",
+    "https://www.epa.gov/sites/default/files/2019-09/documents/ad_data_report_v10_-_508_comp_v1.pdf",
+    "https://www.epa.gov/sites/default/files/2021-02/documents/2021_final_ad_report_feb_2_with_links.pdf",
+    "https://www.epa.gov/system/files/documents/2023-04/Anaerobic_Digestion_Facilities_Processing_Food_Waste_in_the_United_States_2019_20230404_508.pdf",
+]
+at_risk = "Final collection (R3 §2.4); the facility layer is also in the EFOM geodatabase"
+alternate = "EFOM AD facility layer (family epa.efom)"
+
+[[family]]
+order = 6
+id = "epa.rimom"
+tier = "T1"
+in_gate = true
+title = "EPA Recycling Infrastructure and Market Opportunities Map: nine facility layers (MRFs, electronics, glass, paper, plastics, textiles, wood)"
+kind = "arcgis"
+service = "https://services.arcgis.com/cJ9YHowT8TU7DUyn/ArcGIS/rest/services/High-volume_Recycling_Infrastructure/FeatureServer"
+layers = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+page_rows = 2000                        # service maxRecordCount
+pages = ["https://epa.gov/circulareconomy/recycling-infrastructure-and-market-opportunities-map"]
+plan_checks = [{ layer = 3, rows = 421, source = "R3 §2.4: 421 MRFs (last edited 2023-08-17)" }]
+at_risk = "Map v2.0 maintained by a program under review"
+alternate = "EPA GeoPlatform item for the same layers"
+
+[[family]]
+order = 7
+id = "epa.ff2018"
+tier = "T1"
+in_gate = false
+title = "EPA Facts and Figures about Materials, Waste and Recycling: 2018 data year tables, figures and fact sheet"
+kind = "urls"
+urls = [
+    "https://www.epa.gov/facts-and-figures-about-materials-waste-and-recycling/national-overview-facts-and-figures-materials",
+    "https://www.epa.gov/facts-and-figures-about-materials-waste-and-recycling/advancing-sustainable-materials-management",
+    "https://www.epa.gov/sites/default/files/2021-01/documents/2018_tables_and_figures_dec_2020_fnl_508.pdf",
+    "https://www.epa.gov/sites/default/files/2021-01/documents/2018_ff_fact_sheet_dec_2020_fnl_508.pdf",
+]
+at_risk = "Latest data year is still 2018; the promised revised report has not appeared"
+alternate = "Internet Archive snapshots of the same URLs"
+
+# ------------------------------------------------------------------------------------------------ 4. state files overwritten in place
+
+[[family]]
+order = 8
+id = "ca.swis"
+tier = "T3"
+in_gate = true
+title = "CalRecycle SWIS facility export snapshot: sites, activities, operators, owners, waste types (CSV)"
+kind = "urls"
+urls = [
+    "https://www2.calrecycle.ca.gov/SolidWaste/Site/DataExport",
+    "https://www2.calrecycle.ca.gov/SolidWaste/Site/SitesExports?format=2",
+    "https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteActivityExports?format=2",
+    "https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteOperatorsExports?format=2",
+    "https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteOwnersExports?format=2",
+    "https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteWasteExports?format=2",
+]
+at_risk = "Live export overwritten nightly; no vintages are kept"
+alternate = "SWIS per-facility pages (one snapshot per facility)"
+
+[[family]]
+order = 9
+id = "tx.msw_facilities"
+tier = "T3"
+in_gate = false
+title = "TCEQ list of MSW facilities in Texas (weekly XLS)"
+kind = "urls"
+urls = ["https://www.tceq.texas.gov/assets/public/permitting/waste/msw/msw-facilities-texas.xls"]
+at_risk = "Overwritten weekly"
+alternate = "TCEQ Central Registry per-facility records"
+
+# Other ADR-DATA-06 item-4 files (Ohio FDR, PA legacy, NC edocs, the NJ GIS layer, the WA county tip-fee XLSX) are not
+# in GATE-DATA-01's enumerated list; BD-001's mirror registers them with sentinels.
+
+# ------------------------------------------------------------------------------------------------ 5. ECHO
+
+[[family]]
+order = 10
+id = "epa.echo"
+tier = "T1"
+in_gate = true
+title = "EPA ECHO weekly bulk exports: facility exporter, enforcement cases, RCRA, NPDES, ICIS-Air, FRS"
+kind = "urls"
+urls = [
+    "https://echo.epa.gov/tools/data-downloads",
+    "https://echo.epa.gov/files/echodownloads/echo_exporter.zip",
+    "https://echo.epa.gov/files/echodownloads/case_downloads.zip",
+    "https://echo.epa.gov/files/echodownloads/rcra_downloads.zip",
+    "https://echo.epa.gov/files/echodownloads/npdes_downloads.zip",
+    "https://echo.epa.gov/files/echodownloads/ICIS-AIR_downloads.zip",
+    "https://echo.epa.gov/files/echodownloads/frs_downloads.zip",
+]
+at_risk = "Weekly files replaced in place; no back vintages"
+alternate = "ECHO web services (per-facility queries)"

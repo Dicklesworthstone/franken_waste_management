@@ -1,0 +1,9 @@
+2026-12-01 00:46:47 URL:https://www2.calrecycle.ca.gov/SolidWaste/Site/DataExport [44500/44500] -> "data/week1/week1-20261201/tmp/ca.swis-fetch/DataExport.tmp" [1]
+2026-12-01 00:46:49 URL:https://www2.calrecycle.ca.gov/SolidWaste/Site/SitesExports?format=2 [5177332] -> "data/week1/week1-20261201/tmp/ca.swis-fetch/SitesExports?format=2.tmp" [1]
+2026-12-01 00:46:53 URL:https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteActivityExports?format=2 [4008600] -> "data/week1/week1-20261201/tmp/ca.swis-fetch/SiteActivityExports?format=2.tmp" [1]
+2026-12-01 00:46:55 URL:https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteOperatorsExports?format=2 [2145758] -> "data/week1/week1-20261201/tmp/ca.swis-fetch/SiteOperatorsExports?format=2.tmp" [1]
+2026-12-01 00:46:56 URL:https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteOwnersExports?format=2 [2650284] -> "data/week1/week1-20261201/tmp/ca.swis-fetch/SiteOwnersExports?format=2.tmp" [1]
+2026-12-01 00:47:01 URL:https://www2.calrecycle.ca.gov/SolidWaste/Site/SiteWasteExports?format=2 [3680046] -> "data/week1/week1-20261201/tmp/ca.swis-fetch/SiteWasteExports?format=2.tmp" [1]
+FINISHED --2026-12-01 00:47:01--
+Total wall clock time: 16s
+Downloaded: 6 files, 17M in 2.9s (5.80 MB/s)
