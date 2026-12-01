@@ -19,9 +19,6 @@ SUITE_REFS = {
     "UA-AGG": r"\bUA-AGG-[1-9][0-9]*\b",
 }
 ISSUE_REF = r"(?<![\w#])#[1-9][0-9]*\b"
-# An ask with no sibling overlap says so with its reason, e.g. "none (mining computes AROs in its pack)". The bead
-# requires cross-references across the set (every family at least once), never an invented one per ask.
-REASONED_NONE = re.compile(r"^none \(\S.*\)$")
 HEADER = re.compile(
     rf"<!-- BD-152 filing record \(plan §49\.4\)\nIssue: {re.escape(ISSUE)}\n"
     r"GitHub issue ID: 6713356006\nFiled by: Dicklesworthstone\n"
@@ -61,8 +58,8 @@ def filing_errors(record: str) -> list[str]:
         overlaps = cells[-2]
         families = {family for family, pattern in SUITE_REFS.items() if re.search(pattern, overlaps)}
         suite_families.update(families)
-        if not families and not re.search(ISSUE_REF, overlaps) and not REASONED_NONE.match(overlaps):
-            errors.append(f"Missing upstream cross-reference (or a reasoned 'none') for {ask}")
+        if not families and not re.search(ISSUE_REF, overlaps):
+            errors.append(f"Missing upstream cross-reference for {ask}")
     errors.extend(f"Missing ask {ask}" for ask in sorted(ASKS - seen))
     errors.extend(f"Missing {family} references in the suite" for family in sorted(SUITE_REFS.keys() - suite_families))
     return errors

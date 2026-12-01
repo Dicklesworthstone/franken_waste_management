@@ -18,8 +18,8 @@ def record(body: str) -> str:
 
 class CheckFiling(unittest.TestCase):
     def setUp(self) -> None:
-        # The positive control is the body exactly as filed.
-        self.body = BODY
+        # Synthetic reference for the positive control only.
+        self.body = BODY.replace("none (mining computes AROs in its pack)", "FD-FA-10")
         self.first_ask = next(line for line in self.body.splitlines() if line.startswith("| UA-FA-WM-01 |"))
 
     def test_complete_control(self):
@@ -33,11 +33,7 @@ class CheckFiling(unittest.TestCase):
 
     def test_unreferenced_ask(self):
         errors = filing_errors(record(self.body.replace("| FD-FA-06 |", "| UA-FA-n (see above) |")))
-        self.assertIn("Missing upstream cross-reference (or a reasoned 'none') for UA-FA-WM-12", errors)
-
-    def test_a_bare_none_is_not_a_reason(self):
-        body = self.body.replace("none (mining computes AROs in its pack)", "none")
-        self.assertIn("Missing upstream cross-reference (or a reasoned 'none') for UA-FA-WM-03", filing_errors(record(body)))
+        self.assertIn("Missing upstream cross-reference for UA-FA-WM-12", errors)
 
     def test_missing_filing_reference(self):
         missing_reference = record(self.body).replace(f"Issue: {CHECK['ISSUE']}", "Issue:")

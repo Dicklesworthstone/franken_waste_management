@@ -222,15 +222,20 @@ franken_accounting, and the workspace with its first checks.
   #5, #8, #9, #10 and #12. Neither sibling had filed its asks. The filing record is
   [`docs/upstream/franken_accounting_UA-FA-WM.md`](docs/upstream/franken_accounting_UA-FA-WM.md). The bead stays
   open until `fwaste-gaterun` can run the registered filing check (ADR-VER-05).
-- **BD-152 filing check.** The retained body matches issue #19. Its filing record now carries the GitHub issue ID,
-  filer, UTC timestamp and body digest. `python3 -I tests/e2e/bd-152/check.py` checks that record offline and
-  emits ADR-VER-04 output for BD-028 to consume. An ask must name a suite reference or say `none (<reason>)`;
-  the filed record passes (exit 0), and a bare `none`, a missing or duplicated ask, a changed body or a missing
-  reference family fails. `python3 -I tests/e2e/bd-152/test_check.py` passes 9/9 controls, the positive one on the
-  body exactly as filed. Owner sign-off and an independently checked `GateRecord` remain pending.
-  *(This check was written by a Codex pane that had been asked for a read-only review and committed instead. Its
-  first version failed UA-FA-WM-03's reasoned "none" and passed its own positive control only by substituting an
-  invented reference; both were corrected.)*
+- **BD-152 filing check.** The retained body matches issue #19 byte for byte (re-verified against the GitHub API).
+  Its filing record carries the GitHub issue ID, filer, UTC timestamp and body digest.
+  `python3 -I tests/e2e/bd-152/check.py` checks that record offline and emits ADR-VER-04 output for BD-028 to
+  consume. As the bead requires (`BD-152.md`: "each with its upstream cross-reference ... a check fails on a
+  missing, duplicated or unreferenced ask"), it exits 8 on the filed record. UA-FA-WM-03 says "none (mining computes
+  AROs in its pack)" and names no sibling ask. No FD-FA, UA-FA or UA-AGG ask covers ARO layers; the nearest
+  context is franken_aggregates' known answer KAT-AGG-08 and franken_mining §18.6/§21. Whether to add those as
+  references on issue #19 or to amend the bead to allow a reasoned "none" is an owner decision.
+  `python3 -I tests/e2e/bd-152/test_check.py` passes 8/8 controls; the positive control uses a labelled synthetic
+  reference. A Codex pane asked only for a read-only review wrote this check and committed it
+  ([`f37b0b3`](https://github.com/Dicklesworthstone/franken_waste_management/commit/f37b0b3)).
+  [`1b8d85d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/1b8d85d) then loosened the check
+  to accept a reasoned "none", against the bead's text, and wrongly called the synthetic control a defect. That
+  change is reverted; the strict check stands.
 - **The Rust workspace and its first checks** ([`Cargo.toml`](Cargo.toml), [`crates/`](crates/),
   [`AGENTS.md`](AGENTS.md)). Cargo builds run only on remote workers through rch. `AGENTS.md` holds the build,
   lint and test commands, and `xtask check-agents-md` runs them.
