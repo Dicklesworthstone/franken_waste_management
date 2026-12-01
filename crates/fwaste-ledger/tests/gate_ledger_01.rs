@@ -649,7 +649,9 @@ fn the_census_catches_what_inclusion_proofs_pass() {
     );
     // Metamorphic: the order a fold lists its tickets in changes its root, never the census verdict.
     let mut shuffled = jan_(&[3, 1, 0, 2]);
-    check_census(&Fold::build(jan, shuffled.clone()), Some(&manifest(jan))).unwrap();
+    let reordered = Fold::build(jan, shuffled.clone());
+    assert_ne!(reordered.root, Fold::build(jan, jan_(&[0, 1, 2, 3])).root);
+    check_census(&reordered, Some(&manifest(jan))).unwrap();
     shuffled.swap(0, 3);
     let omitted_reordered = Fold::build(jan, shuffled[..3].to_vec());
     check(
@@ -1286,18 +1288,11 @@ fn bitemporal_reads_never_see_later_knowledge() {
     // Planted: a journal whose transaction time steps back, re-chained so that every root verifies, is refused by
     // the as-known-at read and by recovery.
     drop(w);
-    let mut forged = Vec::new();
-    let mut prior = StateRoot::genesis();
-    for (i, (mut body, _)) in recs.into_iter().enumerate() {
+    let forged = forge(&dir, &recs, |i, b| {
         if i == 2 {
-            body.tx_time = T0 + 5;
+            b.tx_time = T0 + 5
         }
-        body.prior = prior;
-        let (line, root) = journal::encode_line(&body);
-        forged.extend_from_slice(&line);
-        prior = root;
-    }
-    std::fs::write(dir.join(JOURNAL), &forged).unwrap();
+    });
     let r = refused(
         journal::as_known_at(&dir, at(30)).unwrap_err(),
         RefCode::Ref531,
@@ -1396,6 +1391,15 @@ proptest! {
                 prop_assert_eq!(&k.records[..p.records.len()], &p.records[..]);
             }
             prev = Some(k);
+        }
+        // Planted: one record re-chained with a transaction time before its predecessor's.
+        if recs.len() >= 2 {
+            drop(w);
+            let i = 1 + steps.len() % (recs.len() - 1);
+            let back = recs[i - 1].0.tx_time - 1;
+            forge(&dir, &recs, |j, b| if j == i { b.tx_time = back });
+            let e = journal::as_known_at(&dir, at(180)).unwrap_err();
+            prop_assert!(matches!(&e, LedgerError::Refused(r) if r.code == RefCode::Ref531), "{}", e);
         }
     }
 
@@ -1514,6 +1518,15 @@ fn airspace_consumed_without_a_ledger_entry_is_refused() {
         [unrecorded, other_cell, not_a_debit].map(|k| k.to_string())
     );
     assert_eq!(r111.next().argv, ["fwaste", "airspace", "status"]);
+    // One debit covers one consumption: the same placement listed twice is refused the second time.
+    let twice = refused(
+        journal::check_airspace_debits(&dir, "cell-4", &[a, b, a]).unwrap_err(),
+        RefCode::Ref111,
+    );
+    assert_eq!(twice.evidence.len(), 1);
+    assert!(
+        twice.evidence[0].starts_with(&a.to_string()) && twice.evidence[0].contains("listed again")
+    );
     step(
         "airspace_consumed_without_a_ledger_entry_is_refused",
         t,
@@ -1522,83 +1535,341 @@ fn airspace_consumed_without_a_ledger_entry_is_refused() {
     );
 }
 
-/// Known defect shapes for a journal line, applied to each golden line: none may decode with its stated root.
-fn decoder_seed_corpus() -> Vec<(&'static str, Vec<u8>)> {
+/// `body` framed as a journal line with the root it really hashes to: what a forger who re-chains would write.
+fn rechained(body: &[u8]) -> Vec<u8> {
+    let root = fwaste_ledger::Digest::of("state-root", 1, body);
+    [
+        b"{\"body\":".as_slice(),
+        body,
+        format!(",\"root\":\"{root}\"}}").as_bytes(),
+    ]
+    .concat()
+}
+
+/// Rewrites the journal at `dir` from `recs` after `change`, re-chaining every root so that each one verifies.
+fn forge(
+    dir: &Path,
+    recs: &[(journal::CommitBody, StateRoot)],
+    mut change: impl FnMut(usize, &mut journal::CommitBody),
+) -> Vec<u8> {
     let mut out = Vec::new();
-    for raw in GOLDEN.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-        let text = String::from_utf8(raw.to_vec()).unwrap();
-        let mut push = |name: &'static str, t: String| out.push((name, t.into_bytes()));
-        push("torn", text[..text.len() / 2].to_string());
-        push("crlf", format!("{text}\r"));
-        push(
+    let mut prior = StateRoot::genesis();
+    for (i, (body, _)) in recs.iter().enumerate() {
+        let mut body = body.clone();
+        change(i, &mut body);
+        body.prior = prior;
+        let (line, root) = journal::encode_line(&body);
+        out.extend_from_slice(&line);
+        prior = root;
+    }
+    std::fs::write(dir.join(JOURNAL), &out).unwrap();
+    out
+}
+
+fn golden_lines() -> Vec<&'static [u8]> {
+    GOLDEN
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+fn golden_body(line: &[u8]) -> &[u8] {
+    let end = line.len() - (",\"root\":\"".len() + 71 + 2);
+    &line[b"{\"body\":".len()..end]
+}
+
+/// Known defects in a record's body, each re-chained so that its root verifies: only the decoder's own checks
+/// (canonical form, NFC, known and required fields) can refuse them.
+fn body_defects(body: &str) -> Vec<(&'static str, String)> {
+    vec![
+        (
             "space after a colon",
-            text.replacen("\"seq\":", "\"seq\": ", 1),
-        );
-        push("uppercase root hex", {
-            let at = text.rfind("sha256:").unwrap() + 7;
-            format!("{}{}", &text[..at], text[at..].to_uppercase())
-        });
-        push(
+            body.replacen("\"seq\":", "\"seq\": ", 1),
+        ),
+        (
             "duplicate key",
-            text.replacen("\"fence\":1,", "\"fence\":1,\"fence\":1,", 1),
-        );
-        push(
-            "float seq",
-            text.replacen("\"seq\":", "\"seq\":0.0,\"x\":", 1),
-        );
-        push("escaped cell", text.replacen("site-7", "site\\u002d7", 1));
-        push(
-            "reordered keys",
+            body.replacen("\"fence\":1,", "\"fence\":1,\"fence\":1,", 1),
+        ),
+        (
+            "float",
+            body.replacen(",\"tx_time\":", ".0,\"tx_time\":", 1),
+        ),
+        (
+            "exponent",
+            body.replacen("\"fence\":1,", "\"fence\":1e0,", 1),
+        ),
+        (
+            "escaped character",
+            body.replacen("site-7", "site\\u002d7", 1),
+        ),
+        ("not NFC", body.replacen("site-7", "site-e\u{301}7", 1)),
+        ("keys out of order", {
+            let moved = body.replacen(",\"world\":\"sim\"}", "}", 1);
+            moved.replacen("{\"cell\"", "{\"world\":\"sim\",\"cell\"", 1)
+        }),
+        (
+            "unknown field",
+            body.replacen("{\"cell\"", "{\"a\":0,\"cell\"", 1),
+        ),
+        ("missing field", body.replacen("\"fence\":1,", "", 1)),
+        ("trailing space", format!("{body} ")),
+    ]
+}
+
+/// Known defects in a line's framing, not re-chained: none may decode with its stated root.
+fn line_defects(text: &str, other_root: &str) -> Vec<(&'static str, String)> {
+    let root_at = text.rfind("sha256:").unwrap();
+    vec![
+        ("torn", text[..text.len() / 2].to_string()),
+        ("crlf", format!("{text}\r")),
+        (
+            "uppercase root hex",
+            format!(
+                "{}{}",
+                &text[..root_at + 7],
+                text[root_at + 7..].to_uppercase()
+            ),
+        ),
+        (
+            "line keys reordered",
             text.replacen("{\"body\":", "{\"root\":\"x\",\"body\":", 1),
+        ),
+        ("bom", format!("\u{feff}{text}")),
+        (
+            "another record's root",
+            format!("{}{other_root}\"}}", &text[..root_at]),
+        ),
+    ]
+}
+
+/// Seeds for the fuzz: the golden lines, their re-chained body defects and their line defects.
+fn decoder_seed_corpus() -> Vec<Vec<u8>> {
+    let lines = golden_lines();
+    let mut out: Vec<Vec<u8>> = lines.iter().map(|l| l.to_vec()).collect();
+    for (n, line) in lines.iter().enumerate() {
+        let text = std::str::from_utf8(line).unwrap();
+        let body = std::str::from_utf8(golden_body(line)).unwrap();
+        let other = std::str::from_utf8(lines[(n + 1) % lines.len()]).unwrap();
+        let other_root = &other[other.rfind("sha256:").unwrap()..other.len() - 2];
+        out.extend(
+            body_defects(body)
+                .into_iter()
+                .map(|(_, b)| rechained(b.as_bytes())),
         );
-        push("bom", format!("\u{feff}{text}"));
+        out.extend(
+            line_defects(text, other_root)
+                .into_iter()
+                .map(|(_, t)| t.into_bytes()),
+        );
     }
     out
+}
+
+#[test]
+fn the_decoder_refuses_every_seeded_defect() {
+    let t = Instant::now();
+    let lines = golden_lines();
+    assert_eq!(lines.len(), 3);
+    for (n, line) in lines.iter().enumerate() {
+        let (_, s, r) = journal::decode_line(line).unwrap();
+        assert_eq!(s, r);
+        let body = std::str::from_utf8(golden_body(line)).unwrap();
+        // The helper is sound: the golden body, re-chained, is the golden line itself.
+        assert_eq!(rechained(body.as_bytes()), line.to_vec());
+        for (name, defect) in body_defects(body) {
+            assert_ne!(defect, body, "{name}: the defect was not applied");
+            let e = journal::decode_line(&rechained(defect.as_bytes()));
+            assert!(e.is_err(), "{name} (re-chained) decoded: {defect}");
+        }
+        let other = std::str::from_utf8(lines[(n + 1) % lines.len()]).unwrap();
+        let other_root = &other[other.rfind("sha256:").unwrap()..other.len() - 2];
+        let text = std::str::from_utf8(line).unwrap();
+        for (name, defect) in line_defects(text, other_root) {
+            assert!(
+                journal::decode_line(defect.as_bytes()).map_or(true, |(_, s, r)| s != r),
+                "{name}: {defect}"
+            );
+        }
+    }
+    let corpus = decoder_seed_corpus();
+    assert_eq!(corpus.len(), 3 + 3 * (10 + 6));
+    step(
+        "the_decoder_refuses_every_seeded_defect",
+        t,
+        &corpus.concat(),
+        &[],
+    );
+}
+
+/// The fixtures `planted_*.jsonl` were written by `fixtures/golden_journal.py`, re-chained so that every root
+/// verifies. The Rust reader refuses each for the planted reason, as node does in the e2e script.
+#[test]
+fn the_independently_planted_journals_are_refused_for_the_planted_reason() {
+    let t = Instant::now();
+    let cases: [(&[u8], &str); 2] = [
+        (
+            include_bytes!("fixtures/planted_tx_backwards.jsonl"),
+            "line 3: transaction time",
+        ),
+        (
+            include_bytes!("fixtures/planted_empty_valid.jsonl"),
+            "line 2: valid time",
+        ),
+    ];
+    for (bytes, want) in cases {
+        let dir = fresh("planted-fixture");
+        std::fs::write(dir.join(JOURNAL), bytes).unwrap();
+        for e in [
+            journal::as_known_at(&dir, at(100)).unwrap_err(),
+            Writer::open(&dir, "w", at(101), 3600).unwrap_err(),
+        ] {
+            let r = refused(e, RefCode::Ref531);
+            assert!(
+                r.evidence.iter().any(|e| e.starts_with(want)),
+                "{want}: {r:?}"
+            );
+        }
+        step(
+            "the_independently_planted_journals_are_refused_for_the_planted_reason",
+            t,
+            bytes,
+            &[RefCode::Ref531],
+        );
+    }
+}
+
+#[test]
+fn the_transaction_clock_never_steps_back_across_a_reopen_or_a_handoff() {
+    let t = Instant::now();
+    let dir = fresh("clock");
+    let (mut w, _) = Writer::open(&dir, "a", at(50), 5).unwrap();
+    w.admit(&intent(occ(1), &ticket(1)), at(50)).unwrap();
+    drop(w);
+    // The same holder reopens with its clock 10 s behind the journal.
+    let (mut w, _) = Writer::open(&dir, "a", at(40), 5).unwrap();
+    w.admit(&intent(occ(2), &ticket(2)), at(40)).unwrap();
+    drop(w);
+    // Another holder takes over once that lease lapses (40 + 5), its clock still behind the journal.
+    let (mut w, _) = Writer::open(&dir, "b", at(46), 5).unwrap();
+    w.admit(&intent(occ(3), &ticket(3)), at(46)).unwrap();
+    let txs: Vec<i64> = journal::records(&dir)
+        .unwrap()
+        .iter()
+        .map(|(b, _)| b.tx_time - T0)
+        .collect();
+    assert_eq!(txs, [50, 50, 50]);
+    step(
+        "the_transaction_clock_never_steps_back_across_a_reopen_or_a_handoff",
+        t,
+        &std::fs::read(dir.join(JOURNAL)).unwrap(),
+        &[],
+    );
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
 
-    /// The journal line decoder never panics on arbitrary bytes, and verifies only a whole record: no proper prefix
-    /// of a valid line decodes with its stated root.
+    /// The line decoder never panics, verifies only whole records, and accepts a body only in its canonical form:
+    /// any line it decodes with a matching root re-encodes to exactly the same bytes.
     #[test]
-    fn the_line_decoder_never_panics_and_verifies_only_whole_records(
+    fn the_line_decoder_never_panics_and_accepts_only_canonical_whole_records(
         junk in proptest::collection::vec(any::<u8>(), 0..400),
-        cut in 0usize..1000,
+        seed in any::<prop::sample::Index>(),
+        at_byte in any::<prop::sample::Index>(),
+        v in any::<u8>(),
     ) {
+        // Arbitrary bytes, bare and inside a line's framing so that they reach the body parser.
         let _ = journal::decode_line(&junk);
-        // A golden line with one byte replaced never verifies.
-        let golden: Vec<&[u8]> = GOLDEN.split(|b| *b == b'\n').filter(|l| !l.is_empty()).collect();
-        let g = golden[cut % golden.len()];
-        let mut mutated = g.to_vec();
-        let i = junk.len().wrapping_mul(31).wrapping_add(cut) % mutated.len();
-        let v = junk.first().copied().unwrap_or(b'0');
+        let hex: String = junk.iter().chain(std::iter::repeat(&0u8)).take(32).map(|b| format!("{b:02x}")).collect();
+        let framed = [b"{\"body\":".as_slice(), &junk, format!(",\"root\":\"sha256:{hex}\"}}").as_bytes()].concat();
+        let _ = journal::decode_line(&framed);
+        // A seed from the corpus with one byte replaced never verifies.
+        let corpus = decoder_seed_corpus();
+        let mut mutated = corpus[seed.index(corpus.len())].clone();
+        let i = at_byte.index(mutated.len());
         if mutated[i] != v {
             mutated[i] = v;
             prop_assert!(journal::decode_line(&mutated).map_or(true, |(_, s, r)| s != r), "byte {} -> {}", i, v);
         }
-        let (line, root) = journal::encode_line(&sample_body());
-        let whole = &line[..line.len() - 1];
+        // A golden body with one byte replaced and re-chained is refused, or is canonical.
+        let lines = golden_lines();
+        let mut body = golden_body(lines[seed.index(lines.len())]).to_vec();
+        let j = at_byte.index(body.len());
+        body[j] = v;
+        let line = rechained(&body);
+        if let Ok((b, s, r)) = journal::decode_line(&line) {
+            prop_assert_eq!(s, r);
+            let (again, _) = journal::encode_line(&b);
+            prop_assert_eq!(&again[..again.len() - 1], &line[..], "a non-canonical body was accepted");
+        }
+        // No proper prefix of a valid line verifies.
+        let (whole, root) = journal::encode_line(&sample_body());
+        let whole = &whole[..whole.len() - 1];
         let (_, stated, recomputed) = journal::decode_line(whole).unwrap();
         prop_assert_eq!((stated, recomputed), (root, root));
-        let cut = cut % whole.len();
+        let cut = at_byte.index(whole.len());
         prop_assert!(journal::decode_line(&whole[..cut]).map_or(true, |(_, s, r)| s != r));
     }
 }
 
+const WORKER_ENV: &str = "FWASTE_LEDGER_TEST_WORKER_DIR";
+const WORKER_TEST: &str = "a_worker_commit_followed_by_a_parent_crash_yields_one_effect";
+
+/// GATE-LEDGER-01, "worker commit followed by parent crash", with real processes. This test binary, re-run as a
+/// child, is the worker: it opens the ledger, commits one effect and dies with its writer and lease still held,
+/// before its acknowledgement reaches the parent. The parent restarts knowing only its intent. Its status query
+/// finds the commit; a second worker is fenced out (REF-510) while the dead worker's lease is live and takes over
+/// once it lapses; the retry returns the dead worker's own receipt, and the journal holds one effect. Supervising
+/// the worker process itself is `fwaste-runtime`'s (BD-017); this is the ledger's half of the condition.
 #[test]
-fn the_decoder_seed_corpus_never_verifies() {
-    for raw in GOLDEN.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-        let (_, s, r) = journal::decode_line(raw).unwrap();
-        assert_eq!(s, r);
+fn a_worker_commit_followed_by_a_parent_crash_yields_one_effect() {
+    if let Ok(root) = std::env::var(WORKER_ENV) {
+        let root = PathBuf::from(root);
+        let (mut w, _) = Writer::open(&root.join("ledger"), "worker-1", at(1), 60).unwrap();
+        let r = w.admit(&intent(occ(1), &ticket(1)), at(1)).unwrap();
+        // The acknowledgement the parent never reads, kept only so the test can compare it afterwards.
+        std::fs::write(root.join("unread-ack.txt"), format!("{r:?}")).unwrap();
+        // Die holding the writer and its lease: no drop, no unlock, no reply.
+        std::process::exit(0);
     }
-    let corpus = decoder_seed_corpus();
-    assert_eq!(corpus.len(), 27);
-    for (name, bytes) in corpus {
-        assert!(
-            journal::decode_line(&bytes).map_or(true, |(_, s, r)| s != r),
-            "{name}: {}",
-            String::from_utf8_lossy(&bytes)
-        );
-    }
+    let t = Instant::now();
+    let root = fresh("worker-parent");
+    let ledger = root.join("ledger");
+    let worker = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([WORKER_TEST, "--exact", "--test-threads", "1"])
+        .env(WORKER_ENV, &root)
+        .output()
+        .unwrap();
+    assert!(
+        worker.status.success() && root.join("unread-ack.txt").exists(),
+        "the worker did not commit: {}",
+        String::from_utf8_lossy(&worker.stderr)
+    );
+    // The parent crashed before reading the acknowledgement; restarted, it knows only its intent.
+    let p = ticket(1);
+    let key = EffectKey {
+        occurrence: occ(1),
+        payload: fwaste_ledger::PayloadDigest::of(&p),
+    };
+    let found = journal::status(&ledger, &key, &current("ops"), at(2))
+        .unwrap()
+        .expect("the worker's commit is durable and visible during recovery");
+    let r510 = refused(
+        Writer::open(&ledger, "worker-2", at(30), 60).unwrap_err(),
+        RefCode::Ref510,
+    );
+    let (mut w2, _) = Writer::open(&ledger, "worker-2", at(62), 60).unwrap();
+    let retry = w2.admit(&intent(occ(1), &p), at(63)).unwrap();
+    assert_eq!(retry, found);
+    let ack = std::fs::read_to_string(root.join("unread-ack.txt")).unwrap();
+    assert_eq!(
+        ack,
+        format!("{retry:?}"),
+        "the retry returns the dead worker's receipt"
+    );
+    assert_eq!(keys(&ledger), [key]);
+    let rep = journal::replay(&ledger, true).unwrap();
+    rep.check().unwrap();
+    assert_eq!((rep.entries, rep.payloads_verified), (1, 1));
+    step(WORKER_TEST, t, ack.as_bytes(), &[r510.code]);
 }

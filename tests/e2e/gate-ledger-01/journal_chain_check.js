@@ -17,7 +17,8 @@ lines.forEach((l, i) => {
     return;
   }
   const body = l.slice(HEAD.length, rootAt - MID.length), stated = l.slice(rootAt, l.length - END.length);
-  const b = JSON.parse(body);
+  let b;
+  try { b = JSON.parse(body); } catch (e) { fails.push(`line ${i + 1}: the body is not JSON (${e.message})`); return; }
   if (sha("state-root", body) !== stated) fails.push(`line ${i + 1}: the body does not hash to its root`);
   if (b.prior !== prior) fails.push(`line ${i + 1}: prior ${b.prior} is not the head ${prior}`);
   if (b.seq !== i) fails.push(`line ${i + 1}: seq ${b.seq}`);

@@ -570,6 +570,18 @@ mod refusals {
                 Rounding::HalfEven,
             )
             .unwrap();
+        // A real flow in another base year's prices is still a real flow: not REF-121.
+        Money {
+            level: PriceLevel::Real { base_year: 2020 },
+            ..nominal_cash
+        }
+        .discount(
+            date("2027-03-31"),
+            &real,
+            Ratio::new(9, 10).unwrap(),
+            Rounding::HalfEven,
+        )
+        .unwrap();
         check_envelope(
             "refusals::ref_121_nominal_flow_on_a_real_curve",
             t0,

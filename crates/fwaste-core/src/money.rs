@@ -42,7 +42,9 @@ pub enum PriceLevel {
 }
 
 /// A discount curve and the price level its rates are stated in (OPEN-AIR-5; review E01): real flows are
-/// discounted on a real curve, nominal flows on a nominal one, never mixed.
+/// discounted on a real curve, nominal flows on a nominal one, never mixed. A real rate does not depend on the
+/// index's base year, so any real curve serves any real flow. The level is whatever the curve's builder states;
+/// nothing here checks it against the curve's source.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DiscountCurve {
     pub id: CurveId,
@@ -148,7 +150,8 @@ impl Money {
         factor: Ratio,
         rounding: Rounding,
     ) -> CoreResult<PvMoney> {
-        if curve.level != self.level {
+        let real = |l: PriceLevel| matches!(l, PriceLevel::Real { .. });
+        if real(curve.level) != real(self.level) {
             return Err(Refusal::new(
                 RefCode::Ref121,
                 format!(

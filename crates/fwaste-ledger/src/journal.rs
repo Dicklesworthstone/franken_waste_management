@@ -466,7 +466,9 @@ pub fn verify_receipt(ledger: &Path, receipt: &Receipt) -> Result<(), LedgerErro
 
 /// INV-LEDGER-1 for airspace (INV-P11; FWASTE-REF-111): every airspace consumption the disposal layer observed in
 /// `cell`, named by the key of the placement that debits it, must be a committed `AirspaceDebit` of that cell.
-/// Consumption with no such entry is refused, every missing key listed as evidence.
+/// Consumption with no such entry is refused, every missing key listed as evidence. One debit covers one
+/// consumption, so a key listed twice is refused the second time. The ledger does not read payloads: netting a debit
+/// against a later effect that reverses it is the airspace layer's job, not this check's.
 pub fn check_airspace_debits(
     ledger: &Path,
     cell: &str,
@@ -477,10 +479,20 @@ pub fn check_airspace_debits(
         .filter(|(b, _)| b.kind == EffectKind::AirspaceDebit && b.cell == cell)
         .map(|(b, _)| b.key())
         .collect();
+    let mut covered: HashSet<EffectKey> = HashSet::new();
     let missing: Vec<String> = consumed
         .iter()
-        .filter(|k| !debits.contains(k))
-        .map(|k| k.to_string())
+        .filter_map(|k| {
+            if !debits.contains(k) {
+                Some(k.to_string())
+            } else if !covered.insert(*k) {
+                Some(format!(
+                    "{k} (listed again; one debit covers one consumption)"
+                ))
+            } else {
+                None
+            }
+        })
         .collect();
     if missing.is_empty() {
         return Ok(());
@@ -1143,6 +1155,8 @@ impl Writer {
             valid_start: it.valid.start(),
             valid_end: it.valid.end(),
             // A clock that steps back never reorders knowledge: transaction time is monotonic along the journal.
+            // The cost: one forward clock jump is carried into every later record until the clock catches up, so a
+            // read as known at the true time omits them. Refusing a large step instead is an open owner decision.
             tx_time: now.unix_seconds().max(self.last_tx),
             fence: self.token,
             prior: self.head,
