@@ -1,0 +1,22 @@
+# FrankenWaste Beads recheck
+
+**8 resolved · 4 not resolved · 1 new regression.** Checked live `br show` and `br dep list`, the assembled v1.2 plan, and `planning/beads_gen/gen.py`. The live JSONL snapshot was `e7fc2e604eb49a69a2a73e749bd663df0cdf9ed7b984bc8d2c0e0034568fa803`. This recheck covers the planning and tracker contracts.
+
+| # | Status | Evidence |
+|---|---|---|
+| 1. Bootstrap | **NOT RESOLVED** | ADR-VER-05 and BD-010 (`fw-ddb.3`) now specify the pre-ledger SHA-256 bundle, CAS import and deferred gate run. BD-010 still requires its pre-close e2e suite to run under `fwaste-gaterun e2e`. Its deferred clause covers `gate <id>` only. BD-028, which supplies the runner, still depends on BD-010. See `gen.py:1085–1107`. |
+| 2. Capability fallback | **NOT RESOLVED** | BD-153 (`fw-had.7`) can now satisfy its M4 edge with a tested KILL-FA-BRIDGE record. The generator still hard-blocks on caps whose fallback has no `KILL-` ID. M2 (`fw-tib2`) blocks on BD-036 (`fw-rew.7`), whose sole close path is GATE-MCP-01 even though §51.3 permits withholding MCP. See `gen.py:1125–1132,1227`. |
+| 3. Overwritten gate arms | **RESOLVED** | Live M1 lists the KA-49 exit, with BD-120 at P1 and tagged `exit-gate`. Live M2 lists BD-125’s benchmark. M1 and M2 list their own agent runs, and M1 has no edge to BD-035b. `REGARM`, `arm_ms()` and `due()` retain all four rows. |
+| 4. Later evidence at earlier exits | **NOT RESOLVED** | Live reachability confirms M0 reaches BD-006 alone, and M1 reaches BD-103/119 without BD-103b/119b. BD-103 (`fw-kbq.7`) still lists OR-WST-06/07/08 under **Exact oracles** and requires every listed oracle to match before closure. §42.10 assigns those three to M1.5. Scope the generated tests to the M1 arm. |
+| 5. Week 1 mirror | **RESOLVED** | §55.2 and live M0 identify BD-000 as Week 1 capture. BD-000 can close on its offline bundle before the evidence tools exist, unblocking BD-001 and then BD-002. BD-002 requires per-source CAS receipts and a second vintage that preserves the original GATE-DATA-01 record. |
+| 6. Forecast registration and scoring | **NOT RESOLVED** | Live BD-045 and BD-045b have separate deadlines and edges, and BD-045 rejects late timestamps. Both still specify the same `fwaste-gaterun gate GATE-TWIN-03` invocation and put both scripts in `tests/e2e/gate-twin-03/`. The §51 register still has one combined row, so the M1.5 rerun has no independently selectable registration arm. Give the two records separate registered selectors. |
+| 7. Known-answer revisions | **RESOLVED** | BD-084a and BD-024 carry the short-ton restatement and separate explicit-unit and stale-revision assertions. All 94 standalone Appendix K.1/K.2 KA IDs appear in BD-024’s fixtures and tests, including 61b/61c/64b/64c. |
+| 8. Core basis rules | **RESOLVED** | `block()` now continues across interior blanks. Live BD-012 includes `VolumeState`, `CoverInclusion`, property tests for INV-CORE-1/2, and refusal tests for REF-101/141. |
+| 9. Capture completeness and logs | **RESOLVED** | Live BD-000 requires the independently pinned inventory and offline row-count checks, exercises omitted and truncated responses, and lists all eight ADR-VER-04 step fields. See `gen.py:1017–1030`. |
+| 10. Task-specific acceptance | **RESOLVED** | Live BD-010a requires `xtask check-agents-md` and a failing broken-command control. Live BD-152 requires a signed-off filing with all 18 ask IDs and cross-references. Both use the per-kind acceptance in `gen.py:1133–1144`. |
+| 11. Staff-week estimates | **RESOLVED** | Live `br list` totals 364,800 minutes across 176 tasks. WP-12 totals 19,200 minutes. The generator allocates exact §56.1a package totals, and `load.py:53–59` and `sync.py:37–42` both use the generated estimate. |
+| 12. WP-08 schedule | **RESOLVED** | §56.1 and the live WP-08 epic (`fw-4pa`) both say M1–M2 and 9 + 1 weeks. §56.1a confirms nine for M1–M1.5 and one for M2. |
+
+## New regression
+
+**The generated agent fallback widens the kill threshold.** Live BD-035b (`fw-rew.8`) now directs KILL-SURF-ERGO on any GATE-AGENT-01 failure. A 32/40 run with zero Reality effects and no point on `Indeterminate` fails the ≥34/40 gate but does not meet the kill trigger, which is ≤30/40 or a point on `Indeterminate` (plan lines 6339 and 6351). The new generic cap branch in `gen.py:1129–1131` conflates the two predicates. Preserve the named trigger in generated acceptance and test 32/40 as its own case.

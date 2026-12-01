@@ -1,0 +1,66 @@
+# FrankenWaste .gitignore
+# The repository holds the plan, its evidence record, the review trail, the bead graph and the planning tools.
+# The Rust workspace lands with M0 (BD-010 onward); its rules are here already so the first code commit is clean.
+# The bead store has its own rules in .beads/.gitignore: issues.jsonl is tracked, the SQLite database is not.
+
+# === OS and editors ===
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+*.code-workspace
+
+# === Python (planning/plan_tools, planning/beads_gen) ===
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Generator snapshots and plan-edit backups (local undo history, not source)
+planning/beads_gen/gen.pre*.py
+planning/plan_tools/.backup/
+
+# === Rust build output (the workspace lands with M0) ===
+/target/
+target/
+**/*.rs.bk
+*.pdb
+# Cargo.lock will stay tracked: fwaste ships binaries and every receipt names its inputs.
+
+# Profiling, coverage and benchmark scratch
+*.profraw
+*.profdata
+/coverage/
+lcov.info
+/criterion/
+/bench-output/
+perf.data
+perf.data.old
+flamegraph.svg
+
+# === Data ===
+# Mirrored public data lives in the content-addressed mirror, never in git (ADR-TWIN-10). The small CSV extracts
+# under .mor/run-*/repro/ are tracked on purpose: they are the inputs of the audited MOR reproductions.
+/mirror/
+/data/
+*.warc
+*.warc.gz
+
+# === Agent, session and tool state (local, per machine) ===
+.ntm/
+.ee/
+.bv/
+.claude/
+.brenner_workspace/
+
+# === Secrets (none are used; guard anyway) ===
+.env
+.env.*
+*.pem
+*.key

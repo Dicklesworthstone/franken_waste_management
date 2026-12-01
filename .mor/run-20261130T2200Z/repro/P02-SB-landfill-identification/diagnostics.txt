@@ -1,0 +1,38 @@
+TX A/B analysis set n=54
+TX capacity-envelope ratio GHGRP_cap/(TX_rem + GHGRP_cum): median 1.011 IQR [0.861, 1.111] p10 0.676 p90 1.310
+TX Spearman(|log2 ratio_rem|, state fraction remaining) = (-0.464, 52)  (negative => near-full sites have larger relative error)
+TX |log2 ratio| median: state frac_rem<0.3 n=10 1.3309732344903693; >=0.3 n=44 0.3485723701596412
+TX worst 8 by |log2 ratio_rem| (negative GHGRP remaining shown as ratio<0):
+  1007276 CITY OF EDINBURG LANDFILL        grade=B ratio=-0.1234 cap_t=9.22e+06 g_rem_st=-5267929.0 s_rem_st=42674632.0 rate=1255.0 capratio=0.175 ann_ratio=1.2761 TXyrs=79.0 GHGRPclose=2040.0
+  1007894 WASTE MANAGEMENT OF TEXAS AUSTIN grade=A ratio=-2.0485 cap_t=2.16e+07 g_rem_st=-2810470.0 s_rem_st=1371969.0 rate=1400.0 capratio=0.850 ann_ratio=1.1509 TXyrs=2.5 GHGRPclose=2026.0
+  1006538 Weatherford Landfill             grade=A ratio=246.2994 cap_t=4.71e+06 g_rem_st=1342332.0 s_rem_st=5450.0 rate=1271.0 capratio=1.347 ann_ratio=2.0833 TXyrs=0.2 GHGRPclose=2024.0
+  1002514 WHISPERING PINES LANDFILL        grade=A ratio=21.2395 cap_t=1.66e+07 g_rem_st=8049169.0 s_rem_st=378972.0 rate=70.0 capratio=1.722 ann_ratio=2.0833 TXyrs=23.5 GHGRPclose=2047.0
+  1006465 TURKEY CREEK LANDFILL            grade=A ratio=0.1627 cap_t=1.35e+07 g_rem_st=2276328.0 s_rem_st=13988820.0 rate=1822.0 capratio=0.559 ann_ratio=0.9754 TXyrs=16.0 GHGRPclose=2040.0
+  1006817 McCommas Bluff Landfill          grade=B ratio=0.2029 cap_t=6.65e+07 g_rem_st=12420823.0 s_rem_st=61207082.0 rate=1817.0 capratio=0.600 ann_ratio=0.9145 TXyrs=37.0 GHGRPclose=2062.0
+  1006545 IESI Hardin County Landfill      grade=A ratio=0.2874 cap_t=1.36e+06 g_rem_st=564476.0 s_rem_st=1964418.0 rate=918.0 capratio=0.516 ann_ratio=1.3333 TXyrs=100.0 GHGRPclose=2062.0
+  1003044 SAN ANGELO LANDFILL              grade=A ratio=3.0675 cap_t=7.17e+06 g_rem_st=1419899.0 s_rem_st=462891.0 rate=1193.0 capratio=1.138 ann_ratio=0.6703 TXyrs=8.5 GHGRPclose=2033.0
+TX GHGRP capacity < GHGRP cumulative (negative remaining) in set: 2
+
+CA A/B analysis set n=57
+CA Spearman(|log2 ratio_frac|, SWIS frac remaining) = (-0.554, 57)
+CA Spearman(|log2 ratio_frac|, age of SWIS remaining-capacity figure) = (0.042, 57)
+CA SWIS remaining > max permitted capacity (frac>1): 1 ['1007668']
+CA worst 8 by |log2 ratio_frac|:
+  1000046 BADLANDS SANITARY LANDFILL       grade=A ratio_frac=12.3765 g_frac=0.7364 s_frac=0.0595 s_rem_cy=4900000.0 s_max_cy=82300000.0 date=2022.415 cap_t=6e+07 implied_rem_lb_cy=19879.0 implied_design_lb_cy=1607.0
+  1007794 CWMI, KHF (MSW LANDFILL B-19)    grade=A ratio_frac=11.7244 g_frac=0.8465 s_frac=0.0722 s_rem_cy=303125.0 s_max_cy=4200000.0 date=2013.001 cap_t=1.66e+07 implied_rem_lb_cy=101897.0 implied_design_lb_cy=8688.0
+  1004868 CITY OF LOMPOC SANITARY LANDFILL grade=A ratio_frac=10.3443 g_frac=0.8834 s_frac=0.0854 s_rem_cy=681028.0 s_max_cy=7970000.0 date=2026.086 cap_t=2e+07 implied_rem_lb_cy=57274.0 implied_design_lb_cy=5540.0
+  1004403 TEAPOT DOME LANDFILL             grade=B ratio_frac=6.8536 g_frac=0.3557 s_frac=0.0519 s_rem_cy=431707.0 s_max_cy=8320307.0 date=2022.494 cap_t=5.36e+06 implied_rem_lb_cy=9740.0 implied_design_lb_cy=1421.0
+  1003680 SYCAMORE LANDFILL                grade=B ratio_frac=0.2015 g_frac=0.1355 s_frac=0.6726 s_rem_cy=99477838.0 s_max_cy=147908000.0 date=2024.084 cap_t=3.77e+07 implied_rem_lb_cy=113.0 implied_design_lb_cy=563.0
+  1004010 FORWARD LANDFILL                 grade=A ratio_frac=0.2514 g_frac=0.1477 s_frac=0.5876 s_rem_cy=64751727.0 s_max_cy=110200000.0 date=2020.084 cap_t=2.98e+07 implied_rem_lb_cy=150.0 implied_design_lb_cy=597.0
+  1007668 REDWOOD LANDFILL                 grade=B ratio_frac=0.3475 g_frac=0.473 s_frac=1.3613 s_rem_cy=26000000.0 s_max_cy=19100000.0 date=2008.965 cap_t=2.18e+07 implied_rem_lb_cy=874.0 implied_design_lb_cy=2517.0
+  1007345 POTRERO HILLS LANDFILL           grade=A ratio_frac=2.6477 g_frac=0.4419 s_frac=0.1669 s_rem_cy=13872000.0 s_max_cy=83100000.0 date=2006.001 cap_t=1.48e+07 implied_rem_lb_cy=1040.0 implied_design_lb_cy=393.0
+
+CA grade-B joins where BOTH sides carry an FRS ID but they differ: 29 of 31 (FRS duplicates registry IDs per physical site)
+  GHGRP 1002134 frs=110032643842 vs SWIS 33-AA-0007 frs=110017972924 (LAMB CANYON SANITARY LANDFILL)
+  GHGRP 1002320 frs=110013978384 vs SWIS 30-AB-0035 frs=110017973013 (OLINDA ALPHA LANDFILL)
+  GHGRP 1002634 frs=110034184488 vs SWIS 42-AA-0015 frs=110017972728 (TAJIGUAS LANDFILL)
+  GHGRP 1002992 frs=110001154660 vs SWIS 19-AA-0052 frs=110017973460 (CHIQUITA CANYON SLF)
+  GHGRP 1003202 frs=110038017703 vs SWIS 20-AA-0002 frs=110017973068 (Fairmead Solid Waste Disposal )
+
+TX+CA open GHGRP est. closure year: n=151 >2200: 8; <2024: 0
+TX+CA open GHGRP sites with capacity < cumulative disposal through 2023: 9: 1002554 City of Waco Landfill cap=8.38e+06 cum=8.56e+06; 1003198 Scholl Canyon Landfill cap=3.02e+07 cum=3.23e+07; 1003599 CALABASAS SANITARY LANDF cap=2.83e+06 cum=2.65e+07; 1005482 Caliche Canyon Landfill cap=5.19e+06 cum=5.45e+06; 1005834 DFW RECYCLING AND DISPOS cap=3.27e+07 cum=6.59e+07; 1007276 CITY OF EDINBURG LANDFIL cap=9.22e+06 cum=1.36e+07

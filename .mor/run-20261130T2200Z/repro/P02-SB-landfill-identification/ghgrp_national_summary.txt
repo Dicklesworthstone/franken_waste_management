@@ -1,0 +1,8 @@
+hist duplicate method rows dropped: 344
+facilities with capacity>0: 1125
+facilities with any hist rows: 1118; with any ann rows: 989
+negative remaining (cap - hist - ann): 123 (10.9%)
+negative remaining (cap - hist only):  56 (5.0%)
+share of cumulative disposal that is 2010-2023 (ann table): median 0.38, IQR 0.25-0.50
+open facilities: 933
+open sites fraction remaining (cap-cum)/cap: p10 0.04 median 0.43 p90 0.79

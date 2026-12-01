@@ -1,0 +1,25 @@
+9b12e3ad2c644570ccf123d1cae43bb4feaaa7c870601911b069d51b746dbee5  ./ca/act.hdr
+28826f6025983fa7a194377a3b54990bcdf4f0f5f385a8b15e1a524a728243e2  ./ca/dataexport.html
+46cfcee43ce08e42f475898db42245b420e4b85ec6cbcae99e65d93816264686  ./ca/sites.hdr
+e90ad96a6152b6e22f5a8ae853d11b7478d624173a52d31db589421e7a9980cc  ./ca/swis_activity.txt
+b6e5e13ae7343e3f06dc8450f54a478e72cb9dc6f28245d9b680bdd3a8d43432  ./ca/swis_operators.txt
+b2ed0ae0d2a5dde427df3ac91c879c8100335cc174867a7a59396e84a53bb32c  ./ca/swis_owners.txt
+6a5047bb3f72467b5c485a0c011d3fd605b2363db30a7d4e290ee97625237d2c  ./ca/swis_sites.txt
+c2a34cc7c27c979dce4cb14c4153c4fcafe4213af5607cc99e4a5ada87b43078  ./ghgrp/hh_ann_waste_disposal_qty_2023.csv
+d4604ff1a1845c2c1181e4a73ed336606959480dfcae24cad9bf711abd72ac89  ./ghgrp/hh_hist_0_9999.csv
+f008a6a7f3eeb293111ef38bd239dd5c503645bcb6afc5bc8ef3bbcf062ebea3  ./ghgrp/hh_hist_10000_19999.csv
+645e69486881f8a782441e7b4cb9b8af0a423ff4720a4f38d255ce2a1932fab0  ./ghgrp/hh_hist_20000_29999.csv
+4a2f33d47f828b743931dd7033506a0ddd15410ab9c18c62ba4114fd082f3ee9  ./ghgrp/hh_hist_30000_39999.csv
+f3ae236a52c9d3f1f0d5d2c775684b7af88074df251b46b5b97d9f2593284319  ./ghgrp/hh_landfill_info_2023.csv
+555a65d8e650c588d81e402266cf7daa42c6815f036abfe0aea730a98088d84e  ./ghgrp/pdf_all_2023_0_4999.csv
+e3be2a6f39d7ab5764d5d968e0d9b3af3dd54284843b4ff962df87b6cddde3a8  ./ghgrp/pdf_all_2023_10000_14999.csv
+21458c5d60d921bdc32776b150e481bf4eccc1b8d22d5bea1a5ec8fa0b05ad02  ./ghgrp/pdf_all_2023_5000_9999.csv
+08b87bd117b20d992d496fb020f87e7f46e32cf682a7f7c2082c8ac3f4c4cc2c  ./ghgrp/pub_dim_facility_CA_2023.csv
+9c1579b4020273f1ebc8753d21af80af647ba8182d45cd188ee48c98930d4872  ./ghgrp/pub_dim_facility_TX_2023.csv
+781d1e2b9dda1cf4dd7d6116d4a5ae23e267f68a72d11fb2a4f51d5aca3986eb  ./tx/as-187-25.pdf
+41fc261286abd188a54b26090a6e5e7a70c8dc3a9be1e5d95050dc31ad8da2df  ./tx/as187.hdr
+4964430054e2870cdf10fb22feb0ffb51e690299e00bf9affb4d9f53ef4e1bb9  ./tx/as187.txt
+ddaa2e0e635f37c398526c01a16eb58776fe4610c8376553ea1020e881f62b68  ./tx/list.hdr
+cffbfc73ea26374805dc11bce41b992ed75f4c6b6cb5625bd953759c6bab3ce6  ./tx/msw-facilities-texas.csv
+9c0dab4d87b3dc116562586df3e724f2840dbf3bba78af812bbfd640206135f7  ./tx/msw-facilities-texas.xls
+frs/*.json:       99 files; concat sha256 8686ed02ef10f4bf...; total_kB 33904; fetched 2026-11-30 from data.epa.gov/efservice, www2.calrecycle.ca.gov/SolidWaste/Site/*Exports?format=3, www.tceq.texas.gov (as-187-25-english.pdf, msw-facilities-texas.xls)

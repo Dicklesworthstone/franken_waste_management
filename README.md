@@ -1,0 +1,147 @@
+# FrankenWaste
+
+A bottom-up simulator of the whole waste enterprise, a national landfill and disposal-market digital twin built
+from free public data, and a gym in which AI agents run a waste company end to end. FrankenWaste is built on
+[asupersync](https://github.com/Dicklesworthstone/asupersync) and the franken suite. It keeps its books in
+[franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and adds waste materials to
+[FrankenSim](https://github.com/Dicklesworthstone/frankensim)'s materials database.
+
+> **Status: plan complete, implementation not started.** The repository holds the design plan (v1.2, about
+> 10,200 lines), the evidence it rests on, the full review record and a bead graph of 177 tasks. There is no code
+> yet. Work starts from `br ready`: BD-000 (the day-1 web-archive capture of at-risk public data), BD-010 (the
+> milestone allowlists), BD-136a (the operator-data feasibility request) and BD-152 (the upstream ask set for
+> franken_accounting).
+
+## Why waste
+
+A waste company takes custody of material that nobody wants, and it is paid to take it at the curb, at the gate
+or at the landfill. Its value comes from a network: routes and trucks, transfer stations, recycling facilities,
+scrap recovery, and above all landfill airspace, a scarce and permitted volume that is used up one ton at a time
+and then owes decades of gas, leachate and post-closure care. Much of that network is visible in public data:
+EPA's greenhouse-gas reports and landfill gas programme, the facility registry, enforcement records, and state
+permit, tonnage and fee files.
+
+FrankenWaste models that chain from the bottom up, so that an agent can operate it and anyone can check the
+evidence behind every number. The design follows the pattern of
+[franken_mining](https://github.com/Dicklesworthstone/franken_mining) and
+[franken_aggregates](https://github.com/Dicklesworthstone/franken_aggregates), two natural-resource systems in
+the same suite.
+
+## What it will be
+
+- **A simulator of the waste enterprise**, end to end: collection routes and truck fleets, transfer stations,
+  recycling facilities (MRFs), scrap-metal recovery and sale, landfills, airspace and tipping fees, landfill gas
+  and leachate, closure and post-closure, markets, capital and accounting.
+- **A national landfill and disposal-market twin**, built only from free public data, with every source
+  content-addressed, bitemporal and carried with its usage rights.
+- **A gym for agents.** Agents are scored on long-run value from one valuation date, not on this quarter's
+  cash. Exact oracles and planted exploits catch policies that game the score.
+- **An agent surface** of typed verbs whose every refusal names the next action.
+
+Every load-bearing statement in the plan carries a label: FACT (with an evidence anchor), DESIGN (with a decision
+record), HYPOTHESIS (with a named test), TARGET (with a gate) or OPEN (with an owner, a due milestone and a
+fail-closed default).
+
+### What it is not
+
+- Not a fitted cost-per-ton model. Collection enters the airspace season through state-conditioned bridges, and
+  leaving a bridge's support forces a full route-day resimulation.
+- Not a source of non-public competitor data. A market wall refuses it (§30).
+- Not a guarantee. Kills (§52) state in advance what is withdrawn and what is kept when a capability fails its
+  gate.
+
+## Milestones
+
+Dates are targets; gates decide.
+
+| Milestone | Target | What it delivers |
+|---|---|---|
+| Week 1 | before 2026-12-31 | Day-1 `wget --warc` capture of at-risk public sources, anchored externally (EPA's current LMOP information-collection approval expires on 2026-12-31) |
+| M0 | 2027-02-28 | Spine and truth: the core crates (wire, units, ledger, runtime, sealer, verifier, CLI), the two ingest crates, the TX/CA twin pilot, `wastedb` W0 packs and the known-answer register as executable fixtures |
+| M1 | 2027-05-31 | The wedge: streams, collection, disposal and the gym; one vertical slice from ticket to route-day to airspace to receipt; the Commercial season and the special-waste quote in simulation; the F3 test of the twin's regional rankings |
+| M1.5 | 2027-08-31 | Checkpoint: closes the gates moved out of the M1 exit |
+| M2 | 2027-11-30 | Company tier in simulation and the national twin: site cards and catchments, MRF partitions, scrap and organics, municipal bids and rate cases; the first Part IX journeys |
+| M3 | 2028-05-31 | Capital programmes, M&A and remedies; the read-only TUI; remote-sensing members; portfolio runs |
+| M4 | 2028-11-30 | Books: the franken_accounting bridge and account pack; a five-season company run whose workpapers post |
+
+A gate's milestone is a deadline, not a start date (§55.3). Gates come in four classes (ADR-VER-08): `exit` gates
+block their milestone, `cap` gates are evaluated but never block, and `review` and `monitor` entries are never
+prerequisites.
+
+## Repository layout
+
+```
+COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md   the plan (assembled from planning/plan_parts; do not hand-edit)
+MOR_CASE.md                                          neutral evidence case file (E### rows; Appendix J)
+MOR_CLAIMS.jsonl                                     audited claims from the modes-of-reasoning run (Appendix C)
+MODES_OF_REASONING_REPORT_AND_ANALYSIS_OF_PROJECT.md the modes-of-reasoning report
+deep_research_prompt.md, deep-research-results-chatgpt.md   owner documents (inputs, not verified facts)
+.beads/issues.jsonl                                  the bead graph (br workspace, prefix fw)
+.mor/run-20261130T2200Z/                             modes-of-reasoning run: raw passes, audit, reproductions, final snapshot
+planning/
+  PLAN_SPINE.md    the frozen v0.2 spine the parts were written against
+  plan_parts/      the plan's source parts (00_part_0.md … 90_appendices.md)
+  plan_tools/      assemble.py (builds the plan), check12.py (bead-table checks), edit12–17.py (applied plan edits)
+  research/        research memos R1–R3: FrankenSim matdb, franken_accounting, US/Canada landfill data
+  brenner/         Brenner hypothesis session: passes B1–B4, the X1 cross-exam, lead adjudication ADJ-01..28
+  idea_wizard/     30 → 5 → 15 idea generation
+  mor/             marching orders for the modes-of-reasoning passes
+  reviews/         fresh-eyes reviews R-A and R-B, the external deep review EXT-1, and the bead reviews
+  beads_gen/       the plan-to-beads compiler: gen.py, coverage.py, load.py, sync.py, desc/ (one markdown body per bead)
+```
+
+The bead bodies in `planning/beads_gen/desc/` are the same text as `.beads/issues.jsonl`, rendered as markdown so
+they can be read on GitHub. The `patchNN.py` scripts beside `gen.py` record how the compiler was changed during
+bead polishing; they have been applied and do not run again.
+
+## Working with the plan and beads
+
+The beads are tracked with [br](https://github.com/Dicklesworthstone/beads_rust) and triaged with bv:
+
+```bash
+br ready --json          # unblocked beads
+bv --robot-triage        # graph-aware triage (never run bare `bv`; it opens a TUI)
+br show <id> --json      # one bead: deliverable, closing evidence, governing decisions, tests, dependencies
+```
+
+The graph has 177 task beads, 19 work-package epics and 6 milestone beads, with 533 blocking edges and no
+cycles. Each bead quotes the plan text it needs verbatim, so an engineer can work from the bead alone. A bead closes
+only with a `GateRecord` or known-answer run id that `fwaste-verify` checks offline (ADR-VER-05).
+
+The plan governs and the beads are compiled from it, so change the plan, never a bead by hand:
+
+```bash
+# 1. edit planning/plan_parts/ (or add a planning/plan_tools/editNN.py script), then rebuild the plan
+python3 planning/plan_tools/assemble.py
+python3 planning/plan_tools/check12.py           # §57 bead table: rows, dependencies, gates
+
+# 2. recompile the beads and check that every definition reaches a bead
+cd planning/beads_gen
+python3 gen.py
+python3 coverage.py                              # exits 1 if any ADR, invariant, gate, kill, refusal or OPEN item is lost
+python3 load.py                                  # only when §57 gained new BD rows
+python3 sync.py                                  # push changed bodies and dependencies into br
+br dep cycles
+```
+
+## How the plan was made
+
+1. **Owner intent and deep research** (2026-11-25): the owner's prompt and a deep-research report.
+2. **Study of the sibling plans and targeted research**: franken_mining, franken_aggregates, franken_accounting,
+   FrankenSim and asupersync; research memos R1–R3.
+3. **Modes of reasoning**: a decision contract, a neutral case file, two targeted passes (value levers; a twin
+   bench on Texas and California data) and an independent audit.
+4. **Brenner hypothesis session**: four domain passes, a cross-family cross-examination and 28 adjudication
+   rulings.
+5. **Idea wizard**: 30 ideas winnowed to 5, then expanded to 15, each mapped to a section, bead and gate.
+6. **Writing**: the v0.2 spine, then Parts I–VIII and the appendices against it.
+7. **Reviews**: two fresh-eyes reviews (v1.1) and an external deep review integrated item by item (v1.2,
+   Appendix L).
+8. **Beads**: compiled from §57 by `planning/beads_gen`, then polished through several review rounds, including
+   independent Codex reviews of sampled beads (`planning/reviews/BEADS_REVIEW_*`).
+
+See [CHANGELOG.md](CHANGELOG.md) for the dated history and plan §0.2 for the method in full.
+
+## License
+
+MIT with the OpenAI/Anthropic Rider. See [LICENSE](LICENSE).

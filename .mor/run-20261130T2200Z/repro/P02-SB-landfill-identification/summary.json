@@ -1,0 +1,619 @@
+{
+ "generated_utc": "2026-11-30",
+ "notes": [],
+ "TX": {
+  "ghgrp_TX_facilities": 98,
+  "ghgrp_TX_open": 81,
+  "frs_no_program_rows_or_error": 14,
+  "frs_with_TCEQ_RN": 54,
+  "open_frs_with_TCEQ_RN": 45,
+  "joined_any": 76,
+  "joined_grade_A": 39,
+  "joined_grade_B": 20,
+  "joined_tier_R_relaxed": 17,
+  "R_tier_n_in_set": 14,
+  "R_tier_ratio_rem": {
+   "n": 14,
+   "median": 0.8218,
+   "p25": 0.5665,
+   "p75": 1.1859,
+   "p10": -0.6643,
+   "p90": 1.7573,
+   "min": -28.4807,
+   "max": 1.9696,
+   "median_boot95": [
+    0.5337,
+    1.1215
+   ]
+  },
+  "R_tier_ratio_ann": {
+   "n": 14,
+   "median": 1.0383,
+   "p25": 0.9617,
+   "p75": 1.1453,
+   "p10": 0.8935,
+   "p90": 1.2111,
+   "min": 0.88,
+   "max": 1.242,
+   "median_boot95": [
+    0.9606,
+    1.13095
+   ]
+  },
+  "R_tier_dyrs_closure": {
+   "n": 14,
+   "median": -0.1667,
+   "p25": -5.6667,
+   "p75": 2.4583,
+   "p10": -13.6667,
+   "p90": 10.2333,
+   "min": -38.6667,
+   "max": 14.3333,
+   "median_boot95": [
+    -5.6667,
+    2.8333
+   ]
+  },
+  "AB_plus_R_ratio_rem": {
+   "n": 68,
+   "median": 0.9966,
+   "p25": 0.6664,
+   "p75": 1.2784,
+   "p10": 0.2621,
+   "p90": 1.7432,
+   "min": -28.4807,
+   "max": 246.2994,
+   "median_boot95": [
+    0.8772,
+    1.0697
+   ]
+  },
+  "AB_plus_R_ratio_rem_bands": {
+   "within_10pct": 0.219,
+   "within_25pct": 0.406,
+   "within_factor2": 0.859,
+   "abs_log2_p90": 1.596
+  },
+  "joined_closed_ghgrp": 3,
+  "shared_permit_fids": 6,
+  "multi_permit_fids": 5,
+  "analysis_set_n": 54,
+  "ratio_rem": {
+   "n": 54,
+   "median": 1.0146,
+   "p25": 0.711,
+   "p75": 1.2885,
+   "p10": 0.4341,
+   "p90": 1.7272,
+   "min": -2.0485,
+   "max": 246.2994,
+   "median_boot95": [
+    0.8894,
+    1.1404
+   ]
+  },
+  "ratio_rem_bands": {
+   "within_10pct": 0.212,
+   "within_25pct": 0.442,
+   "within_factor2": 0.846,
+   "abs_log2_p90": 1.61
+  },
+  "ratio_rem_negative_ghgrp": 2,
+  "ratio_rem_allpermits": {
+   "n": 54,
+   "median": 1.0146,
+   "p25": 0.711,
+   "p75": 1.2885,
+   "p10": 0.4341,
+   "p90": 1.7272,
+   "min": -2.0485,
+   "max": 246.2994,
+   "median_boot95": [
+    0.8894,
+    1.1404
+   ]
+  },
+  "ratio_rem_hist_only (MO-literal method)": {
+   "n": 54,
+   "median": 1.2591,
+   "p25": 1.0416,
+   "p75": 1.9949,
+   "p10": 0.7697,
+   "p90": 3.7192,
+   "min": 0.0694,
+   "max": 704.9145,
+   "median_boot95": [
+    1.19025,
+    1.5703
+   ]
+  },
+  "ratio_ann_CY2023_vs_FY2024": {
+   "n": 54,
+   "median": 0.9916,
+   "p25": 0.9145,
+   "p75": 1.139,
+   "p10": 0.8412,
+   "p90": 1.3172,
+   "min": 0.616,
+   "max": 2.4537,
+   "median_boot95": [
+    0.95745,
+    1.0686
+   ]
+  },
+  "ratio_ann_bands": {
+   "within_10pct": 0.426,
+   "within_25pct": 0.815,
+   "within_factor2": 0.944,
+   "abs_log2_p90": 0.485
+  },
+  "ratio_cy_at_fixed_1200lb": {
+   "n": 54,
+   "median": 1.1987,
+   "p25": 0.8513,
+   "p75": 1.4618,
+   "p10": 0.5604,
+   "p90": 2.0318,
+   "min": -2.3899,
+   "max": 260.8698,
+   "median_boot95": [
+    0.97795,
+    1.33785
+   ]
+  },
+  "tx_rate_lb_cy_type1_all206": {
+   "n": 151,
+   "median": 1122.0,
+   "p25": 800.0,
+   "p75": 1461.5,
+   "p10": 675.0,
+   "p90": 1661.0,
+   "min": 10.0,
+   "max": 2100.0
+  },
+  "tx_rate_lb_cy_joined": {
+   "n": 54,
+   "median": 1454.5,
+   "p25": 1251.0,
+   "p75": 1621.5,
+   "p10": 1000.0,
+   "p90": 1820.5,
+   "min": 70.0,
+   "max": 2100.0
+  },
+  "dyrs_rate (GHGRP rem/ann2023 - TX RemYrs)": {
+   "n": 54,
+   "median": -0.2635,
+   "p25": -11.6864,
+   "p75": 15.7617,
+   "p10": -24.051,
+   "p90": 63.9851,
+   "min": -86.6614,
+   "max": 573302.5777,
+   "median_boot95": [
+    -4.4931,
+    3.463
+   ]
+  },
+  "dyrs_closure (GHGRP est closure - asof - TX RemYrs)": {
+   "n": 54,
+   "median": -0.6667,
+   "p25": -6.0417,
+   "p75": 3.7083,
+   "p10": -48.3667,
+   "p90": 15.6833,
+   "min": -164.6667,
+   "max": 246.3333,
+   "median_boot95": [
+    -2.6667,
+    0.8333
+   ]
+  },
+  "abs_dyrs_rate_p90": 84.24271000000003,
+  "abs_dyrs_closure_p90": 62.6667,
+  "coverage": {
+   "as187_type1_landfills": 151,
+   "as187_type1_joined": 58,
+   "share_type1_tons_joined": 0.6815,
+   "share_type1_remtons_joined": 0.6376,
+   "share_type1_tons_joined_incl_R": 0.9056,
+   "median_tons_joined": 298644.0,
+   "median_tons_unjoined": 9039.0,
+   "unjoined_type1_with_tons_gt_100k": [
+    [
+     "2252",
+     "City of Lubbock West Texas",
+     321851.0
+    ],
+    [
+     "1428A",
+     "City of Wichita Falls Landfill",
+     186175.0
+    ],
+    [
+     "1394B",
+     "Hunter Ferrell Landfill",
+     184985.0
+    ],
+    [
+     "1025B",
+     "DFW Recycling and Disposal",
+     148626.0
+    ],
+    [
+     "1590B",
+     "City of Denton Landfill",
+     340360.0
+    ],
+    [
+     "218C",
+     "City of Fort Worth Southeast",
+     818887.0
+    ],
+    [
+     "2358",
+     "Blossom Prairie Landfill",
+     173728.0
+    ],
+    [
+     "1327B",
+     "Pinehill Landfill",
+     223910.0
+    ],
+    [
+     "1562A",
+     "Brownwood Regional Landfill",
+     114035.0
+    ],
+    [
+     "2284",
+     "Greater El Paso Landfill",
+     501419.0
+    ],
+    [
+     "1605B",
+     "City of Midland Landfill",
+     346076.0
+    ],
+    [
+     "241D",
+     "Itasca Landfill",
+     434162.0
+    ],
+    [
+     "948A",
+     "City of Waco Landfill",
+     299939.0
+    ],
+    [
+     "2383",
+     "130 Environmental Park Landfill",
+     293147.0
+    ],
+    [
+     "2123",
+     "Texas Disposal Systems Landfill",
+     1068177.0
+    ],
+    [
+     "1539C",
+     "Seabreeze Environmental Landfill",
+     767840.0
+    ],
+    [
+     "1307D",
+     "Atascocita Recycling and Disposal",
+     1783554.0
+    ],
+    [
+     "1410C",
+     "Tessman Road Landfill",
+     1237825.0
+    ],
+    [
+     "2093B",
+     "Covel Gardens Landfill",
+     1317381.0
+    ],
+    [
+     "2378",
+     "Post Oak Municipal Solid Waste",
+     303875.0
+    ]
+   ]
+  },
+  "ratio_rem_scales_2023": {
+   "n": 53,
+   "median": 1.0175,
+   "p25": 0.7221,
+   "p75": 1.2935,
+   "p10": 0.4333,
+   "p90": 1.7292,
+   "min": -2.0485,
+   "max": 246.2994
+  },
+  "ratio_ann_scales_2023": {
+   "n": 53,
+   "median": 0.9955,
+   "p25": 0.9146,
+   "p75": 1.143,
+   "p10": 0.8468,
+   "p90": 1.3225,
+   "min": 0.616,
+   "max": 2.4537
+  },
+  "ratio_rem_nonscales_2023": {
+   "n": 1,
+   "median": 0.5196,
+   "p25": 0.5196,
+   "p75": 0.5196,
+   "p10": 0.5196,
+   "p90": 0.5196,
+   "min": 0.5196,
+   "max": 0.5196
+  },
+  "ratio_ann_nonscales_2023": {
+   "n": 1,
+   "median": 0.7522,
+   "p25": 0.7522,
+   "p75": 0.7522,
+   "p10": 0.7522,
+   "p90": 0.7522,
+   "min": 0.7522,
+   "max": 0.7522
+  }
+ },
+ "CA": {
+  "ghgrp_CA_facilities": 93,
+  "ghgrp_CA_open": 70,
+  "swis_active_disposal_sites": 228,
+  "swis_active_sites_with_rem_cy": 130,
+  "joined_any": 71,
+  "joined_grade_A": 27,
+  "joined_grade_B": 31,
+  "joined_closed_ghgrp": 1,
+  "joined_no_cy_remaining": 0,
+  "joined_nonCY_uom": [],
+  "shared_swis_fids": 0,
+  "analysis_set_n": 57,
+  "analysis_set_rem_date_ge_2020_n": 43,
+  "ratio_frac (GHGRP frac remaining / SWIS frac remaining)": {
+   "n": 57,
+   "median": 1.0853,
+   "p25": 0.7919,
+   "p75": 1.2763,
+   "p10": 0.5326,
+   "p90": 1.7841,
+   "min": 0.2015,
+   "max": 12.3765,
+   "median_boot95": [
+    0.9257,
+    1.1583
+   ]
+  },
+  "ratio_frac_bands": {
+   "within_10pct": 0.228,
+   "within_25pct": 0.491,
+   "within_factor2": 0.825,
+   "abs_log2_p90": 1.712
+  },
+  "ratio_frac_recent": {
+   "n": 43,
+   "median": 1.0944,
+   "p25": 0.7858,
+   "p75": 1.2737,
+   "p10": 0.5171,
+   "p90": 1.7223,
+   "min": 0.2015,
+   "max": 12.3765,
+   "median_boot95": [
+    0.9047,
+    1.1849
+   ]
+  },
+  "ratio_frac_recent_bands": {
+   "within_10pct": 0.186,
+   "within_25pct": 0.488,
+   "within_factor2": 0.837,
+   "abs_log2_p90": 1.819
+  },
+  "implied_rem_density_lb_cy": {
+   "n": 57,
+   "median": 1396.0,
+   "p25": 972.0,
+   "p75": 1987.0,
+   "p10": 621.2,
+   "p90": 3032.2,
+   "min": 113.0,
+   "max": 101897.0
+  },
+  "implied_rem_density_recent": {
+   "n": 43,
+   "median": 1552.0,
+   "p25": 987.5,
+   "p75": 2033.0,
+   "p10": 570.2,
+   "p90": 2844.0,
+   "min": 113.0,
+   "max": 57274.0
+  },
+  "implied_design_density_lb_cy": {
+   "n": 57,
+   "median": 1421.0,
+   "p25": 1134.0,
+   "p75": 1607.0,
+   "p10": 830.6,
+   "p90": 2246.8,
+   "min": 393.0,
+   "max": 8688.0
+  },
+  "share_implied_rem_density_in_800_1800": 0.474,
+  "ratio_cy_at_1000": {
+   "n": 57,
+   "median": 1.3959,
+   "p25": 0.9719,
+   "p75": 1.987,
+   "p10": 0.6212,
+   "p90": 3.0321,
+   "min": 0.1133,
+   "max": 101.8969,
+   "median_boot95": [
+    1.1224,
+    1.7146
+   ]
+  },
+  "ratio_cy_at_1200": {
+   "n": 57,
+   "median": 1.1632,
+   "p25": 0.8099,
+   "p75": 1.6559,
+   "p10": 0.5177,
+   "p90": 2.5268,
+   "min": 0.0944,
+   "max": 84.914,
+   "median_boot95": [
+    0.9353,
+    1.4289
+   ]
+  },
+  "ratio_cy_at_1400": {
+   "n": 57,
+   "median": 0.997,
+   "p25": 0.6942,
+   "p75": 1.4193,
+   "p10": 0.4437,
+   "p90": 2.1658,
+   "min": 0.0809,
+   "max": 72.7835,
+   "median_boot95": [
+    0.8017,
+    1.2247
+   ]
+  },
+  "ratio_cy_at_1200_bands": {
+   "within_10pct": 0.123,
+   "within_25pct": 0.316,
+   "within_factor2": 0.737,
+   "abs_log2_p90": 2.423
+  },
+  "ratio_cy_at_1200_recent": {
+   "n": 43,
+   "median": 1.293,
+   "p25": 0.8229,
+   "p75": 1.6943,
+   "p10": 0.4754,
+   "p90": 2.3698,
+   "min": 0.0944,
+   "max": 47.7279,
+   "median_boot95": [
+    0.9463,
+    1.5677
+   ]
+  },
+  "negative_ghgrp_remaining": 0,
+  "d_closure_yr (GHGRP est - SWIS est cease)": {
+   "n": 57,
+   "median": 1.0,
+   "p25": 0.0,
+   "p75": 18.0,
+   "p10": -8.0,
+   "p90": 34.8,
+   "min": -31.0,
+   "max": 85.0,
+   "median_boot95": [
+    0.0,
+    6.0
+   ]
+  },
+  "abs_d_closure_yr_p90": 34.79999999999999,
+  "dyrs_rate (GHGRP rate-yrs - SWIS cease-yrs)": {
+   "n": 57,
+   "median": 8.9,
+   "p25": -1.6,
+   "p75": 19.9,
+   "p10": -13.02,
+   "p90": 55.2,
+   "min": -38.8,
+   "max": 502.3,
+   "median_boot95": [
+    4.1,
+    12.6
+   ]
+  },
+  "abs_dyrs_rate_p90": 55.19999999999997,
+  "rem_date_year_dist_analysis_set": [
+   [
+    2001,
+    1
+   ],
+   [
+    2004,
+    2
+   ],
+   [
+    2005,
+    2
+   ],
+   [
+    2006,
+    1
+   ],
+   [
+    2008,
+    1
+   ],
+   [
+    2009,
+    1
+   ],
+   [
+    2010,
+    2
+   ],
+   [
+    2012,
+    1
+   ],
+   [
+    2013,
+    1
+   ],
+   [
+    2016,
+    1
+   ],
+   [
+    2019,
+    1
+   ],
+   [
+    2020,
+    7
+   ],
+   [
+    2021,
+    5
+   ],
+   [
+    2022,
+    8
+   ],
+   [
+    2023,
+    10
+   ],
+   [
+    2024,
+    7
+   ],
+   [
+    2025,
+    2
+   ],
+   [
+    2026,
+    4
+   ]
+  ]
+ }
+}

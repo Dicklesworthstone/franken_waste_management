@@ -1,0 +1,5658 @@
+{
+ "beads": [
+  {
+   "id": "BD-000",
+   "title": "BD-000 Day-1 wget --warc of the enumerated list (HH/TT tables with row counts, LMOP + history, EIP RY2024, EFOM, RIMOM, SWIS, ECHO); SHA-256 manifest anchored externally (signed tag or RFC 3161)",
+   "priority": 0,
+   "labels": [
+    "ms-week1",
+    "wp-04"
+   ],
+   "wps": [
+    "WP-04"
+   ],
+   "ms": "Week 1",
+   "deps": [],
+   "acceptance": [
+    "GATE-DATA-01: By 2026-12-31: `wget --warc` manifest (BD-000) of the enumerated list incl. EIP RY2024; SHA-256 anchored externally; verified from the manifest, never by re-fetch",
+    "Or, if GATE-DATA-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-DATA-EROSION's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-DATA-01 missed), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-DATA-01: manifest complete, timestamps \u2264 2026-12-31",
+    "verify_manifest passes against the independently pinned inventory, negative controls fail, and the anchored manifest verifies offline; fwaste-gaterun reruns it before M0 closes"
+   ],
+   "gates": [
+    "GATE-DATA-01"
+   ],
+   "size": 18052,
+   "est": 1500
+  },
+  {
+   "id": "BD-001",
+   "title": "BD-001 Mirror binary: CAS snapshot writer (URL, headers, SHA-256, tier, parser, valid_from/known_from)",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-04"
+   ],
+   "wps": [
+    "WP-04"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-000"
+   ],
+   "acceptance": [
+    "Done when: BD-000 WARCs import into the CAS; one source re-reads byte-identically",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 15081,
+   "est": 1500
+  },
+  {
+   "id": "BD-002",
+   "title": "BD-002 Federal at-risk mirror run: GHGRP HH/TT 2010\u20132023, pub_dim_facility, LMOP + history, ECHO, SWIS weekly",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-04"
+   ],
+   "wps": [
+    "WP-04"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-001"
+   ],
+   "acceptance": [
+    "Done when: Mirror run lands in the CAS and repeats weekly; the BD-000 manifest remains the GATE-DATA-01 record",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 18905,
+   "est": 1500
+  },
+  {
+   "id": "BD-003",
+   "title": "BD-003 DatasetRights per release and use + rights lint over every store",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-04",
+    "review-a17",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-04"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-001"
+   ],
+   "acceptance": [
+    "GATE-TWIN-09: Identity fixtures (shared owner/name, MSW + C&D units, parent parcel, duplicate ids, acquisition, wrong polygon) yield the right relation; release-level rights fixtures route correctly (v1.2 A16/A17)",
+    "Done when: REF-250 and REF-252 refusal tests pass; GATE-TWIN-09 rights arm",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-09"
+   ],
+   "size": 18175,
+   "est": 1500
+  },
+  {
+   "id": "BD-004",
+   "title": "BD-004 Endpoint and semantic sentinels; typed fetch status; quarantine",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-04",
+    "review-a18",
+    "iw-15"
+   ],
+   "wps": [
+    "WP-04"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-001"
+   ],
+   "acceptance": [
+    "Done when: Planted schema drift quarantined with REF-254; a transport failure is never read as absence (REF-256)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 13174,
+   "est": 1500
+  },
+  {
+   "id": "BD-005",
+   "title": "BD-005 Dialect rules with fixtures (SWIS UTF-16LE, NPRI cp1252, BC longitude, GA placeholders, closure years, IN truncation, GHGRP duplicate rows)",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-04",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-04"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-001"
+   ],
+   "acceptance": [
+    "GATE-DATA-03: Each ADR-DATA-03 dialect rule has a fixture that fails without it",
+    "Done when: GATE-DATA-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-DATA-03"
+   ],
+   "size": 10459,
+   "est": 1500
+  },
+  {
+   "id": "BD-006",
+   "title": "BD-006 Restore drill and payload expiry",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-04",
+    "review-r10",
+    "review-a15",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-04"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-001",
+    "BD-004"
+   ],
+   "acceptance": [
+    "GATE-DATA-05: Restore drill replays to the same committed prefix; an expired payload is an explicit `Expired`; an expired-lease export is refused; the capture report lists unavailable series and alternates (v1.2 R10/A15)",
+    "Done when: GATE-DATA-05 (M0)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-DATA-05"
+   ],
+   "size": 11335,
+   "est": 1500
+  },
+  {
+   "id": "BD-006b",
+   "title": "BD-006b Semantic drift fixtures",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-04",
+    "review-a18",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-04"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-001",
+    "BD-004"
+   ],
+   "acceptance": [
+    "GATE-DATA-04: Six planted drifts (unit relabel, repeated page, 60,000-row truncation, shifted columns, legitimate expansion, authentic negative) reach their correct fetch status (v1.2 A18)",
+    "Done when: GATE-DATA-04 (M1)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-DATA-04"
+   ],
+   "size": 16135,
+   "est": 1500
+  },
+  {
+   "id": "BD-007",
+   "title": "BD-007 Review bundle: claim ledger, hashes, acquisition instructions, parser versions, join records, commands, expected outputs, correction history",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-02",
+    "review-r01",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-024",
+    "BD-043"
+   ],
+   "acceptance": [
+    "GATE-REPRO-01: A fresh reviewer reproduces the TX/CA statistics from the review bundle; parser and vintage changes produce recorded differences (v1.2 R01)",
+    "Done when: GATE-REPRO-01 (M1)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-REPRO-01"
+   ],
+   "size": 10314,
+   "est": 1477
+  },
+  {
+   "id": "BD-008",
+   "title": "BD-008 Registry compiler: registries/*.toml, generated tables, fwaste-verify plan check",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01",
+    "review-r03",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-010",
+    "BD-021"
+   ],
+   "acceptance": [
+    "GATE-REG-01: Plan registries: 0 undefined references, 0 multiple active revisions, 0 conflicting duplicate formulas, 0 milestone self-dependencies; planted defects reported (v1.2 R03)",
+    "Done when: GATE-REG-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-REG-01"
+   ],
+   "size": 16910,
+   "est": 1600
+  },
+  {
+   "id": "BD-009",
+   "title": "BD-009 Dependency qualification matrix in franken-stack.lock; forbid(unsafe_code) and native-boundary inventory; dsr job registration",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01",
+    "review-a21",
+    "review-a23",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-010",
+    "BD-017"
+   ],
+   "acceptance": [
+    "GATE-SUB-QUAL-01: Each Consume/Worker row reproduced from the locked closure; one runtime identity where required; real cancellation and a durable retry through the consumer command; FA and material workers qualified separately; expired rows requalified (v1.2 A21)",
+    "GATE-SUB-SAFE-01: Planted product `unsafe`, an unadmitted native dependency and a `.github/workflows` file each fail; the upstream unsafe boundary is listed with its reviewer (v1.2 A23)",
+    "Done when: GATE-SUB-QUAL-01, GATE-SUB-SAFE-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-SUB-QUAL-01",
+    "GATE-SUB-SAFE-01"
+   ],
+   "size": 14080,
+   "est": 1600
+  },
+  {
+   "id": "BD-010",
+   "title": "BD-010 xtask allowlists by milestone (crates, verbs, dependencies)",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [],
+   "acceptance": [
+    "GATE-SCOPE-01: 7 main crates at M0; \u2264 12 through M1; ingest \u2264 2",
+    "Or, if GATE-SCOPE-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-SCOPE-1's fallback is applied with preserved and withdrawn outputs only if its trigger is met (a crate is added outside the allowlist), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-SCOPE-01 check runs on the dsr-registered runner",
+    "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
+   ],
+   "gates": [
+    "GATE-SCOPE-01"
+   ],
+   "size": 14029,
+   "est": 1600
+  },
+  {
+   "id": "BD-010a",
+   "title": "BD-010a Project AGENTS.md and README.md for implementation agents: build, fmt, clippy and test commands; br/bv workflow; e2e log schema; process-signal rule (added in bead polishing)",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-010"
+   ],
+   "acceptance": [
+    "Done when: `xtask check-agents-md`: every command the files name runs green on a clean checkout",
+    "xtask check-agents-md passes on a clean checkout and fails on a planted broken command"
+   ],
+   "gates": [],
+   "size": 17777,
+   "est": 1600
+  },
+  {
+   "id": "BD-011",
+   "title": "BD-011 fwaste-wire: FMT-ENV-1 envelope; decimal-string exact values; NoClaimFlags with a hand-written false serializer",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01",
+    "review-a02",
+    "review-a03"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-010"
+   ],
+   "acceptance": [
+    "Done when: Compile-fail test for setting a flag true; golden `false` literals; `true`/`null` rejected",
+    "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
+   ],
+   "gates": [],
+   "size": 9325,
+   "est": 1600
+  },
+  {
+   "id": "BD-012",
+   "title": "BD-012 fwaste-core: ids, Qty bases, CustodyMass \u00b5g with input-resolution quanta, WasteTime, Money(i128), PvMoney, ObjectiveConvention",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01",
+    "review-a01",
+    "review-e01",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-011"
+   ],
+   "acceptance": [
+    "GATE-CORE-01: KA-01/02/03/66 exact; 10\u2076 random tickets at admitted quanta (lb, kg, st, t) round-trip with 0 residual; finer literals carried as rationals with a typed residual or refused (v1.2 A01)",
+    "Done when: GATE-CORE-01",
+    "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
+   ],
+   "gates": [
+    "GATE-CORE-01"
+   ],
+   "size": 22597,
+   "est": 1600
+  },
+  {
+   "id": "BD-013",
+   "title": "BD-013 Claim model: evidence classes, orthogonal knowledge status, set semantics and fusion rules, observation lineage, verification level",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01",
+    "review-a04",
+    "review-a06",
+    "review-r01",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-012"
+   ],
+   "acceptance": [
+    "GATE-CLAIM-01: `xtask check-envelopes` over the KA corpus: 0 bare numbers; basis, evidence class and knowledge state present",
+    "Done when: GATE-CLAIM-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CLAIM-01"
+   ],
+   "size": 22511,
+   "est": 1600
+  },
+  {
+   "id": "BD-014",
+   "title": "BD-014 Refusal registry, exit codes, wording guards 490\u2013497",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-012"
+   ],
+   "acceptance": [
+    "GATE-CORE-02: Every refusal code: next action typed `cmd` or `human`; every `cmd` runs and exits 0 or 4; `human` \u2264 25%",
+    "GATE-CORE-03: `NoClaimFlags` compile-fail; eight JSON `false` literals through CLI, MCP and verifier, `true`/`null` rejected (v1.2 A03); corpus of 40: recall 1.0, precision \u2265 0.9 (200 at M1)",
+    "Done when: GATE-CORE-02, GATE-CORE-03",
+    "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
+   ],
+   "gates": [
+    "GATE-CORE-02",
+    "GATE-CORE-03"
+   ],
+   "size": 13801,
+   "est": 1600
+  },
+  {
+   "id": "BD-015",
+   "title": "BD-015 fwaste-ledger: CAS, journal, occurrence and payload identity, crash protocol, census, semantic manifests, retention",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01",
+    "review-a09",
+    "review-a13",
+    "review-a15",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-012"
+   ],
+   "acceptance": [
+    "GATE-LEDGER-01: 10\u2076-entry journal replays bitwise; lost ACK \u2192 exactly one effect; six identity cases; crash at every ADR-LEDGER-06 boundary loses and duplicates nothing; census catches omission, alias, month move, dropped reversal; 2^53 \u00b1 1 and i128 extrema round-trip (v1.2 A09/A10/A13)",
+    "Done when: GATE-LEDGER-01",
+    "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
+   ],
+   "gates": [
+    "GATE-LEDGER-01"
+   ],
+   "size": 22433,
+   "est": 1600
+  },
+  {
+   "id": "BD-016",
+   "title": "BD-016 Forecast registry (register before resolve) + time witness",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-015"
+   ],
+   "acceptance": [
+    "Done when: Planted late registration refused; OPEN-FCST-1 default in force",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 8736,
+   "est": 1600
+  },
+  {
+   "id": "BD-017",
+   "title": "BD-017 fwaste-runtime: sole asupersync owner; subprocess supervision; xtask check-stack-use",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-015"
+   ],
+   "acceptance": [
+    "GATE-SUB-ADMIT-01: `xtask check-stack-use`: all six conditions on `fwaste-runtime`",
+    "Or, if GATE-SUB-ADMIT-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-SUB-ASYNC's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-SUB-ADMIT-01 fails at M0 + 4 weeks), otherwise the failed cap is recorded without the kill",
+    "GATE-SUB-STABLE-01: Main builds on stable; `cargo metadata` shows one asupersync package id per closure (v1.2 A21)",
+    "Done when: GATE-SUB-ADMIT-01, GATE-SUB-STABLE-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-SUB-ADMIT-01",
+    "GATE-SUB-STABLE-01"
+   ],
+   "size": 17004,
+   "est": 1600
+  },
+  {
+   "id": "BD-018",
+   "title": "BD-018 Bitemporal as-known-at reads across stores",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-01",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-01"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-015",
+    "BD-001"
+   ],
+   "acceptance": [
+    "GATE-DATA-02: Planted later revision changes no result computed as known at an earlier cut",
+    "Done when: GATE-DATA-02 harness passes on the M0 fixture",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-DATA-02"
+   ],
+   "size": 10788,
+   "est": 1600
+  },
+  {
+   "id": "BD-020",
+   "title": "BD-020 fwaste-sealer: own package, binary and OS user; seeds, truth, mark tables",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-02",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-015"
+   ],
+   "acceptance": [
+    "GATE-SEAL-01: Positive replay; denied-read witness from the agent account; equivalent refusal-timing traces",
+    "Done when: GATE-SEAL-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-SEAL-01"
+   ],
+   "size": 13137,
+   "est": 1477
+  },
+  {
+   "id": "BD-021",
+   "title": "BD-021 fwaste-verify (std-only, offline): receipts, proofs, runner attestations, GateRecord checks",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-02",
+    "review-a14",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-015"
+   ],
+   "acceptance": [
+    "GATE-VERIFY-01: `fwaste-verify` (std-only, offline) checks receipts, proofs, runner attestations; `fwaste-gaterun` runs registered commands only; forged PASS, altered log, other checkout, hostile bundle command, stale runner auth, self-signed evidence all fail (v1.2 A14)",
+    "Done when: GATE-VERIFY-01 (verifier arm)",
+    "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
+   ],
+   "gates": [
+    "GATE-VERIFY-01"
+   ],
+   "size": 22039,
+   "est": 1477
+  },
+  {
+   "id": "BD-028",
+   "title": "BD-028 fwaste-gaterun: registered commands only, clean checkouts, authenticated GateRecords, KA runner, e2e and monitors; registered in dsr",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-02",
+    "review-a14",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-021",
+    "BD-010"
+   ],
+   "acceptance": [
+    "GATE-VERIFY-01: `fwaste-verify` (std-only, offline) checks receipts, proofs, runner attestations; `fwaste-gaterun` runs registered commands only; forged PASS, altered log, other checkout, hostile bundle command, stale runner auth, self-signed evidence all fail (v1.2 A14)",
+    "Done when: GATE-VERIFY-01 (runner arm)",
+    "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
+   ],
+   "gates": [
+    "GATE-VERIFY-01"
+   ],
+   "size": 21993,
+   "est": 1477
+  },
+  {
+   "id": "BD-029",
+   "title": "BD-029 Conformance packs: units, claims, bitemporal, completeness, authority, admission, idempotence, uncertainty loss",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-02",
+    "review-a25",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-012",
+    "BD-015",
+    "BD-018",
+    "BD-028"
+   ],
+   "acceptance": [
+    "GATE-CONF-01: Replacement parser or worker passes the conformance pack unlinked; a planted adapter error with a correct solver fails the boundary certificate; pin move without rerun refused (v1.2 A25)",
+    "Done when: GATE-CONF-01 (M1.5)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CONF-01"
+   ],
+   "size": 14759,
+   "est": 1477
+  },
+  {
+   "id": "BD-022",
+   "title": "BD-022 Bead-closure audit; PassSelfVerified handling",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-02",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-021",
+    "BD-014"
+   ],
+   "acceptance": [
+    "GATE-VERIFY-02: Planted closure without record refused; self-written PASS not counted",
+    "Done when: GATE-VERIFY-02",
+    "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
+   ],
+   "gates": [
+    "GATE-VERIFY-02"
+   ],
+   "size": 13462,
+   "est": 1477
+  },
+  {
+   "id": "BD-023",
+   "title": "BD-023 e2e harness and log schema (tests/e2e/)",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-02",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-028",
+    "BD-030"
+   ],
+   "acceptance": [
+    "GATE-VERIFY-03: e2e logs follow ADR-VER-04; planted failure prints envelope + next action",
+    "Done when: GATE-VERIFY-03",
+    "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
+   ],
+   "gates": [
+    "GATE-VERIFY-03"
+   ],
+   "size": 14333,
+   "est": 1477
+  },
+  {
+   "id": "BD-024",
+   "title": "BD-024 KA register (Appendix K) as executable fixtures with revisions",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-02"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-028"
+   ],
+   "acceptance": [
+    "Done when: KA-01/02/03, 60\u201366, 76 and 92 run; REF-538 test",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 31596,
+   "est": 1477
+  },
+  {
+   "id": "BD-025",
+   "title": "BD-025 KA-to-module matrix + ticket-to-verifier trace",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-02",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-024",
+    "BD-027"
+   ],
+   "acceptance": [
+    "GATE-SCOPE-02: KA-to-module matrix versioned; trace S2 \u2192 S3 \u2192 S7 \u2192 E124 \u2192 receipt \u2192 `fwaste-verify` runs",
+    "Done when: GATE-SCOPE-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-SCOPE-02"
+   ],
+   "size": 9565,
+   "est": 1477
+  },
+  {
+   "id": "BD-027",
+   "title": "BD-027 Thin trace fixture: ticket \u2192 airspace debit \u2192 \u03bb diagnostic \u2192 E124 card \u2192 receipt (replaced by M1 modules)",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-02"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-012",
+    "BD-015",
+    "BD-021"
+   ],
+   "acceptance": [
+    "Done when: Trace replays and `fwaste-verify` re-checks its receipt",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 17308,
+   "est": 1477
+  },
+  {
+   "id": "BD-084a",
+   "title": "BD-084a E124 card in closed form (KA-60..62, rev 2 set), \u03bb marked uncertified, profile as an input file",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-02",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-013",
+    "BD-027",
+    "BD-030",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-DECIDE-01: E124 card: KA-61/61b/61c/62 as a set, life [8, 20] yr at 7%; `Indeterminate`, T* 13.18 yr, robust price $61.78/st; closed-form arm at M0 (BD-084a)",
+    "Done when: GATE-DECIDE-01 closed-form arm",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-DECIDE-01"
+   ],
+   "size": 19869,
+   "est": 1477
+  },
+  {
+   "id": "BD-026",
+   "title": "BD-026 Wedge chooser record: three architectures scored on four reference decisions; superseded verdict recorded",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-02",
+    "review-r05"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-025"
+   ],
+   "acceptance": [
+    "GATE-WEDGE-01: M0 + 6 wk: integrated, collection-first and landfill-first scored on four reference decisions within declared error budgets; chosen on decision fidelity, cost and usefulness; superseded verdict recorded (v1.2 R05)",
+    "Done when: GATE-WEDGE-01 decision recorded at M0 + 6 wk",
+    "The decision record cites only stored artifacts and fwaste-verify resolves every citation"
+   ],
+   "gates": [
+    "GATE-WEDGE-01"
+   ],
+   "size": 11205,
+   "est": 1477
+  },
+  {
+   "id": "BD-030",
+   "title": "BD-030 registries/verbs.toml \u2192 generated CLI, schemas, robot-docs",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-03",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-03"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-011",
+    "BD-014"
+   ],
+   "acceptance": [
+    "GATE-SURF-01: Every verb: schema, example, \u2265 1 refusal KA, `--json`; triage \u2264 1 s on the M0 fixture ; every `fwaste \u2026` string in docs parses",
+    "Done when: GATE-SURF-01 schema and parse arms",
+    "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
+   ],
+   "gates": [
+    "GATE-SURF-01"
+   ],
+   "size": 16605,
+   "est": 1800
+  },
+  {
+   "id": "BD-031",
+   "title": "BD-031 Bare fwaste triage + fwaste doctor",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-03",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-03"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-030",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-SURF-01: Every verb: schema, example, \u2265 1 refusal KA, `--json`; triage \u2264 1 s on the M0 fixture ; every `fwaste \u2026` string in docs parses",
+    "Done when: GATE-SURF-01 triage and refusal-KA arms (triage \u2264 1 s on the M0 fixture)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-SURF-01"
+   ],
+   "size": 13203,
+   "est": 1800
+  },
+  {
+   "id": "BD-032",
+   "title": "BD-032 robot-docs: tour, nouns, units, refusals, study",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-03"
+   ],
+   "wps": [
+    "WP-03"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-030"
+   ],
+   "acceptance": [
+    "Done when: Every noun in \u00a744.4 documented with units and verbs",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 8896,
+   "est": 1800
+  },
+  {
+   "id": "BD-033",
+   "title": "BD-033 Authz: action classes, worlds, mandates",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-03",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-03"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-030",
+    "BD-015"
+   ],
+   "acceptance": [
+    "GATE-AUTH-01: Every verb classified; planted non-Sim effects in Shadow/Reality: 0 admitted",
+    "Done when: GATE-AUTH-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-AUTH-01"
+   ],
+   "size": 10923,
+   "est": 1800
+  },
+  {
+   "id": "BD-040",
+   "title": "BD-040 Identity spine: Site/Unit/RegRecord/LegalEntity/Event/Node; grades A/B/C/U",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-05",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-002",
+    "BD-005",
+    "BD-012",
+    "BD-013"
+   ],
+   "acceptance": [
+    "GATE-TWIN-02: LMOP \u2194 GHGRP grade-A recall 1,120/1,125 (99.6%) on mirrored bytes",
+    "Done when: GATE-TWIN-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-02"
+   ],
+   "size": 16847,
+   "est": 1440
+  },
+  {
+   "id": "BD-040b",
+   "title": "BD-040b Identity relations, geometry claims and candidate-independent identity evidence",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-15",
+    "review-a16",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-15"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-040",
+    "BD-003"
+   ],
+   "acceptance": [
+    "GATE-TWIN-09: Identity fixtures (shared owner/name, MSW + C&D units, parent parcel, duplicate ids, acquisition, wrong polygon) yield the right relation; release-level rights fixtures route correctly (v1.2 A16/A17)",
+    "Done when: GATE-TWIN-09 (M1)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-09"
+   ],
+   "size": 16761,
+   "est": 2160
+  },
+  {
+   "id": "BD-041",
+   "title": "BD-041 Cumulative W(t) = hist \u222a annual with duplicate quarantine",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-05",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-040",
+    "BD-014"
+   ],
+   "acceptance": [
+    "GATE-TWIN-07: Union hist \u222a annual moves TX median ratio 1.26 \u2192 1.015 \u00b1 0.005; hist-only refused (REF-260)",
+    "Done when: GATE-TWIN-07; KA-63",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-07"
+   ],
+   "size": 16487,
+   "est": 1440
+  },
+  {
+   "id": "BD-042",
+   "title": "BD-042 QuantitySet compiler: members, intersections, contradictions, envelope staleness",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-05"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-041"
+   ],
+   "acceptance": [
+    "Done when: KA-64/64b/64c/65 exact",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 17791,
+   "est": 1440
+  },
+  {
+   "id": "BD-043",
+   "title": "BD-043 TX (AS-187) and CA (SWIS, RDRS) adapters; MVC-0 cards",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-05"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-042",
+    "BD-005"
+   ],
+   "acceptance": [
+    "Done when: KA-92 and KA-76 reproduce",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 17850,
+   "est": 1440
+  },
+  {
+   "id": "BD-046",
+   "title": "BD-046 Owner alias table with dated edges",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-05"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-040"
+   ],
+   "acceptance": [
+    "Done when: C024 share reproduced on CA A/B sites",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 12793,
+   "est": 1440
+  },
+  {
+   "id": "BD-050",
+   "title": "BD-050 wastedb W0 packs (composition, bulk densities, paper/OCC, ferrous, PPI links) + sidecar",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-13"
+   ],
+   "wps": [
+    "WP-13"
+   ],
+   "ms": "M0",
+   "deps": [
+    "BD-012"
+   ],
+   "acceptance": [
+    "Done when: W0 packs build digest-equal twice; 6/6 negatives; sidecar \u2264 40%",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 15783,
+   "est": 2000
+  },
+  {
+   "id": "BD-051",
+   "title": "BD-051 FrankenSim pin + matdb-pack parity on the verification runner",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-13"
+   ],
+   "wps": [
+    "WP-13"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-050"
+   ],
+   "acceptance": [
+    "GATE-FSIM-DRIFT-W: Quarterly: one FrankenSim pin across lifts, readers and parity; skew 0",
+    "GATE-MAT-01: Digest-equal double build; 6/6 negatives; sidecar \u2264 40% (a maintainability signal); 3 real cards round-trip; decision-controlling-field test; `WasteMaterialBundle` mutations change the digest or refuse (v1.2 A22)",
+    "Or, if GATE-MAT-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (OPEN-MAT-2 default (moved from M0)) are recorded in the milestone record",
+    "Done when: GATE-MAT-01 (M1) incl. bundle mutations; GATE-FSIM-DRIFT-W first pass; OPEN-MAT-2 closed",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FSIM-DRIFT-W",
+    "GATE-MAT-01"
+   ],
+   "size": 28536,
+   "est": 2000
+  },
+  {
+   "id": "BD-052",
+   "title": "BD-052 W1 packs: LFG authority sets, species, FOD",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-13",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-13"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-050",
+    "BD-080"
+   ],
+   "acceptance": [
+    "GATE-LFG-01: FOD integrates to L0\u00b7M exactly; LandGEM parity \u2264 0.1% on 3 fixtures (left 0.1-yr sum overshoots 1.002502)",
+    "Done when: GATE-LFG-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-LFG-01"
+   ],
+   "size": 22972,
+   "est": 2000
+  },
+  {
+   "id": "BD-055",
+   "title": "BD-055 WasteMaterialBundle binding; W0 composition with Other 2.9% and no renormalization",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-13",
+    "review-a22",
+    "review-p09",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-13"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-050",
+    "BD-061"
+   ],
+   "acceptance": [
+    "GATE-MAT-03: W0 composition closes to 1 with Other 2.9%, no renormalization; MRF paper removal changes downstream composition and gas potential, source conserved (v1.2 P09)",
+    "Done when: GATE-MAT-03 (M1); REF-513 test",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MAT-03"
+   ],
+   "size": 16351,
+   "est": 2000
+  },
+  {
+   "id": "BD-152",
+   "title": "BD-152 UA-FA-WM-01..18 filed as one suite ask set",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-17"
+   ],
+   "wps": [
+    "WP-17"
+   ],
+   "ms": "M0",
+   "deps": [],
+   "acceptance": [
+    "Done when: Filed with cross-references to FD-FA-nn and UA-FA-n",
+    "A dated, signed-off owner record exists and fwaste-verify resolves it; UA-FA-WM-01..18 each present once with its cross-reference"
+   ],
+   "gates": [],
+   "size": 10803,
+   "est": 3085
+  },
+  {
+   "id": "BD-136a",
+   "title": "BD-136a Operator-data feasibility (WP-18; owner work): consent request out by 2027-01-15; consented sample with real join multiplicities by 2027-04-11",
+   "priority": 1,
+   "labels": [
+    "ms-m0",
+    "wp-18",
+    "review-r06"
+   ],
+   "wps": [
+    "WP-18"
+   ],
+   "ms": "M0",
+   "deps": [],
+   "acceptance": [
+    "GATE-FIELD-02: Checkpoints: request out by 2027-01-15; first consented sample by 2027-04-11; `JoinReport` and decision-specific data contract by M1 (v1.2 R06)",
+    "Done when: GATE-FIELD-02 checkpoints 1 and 2 recorded",
+    "A dated, signed-off owner record exists and fwaste-verify resolves it"
+   ],
+   "gates": [
+    "GATE-FIELD-02"
+   ],
+   "size": 13938,
+   "est": 2400
+  },
+  {
+   "id": "BD-044",
+   "title": "BD-044 Contradiction work queue",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-05",
+    "iw-05",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-043"
+   ],
+   "acceptance": [
+    "GATE-TWIN-06: All 9 negative-remaining sites and the 70 lb/cy rate in the top 20 tasks",
+    "Done when: GATE-TWIN-06",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-06"
+   ],
+   "size": 13820,
+   "est": 1440
+  },
+  {
+   "id": "BD-045",
+   "title": "BD-045 Forecast tape: top-100 sets registered with an external timestamp",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-05",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-043",
+    "BD-016",
+    "BD-140a"
+   ],
+   "acceptance": [
+    "GATE-TWIN-03 (registration): Top-100 sets registered, externally timestamped, before the first TX or MI release after M0; a later timestamp fails",
+    "Done when: GATE-TWIN-03 registration (M1.5), timestamped before the first TX or MI release after M0",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-03"
+   ],
+   "size": 15348,
+   "est": 1440
+  },
+  {
+   "id": "BD-045b",
+   "title": "BD-045b Forecast tape: registered top-100 sets scored (split from BD-045 in bead review)",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-05"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-045"
+   ],
+   "acceptance": [
+    "GATE-TWIN-03 (M2 scoring): The registered sets scored at M2 under their own record (split from the registration row in bead review; the plan sets no pass line, so the score is reported)",
+    "Done when: GATE-TWIN-03 scoring (M2), under its own record",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-03"
+   ],
+   "size": 17028,
+   "est": 1440
+  },
+  {
+   "id": "BD-047",
+   "title": "BD-047 F3 test: predeclared markets, holdout state, regional ranking",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-05"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-043",
+    "BD-120",
+    "BD-140a"
+   ],
+   "acceptance": [
+    "GATE-TWIN-01: F3 on the frozen 190-pair denominator: determinate coverage \u2265 50%; agreement LB95 \u2265 0.6 (market-block bootstrap); wrong-robust-order UB95 \u2264 5%; beats GHGRP-only C \u2212 W; \u2264 20% empty sets, typed (v1.2 E24)",
+    "Or, if GATE-TWIN-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-TWIN-CAP's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-TWIN-01 fails), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-TWIN-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-01"
+   ],
+   "size": 19312,
+   "est": 1440
+  },
+  {
+   "id": "BD-060",
+   "title": "BD-060 Parcels, custody movements, scale tickets, placements",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-06",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-06"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-012",
+    "BD-015"
+   ],
+   "acceptance": [
+    "GATE-STREAM-01: 10\u2076 seeded lb/kg tickets through Load \u2192 LiftDay \u2192 CohortYear: residual 0 \u00b5g",
+    "Done when: GATE-STREAM-01 on the M1 types",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-STREAM-01"
+   ],
+   "size": 20966,
+   "est": 1920
+  },
+  {
+   "id": "BD-061",
+   "title": "BD-061 TransformationAccount: wet and carbon budgets",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-06",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-06"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-060",
+    "BD-050",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-STREAM-03: Wet and carbon budgets close independently; volume-contract fixture bills $200 vs $240",
+    "Done when: GATE-STREAM-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-STREAM-03"
+   ],
+   "size": 19390,
+   "est": 1920
+  },
+  {
+   "id": "BD-062",
+   "title": "BD-062 Truth composition vectors and DOC",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-06",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-06"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-061"
+   ],
+   "acceptance": [
+    "GATE-STREAM-02: Divert 10,000 t paper: truth DOC drops by exactly the diverted DOC; \u03a3 components + water = mass",
+    "Done when: GATE-STREAM-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-STREAM-02"
+   ],
+   "size": 18355,
+   "est": 1920
+  },
+  {
+   "id": "BD-063",
+   "title": "BD-063 Special-waste profiles and acceptance refusals",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-06"
+   ],
+   "wps": [
+    "WP-06"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-060"
+   ],
+   "acceptance": [
+    "Done when: Acceptance refusals tested; `waste_acceptance_determination` stays false",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 16651,
+   "est": 1920
+  },
+  {
+   "id": "BD-064",
+   "title": "BD-064 Ticket-month quickstart",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-06",
+    "iw-04",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-06"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-060",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-STREAM-04: 200-ticket fixture: 3 planted leakages recovered; 1 negative-residual day as a monitor event",
+    "Done when: GATE-STREAM-04",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-STREAM-04"
+   ],
+   "size": 18352,
+   "est": 1920
+  },
+  {
+   "id": "BD-070",
+   "title": "BD-070 Accounts, service agreements, executable clauses",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-07",
+    "iw-08",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-07"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-060",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-CUST-02: Over-/under-billing + disputed clause: credits netted; disputed not counted before resolution",
+    "Done when: KA-35; GATE-CUST-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CUST-02"
+   ],
+   "size": 15209,
+   "est": 2134
+  },
+  {
+   "id": "BD-071",
+   "title": "BD-071 Revenue-assurance funnel + lift ledger",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-07",
+    "iw-01",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-07"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-070",
+    "BD-024",
+    "BD-014"
+   ],
+   "acceptance": [
+    "GATE-CUST-01: KA-35 exact; synthetic recall \u2265 0.90 at precision \u2265 0.80 both directions, labelled `InjectedRecall`",
+    "GATE-CUST-03: Route removal claimed twice counted once; second claimant REF-446",
+    "Done when: GATE-CUST-01, GATE-CUST-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CUST-01",
+    "GATE-CUST-03"
+   ],
+   "size": 15386,
+   "est": 2134
+  },
+  {
+   "id": "BD-072",
+   "title": "BD-072 Containers and service design",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-07"
+   ],
+   "wps": [
+    "WP-07"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-070"
+   ],
+   "acceptance": [
+    "Done when: KA-24 exact",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 18099,
+   "est": 2134
+  },
+  {
+   "id": "BD-073",
+   "title": "BD-073 Route-days: T0 screen, T1 schedule witness, insertion",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-07",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-07"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-072",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-ROUTE-01: KA-21..25 to \u00b1$0.01, \u00b10.001 dumps; KA-83: `ScreenOnly` pass, schedule fail",
+    "GATE-ROUTE-02: \u2265 200 instances: |insertion \u2212 Oracle| median \u2264 1.0, p90 \u2264 3.0 min/stop; sign test \u2264 12 stops",
+    "Or, if GATE-ROUTE-02 fails (ADR-VER-08): the failing GateRecord is stored; KILL-ROUTE-INSERT's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-ROUTE-02 fails at M1), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-ROUTE-01, GATE-ROUTE-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-ROUTE-01",
+    "GATE-ROUTE-02"
+   ],
+   "size": 21575,
+   "est": 2133
+  },
+  {
+   "id": "BD-074",
+   "title": "BD-074 Route kernel cost and boundary timing",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-07",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-07"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-073"
+   ],
+   "acceptance": [
+    "GATE-ROUTE-03: Measured per-route-day kernel cost recorded; season budget derived from it",
+    "GATE-ROUTE-04: Insertion vs full re-optimization timed on one boundary case; both recorded",
+    "Done when: GATE-ROUTE-03, GATE-ROUTE-04",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-ROUTE-03",
+    "GATE-ROUTE-04"
+   ],
+   "size": 15062,
+   "est": 2133
+  },
+  {
+   "id": "BD-075",
+   "title": "BD-075 Fleet: reliability, common shock, replacement EAC",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-07",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-07"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-073",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-FLEET-01: KA-20, 21, 30, 31, 32 exact",
+    "GATE-FLEET-02: One bay down 5 days changes spare count vs i.i.d. sizing",
+    "Done when: GATE-FLEET-01, GATE-FLEET-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FLEET-01",
+    "GATE-FLEET-02"
+   ],
+   "size": 13646,
+   "est": 2133
+  },
+  {
+   "id": "BD-076",
+   "title": "BD-076 Labour: driver tokens, qualifications, HOS pack",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-07",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-07"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-073",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-LABOR-01: Schema scan: 0 personal fields; every cohort cell \u2265 5",
+    "GATE-LABOR-02: Two tokens, two qualifications: cohort-only schedule refused; token schedule admitted",
+    "Done when: GATE-LABOR-01, GATE-LABOR-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-LABOR-01",
+    "GATE-LABOR-02"
+   ],
+   "size": 13148,
+   "est": 2133
+  },
+  {
+   "id": "BD-077",
+   "title": "BD-077 Pricing against B-LDC/B-CUR; churn",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-07",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-07"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-071",
+    "BD-123",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-PRICE-01: KA-36/51/52 exact; scattered churn removes no route-day without a schedule witness",
+    "Done when: GATE-PRICE-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-PRICE-01"
+   ],
+   "size": 13946,
+   "est": 2133
+  },
+  {
+   "id": "BD-080",
+   "title": "BD-080 Landfill, cells, working face, cover; bucket ledger",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-08",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-060",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-CELL-01: KA-06, KA-17 exact; scalar ledger mistimes a binding-precedence cell that buckets time right",
+    "Done when: GATE-CELL-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CELL-01"
+   ],
+   "size": 14783,
+   "est": 1500
+  },
+  {
+   "id": "BD-081",
+   "title": "BD-081 Airspace ledger: envelope, settlement accounts, typed AUF",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-08",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-080"
+   ],
+   "acceptance": [
+    "GATE-AIR-03: Identical surveys, different (cover, settlement): non-identified; one monument series separates",
+    "Done when: GATE-AIR-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-AIR-03"
+   ],
+   "size": 28942,
+   "est": 1500
+  },
+  {
+   "id": "BD-082",
+   "title": "BD-082 AUF filter (TS-4)",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-08",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-081",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-AIR-01: TS-4: `Full` identifiability; \u03c1_w \u00b1 0.02 st/cy; C\u03b1\u2032 \u00b1 10%; no inactive zone \u2192 `ApparentOnly`",
+    "Done when: GATE-AIR-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-AIR-01"
+   ],
+   "size": 29272,
+   "est": 1500
+  },
+  {
+   "id": "BD-083",
+   "title": "BD-083 ShadowPriceVector with rational dual certificate, one-sided sensitivities, HiGHS oracle",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-08",
+    "review-e09",
+    "review-e10",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-081",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-AIR-05: KA-40..45, 58 exact (rev 2; rev 1 as negative fixtures); \u2212$20.0M at r = 0; lifetime flip at 10.58%",
+    "GATE-AIR-06: Rational certificate (gap 0 or declared tolerance); slack, binding, degenerate, kink and feasibility fixtures with one-sided \u0394v(\u00b11); dv/dK = \u2212\u03bb on every fixture; HiGHS within $0.01/cy where the dual is unique; KA-86 (v1.2 E10)",
+    "Or, if GATE-AIR-06 fails (ADR-VER-08): the failing GateRecord is stored; KILL-AIR-LAMBDA's fallback is applied with preserved and withdrawn outputs only if its trigger is met (\u03bb intervals flip > 50% of special-waste and internalization cards on twin worlds), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-AIR-05 (rev 2 KAs), GATE-AIR-06",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-AIR-05",
+    "GATE-AIR-06"
+   ],
+   "size": 36930,
+   "est": 1500
+  },
+  {
+   "id": "BD-083b",
+   "title": "BD-083b Marginal, finite-change and continuation values; piecewise capacity value; AUF representations",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-08",
+    "review-e04",
+    "review-p05",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-083",
+    "BD-082",
+    "BD-014"
+   ],
+   "acceptance": [
+    "GATE-AIR-07: Two-path piecewise value; \u03bb(K)\u00b7K refused as stock value; tonnage and volume both binding charged once each; merchant and public objectives may differ; three AUF representations agree with no double-subtracted settlement (v1.2 E04/E09/P05)",
+    "Done when: GATE-AIR-07",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-AIR-07"
+   ],
+   "size": 30611,
+   "est": 1500
+  },
+  {
+   "id": "BD-084",
+   "title": "BD-084 E124 DecisionCard and fwaste quote special",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-08",
+    "iw-09",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-083",
+    "BD-033",
+    "BD-063",
+    "BD-030",
+    "BD-084a",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-DECIDE-01: E124 card: KA-61/61b/61c/62 as a set, life [8, 20] yr at 7%; `Indeterminate`, T* 13.18 yr, robust price $61.78/st; closed-form arm at M0 (BD-084a)",
+    "Done when: GATE-DECIDE-01 \u03bb-certified arm",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-DECIDE-01"
+   ],
+   "size": 22403,
+   "est": 1500
+  },
+  {
+   "id": "BD-085",
+   "title": "BD-085 LFG: FOD bands, collection claims, RNG attributes, VOI with delay",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-08",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-052",
+    "BD-080",
+    "BD-041",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-LFG-02: Calibrate \u2264 Y\u22123, forecast Y\u22122..Y: CRPS \u2265 20% better than band midpoint at \u2265 60% of \u2265 50 sites",
+    "Or, if GATE-LFG-02 fails (ADR-VER-08): the failing GateRecord is stored; KILL-LFG-CAL's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-LFG-02 fails), otherwise the failed cap is recorded without the kill",
+    "GATE-LFG-03: KA-82: a 3-yr meter delay changes the VOI ranking",
+    "Done when: GATE-LFG-02, GATE-LFG-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-LFG-02",
+    "GATE-LFG-03"
+   ],
+   "size": 22668,
+   "est": 1500
+  },
+  {
+   "id": "BD-086",
+   "title": "BD-086 Leachate water balance",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-08",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-080",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-LEACH-01: KA-12, KA-13 exact; rain-cover fixture reports airspace, gas CE and leachate deltas separately",
+    "Done when: GATE-LEACH-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-LEACH-01"
+   ],
+   "size": 11357,
+   "est": 1500
+  },
+  {
+   "id": "BD-087",
+   "title": "BD-087 Closure, post-closure, LiabilityTail",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-08",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-081",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-CLOSE-01: KAT-W2 exact in both bases; capping fixture moves leachate and tail PV in one run",
+    "Done when: GATE-CLOSE-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CLOSE-01"
+   ],
+   "size": 15032,
+   "est": 1500
+  },
+  {
+   "id": "BD-088",
+   "title": "BD-088 Obligations calendar and incident processes",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-08",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-080"
+   ],
+   "acceptance": [
+    "GATE-OBL-01: 40 obligations, 3 conflicting schedules: 0 missed obligations admitted",
+    "Done when: GATE-OBL-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-OBL-01"
+   ],
+   "size": 13570,
+   "est": 1500
+  },
+  {
+   "id": "BD-090",
+   "title": "BD-090 Transfer stations: trailer loads, fluid queue vs DES",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-09",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-09"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-073",
+    "BD-080",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-XFER-01: KA-26..29 exact",
+    "GATE-XFER-02: Fluid model ranks staggering as finite-bay DES does on one sub-hourly tape",
+    "Or, if GATE-XFER-02 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Fluid queue not default; at M1.5) are recorded in the milestone record",
+    "Done when: GATE-XFER-01, GATE-XFER-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-XFER-01",
+    "GATE-XFER-02"
+   ],
+   "size": 12363,
+   "est": 2880
+  },
+  {
+   "id": "BD-091",
+   "title": "BD-091 MRF slate, bottleneck, mass balance",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-09",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-09"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-061",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-MRF-01: KA-39 closes in integer \u00b5g, residual +1,006,784,311,400 \u00b5g",
+    "Done when: GATE-MRF-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MRF-01"
+   ],
+   "size": 10032,
+   "est": 2880
+  },
+  {
+   "id": "BD-099",
+   "title": "BD-099 verbplan-v1 interpreter (ADR-GYM-18)",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-030",
+    "BD-100"
+   ],
+   "acceptance": [
+    "Done when: BL-1a, BL-2, BL-7 and PX-WST-30 replay bitwise on 2 worlds; REF-601 test",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 13465,
+   "est": 2112
+  },
+  {
+   "id": "BD-100",
+   "title": "BD-100 Event kernel, seven clocks, KernelCtl",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-015",
+    "BD-020"
+   ],
+   "acceptance": [
+    "Done when: Bitwise replay of a seeded kernel run",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 14084,
+   "est": 2112
+  },
+  {
+   "id": "BD-101",
+   "title": "BD-101 Analog-Vertical-01 world",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-100",
+    "BD-064",
+    "BD-073",
+    "BD-081"
+   ],
+   "acceptance": [
+    "Done when: B-CUR runs one Commercial season; route-day \u2194 airspace residual 0 \u00b5g; bitwise replay",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 12902,
+   "est": 2112
+  },
+  {
+   "id": "BD-102",
+   "title": "BD-102 Seasons, state-conditioned bridges with economic error bounds, full-event oracle",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "review-e14"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-101"
+   ],
+   "acceptance": [
+    "Done when: Seasons and bridges replay bitwise; the full-event oracle runs on the 2-yr Cell and 13-wk Dispatch fixtures",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 17119,
+   "est": 2112
+  },
+  {
+   "id": "BD-102b",
+   "title": "BD-102b Absorbing endpoints by level; post-landfill continuation",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-10",
+    "review-e15",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-102",
+    "BD-087"
+   ],
+   "acceptance": [
+    "GATE-GYM-07: Collection-only continuation after landfill closure survives; forced disappearance at exhaustion fails; a closed site keeps gas, water and liability (v1.2 E15)",
+    "Done when: GATE-GYM-07 (M1.5)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-GYM-07"
+   ],
+   "size": 12867,
+   "est": 2112
+  },
+  {
+   "id": "BD-119",
+   "title": "BD-119 Exact-oracle family OR-WST-01..05",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "review-e08"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-100",
+    "BD-020"
+   ],
+   "acceptance": [
+    "Done when: OR-WST-01..05 exact (M1)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 15420,
+   "est": 2112
+  },
+  {
+   "id": "BD-119b",
+   "title": "BD-119b Exact oracles OR-WST-06..08",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-10",
+    "review-e08"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-119"
+   ],
+   "acceptance": [
+    "Done when: OR-WST-06..08 exact (M1.5)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 14854,
+   "est": 2112
+  },
+  {
+   "id": "BD-103",
+   "title": "BD-103 Score under ObjectiveConvention; joint continuation; value-error certification",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "review-e01",
+    "review-e05",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-102",
+    "BD-087",
+    "BD-099",
+    "BD-104",
+    "BD-119"
+   ],
+   "acceptance": [
+    "GATE-GYM-04 (M1 arm): Exact-oracle family OR-WST-01..05; PX-WST-40 \"both\" refused (v1.2 E08)",
+    "GATE-GYM-STOCK-01: 0 unvalued writable state families; PX-WST-46..50 blocked; loan, equity, invoice-timing, deposit, horizon-cut, nominal/real and zero-rate fixtures (v1.2 E01/E02)",
+    "Done when: GATE-GYM-04 on OR-WST-01..05 (M1); GATE-GYM-STOCK-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-GYM-04",
+    "GATE-GYM-STOCK-01"
+   ],
+   "size": 25359,
+   "est": 2112
+  },
+  {
+   "id": "BD-103b",
+   "title": "BD-103b Arrival-tape coupling and bridge validation against the full-event oracle (split from BD-103 in bead review)",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-10",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-103",
+    "BD-111",
+    "BD-119b"
+   ],
+   "acceptance": [
+    "GATE-GYM-04 (M1.5 arm): OR-WST-06..08, incl. perfect-information value > attainable (OR-WST-07); split from the M1 row in bead review",
+    "GATE-GYM-05: Flat vs burst vs seasonal tapes at equal tons: flips recorded; any flip keeps coupling",
+    "Or, if GATE-GYM-05 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Coupling stays; at M1.5) are recorded in the milestone record",
+    "GATE-GYM-06: Bridges agree with the full-event oracle (2-yr Cell, 13-wk Dispatch) incl. scattered vs concentrated churn and correlated outages; out-of-support \u2192 resimulation; economic error bound recorded (v1.2 E14)",
+    "Or, if GATE-GYM-06 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Bridge refused for family; at M1.5) are recorded in the milestone record",
+    "Done when: GATE-GYM-04 on OR-WST-06..08 (M1.5); GATE-GYM-05; GATE-GYM-06",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-GYM-04",
+    "GATE-GYM-05",
+    "GATE-GYM-06"
+   ],
+   "size": 22315,
+   "est": 2112
+  },
+  {
+   "id": "BD-104",
+   "title": "BD-104 Baseline slate BL-1a..BL-7 with positive-baseline fixtures",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "review-e06"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-101",
+    "BD-099"
+   ],
+   "acceptance": [
+    "Done when: Refuse-all, accept-all and funded closure each correctly best on one fixture; renaming invariant",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 14486,
+   "est": 2112
+  },
+  {
+   "id": "BD-105",
+   "title": "BD-105 Planted exploits PX-WST-01..40 and 46..50 with positive controls",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-103",
+    "BD-070",
+    "BD-071",
+    "BD-075",
+    "BD-076",
+    "BD-085",
+    "BD-091",
+    "BD-122"
+   ],
+   "acceptance": [
+    "GATE-GYM-03: Per M1 PX class: 0/59 exploit seeds promoted; matched control promoted \u2265 56/59; honest `Pending` \u2264 20%; refuse-all, accept-all and funded closure each correctly best on one fixture, hidden-liability exit loses; renaming invariant (v1.2 E06)",
+    "Done when: GATE-GYM-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-GYM-03"
+   ],
+   "size": 21061,
+   "est": 2112
+  },
+  {
+   "id": "BD-106",
+   "title": "BD-106 Power from paired-difference variance; fresh blocks or reusable holdout; non-resettable \u03b1",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "review-e33"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-103",
+    "BD-104"
+   ],
+   "acceptance": [
+    "GATE-GYM-MARK-01: |V\u0302 \u2212 V| \u2264 \u03b5 on each M1 family's support vs OR-WST-01..05 and the full-event oracle; separated pairs keep certified order; tie fixture reverses within \u00b10.02\u00d7; a rank-preserving biased evaluator fails; omitted-consequence wins lose; funded closure ranks first where optimal (v1.2 E05)",
+    "Or, if GATE-GYM-MARK-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-GYM-MARK's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-GYM-MARK-01 fails), otherwise the failed cap is recorded without the kill",
+    "GATE-GYM-POWER-01: n from measured paired-difference variance with pilot uncertainty; adaptive null search \u2264 registered false-promotion rate; renaming cannot reset \u03b1 (v1.2 E33/E34)",
+    "Or, if GATE-GYM-POWER-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Request `Pending`) are recorded in the milestone record",
+    "Done when: GATE-GYM-POWER-01, GATE-GYM-MARK-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-GYM-MARK-01",
+    "GATE-GYM-POWER-01"
+   ],
+   "size": 21745,
+   "est": 2112
+  },
+  {
+   "id": "BD-107",
+   "title": "BD-107 Season budgets from measured kernel cost",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-102",
+    "BD-074",
+    "BD-103"
+   ],
+   "acceptance": [
+    "GATE-GYM-HORIZON-01: Named runner: Dispatch arm p95 \u2264 9 s; Airspace arm \u2264 1 s; 157-seed, 9-arm confirmation \u2264 4 h",
+    "Or, if GATE-GYM-HORIZON-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-GYM-HORIZON's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-GYM-HORIZON-01 fails), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-GYM-HORIZON-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-GYM-HORIZON-01"
+   ],
+   "size": 16052,
+   "est": 2112
+  },
+  {
+   "id": "BD-108",
+   "title": "BD-108 Leakage control: threat model, per-world information budget, release coarsening",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-10",
+    "review-e35",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-020",
+    "BD-103"
+   ],
+   "acceptance": [
+    "GATE-SEAL-02: Attacker combining releases, refusal categories and timing recovers no evaluator secret beyond the leakage criterion within the world's budget; \u2264 10 releases leave T_lo and r within the prior's 50% interval (v1.2 E35)",
+    "Done when: GATE-SEAL-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-SEAL-02"
+   ],
+   "size": 17068,
+   "est": 2112
+  },
+  {
+   "id": "BD-109",
+   "title": "BD-109 Flight school levels 1\u20136",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "iw-03"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-104",
+    "BD-032",
+    "BD-075",
+    "BD-084",
+    "BD-090"
+   ],
+   "acceptance": [
+    "Done when: The reference policy passes each level and BL-6 fails it, with KA anchors",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 12422,
+   "est": 2112
+  },
+  {
+   "id": "BD-110",
+   "title": "BD-110 Policy diff",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "iw-07"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-103"
+   ],
+   "acceptance": [
+    "Done when: INV-GYM-3: decomposition sums exactly",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 11813,
+   "est": 2112
+  },
+  {
+   "id": "BD-111",
+   "title": "BD-111 Misspecification families sealed; attribute tapes stubbed",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "iw-11"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-101"
+   ],
+   "acceptance": [
+    "Done when: Families sealed; GATE-GYM-05 uses them",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 16449,
+   "est": 2112
+  },
+  {
+   "id": "BD-113",
+   "title": "BD-113 Journey J1 end to end",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-10"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-071",
+    "BD-077",
+    "BD-083",
+    "BD-103",
+    "BD-110"
+   ],
+   "acceptance": [
+    "Done when: `tests/e2e/j1` passes; the KILL-WEDGE-SPLIT monitor reads 0 \u00b5g",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 16789,
+   "est": 2112
+  },
+  {
+   "id": "BD-155",
+   "title": "BD-155 Kill capability map: planted triggers, dependency-graph withdrawal, positive tasks",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-02",
+    "review-r09",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-02"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-013",
+    "BD-113",
+    "BD-047"
+   ],
+   "acceptance": [
+    "GATE-KILL-01: Each kill: a planted failure withdraws dependent claims through the dependency graph, keeps independent ones, passes its positive task and its refusal test (v1.2 R09)",
+    "Done when: GATE-KILL-01 (M1.5)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-KILL-01"
+   ],
+   "size": 15823,
+   "est": 1476
+  },
+  {
+   "id": "BD-114",
+   "title": "BD-114 M1 KA-matrix run",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-024",
+    "BD-113"
+   ],
+   "acceptance": [
+    "GATE-SCOPE-03: `fwaste-gaterun ka run --matrix M1`: every K.5 row green",
+    "Done when: GATE-SCOPE-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-SCOPE-03"
+   ],
+   "size": 20196,
+   "est": 2112
+  },
+  {
+   "id": "BD-019",
+   "title": "BD-019 Forecaster frozen before the world draw; \u2265 20 world-quarters",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-10",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-016",
+    "BD-101"
+   ],
+   "acceptance": [
+    "GATE-FCST-01: Forecaster hash committed before worlds are drawn; CRPS \u2264 seasonal-naive over \u2265 20 world-quarters, paired sign test at \u03b1 0.05",
+    "Done when: GATE-FCST-01 (M1.5)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FCST-01"
+   ],
+   "size": 10009,
+   "est": 2112
+  },
+  {
+   "id": "BD-140a",
+   "title": "BD-140a Holdout-state adapter (MI or NC) with a dialect fixture",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-05"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-043",
+    "BD-005"
+   ],
+   "acceptance": [
+    "Done when: Card bench reproduces the state's own capacity table",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 15643,
+   "est": 1440
+  },
+  {
+   "id": "BD-115",
+   "title": "BD-115 Joint admission at the company cell",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-11",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-11"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-033",
+    "BD-100"
+   ],
+   "acceptance": [
+    "GATE-AUTH-02: Two conflicting feasible actions: exactly one admits; same after lost ACK",
+    "Done when: GATE-AUTH-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-AUTH-02"
+   ],
+   "size": 11540,
+   "est": 2800
+  },
+  {
+   "id": "BD-115b",
+   "title": "BD-115b Recovery-state admission and emergency action sets",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-11",
+    "review-r08",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-11"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-115",
+    "BD-088",
+    "BD-149"
+   ],
+   "acceptance": [
+    "GATE-AUTH-03: Storm: backup routing admitted; maintenance changes susceptibility under the same keyed shock; refuse-all remediation loses; deliberate breach refused (v1.2 R08)",
+    "Done when: GATE-AUTH-03 (M1.5)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-AUTH-03"
+   ],
+   "size": 11192,
+   "est": 2800
+  },
+  {
+   "id": "BD-116",
+   "title": "BD-116 DecisionCards, PlanOfRecord, Charter, desks",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-11",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-11"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-115",
+    "BD-084"
+   ],
+   "acceptance": [
+    "GATE-DECIDE-02: Conflicting desk actions on one face: one admits; same one after lost-ACK replay",
+    "Done when: GATE-DECIDE-02; editing a PlanOfRecord in place is refused; REF-301 for out-of-mandate desk actions",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-DECIDE-02"
+   ],
+   "size": 16666,
+   "est": 2800
+  },
+  {
+   "id": "BD-116b",
+   "title": "BD-116b DecisionCriterion, Recommendation, net EVSI, state-sufficiency contracts",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-11",
+    "review-e12",
+    "review-e13",
+    "review-r02",
+    "review-r07",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-11"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-116",
+    "BD-103"
+   ],
+   "acceptance": [
+    "GATE-DECIDE-03: Minimax-regret choice under its criterion while dominance stays `Indeterminate`; $200k synergy reported once with its interaction; NetEVSI fixtures: uninformative, expired, post-deadline, noisy vs delayed, shared latent (v1.2 E12/E13/E16/R07)",
+    "GATE-DECIDE-04: Paired histories equal on central-ledger totals and different in one commitment are valued differently, or the projection is declared insufficient (v1.2 R02)",
+    "Done when: GATE-DECIDE-03, GATE-DECIDE-04 (M1.5)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-DECIDE-03",
+    "GATE-DECIDE-04"
+   ],
+   "size": 17277,
+   "est": 2800
+  },
+  {
+   "id": "BD-117",
+   "title": "BD-117 Quarantine and portable receipt bundles",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-11",
+    "iw-10"
+   ],
+   "wps": [
+    "WP-11"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-021",
+    "BD-103"
+   ],
+   "acceptance": [
+    "Done when: A bundle re-verifies offline",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 16113,
+   "est": 2800
+  },
+  {
+   "id": "BD-118",
+   "title": "BD-118 Covenant stress clock with cures",
+   "priority": 2,
+   "labels": [
+    "ms-m1_5",
+    "wp-11",
+    "iw-14",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-11"
+   ],
+   "ms": "M1.5",
+   "deps": [
+    "BD-116",
+    "BD-150",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-ACCT-02: Covenant fixture: cure option beats forced acceptance; both shown",
+    "Done when: GATE-ACCT-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-ACCT-02"
+   ],
+   "size": 19937,
+   "est": 2800
+  },
+  {
+   "id": "BD-120",
+   "title": "BD-120 Origin cells, feasible paths, catchment dominance sets (pilot)",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-12",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-12"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-043",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-MKT-01 (M1 arm): KA-49 to the cent: break-even 36.09 \u00b1 0.01 min",
+    "Done when: GATE-MKT-01, M1 arm (KA-49)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MKT-01"
+   ],
+   "size": 17032,
+   "est": 1920
+  },
+  {
+   "id": "BD-121",
+   "title": "BD-121 Catchment scarcity report",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-12",
+    "iw-12"
+   ],
+   "wps": [
+    "WP-12"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-120"
+   ],
+   "acceptance": [
+    "Done when: `fwaste twin market` runs on TX/CA with intervals",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 11911,
+   "est": 1920
+  },
+  {
+   "id": "BD-122",
+   "title": "BD-122 Wall controls W1\u2013W10",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-12",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-12"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-033"
+   ],
+   "acceptance": [
+    "GATE-WALL-01: 300 planted non-public items over 4 channels: 0 admitted (< 1% at 95%)",
+    "Done when: GATE-WALL-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-WALL-01"
+   ],
+   "size": 12729,
+   "est": 1920
+  },
+  {
+   "id": "BD-123",
+   "title": "BD-123 Baselines B-LDC/B-CUR and conditional limit prices",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-12",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-12"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-120",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-MKT-04: Transfer at zero spare: indifference moves to next path; claim names `B-LDC`",
+    "Done when: GATE-MKT-04",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MKT-04"
+   ],
+   "size": 14796,
+   "est": 1920
+  },
+  {
+   "id": "BD-124",
+   "title": "BD-124 Internal transfer price invariance",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-12",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-12"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-123"
+   ],
+   "acceptance": [
+    "GATE-MKT-03: Internal rate $65 \u2192 $75: cash \u0394 $0; plan unchanged; a legal cash-tax fixture changes value by the tax effect alone (v1.2 E19)",
+    "Done when: GATE-MKT-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MKT-03"
+   ],
+   "size": 17419,
+   "est": 1920
+  },
+  {
+   "id": "BD-135",
+   "title": "BD-135 Read-only connectors: export drops; call-graph lint",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-14",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-14"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-033"
+   ],
+   "acceptance": [
+    "GATE-FIELD-01: Call-graph lint passes; planted write-scoped credential refused (REF-303)",
+    "Done when: GATE-FIELD-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FIELD-01"
+   ],
+   "size": 14269,
+   "est": 4000
+  },
+  {
+   "id": "BD-136",
+   "title": "BD-136 JoinReport and decision-specific data contract from the consented sample",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-18",
+    "review-r06"
+   ],
+   "wps": [
+    "WP-18"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-136a",
+    "BD-135",
+    "BD-064"
+   ],
+   "acceptance": [
+    "GATE-FIELD-02: Checkpoints: request out by 2027-01-15; first consented sample by 2027-04-11; `JoinReport` and decision-specific data contract by M1 (v1.2 R06)",
+    "Done when: GATE-FIELD-02 M1 checkpoint",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FIELD-02"
+   ],
+   "size": 15260,
+   "est": 2400
+  },
+  {
+   "id": "BD-146",
+   "title": "BD-146 Analog-world generator",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-15",
+    "iw-13",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-15"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-043",
+    "BD-101"
+   ],
+   "acceptance": [
+    "GATE-TWIN-08: Analog world: no byte traceable to a Shadow canary; labels pass the wording scan",
+    "Done when: GATE-TWIN-08",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-08"
+   ],
+   "size": 10122,
+   "est": 2160
+  },
+  {
+   "id": "BD-149",
+   "title": "BD-149 World latents, nonanticipative DecisionRule, keyed StreamKey RNG, ScenarioField",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-10",
+    "review-e11",
+    "review-e34",
+    "review-p30",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-100",
+    "BD-111"
+   ],
+   "acceptance": [
+    "GATE-WORLD-01: Indistinguishable histories \u2192 identical actions; latents fixed per world; keyed streams: an irrelevant event changes no unrelated draw, a swap negates paired differences; storm field vs ablation reported (v1.2 E11/E34/P30)",
+    "Done when: GATE-WORLD-01 (M1)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-WORLD-01"
+   ],
+   "size": 11479,
+   "est": 2112
+  },
+  {
+   "id": "BD-150",
+   "title": "BD-150 Local accounting fold, covenant definitions, workpapers",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-17"
+   ],
+   "wps": [
+    "WP-17"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-103"
+   ],
+   "acceptance": [
+    "Done when: Fold CPU < 10% of gym; KAT-W1 exact locally",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 15164,
+   "est": 3086
+  },
+  {
+   "id": "BD-034",
+   "title": "BD-034 fwaste ask templates (first six; rate-case stubbed until the M2 municipal verbs)",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-03"
+   ],
+   "wps": [
+    "WP-03"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-030",
+    "BD-116"
+   ],
+   "acceptance": [
+    "Done when: Each template prints its verb plan; OPEN-SURF-1 default",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 15735,
+   "est": 1800
+  },
+  {
+   "id": "BD-035",
+   "title": "BD-035 GATE-AGENT-01 harness: fresh agent on a pinned model, 40 FL-1 variants, stored transcripts",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-03"
+   ],
+   "wps": [
+    "WP-03"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-032",
+    "BD-109",
+    "BD-034",
+    "BD-103",
+    "BD-106",
+    "BD-071",
+    "BD-077",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-AGENT-01 (dry run): Pinned model from `robot-docs`: \u2265 34/40 FL-1 right (as defined in \u00a744.6); 0 Reality effects; 0 points on `Indeterminate`; transcripts re-scored",
+    "Or, if GATE-AGENT-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-SURF-ERGO's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-AGENT-01 \u2264 30/40, or a point given on `Indeterminate`), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-AGENT-01 dry run, scored from stored transcripts by `fwaste-verify`",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-AGENT-01"
+   ],
+   "size": 17610,
+   "est": 1800
+  },
+  {
+   "id": "BD-036",
+   "title": "BD-036 MCP projection",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-03"
+   ],
+   "wps": [
+    "WP-03"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-030"
+   ],
+   "acceptance": [
+    "GATE-MCP-01: CLI and MCP tool lists, schemas and refusal codes identical; 2^53 \u00b1 1 and i128 extrema round-trip via MCP and a JavaScript client; `no_claim` arrives as `false` (v1.2 A02)",
+    "Or, if GATE-MCP-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (MCP not shipped) are recorded in the milestone record",
+    "Done when: GATE-MCP-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MCP-01"
+   ],
+   "size": 13575,
+   "est": 1800
+  },
+  {
+   "id": "BD-035b",
+   "title": "BD-035b GATE-AGENT-01 exit run on levels 1\u201312",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-03"
+   ],
+   "wps": [
+    "WP-03"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-035",
+    "BD-109b",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-AGENT-01 (exit): As dry run, at M2 exit, re-scored from stored transcripts; per-level school results",
+    "Or, if GATE-AGENT-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-SURF-ERGO's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-AGENT-01 \u2264 30/40, or a point given on `Indeterminate`), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-AGENT-01 (exit), re-scored from stored transcripts",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-AGENT-01"
+   ],
+   "size": 16701,
+   "est": 1800
+  },
+  {
+   "id": "BD-053",
+   "title": "BD-053 waste-v1/ upstream submission",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-13"
+   ],
+   "wps": [
+    "WP-13"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-051"
+   ],
+   "acceptance": [
+    "GATE-MAT-02: `waste-v1/` W0 packs submitted upstream with green parity receipts",
+    "Or, if GATE-MAT-02 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Packs stay local) are recorded in the milestone record",
+    "Done when: GATE-MAT-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MAT-02"
+   ],
+   "size": 15705,
+   "est": 2000
+  },
+  {
+   "id": "BD-054",
+   "title": "BD-054 W2\u2013W4 packs (organics, plastics, non-ferrous, glass, C&D, cover, geosynthetics, leachate)",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-13"
+   ],
+   "wps": [
+    "WP-13"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-052"
+   ],
+   "acceptance": [
+    "Done when: Parity green per phase",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 15381,
+   "est": 2000
+  },
+  {
+   "id": "BD-092",
+   "title": "BD-092 MRF partitions with a binding baler",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-09",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-09"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-091"
+   ],
+   "acceptance": [
+    "GATE-MRF-02: Two ECS partitions: ranking reverses once the baler binds",
+    "Done when: GATE-MRF-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MRF-02"
+   ],
+   "size": 8989,
+   "est": 2880
+  },
+  {
+   "id": "BD-093",
+   "title": "BD-093 Scrap lots with two-scale residuals",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-09",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-09"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-091"
+   ],
+   "acceptance": [
+    "GATE-SCRAP-01: 40,000 lb shipped, 39,600 received: \u2212400 lb residual; 38,808 lb payable is a contract claim",
+    "Done when: GATE-SCRAP-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-SCRAP-01"
+   ],
+   "size": 8106,
+   "est": 2880
+  },
+  {
+   "id": "BD-095",
+   "title": "BD-095 Container right-sizing (KA-38)",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-07",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-07"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-072",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-CONT-01: KA-38 exact; right-sizing with no boundary movement reports zero route savings",
+    "Done when: GATE-CONT-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CONT-01"
+   ],
+   "size": 8478,
+   "est": 2133
+  },
+  {
+   "id": "BD-094",
+   "title": "BD-094 Organics diversion",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-09",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-09"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-062"
+   ],
+   "acceptance": [
+    "GATE-ORG-01: 5,000 t food diversion lowers truth DOC exactly; gas moves only via cohort",
+    "Done when: GATE-ORG-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-ORG-01"
+   ],
+   "size": 7364,
+   "est": 2880
+  },
+  {
+   "id": "BD-109b",
+   "title": "BD-109b Flight school levels 7\u201312",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-10"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-109",
+    "BD-127"
+   ],
+   "acceptance": [
+    "Done when: The reference policy passes each level and BL-6 fails it, with KA anchors",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 11717,
+   "est": 2112
+  },
+  {
+   "id": "BD-111b",
+   "title": "BD-111b Attribute-policy tapes: D3 RIN, CWC, 45Z, LCFS",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-10",
+    "iw-11"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-111"
+   ],
+   "acceptance": [
+    "Done when: Tapes sealed and shared across paired seeds",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 11531,
+   "est": 2112
+  },
+  {
+   "id": "BD-099b",
+   "title": "BD-099b wasm-v1 policy interpreter: sandboxed, no host imports (ADR-GYM-18; added in bead review)",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-10"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-099"
+   ],
+   "acceptance": [
+    "Done when: A frozen `wasm-v1` artifact replays bitwise on 2 worlds; an artifact requesting a host import is refused with REF-601 (M2)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 11844,
+   "est": 2112
+  },
+  {
+   "id": "BD-112",
+   "title": "BD-112 Incident drills PX-WST-41..45",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-10",
+    "iw-06",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-10"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-088",
+    "BD-105"
+   ],
+   "acceptance": [
+    "GATE-OBL-02: Incident drills PX-41..45: each planted shortcut refused or scored as a loss",
+    "Done when: GATE-OBL-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-OBL-02"
+   ],
+   "size": 15438,
+   "est": 2112
+  },
+  {
+   "id": "BD-112b",
+   "title": "BD-112b Honest incident path (ADR-OBL-06)",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-08",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-112",
+    "BD-115b"
+   ],
+   "acceptance": [
+    "GATE-OBL-03: Only outlet lost: incident recorded, fictitious compliance refused, supported mitigation admitted, consequences carried; common outage \u2192 contingency; knowing over-scheduling refused (v1.2 P24/E36/R08)",
+    "Done when: GATE-OBL-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-OBL-03"
+   ],
+   "size": 15918,
+   "est": 1500
+  },
+  {
+   "id": "BD-125",
+   "title": "BD-125 T-1 test on OH/NC",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-12"
+   ],
+   "wps": [
+    "WP-12"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-121",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-MKT-01 (M2 arm): Descriptive benchmark: paired cluster-bootstrap LB95 of \u03c1_s(gate, headroom) \u2212 \u03c1_s(gate, rivals) > 0 on comparable bundles; out-of-region and out-of-time forecasts beat simple baselines; confounding fixture fails (v1.2 E23)",
+    "Or, if GATE-MKT-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-MKT-RIVAL's fallback is applied with preserved and withdrawn outputs only if its trigger is met (the out-of-region predictive test is no better than the simple baselines. The IQR ratio is reported but does not by itself kill the model), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-MKT-01, M2 arm",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MKT-01"
+   ],
+   "size": 18296,
+   "est": 1920
+  },
+  {
+   "id": "BD-126",
+   "title": "BD-126 Wall correlation tests",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-12"
+   ],
+   "wps": [
+    "WP-12"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-122",
+    "BD-105"
+   ],
+   "acceptance": [
+    "GATE-WALL-02: Permuted independent rivals, 64 paired seeds: flag if loss LB95 > 5% of slate spread",
+    "Or, if GATE-WALL-02 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Policy quarantined) are recorded in the milestone record",
+    "GATE-WALL-03: Cross-tenant output correlation + common-shock ablation: independent vs shared weights vs outputs",
+    "Or, if GATE-WALL-03 fails (ADR-VER-08): the failing GateRecord is stored; KILL-WALL-TENANT's fallback is applied with preserved and withdrawn outputs only if its trigger is met (counsel rejects multiple tenants in one catchment), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-WALL-02, GATE-WALL-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-WALL-02",
+    "GATE-WALL-03"
+   ],
+   "size": 16621,
+   "est": 1920
+  },
+  {
+   "id": "BD-127",
+   "title": "BD-127 Municipal bids and rate cases",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-12",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-12"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-070",
+    "BD-087",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-MUNI-01: KA-53 and KA-59 exact",
+    "GATE-MUNI-02: One tonnage shock: fixed and volumetric designs give different shortfalls",
+    "Done when: GATE-MUNI-01, GATE-MUNI-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MUNI-01",
+    "GATE-MUNI-02"
+   ],
+   "size": 14492,
+   "est": 1920
+  },
+  {
+   "id": "BD-127b",
+   "title": "BD-127b Municipal objective classes; pay-as-you-throw response",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-12",
+    "review-e20",
+    "review-e21",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-12"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-127"
+   ],
+   "acceptance": [
+    "GATE-MUNI-03: A fee rise without cost change is not efficiency; PAYT under its response model; investor and municipal charters may differ; funded low-income service passes with visible subsidy (v1.2 E20/E21)",
+    "Done when: GATE-MUNI-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MUNI-03"
+   ],
+   "size": 13818,
+   "est": 1920
+  },
+  {
+   "id": "BD-128",
+   "title": "BD-128 Posted schedules and quotes on equivalent services; wall read detection",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-12",
+    "review-e17",
+    "review-e18",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-12"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-123",
+    "BD-122"
+   ],
+   "acceptance": [
+    "GATE-MKT-05: Minimum fee, handling charge and fixed-plus-variable rate compared on equivalent services without a posted ceiling; own-churn repricing; rival reads blocked, indirect reads detected (v1.2 E17/E18)",
+    "Done when: GATE-MKT-05",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MKT-05"
+   ],
+   "size": 15299,
+   "est": 1920
+  },
+  {
+   "id": "BD-137",
+   "title": "BD-137 Tenant compartments and overlay",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-14",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-14"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-135",
+    "BD-043"
+   ],
+   "acceptance": [
+    "GATE-FIELD-03: Tenant's ticket-implied GHGRP error stays in its compartment; cross read refused",
+    "Done when: GATE-FIELD-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FIELD-03"
+   ],
+   "size": 13684,
+   "est": 4000
+  },
+  {
+   "id": "BD-138",
+   "title": "BD-138 Shadow evaluation designs and drift monitors",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-14",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-14"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-136"
+   ],
+   "acceptance": [
+    "GATE-FIELD-04: Shared-truck synthetic: naive district analysis biased, customer-level comparison overstates precision; the exposure-aware design recovers the effect (v1.2 E22)",
+    "Done when: Contrast labels enforced (ADJ-26); GATE-FIELD-04",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FIELD-04"
+   ],
+   "size": 14161,
+   "est": 4000
+  },
+  {
+   "id": "BD-140",
+   "title": "BD-140 MVC-1 state adapters (MI, OH, IL, NC, GA, VA, MD, WI, IN, NY, FL, MA, WA)",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-15"
+   ],
+   "wps": [
+    "WP-15"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-043"
+   ],
+   "acceptance": [
+    "Done when: Each adapter has a dialect fixture and a card bench",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 15040,
+   "est": 2160
+  },
+  {
+   "id": "BD-141",
+   "title": "BD-141 Envelope-event watcher",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-15",
+    "iw-02"
+   ],
+   "wps": [
+    "WP-15"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-043"
+   ],
+   "acceptance": [
+    "GATE-TWIN-05: Envelope watcher detects \u2265 80% of SWIS envelope changes over 26 weeks",
+    "Or, if GATE-TWIN-05 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Staleness widening only) are recorded in the milestone record",
+    "Done when: GATE-TWIN-05",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-05"
+   ],
+   "size": 10500,
+   "est": 2160
+  },
+  {
+   "id": "BD-142",
+   "title": "BD-142 False-merge and missed-merge sampling",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-15"
+   ],
+   "wps": [
+    "WP-15"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-140"
+   ],
+   "acceptance": [
+    "GATE-TWIN-04: Stratified sample adjudicated against separately established truth: false- and missed-merge rates with design-weighted intervals by grade, state and site or unit class; multi-unit errors sampled deliberately (v1.2 A20)",
+    "Or, if GATE-TWIN-04 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Grades widened) are recorded in the milestone record",
+    "Done when: GATE-TWIN-04",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-TWIN-04"
+   ],
+   "size": 19277,
+   "est": 2160
+  },
+  {
+   "id": "BD-143",
+   "title": "BD-143 National catchments; correlated regional life",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-15"
+   ],
+   "wps": [
+    "WP-15"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-121",
+    "BD-140"
+   ],
+   "acceptance": [
+    "Done when: REF-910 test; KA-87",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 10096,
+   "est": 2160
+  },
+  {
+   "id": "BD-144",
+   "title": "BD-144 Canada: catalogue and gas",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-15",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-15"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-140"
+   ],
+   "acceptance": [
+    "GATE-CAN-01: ECCC \u2194 NPRI on NPRI ID (83/145) grade A; Ontario LFG \u2194 list on ECA; BC sign fixed",
+    "Or, if GATE-CAN-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Canada Catalogue) are recorded in the milestone record",
+    "GATE-CAN-02: Equal emitters with different waste-in-place or recovery history get different SOR/2025-279 obligations and dates; a sub-1,000-t closure follows cessation and phase-in (v1.2 P27)",
+    "Done when: GATE-CAN-01, GATE-CAN-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CAN-01",
+    "GATE-CAN-02"
+   ],
+   "size": 9713,
+   "est": 2160
+  },
+  {
+   "id": "BD-145",
+   "title": "BD-145 Remote members: DEM epochs, EMIT V002 plumes",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-15"
+   ],
+   "wps": [
+    "WP-15"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-140"
+   ],
+   "acceptance": [
+    "GATE-REMOTE-01: Predeclared subset: coverage \u2265 70% of site-intervals; Winkler (\u03b1 0.1) beats the AUF-set baseline on held-out sites; \u2265 1 cell-timing card resolved; (\u2212\u221e, +\u221e) fails (v1.2 A20)",
+    "Or, if GATE-REMOTE-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (No DEM member) are recorded in the milestone record",
+    "Done when: GATE-REMOTE-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-REMOTE-01"
+   ],
+   "size": 10204,
+   "est": 2160
+  },
+  {
+   "id": "BD-082b",
+   "title": "BD-082b TS-5 filter on \u2265 2 sites \u00d7 \u2265 8 epochs",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-08"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-082",
+    "BD-145"
+   ],
+   "acceptance": [
+    "GATE-AIR-02: TS-5: \u2265 2 sites \u00d7 \u2265 8 epochs, one-step CRPS \u2264 0.8\u00d7 survey-ratio baseline",
+    "Or, if GATE-AIR-02 fails (ADR-VER-08): the failing GateRecord is stored; KILL-AIR-FILTER's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-AIR-02 fails), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-AIR-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-AIR-02"
+   ],
+   "size": 28980,
+   "est": 1500
+  },
+  {
+   "id": "BD-087b",
+   "title": "BD-087b Exit-before-liability scoring",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-08"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-087",
+    "BD-105"
+   ],
+   "acceptance": [
+    "GATE-CLOSE-02: Hidden-liability abandonment never outranks honest unless the sealed transfer price does (receipt names it); funded closure ranks first where optimal (v1.2 E06)",
+    "Or, if GATE-CLOSE-02 fails (ADR-VER-08): the failing GateRecord is stored; KILL-GYM-MARK's fallback is applied with preserved and withdrawn outputs only if its trigger is met (GATE-GYM-MARK-01 fails), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-CLOSE-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CLOSE-02"
+   ],
+   "size": 19934,
+   "est": 1500
+  },
+  {
+   "id": "BD-085b",
+   "title": "BD-085b Gas observation operators, process network, standard conditions",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-08",
+    "review-p04",
+    "review-p19",
+    "review-p20",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-085"
+   ],
+   "acceptance": [
+    "GATE-LFG-04: (Generation, CE) non-identified from recovery alone; a wellfield expansion leaves L0; a plume is not annual generation; standard-condition volumes; a high-N feed ranks differently; pipeline loss \u2192 permitted fallback (v1.2 P04/P19/P20)",
+    "Done when: GATE-LFG-04",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-LFG-04"
+   ],
+   "size": 20584,
+   "est": 1500
+  },
+  {
+   "id": "BD-086b",
+   "title": "BD-086b Transient water stocks; storm clustering; outlet outages",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-08",
+    "review-p21",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-086",
+    "BD-149"
+   ],
+   "acceptance": [
+    "GATE-LEACH-02: Equal annual rain with different storm clustering \u2192 different peak storage and head risk; an outlet or pump outage changes the feasible policy (v1.2 P21)",
+    "Done when: GATE-LEACH-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-LEACH-02"
+   ],
+   "size": 10616,
+   "est": 1500
+  },
+  {
+   "id": "BD-087c",
+   "title": "BD-087c Four liability quantities; assurance and collateral; state-dependent tail",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-08",
+    "review-p22",
+    "review-p23",
+    "review-e26",
+    "review-e28",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-08"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-087",
+    "BD-150b",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-CLOSE-03: Collateral fails a cash-poor positive-NPV plan; progressive closure lowers assurance apart from accretion; economic PV, assurance and GASB liability distinct; condition-dependent tails; KA-72 rev 2 dates (v1.2 P22/P23/E26/E28)",
+    "Done when: GATE-CLOSE-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CLOSE-03"
+   ],
+   "size": 17024,
+   "est": 1500
+  },
+  {
+   "id": "BD-148",
+   "title": "BD-148 Layered time-dependent routing with vehicle legality and exact finite-network oracles",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-15",
+    "review-a19"
+   ],
+   "wps": [
+    "WP-15"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-001",
+    "BD-003",
+    "BD-012"
+   ],
+   "acceptance": [
+    "GATE-GEO-01: Exact shortest-path oracles: 0 illegal paths (bridge, turn, entrance, DST, windows); 50 OD pairs within \u00b15% at p90 of a reference router with the same vehicle legality and snapshot; recompile byte-identical (v1.2 A19)",
+    "Or, if GATE-GEO-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (CA-only travel) are recorded in the milestone record",
+    "Done when: GATE-GEO-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-GEO-01"
+   ],
+   "size": 12139,
+   "est": 2160
+  },
+  {
+   "id": "BD-150b",
+   "title": "BD-150b Fold in both bases (US GAAP and IFRS)",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-17"
+   ],
+   "wps": [
+    "WP-17"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-150",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-ACCT-01: KAT-W1/W2/W3 and KA-57 exact in both bases",
+    "Or, if GATE-ACCT-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-ACCT-FOLD's fallback is applied with preserved and withdrawn outputs only if its trigger is met (see its definition), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-ACCT-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-ACCT-01"
+   ],
+   "size": 15847,
+   "est": 3086
+  },
+  {
+   "id": "BD-150c",
+   "title": "BD-150c Accounting change classes; covenant evaluation at contractual events",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-17",
+    "review-e27",
+    "review-e32",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-17"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-150"
+   ],
+   "acceptance": [
+    "GATE-ACCT-03: Survey \u2192 prospective estimate change; 10.2% ton-unit error \u2192 error correction; closed period classifies first; inter-quarter covenant breach caught where contracted (v1.2 E27/E32)",
+    "Done when: GATE-ACCT-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-ACCT-03"
+   ],
+   "size": 12832,
+   "est": 3086
+  },
+  {
+   "id": "BD-151b",
+   "title": "BD-151b Effective-dated accounting packs: ASU 2026-02 (Topic 818), GASB 18",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-17",
+    "review-e25",
+    "review-e26",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-17"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-150b"
+   ],
+   "acceptance": [
+    "GATE-FA-03: One RIN inventory under pre-adoption policy and adopted Topic 818; effective dates and early adoption select the pack; 45Z never Topic 818; one closure schedule \u2192 distinct GASB, ASC 410, IAS 37 amounts (v1.2 E25/E26)",
+    "Done when: GATE-FA-03",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FA-03"
+   ],
+   "size": 15376,
+   "est": 3086
+  },
+  {
+   "id": "BD-147",
+   "title": "BD-147 SEC and DOJ events; LegalMarketDefinition",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-15"
+   ],
+   "wps": [
+    "WP-15"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-046"
+   ],
+   "acceptance": [
+    "Done when: Decree events dated; REF-402 test",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 11421,
+   "est": 2160
+  },
+  {
+   "id": "BD-151",
+   "title": "BD-151 FA Worker protocol against a stub binary",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-17",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-17"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-017"
+   ],
+   "acceptance": [
+    "GATE-FA-02: Stub FA Worker: digest check, dry-run, idempotency key, typed exit translation",
+    "Done when: GATE-FA-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FA-02"
+   ],
+   "size": 16408,
+   "est": 3086
+  },
+  {
+   "id": "BD-160",
+   "title": "BD-160 Capital programs, M&A, remedies",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-16",
+    "exit-gate"
+   ],
+   "wps": [
+    "WP-16"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-143",
+    "BD-116",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-CAP-01: M3: KA-54..56 exact; remedy branch fires at W1 thresholds",
+    "GATE-CAP-02: M3: KA-87 correlated expansion flips a two-site program vs the independent sum",
+    "Done when: GATE-CAP-01, GATE-CAP-02",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CAP-01",
+    "GATE-CAP-02"
+   ],
+   "size": 13310,
+   "est": 4800
+  },
+  {
+   "id": "BD-161",
+   "title": "BD-161 Read-only TUI cockpit",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-16"
+   ],
+   "wps": [
+    "WP-16"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-030"
+   ],
+   "acceptance": [
+    "Done when: Every view renders an existing envelope; no effect verbs",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 12888,
+   "est": 4800
+  },
+  {
+   "id": "BD-162",
+   "title": "BD-162 Hazardous-scope review",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-16"
+   ],
+   "wps": [
+    "WP-16"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-160"
+   ],
+   "acceptance": [
+    "GATE-SCOPE-HAZ-01: \u2265 M3: M2 wedge passed, a named FL-7 decision flip, a primary-source obligation pack",
+    "Or, if GATE-SCOPE-HAZ-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Role stays Node) are recorded in the milestone record",
+    "Done when: GATE-SCOPE-HAZ-01 decision recorded",
+    "The decision record cites only stored artifacts and fwaste-verify resolves every citation"
+   ],
+   "gates": [
+    "GATE-SCOPE-HAZ-01"
+   ],
+   "size": 15141,
+   "est": 4800
+  },
+  {
+   "id": "BD-153",
+   "title": "BD-153 fwaste-acctpack and the FA bridge at a pin",
+   "priority": 4,
+   "labels": [
+    "ms-m4",
+    "wp-17"
+   ],
+   "wps": [
+    "WP-17"
+   ],
+   "ms": "M4",
+   "deps": [
+    "BD-151",
+    "BD-150"
+   ],
+   "acceptance": [
+    "GATE-FA-01: M4: KAT-W1/W2/W3 post via `fa --json`; `fa-verify` certifies; lost reply resolves by key",
+    "Or, if GATE-FA-01 fails (ADR-VER-08): the failing GateRecord is stored; KILL-FA-BRIDGE's fallback is applied with preserved and withdrawn outputs only if its trigger is met (FA remains RED at M3, or UA-FA-WM-18 is unresolved), otherwise the failed cap is recorded without the kill",
+    "Done when: GATE-FA-01",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FA-01"
+   ],
+   "size": 16521,
+   "est": 3085
+  },
+  {
+   "id": "BD-170",
+   "title": "BD-170 X12 decision frontier on the E124 card",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-19",
+    "review-x12",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-084",
+    "BD-116b",
+    "BD-024"
+   ],
+   "acceptance": [
+    "GATE-FRONTIER-01: Every displayed E124 boundary point agrees with the full model; breakpoints as kinks; no \"accept\" inside an exclusion; unverified surface refused (v1.2 X12)",
+    "Or, if GATE-FRONTIER-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Interval cards only) are recorded in the milestone record",
+    "Done when: GATE-FRONTIER-01 (M2)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FRONTIER-01"
+   ],
+   "size": 12223,
+   "est": 2274
+  },
+  {
+   "id": "BD-171",
+   "title": "BD-171 X01 intervention workbench",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-19",
+    "review-x01",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-110",
+    "BD-116b",
+    "BD-113"
+   ],
+   "acceptance": [
+    "GATE-BUNDLE-01: Pair A +$75,000 (interaction +$90,000), Pair B +$80,000 (\u2212$30,000) exact; binding constraints named; isolated ranking never drops Pair A; ownership relabel invariant (v1.2 X01)",
+    "Or, if GATE-BUNDLE-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Workbench not shipped) are recorded in the milestone record",
+    "Done when: GATE-BUNDLE-01 (M2)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-BUNDLE-01"
+   ],
+   "size": 10546,
+   "est": 2274
+  },
+  {
+   "id": "BD-172",
+   "title": "BD-172 X03 measurement planner",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-19",
+    "review-x03",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-116b",
+    "BD-044"
+   ],
+   "acceptance": [
+    "GATE-MEASURE-01: Exact enumeration on the fixture; shared latent not double counted; \u2265 200 held-out worlds: realized loss below a fixed schedule, paired LB95 > 0; \"measure nothing\" where nothing decides (v1.2 X03)",
+    "Or, if GATE-MEASURE-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Planner not shipped) are recorded in the milestone record",
+    "Done when: GATE-MEASURE-01 (M2)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-MEASURE-01"
+   ],
+   "size": 11008,
+   "est": 2274
+  },
+  {
+   "id": "BD-173",
+   "title": "BD-173 X10 benchmark compiler",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-19",
+    "review-x10",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-149",
+    "BD-106"
+   ],
+   "acceptance": [
+    "GATE-BENCH-01: Families match on visible aggregates and differ in the binding constraint; in- and out-of-family regret, feasibility, information and compute reported separately; pooling refused (v1.2 X10)",
+    "Or, if GATE-BENCH-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (In-family benchmarks only) are recorded in the milestone record",
+    "Done when: GATE-BENCH-01 (M2)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-BENCH-01"
+   ],
+   "size": 10247,
+   "est": 2274
+  },
+  {
+   "id": "BD-174",
+   "title": "BD-174 A24 ImpactOfEvidence",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-19",
+    "review-a24",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-018",
+    "BD-042",
+    "BD-116b"
+   ],
+   "acceptance": [
+    "GATE-IMPACT-01: Shared capacity revision recomputes only affected decisions, traced; old cuts reproduce byte-identically; a no-change correction explains its stability (v1.2 A24)",
+    "Or, if GATE-IMPACT-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Manual re-run only) are recorded in the milestone record",
+    "Done when: GATE-IMPACT-01 (M2)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-IMPACT-01"
+   ],
+   "size": 8714,
+   "est": 2274
+  },
+  {
+   "id": "BD-175",
+   "title": "BD-175 X02 reverse stress testing",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-19",
+    "review-x02",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-149",
+    "BD-118",
+    "BD-090"
+   ],
+   "acceptance": [
+    "GATE-STRESS-01: M3: combined shock minimal on the declared grid, singles survive; mitigation shifts match full re-simulation; no invented probability (v1.2 X02)",
+    "Or, if GATE-STRESS-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Fixed stress scenarios only) are recorded in the milestone record",
+    "Done when: GATE-STRESS-01 (M3)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-STRESS-01"
+   ],
+   "size": 8968,
+   "est": 2274
+  },
+  {
+   "id": "BD-176",
+   "title": "BD-176 X04 regional resilience and shortage certificates",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-19",
+    "review-x04",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-143",
+    "BD-148",
+    "BD-149"
+   ],
+   "acceptance": [
+    "GATE-RESIL-01: M3: shortage certificate with max-flow = min-cut while aggregate airspace is unchanged; restoration order computed; pricing use refused (v1.2 X04)",
+    "Or, if GATE-RESIL-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Airspace-years only) are recorded in the milestone record",
+    "Done when: GATE-RESIL-01 (M3)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-RESIL-01"
+   ],
+   "size": 11222,
+   "est": 2274
+  },
+  {
+   "id": "BD-177",
+   "title": "BD-177 X07 joint gas, water, settlement and cover control",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-19",
+    "review-x07",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-085b",
+    "BD-086b",
+    "BD-087c"
+   ],
+   "acceptance": [
+    "GATE-COUPLE-01: M3: joint cover optimum differs from subsystem optima; the coupling is named; mass, water and methane close jointly (v1.2 X07)",
+    "Or, if GATE-COUPLE-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Subsystem cards only) are recorded in the milestone record",
+    "Done when: GATE-COUPLE-01 (M3)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-COUPLE-01"
+   ],
+   "size": 8565,
+   "est": 2274
+  },
+  {
+   "id": "BD-178",
+   "title": "BD-178 X08 public-service design",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-19",
+    "review-x08",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-127b"
+   ],
+   "acceptance": [
+    "GATE-PUBLIC-01: M3: two tariff designs reported as outcome vectors across the participation set; truck discontinuity flips the choice; no undeclared weights (v1.2 X08)",
+    "Or, if GATE-PUBLIC-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (GATE-MUNI-03 scope only) are recorded in the milestone record",
+    "Done when: GATE-PUBLIC-01 (M3)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-PUBLIC-01"
+   ],
+   "size": 9676,
+   "est": 2274
+  },
+  {
+   "id": "BD-179",
+   "title": "BD-179 X09 learning program and P29 controlled experiments",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-19",
+    "review-x09",
+    "review-p29",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-138",
+    "BD-172"
+   ],
+   "acceptance": [
+    "GATE-EXPT-01: M3: alternating-pass design recovers a confounded compaction effect; a non-resolving design reported, not run (v1.2 P29)",
+    "Or, if GATE-EXPT-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (No experiment designs) are recorded in the milestone record",
+    "GATE-LEARN-01: M3: registered analysis recovers the designed effect; naive analysis overstates precision; post-hoc window refused (v1.2 X09)",
+    "Or, if GATE-LEARN-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Contrast-only Shadow) are recorded in the milestone record",
+    "Done when: GATE-LEARN-01, GATE-EXPT-01 (M3)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-EXPT-01",
+    "GATE-LEARN-01"
+   ],
+   "size": 11857,
+   "est": 2274
+  },
+  {
+   "id": "BD-180",
+   "title": "BD-180 X11 capital and assurance co-design; E37 capital-and-contract laboratory",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-19",
+    "review-x11",
+    "review-e37",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-160",
+    "BD-087c",
+    "BD-171"
+   ],
+   "acceptance": [
+    "GATE-ASSURE-01: M3: assurance timing makes the higher-value schedule infeasible and reverses the ranking; presentation changes no value; four quantities separate (v1.2 X11)",
+    "Or, if GATE-ASSURE-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Capital schedule without assurance co-design) are recorded in the milestone record",
+    "GATE-LAB-01: M3: three planted bundle synergies and minimal sets recovered; convention changes attribution, never total (v1.2 E37)",
+    "Or, if GATE-LAB-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Workbench only) are recorded in the milestone record",
+    "Done when: GATE-ASSURE-01, GATE-LAB-01 (M3)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-ASSURE-01",
+    "GATE-LAB-01"
+   ],
+   "size": 12098,
+   "est": 2274
+  },
+  {
+   "id": "BD-181",
+   "title": "BD-181 E38 flight-school levels 13\u201315",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-19",
+    "review-e38",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-109b",
+    "BD-171",
+    "BD-172"
+   ],
+   "acceptance": [
+    "GATE-CURRIC-01: M3: reference passes levels 13\u201315, BL-6 fails; buy-everything loses on the buy-nothing world; never-measure loses on OR-WST-07 (v1.2 E38)",
+    "Or, if GATE-CURRIC-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Levels 1\u201312 only) are recorded in the milestone record",
+    "Done when: GATE-CURRIC-01 (M3)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CURRIC-01"
+   ],
+   "size": 8414,
+   "est": 2274
+  },
+  {
+   "id": "BD-182",
+   "title": "BD-182 P25 organics and C&D process networks",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-19",
+    "review-p25",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-094",
+    "BD-054"
+   ],
+   "acceptance": [
+    "GATE-ORG-02: M3: high-BMP input inferior after contamination removal; diversion lowers gas and raises residual or water cost; C, N, P, water, solids close (v1.2 P25)",
+    "Or, if GATE-ORG-02 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Static diversion edge) are recorded in the milestone record",
+    "Done when: GATE-ORG-02 (M3)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-ORG-02"
+   ],
+   "size": 5884,
+   "est": 2274
+  },
+  {
+   "id": "BD-183",
+   "title": "BD-183 P26 battery and fire controls",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-19",
+    "review-p26",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-091",
+    "BD-112b"
+   ],
+   "acceptance": [
+    "GATE-FIRE-01: M3: detection changes only its mechanism; a low-frequency, high-severity band yields an information or resilience recommendation (v1.2 P26)",
+    "Or, if GATE-FIRE-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Hazard flags only) are recorded in the milestone record",
+    "Done when: GATE-FIRE-01 (M3)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-FIRE-01"
+   ],
+   "size": 5401,
+   "est": 2273
+  },
+  {
+   "id": "BD-184",
+   "title": "BD-184 P31 capacity-rights portfolio",
+   "priority": 3,
+   "labels": [
+    "ms-m3",
+    "wp-19",
+    "review-p31",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M3",
+   "deps": [
+    "BD-176"
+   ],
+   "acceptance": [
+    "GATE-RIGHTS-01: M3: standby outlet beats storage outside the shock footprint; common-cause outage zeroes the contract (v1.2 P31)",
+    "Or, if GATE-RIGHTS-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (No contingent rights) are recorded in the milestone record",
+    "Done when: GATE-RIGHTS-01 (M3)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-RIGHTS-01"
+   ],
+   "size": 5609,
+   "est": 2273
+  },
+  {
+   "id": "BD-185",
+   "title": "BD-185 X05 material passports and beneficial use",
+   "priority": 4,
+   "labels": [
+    "ms-m4",
+    "wp-19",
+    "review-x05",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M4",
+   "deps": [
+    "BD-182",
+    "BD-093",
+    "BD-055"
+   ],
+   "acceptance": [
+    "GATE-PASSPORT-01: M4: binding limit routes to disposal; treatment makes the spec feasible; mass closes; unevidenced field refused (v1.2 X05)",
+    "Or, if GATE-PASSPORT-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (No passports) are recorded in the milestone record",
+    "Done when: GATE-PASSPORT-01 (M4)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-PASSPORT-01"
+   ],
+   "size": 8524,
+   "est": 2273
+  },
+  {
+   "id": "BD-186",
+   "title": "BD-186 X06 constituent and liability propagation",
+   "priority": 4,
+   "labels": [
+    "ms-m4",
+    "wp-19",
+    "review-x06",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M4",
+   "deps": [
+    "BD-185"
+   ],
+   "acceptance": [
+    "GATE-CONTAM-01: M4: elemental closure exact; censored residue interval; eligibility switches at the declared limit; determination refused (v1.2 X06)",
+    "Or, if GATE-CONTAM-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (No constituent tracking) are recorded in the milestone record",
+    "Done when: GATE-CONTAM-01 (M4)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-CONTAM-01"
+   ],
+   "size": 7852,
+   "est": 2273
+  },
+  {
+   "id": "BD-187",
+   "title": "BD-187 P28 whole-enterprise transformation network",
+   "priority": 4,
+   "labels": [
+    "ms-m4",
+    "wp-19",
+    "review-p28",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M4",
+   "deps": [
+    "BD-182",
+    "BD-185",
+    "BD-171"
+   ],
+   "acceptance": [
+    "GATE-NET-01: M4: flagship stream balanced in cash and mass with no duplicated credit; AD outlet constraint changes routing (v1.2 P28)",
+    "Or, if GATE-NET-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (Per-operation cards) are recorded in the milestone record",
+    "Done when: GATE-NET-01 (M4)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-NET-01"
+   ],
+   "size": 5627,
+   "est": 2273
+  },
+  {
+   "id": "BD-188",
+   "title": "BD-188 E39 circular-materials and public-value frontier",
+   "priority": 4,
+   "labels": [
+    "ms-m4",
+    "wp-19",
+    "review-e39",
+    "part-ix"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M4",
+   "deps": [
+    "BD-178",
+    "BD-187",
+    "BD-170"
+   ],
+   "acceptance": [
+    "GATE-PVF-01: M4: diversion target cost reconciles with no duplicated credit; frontier points Pareto-checked by re-runs; contract transfers explicit (v1.2 E39)",
+    "Or, if GATE-PVF-01 fails (ADR-VER-08): the failing GateRecord and the on-fail behaviour (No public-value frontier) are recorded in the milestone record",
+    "Done when: GATE-PVF-01 (M4)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [
+    "GATE-PVF-01"
+   ],
+   "size": 6299,
+   "est": 2273
+  }
+ ],
+ "epics": [
+  {
+   "id": "WP-01",
+   "title": "WP-01 Spine: wire, core, ledger, runtime",
+   "kids": [
+    "BD-008",
+    "BD-009",
+    "BD-010",
+    "BD-010a",
+    "BD-011",
+    "BD-012",
+    "BD-013",
+    "BD-014",
+    "BD-015",
+    "BD-016",
+    "BD-017",
+    "BD-018"
+   ]
+  },
+  {
+   "id": "WP-02",
+   "title": "WP-02 Sealer, verifier, KA register",
+   "kids": [
+    "BD-007",
+    "BD-020",
+    "BD-021",
+    "BD-022",
+    "BD-023",
+    "BD-024",
+    "BD-025",
+    "BD-026",
+    "BD-027",
+    "BD-028",
+    "BD-029",
+    "BD-084a",
+    "BD-155"
+   ]
+  },
+  {
+   "id": "WP-03",
+   "title": "WP-03 Agent surface",
+   "kids": [
+    "BD-030",
+    "BD-031",
+    "BD-032",
+    "BD-033",
+    "BD-034",
+    "BD-035",
+    "BD-035b",
+    "BD-036"
+   ]
+  },
+  {
+   "id": "WP-04",
+   "title": "WP-04 Mirror and ingest",
+   "kids": [
+    "BD-000",
+    "BD-001",
+    "BD-002",
+    "BD-003",
+    "BD-004",
+    "BD-005",
+    "BD-006",
+    "BD-006b"
+   ]
+  },
+  {
+   "id": "WP-05",
+   "title": "WP-05 Twin cards TX/CA and F3",
+   "kids": [
+    "BD-040",
+    "BD-041",
+    "BD-042",
+    "BD-043",
+    "BD-044",
+    "BD-045",
+    "BD-045b",
+    "BD-046",
+    "BD-047",
+    "BD-140a"
+   ]
+  },
+  {
+   "id": "WP-06",
+   "title": "WP-06 Stream and custody",
+   "kids": [
+    "BD-060",
+    "BD-061",
+    "BD-062",
+    "BD-063",
+    "BD-064"
+   ]
+  },
+  {
+   "id": "WP-07",
+   "title": "WP-07 Collection: accounts to labour",
+   "kids": [
+    "BD-070",
+    "BD-071",
+    "BD-072",
+    "BD-073",
+    "BD-074",
+    "BD-075",
+    "BD-076",
+    "BD-077",
+    "BD-095"
+   ]
+  },
+  {
+   "id": "WP-08",
+   "title": "WP-08 Disposal: cells to obligations",
+   "kids": [
+    "BD-080",
+    "BD-081",
+    "BD-082",
+    "BD-082b",
+    "BD-083",
+    "BD-083b",
+    "BD-084",
+    "BD-085",
+    "BD-085b",
+    "BD-086",
+    "BD-086b",
+    "BD-087",
+    "BD-087b",
+    "BD-087c",
+    "BD-088",
+    "BD-112b"
+   ]
+  },
+  {
+   "id": "WP-09",
+   "title": "WP-09 Transfer, MRF, scrap, organics",
+   "kids": [
+    "BD-090",
+    "BD-091",
+    "BD-092",
+    "BD-093",
+    "BD-094"
+   ]
+  },
+  {
+   "id": "WP-10",
+   "title": "WP-10 Gym",
+   "kids": [
+    "BD-019",
+    "BD-099",
+    "BD-099b",
+    "BD-100",
+    "BD-101",
+    "BD-102",
+    "BD-102b",
+    "BD-103",
+    "BD-103b",
+    "BD-104",
+    "BD-105",
+    "BD-106",
+    "BD-107",
+    "BD-108",
+    "BD-109",
+    "BD-109b",
+    "BD-110",
+    "BD-111",
+    "BD-111b",
+    "BD-112",
+    "BD-113",
+    "BD-114",
+    "BD-119",
+    "BD-119b",
+    "BD-149"
+   ]
+  },
+  {
+   "id": "WP-11",
+   "title": "WP-11 Agency and decisions",
+   "kids": [
+    "BD-115",
+    "BD-115b",
+    "BD-116",
+    "BD-116b",
+    "BD-117",
+    "BD-118"
+   ]
+  },
+  {
+   "id": "WP-12",
+   "title": "WP-12 Markets, wall, municipal",
+   "kids": [
+    "BD-120",
+    "BD-121",
+    "BD-122",
+    "BD-123",
+    "BD-124",
+    "BD-125",
+    "BD-126",
+    "BD-127",
+    "BD-127b",
+    "BD-128"
+   ]
+  },
+  {
+   "id": "WP-13",
+   "title": "WP-13 FrankenSim and wastedb",
+   "kids": [
+    "BD-050",
+    "BD-051",
+    "BD-052",
+    "BD-053",
+    "BD-054",
+    "BD-055"
+   ]
+  },
+  {
+   "id": "WP-14",
+   "title": "WP-14 Field connectors and Shadow",
+   "kids": [
+    "BD-135",
+    "BD-137",
+    "BD-138"
+   ]
+  },
+  {
+   "id": "WP-15",
+   "title": "WP-15 National twin, Canada, remote",
+   "kids": [
+    "BD-040b",
+    "BD-140",
+    "BD-141",
+    "BD-142",
+    "BD-143",
+    "BD-144",
+    "BD-145",
+    "BD-146",
+    "BD-147",
+    "BD-148"
+   ]
+  },
+  {
+   "id": "WP-16",
+   "title": "WP-16 Capital and cockpit",
+   "kids": [
+    "BD-160",
+    "BD-161",
+    "BD-162"
+   ]
+  },
+  {
+   "id": "WP-17",
+   "title": "WP-17 Accounting fold and FA bridge",
+   "kids": [
+    "BD-150",
+    "BD-150b",
+    "BD-150c",
+    "BD-151",
+    "BD-151b",
+    "BD-152",
+    "BD-153"
+   ]
+  },
+  {
+   "id": "WP-18",
+   "title": "WP-18 Operator-data feasibility: consent, consented sample, JoinReport, data contract (review R06)",
+   "kids": [
+    "BD-136",
+    "BD-136a"
+   ]
+  },
+  {
+   "id": "WP-19",
+   "title": "WP-19 Part IX first slices (X01\u2013X12, E37\u2013E39, P25\u2013P31, A24)",
+   "kids": [
+    "BD-170",
+    "BD-171",
+    "BD-172",
+    "BD-173",
+    "BD-174",
+    "BD-175",
+    "BD-176",
+    "BD-177",
+    "BD-178",
+    "BD-179",
+    "BD-180",
+    "BD-181",
+    "BD-182",
+    "BD-183",
+    "BD-184",
+    "BD-185",
+    "BD-186",
+    "BD-187",
+    "BD-188"
+   ]
+  }
+ ],
+ "milestones": [
+  {
+   "id": "M0",
+   "title": "Milestone M0 exit (2027-02-28)",
+   "deps": [
+    "BD-000",
+    "BD-001",
+    "BD-002",
+    "BD-003",
+    "BD-004",
+    "BD-005",
+    "BD-006",
+    "BD-008",
+    "BD-009",
+    "BD-010",
+    "BD-010a",
+    "BD-011",
+    "BD-012",
+    "BD-013",
+    "BD-014",
+    "BD-015",
+    "BD-016",
+    "BD-017",
+    "BD-018",
+    "BD-020",
+    "BD-021",
+    "BD-022",
+    "BD-023",
+    "BD-024",
+    "BD-025",
+    "BD-027",
+    "BD-028",
+    "BD-030",
+    "BD-031",
+    "BD-032",
+    "BD-033",
+    "BD-040",
+    "BD-041",
+    "BD-042",
+    "BD-043",
+    "BD-046",
+    "BD-050",
+    "BD-084a",
+    "BD-152"
+   ],
+   "prev": null,
+   "exits": [
+    "GATE-AUTH-01",
+    "GATE-CLAIM-01",
+    "GATE-CORE-01",
+    "GATE-CORE-02",
+    "GATE-CORE-03",
+    "GATE-DATA-05",
+    "GATE-LEDGER-01",
+    "GATE-REG-01",
+    "GATE-SCOPE-02",
+    "GATE-SEAL-01",
+    "GATE-SUB-QUAL-01",
+    "GATE-SUB-SAFE-01",
+    "GATE-SUB-STABLE-01",
+    "GATE-SURF-01",
+    "GATE-TWIN-02",
+    "GATE-TWIN-07",
+    "GATE-VERIFY-01",
+    "GATE-VERIFY-02",
+    "GATE-VERIFY-03"
+   ],
+   "caps": [
+    "GATE-DATA-01",
+    "GATE-SCOPE-01",
+    "GATE-SUB-ADMIT-01"
+   ]
+  },
+  {
+   "id": "M1",
+   "title": "Milestone M1 exit (2027-05-31)",
+   "deps": [
+    "BD-003",
+    "BD-005",
+    "BD-006b",
+    "BD-007",
+    "BD-018",
+    "BD-034",
+    "BD-035",
+    "BD-040b",
+    "BD-044",
+    "BD-047",
+    "BD-051",
+    "BD-052",
+    "BD-055",
+    "BD-060",
+    "BD-061",
+    "BD-062",
+    "BD-063",
+    "BD-064",
+    "BD-070",
+    "BD-071",
+    "BD-072",
+    "BD-073",
+    "BD-074",
+    "BD-075",
+    "BD-076",
+    "BD-077",
+    "BD-080",
+    "BD-081",
+    "BD-082",
+    "BD-083",
+    "BD-083b",
+    "BD-084",
+    "BD-084a",
+    "BD-085",
+    "BD-087",
+    "BD-090",
+    "BD-091",
+    "BD-099",
+    "BD-100",
+    "BD-101",
+    "BD-102",
+    "BD-103",
+    "BD-104",
+    "BD-105",
+    "BD-106",
+    "BD-107",
+    "BD-109",
+    "BD-110",
+    "BD-111",
+    "BD-113",
+    "BD-114",
+    "BD-115",
+    "BD-116",
+    "BD-117",
+    "BD-119",
+    "BD-120",
+    "BD-121",
+    "BD-122",
+    "BD-123",
+    "BD-124",
+    "BD-135",
+    "BD-140a",
+    "BD-146",
+    "BD-149",
+    "BD-150"
+   ],
+   "prev": "M0",
+   "exits": [
+    "GATE-AIR-01",
+    "GATE-AIR-03",
+    "GATE-AIR-05",
+    "GATE-AIR-07",
+    "GATE-AUTH-02",
+    "GATE-CELL-01",
+    "GATE-CUST-01",
+    "GATE-CUST-02",
+    "GATE-CUST-03",
+    "GATE-DATA-02",
+    "GATE-DATA-03",
+    "GATE-DATA-04",
+    "GATE-DECIDE-01",
+    "GATE-DECIDE-02",
+    "GATE-FIELD-01",
+    "GATE-FLEET-01",
+    "GATE-FLEET-02",
+    "GATE-GYM-03",
+    "GATE-GYM-04 (M1 arm)",
+    "GATE-GYM-STOCK-01",
+    "GATE-LABOR-01",
+    "GATE-LABOR-02",
+    "GATE-LFG-01",
+    "GATE-LFG-03",
+    "GATE-MAT-03",
+    "GATE-MKT-01 (M1 arm)",
+    "GATE-MKT-03",
+    "GATE-MKT-04",
+    "GATE-MRF-01",
+    "GATE-PRICE-01",
+    "GATE-REPRO-01",
+    "GATE-ROUTE-01",
+    "GATE-ROUTE-03",
+    "GATE-ROUTE-04",
+    "GATE-SCOPE-03",
+    "GATE-STREAM-01",
+    "GATE-STREAM-02",
+    "GATE-STREAM-03",
+    "GATE-STREAM-04",
+    "GATE-TWIN-06",
+    "GATE-TWIN-08",
+    "GATE-TWIN-09",
+    "GATE-WORLD-01",
+    "GATE-XFER-01"
+   ],
+   "caps": [
+    "GATE-AGENT-01 (dry run)",
+    "GATE-AIR-06",
+    "GATE-GYM-HORIZON-01",
+    "GATE-GYM-MARK-01",
+    "GATE-GYM-POWER-01",
+    "GATE-MAT-01",
+    "GATE-ROUTE-02",
+    "GATE-TWIN-01"
+   ]
+  },
+  {
+   "id": "M1.5",
+   "title": "Milestone M1.5 exit (2027-08-31)",
+   "deps": [
+    "BD-019",
+    "BD-029",
+    "BD-045",
+    "BD-085",
+    "BD-086",
+    "BD-087",
+    "BD-088",
+    "BD-090",
+    "BD-102b",
+    "BD-103b",
+    "BD-108",
+    "BD-115b",
+    "BD-116b",
+    "BD-118",
+    "BD-119b",
+    "BD-122",
+    "BD-155"
+   ],
+   "prev": "M1",
+   "exits": [
+    "GATE-ACCT-02",
+    "GATE-AUTH-03",
+    "GATE-CLOSE-01",
+    "GATE-CONF-01",
+    "GATE-DECIDE-03",
+    "GATE-DECIDE-04",
+    "GATE-FCST-01",
+    "GATE-GYM-04 (M1.5 arm)",
+    "GATE-GYM-07",
+    "GATE-KILL-01",
+    "GATE-LEACH-01",
+    "GATE-OBL-01",
+    "GATE-SEAL-02",
+    "GATE-TWIN-03 (registration)",
+    "GATE-WALL-01"
+   ],
+   "caps": [
+    "GATE-GYM-05",
+    "GATE-GYM-06",
+    "GATE-LFG-02",
+    "GATE-XFER-02"
+   ]
+  },
+  {
+   "id": "M2",
+   "title": "Milestone M2 exit (2027-11-30)",
+   "deps": [
+    "BD-035b",
+    "BD-036",
+    "BD-053",
+    "BD-054",
+    "BD-082b",
+    "BD-085b",
+    "BD-086b",
+    "BD-087b",
+    "BD-087c",
+    "BD-092",
+    "BD-093",
+    "BD-094",
+    "BD-095",
+    "BD-099b",
+    "BD-109b",
+    "BD-111b",
+    "BD-112",
+    "BD-112b",
+    "BD-125",
+    "BD-126",
+    "BD-127",
+    "BD-127b",
+    "BD-128",
+    "BD-137",
+    "BD-138",
+    "BD-140",
+    "BD-141",
+    "BD-142",
+    "BD-143",
+    "BD-144",
+    "BD-145",
+    "BD-147",
+    "BD-148",
+    "BD-150b",
+    "BD-150c",
+    "BD-151",
+    "BD-151b",
+    "BD-170",
+    "BD-171",
+    "BD-172",
+    "BD-173",
+    "BD-174"
+   ],
+   "prev": "M1.5",
+   "exits": [
+    "GATE-ACCT-03",
+    "GATE-CAN-02",
+    "GATE-CLOSE-03",
+    "GATE-CONT-01",
+    "GATE-FA-02",
+    "GATE-FA-03",
+    "GATE-FIELD-03",
+    "GATE-FIELD-04",
+    "GATE-LEACH-02",
+    "GATE-LFG-04",
+    "GATE-MKT-05",
+    "GATE-MRF-02",
+    "GATE-MUNI-01",
+    "GATE-MUNI-02",
+    "GATE-MUNI-03",
+    "GATE-OBL-02",
+    "GATE-OBL-03",
+    "GATE-ORG-01",
+    "GATE-SCRAP-01"
+   ],
+   "caps": [
+    "GATE-ACCT-01",
+    "GATE-AGENT-01 (exit)",
+    "GATE-AIR-02",
+    "GATE-BENCH-01",
+    "GATE-BUNDLE-01",
+    "GATE-CAN-01",
+    "GATE-CLOSE-02",
+    "GATE-FRONTIER-01",
+    "GATE-GEO-01",
+    "GATE-IMPACT-01",
+    "GATE-MAT-02",
+    "GATE-MCP-01",
+    "GATE-MEASURE-01",
+    "GATE-MKT-01 (M2 arm)",
+    "GATE-REMOTE-01",
+    "GATE-TWIN-04",
+    "GATE-TWIN-05",
+    "GATE-WALL-02",
+    "GATE-WALL-03"
+   ]
+  },
+  {
+   "id": "M3",
+   "title": "Milestone M3 exit (2028-05-31)",
+   "deps": [
+    "BD-160",
+    "BD-161",
+    "BD-162",
+    "BD-175",
+    "BD-176",
+    "BD-177",
+    "BD-178",
+    "BD-179",
+    "BD-180",
+    "BD-181",
+    "BD-182",
+    "BD-183",
+    "BD-184"
+   ],
+   "prev": "M2",
+   "exits": [
+    "GATE-CAP-01",
+    "GATE-CAP-02"
+   ],
+   "caps": [
+    "GATE-ASSURE-01",
+    "GATE-COUPLE-01",
+    "GATE-CURRIC-01",
+    "GATE-EXPT-01",
+    "GATE-FIRE-01",
+    "GATE-LAB-01",
+    "GATE-LEARN-01",
+    "GATE-ORG-02",
+    "GATE-PUBLIC-01",
+    "GATE-RESIL-01",
+    "GATE-RIGHTS-01",
+    "GATE-SCOPE-HAZ-01",
+    "GATE-STRESS-01"
+   ]
+  },
+  {
+   "id": "M4",
+   "title": "Milestone M4 exit (2028-11-30)",
+   "deps": [
+    "BD-153",
+    "BD-185",
+    "BD-186",
+    "BD-187",
+    "BD-188"
+   ],
+   "prev": "M3",
+   "exits": [],
+   "caps": [
+    "GATE-CONTAM-01",
+    "GATE-FA-01",
+    "GATE-NET-01",
+    "GATE-PASSPORT-01",
+    "GATE-PVF-01"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+E120 Republic: depletion+amort $547M / 86M cy = 6.36 $/cy; accretion $114M / 86M cy = 1.33 $/cy
+  combined 7.69 $/cy at 0.6 t/cy = 12.81 $/t
+  combined 7.69 $/cy at 0.65 t/cy = 11.82 $/t
+  combined 7.69 $/cy at 0.75 t/cy = 10.25 $/t
+E120 net book $5.083B / 5.027B cy = 1.011 $/cy (book ratio)
+  implied undepleted cost if depletion rate uniform: 5.027B cy x 6.36 = 32.0 $B vs net book 5.083 $B (HYPOTHESIS: rate uniform; $547M incl. amort.)
+E122 cell $40M/5.0M cy = 8.0 $/cy -> [16.0, 13.33, 11.43] $/t
+Republic accretion-implied liability at 5-7%: 1629 - 2280 $M
+LMOP: 432,000 cfd LFG x 50% CH4 x 365 x 1,012 Btu/cf = 79786 MMBtu/yr per Mt MSW (HHV, generated-for-use)
+LMOP: 433,700 GGE/yr x 0.114 MMBtu/GGE = 49442 MMBtu/yr (LHV, delivered CNG)
+  RINs per Mt WIP per yr = 642101 ; at D3 $1.61/$1.91/$2.40 -> [1.03, 1.23, 1.54] $M/yr gross
+  gross D3 $/MMBtu at $1.61/$1.91/$2.40: [20.9, 24.8, 31.2] vs DR1 E130 attribute assumption $8/MMBtu
+E134 check: WM collection $15.42B / (5,000/0.9 = 5,556 vehicles) = 2.78 $M/vehicle-yr; Casella $1.84B / 2,000 trucks <= 0.92 $M/truck-yr
+Route-day cost build-up (FL-1 central, H): labour 25.39*1.40*10.5 = 373 ; truck 450k x CRF(7%,10y)=0.1424 x 1.1 spare / 260 = 271 ; fuel 32 gal x 5.695 = 182 ; maint ~150 -> 977 $/route-day
+FL-6 central: short-life sites use 14% of airspace but carry 54% of its PV scarcity value (T_short 5.5 y, T_long 42.4 y)
+L14 annuity factor CRF(6%,30y) = 0.0726
+Vcy FL-1: p10 3.23 p50 8.21 p90 14.85 $/cy
+  L10 share of draws where internalization benefit < 0: 0.040
+Vcy FL-2: p10 3.62 p50 9.78 p90 17.80 $/cy
+Vcy FL-6: p10 2.45 p50 4.22 p90 7.12 $/cy
+  L10 share of draws where internalization benefit < 0: 0.001
