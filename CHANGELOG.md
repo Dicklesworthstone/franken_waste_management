@@ -202,6 +202,20 @@ franken_accounting, and the workspace with its first checks.
     (only the digest leaves the machine).
   - `tests/e2e/gate-data-01/bd-000.sh` verifies the bundle offline and plants three negatives: a tampered log, a
     missing file and a tampered manifest.
+  - **Captured and closed.** Run `week1-20261201` fetched all ten families: 316 responses in 12 WARCs, about
+    1.7 GB, kept in `data/week1/` and out of git.
+    - The WARC-only report finds every gate family complete. It reproduces the plan's stated counts from the
+      captured rows: 1,125 RY2023 landfills, 13,146 disposal rows, 32,877 historical rows and 421 MRFs.
+    - The first report run caught its own wrong rule. Three GHGRP tables hold identical rows, so "distinct rows
+      equal COUNT" failed complete tables. Completeness is now paging integrity: no row appears on two pages
+      ([`d09e904`](https://github.com/Dicklesworthstone/franken_waste_management/commit/d09e904)).
+    - The bundle's manifest was timestamped by freetsa.org and DigiCert at 2026-12-01 05:56:24 GMT. It verified
+      offline 8/8, including the planted negatives. BD-000 closed on it under the bootstrap route. Its
+      `GateRecord` comes when BD-028 and BD-021 exist.
+- **BD-136a consent request drafted for the owner.**
+  [`docs/field/BD-136a-consent-request-DRAFT.md`](docs/field/BD-136a-consent-request-DRAFT.md) asks one operator
+  for a minimized, consented one-month sample and states what will and will not be done with it. It is not sent:
+  the owner sends it by 2027-01-15, after counsel settles the terms (OPEN-FIELD-2).
 - **BD-152 upstream ask set filed.** UA-FA-WM-01..18 went to franken_accounting as one issue,
   [franken_accounting#19](https://github.com/Dicklesworthstone/franken_accounting/issues/19). It is
   cross-referenced to franken_mining's FD-FA-nn, franken_aggregates' UA-FA-n and UA-AGG-n, and existing FA issues
