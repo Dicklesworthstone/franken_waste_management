@@ -869,8 +869,10 @@ impl Energy {
     }
 }
 
-/// The bases a value carries, for checks that compare two values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+/// The bases a value carries, for checks that compare two values. On the wire every key is present and an unstated
+/// basis is `null`; a vector that states none is no basis at all (FWASTE-REF-210 for a claim).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BasisVector {
     pub mass: Option<MassBasis>,
     pub volume: Option<VolumeState>,
@@ -878,6 +880,13 @@ pub struct BasisVector {
     pub price: Option<crate::money::PriceBasis>,
     pub acct: Option<crate::money::AcctBasis>,
     pub year: Option<crate::time::YearBasis>,
+}
+
+impl BasisVector {
+    /// True when the vector states no basis at all.
+    pub fn is_empty(&self) -> bool {
+        *self == BasisVector::default()
+    }
 }
 
 #[cfg(test)]

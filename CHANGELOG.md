@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed) and `fwaste-verify`, the forecast registry, and the operator-sample preflight tools |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed) and `fwaste-verify`, the forecast registry, the claim model with GATE-CLAIM-01's check, and the operator-sample preflight tools |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -715,6 +715,75 @@ franken_accounting, and the workspace with its first checks.
   - Clippy, including the `lab` feature, and `cargo test --workspace` pass on remote workers. The lab suite was
     compiled but not run.
 
+- **BD-013 in progress: the claim model, and GATE-CLAIM-01's check.** BD-040, BD-084a and BD-155 build on it. In
+  [`crates/fwaste-core/src/claim.rs`](crates/fwaste-core/src/claim.rs):
+  - **A `ClaimRecord` cannot be built or decoded without an evidence class and a basis.** Either omission is
+    refused with REF-210, from Rust or from JSON. The value is read only through `reading()`, which returns it
+    with its basis, evidence class and knowledge state (INV-CLAIM-1). Claims are immutable and carry:
+    - a typed measurand in one of four families: world, contract, counterfactual or authority;
+    - their observation lineage and ancestry, a verification level, and a half-open valid time;
+    - one of the 11 evidence classes of ADR-CLAIM-02;
+    - five orthogonal knowledge dimensions, so a value can be stale, conflicted and redacted at once.
+  - **Rules, each with its registered exit and next action:**
+    - REF-201: an `Estimated` value used where only `Known` is admitted.
+    - REF-213: statistical or structural members intersected, or members under different assumption sets.
+    - REF-214: independence assumed between claims that share an observation event, a common-mode error or a
+      calibration, including one inherited through a derived claim's ancestry.
+    - REF-217: an absent row read as censored without A3 applicability evidence, or read as zero at all.
+    - REF-230: a point asked of a set. The refusal returns the set; a request for one member by method is
+      exempt.
+    - REF-232: back-cast history cited as measured, also when a derived wrapper hides it.
+    - REF-705: Shadow data, or a claim derived from it, offered to the twin store.
+    - REF-904: a point asked of a contradiction, with every member shown.
+    - REF-907: a joined-site error scale moved to an unjoined or sub-threshold site without a coverage indicator
+      and a widened prior (INV-CLAIM-3).
+  - **Quantity sets** have two or more members, one per method. Each member is a claim with its own evidence
+    class, knowledge state and set semantics.
+    - Intersection is computed only for jointly valid restrictions under one assumption set, and only on a
+      common basis and unit. It is exact, and an empty result is a contradiction.
+    - A union is the hull.
+    - A combined interval is itself a derived claim: stale if any member is stale, and its estimation the weakest
+      of its members'.
+  - **INV-CLAIM-2.** A claim that is synthetic, or has a synthetic ancestor, never enters the twin or Shadow
+    store. A twin claim enters a Sim world only through `relabel_for_sim`, which makes it a synthetic claim
+    naming the original.
+  - **OPEN-CLAIM-1's default is in force.** An elicited claim or set member is not allowed.
+  - Nothing in a claim crosses the wire as a JSON number. Year bases became strings (`fiscal-09`), and
+    `BasisVector` gained its wire form.
+- **GATE-CLAIM-01's check.** [`fwaste_wire::claimcheck`](crates/fwaste-wire/src/claimcheck.rs) reads an
+  envelope's result. It finds bare numbers, exact quantities outside a claim, and claims missing a basis, an
+  evidence class or any of the five knowledge dimensions. `xtask check-envelopes PATH...` runs it over `.json`
+  and `.jsonl` envelope files: exit 0 when clean, 3 on violations, and 5 when it finds nothing, because checking
+  nothing is never a pass. The KA corpus it is meant to run over arrives with BD-024. Until then the gate runs
+  over the envelopes the claim model emits.
+- **Tests** (remote `cargo test --workspace`, all passing):
+  - [`fwaste-core/tests/claim.rs`](crates/fwaste-core/tests/claim.rs), 19 tests:
+    - one test per refusal, each checking its exit, its code in a checked `FMT-ENV-1` envelope, and a
+      next action that can be run;
+    - all 64 transfer cases;
+    - constructor edge cases.
+    - Property tests, each with a planted violation:
+      - INV-CLAIM-1 (256 cases): byte-identical round trips with no JSON number, and a dropped evidence class or
+        basis refused;
+      - INV-CLAIM-2: generated worlds and ancestries;
+      - exact intersection and union.
+  - [`xtask/tests/gate_claim_01.rs`](crates/xtask/tests/gate_claim_01.rs), 3 tests:
+    - The claim model's 12 envelopes pass, through the library and through the real binary: a value, a set, a
+      refused point read, and nine refusals.
+    - Nine planted violations are each named, and the binary exits 3. A file that is not `FMT-ENV-1` is a
+      violation.
+    - An empty directory, a missing path and no arguments exit 5, 5 and 2.
+  - Two `claimcheck` unit tests.
+  - **Mutation check.** Three checks were deleted at once, then restored byte for byte: synthetic ancestry in
+    `admit`, shared calibrations in `assume_independent`, and numeric strings in `claimcheck`. Exactly five
+    tests failed, each the one aimed at its check, and nothing else did. The INV-CLAIM-2 property test shrank to a
+    Shadow-world claim with one synthetic ancestor.
+- **Not in this slice; BD-013 stays open:**
+  - INV-PHYS-1, with REF-811 and REF-801;
+  - golden envelope files, fuzzing, and the bead's e2e script;
+  - the `fwaste claim` verbs, which wait on BD-030;
+  - closure, which waits on BD-028, BD-021, BD-023 and BD-022.
+
 ## Closed workstreams
 
 BD-000 (`fw-94u.1`), BD-010 (`fw-ddb.3`), BD-011 (`fw-ddb.4`), BD-012 (`fw-ddb.5`) and BD-015 (`fw-ddb.8`) are
@@ -776,6 +845,14 @@ work-package epics in
     in `registries/scope.toml` (BD-021).
   - BD-015's test list includes REF-121 (a nominal flow discounted at a real rate). That is a money check, not a
     ledger one. It is now enforced in `fwaste-core` (BD-012), where discounting happens.
+  - INV-CLAIM-2 has no refusal code for a synthetic claim offered to the twin or Shadow store, so it is typed
+    invalid input. The Shadow-to-twin case uses REF-705, which the catalog names for it (BD-013).
+  - GATE-CLAIM-01's "bare number" is read as follows. In a `robust`, `indeterminate`, `value` or `set` result, a
+    JSON number or a numeric string outside an exact quantity is bare; an id made only of digits would trip it.
+    Integers in `report` and `job` results describe the tool's own run, such as files checked, so they are not
+    checked (BD-013).
+  - REF-201's "`Estimated` ceiling" is read as a consumer that admits only `Known` values. REF-213's next action
+    names `--rule union`, the combination that is always legal (BD-013).
 
 ## Representative commits
 

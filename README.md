@@ -40,6 +40,11 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later
 >   vintages never reach an earlier cut.
+> - **BD-013** (claim model) is in progress. A claim cannot exist without an evidence class and a basis (REF-210),
+>   and its value is read only together with them and its five-dimension knowledge state. Quantity sets intersect
+>   only jointly valid members, return the set when asked for a point (REF-230), and show contradictions rather
+>   than averaging them (REF-904). Synthetic and Shadow data stay out of the twin. `xtask check-envelopes` runs
+>   GATE-CLAIM-01's check: no bare numbers, and basis, evidence class and knowledge state on every claim.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
 >   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, recorded placement comparisons,
 >   and a v3 fixed-charge billing screen with both discrepancy directions and dispute handling. Saved inspections

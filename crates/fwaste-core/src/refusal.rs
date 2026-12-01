@@ -1,8 +1,9 @@
 //! The typed refusals (§12.3). [`crate::registry`] holds every code in the plan's catalog; this module types the ones
 //! raised so far: by the units, money and time layers (BD-012) and the wording guards (BD-014, [`crate::wording`]),
-//! all exit 3, and by `fwaste-ledger` (BD-015), exits 5–9. Each refusal's exit comes from its registry entry. The wording guards' next actions are read from the registry. The BD-012 codes
-//! keep hand-written next actions that spell out the registry's terse text; a test holds each to its registry entry's
-//! exit, kind and argv.
+//! all exit 3; by `fwaste-ledger` (BD-015, BD-016), exits 3–9; and by the claim model (BD-013, [`crate::claim`]),
+//! exits 3, 4 and 7. Each refusal's exit comes from its registry entry. The wording guards', ledger's and claim
+//! model's next actions are read from the registry. The BD-012 codes keep hand-written next actions that spell out
+//! the registry's terse text; a test holds each to its registry entry's exit, kind and argv.
 
 use crate::registry::{self, NextDef, RefusalDef};
 use fwaste_wire::envelope::{
@@ -75,10 +76,30 @@ pub enum RefCode {
     Ref533,
     /// A commit's planned digest differs from the current one; here, an `ExpectedState` that is no longer the ledger head.
     Ref539,
+    /// An `Estimated` value used where the consumer's ceiling requires a `Known` one (BD-013).
+    Ref201,
+    /// A claim without an evidence class or basis (INV-P2, INV-CLAIM-1; BD-013).
+    Ref210,
+    /// Statistical or structural set members intersected without a jointly valid basis or a named fusion rule (ADR-CLAIM-05; BD-013).
+    Ref213,
+    /// Independence assumed between claims that share an observation event, a common-mode error or a calibration (ADR-CLAIM-04; BD-013).
+    Ref214,
+    /// An absent source row read as a censored or zero value without applicability evidence (ADR-CLAIM-03; BD-013).
+    Ref217,
+    /// A point value asked of a set-only quantity; the set is returned instead (G-CLAIM-1; BD-013).
+    Ref230,
+    /// Back-cast history (reported method OTHER) cited as measured (BD-013).
+    Ref232,
+    /// Shadow data offered to the twin or another tenant (W10; BD-013 raises it for a Shadow claim offered to the twin store).
+    Ref705,
+    /// An empty intersection of jointly valid set members, both sides shown (ADR-CLAIM-05; BD-013).
+    Ref904,
+    /// A joined-site error scale transferred to an unjoined or sub-threshold site without a coverage indicator and a widened prior (C021, INV-CLAIM-3; BD-013).
+    Ref907,
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 31] = [
+    pub const ALL: [RefCode; 41] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -110,6 +131,16 @@ impl RefCode {
         RefCode::Ref532,
         RefCode::Ref533,
         RefCode::Ref539,
+        RefCode::Ref201,
+        RefCode::Ref210,
+        RefCode::Ref213,
+        RefCode::Ref214,
+        RefCode::Ref217,
+        RefCode::Ref230,
+        RefCode::Ref232,
+        RefCode::Ref705,
+        RefCode::Ref904,
+        RefCode::Ref907,
     ];
 
     /// The wording guards, in code order.
@@ -158,6 +189,16 @@ impl RefCode {
             RefCode::Ref532 => 532,
             RefCode::Ref533 => 533,
             RefCode::Ref539 => 539,
+            RefCode::Ref201 => 201,
+            RefCode::Ref210 => 210,
+            RefCode::Ref213 => 213,
+            RefCode::Ref214 => 214,
+            RefCode::Ref217 => 217,
+            RefCode::Ref230 => 230,
+            RefCode::Ref232 => 232,
+            RefCode::Ref705 => 705,
+            RefCode::Ref904 => 904,
+            RefCode::Ref907 => 907,
         }
     }
 
@@ -199,6 +240,16 @@ impl RefCode {
             RefCode::Ref532 => "FWASTE-REF-532",
             RefCode::Ref533 => "FWASTE-REF-533",
             RefCode::Ref539 => "FWASTE-REF-539",
+            RefCode::Ref201 => "FWASTE-REF-201",
+            RefCode::Ref210 => "FWASTE-REF-210",
+            RefCode::Ref213 => "FWASTE-REF-213",
+            RefCode::Ref214 => "FWASTE-REF-214",
+            RefCode::Ref217 => "FWASTE-REF-217",
+            RefCode::Ref230 => "FWASTE-REF-230",
+            RefCode::Ref232 => "FWASTE-REF-232",
+            RefCode::Ref705 => "FWASTE-REF-705",
+            RefCode::Ref904 => "FWASTE-REF-904",
+            RefCode::Ref907 => "FWASTE-REF-907",
         }
     }
 
@@ -258,7 +309,18 @@ impl RefCode {
             | RefCode::Ref531
             | RefCode::Ref532
             | RefCode::Ref533
-            | RefCode::Ref539 => registered_next(self.def()),
+            | RefCode::Ref539
+            // The claim codes (BD-013).
+            | RefCode::Ref201
+            | RefCode::Ref210
+            | RefCode::Ref213
+            | RefCode::Ref214
+            | RefCode::Ref217
+            | RefCode::Ref230
+            | RefCode::Ref232
+            | RefCode::Ref705
+            | RefCode::Ref904
+            | RefCode::Ref907 => registered_next(self.def()),
         }
     }
 }

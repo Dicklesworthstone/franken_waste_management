@@ -175,6 +175,42 @@ pub enum YearBasis {
     Reporting,
 }
 
+/// On the wire a year basis is a string, `calendar`, `reporting` or `fiscal-MM` (start month 02–12), so no bare
+/// number crosses it (GATE-CLAIM-01).
+impl Serialize for YearBasis {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            YearBasis::Calendar => s.serialize_str("calendar"),
+            YearBasis::Reporting => s.serialize_str("reporting"),
+            YearBasis::Fiscal { start_month } => {
+                s.serialize_str(&format!("fiscal-{start_month:02}"))
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for YearBasis {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<YearBasis, D::Error> {
+        let s = String::deserialize(d)?;
+        match s.as_str() {
+            "calendar" => Ok(YearBasis::Calendar),
+            "reporting" => Ok(YearBasis::Reporting),
+            _ => {
+                let month = s
+                    .strip_prefix("fiscal-")
+                    .filter(|m| m.len() == 2 && m.bytes().all(|b| b.is_ascii_digit()))
+                    .and_then(|m| m.parse::<u8>().ok())
+                    .ok_or_else(|| {
+                        de::Error::custom(format!(
+                            "year basis {s:?} is not calendar, reporting or fiscal-MM"
+                        ))
+                    })?;
+                YearBasis::fiscal(month).map_err(de::Error::custom)
+            }
+        }
+    }
+}
+
 impl YearBasis {
     /// A fiscal year starting in `start_month` (2–12; a January start is the calendar year).
     pub fn fiscal(start_month: u8) -> CoreResult<YearBasis> {

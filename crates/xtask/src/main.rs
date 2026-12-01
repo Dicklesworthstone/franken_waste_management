@@ -11,6 +11,7 @@ use xtask::allowlist::{self, Milestone};
 
 const USAGE: &str = "usage: cargo xtask check-allowlist [--root DIR] [--milestone M] [--exposed-verbs FILE]
        cargo xtask check-agents-md [--root DIR] [--list] [--checkout DIR] [--timeout-secs N]
+       cargo xtask check-envelopes PATH...
 
   check-allowlist   refuse a crate, closure, dependency or verb not allowed at the current milestone
                     (registries/scope.toml; ADR-SCOPE-04; GATE-SCOPE-01). Prints one JSON report on stdout.
@@ -27,6 +28,11 @@ const USAGE: &str = "usage: cargo xtask check-allowlist [--root DIR] [--mileston
     --timeout-secs N    per-command limit (default 3600); on timeout only the command's own process group is
                         signalled
 
+  check-envelopes   GATE-CLAIM-01: every FMT-ENV-1 envelope under PATH (.json: one envelope; .jsonl: one per
+                    line; directories are walked) has no bare number, and every claim in its result carries its
+                    basis, evidence class and knowledge state (BD-013). Prints one JSON report on stdout. Finding no
+                    envelope at all is missing input, never a pass.
+
 exit: 0 pass, 2 usage, 3 violations (refused by rule), 5 missing input, 8 a checked command failed";
 
 fn main() -> ExitCode {
@@ -34,6 +40,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("check-allowlist") => check_allowlist(&args[1..]),
         Some("check-agents-md") => check_agents_md(&args[1..]),
+        Some("check-envelopes") => check_envelopes(&args[1..]),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -45,6 +52,36 @@ fn main() -> ExitCode {
 fn usage(msg: &str) -> ExitCode {
     eprintln!("xtask: {msg}\n\n{USAGE}");
     ExitCode::from(2)
+}
+
+fn check_envelopes(args: &[String]) -> ExitCode {
+    if args.is_empty() {
+        return usage("check-envelopes needs at least one PATH");
+    }
+    if let Some(flag) = args.iter().find(|a| a.starts_with('-')) {
+        return usage(&format!("unknown argument {flag:?}"));
+    }
+    let paths: Vec<PathBuf> = args.iter().map(PathBuf::from).collect();
+    let report = match xtask::envelopes::check_paths(&paths) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("xtask: check-envelopes: {e}");
+            return ExitCode::from(5);
+        }
+    };
+    println!(
+        "{}",
+        serde_json::json!({
+            "files": report.files,
+            "envelopes": report.envelopes,
+            "violations": report.violations,
+        })
+    );
+    if report.violations.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(3)
+    }
 }
 
 fn check_allowlist(args: &[String]) -> ExitCode {

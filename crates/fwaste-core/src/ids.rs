@@ -70,6 +70,21 @@ id_type!(
     SourceId,
     /// A rule in a registry.
     RuleId,
+    /// A typed measurand (ADR-CLAIM-01): GHGRP design capacity, TCEQ remaining tons and SWIS remaining capacity are
+    /// three measurands, not three readings of one.
+    MeasurandId,
+    /// An observation event (ADR-CLAIM-04): one survey cited in a state report, a permit and a 10-K is one event.
+    ObservationId,
+    /// A method that produced one member of a quantity set (ADR-CLAIM-05).
+    MethodId,
+    /// A principal: the person or agent who asserted or assumed a value.
+    PrincipalId,
+    /// A model (LandGEM, a calibrated settlement model).
+    ModelId,
+    /// Any other registered record a claim names: a derivation, a calibration, an authority parameter set, an
+    /// assumption set, a panel, a Sim world, an evidence cut, a support level, a subject, a quantity set or a
+    /// staleness clock.
+    RefId,
 );
 
 #[cfg(test)]

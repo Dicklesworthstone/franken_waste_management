@@ -6,9 +6,12 @@
 //! - [`canonical`]: the canonical JSON encoding that hashes are taken over, and the strict decoder (sorted keys,
 //!   duplicate keys rejected, NFC strings, integers within ±(2^53 − 1), no floats).
 //! - [`envelope`]: `FMT-ENV-1`, the one envelope every verb returns (ADR-SURF-02).
+//! - [`claimcheck`]: GATE-CLAIM-01's schema check on a result: no bare number, and basis, evidence class and knowledge
+//!   state on every claim (BD-013).
 #![forbid(unsafe_code)]
 
 pub mod canonical;
+pub mod claimcheck;
 pub mod envelope;
 pub mod exact;
 pub mod noclaim;

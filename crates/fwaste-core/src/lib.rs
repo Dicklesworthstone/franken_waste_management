@@ -1,5 +1,7 @@
 //! FrankenWaste core types (BD-012; plan §8–§13, §9 units, ADR-CORE-01..07, -11, -12).
 //!
+//! - [`claim`]: claims with evidence classes, orthogonal knowledge status, quantity sets with fusion rules,
+//!   observation lineage and verification levels (BD-013).
 //! - [`ids`]: typed identifiers.
 //! - [`units`]: `CustodyMass` in µg over a declared input-resolution domain, state-indexed volumes, density
 //!   claims, explicit moisture, mass and energy bases.
@@ -12,6 +14,7 @@
 //! returns a [`Refusal`] (exit 3) with its next action, never a number. Exact values cross the wire as canonical
 //! decimal strings through `fwaste-wire`.
 
+pub mod claim;
 pub mod ids;
 pub mod money;
 pub mod ratio;
