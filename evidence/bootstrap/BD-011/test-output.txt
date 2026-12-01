@@ -1,0 +1,144 @@
+  [2m2026-12-01T07:41:33.311413Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:33.319975Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:33.320669Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+
+RCH_EXTERNAL_DEADLINE:00ffbdcd-86df-4f0f-9ee1-46e7ed97a629_DISK_BUDGET:{"reason":"admission","free_bytes":19602022400,"growth_bytes":0,"max_growth_bytes":3221225472,"min_free_bytes":10737418240,"started":false,"detail":"free space cannot cover active build reservations and protected floor","peak_output_bytes":2035712}
+RCH_EXTERNAL_DEADLINE:00ffbdcd-86df-4f0f-9ee1-46e7ed97a629_DISK_BUDGET:{"reason":"admission","free_bytes":19602022400,"growth_bytes":0,"max_growth_bytes":3221225472,"min_free_bytes":10737418240,"started":false,"detail":"free space cannot cover active build reservations and protected floor","peak_output_bytes":2035712}
+  [2m2026-12-01T07:41:48.496432Z[0m [33m WARN[0m [1;33mrch::hook[0m[33m: [33mRemote build disk admission refused: admission on hz2; retrying on higher-capacity worker ovh-b (attempt 2/3)[0m
+    [2;3mat[0m rch/src/hook.rs:6502 [2;3mon[0m ThreadId(1)
+
+[RCH] retry on bigger worker ovh-b (attempt 2/3) after disk admission refused: admission on hz2
+  [2m2026-12-01T07:41:53.604331Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:53.614063Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:53.614215Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling proc-macro2 v1.0.107
+   Compiling typenum v1.20.1
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling syn v3.0.10
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling serde v1.0.229
+   Compiling serde_json v1.0.154
+   Compiling digest v0.10.7
+   Compiling serde_derive v1.0.229
+   Compiling tinyvec v1.13.3
+   Compiling memchr v2.8.3
+   Compiling cpufeatures v0.2.17
+   Compiling cfg-if v1.0.5
+   Compiling itoa v1.0.19
+   Compiling sha2 v0.10.9
+   Compiling unicode-normalization v0.1.26
+   Compiling fwaste-wire v0.1.0 (/data/projects/franken_waste_management/crates/fwaste-wire)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.36s
+     Running unittests src/lib.rs (.rch-target-ovh-b-pool-4a170a9fd381eb21e85bbee40a44a1bd/debug/build/fwaste-wire/fdb2ba2173955a6c/out/fwaste_wire-fdb2ba2173955a6c)
+     Running tests/wire_e2e.rs (.rch-target-ovh-b-pool-4a170a9fd381eb21e85bbee40a44a1bd/debug/build/fwaste-wire/19ef65d75e9fa22b/out/wire_e2e-19ef65d75e9fa22b)
+   Doc-tests fwaste_wire
+
+running 9 tests
+test canonical::tests::canonical_input_must_be_byte_identical ... ok
+test canonical::tests::floats_unsafe_integers_and_non_nfc_strings_have_no_canonical_form ... ok
+test canonical::tests::keys_come_out_sorted_and_compact ... ok
+test canonical::tests::the_strict_decoder_refuses_what_has_no_canonical_form ... ok
+test exact::tests::canonical_decimals_round_trip ... ok
+test exact::tests::non_canonical_decimals_are_rejected ... ok
+test exact::tests::the_quantum_fixes_the_scale_and_divides_the_amount ... ok
+test noclaim::tests::a_flag_decodes_only_from_false ... ok
+test noclaim::tests::the_flags_are_zero_sized_and_serialize_as_eight_false_literals ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 5 tests
+test a_no_claim_flag_is_only_ever_the_literal_false ... {"bead":"BD-011","command":"cargo test -p fwaste-wire --test wire_e2e no-claim-only-false","duration_ms":8,"envelope_digest":"sha256:e02a264a546f1c9a889d16ad8b5ebcd11a1e017c699b3ee73821752bfe4e0b0a","exit_code":0,"gate":"GATE-CORE-03","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-011-20261201T074113Z","step":"no-claim-only-false"}
+ok
+test a_refused_envelope_names_its_refusal_and_round_trips ... {"bead":"BD-011","command":"cargo test -p fwaste-wire --test wire_e2e refused-envelope","duration_ms":0,"envelope_digest":"sha256:639cc115ad8032119fb3fac405d2c210bd3a09a758e22d75f34721474ee6f075","exit_code":0,"gate":"GATE-CORE-03","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-441"],"run_id":"bd-011-20261201T074113Z","step":"refused-envelope"}
+ok
+test envelope_invariants_hold_on_the_way_out_and_in ... {"bead":"BD-011","command":"cargo test -p fwaste-wire --test wire_e2e envelope-invariants","duration_ms":3,"envelope_digest":"sha256:e02a264a546f1c9a889d16ad8b5ebcd11a1e017c699b3ee73821752bfe4e0b0a","exit_code":0,"gate":"GATE-CORE-03","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-011-20261201T074113Z","step":"envelope-invariants"}
+ok
+test exact_values_beyond_json_number_range_cross_as_decimal_strings ... {"bead":"BD-011","command":"cargo test -p fwaste-wire --test wire_e2e exact-decimal-strings","duration_ms":0,"envelope_digest":"sha256:91ddfa86e60e458e4226234ed9fa6be5990e1121efad66fa6be1141f9665c51f","exit_code":0,"gate":"GATE-CORE-03","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-011-20261201T074113Z","step":"exact-decimal-strings"}
+ok
+test the_plan_example_encodes_to_the_golden_and_round_trips_byte_identically ... {"bead":"BD-011","command":"cargo test -p fwaste-wire --test wire_e2e golden-envelope","duration_ms":0,"envelope_digest":"sha256:e02a264a546f1c9a889d16ad8b5ebcd11a1e017c699b3ee73821752bfe4e0b0a","exit_code":0,"gate":"GATE-CORE-03","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-011-20261201T074113Z","step":"golden-envelope"}
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error[E0308]: mismatched types
+  --> crates/fwaste-wire/src/noclaim.rs:17:29
+   |
+17 | flags.engineering_signoff = true;
+   | -------------------------   ^^^^ expected `False`, found `bool`
+   | |
+   | expected due to the type of this binding
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0308`.
+
+running 1 test
+test crates/fwaste-wire/src/noclaim.rs - noclaim (line 25) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 3 tests
+test crates/fwaste-wire/src/noclaim.rs - noclaim (line 14) - compile fail ... ok
+test crates/fwaste-wire/src/noclaim.rs - noclaim (line 19) - compile fail ... ok
+error[E0277]: the trait bound `False: From<bool>` is not satisfied
+  --> crates/fwaste-wire/src/noclaim.rs:21:46
+   |
+21 | let flag: fwaste_wire::noclaim::False = true.into();
+   |                                              ^^^^ the trait `From<bool>` is not implemented for `False`
+   |
+   = note: required for `bool` to implement `Into<False>`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0277`.
+error[E0308]: mismatched types
+  --> crates/fwaste-wire/src/noclaim.rs:12:50
+   |
+12 | let flags = NoClaimFlags { execution_authorized: true, ..NoClaimFlags::NONE };
+   |                                                  ^^^^ expected `False`, found `bool`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0308`.
+test crates/fwaste-wire/src/noclaim.rs - noclaim (line 9) - compile fail ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+all doctests ran in 0.37s; merged doctests compilation took 0.20s
+
+  [2m2026-12-01T07:42:19.472353Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:42:19.472521Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:42:19.472593Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:42:19.472648Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:42:19.473142Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+[RCH] remote ovh-b (33.9s)

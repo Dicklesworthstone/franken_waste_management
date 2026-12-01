@@ -1,0 +1,159 @@
+  [2m2026-12-01T07:41:44.615848Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:44.623843Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:44.623921Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+
+RCH_EXTERNAL_DEADLINE:92c63ec6-fcb4-4d7b-9f04-1ffc557b413e_DISK_BUDGET:{"reason":"admission","free_bytes":65794977792,"growth_bytes":0,"max_growth_bytes":3221225472,"min_free_bytes":10737418240,"started":false,"detail":"free space cannot cover active build reservations and protected floor","peak_output_bytes":2064384}
+RCH_EXTERNAL_DEADLINE:92c63ec6-fcb4-4d7b-9f04-1ffc557b413e_DISK_BUDGET:{"reason":"admission","free_bytes":65794977792,"growth_bytes":0,"max_growth_bytes":3221225472,"min_free_bytes":10737418240,"started":false,"detail":"free space cannot cover active build reservations and protected floor","peak_output_bytes":2064384}
+  [2m2026-12-01T07:42:19.369650Z[0m [33m WARN[0m [1;33mrch::hook[0m[33m: [33mRemote build disk admission refused: admission on hz4; retrying on higher-capacity worker ts1 (attempt 2/3)[0m
+    [2;3mat[0m rch/src/hook.rs:6502 [2;3mon[0m ThreadId(1)
+
+[RCH] retry on bigger worker ts1 (attempt 2/3) after disk admission refused: admission on hz4
+  [2m2026-12-01T07:42:20.965278Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:42:20.973388Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:42:20.973483Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+   Compiling serde_core v1.0.229
+   Compiling rand_core v0.10.1
+   Compiling libc v0.2.191
+   Compiling autocfg v1.5.1
+   Compiling getrandom v0.4.3
+   Compiling num-traits v0.2.19
+   Compiling tinyvec v1.13.3
+   Compiling serde_json v1.0.154
+   Compiling unicode-normalization v0.1.26
+   Compiling serde v1.0.229
+   Compiling cpufeatures v0.3.1
+   Compiling chacha20 v0.10.2
+   Compiling fwaste-wire v0.1.0 (/data/projects/franken_waste_management/crates/fwaste-wire)
+   Compiling rand v0.10.4
+   Compiling rand_xorshift v0.5.0
+   Compiling core_detect v1.0.0
+   Compiling regex-syntax v0.8.12
+   Compiling bitflags v2.13.2
+   Compiling unarray v0.1.4
+   Compiling proptest v1.12.0
+   Compiling fwaste-core v0.1.0 (/data/projects/franken_waste_management/crates/fwaste-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.36s
+     Running unittests src/lib.rs (.rch-target-ts1-pool-4a170a9fd381eb21e85bbee40a44a1bd/debug/build/fwaste-core/fb8276236aed9c93/out/fwaste_core-fb8276236aed9c93)
+     Running tests/gate_core_01.rs (.rch-target-ts1-pool-4a170a9fd381eb21e85bbee40a44a1bd/debug/build/fwaste-core/680f962be67b6efa/out/gate_core_01-680f962be67b6efa)
+
+running 13 tests
+test ids::tests::ids_are_checked_on_construction_and_decode ... ok
+test ratio::tests::binary_gcd_matches_euclid ... ok
+test ratio::tests::checked_arithmetic_reports_overflow ... ok
+test ratio::tests::ordering_never_overflows ... ok
+test ratio::tests::reduces_and_normalises_sign ... ok
+test ratio::tests::rounding_policies_at_ties_and_off_ties ... ok
+test refusal::tests::every_code_crosses_the_wire_with_a_checked_next_action ... ok
+test time::tests::dates_validate_and_count_days ... ok
+test time::tests::texas_fiscal_year_runs_september_to_august ... ok
+test units::tests::allocation_preserves_the_whole ... ok
+test units::tests::conservation_only_across_conserving_scales ... ok
+test units::tests::literal_parser_keeps_the_written_scale_and_rejects_the_rest ... ok
+test units::tests::quanta_are_whole_micrograms ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 26 tests
+test invariants::allocation_parts_sum_exactly_to_the_whole ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 invariants::allocation_parts_sum_exactly_to_the_whole","duration_ms":13,"envelope_digest":"sha256:94f8607915dff25f013e45fc0642fb9830b0fb25ab0ab46d477eaf1061def379","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-012-20261201T074116Z","step":"invariants::allocation_parts_sum_exactly_to_the_whole"}
+ok
+test invariants::inv_core_1_volumes_in_different_states_never_add ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 invariants::inv_core_1_volumes_in_different_states_never_add","duration_ms":42,"envelope_digest":"sha256:94f8607915dff25f013e45fc0642fb9830b0fb25ab0ab46d477eaf1061def379","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-101"],"run_id":"bd-012-20261201T074116Z","step":"invariants::inv_core_1_volumes_in_different_states_never_add"}
+ok
+test invariants::inv_core_2_no_mass_volume_conversion_without_a_density_claim ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 invariants::inv_core_2_no_mass_volume_conversion_without_a_density_claim","duration_ms":42,"envelope_digest":"sha256:94f8607915dff25f013e45fc0642fb9830b0fb25ab0ab46d477eaf1061def379","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-141"],"run_id":"bd-012-20261201T074116Z","step":"invariants::inv_core_2_no_mass_volume_conversion_without_a_density_claim"}
+ok
+test invariants::inv_core_3_no_bare_ton ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 invariants::inv_core_3_no_bare_ton","duration_ms":45,"envelope_digest":"sha256:e39eef82f61b21e2e7f762fcc4307358f165757f2e77ec855d6992f7e0191932","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-100"],"run_id":"bd-012-20261201T074116Z","step":"invariants::inv_core_3_no_bare_ton"}
+ok
+test invariants::inv_core_4_money_series_carry_one_price_and_accounting_basis ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 invariants::inv_core_4_money_series_carry_one_price_and_accounting_basis","duration_ms":48,"envelope_digest":"sha256:94f8607915dff25f013e45fc0642fb9830b0fb25ab0ab46d477eaf1061def379","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-179"],"run_id":"bd-012-20261201T074116Z","step":"invariants::inv_core_4_money_series_carry_one_price_and_accounting_basis"}
+ok
+test invariants::inv_core_5_rates_carry_their_year_basis ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 invariants::inv_core_5_rates_carry_their_year_basis","duration_ms":27,"envelope_digest":"sha256:94f8607915dff25f013e45fc0642fb9830b0fb25ab0ab46d477eaf1061def379","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-120"],"run_id":"bd-012-20261201T074116Z","step":"invariants::inv_core_5_rates_carry_their_year_basis"}
+ok
+test invariants::inv_p13_no_read_sees_later_knowledge ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 invariants::inv_p13_no_read_sees_later_knowledge","duration_ms":25,"envelope_digest":"sha256:94f8607915dff25f013e45fc0642fb9830b0fb25ab0ab46d477eaf1061def379","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-012-20261201T074116Z","step":"invariants::inv_p13_no_read_sees_later_knowledge"}
+ok
+test invariants::literal_parser_round_trips_and_never_panics ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 invariants::literal_parser_round_trips_and_never_panics","duration_ms":69,"envelope_digest":"sha256:e39eef82f61b21e2e7f762fcc4307358f165757f2e77ec855d6992f7e0191932","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-012-20261201T074116Z","step":"invariants::literal_parser_round_trips_and_never_panics"}
+ok
+test refusals::ref_100_bare_ton_or_missing_energy_basis ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_100_bare_ton_or_missing_energy_basis","duration_ms":0,"envelope_digest":"sha256:33772a66d3c33f98b1c1202e2df654d4149c428820ba052157b7d260c44cc809","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-100"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_100_bare_ton_or_missing_energy_basis"}
+ok
+test refusals::ref_101_volume_without_state_or_across_states ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_101_volume_without_state_or_across_states","duration_ms":0,"envelope_digest":"sha256:5a0dcfea5a18d190e92b8a6cf893deaa19316eb81c9e0509198adccf251febe9","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-101"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_101_volume_without_state_or_across_states"}
+ok
+test refusals::ref_103_moisture_or_mass_basis_swap ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_103_moisture_or_mass_basis_swap","duration_ms":0,"envelope_digest":"sha256:72784ef33f4576077d452051cea44220d90247a285592e44564f46bb6c2e8a1f","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-103"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_103_moisture_or_mass_basis_swap"}
+ok
+test refusals::ref_120_rate_without_year_basis ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_120_rate_without_year_basis","duration_ms":0,"envelope_digest":"sha256:be126156cc2df97226d710b36505f537c0d83d5ef60662577585eef13fed2452","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-120"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_120_rate_without_year_basis"}
+ok
+test refusals::ref_123_discounted_again_or_mixed_valuation_dates ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_123_discounted_again_or_mixed_valuation_dates","duration_ms":0,"envelope_digest":"sha256:4248049eeb6d5ceeae5889afc25ce69c1e4bf6733b64f86c61285ca37da5b5a5","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-123"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_123_discounted_again_or_mixed_valuation_dates"}
+ok
+test refusals::ref_126_finer_than_the_input_resolution ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_126_finer_than_the_input_resolution","duration_ms":0,"envelope_digest":"sha256:abc05201dd817eeb5b6dc29d2e87702b91c3f6d845e6f91bc53dfcf33c703c4e","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-126"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_126_finer_than_the_input_resolution"}
+ok
+test refusals::ref_141_density_without_a_named_state ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_141_density_without_a_named_state","duration_ms":0,"envelope_digest":"sha256:906a32b56688c8af1d4f90b0eb21a05a16d2d0ee8f31c243fb96a0fad4e83194","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-141"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_141_density_without_a_named_state"}
+ok
+test refusals::ref_173_transfer_price_as_decision_input ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_173_transfer_price_as_decision_input","duration_ms":0,"envelope_digest":"sha256:b72c081e2f21cfbe5195f47b72435f8297f695289a3dcded5d45b7fc1353e96c","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-173"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_173_transfer_price_as_decision_input"}
+ok
+test refusals::ref_179_mixed_price_bases_in_one_series ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_179_mixed_price_bases_in_one_series","duration_ms":0,"envelope_digest":"sha256:5dc7fcf40fd6b99d96c540f2cb81d863010666228e01e3d85adb9a1eaff3291f","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-179"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_179_mixed_price_bases_in_one_series"}
+ok
+test refusals::ref_906_airspace_without_an_auf_kind ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_906_airspace_without_an_auf_kind","duration_ms":0,"envelope_digest":"sha256:e2562fc6d82a4f77f05bc45767981acebbc920b274db3d28c3c322e3b1d676c1","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-906"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_906_airspace_without_an_auf_kind"}
+ok
+test refusals::ref_906_envelope_matches_its_golden ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 refusals::ref_906_envelope_matches_its_golden","duration_ms":0,"envelope_digest":"sha256:e2562fc6d82a4f77f05bc45767981acebbc920b274db3d28c3c322e3b1d676c1","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-906"],"run_id":"bd-012-20261201T074116Z","step":"refusals::ref_906_envelope_matches_its_golden"}
+ok
+test units::exact_values_cross_the_wire_as_decimal_strings ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 units::exact_values_cross_the_wire_as_decimal_strings","duration_ms":0,"envelope_digest":"sha256:a38d578540c6471143fe7a27e8fa8d5f2fd2669d4cfba36d8e5ccf9200a32afe","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-012-20261201T074116Z","step":"units::exact_values_cross_the_wire_as_decimal_strings"}
+ok
+test units::finer_literals_carry_a_residual_or_are_refused ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 units::finer_literals_carry_a_residual_or_are_refused","duration_ms":0,"envelope_digest":"sha256:568ead7f6aff8e85e38633bd3ea4516b7b75c64331240dae94ffc510197b1d32","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-126"],"run_id":"bd-012-20261201T074116Z","step":"units::finer_literals_carry_a_residual_or_are_refused"}
+ok
+test units::ka_wst_01_exact_identities ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 units::ka_wst_01_exact_identities","duration_ms":0,"envelope_digest":"sha256:9f13654fbcffc117a5b79073142fe50a65b2cfc1e91cd58e17c79b59496b308c","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-012-20261201T074116Z","step":"units::ka_wst_01_exact_identities"}
+ok
+test units::ka_wst_02_yields_and_year_basis ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 units::ka_wst_02_yields_and_year_basis","duration_ms":0,"envelope_digest":"sha256:7654e0e3010dadbbc56b28c1bfe80a4d61e3a598a3d49d419a0655d877a92847","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-120"],"run_id":"bd-012-20261201T074116Z","step":"units::ka_wst_02_yields_and_year_basis"}
+ok
+test units::ka_wst_03_moisture_basis ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 units::ka_wst_03_moisture_basis","duration_ms":0,"envelope_digest":"sha256:5c654929202b819892c3d62266f7a14ebee37487374910704ac9cb7c285fad2a","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-012-20261201T074116Z","step":"units::ka_wst_03_moisture_basis"}
+ok
+test units::ka_wst_66_tonnes_to_short_tons ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 units::ka_wst_66_tonnes_to_short_tons","duration_ms":0,"envelope_digest":"sha256:039d077731d5e31346acae74126767fe8b9d97d34344708f639595aebcc56700","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-012-20261201T074116Z","step":"units::ka_wst_66_tonnes_to_short_tons"}
+ok
+test units::million_tickets_round_trip_with_zero_residual ... {"bead":"BD-012","command":"cargo test -p fwaste-core --test gate_core_01 units::million_tickets_round_trip_with_zero_residual","duration_ms":1682,"envelope_digest":"sha256:35c10e7c3a7d674ac398180d962cbb5109e5e91e1d602287bdd54a282bf5cd30","exit_code":0,"gate":"GATE-CORE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-012-20261201T074116Z","step":"units::million_tickets_round_trip_with_zero_residual"}
+ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.01s
+
+   Doc-tests fwaste_core
+error[E0277]: the trait bound `CustodyMass: From<Volume>` is not satisfied
+  --> crates/fwaste-core/src/units.rs:17:24
+   |
+17 | let m: CustodyMass = v.into();
+   |                        ^^^^ the trait `From<Volume>` is not implemented for `CustodyMass`
+   |
+   = note: required for `Volume` to implement `Into<CustodyMass>`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0277`.
+
+running 1 test
+test crates/fwaste-core/src/units.rs - units (line 13) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+
+  [2m2026-12-01T07:42:36.083463Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:42:36.083688Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:42:36.083737Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:42:36.083784Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:42:36.084012Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+[RCH] remote ts1 (17.2s)

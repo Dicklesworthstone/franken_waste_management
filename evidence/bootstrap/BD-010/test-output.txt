@@ -1,0 +1,96 @@
+  [2m2026-12-01T07:41:28.541107Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:28.551094Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:28.551209Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+   Compiling version_check v0.9.5
+   Compiling serde_core v1.0.229
+   Compiling generic-array v0.14.7
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling typenum v1.20.1
+   Compiling zmij v1.0.23
+   Compiling syn v3.0.10
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling serde_json v1.0.154
+   Compiling serde v1.0.229
+   Compiling winnow v1.0.5
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling digest v0.10.7
+   Compiling serde_derive v1.0.229
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling memchr v2.8.3
+   Compiling cpufeatures v0.2.17
+   Compiling itoa v1.0.19
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling cfg-if v1.0.5
+   Compiling sha2 v0.10.9
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling xtask v0.1.0 (/data/projects/franken_waste_management/crates/xtask)
+
+running 15 tests
+test a_closure_without_a_lockfile_is_refused ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":17,"envelope_digest":"sha256:6ab53d31a24d205ba4377282ff4a65d6ceed718fb79bc0c285bab3ea202e72df","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["generate the lockfile with `cargo generate-lockfile` and commit it"],"refusal_codes":["rule:lockfile-missing"],"run_id":"bd-010-20261201T074110Z","step":"lockfile-missing"}
+ok
+test a_crate_hidden_outside_every_workspace_is_found ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":14,"envelope_digest":"sha256:cad0ce1011fd79e8ed693ce37d8d6752f86ba92d897d9d95c19113eeaa5c72bb","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["remove it, or amend registries/scope.toml and the spine together through change control (plan §0.5)"],"refusal_codes":["KILL-SCOPE-1","rule:crate-outside-closures"],"run_id":"bd-010-20261201T074110Z","step":"crate-outside-closures"}
+ok
+test an_invalid_allowlist_is_a_usage_error_and_a_missing_one_is_missing_input ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":2,"envelope_digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","exit_code":2,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-010-20261201T074110Z","step":"invalid-allowlist"}
+{"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":1,"envelope_digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","exit_code":5,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-010-20261201T074110Z","step":"missing-allowlist"}
+ok
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.71s
+     Running tests/gate_scope_01.rs (.rch-target-ts1-pool-4a170a9fd381eb21e85bbee40a44a1bd/debug/build/xtask/6da925bf8a328a6b/out/gate_scope_01-6da925bf8a328a6b)
+test build_output_directories_are_not_scanned_whatever_their_name ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":12,"envelope_digest":"sha256:7df7a735a33a5cfe896d7218ebe417f9f7b05ff2470a97af0ad40ae59d8302d9","exit_code":0,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-010-20261201T074110Z","step":"build-output-skipped"}
+{"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":13,"envelope_digest":"sha256:bc4c055a04658385829fab916fb898224a72d54d3f63bce13184511ab88b06cb","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["remove it, or amend registries/scope.toml and the spine together through change control (plan §0.5)"],"refusal_codes":["KILL-SCOPE-1","rule:crate-outside-closures"],"run_id":"bd-010-20261201T074110Z","step":"unmarked-directory-scanned"}
+ok
+test clean_m0_workspace_passes ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":12,"envelope_digest":"sha256:7df7a735a33a5cfe896d7218ebe417f9f7b05ff2470a97af0ad40ae59d8302d9","exit_code":0,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-010-20261201T074110Z","step":"clean-m0-workspace"}
+ok
+test crate_outside_the_allowlist_meets_the_kill_trigger ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":13,"envelope_digest":"sha256:0fdfc33d2a2149eafce2336d31033a25b64584bbebefbd4ebac2d3dee3e3552b","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["remove it, or amend registries/scope.toml and the spine together through change control (plan §0.5)"],"refusal_codes":["KILL-SCOPE-1","rule:crate-before-milestone","rule:crate-not-allowlisted"],"run_id":"bd-010-20261201T074110Z","step":"crate-outside-allowlist"}
+ok
+test failure_short_of_the_trigger_is_a_failed_cap_without_the_kill ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":13,"envelope_digest":"sha256:5467f15cebeb171dba9611be14724de580e81e46236e1265cbf66b3699d59eb9","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["add a [[dependency]] row through change control and qualify it in franken-stack.lock (ADR-SUB-06)"],"refusal_codes":["rule:dependency-not-allowlisted"],"run_id":"bd-010-20261201T074110Z","step":"failed-cap-without-kill"}
+ok
+test forbidden_crates_are_refused_directly_and_transitively ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":12,"envelope_digest":"sha256:5d5a2c1e394f28f96c26ee3f53cbe7224de3df4363fe9a1b8cef108f31950c33","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["call the pinned `fa --json` binary as a Worker through fwaste-runtime (§49)","cross the data boundary: author wastedb as matdb TSV (§47) or run `xtask matdb-pack` as a Worker"],"refusal_codes":["rule:forbidden-crate","rule:forbidden-crate-in-closure"],"run_id":"bd-010-20261201T074110Z","step":"forbidden-crate-in-closure"}
+ok
+test ingest_linked_into_the_core_is_refused ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":22,"envelope_digest":"sha256:30c2b0eccb65dc5dafb121a4a75db19b852d0137aa08bd683670dd33acf4b168","exit_code":0,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-010-20261201T074110Z","step":"ingest-links-main"}
+{"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":21,"envelope_digest":"sha256:62261832875c2f97e8fc06ae3182221ff4d2266a275ab1d7447d08697e09fae6","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["exchange data across the closure boundary (snapshots, envelopes), never by linking"],"refusal_codes":["rule:cross-closure-link"],"run_id":"bd-010-20261201T074110Z","step":"ingest-linked-into-core"}
+ok
+test mcp_before_m2_is_refused_and_allowed_from_m2 ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":21,"envelope_digest":"sha256:83bff93ff4781dd9a4bb68acc58ed0840b75535b4ba87ddd9c5368d4cb6f007b","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["a closure is created only when an admitted consumer needs it (ADR-SUB-02); remove the workspace","remove it, or amend registries/scope.toml and the spine together through change control (plan §0.5)","wait for the milestone that unlocks it, or amend the allowlist through change control (§0.5)"],"refusal_codes":["KILL-SCOPE-1","rule:closure-before-milestone","rule:crate-before-milestone","rule:dependency-before-milestone"],"run_id":"bd-010-20261201T074110Z","step":"mcp-crate-before-m2"}
+{"bead":"BD-010","command":"xtask check-allowlist --root <fixture> --milestone M2","duration_ms":20,"envelope_digest":"sha256:434b5e255aad4b498b88278d5b0575100c650084bdf1708b2c4abd9b69fd05da","exit_code":0,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-010-20261201T074110Z","step":"mcp-at-m2"}
+ok
+test oracle_crates_are_dev_dependencies_only ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":13,"envelope_digest":"sha256:bdf2e2fc1f96be5546dd6a88ef3015a0f715162452f24d905d6d23a31c45cbe9","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["oracles and test tools are dev-dependencies only, never runtime dependencies (ADR-SUB-01)"],"refusal_codes":["rule:oracle-outside-dev-dependencies"],"run_id":"bd-010-20261201T074110Z","step":"oracle-outside-dev-dependencies"}
+{"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":12,"envelope_digest":"sha256:ae46d3068844dfc3ed0ee90f8cb1adc4f33676ce9fdaf2fe85ac823f63e4f4ad","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["oracles and test tools are dev-dependencies only, never runtime dependencies (ADR-SUB-01)"],"refusal_codes":["rule:oracle-outside-dev-dependencies"],"run_id":"bd-010-20261201T074110Z","step":"oracle-as-build-dependency"}
+ok
+test pinned_runtime_versions_must_be_exact ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":12,"envelope_digest":"sha256:3f9541f820ed0edba83e25a4152bc17115021dbf5398c911ef3d5e3069fff246","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["pin the exact version recorded in franken-stack.lock (ADR-SUB-06)"],"refusal_codes":["rule:dependency-version-not-exact"],"run_id":"bd-010-20261201T074110Z","step":"dependency-version-not-exact"}
+ok
+test runtime_dependency_outside_its_owner_is_refused ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":12,"envelope_digest":"sha256:238413969b7c2e4c7384d89393eefd2647bfa54a442f4a392e14a8dfe39248e3","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["call the owning crate's API instead (for asupersync: fwaste-runtime is the sole owner, ADR-SUB-04)"],"refusal_codes":["rule:runtime-dependency-outside-owner"],"run_id":"bd-010-20261201T074110Z","step":"runtime-dependency-outside-owner"}
+ok
+test the_repository_itself_passes_at_its_milestone ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture>","duration_ms":14,"envelope_digest":"sha256:057670cd16f58f0322d61b4e0990b96b1957cd90260ef227ea1afa4bd1ede1be","exit_code":0,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-010-20261201T074110Z","step":"repository-at-m0"}
+ok
+test verbs_outside_the_milestone_allowlist_are_ref_535 ... {"bead":"BD-010","command":"xtask check-allowlist --root <fixture> --exposed-verbs <fixture>/exposed.txt","duration_ms":12,"envelope_digest":"sha256:253bef777a7bfcdb26ee795ce475754897c95fbfc70353d479693c206529bb7a","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["fwaste robot-docs verb list --milestone M0"],"refusal_codes":["FWASTE-REF-535","rule:verb-not-registered-for-milestone"],"run_id":"bd-010-20261201T074110Z","step":"verb-outside-milestone"}
+{"bead":"BD-010","command":"xtask check-allowlist --root <fixture> --exposed-verbs <fixture>/exposed.txt --milestone M1","duration_ms":13,"envelope_digest":"sha256:f24e1043daa66420b95fd65e9b9f70efff8058d22e121f57de8676de129c4866","exit_code":3,"gate":"GATE-SCOPE-01","log":"ADR-VER-04","next_actions":["fwaste robot-docs verb list --milestone M1"],"refusal_codes":["FWASTE-REF-535","rule:verb-not-registered-for-milestone"],"run_id":"bd-010-20261201T074110Z","step":"verb-at-m1"}
+ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+
+  [2m2026-12-01T07:41:42.110340Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:42.110376Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:42.110410Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:42.110465Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T07:41:42.110779Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+[RCH] remote ts1 (20.7s)

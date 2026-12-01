@@ -1,0 +1,3 @@
+# BD-010 bootstrap closure, run from the repository root (ADR-VER-05). FWASTE_E2E_RUN_ID reaches the tests.
+FWASTE_E2E_RUN_ID=bd-010-20261201T074110Z RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID cargo test -j 1 --locked -p xtask --test gate_scope_01 -- --nocapture --test-threads 1
+# written and checked by: bash tests/e2e/bootstrap.sh BD-010 15 -p xtask --test gate_scope_01
