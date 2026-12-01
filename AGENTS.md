@@ -48,18 +48,22 @@ needs. Read the bead before the plan. Look up a section with `grep -n '^## 45' C
 ## Build, lint and test
 
 Cargo is shimmed to [rch](https://github.com/Dicklesworthstone/remote_compilation_helper): builds and tests run on
-remote Linux workers. Never bypass the shim. Pass `-j 1` so a saturated fleet can still admit the job. Binaries come
-back as Linux artifacts, so run them through cargo (`cargo run`, `cargo xtask`), not from `target/`. If rch refuses
+remote Linux workers. Never bypass the shim. Pass `-j 1` so a saturated fleet can still admit the job. If rch refuses
 for capacity (`RCH-E330`), retry later. Do not change `.rch/` policy to force a local build.
 
+Host tools are the exception. rch cannot intercept a cargo alias, so `cargo xtask …` builds xtask on this machine.
+`cargo run` builds on a Linux worker, then refuses to bring the Linux binary back to a macOS host (`RCH-E327`).
+Where local builds are not allowed, run xtask's checks through its tests: `cargo test --workspace` includes
+`gate_scope_01`, which runs `check-allowlist` on this repository.
+
 Before every commit that touches Rust, run these from the repository root. `xtask check-agents-md` runs this block
-on a clean checkout, so keep every line working:
+on a clean checkout under `target/check-agents-md/`, so keep every line working. That check is itself a host tool:
+run it where xtask may be built locally, or under `fwaste-gaterun` once BD-028 lands.
 
 ```sh check
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -j 1 -- -D warnings
 cargo test --workspace -j 1
-cargo xtask check-allowlist
 ```
 
 - `ingest/`, `mcp/` and `oracle/` are separate workspaces with their own `Cargo.lock` (ADR-SUB-02). Run the same

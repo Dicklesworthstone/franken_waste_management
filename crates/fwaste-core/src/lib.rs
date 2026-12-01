@@ -6,6 +6,7 @@
 //! - [`money`]: `Money(i128)` micro-units with price and accounting bases, `PvMoney`, `ObjectiveConvention`.
 //! - [`time`]: `WasteTime` (bitemporal), year bases, the as-known-at read.
 //! - [`ratio`]: the exact rationals conversions use. [`refusal`]: the typed refusals the layers raise.
+//! - [`registry`]: every refusal code in the plan's catalog, generated (BD-014). [`wording`]: wording guards 490–497.
 //!
 //! Every quantity a decision could mix up carries its basis in its type. An operation that would cross a basis
 //! returns a [`Refusal`] (exit 3) with its next action, never a number. Exact values cross the wire as canonical
@@ -15,8 +16,10 @@ pub mod ids;
 pub mod money;
 pub mod ratio;
 pub mod refusal;
+pub mod registry;
 pub mod time;
 pub mod units;
+pub mod wording;
 
 pub use ratio::{ArithError, Ratio, Rounding};
 pub use refusal::{RefCode, Refusal};

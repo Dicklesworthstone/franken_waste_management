@@ -1,0 +1,1793 @@
+# The refusal registry (BD-014). Generated from the plan's Appendix I by xtask::refusals; do not edit.
+# Change the plan, then regenerate: `cargo test -p xtask --test refusal_registry` prints the new file.
+
+[[block]]
+lo = 100
+hi = 199
+area = "Domain: custody, units, physics, collection, disposal"
+
+[[block]]
+lo = 200
+hi = 249
+area = "Evidence: authority sets, uncertainty, twin evidence"
+
+[[block]]
+lo = 250
+hi = 299
+area = "Data lane: licence, mirror, quarantine"
+
+[[block]]
+lo = 300
+hi = 399
+area = "Authority: worlds, mandates, admission"
+
+[[block]]
+lo = 400
+hi = 489
+area = "Claim limits: points on sets, markets, Shadow"
+
+[[block]]
+lo = 490
+hi = 499
+area = "Wording guards (exit 3)"
+
+[[block]]
+lo = 500
+hi = 599
+area = "Integration: FA bridge 501–529; CAS, replay, effects 530–533; surface 534–535; verification 536–538"
+
+[[block]]
+lo = 600
+hi = 699
+area = "Gym"
+
+[[block]]
+lo = 700
+hi = 799
+area = "The wall"
+
+[[block]]
+lo = 800
+hi = 899
+area = "Operations and physics"
+
+[[block]]
+lo = 900
+hi = 949
+area = "Twin"
+
+[[refusal]]
+code = 100
+exit = 3
+part = "II"
+condition = "Mass or energy basis missing or mixed, or a bare \"ton\""
+next = { kind = "human", text = "name the basis: st or t" }
+
+[[refusal]]
+code = 101
+exit = 3
+part = "II"
+condition = "Volume without `VolumeState`, or summed across states"
+next = { kind = "human", text = "restate, or use mass" }
+
+[[refusal]]
+code = 102
+exit = 3
+part = "II"
+condition = "Density as a constant"
+next = { kind = "cmd", argv = ["fwaste", "airspace", "auf", "--def", "<d>"], text = "`fwaste airspace auf --def <d>`" }
+
+[[refusal]]
+code = 103
+exit = 3
+part = "II"
+condition = "Moisture or BMP basis swap"
+next = { kind = "human", text = "convert (KA-WST-03)" }
+
+[[refusal]]
+code = 105
+exit = 3
+part = "III"
+condition = "Composition not closed on one basis"
+next = { kind = "cmd", argv = ["fwaste", "wastedb", "query", "--closure"], text = "`fwaste wastedb query --closure`" }
+
+[[refusal]]
+code = 108
+exit = 3
+part = "III"
+condition = "Residual written as a plug, including an MRF residual booked as moisture loss (PX-WST-08)"
+next = { kind = "cmd", argv = ["fwaste", "parcel", "balance", "--residuals"], text = "`fwaste parcel balance --residuals`; a moisture loss needs a moisture claim" }
+
+[[refusal]]
+code = 109
+exit = 3
+part = "III"
+condition = "Estimated move as `CustodyMass`, or agent-side conserved composition"
+next = { kind = "human", text = "claim" }
+
+[[refusal]]
+code = 110
+exit = 3
+part = "II"
+condition = "Fixed-density conversion presented as a site fact"
+next = { kind = "human", text = "use the site's density set as a latent interval (C019, ADJ-20)" }
+
+[[refusal]]
+code = 111
+exit = 3
+part = "II"
+condition = "Airspace consumed with no ledger entry"
+next = { kind = "cmd", argv = ["fwaste", "airspace", "status"], text = "`fwaste airspace status`" }
+
+[[refusal]]
+code = 112
+exit = 3
+part = "III"
+condition = "Assumed AUF, or AUF definition mismatch"
+next = { kind = "cmd", argv = ["fwaste", "airspace", "reconcile", "--def", "<d>"], text = "`fwaste airspace reconcile --def <d>`" }
+
+[[refusal]]
+code = 114
+exit = 3
+part = "III"
+condition = "Survey datum/CRS/base mismatch or unmasked occupancy"
+next = { kind = "cmd", argv = ["fwaste", "airspace", "survey-ingest", "--check"], text = "`fwaste airspace survey-ingest --check`" }
+
+[[refusal]]
+code = 115
+exit = 3
+part = "III"
+condition = "Settlement credited in a closed zone"
+next = { kind = "cmd", argv = ["fwaste", "airspace", "status", "--zones"], text = "`fwaste airspace status --zones`" }
+
+[[refusal]]
+code = 116
+exit = 3
+part = "III"
+condition = "Probable expansion used as permitted"
+next = { kind = "human", text = "scenario only" }
+
+[[refusal]]
+code = 117
+exit = 3
+part = "III"
+condition = "ADC double-counted"
+next = { kind = "human", text = "`PlacementRole::Adc`" }
+
+[[refusal]]
+code = 118
+exit = 3
+part = "III"
+condition = "Cell entry without placement cohort"
+next = { kind = "human", text = "supply a `Placement`" }
+
+[[refusal]]
+code = 119
+exit = 8
+part = "III"
+condition = "Sim truth component breach"
+next = { kind = "human", text = "kernel bug; quarantine the run" }
+
+[[refusal]]
+code = 120
+exit = 3
+part = "II"
+condition = "Per-year rate without `YearBasis`"
+next = { kind = "human", text = "state it" }
+
+[[refusal]]
+code = 121
+exit = 3
+part = "review"
+condition = "Nominal flow discounted at a real rate, or the reverse"
+next = { kind = "human", text = "deflate with the stated `PriceLevel`" }
+
+[[refusal]]
+code = 122
+exit = 3
+part = "review"
+condition = "Decision mixes airspace-value bases"
+next = { kind = "human", text = "restate both sides as `ContributionPerCy`" }
+
+[[refusal]]
+code = 123
+exit = 3
+part = "II"
+condition = "A present value discounted again, or values at different `valued_at` dates added (review E01)"
+next = { kind = "human", text = "restate at one valuation date" }
+
+[[refusal]]
+code = 124
+exit = 3
+part = "III"
+condition = "Marginal λ multiplied by a finite quantity as a stock or finite-change value outside a certified linear region (review E04)"
+next = { kind = "cmd", argv = ["fwaste", "airspace", "value", "--finite", "<dk>"], text = "`fwaste airspace value --finite <dk>`" }
+
+[[refusal]]
+code = 125
+exit = 3
+part = "III"
+condition = "Reciprocal density requested where the ∂V/∂m interval is not strictly positive (review P07)"
+next = { kind = "human", text = "use λ × ∂V/∂m" }
+
+[[refusal]]
+code = 126
+exit = 3
+part = "II"
+condition = "Exact mass outside the declared input-resolution domain without a `RoundingResidual` (review A01)"
+next = { kind = "human", text = "keep the source literal and quantize explicitly" }
+
+[[refusal]]
+code = 127
+exit = 3
+part = "III"
+condition = "Mass asserted for an `Unmeasured` parcel, or a later weight back-dated to the collection event (review P01)"
+next = { kind = "human", text = "link the later observation at its own transaction time" }
+
+[[refusal]]
+code = 128
+exit = 4
+part = "III"
+condition = "Legal feasibility asserted without an `ApplicabilityProof`, or \"strictest loaded pack\" used as proof (review P14)"
+next = { kind = "human", text = "run as a labelled scenario" }
+
+[[refusal]]
+code = 129
+exit = 3
+part = "III"
+condition = "Two of the four liability quantities (assurance amount, book provision, economic PV, funding) equated by construction (review P22)"
+next = { kind = "cmd", argv = ["fwaste", "closure", "liabilities", "--reconcile"], text = "`fwaste closure liabilities --reconcile`" }
+
+[[refusal]]
+code = 130
+exit = 3
+part = "III"
+condition = "Gas observation consumed through the wrong operator: recovered flow as generation, a plume or surface scan as annual flux, or agency-modelled output as an independent measurement (review P19)"
+next = { kind = "cmd", argv = ["fwaste", "lfg", "observe", "--operator", "<op>"], text = "`fwaste lfg observe --operator <op>`" }
+
+[[refusal]]
+code = 131
+exit = 8
+part = "III"
+condition = "Open-system balance with an omitted boundary flow absorbed into the residual, or carbon closed as an inequality (review P02/P03)"
+next = { kind = "human", text = "declare the flow; close carbon with equality" }
+
+[[refusal]]
+code = 132
+exit = 7
+part = "III"
+condition = "Compliance asserted after an unavoidable breach, a breach concealed, or an episode abandoned to erase its liabilities (review P24)"
+next = { kind = "cmd", argv = ["fwaste", "incidents", "recover", "--plan"], text = "`fwaste incidents recover --plan`" }
+
+[[refusal]]
+code = 133
+exit = 3
+part = "III"
+condition = "Saving priced as minutes × an average rate, or freed capacity counted as cash (review P12)"
+next = { kind = "human", text = "attach the witness of its kind (ADR-ROUTE-06)" }
+
+[[refusal]]
+code = 134
+exit = 3
+part = "III"
+condition = "Overtime treated as an additive activity, or an activity ledger with overlapping spans (review P11)"
+next = { kind = "human", text = "derive pay from the activity ledger" }
+
+[[refusal]]
+code = 140
+exit = 3
+part = "II"
+condition = "Payload lacks a weight or volume basis"
+next = { kind = "human", text = "weight rule + body + density state" }
+
+[[refusal]]
+code = 141
+exit = 3
+part = "II"
+condition = "tons ↔ yd³ via a density with no named state"
+next = { kind = "human", text = "name the state" }
+
+[[refusal]]
+code = 142
+exit = 3
+part = "III"
+condition = "Stop priced from average cost"
+next = { kind = "cmd", argv = ["fwaste", "route", "quote-stop"], text = "`fwaste route quote-stop`" }
+
+[[refusal]]
+code = 143
+exit = 2
+part = "III"
+condition = "Spare fraction denominator ambiguous"
+next = { kind = "human", text = "`OfTotalFleet` or `OfActiveRoutes`" }
+
+[[refusal]]
+code = 144
+exit = 3
+part = "III"
+condition = "Fee without clause, index or formula"
+next = { kind = "human", text = "attach a `ClauseRef` or drop the fee" }
+
+[[refusal]]
+code = 145
+exit = 3
+part = "III"
+condition = "Settlement needs an unlicensed T4 index"
+next = { kind = "human", text = "licensed values, or a PPI band (exit 4)" }
+
+[[refusal]]
+code = 146
+exit = 8
+part = "III"
+condition = "Mass balance not exact, or plugged"
+next = { kind = "human", text = "post the signed residual account" }
+
+[[refusal]]
+code = 147
+exit = 3
+part = "III"
+condition = "Partition row outside its support"
+next = { kind = "human", text = "evidence request: a trial at that burden" }
+
+[[refusal]]
+code = 148
+exit = 3
+part = "III"
+condition = "Leakage counted before `Collected`"
+next = { kind = "human", text = "report as `Unrealized`" }
+
+[[refusal]]
+code = 149
+exit = 7
+part = "III"
+condition = "Injury exposure priced against cash"
+next = { kind = "human", text = "restate as a hard budget" }
+
+[[refusal]]
+code = 150
+exit = 7
+part = "III"
+condition = "Personal identifier in labour or customer data"
+next = { kind = "human", text = "tokenize; suppress cells < 5" }
+
+[[refusal]]
+code = 151
+exit = 3
+part = "III"
+condition = "Removal without a schedule witness (amended)"
+next = { kind = "cmd", argv = ["fwaste", "route", "remove-check", "--witness"], text = "`fwaste route remove-check --witness`" }
+
+[[refusal]]
+code = 152
+exit = 4
+part = "III"
+condition = "Stationary queue out of domain"
+next = { kind = "human", text = "use `FluidHourOfDay`" }
+
+[[refusal]]
+code = 153
+exit = 3
+part = "III"
+condition = "Attribute counted in two decisions"
+next = { kind = "human", text = "assign one owner decision" }
+
+[[refusal]]
+code = 154
+exit = 3
+part = "III"
+condition = "Rail or long haul without take-or-pay terms"
+next = { kind = "human", text = "terms, or a graded assumption" }
+
+[[refusal]]
+code = 155
+exit = 8
+part = "III"
+condition = "Assurance score omits `OperatorOwes`"
+next = { kind = "human", text = "score both directions" }
+
+[[refusal]]
+code = 156
+exit = 3
+part = "III"
+condition = "Saving claimed from the slack-flow screen alone"
+next = { kind = "human", text = "produce a `ScheduleWitness`" }
+
+[[refusal]]
+code = 157
+exit = 3
+part = "III"
+condition = "Service measure converted to mass without a weighed disposition"
+next = { kind = "human", text = "weigh, or keep as contract quantity" }
+
+[[refusal]]
+code = 158
+exit = 3
+part = "III"
+condition = "Wet-mass and carbon budgets cross-balanced"
+next = { kind = "human", text = "separate the budgets (ADJ-01)" }
+
+[[refusal]]
+code = 160
+exit = 3
+part = "III"
+condition = "Cohort-only schedule where a qualification is required (new)"
+next = { kind = "human", text = "assign tokens with the qualification" }
+
+[[refusal]]
+code = 161
+exit = 3
+part = "III"
+condition = "Unit evaluation without bottleneck interaction (new)"
+next = { kind = "human", text = "state baler, storage and labour constraints" }
+
+[[refusal]]
+code = 162
+exit = 3
+part = "III"
+condition = "Diversion gas credit without a truth-backed cohort change (new)"
+next = { kind = "human", text = "compute through the cohort" }
+
+[[refusal]]
+code = 163
+exit = 3
+part = "III"
+condition = "C&D tons converted with an MSW density (new)"
+next = { kind = "human", text = "C&D density at a named state" }
+
+[[refusal]]
+code = 164
+exit = 3
+part = "III"
+condition = "Placement in a cell whose allowed list excludes the stream (new)"
+next = { kind = "human", text = "another cell, or refuse" }
+
+[[refusal]]
+code = 165
+exit = 3
+part = "III"
+condition = "Settlement under final cover used as reusable airspace without a refill authorization (new)"
+next = { kind = "human", text = "physical account only" }
+
+[[refusal]]
+code = 166
+exit = 3
+part = "III"
+condition = "PFAS concentration or treatment cost asserted without a measurement claim (new)"
+next = { kind = "human", text = "no claim" }
+
+[[refusal]]
+code = 167
+exit = 3
+part = "III"
+condition = "Closure or post-closure estimate without a tail schedule (new)"
+next = { kind = "human", text = "attach a schedule" }
+
+[[refusal]]
+code = 168
+exit = 3
+part = "III"
+condition = "FA instrument chosen without an eligibility test (new)"
+next = { kind = "cmd", argv = ["fwaste", "closure", "fa-check"], text = "`fwaste closure fa-check`" }
+
+[[refusal]]
+code = 169
+exit = 3
+part = "III"
+condition = "Obligation status changed without evidence (new)"
+next = { kind = "human", text = "attach evidence or leave Open" }
+
+[[refusal]]
+code = 170
+exit = 3
+part = "III"
+condition = "λ per ton without a measured ρ"
+next = { kind = "human", text = "supply a density claim" }
+
+[[refusal]]
+code = 171
+exit = 3
+part = "III"
+condition = "Book or depletion value used as λ or mark"
+next = { kind = "cmd", argv = ["fwaste", "airspace", "shadow-price"], text = "`fwaste airspace shadow-price`" }
+
+[[refusal]]
+code = 172
+exit = 3
+part = "III"
+condition = "λ without a `BindingRegime`"
+next = { kind = "cmd", argv = ["fwaste", "airspace", "regime"], text = "`fwaste airspace regime`" }
+
+[[refusal]]
+code = 173
+exit = 3
+part = "III"
+condition = "Transfer price used as a decision input"
+next = { kind = "human", text = "consolidated cash" }
+
+[[refusal]]
+code = 174
+exit = 3
+part = "III"
+condition = "Internalization rate used as an objective"
+next = { kind = "human", text = "report it only" }
+
+[[refusal]]
+code = 175
+exit = 3
+part = "III"
+condition = "Escalator without an own-cost map"
+next = { kind = "human", text = "attach `OwnCostMap`" }
+
+[[refusal]]
+code = 176
+exit = 3
+part = "III"
+condition = "Surcharges merged into base price"
+next = { kind = "human", text = "split the lines (E115)" }
+
+[[refusal]]
+code = 177
+exit = 3
+part = "III"
+condition = "Churn keyed to base rate only"
+next = { kind = "human", text = "key on total invoice" }
+
+[[refusal]]
+code = 178
+exit = 3
+part = "III"
+condition = "Buyer-held extension valued as revenue"
+next = { kind = "human", text = "value it as an option" }
+
+[[refusal]]
+code = 179
+exit = 3
+part = "II"
+condition = "Mixed price bases in one series"
+next = { kind = "human", text = "re-basis or split" }
+
+[[refusal]]
+code = 180
+exit = 3
+part = "III"
+condition = "Covenant without a definition"
+next = { kind = "human", text = "attach `CovenantDefinition` (ADJ-16)" }
+
+[[refusal]]
+code = 181
+exit = 3
+part = "III"
+condition = "Expansion in the depletion base without a policy"
+next = { kind = "human", text = "register criteria" }
+
+[[refusal]]
+code = 182
+exit = 3
+part = "III"
+condition = "Rate set without a registered determinant forecast (new)"
+next = { kind = "cmd", argv = ["fwaste", "forecast", "register"], text = "`fwaste forecast register`" }
+
+[[refusal]]
+code = 183
+exit = 3
+part = "III"
+condition = "Book basis or covenant definition changed by a policy action (new)"
+next = { kind = "human", text = "world fact" }
+
+[[refusal]]
+code = 184
+exit = 3
+part = "III"
+condition = "Expansion endowment credited as a decision delta (new; ADJ-28)"
+next = { kind = "human", text = "score decisions on expansion" }
+
+[[refusal]]
+code = 185
+exit = 3
+part = "III"
+condition = "Local KPI used as a desk objective (new)"
+next = { kind = "human", text = "company score (§42)" }
+
+[[refusal]]
+code = 200
+exit = 3
+part = "II"
+condition = "Authority parameter queried as a measurement"
+next = { kind = "cmd", argv = ["fwaste", "lfg", "authority", "--purpose"], text = "`fwaste lfg authority --purpose`" }
+
+[[refusal]]
+code = 201
+exit = 3
+part = "II"
+condition = "`Estimated` ceiling exceeded"
+next = { kind = "human", text = "procure an observation" }
+
+[[refusal]]
+code = 202
+exit = 4
+part = "II"
+condition = "Unstated uncertainty: NoClaim for point use"
+next = { kind = "human", text = "obtain justified bounds under named assumptions; never wrap a point in an invented interval (review A22)" }
+
+[[refusal]]
+code = 203
+exit = 3
+part = "III"
+condition = "Price inside a pack"
+next = { kind = "human", text = "use a `market-index-link`" }
+
+[[refusal]]
+code = 204
+exit = 3
+part = "VI"
+condition = "Outside validity (climate, state, depth)"
+next = { kind = "human", text = "`--validity`" }
+
+[[refusal]]
+code = 205
+exit = 8
+part = "VI"
+condition = "Pack parity or JSON-manifest failure"
+next = { kind = "cmd", argv = ["fwaste", "wastedb", "parity"], text = "`fwaste wastedb parity`" }
+
+[[refusal]]
+code = 206
+exit = 3
+part = "II"
+condition = "Forecast registered after resolution data existed"
+next = { kind = "human", text = "re-register with a future horizon" }
+
+[[refusal]]
+code = 207
+exit = 3
+part = "II"
+condition = "Calibration and validation share a path"
+next = { kind = "human", text = "split windows" }
+
+[[refusal]]
+code = 208
+exit = 3
+part = "II"
+condition = "Backdated knowledge path in calibration (bitemporal)"
+next = { kind = "human", text = "replay as known at the cut" }
+
+[[refusal]]
+code = 209
+exit = 6
+part = "III"
+condition = "Survey staler than the decision allows"
+next = { kind = "human", text = "new survey" }
+
+[[refusal]]
+code = 210
+exit = 3
+part = "II"
+condition = "Claim without evidence class or basis (INV-P2)"
+next = { kind = "cmd", argv = ["fwaste", "claim", "why", "<id>"], text = "`fwaste claim why <id>`" }
+
+[[refusal]]
+code = 212
+exit = 3
+part = "VI"
+condition = "False friend (solid density as bulk)"
+next = { kind = "human", text = "`--list-states`" }
+
+[[refusal]]
+code = 213
+exit = 3
+part = "II"
+condition = "Statistical or structural members intersected without a jointly valid basis, or without a named fusion rule (review A04)"
+next = { kind = "cmd", argv = ["fwaste", "claim", "fuse", "--rule", "<r>"], text = "`fwaste claim fuse --rule <r>`" }
+
+[[refusal]]
+code = 214
+exit = 3
+part = "II"
+condition = "Independence assumed between claims that share an observation lineage or calibration (review A05)"
+next = { kind = "cmd", argv = ["fwaste", "claim", "lineage", "<id>"], text = "`fwaste claim lineage <id>`" }
+
+[[refusal]]
+code = 215
+exit = 3
+part = "II"
+condition = "Forecast re-run or recalibrated on later information and scored as the original (review A07)"
+next = { kind = "human", text = "register a new forecast or label it a backtest" }
+
+[[refusal]]
+code = 216
+exit = 4
+part = "II"
+condition = "Public prospective claim backed only by a `LocalSequence` witness (review A08)"
+next = { kind = "human", text = "anchor externally before the outcome" }
+
+[[refusal]]
+code = 217
+exit = 3
+part = "II"
+condition = "Absent source row read as a censored or zero value without applicability evidence (review A06)"
+next = { kind = "human", text = "mark `MissingUnknown` or `Unmatched`" }
+
+[[refusal]]
+code = 230
+exit = 3
+part = "II"
+condition = "Point value asked of a set-only twin quantity"
+next = { kind = "cmd", argv = ["fwaste", "site", "show", "<id>", "--set"], text = "`fwaste site show <id> --set`" }
+
+[[refusal]]
+code = 231
+exit = 4
+part = "II"
+condition = "Source past its staleness clock"
+next = { kind = "cmd", argv = ["fwaste", "source", "status", "<src>"], text = "`fwaste source status <src>`" }
+
+[[refusal]]
+code = 232
+exit = 4
+part = "II"
+condition = "Back-cast history (method OTHER) cited as measured"
+next = { kind = "cmd", argv = ["fwaste", "claim", "why", "<id>"], text = "`fwaste claim why <id>`" }
+
+[[refusal]]
+code = 250
+exit = 7
+part = "IV"
+condition = "Use not permitted by the dataset release's rights fields, or a derived output dropping its obligations"
+next = { kind = "cmd", argv = ["fwaste", "source", "rights", "<src>", "--use", "<u>"], text = "`fwaste source rights <src> --use <u>`" }
+
+[[refusal]]
+code = 251
+exit = 3
+part = "IV"
+condition = "Circular validation: same reporter and submission"
+next = { kind = "cmd", argv = ["fwaste", "twin", "bench", "plan"], text = "`fwaste twin bench plan`" }
+
+[[refusal]]
+code = 252
+exit = 7
+part = "IV"
+condition = "T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane"
+next = { kind = "cmd", argv = ["fwaste", "source", "licence", "<src>"], text = "`fwaste source licence <src>`" }
+
+[[refusal]]
+code = 253
+exit = 5
+part = "IV"
+condition = "Registered source lacks a CAS mirror snapshot"
+next = { kind = "cmd", argv = ["fwaste", "source", "status", "<src>"], text = "`fwaste source status <src>`" }
+
+[[refusal]]
+code = 254
+exit = 4
+part = "III"
+condition = "Export or snapshot quarantined (schema drift or unmapped)"
+next = { kind = "cmd", argv = ["fwaste", "field", "quarantine", "show"], text = "`fwaste field quarantine show`" }
+
+[[refusal]]
+code = 255
+exit = 3
+part = "IV"
+condition = "Identity edge certified by a candidate or parcel geometry, or a site-level crosswalk used for unit-level pooling (review A16)"
+next = { kind = "cmd", argv = ["fwaste", "twin", "link", "review", "<edge>", "--relation"], text = "`fwaste twin link review <edge> --relation`" }
+
+[[refusal]]
+code = 256
+exit = 5
+part = "IV"
+condition = "Fetch status `FetchFailed`, `IncompleteExport` or `ParserIncompatible` read as absence (review A18)"
+next = { kind = "cmd", argv = ["fwaste", "source", "status", "<src>"], text = "`fwaste source status <src>`" }
+
+[[refusal]]
+code = 257
+exit = 4
+part = "IV"
+condition = "Semantic sentinel failed: unit, key, pagination, control total or code-table change (review A18)"
+next = { kind = "cmd", argv = ["fwaste", "source", "drift", "show", "<src>"], text = "`fwaste source drift show <src>`" }
+
+[[refusal]]
+code = 260
+exit = 3
+part = "IV"
+condition = "Hist-only cumulative disposal (ADJ-20)"
+next = { kind = "human", text = "union with annual, deduplicated" }
+
+[[refusal]]
+code = 300
+exit = 7
+part = "III"
+condition = "World disallows the effect (Shadow/Reality actuation)"
+next = { kind = "cmd", argv = ["fwaste", "robot-docs", "verb", "plan"], text = "`fwaste robot-docs verb plan`" }
+
+[[refusal]]
+code = 301
+exit = 7
+part = "V"
+condition = "Mandate scope or exposure exceeded"
+next = { kind = "cmd", argv = ["fwaste", "mandate", "show"], text = "`fwaste mandate show`" }
+
+[[refusal]]
+code = 302
+exit = 6
+part = "V"
+condition = "Joint admission fails: airspace, tons/day, trucks, drivers"
+next = { kind = "cmd", argv = ["fwaste", "admit", "explain", "<req>"], text = "`fwaste admit explain <req>`" }
+
+[[refusal]]
+code = 303
+exit = 7
+part = "III"
+condition = "Connector write capability requested"
+next = { kind = "cmd", argv = ["fwaste", "field", "connector", "status"], text = "`fwaste field connector status`" }
+
+[[refusal]]
+code = 304
+exit = 7
+part = "III"
+condition = "Score or receipt cited as authority"
+next = { kind = "cmd", argv = ["fwaste", "mandate", "show"], text = "`fwaste mandate show`" }
+
+[[refusal]]
+code = 305
+exit = 7
+part = "III"
+condition = "Same principal prepares and approves"
+next = { kind = "cmd", argv = ["fwaste", "mandate", "show"], text = "`fwaste mandate show`" }
+
+[[refusal]]
+code = 306
+exit = 7
+part = "V"
+condition = "Action on a quarantined policy (new)"
+next = { kind = "human", text = "independent rerun" }
+
+[[refusal]]
+code = 400
+exit = 4
+part = "III"
+condition = "Point decision while the λ interval flips it"
+next = { kind = "human", text = "`Indeterminate` + test" }
+
+[[refusal]]
+code = 401
+exit = 3
+part = "III"
+condition = "Posted fee stated as the paid price"
+next = { kind = "human", text = "label it a posted schedule for its bundle and class" }
+
+[[refusal]]
+code = 402
+exit = 3
+part = "II"
+condition = "Catchment HHI stated as a legal market"
+next = { kind = "human", text = "use `LegalMarketDefinition`" }
+
+[[refusal]]
+code = 403
+exit = 4
+part = "III"
+condition = "Elasticity without own-price variation"
+next = { kind = "human", text = "an `EvaluationDesign`" }
+
+[[refusal]]
+code = 404
+exit = 4
+part = "III"
+condition = "Approval p without a registered cohort"
+next = { kind = "human", text = "scenario branches" }
+
+[[refusal]]
+code = 405
+exit = 3
+part = "II"
+condition = "RNG attributes merged with commodity value"
+next = { kind = "human", text = "split per E130" }
+
+[[refusal]]
+code = 406
+exit = 3
+part = "III"
+condition = "Route synergy without integer route removal"
+next = { kind = "cmd", argv = ["fwaste", "capital", "tuckin", "--witness"], text = "`fwaste capital tuckin --witness`" }
+
+[[refusal]]
+code = 407
+exit = 3
+part = "III"
+condition = "λ_T computed on an agent-altered *external* structure (rival conduct, rules, world parameters)"
+next = { kind = "human", text = "reference external environment; own assets valued as built" }
+
+[[refusal]]
+code = 408
+exit = 3
+part = "III"
+condition = "`ProcurementPriority` heuristic serialized as dollar VOI, or EVSIs of a shared latent added (review R07/E13)"
+next = { kind = "cmd", argv = ["fwaste", "evidence", "price", "--netevsi"], text = "`fwaste evidence price --netevsi`" }
+
+[[refusal]]
+code = 409
+exit = 3
+part = "III"
+condition = "Criterion-conditioned recommendation rendered as a dominance claim, or without a declared criterion (review E12)"
+next = { kind = "human", text = "name the charter criterion" }
+
+[[refusal]]
+code = 410
+exit = 3
+part = "III"
+condition = "Posted schedule used as an upper bound without a validated same-bundle rule (review E17)"
+next = { kind = "human", text = "compare equivalent bundles" }
+
+[[refusal]]
+code = 411
+exit = 3
+part = "III"
+condition = "Allocation of a joint gain presented as causal attribution (review E16)"
+next = { kind = "human", text = "report the total, the interaction and the allocation convention" }
+
+[[refusal]]
+code = 440
+exit = 3
+part = "II"
+condition = "Catchment or regional life requested as a point"
+next = { kind = "cmd", argv = ["fwaste", "market", "catchment", "show"], text = "`fwaste market catchment show`" }
+
+[[refusal]]
+code = 441
+exit = 4
+part = "III"
+condition = "Point recommendation asked of an `Indeterminate` card"
+next = { kind = "cmd", argv = ["fwaste", "evidence", "price", "--card", "<id>"], text = "`fwaste evidence price --card <id>`" }
+
+[[refusal]]
+code = 442
+exit = 3
+part = "B4"
+condition = "Node/Catalogue role requested as Operated"
+next = { kind = "cmd", argv = ["fwaste", "scope", "show"], text = "`fwaste scope show`" }
+
+[[refusal]]
+code = 443
+exit = 3
+part = "B4"
+condition = "Hazardous determination or profile approval requested"
+next = { kind = "cmd", argv = ["fwaste", "stream", "profile", "show", "<id>"], text = "`fwaste stream profile show <id>`" }
+
+[[refusal]]
+code = 444
+exit = 3
+part = "III"
+condition = "Shadow effect claimed without an evaluation design"
+next = { kind = "cmd", argv = ["fwaste", "robot-docs", "study"], text = "`fwaste robot-docs study`" }
+
+[[refusal]]
+code = 445
+exit = 3
+part = "III"
+condition = "Causal lift from an unrandomized Shadow study"
+next = { kind = "human", text = "report a contrast" }
+
+[[refusal]]
+code = 446
+exit = 3
+part = "III"
+condition = "Lift claimed by a second decision (IW-01)"
+next = { kind = "human", text = "one owner per lift" }
+
+[[refusal]]
+code = 490
+exit = 3
+part = "II"
+condition = "\"complies with\", \"in compliance\""
+next = { kind = "human", text = "\"screened against <rule edition>; no compliance claim\"" }
+
+[[refusal]]
+code = 491
+exit = 3
+part = "II"
+condition = "\"certified\", \"engineered\", \"safe factor\""
+next = { kind = "human", text = "\"screen result; engineering sign-off not claimed\"" }
+
+[[refusal]]
+code = 492
+exit = 3
+part = "II"
+condition = "\"remaining capacity is\" (point, disclosure tone)"
+next = { kind = "human", text = "\"admissible set …; not a capacity disclosure\"" }
+
+[[refusal]]
+code = 493
+exit = 3
+part = "II"
+condition = "\"emissions are\", \"report\""
+next = { kind = "human", text = "\"modelled/reported estimate …; not an emissions report\"" }
+
+[[refusal]]
+code = 494
+exit = 3
+part = "II"
+condition = "\"acceptable waste\", \"non-hazardous\""
+next = { kind = "human", text = "\"profile on file …; no acceptance determination\"" }
+
+[[refusal]]
+code = 495
+exit = 3
+part = "II"
+condition = "\"lawful\", \"cleared\", \"safe harbour\""
+next = { kind = "human", text = "strip; `competition_law_clearance_claim = false`" }
+
+[[refusal]]
+code = 496
+exit = 3
+part = "II"
+condition = "\"customer owes\", \"overcharged\""
+next = { kind = "human", text = "\"leakage claim (contrast); no billing determination\"" }
+
+[[refusal]]
+code = 497
+exit = 3
+part = "II"
+condition = "\"will\", \"guarantees\" applied to a forecast"
+next = { kind = "human", text = "\"forecast <id> (registered, scored)\"" }
+
+[[refusal]]
+code = 501
+exit = 8
+part = "VI"
+condition = "FA binary digest differs from the pin"
+next = { kind = "human", text = "re-pin with full KAT rerun" }
+
+[[refusal]]
+code = 502
+exit = 3
+part = "VI"
+condition = "Posting below site-family × month grain"
+next = { kind = "human", text = "aggregate to the slot family" }
+
+[[refusal]]
+code = 503
+exit = 3
+part = "VI"
+condition = "Workpaper without a policy object or reviewer"
+next = { kind = "human", text = "attach both" }
+
+[[refusal]]
+code = 504
+exit = 3
+part = "VI"
+condition = "Physical conversion requested of FA"
+next = { kind = "human", text = "convert in FrankenWaste with a measured density" }
+
+[[refusal]]
+code = 505
+exit = 6
+part = "VI"
+condition = "Period closed (FA period law)"
+next = { kind = "human", text = "classify first (ADR-ACCT-05): an `EstimateRevision` posts prospectively in the open period; a `PriorPeriodError` follows the approved correction or restatement route (amended after review E27)" }
+
+[[refusal]]
+code = 506
+exit = 9
+part = "VI"
+condition = "FA outcome unknown after a lost reply"
+next = { kind = "cmd", argv = ["fwaste", "acct", "post-status", "<key>"], text = "`fwaste acct post-status <key>` (UA-FA-WM-16)" }
+
+[[refusal]]
+code = 507
+exit = 3
+part = "VI"
+condition = "Gym fold submitted as a posting"
+next = { kind = "human", text = "`NotBookedInFA` stays local" }
+
+[[refusal]]
+code = 508
+exit = 3
+part = "VI"
+condition = "IFRS figure derived from GAAP by memo"
+next = { kind = "human", text = "run the IFRS book" }
+
+[[refusal]]
+code = 509
+exit = 8
+part = "II"
+condition = "Inclusion proof offered as population completeness, or census manifest missing or mismatched (review A13)"
+next = { kind = "cmd", argv = ["fwaste-verify", "census", "<manifest>"], text = "`fwaste-verify census <manifest>`" }
+
+[[refusal]]
+code = 510
+exit = 6
+part = "II"
+condition = "Ledger on an unqualified remote or network filesystem, or a stale fenced writer (review A10)"
+next = { kind = "human", text = "local qualified volume; re-acquire the lease" }
+
+[[refusal]]
+code = 511
+exit = 5
+part = "II"
+condition = "Payload expired or key destroyed under its retention authority (review A15)"
+next = { kind = "human", text = "reference reads `Expired`; no cache fallback" }
+
+[[refusal]]
+code = 513
+exit = 8
+part = "VI"
+condition = "Material pack and sidecar digests do not form one `WasteMaterialBundle`, or a query's indispensable field is missing (review A22)"
+next = { kind = "cmd", argv = ["fwaste", "wastedb", "bundle", "check"], text = "`fwaste wastedb bundle check`" }
+
+[[refusal]]
+code = 530
+exit = 8
+part = "II"
+condition = "CAS digest mismatch"
+next = { kind = "cmd", argv = ["fwaste-verify", "bundle"], text = "quarantine the run; `fwaste-verify bundle`" }
+
+[[refusal]]
+code = 531
+exit = 8
+part = "II"
+condition = "Replay mismatch at the same determinism class"
+next = { kind = "cmd", argv = ["fwaste", "replay", "diff"], text = "`fwaste replay diff`" }
+
+[[refusal]]
+code = 532
+exit = 6
+part = "II"
+condition = "Occurrence id reused with a different payload"
+next = { kind = "human", text = "reconcile intent, or mint a new occurrence" }
+
+[[refusal]]
+code = 533
+exit = 9
+part = "II"
+condition = "Outcome unknown after a lost acknowledgement"
+next = { kind = "cmd", argv = ["fwaste", "effect", "status", "<key>"], text = "`fwaste effect status <key>` (never retry blindly)" }
+
+[[refusal]]
+code = 534
+exit = 8
+part = "V"
+condition = "MCP projection differs from the CLI registry (new)"
+next = { kind = "human", text = "regenerate from `verbs.toml`" }
+
+[[refusal]]
+code = 535
+exit = 2
+part = "V"
+condition = "Verb not registered for this milestone (new)"
+next = { kind = "cmd", argv = ["fwaste", "robot-docs", "verb", "list", "--milestone", "<m>"], text = "`fwaste robot-docs verb list --milestone <m>`" }
+
+[[refusal]]
+code = 536
+exit = 8
+part = "VII"
+condition = "Gate PASS not produced by an independent `fwaste-gaterun` rerun, or its attestation fails offline verification"
+next = { kind = "cmd", argv = ["fwaste-gaterun", "gate", "<id>"], text = "`fwaste-gaterun gate <id>`" }
+
+[[refusal]]
+code = 537
+exit = 8
+part = "VII"
+condition = "Bead closed without a gate record or KA run id"
+next = { kind = "cmd", argv = ["fwaste-verify", "beads", "audit"], text = "`fwaste-verify beads audit`" }
+
+[[refusal]]
+code = 538
+exit = 8
+part = "VII"
+condition = "KA row edited in place"
+next = { kind = "human", text = "add a revision citing its ruling" }
+
+[[refusal]]
+code = 539
+exit = 7
+part = "review"
+condition = "`--commit` digest differs from the planned digest"
+next = { kind = "human", text = "re-run `--plan` and commit its digest" }
+
+[[refusal]]
+code = 540
+exit = 8
+part = "VII"
+condition = "Milestone exit depends on a gate scheduled after the milestone, or a gate has no class (review R04)"
+next = { kind = "cmd", argv = ["fwaste-verify", "plan", "check"], text = "`fwaste-verify plan check`" }
+
+[[refusal]]
+code = 541
+exit = 8
+part = "IX"
+condition = "Plan registry inconsistent: undefined reference, more than one active revision, or a conflicting duplicate formula (review R03)"
+next = { kind = "cmd", argv = ["fwaste-verify", "plan", "check"], text = "`fwaste-verify plan check`" }
+
+[[refusal]]
+code = 542
+exit = 8
+part = "IX"
+condition = "Dependency pin moved without a conformance-pack rerun (review A25)"
+next = { kind = "cmd", argv = ["fwaste-gaterun", "conformance", "<pack>"], text = "`fwaste-gaterun conformance <pack>`" }
+
+[[refusal]]
+code = 600
+exit = 2
+part = "V"
+condition = "ConfirmationRequest lacks estimand, slate or cut"
+next = { kind = "cmd", argv = ["fwaste", "gym", "request", "--template"], text = "`fwaste gym request --template`" }
+
+[[refusal]]
+code = 601
+exit = 8
+part = "B4"
+condition = "Artifact requests host imports or an unregistered interpreter"
+next = { kind = "cmd", argv = ["fwaste", "policy", "freeze", "--check"], text = "`fwaste policy freeze --check`" }
+
+[[refusal]]
+code = 602
+exit = 4
+part = "V"
+condition = "Registered n below the power requirement"
+next = { kind = "cmd", argv = ["fwaste", "gym", "power", "<req>"], text = "`fwaste gym power <req>`" }
+
+[[refusal]]
+code = 603
+exit = 7
+part = "B4"
+condition = "Outcome not yet released"
+next = { kind = "cmd", argv = ["fwaste", "gym", "receipt", "status", "<req>"], text = "`fwaste gym receipt status <req>`" }
+
+[[refusal]]
+code = 604
+exit = 7
+part = "V"
+condition = "Read of sealed truth, seed or mark table"
+next = { kind = "cmd", argv = ["fwaste", "robot-docs", "gym", "seal"], text = "`fwaste robot-docs gym seal`" }
+
+[[refusal]]
+code = 605
+exit = 8
+part = "B4"
+condition = "Terminal-mark table digest mismatch"
+next = { kind = "cmd", argv = ["fwaste-verify", "bundle", "<path>"], text = "`fwaste-verify bundle <path>`" }
+
+[[refusal]]
+code = 606
+exit = 4
+part = "V"
+condition = "Season horizon over budget without a certified bridge"
+next = { kind = "cmd", argv = ["fwaste", "gym", "season", "show"], text = "`fwaste gym season show`" }
+
+[[refusal]]
+code = 607
+exit = 3
+part = "V"
+condition = "Baseline slate not pre-qualified, or a promotion attributable to an omitted consequence on an exploit fixture"
+next = { kind = "cmd", argv = ["fwaste", "gym", "baselines"], text = "`fwaste gym baselines`" }
+
+[[refusal]]
+code = 608
+exit = 8
+part = "B4"
+condition = "Exploit class disabled on this route"
+next = { kind = "cmd", argv = ["fwaste", "gym", "exploits"], text = "`fwaste gym exploits`" }
+
+[[refusal]]
+code = 609
+exit = 4
+part = "V"
+condition = "Continuation evaluator uncertified on the request's state support"
+next = { kind = "cmd", argv = ["fwaste", "gym", "error-bound", "<req>"], text = "`fwaste gym error-bound <req>`" }
+
+[[refusal]]
+code = 610
+exit = 8
+part = "III"
+condition = "Score counts airspace through both flow charge and stock mark (ADJ-13)"
+next = { kind = "human", text = "stock only" }
+
+[[refusal]]
+code = 611
+exit = 7
+part = "V"
+condition = "Release request against a held-out world, or above the release rate (new)"
+next = { kind = "human", text = "wait; derived interval only" }
+
+[[refusal]]
+code = 612
+exit = 7
+part = "review"
+condition = "Confirmation cap reached for this held-out family and season"
+next = { kind = "human", text = "wait for the next season" }
+
+[[refusal]]
+code = 613
+exit = 7
+part = "review"
+condition = "Exact stock values requested on a held-out receipt"
+next = { kind = "human", text = "read the paired Δ and its interval" }
+
+[[refusal]]
+code = 614
+exit = 6
+part = "V"
+condition = "Promotion claim scored on a reused block, or an α index reset by renaming or account change (review E33)"
+next = { kind = "human", text = "fresh sealed block" }
+
+[[refusal]]
+code = 615
+exit = 7
+part = "V"
+condition = "Release would exceed the world's lifetime information budget (review E35)"
+next = { kind = "human", text = "coarsened release or a fresh world" }
+
+[[refusal]]
+code = 616
+exit = 4
+part = "V"
+condition = "Season bridge used outside its support or near an integer transition (review E14)"
+next = { kind = "human", text = "full route-day resimulation" }
+
+[[refusal]]
+code = 617
+exit = 8
+part = "V"
+condition = "Score mixes enterprise and equity boundaries, counts financing in an enterprise score, or adds values at different dates (review E01/E02)"
+next = { kind = "human", text = "restate under one `ObjectiveConvention`" }
+
+[[refusal]]
+code = 618
+exit = 8
+part = "V"
+condition = "Policy action conditioned on information not yet released (anticipative) (review E11)"
+next = { kind = "human", text = "nonanticipative `DecisionRule`" }
+
+[[refusal]]
+code = 619
+exit = 3
+part = "IX"
+condition = "Out-of-family benchmark results pooled with in-family results (review X10)"
+next = { kind = "human", text = "report the two separately" }
+
+[[refusal]]
+code = 620
+exit = 5
+part = "IX"
+condition = "Study or experiment without a registered estimand, assignment unit, interference boundary, outcome window or stopping rule, or changed after registration (review X09/P29)"
+next = { kind = "cmd", argv = ["fwaste", "field", "study", "register"], text = "`fwaste field study register`" }
+
+[[refusal]]
+code = 700
+exit = 7
+part = "III"
+condition = "Input lacks own/public/synthetic provenance"
+next = { kind = "human", text = "quarantine, review" }
+
+[[refusal]]
+code = 701
+exit = 7
+part = "III"
+condition = "Joint pricing or bid across firms"
+next = { kind = "human", text = "per-firm scope" }
+
+[[refusal]]
+code = 702
+exit = 7
+part = "III"
+condition = "Quote below avoidable variable cost with no named funding or bundle justification, under a charter whose risk policy forbids it (amended after review E20)"
+next = { kind = "human", text = "reprice, name the funding, or no-bid" }
+
+[[refusal]]
+code = 703
+exit = 7
+part = "III"
+condition = "Rival rule reads an agent-side argument"
+next = { kind = "human", text = "ADR-MKT-03" }
+
+[[refusal]]
+code = 704
+exit = 7
+part = "III"
+condition = "Access-controlled or T4 rate source"
+next = { kind = "human", text = "public records" }
+
+[[refusal]]
+code = 705
+exit = 7
+part = "III"
+condition = "Shadow data to twin or another tenant"
+next = { kind = "human", text = "block and audit" }
+
+[[refusal]]
+code = 706
+exit = 7
+part = "III"
+condition = "Same pricing policy for competing tenants"
+next = { kind = "human", text = "tenant-specific policy" }
+
+[[refusal]]
+code = 707
+exit = 7
+part = "III"
+condition = "Agent price-intent announcement"
+next = { kind = "human", text = "customer notices only" }
+
+[[refusal]]
+code = 708
+exit = 7
+part = "III"
+condition = "Customer identifiers in shared output"
+next = { kind = "human", text = "use opaque ids" }
+
+[[refusal]]
+code = 709
+exit = 7
+part = "III"
+condition = "Market-power effect counted as synergy"
+next = { kind = "human", text = "remedy branch" }
+
+[[refusal]]
+code = 710
+exit = 7
+part = "III"
+condition = "Target data while the clean room is off"
+next = { kind = "human", text = "counsel (OPEN-CAP-1)" }
+
+[[refusal]]
+code = 711
+exit = 7
+part = "III"
+condition = "Output claims clearance or safe harbour"
+next = { kind = "human", text = "strip; the flag stays" }
+
+[[refusal]]
+code = 712
+exit = 4
+part = "IX"
+condition = "Reserve capacity or a contingent right counted as deliverable when its counterparty sits in the same shock footprint (review P31)"
+next = { kind = "cmd", argv = ["fwaste", "twin", "resilience", "--deliverability"], text = "`fwaste twin resilience --deliverability`" }
+
+[[refusal]]
+code = 713
+exit = 7
+part = "IX"
+condition = "Public resilience output requested as a pricing input or a shared coordination signal (review X04; INV-P8)"
+next = { kind = "human", text = "planning use only" }
+
+[[refusal]]
+code = 714
+exit = 3
+part = "IX"
+condition = "Public-system or multi-objective outcomes folded into a weighted score the charter does not declare (review X08/E39)"
+next = { kind = "human", text = "report the outcome vector" }
+
+[[refusal]]
+code = 800
+exit = 4
+part = "B1"
+condition = "Unsupported regime at this physics tier"
+next = { kind = "human", text = "`Indeterminate` plus the next measurement" }
+
+[[refusal]]
+code = 801
+exit = 3
+part = "B1"
+condition = "Promotion without a flip witness"
+next = { kind = "cmd", argv = ["fwaste", "physics", "compare"], text = "`fwaste physics compare`" }
+
+[[refusal]]
+code = 802
+exit = 3
+part = "III"
+condition = "Airspace overdraw beyond constructed"
+next = { kind = "cmd", argv = ["fwaste", "cell", "timing"], text = "`fwaste cell timing`" }
+
+[[refusal]]
+code = 803
+exit = 3
+part = "III"
+condition = "Permit envelope or rate-cap breach"
+next = { kind = "human", text = "constraint, never priced" }
+
+[[refusal]]
+code = 804
+exit = 3
+part = "III"
+condition = "Counterfactual outside T0 support (recirculation)"
+next = { kind = "human", text = "promotion operator" }
+
+[[refusal]]
+code = 805
+exit = 3
+part = "III"
+condition = "Stability or liner result asked as sign-off"
+next = { kind = "human", text = "EoR-attested study" }
+
+[[refusal]]
+code = 806
+exit = 3
+part = "II"
+condition = "Gas point forecast without coverage and metered history"
+next = { kind = "human", text = "scenario band" }
+
+[[refusal]]
+code = 807
+exit = 4
+part = "III"
+condition = "Head screen with unknown drainage k"
+next = { kind = "human", text = "interval" }
+
+[[refusal]]
+code = 808
+exit = 3
+part = "III"
+condition = "Unprofiled special waste"
+next = { kind = "cmd", argv = ["fwaste", "accept", "screen", "--profile"], text = "`fwaste accept screen --profile`" }
+
+[[refusal]]
+code = 809
+exit = 3
+part = "III"
+condition = "Reactive waste while ETLF flags are open"
+next = { kind = "human", text = "hold" }
+
+[[refusal]]
+code = 810
+exit = 3
+part = "III"
+condition = "Calibrated L0 above the record's carbon bound"
+next = { kind = "cmd", argv = ["fwaste", "lfg", "carbon-close"], text = "`fwaste lfg carbon-close`" }
+
+[[refusal]]
+code = 811
+exit = 3
+part = "B1"
+condition = "Mixed-tier comparison"
+next = { kind = "human", text = "rerun at the common tier" }
+
+[[refusal]]
+code = 812
+exit = 4
+part = "III"
+condition = "Cell timing flips inside the AUF interval (new)"
+next = { kind = "human", text = "`Indeterminate` + next survey or monument" }
+
+[[refusal]]
+code = 813
+exit = 3
+part = "III"
+condition = "Gas plan breaches an NSPS/EG obligation (new)"
+next = { kind = "human", text = "constraint; redesign" }
+
+[[refusal]]
+code = 814
+exit = 3
+part = "III"
+condition = "Leachate discharge above an outlet limit (new)"
+next = { kind = "human", text = "another outlet, or treat" }
+
+[[refusal]]
+code = 815
+exit = 7
+part = "III"
+condition = "Action would miss or breach an obligation (new)"
+next = { kind = "human", text = "reschedule; obligation first" }
+
+[[refusal]]
+code = 817
+exit = 6
+part = "III"
+condition = "Gas sale or attribute without an offtake acceptance or eligible measured output (review P20)"
+next = { kind = "human", text = "route to the permitted fallback" }
+
+[[refusal]]
+code = 818
+exit = 6
+part = "III"
+condition = "Leachate storage above permitted capacity in the transient balance (review P21)"
+next = { kind = "human", text = "haul, treat or curtail" }
+
+[[refusal]]
+code = 819
+exit = 3
+part = "IX"
+condition = "Bundle question answered by summing isolated lever values when an interaction is material (review X01)"
+next = { kind = "cmd", argv = ["fwaste", "plan", "bundle"], text = "`fwaste plan bundle`" }
+
+[[refusal]]
+code = 820
+exit = 4
+part = "IX"
+condition = "Reverse-stress scenario reported with a probability the world does not supply (review X02)"
+next = { kind = "human", text = "report the declared distance" }
+
+[[refusal]]
+code = 821
+exit = 3
+part = "IX"
+condition = "Economic liability, recognized provision, assurance amount and reserved assets mixed in one figure (review X11)"
+next = { kind = "cmd", argv = ["fwaste", "close", "quantities"], text = "`fwaste close quantities`" }
+
+[[refusal]]
+code = 822
+exit = 8
+part = "IX"
+condition = "Decision-frontier segment displayed without verification against the full decision model (review X12)"
+next = { kind = "cmd", argv = ["fwaste", "decide", "frontier", "--verify"], text = "`fwaste decide frontier --verify`" }
+
+[[refusal]]
+code = 840
+exit = 3
+part = "III"
+condition = "Route-day over cap, 14-h window or agreement"
+next = { kind = "human", text = "split, or add a truck-day" }
+
+[[refusal]]
+code = 841
+exit = 7
+part = "III"
+condition = "Dispatch above legal payload"
+next = { kind = "human", text = "trim; add a dump trip" }
+
+[[refusal]]
+code = 842
+exit = 3
+part = "III"
+condition = "EV route energy infeasible"
+next = { kind = "human", text = "another powertrain or a charge plan" }
+
+[[refusal]]
+code = 843
+exit = 7
+part = "II"
+condition = "Parcel routed against flow control"
+next = { kind = "human", text = "allowed destination only" }
+
+[[refusal]]
+code = 844
+exit = 7
+part = "III"
+condition = "Trailer gross or axle overweight"
+next = { kind = "human", text = "reload to legal payload" }
+
+[[refusal]]
+code = 845
+exit = 7
+part = "III"
+condition = "Transfer intake above permitted daily tons"
+next = { kind = "human", text = "divert or hold" }
+
+[[refusal]]
+code = 846
+exit = 7
+part = "III"
+condition = "White goods without refrigerant evidence"
+next = { kind = "human", text = "recover, or attach verification" }
+
+[[refusal]]
+code = 847
+exit = 7
+part = "III"
+condition = "Crew below agreement minimum"
+next = { kind = "human", text = "staff to the clause" }
+
+[[refusal]]
+code = 848
+exit = 4
+part = "III"
+condition = "Spare pool below service-level guard"
+next = { kind = "human", text = "rent, add a spare, or accept stated risk" }
+
+[[refusal]]
+code = 849
+exit = 7
+part = "III"
+condition = "Vehicle past an inspection or PM hold"
+next = { kind = "human", text = "out of service until released" }
+
+[[refusal]]
+code = 900
+exit = 3
+part = "IV"
+condition = "Identity merge below grade B"
+next = { kind = "cmd", argv = ["fwaste", "twin", "link", "review", "<edge>"], text = "`fwaste twin link review <edge>`" }
+
+[[refusal]]
+code = 901
+exit = 3
+part = "II"
+condition = "Site claim from a state, company or national fit"
+next = { kind = "cmd", argv = ["fwaste", "site", "show", "<id>", "--members"], text = "`fwaste site show <id> --members`" }
+
+[[refusal]]
+code = 902
+exit = 4
+part = "IV"
+condition = "Rescinded or withheld vintage (HH RY2024+)"
+next = { kind = "cmd", argv = ["fwaste", "source", "status", "epa.ghgrp_hh"], text = "`fwaste source status epa.ghgrp_hh`" }
+
+[[refusal]]
+code = 903
+exit = 4
+part = "IV"
+condition = "Coordinate defect (placeholder, sign error such as a BC positive longitude, or > 10 km apart)"
+next = { kind = "cmd", argv = ["fwaste", "twin", "link", "review", "<edge>"], text = "`fwaste twin link review <edge>`" }
+
+[[refusal]]
+code = 904
+exit = 4
+part = "II"
+condition = "Empty intersection of sources (both sets shown)"
+next = { kind = "cmd", argv = ["fwaste", "twin", "conflict", "show", "<id>"], text = "`fwaste twin conflict show <id>`" }
+
+[[refusal]]
+code = 905
+exit = 4
+part = "IV"
+condition = "Closure-year outlier > 2200"
+next = { kind = "cmd", argv = ["fwaste", "claim", "why", "<id>"], text = "`fwaste claim why <id>`" }
+
+[[refusal]]
+code = 906
+exit = 3
+part = "II"
+condition = "t vs st vs cy without a declared AUF set"
+next = { kind = "cmd", argv = ["fwaste", "robot-docs", "units"], text = "`fwaste robot-docs units`" }
+
+[[refusal]]
+code = 907
+exit = 3
+part = "IV"
+condition = "Joined-site error scale applied to an unjoined or sub-threshold site as observed (new; C021)"
+next = { kind = "human", text = "wider prior" }
+
+[[refusal]]
+code = 908
+exit = 3
+part = "IV"
+condition = "Plume snapshot cited as annual emissions (new)"
+next = { kind = "human", text = "annualized interval with overpass count" }
+
+[[refusal]]
+code = 909
+exit = 3
+part = "IV"
+condition = "DEM consumption cited as remaining capacity (new)"
+next = { kind = "human", text = "consumption member only" }
+
+[[refusal]]
+code = 910
+exit = 3
+part = "IV"
+condition = "Regional capacity summed as independent across correlated expansions (new)"
+next = { kind = "human", text = "correlated scenario sum" }
+
+[[refusal]]
+code = 911
+exit = 3
+part = "IV"
+condition = "Provincial quantity merged across a province without an ID crosswalk (new)"
+next = { kind = "human", text = "grade-B review" }
+
+[[refusal]]
+code = 912
+exit = 3
+part = "IV"
+condition = "World labelled as a real site, or a real site's non-public quantity in a generator (new)"
+next = { kind = "human", text = "analog class" }
+
+[[refusal]]
+code = 913
+exit = 4
+part = "IX"
+condition = "Material-passport field without custody or sampling evidence (review X05)"
+next = { kind = "human", text = "attach the evidence or mark the field `Unknown`" }
+
+[[refusal]]
+code = 914
+exit = 3
+part = "IX"
+condition = "Legal or hazardous-waste determination requested from constituent propagation (review X06)"
+next = { kind = "human", text = "human determination outside FrankenWaste" }
+
+[[refusal]]
+code = 915
+exit = 8
+part = "IX"
+condition = "An affected decision skipped by evidence invalidation (review A24)"
+next = { kind = "cmd", argv = ["fwaste", "impact", "<evidence-id>", "--full"], text = "`fwaste impact <evidence-id> --full`" }

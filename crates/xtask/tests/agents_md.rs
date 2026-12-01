@@ -181,6 +181,44 @@ fn the_check_runs_on_a_clean_checkout_not_the_working_tree() {
 }
 
 #[test]
+fn the_clean_checkout_sits_under_the_repository_target_dir() {
+    // rch admits only projects under its canonical root, so the clone must stay inside the repository.
+    let repo = Repo::new("placed", "");
+    let canon = std::fs::canonicalize(&repo.root).unwrap();
+    // The block may not name check-agents-md itself (self-recursion guard), so match on `target/`.
+    let want = format!("{}/target/", canon.display());
+    std::fs::write(
+        repo.root.join("AGENTS.md"),
+        block(&[&format!(
+            "case \"$(pwd -P)/\" in '{want}'*) true ;; *) echo \"checkout at $(pwd -P)\"; false ;; esac"
+        )]),
+    )
+    .unwrap();
+    repo.git(&["add", "AGENTS.md"]);
+    repo.git(&[
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "--quiet",
+        "-m",
+        "placement check",
+    ]);
+    let r = run(&repo.root, &[]);
+    assert_eq!(r.code, 0, "{}\n{}", r.stdout, r.stderr);
+    assert!(
+        !repo
+            .root
+            .join("target/check-agents-md")
+            .read_dir()
+            .unwrap()
+            .any(|_| true),
+        "the checkout is removed after the run"
+    );
+}
+
+#[test]
 fn a_command_past_its_timeout_is_stopped_and_fails() {
     let repo = Repo::new("timeout", &block(&["sleep 30"]));
     let r = run(&repo.root, &["--timeout-secs", "1"]);

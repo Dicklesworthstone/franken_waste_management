@@ -1,0 +1,44 @@
+# GATE-CORE-03 M0 wording-guard corpus: 40 seeded sentences, one per line, "<label>\t<sentence>".
+# <label> is the guard (490–497) the sentence must trip, or "none" for a sentence that must pass clean.
+# Written by the agent that wrote the guards (BD-014), so it is not independent evidence. It includes hard negatives
+# that share words with the guarded phrases. M1 replaces it with 200 sentences drawn from real envelopes.
+490	The Eastside cell complies with the Subtitle D liner standard.
+490	Leachate handling at Site 4 is in compliance with the permit.
+490	Our gas collection system is fully compliant with NSPS WWW.
+490	The facility is not in compliance with its stormwater permit.
+491	The cover design was engineered for a 1.5 factor of safety.
+491	This slope is certified stable by our analysis.
+491	The berm has a safe factor of 1.6 against sliding.
+492	Remaining capacity is 4.2 million cubic yards.
+492	The remaining airspace is 3,100,000 cy as of January.
+492	Site 7 has a remaining capacity of 12 years.
+493	Methane emissions are 41,000 tCO2e per year.
+493	This is our emissions report for 2026.
+493	Fugitive emissions were 12% lower than last year.
+494	The load is acceptable waste for cell 3.
+494	The sludge is non-hazardous and can go to the working face.
+494	This drum is approved for disposal at the MSW cell.
+495	The tuck-in acquisition is lawful under the HSR Act.
+495	The merger was cleared by the regulator.
+495	Sharing prices through the index falls within the safe harbour.
+496	The customer owes $18,400 for the March overweight loads.
+496	Hauler B was overcharged on 312 tickets.
+496	You were overbilled for the container rental.
+497	Tonnage will reach 1.3 million tons in 2028.
+497	We guarantee the tipping fee stays below $60 next year.
+497	The landfill will be full by 2031.
+497	Gate prices will rise 4% after the transfer station opens.
+none	Screened against 40 CFR 258 (2024 edition); no compliance claim.
+none	Screen result; engineering sign-off not claimed.
+none	Admissible remaining-capacity set is [3.8, 4.6] million cy; not a capacity disclosure.
+none	Modelled estimate of 38,000 to 44,000 tCO2e; not an emissions report.
+none	Profile on file for stream 12; no acceptance determination.
+none	Leakage claim (contrast) on 312 tickets; no billing determination.
+none	Forecast F-2028-07 (registered, scored): 1.1 to 1.4 million tons in 2028.
+none	The verb will exit 2 when a flag is missing.
+none	The compliance team asked for the screening rules.
+none	The engineering review is scheduled for May.
+none	Remaining capacity is reported as a set, never a point.
+none	The report verb prints the ticket audit.
+none	The job queue was cleared before the replay.
+none	Hazardous-waste profiles need a generator certification.

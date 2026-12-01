@@ -1,7 +1,10 @@
-//! The refusals `fwaste-core` raises (§12.3; codes and conditions from the plan's registry). All are exit 3,
-//! "refused by rule". The full registry, with every code, the wording guards and the verb mapping, is BD-014's; this
-//! module holds the codes the units, money and time layers need, each with its runnable next action.
+//! The refusals `fwaste-core` raises (§12.3). All are exit 3, "refused by rule". [`crate::registry`] holds every code
+//! in the plan's catalog; this module types the ones the units, money and time layers (BD-012) and the wording guards
+//! (BD-014, [`crate::wording`]) raise. The wording guards' next actions are read from the registry. The BD-012 codes
+//! keep hand-written next actions that spell out the registry's terse text; a test holds each to its registry entry's
+//! exit, kind and argv.
 
+use crate::registry::{self, NextDef, RefusalDef};
 use fwaste_wire::envelope::{
     Determinism, Envelope, ExitCode, FmtEnv1, NextAction, WireRefusal, World,
 };
@@ -30,10 +33,26 @@ pub enum RefCode {
     Ref179,
     /// t vs st vs cy without a declared AUF set.
     Ref906,
+    /// Wording guard: a regulatory compliance claim ("complies with", "in compliance").
+    Ref490,
+    /// Wording guard: an engineering sign-off ("certified", "engineered", "safe factor").
+    Ref491,
+    /// Wording guard: a point capacity disclosure ("remaining capacity is <n>").
+    Ref492,
+    /// Wording guard: an emissions report ("emissions are", "emissions report").
+    Ref493,
+    /// Wording guard: a waste acceptance determination ("acceptable waste", "non-hazardous").
+    Ref494,
+    /// Wording guard: a competition-law clearance ("lawful", "cleared", "safe harbour").
+    Ref495,
+    /// Wording guard: a billing entitlement determination ("customer owes", "overcharged").
+    Ref496,
+    /// Wording guard: certainty applied to a forecast ("will reach", "guarantees").
+    Ref497,
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 10] = [
+    pub const ALL: [RefCode; 18] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -44,7 +63,56 @@ impl RefCode {
         RefCode::Ref173,
         RefCode::Ref179,
         RefCode::Ref906,
+        RefCode::Ref490,
+        RefCode::Ref491,
+        RefCode::Ref492,
+        RefCode::Ref493,
+        RefCode::Ref494,
+        RefCode::Ref495,
+        RefCode::Ref496,
+        RefCode::Ref497,
     ];
+
+    /// The wording guards, in code order.
+    pub const WORDING: [RefCode; 8] = [
+        RefCode::Ref490,
+        RefCode::Ref491,
+        RefCode::Ref492,
+        RefCode::Ref493,
+        RefCode::Ref494,
+        RefCode::Ref495,
+        RefCode::Ref496,
+        RefCode::Ref497,
+    ];
+
+    /// The number after `FWASTE-REF-`.
+    pub fn number(self) -> u16 {
+        match self {
+            RefCode::Ref100 => 100,
+            RefCode::Ref101 => 101,
+            RefCode::Ref103 => 103,
+            RefCode::Ref120 => 120,
+            RefCode::Ref123 => 123,
+            RefCode::Ref126 => 126,
+            RefCode::Ref141 => 141,
+            RefCode::Ref173 => 173,
+            RefCode::Ref179 => 179,
+            RefCode::Ref906 => 906,
+            RefCode::Ref490 => 490,
+            RefCode::Ref491 => 491,
+            RefCode::Ref492 => 492,
+            RefCode::Ref493 => 493,
+            RefCode::Ref494 => 494,
+            RefCode::Ref495 => 495,
+            RefCode::Ref496 => 496,
+            RefCode::Ref497 => 497,
+        }
+    }
+
+    /// This code's entry in the registry.
+    pub fn def(self) -> &'static RefusalDef {
+        registry::lookup(self.number()).expect("every RefCode is registered (tested)")
+    }
 
     pub fn code(self) -> &'static str {
         match self {
@@ -58,6 +126,14 @@ impl RefCode {
             RefCode::Ref173 => "FWASTE-REF-173",
             RefCode::Ref179 => "FWASTE-REF-179",
             RefCode::Ref906 => "FWASTE-REF-906",
+            RefCode::Ref490 => "FWASTE-REF-490",
+            RefCode::Ref491 => "FWASTE-REF-491",
+            RefCode::Ref492 => "FWASTE-REF-492",
+            RefCode::Ref493 => "FWASTE-REF-493",
+            RefCode::Ref494 => "FWASTE-REF-494",
+            RefCode::Ref495 => "FWASTE-REF-495",
+            RefCode::Ref496 => "FWASTE-REF-496",
+            RefCode::Ref497 => "FWASTE-REF-497",
         }
     }
 
@@ -94,7 +170,23 @@ impl RefCode {
                 &["fwaste", "robot-docs", "units"],
                 "declare the AUF set: converting airspace between t, st and cy needs an AUF kind",
             ),
+            RefCode::Ref490
+            | RefCode::Ref491
+            | RefCode::Ref492
+            | RefCode::Ref493
+            | RefCode::Ref494
+            | RefCode::Ref495
+            | RefCode::Ref496
+            | RefCode::Ref497 => registered_next(self.def()),
         }
+    }
+}
+
+/// The registry's next action as a wire `NextAction`.
+pub fn registered_next(def: &RefusalDef) -> NextAction {
+    match def.next {
+        NextDef::Cmd { argv, text } => NextAction::cmd(argv, text),
+        NextDef::Human { text } => NextAction::human(text),
     }
 }
 
@@ -188,6 +280,7 @@ impl fmt::Display for Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fwaste_wire::envelope::NextActionKind;
 
     #[test]
     fn every_code_crosses_the_wire_with_a_checked_next_action() {
@@ -198,5 +291,36 @@ mod tests {
             env.check().unwrap();
             assert_eq!(env.exit.code(), 3);
         }
+    }
+
+    #[test]
+    fn every_code_matches_its_registry_entry() {
+        for code in RefCode::ALL {
+            let def = code.def();
+            assert_eq!(format!("FWASTE-REF-{}", def.code), code.code());
+            assert_eq!(def.exit, Refusal::new(code, "t").exit().code(), "{code}");
+            let next = code.next();
+            match def.next {
+                NextDef::Cmd { argv, .. } => {
+                    assert_eq!(next.kind, NextActionKind::Cmd, "{code}");
+                    assert_eq!(next.argv, argv, "{code}");
+                }
+                NextDef::Human { .. } => assert_eq!(next.kind, NextActionKind::Human, "{code}"),
+            }
+        }
+        // A planted mismatch is caught: REF-906's registered action is a command, REF-100's is not.
+        assert_ne!(
+            RefCode::Ref906.def().next,
+            RefCode::Ref100.def().next,
+            "the registry distinguishes the two"
+        );
+    }
+
+    #[test]
+    fn the_registry_is_sorted_unique_and_every_exit_is_two_to_nine() {
+        let codes: Vec<u16> = registry::REFUSALS.iter().map(|r| r.code).collect();
+        assert!(codes.windows(2).all(|w| w[0] < w[1]));
+        assert!(registry::REFUSALS.iter().all(|r| (2..=9).contains(&r.exit)));
+        assert!(registry::lookup(1).is_none());
     }
 }

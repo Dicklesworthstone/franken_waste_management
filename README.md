@@ -17,6 +17,9 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   canonical JSON codec) and `fwaste-core` (**BD-012**: exact custody mass in micrograms over the admitted input
 >   quanta, state-indexed volumes, explicit moisture, energy, price and accounting bases, `PvMoney`, bitemporal
 >   time, and the typed refusals that stop a basis from being crossed).
+> - **BD-014** is in progress. The refusal registry (`registries/refusals.toml`, 248 codes) is generated from the
+>   plan's catalog. Wording guards 490–497 refuse phrases that would assert a no-claim flag. GATE-CORE-02 fails on the
+>   plan as written: 66% of next actions are `human`, against a 25% cap.
 >
 > Agents start from [`AGENTS.md`](AGENTS.md) and `br ready`.
 
@@ -82,6 +85,7 @@ prerequisites.
 AGENTS.md                                            rules and commands for implementation agents
 Cargo.toml, crates/                                  the main Rust workspace: xtask, fwaste-wire, fwaste-core (more M0 crates follow)
 registries/scope.toml                                crate and dependency allowlist per milestone (GATE-SCOPE-01)
+registries/refusals.toml                             every refusal code, exit and typed next action (generated; BD-014)
 tests/e2e/                                           end-to-end scripts; bootstrap.sh writes evidence/bootstrap/BD-xxx/
 evidence/bootstrap/                                  bootstrap closure bundles (ADR-VER-05)
 tools/week1_capture/                                 the BD-000 day-1 capture: inventory, wget --warc, WARC-only report, anchoring

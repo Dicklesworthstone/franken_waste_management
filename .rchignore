@@ -14,6 +14,8 @@ data/
 mirror/
 cas/
 evidence/bootstrap/BD-000/warc/
+# A check-agents-md clone holds its own .git while it runs; never sync it.
+target/check-agents-md/
 *.warc
 *.warc.gz
 *.zip

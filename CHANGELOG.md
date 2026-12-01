@@ -285,6 +285,34 @@ franken_accounting, and the workspace with its first checks.
     bundle run had refused all three passing suites: with `--nocapture`, libtest puts `test <name> ... ` before a
     test's first output line, so `bootstrap.sh` missed most step lines. It now reads each step wherever it
     starts; the minimum step counts did not change.
+- **`cargo xtask` builds on the host (found by BD-010a).**
+  - rch cannot intercept a cargo alias, so `cargo xtask …` compiles xtask on this Mac. `cargo run -p xtask` builds
+    on Linux, then refuses to bring the binary back (`RCH-E327`). AGENTS.md had told agents to use both.
+  - Running `cargo xtask check-agents-md` on 2026-12-01 therefore built xtask locally once, against the
+    remote-only rule; this was noticed only afterwards.
+  - The check also failed on its own terms: rch refused the commands it ran because its clone sat in macOS's
+    temp directory, outside rch's canonical root. The clone now goes under `target/check-agents-md/`.
+  - AGENTS.md now explains host tools and drops `cargo xtask check-allowlist` from its checked block;
+    `cargo test --workspace` already runs that check on the repository through `gate_scope_01`.
+  - BD-010a stays open: its check is a host tool, and running it needs a local build or `fwaste-gaterun`.
+- **BD-014 in progress: the refusal registry and wording guards 490–497.**
+  - `xtask::refusals` reads the plan's Appendix I (248 codes in 11 blocks) and generates two files:
+    [`registries/refusals.toml`](registries/refusals.toml) and `crates/fwaste-core/src/registry.rs`.
+    `cargo test -p xtask --test refusal_registry` fails while either file differs from the catalog, and prints
+    the regenerated file.
+  - GATE-CORE-02's structural conditions hold: every exit is between 2 and 9, every code sits in a block, and
+    every guard exits 3.
+  - **GATE-CORE-02's cap fails on plan v1.2.** 163 of 248 codes (65.7%) have a `human` next action, against a
+    25% cap. Passing needs at least 101 more command actions, or an amended cap; that is an owner decision. The
+    condition "every `cmd` action runs" waits for the verbs (BD-030).
+  - `fwaste_core::wording` scans text and refuses the first guarded phrase with exit 3. The next action is the
+    registry's rewrite.
+  - Results on the 40-sentence M0 corpus: recall 1.000 (26 of 26), precision 0.963 (26 of 27). The one false
+    positive is "The job queue was cleared before the replay.": the "cleared" rule has no context.
+  - Every guard is load-bearing: removing any one of them drops recall below 1.0. Every registered rewrite scans
+    clean.
+  - The guards and the corpus were written by the same agent, so the scores are not independent evidence.
+  - Still to do: the CLI, MCP and verifier legs of GATE-CORE-03, and the gate e2e scripts.
 
 ## Closed workstreams
 

@@ -128,7 +128,11 @@ impl Drop for Checkout {
     }
 }
 
-/// Clone the committed `HEAD` of `root` into a fresh temporary directory.
+/// Clone the committed `HEAD` of `root` into a fresh directory under `root/target/check-agents-md/`.
+///
+/// The clone stays inside the repository so that rch, which refuses projects outside its canonical root, still
+/// admits the commands run in it; a system temp directory such as macOS's `/var/folders` is outside that root.
+/// `target/` is git-ignored and is skipped by the allowlist walk as a build-output directory.
 pub fn clean_checkout(root: &Path) -> Result<Checkout, Failure> {
     let git = |args: &[&str], cwd: &Path| {
         Command::new("git")
@@ -150,10 +154,10 @@ pub fn clean_checkout(root: &Path) -> Result<Checkout, Failure> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!(
-        "fwaste-check-agents-md-{}-{nanos}",
-        std::process::id()
-    ));
+    let parent = root.join("target").join("check-agents-md");
+    std::fs::create_dir_all(&parent)
+        .map_err(|e| Failure::Missing(format!("{}: {e}", parent.display())))?;
+    let dir = parent.join(format!("{}-{nanos}", std::process::id()));
     let co = Checkout { dir, revision };
     let src = root.to_string_lossy().to_string();
     let dst = co.dir.to_string_lossy().to_string();
@@ -324,12 +328,16 @@ mod tests {
             .into_iter()
             .map(|c| c.command)
             .collect();
-        for want in ["cargo fmt --all --check", "cargo xtask check-allowlist"] {
-            assert!(
-                cmds.iter().any(|c| c == want),
-                "AGENTS.md no longer checks {want:?}: {cmds:?}"
-            );
-        }
+        assert!(
+            cmds.iter().any(|c| c == "cargo fmt --all --check"),
+            "AGENTS.md no longer checks formatting: {cmds:?}"
+        );
+        // rch cannot intercept a cargo alias, so a `cargo xtask` line would build on the host. The allowlist check
+        // runs inside `cargo test --workspace` (xtask's gate_scope_01 checks the repository itself).
+        assert!(
+            !cmds.iter().any(|c| c.starts_with("cargo xtask")),
+            "a checked `cargo xtask` command builds on the host: {cmds:?}"
+        );
         assert!(
             cmds.iter()
                 .any(|c| c.starts_with("cargo clippy") && c.ends_with("-D warnings")),
