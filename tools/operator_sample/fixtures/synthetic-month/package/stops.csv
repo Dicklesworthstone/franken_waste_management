@@ -1,0 +1,5 @@
+id,event_at,known_at,route_day_id,truck_id,stop_sequence,account_id
+S1,2026-11-10T08:00:00Z,2026-11-10T08:01:00Z,route-1-20261110,truck-1,1,account-1
+S2,2026-11-10T09:00:00Z,2026-11-10T09:01:00Z,route-1-20261110,truck-1,2,account-2
+S3,2026-11-10T11:00:00Z,2026-11-10T11:01:00Z,route-1-20261110,truck-1,3,account-3
+S4,2026-11-11T10:00:00Z,2026-11-11T10:01:00Z,route-2-20261111,truck-2,1,account-4

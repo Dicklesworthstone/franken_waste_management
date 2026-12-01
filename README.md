@@ -29,6 +29,10 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >
 >   GATE-LEDGER-01's Rust and JavaScript legs pass, including a 10⁶-entry journal that replays bitwise. The MCP and
 >   verifier legs wait for BD-030 and BD-021.
+> - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
+>   correction-aware ticket and invoice totals plus an honest many-to-many `JoinReport`. Run the synthetic
+>   example in [`docs/field/operator-sample-contract.md`](docs/field/operator-sample-contract.md). This owner
+>   tool prepares the April sample work; production ingestion and the real-operator checkpoints remain open.
 >
 > Agents start from [`AGENTS.md`](AGENTS.md) and `br ready`.
 

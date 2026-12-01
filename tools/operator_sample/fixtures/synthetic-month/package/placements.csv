@@ -1,0 +1,4 @@
+id,event_at,known_at,ticket_id,cell_id,zone_id,lift_id,mass
+P1,2026-11-10T10:20:00Z,2026-11-10T10:30:00Z,T1,cell-1,zone-1,lift-1,6
+P2,2026-11-10T10:25:00Z,2026-11-10T10:30:00Z,T1,cell-1,zone-2,lift-1,4
+P3,2026-11-10T12:20:00Z,2026-11-10T12:30:00Z,T2,cell-1,zone-1,lift-2,20

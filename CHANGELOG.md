@@ -183,6 +183,31 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
 
 ## Implementation begins (2026-12-01)
 
+### Operator sample preflight (BD-135 / BD-136, in progress)
+
+The April operator-data request now has an executable contract in
+[`tools/operator_sample/`](tools/operator_sample/), documented in
+[`docs/field/operator-sample-contract.md`](docs/field/operator-sample-contract.md):
+
+- `verify` checks a separate owner-reviewed authorization before opening CSV exports. The grant is bound to
+  the tenant, sample and exact manifest; write scopes, expired grants and cross-tenant use refuse. File hashes,
+  declared row counts, explicit mappings and bounded local paths are checked against the bytes actually read.
+- `inspect` projects source revision chains at an explicit knowledge cutoff. Duplicate redelivery, corrections,
+  voids, future evidence, supporting records and conflicting histories have separate row dispositions.
+- Ticket mass uses exact micrograms and preserves signed gross-minus-tare-minus-net residuals. Invoice lines use
+  exact signed decimal amounts separated by currency, price basis and line kind. Neither amount is summed over
+  joined rows. Source controls reconcile against the selected primary population; they do not prove a census.
+- `JoinReport` distinguishes direct, attested and inferred evidence, unmatched records, orphan edges and degree
+  distributions at each endpoint. Observed many-to-many membership never manufactures per-account mass.
+- A fully synthetic CSV package and adversarial loader, analysis and subprocess tests exercise the actual CLI.
+  Tests run with `timeout -k 10 300 python3 -m unittest discover -s tools/operator_sample -p 'test_*.py' -v`.
+
+The tool is a Python standard-library owner utility, like the public-data capture tooling. It writes no source
+data, has no source-system credentials and emits tenant-private JSON on stdout. It does not implement the
+production Rust ingest workspace, authenticate a consent signature, create a verification bundle or close
+GATE-FIELD-02. The operator sample, dated signoffs and production integration are still required.
+
+
 The first beads moved from plan to work: the day-1 capture of at-risk public data, the upstream ask set for
 franken_accounting, and the workspace with its first checks.
 

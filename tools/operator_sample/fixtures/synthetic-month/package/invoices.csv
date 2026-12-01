@@ -1,0 +1,5 @@
+id,event_at,known_at,account_id,invoice_id,line_kind,amount
+I1,2026-11-30T12:00:00Z,2026-11-30T12:01:00Z,account-1,INV1,base,100.00
+I2,2026-11-30T12:00:00Z,2026-11-30T12:01:00Z,account-3,INV2,base,50.00
+I3,2026-11-30T13:00:00Z,2026-11-30T13:01:00Z,account-1,INV1,credit,-10.00
+I4,2026-11-30T14:00:00Z,2026-11-30T14:01:00Z,account-4,INV3,service,25.00

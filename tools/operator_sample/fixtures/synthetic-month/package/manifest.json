@@ -1,0 +1,182 @@
+{
+  "as_known_at": "2026-12-01T00:00:00Z",
+  "controls": [
+    {
+      "amount": "35",
+      "basis": "AsReceived",
+      "dataset_id": "tickets",
+      "kind": "net_mass",
+      "movement": "inbound",
+      "unit": "st"
+    },
+    {
+      "amount": "165.00",
+      "basis": "nominal",
+      "dataset_id": "invoices",
+      "kind": "invoice_amount",
+      "price_basis": "Contracted",
+      "unit": "USD"
+    }
+  ],
+  "extracted_at": "2026-12-01T00:00:00Z",
+  "files": [
+    {
+      "columns": {
+        "event_at": "weigh_time",
+        "gross": "gross",
+        "id": "ticket_no",
+        "known_at": "recorded_at",
+        "net": "net",
+        "revision": "version",
+        "status": "state",
+        "supersedes": "prior_version",
+        "tare": "tare"
+      },
+      "dataset_id": "tickets",
+      "defaults": {
+        "lane_id": "lane-1",
+        "mass_basis": "AsReceived",
+        "movement": "inbound",
+        "resolution": "0.001",
+        "scale_class": "CertifiedStatic",
+        "site_id": "site-1",
+        "tare_source": "weighed",
+        "unit": "st"
+      },
+      "kind": "tickets",
+      "path": "tickets.csv",
+      "rows": 7,
+      "sha256": "3550682d25fa2cd144c5e62707c04f78fea8b157db36c1856bcc623d89573841",
+      "source_system": "synthetic-tickets",
+      "value_maps": {
+        "status": {
+          "POSTED": "active",
+          "VOID": "void"
+        }
+      }
+    },
+    {
+      "columns": {
+        "account_id": "account_id",
+        "event_at": "event_at",
+        "id": "id",
+        "known_at": "known_at",
+        "route_day_id": "route_day_id",
+        "stop_sequence": "stop_sequence",
+        "truck_id": "truck_id"
+      },
+      "dataset_id": "stops",
+      "defaults": {
+        "planned_or_actual": "actual",
+        "revision": "v1",
+        "service_kind": "Lift",
+        "service_quantity": "1",
+        "service_unit": "lift",
+        "status": "active"
+      },
+      "kind": "stops",
+      "path": "stops.csv",
+      "rows": 4,
+      "sha256": "23a8acf56e2a7a62eefc0d3f3df1ddf651786a891780dbb15d01a0f32fc92469",
+      "source_system": "synthetic-stops"
+    },
+    {
+      "columns": {
+        "account_id": "account_id",
+        "amount": "amount",
+        "event_at": "event_at",
+        "id": "id",
+        "invoice_id": "invoice_id",
+        "known_at": "known_at",
+        "line_kind": "line_kind"
+      },
+      "dataset_id": "invoices",
+      "defaults": {
+        "currency": "USD",
+        "price_basis": "Contracted",
+        "revision": "v1",
+        "service_end": "2026-12-01T00:00:00Z",
+        "service_start": "2026-11-01T00:00:00Z",
+        "status": "active"
+      },
+      "kind": "invoices",
+      "path": "invoices.csv",
+      "rows": 4,
+      "sha256": "0b37e23384e8105b939a0b2105db7076b869911577d7a23454857e3ea2a0624c",
+      "source_system": "synthetic-invoices"
+    },
+    {
+      "columns": {
+        "cell_id": "cell_id",
+        "event_at": "event_at",
+        "id": "id",
+        "known_at": "known_at",
+        "lift_id": "lift_id",
+        "mass": "mass",
+        "ticket_id": "ticket_id",
+        "zone_id": "zone_id"
+      },
+      "dataset_id": "placements",
+      "defaults": {
+        "mass_basis": "AsReceived",
+        "measurement_kind": "measured",
+        "resolution": "0.001",
+        "revision": "v1",
+        "role": "Waste",
+        "status": "active",
+        "unit": "st"
+      },
+      "kind": "placements",
+      "path": "placements.csv",
+      "rows": 3,
+      "sha256": "e82ad7a5f6ef5a148abd7aa4ba670f71bfd2060d1c7620569d00697abf03f621",
+      "source_system": "synthetic-placements"
+    },
+    {
+      "columns": {
+        "candidate_set": "candidate_set",
+        "evidence_ref": "evidence_ref",
+        "id": "id",
+        "known_at": "known_at",
+        "left_dataset": "left_dataset",
+        "left_id": "left_id",
+        "method": "method",
+        "relation_kind": "relation_kind",
+        "right_dataset": "right_dataset",
+        "right_id": "right_id"
+      },
+      "dataset_id": "links",
+      "kind": "links",
+      "path": "links.csv",
+      "rows": 13,
+      "sha256": "12f076c54a0b3839f1e4364f86db1051e8a1cd37664e9ce3f3904b7f85638f3a",
+      "source_system": "synthetic-links"
+    }
+  ],
+  "format": "fwaste-operator-sample-v1",
+  "joins": [
+    {
+      "id": "stop_ticket",
+      "kind": "stop_ticket",
+      "left_dataset": "stops",
+      "right_dataset": "tickets"
+    },
+    {
+      "id": "service_invoice",
+      "kind": "service_invoice",
+      "left_dataset": "stops",
+      "right_dataset": "invoices"
+    },
+    {
+      "id": "ticket_placement",
+      "kind": "ticket_placement",
+      "left_dataset": "tickets",
+      "right_dataset": "placements"
+    }
+  ],
+  "period_end": "2026-12-01T00:00:00Z",
+  "period_start": "2026-11-01T00:00:00Z",
+  "provenance": "synthetic",
+  "sample_id": "synthetic-month-2026-11",
+  "tenant_id": "synthetic-tenant"
+}
