@@ -5,7 +5,7 @@ why it changed and where the evidence lives.
 
 ## Scope and method
 
-- **Scope window:** from the owner's deep-research prompt (2026-11-25) to bead review round 4, the first change after the first public commit (2026-11-30).
+- **Scope window:** from the owner's deep-research prompt (2026-11-25) to the start of implementation (2026-12-01).
 - **Sources, in order of trust:**
   1. the plan's own change log and method table, plan §0.2 and §0.5
      ([`COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md`](COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md));
@@ -24,6 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture tooling, the BD-152 ask set filed upstream, the workspace and its first checks |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -179,6 +180,34 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Scorer fixtures name only the exploits and oracles a bead carries.
   - The work-package home-section fallback no longer pulls §13 ledger text into BD-026 and BD-155.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
+
+## Implementation begins (2026-12-01)
+
+The first beads moved from plan to work: the day-1 capture of at-risk public data, the upstream ask set for
+franken_accounting, and the workspace with its first checks.
+
+**Delivered capability**
+- **BD-000 day-1 capture tooling** ([`tools/week1_capture/`](tools/week1_capture/); bead
+  [fw-94u.1](.beads/issues.jsonl)).
+  - `inventory.toml` lists every GATE-DATA-01 source family in ADR-DATA-06's order, with the probed endpoints, the
+    row counts the plan states, each family's at-risk reason and its alternate. It was committed before the
+    capture ran
+    ([`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0)).
+  - `capture.py` fetches each family with `wget --warc` and logs one ADR-VER-04 line per step. Envirofacts tables
+    are paged at 10,000 rows from their captured COUNT; ArcGIS layers are paged by object id.
+  - `report.py` verifies from the WARC bytes alone, never re-fetching. Per table it compares the server's count,
+    the rows received and the distinct rows, and it rechecks the plan's stated counts against the captured rows.
+    A missing or empty response is a failed fetch, never zero rows (INV-TWIN-8).
+  - `finalize.sh` writes the evidence bundle and anchors its manifest with two RFC 3161 timestamp authorities
+    (only the digest leaves the machine).
+  - `tests/e2e/gate-data-01/bd-000.sh` verifies the bundle offline and plants three negatives: a tampered log, a
+    missing file and a tampered manifest.
+- **BD-152 upstream ask set filed.** UA-FA-WM-01..18 went to franken_accounting as one issue,
+  [franken_accounting#19](https://github.com/Dicklesworthstone/franken_accounting/issues/19). It is
+  cross-referenced to franken_mining's FD-FA-nn, franken_aggregates' UA-FA-n and UA-AGG-n, and existing FA issues
+  #5, #8, #9, #10 and #12. Neither sibling had filed its asks. The filing record is
+  [`docs/upstream/franken_accounting_UA-FA-WM.md`](docs/upstream/franken_accounting_UA-FA-WM.md). The bead stays
+  open until `fwaste-gaterun` can run the registered filing check (ADR-VER-05).
 
 ## Closed workstreams
 
