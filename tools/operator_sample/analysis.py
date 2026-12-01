@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 import re
 
-from contract import ContractError, Dataset, Package, parse_time
+from contract import ContractError, Dataset, HISTORY_FORMATS, Package, parse_time
 
 
 MASS_UG = {"lb": 453_592_370, "kg": 1_000_000_000,
@@ -113,6 +113,11 @@ def _project(dataset: Dataset, manifest: dict, issues: Issues, *,
     dispositions = [""] * len(dataset.rows)
     cut = parse_time(manifest["as_known_at"])
     start, end = parse_time(manifest["period_start"]), parse_time(manifest["period_end"])
+    billing_window = (manifest.get("billing_invoice_window")
+                      if manifest["format"] == "fwaste-operator-sample-v4"
+                      and dataset.spec["kind"] == "invoices" else None)
+    posting_start = parse_time(billing_window["posting_start"]) if billing_window else None
+    posting_end = parse_time(billing_window["posting_end"]) if billing_window else None
     groups: dict[str, list[tuple[int, dict, object, object]]] = defaultdict(list)
     blocked: set[str] = set()
     for position, row in enumerate(dataset.rows):
@@ -197,7 +202,13 @@ def _project(dataset: Dataset, manifest: dict, issues: Issues, *,
             dispositions[position] = "supporting"
             active[identifier] = row
         elif not link_history and not start <= event < end:
-            dispositions[position] = "out_of_scope"
+            if billing_window and posting_start <= event < posting_end:
+                # Retain the source occurrence for explicit billing joins while
+                # keeping posting-month totals and source controls unchanged.
+                dispositions[position] = "supporting"
+                active[identifier] = row
+            else:
+                dispositions[position] = "out_of_scope"
         else:
             dispositions[position] = "active"
             active[identifier] = row
@@ -292,6 +303,18 @@ def _ticket_totals(projections: dict[str, Projected], issues: Issues):
     return totals, quality, native, incomplete, observations
 
 
+def _exact_invoice_amount(row: dict) -> int:
+    """Qualify one signed native line and return exact i128 microcurrency."""
+    amount = _number(row.get("amount", ""))
+    micro = amount * 1_000_000
+    if (not re.fullmatch(r"[A-Z]{3}", row.get("currency", ""))
+            or row.get("price_basis") not in PRICE_BASES or row.get("line_kind") not in LINE_KINDS
+            or micro.denominator != 1 or abs(micro) > I128_MAX
+            or (row["line_kind"] in {"credit", "refund"} and amount > 0)):
+        raise ValueError("invalid invoice")
+    return int(micro)
+
+
 def _invoice_totals(projections: dict[str, Projected], issues: Issues):
     quality = dict.fromkeys(("active", "admitted", "quarantined"), 0)
     groups: dict[tuple, list] = defaultdict(lambda: [Fraction(0), 0])
@@ -305,13 +328,8 @@ def _invoice_totals(projections: dict[str, Projected], issues: Issues):
             row = projection.active[identifier]
             quality["active"] += 1
             try:
-                amount = _number(row.get("amount", ""))
-                micro = amount * 1_000_000
-                if (not re.fullmatch(r"[A-Z]{3}", row.get("currency", ""))
-                        or row.get("price_basis") not in PRICE_BASES or row.get("line_kind") not in LINE_KINDS
-                        or micro.denominator != 1 or abs(micro) > I128_MAX
-                        or (row["line_kind"] in {"credit", "refund"} and amount > 0)):
-                    raise ValueError("invalid invoice")
+                micro = _exact_invoice_amount(row)
+                amount = Fraction(micro, 1_000_000)
             except ValueError:
                 quality["quarantined"] += 1
                 incomplete.add(dataset_id)
@@ -334,7 +352,7 @@ def _invoice_totals(projections: dict[str, Projected], issues: Issues):
 
 def _relationship_rows(dataset: Dataset, manifest: dict, issues: Issues, count_edge):
     """Return only current visible link observations for endpoint validation."""
-    if manifest["format"] in {"fwaste-operator-sample-v2", "fwaste-operator-sample-v3"}:
+    if manifest["format"] in HISTORY_FORMATS:
         projection = _project(dataset, manifest, issues, link_history=True)
         for row, disposition in zip(dataset.rows, projection.dispositions):
             if disposition == "future":
@@ -532,13 +550,14 @@ def analyze_package(package: Package) -> dict:
     from billing import analyze_billing
 
     billing_comparison = analyze_billing(package, projections, relation_graphs,
-                                         invoice_amounts, _number, _decimal_text, issues)
+                                         invoice_amounts, _number, _decimal_text, issues,
+                                         _exact_invoice_amount)
     controls, completeness = _controls(package, projections, mass_native, invoice_native,
                                        mass_incomplete | invoice_incomplete, issues)
     summaries = [projection.summary for projection in projections.values()] + link_summaries
     manifest = package.manifest
     return {
-        "format": "fwaste-operator-sample-report-v1", "tool_version": "0.5.0",
+        "format": "fwaste-operator-sample-report-v1", "tool_version": "0.6.0",
         "sample_format": manifest["format"],
         **{key: manifest[key] for key in ("sample_id", "tenant_id", "provenance",
                                          "as_known_at", "period_start", "period_end")},

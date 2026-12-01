@@ -33,6 +33,12 @@ MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_AUTHORIZATION_BYTES = 64 * 1024
 MAX_CONTROLS = 4096
 MAX_VALUE_MAP_ENTRIES = 4096
+SAMPLE_FORMATS = (
+    "fwaste-operator-sample-v1", "fwaste-operator-sample-v2",
+    "fwaste-operator-sample-v3", "fwaste-operator-sample-v4",
+)
+HISTORY_FORMATS = SAMPLE_FORMATS[1:]
+CLAUSE_FORMATS = SAMPLE_FORMATS[2:]
 
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -321,10 +327,9 @@ def _check_authorization(grant: dict[str, Any], manifest: dict[str, Any], digest
 def _validate_manifest(manifest: dict[str, Any], now: datetime) -> None:
     _shape(manifest, {"format", "sample_id", "tenant_id", "provenance", "period_start",
                      "period_end", "as_known_at", "extracted_at", "files"},
-           {"joins", "controls"}, "manifest")
+           {"joins", "controls", "billing_invoice_window"}, "manifest")
     profile = manifest["format"]
-    if profile not in ("fwaste-operator-sample-v1", "fwaste-operator-sample-v2",
-                       "fwaste-operator-sample-v3"):
+    if profile not in SAMPLE_FORMATS:
         _refuse("unsupported_format", "The sample format is unsupported.")
     if not _is_token(manifest["sample_id"]) or not _is_token(manifest["tenant_id"]):
         _refuse("invalid_scope", "The sample needs bounded sample and tenant identifiers.")
@@ -334,6 +339,16 @@ def _validate_manifest(manifest: dict[str, Any], now: datetime) -> None:
                                     ("period_start", "period_end", "as_known_at", "extracted_at"))
     if start >= end or cutoff > extracted or extracted > now:
         _refuse("invalid_time_window", "The sample period or extraction/evidence time ordering is invalid.")
+    if "billing_invoice_window" in manifest:
+        if profile != "fwaste-operator-sample-v4":
+            _refuse("unsupported_billing_window", "A billing invoice window requires sample format v4.")
+        window = manifest["billing_invoice_window"]
+        _shape(window, {"posting_start", "posting_end"}, set(), "billing invoice window")
+        posting_start, posting_end = (parse_time(window[key])
+                                      for key in ("posting_start", "posting_end"))
+        if not posting_start <= start < end <= posting_end <= cutoff:
+            _refuse("invalid_billing_window",
+                    "The billing posting window must include the full sample period and end no later than the knowledge cut.")
     files = manifest["files"]
     if not isinstance(files, list) or not 1 <= len(files) <= MAX_FILES:
         _refuse("file_limit", "A sample must contain between one and 256 declared files.")
@@ -348,7 +363,7 @@ def _validate_manifest(manifest: dict[str, Any], now: datetime) -> None:
             _refuse("invalid_dataset_id", "Datasets and source systems need bounded namespace identifiers.")
         kind = spec["kind"]
         if (not isinstance(kind, str) or kind not in _FIELDS
-                or (kind == "clauses" and profile != "fwaste-operator-sample-v3")):
+                or (kind == "clauses" and profile not in CLAUSE_FORMATS)):
             _refuse("unsupported_kind", "An export kind is unsupported.")
         _relative_parts(spec["path"])
         if spec["dataset_id"] in datasets or spec["path"] in paths:
@@ -373,11 +388,10 @@ def _validate_manifest(manifest: dict[str, Any], now: datetime) -> None:
         required = _LINK_REQUIRED if kind == "links" else _ENTITY_REQUIRED
         if kind == "clauses":
             required = _CLAUSE_REQUIRED
-        elif kind == "stops" and profile == "fwaste-operator-sample-v3":
+        elif kind == "stops" and profile in CLAUSE_FORMATS:
             fields = fields | {"agreement_id"}
-        elif kind == "links" and profile in ("fwaste-operator-sample-v2",
-                                            "fwaste-operator-sample-v3"):
-            # V1 links are immutable observations. A V2 or V3 declaration explicitly
+        elif kind == "links" and profile in HISTORY_FORMATS:
+            # V1 links are immutable observations. A later format explicitly
             # opts every link dataset into source revision and retraction history.
             fields = fields | _LINK_HISTORY_FIELDS
             required = required | _LINK_HISTORY_REQUIRED

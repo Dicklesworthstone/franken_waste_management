@@ -1,0 +1,6 @@
+id,account_id,agreement_id,service_quantity
+S-under-1,account-under,agreement-under,2
+S-under-2,account-under,agreement-under,1
+S-over,account-over,agreement-over,2
+S-disputed,account-disputed,agreement-disputed,4
+S-no-invoice,account-no-invoice,agreement-no-invoice,2

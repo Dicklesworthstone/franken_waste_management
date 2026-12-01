@@ -2,7 +2,7 @@
 """Read-only operator sample preflight; every command emits one JSON object.
 
 Run with ``python3 -I`` so the caller's working directory and Python environment
-cannot replace imports. This script adds only its own trusted code directory.
+cannot replace imports. Evaluator modules load directly from trusted source.
 No output file, bytecode cache, sample correction or operator-side effect is
 created. Shell redirection, when desired, is an explicit caller action.
 """
@@ -14,13 +14,77 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+import hashlib
+from importlib.machinery import SourceFileLoader
+from importlib.util import spec_from_file_location
 import json
+import os
 from pathlib import Path
+import stat
 from typing import Any
 
 
 CODE_DIRECTORY = Path(__file__).resolve().parent
-sys.path.insert(0, str(CODE_DIRECTORY))
+TRUSTED_MODULES = frozenset({"analysis", "billing", "contract", "evidence", "placement", "replay"})
+
+
+class _SourceOnlyLoader(SourceFileLoader):
+    """Execute exactly the source bytes bound by the semantic manifest.
+
+    dont_write_bytecode alone still permits reading stale timestamp-valid .pyc
+    files. Bypass cache reads as well, and retain the digest of compiled bytes
+    so a later fingerprint cannot silently describe a different source file.
+    """
+
+    def get_code(self, fullname):
+        # Contract helpers are not available before contract.py itself loads.
+        # Walk its fixed absolute path without following any symlink, and open
+        # nonblocking so a replaced source FIFO cannot hang before a refusal.
+        path = Path(self.path)
+        close_exec = getattr(os, "O_CLOEXEC", 0)
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | close_exec
+        directory = os.open(path.anchor, directory_flags)
+        leaf = None
+        try:
+            for part in path.parts[1:-1]:
+                child = os.open(part, directory_flags, dir_fd=directory)
+                os.close(directory)
+                directory = child
+            leaf = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | close_exec,
+                           dir_fd=directory)
+            info = os.fstat(leaf)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+                raise ImportError("The trusted evaluator source is not a bounded regular file.")
+            remaining = 1024 * 1024 + 1
+            chunks = []
+            while remaining:
+                chunk = os.read(leaf, min(remaining, 64 * 1024))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            raw = b"".join(chunks)
+            if len(raw) > 1024 * 1024:
+                raise ImportError("The trusted evaluator source exceeds its supported size.")
+        finally:
+            if leaf is not None:
+                os.close(leaf)
+            os.close(directory)
+        self.loaded_source_sha256 = hashlib.sha256(raw).hexdigest()
+        return self.source_to_code(raw, self.path, _optimize=0)
+
+
+class _SourceOnlyFinder:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname not in TRUSTED_MODULES:
+            return None
+        location = str(CODE_DIRECTORY / (fullname + ".py"))
+        return spec_from_file_location(fullname, location, loader=_SourceOnlyLoader(fullname, location))
+
+
+# Resolve only the fixed local evaluator names here. Do not add their directory
+# to the general import path, where extra files could shadow standard modules.
+sys.meta_path.insert(0, _SourceOnlyFinder())
 
 FORMAT = "fwaste-operator-sample-preflight-v1"
 MAX_OUTPUT_BYTES = 64 * 1024 * 1024

@@ -1,0 +1,7 @@
+id,account_id,agreement_id,invoice_id,line_kind,amount,event_at,known_at
+I-under,account-under,agreement-under,INV-under,service,40,2026-12-01T01:00:00Z,2026-12-01T01:01:00Z
+I-over,account-over,agreement-over,INV-over,service,70,2026-11-30T12:00:00Z,2026-11-30T12:01:00Z
+I-credit,account-over,agreement-over,INV-over,credit,-10,2026-12-01T01:10:00Z,2026-12-01T01:11:00Z
+I-refund,account-over,agreement-over,INV-over,refund,-5,2026-12-01T01:20:00Z,2026-12-01T01:21:00Z
+I-disputed,account-disputed,agreement-disputed,INV-disputed,service,120,2026-11-30T12:00:00Z,2026-11-30T12:01:00Z
+I-no-service,account-no-service,agreement-no-service,INV-no-service,service,8,2026-11-30T12:00:00Z,2026-11-30T12:01:00Z

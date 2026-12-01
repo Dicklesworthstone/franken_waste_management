@@ -183,6 +183,42 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
 
 ## Implementation begins (2026-12-01)
 
+### Later billing postings, global placement components and source-bound execution (BD-064 / BD-070 / BD-136)
+
+The v4 operator sample profile adds an explicit invoice posting window for the
+fixed-charge screen. An authoritative invoice or credit posted after the service
+month can contribute to that service cohort without changing native posting-month
+invoice totals or controls. The window must contain the entire native month and
+end by the knowledge cut; known applicable unassigned or excluded adjustments
+withhold candidates. Source-marked support copies remain reference-only, while
+authoritative late postings are retained with a supporting projection disposition.
+The new synthetic CLI fixture reconciles a $198 native control and $25 in later
+signed observations, preserving $20 customer-direction and $15 operator-direction
+contrasts with disputes and missing evidence still explicit.
+
+Placement comparisons now use one global namespaced graph across declared source
+pairs. Previously a shared 10-short-ton placement could falsely agree separately
+with two independent 10-short-ton ticket sources. It now yields one 20-to-10
+component. Conversely, one 10-short-ton ticket split across two 5-short-ton
+placement sources balances once. The v2 placement subreport holds canonical
+numeric components at its top level; per-join reports retain topology only.
+Cross-source ambiguity and invalid evidence remain blockers, and component
+overflow produces an explicit null result.
+
+The CLI now compiles its fixed evaluator modules directly from bounded regular
+source files, refusing symlinks and nonregular sources without blocking. It ignores
+timestamp-valid bytecode caches and compares compiled-source digests with the
+evidence fingerprints. A reproduced stale-cache case previously changed a result
+while replay falsely reported matching source semantics; the regression now uses
+real subprocesses and poisoned caches for every imported evaluator module.
+
+Independent regression tests and multiple fresh-eyes reviews cover source overlap,
+late adjustments, knowledge cuts, unchanged native controls, global graph counts,
+exact arithmetic, hostile source paths and full saved-report replay. The inspector
+version is 0.6.0. The full operator-sample suite passes all 307 tests, and
+`git diff --check` passes. These owner-side capabilities do not close production gates,
+authenticate operator consent, establish physical conservation or claim cash/lift.
+
 ### Portable sample evidence and computational replay (BD-136, in progress)
 
 Every successful sample inspection now binds its full report, exact source

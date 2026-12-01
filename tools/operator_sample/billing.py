@@ -64,7 +64,26 @@ def _scope_token(value):
     return value if isinstance(value, str) and value.strip() else None
 
 
-def _unassigned_scopes(package, projections, source_rows, clause_rows, graph):
+def _posting_window(package):
+    declaration = package.manifest.get("billing_invoice_window")
+    if package.manifest["format"] != "fwaste-operator-sample-v4" or declaration is None:
+        return None
+    return parse_time(declaration["posting_start"]), parse_time(declaration["posting_end"])
+
+
+def _posting_instant(row):
+    try:
+        return parse_time(row.get("event_at", ""))
+    except ContractError:
+        return None
+
+
+def _inside_posting_window(row, window, cut):
+    event = _posting_instant(row)
+    return event is not None and window[0] <= event < window[1] and event <= cut
+
+
+def _unassigned_scopes(package, projections, source_rows, clause_rows, graph, window):
     """Index omissions without turning account resemblance into an assignment.
 
     Missing scope labels are wildcards only for this negative completeness
@@ -74,6 +93,7 @@ def _unassigned_scopes(package, projections, source_rows, clause_rows, graph):
     invoices = set()
     period_start = parse_time(package.manifest["period_start"])
     period_end = parse_time(package.manifest["period_end"])
+    cut = parse_time(package.manifest["as_known_at"])
 
     def assigned_to_compatible_scope(key, row, kind):
         assignments = graph["by_source"].get(key, ())
@@ -91,6 +111,8 @@ def _unassigned_scopes(package, projections, source_rows, clause_rows, graph):
                     return False
                 return (parse_time(clause["event_at"]) <= parse_time(row["event_at"])
                         < parse_time(clause.get("effective_to", "")))
+            if window is not None and not _inside_posting_window(row, window, cut):
+                return False
             return (row.get("line_kind") in {clause.get("line_kind"), "credit", "refund"}
                     and parse_time(row.get("service_start", "")) == period_start
                     and parse_time(row.get("service_end", "")) == period_end)
@@ -124,7 +146,18 @@ def _unassigned_scopes(package, projections, source_rows, clause_rows, graph):
     for key, row in source_rows.items():
         projection = projections[key[0]]
         kind = projection.dataset.spec["kind"]
-        if key[1] in projection.primary and not assigned_to_compatible_scope(key, row, kind):
+        eligible_for_omission = key[1] in projection.primary
+        if kind == "invoices" and window is not None:
+            # A source-marked support row may be an overlapping reference copy.
+            # Its exclusion is distinct from a primary late posting retained
+            # with a supporting projection disposition.
+            if row.get("scope_role") == "support":
+                continue
+            # Even a known same-cohort line outside the chosen posting window
+            # can invalidate a candidate; it cannot be silently discarded.
+            event = _posting_instant(row)
+            eligible_for_omission = event is None or event <= cut
+        if eligible_for_omission and not assigned_to_compatible_scope(key, row, kind):
             index_row(kind, row)
     # Conflicted or malformed visible histories must not disappear from the
     # completeness boundary merely because they supplied no active occurrence.
@@ -134,6 +167,15 @@ def _unassigned_scopes(package, projections, source_rows, clause_rows, graph):
         if kind not in {"stops", "invoices"}:
             continue
         for row, disposition in zip(projection.dataset.rows, projection.dispositions):
+            if kind == "invoices" and window is not None:
+                if disposition not in {"quarantined", "out_of_scope"}:
+                    continue
+                if row.get("scope_role") == "support":
+                    continue
+                event = _posting_instant(row)
+                if event is None or event <= cut:
+                    index_row(kind, row)
+                continue
             if disposition != "quarantined" or row.get("scope_role") == "support":
                 continue
             try:
@@ -317,13 +359,32 @@ def _service_amount(key, row, clause, terms, package, projections, graph, number
     return amount, blockers
 
 
-def _invoice_amount(key, row, clause, package, projections, graph, invoice_amounts, issues):
+def _invoice_amount(key, row, clause, package, projections, graph, invoice_amounts,
+                    issues, window, invoice_amount):
     blockers = set()
-    if key[1] not in projections[key[0]].primary:
+    primary = key[1] in projections[key[0]].primary
+    source_primary = row.get("scope_role") in {None, "", "primary"}
+    if not source_primary or (window is None and not primary):
         blockers.add("supporting_invoice")
+    if window is not None:
+        event = _posting_instant(row)
+        if event is None:
+            blockers.add("invalid_invoice_posting_time")
+        else:
+            if not window[0] <= event < window[1]:
+                blockers.add("invoice_outside_posting_window")
+            if event > parse_time(package.manifest["as_known_at"]):
+                blockers.add("invoice_after_knowledge_cut")
     if key in graph["multiply_assigned"]:
         blockers.add("multiple_clause_assignments")
-    if key not in invoice_amounts:
+    amount = invoice_amounts.get(key)
+    if source_primary and not primary and window is not None and _inside_posting_window(
+            row, window, parse_time(package.manifest["as_known_at"])):
+        try:
+            amount = invoice_amount(row)
+        except ValueError:
+            amount = None
+    if amount is None:
         blockers.add("invalid_invoice_amount")
     for field in ("account_id", "agreement_id", "currency", "price_basis"):
         if not row.get(field) or row.get(field) != clause.get(field):
@@ -338,18 +399,22 @@ def _invoice_amount(key, row, clause, package, projections, graph, invoice_amoun
         blockers.add("invalid_invoice_service_period")
     for reason in sorted(blockers):
         _issue(issues, row, reason,
-               "An invoice comparison needs a primary signed line for the same account, agreement, clause and service period.")
-    return (invoice_amounts[key] if not blockers else None), blockers
+               "An invoice comparison needs an eligible signed line for the same account, agreement, clause and service period.")
+    return (amount if not blockers else None), blockers
 
 
 def _case(key, row, linked, package, projections, source_rows, graph,
-          invoice_amounts, number, decimal_text, issues, unassigned):
+          invoice_amounts, number, decimal_text, issues, unassigned, window, invoice_amount):
     terms = _clause(row, number, issues)
     blockers = set(terms["blockers"])
     if parse_time(package.manifest["period_end"]) > parse_time(package.manifest["as_known_at"]):
         blockers.add("billing_period_not_closed")
     service_keys = {value for value in linked if projections[value[0]].dataset.spec["kind"] == "stops"}
     invoice_keys = linked - service_keys
+    native_invoice_keys = {value for value in invoice_keys if value[1] in projections[value[0]].primary}
+    period_end = parse_time(package.manifest["period_end"])
+    late_invoice_keys = {value for value in invoice_keys
+                         if (event := _posting_instant(source_rows[value])) is not None and event >= period_end}
     if not service_keys:
         blockers.add("missing_service_evidence")
     if not invoice_keys:
@@ -370,6 +435,7 @@ def _case(key, row, linked, package, projections, source_rows, graph,
     expected_values = []
     billed_values = []
     missing_services = missing_invoices = 0
+    included_supporting_invoices = included_late_invoices = 0
     for source in sorted(service_keys):
         amount, problems = _service_amount(source, source_rows[source], row, terms,
                                            package, projections, graph, number, issues)
@@ -380,12 +446,14 @@ def _case(key, row, linked, package, projections, source_rows, graph,
             expected_values.append(amount)
     for source in sorted(invoice_keys):
         amount, problems = _invoice_amount(source, source_rows[source], row, package,
-                                           projections, graph, invoice_amounts, issues)
+                                           projections, graph, invoice_amounts, issues, window, invoice_amount)
         blockers.update(problems)
         if amount is None:
             missing_invoices += 1
         else:
             billed_values.append(amount)
+            included_supporting_invoices += source not in native_invoice_keys
+            included_late_invoices += source in late_invoice_keys
 
     known_expected = sum(expected_values) if expected_values else None
     known_billed = sum(billed_values) if billed_values else None
@@ -428,6 +496,11 @@ def _case(key, row, linked, package, projections, source_rows, graph,
     return {
         "case_id": _identity(key), "clause_dataset": key[0], "clause_row": _row_number(row),
         "service_count": len(service_keys), "invoice_count": len(invoice_keys),
+        "native_primary_invoice_count": len(native_invoice_keys),
+        "supporting_invoice_count": len(invoice_keys) - len(native_invoice_keys),
+        "late_posting_invoice_count": len(late_invoice_keys),
+        "included_supporting_invoice_count": included_supporting_invoices,
+        "included_late_posting_invoice_count": included_late_invoices,
         "service_rows": _row_refs(service_keys, source_rows),
         "invoice_rows": _row_refs(invoice_keys, source_rows),
         "row_refs_truncated": len(service_keys) > MAX_ROW_REFS or len(invoice_keys) > MAX_ROW_REFS,
@@ -444,8 +517,9 @@ def _case(key, row, linked, package, projections, source_rows, graph,
 
 
 def analyze_billing(package, projections, relation_graphs, invoice_amounts,
-                    number, decimal_text, issues):
+                    number, decimal_text, issues, invoice_amount):
     """Evaluate fixed-unit source clauses without cash or entitlement claims."""
+    window = _posting_window(package)
     clause_rows = {}
     source_rows = {}
     service_keys = set()
@@ -466,7 +540,7 @@ def analyze_billing(package, projections, relation_graphs, invoice_amounts,
                     else:
                         supporting_invoices += 1
     graph = _relations(projections, relation_graphs, clause_rows, source_rows, issues)
-    unassigned = _unassigned_scopes(package, projections, source_rows, clause_rows, graph)
+    unassigned = _unassigned_scopes(package, projections, source_rows, clause_rows, graph, window)
     counts = Counter(dict.fromkeys(CASE_STATUSES, 0))
     candidate_amounts = defaultdict(int)
     candidate_counts = Counter()
@@ -475,7 +549,7 @@ def analyze_billing(package, projections, relation_graphs, invoice_amounts,
     for key, row in sorted(clause_rows.items()):
         case, difference = _case(key, row, graph["by_clause"].get(key, set()), package,
                                  projections, source_rows, graph, invoice_amounts,
-                                 number, decimal_text, issues, unassigned)
+                                 number, decimal_text, issues, unassigned, window, invoice_amount)
         counts[case["status"]] += 1
         if case["direction"] is not None:
             group = (case["currency"], case["direction"])
@@ -500,6 +574,10 @@ def analyze_billing(package, projections, relation_graphs, invoice_amounts,
         "status": "reported" if clause_rows or graph["summary"]["declarations"] else "not_requested",
         "profile": "fixed_unit", "case_count": len(clause_rows), "cases": cases,
         "cases_truncated": len(clause_rows) > len(cases),
+        "service_period": {"start": package.manifest["period_start"], "end": package.manifest["period_end"]},
+        "native_invoice_period": {"start": package.manifest["period_start"], "end": package.manifest["period_end"]},
+        "billing_invoice_window": dict(package.manifest["billing_invoice_window"]) if window is not None else None,
+        "as_known_at": package.manifest["as_known_at"],
         "status_counts": dict(counts), "candidate_totals": candidate_totals,
         "population": {
             "clauses": len(clause_rows), "services": len(service_keys), "invoices": len(invoice_keys),

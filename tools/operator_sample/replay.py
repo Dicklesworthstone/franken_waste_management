@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-from contract import ContractError, parse_time
+from contract import ContractError, SAMPLE_FORMATS, parse_time
 from evidence import canonical_bytes, derivation_report, digest, semantic_manifest
 
 
@@ -115,8 +115,7 @@ def _validate_envelope(saved):
     _closed(report, REPORT_FIELDS)
     if (report["format"] != "fwaste-operator-sample-report-v1"
             or not isinstance(report["sample_format"], str)
-            or report["sample_format"] not in {
-                "fwaste-operator-sample-v1", "fwaste-operator-sample-v2", "fwaste-operator-sample-v3"}
+            or report["sample_format"] not in SAMPLE_FORMATS
             or not _text(report["tool_version"])):
         _schema()
     _closed(report["no_claims"], NO_CLAIM_FIELDS)

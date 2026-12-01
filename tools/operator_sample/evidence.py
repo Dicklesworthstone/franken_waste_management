@@ -159,15 +159,20 @@ def semantic_manifest() -> dict[str, Any]:
     """Identify only the installed, fixed source closure; input data pick no code."""
     if sys.implementation.name != "cpython":
         _refuse("unsupported_evidence_runtime", "Sample replay currently requires the CPython runtime profile.")
+    fingerprints = []
+    for name in SOURCE_FILES:
+        fingerprint = hashlib.sha256(_read_regular_path(CODE_DIRECTORY / name, MAX_SOURCE_BYTES)).hexdigest()
+        module = sys.modules.get(name[:-3])
+        loader = getattr(getattr(module, "__spec__", None), "loader", None)
+        loaded = getattr(loader, "loaded_source_sha256", None)
+        if loaded is not None and loaded != fingerprint:
+            _refuse("evaluator_changed", "A trusted evaluator source differs from the bytes compiled for this process.")
+        fingerprints.append({"path": name, "sha256": fingerprint})
     return {
         "format": SEMANTIC_FORMAT,
         "canonical_profile": CANONICAL_PROFILE,
         "runtime": {"implementation": "cpython", "version": list(sys.version_info)},
-        "source_files": [
-            {"path": name, "sha256": hashlib.sha256(
-                _read_regular_path(CODE_DIRECTORY / name, MAX_SOURCE_BYTES)).hexdigest()}
-            for name in SOURCE_FILES
-        ],
+        "source_files": fingerprints,
         "derivation_exclusions": list(DERIVATION_EXCLUSIONS),
     }
 

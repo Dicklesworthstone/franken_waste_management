@@ -9,11 +9,14 @@ from __future__ import annotations
 
 from copy import deepcopy
 import hashlib
+import importlib.util
 import json
+import marshal
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import unittest
@@ -83,9 +86,9 @@ class ReplayCliTests(unittest.TestCase):
         self.manifest = self.fixture / "package" / "manifest.json"
         self.authorization = self.fixture / "authorization.json"
 
-    def run_cli(self, *args, cwd=None, env=None, timeout=20):
+    def run_cli(self, *args, cwd=None, env=None, timeout=20, cli=None):
         result = subprocess.run(
-            [sys.executable, "-I", str(CLI), *args], cwd=cwd or self.root,
+            [sys.executable, "-I", str(cli or CLI), *args], cwd=cwd or self.root,
             env=env, capture_output=True, text=True, timeout=timeout,
         )
         self.assertEqual(result.stderr, "", result.stderr)
@@ -178,6 +181,70 @@ class ReplayCliTests(unittest.TestCase):
         self.assertEqual(saved["report"]["sample_format"], "fwaste-operator-sample-v3")
         self.assertTrue(saved["report"]["billing_comparison"]["candidate_totals"])
         self.assert_replayed(saved)
+
+    def test_real_v4_later_postings_replay_with_separate_native_controls(self):
+        self.use_fixture("synthetic-billing-window")
+        saved = self.capture()
+        report = saved["report"]
+        self.assertEqual(report["sample_format"], "fwaste-operator-sample-v4")
+        self.assertEqual(report["completeness"]["status"], "matched_declared_controls")
+        billing = report["billing_comparison"]
+        self.assertEqual(billing["billing_invoice_window"]["posting_end"], "2026-12-01T02:00:00Z")
+        self.assertEqual(sum(case["included_late_posting_invoice_count"] for case in billing["cases"]), 3)
+        self.assert_replayed(saved)
+
+    def test_trusted_modules_ignore_timestamp_valid_bytecode_with_different_semantics(self):
+        baseline = self.capture()
+        copied = self.root / "source-only-inspector"
+        copied.mkdir()
+        for name in SEMANTIC_MODULES:
+            destination = copied / name
+            shutil.copy2(HERE / name, destination)
+            if name == "inspect_sample.py":
+                continue
+            # A pyc header's mtime and size can match the current source even
+            # though the cached code has different behavior. This is a valid
+            # timestamp cache, independent of whether future writes are off.
+            source = destination.read_bytes()
+            stat = destination.stat()
+            code = compile("raise RuntimeError('UNTRUSTED_BYTECODE_SENTINEL')\n", str(destination), "exec")
+            raw = (importlib.util.MAGIC_NUMBER
+                   + struct.pack("<III", 0, int(stat.st_mtime) & 0xFFFFFFFF, len(source))
+                   + marshal.dumps(code))
+            cache = Path(importlib.util.cache_from_source(str(destination)))
+            cache.parent.mkdir(exist_ok=True)
+            cache.write_bytes(raw)
+        control = subprocess.run(
+            [sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import contract", str(copied)],
+            capture_output=True, text=True, timeout=20,
+        )
+        self.assertNotEqual(control.returncode, 0)
+        self.assertIn("UNTRUSTED_BYTECODE_SENTINEL", control.stderr)
+        before = self.snapshot(copied)
+        code, inspected, _ = self.command("inspect", cli=copied / "inspect_sample.py")
+        self.assertEqual(code, 0)
+        self.assertEqual(derivation(inspected["report"]), derivation(baseline["report"]))
+        self.assertEqual(inspected["evidence"]["semantic_manifest"], baseline["evidence"]["semantic_manifest"])
+        self.assert_replayed(baseline, cli=copied / "inspect_sample.py")
+        self.assertEqual(self.snapshot(copied), before)
+
+    def test_source_loader_refuses_symlinks_and_nonregular_files_before_running_them(self):
+        for kind in ("symlink", "fifo", "directory"):
+            with self.subTest(kind=kind):
+                copied = self.root / ("source-boundary-" + kind)
+                copied.mkdir()
+                shutil.copy2(CLI, copied / "inspect_sample.py")
+                source = copied / "contract.py"
+                if kind == "symlink":
+                    source.symlink_to(HERE / "contract.py")
+                elif kind == "fifo":
+                    os.mkfifo(source)
+                else:
+                    source.mkdir()
+                code, payload, raw = self.command("verify", cli=copied / "inspect_sample.py", timeout=3)
+                self.assertEqual(code, 4, raw)
+                self.assertEqual(payload["error"]["reason"], "inspection_incomplete")
+                self.assertNotIn(str(copied), raw)
 
     def test_evidence_commitments_and_source_fingerprints_match_documented_profile(self):
         saved = self.capture()

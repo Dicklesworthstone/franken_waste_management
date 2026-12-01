@@ -47,9 +47,11 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   than averaging them (REF-904). Synthetic and Shadow data stay out of the twin. `xtask check-envelopes` runs
 >   GATE-CLAIM-01's check: no bare numbers, and basis, evidence class and knowledge state on every claim.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
->   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, recorded placement comparisons,
->   and a v3 fixed-charge billing screen with both discrepancy directions and dispute handling. Saved inspections
->   carry source and evaluator fingerprints; `replay` recomputes their complete results under current authorization.
+>   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, and placement comparisons that count
+>   each native observation once across all declared sources. Fixed-charge billing screens both discrepancy
+>   directions and disputes; an explicit v4 window includes later invoices and credits without changing native
+>   posting-month controls. Saved inspections carry source and evaluator fingerprints; `replay` recomputes their
+>   complete results under current authorization, loading evaluator source directly instead of bytecode caches.
 >   Run the synthetic
 >   example in [`docs/field/operator-sample-contract.md`](docs/field/operator-sample-contract.md). This owner
 >   tool prepares the April sample work; production ingestion and the real-operator checkpoints remain open.
