@@ -899,6 +899,12 @@ impl Writer {
         ))
     }
 
+    /// The transaction time a commit made at `now` carries: `now`, or the latest committed time if the clock is
+    /// behind it (a commit's time never steps back).
+    pub fn commit_time(&self, now: TxTime) -> i64 {
+        now.unix_seconds().max(self.last_tx)
+    }
+
     pub fn head(&self) -> StateRoot {
         self.head
     }
@@ -1157,7 +1163,7 @@ impl Writer {
             // A clock that steps back never reorders knowledge: transaction time is monotonic along the journal.
             // The cost: one forward clock jump is carried into every later record until the clock catches up, so a
             // read as known at the true time omits them. Refusing a large step instead is an open owner decision.
-            tx_time: now.unix_seconds().max(self.last_tx),
+            tx_time: self.commit_time(now),
             fence: self.token,
             prior: self.head,
         };

@@ -21,6 +21,7 @@ pub mod cas;
 pub mod census;
 pub mod digest;
 pub mod error;
+pub mod forecast_registry;
 pub mod identity;
 pub mod journal;
 #[cfg(feature = "lab")]

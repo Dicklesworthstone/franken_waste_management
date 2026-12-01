@@ -9,6 +9,7 @@ resolver = "3"
 members = [
     "crates/fwaste-core",
     "crates/fwaste-ledger",
+    "crates/fwaste-verify",
     "crates/fwaste-wire",
     "crates/xtask",
 ]

@@ -29,8 +29,17 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   - a refusal of airspace consumed with no ledger entry;
 >   - a monthly census that inclusion proofs cannot fake.
 >
->   GATE-LEDGER-01's Rust and JavaScript legs pass, including a 10⁶-entry journal that replays bitwise. The MCP and
->   verifier legs wait for BD-030 and BD-021; `fwaste-gaterun` reruns the gate once BD-028 and BD-021 close.
+>   GATE-LEDGER-01's Rust and JavaScript legs pass, including a 10⁶-entry journal that replays bitwise. Its verifier
+>   leg now passes through `fwaste-verify`. The MCP leg waits for BD-030, and `fwaste-gaterun` reruns the gate once
+>   BD-028 and BD-021 close.
+> - **BD-021** (`fwaste-verify`) is in progress. `fwaste-verify bundle <dir>` checks a bundle offline without
+>   linking the ledger: the `MANIFEST.sha256`, hostile paths and links, the journal chain, CAS payloads, expiries
+>   and receipts. It prints an `FMT-ENV-1` envelope and refuses with REF-530 or REF-531. The committed bootstrap
+>   bundles verify with it. Runner attestations and `GateRecord`s wait on a signature-scheme decision.
+> - **BD-016** (forecast registry) is in progress. Forecasts are registered as ledger effects before they
+>   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
+>   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later
+>   vintages never reach an earlier cut.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
 >   correction-aware ticket and invoice totals plus an honest many-to-many `JoinReport`. Run the synthetic
 >   example in [`docs/field/operator-sample-contract.md`](docs/field/operator-sample-contract.md). This owner
@@ -98,7 +107,7 @@ prerequisites.
 
 ```
 AGENTS.md                                            rules and commands for implementation agents
-Cargo.toml, crates/                                  the main Rust workspace: xtask, fwaste-wire, fwaste-core, fwaste-ledger (more M0 crates follow)
+Cargo.toml, crates/                                  the main Rust workspace: xtask, fwaste-wire, fwaste-core, fwaste-ledger, fwaste-verify (more M0 crates follow)
 registries/scope.toml                                crate and dependency allowlist per milestone (GATE-SCOPE-01)
 registries/refusals.toml                             every refusal code, exit and typed next action (generated; BD-014)
 tests/e2e/                                           end-to-end scripts; bootstrap.sh writes evidence/bootstrap/BD-xxx/

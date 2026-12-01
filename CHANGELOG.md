@@ -519,6 +519,115 @@ franken_accounting, and the workspace with its first checks.
     trace is the only check on syncs.
   - The code, the tests and the fixes were written by the same agent. The review was a single pass by one subagent.
 
+- **BD-021 in progress: `fwaste-verify bundle`, the offline verifier's first slice.** It is the next link of the
+  critical path after BD-015. In [`crates/fwaste-verify/`](crates/fwaste-verify/):
+  - `fwaste-verify bundle <dir> [--as-of <t>]` prints one `FMT-ENV-1` envelope: exit 0 with a `report` result,
+    exit 8 with FWASTE-REF-530 or 531, exit 2 for a usage error, with the usage text as a `human` next action. The
+    binary encodes through `Envelope::to_canonical_bytes`, which checks the contract first.
+  - **It checks without trusting the writer.** It does not link `fwaste-ledger`. The journal chain, the CAS
+    addresses and the receipts are re-derived from the record format. `fwaste-ledger` is a dev-dependency only,
+    used to write real bundles in the tests.
+    - Manifest: `shasum -a 256` lines, each a plain relative path inside the bundle, none listed twice, the
+      manifest not listing itself. Every listed file must exist and match. A symbolic link or other non-regular file
+      is refused.
+    - A file outside the manifest is refused when the verifier reads it: the journal, receipts, retention and hold
+      logs, and CAS objects. Any other unlisted file is reported as `unattested`. BD-000's RFC 3161 tokens over its
+      manifest are necessarily outside it.
+    - Journal, streamed: framing, the root recomputed from the body bytes, canonical JSON, journal v1's exact field
+      set, `seq` equal to the position, `prior` chained from genesis, non-decreasing transaction time, a non-empty
+      valid interval, no occurrence committed twice, and no torn tail.
+    - Payloads: each is present at its address with the stated length, digest and canonical form, or recorded as
+      expired in `retention.jsonl`.
+    - Receipts (`receipts.jsonl`): each must name the key and root the journal has at its `seq`. A mismatch, or a
+      receipt past the journal's end, is REF-531. Every other finding is REF-530, with up to 20 findings as evidence.
+  - **GATE-LEDGER-01's verifier leg.** The wire extrema fixture (2^53 − 1, 2^53, 2^53 + 1 and the i128 extrema)
+    is admitted by the real ledger, exported, and comes through the verifier byte for byte and as the same exact
+    decimals.
+  - **Tests** ([`tests/gate_verify_01.rs`](crates/fwaste-verify/tests/gate_verify_01.rs)): 5 unit and 6 gate
+    tests pass on a remote worker (`cargo test -p fwaste-verify`).
+    - A real ledger export with four effects, one expired payload and its receipts verifies. The real binary,
+      run as a process, exits 0 with a checked envelope carrying the same head.
+    - 18 planted defects, each applied to a fresh copy of that export, are refused with their own code and finding.
+      They include a changed journal byte, with and without a new manifest; a torn tail; a changed, truncated or
+      missing payload; an unlisted object; a symbolic link; a manifest path with `..`; and re-chained journals
+      whose transaction time steps back, whose occurrence repeats, or whose valid time is empty. Receipts naming
+      another root or a position past the journal's end are also refused. The test runs every case and reports
+      every miss before failing.
+    - The five committed bootstrap bundles verify. BD-000's seven files outside its manifest are reported as
+      unattested: its RFC 3161 tokens and a later check's log. A copy of BD-015's bundle with one appended
+      log line is refused.
+    - The binary exits 2 for usage errors and 8 for a changed receipt file.
+    - A property test (64 cases) changes one byte in a random file. Without a new manifest, nothing verifies;
+      with one, nothing in the journal, receipts or payloads verifies.
+    - **Mutation check.** Three of the planted cases are each caught by exactly one journal check: a cell name
+      changed without recomputing the root (still canonical JSON), a forged `prior` on a re-hashed line, and a
+      wrong `seq` on a re-chained journal. With the root, `prior` and `seq` checks deleted, exactly those three
+      cases fail and no others. The renamed cell was then accepted as verified, and the other two were
+      refused only as REF-531 through the receipts. The checks were restored before the passing run.
+  - **A defect the tests caught.** The first remote run failed two tests: the binary printed envelopes without
+    `result.kind`, which `FMT-ENV-1` requires. A unit test now checks the envelope of every outcome.
+  - **For the owner:** the plan calls the verifier "std-only" and defines that as no network, subprocess or source
+    checkout. A unit test pins those two properties for both source files. Its dependency closure is not literally
+    std-only. It is std plus the project's `fwaste-wire` and `fwaste-core` contracts, `sha2`, `serde_json`, and
+    their dependencies: 25 crates, all already in the main workspace, so nothing new enters the lockfile. A
+    literal reading would need a hand-written SHA-256 and JSON reader, and would drop the NFC check.
+  - **Not in this slice; BD-021 stays open:**
+    - `GateRecord`s and runner attestations (REF-536): no signature crate is allowlisted, so this waits on a
+      signature-scheme decision;
+    - `census`, `plan check` (REF-540), `beads audit`, and REF-603 and 605;
+    - the bead's e2e script.
+
+- **BD-016 in progress: the forecast registry, register before resolve.** In
+  [`crates/fwaste-ledger/src/forecast_registry.rs`](crates/fwaste-ledger/src/forecast_registry.rs):
+  - **A forecast is a ledger effect.** `register` admits a `ForecastRegistration` whose payload is the canonical
+    `ForecastRecord`, and `resolve` admits a `Resolution` whose parent is that registration. Exactly-once
+    admission, crash recovery, backups, `fwaste-verify bundle` and as-known-at reads therefore apply unchanged.
+    A forecast's id is its registration key, so the record it names is frozen. A recalibrated forecast is a
+    new registration.
+  - **The record** has the ADR-FCST-01 and 02 fields:
+    - estimand, subject and horizon (event time);
+    - the evidence cut, as a state root;
+    - quantiles, categorical probabilities or a sample digest;
+    - the scoring rule, the resolution source, and the declared `publication_by` delay;
+    - the target vintage (first release, a named vintage or a finalization rule);
+    - model, baseline, and `prospective` or labelled `backtest`.
+    Malformed records are rejected before anything is written. That covers crossing quantiles, probabilities
+    not summing to exactly 1, a rule that cannot score the distribution, an interval score missing its two
+    quantiles, and a baseline that is the model itself. All values are exact decimals; the plan's `alpha: f64` is a
+    decimal string.
+  - **REF-206 (exit 3).** A prospective forecast is refused when its horizon starts on or before the day its commit
+    would carry. That is the writer's commit time, not the caller's clock: once a later commit exists, a
+    registration made with a clock that is behind is judged at the time it would actually be recorded. A
+    resolution whose data were published before the registration is also refused. A retry of a committed
+    registration returns its receipt even after the horizon has begun.
+  - **OPEN-FCST-1's default is in force (REF-216, exit 4).** Every registration's witness is `LocalSequence`: its
+    journal position, root and transaction time. `check_prospective_claim` allows internal use and refuses a
+    public prospective claim unless the witness is anchored outside the ledger before the horizon starts. A
+    backtest backs no prospective claim at all (REF-206). The anchor itself is OPEN-FCST-1, due M1, so the registry
+    never produces a stronger witness on its own.
+  - **Vintages.** First-release and later-vintage resolutions are separate records. `known_at(cut)` returns each
+    forecast with the resolutions committed by the cut, so a later revision never reaches an earlier cut
+    (GATE-DATA-02's property, here on the registry).
+  - `fwaste-core` gains REF-206 and REF-216 with the registry's next actions. The writer gains `commit_time`,
+    which `admit` now uses too.
+  - **Tests** ([`tests/forecast_registry.rs`](crates/fwaste-ledger/tests/forecast_registry.rs), 7, passing in the
+    remote `cargo test --workspace` run):
+    - registration, witness, payload round trip and exactly-once retries;
+    - three planted late registrations plus the clock-behind case, each refused with nothing committed;
+    - an early resolution refused;
+    - vintages and cuts;
+    - eight malformed resolutions;
+    - the witness matrix: local, operator-attested, one anchor before or at the outcome, and multi-witness;
+    - 22 malformed records and three well-formed edge cases;
+    - a property test (256 cases): a registration on day D is refused exactly when its horizon starts on or
+      before D, and otherwise reads back unchanged.
+  - **Not in this slice; BD-016 stays open:**
+    - scoring and monitors (ADR-FCST-03), and censored outcomes;
+    - the `fwaste forecast` verbs, which need BD-030;
+    - the bead's e2e script, which drives those verbs;
+    - closure itself, which waits on BD-028, BD-021, BD-023 and BD-022.
+    `register` and `resolve` scan the journal to find a record, which is linear in its length.
+
 ## Closed workstreams
 
 BD-000 (`fw-94u.1`), BD-010 (`fw-ddb.3`), BD-011 (`fw-ddb.4`), BD-012 (`fw-ddb.5`) and BD-015 (`fw-ddb.8`) are
@@ -572,6 +681,12 @@ work-package epics in
     the previous record's time. One forward clock jump is then carried into every later record until the clock
     catches up. The plan has no rule for this. Refusing a large step instead would block admission after one bad
     jump (BD-015).
+  - `fwaste-verify` is "std-only" in the plan, defined as no network, subprocess or source checkout. Those two
+    properties are tested. Its dependency closure is std plus `fwaste-wire`, `fwaste-core`, `sha2` and
+    `serde_json`: 25 crates, none new to the workspace. A literal std-only build needs a hand-written SHA-256 and
+    JSON reader, and loses the NFC check (BD-021).
+  - Runner attestations and `GateRecord`s (REF-536) need a signature scheme, and no signature crate is allowlisted
+    in `registries/scope.toml` (BD-021).
   - BD-015's test list includes REF-121 (a nominal flow discounted at a real rate). That is a money check, not a
     ledger one. It is now enforced in `fwaste-core` (BD-012), where discounting happens.
 

@@ -1,0 +1,25 @@
+# The offline verifier (BD-021; plan §13.5, GATE-VERIFY-01). It re-derives every digest in a bundle from its bytes,
+# with no source checkout, network or subprocess. It does not link fwaste-ledger: the journal format is
+# re-implemented here so that a defect in the writer is not repeated in its checker (the ledger is a dev-dependency,
+# used only to write real bundles in tests).
+
+[package]
+name = "fwaste-verify"
+description = "FrankenWaste offline verifier: bundle manifests, journal chains, CAS objects and receipts"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+fwaste-core = { path = "../fwaste-core" }
+fwaste-wire = { path = "../fwaste-wire" }
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+fwaste-ledger = { path = "../fwaste-ledger" }
+proptest.workspace = true
+
+[lints]
+workspace = true
