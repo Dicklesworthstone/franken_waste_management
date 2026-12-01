@@ -51,12 +51,39 @@ def fetched(r):
     return r is not None and r['status'] == 200 and r['bytes'] > 0
 
 
-def file_row(url, r, attempts):
+def follow(url, by_url, limit=10):
+    """The final response for `url`, following 3xx Location headers through responses the WARC holds."""
+    import urllib.parse
+    chain, r = [url], by_url.get(url)
+    while r is not None and 300 <= r['status'] < 400 and r['headers'].get('location') and len(chain) <= limit:
+        nxt = urllib.parse.urljoin(chain[-1], r['headers']['location'])
+        chain.append(nxt)
+        r = by_url.get(nxt)
+    return r, chain
+
+
+FILE_SUFFIXES = ('.zip', '.xlsx', '.xls', '.pdf', '.csv')
+
+
+def expects_file(url):
+    import urllib.parse
+    u = urllib.parse.urlsplit(url)
+    return (u.path.lower().endswith(FILE_SUFFIXES) or u.path.endswith('/data') or u.path.endswith('/download')
+            or 'Exports' in u.path)
+
+
+def file_row(url, by_url, attempts):
+    r, chain = follow(url, by_url)
     disp = (r or {}).get('headers', {}).get('content-disposition', '')
     m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', disp)
+    ctype = (r and r['headers'].get('content-type')) or ''
+    # A download that comes back as an HTML page (a consent interstitial, a portal error served with 200) is a
+    # failed fetch, not a file.
+    html_for_file = expects_file(url) and ctype.lower().startswith('text/html')
     return {
         'url': url,
-        'ok': fetched(r),
+        'ok': fetched(r) and not html_for_file,
+        'html_where_a_file_was_expected': html_for_file,
         'status': r and r['status'],
         'bytes': r and r['bytes'],
         'sha256': r and r['sha256'],
@@ -65,6 +92,7 @@ def file_row(url, r, attempts):
         'last_modified': r and r['headers'].get('last-modified'),
         'captured_at': r and r['date'],
         'attempts': attempts[url],
+        'redirects': chain[1:],
         'warc': r and r['warc'],
     }
 
@@ -89,7 +117,7 @@ def envirofacts(fam, by_url, attempts):
         prefix = '%s/%s/ROWS/' % (base, t)
         page_urls = sorted((u for u in by_url if u.startswith(prefix)),
                            key=lambda u: int(u[len(prefix):].split(':')[0]))
-        received, digests, bad_pages, rows = 0, set(), [], []
+        received, first_page, bad_pages, rows, cross = 0, {}, [], [], 0
         for u in page_urls:
             body = json_of(by_url[u])
             if not isinstance(body, list):
@@ -97,21 +125,26 @@ def envirofacts(fam, by_url, attempts):
                 continue
             received += len(body)
             for row in body:
-                digests.add(hashlib.sha1(json.dumps(row, sort_keys=True).encode()).digest())
+                d = hashlib.sha1(json.dumps(row, sort_keys=True).encode()).digest()
+                if first_page.setdefault(d, u) != u:
+                    cross += 1
             if any(c['table'] == t for c in fam.get('plan_checks', [])):
                 rows.extend(body)
         expected_pages = -(-count // page) if count else (1 if count == 0 else None)
         missing_pages = (expected_pages - len(page_urls)) if expected_pages is not None else None
-        complete = (count is not None and not bad_pages and received == count and len(digests) == count
+        # Paging integrity, not uniqueness: some tables hold identical rows (no key column), so a duplicate inside
+        # one page is the source's. A row seen on two pages means overlapping pages, which hides a missed row.
+        complete = (count is not None and not bad_pages and received == count and cross == 0
                     and missing_pages == 0)
         tables.append({
-            'table': t, 'server_count': count, 'rows_received': received, 'distinct_rows': len(digests),
+            'table': t, 'server_count': count, 'rows_received': received, 'distinct_rows': len(first_page),
+            'source_duplicate_rows': received - len(first_page) - cross, 'cross_page_duplicates': cross,
             'pages': len(page_urls), 'failed_pages': bad_pages, 'complete': complete,
         })
         rows_by_table[t] = rows
         if not complete:
-            failures.append({'what': 'table %s' % t, 'why': 'count %s, received %d, distinct %d, failed pages %d, '
-                             'missing pages %s' % (count, received, len(digests), len(bad_pages), missing_pages)})
+            failures.append({'what': 'table %s' % t, 'why': 'count %s, received %d, rows on two pages %d, failed '
+                             'pages %d, missing pages %s' % (count, received, cross, len(bad_pages), missing_pages)})
     checks = []
     for c in fam.get('plan_checks', []):
         k, v = c['where'].split('=')
@@ -170,12 +203,14 @@ def main():
             detail, failures = envirofacts(fam, by_url, attempts)
         elif fam['kind'] == 'arcgis':
             detail, failures = arcgis(fam, by_url, attempts)
-            detail['pages'] = [file_row(u, by_url.get(u), attempts) for u in fam.get('pages', [])]
+            detail['pages'] = [file_row(u, by_url, attempts) for u in fam.get('pages', [])]
         else:
-            rows = [file_row(u, by_url.get(u), attempts) for u in fam['urls']]
+            rows = [file_row(u, by_url, attempts) for u in fam['urls']]
             detail = {'files': rows}
-            failures = [{'what': r['url'], 'why': 'status %s, %s bytes (a failed fetch, never zero rows)'
-                         % (r['status'], r['bytes'])} for r in rows if not r['ok']]
+            failures = [{'what': r['url'], 'why': 'status %s, %s bytes, %s%s (a failed fetch, never zero rows)'
+                         % (r['status'], r['bytes'], r['content_type'],
+                            '; an HTML page where a file was expected' if r['html_where_a_file_was_expected'] else '')}
+                        for r in rows if not r['ok']]
         complete = not failures
         if fam.get('in_gate') and not complete:
             gate_ok = False
@@ -224,9 +259,11 @@ def markdown(rep):
         for x in fam['failures']:
             out.append('- FAILED: %s: %s. Use the alternate above.' % (x['what'], x['why']))
         if 'tables' in fam:
-            out += ['', '| Table | Server count | Rows received | Distinct | Pages | Complete |', '|---|---|---|---|---|---|']
-            out += ['| `%s` | %s | %d | %d | %d | %s |' % (t['table'], t['server_count'], t['rows_received'],
-                                                       t['distinct_rows'], t['pages'], 'yes' if t['complete'] else 'NO')
+            out += ['', '| Table | Server count | Rows received | Identical rows in source | Rows on two pages | Pages | Complete |',
+                    '|---|---|---|---|---|---|---|']
+            out += ['| `%s` | %s | %d | %d | %d | %d | %s |' % (
+                        t['table'], t['server_count'], t['rows_received'], t['source_duplicate_rows'],
+                        t['cross_page_duplicates'], t['pages'], 'yes' if t['complete'] else 'NO')
                     for t in fam['tables']]
             out += ['', '| Plan check | Plan states | Server count | Captured rows | Agrees |', '|---|---|---|---|---|']
             out += ['| %s (%s) | %d | %s | %d | %s |' % (c['check'], c['source'], c['plan_states'], c['server_count'],

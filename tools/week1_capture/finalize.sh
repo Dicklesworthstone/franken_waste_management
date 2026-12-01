@@ -20,7 +20,8 @@ cp "$RUN/e2e.jsonl" "$B/e2e.jsonl"
 cp "$RUN/inventory.sha256" "$B/inventory.sha256"
 cp tools/week1_capture/inventory.toml "$B/inventory.toml"
 cp "$RUN"/urls/*.txt "$B/urls/"
-cp "$RUN"/logs/*.log "$B/wget-logs/"
+# wget logs name local absolute paths; the bundle is public, so they are rewritten relative to the repository.
+for f in "$RUN"/logs/*.log; do sed "s|$ROOT/||g" "$f" > "$B/wget-logs/$(basename "$f")"; done
 cat > "$B/command.txt" <<EOF
 # The exact commands of this bootstrap closure (ADR-VER-05 as amended), run from the repository root.
 python3 -I tools/week1_capture/capture.py --run-id $RUN_ID
