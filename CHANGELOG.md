@@ -222,6 +222,11 @@ franken_accounting, and the workspace with its first checks.
   #5, #8, #9, #10 and #12. Neither sibling had filed its asks. The filing record is
   [`docs/upstream/franken_accounting_UA-FA-WM.md`](docs/upstream/franken_accounting_UA-FA-WM.md). The bead stays
   open until `fwaste-gaterun` can run the registered filing check (ADR-VER-05).
+- **BD-152 filing check.** The retained body matches issue #19. Its filing record now carries the GitHub issue ID,
+  filer, UTC timestamp and body digest. `python3 -I tests/e2e/bd-152/check.py` checks that record offline and
+  emits ADR-VER-04 output for BD-028 to consume. It returns exit 8 on the filed record because UA-FA-WM-03 cites
+  no upstream reference. `python3 -I tests/e2e/bd-152/test_check.py -v` passed 8/8 controls. Owner sign-off and
+  an independently checked `GateRecord` remain pending.
 
 ## Closed workstreams
 

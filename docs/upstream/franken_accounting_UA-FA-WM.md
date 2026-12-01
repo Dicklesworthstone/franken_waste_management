@@ -1,4 +1,11 @@
-<!-- Filing record for BD-152 (plan §49.4). Filed 2026-12-01 as https://github.com/Dicklesworthstone/franken_accounting/issues/19 ; the text below is the issue body as filed. -->
+<!-- BD-152 filing record (plan §49.4)
+Issue: https://github.com/Dicklesworthstone/franken_accounting/issues/19
+GitHub issue ID: 6713356006
+Filed by: Dicklesworthstone
+Filed at: 2026-12-01T05:35:14Z
+Body SHA-256: cea625feb01644b508bd031f2eb04bf9934ff135ee67c8460cb5799a93a86952
+The text below is the issue body as filed. GitHub metadata documents the filing; owner sign-off on this record and an independently verified GateRecord remain pending.
+-->
 
 FrankenWaste (https://github.com/Dicklesworthstone/franken_waste_management) is a waste-enterprise simulator and gym that will keep its books in franken_accounting. It calls FA only as a pinned out-of-process Worker (`fa --json`). Its plan (§49.4) lists 18 things it needs from FA. This issue files them together as one ask set, so they can be deduplicated against the other suite projects' asks rather than arriving one at a time.
 
