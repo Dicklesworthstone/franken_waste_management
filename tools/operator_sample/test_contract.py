@@ -101,6 +101,108 @@ class PackageContractTests(unittest.TestCase):
         self.assertTrue(error.next_action)
         return error
 
+    def add_link_export(self, *, versioned: bool = True) -> dict:
+        headers = ["Link No", "Known"]
+        rows = [["fixture-link-1", "2026-03-02T12:00:00Z"]]
+        columns = {"id": "Link No", "known_at": "Known"}
+        defaults = {
+            "left_dataset": "scale", "left_id": "fixture-ticket-1",
+            "right_dataset": "scale", "right_id": "fixture-ticket-1",
+            "relation_kind": "fixture_relation", "method": "direct",
+        }
+        if versioned:
+            headers += ["Revision", "State", "Previous"]
+            rows = [rows[0] + ["r2", "RETRACTED", "r1"]]
+            columns.update(revision="Revision", status="State", supersedes="Previous")
+        raw = self.make_csv(headers=headers, rows=rows)
+        (self.root / "links.csv").write_bytes(raw)
+        spec = {
+            "dataset_id": "relationships", "kind": "links", "source_system": "fixture-relations",
+            "path": "links.csv", "sha256": hashlib.sha256(raw).hexdigest(), "rows": 1,
+            "columns": columns, "defaults": defaults,
+        }
+        if versioned:
+            spec["value_maps"] = {"status": {"RETRACTED": "void"}}
+        self.manifest["files"].append(spec)
+        return spec
+
+    def test_v2_link_history_fields_and_native_status_mapping_are_preserved(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v2"
+        self.add_link_export()
+        self.seal()
+        package = self.load()
+        row = package.datasets["relationships"].rows[0]
+        self.assertEqual((row["revision"], row["status"], row["supersedes"]), ("r2", "void", "r1"))
+        self.assertEqual(row["known_at"], "2026-03-02T12:00:00Z")
+        self.assertEqual(package.manifest["format"], "fwaste-operator-sample-v2")
+        self.assertEqual(self.grant["format"], "fwaste-operator-authorization-v1")
+        self.assertEqual(package.manifest_sha256, self.grant["manifest_sha256"])
+
+    def test_v2_link_history_requires_revision_and_status_mapping(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v2"
+        spec = self.add_link_export()
+        original = dict(spec["columns"])
+        for field in ("revision", "status"):
+            with self.subTest(field=field):
+                spec["columns"] = {key: value for key, value in original.items() if key != field}
+                self.seal()
+                self.refused(reason="missing_identity_mapping")
+        spec["columns"] = original
+
+    def test_v2_link_history_allows_canonical_defaults_and_optional_known_time(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v2"
+        spec = self.add_link_export(versioned=False)
+        spec["ignored_columns"] = [spec["columns"].pop("known_at")]
+        spec["defaults"].update(revision="original", status="active")
+        # Defaults are already canonical; a native map must not transform them.
+        spec["value_maps"] = {"status": {"POSTED": "active"}}
+        self.seal()
+        row = self.load().datasets["relationships"].rows[0]
+        self.assertEqual((row["revision"], row["status"]), ("original", "active"))
+        self.assertNotIn("known_at", row)
+        self.assertNotIn("supersedes", row)
+
+    def test_v1_links_reject_each_history_field_in_columns_and_defaults(self) -> None:
+        spec = self.add_link_export(versioned=False)
+        for field in ("revision", "status", "supersedes"):
+            for mapping in ("columns", "defaults"):
+                with self.subTest(field=field, mapping=mapping):
+                    spec[mapping][field] = "unexpected-history"
+                    self.seal()
+                    self.refused(reason="invalid_mapping")
+                    del spec[mapping][field]
+
+    def test_v2_links_do_not_adopt_entity_event_time_or_scope_fields(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v2"
+        spec = self.add_link_export()
+        for field in ("event_at", "scope_role"):
+            with self.subTest(field=field):
+                spec["defaults"][field] = "unsupported"
+                self.seal()
+                self.refused(reason="invalid_mapping")
+                del spec["defaults"][field]
+
+    def test_v1_immutable_link_export_remains_accepted_without_history_fields(self) -> None:
+        self.add_link_export(versioned=False)
+        self.seal()
+        row = self.load().datasets["relationships"].rows[0]
+        self.assertNotIn("revision", row)
+        self.assertNotIn("status", row)
+        self.assertEqual(row["method"], "direct")
+
+    def test_v2_entity_only_export_keeps_existing_mapping_behavior(self) -> None:
+        self.manifest["format"] = "fwaste-operator-sample-v2"
+        self.seal()
+        row = self.load().datasets["scale"].rows[0]
+        self.assertEqual((row["revision"], row["status"], row["net"]), ("1", "active", "5"))
+
+    def test_unsupported_profile_is_a_typed_schema_refusal(self) -> None:
+        for profile in ("fwaste-operator-sample-v0", "fwaste-operator-sample-v3", "v2", None, []):
+            with self.subTest(profile=profile):
+                self.manifest["format"] = profile
+                self.seal()
+                self.refused(reason="unsupported_format")
+
     def test_valid_mapping_bom_and_multiline_record_preserve_census(self) -> None:
         row = self.native_row.copy()
         row[-1] = 'fixture note, with "quotes"\nand a second line'

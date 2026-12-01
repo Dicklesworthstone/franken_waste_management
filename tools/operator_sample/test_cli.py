@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 from decimal import Decimal
@@ -26,9 +27,10 @@ NO_CLAIM_KEYS = {
 
 class CliTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="fwaste-cli-synthetic-")
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
+        temporary_root = Path(os.environ.get("CARGO_TARGET_TMPDIR", HERE.parents[1] / "target" / "test-operator-sample"))
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        # Repository policy preserves test-created files; do not remove on drop.
+        self.root = Path(tempfile.mkdtemp(prefix="cli-synthetic-", dir=temporary_root))
         self.fixture = self.root / "fixture"
         shutil.copytree(FIXTURE, self.fixture)
         self.manifest = self.fixture / "package" / "manifest.json"
@@ -128,6 +130,45 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["completeness"]["status"], "mismatch")
         self.assertTrue(any(issue["code"] == "FWASTE-REF-509" for issue in report["issues"]))
         self.assertIs(report["field_checkpoint_met"], False)
+
+    def test_v2_csv_relationship_void_changes_current_report_but_not_old_cut(self):
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        manifest["format"] = "fwaste-operator-sample-v2"
+        spec = next(entry for entry in manifest["files"] if entry["kind"] == "links")
+        path = self.manifest.parent / spec["path"]
+        with path.open(encoding="utf-8", newline="") as source:
+            reader = csv.DictReader(source)
+            headers = list(reader.fieldnames) + ["revision", "status", "supersedes"]
+            rows = [dict(row, revision="v1", status="active", supersedes="") for row in reader]
+        rows.append(dict(rows[0], revision="v2", status="void", supersedes="v1",
+                         known_at="2026-11-20T00:00:00Z"))
+        with path.open("w", encoding="utf-8", newline="") as output:
+            writer = csv.DictWriter(output, fieldnames=headers, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+        spec["columns"].update({field: field for field in ("revision", "status", "supersedes")})
+        spec["rows"] = len(rows)
+        spec["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        for cutoff, observed, voided, future in (
+            # Four billing links become known on Nov 30; the new void is also future.
+            ("2026-11-15T00:00:00Z", 4, 0, 5),
+            ("2026-12-01T00:00:00Z", 3, 1, 0),
+        ):
+            with self.subTest(cutoff=cutoff):
+                manifest["as_known_at"] = cutoff
+                self.review_manifest_change(manifest)
+                code, payload = self.command("inspect")
+                self.assertEqual(code, 0)
+                report = payload["report"]
+                self.assertEqual(report["sample_format"], "fwaste-operator-sample-v2")
+                join = next(row for row in report["joins"] if row["id"] == "stop_ticket")
+                self.assertEqual(join["observed_pairs"], observed)
+                counts = next(row["row_accounting"] for row in report["datasets"]
+                              if row["dataset_id"] == "links")
+                self.assertEqual(counts["voided"], voided)
+                self.assertEqual(counts["future"], future)
+                self.assertEqual(sum(int(row["mass_ug"]) for row in report["ticket_totals"]),
+                                 35 * 907_184_740_000)
         self.assertNotIn("T1", json.dumps(report["issues"]))
 
     def test_expiry_uses_current_clock_not_the_evidence_cut(self):

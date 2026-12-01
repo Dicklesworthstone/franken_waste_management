@@ -48,6 +48,8 @@ _LINK_REQUIRED = {
     "id", "left_dataset", "left_id", "right_dataset", "right_id",
     "relation_kind", "method",
 }
+_LINK_HISTORY_REQUIRED = {"revision", "status"}
+_LINK_HISTORY_FIELDS = _LINK_HISTORY_REQUIRED | {"supersedes"}
 _FIELDS = {
     "tickets": _ENTITY_FIELDS | {
         "gross", "tare", "net", "unit", "resolution", "mass_basis", "scale_class",
@@ -314,7 +316,7 @@ def _validate_manifest(manifest: dict[str, Any], now: datetime) -> None:
     _shape(manifest, {"format", "sample_id", "tenant_id", "provenance", "period_start",
                      "period_end", "as_known_at", "extracted_at", "files"},
            {"joins", "controls"}, "manifest")
-    if manifest["format"] != "fwaste-operator-sample-v1":
+    if manifest["format"] not in ("fwaste-operator-sample-v1", "fwaste-operator-sample-v2"):
         _refuse("unsupported_format", "The sample format is unsupported.")
     if not _is_token(manifest["sample_id"]) or not _is_token(manifest["tenant_id"]):
         _refuse("invalid_scope", "The sample needs bounded sample and tenant identifiers.")
@@ -358,13 +360,19 @@ def _validate_manifest(manifest: dict[str, Any], now: datetime) -> None:
         columns, defaults, ignored = spec["columns"], spec.get("defaults", {}), spec.get("ignored_columns", [])
         if not isinstance(columns, dict) or not isinstance(defaults, dict) or not isinstance(ignored, list):
             _refuse("invalid_mapping", "Column mappings, defaults or ignored-column declarations are malformed.")
-        if (not all(key in _FIELDS[kind] and _text(value) for key, value in columns.items())
-                or not all(key in _FIELDS[kind] and _text(value, empty=True) for key, value in defaults.items())
+        fields = _FIELDS[kind]
+        required = _LINK_REQUIRED if kind == "links" else _ENTITY_REQUIRED
+        if kind == "links" and manifest["format"] == "fwaste-operator-sample-v2":
+            # V1 links are immutable observations. A V2 declaration explicitly
+            # opts every link dataset into source revision and retraction history.
+            fields = fields | _LINK_HISTORY_FIELDS
+            required = required | _LINK_HISTORY_REQUIRED
+        if (not all(key in fields and _text(value) for key, value in columns.items())
+                or not all(key in fields and _text(value, empty=True) for key, value in defaults.items())
                 or columns.keys() & defaults.keys() or len(set(columns.values())) != len(columns)
                 or not all(_text(value) for value in ignored) or len(set(ignored)) != len(ignored)
                 or set(ignored) & set(columns.values())):
             _refuse("invalid_mapping", "The mapping contains unknown, duplicate, overlapping or non-string fields.")
-        required = _LINK_REQUIRED if kind == "links" else _ENTITY_REQUIRED
         if not required <= columns.keys() | defaults.keys():
             _refuse("missing_identity_mapping", "The mapping omits a required identity or relationship field.")
         value_maps = spec.get("value_maps", {})

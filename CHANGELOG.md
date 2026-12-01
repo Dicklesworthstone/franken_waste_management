@@ -183,6 +183,22 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
 
 ## Implementation begins (2026-12-01)
 
+### Versioned operator relationships (BD-136, in progress)
+
+The sample inspector now accepts a v2 profile with revision chains and voids for
+relationship observations. A corrected endpoint or evidence method replaces the
+older link only when that correction is known. A retraction removes the current
+link while preserving earlier reports. Historical endpoints are checked only
+after the fold, so repaired links leave no stale orphans and broken corrections
+cannot fall back to obsolete links.
+
+The entity and relationship paths share one revision-chain implementation with
+an explicit disposition for every physical row. V1 immutable-link packages retain
+their original schema and behavior. New loader, adversarial history and real CLI
+tests cover endpoint corrections, method changes, voids, knowledge cutoffs,
+conflicting/branched/cyclic histories, duplicate delivery and row accounting.
+CLI test files are retained under the repository's test scratch path.
+
 ### Operator sample preflight (BD-135 / BD-136, in progress)
 
 The April operator-data request now has an executable contract in

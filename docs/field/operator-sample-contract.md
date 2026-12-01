@@ -137,13 +137,20 @@ total data rows, 128 columns, 4,096 characters per cell, a 1 MiB manifest and a
 64 KiB authorization. Larger exports require an explicitly redesigned supported
 profile, not bypassing these limits.
 
-## Manifest schema: `fwaste-operator-sample-v1`
+## Manifest schema: v1 and v2
+
+Use `fwaste-operator-sample-v1` for immutable relationship observations, or
+`fwaste-operator-sample-v2` when the source supplies corrections or retractions
+of those relationships. Both profiles use the same entity, package and grant
+rules. V2 additionally requires relationship revision and status fields; it does
+not infer missing history from a current export. Existing v1 packages remain
+valid without modification.
 
 Required top-level keys:
 
 | Key | Meaning |
 |---|---|
-| `format` | Exactly `fwaste-operator-sample-v1`. |
+| `format` | `fwaste-operator-sample-v1` or `fwaste-operator-sample-v2`. |
 | `sample_id`, `tenant_id` | Stable non-personal scope tokens. |
 | `provenance` | `operator` or `synthetic`. This is a declaration, not authenticated provenance. |
 | `period_start`, `period_end` | Event/service period, start inclusive and end exclusive. |
@@ -151,7 +158,7 @@ Required top-level keys:
 | `extracted_at` | Time this source snapshot was extracted; cannot precede the evidence cut or be in the future at receipt. |
 | `files` | One or more file specifications below. |
 
-Optional top-level keys are `joins` and `controls`; there are no other v1 keys.
+Optional top-level keys are `joins` and `controls`; both profiles reject other keys.
 Timestamps must include an explicit offset, for example
 `2026-11-01T00:00:00-05:00` or `2026-11-01T05:00:00Z`. Preserve source timezone
 interpretation in the private source dictionary. Record IDs are native strings;
@@ -275,10 +282,31 @@ Source IDs are resolved against the active visible endpoint population.
 
 Direct and attested links are reported separately; inferred pairs remain
 candidates. A candidate-set label or confidence string is not calibrated
-probability. Native one-to-many and many-to-many relations are valid. V1 links
-are immutable evidence observations; it has no link-retraction/revision fold,
-so histories requiring that operation need a future profile before claiming
-historical relationship replay.
+probability. Native one-to-many and many-to-many relations are valid.
+
+V1 links are immutable evidence observations and reject history fields. V2 link
+rows additionally require `revision` and `status` (`active` or `void`) and permit
+`supersedes`, which names the preceding revision of the same link ID in the same
+source dataset. The endpoint, relation kind and evidence method can be corrected
+by a new revision. A void retracts that link when the void becomes known; it does
+not rewrite the earlier report. No relationship event timestamp is fabricated:
+relationship knowledge is selected first, then endpoints are resolved against
+the selected entity populations.
+
+The v2 fold follows explicit parent edges, not row order or revision spelling.
+Future corrections cannot poison a historical view. Conflicting payloads for a
+revision, missing predecessors, branches, cycles and backward knowledge times
+quarantine the affected visible history. Only its terminal active revision is
+checked for a current orphan endpoint; a superseded bad endpoint leaves no stale
+orphan, and a bad corrected endpoint does not revive the old edge. Exact
+redeliveries count once. A void does not require its historical endpoint to remain
+present. Missing `known_at` still uses extraction time, so it cannot manufacture
+earlier relationship knowledge.
+
+All v2 relationship history rows are included in the physical `rows` count and
+file digest. Changing the profile, history or mapping requires a newly reviewed
+manifest-bound grant. The report includes `sample_format` and a tool version so
+its relationship semantics are explicit.
 
 Each join reports eligible entities on both sides, observed matches, unmatched
 counts, inferred ambiguity, degree histograms, duplicate evidence and invalid,
