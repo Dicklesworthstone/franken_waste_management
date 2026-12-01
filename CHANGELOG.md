@@ -271,10 +271,20 @@ franken_accounting, and the workspace with its first checks.
     and `cargo test --workspace` pass: 88 tests (fwaste-core 40, fwaste-wire 17, xtask 31). The first full run
     caught a broken BD-011 test case. The escaped `"\u0041"` had been written as `"A"`, so the non-canonical case
     was in fact canonical.
+  - **Closed on bootstrap bundles.** BD-010, BD-011 and BD-012 closed on
+    [`evidence/bootstrap/BD-010/`](evidence/bootstrap/BD-010/), [`BD-011/`](evidence/bootstrap/BD-011/) and
+    [`BD-012/`](evidence/bootstrap/BD-012/). Each bundle was written at
+    [`8f30df4`](https://github.com/Dicklesworthstone/franken_waste_management/commit/8f30df4) with 21, 5 and 26
+    ADR-VER-04 steps, and verifies with `shasum -a 256 -c`. The same agent re-verified them in a separate pass;
+    nobody else has. `fwaste-gaterun` reruns them for a `GateRecord` once BD-028 and BD-021 exist. The first
+    bundle run had refused all three passing suites: with `--nocapture`, libtest puts `test <name> ... ` before a
+    test's first output line, so `bootstrap.sh` missed most step lines. It now reads each step wherever it
+    starts; the minimum step counts did not change.
 
 ## Closed workstreams
 
-BD-000 (`fw-94u.1`) is closed under the bootstrap route (above). No epic is closed. The open workstreams are the
+BD-000 (`fw-94u.1`), BD-010 (`fw-ddb.3`), BD-011 (`fw-ddb.4`) and BD-012 (`fw-ddb.5`) are closed under the
+bootstrap route (above). No epic is closed. The open workstreams are the
 work-package epics in
 [`.beads/issues.jsonl`](.beads/issues.jsonl):
 
@@ -321,6 +331,11 @@ work-package epics in
   Import FrankenWaste plan v1.2, evidence record, reviews and bead graph.
 - [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe)
   Bead review round 4: per-arm gates, dependency gaps, scoped tests.
+
+- [`0aeabbd`](https://github.com/Dicklesworthstone/franken_waste_management/commit/0aeabbd)
+  Rust workspace: xtask allowlist and AGENTS.md checks, fwaste-wire, fwaste-core.
+- [`05c13a6`](https://github.com/Dicklesworthstone/franken_waste_management/commit/05c13a6)
+  BD-010, BD-011, BD-012 bootstrap evidence bundles.
 
 ## Notes for agents
 
