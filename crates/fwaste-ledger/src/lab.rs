@@ -9,7 +9,7 @@ use crate::digest::Digest;
 use crate::error::LedgerError;
 use crate::identity::{EffectKind, OccurrenceId, StateRoot};
 use crate::journal::{Intent, Writer};
-use fwaste_core::time::TxTime;
+use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::envelope::World;
 use serde::Serialize;
@@ -53,6 +53,14 @@ pub fn analog_payload(seed: u64, i: u64) -> Vec<u8> {
     to_canonical_bytes(&t).expect("an Analog ticket has a canonical form")
 }
 
+/// The valid time of the `i`-th Analog ticket: one day in 2027, fixed by the seed.
+pub fn analog_valid(seed: u64, i: u64) -> TimeInterval {
+    let mut r = SplitMix64::new(seed ^ i.rotate_left(17));
+    let (m, d) = (1 + (r.next_u64() % 12) as u8, 1 + (r.next_u64() % 27) as u8);
+    let day = |d| Date::new(2027, m, d).expect("days 1 to 28 exist in every month");
+    TimeInterval::new(day(d), day(d + 1)).expect("one day")
+}
+
 /// The `i`-th occurrence id of `seed`.
 pub fn analog_occurrence(seed: u64, i: u64) -> OccurrenceId {
     let d = Digest::of_parts(
@@ -85,6 +93,7 @@ pub fn write_analog(
                 cell: "analog-cell-0",
                 payload: &payload,
                 parents: &[],
+                valid: analog_valid(seed, i),
                 expected: None,
             },
             now,

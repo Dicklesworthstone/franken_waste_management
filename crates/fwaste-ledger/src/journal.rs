@@ -30,7 +30,7 @@ use crate::identity::{
 };
 use crate::retention::{Expiry, GcReport, HOLD_LOG, HoldEvent, RETENTION_LOG, Retention, line};
 use fwaste_core::refusal::{RefCode, Refusal};
-use fwaste_core::time::TxTime;
+use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
 use fwaste_wire::envelope::World;
 use serde::{Deserialize, Serialize};
@@ -57,7 +57,11 @@ pub struct CommitBody {
     pub cell: String,
     /// Effects this one depends on or supersedes (a correction names the entry it corrects).
     pub parents: Vec<EffectKey>,
-    /// Transaction time, Unix seconds.
+    /// Valid time (ADR-LEDGER-05): the half-open interval `[valid_start, valid_end)` the effect holds for in the
+    /// world.
+    pub valid_start: Date,
+    pub valid_end: Date,
+    /// Transaction time, Unix seconds: when the ledger learned of the effect. It never decreases along the journal.
     pub tx_time: i64,
     /// The writer's fencing token.
     pub fence: u64,
@@ -93,6 +97,8 @@ pub struct Intent<'a> {
     /// The payload's canonical JSON bytes (`fwaste_wire::canonical`).
     pub payload: &'a [u8],
     pub parents: &'a [EffectKey],
+    /// When the effect holds in the world (valid time).
+    pub valid: TimeInterval,
     /// The head the caller planned against, if the admission depends on it.
     pub expected: Option<ExpectedState>,
 }
@@ -120,7 +126,7 @@ pub fn encode_line(body: &CommitBody) -> (Vec<u8>, StateRoot) {
 }
 
 /// Decode one line (without its newline): the body, the root it states, and the root its bytes hash to.
-fn decode_line(line: &[u8]) -> Result<(CommitBody, StateRoot, StateRoot), String> {
+pub fn decode_line(line: &[u8]) -> Result<(CommitBody, StateRoot, StateRoot), String> {
     let rest = line.strip_prefix(LINE_HEAD).ok_or("not a commit record")?;
     let tail = LINE_ROOT.len() + "sha256:".len() + 64 + LINE_END.len();
     if rest.len() <= tail {
@@ -179,6 +185,7 @@ pub fn scan_prefix(
         Err(e) => return Err(io(path.display())(e)),
     };
     let mut r = BufReader::with_capacity(1 << 20, f.take(limit.unwrap_or(u64::MAX)));
+    let mut last_tx = i64::MIN;
     let mut buf = Vec::with_capacity(1024);
     loop {
         buf.clear();
@@ -210,6 +217,19 @@ pub fn scan_prefix(
                     s.mismatches.push(format!(
                         "line {line_no}: body hashes to {}, the record states {}",
                         recomputed.0, stated.0
+                    ));
+                }
+                if rec.tx_time < last_tx {
+                    s.mismatches.push(format!(
+                        "line {line_no}: transaction time {} is before the previous record's {last_tx}",
+                        rec.tx_time
+                    ));
+                }
+                last_tx = last_tx.max(rec.tx_time);
+                if rec.valid_start >= rec.valid_end {
+                    s.mismatches.push(format!(
+                        "line {line_no}: valid time [{}, {}) is empty",
+                        rec.valid_start, rec.valid_end
                     ));
                 }
                 if let Err(e) = visit(&rec, stated) {
@@ -444,6 +464,78 @@ pub fn verify_receipt(ledger: &Path, receipt: &Receipt) -> Result<(), LedgerErro
     ))
 }
 
+/// INV-LEDGER-1 for airspace (INV-P11; FWASTE-REF-111): every airspace consumption the disposal layer observed in
+/// `cell`, named by the key of the placement that debits it, must be a committed `AirspaceDebit` of that cell.
+/// Consumption with no such entry is refused, every missing key listed as evidence.
+pub fn check_airspace_debits(
+    ledger: &Path,
+    cell: &str,
+    consumed: &[EffectKey],
+) -> Result<(), LedgerError> {
+    let debits: HashSet<EffectKey> = records(ledger)?
+        .into_iter()
+        .filter(|(b, _)| b.kind == EffectKind::AirspaceDebit && b.cell == cell)
+        .map(|(b, _)| b.key())
+        .collect();
+    let missing: Vec<String> = consumed
+        .iter()
+        .filter(|k| !debits.contains(k))
+        .map(|k| k.to_string())
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let mut r = Refusal::new(
+        RefCode::Ref111,
+        format!(
+            "{} airspace consumption(s) in cell {cell} have no airspace debit in the ledger",
+            missing.len()
+        ),
+    );
+    r.evidence = missing;
+    Err(LedgerError::Refused(r))
+}
+
+/// What the ledger knew at a cut (ADR-LEDGER-05; INV-P13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownAt {
+    pub cut: TxTime,
+    /// The committed records whose transaction time is at or before the cut: a prefix of the journal, because
+    /// transaction time never decreases along it.
+    pub records: Vec<(CommitBody, StateRoot)>,
+    /// The head after those records (the evidence cut a census or a replay names).
+    pub head: StateRoot,
+}
+
+impl KnownAt {
+    /// The effects whose valid time contains `day`, as known at the cut.
+    pub fn valid_on(&self, day: Date) -> impl Iterator<Item = &CommitBody> {
+        self.records
+            .iter()
+            .map(|(b, _)| b)
+            .filter(move |b| b.valid_start <= day && day < b.valid_end)
+    }
+}
+
+/// The as-known-at read (`--as-known-at`; INV-P13): what the ledger held at `cut`. Knowledge recorded after the
+/// cut never appears, however it is queried.
+pub fn as_known_at(ledger: &Path, cut: TxTime) -> Result<KnownAt, LedgerError> {
+    let (path, len) = synced_prefix(ledger)?;
+    let mut records = Vec::new();
+    let mut head = StateRoot::genesis();
+    let s = scan_prefix(&path, Some(len), |b, root| {
+        if b.tx_time <= cut.unix_seconds() {
+            records.push((b.clone(), root));
+            head = root;
+        }
+        Ok(())
+    })?;
+    if !s.mismatches.is_empty() {
+        return Err(mismatch_refusal(&path, &s.mismatches));
+    }
+    Ok(KnownAt { cut, records, head })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Lease {
@@ -555,19 +647,27 @@ struct Indexed {
     root: StateRoot,
 }
 
-fn intent_digest(kind: EffectKind, world: World, cell: &str, parents: &[EffectKey]) -> Digest {
+fn intent_digest(
+    kind: EffectKind,
+    world: World,
+    cell: &str,
+    parents: &[EffectKey],
+    valid: (Date, Date),
+) -> Digest {
     #[derive(Serialize)]
     struct Shape<'a> {
         kind: EffectKind,
         world: World,
         cell: &'a str,
         parents: &'a [EffectKey],
+        valid: (Date, Date),
     }
     let shape = Shape {
         kind,
         world,
         cell,
         parents,
+        valid,
     };
     Digest::of(
         "effect-intent",
@@ -579,6 +679,7 @@ fn intent_digest(kind: EffectKind, world: World, cell: &str, parents: &[EffectKe
 /// What the journal held when a writer opened it, read under the commit lock.
 struct Opened {
     token: u64,
+    last_tx: i64,
     scan: Scan,
     index: HashMap<OccurrenceId, Indexed>,
     journal: File,
@@ -597,6 +698,8 @@ pub struct Writer {
     journal: File,
     /// Bytes of the journal this writer has committed (the length check against other appenders).
     journal_bytes: u64,
+    /// The latest transaction time committed; the next commit's is never earlier.
+    last_tx: i64,
     head: StateRoot,
     next_seq: u64,
     index: HashMap<OccurrenceId, Indexed>,
@@ -672,6 +775,7 @@ impl Writer {
             lock,
             journal: opened.journal,
             journal_bytes: s.valid_len,
+            last_tx: opened.last_tx,
             head: s.head,
             next_seq: s.entries,
             index: opened.index,
@@ -716,13 +820,21 @@ impl Writer {
         let path = ledger.join(JOURNAL);
         let mut index = HashMap::new();
         let mut max_fence = 0;
+        let mut last_tx = i64::MIN;
         let s = scan(&path, |b, root| {
             max_fence = max_fence.max(b.fence);
+            last_tx = last_tx.max(b.tx_time);
             let prev = index.insert(
                 b.occurrence,
                 Indexed {
                     payload: PayloadDigest(b.payload.digest),
-                    intent: intent_digest(b.kind, b.world, &b.cell, &b.parents),
+                    intent: intent_digest(
+                        b.kind,
+                        b.world,
+                        &b.cell,
+                        &b.parents,
+                        (b.valid_start, b.valid_end),
+                    ),
                     len: b.payload.len,
                     seq: b.seq,
                     root,
@@ -766,6 +878,7 @@ impl Writer {
         Ok((
             Opened {
                 token,
+                last_tx,
                 scan: s,
                 index,
                 journal,
@@ -891,11 +1004,19 @@ impl Writer {
                         it.occurrence, i.payload.0, payload.0
                     ),
                 ))
-            } else if i.intent != intent_digest(it.kind, it.world, it.cell, it.parents) {
+            } else if i.intent
+                != intent_digest(
+                    it.kind,
+                    it.world,
+                    it.cell,
+                    it.parents,
+                    (it.valid.start(), it.valid.end()),
+                )
+            {
                 Err(LedgerError::refused(
                     RefCode::Ref532,
                     format!(
-                        "occurrence {} is committed with this payload but a different kind, world, cell or parents",
+                        "occurrence {} is committed with this payload but a different kind, world, cell, parents or valid time",
                         it.occurrence
                     ),
                 ))
@@ -1019,7 +1140,10 @@ impl Writer {
             world: it.world,
             cell: it.cell.to_string(),
             parents: it.parents.to_vec(),
-            tx_time: now.unix_seconds(),
+            valid_start: it.valid.start(),
+            valid_end: it.valid.end(),
+            // A clock that steps back never reorders knowledge: transaction time is monotonic along the journal.
+            tx_time: now.unix_seconds().max(self.last_tx),
             fence: self.token,
             prior: self.head,
         };
@@ -1060,13 +1184,20 @@ impl Writer {
         self.faults.crash_at(Stage::CommitDurable)?;
 
         self.journal_bytes += line.len() as u64;
+        self.last_tx = body.tx_time;
         self.next_seq += 1;
         self.head = root;
         self.index.insert(
             it.occurrence,
             Indexed {
                 payload: key.payload,
-                intent: intent_digest(body.kind, body.world, &body.cell, &body.parents),
+                intent: intent_digest(
+                    body.kind,
+                    body.world,
+                    &body.cell,
+                    &body.parents,
+                    (body.valid_start, body.valid_end),
+                ),
                 len: body.payload.len,
                 seq: body.seq,
                 root,
@@ -1314,6 +1445,8 @@ mod tests {
             world: World::Sim,
             cell: "cell-1".into(),
             parents: vec![],
+            valid_start: Date::new(2027, 1, 15).unwrap(),
+            valid_end: Date::new(2027, 1, 16).unwrap(),
             tx_time: 1_800_000_000,
             fence: 1,
             prior: StateRoot::genesis(),

@@ -41,6 +41,14 @@ pub enum PriceLevel {
     Real { base_year: u16 },
 }
 
+/// A discount curve and the price level its rates are stated in (OPEN-AIR-5; review E01): real flows are
+/// discounted on a real curve, nominal flows on a nominal one, never mixed.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DiscountCurve {
+    pub id: CurveId,
+    pub level: PriceLevel,
+}
+
 /// What a price observes (B3; review E17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -132,14 +140,24 @@ impl Money {
     }
 
     /// Discount to `valued_at` on `curve` by `factor` (in (0, 1] for a future flow), rounding to whole micro-units
-    /// under `rounding`.
+    /// under `rounding`. A flow at one price level on a curve at another is FWASTE-REF-121.
     pub fn discount(
         &self,
         valued_at: Date,
-        curve: CurveId,
+        curve: &DiscountCurve,
         factor: Ratio,
         rounding: Rounding,
     ) -> CoreResult<PvMoney> {
+        if curve.level != self.level {
+            return Err(Refusal::new(
+                RefCode::Ref121,
+                format!(
+                    "a {:?} flow discounted on curve {} at {:?} rates",
+                    self.level, curve.id, curve.level
+                ),
+            )
+            .into());
+        }
         if factor <= Ratio::ZERO {
             return Err(CoreError::Invalid(format!(
                 "discount factor {factor} is not positive"
@@ -151,7 +169,7 @@ impl Money {
         Ok(PvMoney {
             amount: Money { micros, ..*self },
             valued_at,
-            curve,
+            curve: curve.id.clone(),
         })
     }
 

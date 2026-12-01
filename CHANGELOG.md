@@ -333,9 +333,51 @@ franken_accounting, and the workspace with its first checks.
     - Receipt verification against the journal (REF-531).
     - Retention, legal holds, garbage collection and backups that count only once they replay (REF-511, REF-530).
     - Census manifests that inclusion proofs cannot satisfy (REF-509), and semantic manifests.
+    - Bitemporal records (ADR-LEDGER-05). Each commit carries its valid-time interval and a transaction time that
+      never decreases: if the clock steps back, the effect is recorded at the previous record's time.
+      - `journal::as_known_at(cut)` returns the journal prefix known at the cut, with its head.
+      - `valid_on(day)` answers queries on both axes.
+      - Readers and recovery refuse a journal whose transaction time steps back or whose valid time is empty
+        (REF-531), even when every root has been re-chained.
+      - A retry with the same key but a different valid time is REF-532.
+    - `journal::check_airspace_debits` (INV-LEDGER-1 for airspace; REF-111). Airspace consumption with no committed
+      `AirspaceDebit` for that cell is refused. Each missing placement key is listed as evidence.
     - A seeded Analog journal generator (feature `lab`).
+  - **Tests added after the first BD-015 commit:**
+    - **Golden journal.** `crates/fwaste-ledger/tests/fixtures/golden_journal.jsonl` was computed by a separate
+      Python implementation of the record format, not by this crate. The Rust writer must reproduce it byte for
+      byte. The e2e script has node recompute its hash chain as a third implementation, and a copy with one
+      transaction time altered must fail.
+    - **INV-P13 property test.** Generated histories whose clock steps back and forth are read at every cut. Each
+      read must be the journal prefix known by then, with its head, and a later cut only adds to an earlier one.
+      Planted: a re-chained journal whose transaction time steps back, and one with an empty valid time.
+    - **INV-LEDGER-3 property test.** Generated runs of admissions, holds, releases, expiries, collections and
+      reopenings. Checked throughout:
+      - nothing but an admission changes a byte of the journal;
+      - every acknowledged commitment still verifies;
+      - a payload is present exactly when it was not expired;
+      - a held payload is never expired.
+
+      Planted: a deleted last commitment is caught by its receipt.
+    - **Line-decoder fuzz.** 2,048 cases of arbitrary bytes and of golden lines with one byte replaced, plus a
+      seed corpus of nine known defect shapes on each golden line: torn, CRLF, whitespace, uppercase hex,
+      duplicate key, float, escaped character, reordered keys, BOM. None may verify. This is property-based
+      fuzzing with proptest, not coverage-guided.
+    - **REF-111 test.** Three kinds of consumption are refused and listed: a placement with no entry, one debited
+      to another cell, and one recorded as a custody move. Its envelope and next action
+      (`fwaste airspace status`) are checked.
+    - **Census metamorphic case.** Reordering a fold's tickets changes its root but never the census verdict.
+    - **e2e script fix.** The JavaScript checks moved out of heredocs into `journal_chain_check.js` and
+      `wire_extrema_check.js`. A defect found on the way: the wire check called `process.exit()` right after
+      printing its step line. On a pipe, that cut the line short and fused it with the next one, so the
+      evidence log could hold a line that is not JSON. It now sets `process.exitCode` instead.
+    - **Mutation check.** The transaction-time order check and the debit-kind filter were each disabled in one
+      run. Exactly the two matching tests failed: the forged journal was accepted, and a custody move counted as a
+      debit. Both were restored.
   - **GATE-LEDGER-01 evidence.** `cargo test -p fwaste-ledger --features lab` passes on a remote worker:
-    - 16 gate tests and 5 unit tests;
+    - 16 gate tests and 5 unit tests at the first BD-015 commit. With this change there are 23 gate tests and
+      5 unit tests, passing under `cargo test -p fwaste-ledger` on a remote worker. The `lab` run with the 10⁶
+      journal is recorded in the BD-015 bootstrap bundle;
     - a 10⁶-entry seeded journal that replays bitwise, with each record's payload address re-derived from the seed.
       In a debug build that took 212 s to write and 260 s to replay and check; the journal is 466 MB.
     - The JavaScript leg is `bash tests/e2e/gate-ledger-01/bd-015.sh`. It runs node's `JSON.parse` and
@@ -376,16 +418,22 @@ franken_accounting, and the workspace with its first checks.
     - `Refusal::exit()` now comes from the registry; it had been hard-coded to 3. Refusals carry bound arguments,
       so REF-533's next action is `fwaste effect status <key>` with the key filled in.
     - `RetryClass` gains `idempotent` and `never`.
+    - `Money::discount` (BD-012) now takes a `DiscountCurve` (id and `PriceLevel`) instead of a bare `CurveId`.
+      A nominal flow on a real curve, or the reverse, is REF-121 (OPEN-AIR-5). Before this change, mixing the two
+      was not checked. The test `ref_121_nominal_flow_on_a_real_curve` checks both directions, and that the
+      matching pair is admitted.
   - **Choices the owner should confirm:**
     - The CAS uses SHA-256 with domain-separated `sha256:` digests. The plan says BLAKE3, but
       `registries/scope.toml` allows only `sha2` for CAS addresses.
     - REF-539 is used for an `ExpectedState` that is no longer the head. REF-301 is used for a status lookup after
       the requester's mandate ended. REF-532 also covers a reused key with a changed intent.
   - **Still open; the bead stays in progress:**
-    - the MCP and verifier legs of the wire condition (BD-030, BD-021);
+    - the MCP and verifier legs of the wire condition (BD-030, BD-021). Both of those beads depend on BD-015, so
+      the gate cannot pass in full before BD-015 closes. The owner needs to resolve this cycle in the plan.
     - a worker commit followed by a parent crash (BD-017);
-    - REF-111 and REF-121, and boundary propagation of REF-404, 411 and 446;
-    - INV-P13 (BD-018).
+    - REF-404, 411 and 446 have no test. They are decision-layer refusals: an approval with no cohort, a joint
+      gain allocated as cause, a lift claimed twice. The ledger stores opaque payload bytes and computes no
+      decision, so none of them can reach its inputs or outputs.
 
     The crash tests stop the writer but cannot drop the page cache. A power cut is not simulated; the sync-order
     trace is the only check on syncs.
@@ -440,6 +488,11 @@ work-package epics in
   - The CAS digest is SHA-256, as `registries/scope.toml` allows, where the plan says BLAKE3 (BD-015).
   - Refusal codes chosen for cases the catalog does not name: REF-539 for a stale `ExpectedState`, REF-301 for a
     status lookup after the mandate ended, and REF-532 for a reused key with a changed intent (BD-015).
+  - GATE-LEDGER-01 has a dependency cycle. It needs MCP and verifier legs (BD-030, BD-021), and both of those
+    beads depend on BD-015. Either BD-015 closes on its Rust and JavaScript legs and the full gate passes at
+    BD-021, or the plan moves those legs to BD-021's gate.
+  - BD-015's test list includes REF-121 (a nominal flow discounted at a real rate). That is a money check, not a
+    ledger one. It is now enforced in `fwaste-core` (BD-012), where discounting happens.
 
 ## Representative commits
 

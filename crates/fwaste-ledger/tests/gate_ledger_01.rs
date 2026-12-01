@@ -1,6 +1,7 @@
 //! GATE-LEDGER-01 (BD-015): the six identity cases, a crash at every ADR-LEDGER-06 boundary, I/O faults, stale and
 //! duplicate writers, a status query during recovery, the census against inclusion proofs, retention and backups,
-//! exact extrema through the journal, and the INV-LEDGER properties. Every test runs against a real ledger
+//! exact extrema through the journal, bitemporal reads, the journal's golden format, and the INV-LEDGER-1..3 and
+//! INV-P13 properties. Every test runs against a real ledger
 //! directory; faults are injected at the protocol's boundaries, never by mocking the filesystem. Each test prints
 //! one ADR-VER-04 line when its assertions pass.
 //!
@@ -9,13 +10,14 @@
 //! (BD-017).
 
 use fwaste_core::refusal::{RefCode, Refusal};
-use fwaste_core::time::{Date, TxTime};
+use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_ledger::census::{
     CensusManifest, Exclusion, Fold, Month, Ticket, check_census, verify_inclusion,
 };
 use fwaste_ledger::journal::{self, JOURNAL, Requester};
 use fwaste_ledger::{
-    EffectKey, EffectKind, ExpectedState, Fault, Intent, LedgerError, OccurrenceId, Stage, Writer,
+    EffectKey, EffectKind, ExpectedState, Fault, Intent, LedgerError, OccurrenceId, Receipt, Stage,
+    StateRoot, Writer,
 };
 use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
 use fwaste_wire::envelope::{NextActionKind, World};
@@ -24,6 +26,7 @@ use proptest::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -58,8 +61,18 @@ fn intent(occurrence: OccurrenceId, payload: &[u8]) -> Intent<'_> {
         cell: "cell-1",
         payload,
         parents: &[],
+        valid: day("2027-01-15"),
         expected: None,
     }
+}
+
+/// The one-day valid-time interval starting on `d`.
+fn day(d: &str) -> TimeInterval {
+    let start = Date::parse(d).unwrap();
+    let next = Date::new(start.year(), start.month(), start.day() + 1)
+        .or_else(|_| start.first_of_month_plus(1))
+        .unwrap();
+    TimeInterval::new(start, next).unwrap()
 }
 
 fn occ(n: u8) -> OccurrenceId {
@@ -634,6 +647,18 @@ fn the_census_catches_what_inclusion_proofs_pass() {
         "control total net_ug",
         true,
     );
+    // Metamorphic: the order a fold lists its tickets in changes its root, never the census verdict.
+    let mut shuffled = jan_(&[3, 1, 0, 2]);
+    check_census(&Fold::build(jan, shuffled.clone()), Some(&manifest(jan))).unwrap();
+    shuffled.swap(0, 3);
+    let omitted_reordered = Fold::build(jan, shuffled[..3].to_vec());
+    check(
+        "omission, reordered",
+        &omitted_reordered,
+        &manifest(jan),
+        "the census 4",
+        false,
+    );
     // A fold with no census at all is not complete, however many proofs it carries.
     refused(
         LedgerError::Refused(check_census(&honest, None).unwrap_err()),
@@ -1161,4 +1186,419 @@ fn expired_bytes_and_changed_intents_are_refused_with_nothing_written() {
         r511.cause.as_bytes(),
         &[RefCode::Ref532, RefCode::Ref511],
     );
+}
+
+const GOLDEN: &[u8] = include_bytes!("fixtures/golden_journal.jsonl");
+
+/// `fixtures/golden_journal.jsonl` was computed by a separate Python implementation of the record format
+/// (canonical JSON with sorted keys; SHA-256 over `fwaste\0<kind>\0v1\0` and the bytes), not by this crate. A change
+/// to the on-disk format, which the offline verifier (BD-021) reads, fails here. Never regenerate the golden to make
+/// a diff pass; a deliberate format change gets a new version and a new golden.
+#[test]
+fn the_journal_format_matches_its_independently_computed_golden() {
+    let t = Instant::now();
+    let dir = fresh("golden");
+    let mut w = writer(&dir, "golden", 0);
+    let payloads = [
+        json!({"net_ug": "12500000000", "ticket": "t-001"}),
+        json!({"net_ug": "9000000000", "ticket": "t-002"}),
+        json!({"net_ug": "-9000000000", "reverses": "t-002", "ticket": "t-004"}),
+    ];
+    let valid = ["2027-01-03", "2027-01-17", "2027-01-31"];
+    let mut keys: Vec<EffectKey> = Vec::new();
+    for (i, p) in payloads.iter().enumerate() {
+        let bytes = to_canonical_bytes(p).unwrap();
+        let parents: Vec<EffectKey> = if i == 2 { vec![keys[1]] } else { vec![] };
+        let r = w
+            .admit(
+                &Intent {
+                    cell: "site-7",
+                    parents: &parents,
+                    valid: day(valid[i]),
+                    ..intent(occ(i as u8 + 1), &bytes)
+                },
+                at(i as i64 + 1),
+            )
+            .unwrap();
+        keys.push(r.key);
+    }
+    let got = std::fs::read(dir.join(JOURNAL)).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&got),
+        String::from_utf8_lossy(GOLDEN)
+    );
+    // This crate reads the independently written bytes as the same chain.
+    let copy = fresh("golden-copy");
+    std::fs::write(copy.join(JOURNAL), GOLDEN).unwrap();
+    let rep = journal::replay(&copy, false).unwrap();
+    rep.check().unwrap();
+    assert_eq!((rep.entries, rep.head), (3, w.head()));
+    step(
+        "the_journal_format_matches_its_independently_computed_golden",
+        t,
+        GOLDEN,
+        &[],
+    );
+}
+
+#[test]
+fn bitemporal_reads_never_see_later_knowledge() {
+    let t = Instant::now();
+    let dir = fresh("bitemporal");
+    let mut w = writer(&dir, "w", 0);
+    let on_day = |d: &str, o: u8, p: &[u8], s: i64, w: &mut Writer| {
+        w.admit(
+            &Intent {
+                valid: day(d),
+                ..intent(occ(o), p)
+            },
+            at(s),
+        )
+    };
+    let a = on_day("2027-01-03", 1, &ticket(1), 10, &mut w).unwrap();
+    let b = on_day("2027-01-04", 2, &ticket(2), 20, &mut w).unwrap();
+    // The clock steps back to 15: the effect is recorded as known at 20, so knowledge never reorders.
+    let c = on_day("2027-01-03", 3, &ticket(3), 15, &mut w).unwrap();
+    let recs = journal::records(&dir).unwrap();
+    let txs: Vec<i64> = recs.iter().map(|(b, _)| b.tx_time - T0).collect();
+    assert_eq!(txs, [10, 20, 20]);
+    let k = |s: i64| journal::as_known_at(&dir, at(s)).unwrap();
+    assert!(k(9).records.is_empty());
+    assert_eq!(k(9).head, StateRoot::genesis());
+    assert_eq!((k(15).records.len(), k(15).head), (1, a.root));
+    assert_eq!((k(20).records.len(), k(20).head), (3, c.root));
+    assert_eq!(k(20).records[1].1, b.root);
+    // Both axes: what was known at a cut about a valid day.
+    let on = |s: i64, d: &str| {
+        k(s).valid_on(Date::parse(d).unwrap())
+            .map(|b| b.occurrence)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(on(15, "2027-01-03"), [occ(1)]);
+    assert_eq!(on(20, "2027-01-03"), [occ(1), occ(3)]);
+    assert_eq!(on(20, "2027-01-04"), [occ(2)]);
+    assert!(on(20, "2027-01-05").is_empty());
+    // The same key with another valid time is another intent (FWASTE-REF-532).
+    refused(
+        on_day("2027-01-05", 2, &ticket(2), 21, &mut w).unwrap_err(),
+        RefCode::Ref532,
+    );
+    // Planted: a journal whose transaction time steps back, re-chained so that every root verifies, is refused by
+    // the as-known-at read and by recovery.
+    drop(w);
+    let mut forged = Vec::new();
+    let mut prior = StateRoot::genesis();
+    for (i, (mut body, _)) in recs.into_iter().enumerate() {
+        if i == 2 {
+            body.tx_time = T0 + 5;
+        }
+        body.prior = prior;
+        let (line, root) = journal::encode_line(&body);
+        forged.extend_from_slice(&line);
+        prior = root;
+    }
+    std::fs::write(dir.join(JOURNAL), &forged).unwrap();
+    let r = refused(
+        journal::as_known_at(&dir, at(30)).unwrap_err(),
+        RefCode::Ref531,
+    );
+    assert!(
+        r.evidence
+            .iter()
+            .any(|e| e.contains("before the previous record")),
+        "{r:?}"
+    );
+    refused(
+        Writer::open(&dir, "w", at(31), 3600).unwrap_err(),
+        RefCode::Ref531,
+    );
+    // Planted: a re-chained record whose valid time is empty.
+    let mut body = sample_body();
+    body.valid_end = body.valid_start;
+    let (line, _) = journal::encode_line(&body);
+    std::fs::write(dir.join(JOURNAL), &line).unwrap();
+    let r = refused(
+        journal::as_known_at(&dir, at(30)).unwrap_err(),
+        RefCode::Ref531,
+    );
+    assert!(r.evidence.iter().any(|e| e.contains("is empty")), "{r:?}");
+    step(
+        "bitemporal_reads_never_see_later_knowledge",
+        t,
+        &forged,
+        &[RefCode::Ref532, RefCode::Ref531],
+    );
+}
+
+#[derive(Debug, Clone)]
+enum RetOp {
+    Admit(u8),
+    Hold(u8, bool),
+    Expire(u8),
+    Gc,
+    Reopen,
+}
+
+fn ret_op() -> impl Strategy<Value = RetOp> {
+    prop_oneof![
+        3 => (0u8..6).prop_map(RetOp::Admit),
+        2 => (0u8..6, any::<bool>()).prop_map(|(i, p)| RetOp::Hold(i, p)),
+        2 => (0u8..6).prop_map(RetOp::Expire),
+        1 => Just(RetOp::Gc),
+        1 => Just(RetOp::Reopen),
+    ]
+}
+
+fn sample_body() -> journal::CommitBody {
+    journal::CommitBody {
+        seq: 0,
+        occurrence: occ(7),
+        payload: fwaste_ledger::cas::Cas::address("effect-payload", &ticket(7)),
+        kind: EffectKind::CustodyMove,
+        world: World::Sim,
+        cell: "cell-1".into(),
+        parents: vec![],
+        valid_start: Date::parse("2027-01-15").unwrap(),
+        valid_end: Date::parse("2027-01-16").unwrap(),
+        tx_time: T0,
+        fence: 1,
+        prior: StateRoot::genesis(),
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+
+    /// INV-P13 over generated histories whose clock steps back and forth: a read at any cut holds exactly the
+    /// records known by then, as a prefix of the journal with its head, and a later cut only adds to an earlier one.
+    #[test]
+    fn inv_p13_no_read_sees_later_knowledge(steps in proptest::collection::vec((-4i64..=6, 1u8..=27), 1..12)) {
+        let dir = fresh("p13");
+        let mut w = writer(&dir, "w", 0);
+        let mut clock = 100i64;
+        for (i, (dt, d)) in steps.iter().enumerate() {
+            clock += dt;
+            let p = ticket(i as u64);
+            let it = Intent { valid: day(&format!("2027-03-{d:02}")), ..intent(occ(i as u8), &p) };
+            w.admit(&it, at(clock)).unwrap();
+        }
+        let recs = journal::records(&dir).unwrap();
+        let txs: Vec<i64> = recs.iter().map(|(b, _)| b.tx_time).collect();
+        prop_assert!(txs.windows(2).all(|p| p[0] <= p[1]), "transaction time stepped back: {:?}", txs);
+        let mut prev: Option<journal::KnownAt> = None;
+        for cut in (40..=180).step_by(2) {
+            let k = journal::as_known_at(&dir, at(cut)).unwrap();
+            let n = txs.iter().filter(|t| **t <= T0 + cut).count();
+            prop_assert_eq!(&k.records[..], &recs[..n]);
+            prop_assert!(k.records.iter().all(|(b, _)| b.tx_time <= T0 + cut));
+            prop_assert_eq!(k.head, if n == 0 { StateRoot::genesis() } else { recs[n - 1].1 });
+            if let Some(p) = &prev {
+                prop_assert_eq!(&k.records[..p.records.len()], &p.records[..]);
+            }
+            prev = Some(k);
+        }
+    }
+
+    /// INV-LEDGER-3 over generated retention histories: holds, expiries, collections and reopenings never change a
+    /// byte of the journal (admissions only append); every acknowledged commitment still verifies; a committed
+    /// payload is present exactly when it was not expired, whatever was collected; a held payload cannot be
+    /// expired. Planted at the end: deleting the last commitment is caught by its receipt.
+    #[test]
+    fn inv_ledger_3_retention_never_touches_a_commitment(ops in proptest::collection::vec(ret_op(), 1..20)) {
+        let dir = fresh("inv3");
+        let mut w = writer(&dir, "w", 0);
+        let digest = |i: u8| fwaste_ledger::PayloadDigest::of(&ticket(i.into())).0;
+        let mut receipts: BTreeMap<u8, Receipt> = BTreeMap::new();
+        let mut held: BTreeSet<u8> = BTreeSet::new();
+        let mut expired: BTreeSet<u8> = BTreeSet::new();
+        for (n, o) in ops.iter().enumerate() {
+            let before = std::fs::read(dir.join(JOURNAL)).unwrap();
+            let now = at(n as i64 + 1);
+            match *o {
+                RetOp::Admit(i) => match w.admit(&intent(occ(i), &ticket(i.into())), now) {
+                    Ok(r) => {
+                        receipts.insert(i, r);
+                    }
+                    Err(LedgerError::Refused(r)) => prop_assert!(
+                        r.code == RefCode::Ref511 && expired.contains(&i) && !receipts.contains_key(&i),
+                        "{r}"
+                    ),
+                    Err(e) => prop_assert!(false, "{e}"),
+                },
+                RetOp::Hold(i, placed) => {
+                    w.hold(&digest(i), "litigation", placed, now).unwrap();
+                    if placed {
+                        held.insert(i);
+                    } else {
+                        held.remove(&i);
+                    }
+                }
+                RetOp::Expire(i) => match w.expire(&digest(i), "privacy-officer", "consent withdrawn", now) {
+                    Ok(()) => {
+                        prop_assert!(!held.contains(&i), "a held payload was expired");
+                        expired.insert(i);
+                    }
+                    Err(LedgerError::Held { .. }) => prop_assert!(held.contains(&i)),
+                    Err(e) => prop_assert!(false, "{e}"),
+                },
+                RetOp::Gc => {
+                    w.gc().unwrap();
+                }
+                RetOp::Reopen => {
+                    drop(w);
+                    w = writer(&dir, "w", n as i64 + 1);
+                }
+            }
+            let after = std::fs::read(dir.join(JOURNAL)).unwrap();
+            prop_assert!(after.starts_with(&before), "the journal was rewritten, not appended to");
+            if !matches!(o, RetOp::Admit(_)) {
+                prop_assert!(after == before, "{:?} changed the journal", o);
+            }
+            for (i, r) in &receipts {
+                prop_assert!(journal::verify_receipt(&dir, r).is_ok(), "commitment {} lost", i);
+                prop_assert_eq!(w.cas().contains(&r.key.payload.0), !expired.contains(i), "payload {}", i);
+            }
+            let rep = journal::replay(&dir, true).unwrap();
+            prop_assert!(rep.check().is_ok(), "{:?}", rep);
+        }
+        if let Some(r) = receipts.values().max_by_key(|r| r.seq) {
+            drop(w);
+            let bytes = std::fs::read(dir.join(JOURNAL)).unwrap();
+            let keep = bytes[..bytes.len() - 1].iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1);
+            std::fs::write(dir.join(JOURNAL), &bytes[..keep]).unwrap();
+            prop_assert!(journal::verify_receipt(&dir, r).is_err(), "a deleted commitment went unnoticed");
+        }
+    }
+}
+
+#[test]
+fn airspace_consumed_without_a_ledger_entry_is_refused() {
+    let t = Instant::now();
+    let dir = fresh("airspace");
+    let mut w = writer(&dir, "w", 0);
+    let debit = |o: u8, cell: &'static str, kind: EffectKind, w: &mut Writer| {
+        let p = ticket(u64::from(o));
+        w.admit(
+            &Intent {
+                kind,
+                cell,
+                ..intent(occ(o), &p)
+            },
+            at(i64::from(o)),
+        )
+        .unwrap()
+        .key
+    };
+    let a = debit(1, "cell-4", EffectKind::AirspaceDebit, &mut w);
+    let b = debit(2, "cell-4", EffectKind::AirspaceDebit, &mut w);
+    let other_cell = debit(3, "cell-5", EffectKind::AirspaceDebit, &mut w);
+    let not_a_debit = debit(4, "cell-4", EffectKind::CustodyMove, &mut w);
+    journal::check_airspace_debits(&dir, "cell-4", &[a, b]).unwrap();
+    // A placement the survey saw with no entry, one debited to another cell, and one recorded as a custody move are
+    // each airspace consumed with no ledger entry for this cell.
+    let unrecorded = EffectKey {
+        occurrence: occ(9),
+        payload: fwaste_ledger::PayloadDigest::of(&ticket(9)),
+    };
+    let r111 = refused(
+        journal::check_airspace_debits(
+            &dir,
+            "cell-4",
+            &[a, unrecorded, other_cell, not_a_debit, b],
+        )
+        .unwrap_err(),
+        RefCode::Ref111,
+    );
+    assert_eq!(
+        r111.evidence,
+        [unrecorded, other_cell, not_a_debit].map(|k| k.to_string())
+    );
+    assert_eq!(r111.next().argv, ["fwaste", "airspace", "status"]);
+    step(
+        "airspace_consumed_without_a_ledger_entry_is_refused",
+        t,
+        r111.cause.as_bytes(),
+        &[RefCode::Ref111],
+    );
+}
+
+/// Known defect shapes for a journal line, applied to each golden line: none may decode with its stated root.
+fn decoder_seed_corpus() -> Vec<(&'static str, Vec<u8>)> {
+    let mut out = Vec::new();
+    for raw in GOLDEN.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let text = String::from_utf8(raw.to_vec()).unwrap();
+        let mut push = |name: &'static str, t: String| out.push((name, t.into_bytes()));
+        push("torn", text[..text.len() / 2].to_string());
+        push("crlf", format!("{text}\r"));
+        push(
+            "space after a colon",
+            text.replacen("\"seq\":", "\"seq\": ", 1),
+        );
+        push("uppercase root hex", {
+            let at = text.rfind("sha256:").unwrap() + 7;
+            format!("{}{}", &text[..at], text[at..].to_uppercase())
+        });
+        push(
+            "duplicate key",
+            text.replacen("\"fence\":1,", "\"fence\":1,\"fence\":1,", 1),
+        );
+        push(
+            "float seq",
+            text.replacen("\"seq\":", "\"seq\":0.0,\"x\":", 1),
+        );
+        push("escaped cell", text.replacen("site-7", "site\\u002d7", 1));
+        push(
+            "reordered keys",
+            text.replacen("{\"body\":", "{\"root\":\"x\",\"body\":", 1),
+        );
+        push("bom", format!("\u{feff}{text}"));
+    }
+    out
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
+
+    /// The journal line decoder never panics on arbitrary bytes, and verifies only a whole record: no proper prefix
+    /// of a valid line decodes with its stated root.
+    #[test]
+    fn the_line_decoder_never_panics_and_verifies_only_whole_records(
+        junk in proptest::collection::vec(any::<u8>(), 0..400),
+        cut in 0usize..1000,
+    ) {
+        let _ = journal::decode_line(&junk);
+        // A golden line with one byte replaced never verifies.
+        let golden: Vec<&[u8]> = GOLDEN.split(|b| *b == b'\n').filter(|l| !l.is_empty()).collect();
+        let g = golden[cut % golden.len()];
+        let mut mutated = g.to_vec();
+        let i = junk.len().wrapping_mul(31).wrapping_add(cut) % mutated.len();
+        let v = junk.first().copied().unwrap_or(b'0');
+        if mutated[i] != v {
+            mutated[i] = v;
+            prop_assert!(journal::decode_line(&mutated).map_or(true, |(_, s, r)| s != r), "byte {} -> {}", i, v);
+        }
+        let (line, root) = journal::encode_line(&sample_body());
+        let whole = &line[..line.len() - 1];
+        let (_, stated, recomputed) = journal::decode_line(whole).unwrap();
+        prop_assert_eq!((stated, recomputed), (root, root));
+        let cut = cut % whole.len();
+        prop_assert!(journal::decode_line(&whole[..cut]).map_or(true, |(_, s, r)| s != r));
+    }
+}
+
+#[test]
+fn the_decoder_seed_corpus_never_verifies() {
+    for raw in GOLDEN.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let (_, s, r) = journal::decode_line(raw).unwrap();
+        assert_eq!(s, r);
+    }
+    let corpus = decoder_seed_corpus();
+    assert_eq!(corpus.len(), 27);
+    for (name, bytes) in corpus {
+        assert!(
+            journal::decode_line(&bytes).map_or(true, |(_, s, r)| s != r),
+            "{name}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+    }
 }

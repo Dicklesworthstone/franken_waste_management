@@ -15,7 +15,8 @@
 
 use fwaste_core::ids::{ClaimId, CurveId};
 use fwaste_core::money::{
-    AcctBasis, Ccy, Money, MoneySeries, ObjectiveConvention, PriceBasis, PriceLevel, ValueBoundary,
+    AcctBasis, Ccy, DiscountCurve, Money, MoneySeries, ObjectiveConvention, PriceBasis, PriceLevel,
+    ValueBoundary,
 };
 use fwaste_core::ratio::{Ratio, Rounding};
 use fwaste_core::refusal::{RefCode, Refusal};
@@ -494,27 +495,21 @@ mod refusals {
     fn ref_123_discounted_again_or_mixed_valuation_dates() {
         let t0 = Instant::now();
         let curve = CurveId::new("ust.nominal").unwrap();
+        let nominal = DiscountCurve {
+            id: curve.clone(),
+            level: PriceLevel::Nominal,
+        };
         let cash = usd(
             1_000_000_000,
             Some(PriceBasis::Contracted),
             Some(AcctBasis::UsGaap),
         );
         let pv = cash
-            .discount(
-                date("2027-03-31"),
-                curve.clone(),
-                r(9, 10),
-                Rounding::HalfEven,
-            )
+            .discount(date("2027-03-31"), &nominal, r(9, 10), Rounding::HalfEven)
             .unwrap();
         assert_eq!(pv.amount.micros, 900_000_000);
         let other = cash
-            .discount(
-                date("2027-06-30"),
-                curve.clone(),
-                r(9, 10),
-                Rounding::HalfEven,
-            )
+            .discount(date("2027-06-30"), &nominal, r(9, 10), Rounding::HalfEven)
             .unwrap();
         assert_eq!(refused(pv.checked_add(&other)).code, RefCode::Ref123);
         let conv = ObjectiveConvention {
@@ -533,6 +528,53 @@ mod refusals {
             t0,
             &r,
             RefCode::Ref123,
+            "decide.card",
+        );
+    }
+
+    #[test]
+    fn ref_121_nominal_flow_on_a_real_curve() {
+        let t0 = Instant::now();
+        let real = DiscountCurve {
+            id: CurveId::new("ust.real.2027").unwrap(),
+            level: PriceLevel::Real { base_year: 2027 },
+        };
+        let nominal_cash = usd(1_000_000_000, Some(PriceBasis::Contracted), None);
+        let r = refused(nominal_cash.discount(
+            date("2027-03-31"),
+            &real,
+            Ratio::new(9, 10).unwrap(),
+            Rounding::HalfEven,
+        ));
+        // The reverse is refused too, and the matching pair is admitted.
+        let real_cash = Money {
+            level: PriceLevel::Real { base_year: 2027 },
+            ..nominal_cash
+        };
+        let nominal = DiscountCurve {
+            id: CurveId::new("ust.nominal").unwrap(),
+            level: PriceLevel::Nominal,
+        };
+        let reverse = real_cash.discount(
+            date("2027-03-31"),
+            &nominal,
+            Ratio::new(9, 10).unwrap(),
+            Rounding::HalfEven,
+        );
+        assert_eq!(refused(reverse).code, RefCode::Ref121);
+        real_cash
+            .discount(
+                date("2027-03-31"),
+                &real,
+                Ratio::new(9, 10).unwrap(),
+                Rounding::HalfEven,
+            )
+            .unwrap();
+        check_envelope(
+            "refusals::ref_121_nominal_flow_on_a_real_curve",
+            t0,
+            &r,
+            RefCode::Ref121,
             "decide.card",
         );
     }

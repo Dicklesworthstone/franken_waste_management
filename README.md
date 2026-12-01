@@ -25,6 +25,8 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   - exactly-once admission keyed by occurrence id and payload digest;
 >   - fencing leases and crash recovery;
 >   - retention, legal holds and verified backups;
+>   - bitemporal reads, so no read sees what was learned after its cut;
+>   - a refusal of airspace consumed with no ledger entry;
 >   - a monthly census that inclusion proofs cannot fake.
 >
 >   GATE-LEDGER-01's Rust and JavaScript legs pass, including a 10⁶-entry journal that replays bitwise. The MCP and

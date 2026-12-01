@@ -19,8 +19,12 @@ pub enum RefCode {
     Ref101,
     /// Moisture or BMP basis swap.
     Ref103,
+    /// Airspace consumed with no ledger entry (INV-LEDGER-1; INV-P11).
+    Ref111,
     /// Per-year rate without a `YearBasis`.
     Ref120,
+    /// A nominal flow discounted on a real curve, or the reverse (OPEN-AIR-5; review E01).
+    Ref121,
     /// A present value discounted again, or values at different `valued_at` dates added (review E01).
     Ref123,
     /// Exact mass outside the declared input-resolution domain without a `RoundingResidual` (review A01).
@@ -70,11 +74,13 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 27] = [
+    pub const ALL: [RefCode; 29] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
+        RefCode::Ref111,
         RefCode::Ref120,
+        RefCode::Ref121,
         RefCode::Ref123,
         RefCode::Ref126,
         RefCode::Ref141,
@@ -118,7 +124,9 @@ impl RefCode {
             RefCode::Ref100 => 100,
             RefCode::Ref101 => 101,
             RefCode::Ref103 => 103,
+            RefCode::Ref111 => 111,
             RefCode::Ref120 => 120,
+            RefCode::Ref121 => 121,
             RefCode::Ref123 => 123,
             RefCode::Ref126 => 126,
             RefCode::Ref141 => 141,
@@ -155,7 +163,9 @@ impl RefCode {
             RefCode::Ref100 => "FWASTE-REF-100",
             RefCode::Ref101 => "FWASTE-REF-101",
             RefCode::Ref103 => "FWASTE-REF-103",
+            RefCode::Ref111 => "FWASTE-REF-111",
             RefCode::Ref120 => "FWASTE-REF-120",
+            RefCode::Ref121 => "FWASTE-REF-121",
             RefCode::Ref123 => "FWASTE-REF-123",
             RefCode::Ref126 => "FWASTE-REF-126",
             RefCode::Ref141 => "FWASTE-REF-141",
@@ -198,6 +208,9 @@ impl RefCode {
             RefCode::Ref120 => NextAction::human(
                 "state the YearBasis: calendar, fiscal with its start month, or reporting year with a stated offset",
             ),
+            RefCode::Ref121 => NextAction::human(
+                "deflate with the stated PriceLevel: discount real flows on a real curve, nominal on a nominal one",
+            ),
             RefCode::Ref123 => NextAction::human("restate every value at one valuation date"),
             RefCode::Ref126 => NextAction::human(
                 "keep the source literal and quantize explicitly, recording its RoundingResidual",
@@ -224,7 +237,8 @@ impl RefCode {
             | RefCode::Ref496
             | RefCode::Ref497 => registered_next(self.def()),
             // The ledger's codes (BD-015): the registry's action, with `<placeholders>` bound where raised.
-            RefCode::Ref301
+            RefCode::Ref111
+            | RefCode::Ref301
             | RefCode::Ref509
             | RefCode::Ref510
             | RefCode::Ref511
