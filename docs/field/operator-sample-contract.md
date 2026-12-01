@@ -65,7 +65,7 @@ before transfer.
 
 ## Run the implemented commands
 
-Requires Python 3.10 or later on a host supporting directory-relative,
+Requires CPython 3.10 or later on a host supporting directory-relative,
 no-symlink file opens. No third-party Python dependency is required. Use `-I` so
 the current working directory and `PYTHONPATH` cannot replace the trusted tool's
 modules. The CLI also disables bytecode writes.
@@ -88,6 +88,9 @@ reports relationship coverage, multiplicity, ambiguity, control residuals,
 ticket-to-placement recorded-amount comparisons and fixed-charge billing
 comparisons when the package supplies reviewed clauses and service evidence.
 The analysis appears under the envelope's `report` member.
+Successful `inspect` output also contains an `evidence` member that binds the
+complete report, source inventory and supported evaluator semantics. Save the
+whole JSON object when a later reviewer needs computational replay.
 
 Each command emits one JSON object on stdout, including errors and `--help`.
 The tool creates no report file. Redirect output only to an approved private
@@ -103,11 +106,98 @@ access controls remain the owner's responsibility.
 | `4` | Unavailable input, unsupported schema/mapping, or inspection could not complete. |
 | `5` | Authorization expired (`FWASTE-REF-511`). |
 | `7` | Authorization, tenant-boundary or write-capability refusal. |
-| `8` | Byte-digest or declared row-census verification failure. |
+| `8` | Input/report digest, declared row-census or computational replay mismatch. |
 
 The envelope always has `field_checkpoint_met: false`, `m1_checkpoint_met: false`
 and all eight plan no-claim flags set to false. The owner must assess the actual
 sample and create the required authenticated checkpoint evidence separately.
+
+## Portable evidence and computational replay
+
+The portable review set consists of the original package, the complete saved
+`inspect` JSON, and a separately selected current authorization. The reviewer
+also needs a trusted inspector with the matching supported semantics. Moving
+these files to another directory does not change their identities. The saved
+JSON contains commitments and the report, not raw CSV records, grant contents,
+executable code, commands or absolute filesystem paths.
+
+For the entirely synthetic billing fixture, run from the repository root:
+
+```sh
+mkdir -p data/synthetic-review
+python3 -I tools/operator_sample/inspect_sample.py inspect \
+  --manifest tools/operator_sample/fixtures/synthetic-billing/package/manifest.json \
+  --authorization tools/operator_sample/fixtures/synthetic-billing/authorization.json \
+  > data/synthetic-review/inspection.json
+
+python3 -I tools/operator_sample/inspect_sample.py replay \
+  --manifest tools/operator_sample/fixtures/synthetic-billing/package/manifest.json \
+  --authorization tools/operator_sample/fixtures/synthetic-billing/authorization.json \
+  --evidence data/synthetic-review/inspection.json
+```
+
+For operator data, save and transfer the report only within the approved tenant
+compartment and retention policy. The inspector itself opens inputs read-only
+and writes JSON to stdout; shell redirection is the caller's explicit action.
+Neither inspection nor replay creates a cache, copies source records or changes
+the package. The saved evidence and successful stdout output are bounded to
+64 MiB, including the output newline.
+
+### What the evidence binds
+
+The evidence profile is `fwaste-operator-sample-evidence-v1`. It commits to:
+
+- the exact manifest bytes and the verified dataset inventory, with each file's
+  digest and physical row count;
+- the entire analysis report, including quantities, relationship findings,
+  refusals, supportability, truncation indicators and no-claim flags;
+- the fixed trusted evaluator file set, Python implementation/version, canonical
+  JSON profile and exact derivation comparison rules.
+
+Hashes are SHA-256 with artifact-kind and format domain separation. Canonical
+JSON sorts object keys, uses compact separators and ASCII escaping, and rejects
+floating-point values. Type distinctions remain significant: numeric zero cannot
+replace a false claim flag. Duplicate keys and malformed, excessively nested or
+oversized saved artifacts are refused.
+
+The trusted code set is fixed by the inspector: `analysis.py`, `billing.py`,
+`contract.py`, `evidence.py`, `inspect_sample.py`, `placement.py` and `replay.py`.
+The saved artifact cannot select a module, file to execute, network location or
+command. Changing a parser, unit table, formula or evaluator file changes the
+semantic fingerprint even if a human version string is unchanged. A changed
+supported runtime or evaluator is an explicit incompatibility; the tool does not
+silently reinterpret an old report under new rules. Use a matching trusted
+installation or produce a separately reviewed new inspection.
+
+### What replay verifies
+
+Replay checks the current external authorization and loads the exact manifest
+and CSV bytes through the existing bounded loader before reading the saved
+private report. It verifies the saved structure, report and evidence digests,
+input identity and semantic compatibility. It then calls the actual analysis
+again and compares the complete canonical derivation. Editing an amount,
+finding or no-claim flag and recalculating the artifact's self-declared checksums
+does not evade this recomputation.
+
+Two top-level report fields describe the original execution rather than its
+calculation: `received_at` and `authorization_sha256`. Both remain bound in the
+saved report's integrity digest. Only those two fields are excluded from the
+derivation comparison so a later replay can use a renewed valid grant. Their
+nested namesakes, the sample period, evidence cutoff, tenant, sample identity,
+source hashes and every substantive result remain compared.
+
+The replay receipt records the current authorization and receipt separately from
+the original commitments. It does not authenticate the original receipt time or
+original consent. Current expiry and revocation always apply; the saved timestamp
+and `as_known_at` never override the authorization clock. A report cannot replace
+missing or expired access to source payloads, and replay has no cache fallback.
+
+Success reports artifact integrity, matching supported semantics and successful
+computational replay. Those results do not prove that the operator's records are
+true or complete, authenticate signatures, provide an independent runner
+attestation, issue a `GateRecord`, or close a field checkpoint. Findings and
+unsupported decisions remain findings after a successful replay. Production
+receipt verification and gate attestation remain BD-021 / BD-117 work.
 
 ## Package layout and trust boundary
 

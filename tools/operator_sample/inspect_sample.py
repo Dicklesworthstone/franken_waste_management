@@ -23,6 +23,7 @@ CODE_DIRECTORY = Path(__file__).resolve().parent
 sys.path.insert(0, str(CODE_DIRECTORY))
 
 FORMAT = "fwaste-operator-sample-preflight-v1"
+MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 NO_CLAIMS = {
     "execution_authorized": False,
     "regulatory_compliance_claim": False,
@@ -47,7 +48,7 @@ class JsonParser(argparse.ArgumentParser):
 
 
 def _commands() -> tuple[str, ...]:
-    return ("verify", "inspect")
+    return ("verify", "inspect", "replay")
 
 
 def _envelope(operation: str | None, status: str) -> dict[str, Any]:
@@ -63,7 +64,14 @@ def _envelope(operation: str | None, status: str) -> dict[str, Any]:
 
 
 def _emit(payload: dict[str, Any]) -> None:
-    print(json.dumps(payload, ensure_ascii=True, sort_keys=True, allow_nan=False))
+    encoded = json.dumps(payload, ensure_ascii=True, sort_keys=True, allow_nan=False, separators=(",", ":"))
+    if len(encoded) + 1 > MAX_OUTPUT_BYTES:
+        from contract import ContractError
+
+        raise ContractError("FWASTE-REF-254", 4, "output_byte_limit",
+                            "The report exceeds the supported portable evidence size.",
+                            "Use a smaller explicitly declared sample population and obtain its reviewed authorization.")
+    print(encoded)
 
 
 def _usage(commands: tuple[str, ...]) -> dict[str, Any]:
@@ -72,15 +80,16 @@ def _usage(commands: tuple[str, ...]) -> dict[str, Any]:
         "commands": list(commands),
         "usage": "python3 -I tools/operator_sample/inspect_sample.py COMMAND --manifest PATH --authorization PATH",
         "required_arguments": ["--manifest", "--authorization"],
+        "replay_required_arguments": ["--manifest", "--authorization", "--evidence"],
         "authorization": "A separately reviewed local authorization outside the package directory.",
-        "output": "One JSON object on stdout; reports are tenant-private.",
+        "output": "One bounded JSON object on stdout; inspect includes replay evidence and reports remain tenant-private.",
         "exit_codes": {
             "0": "Completed preflight or analysis, including reports with findings; not a field-gate pass.",
             "2": "Invalid command usage.",
             "4": "Input unavailable, schema/mapping problem, or inspection could not complete.",
             "5": "Authorization expired.",
             "7": "Authorization or tenant-boundary refusal.",
-            "8": "Input integrity or declared census mismatch.",
+            "8": "Input, saved-report integrity, census or computational replay mismatch.",
         },
     })
     return payload
@@ -94,12 +103,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument("command", choices=commands, nargs="?")
         parser.add_argument("--manifest")
         parser.add_argument("--authorization")
+        parser.add_argument("--evidence")
         parser.add_argument("-h", "--help", action="store_true")
         args = parser.parse_args(argv)
         if args.help:
             _emit(_usage(commands))
             return 0
         if args.command is None or not args.manifest or not args.authorization:
+            raise UsageError
+        if (args.command == "replay") != bool(args.evidence):
             raise UsageError
         operation = args.command
 
@@ -127,13 +139,32 @@ def main(argv: list[str] | None = None) -> int:
                     "File integrity, mapped CSV structure and authorization scope were checked. "
                     "Record semantics, join completeness and decision support were not assessed."
                 )
-            else:
+            elif operation == "inspect":
+                from evidence import build_evidence, canonical_bytes, semantic_manifest
+
+                semantics = semantic_manifest()
                 from analysis import analyze_package
 
                 payload["report"] = analyze_package(package)
+                if canonical_bytes(semantics) != canonical_bytes(semantic_manifest()):
+                    raise ContractError("FWASTE-REF-254", 4, "evaluator_changed",
+                                        "The trusted evaluator changed during inspection.",
+                                        "Run from a stable trusted inspector installation.")
+                payload["evidence"] = build_evidence(package, payload["report"], semantics)
                 payload["interpretation"] = (
                     "Analysis completed. Review row dispositions, residuals, ambiguity and unsupported "
                     "decisions; completion is not sample acceptance or a field-gate pass."
+                )
+            else:
+                from evidence import read_evidence
+                from replay import replay_inspection
+
+                # Current authorization and input integrity have already passed.
+                # The saved artifact never supplies a clock, grant or executable.
+                payload["verification"] = replay_inspection(package, read_evidence(Path(args.evidence)))
+                payload["interpretation"] = (
+                    "The complete saved analysis was recomputed under matching supported semantics. "
+                    "This does not authenticate historical consent, attest source completeness or close a gate."
                 )
             _emit(payload)
             return 0

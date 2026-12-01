@@ -183,6 +183,25 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
 
 ## Implementation begins (2026-12-01)
 
+### Portable sample evidence and computational replay (BD-136, in progress)
+
+Every successful sample inspection now binds its full report, exact source
+inventory and supported evaluator semantics in a portable evidence record.
+The new read-only replay command checks current independent authorization,
+reloads the original inputs and recomputes every report section. Rehashed edits
+to totals, findings or claim flags still fail computational comparison.
+
+The semantic manifest fixes the local evaluator-file closure and Python runtime
+profile; an artifact cannot supply imports, commands or execution paths. Typed
+canonical JSON preserves false-versus-zero distinctions. Only original receipt
+time and authorization digest are excluded from deterministic comparison, while
+remaining bound in the stored report, so a renewed valid grant can replay without
+reviving expired authority. Inputs and artifacts are bounded and opened read-only.
+
+Portable evidence contains no copied CSVs, grants or code. Reproduction does not
+authenticate historical consent, establish source completeness, supply an
+independent runner attestation or close a production verification gate.
+
 ### Fixed-charge billing screen (BD-070 / BD-071 / BD-136, in progress)
 
 The v3 operator-sample profile adds versioned structured clauses and explicit

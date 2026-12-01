@@ -538,7 +538,7 @@ def analyze_package(package: Package) -> dict:
     summaries = [projection.summary for projection in projections.values()] + link_summaries
     manifest = package.manifest
     return {
-        "format": "fwaste-operator-sample-report-v1", "tool_version": "0.4.0",
+        "format": "fwaste-operator-sample-report-v1", "tool_version": "0.5.0",
         "sample_format": manifest["format"],
         **{key: manifest[key] for key in ("sample_id", "tenant_id", "provenance",
                                          "as_known_at", "period_start", "period_end")},
