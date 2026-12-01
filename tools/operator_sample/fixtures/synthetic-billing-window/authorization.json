@@ -1,0 +1,16 @@
+{
+  "capabilities": [
+    "read_files"
+  ],
+  "consent_ref": "synthetic-fixture-only-no-operator-consent",
+  "expires_at": "2099-01-01T00:00:00Z",
+  "format": "fwaste-operator-authorization-v1",
+  "grant_id": "synthetic-billing-window-grant",
+  "manifest_sha256": "ff8d00517c433c45fd577cb7f271f4579870bc7fdc7fe4ccf750cb59a404e72b",
+  "purpose": "sample_feasibility",
+  "reviewed_by": "synthetic-test-author",
+  "revoked": false,
+  "sample_id": "synthetic-billing-window-2026-11",
+  "tenant_id": "synthetic-tenant",
+  "valid_from": "2020-01-01T00:00:00Z"
+}

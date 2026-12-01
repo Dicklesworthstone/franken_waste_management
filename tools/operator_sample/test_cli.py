@@ -116,10 +116,10 @@ class CliTests(unittest.TestCase):
         comparison = report["placement_comparison"]
         self.assertEqual(comparison["component_count"], 3)
         self.assertEqual(comparison["placement_quality"]["measured"], 3)
-        placement_join = comparison["joins"][0]
-        self.assertEqual(placement_join["status_counts"],
+        self.assertEqual(comparison["format"], "fwaste-operator-placement-comparison-v2")
+        self.assertEqual(comparison["status_counts"],
                          {"IncompleteObservations": 1, "RecordedAmountsAgree": 2})
-        unmatched = next(row for row in placement_join["components"] if row["placement_count"] == 0)
+        unmatched = next(row for row in comparison["components"] if row["placement_count"] == 0)
         self.assertEqual(unmatched["ticket_mass_ug"], str(5 * 907_184_740_000))
         self.assertIsNone(unmatched["placement_mass_ug"])
         self.assertIsNone(unmatched["observed_difference_ug"])
@@ -281,6 +281,66 @@ class BillingCliTests(unittest.TestCase):
         shutil.copytree(HERE / "fixtures" / "synthetic-billing", self.fixture)
         self.manifest = self.fixture / "package" / "manifest.json"
         self.authorization = self.fixture / "authorization.json"
+
+    def use_window_fixture(self):
+        self.fixture = self.root / "window-fixture"
+        shutil.copytree(HERE / "fixtures" / "synthetic-billing-window", self.fixture)
+        self.manifest = self.fixture / "package" / "manifest.json"
+        self.authorization = self.fixture / "authorization.json"
+
+    def test_v4_later_postings_net_into_billing_but_not_native_month_controls(self):
+        self.use_window_fixture()
+        before = self.snapshot(self.fixture)
+        code, inventory = self.command()
+        self.assertEqual(code, 0)
+        self.assertEqual(sum(row["rows"] for row in inventory["datasets"]), 27)
+        code, payload = self.command("inspect")
+        self.assertEqual(code, 0)
+        report = payload["report"]
+        self.assertEqual(report["sample_format"], "fwaste-operator-sample-v4")
+        self.assertEqual(sum(Decimal(row["amount"]) for row in report["invoice_totals"]), Decimal("198"))
+        self.assertEqual(report["completeness"]["status"], "matched_declared_controls")
+        billing = report["billing_comparison"]
+        self.assertEqual(billing["billing_invoice_window"], {
+            "posting_start": "2026-11-01T00:00:00Z", "posting_end": "2026-12-01T02:00:00Z",
+        })
+        self.assertEqual(billing["service_period"], billing["native_invoice_period"])
+        self.assertEqual({(row["currency"], row["direction"]): row["amount"]
+                          for row in billing["candidate_totals"]},
+                         {("USD", "CustomerOwes"): "20", ("USD", "OperatorOwes"): "15"})
+        under = next(row for row in billing["cases"] if row["status"] == "CustomerOwesCandidate")
+        over = next(row for row in billing["cases"] if row["status"] == "OperatorOwesCandidate")
+        self.assertEqual((under["expected_amount"], under["net_billed_amount"]), ("60", "40"))
+        self.assertEqual((under["native_primary_invoice_count"], under["included_late_posting_invoice_count"]), (0, 1))
+        self.assertEqual((over["expected_amount"], over["net_billed_amount"]), ("40", "55"))
+        self.assertEqual((over["native_primary_invoice_count"], over["included_late_posting_invoice_count"]), (1, 2))
+        invoices = next(row for row in report["datasets"] if row["kind"] == "invoices")
+        self.assertEqual((invoices["row_accounting"]["active"], invoices["row_accounting"]["supporting"]), (3, 3))
+        self.assertEqual(self.snapshot(self.fixture), before)
+
+    def test_v4_known_refund_outside_window_withholds_candidate_instead_of_dropping_it(self):
+        self.use_window_fixture()
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        manifest["billing_invoice_window"]["posting_end"] = "2026-12-01T01:15:00Z"
+        self.review_manifest_change(manifest)
+        code, payload = self.command("inspect")
+        self.assertEqual(code, 0)
+        billing = payload["report"]["billing_comparison"]
+        self.assertEqual([(row["direction"], row["amount"]) for row in billing["candidate_totals"]],
+                         [("CustomerOwes", "20")])
+        blocked = next(row for row in billing["cases"] if "unassigned_invoice_evidence" in row["blockers"])
+        self.assertEqual(blocked["status"], "IncompleteEvidence")
+        self.assertIsNone(blocked["difference"])
+
+    def test_v4_window_change_cannot_reuse_the_original_authorization(self):
+        self.use_window_fixture()
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        manifest["billing_invoice_window"]["posting_end"] = "2026-12-01T01:15:00Z"
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        code, payload = self.command("inspect")
+        self.assertEqual(code, 7)
+        self.assertEqual(payload["error"]["reason"], "authorization_scope_mismatch")
+        self.assertNotIn("report", payload)
 
     def test_v3_inventory_and_bidirectional_comparison_from_real_csv(self):
         before = self.snapshot(self.fixture)

@@ -89,6 +89,62 @@ class PackageContractTests(unittest.TestCase):
     def load(self) -> contract.Package:
         return contract.load_package(self.manifest_path, self.authorization_path, now=NOW)
 
+    def test_v4_billing_window_preserves_the_explicit_service_and_posting_scopes(self):
+        self.manifest["format"] = "fwaste-operator-sample-v4"
+        window = {"posting_start": "2026-02-20T00:00:00Z", "posting_end": "2026-04-01T12:00:00Z"}
+        self.manifest["billing_invoice_window"] = window
+        self.seal()
+        package = self.load()
+        self.assertEqual(package.manifest["billing_invoice_window"], window)
+        self.assertEqual(package.manifest["period_start"], "2026-03-01T00:00:00Z")
+        self.assertEqual(package.manifest["period_end"], "2026-04-01T00:00:00Z")
+
+    def test_v4_without_a_billing_window_keeps_legacy_population_selection(self):
+        self.manifest["format"] = "fwaste-operator-sample-v4"
+        self.seal()
+        self.assertNotIn("billing_invoice_window", self.load().manifest)
+
+    def test_legacy_formats_cannot_opt_into_later_billing_postings(self):
+        for profile in contract.SAMPLE_FORMATS[:3]:
+            with self.subTest(profile=profile):
+                self.manifest["format"] = profile
+                self.manifest["billing_invoice_window"] = {
+                    "posting_start": "2026-03-01T00:00:00Z", "posting_end": "2026-04-01T12:00:00Z",
+                }
+                self.seal()
+                self.refused(reason="unsupported_billing_window")
+
+    def test_billing_window_cannot_select_only_part_of_the_native_month_or_future_postings(self):
+        self.manifest["format"] = "fwaste-operator-sample-v4"
+        for start, end in (
+                ("2026-03-02T00:00:00Z", "2026-04-01T12:00:00Z"),
+                ("2026-02-20T00:00:00Z", "2026-03-31T23:59:59.999999Z"),
+                ("2026-03-01T00:00:00Z", "2026-04-01T12:00:00.000001Z"),
+                ("2026-04-01T00:00:00Z", "2026-03-01T00:00:00Z")):
+            with self.subTest(start=start, end=end):
+                self.manifest["billing_invoice_window"] = {"posting_start": start, "posting_end": end}
+                self.seal()
+                self.refused(reason="invalid_billing_window")
+
+    def test_billing_window_uses_instants_with_explicit_offsets(self):
+        self.manifest["format"] = "fwaste-operator-sample-v4"
+        self.manifest["billing_invoice_window"] = {
+            "posting_start": "2026-02-28T19:00:00-05:00", "posting_end": "2026-04-01T08:00:00-04:00",
+        }
+        self.seal()
+        self.load()
+
+    def test_billing_window_is_a_closed_typed_object(self):
+        self.manifest["format"] = "fwaste-operator-sample-v4"
+        good = {"posting_start": "2026-03-01T00:00:00Z", "posting_end": "2026-04-01T12:00:00Z"}
+        for invalid in (None, True, [], {}, {"posting_start": good["posting_start"]},
+                        {**good, "ignore_credits": True}, {**good, "posting_end": 1},
+                        {**good, "posting_start": "2026-03-01T00:00:00"}):
+            with self.subTest(invalid=invalid):
+                self.manifest["billing_invoice_window"] = invalid
+                self.seal()
+                self.refused()
+
     def refused(self, code: str = "FWASTE-REF-254", exit_code: int = 4,
                 reason: str | None = None) -> contract.ContractError:
         with self.assertRaises(contract.ContractError) as caught:
@@ -384,7 +440,7 @@ class PackageContractTests(unittest.TestCase):
         self.assertEqual((row["revision"], row["status"], row["net"]), ("1", "active", "5"))
 
     def test_unsupported_profile_is_a_typed_schema_refusal(self) -> None:
-        for profile in ("fwaste-operator-sample-v0", "fwaste-operator-sample-v4", "v2", None, []):
+        for profile in ("fwaste-operator-sample-v0", "fwaste-operator-sample-v5", "v2", None, []):
             with self.subTest(profile=profile):
                 self.manifest["format"] = profile
                 self.seal()

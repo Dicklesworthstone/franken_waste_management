@@ -162,6 +162,10 @@ oversized saved artifacts are refused.
 
 The trusted code set is fixed by the inspector: `analysis.py`, `billing.py`,
 `contract.py`, `evidence.py`, `inspect_sample.py`, `placement.py` and `replay.py`.
+The CLI compiles imported evaluator modules directly from bounded regular source
+files without following symlinks or reading bytecode caches. It also compares
+the compiled-source digests with the fingerprinted files. A timestamp-valid stale
+`.pyc` cannot substitute different calculations under unchanged source hashes.
 The saved artifact cannot select a module, file to execute, network location or
 command. Changing a parser, unit table, formula or evaluator file changes the
 semantic fingerprint even if a human version string is unchanged. A changed
@@ -229,7 +233,7 @@ total data rows, 128 columns, 4,096 characters per cell, a 1 MiB manifest and a
 64 KiB authorization. Larger exports require an explicitly redesigned supported
 profile, not bypassing these limits.
 
-## Manifest schema: v1, v2 and v3
+## Manifest schema: v1 through v4
 
 Use `fwaste-operator-sample-v1` for immutable relationship observations, or
 `fwaste-operator-sample-v2` when the source supplies corrections or retractions
@@ -240,12 +244,15 @@ valid without modification. Use `fwaste-operator-sample-v3` to add structured
 fixed-charge clauses and service agreement references for the billing screen.
 V3 retains v2 relationship history and adds no write capability. Changing the
 profile requires a newly reviewed grant bound to the new manifest bytes.
+V4 retains these rules and optionally adds `billing_invoice_window`, allowing
+later invoice postings to contribute to the service-month billing comparison
+while leaving native posting-month totals and controls unchanged.
 
 Required top-level keys:
 
 | Key | Meaning |
 |---|---|
-| `format` | `fwaste-operator-sample-v1`, `fwaste-operator-sample-v2` or `fwaste-operator-sample-v3`. |
+| `format` | `fwaste-operator-sample-v1`, `fwaste-operator-sample-v2`, `fwaste-operator-sample-v3` or `fwaste-operator-sample-v4`. |
 | `sample_id`, `tenant_id` | Stable non-personal scope tokens. |
 | `provenance` | `operator` or `synthetic`. This is a declaration, not authenticated provenance. |
 | `period_start`, `period_end` | Event/service period, start inclusive and end exclusive. |
@@ -253,7 +260,8 @@ Required top-level keys:
 | `extracted_at` | Time this source snapshot was extracted; cannot precede the evidence cut or be in the future at receipt. |
 | `files` | One or more file specifications below. |
 
-Optional top-level keys are `joins` and `controls`; both profiles reject other keys.
+Optional top-level keys are `joins` and `controls`. V4 alone also permits
+`billing_invoice_window`, described below; all profiles reject other keys.
 Timestamps must include an explicit offset, for example
 `2026-11-01T00:00:00-05:00` or `2026-11-01T05:00:00Z`. Preserve source timezone
 interpretation in the private source dictionary. Record IDs are native strings;
@@ -262,7 +270,7 @@ digits, underscore, period, colon and hyphen, starting with a letter or digit.
 
 Each `files` entry requires `dataset_id`, `kind`, `source_system`, `path`,
 `sha256`, `rows` and `columns`. `kind` is `tickets`, `stops`, `invoices`,
-`placements` or `links`; v3 also permits `clauses`. The optional keys are `defaults`, `ignored_columns`
+`placements` or `links`; v3 and v4 also permit `clauses`. The optional keys are `defaults`, `ignored_columns`
 and `value_maps`.
 
 - `columns` maps **canonical field to native CSV header**, for example
@@ -301,13 +309,13 @@ equal amounts or row order.
 | `invoices` | `account_id`, `invoice_id`, `line_kind`, `amount`, `currency`, `billed_quantity`, `billed_unit`, `unit_rate`, `price_basis`, `agreement_id`, `service_start`, `service_end` |
 | `placements` | `ticket_id`, `cell_id`, `zone_id`, `lift_id`, `role`, `mass`, `unit`, `resolution`, `mass_basis`, `measurement_kind` |
 
-V3 additionally permits `agreement_id` on stops and the `clauses` fields described
+V3 and v4 additionally permit `agreement_id` on stops and the `clauses` fields described
 under fixed-charge billing below. V1 and v2 reject these additions.
 
 These field lists define what v1 can map. Presence in the list does not mean the
 tool validates every domain-specific meaning or implements the corresponding
 decision. Account/agreement reference exports and payment evidence remain
-separate private evidence; v1 calculates invoice-line totals only. V3 can evaluate
+separate private evidence; v1 calculates invoice-line totals only. V3 and v4 can evaluate
 the narrow structured fixed-charge profile below.
 
 ### Ticket quantities
@@ -383,7 +391,7 @@ Direct and attested links are reported separately; inferred pairs remain
 candidates. A candidate-set label or confidence string is not calibrated
 probability. Native one-to-many and many-to-many relations are valid.
 
-V1 links are immutable evidence observations and reject history fields. V2 and v3 link
+V1 links are immutable evidence observations and reject history fields. V2 through v4 link
 rows additionally require `revision` and `status` (`active` or `void`) and permit
 `supersedes`, which names the preceding revision of the same link ID in the same
 source dataset. The endpoint, relation kind and evidence method can be corrected
@@ -402,7 +410,7 @@ redeliveries count once. A void does not require its historical endpoint to rema
 present. Missing `known_at` still uses extraction time, so it cannot manufacture
 earlier relationship knowledge.
 
-All v2/v3 relationship history rows are included in the physical `rows` count and
+All v2 through v4 relationship history rows are included in the physical `rows` count and
 file digest. Changing the profile, history or mapping requires a newly reviewed
 manifest-bound grant. The report includes `sample_format` and a tool version so
 its relationship semantics are explicit.
@@ -438,12 +446,21 @@ the right. A placement's optional `ticket_id` field does not create an implicit
 relationship. Use explicit link observations with the reviewed source mapping.
 
 After entity and relationship history are projected at the same knowledge cut,
-the tool finds connected components of direct and attested relationships. It
-counts each ticket and placement once per comparison, including isolated
-records. A single ticket can split into several placements, several tickets can
+the tool builds one graph of direct and attested relationships across all valid
+`ticket_placement` declarations. Identity is `(dataset_id, native_id)`, and each
+ticket and placement counts once globally, including isolated records from
+declared populations. A single ticket can split into several placements, several tickets can
 feed one placement, and a fully connected many-to-many graph does not multiply
 either side's mass. An inferred pair already established by observed evidence
 adds no ambiguity; remaining candidates do not merge components or allocate mass.
+
+The subreport format is `fwaste-operator-placement-comparison-v2`. Its canonical
+numeric `components` and `status_counts` live directly under `placement_comparison`.
+The `joins` array retains per-declaration topology only; it contains no duplicated
+numeric components. Source row references include both `dataset_id` and `row`.
+For example, two separate 10-short-ton ticket sources linked to one 10-short-ton
+placement produce one 20-to-10 comparison, not two agreements. One 10-short-ton
+ticket split into two 5-short-ton placement sources produces one agreement.
 
 Placement `measurement_kind` is explicitly mapped to `measured`, `estimated`,
 `allocated` or `unmeasured`. Only `measured` primary records with a valid cell,
@@ -476,6 +493,8 @@ For a comparable component, `observed_difference_ug` equals ticket recorded mass
 minus placement recorded mass. Otherwise it is `null`. A known numeric zero
 remains zero; an absent side is `null`. Partial known totals are accompanied by
 missing-amount counts and cannot establish a complete comparison.
+Component sums and differences must remain in the supported i128 range; an
+overflow is an explicit blocker with a null amount, never a wrapped number.
 
 These are source-recorded amount comparisons. A measured label does not prove
 independent weighing, accurate certification, complete source populations, aligned
@@ -489,7 +508,7 @@ references per side of a component. Full component counts, unmatched counts and
 status histograms remain available when detail is truncated. Component identities
 are hashes; native record identifiers are not echoed in these diagnostics.
 
-## Fixed-charge billing comparison (v3)
+## Fixed-charge billing comparison (v3 and v4)
 
 The report's `billing_comparison` implements a source-supported fixed-charge
 screen for BD-070 / BD-071 / BD-136. Its consumer is the operator reviewing which
@@ -550,9 +569,9 @@ interpret multiple clause links as additive fees. Inferred candidates,
 conflicting assignment histories, unresolved endpoints and multiple assignments
 block the affected comparisons. Duplicate observed evidence still counts the
 native service or invoice once. Corrected assignments use the same knowledge-cut
-rules as all other v3 relationships.
+rules as all other versioned relationships.
 
-Invoice lines must be active primary rows with qualified signed amounts. Account,
+Invoice lines need qualified signed amounts from the selected population. Account,
 agreement, currency and contracted price basis must match the clause. Ordinary
 charge lines must match its `line_kind`; explicitly linked credits and refunds
 are netted as separate nonpositive occurrences. They do not disappear because
@@ -563,10 +582,9 @@ For this initial monthly profile, each contributing invoice line's
 prior-period credit or a differently scoped invoice from creating a false
 comparison. The full period must have ended by the evidence cut; otherwise a
 partial month of actual services cannot be compared with a full-month invoice.
-The native event-period rules still apply: supporting or
-out-of-period invoice records do not enter a numeric comparison. Other billing
-windows, invoicing lags and partial-period allocation require a wider reviewed
-profile; this tool reports the limitation instead of moving source dates.
+V3, and v4 without an explicit billing window, admit only primary invoice
+observations in the native event period. Supporting or out-of-period invoice
+records do not enter their numeric comparison.
 
 An unassigned primary observation that could contribute to a clause's account,
 agreement and charge scope blocks that comparison. This is a completeness guard:
@@ -575,6 +593,60 @@ unmatched charge therefore cannot disappear while its remaining linked credits
 are treated as the whole invoice population. Visible quarantined histories and
 records assigned to an incompatible account or agreement also keep their
 potential source scope incomplete. Future histories never block an earlier cut.
+
+### V4: invoices and adjustments posted after the service month
+
+V4 may declare a separate, reviewed posting window:
+
+```json
+"billing_invoice_window": {
+  "posting_start": "2026-11-01T00:00:00Z",
+  "posting_end": "2026-12-01T02:00:00Z"
+}
+```
+
+Both keys are required, and no others are accepted. Bounds are explicit-offset
+instants satisfying `posting_start <= period_start < period_end <= posting_end
+<= as_known_at`. The posting window includes its start and excludes its end.
+It must contain the full native month, so a window cannot select only its credits
+or only its charges. The service cohort remains exactly the manifest period.
+
+An otherwise out-of-period current invoice inside this window is retained as a
+supporting relationship endpoint. When its source `scope_role` is absent or
+`primary`, this retained authoritative observation can contribute to billing
+when its service period exactly
+matches the cohort, its posting is within the window and known by the cut,
+and its observed clause assignment, account, agreement, currency and line kind
+pass the same checks as primary invoices. The shared exact signed-amount validator
+applies to both populations. Actual service quantities still come only from the
+primary service month; supporting service quantities never become billable.
+
+An explicit source `scope_role: "support"` remains reference-only even in v4.
+It may describe a duplicate copy from another source and never supplies billing
+money. Unassigned reference copies do not make an authoritative population
+incomplete; linking one as a billing quantity blocks that case. This differs from
+the inspector's **supporting disposition**, which can retain an authoritative
+source-primary invoice solely because it was posted outside the native month.
+
+`invoice_totals`, `invoice_quality` and invoice source controls continue to use
+only primary observations posted in the native event period. A later invoice or
+credit never changes those posting-month totals. The billing report separately
+states its `service_period`, `native_invoice_period`, `billing_invoice_window`
+and `as_known_at`. Each case counts native, supporting and late-posting invoice
+observations, and separately counts supporting/late amounts actually admitted.
+
+Known applicable unassigned authoritative invoices and credits remain completeness
+blockers, including retained late postings, visible quarantined histories and selected records
+outside the posting window. A shortened window cannot silently discard a supplied
+same-cohort refund to create a candidate. Future, superseded, voided and duplicate
+rows retain their normal knowledge-cut treatment. A well-formed disjoint service
+period can establish that an unassigned line is irrelevant; missing, overlapping
+or contradictory periods cannot. No partial-period amount is allocated.
+
+The window is covered by the manifest digest and current authorization. Expanding
+or shortening it requires a newly reviewed authorization. This declaration does
+not establish that every relevant invoice was exported or that no future credit
+will arrive; the comparison stays conditional on the supplied evidence.
 
 ### Results and their limits
 
@@ -611,6 +683,9 @@ The [synthetic billing example](../../tools/operator_sample/fixtures/synthetic-b
 demonstrates both directions, signed credits/refunds, a disputed difference and
 missing counterparts through the real CLI. It supplies no operator consent or
 field-gate evidence.
+The [v4 later-posting example](../../tools/operator_sample/fixtures/synthetic-billing-window/README.md)
+demonstrates a $198 native posting-month control and $25 in later signed postings,
+with the same $20 customer-direction and $15 operator-direction candidates.
 
 ## Authorization schema and lifecycle
 
