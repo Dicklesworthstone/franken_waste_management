@@ -5,7 +5,7 @@ why it changed and where the evidence lives.
 
 ## Scope and method
 
-- **Scope window:** from the owner's deep-research prompt (2026-11-25) to the first public commit (2026-11-30).
+- **Scope window:** from the owner's deep-research prompt (2026-11-25) to bead review round 4, the first change after the first public commit (2026-11-30).
 - **Sources, in order of trust:**
   1. the plan's own change log and method table, plan §0.2 and §0.5
      ([`COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md`](COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md));
@@ -24,6 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
 | Plan v1.2 | 2026-11-30 | plan document version (no tag) | External deep review integrated in place; every item dispositioned in Appendix L; Part IX added |
@@ -122,6 +123,7 @@ and beads.
 | R-B | Buildability, verification and ergonomics, Parts V–VIII | [`planning/reviews/R-B_build_parts_V_VIII.md`](planning/reviews/R-B_build_parts_V_VIII.md) |
 | EXT-1 | External deep review of economics, operations, architecture and pins (R01–R11, X01–X12, E01–E39, P01–P31, A01–A25) | [`planning/reviews/EXT-1_deep_review_2026-11-30.md`](planning/reviews/EXT-1_deep_review_2026-11-30.md) |
 | Beads, cod | Codex review of 31 sampled beads, then a recheck | [`BEADS_REVIEW_cod_2026-12-01.md`](planning/reviews/BEADS_REVIEW_cod_2026-12-01.md), [`…_recheck.md`](planning/reviews/BEADS_REVIEW_cod_2026-12-01_recheck.md) |
+| Beads, cod3 | Review of 15 beads no earlier round had sampled (10 blockers, 15 majors) | [`BEADS_REVIEW_cod3_2026-12-01.md`](planning/reviews/BEADS_REVIEW_cod3_2026-12-01.md) |
 | Beads, cod2 | Self-containment review of 14 sampled beads, then a recheck | [`BEADS_REVIEW_cod2_2026-12-01.md`](planning/reviews/BEADS_REVIEW_cod2_2026-12-01.md), [`…_recheck_2026-12-01.md`](planning/reviews/BEADS_REVIEW_cod2_recheck_2026-12-01.md) |
 
 ## Bead graph
@@ -151,6 +153,32 @@ and dependencies into br.
   its own e2e suite.
 - Truncation: a Rust `#[derive]` line had been read as a heading, and definitions were cut off at embedded tables.
   Both had silently dropped plan text.
+
+## Bead review round 4 (after the first public commit)
+
+A fresh Codex pass sampled 15 beads that no earlier round had read, including the M2 milestone and the WP-18
+epic. It found three recurring generator patterns as well as bead-specific gaps. All fixes landed in
+[`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe).
+
+**Delivered capability**
+- **Per-arm gates.** GATE-DECIDE-01, GATE-TWIN-09 and GATE-FIELD-02 were each closed by two beads at different
+  milestones under one register row. Each arm now has its own row, its own `--arm` selector and its own e2e
+  directory; the M0 arms sit in §51.1 and appear in MILESTONE-M0.
+- **Dependency gaps closed.** 13 edges were added where a bead's own tests needed a component built elsewhere (the
+  scorer for BD-115b, the lift ledger for BD-084, the five envelope providers for the BD-161 cockpit, and others).
+- **M2 no longer waits on an operator sample.** BD-136 closes on the recorded KILL-WEDGE-DATA disposition when no
+  consented sample exists, so the synthetic Shadow gate (GATE-FIELD-04) and M2 stay reachable.
+- **Milestone beads show each cap gate's on-fail action.** Their acceptance criteria now require a failing record
+  *with* its disposition, and sync keeps them current.
+
+**Fixes**
+- Plan: one next-action shape `{kind, argv, why}`, matching ADR-SURF-02; GATE-MAT-01's candidate cards are owned
+  by BD-051; dated cash flows make the OR-WST-07/08 7% reruns exact.
+- Generator:
+  - KA tests compare at the precision §50 gives (µg, cent or stated digit).
+  - Scorer fixtures name only the exploits and oracles a bead carries.
+  - The work-package home-section fallback no longer pulls §13 ledger text into BD-026 and BD-155.
+  - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Closed workstreams
 
@@ -185,6 +213,10 @@ None yet: no bead is closed. The open workstreams are the work-package epics in
   register milestone is M1.5.
 - GATE-TWIN-03's M2 scoring arm is a `review` entry and never blocks a milestone.
 - BD-099b (`wasm-v1`) shares WP-10's existing M2 staff-weeks.
+- Three choices made in bead review need confirmation:
+  - BD-136 closes on the KILL-WEDGE-DATA record when no sample exists;
+  - BD-051 authors GATE-MAT-01's three candidate cards;
+  - the OR-WST-07/08 timing convention in Appendix K.6.
 - Three allocations do not match the schedule:
   - WP-03 has no M1–M1.5 time for BD-034 and BD-035;
   - WP-11 has 2 staff-weeks at M2 but nothing due after M1.5;
@@ -194,6 +226,8 @@ None yet: no bead is closed. The open workstreams are the work-package epics in
 
 - [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590)
   Import FrankenWaste plan v1.2, evidence record, reviews and bead graph.
+- [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe)
+  Bead review round 4: per-arm gates, dependency gaps, scoped tests.
 
 ## Notes for agents
 
