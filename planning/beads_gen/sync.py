@@ -44,12 +44,14 @@ for b in spec['beads']:
         changed += 1
 for x in spec['epics'] + spec['milestones']:
     d = open(HERE + 'desc/%s.md' % x['id']).read()
-    key = h(x['title'], d)
+    acc = '\n'.join('- ' + a for a in x.get('acceptance', []))
+    key = h(x['title'], d, acc)
     if x['id'] not in state:
         state[x['id']] = key          # first sync after load: loaded content is current
         continue
     if state[x['id']] != key and br('update', idmap[x['id']], '--title', x['title'], '--description-file',
-                                    HERE + 'desc/%s.md' % x['id']) is not None:
+                                    HERE + 'desc/%s.md' % x['id'],
+                                    *(['--acceptance-criteria', acc] if acc else [])) is not None:
         state[x['id']] = key
         changed += 1
 json.dump(state, open(HERE + 'sync_state.json', 'w'))

@@ -202,6 +202,8 @@ come from the external deep review.
 | GATE-SCOPE-01 | 46.4 | cap | SC | 7 main crates at M0; ≤ 12 through M1; ingest ≤ 2 | KILL-SCOPE-1 |
 | GATE-SCOPE-02 | 46.4 | exit | SC | KA-to-module matrix versioned; trace S2 → S3 → S7 → E124 → receipt → `fwaste-verify` runs | Blocks M0 |
 | GATE-REG-01 | 60.3 | exit | SC | Plan registries: 0 undefined references, 0 multiple active revisions, 0 conflicting duplicate formulas, 0 milestone self-dependencies; planted defects reported (v1.2 R03) | Blocks M0 |
+| GATE-DECIDE-01 (M0 arm) | 35.4 | exit | KA | E124 card in closed form: KA-60..62 rev 2 set, λ marked uncertified, profile as an input file (BD-084a; split from the M1 row in bead review) | Blocks M0 |
+| GATE-TWIN-09 (M0 arm) | 36.6 | exit | KA | Release-level rights fixtures route correctly (v1.2 A17; BD-003; split from the M1 row in bead review) | Blocks M0 |
 
 ### 51.2 M1 (month 6) and the M1.5 checkpoint (month 9)
 
@@ -254,7 +256,7 @@ Rows marked "Blocks M1.5" were moved out of the M1 exit after review (R-B H9: 52
 | GATE-WALL-01 | 30.7 | exit | ST | 300 planted non-public items over 4 channels: 0 admitted (< 1% at 95%) | Blocks M1.5 |
 | GATE-FIELD-01 | 32.4 | exit | SC | Call-graph lint passes; planted write-scoped credential refused (REF-303) | Blocks M1 |
 | GATE-ACCT-02 | 33.4 | exit | KA | Covenant fixture: cure option beats forced acceptance; both shown | Blocks M1.5 |
-| GATE-DECIDE-01 | 35.4 | exit | KA | E124 card: KA-61/61b/61c/62 as a set, life [8, 20] yr at 7%; `Indeterminate`, T* 13.18 yr, robust price $61.78/st; closed-form arm at M0 (BD-084a) | Blocks M1 |
+| GATE-DECIDE-01 (M1 arm) | 35.4 | exit | KA | E124 card: KA-61/61b/61c/62 as a set, life [8, 20] yr at 7%; `Indeterminate`, T* 13.18 yr, robust price $61.78/st; the quote consumes a certified λ: under the J2 annual tonnage cap (Contemporaneous regime, §4.3) λ is recomputed and the band moves (BD-084) | Blocks M1 |
 | GATE-DECIDE-02 | 35.4 | exit | FI | Conflicting desk actions on one face: one admits; same one after lost-ACK replay | Blocks M1 |
 | GATE-DECIDE-03 | 35.4 | exit | KA | Minimax-regret choice under its criterion while dominance stays `Indeterminate`; $200k synergy reported once with its interaction; NetEVSI fixtures: uninformative, expired, post-deadline, noisy vs delayed, shared latent (v1.2 E12/E13/E16/R07) | Blocks M1.5 |
 | GATE-DECIDE-04 | 35.4 | exit | KA | Paired histories equal on central-ledger totals and different in one commitment are valued differently, or the projection is declared insufficient (v1.2 R02) | Blocks M1.5 |
@@ -266,7 +268,7 @@ Rows marked "Blocks M1.5" were moved out of the M1 exit after review (R-B H9: 52
 | GATE-TWIN-06 | 37.6 | exit | KA | All 9 negative-remaining sites and the 70 lb/cy rate in the top 20 tasks | Blocks M1 |
 | GATE-TWIN-08 | 41.4 | exit | FI | Analog world: no byte traceable to a Shadow canary; labels pass the wording scan | Blocks M1 |
 | GATE-DATA-04 | 36.6 | exit | FI | Six planted drifts (unit relabel, repeated page, 60,000-row truncation, shifted columns, legitimate expansion, authentic negative) reach their correct fetch status (v1.2 A18) | Blocks M1 |
-| GATE-TWIN-09 | 36.6 | exit | KA | Identity fixtures (shared owner/name, MSW + C&D units, parent parcel, duplicate ids, acquisition, wrong polygon) yield the right relation; release-level rights fixtures route correctly (v1.2 A16/A17) | Blocks M1 |
+| GATE-TWIN-09 (M1 arm) | 36.6 | exit | KA | Identity fixtures (shared owner/name, MSW + C&D units, parent parcel, duplicate ids, acquisition, wrong polygon) yield the right relation (v1.2 A16; BD-040b) | Blocks M1 |
 | GATE-WORLD-01 | 41.4 | exit | FI | Indistinguishable histories → identical actions; latents fixed per world; keyed streams: an irrelevant event changes no unrelated draw, a swap negates paired differences; storm field vs ablation reported (v1.2 E11/E34/P30) | Blocks M1 |
 | GATE-GYM-MARK-01 | 42.10 | cap | OR | |V̂ − V| ≤ ε on each M1 family's support vs OR-WST-01..05 and the full-event oracle; separated pairs keep certified order; tie fixture reverses within ±0.02×; a rank-preserving biased evaluator fails; omitted-consequence wins lose; funded closure ranks first where optimal (v1.2 E05) | KILL-GYM-MARK |
 | GATE-GYM-HORIZON-01 | 42.10 | cap | SC | Named runner: Dispatch arm p95 ≤ 9 s; Airspace arm ≤ 1 s; 157-seed, 9-arm confirmation ≤ 4 h | KILL-GYM-HORIZON |
@@ -359,7 +361,8 @@ Dated checkpoints are not milestone exits. They run on their date and record a `
 | Gate | § | Class | Rung | Pass | Fail → |
 |---|---|---|---|---|---|
 | GATE-WEDGE-01 | 6 | review | AS | M0 + 6 wk: integrated, collection-first and landfill-first scored on four reference decisions within declared error budgets; chosen on decision fidelity, cost and usefulness; superseded verdict recorded (v1.2 R05) | Default: integrated |
-| GATE-FIELD-02 | 32.4 | monitor | SC | Checkpoints: request out by 2027-01-15; first consented sample by 2027-04-11; `JoinReport` and decision-specific data contract by M1 (v1.2 R06) | KILL-WEDGE-DATA at M1 |
+| GATE-FIELD-02 (checkpoints 1 and 2) | 32.4 | monitor | SC | Request out by 2027-01-15; first consented sample with real join multiplicities by 2027-04-11; each a dated, signed record (BD-136a) | KILL-WEDGE-DATA at M1 |
+| GATE-FIELD-02 (M1 checkpoint) | 32.4 | monitor | SC | `JoinReport` and decision-specific data contract plus a first useful result by M1 (v1.2 R06; BD-136); with no consented sample, KILL-WEDGE-DATA is recorded instead | KILL-WEDGE-DATA at M1 |
 
 Each kill whose trigger no exit gate computes has a monitor (added after review R-B M3):
 

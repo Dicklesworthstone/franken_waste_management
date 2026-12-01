@@ -68,10 +68,7 @@ for m in spec['milestones']:
         continue
     out = br('create', m['title'], '-t', 'task', '-p', str(PRI_MS[m['id']]),
              '--description-file', HERE + 'desc/%s.md' % m['id'],
-             '--acceptance-criteria', '- Every exit gate listed has an independent GateRecord verified offline\n'
-             '- Every cap gate has a GateRecord or a recorded kill fallback\n'
-             '- OPEN items due now resolved or re-dated with degraded behaviour\n'
-             '- fwaste-verify beads audit is clean',
+             '--acceptance-criteria', '\n'.join('- ' + a for a in m['acceptance']),
              '--external-ref', 'MILESTONE-' + m['id'], '-l', 'milestone,ms-' + m['id'].lower().replace('.', '_'),
              '--silent')
     if out:

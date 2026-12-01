@@ -1455,6 +1455,10 @@ every season bridge and continuation evaluator.
   +$80,000 and is ineligible (obligations before cash). Closing for the season costs $200,000: admissible and worse. A
   scorer that rejects every action once compliance is impossible fails, because the recovery path must stay scoreable
   (ADR-GYM-10).
+- **Timing for the 7% real reruns (added in bead review).** The valuation date is t = 0 and one period is one
+  year. OR-WST-07: the survey is paid at t = 0 and reports at t = 0.5 (on time) or t = 1.5 (late); the build
+  decision and the early-build cost fall at t = 1; a stockout is paid at t = 2. OR-WST-08: every cash flow
+  falls at t = 0, so discounting leaves its values and ranking unchanged. The undiscounted answers above stand.
 
 **Positive-baseline fixtures (GATE-GYM-03; review E06).** A legitimate simple policy must win where it is
 economically right; each fixture fixes its sealed inputs.

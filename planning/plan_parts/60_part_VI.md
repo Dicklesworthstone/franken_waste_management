@@ -370,7 +370,8 @@ Opportunity score O = (M·F·O)/(C·A·I), each factor 1–5 (B1 §1.4):
     bundle digest or refuses the query; a full valid bundle gives the same claims through the source compiler
     and the local reader;
   - **3 real candidate cards** (paper/OCC, food waste, ferrous scrap) round-trip with moisture basis, a
-    year-indexed rate and composition closure;
+    year-indexed rate and composition closure (gate fixtures authored with BD-051; they do not wait for the W2
+    organics pack, BD-054; added in bead review);
   - a **decision-controlling-field test**: for each sidecar field, a fixture whose decision changes if the field
     is dropped.
 - **GATE-MAT-03 (M1; new; review P09).** The W0 composition pack closes to exactly 1 with Other present and no

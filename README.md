@@ -104,7 +104,7 @@ bv --robot-triage        # graph-aware triage (never run bare `bv`; it opens a T
 br show <id> --json      # one bead: deliverable, closing evidence, governing decisions, tests, dependencies
 ```
 
-The graph has 177 task beads, 19 work-package epics and 6 milestone beads, with 533 blocking edges and no
+The graph has 177 task beads, 19 work-package epics and 6 milestone beads, with 545 blocking edges and no
 cycles. Each bead quotes the plan text it needs verbatim, so an engineer can work from the bead alone. A bead closes
 only with a `GateRecord` or known-answer run id that `fwaste-verify` checks offline (ADR-VER-05).
 

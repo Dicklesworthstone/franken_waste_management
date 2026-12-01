@@ -282,7 +282,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-000 | Day-1 `wget --warc` of the enumerated list (HH/TT tables with row counts, LMOP + history, EIP RY2024, EFOM, RIMOM, SWIS, ECHO); SHA-256 manifest anchored externally (signed tag or RFC 3161) | — | GATE-DATA-01: manifest complete, timestamps ≤ 2026-12-31 |
 | BD-001 | Mirror binary: CAS snapshot writer (URL, headers, SHA-256, tier, parser, `valid_from`/`known_from`) | BD-000 | BD-000 WARCs import into the CAS; one source re-reads byte-identically |
 | BD-002 | Federal at-risk mirror run: GHGRP HH/TT 2010–2023, `pub_dim_facility`, LMOP + history, ECHO, SWIS weekly | BD-001 | Mirror run lands in the CAS and repeats weekly; the BD-000 manifest remains the GATE-DATA-01 record |
-| BD-003 | `DatasetRights` per release and use + rights lint over every store (v1.2 A17) | BD-001 | REF-250 and REF-252 refusal tests pass; GATE-TWIN-09 rights arm |
+| BD-003 | `DatasetRights` per release and use + rights lint over every store (v1.2 A17) | BD-001 | REF-250 and REF-252 refusal tests pass; GATE-TWIN-09 rights (M0 arm) |
 | BD-004 | Endpoint and semantic sentinels; typed fetch status; quarantine (IW-15; v1.2 A18) | BD-001 | Planted schema drift quarantined with REF-254; a transport failure is never read as absence (REF-256) |
 | BD-005 | Dialect rules with fixtures (SWIS UTF-16LE, NPRI cp1252, BC longitude, GA placeholders, closure years, IN truncation, GHGRP duplicate rows) | BD-001 | GATE-DATA-03 |
 | BD-006 | Restore drill and payload expiry (v1.2 R10/A15) | BD-001, BD-004 | GATE-DATA-05 (M0) |
@@ -309,7 +309,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-024 | KA register (Appendix K) as executable fixtures with revisions | BD-028 | KA-01/02/03, 60–66, 76 and 92 run; REF-538 test |
 | BD-025 | KA-to-module matrix + ticket-to-verifier trace | BD-024, BD-027 | GATE-SCOPE-02 |
 | BD-027 | Thin trace fixture: ticket → airspace debit → λ diagnostic → E124 card → receipt (replaced by M1 modules) | BD-012, BD-015, BD-021 | Trace replays and `fwaste-verify` re-checks its receipt |
-| BD-084a | E124 card in closed form (KA-60..62, rev 2 set), λ marked uncertified, profile as an input file | BD-013, BD-027, BD-030, BD-024 | GATE-DECIDE-01 closed-form arm |
+| BD-084a | E124 card in closed form (KA-60..62, rev 2 set), λ marked uncertified, profile as an input file | BD-013, BD-027, BD-030, BD-024 | GATE-DECIDE-01 closed form (M0 arm) |
 | BD-026 | Wedge chooser record: three architectures scored on four reference decisions; superseded verdict recorded (v1.2 R05) | BD-025 | GATE-WEDGE-01 decision recorded at M0 + 6 wk |
 | BD-030 | `registries/verbs.toml` → generated CLI, schemas, `robot-docs` | BD-011, BD-014 | GATE-SURF-01 schema and parse arms |
 | BD-031 | Bare `fwaste` triage + `fwaste doctor` | BD-030, BD-024 | GATE-SURF-01 triage and refusal-KA arms (triage ≤ 1 s on the M0 fixture) |
@@ -322,7 +322,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-043 | TX (AS-187) and CA (SWIS, RDRS) adapters; MVC-0 cards | BD-042, BD-005 | KA-92 and KA-76 reproduce |
 | BD-046 | Owner alias table with dated edges | BD-040 | C024 share reproduced on CA A/B sites |
 | BD-050 | `wastedb` W0 packs (composition, bulk densities, paper/OCC, ferrous, PPI links) + sidecar | BD-012 | W0 packs build digest-equal twice; 6/6 negatives; sidecar ≤ 40% |
-| BD-051 | FrankenSim pin + `matdb-pack` parity on the verification runner | BD-050 | GATE-MAT-01 (M1) incl. bundle mutations; GATE-FSIM-DRIFT-W first pass; OPEN-MAT-2 closed |
+| BD-051 | FrankenSim pin + `matdb-pack` parity on the verification runner | BD-050, BD-055 | GATE-MAT-01 (M1) incl. bundle mutations; GATE-FSIM-DRIFT-W first pass; OPEN-MAT-2 closed, or its fail-closed default (no parity claims) recorded |
 | BD-052 | W1 packs: LFG authority sets, species, FOD | BD-050, BD-080 | GATE-LFG-01 |
 | BD-055 | `WasteMaterialBundle` binding; W0 composition with Other 2.9% and no renormalization (v1.2 A22/P09) | BD-050, BD-061 | GATE-MAT-03 (M1); REF-513 test |
 | BD-152 | UA-FA-WM-01..18 filed as one suite ask set | — | Filed with cross-references to FD-FA-nn and UA-FA-n |
@@ -354,7 +354,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-082 | AUF filter (TS-4) | BD-081, BD-024 | GATE-AIR-01 |
 | BD-083 | `ShadowPriceVector` with rational dual certificate, one-sided sensitivities, HiGHS oracle (v1.2 E09/E10) | BD-081, BD-024 | GATE-AIR-05 (rev 2 KAs), GATE-AIR-06 |
 | BD-083b | Marginal, finite-change and continuation values; piecewise capacity value; AUF representations (v1.2 E04/P05) | BD-083, BD-082, BD-014 | GATE-AIR-07 |
-| BD-084 | E124 DecisionCard and `fwaste quote special` (IW-09) | BD-083, BD-033, BD-063, BD-030, BD-084a, BD-024 | GATE-DECIDE-01 λ-certified arm |
+| BD-084 | E124 DecisionCard and `fwaste quote special` (IW-09) | BD-083, BD-033, BD-063, BD-030, BD-084a, BD-024, BD-071 | GATE-DECIDE-01 λ-certified (M1 arm) |
 | BD-085 | LFG: FOD bands, collection claims, RNG attributes, VOI with delay | BD-052, BD-080, BD-041, BD-024 | GATE-LFG-02, GATE-LFG-03 |
 | BD-086 | Leachate water balance | BD-080, BD-024 | GATE-LEACH-01 |
 | BD-087 | Closure, post-closure, `LiabilityTail` | BD-081, BD-024 | GATE-CLOSE-01 |
@@ -379,12 +379,12 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-110 | Policy diff (IW-07) | BD-103 | INV-GYM-3: decomposition sums exactly |
 | BD-111 | Misspecification families sealed; attribute tapes stubbed (IW-11) | BD-101 | Families sealed; GATE-GYM-05 uses them |
 | BD-113 | Journey J1 end to end | BD-071, BD-077, BD-083, BD-103, BD-110 | `tests/e2e/j1` passes; the KILL-WEDGE-SPLIT monitor reads 0 µg |
-| BD-155 | Kill capability map: planted triggers, dependency-graph withdrawal, positive tasks (v1.2 R09) | BD-013, BD-113, BD-047 | GATE-KILL-01 (M1.5) |
+| BD-155 | Kill capability map: planted triggers, dependency-graph withdrawal, positive tasks (v1.2 R09) | BD-013, BD-113, BD-047, BD-026, BD-084, BD-118 | GATE-KILL-01 (M1.5) |
 | BD-114 | M1 KA-matrix run | BD-024, BD-113 | GATE-SCOPE-03 |
 | BD-019 | Forecaster frozen before the world draw; ≥ 20 world-quarters | BD-016, BD-101 | GATE-FCST-01 (M1.5) |
 | BD-140a | Holdout-state adapter (MI or NC) with a dialect fixture | BD-043, BD-005 | Card bench reproduces the state's own capacity table |
 | BD-115 | Joint admission at the company cell | BD-033, BD-100 | GATE-AUTH-02 |
-| BD-115b | Recovery-state admission and emergency action sets (v1.2 R08) | BD-115, BD-088, BD-149 | GATE-AUTH-03 (M1.5) |
+| BD-115b | Recovery-state admission and emergency action sets (v1.2 R08) | BD-115, BD-088, BD-149, BD-103 | GATE-AUTH-03 (M1.5) |
 | BD-116 | DecisionCards, PlanOfRecord, Charter, desks | BD-115, BD-084 | GATE-DECIDE-02; editing a PlanOfRecord in place is refused; REF-301 for out-of-mandate desk actions |
 | BD-116b | `DecisionCriterion`, `Recommendation`, net EVSI, state-sufficiency contracts (v1.2 E12/E13/R02/R07) | BD-116, BD-103 | GATE-DECIDE-03, GATE-DECIDE-04 (M1.5) |
 | BD-117 | Quarantine and portable receipt bundles (IW-10) | BD-021, BD-103 | A bundle re-verifies offline |
@@ -395,7 +395,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-123 | Baselines `B-LDC`/`B-CUR` and conditional limit prices | BD-120, BD-024 | GATE-MKT-04 |
 | BD-124 | Internal transfer price invariance | BD-123 | GATE-MKT-03 |
 | BD-135 | Read-only connectors: export drops; call-graph lint | BD-033 | GATE-FIELD-01 |
-| BD-136 | `JoinReport` and decision-specific data contract from the consented sample (v1.2 R06) | BD-136a, BD-135, BD-064 | GATE-FIELD-02 M1 checkpoint |
+| BD-136 | `JoinReport` and decision-specific data contract from the consented sample (v1.2 R06) | BD-136a, BD-135, BD-064 | GATE-FIELD-02 M1 checkpoint; with no consented sample by M1, closes on the recorded KILL-WEDGE-DATA disposition |
 | BD-146 | Analog-world generator (IW-13) | BD-043, BD-101 | GATE-TWIN-08 |
 | BD-149 | World latents, nonanticipative `DecisionRule`, keyed `StreamKey` RNG, `ScenarioField` (v1.2 E11/E34/P30) | BD-100, BD-111 | GATE-WORLD-01 (M1) |
 | BD-150 | Local accounting fold, covenant definitions, workpapers | BD-103 | Fold CPU < 10% of gym; KAT-W1 exact locally |
@@ -426,7 +426,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-128 | Posted schedules and quotes on equivalent services; wall read detection (v1.2 E17/E18) | BD-123, BD-122 | GATE-MKT-05 |
 | BD-137 | Tenant compartments and overlay | BD-135, BD-043 | GATE-FIELD-03 |
 | BD-138 | Shadow evaluation designs and drift monitors | BD-136 | Contrast labels enforced (ADJ-26); GATE-FIELD-04 |
-| BD-140 | MVC-1 state adapters (MI, OH, IL, NC, GA, VA, MD, WI, IN, NY, FL, MA, WA) | BD-043 | Each adapter has a dialect fixture and a card bench |
+| BD-140 | MVC-1 state adapters (MI, OH, IL, NC, GA, VA, MD, WI, IN, NY, FL, MA, WA) | BD-043, BD-140a | Each adapter has a dialect fixture and a card bench; the holdout state reuses BD-140a's adapter and dialect fixture |
 | BD-141 | Envelope-event watcher (IW-02) | BD-043 | GATE-TWIN-05 |
 | BD-142 | False-merge and missed-merge sampling | BD-140 | GATE-TWIN-04 |
 | BD-143 | National catchments; correlated regional life | BD-121, BD-140 | REF-910 test; KA-87 |
@@ -441,7 +441,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-150b | Fold in both bases (US GAAP and IFRS) | BD-150, BD-024 | GATE-ACCT-01 |
 | BD-150c | Accounting change classes; covenant evaluation at contractual events (v1.2 E27/E32) | BD-150 | GATE-ACCT-03 |
 | BD-151b | Effective-dated accounting packs: ASU 2026-02 (Topic 818), GASB 18 (v1.2 E25/E26) | BD-150b | GATE-FA-03 |
-| BD-147 | SEC and DOJ events; `LegalMarketDefinition` | BD-046 | Decree events dated; REF-402 test |
+| BD-147 | SEC and DOJ events; `LegalMarketDefinition` | BD-046, BD-140 | Decree events dated; REF-402 test |
 | BD-151 | FA Worker protocol against a stub binary | BD-017 | GATE-FA-02 |
 
 ### 57.5 M3 and M4
@@ -449,7 +449,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | Bead | Title | Depends on | Done when |
 |---|---|---|---|
 | BD-160 | Capital programs, M&A, remedies | BD-143, BD-116, BD-024 | GATE-CAP-01, GATE-CAP-02 |
-| BD-161 | Read-only TUI cockpit | BD-030 | Every view renders an existing envelope; no effect verbs |
+| BD-161 | Read-only TUI cockpit | BD-030, BD-031, BD-084, BD-071, BD-121, BD-103 | Every view renders an existing envelope; no effect verbs |
 | BD-162 | Hazardous-scope review | BD-160 | GATE-SCOPE-HAZ-01 decision recorded |
 | BD-153 | `fwaste-acctpack` and the FA bridge at a pin | BD-151, BD-150 | GATE-FA-01 |
 
@@ -461,7 +461,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-171 | X01 intervention workbench | BD-110, BD-116b, BD-113 | GATE-BUNDLE-01 (M2) |
 | BD-172 | X03 measurement planner | BD-116b, BD-044 | GATE-MEASURE-01 (M2) |
 | BD-173 | X10 benchmark compiler | BD-149, BD-106 | GATE-BENCH-01 (M2) |
-| BD-174 | A24 `ImpactOfEvidence` | BD-018, BD-042, BD-116b | GATE-IMPACT-01 (M2) |
+| BD-174 | A24 `ImpactOfEvidence` | BD-018, BD-042, BD-116b, BD-040b | GATE-IMPACT-01 (M2) |
 | BD-175 | X02 reverse stress testing | BD-149, BD-118, BD-090 | GATE-STRESS-01 (M3) |
 | BD-176 | X04 regional resilience and shortage certificates | BD-143, BD-148, BD-149 | GATE-RESIL-01 (M3) |
 | BD-177 | X07 joint gas, water, settlement and cover control | BD-085b, BD-086b, BD-087c | GATE-COUPLE-01 (M3) |
