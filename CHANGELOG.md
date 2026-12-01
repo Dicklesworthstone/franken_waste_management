@@ -685,6 +685,17 @@ franken_accounting, and the workspace with its first checks.
     - closure itself, which waits on BD-028, BD-021, BD-023 and BD-022.
     `register` and `resolve` scan the journal to find a record, which is linear in its length.
 
+- **Test scratch directories are removed when dropped (AGENTS.md).** The ledger, verifier and forecast-registry
+  suites created a fresh directory under `CARGO_TARGET_TMPDIR` for every case and never removed it. On a worker
+  that directory sits inside the synced project, so each run left about 256 ledgers and 80 bundles behind. Each
+  suite's `fresh()` now returns a guard that removes its directory when dropped, on failure as well as success.
+  The lab suite's million-entry journal, about 500 MB, is removed the same way; before, it was removed only when
+  the test passed.
+  - The verifier's property test now exports a fresh ledger for each case instead of sharing one static
+    bundle, which was never dropped.
+  - Clippy, including the `lab` feature, and `cargo test --workspace` pass on remote workers. The lab suite was
+    compiled but not run.
+
 ## Closed workstreams
 
 BD-000 (`fw-94u.1`), BD-010 (`fw-ddb.3`), BD-011 (`fw-ddb.4`), BD-012 (`fw-ddb.5`) and BD-015 (`fw-ddb.8`) are

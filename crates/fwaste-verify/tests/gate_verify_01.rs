@@ -18,7 +18,6 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const T0: i64 = 1_800_000_000;
@@ -28,7 +27,30 @@ fn at(s: i64) -> TxTime {
     TxTime::from_unix_seconds(T0 + s)
 }
 
-fn fresh(name: &str) -> PathBuf {
+/// A scratch directory under `CARGO_TARGET_TMPDIR`, removed when dropped (AGENTS.md: on a worker the temp directory
+/// sits inside the synced project, so tests clean up what they create).
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fresh(name: &str) -> Scratch {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -37,7 +59,7 @@ fn fresh(name: &str) -> PathBuf {
         .join("gate-verify-01")
         .join(format!("{name}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Scratch(d)
 }
 
 fn step(test: &str, started: Instant, artifact: &[u8], codes: &[RefCode]) {
@@ -120,6 +142,7 @@ fn write_receipts(dir: &Path, receipts: &[Receipt]) {
 
 struct Exported {
     bundle: PathBuf,
+    _scratch: Scratch,
     head: String,
     receipts: Vec<Receipt>,
 }
@@ -170,6 +193,7 @@ fn export(name: &str) -> Exported {
     write_manifest(&bundle);
     Exported {
         bundle,
+        _scratch: root,
         head: w.head().0.to_string(),
         receipts,
     }
@@ -493,7 +517,8 @@ fn every_planted_defect_is_refused_for_its_own_reason() {
     let mut log = Vec::new();
     let mut missed = Vec::new();
     for (name, plant, remanifest, code, finding) in cases {
-        let b = fresh("plant").join("bundle");
+        let scratch = fresh("plant");
+        let b = scratch.join("bundle");
         copy_dir(&good.bundle, &b);
         plant(&b, &good.receipts);
         if remanifest {
@@ -567,7 +592,8 @@ fn the_committed_bootstrap_bundles_verify_and_a_tampered_copy_does_not() {
         seen.len() >= 5 && seen.contains(&"BD-015".to_string()),
         "{seen:?}"
     );
-    let copy = fresh("tampered").join("BD-015");
+    let scratch = fresh("tampered");
+    let copy = scratch.join("BD-015");
     copy_dir(&evidence_root().join("BD-015"), &copy);
     rewrite(&copy, "e2e.jsonl", |b| {
         b.extend_from_slice(b"{\"tampered\":true}\n")
@@ -684,11 +710,6 @@ fn usage_errors_exit_2_and_the_binary_refuses_with_exit_8() {
     );
 }
 
-fn base_bundle() -> &'static Path {
-    static B: OnceLock<PathBuf> = OnceLock::new();
-    B.get_or_init(|| export("prop-base").bundle)
-}
-
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
@@ -701,21 +722,21 @@ proptest! {
         v in any::<u8>(),
         remanifest in any::<bool>(),
     ) {
-        let base = base_bundle();
-        let all = files(base);
+        // A fresh export per case: a bundle that verifies, changed in place.
+        let e = export("prop");
+        let b = &e.bundle;
+        let all = files(b);
         let read: Vec<&String> = all.iter().filter(|f| f.starts_with("journal") || f.starts_with("receipts") || f.starts_with("cas/objects/")).collect();
         let rel = if remanifest { read[file.index(read.len())].clone() } else { all[file.index(all.len())].clone() };
-        let b = fresh("prop").join("bundle");
-        copy_dir(base, &b);
         let mut bytes = std::fs::read(b.join(&rel)).unwrap();
         let i = at_byte.index(bytes.len());
         prop_assume!(bytes[i] != v);
         bytes[i] = v;
         std::fs::write(b.join(&rel), &bytes).unwrap();
         if remanifest {
-            write_manifest(&b);
+            write_manifest(b);
         }
-        let r = verify_bundle(&b);
+        let r = verify_bundle(b);
         prop_assert!(r.is_err(), "{} byte {} -> {} verified: {:?}", rel, i, v, r);
     }
 }

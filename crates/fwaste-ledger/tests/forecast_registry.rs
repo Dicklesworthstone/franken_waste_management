@@ -19,7 +19,7 @@ use fwaste_wire::exact::Decimal;
 use proptest::prelude::*;
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// 2027-01-15T08:00:00Z.
@@ -52,7 +52,30 @@ fn dec(s: &str) -> Decimal {
     Decimal::parse(s).unwrap()
 }
 
-fn fresh(name: &str) -> PathBuf {
+/// A scratch directory under `CARGO_TARGET_TMPDIR`, removed when dropped (AGENTS.md: on a worker the temp directory
+/// sits inside the synced project, so tests clean up what they create).
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fresh(name: &str) -> Scratch {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -61,10 +84,10 @@ fn fresh(name: &str) -> PathBuf {
         .join("forecast-registry")
         .join(format!("{name}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Scratch(d)
 }
 
-fn open(name: &str) -> (Writer, PathBuf) {
+fn open(name: &str) -> (Writer, Scratch) {
     let dir = fresh(name);
     let (w, _) = Writer::open(&dir, "w", at(0), 3600).unwrap();
     (w, dir)

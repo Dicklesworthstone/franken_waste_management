@@ -12,12 +12,35 @@ use fwaste_ledger::journal::{self, JOURNAL};
 use fwaste_ledger::lab::{analog_occurrence, analog_payload, write_analog};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const SEED: u64 = 0x5EED_F00D_2027;
 
-fn fresh(name: &str) -> PathBuf {
+/// A scratch directory under `CARGO_TARGET_TMPDIR`, removed when dropped (AGENTS.md: on a worker the temp directory
+/// sits inside the synced project, so tests clean up what they create).
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fresh(name: &str) -> Scratch {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -26,7 +49,7 @@ fn fresh(name: &str) -> PathBuf {
         .join("gate-ledger-01-lab")
         .join(format!("{name}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Scratch(d)
 }
 
 fn step(test: &str, started: Instant, artifact: &[u8]) {
@@ -111,6 +134,5 @@ fn a_million_entry_analog_journal_replays_bitwise() {
         t,
         summary.to_string().as_bytes(),
     );
-    // The journal is ~400 MB; remove it rather than leave it in the worker's target directory.
-    std::fs::remove_dir_all(&dir).unwrap();
+    // The journal is ~500 MB: `dir` is removed when it drops, on failure as well as success.
 }

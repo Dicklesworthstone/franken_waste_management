@@ -37,7 +37,30 @@ fn at(s: i64) -> TxTime {
     TxTime::from_unix_seconds(T0 + s)
 }
 
-fn fresh(name: &str) -> PathBuf {
+/// A scratch directory under `CARGO_TARGET_TMPDIR`, removed when dropped (AGENTS.md: on a worker the temp directory
+/// sits inside the synced project, so tests clean up what they create).
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fresh(name: &str) -> Scratch {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -46,7 +69,7 @@ fn fresh(name: &str) -> PathBuf {
         .join("gate-ledger-01")
         .join(format!("{name}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Scratch(d)
 }
 
 fn ticket(n: u64) -> Vec<u8> {
@@ -1837,7 +1860,7 @@ fn a_worker_commit_followed_by_a_parent_crash_yields_one_effect() {
     let ledger = root.join("ledger");
     let worker = std::process::Command::new(std::env::current_exe().unwrap())
         .args([WORKER_TEST, "--exact", "--test-threads", "1"])
-        .env(WORKER_ENV, &root)
+        .env(WORKER_ENV, root.as_os_str())
         .output()
         .unwrap();
     assert!(
