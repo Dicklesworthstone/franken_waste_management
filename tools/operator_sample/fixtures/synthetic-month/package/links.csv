@@ -1,0 +1,14 @@
+id,left_dataset,left_id,right_dataset,right_id,relation_kind,method,known_at,candidate_set,evidence_ref
+L1,stops,S1,tickets,T1,stop_ticket,direct,2026-11-12T08:01:00Z,,synthetic-dispatch
+L2,stops,S2,tickets,T1,stop_ticket,direct,2026-11-12T08:01:00Z,,synthetic-dispatch
+L3,stops,S2,tickets,T2,stop_ticket,direct,2026-11-12T08:01:00Z,,synthetic-split-service
+L4,stops,S3,tickets,T2,stop_ticket,direct,2026-11-12T08:01:00Z,,synthetic-dispatch
+L5,stops,S4,tickets,T2,stop_ticket,inferred,2026-11-13T08:01:00Z,candidate-1,synthetic-uncertain-link
+L6,stops,S4,tickets,T3,stop_ticket,inferred,2026-11-13T08:01:00Z,candidate-1,synthetic-uncertain-link
+L7,stops,S1,invoices,I1,service_invoice,direct,2026-11-30T15:00:00Z,,synthetic-billing
+L8,stops,S2,invoices,I1,service_invoice,direct,2026-11-30T15:00:00Z,,synthetic-billing
+L9,stops,S3,invoices,I2,service_invoice,direct,2026-11-30T15:00:00Z,,synthetic-billing
+L10,stops,S1,invoices,I3,service_invoice,direct,2026-11-30T15:00:00Z,,synthetic-credit
+L11,tickets,T1,placements,P1,ticket_placement,direct,2026-11-12T08:01:00Z,,synthetic-placement
+L12,tickets,T1,placements,P2,ticket_placement,direct,2026-11-12T08:01:00Z,,synthetic-placement
+L13,tickets,T2,placements,P3,ticket_placement,direct,2026-11-12T08:01:00Z,,synthetic-placement
