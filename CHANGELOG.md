@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core` and `fwaste-ledger` |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed) and `fwaste-verify`, the forecast registry, and the operator-sample preflight tools |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,63 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### Fixed-charge billing screen (BD-070 / BD-071 / BD-136, in progress)
+
+The v3 operator-sample profile adds versioned structured clauses and explicit
+service/clause and invoice/clause relationships. Fixed rates evaluate against
+actual service quantities without requiring an index, with effective intervals,
+rule editions, account/agreement boundaries and exact monetary arithmetic.
+Older sample profiles retain their schema and behavior.
+
+The report screens both recorded-charge discrepancy directions, nets distinct
+credit/refund observations, and excludes disputed comparisons from candidate
+totals. Missing evidence remains unknown. Ambiguous assignments, wrong billing
+windows, supporting quantities and unassigned potential contributors block the
+affected comparison rather than manufacturing a zero or multiplying a charge.
+Relationship and clause corrections preserve earlier knowledge-cut reports.
+
+A separate 27-row synthetic CSV package exercises the actual CLI: a $20 customer
+candidate, a $15 operator candidate after credits/refunds, a disputed $20
+difference excluded from totals, and two cases with missing counterparts. Unit
+and CLI tests cover exact quantities, revision history, boundary conditions,
+both directions and report privacy. These are detected source comparisons;
+collected cash, billing entitlement, production admission and gate closure
+remain unclaimed.
+
+### Ticket-to-placement recorded-amount comparison (BD-064 / BD-136, in progress)
+
+The sample report now compares exact recorded mass over projected ticket/placement
+components. Split, merged and many-to-many relationships count each native
+observation once. Missing counterparts and estimates remain incomplete; compatible
+recorded amounts retain their signed difference. Placement roles preserve Waste,
+Adc and DailyCover mass, and supporting records, unresolved in-motion qualification,
+inferred candidates and invalid current relationship evidence block affected
+comparisons. Future evidence cannot poison an earlier comparison.
+
+Ticket and placement parsing share one exact mass validator. Qualification is
+counted once per dataset, with source row references and bounded component detail
+that preserve complete population counts. The synthetic example now identifies two
+agreements and an unmatched 5-short-ton ticket. New independent tests exercise
+graph multiplicities, historical changes, malformed observations, source privacy
+and truncation. These are recorded-amount comparisons with conservation and
+airspace claims false; production ingestion and the physical-flow gates stay open.
+
+### Versioned operator relationships (BD-136, in progress)
+
+The sample inspector now accepts a v2 profile with revision chains and voids for
+relationship observations. A corrected endpoint or evidence method replaces the
+older link only when that correction is known. A retraction removes the current
+link while preserving earlier reports. Historical endpoints are checked only
+after the fold, so repaired links leave no stale orphans and broken corrections
+cannot fall back to obsolete links.
+
+The entity and relationship paths share one revision-chain implementation with
+an explicit disposition for every physical row. V1 immutable-link packages retain
+their original schema and behavior. New loader, adversarial history and real CLI
+tests cover endpoint corrections, method changes, voids, knowledge cutoffs,
+conflicting/branched/cyclic histories, duplicate delivery and row accounting.
+CLI test files are retained under the repository's test scratch path.
 
 ### Operator sample preflight (BD-135 / BD-136, in progress)
 

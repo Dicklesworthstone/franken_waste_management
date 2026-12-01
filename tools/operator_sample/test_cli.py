@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 from decimal import Decimal
@@ -26,9 +27,10 @@ NO_CLAIM_KEYS = {
 
 class CliTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="fwaste-cli-synthetic-")
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
+        temporary_root = Path(os.environ.get("CARGO_TARGET_TMPDIR", HERE.parents[1] / "target" / "test-operator-sample"))
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        # Repository policy preserves test-created files; do not remove on drop.
+        self.root = Path(tempfile.mkdtemp(prefix="cli-synthetic-", dir=temporary_root))
         self.fixture = self.root / "fixture"
         shutil.copytree(FIXTURE, self.fixture)
         self.manifest = self.fixture / "package" / "manifest.json"
@@ -111,6 +113,18 @@ class CliTests(unittest.TestCase):
         self.assertEqual(relation["inferred_pairs"], 2)
         self.assertEqual(relation["left"]["unmatched"], 1)
         self.assertEqual(relation["right"]["unmatched"], 1)
+        comparison = report["placement_comparison"]
+        self.assertEqual(comparison["component_count"], 3)
+        self.assertEqual(comparison["placement_quality"]["measured"], 3)
+        placement_join = comparison["joins"][0]
+        self.assertEqual(placement_join["status_counts"],
+                         {"IncompleteObservations": 1, "RecordedAmountsAgree": 2})
+        unmatched = next(row for row in placement_join["components"] if row["placement_count"] == 0)
+        self.assertEqual(unmatched["ticket_mass_ug"], str(5 * 907_184_740_000))
+        self.assertIsNone(unmatched["placement_mass_ug"])
+        self.assertIsNone(unmatched["observed_difference_ug"])
+        self.assertIs(comparison["conservation_claim"], False)
+        self.assertIs(comparison["airspace_claim"], False)
         self.assertIs(report["field_checkpoint_met"], False)
         self.assertIs(report["production_admission_performed"], False)
         self.assertIs(report["financial_lift_claim"], False)
@@ -128,6 +142,45 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["completeness"]["status"], "mismatch")
         self.assertTrue(any(issue["code"] == "FWASTE-REF-509" for issue in report["issues"]))
         self.assertIs(report["field_checkpoint_met"], False)
+
+    def test_v2_csv_relationship_void_changes_current_report_but_not_old_cut(self):
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        manifest["format"] = "fwaste-operator-sample-v2"
+        spec = next(entry for entry in manifest["files"] if entry["kind"] == "links")
+        path = self.manifest.parent / spec["path"]
+        with path.open(encoding="utf-8", newline="") as source:
+            reader = csv.DictReader(source)
+            headers = list(reader.fieldnames) + ["revision", "status", "supersedes"]
+            rows = [dict(row, revision="v1", status="active", supersedes="") for row in reader]
+        rows.append(dict(rows[0], revision="v2", status="void", supersedes="v1",
+                         known_at="2026-11-20T00:00:00Z"))
+        with path.open("w", encoding="utf-8", newline="") as output:
+            writer = csv.DictWriter(output, fieldnames=headers, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+        spec["columns"].update({field: field for field in ("revision", "status", "supersedes")})
+        spec["rows"] = len(rows)
+        spec["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        for cutoff, observed, voided, future in (
+            # Four billing links become known on Nov 30; the new void is also future.
+            ("2026-11-15T00:00:00Z", 4, 0, 5),
+            ("2026-12-01T00:00:00Z", 3, 1, 0),
+        ):
+            with self.subTest(cutoff=cutoff):
+                manifest["as_known_at"] = cutoff
+                self.review_manifest_change(manifest)
+                code, payload = self.command("inspect")
+                self.assertEqual(code, 0)
+                report = payload["report"]
+                self.assertEqual(report["sample_format"], "fwaste-operator-sample-v2")
+                join = next(row for row in report["joins"] if row["id"] == "stop_ticket")
+                self.assertEqual(join["observed_pairs"], observed)
+                counts = next(row["row_accounting"] for row in report["datasets"]
+                              if row["dataset_id"] == "links")
+                self.assertEqual(counts["voided"], voided)
+                self.assertEqual(counts["future"], future)
+                self.assertEqual(sum(int(row["mass_ug"]) for row in report["ticket_totals"]),
+                                 35 * 907_184_740_000)
         self.assertNotIn("T1", json.dumps(report["issues"]))
 
     def test_expiry_uses_current_clock_not_the_evidence_cut(self):
@@ -209,6 +262,106 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(payload["status"], "help")
         self.assertEqual(payload["commands"], ["verify", "inspect"])
+
+
+class BillingCliTests(unittest.TestCase):
+    """Drive the v3 billing fixture through the same isolated, read-only CLI."""
+
+    run_cli = CliTests.run_cli
+    command = CliTests.command
+    change_grant = CliTests.change_grant
+    review_manifest_change = CliTests.review_manifest_change
+    snapshot = staticmethod(CliTests.snapshot)
+
+    def setUp(self):
+        temporary_root = Path(os.environ.get("CARGO_TARGET_TMPDIR", HERE.parents[1] / "target" / "test-operator-sample"))
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(prefix="billing-cli-", dir=temporary_root))
+        self.fixture = self.root / "fixture"
+        shutil.copytree(HERE / "fixtures" / "synthetic-billing", self.fixture)
+        self.manifest = self.fixture / "package" / "manifest.json"
+        self.authorization = self.fixture / "authorization.json"
+
+    def test_v3_inventory_and_bidirectional_comparison_from_real_csv(self):
+        before = self.snapshot(self.fixture)
+        code, inventory = self.command()
+        self.assertEqual(code, 0)
+        self.assertEqual({row["dataset_id"]: row["rows"] for row in inventory["datasets"]},
+                         {"clauses": 5, "stops": 5, "invoices": 6, "links": 11})
+        code, payload = self.command("inspect")
+        self.assertEqual(code, 0)
+        report = payload["report"]
+        self.assertEqual(report["sample_format"], "fwaste-operator-sample-v3")
+        self.assertEqual(sum(Decimal(row["amount"]) for row in report["invoice_totals"]), Decimal("223"))
+        self.assertEqual(report["completeness"]["status"], "matched_declared_controls")
+        billing = report["billing_comparison"]
+        self.assertEqual(billing["status"], "reported")
+        self.assertEqual({status: count for status, count in billing["status_counts"].items() if count},
+                         {"CustomerOwesCandidate": 1, "OperatorOwesCandidate": 1,
+                          "Disputed": 1, "IncompleteEvidence": 2})
+        totals = {(row["currency"], row["direction"]): row["amount"] for row in billing["candidate_totals"]}
+        self.assertEqual(totals, {("USD", "CustomerOwes"): "20", ("USD", "OperatorOwes"): "15"})
+        disputed = next(case for case in billing["cases"] if case["status"] == "Disputed")
+        self.assertEqual((disputed["expected_amount"], disputed["net_billed_amount"], disputed["difference"]),
+                         ("100", "120", "20"))
+        incomplete = [case for case in billing["cases"] if case["status"] == "IncompleteEvidence"]
+        self.assertTrue(all(case["difference"] is None for case in incomplete))
+        self.assertIn("24", [case["expected_amount"] for case in incomplete])
+        self.assertIn("8", [case["net_billed_amount"] for case in incomplete])
+        clauses = next(row for row in report["datasets"] if row["dataset_id"] == "clauses")
+        self.assertEqual(clauses["row_accounting"]["supporting"], 5)
+        for private_id in ("account-under", "agreement-under", "C-under", "I-over", "S-over"):
+            self.assertNotIn(private_id, json.dumps(payload))
+        self.assertEqual(self.snapshot(self.fixture), before)
+
+    def test_v3_link_retraction_cannot_turn_unassigned_charge_into_underbilling(self):
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        path = self.manifest.parent / "links.csv"
+        with path.open(newline="", encoding="utf-8") as source:
+            rows = list(csv.DictReader(source))
+        original = next(row for row in rows if row["id"] == "L-I-over")
+        for row in rows:
+            row.update(revision="v1", status="active", supersedes="", known_at="2026-11-30T12:02:00Z")
+        rows.append({**original, "revision": "v2", "status": "void", "supersedes": "v1",
+                     "known_at": "2026-12-01T01:00:00Z"})
+        with path.open("w", newline="", encoding="utf-8") as destination:
+            writer = csv.DictWriter(destination, fieldnames=list(rows[0]), lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+        spec = next(row for row in manifest["files"] if row["dataset_id"] == "links")
+        for key in ("revision", "status", "supersedes", "known_at"):
+            spec["defaults"].pop(key, None)
+            spec["columns"][key] = key
+        spec["rows"] = len(rows)
+        spec["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest["as_known_at"] = "2026-12-01T00:00:00Z"
+        manifest["extracted_at"] = "2026-12-01T02:00:00Z"
+        self.review_manifest_change(manifest)
+        code, earlier = self.command("inspect")
+        self.assertEqual(code, 0)
+        self.assertEqual(earlier["report"]["billing_comparison"]["status_counts"]["OperatorOwesCandidate"], 1)
+        manifest["as_known_at"] = manifest["extracted_at"]
+        self.review_manifest_change(manifest)
+        code, later = self.command("inspect")
+        self.assertEqual(code, 0)
+        billing = later["report"]["billing_comparison"]
+        self.assertEqual({status: count for status, count in billing["status_counts"].items() if count},
+                         {"CustomerOwesCandidate": 1, "Disputed": 1, "IncompleteEvidence": 3})
+        self.assertEqual([(row["direction"], row["amount"]) for row in billing["candidate_totals"]],
+                         [("CustomerOwes", "20")])
+        self.assertEqual(sum(Decimal(row["amount"]) for row in later["report"]["invoice_totals"]), Decimal("223"))
+        links = next(row for row in later["report"]["datasets"] if row["dataset_id"] == "links")
+        self.assertEqual(links["row_accounting"]["voided"], 1)
+
+    def test_v3_profile_cannot_reuse_a_grant_for_changed_terms(self):
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        clauses = next(row for row in manifest["files"] if row["dataset_id"] == "clauses")
+        clauses["defaults"]["rule_edition"] = "unreviewed-replacement"
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        code, payload = self.command("inspect")
+        self.assertEqual(code, 7)
+        self.assertEqual(payload["error"]["reason"], "authorization_scope_mismatch")
+        self.assertNotIn("report", payload)
 
 
 if __name__ == "__main__":

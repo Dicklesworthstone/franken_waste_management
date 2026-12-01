@@ -41,7 +41,8 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later
 >   vintages never reach an earlier cut.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
->   correction-aware ticket and invoice totals plus an honest many-to-many `JoinReport`. Run the synthetic
+>   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, recorded placement comparisons,
+>   and a v3 fixed-charge billing screen with both discrepancy directions and dispute handling. Run the synthetic
 >   example in [`docs/field/operator-sample-contract.md`](docs/field/operator-sample-contract.md). This owner
 >   tool prepares the April sample work; production ingestion and the real-operator checkpoints remain open.
 >

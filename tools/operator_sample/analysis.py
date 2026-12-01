@@ -85,6 +85,7 @@ class Projected:
     active: dict[str, dict]
     primary: set[str]
     summary: dict
+    dispositions: list[str]
 
 
 def _payload(row: dict) -> tuple:
@@ -100,50 +101,58 @@ def _summary(dataset: Dataset) -> dict:
     }
 
 
-def _project(dataset: Dataset, manifest: dict, issues: Issues) -> Projected:
+def _project(dataset: Dataset, manifest: dict, issues: Issues, *,
+             link_history: bool = False) -> Projected:
+    """Fold one visible revision chain per occurrence, preserving physical rows.
+
+    Relationships have knowledge time but no fabricated event date. Their scope
+    is determined by the selected endpoint populations after this history fold.
+    """
     summary = _summary(dataset)
     counts = summary["row_accounting"]
+    dispositions = [""] * len(dataset.rows)
     cut = parse_time(manifest["as_known_at"])
     start, end = parse_time(manifest["period_start"]), parse_time(manifest["period_end"])
-    groups: dict[str, list[tuple[dict, object, object]]] = defaultdict(list)
+    groups: dict[str, list[tuple[int, dict, object, object]]] = defaultdict(list)
     blocked: set[str] = set()
-    for row in dataset.rows:
+    for position, row in enumerate(dataset.rows):
         identifier = row.get("id", "")
         try:
             known = parse_time(row.get("known_at") or manifest["extracted_at"])
         except ContractError:
-            counts["quarantined"] += 1
+            dispositions[position] = "quarantined"
             blocked.add(identifier)
             issues.add(row, "FWASTE-REF-254", "invalid_known_at", "Source knowledge time is invalid.")
             continue
         # Do this before checking payloads: later evidence must not poison an older view.
         if known > cut:
-            counts["future"] += 1
+            dispositions[position] = "future"
             continue
         try:
-            event = parse_time(row.get("event_at", ""))
+            event = None if link_history else parse_time(row.get("event_at", ""))
             if (not identifier or not row.get("revision") or row.get("status") not in {"active", "void"}
-                    or (row.get("scope_role") or "primary") not in {"primary", "support"}):
+                    or (not link_history and (row.get("scope_role") or "primary") not in {"primary", "support"})
+                    or (dataset.spec["kind"] == "clauses" and row.get("scope_role") != "support")):
                 raise ValueError("invalid occurrence")
         except (ContractError, ValueError):
-            counts["quarantined"] += 1
+            dispositions[position] = "quarantined"
             blocked.add(identifier)
             issues.add(row, "FWASTE-REF-254", "invalid_occurrence", "Occurrence identity, event time, status or scope is invalid.")
             continue
-        groups[identifier].append((row, known, event))
+        groups[identifier].append((position, row, known, event))
     active: dict[str, dict] = {}
     primary: set[str] = set()
     for identifier in sorted(groups):
         records = groups[identifier]
-        revisions: dict[str, tuple[dict, object, object]] = {}
+        revisions: dict[str, tuple[int, dict, object, object]] = {}
         distinct_rows = []
         seen = set()
         conflict = identifier in blocked
         for entry in records:
-            row = entry[0]
+            position, row, _, _ = entry
             payload = _payload(row)
             if payload in seen:
-                counts["duplicate"] += 1
+                dispositions[position] = "duplicate"
                 continue
             seen.add(payload)
             distinct_rows.append(entry)
@@ -153,11 +162,11 @@ def _project(dataset: Dataset, manifest: dict, issues: Issues) -> Projected:
             revisions[revision] = entry
         children: dict[str, list[str]] = defaultdict(list)
         roots = []
-        for revision, (row, known, _) in revisions.items():
+        for revision, (_, row, known, _) in revisions.items():
             parent = row.get("supersedes", "")
             if not parent:
                 roots.append(revision)
-            elif parent not in revisions or revisions[parent][1] > known:
+            elif parent not in revisions or revisions[parent][2] > known:
                 conflict = True
             else:
                 children[parent].append(revision)
@@ -172,27 +181,51 @@ def _project(dataset: Dataset, manifest: dict, issues: Issues) -> Projected:
         if len(walked) != len(revisions):
             conflict = True
         if conflict:
-            counts["quarantined"] += len(distinct_rows)
-            issues.add(distinct_rows[0][0], "FWASTE-REF-532", "conflicting_history",
+            for position, _, _, _ in distinct_rows:
+                dispositions[position] = "quarantined"
+            issues.add(distinct_rows[0][1], "FWASTE-REF-532", "conflicting_history",
                        "An occurrence has conflicting, incomplete or non-monotonic revision history.",
                        "Supply an unambiguous source revision chain; do not choose a last writer.")
             continue
         terminal = next(key for key in revisions if not children.get(key))
-        row, _, event = revisions[terminal]
-        counts["superseded"] += len(revisions) - 1
+        for position, _, _, _ in revisions.values():
+            dispositions[position] = "superseded"
+        position, row, _, event = revisions[terminal]
         if row["status"] == "void":
-            counts["voided"] += 1
-        elif row.get("scope_role") == "support":
-            counts["supporting"] += 1
+            dispositions[position] = "voided"
+        elif not link_history and row.get("scope_role") == "support":
+            dispositions[position] = "supporting"
             active[identifier] = row
-        elif not start <= event < end:
-            counts["out_of_scope"] += 1
+        elif not link_history and not start <= event < end:
+            dispositions[position] = "out_of_scope"
         else:
-            counts["active"] += 1
+            dispositions[position] = "active"
             active[identifier] = row
             primary.add(identifier)
+    assert all(value in ROW_CATEGORIES for value in dispositions)
+    counts.update(Counter(dispositions))
     assert sum(counts[key] for key in ROW_CATEGORIES) == counts["input"]
-    return Projected(dataset, active, primary, summary)
+    return Projected(dataset, active, primary, summary, dispositions)
+
+
+def _exact_mass(row: dict, fields: tuple[str, ...]) -> tuple[int, ...]:
+    """Read source quantities in one explicit basis, without rounding."""
+    if row.get("unit") not in MASS_UG or row.get("mass_basis") not in MASS_BASES:
+        raise ContractError("FWASTE-REF-100", 3, "mass_basis",
+                            "Mass unit and basis must be explicit and supported.")
+    try:
+        resolution = _number(row.get("resolution", ""))
+        amounts = [_number(row.get(field, "")) for field in fields]
+        factor = MASS_UG[row["unit"]]
+        quanta = [resolution * factor] + [value * factor for value in amounts]
+        if (resolution <= 0 or any(value < 0 for value in amounts)
+                or any(value.denominator != 1 or value > I128_MAX for value in quanta)
+                or any((value / resolution).denominator != 1 for value in amounts)):
+            raise ValueError("invalid quantum")
+    except (ValueError, ZeroDivisionError):
+        raise ContractError("FWASTE-REF-126", 3, "mass_quantum",
+                            "Mass must be exact in micrograms at the declared source resolution.") from None
+    return tuple(int(value) for value in quanta[1:])
 
 
 def _ticket_totals(projections: dict[str, Projected], issues: Issues):
@@ -200,6 +233,7 @@ def _ticket_totals(projections: dict[str, Projected], issues: Issues):
     groups: dict[tuple, list[int]] = defaultdict(lambda: [0, 0, 0])
     native: dict[tuple, int] = defaultdict(int)
     incomplete: set[str] = set()
+    observations: dict[tuple[str, str], int] = {}
     for dataset_id, projection in sorted(projections.items()):
         if projection.dataset.spec["kind"] != "tickets":
             continue
@@ -228,20 +262,11 @@ def _ticket_totals(projections: dict[str, Projected], issues: Issues):
             elif row.get("movement") not in {"inbound", "outbound", "internal"}:
                 reason, message = "movement", "Ticket movement must be inbound, outbound or internal."
             else:
-                code, reason, message = "FWASTE-REF-126", "mass_quantum", "Mass must be exact in micrograms at the declared source resolution."
                 try:
-                    resolution = _number(row.get("resolution", ""))
-                    amounts = [_number(row.get(field, "")) for field in ("gross", "tare", "net")]
-                    factor = MASS_UG[row["unit"]]
-                    quanta = [resolution * factor] + [value * factor for value in amounts]
-                    if (resolution <= 0 or any(value < 0 for value in amounts)
-                            or any(value.denominator != 1 or value > I128_MAX for value in quanta)
-                            or any((value / resolution).denominator != 1 for value in amounts)):
-                        raise ValueError("invalid quantum")
-                except (ValueError, ZeroDivisionError):
-                    pass
+                    gross, tare, net = _exact_mass(row, ("gross", "tare", "net"))
+                except ContractError as error:
+                    code, reason, message = error.code, error.reason, error.message
                 else:
-                    gross, tare, net = (int(value) for value in quanta[1:])
                     residual = gross - tare - net
                     group = (row["mass_basis"], row["movement"])
                     totals = groups[group]
@@ -249,6 +274,7 @@ def _ticket_totals(projections: dict[str, Projected], issues: Issues):
                     totals[1] += 1
                     totals[2] += residual
                     native[(dataset_id, *group)] += net
+                    observations[(dataset_id, identifier)] = net
                     quality["measured"] += 1
                     if residual:
                         issues.add(row, "FWASTE-REF-146", "scale_residual",
@@ -263,7 +289,7 @@ def _ticket_totals(projections: dict[str, Projected], issues: Issues):
          "tickets": values[1], "gross_minus_tare_minus_net_ug": str(values[2])}
         for (basis, movement), values in sorted(groups.items())
     ]
-    return totals, quality, native, incomplete
+    return totals, quality, native, incomplete, observations
 
 
 def _invoice_totals(projections: dict[str, Projected], issues: Issues):
@@ -271,6 +297,7 @@ def _invoice_totals(projections: dict[str, Projected], issues: Issues):
     groups: dict[tuple, list] = defaultdict(lambda: [Fraction(0), 0])
     native: dict[tuple, Fraction] = defaultdict(Fraction)
     incomplete: set[str] = set()
+    observations: dict[tuple[str, str], int] = {}
     for dataset_id, projection in sorted(projections.items()):
         if projection.dataset.spec["kind"] != "invoices":
             continue
@@ -295,13 +322,71 @@ def _invoice_totals(projections: dict[str, Projected], issues: Issues):
             groups[key][0] += amount
             groups[key][1] += 1
             native[(dataset_id, row["currency"], row["price_basis"])] += amount
+            observations[(dataset_id, identifier)] = int(micro)
             quality["admitted"] += 1
     totals = [
         {"currency": currency, "price_basis": basis, "line_kind": kind,
          "amount": _decimal_text(values[0]), "lines": values[1]}
         for (currency, basis, kind), values in sorted(groups.items())
     ]
-    return totals, quality, native, incomplete
+    return totals, quality, native, incomplete, observations
+
+
+def _relationship_rows(dataset: Dataset, manifest: dict, issues: Issues, count_edge):
+    """Return only current visible link observations for endpoint validation."""
+    if manifest["format"] in {"fwaste-operator-sample-v2", "fwaste-operator-sample-v3"}:
+        projection = _project(dataset, manifest, issues, link_history=True)
+        for row, disposition in zip(dataset.rows, projection.dispositions):
+            if disposition == "future":
+                count_edge(row, "future_edges")
+            elif disposition == "quarantined":
+                count_edge(row, "invalid_edges")
+        # History admission and endpoint admission are distinct. Reclassify each
+        # surviving terminal row below as an active edge or a quarantined edge.
+        projection.summary["row_accounting"]["active"] = 0
+        return list(projection.active.values()), projection.summary
+
+    summary = _summary(dataset)
+    counts = summary["row_accounting"]
+    cut = parse_time(manifest["as_known_at"])
+    groups: dict[str, list[dict]] = defaultdict(list)
+    blocked = set()
+    for row in dataset.rows:
+        try:
+            known = parse_time(row.get("known_at") or manifest["extracted_at"])
+        except ContractError:
+            counts["quarantined"] += 1
+            blocked.add(row.get("id", ""))
+            count_edge(row, "invalid_edges")
+            issues.add(row, "FWASTE-REF-254", "link_known_at", "Link evidence has an invalid knowledge time.")
+            continue
+        if known > cut:
+            counts["future"] += 1
+            count_edge(row, "future_edges")
+        elif not row.get("id"):
+            counts["quarantined"] += 1
+            count_edge(row, "invalid_edges")
+            issues.add(row, "FWASTE-REF-254", "link_identity", "Link evidence needs an occurrence identifier.")
+        else:
+            groups[row["id"]].append(row)
+    candidates = []
+    for edge_id in sorted(groups):
+        unique = {}
+        for row in groups[edge_id]:
+            key = _payload(row)
+            if key in unique:
+                counts["duplicate"] += 1
+            else:
+                unique[key] = row
+        rows = list(unique.values())
+        if len(rows) != 1 or edge_id in blocked:
+            counts["quarantined"] += len(rows)
+            for row in rows:
+                count_edge(row, "invalid_edges")
+            issues.add(rows[0], "FWASTE-REF-532", "conflicting_link", "A link occurrence has conflicting visible payloads.")
+            continue
+        candidates.append(rows[0])
+    return candidates, summary
 
 
 def _joins(package: Package, projections: dict[str, Projected], issues: Issues):
@@ -314,6 +399,7 @@ def _joins(package: Package, projections: dict[str, Projected], issues: Issues):
         states[identifier] = {
             "declaration": declaration, "direct": set(), "attested": set(), "inferred": set(),
             "observed_evidence": 0, "orphan_edges": 0, "invalid_edges": 0, "future_edges": 0,
+            "blocked_left": set(), "blocked_right": set(),
         }
         endpoints = (declaration["left_dataset"], declaration["right_dataset"])
         by_signature[(*endpoints, declaration["kind"])] = identifier
@@ -324,59 +410,27 @@ def _joins(package: Package, projections: dict[str, Projected], issues: Issues):
         exact = by_signature.get((*endpoints, row.get("relation_kind")))
         return [exact] if exact is not None else by_endpoints.get(endpoints, [])
 
-    cut = parse_time(package.manifest["as_known_at"])
+    def count_edge(row, category):
+        for identifier in related(row):
+            states[identifier][category] += 1
+            if category == "invalid_edges":
+                for side in ("left", "right"):
+                    endpoint = row.get(side + "_id")
+                    if endpoint:
+                        states[identifier]["blocked_" + side].add(endpoint)
+
     summaries = []
     for dataset_id, dataset in sorted(package.datasets.items()):
         if dataset.spec["kind"] != "links":
             continue
-        summary = _summary(dataset)
+        candidates, summary = _relationship_rows(dataset, package.manifest, issues, count_edge)
         counts = summary["row_accounting"]
-        groups: dict[str, list[dict]] = defaultdict(list)
-        blocked = set()
-        for row in dataset.rows:
-            try:
-                known = parse_time(row.get("known_at") or package.manifest["extracted_at"])
-            except ContractError:
-                counts["quarantined"] += 1
-                blocked.add(row.get("id", ""))
-                for identifier in related(row):
-                    states[identifier]["invalid_edges"] += 1
-                issues.add(row, "FWASTE-REF-254", "link_known_at", "Link evidence has an invalid knowledge time.")
-                continue
-            if known > cut:
-                counts["future"] += 1
-                for identifier in related(row):
-                    states[identifier]["future_edges"] += 1
-            elif not row.get("id"):
-                counts["quarantined"] += 1
-                for identifier in related(row):
-                    states[identifier]["invalid_edges"] += 1
-                issues.add(row, "FWASTE-REF-254", "link_identity", "Link evidence needs an occurrence identifier.")
-            else:
-                groups[row["id"]].append(row)
-        for edge_id in sorted(groups):
-            unique = {}
-            for row in groups[edge_id]:
-                key = _payload(row)
-                if key in unique:
-                    counts["duplicate"] += 1
-                else:
-                    unique[key] = row
-            rows = list(unique.values())
-            if len(rows) != 1 or edge_id in blocked:
-                counts["quarantined"] += len(rows)
-                for row in rows:
-                    for identifier in related(row):
-                        states[identifier]["invalid_edges"] += 1
-                issues.add(rows[0], "FWASTE-REF-532", "conflicting_link", "A link occurrence has conflicting visible payloads.")
-                continue
-            row = rows[0]
+        for row in candidates:
             endpoints = (row.get("left_dataset"), row.get("right_dataset"))
             declaration_id = by_signature.get((*endpoints, row.get("relation_kind")))
             if declaration_id is None or row.get("method") not in {"direct", "attested", "inferred"}:
                 counts["quarantined"] += 1
-                for identifier in related(row):
-                    states[identifier]["invalid_edges"] += 1
+                count_edge(row, "invalid_edges")
                 issues.add(row, "FWASTE-REF-254", "link_relation", "Link evidence must name a declared relationship and method.")
                 continue
             state = states[declaration_id]
@@ -385,6 +439,8 @@ def _joins(package: Package, projections: dict[str, Projected], issues: Issues):
             if pair[0] not in left.active or pair[1] not in right.active:
                 counts["quarantined"] += 1
                 state["orphan_edges"] += 1
+                state["blocked_left"].add(pair[0])
+                state["blocked_right"].add(pair[1])
                 issues.add(row, "FWASTE-REF-254", "orphan_link", "A link endpoint is absent from the selected visible population.")
                 continue
             counts["active"] += 1
@@ -421,7 +477,7 @@ def _joins(package: Package, projections: dict[str, Projected], issues: Issues):
             "duplicate_evidence": state["observed_evidence"] - len(observed), **sides,
             **{key: state[key] for key in ("orphan_edges", "invalid_edges", "future_edges")},
         })
-    return reports, summaries
+    return reports, summaries, states
 
 
 def _controls(package: Package, projections: dict[str, Projected], mass_native: dict,
@@ -466,15 +522,24 @@ def analyze_package(package: Package) -> dict:
         identifier: _project(dataset, package.manifest, issues)
         for identifier, dataset in sorted(package.datasets.items()) if dataset.spec["kind"] != "links"
     }
-    ticket_totals, ticket_quality, mass_native, mass_incomplete = _ticket_totals(projections, issues)
-    invoice_totals, invoice_quality, invoice_native, invoice_incomplete = _invoice_totals(projections, issues)
-    joins, link_summaries = _joins(package, projections, issues)
+    ticket_totals, ticket_quality, mass_native, mass_incomplete, ticket_masses = _ticket_totals(projections, issues)
+    invoice_totals, invoice_quality, invoice_native, invoice_incomplete, invoice_amounts = _invoice_totals(projections, issues)
+    joins, link_summaries, relation_graphs = _joins(package, projections, issues)
+    from placement import reconcile_placements
+
+    placement_comparison = reconcile_placements(package, projections, relation_graphs,
+                                                ticket_masses, _exact_mass, issues)
+    from billing import analyze_billing
+
+    billing_comparison = analyze_billing(package, projections, relation_graphs,
+                                         invoice_amounts, _number, _decimal_text, issues)
     controls, completeness = _controls(package, projections, mass_native, invoice_native,
                                        mass_incomplete | invoice_incomplete, issues)
     summaries = [projection.summary for projection in projections.values()] + link_summaries
     manifest = package.manifest
     return {
-        "format": "fwaste-operator-sample-report-v1", "tool_version": "0.1.0",
+        "format": "fwaste-operator-sample-report-v1", "tool_version": "0.4.0",
+        "sample_format": manifest["format"],
         **{key: manifest[key] for key in ("sample_id", "tenant_id", "provenance",
                                          "as_known_at", "period_start", "period_end")},
         "manifest_sha256": package.manifest_sha256,
@@ -482,6 +547,8 @@ def analyze_package(package: Package) -> dict:
         "report_scope": "tenant_only", "datasets": sorted(summaries, key=lambda value: value["dataset_id"]),
         "ticket_totals": ticket_totals, "ticket_quality": ticket_quality,
         "invoice_totals": invoice_totals, "invoice_quality": invoice_quality,
+        "placement_comparison": placement_comparison,
+        "billing_comparison": billing_comparison,
         "joins": joins, "controls": controls, "completeness": completeness,
         "issues": issues.rows, "issue_count": issues.count, "issues_truncated": issues.count > len(issues.rows),
         "issues_by_reason": dict(sorted(issues.by_reason.items())),
@@ -492,6 +559,13 @@ def analyze_package(package: Package) -> dict:
              "reason": "Measured source net amounts and signed scale residuals; population completeness needs separate evidence."},
             {"decision": "invoice_accounting", "status": "conditional" if invoice_quality["admitted"] else "unsupported",
              "reason": "Signed invoice lines by currency and price basis; these are not collected cash."},
+            {"decision": "ticket_placement_comparison",
+             "status": "conditional" if placement_comparison["joins"] else "unsupported",
+             "reason": "Distinct recorded amounts over declared relationship components; physical flow completeness and conservation are not established."},
+            {"decision": "fixed_charge_billing_comparison",
+             "status": "conditional" if any(billing_comparison["status_counts"][status] for status in (
+                 "RecordedAmountsAgree", "CustomerOwesCandidate", "OperatorOwesCandidate", "Disputed")) else "unsupported",
+             "reason": "Reviewed fixed clauses and actual service evidence can support bidirectional recorded-charge comparisons; disputes, missing evidence and ambiguous relationships remain explicit."},
             {"decision": "airspace_burn", "status": "unsupported",
              "reason": "No state-indexed density, placement reconciliation or survey evidence is admitted by this tool."},
             {"decision": "financial_lift", "status": "unsupported",

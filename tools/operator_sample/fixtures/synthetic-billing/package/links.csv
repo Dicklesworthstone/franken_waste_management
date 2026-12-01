@@ -1,0 +1,12 @@
+id,left_dataset,left_id,right_id,relation_kind
+L-S-under-1,stops,S-under-1,C-under,service_clause
+L-S-under-2,stops,S-under-2,C-under,service_clause
+L-S-over,stops,S-over,C-over,service_clause
+L-S-disputed,stops,S-disputed,C-disputed,service_clause
+L-S-no-invoice,stops,S-no-invoice,C-no-invoice,service_clause
+L-I-under,invoices,I-under,C-under,invoice_clause
+L-I-over,invoices,I-over,C-over,invoice_clause
+L-I-credit,invoices,I-credit,C-over,invoice_clause
+L-I-refund,invoices,I-refund,C-over,invoice_clause
+L-I-disputed,invoices,I-disputed,C-disputed,invoice_clause
+L-I-no-service,invoices,I-no-service,C-no-service,invoice_clause

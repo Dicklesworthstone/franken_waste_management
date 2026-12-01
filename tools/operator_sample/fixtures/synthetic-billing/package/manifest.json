@@ -1,0 +1,137 @@
+{
+  "as_known_at": "2026-12-01T00:00:00Z",
+  "controls": [
+    {
+      "amount": "223",
+      "basis": "nominal",
+      "dataset_id": "invoices",
+      "kind": "invoice_amount",
+      "price_basis": "Contracted",
+      "unit": "USD"
+    }
+  ],
+  "extracted_at": "2026-12-01T00:00:00Z",
+  "files": [
+    {
+      "columns": {
+        "account_id": "account_id",
+        "agreement_id": "agreement_id",
+        "dispute_state": "dispute_state",
+        "id": "id",
+        "rate": "rate"
+      },
+      "dataset_id": "clauses",
+      "defaults": {
+        "clause_kind": "fixed_unit",
+        "currency": "USD",
+        "effective_to": "2027-01-01T00:00:00Z",
+        "event_at": "2026-10-01T00:00:00Z",
+        "known_at": "2026-10-01T01:00:00Z",
+        "line_kind": "service",
+        "price_basis": "Contracted",
+        "revision": "v1",
+        "rule_edition": "synthetic-fixed-2026-10",
+        "scope_role": "support",
+        "service_kind": "RollOffPull",
+        "service_unit": "Pull",
+        "status": "active"
+      },
+      "kind": "clauses",
+      "path": "clauses.csv",
+      "rows": 5,
+      "sha256": "bdb07dc0807ad3d71889f664b13d6dfbd0f496f40fff67ae4047cf9648c8ee54",
+      "source_system": "synthetic-clauses"
+    },
+    {
+      "columns": {
+        "account_id": "account_id",
+        "agreement_id": "agreement_id",
+        "id": "id",
+        "service_quantity": "service_quantity"
+      },
+      "dataset_id": "stops",
+      "defaults": {
+        "event_at": "2026-11-10T12:00:00Z",
+        "known_at": "2026-11-10T12:01:00Z",
+        "planned_or_actual": "actual",
+        "revision": "v1",
+        "service_kind": "RollOffPull",
+        "service_unit": "Pull",
+        "status": "active"
+      },
+      "kind": "stops",
+      "path": "stops.csv",
+      "rows": 5,
+      "sha256": "4cb2c352b2453d5825d49ee05234176b7d9b38301d40a8daeea1b6115f90c1ad",
+      "source_system": "synthetic-stops"
+    },
+    {
+      "columns": {
+        "account_id": "account_id",
+        "agreement_id": "agreement_id",
+        "amount": "amount",
+        "id": "id",
+        "invoice_id": "invoice_id",
+        "line_kind": "line_kind"
+      },
+      "dataset_id": "invoices",
+      "defaults": {
+        "currency": "USD",
+        "event_at": "2026-11-30T12:00:00Z",
+        "known_at": "2026-11-30T12:01:00Z",
+        "price_basis": "Contracted",
+        "revision": "v1",
+        "service_end": "2026-12-01T00:00:00Z",
+        "service_start": "2026-11-01T00:00:00Z",
+        "status": "active"
+      },
+      "kind": "invoices",
+      "path": "invoices.csv",
+      "rows": 6,
+      "sha256": "e5e2a46e17e61661db18c9a1d1e622a0e2fb57c3e6b8ea2a6e59c247c20cc650",
+      "source_system": "synthetic-invoices"
+    },
+    {
+      "columns": {
+        "id": "id",
+        "left_dataset": "left_dataset",
+        "left_id": "left_id",
+        "relation_kind": "relation_kind",
+        "right_id": "right_id"
+      },
+      "dataset_id": "links",
+      "defaults": {
+        "known_at": "2026-11-30T12:02:00Z",
+        "method": "direct",
+        "revision": "v1",
+        "right_dataset": "clauses",
+        "status": "active"
+      },
+      "kind": "links",
+      "path": "links.csv",
+      "rows": 11,
+      "sha256": "797e11ea2d1b88d78418be98552bdb1661a0be531a039ba2a9a0554ada209125",
+      "source_system": "synthetic-links"
+    }
+  ],
+  "format": "fwaste-operator-sample-v3",
+  "joins": [
+    {
+      "id": "service_clause",
+      "kind": "service_clause",
+      "left_dataset": "stops",
+      "right_dataset": "clauses"
+    },
+    {
+      "id": "invoice_clause",
+      "kind": "invoice_clause",
+      "left_dataset": "invoices",
+      "right_dataset": "clauses"
+    }
+  ],
+  "period_end": "2026-12-01T00:00:00Z",
+  "period_start": "2026-11-01T00:00:00Z",
+  "provenance": "synthetic",
+  "sample_id": "synthetic-billing-2026-11",
+  "tenant_id": "synthetic-tenant"
+}
