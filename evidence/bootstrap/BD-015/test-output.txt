@@ -1,0 +1,153 @@
+  [2m2026-12-01T18:50:17.061147Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T18:50:17.074392Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T18:50:17.074461Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling proc-macro2 v1.0.107
+   Compiling typenum v1.20.1
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling cfg-if v1.0.5
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling syn v3.0.10
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling serde v1.0.229
+   Compiling libc v0.2.191
+   Compiling serde_json v1.0.154
+   Compiling rand_core v0.10.1
+   Compiling digest v0.10.7
+   Compiling serde_derive v1.0.229
+   Compiling cpufeatures v0.2.17
+   Compiling itoa v1.0.19
+   Compiling getrandom v0.4.3
+   Compiling tinyvec v1.13.3
+   Compiling autocfg v1.5.1
+   Compiling memchr v2.8.3
+   Compiling num-traits v0.2.19
+   Compiling unicode-normalization v0.1.26
+   Compiling sha2 v0.10.9
+   Compiling fwaste-wire v0.1.0 (/data/projects/franken_waste_management/crates/fwaste-wire)
+   Compiling cpufeatures v0.3.1
+   Compiling chacha20 v0.10.2
+   Compiling fwaste-core v0.1.0 (/data/projects/franken_waste_management/crates/fwaste-core)
+   Compiling rand v0.10.4
+   Compiling rand_xorshift v0.5.0
+   Compiling regex-syntax v0.8.12
+   Compiling bitflags v2.13.2
+   Compiling core_detect v1.0.0
+   Compiling unarray v0.1.4
+   Compiling proptest v1.12.0
+   Compiling fwaste-ledger v0.1.0 (/data/projects/franken_waste_management/crates/fwaste-ledger)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.13s
+     Running unittests src/lib.rs (.rch-target-ovh-a-pool-24c8260e9cf3ddbd3e1d3196c992b1b9/debug/build/fwaste-ledger/93a3dd04a74212b3/out/fwaste_ledger-93a3dd04a74212b3)
+     Running tests/gate_ledger_01.rs (.rch-target-ovh-a-pool-24c8260e9cf3ddbd3e1d3196c992b1b9/debug/build/fwaste-ledger/6292731f9637687f/out/gate_ledger_01-6292731f9637687f)
+
+running 5 tests
+test digest::tests::domains_separate_and_the_text_form_round_trips ... ok
+test identity::tests::minted_ids_differ_and_keys_round_trip_through_text ... ok
+test journal::tests::a_line_round_trips_and_any_flipped_byte_is_caught ... ok
+test journal::tests::mountinfo_picks_the_longest_mount_point_and_unescapes_spaces ... ok
+test semantic::tests::a_unit_rule_change_alone_changes_the_identity_and_old_receipts_still_verify ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+
+running 26 tests
+test a_crash_at_every_protocol_boundary_loses_and_duplicates_nothing ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 a_crash_at_every_protocol_boundary_loses_and_duplicates_nothing","duration_ms":47,"envelope_digest":"sha256:0ff455729b468b06c3b4f9f964bbbffa4d05d2b59ac60a870f99ece5d0cae106","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-015-20261201T185008Z","step":"a_crash_at_every_protocol_boundary_loses_and_duplicates_nothing"}
+ok
+test a_ledger_on_a_network_filesystem_is_refused ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 a_ledger_on_a_network_filesystem_is_refused","duration_ms":0,"envelope_digest":"sha256:5b436eb1d3ef184417259b7fc241b54514d82cdee8074caf95f84d92069981a5","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-510"],"run_id":"bd-015-20261201T185008Z","step":"a_ledger_on_a_network_filesystem_is_refused"}
+ok
+test a_stale_fenced_writer_is_rejected_and_its_successor_commits_alone ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 a_stale_fenced_writer_is_rejected_and_its_successor_commits_alone","duration_ms":4,"envelope_digest":"sha256:3989e7228d3d51a64dd2b95d5ea8b7ed4af0ae425e967243a873222d941a923f","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-510"],"run_id":"bd-015-20261201T185008Z","step":"a_stale_fenced_writer_is_rejected_and_its_successor_commits_alone"}
+ok
+test a_worker_commit_followed_by_a_parent_crash_yields_one_effect ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 a_worker_commit_followed_by_a_parent_crash_yields_one_effect","duration_ms":5,"envelope_digest":"sha256:7c868b549b6fc8a378ee10bb87014b512aad34cda0d1e111c16615c4463c24eb","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-510"],"run_id":"bd-015-20261201T185008Z","step":"a_worker_commit_followed_by_a_parent_crash_yields_one_effect"}
+ok
+test airspace_consumed_without_a_ledger_entry_is_refused ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 airspace_consumed_without_a_ledger_entry_is_refused","duration_ms":4,"envelope_digest":"sha256:5fdb022ab55a03d8f416c4e0dfa9f2ba98b2cc15d63f9117c08f2e77b9070714","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-111"],"run_id":"bd-015-20261201T185008Z","step":"airspace_consumed_without_a_ledger_entry_is_refused"}
+ok
+test bitemporal_reads_never_see_later_knowledge ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 bitemporal_reads_never_see_later_knowledge","duration_ms":7,"envelope_digest":"sha256:b64dfa5bdf750285d543d19b3401abeb5b45028be2d6b1d06e082e0f2037df5d","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-532","FWASTE-REF-531"],"run_id":"bd-015-20261201T185008Z","step":"bitemporal_reads_never_see_later_knowledge"}
+ok
+test every_acknowledgement_follows_its_syncs_in_protocol_order ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 every_acknowledgement_follows_its_syncs_in_protocol_order","duration_ms":4,"envelope_digest":"sha256:8242536a760080f2fb956fe72e3e4b6b6eb247e2de13256b12ef2784f2b1bb75","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-015-20261201T185008Z","step":"every_acknowledgement_follows_its_syncs_in_protocol_order"}
+ok
+test exact_extrema_round_trip_through_the_journal_and_match_the_js_fixture ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 exact_extrema_round_trip_through_the_journal_and_match_the_js_fixture","duration_ms":3,"envelope_digest":"sha256:e9ec01a5d9cfed345f44cdf8a6c81a5ac29d81b0742c79ad779636ff11328885","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-015-20261201T185008Z","step":"exact_extrema_round_trip_through_the_journal_and_match_the_js_fixture"}
+ok
+test expired_bytes_and_changed_intents_are_refused_with_nothing_written ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 expired_bytes_and_changed_intents_are_refused_with_nothing_written","duration_ms":2,"envelope_digest":"sha256:e3929d52e21b5a05989ae55981bb8ae7e419870a6390db5d31289d158128ae6a","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-532","FWASTE-REF-511"],"run_id":"bd-015-20261201T185008Z","step":"expired_bytes_and_changed_intents_are_refused_with_nothing_written"}
+ok
+test fencing_tokens_never_repeat_and_another_writers_append_is_refused ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 fencing_tokens_never_repeat_and_another_writers_append_is_refused","duration_ms":5,"envelope_digest":"sha256:0df595dc19210baf92c2815e4806efb3de8a11b230ea5dd216e842d2ed294479","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-510"],"run_id":"bd-015-20261201T185008Z","step":"fencing_tokens_never_repeat_and_another_writers_append_is_refused"}
+ok
+test identity_cases_each_have_one_expected_result ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 identity_cases_each_have_one_expected_result","duration_ms":9,"envelope_digest":"sha256:3fbc45364afce31aa0e5c93d0d5d25b9038ccd32800edfeabe27d1b530012cc8","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-539","FWASTE-REF-532","FWASTE-REF-510","FWASTE-REF-301"],"run_id":"bd-015-20261201T185008Z","step":"identity_cases_each_have_one_expected_result"}
+ok
+proptest: FileFailurePersistence::SourceParallel set, but failed to find lib.rs or main.rs
+proptest: FileFailurePersistence::SourceParallel set, but failed to find lib.rs or main.rs
+test inv_ledger_1_and_2_hold_over_generated_histories ... ok
+test inv_ledger_3_retention_never_touches_a_commitment ... ok
+proptest: FileFailurePersistence::SourceParallel set, but failed to find lib.rs or main.rs
+test inv_p13_no_read_sees_later_knowledge ... ok
+test io_faults_commit_nothing_or_report_an_unknown_outcome ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 io_faults_commit_nothing_or_report_an_unknown_outcome","duration_ms":8,"envelope_digest":"sha256:e0e043fbfc63cefd5744e926fd55cc967f981400ee6192dec1fe70b70af44c3c","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-533","FWASTE-REF-530"],"run_id":"bd-015-20261201T185008Z","step":"io_faults_commit_nothing_or_report_an_unknown_outcome"}
+ok
+test planted_invariant_violations_are_caught ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 planted_invariant_violations_are_caught","duration_ms":6,"envelope_digest":"sha256:070b743b94b57c640cda2d47bb217957b5f3c894a32665bc504447d9991ff665","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-531","FWASTE-REF-530"],"run_id":"bd-015-20261201T185008Z","step":"planted_invariant_violations_are_caught"}
+ok
+test readers_create_nothing_and_backups_need_an_empty_destination ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 readers_create_nothing_and_backups_need_an_empty_destination","duration_ms":3,"envelope_digest":"sha256:e2257349c139799fafab4f3e96e068da96773117c4f108f122343ddb19a249ed","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-015-20261201T185008Z","step":"readers_create_nothing_and_backups_need_an_empty_destination"}
+ok
+test retention_holds_gc_and_backups_never_touch_the_journal ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 retention_holds_gc_and_backups_never_touch_the_journal","duration_ms":12,"envelope_digest":"sha256:070b743b94b57c640cda2d47bb217957b5f3c894a32665bc504447d9991ff665","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-511"],"run_id":"bd-015-20261201T185008Z","step":"retention_holds_gc_and_backups_never_touch_the_journal"}
+ok
+test the_census_catches_what_inclusion_proofs_pass ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 the_census_catches_what_inclusion_proofs_pass","duration_ms":9,"envelope_digest":"sha256:0ede9d4abfce6c6e32dd4dc67cd80816c6193613d330ad58710066f1ebd6529f","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-509"],"run_id":"bd-015-20261201T185008Z","step":"the_census_catches_what_inclusion_proofs_pass"}
+ok
+test the_decoder_refuses_every_seeded_defect ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 the_decoder_refuses_every_seeded_defect","duration_ms":1,"envelope_digest":"sha256:4f8661bf3d0b43a832f9e846c4dd64ba6a11ee7a7c75ea1aefc7c0f8ef5dbd01","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-015-20261201T185008Z","step":"the_decoder_refuses_every_seeded_defect"}
+ok
+test the_independently_planted_journals_are_refused_for_the_planted_reason ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 the_independently_planted_journals_are_refused_for_the_planted_reason","duration_ms":1,"envelope_digest":"sha256:5cc2dc2462229c25d7a9c80fd7c7129ab28361d49e1f4d8d6c3759b693109171","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-531"],"run_id":"bd-015-20261201T185008Z","step":"the_independently_planted_journals_are_refused_for_the_planted_reason"}
+{"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 the_independently_planted_journals_are_refused_for_the_planted_reason","duration_ms":4,"envelope_digest":"sha256:e5adec03c0c268e7410dffd2c3fd531e780bd5a4c593de451c3987a880e12056","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-531"],"run_id":"bd-015-20261201T185008Z","step":"the_independently_planted_journals_are_refused_for_the_planted_reason"}
+ok
+test the_journal_format_matches_its_independently_computed_golden ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 the_journal_format_matches_its_independently_computed_golden","duration_ms":8,"envelope_digest":"sha256:fe4c9e912e8b8c17bc801a7103633a4934e325cb20c5633f9fc0c206e43db8a7","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-015-20261201T185008Z","step":"the_journal_format_matches_its_independently_computed_golden"}
+ok
+proptest: FileFailurePersistence::SourceParallel set, but failed to find lib.rs or main.rs
+test the_line_decoder_never_panics_and_accepts_only_canonical_whole_records ... ok
+test the_transaction_clock_never_steps_back_across_a_reopen_or_a_handoff ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 the_transaction_clock_never_steps_back_across_a_reopen_or_a_handoff","duration_ms":10,"envelope_digest":"sha256:a586a45aae9aa74f18d1f7075803b7f400b19b05bdf1c85c82b8c819d997f4b1","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-015-20261201T185008Z","step":"the_transaction_clock_never_steps_back_across_a_reopen_or_a_handoff"}
+ok
+test torn_retention_and_hold_logs_are_cut_before_the_next_append ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 torn_retention_and_hold_logs_are_cut_before_the_next_append","duration_ms":6,"envelope_digest":"sha256:67cf7361b287b67a6f73bc8783cda88c903eb7669ad59c1ddfc96e73e8973d9d","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-015-20261201T185008Z","step":"torn_retention_and_hold_logs_are_cut_before_the_next_append"}
+ok
+test torn_tails_are_truncated_and_mid_journal_damage_is_refused ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --test gate_ledger_01 torn_tails_are_truncated_and_mid_journal_damage_is_refused","duration_ms":9,"envelope_digest":"sha256:0c41c234b3f5575d8fca6bd5da352bf8a0e9dc5f4f5e511dfd4a912213638277","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":["FWASTE-REF-531"],"run_id":"bd-015-20261201T185008Z","step":"torn_tails_are_truncated_and_mid_journal_damage_is_refused"}
+ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+
+
+running 2 tests
+     Running tests/gate_ledger_01_lab.rs (.rch-target-ovh-a-pool-24c8260e9cf3ddbd3e1d3196c992b1b9/debug/build/fwaste-ledger/1b25db554150b1c2/out/gate_ledger_01_lab-1b25db554150b1c2)
+test a_million_entry_analog_journal_replays_bitwise ... {"entries":1000000,"head":"sha256:9868cb0b3132567ee7b0f6d35ca43c90e0b29bb73fe22a7b2c1f83c271a28b0d","journal_bytes":517888890,"replay_and_check_ms":79193,"write_ms":84103}
+{"bead":"BD-015","command":"cargo test -p fwaste-ledger --features lab --test gate_ledger_01_lab a_million_entry_analog_journal_replays_bitwise","duration_ms":163296,"envelope_digest":"sha256:60a4a3389dabc71aae4d00850039d97e8f32740d99a6a766b176a293f3a3b37a","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-015-20261201T185008Z","step":"a_million_entry_analog_journal_replays_bitwise"}
+ok
+test generation_is_deterministic_byte_for_byte ... {"bead":"BD-015","command":"cargo test -p fwaste-ledger --features lab --test gate_ledger_01_lab generation_is_deterministic_byte_for_byte","duration_ms":2500,"envelope_digest":"sha256:c8398dc6563f811ad379e0d60c4c49378f8cc815d9bc52c7339dd54a7d073229","exit_code":0,"gate":"GATE-LEDGER-01","log":"ADR-VER-04","next_actions":[],"refusal_codes":[],"run_id":"bd-015-20261201T185008Z","step":"generation_is_deterministic_byte_for_byte"}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 165.88s
+
+   Doc-tests fwaste_ledger
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+  [2m2026-12-01T18:53:32.498012Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T18:53:32.498068Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T18:53:32.498108Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T18:53:32.498282Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+  [2m2026-12-01T18:53:32.499189Z[0m [33m WARN[0m [1;33mrch::transfer[0m[33m: [33mrsync resolution failed (/opt/homebrew/bin/rsync --version failed: timed out after 5s); falling back to PATH rsync with the rsync 3.x argv — run `rch doctor` for the remedy[0m
+    [2;3mat[0m rch/src/transfer.rs:4027 [2;3mon[0m ThreadId(1)
+
+[RCH] remote ovh-a (204.8s)

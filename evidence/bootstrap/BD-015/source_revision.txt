@@ -1,0 +1,6 @@
+revision 29d4a0ce556704054229c5985de33bbcb4e9d16e
+tested_paths_clean yes (crates registries tests Cargo.toml Cargo.lock rust-toolchain.toml AGENTS.md)
+local_toolchain rustc 1.100.1 (20ddd0171 2026-11-25)
+wall_seconds 205
+build_worker ovh-a
+e2e_script tests/e2e/gate-ledger-01/bd-015.sh exit 0

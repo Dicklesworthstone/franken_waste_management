@@ -320,8 +320,17 @@ franken_accounting, and the workspace with its first checks.
     - stale doc comments were corrected.
   - The guards and the corpus were written by the same agent, so the scores are not independent evidence.
   - Still to do: the CLI, MCP and verifier legs of GATE-CORE-03, and the gate e2e scripts.
-- **BD-015 in progress: `fwaste-ledger`, the effect journal.** It is the first link of the critical path
-  BD-015 → BD-021 (verifier) → BD-028 (gate runner) → BD-023 (e2e harness).
+- **BD-015 closed under the bootstrap route: `fwaste-ledger`, the effect journal.** It is the first link of the
+  critical path BD-015 → BD-021 (verifier) → BD-028 (gate runner) → BD-023 (e2e harness).
+  - **Closing evidence:** [`evidence/bootstrap/BD-015/`](evidence/bootstrap/BD-015/) at
+    [`29d4a0c`](https://github.com/Dicklesworthstone/franken_waste_management/commit/29d4a0ce556704054229c5985de33bbcb4e9d16e),
+    run on worker ovh-a.
+    - It ran `cargo test -j 1 --locked -p fwaste-ledger --features lab` and the e2e script under one run id.
+    - Results: 5 unit, 26 gate and 2 `lab` tests pass, and the run logged 32 ADR-VER-04 steps.
+    - The 10⁶-entry journal (518 MB) was written in 84 s and replayed and checked in 79 s.
+    - `MANIFEST.sha256` verifies, and the planted tampered and missing-file bundles are rejected.
+    - The bundle was re-checked in a separate pass by the same agent: revision, run id, step lines, manifest.
+      That re-check is not independent verification.
   - **What exists**, in [`crates/fwaste-ledger/`](crates/fwaste-ledger/):
     - An append-only, hash-chained `journal.jsonl`.
     - A content-addressed payload store. Payloads are written to a temporary file, synced, renamed into place,
@@ -487,8 +496,8 @@ franken_accounting, and the workspace with its first checks.
 
 ## Closed workstreams
 
-BD-000 (`fw-94u.1`), BD-010 (`fw-ddb.3`), BD-011 (`fw-ddb.4`) and BD-012 (`fw-ddb.5`) are closed under the
-bootstrap route (above). No epic is closed. The open workstreams are the
+BD-000 (`fw-94u.1`), BD-010 (`fw-ddb.3`), BD-011 (`fw-ddb.4`), BD-012 (`fw-ddb.5`) and BD-015 (`fw-ddb.8`) are
+closed under the bootstrap route (above). No epic is closed. The open workstreams are the
 work-package epics in
 [`.beads/issues.jsonl`](.beads/issues.jsonl):
 

@@ -20,7 +20,7 @@ from free public data, and a gym in which AI agents run a waste company end to e
 > - **BD-014** is in progress. The refusal registry (`registries/refusals.toml`, 248 codes) is generated from the
 >   plan's catalog. Wording guards 490–497 refuse phrases that would assert a no-claim flag. GATE-CORE-02 fails on the
 >   plan as written: 66% of next actions are `human`, against a 25% cap.
-> - **BD-015** (`fwaste-ledger`) is in progress. It provides:
+> - **BD-015** (`fwaste-ledger`) is closed on its bootstrap bundle. It provides:
 >   - an append-only, hash-chained effect journal and a content-addressed payload store;
 >   - exactly-once admission keyed by occurrence id and payload digest;
 >   - fencing leases and crash recovery;
@@ -30,7 +30,7 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   - a monthly census that inclusion proofs cannot fake.
 >
 >   GATE-LEDGER-01's Rust and JavaScript legs pass, including a 10⁶-entry journal that replays bitwise. The MCP and
->   verifier legs wait for BD-030 and BD-021.
+>   verifier legs wait for BD-030 and BD-021; `fwaste-gaterun` reruns the gate once BD-028 and BD-021 close.
 >
 > Agents start from [`AGENTS.md`](AGENTS.md) and `br ready`.
 

@@ -1,0 +1,4 @@
+# BD-015 bootstrap closure, run from the repository root (ADR-VER-05). FWASTE_E2E_RUN_ID reaches the tests.
+FWASTE_E2E_RUN_ID=bd-015-20261201T185008Z RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID cargo test -j 1 --locked -p fwaste-ledger --features lab -- --nocapture --test-threads 1
+FWASTE_E2E_RUN_ID=bd-015-20261201T185008Z bash tests/e2e/gate-ledger-01/bd-015.sh
+# written and checked by: BOOTSTRAP_E2E=tests/e2e/gate-ledger-01/bd-015.sh bash tests/e2e/bootstrap.sh BD-015 32 -p fwaste-ledger --features lab
