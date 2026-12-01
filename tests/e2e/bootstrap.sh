@@ -43,7 +43,9 @@ FWASTE_E2E_RUN_ID="$RUN_ID" RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID "${CMD[@]}" > "$
 rc=$?
 echo "wall_seconds $(( $(date +%s) - start ))" >> "$B/source_revision.txt"
 grep -oE '\[RCH\] remote [^ ]+' "$B/test-output.txt" | head -1 | sed 's/^\[RCH\] remote /build_worker /' >> "$B/source_revision.txt"
-grep -E "^\{\"bead\":\"$BEAD\"" "$B/test-output.txt" > "$B/e2e.jsonl"
+# With --nocapture, libtest prints "test <name> ... " before a test's first output line, so each step line is taken
+# from the first `{"bead":"<BD>"` to the end of its line, wherever it starts.
+grep -oE "\{\"bead\":\"$BEAD\",.*\}$" "$B/test-output.txt" > "$B/e2e.jsonl"
 steps=$(grep -c "\"run_id\":\"$RUN_ID\"" "$B/e2e.jsonl")
 results=$(grep -E '^test result:' "$B/test-output.txt")
 echo "$BEAD: suite exit $rc; $steps ADR-VER-04 steps under $RUN_ID"
