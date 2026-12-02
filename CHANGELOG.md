@@ -183,6 +183,25 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
 
 ## Implementation begins (2026-12-01)
 
+### Plan amendment: the CLI no longer waits for the refusal gates (BD-030 / BD-014)
+
+The bead graph had the generated CLI (BD-030) blocked until the refusal registry (BD-014) closed. Three of
+BD-014's closing arms need that CLI:
+- GATE-CORE-02's "every `cmd` action runs in a test";
+- GATE-CORE-02's "every registered verb has ≥ 1 refusal KA";
+- GATE-CORE-03's golden `false` literals through the CLI.
+
+Neither bead could ever close, and M0 with them. The CLI needs only the registry file and `fwaste-core`'s code
+table, both already built.
+
+**Fixes**
+- Plan §57.2: BD-030 now depends on BD-011 and BD-012, both closed, so it is ready. A new note records that BD-030
+  is a closing prerequisite of BD-014 outside the blocking graph. The reverse edge was tried and `br` refused it:
+  it forms a cycle through the WP-01 epic, because BD-030 depends on two of that epic's beads.
+- Generator: the "before the verb registry" note in eight bootstrap beads said no `fwaste` verb exists until
+  BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
+- GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
+
 ### Later billing postings, global placement components and source-bound execution (BD-064 / BD-070 / BD-136)
 
 The v4 operator sample profile adds an explicit invoice posting window for the

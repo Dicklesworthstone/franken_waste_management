@@ -322,7 +322,7 @@
    "gates": [
     "GATE-SCOPE-01"
    ],
-   "size": 14029,
+   "size": 14039,
    "est": 1600
   },
   {
@@ -370,7 +370,7 @@
     "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
    ],
    "gates": [],
-   "size": 9325,
+   "size": 9306,
    "est": 1600
   },
   {
@@ -399,7 +399,7 @@
    "gates": [
     "GATE-CORE-01"
    ],
-   "size": 22645,
+   "size": 22729,
    "est": 1600
   },
   {
@@ -458,7 +458,7 @@
     "GATE-CORE-02",
     "GATE-CORE-03"
    ],
-   "size": 13801,
+   "size": 13909,
    "est": 1600
   },
   {
@@ -488,7 +488,7 @@
    "gates": [
     "GATE-LEDGER-01"
    ],
-   "size": 22433,
+   "size": 22443,
    "est": 1600
   },
   {
@@ -624,7 +624,7 @@
    "gates": [
     "GATE-VERIFY-01"
    ],
-   "size": 22039,
+   "size": 22049,
    "est": 1477
   },
   {
@@ -653,7 +653,7 @@
    "gates": [
     "GATE-VERIFY-01"
    ],
-   "size": 21993,
+   "size": 22003,
    "est": 1477
   },
   {
@@ -712,7 +712,7 @@
    "gates": [
     "GATE-VERIFY-02"
    ],
-   "size": 8897,
+   "size": 9133,
    "est": 1477
   },
   {
@@ -891,7 +891,7 @@
    "ms": "M0",
    "deps": [
     "BD-011",
-    "BD-014"
+    "BD-012"
    ],
    "acceptance": [
     "GATE-SURF-01: Every verb: schema, example, \u2265 1 refusal KA, `--json`; triage \u2264 1 s on the M0 fixture ; every `fwaste \u2026` string in docs parses",
@@ -901,7 +901,7 @@
    "gates": [
     "GATE-SURF-01"
    ],
-   "size": 16798,
+   "size": 16901,
    "est": 1800
   },
   {

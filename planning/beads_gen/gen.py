@@ -1318,10 +1318,10 @@ def tests_section(b, r, r0, body=''):
             out.append('- **e2e suites:** one script per closing gate (%s), each with that gate\'s own fixtures and '
                        'pass line; a pass of one gate\'s script never stands in for another\'s.' % ', '.join(cg))
         _cmds = sorted({c for g in cg for c in re.findall(r'Command: `([^`]+)`', DEF.get(g, (0, ''))[1])})
-        if b['id'] in BOOT and b['id'] != 'BD-014' and 'BD-014' not in ANC.get(b['id'], set()):
-            out.append('- **Before the verb registry:** no `fwaste` verb exists until BD-014 closes, so this '
-                       'bead\'s e2e script drives the crate through its library and test entry points%s. The CLI '
-                       'adapter checks join the gate suite once BD-014 exists.' % (
+        if b['id'] in BOOT and b['id'] != 'BD-030' and 'BD-030' not in ANC.get(b['id'], set()):
+            out.append('- **Before the verb registry:** no `fwaste` verb exists until BD-030 generates the CLI, so '
+                       'this bead\'s e2e script drives the crate through its library and test entry points%s. The '
+                       'CLI adapter checks join the gate suite once BD-030 lands.' % (
                            (' (the gate command: `%s`)' % '`, `'.join(_cmds)) if _cmds else ''))
         out.append('- **e2e:** `%s` drives the real verbs end to end (no mocks for components that exist; '
                    'stubs only at an out-of-process boundary, labelled). Each step logs one JSON line per ADR-VER-04: '

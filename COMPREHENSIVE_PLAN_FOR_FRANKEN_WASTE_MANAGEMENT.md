@@ -7900,7 +7900,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-027 | Thin trace fixture: ticket → airspace debit → λ diagnostic → E124 card → receipt (replaced by M1 modules) | BD-012, BD-015, BD-021 | Trace replays and `fwaste-verify` re-checks its receipt |
 | BD-084a | E124 card in closed form (KA-60..62, rev 2 set), λ marked uncertified, profile as an input file | BD-013, BD-027, BD-030, BD-024 | GATE-DECIDE-01 closed form (M0 arm) |
 | BD-026 | Wedge chooser record: three architectures scored on four reference decisions; superseded verdict recorded (v1.2 R05) | BD-025 | GATE-WEDGE-01 decision recorded at M0 + 6 wk |
-| BD-030 | `registries/verbs.toml` → generated CLI, schemas, `robot-docs` | BD-011, BD-014 | GATE-SURF-01 schema and parse arms |
+| BD-030 | `registries/verbs.toml` → generated CLI, schemas, `robot-docs` | BD-011, BD-012 | GATE-SURF-01 schema and parse arms |
 | BD-031 | Bare `fwaste` triage + `fwaste doctor` | BD-030, BD-024 | GATE-SURF-01 triage and refusal-KA arms (triage ≤ 1 s on the M0 fixture) |
 | BD-032 | `robot-docs`: tour, nouns, units, refusals, study | BD-030 | Every noun in §44.4 documented with units and verbs |
 | BD-033 | Authz: action classes, worlds, mandates | BD-030, BD-015 | GATE-AUTH-01 |
@@ -7916,6 +7916,16 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-055 | `WasteMaterialBundle` binding; W0 composition with Other 2.9% and no renormalization (v1.2 A22/P09) | BD-050, BD-061 | GATE-MAT-03 (M1); REF-513 test |
 | BD-152 | UA-FA-WM-01..18 filed as one suite ask set | — | Filed with cross-references to FD-FA-nn and UA-FA-n |
 | BD-136a | Operator-data feasibility (WP-18; owner work): consent request out by 2027-01-15; consented sample with real join multiplicities by 2027-04-11 (v1.2 R06) | — | GATE-FIELD-02 checkpoints 1 and 2 recorded |
+
+- **The CLI before the refusal gates (amended in implementation, 2026-12-01).** The generated CLI (BD-030) no
+  longer waits for the refusal registry (BD-014) to close; it needs only the registry and its code table, which
+  exist before that bead closes. Three of BD-014's closing arms need the generated CLI:
+  - GATE-CORE-02's "every `cmd` action runs in a test";
+  - GATE-CORE-02's "every registered verb has ≥ 1 refusal KA";
+  - GATE-CORE-03's golden `false` literals through the CLI.
+
+  With the CLI blocked on that closure, neither bead could close. BD-030 is therefore a closing prerequisite of
+  BD-014 outside the blocking graph. An edge back would form a cycle through the WP-01 epic.
 
 ### 57.3 M1
 
