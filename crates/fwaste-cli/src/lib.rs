@@ -8,13 +8,15 @@
 //!   build does not implement says so; the verbs it does implement ([`run::BUILT`]) run. Every outcome is one
 //!   `FMT-ENV-1` envelope, and its exit is the process exit.
 //!
-//! Built so far: `robot-docs verb list`, `robot-docs refusals`, `replay` and `receipt export` ([`export`]). Output is JSON whether or not stdout is a terminal; there is
+//! Built so far: `robot-docs verb list`, `robot-docs refusals`, `robot-docs units`, `replay`, `receipt export`
+//! ([`export`]) and `units convert` ([`units`]). Output is JSON whether or not stdout is a terminal; there is
 //! no human rendering yet.
 #![forbid(unsafe_code)]
 
 pub mod export;
 pub mod grammar;
 pub mod run;
+pub mod units;
 pub mod verbs;
 
 pub use run::{BUILT, run};

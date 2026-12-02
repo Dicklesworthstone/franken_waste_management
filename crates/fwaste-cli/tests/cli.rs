@@ -1,14 +1,16 @@
 //! BD-030: the `fwaste` binary end to end. Each step runs the real binary, decodes its stdout as a checked
-//! `FMT-ENV-1` envelope, holds the process exit to the envelope's, and logs one ADR-VER-04 line (step, argv, exit,
-//! envelope digest, duration, refusal codes, next actions).
+//! `FMT-ENV-1` envelope, holds the process exit to the envelope's, and logs one ADR-VER-04 line in AGENTS.md's
+//! schema (gate, bead, run id from `FWASTE_E2E_RUN_ID`, step, command, exit code, the SHA-256 of the envelope's
+//! bytes, duration, refusal codes and next actions).
 
 use fwaste_cli::verbs::{MILESTONE, VERBS};
 use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_ledger::journal::{Intent, Writer};
-use fwaste_ledger::{Digest, EffectKind, OccurrenceId};
+use fwaste_ledger::{EffectKind, OccurrenceId};
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::envelope::{Envelope, NextActionKind, World};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -53,15 +55,29 @@ fn fwaste(step: &str, args: &[&str]) -> (i32, Envelope) {
         i32::from(env.exit.code()),
         "{step}: process exit and envelope exit differ"
     );
+    let command: Vec<String> = std::iter::once("fwaste")
+        .chain(args.iter().copied())
+        .map(|a| {
+            if a.is_empty() || a.contains(char::is_whitespace) {
+                format!("'{a}'")
+            } else {
+                a.to_string()
+            }
+        })
+        .collect();
     println!(
         "{}",
         json!({
+            "log": "ADR-VER-04",
+            "gate": "GATE-SURF-01",
+            "bead": "BD-030",
+            "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into()),
             "step": step,
-            "argv": args,
-            "exit": exit,
-            "envelope": Digest::of("envelope", 1, &out.stdout).to_string(),
+            "command": command.join(" "),
+            "exit_code": exit,
+            "envelope_digest": format!("sha256:{:x}", Sha256::digest(&out.stdout)),
             "duration_ms": started.elapsed().as_millis() as u64,
-            "refusals": env.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>(),
+            "refusal_codes": env.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>(),
             "next_actions": env.next_actions.iter().map(|n| json!({"kind": n.kind, "argv": n.argv})).collect::<Vec<_>>(),
         })
     );
@@ -534,5 +550,163 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
         let step = format!("next-action-of-{}", c["code"].as_str().unwrap());
         let (exit, env) = fwaste(&step, &args);
         assert_eq!(exit, 0, "{step}: {}", why(&env));
+    }
+}
+
+/// Run `fwaste units convert --from <from> --to <to> [extra…]`; the result must pass GATE-CLAIM-01's check.
+fn convert(step: &str, from: &str, to: &str, extra: &[&str]) -> (i32, Envelope) {
+    let mut args = vec!["units", "convert", "--from", from, "--to", to];
+    args.extend_from_slice(extra);
+    let (exit, env) = fwaste(step, &args);
+    if let Some(r) = &env.result {
+        let violations = fwaste_wire::claimcheck::check_result(r);
+        assert!(violations.is_empty(), "{step}: {violations:?}");
+    }
+    (exit, env)
+}
+
+#[test]
+fn units_convert_is_exact_and_every_result_is_a_checked_claim() {
+    // 12.5 st is 11.33980925 t exactly: a point.
+    let (exit, env) = convert("st-to-t", "12.5 st", "t", &[]);
+    assert_eq!(exit, 0, "{}", why(&env));
+    let r = env.result.unwrap();
+    assert_eq!(
+        (r["kind"].as_str(), r["measurand"].as_str()),
+        (Some("value"), Some("mass"))
+    );
+    let rep = &r["representation"];
+    assert_eq!(rep["kind"], "point");
+    assert_eq!(
+        (
+            rep["value"]["amount"].as_str(),
+            rep["value"]["quantum"].as_str(),
+            rep["value"]["unit"].as_str()
+        ),
+        (Some("11.33980925"), Some("0.00000001"), Some("t"))
+    );
+    assert_eq!(r["from"]["amount"], "12.5");
+    assert_eq!(r["evidence"]["class"], "derived");
+    assert_eq!(r["knowledge"]["estimation"], "known");
+
+    // 1000 kg is 2204.62262184877580… lb: it does not terminate, so it is a certified enclosure one 10⁻¹² wide.
+    let (exit, env) = convert("kg-to-lb", "1000 kg dry", "lb", &[]);
+    assert_eq!(exit, 0, "{}", why(&env));
+    let rep = env.result.unwrap()["representation"].clone();
+    assert_eq!(rep["kind"], "interval");
+    assert_eq!(rep["interval"]["kind"], "certified_enclosure");
+    assert_eq!(rep["lo"]["amount"], "2204.622621848775");
+    assert_eq!(rep["hi"]["amount"], "2204.622621848776");
+    assert_eq!(rep["lo"]["basis"], "dry");
+
+    // A volume converts within its state: 40 loose cy is 30.58219431936 loose m³.
+    let (exit, env) = convert("cy-to-m3", "40 cy loose", "m3", &[]);
+    assert_eq!(exit, 0, "{}", why(&env));
+    let r = env.result.unwrap();
+    assert_eq!(r["representation"]["value"]["amount"], "30.58219431936");
+    assert_eq!(
+        (r["basis"]["state"].as_str(), r["measurand"].as_str()),
+        (Some("loose"), Some("volume"))
+    );
+
+    // The unit can be written against the literal, and in words.
+    let (exit, env) = convert("compact-literal", "2000lb", "short ton", &[]);
+    assert_eq!(exit, 0, "{}", why(&env));
+    assert_eq!(
+        env.result.unwrap()["representation"]["value"]["amount"],
+        "1"
+    );
+}
+
+#[test]
+fn units_convert_refuses_every_conversion_that_crosses_a_basis() {
+    let code = |env: &Envelope| {
+        env.refusals
+            .first()
+            .map(|r| r.code.clone())
+            .unwrap_or_default()
+    };
+    // A bare ton (REF-100), on either side.
+    let (exit, env) = convert("bare-ton-from", "12.5 ton", "t", &[]);
+    assert_eq!((exit, code(&env)), (3, "FWASTE-REF-100".to_string()));
+    let (exit, env) = convert("bare-ton-to", "12.5 st", "tons", &[]);
+    assert_eq!((exit, code(&env)), (3, "FWASTE-REF-100".to_string()));
+    // A volume with no state, or converted into another state (REF-101).
+    let (exit, env) = convert("no-state", "40 cy", "m3", &[]);
+    assert_eq!((exit, code(&env)), (3, "FWASTE-REF-101".to_string()));
+    let (exit, env) = convert("other-state", "40 cy loose", "m3 baled", &[]);
+    assert_eq!((exit, code(&env)), (3, "FWASTE-REF-101".to_string()));
+    // A change of mass basis is not a unit conversion (REF-103).
+    let (exit, env) = convert("basis-swap", "10 t as_received", "st dry", &[]);
+    assert_eq!((exit, code(&env)), (3, "FWASTE-REF-103".to_string()));
+    // Mass to volume needs a density (REF-906); its next action runs.
+    let (exit, env) = convert("mass-to-volume", "10 t", "cy loose", &[]);
+    assert_eq!((exit, code(&env)), (3, "FWASTE-REF-906".to_string()));
+    let next = cmd_argvs(&env);
+    assert_eq!(next, [vec!["fwaste", "robot-docs", "units"]]);
+    let (exit, env) = fwaste("ref-906-next-action", &argv_of(&next[0]));
+    assert_eq!(exit, 0, "{}", why(&env));
+    // With a density claim named, this build says it has no claim store to read it from.
+    let (exit, env) = convert(
+        "density-claim",
+        "10 t",
+        "cy loose",
+        &["--density", "claim.density-1"],
+    );
+    assert_eq!(exit, 2);
+    assert!(why(&env).contains("no claim store"), "{}", why(&env));
+    // Malformed input is a usage error that points at the grammar.
+    for (step, from, to) in [
+        ("no-unit", "12.5", "t"),
+        ("unknown-unit", "12.5 furlongs", "t"),
+        ("bad-literal", "1e3 kg", "t"),
+        ("unknown-state", "40 cy fluffy", "m3"),
+    ] {
+        let (exit, env) = convert(step, from, to, &[]);
+        assert_eq!(exit, 2, "{step}: {}", why(&env));
+    }
+    let (exit, env) = fwaste("no-to", &["units", "convert", "--from", "12.5 st"]);
+    assert_eq!(exit, 2);
+    assert!(why(&env).contains("--to"), "{}", why(&env));
+}
+
+#[test]
+fn the_units_page_lists_what_the_parsers_accept_and_its_examples_run() {
+    let (exit, env) = fwaste("robot-docs-units", &["robot-docs", "units"]);
+    assert_eq!(exit, 0);
+    let r = env.result.unwrap();
+    // Every spelling the page lists is one the parser reads, as the unit it is listed under.
+    for u in r["mass_units"].as_array().unwrap() {
+        for s in u["spellings"].as_array().unwrap() {
+            let unit = fwaste_core::units::MassUnit::parse(s.as_str().unwrap()).unwrap();
+            assert_eq!(unit.symbol(), u["symbol"]);
+        }
+    }
+    for u in r["volume_units"].as_array().unwrap() {
+        for s in u["spellings"].as_array().unwrap() {
+            let from = format!("1 {} loose", s.as_str().unwrap());
+            let q = fwaste_cli::units::parse_quantity(&from).unwrap();
+            assert_eq!(q.unit.symbol(), u["symbol"]);
+        }
+    }
+    for s in r["refused_mass_spellings"].as_array().unwrap() {
+        assert!(fwaste_core::units::MassUnit::parse(s.as_str().unwrap()).is_err());
+    }
+    for st in r["volume_states"].as_array().unwrap() {
+        let from = format!("1 cy {}", st.as_str().unwrap());
+        assert!(fwaste_cli::units::parse_quantity(&from).is_ok(), "{from}");
+    }
+    let examples = r["examples"].as_array().unwrap();
+    assert!(!examples.is_empty());
+    for (i, ex) in examples.iter().enumerate() {
+        let argv: Vec<&str> = ex
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        let (exit, env) = fwaste(&format!("units-example-{i}"), &argv);
+        assert_eq!(exit, 0, "{argv:?}: {}", why(&env));
     }
 }

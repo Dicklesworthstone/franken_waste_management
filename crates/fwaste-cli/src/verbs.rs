@@ -253,7 +253,7 @@ pub static VERBS: &[VerbDef] = &[
     VerbDef { id: "twin.overlay.show", words: &["twin", "overlay", "show"], milestone: "M1", section: "41.3", args: &[], flags: &[], required: &[] },
     VerbDef { id: "twin.resilience", words: &["twin", "resilience"], milestone: "M3", section: "58.4", args: &["region"], flags: &["--deliverability"], required: &[] },
     VerbDef { id: "twin.tasks", words: &["twin", "tasks"], milestone: "M0", section: "37.5", args: &[], flags: &["--market <id>"], required: &[] },
-    VerbDef { id: "units.convert", words: &["units", "convert"], milestone: "M0", section: "9.6", args: &[], flags: &["--density <claim>", "--from <q>", "--to <basis>"], required: &[] },
+    VerbDef { id: "units.convert", words: &["units", "convert"], milestone: "M0", section: "9.6", args: &[], flags: &["--density <claim>", "--from <q>", "--to <basis>"], required: &["--from", "--to"] },
     VerbDef { id: "wall.check", words: &["wall", "check"], milestone: "M1", section: "30.6", args: &[], flags: &[], required: &[] },
     VerbDef { id: "wall.provenance", words: &["wall", "provenance"], milestone: "M1", section: "30.6", args: &[], flags: &[], required: &[] },
     VerbDef { id: "wall.tenant-diversity", words: &["wall", "tenant-diversity"], milestone: "M1", section: "30.6", args: &[], flags: &[], required: &[] },

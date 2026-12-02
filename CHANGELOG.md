@@ -202,6 +202,57 @@ table, both already built.
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
 
+### Exact unit conversion from the CLI, as checked claims (BD-030, in progress)
+
+`fwaste-core`'s units module had the exact identities (KA-WST-01) and the basis refusals, but no command reached
+them. `fwaste units convert` and `fwaste robot-docs units` now do. A conversion result is the first CLI output
+that is a claim rather than a report, and the tests run GATE-CLAIM-01's check on every one.
+
+**Delivered capability**
+- **`fwaste units convert --from <q> --to <basis> [--density <claim>]`**
+  ([`units.rs`](crates/fwaste-cli/src/units.rs)). A quantity is written `<literal> <unit> [<qualifier>]`
+  (`12.5 st`, `2000lb`, `40 cy loose`, `1000 kg dry`), and a basis `<unit> [<qualifier>]`.
+  - The arithmetic is exact rational. A value that terminates within 10⁻¹² of the target unit is a point:
+    12.5 st is 11.33980925 t. One that does not is a certified enclosure one 10⁻¹² quantum wide: 1000 kg is
+    [2204.622621848775, 2204.622621848776] lb. No value is rounded into place.
+  - The result is a `value` claim: the representation, the source quantity as an exact `{amount, quantum, unit,
+    basis}`, a basis vector, evidence class `derived` and a known, current, consistent, visible knowledge state.
+    Every success in the tests passes `claimcheck::check_result` with no violation.
+  - Refused, each with its registered exit (3) and next action:
+    - a bare "ton" on either side: FWASTE-REF-100;
+    - a volume with no state, or converted into another state: FWASTE-REF-101;
+    - a change of mass basis such as `as_received` to `dry`: FWASTE-REF-103;
+    - mass to volume, or volume to mass, without a density: FWASTE-REF-906. Its next action,
+      `fwaste robot-docs units`, runs.
+  - With `--density <claim>` named, the answer is a usage error. This build has no claim store to read the claim
+    from (BD-013).
+- **`fwaste robot-docs units`** prints the grammar, every unit with its spellings and exact size, the refused
+  spellings, the mass bases, the volume states, the rules and three examples. The test parses every listed
+  spelling and state with the real parsers and runs every example, so the page cannot drift from what the
+  command accepts.
+- **Tests**, all passing remotely: 3 new end-to-end tests of the binary, which make 12. Workspace clippy with
+  `-D warnings` is clean, and `cargo test --workspace` passed 245 tests, 0 failed. The doc-command and AGENTS.md
+  tests pass on the final README.
+- **Mutation check**, one mutation per run, sources restored byte-identical. Each failed its own test:
+  - a value that does not terminate rounded into a point;
+  - a change of mass basis converted silently;
+  - a volume converted into another state;
+  - mass to volume refused under REF-141 instead of REF-906;
+  - the units page listing a spelling the parser does not read.
+
+**Fixes**
+- The CLI tests' step lines did not follow AGENTS.md's ADR-VER-04 schema, though the slice-1 entry below says they
+  did. They now carry `log`, `gate`, `bead`, `run_id` (from `FWASTE_E2E_RUN_ID`, as in the verifier's tests),
+  `step`, `command`, `exit_code`, `envelope_digest` (the SHA-256 of the envelope bytes), `duration_ms`,
+  `refusal_codes` and `next_actions`.
+
+**Choices the plan leaves open, for owners to confirm:**
+- The quantity grammar above.
+- REF-906 for any mass ↔ volume conversion without a density. The catalog's REF-141 ("tons ↔ yd³ via a density
+  with no named state") is about a density that lacks a state, not a missing density.
+- REF-103 for a change of mass basis.
+- `as_stated` as the basis label when the quantity names none.
+
 ### Portable receipt bundles and the refusal list from the CLI (BD-030, in progress)
 
 IW-10 says an auditor verifies receipts offline. Until now the only code that wrote a bundle for

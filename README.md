@@ -61,9 +61,13 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   sealer refuses with FWASTE-REF-604; `fwaste-sealer witness` is that account's evidence.
 > - **BD-030** (CLI) is in progress. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
->   later milestone is refused with FWASTE-REF-535. Four verbs run:
+>   later milestone is refused with FWASTE-REF-535. Six verbs run:
 >   - `fwaste robot-docs verb list`;
 >   - `fwaste robot-docs refusals`, which lists every refusal code and whether this build runs its next action;
+>   - `fwaste units convert --from <q> --to <basis>`, an exact conversion returned as a checked claim (a point, or
+>     a certified enclosure when the decimal does not terminate). A bare ton, a stateless volume, a change of mass
+>     basis or a mass ↔ volume conversion without a density is refused. `fwaste robot-docs units` lists the units,
+>     qualifiers and examples;
 >   - `fwaste replay <run> [--as-known-at <t>]`;
 >   - `fwaste receipt export <run> --out <dir>`, which writes a portable bundle, checks it with the offline verifier,
 >     and hands the auditor `fwaste-verify bundle <dir>` (IW-10).

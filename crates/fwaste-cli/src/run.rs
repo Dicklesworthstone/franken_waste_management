@@ -9,7 +9,9 @@
 
 use crate::export::{self, ExportError};
 use crate::grammar::{self, Call, Globals, ParseError};
+use crate::units;
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
+use fwaste_core::CoreError;
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::registry::{NextDef, REFUSALS};
 use fwaste_core::time::TxTime;
@@ -24,11 +26,13 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 4] = [
+pub const BUILT: [&str; 6] = [
     "receipt.export",
     "replay",
     "robot-docs.refusals",
+    "robot-docs.units",
     "robot-docs.verb.list",
+    "units.convert",
 ];
 
 const LIST: [&str; 4] = ["fwaste", "robot-docs", "verb", "list"];
@@ -151,6 +155,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "robot-docs.refusals" => refusals(&call, &as_of),
         "replay" => replay(&call, &globals, &as_of),
         "receipt.export" => receipt_export(&call, &as_of),
+        "units.convert" => units_convert(&call, &as_of),
+        "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
         other => unreachable!("{other} is in BUILT without a handler"),
     }
 }
@@ -395,5 +401,28 @@ fn receipt_export(call: &Call, as_of: &str) -> Envelope {
             )));
             env
         }
+    }
+}
+
+/// `fwaste units convert --from <q> --to <basis> [--density <claim>]` (§9.6): an exact conversion, returned as a
+/// `value` claim, or the refusal for the basis it would cross.
+fn units_convert(call: &Call, as_of: &str) -> Envelope {
+    let id = call.verb.id;
+    let from = call.flag("--from").expect("--from is a required flag");
+    let to = call.flag("--to").expect("--to is a required flag");
+    let out = units::parse_quantity(from)
+        .and_then(|q| units::convert(&q, units::parse_basis(to)?, call.flag("--density")));
+    match out {
+        Ok(claim) => envelope(id, as_of, ExitCode::Ok, Some(claim)),
+        Err(CoreError::Refused(r)) => r.envelope(id, as_of),
+        Err(e) => usage(
+            id,
+            as_of,
+            e.to_string(),
+            vec![NextAction::cmd(
+                &["fwaste", "robot-docs", "units"],
+                "the units, qualifiers and examples",
+            )],
+        ),
     }
 }

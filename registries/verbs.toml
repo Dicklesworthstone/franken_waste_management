@@ -1546,6 +1546,7 @@ words = ["units", "convert"]
 milestone = "M0"
 section = "9.6"
 flags = ["--density <claim>", "--from <q>", "--to <basis>"]
+required = ["--from", "--to"]
 
 [[verb]]
 id = "wall.check"
