@@ -561,9 +561,16 @@ fn evidence_root() -> PathBuf {
 fn the_committed_bootstrap_bundles_verify_and_a_tampered_copy_does_not() {
     let t = Instant::now();
     let mut seen = Vec::new();
+    // A bootstrap run (tests/e2e/bootstrap.sh) writes its own bundle around this suite, so that one bundle cannot be
+    // complete while the suite runs; the harness names it, and only it is skipped. Every other bundle is checked.
+    let writing = std::env::var("FWASTE_BOOTSTRAP_BEAD").ok();
     for e in std::fs::read_dir(evidence_root()).unwrap() {
         let dir = e.unwrap().path();
         let name = dir.file_name().unwrap().to_str().unwrap().to_string();
+        if writing.as_deref() == Some(name.as_str()) {
+            println!("{name}: being written by this bootstrap run; not checked here");
+            continue;
+        }
         let report = verify_bundle(&dir).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert!(
             report.files >= 4 && report.journal_entries.is_none(),

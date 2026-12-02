@@ -33,8 +33,9 @@ fi
 mkdir -p "$B"
 CMD=(cargo test -j 1 --locked "$@" -- --nocapture --test-threads 1)
 {
-  echo "# $BEAD bootstrap closure, run from the repository root (ADR-VER-05). FWASTE_E2E_RUN_ID reaches the tests."
-  echo "FWASTE_E2E_RUN_ID=$RUN_ID RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID ${CMD[*]}"
+  echo "# $BEAD bootstrap closure, run from the repository root (ADR-VER-05). FWASTE_E2E_RUN_ID reaches the tests;"
+  echo "# FWASTE_BOOTSTRAP_BEAD names the bundle this run is still writing, which the bundle check cannot yet verify."
+  echo "FWASTE_E2E_RUN_ID=$RUN_ID FWASTE_BOOTSTRAP_BEAD=$BEAD RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID,FWASTE_BOOTSTRAP_BEAD ${CMD[*]}"
   [ -n "$E2E" ] && echo "FWASTE_E2E_RUN_ID=$RUN_ID bash $E2E"
   echo "# written and checked by: ${E2E:+BOOTSTRAP_E2E=$E2E }bash tests/e2e/bootstrap.sh $BEAD $MIN $*"
 } > "$B/command.txt"
@@ -45,7 +46,8 @@ CMD=(cargo test -j 1 --locked "$@" -- --nocapture --test-threads 1)
 } > "$B/source_revision.txt"
 
 start=$(date +%s)
-FWASTE_E2E_RUN_ID="$RUN_ID" RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID "${CMD[@]}" > "$B/test-output.txt" 2>&1
+FWASTE_E2E_RUN_ID="$RUN_ID" FWASTE_BOOTSTRAP_BEAD="$BEAD" RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID,FWASTE_BOOTSTRAP_BEAD \
+  "${CMD[@]}" > "$B/test-output.txt" 2>&1
 rc=$?
 echo "wall_seconds $(( $(date +%s) - start ))" >> "$B/source_revision.txt"
 grep -oE '\[RCH\] remote [^ ]+' "$B/test-output.txt" | head -1 | sed 's/^\[RCH\] remote /build_worker /' >> "$B/source_revision.txt"
