@@ -1,0 +1,6 @@
+revision 783541fa8ddd9979f9df6f12233ed2d50c2c0d35
+tested_paths_clean yes (crates registries tests Cargo.toml Cargo.lock rust-toolchain.toml AGENTS.md)
+local_toolchain rustc 1.100.1 (20ddd0171 2026-11-25)
+wall_seconds 107
+build_worker vmi1264463
+e2e_script tests/e2e/gate-verify-01/bd-021.sh exit 0

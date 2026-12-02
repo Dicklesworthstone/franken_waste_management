@@ -1,0 +1,5 @@
+# BD-021 bootstrap closure, run from the repository root (ADR-VER-05). FWASTE_E2E_RUN_ID reaches the tests;
+# FWASTE_BOOTSTRAP_BEAD names the bundle this run is still writing, which the bundle check cannot yet verify.
+FWASTE_E2E_RUN_ID=bd-021-20261202T212353Z FWASTE_BOOTSTRAP_BEAD=BD-021 RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID,FWASTE_BOOTSTRAP_BEAD cargo test -j 1 --locked -p fwaste-verify -- --nocapture --test-threads 1
+FWASTE_E2E_RUN_ID=bd-021-20261202T212353Z bash tests/e2e/gate-verify-01/bd-021.sh
+# written and checked by: BOOTSTRAP_E2E=tests/e2e/gate-verify-01/bd-021.sh bash tests/e2e/bootstrap.sh BD-021 25 -p fwaste-verify
