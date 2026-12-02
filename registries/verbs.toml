@@ -1143,6 +1143,8 @@ words = ["receipt", "export"]
 milestone = "M0"
 section = "13.4"
 args = ["run"]
+flags = ["--out <dir>"]
+required = ["--out"]
 
 [[verb]]
 id = "recover.pathways"

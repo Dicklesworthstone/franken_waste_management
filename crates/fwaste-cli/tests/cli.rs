@@ -370,3 +370,169 @@ fn replay_usage_errors_name_the_fix() {
     assert_eq!(exit, 0);
     assert_eq!(env.result.unwrap()["plan"]["effects"], json!([]));
 }
+
+#[test]
+fn receipt_export_writes_a_bundle_the_offline_verifier_accepts() {
+    let s = fresh("export");
+    let run = s.0.join("run-1");
+    let head = ledger(&run);
+    let run_arg = run.display().to_string();
+    let out = s.0.join("bundle");
+    let out_arg = out.display().to_string();
+
+    let (exit, env) = fwaste(
+        "receipt-export",
+        &["receipt", "export", &run_arg, "--out", &out_arg],
+    );
+    assert_eq!(exit, 0, "{}", why(&env));
+    let r = env.result.clone().unwrap();
+    assert_eq!(
+        (
+            r["journal_entries"].as_u64(),
+            r["receipts"].as_u64(),
+            r["payloads_verified"].as_u64()
+        ),
+        (Some(3), Some(3), Some(3))
+    );
+    assert_eq!(r["head"], head.as_str());
+    assert_eq!(r["bundle"], out_arg.as_str());
+    // The next action is the auditor's: the offline verifier over the bundle.
+    assert_eq!(
+        cmd_argvs(&env),
+        [vec![
+            "fwaste-verify".to_string(),
+            "bundle".to_string(),
+            out_arg.clone()
+        ]]
+    );
+
+    // The verifier, reading the bundle on disk on its own, agrees: three receipts the journal reproduces.
+    let report = fwaste_verify::verify_bundle(&out).unwrap();
+    assert_eq!((report.receipts, report.journal_entries), (3, Some(3)));
+    assert_eq!(report.head.as_deref(), Some(head.as_str()));
+    assert!(report.unattested.is_empty(), "{:?}", report.unattested);
+    let receipts = std::fs::read_to_string(out.join(fwaste_verify::RECEIPTS)).unwrap();
+    assert_eq!(receipts.lines().count(), 3);
+
+    // The same ledger exports to the same bytes.
+    let again = s.0.join("bundle-2");
+    let again_arg = again.display().to_string();
+    let (exit, _) = fwaste(
+        "receipt-export-again",
+        &["receipt", "export", &run_arg, "--out", &again_arg],
+    );
+    assert_eq!(exit, 0);
+    let manifest = |d: &Path| std::fs::read(d.join(fwaste_verify::MANIFEST)).unwrap();
+    assert_eq!(manifest(&out), manifest(&again));
+
+    // A tampered receipt is caught by the verifier, so the receipts are checked, not merely listed.
+    let tampered = receipts.replacen("\"seq\":1", "\"seq\":2", 1);
+    assert_ne!(tampered, receipts);
+    std::fs::write(again.join(fwaste_verify::RECEIPTS), tampered).unwrap();
+    assert!(fwaste_verify::verify_bundle(&again).is_err());
+}
+
+#[test]
+fn receipt_export_refuses_what_it_cannot_vouch_for() {
+    let s = fresh("export-refused");
+    let run = s.0.join("run-1");
+    ledger(&run);
+    let run_arg = run.display().to_string();
+
+    // No --out: the usage error names the flag.
+    let (exit, env) = fwaste("receipt-export-no-out", &["receipt", "export", &run_arg]);
+    assert_eq!(exit, 2);
+    assert!(why(&env).contains("--out"), "{}", why(&env));
+
+    // A destination that is not empty is never written into.
+    let full = s.0.join("full");
+    std::fs::create_dir_all(&full).unwrap();
+    std::fs::write(full.join("keep.txt"), "operator notes").unwrap();
+    let full_arg = full.display().to_string();
+    let (exit, env) = fwaste(
+        "receipt-export-not-empty",
+        &["receipt", "export", &run_arg, "--out", &full_arg],
+    );
+    assert_eq!(exit, 2);
+    assert!(why(&env).contains("not empty"), "{}", why(&env));
+    assert_eq!(std::fs::read_dir(&full).unwrap().count(), 1);
+
+    // A ledger whose journal was altered is refused with REF-531, not exported.
+    let journal = run.join("journal.jsonl");
+    let text = std::fs::read_to_string(&journal).unwrap();
+    std::fs::write(&journal, text.replacen("cell-1", "cell-9", 1)).unwrap();
+    let out_arg = s.0.join("bundle").display().to_string();
+    let (exit, env) = fwaste(
+        "receipt-export-tampered",
+        &["receipt", "export", &run_arg, "--out", &out_arg],
+    );
+    assert_eq!(exit, 8, "{}", why(&env));
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-531");
+    assert!(env.result.is_none());
+}
+
+#[test]
+fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() {
+    let (exit, env) = fwaste("refusals", &["robot-docs", "refusals"]);
+    assert_eq!(exit, 0);
+    let r = env.result.unwrap();
+    let codes = r["refusals"].as_array().unwrap();
+    assert_eq!(codes.len(), fwaste_core::registry::REFUSALS.len());
+    assert_eq!(r["registered"].as_u64(), Some(codes.len() as u64));
+    let get = |c: &str| {
+        codes
+            .iter()
+            .find(|x| x["code"] == c)
+            .cloned()
+            .unwrap_or_else(|| panic!("{c} is not listed"))
+    };
+    let r535 = get("FWASTE-REF-535");
+    assert_eq!(r535["exit"], 2);
+    assert_eq!(
+        (
+            r535["next"]["verb"].as_str(),
+            r535["next"]["built"].as_bool()
+        ),
+        (Some("robot-docs.verb.list"), Some(true))
+    );
+    // REF-533's next action names `effect status`: registered, not built yet.
+    let r533 = get("FWASTE-REF-533");
+    assert_eq!(
+        (
+            r533["next"]["verb"].as_str(),
+            r533["next"]["built"].as_bool()
+        ),
+        (Some("effect.status"), Some(false))
+    );
+    assert_eq!(get("FWASTE-REF-100")["next"]["kind"], "human");
+
+    // Every next action this build runs does run: bound, it exits 0 with a checked envelope.
+    let runnable: Vec<&Value> = codes
+        .iter()
+        .filter(|c| c["next"]["built"] == true)
+        .collect();
+    assert_eq!(
+        r["runnable_next_actions"].as_u64(),
+        Some(runnable.len() as u64)
+    );
+    assert!(!runnable.is_empty());
+    for c in runnable {
+        let argv: Vec<String> = c["next"]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|a| match a.as_str().unwrap() {
+                "<m>" => MILESTONE.to_string(),
+                other => {
+                    assert!(!other.starts_with('<'), "{}: bind {other} here", c["code"]);
+                    other.to_string()
+                }
+            })
+            .collect();
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let step = format!("next-action-of-{}", c["code"].as_str().unwrap());
+        let (exit, env) = fwaste(&step, &args);
+        assert_eq!(exit, 0, "{step}: {}", why(&env));
+    }
+}

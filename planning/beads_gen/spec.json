@@ -345,7 +345,7 @@
     "xtask check-agents-md passes on a clean checkout and fails on a planted broken command"
    ],
    "gates": [],
-   "size": 17777,
+   "size": 17845,
    "est": 1600
   },
   {
@@ -624,7 +624,7 @@
    "gates": [
     "GATE-VERIFY-01"
    ],
-   "size": 22049,
+   "size": 22117,
    "est": 1477
   },
   {
@@ -653,7 +653,7 @@
    "gates": [
     "GATE-VERIFY-01"
    ],
-   "size": 22003,
+   "size": 22071,
    "est": 1477
   },
   {
@@ -816,7 +816,7 @@
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 17308,
+   "size": 16983,
    "est": 1477
   },
   {

@@ -126,8 +126,8 @@ br sync --flush-only                    # before committing .beads/
 
 | Path | What |
 |---|---|
-| `Cargo.toml`, `crates/` | The main workspace: `xtask` now, then the M0 crates `fwaste-wire`, `-core`, `-ledger`, `-runtime`, `-sealer`, `-verify` and `-cli` |
-| `registries/` | Machine-checked registries (`scope.toml`; verbs, refusals and gates follow) |
+| `Cargo.toml`, `crates/` | The main workspace: `xtask` and the M0 crates `fwaste-wire`, `-core`, `-ledger`, `-runtime`, `-sealer`, `-verify` and `-cli` (the `fwaste` binary) |
+| `registries/` | Machine-checked registries: `scope.toml`, `refusals.toml` (generated from the plan) and `verbs.toml` (the CLI is generated from it); gates follow |
 | `tests/e2e/` | End-to-end scripts per gate |
 | `tools/week1_capture/` | The BD-000 day-1 public-data capture (`wget --warc`), its report and its anchoring |
 | `evidence/bootstrap/` | Bootstrap closure bundles (ADR-VER-05) |

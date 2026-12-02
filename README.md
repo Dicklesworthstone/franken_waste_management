@@ -61,9 +61,15 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   sealer refuses with FWASTE-REF-604; `fwaste-sealer witness` is that account's evidence.
 > - **BD-030** (CLI) is in progress. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
->   later milestone is refused with FWASTE-REF-535. Two verbs run: `fwaste robot-docs verb list` and
->   `fwaste replay <run> [--as-known-at <t>]`. A test parses every `fwaste …` command in the plan, docs and
->   refusal next actions against the registry, so a synonym fails it.
+>   later milestone is refused with FWASTE-REF-535. Four verbs run:
+>   - `fwaste robot-docs verb list`;
+>   - `fwaste robot-docs refusals`, which lists every refusal code and whether this build runs its next action;
+>   - `fwaste replay <run> [--as-known-at <t>]`;
+>   - `fwaste receipt export <run> --out <dir>`, which writes a portable bundle, checks it with the offline verifier,
+>     and hands the auditor `fwaste-verify bundle <dir>` (IW-10).
+>
+>   A test parses every `fwaste …` command in the plan, docs and refusal next actions against the registry, so a
+>   synonym fails it.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
 >   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, and placement comparisons that count
 >   each native observation once across all declared sources. Fixed-charge billing screens both discrepancy

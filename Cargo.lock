@@ -562,8 +562,10 @@ version = "0.1.0"
 dependencies = [
  "fwaste-core",
  "fwaste-ledger",
+ "fwaste-verify",
  "fwaste-wire",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

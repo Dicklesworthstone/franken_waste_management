@@ -7,12 +7,15 @@
 //!
 //! Every outcome is one `FMT-ENV-1` envelope (ADR-SURF-02 rule 9); its `exit` is the process exit code.
 
+use crate::export::{self, ExportError};
 use crate::grammar::{self, Call, Globals, ParseError};
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
 use fwaste_core::refusal::{RefCode, Refusal};
+use fwaste_core::registry::{NextDef, REFUSALS};
 use fwaste_core::time::TxTime;
 use fwaste_ledger::LedgerError;
 use fwaste_ledger::journal;
+use fwaste_verify::VerifyError;
 use fwaste_wire::envelope::{
     Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World, check_as_of,
 };
@@ -21,7 +24,12 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 2] = ["replay", "robot-docs.verb.list"];
+pub const BUILT: [&str; 4] = [
+    "receipt.export",
+    "replay",
+    "robot-docs.refusals",
+    "robot-docs.verb.list",
+];
 
 const LIST: [&str; 4] = ["fwaste", "robot-docs", "verb", "list"];
 
@@ -127,20 +135,22 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             verb.id,
             &as_of,
             format!(
-                "`{}` is a read and has no plan to commit; drop --commit",
+                "`{}` changes no ledger state and has no plan to commit; drop --commit",
                 verb.id
             ),
             Vec::new(),
         );
     }
     if globals.plan {
-        // Every verb built so far is a read: its plan is the verb alone, with no effects and no admissions.
+        // No verb built so far changes ledger state: its plan is the verb alone, with no effects and no admissions.
         let plan = json!({"kind": "report", "plan": {"verbs": [verb.id], "effects": [], "admissions": []}});
         return envelope(verb.id, &as_of, ExitCode::Ok, Some(plan));
     }
     match verb.id {
         "robot-docs.verb.list" => verb_list(&call, &as_of),
+        "robot-docs.refusals" => refusals(&call, &as_of),
         "replay" => replay(&call, &globals, &as_of),
+        "receipt.export" => receipt_export(&call, &as_of),
         other => unreachable!("{other} is in BUILT without a handler"),
     }
 }
@@ -311,5 +321,79 @@ fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
                 }
             },
         },
+    }
+}
+
+/// `fwaste robot-docs refusals`: every registered refusal code with its exit, condition and next action. A command
+/// next action also says which verb it names and whether this build runs that verb.
+fn refusals(call: &Call, as_of: &str) -> Envelope {
+    let codes: Vec<Value> = REFUSALS
+        .iter()
+        .map(|r| {
+            let next = match r.next {
+                NextDef::Human { text } => json!({"kind": "human", "text": text}),
+                NextDef::Cmd { argv, text } => {
+                    let verb = match argv.split_first() {
+                        Some((&"fwaste", rest)) => {
+                            let rest: Vec<String> = rest.iter().map(|a| a.to_string()).collect();
+                            grammar::resolve(&rest).ok().map(|(v, _)| v.id)
+                        }
+                        _ => None,
+                    };
+                    json!({
+                        "kind": "cmd",
+                        "argv": argv,
+                        "text": text,
+                        "verb": verb,
+                        "built": verb.is_some_and(|v| BUILT.contains(&v)),
+                    })
+                }
+            };
+            json!({
+                "code": format!("FWASTE-REF-{:03}", r.code),
+                "exit": r.exit,
+                "part": r.part,
+                "condition": r.condition,
+                "next": next,
+            })
+        })
+        .collect();
+    let runnable = codes.iter().filter(|c| c["next"]["built"] == true).count();
+    let result = json!({
+        "kind": "report",
+        "registered": codes.len(),
+        "cmd_next_actions": codes.iter().filter(|c| c["next"]["kind"] == "cmd").count(),
+        "runnable_next_actions": runnable,
+        "refusals": codes,
+    });
+    envelope(call.verb.id, as_of, ExitCode::Ok, Some(result))
+}
+
+/// `fwaste receipt export <run> --out <dir>` (IW-10): write the ledger at `<run>` as a portable bundle, check it with
+/// the offline verifier, and point the auditor at `fwaste-verify bundle <dir>`.
+fn receipt_export(call: &Call, as_of: &str) -> Envelope {
+    let id = call.verb.id;
+    let out = call.flag("--out").expect("--out is a required flag");
+    match export::export(Path::new(&call.args[0]), Path::new(out)) {
+        Ok(report) => {
+            let mut result = report.to_json();
+            result["run"] = json!(call.args[0]);
+            result["bundle"] = json!(out);
+            let mut env = envelope(id, as_of, ExitCode::Ok, Some(result));
+            env.next_actions.push(NextAction::cmd(
+                &["fwaste-verify", "bundle", out],
+                "an auditor re-checks the bundle offline, without the ledger or a source checkout",
+            ));
+            env
+        }
+        Err(ExportError::Ledger(e)) => ledger_failure(id, as_of, e),
+        Err(ExportError::Verify(VerifyError::Refused(r))) => r.envelope(id, as_of),
+        Err(ExportError::Verify(VerifyError::Usage(why)) | ExportError::Io(why)) => {
+            let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
+            env.next_actions.push(NextAction::human(&format!(
+                "the bundle at {out} could not be written or read back ({why})"
+            )));
+            env
+        }
     }
 }

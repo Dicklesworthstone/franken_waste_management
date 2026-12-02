@@ -202,6 +202,52 @@ table, both already built.
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
 
+### Portable receipt bundles and the refusal list from the CLI (BD-030, in progress)
+
+IW-10 says an auditor verifies receipts offline. Until now the only code that wrote a bundle for
+`fwaste-verify` was glue inside the verifier's own tests. `fwaste receipt export <run> --out <dir>` now writes one
+from a real ledger. `fwaste robot-docs refusals` lists every refusal code and says which next actions this build
+can run.
+
+**Delivered capability**
+- **`fwaste receipt export <run> --out <dir>`** ([`export.rs`](crates/fwaste-cli/src/export.rs)) writes:
+  - the ledger's committed prefix, copied by BD-015's `journal::backup`: the journal, the CAS objects, and the
+    retention and hold logs;
+  - one receipt per committed effect, with its key, sequence number and the state root after it;
+  - `MANIFEST.sha256` over every other file.
+
+  The bundle is then read back by `fwaste-verify`, which re-implements the journal format and shares no code with
+  the ledger's writer. Only a bundle it accepts is reported as exported, with the verifier's counts and a next
+  action `fwaste-verify bundle <dir>` for the auditor. The same ledger exports to byte-identical manifests. A
+  destination that is not empty is refused (exit 2) and left untouched, and a ledger whose journal was altered is
+  refused with FWASTE-REF-531 (exit 8).
+- **`fwaste robot-docs refusals`** lists all 248 registered codes with their exit, condition and next action. Each
+  `fwaste` next action names the verb it resolves to and whether this build runs it. Today 1 of the 77 does:
+  REF-535's verb list. The test runs every next action reported as runnable, so that check grows as verbs are
+  built. It is the first piece of GATE-CORE-02's "every `cmd` action runs in a test" arm.
+
+- **Tests**, all passing remotely: 3 new end-to-end tests of the binary, which make 9. Workspace clippy with
+  `-D warnings` is clean, and `cargo test --workspace` passed 242 tests, 0 failed. GATE-SCOPE-01's
+  real-repository check passes with `fwaste-cli` now depending on `fwaste-verify` and `sha2`.
+- **Mutation check**, one mutation per run, sources restored byte-identical. Each failed its own test:
+  - the receipts never written;
+  - each receipt naming the wrong sequence number. The export's own verification refused it (exit 8,
+    FWASTE-REF-531) before the test's separate verifier ran, so that step does work;
+  - no refusal next action reported as runnable.
+
+  A first attempt at this check was lost: read errors on the scratch volume stopped all three runs before cargo
+  ran. The runs above are the rerun.
+
+**Fixes**
+- Plan §13.4: `fwaste receipt export <run>` named no destination. It is now `fwaste receipt export <run> --out
+  <dir>`, with `--out` required in `registries/verbs.toml`. The CLI writes only where it is told to.
+- AGENTS.md's layout table listed only `xtask` and `scope.toml`. It now names the M0 crates and the verb and
+  refusal registries.
+
+**Not in this slice:**
+- A refusal next action with a placeholder other than `<m>` has no binding in the test yet. The test fails, naming
+  the placeholder, as soon as such an action becomes runnable.
+
 ### The verb registry and the `fwaste` binary (BD-030, in progress)
 
 Until now no agent could type a `fwaste` command: the plan names 218 distinct command strings, and nothing parsed

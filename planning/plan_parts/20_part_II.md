@@ -837,7 +837,7 @@ pub struct ReplayReport { pub entries: u64, pub mismatches: Vec<Mismatch>, pub c
 **Verbs.**
 - `fwaste replay <run> [--as-known-at <t>]`
 - `fwaste effect status <key>`
-- `fwaste receipt export <run>` (IW-10)
+- `fwaste receipt export <run> --out <dir>` (IW-10): the bundle `fwaste-verify bundle <dir>` checks offline
 - `fwaste-verify bundle <path>`
 
 ### 13.5 Gates and what it does not claim
