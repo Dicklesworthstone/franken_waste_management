@@ -21,8 +21,9 @@
 //!   a link or a path that escapes the bundle, or a journal that does not chain;
 //! - FWASTE-REF-531 (exit 8): a receipt that the journal does not reproduce.
 //!
-//! Not yet here (BD-021 stays open): `GateRecord` and runner-attestation checks (REF-536), which wait for a signature
-//! scheme; `census`, `plan check` and `beads audit`; REF-540, 603 and 605.
+//! `fwaste-verify record` checks a gate runner's signed `GateRecord` ([`gates`]; FWASTE-REF-536).
+//!
+//! Not yet here (BD-021 stays open): `census`, `plan check` and `beads audit`; REF-540, 603 and 605.
 
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::time::Date;
@@ -35,6 +36,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
+
+pub mod gates;
 
 pub const MANIFEST: &str = "MANIFEST.sha256";
 pub const JOURNAL: &str = "journal.jsonl";
@@ -668,13 +671,22 @@ fn check_payload(
     on_payload(pd, &bytes);
 }
 
-/// The `FMT-ENV-1` envelope for a verification outcome, and the process exit code it carries.
+/// The `FMT-ENV-1` envelope for a bundle verification outcome, and the process exit code it carries.
 pub fn envelope(outcome: &Result<Report, VerifyError>, as_of: &str) -> (Envelope, i32) {
+    envelope_with(VERB, outcome.as_ref().map(Report::to_json), as_of)
+}
+
+/// The `FMT-ENV-1` envelope for `verb`'s outcome (its report as JSON, or why it stopped), and the exit code.
+pub fn envelope_with(
+    verb: &str,
+    outcome: Result<Value, &VerifyError>,
+    as_of: &str,
+) -> (Envelope, i32) {
     let base = |ok: bool, exit: ExitCode, result: Option<Value>| Envelope {
         fmt: FmtEnv1,
         ok,
         exit,
-        verb: VERB.to_string(),
+        verb: verb.to_string(),
         world: World::Sim,
         mandate: None,
         principal: None,
@@ -688,9 +700,9 @@ pub fn envelope(outcome: &Result<Report, VerifyError>, as_of: &str) -> (Envelope
         no_claim: NoClaimFlags::NONE,
     };
     match outcome {
-        Ok(report) => (base(true, ExitCode::Ok, Some(report.to_json())), 0),
+        Ok(report) => (base(true, ExitCode::Ok, Some(report)), 0),
         Err(VerifyError::Refused(r)) => {
-            let env = r.envelope(VERB, as_of);
+            let env = r.envelope(verb, as_of);
             let code = i32::from(env.exit.code());
             (env, code)
         }
@@ -700,6 +712,101 @@ pub fn envelope(outcome: &Result<Report, VerifyError>, as_of: &str) -> (Envelope
             (env, i32::from(ExitCode::Usage.code()))
         }
     }
+}
+
+pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwaste-verify record <dir> --gate <id> \
+                         --checkout <commit> --trust <file> [--as-of <t>]";
+
+/// `<path>` then `--flag value` pairs, each flag from `allowed` and at most once.
+fn parse_args<'a>(
+    args: &'a [String],
+    allowed: &[&str],
+) -> Result<(&'a str, BTreeMap<&'a str, &'a str>), String> {
+    let [path, rest @ ..] = args else {
+        return Err(format!("missing <path>; {USAGE}"));
+    };
+    if path.starts_with("--") {
+        return Err(format!("{path} where <path> belongs; {USAGE}"));
+    }
+    let mut flags = BTreeMap::new();
+    for pair in rest.chunks(2) {
+        let [flag, value] = pair else {
+            return Err(format!("{} takes a value; {USAGE}", pair[0]));
+        };
+        if !allowed.contains(&flag.as_str()) {
+            return Err(format!("unknown flag {flag}; {USAGE}"));
+        }
+        if flags.insert(flag.as_str(), value.as_str()).is_some() {
+            return Err(format!("{flag} given twice"));
+        }
+    }
+    Ok((path, flags))
+}
+
+/// Run `fwaste-verify` on its arguments (without the program name): the envelope to print and the exit code.
+pub fn cli(args: &[String]) -> (Envelope, i32) {
+    let usage =
+        |verb: &str, why: String| envelope_with(verb, Err(&VerifyError::Usage(why)), &utc_now());
+    let (verb, rest) = match args.split_first() {
+        Some((v, rest)) if v == "bundle" => (VERB, rest),
+        Some((v, rest)) if v == "record" => (gates::VERB, rest),
+        _ => return usage(VERB, USAGE.to_string()),
+    };
+    let allowed: &[&str] = if verb == VERB {
+        &["--as-of"]
+    } else {
+        &["--as-of", "--gate", "--checkout", "--trust"]
+    };
+    let (path, flags) = match parse_args(rest, allowed) {
+        Ok(p) => p,
+        Err(why) => return usage(verb, why),
+    };
+    let as_of = match flags.get("--as-of") {
+        Some(t) => match fwaste_wire::envelope::check_as_of(t) {
+            Ok(()) => t.to_string(),
+            Err(e) => return usage(verb, format!("--as-of: {e:?}")),
+        },
+        None => utc_now(),
+    };
+    if verb == VERB {
+        let outcome = verify_bundle(Path::new(path));
+        return envelope_with(verb, outcome.as_ref().map(Report::to_json), &as_of);
+    }
+    let (Some(gate), Some(checkout), Some(trust)) = (
+        flags.get("--gate"),
+        flags.get("--checkout"),
+        flags.get("--trust"),
+    ) else {
+        return usage(
+            verb,
+            format!("record needs --gate, --checkout and --trust; {USAGE}"),
+        );
+    };
+    if !gates::is_gate_id(gate) {
+        return usage(
+            verb,
+            format!("--gate takes a gate id such as GATE-VERIFY-01, not {gate:?}"),
+        );
+    }
+    if !gates::is_commit(checkout) {
+        return usage(
+            verb,
+            format!("--checkout takes a 40- or 64-digit lowercase commit id, not {checkout:?}"),
+        );
+    }
+    let trust = match std::fs::read(trust) {
+        Ok(b) => match gates::Trust::parse(&b) {
+            Ok(t) => t,
+            Err(e) => return usage(verb, format!("--trust {trust}: {e}")),
+        },
+        Err(e) => return usage(verb, format!("--trust {trust}: {e}")),
+    };
+    let outcome = gates::verify_record(Path::new(path), gate, checkout, &trust);
+    envelope_with(
+        verb,
+        outcome.as_ref().map(gates::RecordReport::to_json),
+        &as_of,
+    )
 }
 
 /// The current instant as `YYYY-MM-DDTHH:MM:SSZ`.

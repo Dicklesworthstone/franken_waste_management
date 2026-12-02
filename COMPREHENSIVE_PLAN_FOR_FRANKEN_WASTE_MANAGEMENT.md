@@ -7045,6 +7045,12 @@ Lessons L5, L8, L13 and L22 bind here (§7).
     toolchain, dependency closure, input manifests, command id, exit status and full log.
   - `fwaste-verify` is a std-only offline checker with no network, subprocess or source checkout. It validates
     receipts, proofs and runner attestations (GATE-VERIFY-01). An imported bundle never supplies a command.
+  - **Authentication (decided in BD-021).** The runner signs `fwaste\0gate_record\0v1\0` followed by the canonical
+    record body with Ed25519. The verifier's trust root is a file the operator holds (`fwaste.gate_trust.v1`),
+    never the record: each authorized runner key with a half-open interval `[from, until)`, and the registered
+    command ids. A record names a registered command id and carries no other field. "Std-only" means no network,
+    subprocess or source checkout; the verifier's dependency closure is `fwaste-wire`, `fwaste-core`, `sha2`,
+    `serde_json` and `ed25519-dalek` (verification only).
   - The author of the code under test cannot write a PASS (L13).
   - `PassSelfVerified` is a recorded state that never counts toward a milestone (PM-8).
 - **ADR-VER-03. Test taxonomy.** Every crate carries the kinds that apply to it:
@@ -7152,7 +7158,9 @@ pub struct KaRun { pub ka: KaId, pub revision: u16, pub expected: CasDigest, pub
 
 - **Verbs.**
   - `fwaste-gaterun gate <id>`, `ka run <id>`, `e2e`, `monitor <name>` (registered commands only).
-  - `fwaste-verify gates [--milestone <m>]`, `record <id>`, `bundle <path>`, `beads audit`, `plan check`.
+  - `fwaste-verify gates [--milestone <m>]`, `record <dir> --gate <id> --checkout <commit> --trust <file>`,
+    `bundle <path>`, `beads audit`, `plan check`. `record` checks one runner record as evidence for that gate at
+    that checkout; a record whose result is not `pass` verifies but does not count.
   - `fwaste gate status [--milestone <m>]` is a read-only view of the records.
 
 ### 50.5 Gates

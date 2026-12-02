@@ -1,0 +1,1 @@
+{"commands":["gate:GATE-VERIFY-01"],"format":"fwaste.gate_trust.v1","runners":[{"from":"2026-12-01T00:00:00Z","key":"ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c","runner":"gaterun-1","until":"2027-06-01T00:00:00Z"}]}

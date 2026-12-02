@@ -1,32 +1,15 @@
-//! `fwaste-verify bundle <path> [--as-of <YYYY-MM-DDTHH:MM:SSZ>]`: verify a bundle offline and print one
-//! `FMT-ENV-1` envelope as canonical JSON. The exit code is the envelope's (0 verified, 2 usage, 8 verification
-//! failure).
+//! `fwaste-verify`: verify offline and print one `FMT-ENV-1` envelope as canonical JSON. The exit code is the
+//! envelope's (0 verified, 2 usage, 8 verification failure).
+//!
+//! - `fwaste-verify bundle <path> [--as-of <YYYY-MM-DDTHH:MM:SSZ>]`: a bundle's manifest, journal, CAS and receipts.
+//! - `fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> [--as-of <t>]`: a gate runner's
+//!   signed `GateRecord` (ADR-VER-02).
 
-use fwaste_verify::{VerifyError, envelope, utc_now, verify_bundle};
 use std::io::Write;
-use std::path::Path;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (outcome, as_of) = match args.as_slice() {
-        [verb, path] if verb == "bundle" => (verify_bundle(Path::new(path)), utc_now()),
-        [verb, path, flag, t] if verb == "bundle" && flag == "--as-of" => {
-            match fwaste_wire::envelope::check_as_of(t) {
-                Ok(()) => (verify_bundle(Path::new(path)), t.clone()),
-                Err(e) => (
-                    Err(VerifyError::Usage(format!("--as-of: {e:?}"))),
-                    utc_now(),
-                ),
-            }
-        }
-        _ => (
-            Err(VerifyError::Usage(
-                "usage: fwaste-verify bundle <path> [--as-of <YYYY-MM-DDTHH:MM:SSZ>]".into(),
-            )),
-            utc_now(),
-        ),
-    };
-    let (env, code) = envelope(&outcome, &as_of);
+    let (env, code) = fwaste_verify::cli(&args);
     // `Envelope::to_canonical_bytes` checks FMT-ENV-1 first: this never prints an envelope that breaks the contract.
     let mut line = env
         .to_canonical_bytes()

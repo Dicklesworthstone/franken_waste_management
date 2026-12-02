@@ -202,6 +202,78 @@ table, both already built.
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
 
+### Signed gate records, checked offline: `fwaste-verify record` (BD-021, in progress)
+
+Under ADR-VER-02, a gate PASS counts only when it comes from the independent runner as an "authenticated
+`GateRecord`". The plan never said how a record is authenticated. Until that was settled, no record could be written
+or checked, and the verifier, the runner (BD-028), the bead-closure audit (BD-022) and every evidence-backed closure
+behind them stayed stuck. This slice makes the decision and builds the verifier's half.
+
+**Decision** (plan ADR-VER-02, amended; owners may reverse it)
+- **Ed25519.** The runner signs `fwaste\0gate_record\0v1\0` followed by the canonical record body.
+- **The trust root is a file the operator holds, never the record.** `fwaste.gate_trust.v1` lists each authorized
+  runner key with a half-open interval `[from, until)`, so a key can be rotated, plus the registered command ids.
+- **What "std-only" means for the verifier:** no network, subprocess or source checkout. Its dependencies are now
+  `fwaste-wire`, `fwaste-core`, `sha2`, `serde_json` and `ed25519-dalek`, used for verification only.
+  - `ed25519-dalek` 2.2.0 was already in `Cargo.lock` through another crate, so the closure gains no new package.
+  - Its `registries/scope.toml` row names `fwaste-verify` as its only user.
+
+**Delivered capability** ([`gates.rs`](crates/fwaste-verify/src/gates.rs))
+- **`fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file>`** checks a record (`record.json`
+  plus the full `log`) as evidence for that gate at that checkout. The record must:
+  - be for the named gate and the named checkout;
+  - name a registered command id and carry no field a runner does not write;
+  - be signed by a key the trust file authorizes for its runner at the record's instant;
+  - carry the log that was signed.
+
+  Any failure is FWASTE-REF-536 (exit 8), with one finding per failed check. Its next action,
+  `fwaste-gaterun gate <id>`, names the gate.
+- **A record that verifies but did not pass does not count.** The report carries `counts: false` for `fail`,
+  `pending` and `pass_self_verified` (PM-8). The record id a closure cites is the digest of `record.json`.
+- **FWASTE-REF-536 joins the core refusal codes.** `fwaste-verify` now has one CLI entry point (`cli`) shared by
+  `bundle` and `record`.
+- **Tests** (`tests/gate_records.rs`), with real keys: an authorized runner key, a rotated successor and an author
+  key the trust file does not list. Each attack GATE-VERIFY-01 names is planted on a record that verifies, and each
+  must be refused for its own reason:
+  - a forged PASS: a failing result rewritten after signing, or a signature lifted from another record;
+  - an altered or missing log;
+  - another checkout or another gate;
+  - a hostile command: shell text in the command id, or an `argv` field signed by the real runner key;
+  - stale or premature authorization, at both interval edges, and a retired key signing inside its successor's
+    interval;
+  - self-signed author evidence, under the author's own name or the runner's.
+
+  Also covered:
+  - malformed fields and non-canonical bytes;
+  - the trust file's own checks;
+  - a 64-case property test: every single-byte change to a verifying record is refused;
+  - the binary's exits: 0 verified, 8 refused, and 2 for each usage error.
+
+  The binary test found one real defect before commit. FMT-ENV-1 fixes the result kinds, and the first version
+  reported `kind: "gate_record"`, so the binary refused to print its own success envelope. It now reports
+  `kind: "report"` with `report: "gate_record"`.
+- **An independent implementation agrees.** The fixture under
+  [`tests/fixtures/gate_record`](crates/fwaste-verify/tests/fixtures/gate_record) was written by node's own Ed25519
+  and SHA-256 ([`gate_record_check.js`](tests/e2e/gate-verify-01/gate_record_check.js)), with no FrankenWaste code.
+  - `fwaste-verify` verifies the fixture.
+  - Rust signs the same body to the same bytes. Ed25519 is deterministic, so this confirms the signing message, the
+    canonical encoding and the digests match across two implementations.
+  - The e2e script [`bd-021.sh`](tests/e2e/gate-verify-01/bd-021.sh) has node check the fixture and two planted
+    copies, one with a body edited after signing and one with an altered log. Each step prints one ADR-VER-04 line.
+- **Gate run.** Workspace clippy with `-D warnings` is clean, and `cargo test --workspace` passed 260, 0 failed.
+- **Mutation check.** Seven mutations, one per run, with the source restored byte-identical after each. A test failed
+  for every one:
+  - any key may sign under a runner's name;
+  - authorization intervals ignored;
+  - the log never compared;
+  - another checkout accepted;
+  - unregistered command ids accepted;
+  - unknown body fields accepted;
+  - the signature never checked.
+- **Not here yet.** BD-021 stays open: `census` and inclusion proofs, `plan check` (REF-540), `beads audit` and
+  REF-603/605. REF-605 checks the sealer's mark tables, which BD-020 does not write yet. The runner that signs
+  records is BD-028.
+
 ### The forecast registry from the CLI: `forecast show` and `forecast monitor` (BD-030, BD-016, in progress)
 
 BD-016's registry and scorer were finished and tested in `fwaste-ledger`, but nothing outside the library could read

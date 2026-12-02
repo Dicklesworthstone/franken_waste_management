@@ -76,6 +76,9 @@ pub enum RefCode {
     Ref533,
     /// A verb registered for a later milestone than this build's (BD-030).
     Ref535,
+    /// A gate PASS not produced by an independent runner, or a runner attestation that fails offline verification
+    /// (ADR-VER-02; BD-021).
+    Ref536,
     /// A commit's planned digest differs from the current one; here, an `ExpectedState` that is no longer the ledger head.
     Ref539,
     /// An `Estimated` value used where the consumer's ceiling requires a `Known` one (BD-013).
@@ -103,7 +106,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 43] = [
+    pub const ALL: [RefCode; 44] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -135,6 +138,7 @@ impl RefCode {
         RefCode::Ref532,
         RefCode::Ref533,
         RefCode::Ref535,
+        RefCode::Ref536,
         RefCode::Ref539,
         RefCode::Ref201,
         RefCode::Ref210,
@@ -195,6 +199,7 @@ impl RefCode {
             RefCode::Ref532 => 532,
             RefCode::Ref533 => 533,
             RefCode::Ref535 => 535,
+            RefCode::Ref536 => 536,
             RefCode::Ref539 => 539,
             RefCode::Ref201 => 201,
             RefCode::Ref210 => 210,
@@ -248,6 +253,7 @@ impl RefCode {
             RefCode::Ref532 => "FWASTE-REF-532",
             RefCode::Ref533 => "FWASTE-REF-533",
             RefCode::Ref535 => "FWASTE-REF-535",
+            RefCode::Ref536 => "FWASTE-REF-536",
             RefCode::Ref539 => "FWASTE-REF-539",
             RefCode::Ref201 => "FWASTE-REF-201",
             RefCode::Ref210 => "FWASTE-REF-210",
@@ -320,6 +326,7 @@ impl RefCode {
             | RefCode::Ref532
             | RefCode::Ref533
             | RefCode::Ref535
+            | RefCode::Ref536
             | RefCode::Ref539
             // The claim codes (BD-013).
             | RefCode::Ref201

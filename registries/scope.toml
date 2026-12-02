@@ -236,6 +236,12 @@ closures = ["main", "ingest", "oracle"]
 from = "M0"
 
 [[dependency]]
+name = "ed25519-dalek"                             # GateRecord attestations: the verifier checks runner signatures (ADR-VER-02)
+closures = ["main"]
+from = "M0"
+users = ["fwaste-verify"]
+
+[[dependency]]
 name = "toml"                                      # registry compiler and allowlists (xtask only)
 closures = ["main"]
 from = "M0"

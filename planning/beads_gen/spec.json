@@ -624,7 +624,7 @@
    "gates": [
     "GATE-VERIFY-01"
    ],
-   "size": 22117,
+   "size": 22735,
    "est": 1477
   },
   {
@@ -653,7 +653,7 @@
    "gates": [
     "GATE-VERIFY-01"
    ],
-   "size": 22071,
+   "size": 22689,
    "est": 1477
   },
   {
@@ -712,7 +712,7 @@
    "gates": [
     "GATE-VERIFY-02"
    ],
-   "size": 9133,
+   "size": 9751,
    "est": 1477
   },
   {
@@ -2691,7 +2691,7 @@
    "gates": [
     "GATE-SCOPE-03"
    ],
-   "size": 15277,
+   "size": 15895,
    "est": 2112
   },
   {
