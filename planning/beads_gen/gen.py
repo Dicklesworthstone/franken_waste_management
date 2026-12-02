@@ -987,8 +987,10 @@ def bead_body(b):
     out.append('')
     ptops = sorted({REG[g]['sec'].split('.')[0] for g in r0['GATE'] if g in REG}, key=int)
     if not ptops:
-        ptops = sorted({sec_of[DEF[a][0]][0] for a in r['ADR'] if a in DEF and sec_of[DEF[a][0]][0].isdigit()},
-                       key=lambda t: -sum(1 for a in r['ADR'] if a in DEF and sec_of[DEF[a][0]][0] == t))[:1]
+        # Most ADRs first; a tie goes to the section of the bead's first ADR by id. (`r['ADR']` is a set, whose order
+        # varies with the hash seed, so without the sort and the second key a tie regenerated differently per run.)
+        adr_secs = [sec_of[DEF[a][0]][0] for a in sorted(r['ADR']) if a in DEF and sec_of[DEF[a][0]][0].isdigit()]
+        ptops = sorted(set(adr_secs), key=lambda t: (-adr_secs.count(t), adr_secs.index(t)))[:1]
     for t in [t for t in ptops if t in PURPOSE][:2]:
         head, txt = PURPOSE[t]
         out.append('### Section purpose: %s (§%s, verbatim)' % (head.split(' ', 1)[1], t))
