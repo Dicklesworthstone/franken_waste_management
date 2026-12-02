@@ -54,6 +54,11 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   `cargo xtask check-stack-use` reports ADR-SUB-03's six admission conditions; it does not admit asupersync
 >   yet. No command reaches the runtime until the CLI (BD-030), and four conditions need recorded runs
 >   (BD-028).
+> - **BD-020** (sealer) is in progress. `fwaste-sealer` keeps an evaluator key in a store of mode 0700 and draws
+>   seed blocks when a request is committed: never chosen by the agent, never reused within a family, the same
+>   block on a retry. Each receipt carries a commitment to its seed, which the sealer re-derives and checks on
+>   every load (positive replay). From an account that cannot read the store, every read is denied alike and the
+>   sealer refuses with FWASTE-REF-604; `fwaste-sealer witness` is that account's evidence.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
 >   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, and placement comparisons that count
 >   each native observation once across all declared sources. Fixed-charge billing screens both discrepancy

@@ -10,6 +10,7 @@ members = [
     "crates/fwaste-core",
     "crates/fwaste-ledger",
     "crates/fwaste-runtime",
+    "crates/fwaste-sealer",
     "crates/fwaste-verify",
     "crates/fwaste-wire",
     "crates/xtask",

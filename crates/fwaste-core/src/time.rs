@@ -64,6 +64,20 @@ impl Date {
         self.d
     }
 
+    /// The date `days` after 1970-01-01 (H. Hinnant's civil_from_days); `None` outside years 1 to 9999.
+    pub fn from_days_since_epoch(days: i64) -> Option<Date> {
+        let z = days.checked_add(719_468)?;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + i64::from(m <= 2);
+        Date::new(i32::try_from(y).ok()?, m as u8, d as u8).ok()
+    }
+
     /// Days since 1970-01-01 (H. Hinnant's days_from_civil).
     pub fn days_since_epoch(&self) -> i64 {
         let y = i64::from(self.y) - i64::from(self.m <= 2);
@@ -141,6 +155,18 @@ impl TxTime {
 
     pub fn unix_seconds(&self) -> i64 {
         self.0
+    }
+
+    /// `YYYY-MM-DDTHH:MM:SSZ`, the wire's `as_of` form; `None` outside years 1 to 9999.
+    pub fn to_rfc3339(&self) -> Option<String> {
+        let date = Date::from_days_since_epoch(self.0.div_euclid(86_400))?;
+        let s = self.0.rem_euclid(86_400);
+        Some(format!(
+            "{date}T{:02}:{:02}:{:02}Z",
+            s / 3_600,
+            s / 60 % 60,
+            s % 60
+        ))
     }
 
     pub fn parse(s: &str) -> CoreResult<TxTime> {
@@ -392,5 +418,46 @@ mod tests {
             -4
         );
         assert!(YearBasis::fiscal(1).is_err());
+    }
+
+    #[test]
+    fn instants_format_as_the_wire_as_of_and_parse_back() {
+        let t = |s: &str| TxTime::parse(s).unwrap();
+        assert_eq!(t("2027-01-15T08:00:00Z").unix_seconds(), 1_800_000_000);
+        for s in [
+            "1970-01-01T00:00:00Z",
+            "2000-02-29T23:59:59Z",
+            "2027-01-15T08:00:00Z",
+            "1969-12-31T23:59:59Z",
+            "0001-01-01T00:00:00Z",
+            "9999-12-31T23:59:59Z",
+        ] {
+            assert_eq!(t(s).to_rfc3339().as_deref(), Some(s));
+        }
+        assert_eq!(
+            TxTime::from_unix_seconds(1_800_000_000)
+                .to_rfc3339()
+                .as_deref(),
+            Some("2027-01-15T08:00:00Z")
+        );
+        assert_eq!(
+            TxTime::from_unix_seconds(253_402_300_800).to_rfc3339(),
+            None
+        );
+        for d in [-719_162_i64, -1, 0, 59, 10_956, 2_932_896] {
+            assert_eq!(
+                Date::from_days_since_epoch(d).unwrap().days_since_epoch(),
+                d
+            );
+        }
+        assert_eq!(Date::from_days_since_epoch(-719_163), None);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn every_instant_in_range_round_trips(s in -62_135_596_800_i64..=253_402_300_799) {
+            let t = TxTime::from_unix_seconds(s);
+            proptest::prop_assert_eq!(TxTime::parse(&t.to_rfc3339().unwrap()).unwrap(), t);
+        }
     }
 }

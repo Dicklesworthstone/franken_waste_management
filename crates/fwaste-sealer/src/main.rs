@@ -1,0 +1,128 @@
+//! `fwaste-sealer`, the sealer's own binary (BD-020), run under the sealer's OS user. `witness` is the exception:
+//! the agent account runs it to show it cannot read the store. Each call prints one JSON document; the exit codes
+//! are §12's. A refusal prints its `FMT-ENV-1` envelope.
+
+use fwaste_core::time::TxTime;
+use fwaste_sealer::SealerError;
+use fwaste_sealer::store::SealedStore;
+use fwaste_sealer::witness::witness;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const USAGE: &str = "usage: fwaste-sealer init --store DIR
+       fwaste-sealer draw --store DIR --family F --request sha256:HEX
+       fwaste-sealer replay --store DIR --family F --index N
+       fwaste-sealer witness --store DIR";
+
+type Flags = BTreeMap<String, String>;
+
+fn parse(argv: &[String]) -> Result<(String, Flags), SealerError> {
+    let (verb, rest) = argv
+        .split_first()
+        .ok_or_else(|| SealerError::Usage(USAGE.into()))?;
+    let mut flags = Flags::new();
+    let mut it = rest.iter();
+    while let Some(f) = it.next() {
+        let name = f
+            .strip_prefix("--")
+            .ok_or_else(|| SealerError::Usage(format!("unexpected {f:?}\n{USAGE}")))?;
+        let v = it
+            .next()
+            .ok_or_else(|| SealerError::Usage(format!("--{name} needs a value")))?;
+        if flags.insert(name.to_string(), v.clone()).is_some() {
+            return Err(SealerError::Usage(format!("--{name} given twice")));
+        }
+    }
+    Ok((verb.clone(), flags))
+}
+
+fn run(verb: &str, flags: &Flags) -> Result<(Value, u8), SealerError> {
+    let allowed: &[&str] = match verb {
+        "init" | "witness" => &["store"],
+        "draw" => &["store", "family", "request"],
+        "replay" => &["store", "family", "index"],
+        _ => {
+            return Err(SealerError::Usage(format!(
+                "unknown verb {verb:?}\n{USAGE}"
+            )));
+        }
+    };
+    if let Some(k) = flags.keys().find(|k| !allowed.contains(&k.as_str())) {
+        return Err(SealerError::Usage(format!(
+            "{verb} takes no --{k}\n{USAGE}"
+        )));
+    }
+    let get = |k: &str| {
+        flags
+            .get(k)
+            .map(String::as_str)
+            .ok_or_else(|| SealerError::Usage(format!("{verb} needs --{k}\n{USAGE}")))
+    };
+    let store = PathBuf::from(get("store")?);
+    Ok(match verb {
+        "init" => {
+            SealedStore::init(&store)?;
+            (json!({"ok": true, "store": store.display().to_string()}), 0)
+        }
+        "draw" => {
+            let b = SealedStore::open(&store)?.draw(get("family")?, get("request")?)?;
+            (json!({"ok": true, "block": b.id(), "receipt": b}), 0)
+        }
+        "replay" => {
+            let s = SealedStore::open(&store)?;
+            let family = get("family")?;
+            let index: u64 = get("index")?
+                .parse()
+                .map_err(|_| SealerError::Usage("--index is a non-negative integer".into()))?;
+            let b = s
+                .draws()?
+                .into_iter()
+                .find(|b| b.family == family && b.index == index)
+                .ok_or_else(|| {
+                    SealerError::Usage(format!("no block sb-{family}-{index} in this store"))
+                })?;
+            let seed = s.replay(&b)?;
+            (
+                json!({"ok": true, "block": b.id(), "commitment": seed.commitment()}),
+                0,
+            )
+        }
+        _ => {
+            let w = witness(&store);
+            let code = if w.sealed { 0 } else { 8 };
+            (json!({"ok": w.sealed, "witness": w}), code)
+        }
+    })
+}
+
+fn as_of() -> String {
+    let s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    TxTime::from_unix_seconds(i64::try_from(s).unwrap_or(0))
+        .to_rfc3339()
+        .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let verb = argv.first().cloned().unwrap_or_default();
+    let (doc, code) = match parse(&argv).and_then(|(v, flags)| run(&v, &flags)) {
+        Ok(x) => x,
+        Err(SealerError::Refused(r)) => {
+            let env = r.envelope(&format!("sealer.{verb}"), &as_of());
+            let doc = env
+                .to_canonical_bytes()
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or(Value::Null);
+            (doc, r.exit().code())
+        }
+        Err(e) => (json!({"ok": false, "error": e.to_string()}), e.exit()),
+    };
+    println!("{doc}");
+    ExitCode::from(code)
+}

@@ -1,0 +1,17 @@
+[package]
+name = "fwaste-sealer"
+description = "The sealed side of the gym: seed blocks drawn at commit, positive replay, the denied-read witness; its own binary and OS user (BD-020)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+fwaste-core = { path = "../fwaste-core" }
+fwaste-wire = { path = "../fwaste-wire" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

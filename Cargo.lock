@@ -590,6 +590,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fwaste-sealer"
+version = "0.1.0"
+dependencies = [
+ "fwaste-core",
+ "fwaste-wire",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "fwaste-verify"
 version = "0.1.0"
 dependencies = [

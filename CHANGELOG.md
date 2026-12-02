@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify` and `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, and the operator-sample preflight tools |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry) and `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, and the operator-sample preflight tools |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -890,6 +890,66 @@ franken_accounting, and the workspace with its first checks.
   - `cargo xtask check-stack-use` still reports conditions 3 and 5 as `unproven`. They pass only from a recorded
     run (BD-028), and the details now name the tests that would produce one.
 
+- **BD-020 in progress: `fwaste-sealer`, the sealed side of the gym.** New crate
+  [`crates/fwaste-sealer`](crates/fwaste-sealer/src/lib.rs), with its own binary `fwaste-sealer`. It is meant to
+  run under its own OS user, which the agent account cannot read (ADR-GYM-04, GATE-SEAL-01).
+  - **The sealed store** ([`store.rs`](crates/fwaste-sealer/src/store.rs)):
+    - a directory of mode 0700 holding a 32-byte evaluator key from `/dev/urandom` (mode 0600) and an
+      append-only draw log;
+    - a store any other account could read (the directory, the key or the log) is refused, never used (exit 8);
+    - from an account that cannot read the store, opening it is refused with FWASTE-REF-604 (exit 7, next action
+      `fwaste robot-docs gym seal`). The refusal's cause is the same whatever was asked for.
+  - **Seed blocks** ([`seeds.rs`](crates/fwaste-sealer/src/seeds.rs)):
+    - The sealer draws a block when a committed request (`sha256:` digest) arrives; the agent never picks it.
+    - A retry of the same request gets the same block. The same request under another family is a conflict.
+    - Indices within a principal family run 0, 1, 2, … and are never reused (§42.6).
+    - A block's seed is HMAC-SHA-256 of the key over the family and index, so blocks are independent. A draw is
+      keyed by `StreamKey { source, entity, t, episode }` and never depends on call order (review E34).
+    - Each receipt carries a commitment to its seed. The seed itself never leaves the sealer process, and
+      `Debug` on a seed prints only the commitment.
+  - **Positive replay:** `SealedStore::replay` re-derives a block's seed from the key and checks it against the
+    commitment recorded at draw time. Every load checks every recorded block that way, so the sealer refuses to
+    draw (`Corrupt`, exit 8) under another key, or from a log with an index out of order or a request drawn
+    twice. A torn final append, never acknowledged, is cut off.
+  - **The denied-read witness** ([`witness.rs`](crates/fwaste-sealer/src/witness.rs)), run from the agent
+    account. It lists the store and opens the key, the log and an item that cannot exist. The store is sealed
+    only if it is visible (a control) and every attempt is denied alike, so an existing item and an absent one
+    leave equal traces. `fwaste-sealer witness` exits 0 when sealed and 8 when not.
+  - `fwaste-core` gains FWASTE-REF-604 (retry class `never`) and `TxTime::to_rfc3339`, the wire's `as_of` form,
+    for the binary's refusal envelopes.
+  - **Tests**, all passing remotely:
+    - 4 unit tests: RFC 4231 HMAC vectors 1, 2 and 6; length prefixes; block and draw independence across
+      every key field; name checks.
+    - [`tests/seal.rs`](crates/fwaste-sealer/tests/seal.rs), 6 tests:
+      - indices per family, retries and conflicts;
+      - replay after reopening, with draws in reverse order equal to the originals;
+      - a changed key, a short key, an out-of-order log, a repeated block, and a torn tail;
+      - modes 0750, 0640 and 0604 refused;
+      - another account denied every read alike and refused with 604 (exit 7, checked envelope), with
+        replays of an existing and a missing block refused identically and nothing written;
+      - the binary's verbs and usage errors.
+    - 2 `fwaste-core` tests: `to_rfc3339` against fixed instants, and a property test that every second in years
+      1–9999 round-trips through `TxTime::parse`.
+
+    The other account is real on 8 of the 19 build workers, whose build account is root: the test runs the binary
+    as `nobody` through `setpriv`. On the others the test takes every permission off the store, so the kernel denies
+    the owner the way mode 0700 denies everyone else. Both ran clean, on vmi1152480 (root) and ts1 (`ubuntu`). The
+    workspace gate passed with 219 tests, 0 failed. The reachability control was added after that run, and the
+    sealer suite passed again on both kinds of worker.
+  - **Mutation check**, one mutation per run, sources restored byte-identical. Each failed its own test:
+    - the witness ignoring its reachability control;
+    - only a world-readable store counted as exposed;
+    - a retry drawing a fresh block;
+    - indices shared across families;
+    - recorded commitments left unchecked;
+    - a denied read reported as I/O rather than 604. This ran on a root worker, through `setpriv`;
+    - a torn tail left in place.
+  - **Not in this slice; BD-020 stays open:**
+    - the sealed truth (`TruthParcel`, INV-STREAM-2) and the mark tables;
+    - opening a world from a block (`fwaste world open --seed-block`);
+    - the sealer's OS user, an install step. The witness from the deployed agent account is its evidence;
+    - GATE-SEAL-01 recorded under `fwaste-gaterun` (BD-028) and closure.
+
 - **Test scratch directories are removed when dropped (AGENTS.md).** The ledger, verifier and forecast-registry
   suites created a fresh directory under `CARGO_TARGET_TMPDIR` for every case and never removed it. On a worker
   that directory sits inside the synced project, so each run left about 256 ledgers and 80 bundles behind. Each
@@ -1016,7 +1076,10 @@ work-package epics in
 - Raised during implementation:
   - GATE-CORE-02's 25% cap on `human` next actions fails on plan v1.2 (66%). Either about 101 more command
     actions are needed, or the cap must be amended (BD-014).
-  - The CAS digest is SHA-256, as `registries/scope.toml` allows, where the plan says BLAKE3 (BD-015).
+  - The CAS digest is SHA-256, as `registries/scope.toml` allows, where the plan says BLAKE3 (BD-015). The
+    sealer's seed blocks use HMAC-SHA-256 for the same reason (BD-020).
+  - The sealer's evaluator key is 32 bytes from `/dev/urandom`, stored in a file of mode 0600. The plan does not
+    say how the key is kept, rotated or backed up. Losing it makes every drawn block unreplayable (BD-020).
   - Refusal codes chosen for cases the catalog does not name: REF-539 for a stale `ExpectedState`, REF-301 for a
     status lookup after the mandate ended, and REF-532 for a reused key with a changed intent (BD-015).
   - The journal's transaction clock never steps back: an effect admitted while the clock is behind is recorded at
