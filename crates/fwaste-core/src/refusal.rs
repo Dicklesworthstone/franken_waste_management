@@ -32,8 +32,16 @@ pub enum RefCode {
     Ref121,
     /// A present value discounted again, or values at different `valued_at` dates added (review E01).
     Ref123,
+    /// Marginal λ multiplied by a finite quantity as a stock or finite-change value outside a certified linear region
+    /// (review E04; raised first by the thin trace, BD-027).
+    Ref124,
     /// Exact mass outside the declared input-resolution domain without a `RoundingResidual` (review A01).
     Ref126,
+    /// λ per ton without a measured density (ADR-AIR-05's per-ton form; BD-027).
+    Ref170,
+    /// A point decision asked for while the λ interval flips it: the answer is `Indeterminate` plus the
+    /// discriminating test (ADR-AIR-05; BD-027).
+    Ref400,
     /// tons ↔ yd³ via a density with no named state.
     Ref141,
     /// Transfer price used as a decision input.
@@ -106,7 +114,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 44] = [
+    pub const ALL: [RefCode; 47] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -116,7 +124,10 @@ impl RefCode {
         RefCode::Ref120,
         RefCode::Ref121,
         RefCode::Ref123,
+        RefCode::Ref124,
         RefCode::Ref126,
+        RefCode::Ref170,
+        RefCode::Ref400,
         RefCode::Ref141,
         RefCode::Ref173,
         RefCode::Ref179,
@@ -177,7 +188,10 @@ impl RefCode {
             RefCode::Ref120 => 120,
             RefCode::Ref121 => 121,
             RefCode::Ref123 => 123,
+            RefCode::Ref124 => 124,
             RefCode::Ref126 => 126,
+            RefCode::Ref170 => 170,
+            RefCode::Ref400 => 400,
             RefCode::Ref141 => 141,
             RefCode::Ref173 => 173,
             RefCode::Ref179 => 179,
@@ -231,7 +245,10 @@ impl RefCode {
             RefCode::Ref120 => "FWASTE-REF-120",
             RefCode::Ref121 => "FWASTE-REF-121",
             RefCode::Ref123 => "FWASTE-REF-123",
+            RefCode::Ref124 => "FWASTE-REF-124",
             RefCode::Ref126 => "FWASTE-REF-126",
+            RefCode::Ref170 => "FWASTE-REF-170",
+            RefCode::Ref400 => "FWASTE-REF-400",
             RefCode::Ref141 => "FWASTE-REF-141",
             RefCode::Ref173 => "FWASTE-REF-173",
             RefCode::Ref179 => "FWASTE-REF-179",
@@ -340,7 +357,11 @@ impl RefCode {
             | RefCode::Ref904
             | RefCode::Ref907
             // The sealer's code (BD-020).
-            | RefCode::Ref604 => registered_next(self.def()),
+            | RefCode::Ref604
+            // The thin trace's airspace codes (BD-027), owned by the M1 airspace beads (BD-083, BD-083b).
+            | RefCode::Ref124
+            | RefCode::Ref170
+            | RefCode::Ref400 => registered_next(self.def()),
         }
     }
 }

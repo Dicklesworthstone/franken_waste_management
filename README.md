@@ -48,6 +48,17 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   then signs a `GateRecord` over the result, log digest, `Cargo.lock` digest and `rustc --version`, and
 >   `fwaste-verify record` accepts that record. Not yet: `ka run`, `e2e`, `monitor`, input manifests, and
 >   registration in dsr.
+> - **BD-027** (the M0 thin trace, GATE-SCOPE-02) is in progress. A test fixture runs one scale ticket through the
+>   real crates to a receipt that `fwaste-verify` checks offline:
+>   - the ticket, a conserved custody move of 20 st;
+>   - an airspace debit at the measured AUF interval, [47.61, 52.64] cy rounded outward;
+>   - an uncertified λ interval of $0–$32/cy;
+>   - the E124 special-waste card, `indeterminate`: revenue of $17.10–$18.90/cy against that λ, with accepting
+>     robust only at $84.22/st or more.
+>
+>   The card refuses λ × ΔK as an opportunity cost (REF-124), a point answer inside the flip (REF-400) and λ per ton
+>   without a density (REF-170). The bundle replays byte for byte. A node implementation recomputes the card
+>   independently (`bash tests/e2e/bd-027/run.sh`). The M1 airspace modules replace the fixture.
 > - **BD-016** (forecast registry) is in progress. Forecasts are registered as ledger effects before they
 >   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later

@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry) and `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, and the operator-sample preflight tools |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry) and `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028) and the M0 thin trace from scale ticket to verified receipt (BD-027) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -201,6 +201,66 @@ table, both already built.
 - Generator: the "before the verb registry" note in eight bootstrap beads said no `fwaste` verb exists until
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
+
+### The M0 thin trace: ticket → airspace debit → λ → E124 card → verified receipt (BD-027, in progress)
+
+GATE-SCOPE-02 blocks M0 until one ticket-to-verifier trace runs through the seams S2 → S3 → S7 → E124 card → receipt
+→ `fwaste-verify`. Each piece existed on its own: exact units and density claims in `fwaste-core`, the journal and
+receipts in `fwaste-ledger`, and the offline checker. Nothing connected them. This fixture does, through the real
+crates; the M1 stream, disposal and `lambda` modules replace it.
+
+**Delivered capability** ([`thin_trace.rs`](crates/fwaste-verify/tests/thin_trace.rs),
+[`run.sh`](tests/e2e/bd-027/run.sh))
+- **S2, the ticket.** Gross 36.000 st and tare 16.000 st, both on a certified-static scale. `fwaste-core` classifies
+  the truck's move as conserved, and its residual is exactly −20 st in µg. Recorded as a `CustodyMove`.
+- **S3, the airspace debit.** The net mass at the measured AUF *interval* [0.38, 0.42] st/cy (a density claim is
+  never zero-uncertainty) occupies [47.61, 52.64] cy, rounded outward. Recorded as an `AirspaceDebit` whose parent
+  is the ticket.
+  - `fwaste-core`'s own density arithmetic confirms the debit brackets the ticket's mass.
+  - INV-LEDGER-1 holds: the debit covers the placement, and the ticket alone is refused (REF-111).
+- **S7, λ.** λ is $0–$32/cy, regime-tagged (slack to lifetime), and marked uncertified: M0 has no LP and so no dual
+  certificate.
+- **The E124 card** for 500,000 st at $45/st, recorded as an `Admission` whose parent is the debit:
+  - airspace is [1,190,476.19, 1,315,789.48] cy, and revenue $22.5M, or [$17.10, $18.90]/cy;
+  - against λ that gives a margin of [−$14.90, $18.90]/cy, so the result is `indeterminate`, with break-even λ at
+    $17.10–$18.90/cy;
+  - accepting is robust only at $84.22/st or more;
+  - at the measured point it reproduces E124's own figures, 1.25 M cy and $18/cy.
+- **What the card will not say.** E124's "$40M opportunity cost at $32/cy" is λ × ΔK used as a finite-change value.
+  The card refuses it with FWASTE-REF-124 (review E04), and the next action re-solves the finite change for the
+  offer's airspace. Two more refusals:
+  - a point answer inside the flip is REF-400;
+  - λ per ton without a measured density is REF-170.
+
+  The three codes are now in `fwaste-core`'s `RefCode`, with their registered next actions. They are owned by the
+  M1 airspace beads (BD-083, BD-083b).
+- **Receipts and replay.**
+  - The three receipts verify in the ledger, and the exported bundle verifies offline with `fwaste-verify`.
+  - A replay re-derives every payload byte for byte from the bundle alone, and checks the chain of parents.
+  - Two runs give the same state root (bitwise determinism).
+  - A reused ticket occurrence with another tare reaches the caller as the ledger's REF-532, unchanged.
+- **An independent implementation.** `tests/e2e/bd-027/card_check.js` computes the card in node with BigInt
+  rationals and wrote the golden `crates/fwaste-verify/tests/golden/thin_trace_card.json`. The Rust card must equal
+  it byte for byte, and `run.sh` rechecks it.
+- **Tests:** 8 ADR-VER-04 steps and a 64-case property over AUF intervals, λ intervals, prices and tickets. The card
+  is robust exactly when the exact margin excludes zero, and the debit always brackets the mass.
+- **Does not claim.**
+  - Discounting, the life set and KA-WST-60..62's robust price ($61.78/st) are BD-084a's. This card is undiscounted and
+    per cubic yard.
+  - No `fwaste` verb carries the trace.
+  - It cannot close until BD-022 and BD-023 close and `fwaste-gaterun` reruns it.
+- **Gate run.** The 9 tests pass on an rch worker. `bash tests/e2e/bd-027/run.sh` passed on its first try: the node
+  check, then 8 ADR-VER-04 steps logged under one run id. Workspace clippy with `-D warnings` is clean, and
+  `cargo test --workspace` passed 288, 0 failed.
+- **Mutation check.** Five mutations, one per run, with both sources restored byte-identical. A test failed for every
+  one:
+  - an interval's low end rounded to nearest rather than down;
+  - a robust card answering the wrong action;
+  - the debit naming no parent ticket;
+  - REF-124's `<dk>` placeholder left unbound;
+  - REF-124 carrying another code's number.
+- **Not independently verified.** The node leg and the Rust leg were both written in this session, so they are two
+  implementations from one author. E124's own figures (1.25 M cy, $18/cy, $22.5M) are the outside check.
 
 ### The gate runner: `fwaste-gaterun gate` signs what `fwaste-verify record` checks (BD-028, in progress)
 
