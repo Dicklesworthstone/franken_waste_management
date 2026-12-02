@@ -202,6 +202,56 @@ table, both already built.
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
 
+### The gate runner, slice 2: `ka run`, `e2e`, `monitor`, and records that bind their inputs (BD-028, in progress)
+
+Slice 1 ran gates only. ADR-VER-02 also gives the runner known-answer rows, end-to-end scripts and kill-criterion
+monitors, each bound to the exact inputs it read. The first decision card is on that path: BD-024's KA register
+runs through `ka run`, and BD-084a's E124 card waits on BD-024.
+
+**Delivered capability** ([`gaterun.rs`](crates/xtask/src/gaterun.rs))
+- **One registration per kind.** A command id is `gate:<gate id>`, `ka:<KA id>`, `e2e:<name>` or
+  `monitor:<name>`, and each kind runs only through its own verb.
+  - A KA row's rung must be `KA`, and a monitor's class must be `monitor`.
+  - Every kind names the gate it serves, so `fwaste-verify record --gate <id>` checks its record unchanged.
+- **Inputs bound from the checkout.** A registration may list paths inside the checkout. The runner hashes them
+  from the clean checkout, never the working tree, into the record's `inputs`. It also writes one
+  `input <path> <digest>` line per input at the head of the signed log. An input that is missing, not a regular
+  file, or reached through a symbolic link stops the run before anything is written.
+- **`e2e <name>`** gives the script a fresh run id in `FWASTE_E2E_RUN_ID`. The run passes only if the script exits 0
+  and logs at least one ADR-VER-04 step under that run id, with every step line well formed: step, command, exit
+  code, `sha256:` envelope digest, duration, refusal codes and next actions. A step under another run id (a stale or
+  borrowed log) fails the run.
+- **`ka run --matrix <milestone>`** runs every KA row registered for the milestone, in id order and at one commit,
+  with one signed record each (GATE-SCOPE-03's form).
+- **Toolchain.** The record's toolchain is the one the checkout selects: `rustc -vV`'s version and host, and
+  `cargo --version`.
+- **Slice 1's own logs.** The runner tests' ADR-VER-04 lines had no `envelope_digest`, which the new `e2e` check
+  would rightly refuse. Each now digests what its step produced: the signed record, or the refusal.
+- **Tests:** 5 new, 16 in all, on real git repositories, homes and child processes:
+  - a KA row whose committed bytes, not an uncommitted edit, reach the record, which `fwaste-verify` accepts only
+    when the trust file registers the row;
+  - missing, linked and directory inputs refused before anything runs;
+  - five `e2e` scripts: well-formed, silent, stale run id, malformed step, failing exit;
+  - the matrix running only its milestone, and each verb refusing another kind's registration;
+  - 15 malformed registrations.
+- **Does not claim.**
+  - Registration in dsr. That is the owner's release registry, outside this repository.
+  - What the rows, scripts and monitors check. Those are BD-024's, BD-023's and the monitor beads'.
+  - Independence, as in slice 1.
+- **Gate run.** All 16 runner tests pass on an rch worker. The first run failed 2 of them: two new verbs were
+  named `gaterun.ka_run` and `gaterun.ka_matrix`, which the envelope's dotted-lowercase rule refuses. They are now
+  `gaterun.ka.run` and `gaterun.ka.matrix`. Workspace clippy with `-D warnings` is clean, and
+  `cargo test --workspace` passed 293, 0 failed.
+- **Mutation check.** Seven mutations, one per run, with the source restored byte-identical. A test failed for every
+  one:
+  - inputs hashed from the working tree rather than the checkout;
+  - a symbolic link accepted as an input;
+  - a step under another run id accepted;
+  - the matrix ignoring the milestone;
+  - a KA row registered off the KA rung;
+  - the script never given its run id;
+  - a record binding no inputs.
+
 ### The M0 thin trace: ticket → airspace debit → λ → E124 card → verified receipt (BD-027, in progress)
 
 GATE-SCOPE-02 blocks M0 until one ticket-to-verifier trace runs through the seams S2 → S3 → S7 → E124 card → receipt

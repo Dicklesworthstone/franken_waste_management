@@ -4,12 +4,16 @@
 
 use fwaste_verify::gates::{LOG, RECORD, Trust, verify_record};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
-use xtask::gaterun::{COMMANDS, KEY, RunError, init, open_home, parse_commands, run_gate};
+use xtask::gaterun::{
+    COMMANDS, INPUT_KIND, KEY, RunError, check_steps, cli, init, open_home, parse_commands,
+    run_gate, run_registered,
+};
 
 const GATE: &str = "GATE-TEST-01";
 
@@ -99,13 +103,14 @@ fn trust(key: &[u8; 32]) -> Trust {
     Trust::parse(t.to_string().as_bytes()).expect("a trust file")
 }
 
-/// One ADR-VER-04 log line per test.
-fn step(test: &str, started: Instant, exit: i32) {
+/// One ADR-VER-04 log line per test. `artifact` is what the step produced: the signed record, or the refusal.
+fn step(test: &str, started: Instant, exit: i32, artifact: &[u8]) {
     println!(
         "{}",
         json!({"log": "ADR-VER-04", "bead": "BD-028", "gate": "GATE-VERIFY-01", "step": test,
             "command": format!("cargo test -p xtask --test gaterun {test}"),
             "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_default(),
+            "envelope_digest": format!("sha256:{:x}", Sha256::digest(artifact)),
             "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "exit_code": exit, "refusal_codes": [], "next_actions": []})
     );
@@ -145,6 +150,7 @@ fn a_passing_gate_is_signed_and_fwaste_verify_accepts_the_record() {
         "a_passing_gate_is_signed_and_fwaste_verify_accepts_the_record",
         started,
         0,
+        &std::fs::read(out.join(RECORD)).unwrap(),
     );
 }
 
@@ -173,6 +179,7 @@ fn a_failing_gate_is_still_signed_but_does_not_count() {
         "a_failing_gate_is_still_signed_but_does_not_count",
         started,
         4,
+        &std::fs::read(d.join("out").join(RECORD)).unwrap(),
     );
 }
 
@@ -194,7 +201,12 @@ fn uncommitted_edits_never_reach_the_checkout() {
     )
     .expect("ran");
     assert!(!o.passed, "an uncommitted file reached the checkout");
-    step("uncommitted_edits_never_reach_the_checkout", started, 4);
+    step(
+        "uncommitted_edits_never_reach_the_checkout",
+        started,
+        4,
+        &std::fs::read(d.join("out").join(RECORD)).unwrap(),
+    );
 }
 
 #[test]
@@ -218,6 +230,7 @@ fn a_signed_record_whose_log_changes_no_longer_verifies() {
         "a_signed_record_whose_log_changes_no_longer_verifies",
         started,
         0,
+        &std::fs::read(d.join("out").join(RECORD)).unwrap(),
     );
 }
 
@@ -242,6 +255,7 @@ fn a_command_past_its_timeout_is_stopped_and_recorded_as_failed() {
         "a_command_past_its_timeout_is_stopped_and_recorded_as_failed",
         started,
         4,
+        &std::fs::read(d.join("out").join(RECORD)).unwrap(),
     );
 }
 
@@ -270,7 +284,12 @@ fn only_registered_commands_run() {
     );
     let e = run_gate(&h, "not-a-gate", &d.join("repo"), Some(&with), None).unwrap_err();
     assert!(matches!(e, RunError::Usage(_)));
-    step("only_registered_commands_run", started, 2);
+    step(
+        "only_registered_commands_run",
+        started,
+        2,
+        format!("{e:?}").as_bytes(),
+    );
 }
 
 #[test]
@@ -303,7 +322,12 @@ fn an_unknown_or_malformed_commit_is_refused() {
             .count(),
         0
     );
-    step("an_unknown_or_malformed_commit_is_refused", started, 5);
+    step(
+        "an_unknown_or_malformed_commit_is_refused",
+        started,
+        5,
+        format!("{e:?}").as_bytes(),
+    );
 }
 
 #[test]
@@ -318,7 +342,7 @@ fn a_record_is_never_written_over() {
     let e = run_gate(&h, GATE, &d.join("repo"), Some(&with), Some(&d.join("out"))).unwrap_err();
     assert!(matches!(e, RunError::Usage(_)));
     assert_eq!(std::fs::read(d.join("out").join(RECORD)).unwrap(), before);
-    step("a_record_is_never_written_over", started, 2);
+    step("a_record_is_never_written_over", started, 2, &before);
 }
 
 #[test]
@@ -366,6 +390,7 @@ fn a_home_or_key_others_can_read_is_refused_and_a_key_is_never_replaced() {
         "a_home_or_key_others_can_read_is_refused_and_a_key_is_never_replaced",
         started,
         2,
+        &std::fs::read(hd.join(COMMANDS)).unwrap(),
     );
 }
 
@@ -413,7 +438,12 @@ fn malformed_registrations_are_refused() {
         "a gate registered twice"
     );
     assert!(parse_commands(br#"{"commands":[],"format":"other"}"#).is_err());
-    step("malformed_registrations_are_refused", started, 0);
+    step(
+        "malformed_registrations_are_refused",
+        started,
+        0,
+        twice.as_bytes(),
+    );
 }
 
 /// The binary end to end: init, key, gate (pass then fail), each printing one envelope with the documented exit.
@@ -522,5 +552,473 @@ fn the_binary_prints_one_envelope_per_verb_with_its_exit_code() {
         "the_binary_prints_one_envelope_per_verb_with_its_exit_code",
         started,
         0,
+        env.to_string().as_bytes(),
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Slice 2: KA rows, e2e scripts and monitors; inputs bound from the checkout; the toolchain identity.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// A runner home registering `entries`, each a whole `commands.json` entry.
+fn home_with(dir: &Path, entries: Vec<Value>) -> [u8; 32] {
+    let key = init(dir, "gaterun-test").expect("init");
+    let commands = json!({"commands": entries, "format": "fwaste.gaterun_commands.v1"});
+    std::fs::write(dir.join(COMMANDS), commands.to_string()).unwrap();
+    key
+}
+
+fn entry(id: &str, class: &str, rung: &str, milestone: &str, argv: &[&str]) -> Value {
+    json!({"argv": argv, "class": class, "gate": GATE, "id": id, "milestone": milestone, "rung": rung})
+}
+
+fn trust_for(key: &[u8; 32], commands: &[&str]) -> Trust {
+    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    let t = json!({"commands": commands, "format": "fwaste.gate_trust.v1",
+        "runners": [{"from": "2000-01-01T00:00:00Z", "key": hex, "runner": "gaterun-test",
+                     "until": "2100-01-01T00:00:00Z"}]});
+    Trust::parse(t.to_string().as_bytes()).expect("a trust file")
+}
+
+/// A repository whose one commit holds a lockfile and `files`. Returns the commit.
+fn repo_with(dir: &Path, files: &[(&str, &str)]) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "--quiet"]);
+    std::fs::write(dir.join("Cargo.lock"), "# a lockfile\nversion = 4\n").unwrap();
+    git(dir, &["add", "Cargo.lock"]);
+    for (p, body) in files {
+        let f = dir.join(p);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, body).unwrap();
+        git(dir, &["add", p]);
+    }
+    git(dir, &["commit", "--quiet", "-m", "fixture"]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// The runner's CLI in process: the checked envelope as JSON, and the exit code.
+fn cli_run(args: &[&str]) -> (Value, i32) {
+    let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+    let (env, code) = cli(&args);
+    env.check().expect("a well-formed envelope");
+    (
+        serde_json::from_slice(&env.to_canonical_bytes().unwrap()).unwrap(),
+        code,
+    )
+}
+
+#[test]
+fn a_ka_row_binds_its_inputs_from_the_checkout_and_verifies() {
+    let started = Instant::now();
+    let d = scratch("ka");
+    let row = "id = \"KA-TEST-01\"\nexpected = 1\n";
+    let commit = repo_with(&d.join("repo"), &[("ka/KA-TEST-01.toml", row)]);
+    // An uncommitted edit to the row never reaches the run or the record.
+    std::fs::write(
+        d.join("repo/ka/KA-TEST-01.toml"),
+        "id = \"KA-TEST-01\"\nexpected = 2\n",
+    )
+    .unwrap();
+    let mut e = entry(
+        "ka:KA-TEST-01",
+        "exit",
+        "KA",
+        "M1",
+        &["sh", "-c", "grep -q 'expected = 1' ka/KA-TEST-01.toml"],
+    );
+    e["inputs"] = json!(["ka/KA-TEST-01.toml", "Cargo.lock"]);
+    let key = home_with(&d.join("home"), vec![e]);
+    let h = open_home(&d.join("home")).unwrap();
+    let out = d.join("out");
+    let o = run_registered(&h, "ka:KA-TEST-01", &d.join("repo"), None, Some(&out)).expect("ran");
+    assert!(o.passed, "{:?}", o.body);
+    assert_eq!(o.body["command"], json!("ka:KA-TEST-01"));
+    assert_eq!(o.body["checkout"], json!(commit));
+    let row_d = fwaste_verify::digest(INPUT_KIND, row.as_bytes());
+    let lock_d = fwaste_verify::digest(INPUT_KIND, b"# a lockfile\nversion = 4\n");
+    let mut want = vec![row_d.clone(), lock_d.clone()];
+    want.sort();
+    assert_eq!(o.body["inputs"], json!(want), "the committed bytes, sorted");
+    // The signed log names each input with its digest, before the command's own output.
+    assert_eq!(
+        std::fs::read_to_string(out.join(LOG)).unwrap(),
+        format!("input ka/KA-TEST-01.toml {row_d}\ninput Cargo.lock {lock_d}\n")
+    );
+    let tc = o.body["toolchain"].as_str().unwrap();
+    assert!(
+        tc.starts_with("rustc ") && tc.contains("; host ") && tc.contains("; cargo "),
+        "{tc}"
+    );
+    let report = verify_record(&out, GATE, &commit, &trust_for(&key, &["ka:KA-TEST-01"]))
+        .expect("fwaste-verify accepts a KA record");
+    assert!(report.counts);
+    // A trust file that does not register the row refuses its record.
+    let gate_only = format!("gate:{GATE}");
+    assert!(verify_record(&out, GATE, &commit, &trust_for(&key, &[gate_only.as_str()])).is_err());
+    // The verb.
+    let (env, code) = cli_run(&[
+        "ka",
+        "run",
+        "KA-TEST-01",
+        "--repo",
+        d.join("repo").to_str().unwrap(),
+        "--home",
+        d.join("home").to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{env}");
+    assert_eq!(env["result"]["command"], json!("ka:KA-TEST-01"));
+    step(
+        "a_ka_row_binds_its_inputs_from_the_checkout_and_verifies",
+        started,
+        0,
+        &std::fs::read(out.join(RECORD)).unwrap(),
+    );
+}
+
+#[test]
+fn an_input_missing_from_the_checkout_or_behind_a_link_stops_the_run() {
+    let started = Instant::now();
+    let d = scratch("inputs");
+    let repo = d.join("repo");
+    repo_with(&repo, &[("ka/real.toml", "x = 1\n")]);
+    std::fs::write(d.join("outside.toml"), "x = 2\n").unwrap();
+    std::os::unix::fs::symlink(d.join("outside.toml"), repo.join("ka/link.toml")).unwrap();
+    std::os::unix::fs::symlink("ka", repo.join("dirlink")).unwrap();
+    git(&repo, &["add", "ka/link.toml", "dirlink"]);
+    git(&repo, &["commit", "--quiet", "-m", "links"]);
+    let ran = d.join("ran");
+    let touch = format!("touch {}", ran.display());
+    let mut entries = Vec::new();
+    for (n, input) in [
+        (1, "ka/absent.toml"),
+        (2, "ka/link.toml"),
+        (3, "dirlink/real.toml"),
+        (4, "ka"),
+    ] {
+        let mut e = entry(
+            &format!("ka:KA-TEST-0{n}"),
+            "exit",
+            "KA",
+            "M1",
+            &["sh", "-c", touch.as_str()],
+        );
+        e["inputs"] = json!([input]);
+        entries.push(e);
+    }
+    home_with(&d.join("home"), entries);
+    let h = open_home(&d.join("home")).unwrap();
+    let mut errors = String::new();
+    for n in 1..=4 {
+        let out = d.join(format!("out-{n}"));
+        let e =
+            run_registered(&h, &format!("ka:KA-TEST-0{n}"), &repo, None, Some(&out)).unwrap_err();
+        assert!(
+            matches!(&e, RunError::Missing(w) if w.contains("input")),
+            "KA-TEST-0{n}: {e:?}"
+        );
+        assert!(!out.exists(), "KA-TEST-0{n} wrote a record");
+        errors.push_str(&format!("{e:?}\n"));
+    }
+    assert!(!ran.exists(), "a command ran without its inputs");
+    assert_eq!(
+        std::fs::read_dir(d.join("home").join("work"))
+            .unwrap()
+            .count(),
+        0
+    );
+    step(
+        "an_input_missing_from_the_checkout_or_behind_a_link_stops_the_run",
+        started,
+        5,
+        errors.as_bytes(),
+    );
+}
+
+/// A shell script printing one ADR-VER-04 step line under `run_id` (a shell expression) with `digest`, then `tail`.
+fn step_script(run_id: &str, digest: &str, tail: &str) -> String {
+    format!(
+        "printf '{{\"log\":\"ADR-VER-04\",\"run_id\":\"%s\",\"step\":\"one\",\"command\":\"true\",\"exit_code\":0,\
+         \"envelope_digest\":\"{digest}\",\"duration_ms\":1,\"refusal_codes\":[],\"next_actions\":[]}}\\n' \
+         \"{run_id}\"; {tail}"
+    )
+}
+
+#[test]
+fn an_e2e_script_passes_only_with_well_formed_steps_under_its_own_run_id() {
+    let started = Instant::now();
+    let d = scratch("e2e");
+    let commit = repo_with(&d.join("repo"), &[]);
+    let good = format!("sha256:{}", "a".repeat(64));
+    let scripts = [
+        ("good", step_script("$FWASTE_E2E_RUN_ID", &good, "exit 0")),
+        ("silent", "echo all good".to_string()),
+        (
+            "stale",
+            step_script("e2e-good-000000000000-1", &good, "exit 0"),
+        ),
+        (
+            "partial",
+            step_script("$FWASTE_E2E_RUN_ID", "sha256:short", "exit 0"),
+        ),
+        (
+            "failing",
+            step_script("$FWASTE_E2E_RUN_ID", &good, "exit 3"),
+        ),
+    ];
+    let entries = scripts
+        .iter()
+        .map(|(n, s)| {
+            entry(
+                &format!("e2e:{n}"),
+                "exit",
+                "SC",
+                "M0",
+                &["sh", "-c", s.as_str()],
+            )
+        })
+        .collect();
+    let key = home_with(&d.join("home"), entries);
+    let h = open_home(&d.join("home")).unwrap();
+    let ids: Vec<String> = scripts.iter().map(|(n, _)| format!("e2e:{n}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let trust = trust_for(&key, &ids);
+    let mut detail = std::collections::BTreeMap::new();
+    for (n, _) in &scripts {
+        let out = d.join(format!("out-{n}"));
+        let o = run_registered(
+            &h,
+            &format!("e2e:{n}"),
+            &d.join("repo"),
+            Some(&commit),
+            Some(&out),
+        )
+        .expect("ran");
+        let (run_id, steps) = o.e2e.clone().expect("an e2e outcome");
+        assert!(
+            run_id.starts_with(&format!("e2e-{n}-{}-", &commit[..12])),
+            "{run_id}"
+        );
+        // Every outcome is signed and verifies; only a pass counts.
+        let report = verify_record(&out, GATE, &commit, &trust).expect("a signed e2e record");
+        assert_eq!(report.counts, o.passed);
+        let log = std::fs::read_to_string(out.join(LOG)).unwrap();
+        detail.insert(
+            *n,
+            (
+                o.passed,
+                steps,
+                o.body["result"]["detail"].clone(),
+                log,
+                run_id,
+            ),
+        );
+    }
+    let (passed, steps, _, log, run_id) = &detail["good"];
+    assert!(*passed && *steps == 1);
+    assert!(
+        log.contains(&format!("\"run_id\":\"{run_id}\"")),
+        "the script saw its run id: {log}"
+    );
+    let reason = |n: &str| detail[n].2.as_str().unwrap_or("").to_string();
+    assert!(
+        !detail["silent"].0 && reason("silent").contains("no ADR-VER-04 step"),
+        "{}",
+        reason("silent")
+    );
+    assert!(
+        !detail["stale"].0 && reason("stale").contains("not this run's"),
+        "{}",
+        reason("stale")
+    );
+    assert!(
+        !detail["partial"].0 && reason("partial").contains("envelope_digest"),
+        "{}",
+        reason("partial")
+    );
+    assert_eq!(
+        reason("failing"),
+        "exit status 3",
+        "a failing script's own exit comes first"
+    );
+    // A step line embedded in a test harness's output still counts.
+    let line = log.lines().find(|l| l.contains("ADR-VER-04")).unwrap();
+    assert_eq!(
+        check_steps(&format!("test x ... {line} ok\n"), run_id),
+        Ok(1)
+    );
+    // The verb.
+    let (repo_s, home_s) = (d.join("repo"), d.join("home"));
+    let (repo_s, home_s) = (repo_s.to_str().unwrap(), home_s.to_str().unwrap());
+    let (env, code) = cli_run(&[
+        "e2e",
+        "good",
+        "--repo",
+        repo_s,
+        "--commit",
+        commit.as_str(),
+        "--home",
+        home_s,
+    ]);
+    assert_eq!(code, 0, "{env}");
+    assert_eq!(env["result"]["steps"], json!(1));
+    let (env, code) = cli_run(&[
+        "e2e",
+        "silent",
+        "--repo",
+        repo_s,
+        "--commit",
+        commit.as_str(),
+        "--home",
+        home_s,
+    ]);
+    assert_eq!(code, 4, "{env}");
+    step(
+        "an_e2e_script_passes_only_with_well_formed_steps_under_its_own_run_id",
+        started,
+        0,
+        &std::fs::read(d.join("out-good").join(RECORD)).unwrap(),
+    );
+}
+
+#[test]
+fn monitors_and_the_ka_matrix_run_only_what_is_registered_for_them() {
+    let started = Instant::now();
+    let d = scratch("matrix");
+    let commit = repo_with(&d.join("repo"), &[]);
+    home_with(
+        &d.join("home"),
+        vec![
+            entry("ka:KA-TEST-02", "exit", "KA", "M1", &["false"]),
+            entry("ka:KA-TEST-01", "exit", "KA", "M1", &["true"]),
+            entry("ka:KA-TEST-03", "exit", "KA", "M0", &["true"]),
+            entry("monitor:lambda-flip", "monitor", "SC", "M1", &["true"]),
+        ],
+    );
+    let (repo_s, home_s) = (d.join("repo"), d.join("home"));
+    let (repo_s, home_s) = (repo_s.to_str().unwrap(), home_s.to_str().unwrap());
+    let with = |args: &[&str]| {
+        let mut a = args.to_vec();
+        a.extend(["--repo", repo_s, "--home", home_s]);
+        cli_run(&a)
+    };
+    let (env, code) = with(&["ka", "run", "--matrix", "M1", "--commit", commit.as_str()]);
+    assert_eq!(code, 4, "{env}");
+    let records = env["result"]["records"].as_array().unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .map(|r| r["command"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["ka:KA-TEST-01", "ka:KA-TEST-02"],
+        "the milestone's rows only, in id order"
+    );
+    for r in records {
+        assert!(Path::new(r["out"].as_str().unwrap()).join(RECORD).is_file());
+        assert_eq!(r["checkout"], json!(commit));
+    }
+    assert_eq!(
+        (
+            env["result"]["passed"].clone(),
+            env["result"]["failed"].clone()
+        ),
+        (json!(1), json!(1))
+    );
+    assert_eq!(
+        with(&["ka", "run", "--matrix", "M3"]).1,
+        5,
+        "no rows registered"
+    );
+    assert_eq!(with(&["ka", "run", "--matrix", "M1", "--out", "x"]).1, 2);
+    let (env, code) = with(&["monitor", "lambda-flip"]);
+    assert_eq!(
+        (code, env["result"]["command"].clone()),
+        (0, json!("monitor:lambda-flip")),
+        "{env}"
+    );
+    assert_eq!(with(&["ka", "run", "KA-TEST-03"]).1, 0);
+    // A registration runs only through its own verb, and each verb checks its argument's form.
+    for (args, why) in [
+        (&["gate", "lambda-flip"][..], "a monitor through gate"),
+        (&["e2e", "lambda-flip"][..], "a monitor through e2e"),
+        (&["ka", "run", "ka-test-01"][..], "a malformed KA id"),
+        (&["e2e", "Bad_Name"][..], "a malformed name"),
+        (&["monitor", "absent"][..], "an unregistered monitor"),
+    ] {
+        assert_eq!(with(args).1, 2, "{why}");
+    }
+    step(
+        "monitors_and_the_ka_matrix_run_only_what_is_registered_for_them",
+        started,
+        4,
+        env.to_string().as_bytes(),
+    );
+}
+
+#[test]
+fn each_kind_keeps_its_own_rules_at_registration() {
+    let started = Instant::now();
+    let wrap =
+        |c: Value| json!({"commands": [c], "format": "fwaste.gaterun_commands.v1"}).to_string();
+    let mut with_inputs = entry("ka:KA-TEST-01", "exit", "KA", "M1", &["true"]);
+    with_inputs["inputs"] = json!(["ka/KA-TEST-01.toml", "Cargo.lock"]);
+    for c in [
+        entry("ka:KA-WST-61b", "exit", "KA", "M1", &["true"]),
+        entry("e2e:bd-027", "exit", "SC", "M0", &["true"]),
+        entry("monitor:lambda-flip", "monitor", "SC", "M1", &["true"]),
+        with_inputs,
+    ] {
+        assert!(parse_commands(wrap(c.clone()).as_bytes()).is_ok(), "{c}");
+    }
+    let mut bad: Vec<(&str, Value)> = vec![
+        (
+            "a KA row off the KA rung",
+            entry("ka:KA-TEST-01", "exit", "SC", "M1", &["true"]),
+        ),
+        (
+            "a monitor of another class",
+            entry("monitor:x", "exit", "SC", "M1", &["true"]),
+        ),
+        (
+            "an unknown kind",
+            entry("bench:x", "exit", "SC", "M1", &["true"]),
+        ),
+        (
+            "a KA id without KA-",
+            entry("ka:WST-61", "exit", "KA", "M1", &["true"]),
+        ),
+        (
+            "an upper-case name",
+            entry("e2e:Bad_Name", "exit", "SC", "M0", &["true"]),
+        ),
+        (
+            "an empty name",
+            entry("e2e:", "exit", "SC", "M0", &["true"]),
+        ),
+    ];
+    for inputs in [
+        json!(["../x"]),
+        json!(["/etc/passwd"]),
+        json!(["a//b"]),
+        json!(["./a"]),
+        json!(["a\\b"]),
+        json!([""]),
+        json!([7]),
+        json!(["a", "a"]),
+        json!("a"),
+    ] {
+        let mut c = entry("ka:KA-TEST-01", "exit", "KA", "M1", &["true"]);
+        c["inputs"] = inputs;
+        bad.push(("bad inputs", c));
+    }
+    let mut errors = String::new();
+    for (what, c) in bad {
+        let e = parse_commands(wrap(c.clone()).as_bytes()).expect_err(what);
+        errors.push_str(&format!("{what}: {e}\n"));
+    }
+    step(
+        "each_kind_keeps_its_own_rules_at_registration",
+        started,
+        0,
+        errors.as_bytes(),
     );
 }

@@ -45,9 +45,12 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   creates a private runner home (0700) holding an Ed25519 key (0600) and the registered commands; `key` prints the
 >   trust-file row. `fwaste-gaterun gate <id>` clones the repository at a pinned commit into a fresh checkout, so
 >   uncommitted edits never reach it. It runs only the command the home registers for that gate, with a timeout. It
->   then signs a `GateRecord` over the result, log digest, `Cargo.lock` digest and `rustc --version`, and
->   `fwaste-verify record` accepts that record. Not yet: `ka run`, `e2e`, `monitor`, input manifests, and
->   registration in dsr.
+>   then signs a `GateRecord` over the result, log digest, `Cargo.lock` digest and toolchain, and
+>   `fwaste-verify record` accepts that record. `ka run <id>`, `ka run --matrix <milestone>`, `e2e <name>` and
+>   `monitor <name>` run their own registered kinds the same way. A record binds its registered inputs, hashed
+>   from the clean checkout, and an `e2e` script passes only if it logs well-formed ADR-VER-04 steps under the
+>   run id it was given. Not yet: registration in dsr (the owner's release registry), and an account the code's
+>   author cannot read.
 > - **BD-027** (the M0 thin trace, GATE-SCOPE-02) is in progress. A test fixture runs one scale ticket through the
 >   real crates to a receipt that `fwaste-verify` checks offline:
 >   - the ticket, a conserved custody move of 20 st;
