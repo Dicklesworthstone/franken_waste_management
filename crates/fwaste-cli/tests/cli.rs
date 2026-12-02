@@ -774,3 +774,349 @@ fn the_robot_docs_index_is_where_an_agent_starts_and_every_pointer_runs() {
         assert_eq!(exit, 0, "{argv:?}: {}", why(&env));
     }
 }
+
+mod forecasts {
+    //! `fwaste forecast show` and `fwaste forecast monitor` over a registry written by `fwaste_ledger` itself: a
+    //! model and its declared baseline for February to April 2027, each resolved at first release, and a labelled
+    //! backtest.
+
+    use super::{Scratch, cmd_argvs, fresh, fwaste, why};
+    use fwaste_core::time::{Date, TxTime};
+    use fwaste_ledger::forecast_registry::{
+        Distribution, ForecastRecord, Outcome, Purpose, QuantilePoint, ResolutionRecord,
+        ScoringRule, Vintage, VintageRule, register, resolve,
+    };
+    use fwaste_ledger::journal::Writer;
+    use fwaste_ledger::{OccurrenceId, StateRoot};
+    use fwaste_wire::envelope::World;
+    use fwaste_wire::exact::Decimal;
+    use serde_json::{Value, json};
+
+    /// 2027-01-05T00:00:00Z: every registration is committed then, before any horizon below starts.
+    const T0: i64 = 1_799_107_200;
+    /// 2027-05-05T00:00:00Z: the first release of February to April is published then.
+    const PUBLISHED: i64 = 1_809_475_200;
+    const MODEL: &str = "tonnage-gbm-v3";
+    const BASELINE: &str = "seasonal-naive";
+
+    fn record(
+        start: Date,
+        centre: i128,
+        model: &str,
+        baseline: &str,
+        purpose: Purpose,
+    ) -> ForecastRecord {
+        let end = start.first_of_month_plus(1).unwrap();
+        let q = |level: &str, v: i128| QuantilePoint {
+            level: Decimal::parse(level).unwrap(),
+            value: Decimal::new(v, 0).unwrap(),
+        };
+        ForecastRecord {
+            estimand: "tonnage.msw.monthly".into(),
+            subject: "site:analog-01".into(),
+            horizon_start: start,
+            horizon_end: end,
+            cut: StateRoot::genesis().0.to_string(),
+            dist: Distribution::Quantiles {
+                points: vec![
+                    q("0.05", centre - 100),
+                    q("0.5", centre),
+                    q("0.95", centre + 100),
+                ],
+            },
+            rule: ScoringRule::Crps,
+            resolution_source: "scale-tickets".into(),
+            publication_by: end.first_of_month_plus(1).unwrap(),
+            target_vintage: VintageRule::FirstRelease,
+            model: model.into(),
+            baseline: baseline.into(),
+            purpose,
+        }
+    }
+
+    /// The registry; returns the ledger and the model's February forecast key.
+    fn registry() -> (Scratch, String) {
+        let dir = fresh("forecast");
+        let (mut w, _) =
+            Writer::open(&dir.0, "cli-test", TxTime::from_unix_seconds(T0), 3600).unwrap();
+        let mut n: u8 = 0;
+        let mut occ = || {
+            n += 1;
+            OccurrenceId::from_bytes([n; 16])
+        };
+        let mut t = T0;
+        let mut at = || {
+            t += 60;
+            TxTime::from_unix_seconds(t)
+        };
+        let mut resolvable = Vec::new();
+        for month in [2u8, 3, 4] {
+            let start = Date::new(2027, month, 1).unwrap();
+            // The model centres on 10000 and the baseline on the outcome, 12000.
+            for (centre, model, baseline) in
+                [(10_000, MODEL, BASELINE), (12_000, BASELINE, "climatology")]
+            {
+                let rec = record(start, centre, model, baseline, Purpose::Prospective);
+                let r = register(&mut w, occ(), World::Sim, &rec, at()).unwrap();
+                resolvable.push(r.forecast.to_string());
+            }
+        }
+        // A backtest of January, registered after its horizon began, as a backtest may be.
+        let jan = record(
+            Date::new(2027, 1, 1).unwrap(),
+            10_000,
+            MODEL,
+            BASELINE,
+            Purpose::Backtest,
+        );
+        register(&mut w, occ(), World::Sim, &jan, at()).unwrap();
+        let mut t = PUBLISHED + 7_200;
+        for key in &resolvable {
+            t += 60;
+            let res = ResolutionRecord {
+                forecast: key.clone(),
+                vintage: Vintage::FirstRelease,
+                outcome: Outcome::Value {
+                    value: Decimal::new(12_000, 0).unwrap(),
+                },
+                published: PUBLISHED,
+                retrieved: PUBLISHED + 3_600,
+            };
+            resolve(
+                &mut w,
+                occ(),
+                World::Sim,
+                &res,
+                TxTime::from_unix_seconds(t),
+            )
+            .unwrap();
+        }
+        let first = resolvable[0].clone();
+        (dir, first)
+    }
+
+    fn of_model<'a>(r: &'a Value, model: &str, start: &str) -> &'a Value {
+        r["forecasts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["record"]["model"] == model && f["record"]["horizon_start"] == start)
+            .unwrap_or_else(|| panic!("no {model} forecast for {start}"))
+    }
+
+    #[test]
+    fn forecast_show_reads_the_registry_at_a_cut_with_scores_and_claim_rights() {
+        let (dir, feb) = registry();
+        let run = dir.0.to_str().unwrap();
+        let (exit, env) = fwaste("forecast-show", &["forecast", "show", run]);
+        assert_eq!(exit, 0, "{}", why(&env));
+        let r = env.result.clone().unwrap();
+        assert_eq!(r["count"], 7);
+        let m = of_model(&r, MODEL, "2027-02-01");
+        assert_eq!(m["forecast"], feb.as_str());
+        assert_eq!(m["world"], "sim");
+        assert_eq!(m["witness"]["strength"]["kind"], "local_sequence");
+        assert_eq!(m["witness"]["tx_time"], "2027-01-05T00:01:00Z");
+        // CRPS from quantiles 9900, 10000, 10100 at 0.05, 0.5, 0.95 against 12000: (2/3)(105 + 1000 + 1805) = 1940.
+        let res = m["resolutions"].as_array().unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0]["vintage"], json!({"kind": "first_release"}));
+        assert_eq!(res[0]["published"], "2027-05-05T00:00:00Z");
+        assert_eq!(
+            res[0]["score"],
+            json!({"kind": "value", "score": "1940.000000000000000000", "exact": true})
+        );
+        // The baseline, centred on the outcome: (2/3)(5 + 0 + 5) = 6.67, which has no exact decimal.
+        let b = of_model(&r, BASELINE, "2027-02-01");
+        assert_eq!(
+            b["resolutions"][0]["score"],
+            json!({"kind": "value", "score": "6.666666666666666667", "exact": false})
+        );
+        // A prospective forecast backs an internal claim; a public one needs an anchor outside the ledger.
+        assert_eq!(m["may_back"]["internal"], json!({"allowed": true}));
+        assert_eq!(m["may_back"]["public"]["allowed"], false);
+        assert_eq!(m["may_back"]["public"]["refusal"], "FWASTE-REF-216");
+        // A backtest backs no prospective claim at all.
+        let jan = of_model(&r, MODEL, "2027-01-01");
+        assert_eq!(jan["record"]["purpose"], "backtest");
+        assert_eq!(jan["may_back"]["internal"]["refusal"], "FWASTE-REF-206");
+        assert_eq!(jan["resolutions"], json!([]));
+
+        // As known before the first release: every forecast, no resolution (INV-P13).
+        let (exit, env) = fwaste(
+            "forecast-show-before-release",
+            &[
+                "forecast",
+                "show",
+                run,
+                "--as-known-at",
+                "2027-04-01T00:00:00Z",
+            ],
+        );
+        assert_eq!(exit, 0, "{}", why(&env));
+        let r = env.result.clone().unwrap();
+        assert_eq!(r["count"], 7);
+        assert!(
+            r["forecasts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["resolutions"] == json!([]))
+        );
+        // As known before any registration: nothing.
+        let (exit, env) = fwaste(
+            "forecast-show-before-registration",
+            &[
+                "forecast",
+                "show",
+                run,
+                "--as-known-at",
+                "2027-01-04T00:00:00Z",
+            ],
+        );
+        assert_eq!(exit, 0, "{}", why(&env));
+        assert_eq!(env.result.clone().unwrap()["count"], 0);
+
+        // One forecast by key.
+        let (exit, env) = fwaste(
+            "forecast-show-one",
+            &["forecast", "show", run, "--forecast", &feb],
+        );
+        assert_eq!(exit, 0, "{}", why(&env));
+        let r = env.result.clone().unwrap();
+        assert_eq!(r["count"], 1);
+        assert_eq!(r["forecasts"][0]["forecast"], feb.as_str());
+        // A well-formed key the ledger does not hold: missing input, and the listing it points to runs.
+        let unknown = format!("{}:sha256:{}", "ab".repeat(16), "0".repeat(64));
+        let (exit, env) = fwaste(
+            "forecast-show-unknown",
+            &["forecast", "show", run, "--forecast", &unknown],
+        );
+        assert_eq!(exit, 5, "{}", why(&env));
+        let next = cmd_argvs(&env);
+        assert_eq!(next, [vec!["fwaste", "forecast", "show", run]]);
+        let (exit, _) = fwaste("forecast-show-unknown-next", &["forecast", "show", run]);
+        assert_eq!(exit, 0);
+        // A malformed key, and --as-of on a ledger read, are usage errors.
+        let (exit, env) = fwaste(
+            "forecast-show-bad-key",
+            &["forecast", "show", run, "--forecast", "feb"],
+        );
+        assert_eq!(exit, 2, "{}", why(&env));
+        let (exit, env) = fwaste(
+            "forecast-show-as-of",
+            &["forecast", "show", run, "--as-of", "2027-04-01T00:00:00Z"],
+        );
+        assert_eq!(exit, 2);
+        assert!(why(&env).contains("--as-known-at"), "{}", why(&env));
+    }
+
+    #[test]
+    fn forecast_monitor_evaluates_a_declared_monitor_at_a_cut() {
+        let (dir, _) = registry();
+        let run = dir.0.to_str().unwrap();
+        let monitor = |name: &str, min_pairs: u32, threshold: &str| {
+            let p = dir.0.join(format!("{name}.json"));
+            let m = json!({
+                "model": MODEL,
+                "baseline": BASELINE,
+                "vintage": {"kind": "first_release"},
+                "min_pairs": min_pairs,
+                "threshold": threshold,
+            });
+            std::fs::write(&p, m.to_string()).unwrap();
+            p.to_str().unwrap().to_string()
+        };
+        // Three pairs; each month the model trails by 1940 − 20/3 = 5800/3.
+        let mean = "1933.333333333333333333";
+        let strict = monitor("strict", 3, "0");
+        let (exit, env) = fwaste(
+            "forecast-monitor-breached",
+            &["forecast", "monitor", run, "--monitor", &strict],
+        );
+        assert_eq!(exit, 0, "{}", why(&env));
+        let r = env.result.clone().unwrap();
+        assert_eq!(
+            r["status"],
+            json!({"state": "breached", "pairs": 3, "mean_excess": mean})
+        );
+        assert!(
+            r["consequence"]
+                .as_str()
+                .unwrap()
+                .contains("demoted to estimated")
+        );
+        assert_eq!(r["monitor"]["model"], MODEL);
+        for argv in cmd_argvs(&env) {
+            assert_eq!(argv, ["fwaste", "forecast", "show", run]);
+        }
+        let loose = monitor("loose", 3, "2000");
+        let (exit, env) = fwaste(
+            "forecast-monitor-within",
+            &["forecast", "monitor", run, "--monitor", &loose],
+        );
+        assert_eq!(exit, 0, "{}", why(&env));
+        assert_eq!(
+            env.result.clone().unwrap()["status"],
+            json!({"state": "within", "pairs": 3, "mean_excess": mean})
+        );
+        let demanding = monitor("demanding", 4, "0");
+        let (exit, env) = fwaste(
+            "forecast-monitor-insufficient",
+            &["forecast", "monitor", run, "--monitor", &demanding],
+        );
+        assert_eq!(exit, 0, "{}", why(&env));
+        assert_eq!(
+            env.result.clone().unwrap()["status"],
+            json!({"state": "insufficient", "pairs": 3})
+        );
+        // Before the first release nothing is scored, so nothing can breach.
+        let (exit, env) = fwaste(
+            "forecast-monitor-before-release",
+            &[
+                "forecast",
+                "monitor",
+                run,
+                "--monitor",
+                &strict,
+                "--as-known-at",
+                "2027-04-01T00:00:00Z",
+            ],
+        );
+        assert_eq!(exit, 0, "{}", why(&env));
+        assert_eq!(
+            env.result.clone().unwrap()["status"],
+            json!({"state": "insufficient", "pairs": 0})
+        );
+
+        // A monitor file that is missing is missing input; one that is not a monitor, or no --monitor, is usage.
+        let gone = dir.0.join("gone.json");
+        let (exit, _) = fwaste(
+            "forecast-monitor-missing-file",
+            &[
+                "forecast",
+                "monitor",
+                run,
+                "--monitor",
+                gone.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(exit, 5);
+        let bad = dir.0.join("bad.json");
+        std::fs::write(&bad, r#"{"model": "m"}"#).unwrap();
+        let (exit, _) = fwaste(
+            "forecast-monitor-bad-file",
+            &[
+                "forecast",
+                "monitor",
+                run,
+                "--monitor",
+                bad.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(exit, 2);
+        let (exit, env) = fwaste("forecast-monitor-no-flag", &["forecast", "monitor", run]);
+        assert_eq!(exit, 2);
+        assert!(why(&env).contains("--monitor"), "{}", why(&env));
+    }
+}

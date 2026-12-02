@@ -61,7 +61,7 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   sealer refuses with FWASTE-REF-604; `fwaste-sealer witness` is that account's evidence.
 > - **BD-030** (CLI) is in progress. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
->   later milestone is refused with FWASTE-REF-535. Seven verbs run:
+>   later milestone is refused with FWASTE-REF-535. Nine verbs run:
 >   - `fwaste robot-docs`, the index: the worlds (only `sim` runs here), the grammar, the verb groups and the
 >     topics, each saying whether this build has it;
 >   - `fwaste robot-docs verb list`;
@@ -72,7 +72,11 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >     qualifiers and examples;
 >   - `fwaste replay <run> [--as-known-at <t>]`;
 >   - `fwaste receipt export <run> --out <dir>`, which writes a portable bundle, checks it with the offline verifier,
->     and hands the auditor `fwaste-verify bundle <dir>` (IW-10).
+>     and hands the auditor `fwaste-verify bundle <dir>` (IW-10);
+>   - `fwaste forecast show <run>` and `fwaste forecast monitor <run> --monitor <file>`, reads of BD-016's registry
+>     at an `--as-known-at` cut: each forecast's record, witness, scored resolutions and whether it may back an
+>     internal or public prospective claim, and a declared monitor's state. Registering and resolving wait for
+>     mandates (BD-033).
 >
 >   A test parses every `fwaste …` command in the plan, docs and refusal next actions against the registry, so a
 >   synonym fails it.

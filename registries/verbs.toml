@@ -535,6 +535,9 @@ id = "forecast.monitor"
 words = ["forecast", "monitor"]
 milestone = "M0"
 section = "11.3"
+args = ["run"]
+flags = ["--monitor <file>", "--as-known-at <t>"]
+required = ["--monitor"]
 
 [[verb]]
 id = "forecast.register"
@@ -553,6 +556,8 @@ id = "forecast.show"
 words = ["forecast", "show"]
 milestone = "M0"
 section = "11.3"
+args = ["run"]
+flags = ["--forecast <key>", "--as-known-at <t>"]
 
 [[verb]]
 id = "gate.status"

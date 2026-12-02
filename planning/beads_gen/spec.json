@@ -511,7 +511,7 @@
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 8736,
+   "size": 9129,
    "est": 1600
   },
   {
@@ -569,7 +569,7 @@
    "gates": [
     "GATE-DATA-02"
    ],
-   "size": 10788,
+   "size": 11181,
    "est": 1600
   },
   {
@@ -2719,7 +2719,7 @@
    "gates": [
     "GATE-FCST-01"
    ],
-   "size": 10009,
+   "size": 10402,
    "est": 2112
   },
   {

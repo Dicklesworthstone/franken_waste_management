@@ -8,6 +8,7 @@
 //! Every outcome is one `FMT-ENV-1` envelope (ADR-SURF-02 rule 9); its `exit` is the process exit code.
 
 use crate::export::{self, ExportError};
+use crate::forecast::{self, Shown};
 use crate::grammar::{self, Call, Globals, ParseError};
 use crate::units;
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
@@ -15,8 +16,9 @@ use fwaste_core::CoreError;
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::registry::{NextDef, REFUSALS};
 use fwaste_core::time::TxTime;
-use fwaste_ledger::LedgerError;
+use fwaste_ledger::forecast_score::Monitor;
 use fwaste_ledger::journal;
+use fwaste_ledger::{EffectKey, LedgerError};
 use fwaste_verify::VerifyError;
 use fwaste_wire::envelope::{
     Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World, check_as_of,
@@ -26,7 +28,9 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 7] = [
+pub const BUILT: [&str; 9] = [
+    "forecast.monitor",
+    "forecast.show",
     "receipt.export",
     "replay",
     "robot-docs",
@@ -156,6 +160,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "robot-docs.verb.list" => verb_list(&call, &as_of),
         "robot-docs.refusals" => refusals(&call, &as_of),
         "replay" => replay(&call, &globals, &as_of),
+        "forecast.show" => forecast_show(&call, &globals, &as_of),
+        "forecast.monitor" => forecast_monitor(&call, &globals, &as_of),
         "receipt.export" => receipt_export(&call, &as_of),
         "units.convert" => units_convert(&call, &as_of),
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
@@ -250,67 +256,162 @@ fn ledger_failure(verb: &str, as_of: &str, e: LedgerError) -> Envelope {
     }
 }
 
+/// The transaction-time cut of a ledger read: `--as-known-at <t>` (INV-P13), or none for every commit. A ledger read
+/// takes no `--as-of`, so one flag means the cut wherever a ledger is read.
+fn known_at_cut(
+    call: &Call,
+    globals: &Globals,
+    as_of: &str,
+) -> Result<Option<TxTime>, Box<Envelope>> {
+    let id = call.verb.id;
+    if globals.as_of.is_some() {
+        return Err(Box::new(usage(
+            id,
+            as_of,
+            format!(
+                "`{}` cuts transaction time with --as-known-at <t>; it takes no --as-of",
+                grammar::synopsis(call.verb)
+            ),
+            Vec::new(),
+        )));
+    }
+    match call.flag("--as-known-at") {
+        None => Ok(None),
+        Some(t) => TxTime::parse(t).map(Some).map_err(|_| {
+            Box::new(usage(
+                id,
+                as_of,
+                format!("--as-known-at takes an instant written YYYY-MM-DDTHH:MM:SSZ, not {t:?}"),
+                Vec::new(),
+            ))
+        }),
+    }
+}
+
+fn show_action(run: &str) -> NextAction {
+    NextAction::cmd(
+        &["fwaste", "forecast", "show", run],
+        "every forecast the ledger holds, with its resolutions and scores",
+    )
+}
+
+/// `fwaste forecast show <run> [--forecast <key>] [--as-known-at <t>]` ([`forecast::show`]).
+fn forecast_show(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+    let id = call.verb.id;
+    let cut = match known_at_cut(call, globals, as_of) {
+        Ok(c) => c.unwrap_or(forecast::HEAD),
+        Err(env) => return *env,
+    };
+    let only = match call.flag("--forecast").map(EffectKey::parse).transpose() {
+        Ok(k) => k,
+        Err(e) => {
+            return usage(
+                id,
+                as_of,
+                format!("--forecast takes a registration key, <occurrence>:sha256:<hex>: {e}"),
+                vec![show_action(&call.args[0])],
+            );
+        }
+    };
+    match forecast::show(Path::new(&call.args[0]), cut, only.as_ref()) {
+        Err(e) => ledger_failure(id, as_of, e),
+        Ok(Shown::Report(r)) => envelope(id, as_of, ExitCode::Ok, Some(r)),
+        Ok(Shown::NoSuchForecast(k)) => {
+            let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
+            env.next_actions.push(NextAction::cmd(
+                &["fwaste", "forecast", "show", call.args[0].as_str()],
+                &format!("the ledger holds no forecast {k} at this cut; list the ones it holds"),
+            ));
+            env
+        }
+    }
+}
+
+/// `fwaste forecast monitor <run> --monitor <file> [--as-known-at <t>]` ([`forecast::monitor`]).
+fn forecast_monitor(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+    let id = call.verb.id;
+    let cut = match known_at_cut(call, globals, as_of) {
+        Ok(c) => c.unwrap_or(forecast::HEAD),
+        Err(env) => return *env,
+    };
+    let file = call
+        .flag("--monitor")
+        .expect("--monitor is a required flag");
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) => {
+            let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
+            env.next_actions.push(NextAction::human(&format!(
+                "the monitor file {file:?} could not be read ({e}); name a JSON file holding the declared monitor"
+            )));
+            return env;
+        }
+    };
+    let m: Monitor = match serde_json::from_str(&text) {
+        Ok(m) => m,
+        Err(e) => {
+            return usage(
+                id,
+                as_of,
+                format!(
+                    "--monitor {file:?} is not a monitor ({e}); it names model, baseline, vintage, min_pairs and threshold"
+                ),
+                Vec::new(),
+            );
+        }
+    };
+    match forecast::monitor(Path::new(&call.args[0]), cut, &m) {
+        Err(e) => ledger_failure(id, as_of, e),
+        Ok(r) => {
+            let mut env = envelope(id, as_of, ExitCode::Ok, Some(r));
+            env.next_actions.push(show_action(&call.args[0]));
+            env
+        }
+    }
+}
+
 /// `fwaste replay <run> [--as-known-at <t>]`: re-derive every committed root of the ledger at `<run>` and re-hash
 /// every stored payload (INV-LEDGER-2), or, with `--as-known-at`, list what the ledger held at that cut (INV-P13).
 fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
     let id = call.verb.id;
-    if globals.as_of.is_some() {
-        return usage(
-            id,
-            as_of,
-            "replay cuts transaction time with --as-known-at <t>; it takes no --as-of".into(),
-            Vec::new(),
-        );
-    }
+    let cut = match known_at_cut(call, globals, as_of) {
+        Ok(c) => c,
+        Err(env) => return *env,
+    };
     let run = Path::new(&call.args[0]);
-    match call.flag("--as-known-at") {
-        Some(t) => {
-            let cut = match TxTime::parse(t) {
-                Ok(c) => c,
-                Err(_) => {
-                    return usage(
-                        id,
-                        as_of,
-                        format!(
-                            "--as-known-at takes an instant written YYYY-MM-DDTHH:MM:SSZ, not {t:?}"
-                        ),
-                        Vec::new(),
-                    );
-                }
-            };
-            match journal::as_known_at(run, cut) {
-                Err(e) => ledger_failure(id, as_of, e),
-                Ok(k) => {
-                    let records: Vec<Value> = k
-                        .records
-                        .iter()
-                        .map(|(b, root)| {
-                            json!({
-                                "seq": b.seq,
-                                "occurrence": b.occurrence.hex(),
-                                "kind": b.kind,
-                                "world": b.world,
-                                "cell": b.cell,
-                                "valid_start": b.valid_start.to_string(),
-                                "valid_end": b.valid_end.to_string(),
-                                "tx_time": TxTime::from_unix_seconds(b.tx_time).to_rfc3339(),
-                                "root": root.0.to_string(),
-                            })
+    match (cut, call.flag("--as-known-at")) {
+        (Some(cut), Some(t)) => match journal::as_known_at(run, cut) {
+            Err(e) => ledger_failure(id, as_of, e),
+            Ok(k) => {
+                let records: Vec<Value> = k
+                    .records
+                    .iter()
+                    .map(|(b, root)| {
+                        json!({
+                            "seq": b.seq,
+                            "occurrence": b.occurrence.hex(),
+                            "kind": b.kind,
+                            "world": b.world,
+                            "cell": b.cell,
+                            "valid_start": b.valid_start.to_string(),
+                            "valid_end": b.valid_end.to_string(),
+                            "tx_time": TxTime::from_unix_seconds(b.tx_time).to_rfc3339(),
+                            "root": root.0.to_string(),
                         })
-                        .collect();
-                    let result = json!({
-                        "kind": "report",
-                        "run": call.args[0],
-                        "as_known_at": t,
-                        "entries": records.len(),
-                        "head": k.head.0.to_string(),
-                        "records": records,
-                    });
-                    envelope(id, as_of, ExitCode::Ok, Some(result))
-                }
+                    })
+                    .collect();
+                let result = json!({
+                    "kind": "report",
+                    "run": call.args[0],
+                    "as_known_at": t,
+                    "entries": records.len(),
+                    "head": k.head.0.to_string(),
+                    "records": records,
+                });
+                envelope(id, as_of, ExitCode::Ok, Some(result))
             }
-        }
-        None => match journal::replay(run, true) {
+        },
+        _ => match journal::replay(run, true) {
             Err(e) => ledger_failure(id, as_of, e),
             Ok(report) => match report.check() {
                 Err(r) => r.envelope(id, as_of),

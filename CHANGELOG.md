@@ -202,6 +202,44 @@ table, both already built.
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
 
+### The forecast registry from the CLI: `forecast show` and `forecast monitor` (BD-030, BD-016, in progress)
+
+BD-016's registry and scorer were finished and tested in `fwaste-ledger`, but nothing outside the library could read
+them. The module's own header said the `fwaste forecast` verbs were "not here yet". The two read verbs are now built.
+
+**Delivered capability** ([`forecast.rs`](crates/fwaste-cli/src/forecast.rs))
+- **`fwaste forecast show <run> [--forecast <key>] [--as-known-at <t>]`** lists every forecast the ledger at `<run>`
+  held at the cut, or the one named. Each comes with:
+  - its frozen record;
+  - its time witness: strength, sequence, root and transaction time;
+  - its resolutions, each with its exact score;
+  - whether it may back an internal and a public prospective claim. A backtest backs neither (FWASTE-REF-206). A
+    public claim needs an anchor outside the ledger, which no registration has yet (FWASTE-REF-216, OPEN-FCST-1).
+
+  A resolution committed after the cut does not appear (INV-P13). A key the ledger does not hold is missing input
+  (exit 5), with a next action that lists the forecasts it does hold.
+- **`fwaste forecast monitor <run> --monitor <file> [--as-known-at <t>]`** evaluates a declared monitor
+  (ADR-FCST-03): model, baseline, vintage, fewest pairs and threshold. It returns `insufficient`, `within` or
+  `breached`, with the paired mean excess as an exact decimal and what the state does to the model's claims.
+- **One cut flag for ledger reads.** `replay`, `forecast show` and `forecast monitor` share one helper.
+  `--as-known-at <t>` is the cut, and `--as-of` on a ledger read is a usage error that names it.
+- **Plan §11.3** names the verbs' arguments; the beads were regenerated from it. `forecast register` and
+  `forecast score` record effects. They wait for plan-bound commits and mandates (BD-033).
+- **Tests**, all passing remotely: 2 new end-to-end tests over a registry that `fwaste-ledger` writes. It holds a
+  model and its declared baseline for February to April 2027, each resolved at first release, and a labelled
+  backtest.
+  - The scores are checked against hand-computed CRPS values. The model scores 1940, exactly; the baseline scores
+    6.666666666666666667, flagged inexact.
+  - The monitor is checked in all three states. Its mean excess is 1933.333333333333333333 = 5800/3 at 18 places.
+  - Also covered: the cut, the key filter, every refusal and usage path, and the next action, which the test runs.
+
+  Workspace clippy with `-D warnings` is clean, and `cargo test --workspace` passed 248, 0 failed.
+- **Mutation check**, one mutation per run, sources restored byte-identical. Each failed a test:
+  - every audience judged as internal;
+  - `--as-known-at` parsed and then ignored. This also failed replay's test;
+  - an unknown key answered with an empty success;
+  - the monitor judging the head instead of the cut.
+
 ### `fwaste robot-docs`, the index an agent starts from (BD-030, in progress)
 
 BET-5 bets that a fresh agent completes the FL-1 journey from `fwaste robot-docs` alone, and journey J1 begins
