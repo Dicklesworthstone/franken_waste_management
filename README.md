@@ -59,6 +59,11 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   block on a retry. Each receipt carries a commitment to its seed, which the sealer re-derives and checks on
 >   every load (positive replay). From an account that cannot read the store, every read is denied alike and the
 >   sealer refuses with FWASTE-REF-604; `fwaste-sealer witness` is that account's evidence.
+> - **BD-030** (CLI) is in progress. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
+>   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
+>   later milestone is refused with FWASTE-REF-535. Two verbs run: `fwaste robot-docs verb list` and
+>   `fwaste replay <run> [--as-known-at <t>]`. A test parses every `fwaste …` command in the plan, docs and
+>   refusal next actions against the registry, so a synonym fails it.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
 >   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, and placement comparisons that count
 >   each native observation once across all declared sources. Fixed-charge billing screens both discrepancy
@@ -131,9 +136,10 @@ prerequisites.
 
 ```
 AGENTS.md                                            rules and commands for implementation agents
-Cargo.toml, crates/                                  the main Rust workspace: xtask, fwaste-wire, fwaste-core, fwaste-ledger, fwaste-verify (more M0 crates follow)
+Cargo.toml, crates/                                  the main Rust workspace: xtask, fwaste-wire, fwaste-core, fwaste-ledger, fwaste-runtime, fwaste-sealer, fwaste-verify, fwaste-cli
 registries/scope.toml                                crate and dependency allowlist per milestone (GATE-SCOPE-01)
 registries/refusals.toml                             every refusal code, exit and typed next action (generated; BD-014)
+registries/verbs.toml                                every verb, its words, args, flags and milestone; the CLI is generated from it (BD-030)
 tests/e2e/                                           end-to-end scripts; bootstrap.sh writes evidence/bootstrap/BD-xxx/
 evidence/bootstrap/                                  bootstrap closure bundles (ADR-VER-05)
 tools/week1_capture/                                 the BD-000 day-1 capture: inventory, wget --warc, WARC-only report, anchoring

@@ -202,6 +202,96 @@ table, both already built.
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
 
+### The verb registry and the `fwaste` binary (BD-030, in progress)
+
+Until now no agent could type a `fwaste` command: the plan names 218 distinct command strings, and nothing parsed
+them. [`registries/verbs.toml`](registries/verbs.toml) now registers every verb the plan, README, AGENTS.md and
+docs name: 252 verbs, 58 of them at M0. The new crate [`crates/fwaste-cli`](crates/fwaste-cli/src/lib.rs)
+builds the `fwaste` binary from that registry.
+
+**Delivered capability**
+- **One source (ADR-SURF-01).** `xtask::verbs` checks the registry for:
+  - unique ids, with each id equal to its words;
+  - lowercase words;
+  - flags written `--name` or `--name <value>`, with no verb redefining a global flag;
+  - required flags among the verb's own flags;
+  - bare `fwaste` registered as `triage`.
+
+  It then generates [`crates/fwaste-cli/src/verbs.rs`](crates/fwaste-cli/src/verbs.rs), with the milestone
+  `registries/scope.toml` declares. The `verb_registry` test fails while that file differs from the registry, and
+  prints the regenerated file.
+- **The grammar (ADR-SURF-02 rule 1)** in [`grammar.rs`](crates/fwaste-cli/src/grammar.rs):
+  - the longest registered words win (`replay diff`, then `replay <run>`), and bare `fwaste` is triage;
+  - global flags (`--json`, `--plan`, `--as-of`, `--commit`) may stand anywhere;
+  - `--name value` and `--name=value` both work;
+  - an unknown word gets the nearest registered word. The envelope carries the corrected command as a runnable
+    `cmd` next action.
+  - a usage error names the argument or flag to add (rule 3).
+- **Dispatch** in [`run.rs`](crates/fwaste-cli/src/run.rs). Every outcome is one checked `FMT-ENV-1` envelope, and
+  its exit is the process exit.
+  - A verb registered for a later milestone is refused with FWASTE-REF-535. Its next action,
+    `fwaste robot-docs verb list --milestone M0`, runs and exits 0.
+  - A registered verb this build does not implement yet gets exit 2, naming its milestone and plan section.
+  - `--plan` on a read returns its plan (the verb alone, no effects) without running it.
+- **Two verbs run:**
+  - `fwaste robot-docs verb list [--milestone <m>]` lists the verbs registered by a milestone, with each verb's
+    command line, section and whether it is built;
+  - `fwaste replay <run> [--as-known-at <t>]` wires BD-015's replay to the CLI. It re-derives every root of the
+    ledger at `<run>` and re-hashes its payloads; a mismatch is FWASTE-REF-531, exit 8. With `--as-known-at`, it
+    lists the records the ledger held at that cut, and the head after them.
+- **GATE-SURF-01's parse arm** ([`tests/doc_commands.rs`](crates/fwaste-cli/tests/doc_commands.rs)) parses
+  against the registry:
+  - every `fwaste …` command in the plan, README.md, AGENTS.md and docs/, including spans that wrap lines and
+    commands inside fenced blocks;
+  - every refusal next action.
+
+  Synopsis notation (`a|b`, `[optional]`, `<value>`) is read; required inputs are not demanded of prose. Planted
+  synonyms and strays fail.
+- **GATE-SCOPE-01's verb rule is wired.** The real-repository allowlist test now passes the CLI's built verbs as
+  `--exposed-verbs`. Each must be registered at or before the current milestone (FWASTE-REF-535). Until now that
+  rule had no input.
+- `fwaste-core`'s `RefCode` gains FWASTE-REF-535 (exit 2, next action `fwaste robot-docs verb list --milestone
+  <m>`).
+- **Tests**, all passing remotely:
+  - `fwaste-cli`: 2 unit tests, 5 grammar tests, 3 doc-command tests and 6 end-to-end tests of the binary. Each e2e
+    step logs one ADR-VER-04 JSON line;
+  - `xtask`: 3 registry unit tests, and `verb_registry`, which holds the generated table to the registry;
+  - workspace clippy with `-D warnings` and `cargo test --workspace`: 239 tests, 0 failed.
+- **Mutation check**, one mutation per run, sources restored byte-identical. Each failed its own test:
+  - no "did you mean" ever found;
+  - the milestone check skipped;
+  - an unregistered flag accepted by the parse arm;
+  - extra positional arguments accepted by the parse arm;
+  - a replay mismatch reported as success;
+  - `--as-known-at` ignoring its cut;
+  - a verb allowed to redefine a global flag;
+  - REF-535's next action left with its placeholder unbound.
+
+**Fixes (plan amendments, synonyms the parse arm would refuse)**
+- The persona table's `fwaste card` is `fwaste decide card <class>` (the verb id in Appendix H.1).
+- §44's verb list named both bare `fwaste` and `fwaste triage`. Bare `fwaste` is triage (ADR-SURF-03), so
+  `fwaste triage` was removed.
+- REF-252's next action `fwaste source licence <src>` is `fwaste source rights <src>`.
+- REF-257's next action `fwaste source drift show <src>` is `fwaste source drift <src>`, as §36 lists it.
+  `registries/refusals.toml` and `fwaste-core`'s registry table were updated to match.
+- §34's malformed synopsis `fwaste capital tuckin --witness|permit-option|…` is now two strings: the verb list, and
+  `fwaste capital tuckin --witness`.
+- §29's `fwaste incidents recover --plan <id>` gave the global `--plan` flag a value. It is now
+  `fwaste incidents recover <id> --plan`: the recovery plan, without effects.
+
+**Not in this slice; BD-030 stays open:**
+- GATE-SURF-01's schema arm: per-verb JSON schemas, examples and refusal KAs. Triage within 1 s is BD-031.
+- A human rendering on a terminal: output is JSON either way.
+- Worlds, mandates and principals (BD-033): every envelope says `sim` and names no principal.
+- `--as-of` on `replay`: it is refused, pointing at `--as-known-at`. No valid-time cut exists for a run.
+- The other 56 M0 verbs.
+- Registry values that are the bootstrap's guesses, for owners to refine:
+  - **Milestones** come from a rule. A verb takes the earliest bead that names it in its title, deliverable or
+    gates. Failing that, it takes the earliest bead owning the plan section that declares it. Owner filings are
+    excluded, and `job.*` was set to M1 by hand.
+  - **Arguments.** A synopsis's trailing arguments were applied to every alternative it lists, so a few verbs
+    accept more than they will (`school status` takes `<n>`).
+
 ### Later billing postings, global placement components and source-bound execution (BD-064 / BD-070 / BD-136)
 
 The v4 operator sample profile adds an explicit invoice posting window for the

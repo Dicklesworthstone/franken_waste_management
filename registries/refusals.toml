@@ -747,7 +747,7 @@ code = 252
 exit = 7
 part = "IV"
 condition = "T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane"
-next = { kind = "cmd", argv = ["fwaste", "source", "licence", "<src>"], text = "`fwaste source licence <src>`" }
+next = { kind = "cmd", argv = ["fwaste", "source", "rights", "<src>"], text = "`fwaste source rights <src>`" }
 
 [[refusal]]
 code = 253
@@ -782,7 +782,7 @@ code = 257
 exit = 4
 part = "IV"
 condition = "Semantic sentinel failed: unit, key, pagination, control total or code-table change (review A18)"
-next = { kind = "cmd", argv = ["fwaste", "source", "drift", "show", "<src>"], text = "`fwaste source drift show <src>`" }
+next = { kind = "cmd", argv = ["fwaste", "source", "drift", "<src>"], text = "`fwaste source drift <src>`" }
 
 [[refusal]]
 code = 260

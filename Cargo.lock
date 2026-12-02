@@ -557,6 +557,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fwaste-cli"
+version = "0.1.0"
+dependencies = [
+ "fwaste-core",
+ "fwaste-ledger",
+ "fwaste-wire",
+ "serde_json",
+]
+
+[[package]]
 name = "fwaste-core"
 version = "0.1.0"
 dependencies = [
@@ -1810,6 +1820,7 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "fwaste-cli",
  "fwaste-core",
  "fwaste-wire",
  "serde",

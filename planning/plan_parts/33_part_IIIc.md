@@ -704,7 +704,7 @@ pub struct DealCleanRoom { pub enabled: bool /* false by default; OPEN-CAP-1 */,
 | 711 | 7 | Output claims clearance or safe harbour → strip; the flag stays |
 | 184 | 3 | Expansion endowment credited as a decision delta (new; ADJ-28) → score decisions on expansion |
 
-- **Verbs.** `fwaste capital tuckin --witness|permit-option|remedy-branches|rng-breakeven|program|screen`.
+- **Verbs.** `fwaste capital tuckin|permit-option|remedy-branches|rng-breakeven|program|screen`, `fwaste capital tuckin --witness`.
 
 ### 34.4 Gates, OPEN and what it does not claim
 

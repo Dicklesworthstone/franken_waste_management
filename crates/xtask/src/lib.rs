@@ -9,6 +9,8 @@
 //!   (BD-014).
 //! - [`stack_use`]: `check-stack-use`, ADR-SUB-03's six conditions for admitting asupersync (GATE-SUB-ADMIT-01) and
 //!   the one-package-id arm of GATE-SUB-STABLE-01 (BD-017).
+//! - [`verbs`]: the verb registry `registries/verbs.toml`, checked, and the table `fwaste-cli` is generated from
+//!   (BD-030).
 #![forbid(unsafe_code)]
 
 pub mod agents_md;
@@ -16,3 +18,4 @@ pub mod allowlist;
 pub mod envelopes;
 pub mod refusals;
 pub mod stack_use;
+pub mod verbs;

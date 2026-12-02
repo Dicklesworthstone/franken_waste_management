@@ -573,11 +573,18 @@ fn an_invalid_allowlist_is_a_usage_error_and_a_missing_one_is_missing_input() {
 #[test]
 fn the_repository_itself_passes_at_its_milestone() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // The verbs the real CLI exposes, held to registries/verbs.toml at the milestone (FWASTE-REF-535).
+    let exposed = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("exposed-verbs-{}.txt", std::process::id()));
+    std::fs::write(&exposed, fwaste_cli::BUILT.join("\n")).expect("write the exposed verb list");
     let r = run(
         "repository-at-m0",
         &std::fs::canonicalize(root).expect("repo root"),
-        &[],
+        &["--exposed-verbs", &exposed.display().to_string()],
     );
+    let _ = std::fs::remove_file(&exposed);
     r.expect(0, &[]);
     assert_eq!(r.report["milestone"], "M0");
+    assert_eq!(r.report["verbs"]["checked"], true);
+    assert_eq!(r.report["verbs"]["exposed"], fwaste_cli::BUILT.len());
 }

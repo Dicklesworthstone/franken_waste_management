@@ -169,11 +169,11 @@ pub struct Staleness { pub source: SourceId, pub measurand: TwinMeasurand, pub c
 |---|---|---|
 | 231 | 4 | Source past its staleness clock → `fwaste source status <src>` |
 | 250 | 7 | Use not permitted by the dataset release's rights fields, or a derived output dropping its obligations → `fwaste source rights <src> --use <u>` |
-| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source licence <src>` |
+| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source rights <src>` |
 | 253 | 5 | Registered source lacks a CAS mirror snapshot → `fwaste source status <src>` |
 | 255 | 3 | Identity edge certified by a candidate or parcel geometry, or a site-level crosswalk used for unit-level pooling (review A16) → `fwaste twin link review <edge> --relation` |
 | 256 | 5 | Fetch status `FetchFailed`, `IncompleteExport` or `ParserIncompatible` read as absence (review A18) → `fwaste source status <src>` |
-| 257 | 4 | Semantic sentinel failed: unit, key, pagination, control total or code-table change (review A18) → `fwaste source drift show <src>` |
+| 257 | 4 | Semantic sentinel failed: unit, key, pagination, control total or code-table change (review A18) → `fwaste source drift <src>` |
 | 900 | 3 | Identity merge below grade B → `fwaste twin link review <edge>` |
 | 903 | 4 | Coordinate defect (placeholder, sign error such as a BC positive longitude, or > 10 km apart) → `fwaste twin link review <edge>` |
 

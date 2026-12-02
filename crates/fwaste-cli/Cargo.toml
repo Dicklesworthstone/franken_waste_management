@@ -1,0 +1,20 @@
+[package]
+name = "fwaste-cli"
+description = "fwaste, the agent surface: the verb grammar and dispatch generated from registries/verbs.toml (BD-030)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fwaste"
+path = "src/main.rs"
+
+[dependencies]
+fwaste-core = { path = "../fwaste-core" }
+fwaste-ledger = { path = "../fwaste-ledger" }
+fwaste-wire = { path = "../fwaste-wire" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

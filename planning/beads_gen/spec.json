@@ -96,7 +96,7 @@
    "gates": [
     "GATE-TWIN-09"
    ],
-   "size": 18311,
+   "size": 18310,
    "est": 1500
   },
   {
@@ -207,7 +207,7 @@
    "gates": [
     "GATE-DATA-04"
    ],
-   "size": 16135,
+   "size": 16130,
    "est": 1500
   },
   {
@@ -901,7 +901,7 @@
    "gates": [
     "GATE-SURF-01"
    ],
-   "size": 16901,
+   "size": 16884,
    "est": 1800
   },
   {
@@ -929,7 +929,7 @@
    "gates": [
     "GATE-SURF-01"
    ],
-   "size": 13439,
+   "size": 13422,
    "est": 1800
   },
   {
@@ -952,7 +952,7 @@
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 9089,
+   "size": 9072,
    "est": 1800
   },
   {
@@ -3216,7 +3216,7 @@
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 15928,
+   "size": 15911,
    "est": 1800
   },
   {
@@ -3250,7 +3250,7 @@
    "gates": [
     "GATE-AGENT-01"
    ],
-   "size": 17851,
+   "size": 17834,
    "est": 1800
   },
   {
@@ -3277,7 +3277,7 @@
    "gates": [
     "GATE-MCP-01"
    ],
-   "size": 13768,
+   "size": 13751,
    "est": 1800
   },
   {
@@ -3306,7 +3306,7 @@
    "gates": [
     "GATE-AGENT-01"
    ],
-   "size": 16942,
+   "size": 16925,
    "est": 1800
   },
   {
@@ -4303,7 +4303,7 @@
     "GATE-CAP-01",
     "GATE-CAP-02"
    ],
-   "size": 13358,
+   "size": 13383,
    "est": 4800
   },
   {
@@ -4331,7 +4331,7 @@
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 14281,
+   "size": 14264,
    "est": 4800
   },
   {

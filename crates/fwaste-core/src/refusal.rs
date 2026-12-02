@@ -74,6 +74,8 @@ pub enum RefCode {
     Ref532,
     /// Outcome unknown after a lost acknowledgement (ADR-LEDGER-02).
     Ref533,
+    /// A verb registered for a later milestone than this build's (BD-030).
+    Ref535,
     /// A commit's planned digest differs from the current one; here, an `ExpectedState` that is no longer the ledger head.
     Ref539,
     /// An `Estimated` value used where the consumer's ceiling requires a `Known` one (BD-013).
@@ -101,7 +103,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 42] = [
+    pub const ALL: [RefCode; 43] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -132,6 +134,7 @@ impl RefCode {
         RefCode::Ref531,
         RefCode::Ref532,
         RefCode::Ref533,
+        RefCode::Ref535,
         RefCode::Ref539,
         RefCode::Ref201,
         RefCode::Ref210,
@@ -191,6 +194,7 @@ impl RefCode {
             RefCode::Ref531 => 531,
             RefCode::Ref532 => 532,
             RefCode::Ref533 => 533,
+            RefCode::Ref535 => 535,
             RefCode::Ref539 => 539,
             RefCode::Ref201 => 201,
             RefCode::Ref210 => 210,
@@ -243,6 +247,7 @@ impl RefCode {
             RefCode::Ref531 => "FWASTE-REF-531",
             RefCode::Ref532 => "FWASTE-REF-532",
             RefCode::Ref533 => "FWASTE-REF-533",
+            RefCode::Ref535 => "FWASTE-REF-535",
             RefCode::Ref539 => "FWASTE-REF-539",
             RefCode::Ref201 => "FWASTE-REF-201",
             RefCode::Ref210 => "FWASTE-REF-210",
@@ -314,6 +319,7 @@ impl RefCode {
             | RefCode::Ref531
             | RefCode::Ref532
             | RefCode::Ref533
+            | RefCode::Ref535
             | RefCode::Ref539
             // The claim codes (BD-013).
             | RefCode::Ref201

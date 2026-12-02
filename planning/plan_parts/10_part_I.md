@@ -250,7 +250,7 @@ tests it.
 |---|---|---|
 | **Company-running agent** (primary, E002) | Runs a whole `Sim` company for seasons, then shadows a real operator read-only | `fwaste robot-docs`, `fwaste ask`, verbs, `--json` envelopes, MCP (M2) |
 | **Task agent** | Answers one question: quote a special-waste profile, size a fleet, rank three markets | `fwaste ask <template>` (§44) |
-| **Operator GM / division president** | Reads DecisionCards and PlanOfRecord; approves Sim experiments; commissions Shadow studies | `fwaste card`, TUI (M3) |
+| **Operator GM / division president** | Reads DecisionCards and PlanOfRecord; approves Sim experiments; commissions Shadow studies | `fwaste decide card <class>`, TUI (M3) |
 | **Landfill engineer / site manager** | Airspace ledger, AUF identification, cell sequencing, gas and leachate screens | `fwaste airspace`, `fwaste cell`, `fwaste lfg` |
 | **Pricing / commercial desk** | Marginal stop quotes, churn geography, gate rates, special-waste quotes | `fwaste quote`, `fwaste price` |
 | **Municipal finance director (FL-4)** | Rate requirement, determinant forecasts, franchise RFPs, clause options | `fwaste muni` |

@@ -693,7 +693,7 @@ pub struct NextAction { pub kind: NextActionKind, pub argv: Vec<String>, pub why
 | 535 | 2 | Verb not registered for this milestone (new) → `fwaste robot-docs verb list --milestone <m>` |
 
 - **Verbs.** `fwaste`, `fwaste doctor`, `fwaste robot-docs [tour|verb|schema|units|nouns|refusals|study]`,
-  `fwaste ask <class>`, `fwaste triage`.
+  `fwaste ask <class>`.
 
 ### 44.6 Gates, kills, OPEN and what it does not claim
 

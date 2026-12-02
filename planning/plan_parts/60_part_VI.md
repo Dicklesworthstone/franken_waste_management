@@ -461,7 +461,7 @@ Part IV owns what the twin *does* with the data. The source catalog is Appendix 
 |---|---|---|
 | 250 | 7 | Use not permitted by the dataset release's rights fields, or a derived output dropping its obligations → `fwaste source rights <src> --use <u>` |
 | 251 | 3 | Circular validation: same reporter and submission → `fwaste twin bench plan` |
-| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source licence <src>` |
+| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source rights <src>` |
 | 253 | 5 | Registered source lacks a CAS mirror snapshot → `fwaste source status <src>` |
 | 254 | 4 | Export or snapshot quarantined (schema drift or unmapped) → `fwaste field quarantine show` |
 

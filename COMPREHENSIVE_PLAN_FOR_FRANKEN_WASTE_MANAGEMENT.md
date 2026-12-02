@@ -723,7 +723,7 @@ tests it.
 |---|---|---|
 | **Company-running agent** (primary, E002) | Runs a whole `Sim` company for seasons, then shadows a real operator read-only | `fwaste robot-docs`, `fwaste ask`, verbs, `--json` envelopes, MCP (M2) |
 | **Task agent** | Answers one question: quote a special-waste profile, size a fleet, rank three markets | `fwaste ask <template>` (§44) |
-| **Operator GM / division president** | Reads DecisionCards and PlanOfRecord; approves Sim experiments; commissions Shadow studies | `fwaste card`, TUI (M3) |
+| **Operator GM / division president** | Reads DecisionCards and PlanOfRecord; approves Sim experiments; commissions Shadow studies | `fwaste decide card <class>`, TUI (M3) |
 | **Landfill engineer / site manager** | Airspace ledger, AUF identification, cell sequencing, gas and leachate screens | `fwaste airspace`, `fwaste cell`, `fwaste lfg` |
 | **Pricing / commercial desk** | Marginal stop quotes, churn geography, gate rates, special-waste quotes | `fwaste quote`, `fwaste price` |
 | **Municipal finance director (FL-4)** | Rate requirement, determinant forecasts, franchise RFPs, clause options | `fwaste muni` |
@@ -3961,7 +3961,7 @@ pub struct IncidentProcess { pub kind: IncidentKind, pub hazard: SealedHazardRef
 - **Verbs.**
   - `fwaste obligations list|due|evidence|watch --unit <id>`
   - `fwaste incidents drill --kind <k>` (IW-06)
-  - `fwaste incidents recover --plan <id>`: the lexicographic recovery plan for an unavoidable incident
+  - `fwaste incidents recover <id> --plan`: the lexicographic recovery plan for an unavoidable incident
   - `fwaste hca show|simulate`
 
 ### 29.4 Gates, OPEN and what it does not claim
@@ -4688,7 +4688,7 @@ pub struct DealCleanRoom { pub enabled: bool /* false by default; OPEN-CAP-1 */,
 | 711 | 7 | Output claims clearance or safe harbour → strip; the flag stays |
 | 184 | 3 | Expansion endowment credited as a decision delta (new; ADJ-28) → score decisions on expansion |
 
-- **Verbs.** `fwaste capital tuckin --witness|permit-option|remedy-branches|rng-breakeven|program|screen`.
+- **Verbs.** `fwaste capital tuckin|permit-option|remedy-branches|rng-breakeven|program|screen`, `fwaste capital tuckin --witness`.
 
 ### 34.4 Gates, OPEN and what it does not claim
 
@@ -5026,11 +5026,11 @@ pub struct Staleness { pub source: SourceId, pub measurand: TwinMeasurand, pub c
 |---|---|---|
 | 231 | 4 | Source past its staleness clock → `fwaste source status <src>` |
 | 250 | 7 | Use not permitted by the dataset release's rights fields, or a derived output dropping its obligations → `fwaste source rights <src> --use <u>` |
-| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source licence <src>` |
+| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source rights <src>` |
 | 253 | 5 | Registered source lacks a CAS mirror snapshot → `fwaste source status <src>` |
 | 255 | 3 | Identity edge certified by a candidate or parcel geometry, or a site-level crosswalk used for unit-level pooling (review A16) → `fwaste twin link review <edge> --relation` |
 | 256 | 5 | Fetch status `FetchFailed`, `IncompleteExport` or `ParserIncompatible` read as absence (review A18) → `fwaste source status <src>` |
-| 257 | 4 | Semantic sentinel failed: unit, key, pagination, control total or code-table change (review A18) → `fwaste source drift show <src>` |
+| 257 | 4 | Semantic sentinel failed: unit, key, pagination, control total or code-table change (review A18) → `fwaste source drift <src>` |
 | 900 | 3 | Identity merge below grade B → `fwaste twin link review <edge>` |
 | 903 | 4 | Coordinate defect (placeholder, sign error such as a BC positive longitude, or > 10 km apart) → `fwaste twin link review <edge>` |
 
@@ -6330,7 +6330,7 @@ pub struct NextAction { pub kind: NextActionKind, pub argv: Vec<String>, pub why
 | 535 | 2 | Verb not registered for this milestone (new) → `fwaste robot-docs verb list --milestone <m>` |
 
 - **Verbs.** `fwaste`, `fwaste doctor`, `fwaste robot-docs [tour|verb|schema|units|nouns|refusals|study]`,
-  `fwaste ask <class>`, `fwaste triage`.
+  `fwaste ask <class>`.
 
 ### 44.6 Gates, kills, OPEN and what it does not claim
 
@@ -6821,7 +6821,7 @@ Part IV owns what the twin *does* with the data. The source catalog is Appendix 
 |---|---|---|
 | 250 | 7 | Use not permitted by the dataset release's rights fields, or a derived output dropping its obligations → `fwaste source rights <src> --use <u>` |
 | 251 | 3 | Circular validation: same reporter and submission → `fwaste twin bench plan` |
-| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source licence <src>` |
+| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source rights <src>` |
 | 253 | 5 | Registered source lacks a CAS mirror snapshot → `fwaste source status <src>` |
 | 254 | 4 | Export or snapshot quarantined (schema drift or unmapped) → `fwaste field quarantine show` |
 
@@ -9412,12 +9412,12 @@ code is defined. A code used in more than one section carries one meaning.
 | 232 | 4 | Back-cast history (method OTHER) cited as measured → `fwaste claim why <id>` | II |
 | 250 | 7 | Use not permitted by the dataset release's rights fields, or a derived output dropping its obligations → `fwaste source rights <src> --use <u>` | IV |
 | 251 | 3 | Circular validation: same reporter and submission → `fwaste twin bench plan` | IV |
-| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source licence <src>` | IV |
+| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source rights <src>` | IV |
 | 253 | 5 | Registered source lacks a CAS mirror snapshot → `fwaste source status <src>` | IV |
 | 254 | 4 | Export or snapshot quarantined (schema drift or unmapped) → `fwaste field quarantine show` | III |
 | 255 | 3 | Identity edge certified by a candidate or parcel geometry, or a site-level crosswalk used for unit-level pooling (review A16) → `fwaste twin link review <edge> --relation` | IV |
 | 256 | 5 | Fetch status `FetchFailed`, `IncompleteExport` or `ParserIncompatible` read as absence (review A18) → `fwaste source status <src>` | IV |
-| 257 | 4 | Semantic sentinel failed: unit, key, pagination, control total or code-table change (review A18) → `fwaste source drift show <src>` | IV |
+| 257 | 4 | Semantic sentinel failed: unit, key, pagination, control total or code-table change (review A18) → `fwaste source drift <src>` | IV |
 | 260 | 3 | Hist-only cumulative disposal (ADJ-20) → union with annual, deduplicated | IV |
 | 300 | 7 | World disallows the effect (Shadow/Reality actuation) → `fwaste robot-docs verb plan` | III |
 | 301 | 7 | Mandate scope or exposure exceeded → `fwaste mandate show` | V |

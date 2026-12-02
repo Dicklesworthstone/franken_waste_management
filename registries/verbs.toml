@@ -1,0 +1,1657 @@
+# The verb registry (BD-030; plan §44, Appendix H.1). It is the source the CLI's verb table is generated from
+# (ADR-SURF-01); robot-docs, JSON schemas, `fwaste ask` templates and (M2) the MCP tool list come from it too.
+# Edit this file, then run `cargo test -p xtask --test verb_registry`: it prints the regenerated
+# crates/fwaste-cli/src/verbs.rs when the checked-in copy differs.
+#
+# Grammar (ADR-SURF-02): `fwaste <words> [args] [flags]`. `id` is the words joined by dots; bare `fwaste` is
+# `triage` (ADR-SURF-03). `args` are positional, in order. A flag is `--name` (boolean) or `--name <value>`.
+# `required` lists the flags a call must carry. The global flags `--json`, `--plan`, `--as-of <cut>` and
+# `--commit <plan_digest>` belong to every verb and are not listed here.
+#
+# `milestone` is when a verb is registered (FWASTE-REF-535 refuses it earlier); `section` is the plan section
+# that declares it. Both were bootstrapped on 2026-12-01 from every `fwaste ...` string in the plan, README,
+# AGENTS.md and docs/:
+# - args and flags are the union of what those strings show; a synopsis's trailing args apply to each
+#   alternative it lists;
+# - milestone: the earliest bead that names the verb in its title, deliverable or closing gates, or else the
+#   earliest bead whose plan sections include the declaring section (owner filings excluded); `job.*` was set to
+#   M1, the milestone of the first long calls (the gym's requests).
+# Owners refine these here. `fwaste-cli`'s `doc_commands` test holds every `fwaste ...` string in the plan, README,
+# AGENTS.md, docs/ and the refusal registry to this file (GATE-SURF-01 parse arm).
+
+[[verb]]
+id = "accept.screen"
+words = ["accept", "screen"]
+milestone = "M1"
+section = "14.6"
+flags = ["--profile <id>", "--site <id>"]
+
+[[verb]]
+id = "acct.aro-layers"
+words = ["acct", "aro-layers"]
+milestone = "M1"
+section = "28.3"
+
+[[verb]]
+id = "acct.covenant-check"
+words = ["acct", "covenant-check"]
+milestone = "M1"
+section = "33.3"
+
+[[verb]]
+id = "acct.depletion"
+words = ["acct", "depletion"]
+milestone = "M1"
+section = "33.3"
+
+[[verb]]
+id = "acct.post-status"
+words = ["acct", "post-status"]
+milestone = "M2"
+section = "49.5"
+args = ["key"]
+
+[[verb]]
+id = "acct.reconcile-airspace"
+words = ["acct", "reconcile-airspace"]
+milestone = "M1"
+section = "33.3"
+
+[[verb]]
+id = "acct.workpaper"
+words = ["acct", "workpaper"]
+milestone = "M1"
+section = "33.3"
+
+[[verb]]
+id = "admit.explain"
+words = ["admit", "explain"]
+milestone = "M1"
+section = "43.3"
+args = ["req"]
+
+[[verb]]
+id = "airspace.accept-check"
+words = ["airspace", "accept-check"]
+milestone = "M1"
+section = "25.9"
+flags = ["--owner <merchant|integrated|public>", "--site <id>"]
+
+[[verb]]
+id = "airspace.attribute"
+words = ["airspace", "attribute"]
+milestone = "M1"
+section = "25.9"
+flags = ["--stream <s>"]
+
+[[verb]]
+id = "airspace.auf"
+words = ["airspace", "auf"]
+milestone = "M0"
+section = "9.6"
+flags = ["--def <d>", "--zones"]
+
+[[verb]]
+id = "airspace.certificate"
+words = ["airspace", "certificate"]
+milestone = "M1"
+section = "25.9"
+flags = ["--mark <id>"]
+
+[[verb]]
+id = "airspace.expansion-branches"
+words = ["airspace", "expansion-branches"]
+milestone = "M1"
+section = "25.9"
+flags = ["--unit <id>"]
+
+[[verb]]
+id = "airspace.life"
+words = ["airspace", "life"]
+milestone = "M1"
+section = "25.9"
+flags = ["--def <d>", "--zones"]
+
+[[verb]]
+id = "airspace.reconcile"
+words = ["airspace", "reconcile"]
+milestone = "M1"
+section = "25.8"
+flags = ["--def <d>", "--zones"]
+
+[[verb]]
+id = "airspace.regime"
+words = ["airspace", "regime"]
+milestone = "M1"
+section = "25.8"
+flags = ["--owner <merchant|integrated|public>", "--site <id>"]
+
+[[verb]]
+id = "airspace.shadow-price"
+words = ["airspace", "shadow-price"]
+milestone = "M1"
+section = "25.8"
+flags = ["--owner <merchant|integrated|public>", "--site <id>"]
+
+[[verb]]
+id = "airspace.status"
+words = ["airspace", "status"]
+milestone = "M0"
+section = "13.4"
+flags = ["--def <d>", "--zones"]
+
+[[verb]]
+id = "airspace.survey-ingest"
+words = ["airspace", "survey-ingest"]
+milestone = "M1"
+section = "25.8"
+flags = ["--check", "--def <d>", "--zones"]
+
+[[verb]]
+id = "airspace.value"
+words = ["airspace", "value"]
+milestone = "M1"
+section = "25.8"
+flags = ["--continuation", "--finite <dk>"]
+
+[[verb]]
+id = "ask"
+words = ["ask"]
+milestone = "M1"
+section = "35.3"
+args = ["class"]
+
+[[verb]]
+id = "assure.funnel"
+words = ["assure", "funnel"]
+milestone = "M1"
+section = "15.7"
+
+[[verb]]
+id = "assure.holdout"
+words = ["assure", "holdout"]
+milestone = "M1"
+section = "15.7"
+
+[[verb]]
+id = "assure.match"
+words = ["assure", "match"]
+milestone = "M1"
+section = "15.7"
+
+[[verb]]
+id = "assure.scan"
+words = ["assure", "scan"]
+milestone = "M1"
+section = "15.7"
+flags = ["--since <since>"]
+
+[[verb]]
+id = "capital.permit-option"
+words = ["capital", "permit-option"]
+milestone = "M3"
+section = "34.3"
+
+[[verb]]
+id = "capital.program"
+words = ["capital", "program"]
+milestone = "M3"
+section = "34.3"
+
+[[verb]]
+id = "capital.remedy-branches"
+words = ["capital", "remedy-branches"]
+milestone = "M3"
+section = "34.3"
+
+[[verb]]
+id = "capital.rng-breakeven"
+words = ["capital", "rng-breakeven"]
+milestone = "M3"
+section = "34.3"
+
+[[verb]]
+id = "capital.screen"
+words = ["capital", "screen"]
+milestone = "M3"
+section = "34.3"
+
+[[verb]]
+id = "capital.tuckin"
+words = ["capital", "tuckin"]
+milestone = "M3"
+section = "34.3"
+flags = ["--witness"]
+
+[[verb]]
+id = "cell.build-plan"
+words = ["cell", "build-plan"]
+milestone = "M1"
+section = "24.5"
+flags = ["--unit <id>"]
+
+[[verb]]
+id = "cell.sequence"
+words = ["cell", "sequence"]
+milestone = "M1"
+section = "24.5"
+flags = ["--unit <id>"]
+
+[[verb]]
+id = "cell.timing"
+words = ["cell", "timing"]
+milestone = "M1"
+section = "24.5"
+flags = ["--unit <id>"]
+
+[[verb]]
+id = "charter.show"
+words = ["charter", "show"]
+milestone = "M1"
+section = "35.3"
+
+[[verb]]
+id = "claim.diff"
+words = ["claim", "diff"]
+milestone = "M0"
+section = "8.6"
+args = ["a", "b"]
+
+[[verb]]
+id = "claim.fuse"
+words = ["claim", "fuse"]
+milestone = "M0"
+section = "8.6"
+flags = ["--rule <r>"]
+
+[[verb]]
+id = "claim.lineage"
+words = ["claim", "lineage"]
+milestone = "M0"
+section = "8.6"
+args = ["id"]
+
+[[verb]]
+id = "claim.show"
+words = ["claim", "show"]
+milestone = "M0"
+section = "8.6"
+args = ["id"]
+
+[[verb]]
+id = "claim.why"
+words = ["claim", "why"]
+milestone = "M0"
+section = "8.6"
+args = ["id"]
+
+[[verb]]
+id = "close.quantities"
+words = ["close", "quantities"]
+milestone = "M2"
+section = "60.4"
+
+[[verb]]
+id = "closure.cap-sequence"
+words = ["closure", "cap-sequence"]
+milestone = "M1"
+section = "28.3"
+flags = ["--reconcile"]
+
+[[verb]]
+id = "closure.fa-check"
+words = ["closure", "fa-check"]
+milestone = "M1"
+section = "28.3"
+flags = ["--reconcile"]
+
+[[verb]]
+id = "closure.liabilities"
+words = ["closure", "liabilities"]
+milestone = "M1"
+section = "28.3"
+flags = ["--reconcile"]
+
+[[verb]]
+id = "closure.plan"
+words = ["closure", "plan"]
+milestone = "M1"
+section = "28.3"
+flags = ["--reconcile"]
+
+[[verb]]
+id = "closure.tail"
+words = ["closure", "tail"]
+milestone = "M1"
+section = "28.3"
+flags = ["--reconcile"]
+
+[[verb]]
+id = "cnd.balance"
+words = ["cnd", "balance"]
+milestone = "M2"
+section = "23.3"
+
+[[verb]]
+id = "cnd.recycle"
+words = ["cnd", "recycle"]
+milestone = "M2"
+section = "23.3"
+
+[[verb]]
+id = "company.summary"
+words = ["company", "summary"]
+milestone = "M1"
+section = "4.2"
+
+[[verb]]
+id = "container.inventory"
+words = ["container", "inventory"]
+milestone = "M1"
+section = "16.4"
+
+[[verb]]
+id = "container.show"
+words = ["container", "show"]
+milestone = "M1"
+section = "16.4"
+
+[[verb]]
+id = "container.turns"
+words = ["container", "turns"]
+milestone = "M1"
+section = "16.4"
+
+[[verb]]
+id = "contract.show"
+words = ["contract", "show"]
+milestone = "M1"
+section = "15.7"
+flags = ["--agreement <id>", "--years <n>"]
+
+[[verb]]
+id = "contract.simulate"
+words = ["contract", "simulate"]
+milestone = "M1"
+section = "15.7"
+flags = ["--agreement <id>", "--years <n>"]
+
+[[verb]]
+id = "covenant.clock"
+words = ["covenant", "clock"]
+milestone = "M1"
+section = "35.3"
+
+[[verb]]
+id = "cover.compare"
+words = ["cover", "compare"]
+milestone = "M1"
+section = "24.5"
+flags = ["--leachate", "--unit <id>"]
+
+[[verb]]
+id = "cover.plan"
+words = ["cover", "plan"]
+milestone = "M1"
+section = "24.5"
+flags = ["--unit <id>"]
+
+[[verb]]
+id = "cust.profit"
+words = ["cust", "profit"]
+milestone = "M1"
+section = "15.7"
+flags = ["--account <tok>"]
+
+[[verb]]
+id = "decide.card"
+words = ["decide", "card"]
+milestone = "M1"
+section = "35.3"
+args = ["class"]
+
+[[verb]]
+id = "decide.frontier"
+words = ["decide", "frontier"]
+milestone = "M2"
+section = "60.4"
+flags = ["--verify"]
+
+[[verb]]
+id = "desk.list"
+words = ["desk", "list"]
+milestone = "M1"
+section = "35.3"
+
+[[verb]]
+id = "disposal.internalize"
+words = ["disposal", "internalize"]
+milestone = "M1"
+section = "30.6"
+flags = ["--bank"]
+
+[[verb]]
+id = "doctor"
+words = ["doctor"]
+milestone = "M0"
+section = "44.5"
+
+[[verb]]
+id = "effect.status"
+words = ["effect", "status"]
+milestone = "M0"
+section = "13.4"
+args = ["key"]
+
+[[verb]]
+id = "evidence.price"
+words = ["evidence", "price"]
+milestone = "M1"
+section = "35.3"
+flags = ["--card <id>", "--netevsi"]
+
+[[verb]]
+id = "face.plan"
+words = ["face", "plan"]
+milestone = "M1"
+section = "24.5"
+flags = ["--day <d>", "--unit <id>"]
+
+[[verb]]
+id = "field.connector.grant"
+words = ["field", "connector", "grant"]
+milestone = "M1"
+section = "32.3"
+
+[[verb]]
+id = "field.connector.revoke"
+words = ["field", "connector", "revoke"]
+milestone = "M1"
+section = "32.3"
+
+[[verb]]
+id = "field.connector.status"
+words = ["field", "connector", "status"]
+milestone = "M1"
+section = "32.3"
+
+[[verb]]
+id = "field.quarantine.map"
+words = ["field", "quarantine", "map"]
+milestone = "M1"
+section = "32.3"
+
+[[verb]]
+id = "field.quarantine.show"
+words = ["field", "quarantine", "show"]
+milestone = "M1"
+section = "32.3"
+
+[[verb]]
+id = "field.study.register"
+words = ["field", "study", "register"]
+milestone = "M3"
+section = "58.9"
+
+[[verb]]
+id = "fleet.condition"
+words = ["fleet", "condition"]
+milestone = "M1"
+section = "18.5"
+
+[[verb]]
+id = "fleet.pm-plan"
+words = ["fleet", "pm-plan"]
+milestone = "M1"
+section = "18.5"
+
+[[verb]]
+id = "fleet.replace"
+words = ["fleet", "replace"]
+milestone = "M1"
+section = "18.5"
+
+[[verb]]
+id = "fleet.size"
+words = ["fleet", "size"]
+milestone = "M1"
+section = "18.5"
+
+[[verb]]
+id = "fleet.tco"
+words = ["fleet", "tco"]
+milestone = "M1"
+section = "18.5"
+
+[[verb]]
+id = "forecast.leaderboard"
+words = ["forecast", "leaderboard"]
+milestone = "M0"
+section = "11.3"
+flags = ["--model <id>"]
+
+[[verb]]
+id = "forecast.monitor"
+words = ["forecast", "monitor"]
+milestone = "M0"
+section = "11.3"
+
+[[verb]]
+id = "forecast.register"
+words = ["forecast", "register"]
+milestone = "M0"
+section = "11.3"
+
+[[verb]]
+id = "forecast.score"
+words = ["forecast", "score"]
+milestone = "M0"
+section = "11.3"
+
+[[verb]]
+id = "forecast.show"
+words = ["forecast", "show"]
+milestone = "M0"
+section = "11.3"
+
+[[verb]]
+id = "gate.status"
+words = ["gate", "status"]
+milestone = "M0"
+section = "50.4"
+flags = ["--milestone <m>"]
+
+[[verb]]
+id = "geo.snapshot.list"
+words = ["geo", "snapshot", "list"]
+milestone = "M0"
+section = "10.5"
+
+[[verb]]
+id = "geo.snapshot.show"
+words = ["geo", "snapshot", "show"]
+milestone = "M0"
+section = "10.5"
+
+[[verb]]
+id = "geo.time"
+words = ["geo", "time"]
+milestone = "M0"
+section = "10.5"
+flags = ["--from <cell>", "--to <node>"]
+
+[[verb]]
+id = "gym.baselines"
+words = ["gym", "baselines"]
+milestone = "M1"
+section = "42.9"
+
+[[verb]]
+id = "gym.compile-family"
+words = ["gym", "compile-family"]
+milestone = "M2"
+section = "58.10"
+
+[[verb]]
+id = "gym.error-bound"
+words = ["gym", "error-bound"]
+milestone = "M1"
+section = "42.9"
+args = ["req"]
+
+[[verb]]
+id = "gym.exploits"
+words = ["gym", "exploits"]
+milestone = "M1"
+section = "42.9"
+
+[[verb]]
+id = "gym.oracle"
+words = ["gym", "oracle"]
+milestone = "M1"
+section = "42.9"
+
+[[verb]]
+id = "gym.power"
+words = ["gym", "power"]
+milestone = "M1"
+section = "42.9"
+args = ["req"]
+
+[[verb]]
+id = "gym.receipt.status"
+words = ["gym", "receipt", "status"]
+milestone = "M1"
+section = "Appendix I"
+args = ["req"]
+
+[[verb]]
+id = "gym.release"
+words = ["gym", "release"]
+milestone = "M1"
+section = "42.9"
+
+[[verb]]
+id = "gym.request"
+words = ["gym", "request"]
+milestone = "M1"
+section = "42.9"
+flags = ["--baseline-slate <baseline-slate>", "--policy <hash>", "--template"]
+
+[[verb]]
+id = "gym.season.show"
+words = ["gym", "season", "show"]
+milestone = "M1"
+section = "42.9"
+
+[[verb]]
+id = "hca.show"
+words = ["hca", "show"]
+milestone = "M1"
+section = "29.3"
+
+[[verb]]
+id = "hca.simulate"
+words = ["hca", "simulate"]
+milestone = "M1"
+section = "29.3"
+
+[[verb]]
+id = "impact"
+words = ["impact"]
+milestone = "M2"
+section = "60.1"
+args = ["evidence-id"]
+flags = ["--full"]
+
+[[verb]]
+id = "incidents.drill"
+words = ["incidents", "drill"]
+milestone = "M1"
+section = "29.3"
+flags = ["--kind <k>"]
+
+[[verb]]
+id = "incidents.recover"
+words = ["incidents", "recover"]
+milestone = "M1"
+section = "29.3"
+args = ["id"]
+
+[[verb]]
+id = "job.status"
+words = ["job", "status"]
+milestone = "M1"
+section = "44.3"
+args = ["id"]
+
+[[verb]]
+id = "job.wait"
+words = ["job", "wait"]
+milestone = "M1"
+section = "44.3"
+args = ["id"]
+
+[[verb]]
+id = "labor.check"
+words = ["labor", "check"]
+milestone = "M1"
+section = "19.5"
+
+[[verb]]
+id = "labor.exposure"
+words = ["labor", "exposure"]
+milestone = "M1"
+section = "19.5"
+
+[[verb]]
+id = "labor.rules"
+words = ["labor", "rules"]
+milestone = "M1"
+section = "19.5"
+
+[[verb]]
+id = "labor.tokens"
+words = ["labor", "tokens"]
+milestone = "M1"
+section = "19.5"
+
+[[verb]]
+id = "landfill.equipment.replace"
+words = ["landfill", "equipment", "replace"]
+milestone = "M1"
+section = "24.5"
+
+[[verb]]
+id = "leachate.balance"
+words = ["leachate", "balance"]
+milestone = "M1"
+section = "27.3"
+
+[[verb]]
+id = "leachate.haul-plan"
+words = ["leachate", "haul-plan"]
+milestone = "M1"
+section = "27.3"
+
+[[verb]]
+id = "leachate.head"
+words = ["leachate", "head"]
+milestone = "M1"
+section = "27.3"
+
+[[verb]]
+id = "leachate.outlets"
+words = ["leachate", "outlets"]
+milestone = "M1"
+section = "27.3"
+
+[[verb]]
+id = "lfg.attributes"
+words = ["lfg", "attributes"]
+milestone = "M1"
+section = "26.5"
+flags = ["--site <id>"]
+
+[[verb]]
+id = "lfg.authority"
+words = ["lfg", "authority"]
+milestone = "M1"
+section = "26.5"
+flags = ["--purpose"]
+
+[[verb]]
+id = "lfg.calibrate"
+words = ["lfg", "calibrate"]
+milestone = "M1"
+section = "26.5"
+
+[[verb]]
+id = "lfg.carbon-close"
+words = ["lfg", "carbon-close"]
+milestone = "M1"
+section = "26.5"
+
+[[verb]]
+id = "lfg.collection"
+words = ["lfg", "collection"]
+milestone = "M1"
+section = "26.5"
+
+[[verb]]
+id = "lfg.forecast"
+words = ["lfg", "forecast"]
+milestone = "M1"
+section = "26.5"
+
+[[verb]]
+id = "lfg.observe"
+words = ["lfg", "observe"]
+milestone = "M1"
+section = "26.5"
+flags = ["--operator <op>"]
+
+[[verb]]
+id = "lfg.size"
+words = ["lfg", "size"]
+milestone = "M1"
+section = "26.5"
+flags = ["--options <a,b>", "--stage"]
+
+[[verb]]
+id = "lift.ledger"
+words = ["lift", "ledger"]
+milestone = "M1"
+section = "15.7"
+flags = ["--company <id>"]
+
+[[verb]]
+id = "mandate.grant"
+words = ["mandate", "grant"]
+milestone = "M1"
+section = "43.3"
+
+[[verb]]
+id = "mandate.revoke"
+words = ["mandate", "revoke"]
+milestone = "M1"
+section = "43.3"
+
+[[verb]]
+id = "mandate.show"
+words = ["mandate", "show"]
+milestone = "M1"
+section = "43.3"
+
+[[verb]]
+id = "market.catchment.flows"
+words = ["market", "catchment", "flows"]
+milestone = "M1"
+section = "39.3"
+
+[[verb]]
+id = "market.catchment.headroom"
+words = ["market", "catchment", "headroom"]
+milestone = "M1"
+section = "39.3"
+
+[[verb]]
+id = "market.catchment.show"
+words = ["market", "catchment", "show"]
+milestone = "M0"
+section = "10.5"
+args = ["node"]
+flags = ["--paths"]
+
+[[verb]]
+id = "market.hhi"
+words = ["market", "hhi"]
+milestone = "M1"
+section = "30.6"
+
+[[verb]]
+id = "market.legal"
+words = ["market", "legal"]
+milestone = "M1"
+section = "39.3"
+flags = ["--decree <id>"]
+
+[[verb]]
+id = "market.limit-price"
+words = ["market", "limit-price"]
+milestone = "M1"
+section = "30.6"
+
+[[verb]]
+id = "market.paths"
+words = ["market", "paths"]
+milestone = "M0"
+section = "10.5"
+flags = ["--origin <cell>"]
+
+[[verb]]
+id = "market.rival-rule-lint"
+words = ["market", "rival-rule-lint"]
+milestone = "M1"
+section = "30.6"
+
+[[verb]]
+id = "measure.plan"
+words = ["measure", "plan"]
+milestone = "M2"
+section = "58.3"
+
+[[verb]]
+id = "mrf.audit"
+words = ["mrf", "audit"]
+milestone = "M1"
+section = "21.4"
+
+[[verb]]
+id = "mrf.balance"
+words = ["mrf", "balance"]
+milestone = "M1"
+section = "21.4"
+
+[[verb]]
+id = "mrf.bales"
+words = ["mrf", "bales"]
+milestone = "M1"
+section = "21.4"
+
+[[verb]]
+id = "mrf.contract"
+words = ["mrf", "contract"]
+milestone = "M1"
+section = "21.4"
+
+[[verb]]
+id = "mrf.evaluate-unit"
+words = ["mrf", "evaluate-unit"]
+milestone = "M1"
+section = "21.4"
+
+[[verb]]
+id = "muni.bid-npv"
+words = ["muni", "bid-npv"]
+milestone = "M1"
+section = "31.3"
+
+[[verb]]
+id = "muni.determinants"
+words = ["muni", "determinants"]
+milestone = "M1"
+section = "31.3"
+
+[[verb]]
+id = "muni.options"
+words = ["muni", "options"]
+milestone = "M1"
+section = "31.3"
+
+[[verb]]
+id = "muni.rate-case"
+words = ["muni", "rate-case"]
+milestone = "M1"
+section = "31.3"
+
+[[verb]]
+id = "muni.rates"
+words = ["muni", "rates"]
+milestone = "M1"
+section = "4.4"
+flags = ["--system <system>", "--years <years>"]
+
+[[verb]]
+id = "muni.reserve-check"
+words = ["muni", "reserve-check"]
+milestone = "M1"
+section = "31.3"
+
+[[verb]]
+id = "obligations.due"
+words = ["obligations", "due"]
+milestone = "M1"
+section = "29.3"
+flags = ["--unit <id>"]
+
+[[verb]]
+id = "obligations.evidence"
+words = ["obligations", "evidence"]
+milestone = "M1"
+section = "29.3"
+flags = ["--unit <id>"]
+
+[[verb]]
+id = "obligations.list"
+words = ["obligations", "list"]
+milestone = "M1"
+section = "29.3"
+flags = ["--unit <id>"]
+
+[[verb]]
+id = "obligations.watch"
+words = ["obligations", "watch"]
+milestone = "M1"
+section = "29.3"
+flags = ["--unit <id>"]
+
+[[verb]]
+id = "org.ad"
+words = ["org", "ad"]
+milestone = "M2"
+section = "23.3"
+
+[[verb]]
+id = "org.compost"
+words = ["org", "compost"]
+milestone = "M2"
+section = "23.3"
+
+[[verb]]
+id = "org.divert"
+words = ["org", "divert"]
+milestone = "M2"
+section = "23.3"
+
+[[verb]]
+id = "owner.show"
+words = ["owner", "show"]
+milestone = "M0"
+section = "36.5"
+args = ["entity"]
+
+[[verb]]
+id = "parcel.balance"
+words = ["parcel", "balance"]
+milestone = "M1"
+section = "14.6"
+flags = ["--residuals", "--support <s>"]
+
+[[verb]]
+id = "parcel.show"
+words = ["parcel", "show"]
+milestone = "M1"
+section = "14.7"
+flags = ["--residuals", "--support <s>"]
+
+[[verb]]
+id = "parcel.trace"
+words = ["parcel", "trace"]
+milestone = "M1"
+section = "14.7"
+flags = ["--residuals", "--support <s>"]
+
+[[verb]]
+id = "physics.compare"
+words = ["physics", "compare"]
+milestone = "M1"
+section = "26.5"
+
+[[verb]]
+id = "physics.promote"
+words = ["physics", "promote"]
+milestone = "M1"
+section = "26.5"
+
+[[verb]]
+id = "physics.tiers"
+words = ["physics", "tiers"]
+milestone = "M1"
+section = "26.5"
+
+[[verb]]
+id = "plan.bundle"
+words = ["plan", "bundle"]
+milestone = "M2"
+section = "58.1"
+
+[[verb]]
+id = "plan.diff"
+words = ["plan", "diff"]
+milestone = "M1"
+section = "35.3"
+
+[[verb]]
+id = "plan.propose"
+words = ["plan", "propose"]
+milestone = "M1"
+section = "35.3"
+
+[[verb]]
+id = "plan.reverse"
+words = ["plan", "reverse"]
+milestone = "M1"
+section = "35.3"
+
+[[verb]]
+id = "plan.show"
+words = ["plan", "show"]
+milestone = "M1"
+section = "35.3"
+
+[[verb]]
+id = "plan.stress"
+words = ["plan", "stress"]
+milestone = "M3"
+section = "58.2"
+flags = ["--reverse"]
+
+[[verb]]
+id = "policy.diff"
+words = ["policy", "diff"]
+milestone = "M1"
+section = "42.9"
+args = ["baseline", "mine"]
+
+[[verb]]
+id = "policy.freeze"
+words = ["policy", "freeze"]
+milestone = "M1"
+section = "42.9"
+flags = ["--check", "--name <name>"]
+
+[[verb]]
+id = "price.churn-sim"
+words = ["price", "churn-sim"]
+milestone = "M1"
+section = "30.6"
+
+[[verb]]
+id = "price.decompose"
+words = ["price", "decompose"]
+milestone = "M1"
+section = "30.6"
+
+[[verb]]
+id = "price.escalator-basis"
+words = ["price", "escalator-basis"]
+milestone = "M1"
+section = "30.6"
+
+[[verb]]
+id = "price.plan"
+words = ["price", "plan"]
+milestone = "M1"
+section = "4.2"
+flags = ["--baseline <baseline>", "--segment <segment>"]
+
+[[verb]]
+id = "quarantine.release"
+words = ["quarantine", "release"]
+milestone = "M1"
+section = "43.3"
+flags = ["--rerun <id>"]
+
+[[verb]]
+id = "quarantine.show"
+words = ["quarantine", "show"]
+milestone = "M1"
+section = "43.3"
+flags = ["--rerun <id>"]
+
+[[verb]]
+id = "quote.special"
+words = ["quote", "special"]
+milestone = "M1"
+section = "4.3"
+flags = ["--profile <profile>", "--site <site>"]
+
+[[verb]]
+id = "receipt.export"
+words = ["receipt", "export"]
+milestone = "M0"
+section = "13.4"
+args = ["run"]
+
+[[verb]]
+id = "recover.pathways"
+words = ["recover", "pathways"]
+milestone = "M4"
+section = "58.5"
+args = ["lot"]
+
+[[verb]]
+id = "remote.difference"
+words = ["remote", "difference"]
+milestone = "M2"
+section = "38.3"
+flags = ["--site <id>"]
+
+[[verb]]
+id = "remote.epochs"
+words = ["remote", "epochs"]
+milestone = "M2"
+section = "38.3"
+flags = ["--site <id>"]
+
+[[verb]]
+id = "remote.footprint"
+words = ["remote", "footprint"]
+milestone = "M2"
+section = "38.3"
+flags = ["--site <id>"]
+
+[[verb]]
+id = "remote.plumes"
+words = ["remote", "plumes"]
+milestone = "M2"
+section = "38.3"
+flags = ["--site <id>"]
+
+[[verb]]
+id = "replay"
+words = ["replay"]
+milestone = "M0"
+section = "13.4"
+args = ["run"]
+flags = ["--as-known-at <t>"]
+
+[[verb]]
+id = "replay.diff"
+words = ["replay", "diff"]
+milestone = "M0"
+section = "13.4"
+
+[[verb]]
+id = "robot-docs"
+words = ["robot-docs"]
+milestone = "M0"
+section = "44.5"
+
+[[verb]]
+id = "robot-docs.gym.seal"
+words = ["robot-docs", "gym", "seal"]
+milestone = "M1"
+section = "42.9"
+
+[[verb]]
+id = "robot-docs.nouns"
+words = ["robot-docs", "nouns"]
+milestone = "M0"
+section = "44.5"
+
+[[verb]]
+id = "robot-docs.refusals"
+words = ["robot-docs", "refusals"]
+milestone = "M0"
+section = "44.5"
+
+[[verb]]
+id = "robot-docs.schema"
+words = ["robot-docs", "schema"]
+milestone = "M0"
+section = "44.5"
+
+[[verb]]
+id = "robot-docs.study"
+words = ["robot-docs", "study"]
+milestone = "M0"
+section = "44.5"
+
+[[verb]]
+id = "robot-docs.tour"
+words = ["robot-docs", "tour"]
+milestone = "M0"
+section = "44.5"
+
+[[verb]]
+id = "robot-docs.units"
+words = ["robot-docs", "units"]
+milestone = "M0"
+section = "9.6"
+
+[[verb]]
+id = "robot-docs.verb.list"
+words = ["robot-docs", "verb", "list"]
+milestone = "M0"
+section = "44.5"
+flags = ["--milestone <m>"]
+
+[[verb]]
+id = "robot-docs.verb.plan"
+words = ["robot-docs", "verb", "plan"]
+milestone = "M1"
+section = "35.3"
+
+[[verb]]
+id = "route.boundary"
+words = ["route", "boundary"]
+milestone = "M1"
+section = "17.7"
+flags = ["--route-day <id>"]
+
+[[verb]]
+id = "route.payload"
+words = ["route", "payload"]
+milestone = "M1"
+section = "17.7"
+flags = ["--stream <s>", "--vehicle <id>"]
+
+[[verb]]
+id = "route.quote-stop"
+words = ["route", "quote-stop"]
+milestone = "M1"
+section = "17.6"
+flags = ["--account <tok>", "--stop <loc>"]
+
+[[verb]]
+id = "route.rebalance"
+words = ["route", "rebalance"]
+milestone = "M1"
+section = "17.7"
+flags = ["--territory <id>"]
+
+[[verb]]
+id = "route.remove"
+words = ["route", "remove"]
+milestone = "M1"
+section = "17.7"
+flags = ["--candidate <rd>"]
+
+[[verb]]
+id = "route.remove-check"
+words = ["route", "remove-check"]
+milestone = "M1"
+section = "16.4"
+flags = ["--day <d>", "--route <id>", "--witness"]
+
+[[verb]]
+id = "school.level"
+words = ["school", "level"]
+milestone = "M1"
+section = "42.9"
+args = ["n"]
+
+[[verb]]
+id = "school.status"
+words = ["school", "status"]
+milestone = "M1"
+section = "42.7"
+args = ["n"]
+
+[[verb]]
+id = "scope.show"
+words = ["scope", "show"]
+milestone = "M1"
+section = "Appendix I"
+
+[[verb]]
+id = "scrap.links"
+words = ["scrap", "links"]
+milestone = "M2"
+section = "22.3"
+
+[[verb]]
+id = "scrap.lots"
+words = ["scrap", "lots"]
+milestone = "M2"
+section = "22.3"
+
+[[verb]]
+id = "scrap.segregate"
+words = ["scrap", "segregate"]
+milestone = "M2"
+section = "22.3"
+
+[[verb]]
+id = "scrap.settle"
+words = ["scrap", "settle"]
+milestone = "M2"
+section = "22.3"
+
+[[verb]]
+id = "service.redesign"
+words = ["service", "redesign"]
+milestone = "M1"
+section = "16.4"
+flags = ["--account <tok>"]
+
+[[verb]]
+id = "set.show"
+words = ["set", "show"]
+milestone = "M0"
+section = "8.6"
+args = ["id"]
+flags = ["--members"]
+
+[[verb]]
+id = "shadow.drift"
+words = ["shadow", "drift"]
+milestone = "M1"
+section = "32.3"
+
+[[verb]]
+id = "shadow.study.plan"
+words = ["shadow", "study", "plan"]
+milestone = "M1"
+section = "32.3"
+
+[[verb]]
+id = "shadow.study.register"
+words = ["shadow", "study", "register"]
+milestone = "M1"
+section = "32.3"
+
+[[verb]]
+id = "shadow.ticket-month"
+words = ["shadow", "ticket-month"]
+milestone = "M1"
+section = "32.3"
+flags = ["--map <toml>", "--tickets <csv>"]
+
+[[verb]]
+id = "site.search"
+words = ["site", "search"]
+milestone = "M0"
+section = "36.5"
+flags = ["--id", "--name", "--near"]
+
+[[verb]]
+id = "site.show"
+words = ["site", "show"]
+milestone = "M0"
+section = "37.5"
+args = ["id"]
+flags = ["--country <country>", "--members", "--set"]
+
+[[verb]]
+id = "source.drift"
+words = ["source", "drift"]
+milestone = "M0"
+section = "36.5"
+args = ["src"]
+
+[[verb]]
+id = "source.rights"
+words = ["source", "rights"]
+milestone = "M0"
+section = "36.5"
+args = ["src"]
+flags = ["--use <u>"]
+
+[[verb]]
+id = "source.sentinel"
+words = ["source", "sentinel"]
+milestone = "M0"
+section = "48.3"
+
+[[verb]]
+id = "source.snapshots"
+words = ["source", "snapshots"]
+milestone = "M0"
+section = "36.5"
+args = ["src"]
+
+[[verb]]
+id = "source.status"
+words = ["source", "status"]
+milestone = "M0"
+section = "36.5"
+args = ["src"]
+
+[[verb]]
+id = "stream.profile.show"
+words = ["stream", "profile", "show"]
+milestone = "M1"
+section = "Appendix I"
+args = ["id"]
+
+[[verb]]
+id = "tax.cash"
+words = ["tax", "cash"]
+milestone = "M1"
+section = "33.3"
+flags = ["--site <id>"]
+
+[[verb]]
+id = "ticket.audit"
+words = ["ticket", "audit"]
+milestone = "M1"
+section = "14.7"
+flags = ["--site <id>", "--window <w>"]
+
+[[verb]]
+id = "triage"
+words = []
+milestone = "M0"
+section = "44.5"
+
+[[verb]]
+id = "twin.bench"
+words = ["twin", "bench"]
+milestone = "M0"
+section = "37.5"
+flags = ["--province <p>"]
+
+[[verb]]
+id = "twin.bench.plan"
+words = ["twin", "bench", "plan"]
+milestone = "M0"
+section = "37.5"
+
+[[verb]]
+id = "twin.card.export"
+words = ["twin", "card", "export"]
+milestone = "M0"
+section = "37.5"
+
+[[verb]]
+id = "twin.conflict.show"
+words = ["twin", "conflict", "show"]
+milestone = "M0"
+section = "37.5"
+args = ["id"]
+
+[[verb]]
+id = "twin.contradictions"
+words = ["twin", "contradictions"]
+milestone = "M0"
+section = "37.5"
+flags = ["--market <market>"]
+
+[[verb]]
+id = "twin.forecast.register"
+words = ["twin", "forecast", "register"]
+milestone = "M0"
+section = "37.5"
+
+[[verb]]
+id = "twin.link.review"
+words = ["twin", "link", "review"]
+milestone = "M0"
+section = "36.5"
+args = ["edge"]
+flags = ["--relation"]
+
+[[verb]]
+id = "twin.link.stats"
+words = ["twin", "link", "stats"]
+milestone = "M0"
+section = "36.5"
+
+[[verb]]
+id = "twin.market"
+words = ["twin", "market"]
+milestone = "M1"
+section = "39.3"
+flags = ["--region <id>"]
+
+[[verb]]
+id = "twin.overlay.show"
+words = ["twin", "overlay", "show"]
+milestone = "M1"
+section = "41.3"
+
+[[verb]]
+id = "twin.resilience"
+words = ["twin", "resilience"]
+milestone = "M3"
+section = "58.4"
+args = ["region"]
+flags = ["--deliverability"]
+
+[[verb]]
+id = "twin.tasks"
+words = ["twin", "tasks"]
+milestone = "M0"
+section = "37.5"
+flags = ["--market <id>"]
+
+[[verb]]
+id = "units.convert"
+words = ["units", "convert"]
+milestone = "M0"
+section = "9.6"
+flags = ["--density <claim>", "--from <q>", "--to <basis>"]
+
+[[verb]]
+id = "wall.check"
+words = ["wall", "check"]
+milestone = "M1"
+section = "30.6"
+
+[[verb]]
+id = "wall.provenance"
+words = ["wall", "provenance"]
+milestone = "M1"
+section = "30.6"
+
+[[verb]]
+id = "wall.tenant-diversity"
+words = ["wall", "tenant-diversity"]
+milestone = "M1"
+section = "30.6"
+
+[[verb]]
+id = "wastedb.bundle.check"
+words = ["wastedb", "bundle", "check"]
+milestone = "M0"
+section = "47.6"
+
+[[verb]]
+id = "wastedb.links"
+words = ["wastedb", "links"]
+milestone = "M0"
+section = "47.6"
+
+[[verb]]
+id = "wastedb.pack"
+words = ["wastedb", "pack"]
+milestone = "M0"
+section = "47.6"
+
+[[verb]]
+id = "wastedb.parity"
+words = ["wastedb", "parity"]
+milestone = "M0"
+section = "47.6"
+
+[[verb]]
+id = "wastedb.query"
+words = ["wastedb", "query"]
+milestone = "M0"
+section = "47.6"
+flags = ["--closure"]
+
+[[verb]]
+id = "wastedb.sidecar-share"
+words = ["wastedb", "sidecar-share"]
+milestone = "M0"
+section = "47.6"
+
+[[verb]]
+id = "wastedb.upstream-diff"
+words = ["wastedb", "upstream-diff"]
+milestone = "M0"
+section = "47.6"
+
+[[verb]]
+id = "world.analog"
+words = ["world", "analog"]
+milestone = "M1"
+section = "41.3"
+flags = ["--market-class <c>"]
+
+[[verb]]
+id = "world.list"
+words = ["world", "list"]
+milestone = "M1"
+section = "42.9"
+
+[[verb]]
+id = "world.open"
+words = ["world", "open"]
+milestone = "M1"
+section = "42.9"
+flags = ["--flagship <flagship>", "--seed-block <seed-block>"]
+
+[[verb]]
+id = "xfer.breakeven"
+words = ["xfer", "breakeven"]
+milestone = "M1"
+section = "20.4"
+
+[[verb]]
+id = "xfer.queue"
+words = ["xfer", "queue"]
+milestone = "M1"
+section = "20.4"
+
+[[verb]]
+id = "xfer.rail"
+words = ["xfer", "rail"]
+milestone = "M1"
+section = "20.4"
+
+[[verb]]
+id = "xfer.slots"
+words = ["xfer", "slots"]
+milestone = "M1"
+section = "20.4"
+
+[[verb]]
+id = "xfer.trailers"
+words = ["xfer", "trailers"]
+milestone = "M1"
+section = "20.4"

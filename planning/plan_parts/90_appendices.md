@@ -822,12 +822,12 @@ code is defined. A code used in more than one section carries one meaning.
 | 232 | 4 | Back-cast history (method OTHER) cited as measured → `fwaste claim why <id>` | II |
 | 250 | 7 | Use not permitted by the dataset release's rights fields, or a derived output dropping its obligations → `fwaste source rights <src> --use <u>` | IV |
 | 251 | 3 | Circular validation: same reporter and submission → `fwaste twin bench plan` | IV |
-| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source licence <src>` | IV |
+| 252 | 7 | T3 isolated copy (e.g. RY2024 FOIA) requested in a T1 lane → `fwaste source rights <src>` | IV |
 | 253 | 5 | Registered source lacks a CAS mirror snapshot → `fwaste source status <src>` | IV |
 | 254 | 4 | Export or snapshot quarantined (schema drift or unmapped) → `fwaste field quarantine show` | III |
 | 255 | 3 | Identity edge certified by a candidate or parcel geometry, or a site-level crosswalk used for unit-level pooling (review A16) → `fwaste twin link review <edge> --relation` | IV |
 | 256 | 5 | Fetch status `FetchFailed`, `IncompleteExport` or `ParserIncompatible` read as absence (review A18) → `fwaste source status <src>` | IV |
-| 257 | 4 | Semantic sentinel failed: unit, key, pagination, control total or code-table change (review A18) → `fwaste source drift show <src>` | IV |
+| 257 | 4 | Semantic sentinel failed: unit, key, pagination, control total or code-table change (review A18) → `fwaste source drift <src>` | IV |
 | 260 | 3 | Hist-only cumulative disposal (ADJ-20) → union with annual, deduplicated | IV |
 | 300 | 7 | World disallows the effect (Shadow/Reality actuation) → `fwaste robot-docs verb plan` | III |
 | 301 | 7 | Mandate scope or exposure exceeded → `fwaste mandate show` | V |

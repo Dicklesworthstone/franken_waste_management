@@ -987,7 +987,7 @@ pub struct IncidentProcess { pub kind: IncidentKind, pub hazard: SealedHazardRef
 - **Verbs.**
   - `fwaste obligations list|due|evidence|watch --unit <id>`
   - `fwaste incidents drill --kind <k>` (IW-06)
-  - `fwaste incidents recover --plan <id>`: the lexicographic recovery plan for an unavoidable incident
+  - `fwaste incidents recover <id> --plan`: the lexicographic recovery plan for an unavoidable incident
   - `fwaste hca show|simulate`
 
 ### 29.4 Gates, OPEN and what it does not claim

@@ -14,6 +14,7 @@ sha2.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+fwaste-cli = { path = "../fwaste-cli" }
 fwaste-core = { path = "../fwaste-core" }
 
 [lints]
