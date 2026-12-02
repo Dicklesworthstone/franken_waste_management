@@ -202,6 +202,32 @@ table, both already built.
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
 
+### `fwaste robot-docs`, the index an agent starts from (BD-030, in progress)
+
+BET-5 bets that a fresh agent completes the FL-1 journey from `fwaste robot-docs` alone, and journey J1 begins
+with it. Until now that command answered "not implemented".
+
+**Delivered capability**
+- **`fwaste robot-docs`** returns:
+  - the four worlds, with `sim` the only one this build runs in;
+  - the grammar and the four global flags;
+  - the verbs registered by this build's milestone: their count, how many are built, and their groups by first
+    word;
+  - every `robot-docs` topic, with whether it is built;
+  - the refusal count.
+
+  Its next actions point at `robot-docs verb list`, `robot-docs refusals` and `robot-docs units`, and the test
+  runs each one. Everything is read from the registries.
+- **Tests**, all passing remotely: 1 new end-to-end test, which makes 13. It checks the worlds, the verb counts
+  against the registry, the groups summing to the total, each topic's built flag, the refusal count, and runs
+  every pointer. Workspace clippy with `-D warnings` is clean, and `cargo test --workspace` passed 246, 0 failed.
+- **Mutation check**, one mutation per run, sources restored byte-identical. Each failed the new test:
+  - every world claimed to run in this build;
+  - the topic list cut to the index itself.
+
+**Not in this slice:** the legible nouns of §44.4. Each is meant to be defined with units, support and the verbs
+that act on it, and no registry holds that yet. `robot-docs nouns` stays unbuilt rather than guessing.
+
 ### Exact unit conversion from the CLI, as checked claims (BD-030, in progress)
 
 `fwaste-core`'s units module had the exact identities (KA-WST-01) and the basis refusals, but no command reached

@@ -26,9 +26,10 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 6] = [
+pub const BUILT: [&str; 7] = [
     "receipt.export",
     "replay",
+    "robot-docs",
     "robot-docs.refusals",
     "robot-docs.units",
     "robot-docs.verb.list",
@@ -151,6 +152,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         return envelope(verb.id, &as_of, ExitCode::Ok, Some(plan));
     }
     match verb.id {
+        "robot-docs" => robot_docs_index(&call, &as_of),
         "robot-docs.verb.list" => verb_list(&call, &as_of),
         "robot-docs.refusals" => refusals(&call, &as_of),
         "replay" => replay(&call, &globals, &as_of),
@@ -425,4 +427,78 @@ fn units_convert(call: &Call, as_of: &str) -> Envelope {
             )],
         ),
     }
+}
+
+/// The worlds a run can be in (§12). This build runs only `Sim`: every envelope it prints says so.
+const WORLDS: [World; 4] = [World::Sim, World::Replay, World::Shadow, World::Reality];
+
+/// `fwaste robot-docs`: where an agent starts (BET-5). The worlds, the grammar, the verbs registered by this build's
+/// milestone grouped by their first word, every `robot-docs` topic and whether this build has it, and the refusal
+/// count. Everything is read from the registries; nothing here is maintained by hand.
+fn robot_docs_index(call: &Call, as_of: &str) -> Envelope {
+    let limit = grammar::milestone_rank(MILESTONE).expect("the build milestone is registered");
+    let here: Vec<&VerbDef> = VERBS
+        .iter()
+        .filter(|v| grammar::milestone_rank(v.milestone).is_some_and(|r| r <= limit))
+        .collect();
+    let worlds: Vec<Value> = WORLDS
+        .iter()
+        .map(|w| json!({"world": w, "in_this_build": *w == World::Sim}))
+        .collect();
+    let mut groups: std::collections::BTreeMap<&str, (usize, usize)> =
+        std::collections::BTreeMap::new();
+    for v in &here {
+        let g = groups
+            .entry(v.words.first().copied().unwrap_or("fwaste"))
+            .or_default();
+        g.0 += 1;
+        if BUILT.contains(&v.id) {
+            g.1 += 1;
+        }
+    }
+    let groups: Vec<Value> = groups
+        .into_iter()
+        .map(|(g, (registered, built))| json!({"group": g, "registered": registered, "built": built}))
+        .collect();
+    let topics: Vec<Value> = here
+        .iter()
+        .filter(|v| v.words.first() == Some(&"robot-docs"))
+        .map(|v| verb_json(v))
+        .collect();
+    let globals: Vec<String> = grammar::GLOBAL_FLAGS
+        .iter()
+        .map(|(name, valued)| match (*name, *valued) {
+            ("--as-of", true) => "--as-of <cut>".to_string(),
+            ("--commit", true) => "--commit <plan_digest>".to_string(),
+            (n, true) => format!("{n} <value>"),
+            (n, false) => n.to_string(),
+        })
+        .collect();
+    let result = json!({
+        "kind": "report",
+        "build_milestone": MILESTONE,
+        "worlds": worlds,
+        "grammar": "fwaste <words> [args] [flags]; bare `fwaste` is triage",
+        "global_flags": globals,
+        "verbs": {
+            "registered": here.len(),
+            "built": here.iter().filter(|v| BUILT.contains(&v.id)).count(),
+            "groups": groups,
+        },
+        "topics": topics,
+        "refusals": {"registered": REFUSALS.len()},
+    });
+    let mut env = envelope(call.verb.id, as_of, ExitCode::Ok, Some(result));
+    env.next_actions.push(list_action(
+        "every verb registered by this build's milestone, and which are built",
+    ));
+    env.next_actions.push(NextAction::cmd(
+        &["fwaste", "robot-docs", "refusals"],
+        "every refusal code, its exit and its next action",
+    ));
+    env.next_actions.push(NextAction::cmd(
+        &["fwaste", "robot-docs", "units"],
+        "the units, qualifiers and examples quantities are written with",
+    ));
+    env
 }

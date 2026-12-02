@@ -710,3 +710,67 @@ fn the_units_page_lists_what_the_parsers_accept_and_its_examples_run() {
         assert_eq!(exit, 0, "{argv:?}: {}", why(&env));
     }
 }
+
+#[test]
+fn the_robot_docs_index_is_where_an_agent_starts_and_every_pointer_runs() {
+    let (exit, env) = fwaste("robot-docs", &["robot-docs"]);
+    assert_eq!(exit, 0, "{}", why(&env));
+    let r = env.result.clone().unwrap();
+    let worlds: Vec<(String, bool)> = r["worlds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            (
+                w["world"].as_str().unwrap().to_string(),
+                w["in_this_build"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        worlds,
+        [
+            ("sim".to_string(), true),
+            ("replay".to_string(), false),
+            ("shadow".to_string(), false),
+            ("reality".to_string(), false)
+        ]
+    );
+    // M0 is the first milestone, so "registered by this build's milestone" is the M0 verbs.
+    let here: Vec<_> = VERBS.iter().filter(|v| v.milestone == MILESTONE).collect();
+    assert_eq!(r["verbs"]["registered"].as_u64(), Some(here.len() as u64));
+    assert_eq!(
+        r["verbs"]["built"].as_u64(),
+        Some(fwaste_cli::BUILT.len() as u64)
+    );
+    let groups = r["verbs"]["groups"].as_array().unwrap();
+    let total: u64 = groups
+        .iter()
+        .map(|g| g["registered"].as_u64().unwrap())
+        .sum();
+    assert_eq!(total, here.len() as u64);
+    // Every robot-docs topic at this milestone, in id order, each saying whether it is built.
+    let topics: Vec<(&str, bool)> = r["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["id"].as_str().unwrap(), t["built"].as_bool().unwrap()))
+        .collect();
+    let want: Vec<(&str, bool)> = here
+        .iter()
+        .filter(|v| v.words.first() == Some(&"robot-docs"))
+        .map(|v| (v.id, fwaste_cli::BUILT.contains(&v.id)))
+        .collect();
+    assert_eq!(topics, want);
+    assert_eq!(
+        r["refusals"]["registered"].as_u64(),
+        Some(fwaste_core::registry::REFUSALS.len() as u64)
+    );
+    // Every pointer the index gives runs.
+    let next = cmd_argvs(&env);
+    assert_eq!(next.len(), 3);
+    for (i, argv) in next.iter().enumerate() {
+        let (exit, env) = fwaste(&format!("robot-docs-next-{i}"), &argv_of(argv));
+        assert_eq!(exit, 0, "{argv:?}: {}", why(&env));
+    }
+}
