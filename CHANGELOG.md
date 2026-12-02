@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed) and `fwaste-verify`, the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, and the operator-sample preflight tools |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify` and `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, and the operator-sample preflight tools |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -847,10 +847,48 @@ franken_accounting, and the workspace with its first checks.
   - **Not in this slice; BD-017 stays open:**
     - a normal command reaching the runtime (BD-030);
     - one durable event through retry, and exact retry after a lost acknowledgement, both driven through the
-      runtime;
+      runtime (landed in slice 2, below);
     - the `LabRuntime` determinism protocol;
     - the stack-use conditions that read recorded runs;
     - closure, which waits on BD-028, BD-021, BD-023 and BD-022.
+
+- **BD-017 slice 2: exactly-once admission driven through the runtime.**
+  [`Runtime::admit`](crates/fwaste-runtime/src/admit.rs) submits one ledger `Intent`, whose occurrence id is minted
+  once before the first attempt, until the ledger returns a receipt or a final error. This covers ADR-SUB-03's
+  conditions "exactly one durable event through retry" and "exact retry after a lost acknowledgement that followed
+  a commit" (ADR-LEDGER-02).
+  - **Retry classes:**
+    - `NotCommitted` (nothing reached the journal): the same writer resubmits.
+    - A crash, a poisoned writer, or FWASTE-REF-533 (the commit may or may not be durable): the writer is
+      dropped and reopened, which recovers the journal, and the same intent is resubmitted. The ledger's identity
+      rule returns a durable commit as its own receipt and commits a lost one now.
+    - Anything else, such as a refusal by rule, a malformed intent, a hold or the ledger's own I/O: final, never
+      retried.
+  - Between attempts the runtime waits on its own timer and honours cancellation. When the attempts run out, the
+    outcome is unknown (`AdmitError::Exhausted`, exit 9), and `journal::status` answers it.
+  - A `LedgerSession` opens writers lazily through a caller's closure and counts them, so a test can arm a fault on
+    each writer the session opens.
+  - **Tests**, [`tests/admit.rs`](crates/fwaste-runtime/tests/admit.rs), 5 tests, each reading the journal back:
+    - a lost acknowledgement after commit, retried to the receipt `journal::status` reports, with one record;
+    - each of the ledger's 13 failpoints (the 9 crash boundaries, disk full, rename, payload sync, commit sync)
+      ending in exactly one durable event. The three definite failures keep their writer; the other ten replace
+      it;
+    - three successive writers failing (a torn commit, a crash before commit, a lost acknowledgement) and one
+      event, after three waits on the runtime's timer;
+    - a reused id with a changed payload (FWASTE-REF-532) and a malformed intent, each tried once;
+    - attempts running out as an unknown outcome that `status` then resolves to the committed receipt.
+
+    The full remote gate passed: workspace clippy, and `cargo test --workspace` with 219 tests passed and 0
+    failed. That gate ran on the tree that also carried BD-020's first slice, committed next.
+  - **Mutation check**, one mutation per run, sources restored byte-identical. Each failed its own test:
+    - FWASTE-REF-533 treated as final: the commit-sync-failure case fails;
+    - a lost writer kept, not reopened: four of the five tests fail;
+    - no wait between attempts: the timer assertion fails;
+    - refusals retried: the refusal test fails;
+    - a definite pre-commit failure reopening the writer: the per-fault writer-count assertion fails. That
+      assertion was tightened before the mutation runs, because the first version accepted either behaviour.
+  - `cargo xtask check-stack-use` still reports conditions 3 and 5 as `unproven`. They pass only from a recorded
+    run (BD-028), and the details now name the tests that would produce one.
 
 - **Test scratch directories are removed when dropped (AGENTS.md).** The ledger, verifier and forecast-registry
   suites created a fresh directory under `CARGO_TARGET_TMPDIR` for every case and never removed it. On a worker

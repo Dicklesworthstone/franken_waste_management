@@ -584,6 +584,9 @@ name = "fwaste-runtime"
 version = "0.1.0"
 dependencies = [
  "asupersync",
+ "fwaste-core",
+ "fwaste-ledger",
+ "fwaste-wire",
 ]
 
 [[package]]

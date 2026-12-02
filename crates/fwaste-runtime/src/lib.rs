@@ -8,8 +8,10 @@
 //!   group is killed and the child reaped before the call returns; on Linux the returned [`Outcome`] says whether
 //!   any member of the group was still present.
 //!
-//! Not here yet (BD-017 stays open): a normal `fwaste` command that reaches this crate (the CLI is BD-030), exactly
-//! one durable event through retry and exact retry after a lost acknowledgement driven through the runtime, and the
+//! - [`Runtime::admit`] ([`admit`]) submits one ledger intent exactly once, resubmitting through crashes, lost
+//!   acknowledgements and unknown commit outcomes on the runtime's timer.
+//!
+//! Not here yet (BD-017 stays open): a normal `fwaste` command that reaches this crate (the CLI is BD-030) and the
 //! `LabRuntime` determinism protocol. `cargo xtask check-stack-use` reports each condition.
 
 use asupersync::cx::Cx;
@@ -19,6 +21,9 @@ use asupersync::time::{sleep_cx, timeout};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+pub mod admit;
+pub use admit::{AdmitError, Admitted, Attempt, LedgerSession, Retry};
 
 /// How long a timed-out child's process group is watched for after the kill, on Linux.
 pub const REAP_WATCH: Duration = Duration::from_secs(5);

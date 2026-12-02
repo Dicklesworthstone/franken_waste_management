@@ -11,5 +11,11 @@ publish.workspace = true
 # `nightly-outcome-try`, and the main closure builds on stable (GATE-SUB-STABLE-01).
 asupersync = { version = "=0.7.0", default-features = false, features = ["slim-runtime-profile", "process"] }
 
+fwaste-core = { path = "../fwaste-core" }
+fwaste-ledger = { path = "../fwaste-ledger" }
+
+[dev-dependencies]
+fwaste-wire = { path = "../fwaste-wire" }
+
 [lints]
 workspace = true

@@ -48,7 +48,9 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   GATE-CLAIM-01's check: no bare numbers, and basis, evidence class and knowledge state on every claim.
 > - **BD-017** (runtime) is in progress. `fwaste-runtime` is the only crate that links asupersync (`=0.7.0`, slim
 >   stable profile). It runs pinned binaries out of process in their own process group, with a cleared
->   environment and a native deadline. At the deadline the whole group is killed and reaped.
+>   environment and a native deadline. At the deadline the whole group is killed and reaped. `Runtime::admit`
+>   submits a ledger intent exactly once: through crashes, lost acknowledgements and unknown commit outcomes it
+>   reopens the writer and resubmits on the runtime's timer, and it never retries a refusal.
 >   `cargo xtask check-stack-use` reports ADR-SUB-03's six admission conditions; it does not admit asupersync
 >   yet. No command reaches the runtime until the CLI (BD-030), and four conditions need recorded runs
 >   (BD-028).

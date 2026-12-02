@@ -292,7 +292,7 @@ pub fn check(root: &Path) -> Result<Report, String> {
     for (id, needs) in [
         (
             "one-durable-event-through-retry",
-            "a recorded run admitting one effect through the runtime with retries",
+            "a recorded run of fwaste-runtime's admission tests (tests/admit.rs)",
         ),
         (
             "native-timeout-and-reap",
@@ -300,7 +300,7 @@ pub fn check(root: &Path) -> Result<Report, String> {
         ),
         (
             "exact-retry-after-lost-ack",
-            "a recorded run of a lost acknowledgement after commit, retried through the runtime",
+            "a recorded run of fwaste-runtime's lost-acknowledgement test (tests/admit.rs)",
         ),
         (
             "lab-determinism",
