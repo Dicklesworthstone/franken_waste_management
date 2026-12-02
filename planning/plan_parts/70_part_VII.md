@@ -42,7 +42,8 @@ Lessons L5, L8, L13 and L22 bind here (§7).
 
 - **ADR-VER-02 (amended after review A14). Gate records come only from the independent runner, and are checked
   offline.**
-  - `fwaste-gaterun`, an independently controlled runner registered in dsr, builds a clean checkout at a pinned
+  - `fwaste-gaterun`, an independently controlled runner registered in dsr (a binary of the `xtask` package, §46.2;
+    its independence is the account and key it runs under, not the package), builds a clean checkout at a pinned
     digest, runs only registered gate commands and emits an authenticated `GateRecord` bound to checkout,
     toolchain, dependency closure, input manifests, command id, exit status and full log.
   - `fwaste-verify` is a std-only offline checker with no network, subprocess or source checkout. It validates

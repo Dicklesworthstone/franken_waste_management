@@ -1,12 +1,14 @@
 [package]
 name = "xtask"
-description = "FrankenWaste workspace tasks: milestone allowlists (BD-010), the AGENTS.md command check (BD-010a), later registry generation and gate records"
+description = "FrankenWaste workspace tasks: milestone allowlists (BD-010), the AGENTS.md command check (BD-010a), registry generation, and the gate runner fwaste-gaterun (BD-028)"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+ed25519-dalek.workspace = true
+fwaste-verify = { path = "../fwaste-verify" }
 fwaste-wire = { path = "../fwaste-wire" }
 serde.workspace = true
 serde_json.workspace = true

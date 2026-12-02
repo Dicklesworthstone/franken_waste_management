@@ -322,7 +322,7 @@
    "gates": [
     "GATE-SCOPE-01"
    ],
-   "size": 14039,
+   "size": 14088,
    "est": 1600
   },
   {
@@ -624,7 +624,7 @@
    "gates": [
     "GATE-VERIFY-01"
    ],
-   "size": 22375,
+   "size": 22492,
    "est": 1477
   },
   {
@@ -653,7 +653,7 @@
    "gates": [
     "GATE-VERIFY-01"
    ],
-   "size": 22689,
+   "size": 22806,
    "est": 1477
   },
   {
@@ -712,7 +712,7 @@
    "gates": [
     "GATE-VERIFY-02"
    ],
-   "size": 9751,
+   "size": 9868,
    "est": 1477
   },
   {
@@ -791,7 +791,7 @@
    "gates": [
     "GATE-SCOPE-02"
    ],
-   "size": 9565,
+   "size": 9614,
    "est": 1477
   },
   {
@@ -2691,7 +2691,7 @@
    "gates": [
     "GATE-SCOPE-03"
    ],
-   "size": 15895,
+   "size": 16012,
    "est": 2112
   },
   {

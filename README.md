@@ -31,8 +31,8 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >
 >   GATE-LEDGER-01's Rust and JavaScript legs pass, including a 10⁶-entry journal that replays bitwise. Its verifier
 >   leg now passes through `fwaste-verify`. The MCP leg waits for BD-030, and `fwaste-gaterun` reruns the gate once
->   BD-028 and BD-021 close.
-> - **BD-021** (`fwaste-verify`) is in progress. `fwaste-verify bundle <dir>` checks a bundle offline without
+>   BD-028 closes.
+> - **BD-021** (`fwaste-verify`) is closed on its bootstrap bundle. `fwaste-verify bundle <dir>` checks a bundle offline without
 >   linking the ledger: the `MANIFEST.sha256`, hostile paths and links, the journal chain, CAS payloads, expiries
 >   and receipts. It prints an `FMT-ENV-1` envelope and refuses with REF-530 or REF-531. The committed bootstrap
 >   bundles verify with it. `fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file>` checks a
@@ -40,7 +40,14 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   another checkout, a command in the record, stale authorization and self-signed evidence are each refused
 >   (REF-536). Bundles may also carry monthly folds, their census manifests and inclusion proofs. A proof shows
 >   inclusion only, and a fold is complete only if its census agrees (REF-509). `fwaste-verify census <manifest>`
->   checks one fold on its own. The runner that writes records is BD-028.
+>   checks one fold on its own.
+> - **BD-028** (`fwaste-gaterun`, a binary of the `xtask` package) is in progress. `fwaste-gaterun init --runner <id>`
+>   creates a private runner home (0700) holding an Ed25519 key (0600) and the registered commands; `key` prints the
+>   trust-file row. `fwaste-gaterun gate <id>` clones the repository at a pinned commit into a fresh checkout, so
+>   uncommitted edits never reach it. It runs only the command the home registers for that gate, with a timeout. It
+>   then signs a `GateRecord` over the result, log digest, `Cargo.lock` digest and `rustc --version`, and
+>   `fwaste-verify record` accepts that record. Not yet: `ka run`, `e2e`, `monitor`, input manifests, and
+>   registration in dsr.
 > - **BD-016** (forecast registry) is in progress. Forecasts are registered as ledger effects before they
 >   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later

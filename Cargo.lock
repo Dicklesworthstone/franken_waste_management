@@ -1823,8 +1823,10 @@ dependencies = [
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "ed25519-dalek",
  "fwaste-cli",
  "fwaste-core",
+ "fwaste-verify",
  "fwaste-wire",
  "serde",
  "serde_json",

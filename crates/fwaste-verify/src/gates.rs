@@ -100,7 +100,8 @@ pub fn is_command_id(s: &str) -> bool {
     kind_ok && arg_ok && s.len() <= 128
 }
 
-fn is_runner_id(s: &str) -> bool {
+/// A runner id: 1–64 of lowercase letters, digits, `.`, `_` and `-`, starting with a letter or digit.
+pub fn is_runner_id(s: &str) -> bool {
     (1..=64).contains(&s.len())
         && s.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
         && s.bytes().all(|b| {

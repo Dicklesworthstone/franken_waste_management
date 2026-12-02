@@ -4,6 +4,8 @@
 //!   (ADR-SCOPE-02, ADR-SCOPE-04, ADR-SUB-01..05; GATE-SCOPE-01; BD-010).
 //! - [`agents_md`]: `check-agents-md`, every command `AGENTS.md` and `README.md` tell an agent to run runs green on
 //!   a clean checkout (BD-010a).
+//! - [`gaterun`]: the gate runner `fwaste-gaterun`: registered commands only, clean checkouts at a pinned commit,
+//!   signed `GateRecord`s that `fwaste-verify record` checks (ADR-VER-02; BD-028).
 //! - [`envelopes`]: `check-envelopes`, GATE-CLAIM-01's schema check over envelope files (BD-013).
 //! - [`refusals`]: the refusal registry generated from the plan's Appendix I, and GATE-CORE-02's static conditions
 //!   (BD-014).
@@ -16,6 +18,7 @@
 pub mod agents_md;
 pub mod allowlist;
 pub mod envelopes;
+pub mod gaterun;
 pub mod refusals;
 pub mod stack_use;
 pub mod verbs;

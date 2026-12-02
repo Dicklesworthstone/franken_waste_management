@@ -202,6 +202,68 @@ table, both already built.
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
 
+### The gate runner: `fwaste-gaterun gate` signs what `fwaste-verify record` checks (BD-028, in progress)
+
+ADR-VER-02 lets a gate PASS count only when an independent runner produced it: on a clean checkout at a pinned
+commit, running a command the runner itself registers, and signed so that `fwaste-verify` can check it offline.
+BD-021 built the checking half. This slice adds the writing half, so the bootstrap closures can now be rerun as signed
+`GateRecord`s instead of self-run bundles.
+
+**Delivered capability** ([`gaterun.rs`](crates/xtask/src/gaterun.rs), binary
+[`fwaste-gaterun`](crates/xtask/src/bin/fwaste-gaterun.rs))
+- **A private runner home.** `fwaste-gaterun init --runner <id> --home <dir>` creates the home with mode 0700 and
+  an Ed25519 seed from the operating system (`key`, mode 0600). An existing key is never replaced. The home also
+  holds the runner id and `commands.json` (`fwaste.gaterun_commands.v1`), which maps each gate to its argv, class,
+  rung, milestone and timeout. A home or key readable by any other account is refused. `fwaste-gaterun key` prints
+  the public key and the trust-file row for the operator to add.
+- **`fwaste-gaterun gate <id> [--repo] [--commit] [--out]`:**
+  - clones the repository with `--no-hardlinks --no-checkout` into a fresh directory under the home;
+  - checks out the pinned commit (default `HEAD`) detached, so uncommitted edits never reach the run;
+  - runs the registered argv only, never a command from the checkout, and kills it at its timeout;
+  - writes the full output as `log` and a signed `record.json` with all 14 body fields (`closure` is the
+    `Cargo.lock` digest, `toolchain` is `rustc --version`);
+  - removes the scratch checkout.
+
+  It exits 0 on pass, 4 on fail (the record is still written and signed), 2 for usage and 5 for missing input,
+  each with one `FMT-ENV-1` envelope. `fwaste-gaterun gate <id>` is REF-536's registered next action, which is now
+  runnable.
+- **Where it lives.** A binary of the `xtask` package, not an eighth M0 crate. The §46.2 atlas already gives `xtask`
+  "gate records", and GATE-SCOPE-01's cap of 7 main crates at M0 stays as written. The plan's ADR-VER-02 and atlas
+  row now say so, and `scope.toml` lets `xtask` use `ed25519-dalek`. `fwaste_verify::gates::is_runner_id` is now
+  public, so both halves use one definition of a runner id.
+- **Tests** (`crates/xtask/tests/gaterun.rs`, 11). Each builds a real git repository and a real runner home under
+  `CARGO_TARGET_TMPDIR` and runs real child processes. They cover:
+  - a passing gate whose record `fwaste-verify` accepts, and a failing one that verifies but does not count;
+  - an uncommitted file that would have made the gate pass, which never reaches the checkout;
+  - a changed log, or a record checked against another commit, which no longer verifies;
+  - a command stopped at its timeout;
+  - unregistered gates, unknown and symbolic commits, a record never written over;
+  - group-readable homes and keys refused, and a key never replaced;
+  - eleven malformed registrations;
+  - the binary end to end, with `fwaste_verify::cli` accepting what it signed.
+- **Generator fix** (f20b1cd). `gen.py` chose a bead's "Section purpose" among tied sections in set order, which
+  varies with `PYTHONHASHSEED`, so BD-011 flipped between §12 and §9 from run to run. Ties now go to the section of
+  the bead's first ADR by id. Seven seeds give one `spec.json`.
+- **Does not claim.**
+  - **Independence.** The runner is independent only when its home belongs to an account the code's author cannot
+    read. This build refuses a home other accounts can read, but it cannot know who holds the account it runs in.
+  - **The rest of BD-028.** Still missing: `ka run`, `e2e` and `monitor`; input manifests in `inputs`; a toolchain
+    identity beyond `rustc --version`; registration in dsr.
+- **Gate run.** All 11 runner tests pass on an rch worker, which runs them as root; mode bits are checked as
+  written. Workspace clippy with `-D warnings` is clean, and `cargo test --workspace` passed 279, 0 failed.
+- **Mutation check.** Eight mutations, one per run, with the source restored byte-identical. A test failed for every
+  one:
+  - the command run in the working tree instead of the clean checkout;
+  - an unregistered gate running the first registered command;
+  - the timeout never enforced;
+  - a group-readable home or key accepted;
+  - the signature over the wrong bytes;
+  - exit status 1 recorded as a pass;
+  - a record written over;
+  - the log digest taken over the lockfile.
+
+  The eighth first hit a dropped SSH session and was rerun.
+
 ### Census and inclusion proofs, checked offline: `fwaste-verify census` (BD-021)
 
 ADR-LEDGER-04 separates two questions: is a ticket *included* in a monthly fold, and is the fold *complete* for its
@@ -254,7 +316,7 @@ re-implemented from the record format without linking the ledger.
   - fold files read without manifest attestation;
   - transaction time allowed to step back.
 
-### Signed gate records, checked offline: `fwaste-verify record` (BD-021, in progress)
+### Signed gate records, checked offline: `fwaste-verify record` (BD-021)
 
 Under ADR-VER-02, a gate PASS counts only when it comes from the independent runner as an "authenticated
 `GateRecord`". The plan never said how a record is authenticated. Until that was settled, no record could be written
@@ -322,9 +384,17 @@ behind them stayed stuck. This slice makes the decision and builds the verifier'
   - unregistered command ids accepted;
   - unknown body fields accepted;
   - the signature never checked.
-- **Not here yet.** BD-021 stays open: `census` and inclusion proofs, `plan check` (REF-540), `beads audit` and
-  REF-603/605. REF-605 checks the sealer's mark tables, which BD-020 does not write yet. The runner that signs
-  records is BD-028.
+- **Not here yet** (as of this slice). BD-021 stayed open for `census` and inclusion proofs (since landed, above),
+  `plan check` (REF-540), `beads audit` and REF-603/605. REF-540, REF-603 and REF-605 have since moved to the beads
+  that raise them. The runner that signs records is BD-028.
+- **Closed** on its bootstrap bundle `evidence/bootstrap/BD-021/` (f9f8356, source 783541f). The bundle holds 31
+  tests and the node cross-implementation leg: 25 ADR-VER-04 steps, checked with `shasum -a 256 -c`. It was
+  self-run on an rch worker and not independently verified; `fwaste-gaterun` reruns it. `beads audit` belongs to
+  BD-022. Disclosed in the close reason:
+  - REF-532 cannot reach an exported bundle, so the verifier reports a reused occurrence as REF-530;
+  - there is no cargo-fuzz harness, and byte-flip property tests stand in.
+  - Getting to a passing run: a worker's SSH session dropped one attempt, and the bundle check read the bundle the
+    run was still writing. 783541f now skips exactly that bundle (`FWASTE_BOOTSTRAP_BEAD`).
 
 ### The forecast registry from the CLI: `forecast show` and `forecast monitor` (BD-030, BD-016, in progress)
 
@@ -1426,8 +1496,8 @@ franken_accounting, and the workspace with its first checks.
 
 ## Closed workstreams
 
-BD-000 (`fw-94u.1`), BD-010 (`fw-ddb.3`), BD-011 (`fw-ddb.4`), BD-012 (`fw-ddb.5`) and BD-015 (`fw-ddb.8`) are
-closed under the bootstrap route (above). No epic is closed. The open workstreams are the
+BD-000 (`fw-94u.1`), BD-010 (`fw-ddb.3`), BD-011 (`fw-ddb.4`), BD-012 (`fw-ddb.5`), BD-015 (`fw-ddb.8`) and
+BD-021 (`fw-zjh.3`, bundle `evidence/bootstrap/BD-021/` at f9f8356) are closed under the bootstrap route (above). No epic is closed. The open workstreams are the
 work-package epics in
 [`.beads/issues.jsonl`](.beads/issues.jsonl):
 
