@@ -777,6 +777,15 @@ for _c in sorted(set(REFUSAL) | set(REF_SECS)):
                        fallback=True)
     if _o:
         REF_OWNED.setdefault(_o, set()).add(_c)
+# Curated owners where the word match picks the crate a refusal's next action names rather than the bead that
+# raises it (found while building BD-021, 2026-12-02): `fwaste-verify plan check` is BD-008's deliverable (plan
+# §57.2 row BD-008), terminal-mark tables are BD-020's ("seeds, truth, mark tables"), and outcome release is BD-108's
+# (release coarsening; `gym release` is an M1 verb).
+REF_OWNER_OVERRIDE = {540: 'BD-008', 603: 'BD-108', 605: 'BD-020'}
+for _c, _o in REF_OWNER_OVERRIDE.items():
+    for _owned in REF_OWNED.values():
+        _owned.discard(_c)
+    REF_OWNED.setdefault(_o, set()).add(_c)
 OPEN_REG = {}
 for _l in L:
     _m = re.match(r'^\| (OPEN-[A-Z0-9]+-\d+) \| ([\d.]+) \| (.*?) \| (.*?) \| (.*?) \| (.*?) \|$', _l)

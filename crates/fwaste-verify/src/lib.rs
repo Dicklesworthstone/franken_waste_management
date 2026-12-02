@@ -10,7 +10,8 @@
 //!   also checks with `shasum -a 256 -c`. The bootstrap evidence bundles (`evidence/bootstrap/BD-*`) have only this.
 //! - optionally a ledger export, as `fwaste_ledger::journal::backup` writes it: `journal.jsonl`,
 //!   `cas/objects/<2 hex>/<62 hex>`, `retention.jsonl` and `holds.jsonl`;
-//! - optionally `receipts.jsonl`: `{"key":"<occurrence>:sha256:<hex>","root":"sha256:<hex>","seq":<n>}` per line.
+//! - optionally `receipts.jsonl`: `{"key":"<occurrence>:sha256:<hex>","root":"sha256:<hex>","seq":<n>}` per line;
+//! - optionally folds, census manifests and inclusion proofs under `folds/`, `census/` and `proofs/` ([`census`]).
 //!
 //! Every file this tool reads (the journal, receipts, retention log and CAS objects) must be in the manifest. Any
 //! other file outside it is reported as unattested: present, not checked, and not to be relied on. Attestations
@@ -19,11 +20,13 @@
 //! Refusals:
 //! - FWASTE-REF-530 (exit 8): bytes that do not match their digest, a file missing from or absent in the manifest,
 //!   a link or a path that escapes the bundle, or a journal that does not chain;
-//! - FWASTE-REF-531 (exit 8): a receipt that the journal does not reproduce.
+//! - FWASTE-REF-531 (exit 8): a receipt that the journal does not reproduce;
+//! - FWASTE-REF-509 (exit 8): a fold with no census manifest, or one it is not complete for. An inclusion proof that
+//!   does not reach its fold's root is REF-530; one that does shows inclusion, never completeness.
 //!
 //! `fwaste-verify record` checks a gate runner's signed `GateRecord` ([`gates`]; FWASTE-REF-536).
 //!
-//! Not yet here (BD-021 stays open): `census`, `plan check` and `beads audit`; REF-540, 603 and 605.
+//! `fwaste-verify census <manifest>` checks one fold against its census on its own.
 
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::time::Date;
@@ -37,6 +40,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
+pub mod census;
 pub mod gates;
 
 pub const MANIFEST: &str = "MANIFEST.sha256";
@@ -104,6 +108,10 @@ pub struct Report {
     pub payloads_expired: u64,
     /// Receipts the journal reproduces.
     pub receipts: u64,
+    /// Folds complete for their census manifests.
+    pub folds_complete: u64,
+    /// Inclusion proofs that reach their fold's root (inclusion only, never completeness).
+    pub proofs_verified: u64,
     /// Files present but outside the manifest, which this tool neither reads nor vouches for.
     pub unattested: Vec<String>,
 }
@@ -118,6 +126,8 @@ impl Report {
             "payloads_verified": self.payloads_verified,
             "payloads_expired": self.payloads_expired,
             "receipts": self.receipts,
+            "folds_complete": self.folds_complete,
+            "proofs_verified": self.proofs_verified,
             "unattested": self.unattested,
         })
     }
@@ -183,7 +193,9 @@ pub fn verify_bundle_with(
             continue;
         }
         let read_here = [JOURNAL, RECEIPTS, RETENTION, HOLDS].contains(&path.as_str())
-            || path.starts_with(&format!("{OBJECTS}/"));
+            || [OBJECTS, census::FOLDS, census::CENSUS, census::PROOFS]
+                .iter()
+                .any(|d| path.starts_with(&format!("{d}/")));
         if read_here {
             f.bad(format!(
                 "{path}: present but not in the manifest, and this tool reads it"
@@ -222,6 +234,10 @@ pub fn verify_bundle_with(
         f.receipts
             .push(format!("{} receipt(s) but no journal", receipts.len()));
     }
+    let folds = census::check_bundle(bundle, &found);
+    f.bytes.extend(folds.bytes);
+    report.folds_complete = folds.complete;
+    report.proofs_verified = folds.proofs;
 
     if !f.bytes.is_empty() {
         return Err(VerifyError::Refused(refusal(
@@ -243,6 +259,19 @@ pub fn verify_bundle_with(
             ),
             f.receipts,
         )));
+    }
+    if !folds.census.is_empty() {
+        return Err(VerifyError::Refused(
+            refusal(
+                RefCode::Ref509,
+                format!(
+                    "{} fold finding(s): a fold is complete only for a census it agrees with",
+                    folds.census.len()
+                ),
+                folds.census,
+            )
+            .with_arg("<manifest>", folds.first.unwrap_or_default()),
+        ));
     }
     Ok(report)
 }
@@ -714,8 +743,9 @@ pub fn envelope_with(
     }
 }
 
-pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwaste-verify record <dir> --gate <id> \
-                         --checkout <commit> --trust <file> [--as-of <t>]";
+pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwaste-verify census <manifest> \
+                         [--as-of <t>] | fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> \
+                         [--as-of <t>]";
 
 /// `<path>` then `--flag value` pairs, each flag from `allowed` and at most once.
 fn parse_args<'a>(
@@ -750,9 +780,10 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
     let (verb, rest) = match args.split_first() {
         Some((v, rest)) if v == "bundle" => (VERB, rest),
         Some((v, rest)) if v == "record" => (gates::VERB, rest),
+        Some((v, rest)) if v == "census" => (census::VERB, rest),
         _ => return usage(VERB, USAGE.to_string()),
     };
-    let allowed: &[&str] = if verb == VERB {
+    let allowed: &[&str] = if verb != gates::VERB {
         &["--as-of"]
     } else {
         &["--as-of", "--gate", "--checkout", "--trust"]
@@ -771,6 +802,14 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
     if verb == VERB {
         let outcome = verify_bundle(Path::new(path));
         return envelope_with(verb, outcome.as_ref().map(Report::to_json), &as_of);
+    }
+    if verb == census::VERB {
+        let outcome = census::verify_census(Path::new(path));
+        return envelope_with(
+            verb,
+            outcome.as_ref().map(census::Complete::to_json),
+            &as_of,
+        );
     }
     let (Some(gate), Some(checkout), Some(trust)) = (
         flags.get("--gate"),

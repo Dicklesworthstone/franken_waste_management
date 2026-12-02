@@ -740,3 +740,47 @@ proptest! {
         prop_assert!(r.is_err(), "{} byte {} -> {} verified: {:?}", rel, i, v, r);
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
+
+    /// INV-P13 over generated journals: transaction time never steps back. Any non-decreasing sequence of
+    /// transaction times verifies; the same journal with one record moved before its predecessor is refused.
+    #[test]
+    fn transaction_time_never_steps_back(
+        steps in prop::collection::vec(0i64..86_400, 4),
+        back in any::<prop::sample::Index>(),
+        by in 1i64..86_400,
+    ) {
+        let e = export("prop-tx");
+        let b = &e.bundle;
+        // Re-chaining changes every root, so the receipts no longer apply; this property is about the journal.
+        std::fs::remove_file(b.join(fwaste_verify::RECEIPTS)).unwrap();
+        let times: Vec<i64> = steps
+            .iter()
+            .scan(T0, |t, s| {
+                *t += s;
+                Some(*t)
+            })
+            .collect();
+        rechain(b, |i, c| c.tx_time = times[i.min(times.len() - 1)], None);
+        write_manifest(b);
+        let honest = verify_bundle(b);
+        prop_assert!(honest.is_ok(), "non-decreasing times {:?} refused: {:?}", times, honest);
+
+        let k = 1 + back.index(times.len() - 1);
+        rechain(
+            b,
+            |i, c| c.tx_time = if i == k { times[k - 1] - by } else { times[i.min(times.len() - 1)] },
+            None,
+        );
+        write_manifest(b);
+        match verify_bundle(b) {
+            Err(VerifyError::Refused(r)) => {
+                prop_assert_eq!(r.code, RefCode::Ref530);
+                prop_assert!(r.evidence.iter().any(|x| x.contains("is before the previous record")), "{:?}", r.evidence);
+            }
+            other => prop_assert!(false, "record {} stepped back by {} s and gave {:?}", k, by, other),
+        }
+    }
+}

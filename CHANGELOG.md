@@ -202,6 +202,58 @@ table, both already built.
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
 
+### Census and inclusion proofs, checked offline: `fwaste-verify census` (BD-021)
+
+ADR-LEDGER-04 separates two questions: is a ticket *included* in a monthly fold, and is the fold *complete* for its
+population? The ledger answered both in-process, but no offline check could. This slice adds them to the verifier,
+re-implemented from the record format without linking the ledger.
+
+**Delivered capability** ([`census.rs`](crates/fwaste-verify/src/census.rs))
+- **`fwaste-verify bundle`** now also checks:
+  - every fold (`folds/<name>.json`);
+  - its census manifest (`census/<name>.json`, as `fwaste_ledger::census` writes it);
+  - every inclusion proof (`proofs/*.json`).
+
+  All three must be attested by the bundle manifest.
+- **What fails, and how:**
+  - A proof that does not reach its fold's root is FWASTE-REF-530.
+  - A fold with no census is FWASTE-REF-509, and so is one that disagrees with it on any of month, dates, keys,
+    contents, duplicates, exclusions, count or control totals.
+  - A fold that misstates its own root, count or net total is also FWASTE-REF-509.
+
+  The report counts `folds_complete` and `proofs_verified` separately: inclusion is never reported as completeness.
+- **`fwaste-verify census <manifest>`** checks one fold against its census on its own. It is REF-509's registered
+  next action, and the refusal now names the manifest path.
+- **Tests** (`tests/census.rs`). Folds, manifests and proofs come from the real ledger.
+  - **Every defect GATE-LEDGER-01 names is folded honestly by the ledger,** so every proof still reaches the root:
+    an omitted ticket, an aliased duplicate, a ticket moved across the month boundary, a dropped reversal, and
+    altered contents. The verifier refuses each as incomplete. It agrees with the ledger's own `check_census` on
+    every case, and with the ledger's manifest id and fold root on the complete one.
+  - Also covered: forged and side-flipped proofs, a fold with no census, a census with no fold, unlisted and edited
+    fold files, and the binary's exits.
+  - A 32-case property test over generated populations: the honest fold verifies with every proof, and dropping
+    any one ticket is refused.
+- **INV-P13 property.** A further 32-case property (`gate_verify_01.rs`): any non-decreasing run of transaction
+  times verifies, and moving one record before its predecessor is refused.
+- **Refusal ownership corrected** in the bead generator, so BD-021 now implements REF-530 and REF-536. The word
+  match had assigned three refusals to BD-021 because their next actions name `fwaste-verify`, but each belongs to
+  the bead that raises it:
+  - REF-540 (`plan check`) to BD-008, whose deliverable it is;
+  - REF-605 (terminal-mark table digests) to BD-020, which writes the mark tables;
+  - REF-603 (outcome not yet released) to BD-108, which owns releases.
+
+  `coverage.py` still finds all 248 codes in some bead.
+- **Gate run.** Workspace clippy with `-D warnings` is clean, and `cargo test --workspace` passed 268, 0 failed. The
+  first attempt of each landed on the worker with rustc 1.93.1 and was rerun elsewhere.
+- **Mutation check.** Six mutations, one per run, with the sources restored byte-identical. A test failed for every
+  one:
+  - a fold never compared with its census;
+  - every proof accepted;
+  - a fold's stated root and count never compared with its own tickets;
+  - control totals never compared;
+  - fold files read without manifest attestation;
+  - transaction time allowed to step back.
+
 ### Signed gate records, checked offline: `fwaste-verify record` (BD-021, in progress)
 
 Under ADR-VER-02, a gate PASS counts only when it comes from the independent runner as an "authenticated

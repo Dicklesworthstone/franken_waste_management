@@ -161,8 +161,10 @@ pub struct KaRun { pub ka: KaId, pub revision: u16, pub expected: CasDigest, pub
 - **Verbs.**
   - `fwaste-gaterun gate <id>`, `ka run <id>`, `e2e`, `monitor <name>` (registered commands only).
   - `fwaste-verify gates [--milestone <m>]`, `record <dir> --gate <id> --checkout <commit> --trust <file>`,
-    `bundle <path>`, `beads audit`, `plan check`. `record` checks one runner record as evidence for that gate at
-    that checkout; a record whose result is not `pass` verifies but does not count.
+    `bundle <path>`, `census <manifest>`, `beads audit`, `plan check`. `record` checks one runner record as evidence
+    for that gate at that checkout; a record whose result is not `pass` verifies but does not count. `census` checks
+    the fold beside a census manifest (`<bundle>/census/<name>.json` and `<bundle>/folds/<name>.json`) for
+    completeness (FWASTE-REF-509); `bundle` checks every fold, census and inclusion proof a bundle holds.
   - `fwaste gate status [--milestone <m>]` is a read-only view of the records.
 
 ### 50.5 Gates

@@ -38,7 +38,9 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   bundles verify with it. `fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file>` checks a
 >   runner's Ed25519-signed `GateRecord` against an operator-held trust file. A forged PASS, an altered log,
 >   another checkout, a command in the record, stale authorization and self-signed evidence are each refused
->   (REF-536). The runner that writes records is BD-028.
+>   (REF-536). Bundles may also carry monthly folds, their census manifests and inclusion proofs. A proof shows
+>   inclusion only, and a fold is complete only if its census agrees (REF-509). `fwaste-verify census <manifest>`
+>   checks one fold on its own. The runner that writes records is BD-028.
 > - **BD-016** (forecast registry) is in progress. Forecasts are registered as ledger effects before they
 >   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later
