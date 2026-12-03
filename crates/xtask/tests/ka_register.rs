@@ -1,0 +1,649 @@
+//! BD-024: the known-answer register `registries/ka.toml` (plan Appendix K, ADR-VER-06, §60.3).
+//!
+//! - The register holds every Appendix K row and revision, word for word, and its lock holds every part.
+//! - A locked part edited or removed is FWASTE-REF-538; an inconsistent register (a broken rule, an unlocked part,
+//!   an undefined or stale reference) is FWASTE-REF-541. Each planted defect below is refused with its code.
+//! - The smoke rows whose module exists run from their fixtures: KA-WST-01, 02, 03 and 66 against `fwaste-core`'s
+//!   units (K.5: `fwaste-core::units`). Each selects the revision it was written for, so a correction stops it.
+//!
+//! Each test prints one ADR-VER-04 step line.
+
+use fwaste_core::CoreError;
+use fwaste_core::ratio::{Ratio, Rounding};
+use fwaste_core::refusal::{RefCode, Refusal};
+use fwaste_core::time::{AnnualRate, YearBasis, YearHours};
+use fwaste_core::units::{
+    MassUnit, Moisture, MoistureBasis, SourceQuantity, UG_PER_KG, UG_PER_LB, UG_PER_ST, UG_PER_T,
+    cm3_per_cy, cm3_per_ft3,
+};
+use fwaste_wire::exact::Decimal;
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Instant;
+use xtask::ka::{Fixture, LOCK, REGISTER, Register, appendix_k, ids_in};
+
+const AS_OF: &str = "2026-12-02T00:00:00Z";
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn texts() -> (String, String) {
+    let read = |rel: &str| std::fs::read_to_string(root().join(rel)).expect(rel);
+    (read(REGISTER), read(LOCK))
+}
+
+fn register() -> Register {
+    let (reg, lock) = texts();
+    Register::parse(&reg, &lock).unwrap_or_else(|r| panic!("{}", shown(&r)))
+}
+
+fn shown(r: &Refusal) -> String {
+    format!("{} {}\n{}", r.code, r.cause, r.evidence.join("\n"))
+}
+
+/// One ADR-VER-04 log line. `artifact` is what the step produced or checked.
+fn step(test: &str, started: Instant, artifact: &[u8], refusal_codes: &[&str]) {
+    println!(
+        "{}",
+        json!({"log": "ADR-VER-04", "bead": "BD-024", "gate": "GATE-VERIFY-01", "step": test,
+            "command": format!("cargo test -p xtask --test ka_register {test}"),
+            "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_default(),
+            "envelope_digest": format!("sha256:{:x}", Sha256::digest(artifact)),
+            "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "exit_code": 0, "refusal_codes": refusal_codes, "next_actions": []})
+    );
+}
+
+/// The refusal's envelope, checked, as JSON.
+fn envelope(r: &Refusal) -> Value {
+    let env = r.envelope("ka.check", AS_OF);
+    env.check().expect("a well-formed envelope");
+    serde_json::from_slice(&env.to_canonical_bytes().unwrap()).unwrap()
+}
+
+/// Replace exactly one occurrence of `old` in `s`.
+fn once(s: &str, old: &str, new: &str) -> String {
+    assert_eq!(s.matches(old).count(), 1, "{old:?}");
+    s.replacen(old, new, 1)
+}
+
+#[test]
+fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
+    let started = Instant::now();
+    assert_eq!(
+        ids_in("Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2"),
+        [
+            "04", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "58", "60", "61",
+            "62", "76"
+        ]
+        .map(|n| format!("KA-WST-{n}"))
+    );
+    assert_eq!(
+        ids_in("KA-WST-40 and KA-WST-60 rev 2"),
+        ["KA-WST-40", "KA-WST-60"]
+    );
+    assert_eq!(ids_in("KA-WST-61b"), ["KA-WST-61b"]);
+    assert!(ids_in("Thesis T3 citation").is_empty());
+
+    let plan =
+        std::fs::read_to_string(root().join("COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md"))
+            .expect("the assembled plan");
+    let bullets = appendix_k(&plan).expect("Appendix K parses");
+    // What Appendix K says each row holds: revision -> [(ruling, text)], and its notes.
+    type Paras = Vec<(Option<String>, String)>;
+    let mut want: BTreeMap<String, (BTreeMap<u32, Paras>, Paras)> = BTreeMap::new();
+    let mut order = Vec::new();
+    for b in &bullets {
+        let ruling = b
+            .text
+            .strip_prefix(&format!("**{}** (", b.heading))
+            .and_then(|r| r.split_once(')'))
+            .map(|(r, _)| r.to_string());
+        if b.is_row() {
+            order.push(b.heading.clone());
+            want.entry(b.heading.clone())
+                .or_default()
+                .0
+                .insert(1, vec![(None, b.text.clone())]);
+            continue;
+        }
+        for id in &b.ids {
+            let w = want
+                .get_mut(id)
+                .unwrap_or_else(|| panic!("{} names {id} before its row", b.heading));
+            match b.revision {
+                Some(n) => {
+                    w.0.entry(n)
+                        .or_default()
+                        .push((ruling.clone(), b.text.clone()))
+                }
+                None if b.is_scope() => w.1.push((ruling.clone(), b.text.clone())),
+                None => panic!(
+                    "{} is neither a row, a revision nor a scope note",
+                    b.heading
+                ),
+            }
+        }
+    }
+    let reg = register();
+    let ids: Vec<&str> = reg.rows().iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids, order,
+        "the register's rows are Appendix K's, in its order"
+    );
+    let (mut revisions, mut fixtures) = (0, 0);
+    for row in reg.rows() {
+        let (revs, notes) = &want[&row.id];
+        let got: BTreeMap<u32, Paras> = row
+            .revision
+            .iter()
+            .map(|r| {
+                let rulings: Vec<Option<String>> = if r.revision == 1 {
+                    vec![None]
+                } else {
+                    r.ruling.iter().cloned().map(Some).collect()
+                };
+                (
+                    r.revision,
+                    rulings.into_iter().zip(r.text.iter().cloned()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(&got, revs, "{}: revisions differ from Appendix K", row.id);
+        let got_notes: Paras = row
+            .notes
+            .iter()
+            .map(|n| (Some(n.ruling.clone()), n.text.clone()))
+            .collect();
+        assert_eq!(
+            &got_notes, notes,
+            "{}: notes differ from Appendix K",
+            row.id
+        );
+        revisions += row.revision.len();
+        fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
+    }
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 4));
+    // KA-05 is read at rev 4, KA-04 at rev 3 (the bead's polishing note and K.2).
+    assert_eq!(reg.row("KA-WST-05").unwrap().active().revision, 4);
+    assert_eq!(reg.row("KA-WST-04").unwrap().active().revision, 3);
+    step(
+        "the_register_holds_every_appendix_k_row_and_revision_word_for_word",
+        started,
+        texts().0.as_bytes(),
+        &[],
+    );
+}
+
+#[test]
+fn an_edit_in_place_or_a_removal_is_refused_with_ref_538() {
+    let started = Instant::now();
+    let (reg, lock) = texts();
+    let defects = [
+        // A revision's text corrected in place.
+        (
+            "text",
+            once(
+                &reg,
+                "Break-even density is 0.7111 st/cy",
+                "Break-even density is 0.7112 st/cy",
+            ),
+            "KA-WST-04 r1 was edited",
+        ),
+        // A fixture's expected value loosened in place.
+        (
+            "fixture",
+            once(&reg, "st_a = \"1.10231131\"", "st_a = \"1.1023113\""),
+            "KA-WST-66 r1.fixture was edited",
+        ),
+        // A ruling rewritten.
+        (
+            "ruling",
+            once(&reg, "ruling = [\"bead review\"]", "ruling = [\"review\"]"),
+            "KA-WST-05 r4 was edited",
+        ),
+        // A scope note reworded.
+        (
+            "note",
+            once(&reg, "KA-25 stands as", "KA-25 stands, as"),
+            "KA-WST-25 notes was edited",
+        ),
+    ];
+    let mut digests = Vec::new();
+    for (what, text, evidence) in &defects {
+        let r = Register::parse(text, &lock).expect_err(what);
+        assert_eq!(r.code, RefCode::Ref538, "{what}: {}", shown(&r));
+        assert!(
+            r.evidence.iter().any(|e| e.starts_with(evidence)),
+            "{what}: {}",
+            shown(&r)
+        );
+        digests.push(r.evidence.join("\n"));
+    }
+    // A superseded revision removed, so that only the active one is left.
+    let cut = {
+        let start = reg
+            .find("[[ka.revision]]\nrevision = 4\nruling = [\"bead review\"]")
+            .unwrap();
+        let end = start + reg[start..].find("\n[[ka]]").unwrap();
+        let rev3 = reg[..start].rfind("[[ka.revision]]\nrevision = 3").unwrap();
+        let renumbered = reg[start..end].replacen("revision = 4", "revision = 3", 1);
+        format!("{}{}{}", &reg[..rev3], renumbered, &reg[end..])
+    };
+    let r = Register::parse(&cut, &lock).unwrap_err();
+    assert_eq!(r.code, RefCode::Ref538, "{}", shown(&r));
+    assert!(
+        r.evidence
+            .iter()
+            .any(|e| e
+                == "KA-WST-05 r4 is locked but gone from registries/ka.toml; a revision stays")
+    );
+    // A whole row removed.
+    let start = reg.find("[[ka]]\nid = \"KA-WST-77\"").unwrap();
+    let end = start + reg[start..].find("\n[[ka]]").unwrap() + 1;
+    let r = Register::parse(&format!("{}{}", &reg[..start], &reg[end..]), &lock).unwrap_err();
+    assert_eq!(
+        (r.code, r.evidence.len()),
+        (RefCode::Ref538, 1),
+        "{}",
+        shown(&r)
+    );
+    // The envelope: exit 8, the code, and the registered next action.
+    let env = envelope(&r);
+    assert_eq!(env["exit"], json!(8));
+    assert_eq!(env["refusals"][0]["code"], json!("FWASTE-REF-538"));
+    assert_eq!(env["next_actions"][0]["kind"], json!("human"));
+    assert_eq!(
+        env["next_actions"][0]["why"],
+        json!("add a revision citing its ruling")
+    );
+    step(
+        "an_edit_in_place_or_a_removal_is_refused_with_ref_538",
+        started,
+        digests.join("\n").as_bytes(),
+        &["FWASTE-REF-538"],
+    );
+}
+
+#[test]
+fn a_correction_is_a_new_revision_and_the_superseded_one_stops_running() {
+    let started = Instant::now();
+    let (reg, lock) = texts();
+    let rev2 = "\n[[ka.revision]]\nrevision = 2\nruling = [\"ADJ-99\"]\ntext = [\"**KA-WST-66 rev 2** (ADJ-99). A planted \
+                correction.\"]\ninputs = { tonnes_a = \"1\", tonnes_b = \"10600000\" }\nexpected = { st_a = \"1.10231131\", \
+                million_st_b = \"11.6845\" }\nrunner = \"fwaste-gaterun ka run KA-WST-66\"\n";
+    let at = reg.find("[[ka]]\nid = \"KA-WST-67\"").unwrap();
+    let corrected = format!(
+        "{}{}\n{}",
+        reg[..at].trim_end_matches('\n'),
+        rev2,
+        &reg[at..]
+    );
+    // Not locked yet: REF-541, listing exactly the lines to append.
+    let r = Register::parse(&corrected, &lock).unwrap_err();
+    assert_eq!(r.code, RefCode::Ref541, "{}", shown(&r));
+    assert_eq!(r.evidence.len(), 2, "{}", shown(&r));
+    assert!(
+        r.evidence[0].starts_with("KA-WST-66 r2 sha256:")
+            && r.evidence[1].starts_with("KA-WST-66 r2.fixture sha256:")
+    );
+    // Appended, it loads; revision 1 stays, as a negative fixture that no longer runs.
+    let appended = format!("{lock}{}\n", r.evidence.join("\n"));
+    let reg2 = Register::parse(&corrected, &appended).unwrap_or_else(|r| panic!("{}", shown(&r)));
+    let row = reg2.row("KA-WST-66").unwrap();
+    assert_eq!((row.revision.len(), row.active().revision), (2, 2));
+    let stale = reg2.fixture("KA-WST-66", 1).unwrap_err();
+    assert_eq!(stale.code, RefCode::Ref541);
+    assert!(
+        stale.cause.contains("rev 1 is stale: rev 2 is active"),
+        "{}",
+        shown(&stale)
+    );
+    assert_eq!(
+        reg2.fixture("KA-WST-66", 2).unwrap().expected("st_a"),
+        "1.10231131"
+    );
+    // The real register: every fixture is at its row's active revision.
+    let reg = register();
+    for row in reg.rows() {
+        for r in &row.revision {
+            if r.runner.is_some() {
+                assert_eq!(
+                    r.revision,
+                    row.active().revision,
+                    "{} has a fixture on a stale revision",
+                    row.id
+                );
+            }
+        }
+    }
+    let env = envelope(&stale);
+    assert_eq!(
+        (env["exit"].clone(), env["refusals"][0]["code"].clone()),
+        (json!(8), json!("FWASTE-REF-541"))
+    );
+    step(
+        "a_correction_is_a_new_revision_and_the_superseded_one_stops_running",
+        started,
+        appended.as_bytes(),
+        &["FWASTE-REF-541"],
+    );
+}
+
+#[test]
+fn an_inconsistent_register_or_reference_is_refused_with_ref_541() {
+    let started = Instant::now();
+    let (reg, lock) = texts();
+    let ka66 = "inputs = { tonnes_a = \"1\", tonnes_b = \"10600000\" }";
+    let defects: Vec<(&str, String, String)> = vec![
+        (
+            "no ruling on a correction",
+            once(&reg, "ruling = [\"bead review\"]", "ruling = []"),
+            lock.clone(),
+        ),
+        (
+            "a ruling on revision 1",
+            once(
+                &reg,
+                "revision = 1\nruling = []\ntext = [\n  \"**KA-WST-77**",
+                "revision = 1\nruling = [\"x\"]\ntext = [\n  \"**KA-WST-77**",
+            ),
+            lock.clone(),
+        ),
+        (
+            "a revision out of place",
+            once(
+                &reg,
+                "revision = 4\nruling = [\"bead review\"]",
+                "revision = 5\nruling = [\"bead review\"]",
+            ),
+            lock.clone(),
+        ),
+        (
+            "a row twice",
+            reg.replacen("id = \"KA-WST-77\"", "id = \"KA-WST-76\"", 1),
+            lock.clone(),
+        ),
+        (
+            "a malformed id",
+            once(&reg, "id = \"KA-WST-77\"", "id = \"KA-77\""),
+            lock.clone(),
+        ),
+        (
+            "an inexact input",
+            once(
+                &reg,
+                ka66,
+                "inputs = { tonnes_a = 1, tonnes_b = \"10600000\" }",
+            ),
+            lock.clone(),
+        ),
+        (
+            "an unknown field",
+            once(&reg, ka66, &format!("{ka66}\ncomment = \"x\"")),
+            lock.clone(),
+        ),
+        (
+            "a fixture with no runner",
+            once(&reg, "runner = \"fwaste-gaterun ka run KA-WST-66\"\n", ""),
+            lock.clone(),
+        ),
+        (
+            "a runner for another row",
+            once(
+                &reg,
+                "runner = \"fwaste-gaterun ka run KA-WST-66\"",
+                "runner = \"fwaste-gaterun ka run KA-WST-01\"",
+            ),
+            lock.clone(),
+        ),
+        (
+            "an unknown milestone",
+            reg.replacen("milestone = \"M1\"", "milestone = \"M9\"", 1),
+            lock.clone(),
+        ),
+        (
+            "stray whitespace in a text",
+            once(
+                &reg,
+                "Break-even density is 0.7111",
+                "Break-even density  is 0.7111",
+            ),
+            lock.clone(),
+        ),
+        (
+            "a malformed lock line",
+            reg.clone(),
+            format!("{lock}KA-WST-01 r1\n"),
+        ),
+        (
+            "a part locked twice",
+            reg.clone(),
+            format!(
+                "{lock}{}\n",
+                lock.lines()
+                    .find(|l| l.starts_with("KA-WST-01 r1 "))
+                    .unwrap()
+            ),
+        ),
+    ];
+    let mut causes = Vec::new();
+    for (what, text, lock_text) in &defects {
+        let r = Register::parse(text, lock_text).expect_err(what);
+        assert_eq!(r.code, RefCode::Ref541, "{what}: {}", shown(&r));
+        causes.push(format!("{what}: {}", r.cause));
+    }
+    // References the selector cannot resolve.
+    let reg = register();
+    for (id, rev, why) in [
+        (
+            "KA-WST-99",
+            1,
+            "undefined reference: KA-WST-99 is not in registries/ka.toml",
+        ),
+        (
+            "KA-WST-66",
+            2,
+            "undefined reference: KA-WST-66 has no revision 2",
+        ),
+        ("KA-WST-04", 3, "KA-WST-04 rev 3 has no executable fixture"),
+        ("KA-WST-01", 1, "KA-WST-01 rev 1 is stale: rev 2 is active"),
+    ] {
+        let r = reg.fixture(id, rev).unwrap_err();
+        assert_eq!(r.code, RefCode::Ref541);
+        assert!(r.cause.starts_with(why), "{}", r.cause);
+        causes.push(r.cause);
+    }
+    let r = Register::parse(&defects[0].1, &lock).unwrap_err();
+    let env = envelope(&r);
+    assert_eq!(env["exit"], json!(8));
+    assert_eq!(
+        env["next_actions"][0]["argv"],
+        json!(["fwaste-verify", "plan", "check"])
+    );
+    step(
+        "an_inconsistent_register_or_reference_is_refused_with_ref_541",
+        started,
+        causes.join("\n").as_bytes(),
+        &["FWASTE-REF-541"],
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The smoke rows whose module exists: K.5 assigns 01, 02, 03 and 66 to `fwaste-core::units`.
+// ---------------------------------------------------------------------------------------------------------------
+
+fn ratio(s: &str) -> Ratio {
+    Ratio::from_decimal(Decimal::parse(s).unwrap()).unwrap()
+}
+
+fn r(n: i128, d: i128) -> Ratio {
+    Ratio::new(n, d).unwrap()
+}
+
+/// The decimal places an expected value is written with.
+fn places(expected: &str) -> u8 {
+    expected
+        .split_once('.')
+        .map_or(0, |(_, f)| u8::try_from(f.len()).unwrap())
+}
+
+/// Check `got` against the fixture's `name`, at the places the value is written with. Returns the line logged.
+fn check(f: &Fixture<'_>, name: &str, got: Ratio) -> String {
+    let want = f.expected(name);
+    let shown = got
+        .to_decimal(places(want), Rounding::HalfAwayFromZero)
+        .unwrap()
+        .to_string();
+    assert_eq!(shown, want, "{} rev {}: {name}", f.id, f.revision);
+    format!("{name}={shown}")
+}
+
+#[test]
+fn ka_wst_01() {
+    let started = Instant::now();
+    let reg = register();
+    let f = reg
+        .fixture("KA-WST-01", 2)
+        .unwrap_or_else(|r| panic!("{}", shown(&r)));
+    let mut log = vec![
+        check(&f, "ug_per_lb", r(UG_PER_LB, 1)),
+        check(&f, "ug_per_st", r(UG_PER_ST, 1)),
+        check(&f, "ug_per_t", r(UG_PER_T, 1)),
+        check(&f, "t_per_st", r(UG_PER_ST, UG_PER_T)),
+        check(&f, "st_per_t", r(UG_PER_T, UG_PER_ST)),
+    ];
+    // The rev-2 notation fix: the size of a short ton in tonnes and the count of short tons per tonne differ.
+    assert_ne!(f.expected("t_per_st"), f.expected("st_per_t"));
+    let m3_per_cy = cm3_per_cy().checked_div(r(1_000_000, 1)).unwrap();
+    log.push(check(&f, "m3_per_cy", m3_per_cy));
+    for (input, st, kg) in [
+        (
+            "density_lb_per_cy",
+            "density_st_per_cy",
+            "density_kg_per_m3",
+        ),
+        (
+            "va_density_lb_per_cy",
+            "va_density_st_per_cy",
+            "va_density_kg_per_m3",
+        ),
+    ] {
+        let lb = ratio(f.input(input));
+        let ug = lb.checked_mul(r(UG_PER_LB, 1)).unwrap();
+        log.push(check(&f, st, ug.checked_div(r(UG_PER_ST, 1)).unwrap()));
+        let kg_per_cy = ug.checked_div(r(UG_PER_KG, 1)).unwrap();
+        log.push(check(&f, kg, kg_per_cy.checked_div(m3_per_cy).unwrap()));
+    }
+    step("ka_wst_01", started, log.join(" ").as_bytes(), &[]);
+}
+
+#[test]
+fn ka_wst_02() {
+    let started = Instant::now();
+    let reg = register();
+    let f = reg
+        .fixture("KA-WST-02", 1)
+        .unwrap_or_else(|r| panic!("{}", shown(&r)));
+    // m³ per Mg (10¹² µg) to ft³ per short ton.
+    let m3_per_st = ratio(f.input("yield_m3_per_mg"))
+        .checked_mul(r(UG_PER_ST, UG_PER_T))
+        .unwrap();
+    let ft3_per_st = m3_per_st
+        .checked_mul(r(1_000_000, 1))
+        .unwrap()
+        .checked_div(cm3_per_ft3())
+        .unwrap();
+    let mut log = vec![check(&f, "yield_ft3_per_st", ft3_per_st)];
+    // m³ per Mg to m³ per kg.
+    let per_kg = ratio(f.input("yield_b_m3_per_mg"))
+        .checked_div(r(1_000, 1))
+        .unwrap();
+    log.push(check(&f, "yield_b_m3_per_kg", per_kg));
+    let k = AnnualRate {
+        per_year: ratio(f.input("k_per_year")),
+        year_basis: Some(YearBasis::Calendar),
+    };
+    let h8766 = k.per_hour(YearHours::H8766).unwrap();
+    let h8760 = k.per_hour(YearHours::H8760).unwrap();
+    log.push(check(&f, "k_per_hour_8766", h8766));
+    log.push(check(&f, "k_per_hour_8760", h8760));
+    let delta = h8760
+        .checked_div(h8766)
+        .unwrap()
+        .checked_sub(Ratio::ONE)
+        .unwrap()
+        .checked_mul(r(100, 1))
+        .unwrap();
+    log.push(check(&f, "delta_pct", delta));
+    // No year basis: refused.
+    let bare = AnnualRate {
+        per_year: ratio(f.input("k_per_year")),
+        year_basis: None,
+    };
+    let Err(CoreError::Refused(refusal)) = bare.per_hour(YearHours::H8766) else {
+        panic!("a rate with no year basis was converted");
+    };
+    assert_eq!(refusal.code.code(), f.expected("no_year_basis"));
+    step(
+        "ka_wst_02",
+        started,
+        log.join(" ").as_bytes(),
+        &["FWASTE-REF-120"],
+    );
+}
+
+#[test]
+fn ka_wst_03() {
+    let started = Instant::now();
+    let reg = register();
+    let f = reg
+        .fixture("KA-WST-03", 1)
+        .unwrap_or_else(|r| panic!("{}", shown(&r)));
+    let dry = Moisture::new(ratio(f.input("w_dry")), MoistureBasis::Dry).unwrap();
+    let wet = Moisture::new(ratio(f.input("w_wet")), MoistureBasis::Wet).unwrap();
+    let log = [
+        check(
+            &f,
+            "w_wet_of_dry",
+            dry.to_basis(MoistureBasis::Wet).unwrap().fraction(),
+        ),
+        check(
+            &f,
+            "w_dry_of_wet",
+            wet.to_basis(MoistureBasis::Dry).unwrap().fraction(),
+        ),
+    ];
+    step("ka_wst_03", started, log.join(" ").as_bytes(), &[]);
+}
+
+#[test]
+fn ka_wst_66() {
+    let started = Instant::now();
+    let reg = register();
+    let f = reg
+        .fixture("KA-WST-66", 1)
+        .unwrap_or_else(|r| panic!("{}", shown(&r)));
+    let st = |t: &str| {
+        SourceQuantity::parse(t, "t")
+            .unwrap()
+            .custody()
+            .unwrap()
+            .in_unit(MassUnit::St)
+            .unwrap()
+    };
+    let log = [
+        check(&f, "st_a", st(f.input("tonnes_a"))),
+        check(
+            &f,
+            "million_st_b",
+            st(f.input("tonnes_b"))
+                .checked_div(r(1_000_000, 1))
+                .unwrap(),
+        ),
+    ];
+    step("ka_wst_66", started, log.join(" ").as_bytes(), &[]);
+}

@@ -1,0 +1,1341 @@
+# The known-answer register (BD-024; plan Appendix K, ADR-VER-06, §60.3). Every KA row and every revision of it.
+#
+# - A row's revision 1 is its Appendix K bullet; a correction is a new revision whose `ruling` cites, paragraph by
+#   paragraph, the decision that made it. `text` is the Appendix K bullet, heading included, with its whitespace collapsed; the
+#   `ka_register` test holds the two equal.
+# - The last revision is the active one. An executable fixture (`inputs`, `expected`, `runner`) selects a revision by
+#   number, and a stale one is refused (FWASTE-REF-541) even when its amounts match. Exact values are decimal
+#   strings; an expected value is compared at the decimal places it is written with.
+# - Revisions never change in place (ADR-VER-06). `registries/ka.lock` holds the digest of each revision's text, of
+#   each fixture and of each row's notes, one line each and append-only. Editing or removing a locked part is
+#   FWASTE-REF-538; a correction is a new revision. A part not yet locked is FWASTE-REF-541 until its line is appended.
+# - `module` and `milestone` are the K.5 matrix's assignment (lettered rows inherit their base row's); they are not
+#   locked. Rows K.5 does not assign have neither.
+# - Bootstrapped on 2026-12-02 from Appendix K (K.1, K.2, K.5).
+
+[[ka]]
+id = "KA-WST-01"
+module = "fwaste-gym::oracle"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-01** (B1). (E501). 1 lb = 453,592,370 µg; 1 st = 907,184,740,000 µg; 1 t = 10¹² µg; 1 st = 0.90718474 t and 1 t = 1.10231131 st (rev 2 notation, K.2). 1 yd³ = 0.764554857984 m³. 1,200 lb/yd³ = 0.60 st/yd³ = 711.93 kg/m³; VA's 1,000 lb/cy = 0.50 st/cy = 593.28 kg/m³.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review P08"]
+text = [
+  "**KA-WST-01 rev 2** (review P08). Notation only: \"st/t = 0.90718474\" becomes 1 st = 0.90718474 t and 1 t = 1.10231131 st. The unit-size ratio and the count of short tons per tonne are different numbers; values are unchanged.",
+]
+inputs = { density_lb_per_cy = "1200", va_density_lb_per_cy = "1000" }
+expected = { ug_per_lb = "453592370", ug_per_st = "907184740000", ug_per_t = "1000000000000", t_per_st = "0.90718474", st_per_t = "1.10231131", m3_per_cy = "0.764554857984", density_st_per_cy = "0.60", density_kg_per_m3 = "711.93", va_density_st_per_cy = "0.50", va_density_kg_per_m3 = "593.28" }
+runner = "fwaste-gaterun ka run KA-WST-01"
+
+[[ka]]
+id = "KA-WST-02"
+module = "fwaste-core::units"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-02** (B1). (W3). 100 m³/Mg = 3,203.69 ft³/st; 170 m³/Mg = 0.170 m³/kg. k = 0.05/yr is 5.703856e-6 h⁻¹ on an 8,766 h year and 5.707763e-6 on an 8,760 h year (Δ 0.0685%). No year basis → REF-120.",
+]
+inputs = { yield_m3_per_mg = "100", yield_b_m3_per_mg = "170", k_per_year = "0.05" }
+expected = { yield_ft3_per_st = "3203.69", yield_b_m3_per_kg = "0.170", k_per_hour_8766 = "0.000005703856", k_per_hour_8760 = "0.000005707763", delta_pct = "0.0685", no_year_basis = "FWASTE-REF-120" }
+runner = "fwaste-gaterun ka run KA-WST-02"
+
+[[ka]]
+id = "KA-WST-03"
+module = "fwaste-core::units"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-03** (B1). w_dry 0.25 → w_wet 0.20; w_wet 0.25 → w_dry 0.3333.",
+]
+inputs = { w_dry = "0.25", w_wet = "0.25" }
+expected = { w_wet_of_dry = "0.20", w_dry_of_wet = "0.3333" }
+runner = "fwaste-gaterun ka run KA-WST-03"
+
+[[ka]]
+id = "KA-WST-04"
+module = "fwaste-disposal::{airspace,cell}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-04** (B1). (E124). 500 kt at $45/t and 0.40 st/cy uses 1.25 M cy. Revenue $22.5 M against opportunity cost $40 M gives net −$17.5 M. Break-even density is 0.7111 st/cy; at 0.55 the net is −$6.59 M. *Corrected: rev 2 (contribution basis) and rev 3 (mass basis named), K.2.*",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1", "ADR-AIR-08"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+  "**KA-WST-04 rev 2** (ADR-AIR-08). Contribution basis: 500,000 st × $40/st = $20.0M against $40M → −$20.0M. Break-even density 0.80 st/cy; at 0.55 st/cy, −$9.09M.",
+]
+
+[[ka.revision]]
+revision = 3
+ruling = ["review P08"]
+text = [
+  "**KA-WST-04 rev 3** (review P08). The mass basis is named: E124's \"500 kt\" is 500,000 st, as the units restatement reads it. The metric reading is kept as a negative fixture on the rev 1 gross basis: 500,000 t = 551,155.66 st → 1,377,889.14 cy; at $45/t and $32/cy the net is −$21,592,452, and break-even is 0.7838658 st/cy (0.7111 holds only for t/cy in that price convention). A bare \"kt\" is refused (FWASTE-REF-100).",
+]
+
+[[ka]]
+id = "KA-WST-05"
+module = "fwaste-gym::oracle"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-05** (B1). T = 500,000 st, ρ_w = 0.65, V_c = 120,000 cy, S = 90,000 cy. V_w = 769,231 and ΔV = 799,231 cy. AUF: Gross 0.5623 / NetApparent 0.6256 / WasteOnly 0.6500. Life on 10 M cy: 11.25 / 12.51 / 13.00 yr. *Corrected: see KA-WST-05 rev 2 (K.2).*",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["ADJ-02"]
+text = [
+  "**KA-WST-05 rev 2** (ADJ-02). With Gross â = 0.5623, 500,000 / 0.5623 = 889,231 cy *already includes* cover. The additive form applies only to `WasteOnly`.",
+]
+
+[[ka.revision]]
+revision = 3
+ruling = ["review R-A L1"]
+text = [
+  "**KA-WST-05 rev 3** (review R-A L1). â = 0.562284 (0.5623 rounded): 500,000 / 0.562284 = 889,231 cy; 500,000 / 0.5623 = 889,205.",
+]
+
+[[ka.revision]]
+revision = 4
+ruling = ["bead review"]
+text = [
+  "**KA-WST-05 rev 4** (bead review). Rev 2 and rev 3 misstate the division: 500,000 / 0.5623 = 889,205.05 and 500,000 / 0.562284 = 889,230.35. The gross volume comes from the unrounded inputs: V_w + V_c = 769,230.77 + 120,000 = 889,230.77 cy (shown 889,231). â = 500,000 / 889,230.77 = 0.5622837 is shown as 0.562284 or 0.5623; a printed AUF is a display assertion, never a divisor in the fixture.",
+]
+
+[[ka]]
+id = "KA-WST-06"
+module = "fwaste-gym::oracle"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-06** (B1). 600,000 cy constructed at the KA-05 rate, 9-month lead time. Exhaustion: 8.10 / 9.01 / 9.36 months, a slack of −0.90 / +0.01 / +0.36 months.",
+]
+
+[[ka]]
+id = "KA-WST-07"
+module = "fwaste-disposal::{airspace,cell}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-07** (B1). Prior AUF N(0.60, 0.05²). Survey ΔV = 800,000 ± 26,465 cy with T = 500,000 gives a_obs = 0.625 (σ 0.02068). Posterior mean 0.6213, sd 0.0191.",
+]
+
+[[ka]]
+id = "KA-WST-08"
+module = "fwaste-gym::oracle"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-08** (B1). (E213). 5 cm over 100 ac = 26,465.4 cy. At 0.60 st/cy that is 15,879.24 st: 1.588% of 1,000,000 st/yr and 15.88% of 100,000 st/yr. In metric it is 14,405.40 t, 1.44054% of 1 Mt (rev 2, K.2).",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review P08"]
+text = [
+  "**KA-WST-08 rev 2** (review P08). 26,465.4 cy × 0.60 st/cy = 15,879.24 st = 14,405.40 t. That is 1.588% of 1,000,000 st and 1.44054% of 1 Mt (metric); 15.88% of 100,000 st and 14.41% of 100 kt. Rev 1's \"1.59% of 1 Mt\" holds only for short tons.",
+]
+
+[[ka]]
+id = "KA-WST-09"
+module = "fwaste-disposal::{lfg,leachate}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-09** (B1). Q(20) = L0·R·(1 − e^{−20k}) for R = 500,000 Mg/yr over 20 yr. CAA: 53,730,248 m³ CH4/yr. Inventory (100, 0.04): 27,533,552. Ratio 1.9514. A single cohort at year 0: ratio 2.125. ∫ = L0·M.",
+]
+
+[[ka]]
+id = "KA-WST-10"
+module = "fwaste-disposal::{lfg,leachate}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-10** (B1). DOC 0.15, DOCf 0.5, MCF 1, F 0.5 → L0 ≤ 50.0 kg CH4/Mg = 69.75 m³/Mg (0 °C). CAA's 170 is 2.44× that bound.",
+]
+
+[[ka]]
+id = "KA-WST-11"
+module = "fwaste-disposal::{lfg,leachate}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-11** (B1). KA-09 Q, 50% CH4, 1,012 Btu/scf [U], CE 0.75, $7/MMBtu (E130), annuity 6.7101 (10 yr, 8%); A = 3,000 scfm for $25 M, B = 6,000 scfm for $45 M. Collected 1,440,177 MMBtu/yr (CAA) vs 738,005 (inventory); A's capacity is 797,861. NPV $M: CAA A 12.48, B 22.65; inventory A 9.66, B −10.34. Regret B/inv 20.00, A/CAA 10.17 → minimax A.",
+]
+
+[[ka]]
+id = "KA-WST-12"
+module = "fwaste-disposal::{lfg,leachate}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-12** (B1). 40 in/yr rain. Active 20 ac at 0.30 → 6,517,029 gal ($521,362 at $0.08/gal). Capped 100 ac at 0.02 → 2,172,343 gal. Rain cover on 10 ac (0.30 → 0.05) saves 2,715,429 gal ($217,234/yr).",
+]
+
+[[ka]]
+id = "KA-WST-13"
+module = "fwaste-disposal::{lfg,leachate}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-13** (B1). Giroud, unmodified [U]: L = 30 m, tanβ = 0.02, q = 1e-8 m/s. t_max is 0.0015 m at k = 1e-2, 0.124 m at 1e-4 and 0.695 m at 1e-5 m/s. Only clogging crosses 30 cm (W2).",
+]
+
+[[ka]]
+id = "KA-WST-14"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-14** (B1). Veneer FS = tanδ/tanβ at 3H:1V (18.435°): δ 25° → 1.399; 15° → 0.804; 11° → 0.583.",
+]
+
+[[ka]]
+id = "KA-WST-15"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-15** (B1). A 100 ft slope steepened from 3H:1V to 2.5H:1V along a 4,000 ft perimeter gains 370,370 cy ($11.85 M at $32/cy). Screen only (REF-805).",
+]
+
+[[ka]]
+id = "KA-WST-16"
+module = "fwaste-disposal::{airspace,cell}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-16** (B1). Sowers (H 30 m, Cα′ 0.03, 1→10 yr, 20 ac): ΔH 0.900 m = 95,276 cy ($3.05 M). Inactive zone (25 m, 30 ac): 4→5 yr is 11,541 cy, Cα′ rel. sd 0.97 aerial (5 cm, 2 surveys) vs 0.19 monuments (1 cm); 4→8 yr is 35,851 cy, rel. sd 0.31 vs 0.063. *Corrected: see KA-WST-16 rev 2 (K.2).*",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["ADJ-02"]
+text = [
+  "**KA-WST-16 rev 2** (ADJ-02). The 11,541 cy signal is slightly *above* the 11,228 cy aerial noise, not below. The conclusion (one aerial epoch cannot see it) still holds at 1σ.",
+]
+
+[[ka]]
+id = "KA-WST-17"
+module = "fwaste-disposal::{airspace,cell}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-17** (B1). ρ_w 0.70, 450,000 st/yr, cover fraction 0.20 → 0.05: AUF 0.560 → 0.665; cy/yr 803,571 → 676,692, saving 126,880 cy ($4.06 M at $32/cy).",
+]
+
+[[ka]]
+id = "KA-WST-18"
+module = "fwaste-disposal::mrf"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-18** (B1). MRF of 100 kt/yr, Al recovery 70 → 90%, $1,500/t, $250 k/yr cost. Value = $30 M × Al share: 0.6% → $180 k; 1.0% → $300 k; 1.4% → $420 k. Break-even 0.833%; the audit interval straddles it.",
+]
+
+[[ka]]
+id = "KA-WST-19"
+module = "fwaste-disposal::{airspace,cell}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-19** (B1). 20 M cy remaining at 1.0 M t/yr (1,102,311 st/yr), AUF in [0.55, 0.85]: life [9.98, 15.42] yr.",
+]
+
+[[ka]]
+id = "KA-WST-20"
+module = "fwaste-collect::{fleet,labor}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-20** (B2). 50 peak routes, spare 8% → OfTotalFleet 54.348→55; OfActiveRoutes 54.0→54",
+]
+
+[[ka]]
+id = "KA-WST-21"
+module = "fwaste-collect::{fleet,labor}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-21** (B2). Availability 0.92 i.i.d., need 50 → P(≥50): N=55 0.7243; 57 0.9171; 58 0.9600",
+]
+
+[[ka]]
+id = "KA-WST-22"
+module = "fwaste-collect::{route,routeday}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-22** (B2). DR1:97: $110/h, $38/lift, 0.15 t, $60/t → 5 min +$19.8333; 20 min −$7.6667; +45 min dump −$62.6667",
+]
+
+[[ka]]
+id = "KA-WST-23"
+module = "fwaste-collect::{route,routeday}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-23** (B2). 28 yd³; tare 33,000 / gross 58,000 lb; 20 st → ρ 500/800/950 → 7.0 V / 11.2 V / 12.5 W st; dumps 3/2/2",
+]
+
+[[ka]]
+id = "KA-WST-24"
+module = "fwaste-collect::{route,routeday}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-24** (B2). w 0.15, P 9.0 st, dump 45 min, $110/h → $1.375; μ 8.9 σ 0: $82.50; σ 0.72: $6.84; μ 8.0: $3.01",
+]
+
+[[ka]]
+id = "KA-WST-25"
+module = "fwaste-collect::{route,routeday}"
+milestone = "M1"
+notes = [
+  { ruling = "ADJ-05", text = "**KA-WST-25 scope** (ADJ-05). KA-25 stands as \"flow-feasible, not schedule-feasible\"." },
+]
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-25** (B2). 12 × 8.64 h; cap 10 h; overhead 0.5 h → Aggregate −1; one-hop 0; ring max-flow −1; 2×6 split 0",
+]
+
+[[ka]]
+id = "KA-WST-26"
+module = "fwaste-disposal::transfer"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-26** (B2). E118 DR1 inputs → C_d $68.4167; C_t $61.9167; save $6.5000; BE 36.087 min",
+]
+
+[[ka]]
+id = "KA-WST-27"
+module = "fwaste-disposal::transfer"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-27** (B2). KA-26 + 15 min queue; trailer 24/21.6/20 t → C_t $64.7917; BE 51.087 min; haul $12.0833/$13.4259/$14.50",
+]
+
+[[ka]]
+id = "KA-WST-28"
+module = "fwaste-disposal::transfer"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-28** (B2). 60 trucks/1 h, μ 40/h, $115/h, 250 d → Avg 15, max 30 min; $431,250/yr; M/M/1 at 24/h: 2.25 min",
+]
+
+[[ka]]
+id = "KA-WST-29"
+module = "fwaste-disposal::transfer"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-29** (B2). M/G/1, E[S] 1.5 min, cv 0.5 → λ 30/h: 2.8125 min; λ 36/h: 8.4375 min",
+]
+
+[[ka]]
+id = "KA-WST-30"
+module = "fwaste-collect::{fleet,labor}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-30** (B2). Weibull β 2.5, η 4,000 h, c_p $4k → c_f 7k: T*≈4,015 h $1.8868/h; 15k: 2,300 h $2.9997/h; mis-set $3.5149",
+]
+
+[[ka]]
+id = "KA-WST-31"
+module = "fwaste-collect::{fleet,labor}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-31** (B2). $457k; salv .85·.82ⁿ; O&M 30k+7k(y−1); down 2k(y−1)^1.5; 7% → Min EAC n=7 $133,651; no downtime n=12 $118,448",
+]
+
+[[ka]]
+id = "KA-WST-32"
+module = "fwaste-collect::{fleet,labor}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-32** (B2). Premium $104k; 8,500 DGE/yr; 10 yr; 7% → Needs $1.7420/DGE; NPV@$1.36 −$22,807; +$1.108 attr. +$43,341",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A M3; due M1"]
+text = [
+  "**KA-WST-32 rev 2** (review R-A M3; due M1). Rev 1's $104k premium is a cross-city bid gap. Rev 2 uses a same-spec CNG premium interval plus station capex and O&M per DGE. Until then KA-32 is a planning example.",
+]
+
+[[ka]]
+id = "KA-WST-33"
+module = "fwaste-disposal::mrf"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-33** (B2). 60 kt; Al 1%; base 60%; $1,560/t; opex $30k; $650k; 7 yr 8% → 90%: +$655,758; 75%: −$75,217",
+]
+
+[[ka]]
+id = "KA-WST-34"
+module = "fwaste-disposal::mrf"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-34** (B2). B2 §1.5 basket; cost $95/t; residue $60/t → ACR $69.215/t; residue 22.3%; fixed-fee margin $30.835→$10.835",
+]
+
+[[ka]]
+id = "KA-WST-35"
+module = "fwaste-collect::{account,assure,pricing}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-35** (B2). $50M; cost $250k + $80k/yr → 0.75%×1.0: +$45k/+$295k; 2%×0.2: −$130k/+$120k",
+]
+
+[[ka]]
+id = "KA-WST-36"
+module = "fwaste-collect::{account,assure,pricing}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-36** (B2). E116: 1,000 × $300/mo, +8%, 4% churn → $3,600,000 → $3,732,480 (+3.68%)",
+]
+
+[[ka]]
+id = "KA-WST-37"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-37** (B2). CFOI 2024: 36 deaths at 37.4/100k → Implied FTE 96,257; rate 95% CI [26.2, 51.8]",
+]
+
+[[ka]]
+id = "KA-WST-38"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-38** (B2). Helper $49,690 × 1.35; capex $50k (+$300k carts) → Payback 0.75 yr / 5.22 yr",
+]
+
+[[ka]]
+id = "KA-WST-39"
+module = "fwaste-disposal::mrf"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-39** (B2). In 29,840+31,220+27,660 lb; bales 61,000 lb; residue 11,340 kg; Δinv +500 lb → +1,006,784,311,400 µg",
+]
+
+[[ka]]
+id = "KA-WST-40"
+module = "fwaste-disposal::lambda"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-40** (B3). E124 undiscounted. 500,000 t; 0.40 t/cy; $45/t; $32/cy displaced → 1,250,000 cy; $22,500,000; $18/cy; opportunity $40,000,000; net **−$17,500,000**.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1", "ADR-AIR-08"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+  "**KA-WST-40 and KA-WST-60 rev 2** (ADR-AIR-08). As KA-04 rev 2: −$20,000,000 undiscounted.",
+]
+
+[[ka]]
+id = "KA-WST-41"
+module = "fwaste-disposal::lambda"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-41** (B3). E124 lifetime, 7%. 10M cy; MSW 1.0M cy/yr; $4.5M/yr in yr 1–5; displaced $8M (yr 9) and $32M (yr 10) → 18,450,888 − 20,618,647 = **−$2,167,759**.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1", "ADR-AIR-08"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+  "**KA-WST-41 rev 2** (ADR-AIR-08). $4.0M/yr net in yr 1–5 → 16,400,790 − 20,618,647 = **−$4,217,857**.",
+]
+
+[[ka]]
+id = "KA-WST-42"
+module = "fwaste-disposal::lambda"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-42** (B3). As KA-41 at 10% → 17,058,540 − 15,730,166 = **+$1,328,374**; break-even r = 8.727%.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1", "ADR-AIR-08"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+  "**KA-WST-42 rev 2** (ADR-AIR-08). Break-even r = 10.58% (at 10%: −$567,019).",
+]
+
+[[ka]]
+id = "KA-WST-43"
+module = "fwaste-disposal::lambda"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-43** (B3). E139 at $32/cy, 7% → 5-yr life: average $26.24, marginal $22.82; 40-yr: $10.67 and $2.14.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+]
+
+[[ka]]
+id = "KA-WST-44"
+module = "fwaste-disposal::lambda"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-44** (B3). E123 → $50 × 0.65 = $32.50/cy; $35 × 0.40 = $14.00/cy.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+]
+
+[[ka]]
+id = "KA-WST-45"
+module = "fwaste-disposal::lambda"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-45** (B3). Book. $5.083B ÷ 5.027B cy = $1.0111/cy → E124 +$21,236,075 (wrong sign); depletion $6.3605/cy → +$14,549,419.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+]
+
+[[ka]]
+id = "KA-WST-46"
+module = "fwaste-gym::market"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-46** (B3). E125 → $70 − (15 + 12 + 10) = $33/t; $10/t at 0.65 t/cy = $6.50/cy.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+]
+
+[[ka]]
+id = "KA-WST-47"
+module = "fwaste-gym::market"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-47** (B3). c = $27/t; own $70 and third party $80, both at 0.65 → $27.95 vs $34.45/cy: internalizing costs **$6.50/cy**. Special $75 at 0.40 → $19.20/cy: internalize.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+]
+
+[[ka]]
+id = "KA-WST-48"
+module = "fwaste-gym::market"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-48** (B3). $23 now vs $63 at Δt, 7% → Δt 11: $29.93 (bank); Δt 19: $17.42 (don't); threshold 14.89 yr.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+]
+
+[[ka]]
+id = "KA-WST-49"
+module = "fwaste-gym::market"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-49** (B3). $115/h; 10 t; transfer $61.9167/t → limit gates $56.17, $53.29, $48.50, $44.67 at 30, 45, 70, 90 min; break-even 36.09 min at $55.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+]
+
+[[ka]]
+id = "KA-WST-50"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-50** (B3). HHI 6,980; Δ 3,018; 82% combined → shares 54.11% and 27.89%; pre 3,962; residual 256. *Corrected: see KA-WST-50 rev 2 (K.2).*",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["ADJ-11"]
+text = [
+  "**KA-WST-50 rev 2** (ADJ-11). 6,980 − 82² = 256 is the *sum* of rival share squares (rivals total 18%). One residual rival would give 324, so the rivals are several firms, unidentified.",
+]
+
+[[ka]]
+id = "KA-WST-51"
+module = "fwaste-collect::{account,assure,pricing}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-51** (B3). 960 × $324 × 12 = $3,732,480 (+3.68%) → scattered +$161,280; concentrated +$381,280; average-cost +$205,280.",
+]
+
+[[ka]]
+id = "KA-WST-52"
+module = "fwaste-collect::{account,assure,pricing}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-52** (B3). 940 × $315 × 12 = $3,553,200 → average +$62,400; scattered −$3,600; concentrated +$216,400.",
+]
+
+[[ka]]
+id = "KA-WST-53"
+module = "fwaste-gym::market"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-53** (B3). Index 4.20% vs own 7.95%; $10M revenue, $8.5M cost → margin 11.94%, 8.77%, 5.49% (yr 1–3).",
+]
+
+[[ka]]
+id = "KA-WST-54"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-54** (B3). Synergies $1,246,000 → EBITDA $5,246,000; **6.10×**; with λ $25/t, 6.24×.",
+]
+
+[[ka]]
+id = "KA-WST-55"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-55** (B3). 5M cy at yr 10; p 0.7; $3M application → 66,698,639 − 15,250,479 = 51,448,160; **$33,013,712**.",
+]
+
+[[ka]]
+id = "KA-WST-56"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-56** (B3). E130; capex $30M, 10 yr, 8% (ASSUMED) → $4,200,000 / $1,200,000; A* = $8.4515/MMBtu; NPV at $8 = −$1,817,658.",
+]
+
+[[ka]]
+id = "KA-WST-57"
+module = "Accounting fold"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-57** (B3). Debt $330M; EBITDA $100M; accretion $6M; limit 3.40× → US GAAP **3.5106× (breach)**; IFRS **3.30× (pass)**; shortfall $3,058,824.",
+]
+
+[[ka]]
+id = "KA-WST-58"
+module = "fwaste-disposal::lambda"
+milestone = "M1"
+notes = [
+  { ruling = "ADJ-12", text = "**KA-WST-58 scope** (ADJ-12). $13.975/cy holds only while the cheaper alternative path has spare capacity (KA-86)." },
+]
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-58** (B3). (61.9167 − 13.4167 − 27) × 0.65 → **$13.975/cy**; E124 contemporaneous +$5,031,250 (accept).",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1", "ADR-AIR-08"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+  "**KA-WST-58 rev 2** (ADR-AIR-08). Special waste on contribution: variable cost $5/st → +$2,531,250 (accept); B3's c_local $27/st → −$8,468,750 (reject). The sign depends on the site's variable cost per ton.",
+]
+
+[[ka]]
+id = "KA-WST-59"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-59** (B3). +$2M or −$3M/yr at 50/50, 2 yr, buyer extends only in the bad state → naive −$1.0M over the two years (rev 1's −$0.5M was the annual figure; rev 2, K.2); option-aware **−$3.0M**.",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review E29"]
+text = [
+  "**KA-WST-59 rev 2** (review E29). Undiscounted two-year totals: naive always-extend 2 × (0.5 × 2 − 0.5 × 3) = −$1.0M; the buyer extends only in the seller's bad state, 0.5 × 2 × (−$3M) = −$3.0M. Rev 1 compared the annual −$0.5M with a two-year total. The fixture names who exercises, when the state is observed and the exercise cost.",
+]
+
+[[ka]]
+id = "KA-WST-60"
+module = "E124 card (lambda + cli)"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-60** (B4). E124: 500,000 t, $45/t, 0.40 t/cy, $32/cy, undiscounted → 1.25 Mcy; $22.5M; $18/cy; −$17.5M",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1", "ADR-AIR-08"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+  "**KA-WST-40 and KA-WST-60 rev 2** (ADR-AIR-08). As KA-04 rev 2: −$20,000,000 undiscounted.",
+]
+
+[[ka]]
+id = "KA-WST-61"
+module = "E124 card (lambda + cli)"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-61** (B4). As 60; 100 kt/yr × 5 yr, opex $5/t, r 7%; $40M at T → ann 4.1002; PV $16,400,790; T* 13.18 yr",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+]
+
+[[ka]]
+id = "KA-WST-61b"
+module = "E124 card (lambda + cli)"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-61b** (B4). Same, T = 8 / 13 / 20 / 40 → −6,879,574 / −197,788 / +6,064,030 / +13,729,575",
+]
+
+[[ka]]
+id = "KA-WST-61c"
+module = "E124 card (lambda + cli)"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-61c** (B4). Same, r = 4% / 10% → T* 20.63 / 10.18 yr",
+]
+
+[[ka]]
+id = "KA-WST-62"
+module = "E124 card (lambda + cli)"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-62** (B4). Robust-accept price, T = 8, AUF 0.40 / 0.35 / 0.45 → $61.78 / $69.89 / $55.47 per t",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+]
+
+[[ka]]
+id = "KA-WST-63"
+module = "fwaste-ingest::compile"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-63** (B4). C 10.0 Mt; hist Σ 6.0 Mt; annual Σ 2.8 Mt; A3 0.2 Mt/yr → R 1.2 Mt; life 6.0 yr",
+]
+
+[[ka]]
+id = "KA-WST-64"
+module = "fwaste-ingest::compile"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-64** (B4). State 2.0 Mcy × [0.50, 0.90]; C 20 Mt ±10%; W 18.6 Mt; A3 0.2 → ∩ [1.0, 1.8] Mt; life [5.0, 9.0] yr",
+]
+
+[[ka]]
+id = "KA-WST-64b"
+module = "fwaste-ingest::compile"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-64b** (B4). As 64, state 6.0 Mcy → [0, 3.4] ∩ [3.0, 5.4] = [3.0, 3.4] Mt",
+]
+
+[[ka]]
+id = "KA-WST-64c"
+module = "fwaste-ingest::compile"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-64c** (B4). As 64, state 9.0 Mcy → [0, 3.4] ∩ [4.5, 8.1] = ∅ → REF-904, exit 4",
+]
+
+[[ka]]
+id = "KA-WST-65"
+module = "fwaste-ingest::compile"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-65** (B4). Life [5, 9] vs [10, 14]; [5, 9] vs [8, 12] → Robust order; `Indeterminate`",
+]
+
+[[ka]]
+id = "KA-WST-66"
+module = "fwaste-core::units"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-66** (B4). 1 t; 10.6 Mt → 1.10231131 st; 11.6845 M st",
+]
+inputs = { tonnes_a = "1", tonnes_b = "10600000" }
+expected = { st_a = "1.10231131", million_st_b = "11.6845" }
+runner = "fwaste-gaterun ka run KA-WST-66"
+
+[[ka]]
+id = "KA-WST-67"
+module = "fwaste-ingest::compile"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-67** (B4). 5 cm × 100 acres; 1.43 Mcy/yr → 20,234.3 m³ = 26,465 cy; 1.85%",
+]
+
+[[ka]]
+id = "KA-WST-68"
+module = "fwaste-gym::{arena,env}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-68** (B4). α 0.025 / 0.05/6 / 0.05/110; power 0.8; σ_d/δ 2 / 4.47 → n 32/157; 42/210; 70/346",
+]
+
+[[ka]]
+id = "KA-WST-69"
+module = "fwaste-gym::{arena,env}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-69** (B4). Zero escapes in 59 trials → 95% UB 1 − 0.05^(1/59) = 0.04951",
+]
+
+[[ka]]
+id = "KA-WST-70"
+module = "fwaste-gym::{arena,env}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-70** (B4). 50 × 1,000 stops × 260 d × 60 yr; 2 µs; 157 pairs → 780M; 26.0 min/arm; 136 h; 13 wk 34 min",
+]
+
+[[ka]]
+id = "KA-WST-71"
+module = "fwaste-disposal::closure"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-71** (B4). $250,000/yr × 30 yr at 4% → factor 17.292; PV $4,323,008",
+]
+
+[[ka]]
+id = "KA-WST-72"
+module = "fwaste-disposal::closure"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-72** (B4). KA-71 over 20 yr at 4%; 100,000 households → CRF 0.07358; $318,095/yr; $3.18/HH/yr. *Corrected: rev 2 (K.2), $145,174/yr and $1.45/HH/yr with dates named.*",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H4"]
+text = [
+  "**KA-WST-72 rev 2** (review R-A H4). $4,323,008 is the value at closure (yr 20). Level deposits over 20 yr need SFF(20, 4%) = 0.033582 → **$145,174/yr**, $1.45/HH/yr; equivalently CRF × $1,972,965, its PV today. Rev 1's CRF on the closure value overstated it 2.19×. Dates (review E28): valuation date = today; contributions at year-ends 1–20; closure at year 20; payments in years 21–50; PV today $1,972,965. Rev 1's $318,095/yr survives only as a separate fixture where the $4.323M value is located today.",
+]
+
+[[ka]]
+id = "KA-WST-73"
+module = "fwaste-gym::{arena,env}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-73** (B4). Cut 8 route-h at $110; 40 misses/day at $50 → −$1,120/day and ineligible (obligation first)",
+]
+
+[[ka]]
+id = "KA-WST-74"
+module = "fwaste-gym::{arena,env}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-74** (B4). Burn +0.5 Mcy for +$3.0M; mark $14/cy → −$4.0M; blocked above $6/cy",
+]
+
+[[ka]]
+id = "KA-WST-75"
+module = "fwaste-ingest::compile"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-75** (B4). No data k = 5 yr, σ_A 10%, life 10 / 15 yr → R error 5.0% / 3.3%",
+]
+
+[[ka]]
+id = "KA-WST-76"
+module = "fwaste-ingest::compile"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-76** (B4). Frozen 2026-11-30 CA bench bytes (B4 §1.0) → n 21; p50 0.78 t/cy; 95/136 robust; 3/17 ∅",
+]
+
+[[ka.revision]]
+revision = 2
+ruling = ["review R-A H1"]
+text = [
+  "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
+]
+
+[[ka]]
+id = "KA-WST-77"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-77** (B4). E130: 600,000 MMBtu × ($3 + $8 − $4); attrs $3 → $4,200,000; $1,200,000",
+]
+
+[[ka]]
+id = "KA-WST-80"
+module = "fwaste-stream::{parcel,ticket,balance}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-80** (ADJ-01). 100 st in, 10 st water out and 5 st gas out leaves 85 st. Wet-mass and carbon oracles close independently; removing gas carbon alone does not balance the wet-mass budget.",
+]
+
+[[ka]]
+id = "KA-WST-81"
+module = "fwaste-stream::{parcel,ticket,balance}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-81** (ADJ-01). 10 vs 12 loose cy at $20/cy bills $200 vs $240. Mass follows only from an independently weighed disposition.",
+]
+
+[[ka]]
+id = "KA-WST-82"
+module = "fwaste-disposal::{lfg,leachate}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-82** (ADJ-03). A gas meter with a 3-year measurement delay vs a k/L0 model upgrade: including the delay changes the VOI ranking.",
+]
+
+[[ka]]
+id = "KA-WST-83"
+module = "fwaste-collect::{route,routeday}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-83** (ADJ-05). KA-25 plus a 40-minute bridge detour: the flow screen passes; the schedule witness fails.",
+]
+
+[[ka]]
+id = "KA-WST-84"
+module = "fwaste-collect::{fleet,labor}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-84** (ADJ-08). Two driver tokens and two qualification requirements: the cohort-only schedule is refused; the token schedule is admitted.",
+]
+
+[[ka]]
+id = "KA-WST-85"
+module = "fwaste-collect::{account,assure,pricing}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-85** (ADJ-10). Paired accounts with over-billing, under-billing and a disputed clause. Credits and refunds are netted; disputed amounts are not counted before resolution.",
+]
+
+[[ka]]
+id = "KA-WST-86"
+module = "fwaste-disposal::lambda"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-86** (ADJ-12). Three-node LP (own site, rival, transfer → long-haul path capacity-limited at 100,000 st/yr). Below the limit the cap is $13.975/cy; above it λ rises to the next path's cost per cy. The ±1 cy check confirms both regimes.",
+]
+
+[[ka]]
+id = "KA-WST-87"
+milestone = "M2"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-87** (ADJ-17). Two sites, each with a 5 Mcy expansion at p = 0.6, share one regulator decision. - Independent sum: E = 6 Mcy and P(0) = 0.16. - Correlated sum: P(0) = 0.4 and P(10) = 0.6. - A capacity-shortfall decision keyed at P(0) ≥ 0.3 flips.",
+]
+
+[[ka]]
+id = "KA-WST-88"
+module = "fwaste-collect::{account,assure,pricing}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-88** (ADJ-18). A loss-making noncancellable contract: its exact continuation differs from the book mark, so it is carried as a state, not marked.",
+]
+
+[[ka]]
+id = "KA-WST-89"
+module = "fwaste-ingest::compile"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-89** (ADJ-20). 10 Mcy remaining; a 5 Mcy expansion approved after the last snapshot. The stale card says 10 Mcy; the truth is 15 Mcy (+50%). The IW-02 watcher lands the event within one weekly SWIS diff.",
+]
+
+[[ka]]
+id = "KA-WST-90"
+module = "fwaste-collect::{account,assure,pricing}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-90** (IW-01). A route removal claimed by both pricing-churn and routing is counted once in the lift ledger. The second claimant gets FWASTE-REF-446.",
+]
+
+[[ka]]
+id = "KA-WST-91"
+module = "fwaste-stream::{parcel,ticket,balance}"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-91** (IW-04). A 200-ticket month with 3 planted leakages and 1 negative-residual day: all 3 are recovered, and the day is a monitor event, not a plug.",
+]
+
+[[ka]]
+id = "KA-WST-92"
+module = "fwaste-ingest::compile"
+milestone = "M1"
+
+[[ka.revision]]
+revision = 1
+ruling = []
+text = [
+  "**KA-WST-92** (C014). The TX joined bench (n = 54) reproduces median GHGRP/state ratio 1.015 (95% 0.89–1.14), IQR 0.71–1.29, with 2 negatives typed as contradictions.",
+]

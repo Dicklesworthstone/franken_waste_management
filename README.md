@@ -51,6 +51,13 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   from the clean checkout, and an `e2e` script passes only if it logs well-formed ADR-VER-04 steps under the
 >   run id it was given. Not yet: registration in dsr (the owner's release registry), and an account the code's
 >   author cannot read.
+> - **BD-024** (the known-answer register) is in progress. `registries/ka.toml` holds all 94 KA rows of Appendix K
+>   and their 121 revisions, each word for word: a correction is a new revision citing its ruling, and the old one
+>   stays. `registries/ka.lock` is append-only, and editing or removing a locked revision, fixture or note is refused
+>   (REF-538). An executable fixture runs only at its row's active revision, so a stale one is refused even when its
+>   amounts match (REF-541). KA-WST-01, 02, 03 and 66 run from their fixtures against `fwaste-core`'s units
+>   (`cargo test -p xtask --test ka_register`). KA-60 to 66, 76 and 92 wait for their modules (the E124 card and
+>   the twin compiler) and for the bench data.
 > - **BD-027** (the M0 thin trace, GATE-SCOPE-02) is in progress. A test fixture runs one scale ticket through the
 >   real crates to a receipt that `fwaste-verify` checks offline:
 >   - the ticket, a conserved custody move of 20 st;
@@ -182,6 +189,7 @@ Cargo.toml, crates/                                  the main Rust workspace: xt
 registries/scope.toml                                crate and dependency allowlist per milestone (GATE-SCOPE-01)
 registries/refusals.toml                             every refusal code, exit and typed next action (generated; BD-014)
 registries/verbs.toml                                every verb, its words, args, flags and milestone; the CLI is generated from it (BD-030)
+registries/ka.toml, ka.lock                          every known answer and revision of Appendix K, and its append-only lock (BD-024)
 tests/e2e/                                           end-to-end scripts; bootstrap.sh writes evidence/bootstrap/BD-xxx/
 evidence/bootstrap/                                  bootstrap closure bundles (ADR-VER-05)
 tools/week1_capture/                                 the BD-000 day-1 capture: inventory, wget --warc, WARC-only report, anchoring

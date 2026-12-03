@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry) and `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028) and the M0 thin trace from scale ticket to verified receipt (BD-027) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry) and `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027) and the known-answer register with its append-only lock (BD-024) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -201,6 +201,67 @@ table, both already built.
 - Generator: the "before the verb registry" note in eight bootstrap beads said no `fwaste` verb exists until
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
+
+### The known-answer register: every Appendix K row and revision, locked (BD-024, in progress)
+
+Known answers are how this project checks its arithmetic: a module is done when its KA rows run green under
+`fwaste-gaterun ka run` (K.5). ADR-VER-06 makes them immutable: a correction is a new revision citing its ruling, and
+the old one stays as a negative fixture. Until now the rows existed only as prose in Appendix K, so nothing stopped a
+failing fixture from being "fixed" by editing its expected value. The first decision card (BD-084a, KA-60..62) and
+the M1 matrix run (BD-114) both read this register.
+
+**Delivered capability** ([`ka.rs`](crates/xtask/src/ka.rs), [`ka.toml`](registries/ka.toml),
+[`ka.lock`](registries/ka.lock))
+- **Every row and revision.** `registries/ka.toml` holds all 94 KA rows of Appendix K (KA-WST-01..77 and 80..92, with
+  61b/c and 64b/c) and their 121 revisions:
+  - revision 1 is the row's bullet, word for word;
+  - each correction in K.2 adds a revision to every row its heading names, one ruling per paragraph. For example,
+    KA-04 has rev 2 (the units restatement, then ADR-AIR-08's contribution basis) and rev 3 (P08's mass basis);
+  - KA-25 and KA-58 carry their scope notes.
+  - `module` and `milestone` come from the K.5 matrix; KA-14, 15 and 50 have no assignment there.
+
+  A test holds the register equal to the assembled plan's Appendix K, row by row and paragraph by paragraph.
+- **Immutability.** `registries/ka.lock` holds one digest per revision text, fixture and set of notes, and is
+  append-only.
+  - Editing or removing a locked part is FWASTE-REF-538 (exit 8), and the evidence names each part.
+  - A part with no lock line is FWASTE-REF-541, whose evidence is the lines to append.
+  - Rules also refused as REF-541: a correction without its rulings, revisions out of order, a duplicate or malformed
+    id, an inexact (non-string) value, a fixture without its runner, an unknown milestone.
+- **The active revision.** `Register::fixture(id, revision)` resolves to the active revision only. A test written
+  against a superseded revision is refused even when its amounts would still match. That is ADR-VER-06's "exactly one
+  active revision" (§60.3) and the bead's separate revision assertion.
+- **Executable fixtures.** KA-WST-01 (rev 2), 02, 03 and 66 now run from their fixtures against `fwaste-core`'s
+  exact units. Expected values are decimal strings, compared at the places they are written with. These four are
+  the smoke rows whose module (K.5: `fwaste-core::units`) exists.
+- **Plan.** Appendix H.4 now shows the register's real form (`registries/ka.toml`, string values, the lock), and the
+  beads were regenerated.
+- **Tests:** 8 in [`ka_register.rs`](crates/xtask/tests/ka_register.rs), each with an ADR-VER-04 step line:
+  - the Appendix K match;
+  - 6 edits in place and removals (REF-538);
+  - a correction, through its lock lines, with the superseded fixture refused;
+  - 13 malformed registers and 4 unresolvable references (REF-541);
+  - the four rows.
+- **Does not claim.**
+  - KA-60..65 (the E124 card and the twin compiler) and KA-76 and 92 (the frozen bench bytes, which stay in local
+    data) do not run yet, so the bead's "done when" is not met.
+  - The lock lives in the same repository: rewriting a revision and its lock line together is caught by review and
+    by signed records that bind both files as inputs, not by this check.
+  - `fwaste-verify plan check` (REF-541's next action) is BD-008's and is not built.
+  - The register is checked in `xtask` because `toml` is allowlisted only there (`registries/scope.toml`).
+- **Gate run.** All 8 register tests pass on an rch worker. The first remote compile failed on a type error in
+  the lock check (fixed). Workspace clippy with `-D warnings` failed once on `type_complexity` (fixed with a type
+  alias) and is now clean. `cargo test --workspace` passed 301, 0 failed, before the alias; the register tests and
+  clippy were rerun after it.
+- **Mutation check.** Eight mutations, one per run, with the source restored byte-identical. A test failed for every
+  one:
+  - a changed digest accepted;
+  - a removed part accepted (the first form of this mutation did not compile, and was rerun in a form that did);
+  - a stale revision selected;
+  - a correction accepted without its rulings;
+  - stray whitespace accepted;
+  - fixtures left unlocked;
+  - a heading's row range read as its first row;
+  - a runner naming another row.
 
 ### The gate runner, slice 2: `ka run`, `e2e`, `monitor`, and records that bind their inputs (BD-028, in progress)
 

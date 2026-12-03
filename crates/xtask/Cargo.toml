@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 ed25519-dalek.workspace = true
+fwaste-core = { path = "../fwaste-core" }
 fwaste-verify = { path = "../fwaste-verify" }
 fwaste-wire = { path = "../fwaste-wire" }
 serde.workspace = true
@@ -17,7 +18,6 @@ toml.workspace = true
 
 [dev-dependencies]
 fwaste-cli = { path = "../fwaste-cli" }
-fwaste-core = { path = "../fwaste-core" }
 
 [lints]
 workspace = true

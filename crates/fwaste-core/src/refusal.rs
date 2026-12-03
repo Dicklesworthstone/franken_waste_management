@@ -87,8 +87,13 @@ pub enum RefCode {
     /// A gate PASS not produced by an independent runner, or a runner attestation that fails offline verification
     /// (ADR-VER-02; BD-021).
     Ref536,
+    /// A locked KA revision, fixture or note edited in place or removed (ADR-VER-06; BD-024).
+    Ref538,
     /// A commit's planned digest differs from the current one; here, an `ExpectedState` that is no longer the ledger head.
     Ref539,
+    /// A plan registry that is inconsistent: here, the KA register (an undefined or stale reference, a broken rule,
+    /// an unlocked part; §60.3, BD-024).
+    Ref541,
     /// An `Estimated` value used where the consumer's ceiling requires a `Known` one (BD-013).
     Ref201,
     /// A claim without an evidence class or basis (INV-P2, INV-CLAIM-1; BD-013).
@@ -114,7 +119,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 47] = [
+    pub const ALL: [RefCode; 49] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -150,7 +155,9 @@ impl RefCode {
         RefCode::Ref533,
         RefCode::Ref535,
         RefCode::Ref536,
+        RefCode::Ref538,
         RefCode::Ref539,
+        RefCode::Ref541,
         RefCode::Ref201,
         RefCode::Ref210,
         RefCode::Ref213,
@@ -214,7 +221,9 @@ impl RefCode {
             RefCode::Ref533 => 533,
             RefCode::Ref535 => 535,
             RefCode::Ref536 => 536,
+            RefCode::Ref538 => 538,
             RefCode::Ref539 => 539,
+            RefCode::Ref541 => 541,
             RefCode::Ref201 => 201,
             RefCode::Ref210 => 210,
             RefCode::Ref213 => 213,
@@ -271,7 +280,9 @@ impl RefCode {
             RefCode::Ref533 => "FWASTE-REF-533",
             RefCode::Ref535 => "FWASTE-REF-535",
             RefCode::Ref536 => "FWASTE-REF-536",
+            RefCode::Ref538 => "FWASTE-REF-538",
             RefCode::Ref539 => "FWASTE-REF-539",
+            RefCode::Ref541 => "FWASTE-REF-541",
             RefCode::Ref201 => "FWASTE-REF-201",
             RefCode::Ref210 => "FWASTE-REF-210",
             RefCode::Ref213 => "FWASTE-REF-213",
@@ -345,6 +356,9 @@ impl RefCode {
             | RefCode::Ref535
             | RefCode::Ref536
             | RefCode::Ref539
+            // The KA register's codes (BD-024).
+            | RefCode::Ref538
+            | RefCode::Ref541
             // The claim codes (BD-013).
             | RefCode::Ref201
             | RefCode::Ref210

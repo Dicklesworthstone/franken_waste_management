@@ -265,7 +265,7 @@
    "gates": [
     "GATE-REG-01"
    ],
-   "size": 12345,
+   "size": 13024,
    "est": 1600
   },
   {
@@ -763,7 +763,7 @@
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 31596,
+   "size": 32275,
    "est": 1477
   },
   {

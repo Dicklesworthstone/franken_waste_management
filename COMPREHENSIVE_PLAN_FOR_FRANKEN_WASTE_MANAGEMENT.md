@@ -9264,16 +9264,26 @@ next = "fwaste twin conflict show <id>"
 ka = ["KA-WST-64c"]
 ```
 
-**H.4 Known answers (`ka/KA-WST-61.toml`).**
+**H.4 Known answers (`registries/ka.toml`, locked by `registries/ka.lock`; §60.3).**
 
 ```toml
+[[ka]]
 id = "KA-WST-61"
+module = "E124 card (lambda + cli)"          # K.5's assignment; not locked
+milestone = "M1"
+
+[[ka.revision]]
 revision = 1
-ruling = []                                  # e.g. ["ADJ-02"] on a corrected revision
-inputs = { tons = 500000, price_per_t = 45, auf = 0.40, r = 0.07, terminal = 40000000 }
-expected = { t_star_years = "13.18", pv = "16400790" }
+ruling = []                                  # one ruling per paragraph on a corrected revision, e.g. ["ADJ-02"]
+text = ["**KA-WST-61** (B4). As 60; 100 kt/yr × 5 yr, …"]   # the Appendix K bullet, whitespace collapsed
+inputs = { tons = "500000", price_per_t = "45", auf = "0.40", r = "0.07", terminal = "40000000" }
+expected = { t_star_years = "13.18", pv = "16400790" }   # compared at the places each value is written with
 runner = "fwaste-gaterun ka run KA-WST-61"  # the offline check is fwaste-verify (ADR-VER-02)
 ```
+
+Exact values are decimal strings (ADR-CORE-11). The lock holds one `<id> <part> <digest>` line per revision text
+(`r<n>`), fixture (`r<n>.fixture`) and row's notes, append-only: a changed or missing part is FWASTE-REF-538; an
+unlocked part, a broken rule or a stale or undefined fixture reference is FWASTE-REF-541 (BD-024).
 
 **H.5 Gates (`gates.toml`).**
 
