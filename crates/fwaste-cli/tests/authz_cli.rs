@@ -8,6 +8,7 @@
 //! - Read-only verbs succeed in all 4 worlds with the exact `world`, `principal`, and `mandate` stamped on `FMT-ENV-1`.
 
 use fwaste_core::authz::{DeskKind, ExposureLimit, Mandate};
+use fwaste_wire::claimcheck;
 use fwaste_wire::envelope::{Envelope, World};
 use fwaste_wire::schema::{envelope_schema, validate};
 use serde_json::{Value, json};
@@ -60,6 +61,11 @@ fn run_fwaste(step: &str, cwd: &Path, args: &[&str]) -> (i32, Envelope, Value) {
         validate(&envelope_schema(), &value),
         Vec::<String>::new(),
         "{step}: envelope failed schema validation: {value}"
+    );
+    assert_eq!(
+        claimcheck::check_envelope(out.stdout.trim_ascii_end()).unwrap(),
+        Vec::new(),
+        "{step}: GATE-CLAIM-01 claim check failed: {value}"
     );
     println!(
         "{}",

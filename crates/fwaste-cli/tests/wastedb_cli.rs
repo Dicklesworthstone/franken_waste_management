@@ -1,6 +1,7 @@
 //! Real-binary CLI integration tests for all 7 M0 `fwaste wastedb …` verbs wired to `fwaste_core::wastedb`
 //! (`BD-050`, `BD-055`, `GATE-MAT-03`).
 
+use fwaste_wire::claimcheck;
 use fwaste_wire::envelope::Envelope;
 use fwaste_wire::schema::{envelope_schema, validate};
 use serde_json::{Value, json};
@@ -36,6 +37,11 @@ fn run_fwaste(step: &str, cwd: &Path, args: &[&str]) -> (i32, Envelope, Value) {
         validate(&envelope_schema(), &value),
         Vec::<String>::new(),
         "{step}: envelope schema mismatch: {value}"
+    );
+    assert_eq!(
+        claimcheck::check_envelope(out.stdout.trim_ascii_end()).unwrap(),
+        Vec::new(),
+        "{step}: GATE-CLAIM-01 bare-number/claim check failed: {value}"
     );
     println!(
         "{}",
@@ -219,6 +225,22 @@ fn units_convert_wires_wastedb_density_claims_and_enforces_false_friend_and_basi
     assert_eq!(
         v1["result"]["density_claim"]["claim_id"],
         json!("bd.msw.loose")
+    );
+    assert_eq!(
+        v1["result"]["density_claim"]["density"]["amount"],
+        json!("133.5")
+    );
+    assert_eq!(
+        v1["result"]["density_claim"]["density"]["unit"],
+        json!("kg/m3")
+    );
+    assert_eq!(
+        v1["result"]["density_claim"]["uncertainty"]["lo"]["amount"],
+        json!("89.0")
+    );
+    assert_eq!(
+        v1["result"]["density_claim"]["uncertainty"]["hi"]["amount"],
+        json!("178.0")
     );
 
     // 2. Exact reverse conversion: 1 m3 loose -> kg with bd.msw.loose == 133.5 kg!

@@ -4,6 +4,7 @@
 
 use fwaste_cli::grammar;
 use fwaste_cli::verbs::VERBS;
+use fwaste_wire::claimcheck;
 use fwaste_wire::envelope::Envelope;
 use fwaste_wire::schema::{envelope_schema, validate};
 use serde_json::{Value, json};
@@ -51,6 +52,11 @@ fn run_fwaste(step: &str, cwd: &Path, args: &[String]) -> (i32, Envelope, Value)
         validate(&envelope_schema(), &value),
         Vec::<String>::new(),
         "{step}: envelope schema mismatch: {value}"
+    );
+    assert_eq!(
+        claimcheck::check_envelope(out.stdout.trim_ascii_end()).unwrap(),
+        Vec::new(),
+        "{step}: GATE-CLAIM-01 claim check failed: {value}"
     );
     println!(
         "{}",

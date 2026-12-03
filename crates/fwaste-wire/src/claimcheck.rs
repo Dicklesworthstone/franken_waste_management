@@ -108,6 +108,16 @@ fn walk(
             }
         }
         Value::Object(o) => {
+            // A draft 2020-12 JSON Schema embedded inside a `report` / `job` envelope (such as `robot-docs schema`)
+            // describes wire types (e.g. WireRefusal's `evidence` array property), not domain claims. Claim results
+            // (`claims == true`) never skip `$schema` objects.
+            if !claims
+                && o.get("$schema")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s == crate::schema::DIALECT)
+            {
+                return;
+            }
             let claim = is_claim(o);
             if claim {
                 check_claim(o, &path, out);
@@ -260,5 +270,22 @@ mod tests {
         ] {
             assert!(!numeric(s), "{s}");
         }
+    }
+
+    #[test]
+    fn json_schema_in_report_is_not_misread_as_claim_but_claim_results_cannot_bypass() {
+        let report_with_schema = json!({
+            "kind": "report",
+            "envelope": crate::schema::envelope_schema(),
+        });
+        assert_eq!(check_result(&report_with_schema), Vec::new());
+
+        // A spoofed `$schema` inside a claim result (`kind: "value"`) MUST NOT bypass bare-number or claim checks.
+        let spoofed = json!({
+            "kind": "value",
+            "$schema": crate::schema::DIALECT,
+            "bare": 42,
+        });
+        assert_eq!(rules(&spoofed), [BARE_NUMBER]);
     }
 }

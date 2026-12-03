@@ -22,12 +22,15 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Resolve `(packs_dir, sidecar_path)`:
-/// 1. Explicit `FWASTE_WASTEDB_ROOT` env var if set;
+/// 1. Explicit non-empty `FWASTE_WASTEDB_ROOT` env var if set;
 /// 2. Walk `cwd` and its ancestors for `wastedb/packs/waste-v1` + `wastedb/sidecar/wastedb-ext.json`
 ///    (so `fwaste wastedb …` works from any subdirectory of a checkout, just like `git` or `cargo`);
 /// 3. Fallback to `./wastedb/…` so missing packs cleanly raise `FWASTE-REF-205`.
 pub fn wastedb_paths() -> (PathBuf, PathBuf) {
-    if let Some(root) = std::env::var_os("FWASTE_WASTEDB_ROOT").map(PathBuf::from) {
+    if let Some(root) = std::env::var_os("FWASTE_WASTEDB_ROOT")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
         return (
             root.join("packs/waste-v1"),
             root.join("sidecar/wastedb-ext.json"),
@@ -116,10 +119,14 @@ pub fn bundle_check() -> Result<Value, WastedbRefusal> {
 
     // Independently recompute the inseparable bundle digest from its constituent roots and optional pins.
     let recomputed = recompute_bundle_digest(&bundle);
-    let expected_bundle =
-        std::env::var("FWASTE_WASTEDB_EXPECTED_BUNDLE").unwrap_or_else(|_| recomputed.clone());
+    let expected_bundle = std::env::var("FWASTE_WASTEDB_EXPECTED_BUNDLE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| recomputed.clone());
     let expected_sidecar = std::env::var("FWASTE_WASTEDB_EXPECTED_SIDECAR")
-        .unwrap_or_else(|_| bundle.sidecar_root_digest.clone());
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| bundle.sidecar_root_digest.clone());
     bundle.verify_binding(&expected_bundle, &expected_sidecar)?;
     if bundle.bundle_digest != recomputed {
         return Err(WastedbRefusal::new(

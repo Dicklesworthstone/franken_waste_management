@@ -19,6 +19,7 @@ use fwaste_ledger::forecast_registry::{
     Vintage, VintageRule, register, resolve,
 };
 use fwaste_ledger::journal::Writer;
+use fwaste_wire::claimcheck;
 use fwaste_wire::envelope::{Envelope, World};
 use fwaste_wire::exact::Decimal;
 use fwaste_wire::schema::{envelope_schema, validate};
@@ -83,6 +84,11 @@ fn run_fwaste_env(
         validate(&envelope_schema(), &value),
         Vec::<String>::new(),
         "{step}: envelope failed schema validation: {value}"
+    );
+    assert_eq!(
+        claimcheck::check_envelope(out.stdout.trim_ascii_end()).unwrap(),
+        Vec::new(),
+        "{step}: GATE-CLAIM-01 claim check failed: {value}"
     );
     let cmd_str = if args.is_empty() {
         "fwaste".to_string()
@@ -286,8 +292,15 @@ fn triage_respects_bitemporal_cuts_inv_p13_over_live_forecast_ledger() {
         if want_awaiting > 0 {
             assert_eq!(
                 env.next_actions[0].argv,
-                vec!["fwaste", "forecast", "show", ledger_str],
-                "{step}: rank 1 action should point at forecast show"
+                vec![
+                    "fwaste",
+                    "forecast",
+                    "show",
+                    ledger_str,
+                    "--as-known-at",
+                    cut
+                ],
+                "{step}: rank 1 action should point at forecast show at the exact --as-of cut"
             );
             let args: Vec<&str> = env.next_actions[0].argv[1..]
                 .iter()
@@ -374,6 +387,13 @@ fn doctor_verifies_healthy_workspace_and_fails_closed_on_planted_defects() {
     let r = &val["result"];
     assert_eq!(r["healthy"], true);
     assert_eq!(r["checks"]["install"]["ok"], true);
+    assert_eq!(r["checks"]["install"]["bootstrap_evidence_dir_found"], true);
+    assert!(
+        !r["checks"]["install"]["bootstrap_bundles"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         r["checks"]["install"]["unclassified_verbs"]
             .as_array()
@@ -424,14 +444,15 @@ fn doctor_verifies_healthy_workspace_and_fails_closed_on_planted_defects() {
     assert_eq!(val["result"]["healthy"], false);
     assert_eq!(val["result"]["checks"]["mirror"]["ok"], false);
 
-    // 4. Planted invalid sealer URL -> exit 8!
-    let (exit, _, val, _, _) = run_fwaste_env(
-        "doctor-bad-sealer-url",
-        &root,
-        &["doctor"],
-        &[("FWASTE_SEALER_URL", "ftp://not-allowed.invalid")],
-    );
-    assert_eq!(exit, 8);
-    assert_eq!(val["result"]["healthy"], false);
-    assert_eq!(val["result"]["checks"]["sealer"]["ok"], false);
+    // 4. Planted invalid sealer URLs (bad scheme and empty host with port) -> exit 8!
+    for (step, bad_url) in [
+        ("doctor-bad-sealer-url", "ftp://not-allowed.invalid"),
+        ("doctor-empty-host-sealer-url", "https://:8080"),
+    ] {
+        let (exit, _, val, _, _) =
+            run_fwaste_env(step, &root, &["doctor"], &[("FWASTE_SEALER_URL", bad_url)]);
+        assert_eq!(exit, 8, "{step}");
+        assert_eq!(val["result"]["healthy"], false, "{step}");
+        assert_eq!(val["result"]["checks"]["sealer"]["ok"], false, "{step}");
+    }
 }

@@ -24,6 +24,10 @@ pub enum RefCode {
     Ref111,
     /// A forecast registered after its resolution data existed (BD-016).
     Ref206,
+    /// Calibration and validation share a path (BD-018; GATE-DATA-02).
+    Ref207,
+    /// Backdated knowledge path in calibration (BD-018; INV-P13 / GATE-DATA-02).
+    Ref208,
     /// A public prospective claim backed only by a `LocalSequence` witness (BD-016, OPEN-FCST-1).
     Ref216,
     /// Per-year rate without a `YearBasis`.
@@ -130,12 +134,14 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 54] = [
+    pub const ALL: [RefCode; 56] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
         RefCode::Ref111,
         RefCode::Ref206,
+        RefCode::Ref207,
+        RefCode::Ref208,
         RefCode::Ref216,
         RefCode::Ref120,
         RefCode::Ref121,
@@ -207,6 +213,8 @@ impl RefCode {
             RefCode::Ref103 => 103,
             RefCode::Ref111 => 111,
             RefCode::Ref206 => 206,
+            RefCode::Ref207 => 207,
+            RefCode::Ref208 => 208,
             RefCode::Ref216 => 216,
             RefCode::Ref120 => 120,
             RefCode::Ref121 => 121,
@@ -271,6 +279,8 @@ impl RefCode {
             RefCode::Ref103 => "FWASTE-REF-103",
             RefCode::Ref111 => "FWASTE-REF-111",
             RefCode::Ref206 => "FWASTE-REF-206",
+            RefCode::Ref207 => "FWASTE-REF-207",
+            RefCode::Ref208 => "FWASTE-REF-208",
             RefCode::Ref216 => "FWASTE-REF-216",
             RefCode::Ref120 => "FWASTE-REF-120",
             RefCode::Ref121 => "FWASTE-REF-121",
@@ -370,6 +380,8 @@ impl RefCode {
             // The ledger's codes (BD-015, BD-016): the registry's action, with `<placeholders>` bound where raised.
             RefCode::Ref111
             | RefCode::Ref206
+            | RefCode::Ref207
+            | RefCode::Ref208
             | RefCode::Ref216
             | RefCode::Ref301
             | RefCode::Ref509

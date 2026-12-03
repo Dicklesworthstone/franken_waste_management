@@ -17,6 +17,7 @@
 //! (BD-017); the CLI and MCP projections of the ledger's refusals wait for the verbs (BD-030).
 #![forbid(unsafe_code)]
 
+pub mod bitemporal;
 pub mod cas;
 pub mod census;
 pub mod digest;

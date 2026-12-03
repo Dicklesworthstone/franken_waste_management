@@ -183,6 +183,25 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
 
 ## Implementation begins (2026-12-01)
 
+### Fresh-eyes `GATE-CLAIM-01` & CLI hardening + `BD-018` bitemporal `as-known-at` reads across stores (`GATE-DATA-02`, in progress)
+
+Two further fresh-eyes audit passes caught and fixed real `GATE-CLAIM-01` and CLI edge-case bugs, and delivered `BD-018` (`GATE-DATA-02`: bitemporal `as-known-at` reads across the journal, forecast registry, and an append-only crash-recoverable observation revision store).
+
+**Audit fixes (`fwaste-wire`, `fwaste-cli`)**
+- **`GATE-CLAIM-01` zero-bare-number compliance in [`crates/fwaste-cli/src/units.rs`](crates/fwaste-cli/src/units.rs).** Converted `density_claim` numeric strings (`value`, `uncertainty_low`, `uncertainty_high`) inside `"kind": "value"` envelopes into typed `Exact` / `Representation::Interval` objects (`density`, `uncertainty`) so `fwaste_wire::claimcheck::check_envelope` passes with 0 bare-number violations; failed closed with `FWASTE-REF-103` when a density claim has an unrecognized mass basis; wired `claimcheck::check_envelope` into every CLI integration test harness (`authz_cli`, `robot_docs_bd032`, `triage_doctor_bd031`, `wastedb_cli`).
+- **`GATE-CLAIM-01` schema-report false positive in [`crates/fwaste-wire/src/claimcheck.rs`](crates/fwaste-wire/src/claimcheck.rs).** Wiring `claimcheck` into `robot_docs_bd032` exposed a false positive where draft 2020-12 JSON Schema objects inside `report` envelopes (`fwaste robot-docs schema`, specifically `WireRefusal`'s `evidence` property) were misread as incomplete domain claims. `check_result` now recognizes authentic `$schema` subtrees inside non-claim `report`/`job` envelopes while preserving strict checks (and adding a regression test proving spoofed `$schema` in a `"kind": "value"` claim cannot bypass).
+- **CLI hardening ([`triage.rs`](crates/fwaste-cli/src/triage.rs), [`gate_cmd.rs`](crates/fwaste-cli/src/gate_cmd.rs), [`wastedb_cmd.rs`](crates/fwaste-cli/src/wastedb_cmd.rs)).** Preserved `--as-known-at <cut>` in triage's rank-1 `fwaste forecast show` next action when `--as-of` was passed (`INV-P13`); ensured active integrity holds take Rank 1 without dropping unresolved forecasts or duplicating actions; reported bootstrap closure bundles (`evidence/bootstrap/*/MANIFEST.sha256`) in `fwaste doctor`; failed closed on unreadable `FWASTE_MIRROR_ROOT`; tightened `FWASTE_SEALER_URL` host+port validation (rejecting `https://:8080`, etc.); treated empty `FWASTE_WASTEDB_*` env vars consistently as unset.
+
+**BD-018 (`GATE-DATA-02`): Bitemporal `as-known-at` reads across stores**
+- Added [`RefCode::Ref207`](crates/fwaste-core/src/refusal.rs) (`Calibration and validation share a path`) and [`RefCode::Ref208`](crates/fwaste-core/src/refusal.rs) (`Backdated knowledge path in calibration`) backed directly by `fwaste_core::registry`.
+- Implemented [`crates/fwaste-ledger/src/bitemporal.rs`](crates/fwaste-ledger/src/bitemporal.rs): `BitemporalCut`, `RevisionStore` (append-only SHA-256-framed canonical JSONL with torn-tail crash recovery, tamper detection `FWASTE-REF-536`, `INV-TWIN-8` non-admitted revision isolation, and `FWASTE-REF-208` refusal on backdated appends), `read_across_stores` (unified `CrossStoreSnapshot` across journal, forecast registry, and revision store with deterministic `snapshot_digest`), `calibrate_as_known_at` / `calibrate_observations` (exact rational `Ratio` calibration enforcing `FWASTE-REF-207` on overlapping windows/sub-intervals and `FWASTE-REF-208` on post-cut look-ahead leakage), and `register_prospective_at_cut` (unchanged `FWASTE-REF-206` boundary propagation).
+- Added [`crates/fwaste-ledger/tests/gate_data_02.rs`](crates/fwaste-ledger/tests/gate_data_02.rs) (unit refusals `REF-207`/`208`, boundary `REF-206`, 32-case `proptest!` shrinking `INV-P13` across multi-store timelines + planted leak caught with `REF-208`, torn-tail recovery + tamper detection + `INV-TWIN-8`, M0 fixture end-to-end, ADR-VER-04 JSON logs) and executable [`tests/e2e/gate-data-02/bd-018.sh`](tests/e2e/gate-data-02/bd-018.sh).
+
+**Verification & honesty**
+- `rustfmt --edition 2024 --check` on all 14 touched Rust files: pass.
+- RCH (`+1.100.0`, `-j 1`, `--locked`, `ts1`): `clippy -p fwaste-wire -p fwaste-core -p fwaste-ledger -p fwaste-cli --all-targets -- -D warnings` (0 warnings); `cargo test -p fwaste-wire -p fwaste-core -p fwaste-ledger -p fwaste-cli` (205 passed, 0 failed — `fwaste-cli` 46, `fwaste-core` 81, `fwaste-ledger` 51 incl. `gate_data_02` 4/4, `fwaste-wire` 27).
+- Not run / open: root `--workspace` clippy/test and `br sync --flush-only` were scoped around concurrent sibling edits in `xtask` / `registries/` / `run.rs`; `BD-018`, `BD-031`, `BD-013`, and `BD-055` stay open pending independent `fwaste-gaterun` `GateRecord` runs and `BD-022` audit closure (ADR-VER-05).
+
 ### The gate register, and which gates a milestone still owes: `fwaste-verify gates` (BD-008, in progress)
 
 §60.3 makes `registries/*.toml` the one definition of each gate, and GATE-REG-01 (an M0 exit gate) checks the plan's

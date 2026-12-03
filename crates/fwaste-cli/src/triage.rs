@@ -12,6 +12,7 @@
 //!   fails, propagating any underlying typed refusal unchanged.
 
 use crate::forecast;
+use crate::gate_cmd;
 use crate::grammar::{self, Globals};
 use crate::run::BUILT;
 use crate::verbs::{MILESTONE, VERBS};
@@ -51,6 +52,41 @@ fn base_envelope(
         next_actions: Vec::new(),
         receipts: Vec::new(),
         no_claim: NoClaimFlags::NONE,
+    }
+}
+
+fn valid_http_url(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    if rest.is_empty() || rest.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() {
+        return false;
+    }
+    // Support optional IPv6 bracketed host ([::1]:8080) or host[:port].
+    if let Some(after_open) = authority.strip_prefix('[') {
+        let Some((host, tail)) = after_open.split_once(']') else {
+            return false;
+        };
+        if host.is_empty() {
+            return false;
+        }
+        return match tail {
+            "" => true,
+            t => t
+                .strip_prefix(':')
+                .is_some_and(|p| !p.is_empty() && p.parse::<u16>().is_ok()),
+        };
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) => !host.is_empty() && !port.is_empty() && port.parse::<u16>().is_ok(),
+        None => true,
     }
 }
 
@@ -129,7 +165,7 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
     }
 
     // 2. Fast W0 `wastedb` health check (compiled once, ~2-5 ms).
-    let explicit_wastedb = std::env::var_os("FWASTE_WASTEDB_ROOT").is_some();
+    let explicit_wastedb = std::env::var_os("FWASTE_WASTEDB_ROOT").is_some_and(|v| !v.is_empty());
     let (packs_path, sidecar_path) = wastedb_cmd::wastedb_paths();
     let mut holds: Vec<Value> = Vec::new();
     let wastedb_status = if !explicit_wastedb && (!packs_path.is_dir() || !sidecar_path.is_file()) {
@@ -184,66 +220,78 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
     let quarantined_policies: Vec<Value> = Vec::new();
 
     // 4. Three highest-value next_actions ranked by ProcurementPriority (heuristic; ADR-DECIDE-07).
+    //    Active integrity holds always take Rank 1; unresolved forecasts take the next highest rank (preserving
+    //    `--as-known-at` when `--as-of` was requested, INV-P13); remaining slots fill with distinct runnable checks.
+    let forecast_action = |why: &str| -> Option<NextAction> {
+        let ledger_str = ledger_env.as_deref()?;
+        if let Some(cut) = globals.as_of.as_deref() {
+            Some(NextAction::cmd(
+                &[
+                    "fwaste",
+                    "forecast",
+                    "show",
+                    ledger_str,
+                    "--as-known-at",
+                    cut,
+                ],
+                why,
+            ))
+        } else {
+            Some(NextAction::cmd(
+                &["fwaste", "forecast", "show", ledger_str],
+                why,
+            ))
+        }
+    };
     let mut actions: Vec<(u8, NextAction, &'static str)> = Vec::with_capacity(3);
-    if !forecasts_awaiting.is_empty()
-        && let Some(ref ledger_str) = ledger_env
-    {
-        actions.push((
-            1,
-            NextAction::cmd(
-                &["fwaste", "forecast", "show", ledger_str.as_str()],
-                "ProcurementPriority #1 (heuristic): inspect unresolved prospective forecasts awaiting resolution",
-            ),
-            "unresolved_prospective_forecasts",
-        ));
-    } else if !holds.is_empty() {
-        actions.push((
-            1,
+    let mut push_unique = |act: NextAction, rationale: &'static str| {
+        if actions.len() < 3
+            && !actions
+                .iter()
+                .any(|(_, existing, _)| existing.argv == act.argv)
+        {
+            let rank = (actions.len() + 1) as u8;
+            actions.push((rank, act, rationale));
+        }
+    };
+
+    if !holds.is_empty() {
+        push_unique(
             NextAction::cmd(
                 &["fwaste", "wastedb", "bundle", "check"],
                 "ProcurementPriority #1 (heuristic): diagnose active WasteMaterialBundle hold",
             ),
             "active_hold",
-        ));
-    } else {
-        actions.push((
-            1,
-            NextAction::cmd(
-                &["fwaste", "doctor"],
-                "ProcurementPriority #1 (heuristic): verify install, pins, wastedb parity, and runtime obligations",
-            ),
-            "baseline_health_check",
-        ));
+        );
     }
-
-    if !holds.is_empty() {
-        actions.push((
-            2,
-            NextAction::cmd(
-                &["fwaste", "doctor"],
-                "ProcurementPriority #2 (heuristic): run full workspace and runtime diagnostics",
-            ),
-            "full_diagnostics",
-        ));
-    } else {
-        actions.push((
-            2,
-            NextAction::cmd(
-                &["fwaste", "wastedb", "bundle", "check"],
-                "ProcurementPriority #2 (heuristic): verify inseparable W0 WasteMaterialBundle binding and 40% sidecar cap",
-            ),
-            "material_bundle_integrity",
-        ));
+    if !forecasts_awaiting.is_empty()
+        && let Some(act) = forecast_action(
+            "ProcurementPriority (heuristic): inspect unresolved prospective forecasts awaiting resolution",
+        )
+    {
+        push_unique(act, "unresolved_prospective_forecasts");
     }
-
-    actions.push((
-        3,
+    push_unique(
+        NextAction::cmd(
+            &["fwaste", "doctor"],
+            "ProcurementPriority (heuristic): verify install, pins, wastedb parity, and runtime obligations",
+        ),
+        "baseline_health_check",
+    );
+    push_unique(
+        NextAction::cmd(
+            &["fwaste", "wastedb", "bundle", "check"],
+            "ProcurementPriority (heuristic): verify inseparable W0 WasteMaterialBundle binding and 40% sidecar cap",
+        ),
+        "material_bundle_integrity",
+    );
+    push_unique(
         NextAction::cmd(
             &["fwaste", "robot-docs", "tour"],
-            "ProcurementPriority #3 (heuristic): self-guided orientation to worlds, units, refusals, and schemas",
+            "ProcurementPriority (heuristic): self-guided orientation to worlds, units, refusals, and schemas",
         ),
         "surface_orientation",
-    ));
+    );
 
     let ranked_next_actions: Vec<Value> = actions
         .iter()
@@ -327,6 +375,7 @@ pub fn doctor(world: World, as_of: &str) -> Envelope {
     if !install_ok {
         all_ok = false;
     }
+    let (bootstrap_dir_found, bootstrap_bundles) = gate_cmd::scan_bootstrap_bundles();
     let install_check = json!({
         "ok": install_ok,
         "build_milestone": MILESTONE,
@@ -335,6 +384,8 @@ pub fn doctor(world: World, as_of: &str) -> Envelope {
         "refusals_registered": REFUSALS.len(),
         "unclassified_verbs": unclassified_verbs,
         "invalid_built_verbs": invalid_built,
+        "bootstrap_evidence_dir_found": bootstrap_dir_found,
+        "bootstrap_bundles": bootstrap_bundles,
     });
 
     // 2. Pins & W0 `wastedb` integrity (double-build parity, digest recomputation, 40% sidecar cap).
@@ -369,15 +420,29 @@ pub fn doctor(world: World, as_of: &str) -> Envelope {
         Some(raw) => {
             let p = PathBuf::from(&raw);
             if p.is_dir() {
-                let entry_count = std::fs::read_dir(&p)
-                    .map(|it| it.filter_map(Result::ok).count())
-                    .unwrap_or(0);
-                json!({
-                    "ok": true,
-                    "status": "mounted",
-                    "root": raw,
-                    "entries": entry_count,
-                })
+                match std::fs::read_dir(&p) {
+                    Ok(it) => {
+                        let entry_count = it.filter_map(Result::ok).count();
+                        json!({
+                            "ok": true,
+                            "status": "mounted",
+                            "root": raw,
+                            "entries": entry_count,
+                        })
+                    }
+                    Err(e) => {
+                        all_ok = false;
+                        recovery_actions.push(NextAction::human(&format!(
+                            "FWASTE_MIRROR_ROOT {raw:?} is not readable ({e})"
+                        )));
+                        json!({
+                            "ok": false,
+                            "status": "unreadable_configured_root",
+                            "root": raw,
+                            "error": e.to_string(),
+                        })
+                    }
+                }
             } else {
                 all_ok = false;
                 recovery_actions.push(NextAction::human(&format!(
@@ -412,20 +477,15 @@ pub fn doctor(world: World, as_of: &str) -> Envelope {
         .filter(|s| !s.trim().is_empty())
     {
         Some(url) => {
-            let rest = url
-                .strip_prefix("https://")
-                .or_else(|| url.strip_prefix("http://"));
-            let valid_scheme = rest.is_some_and(|r| {
-                !r.is_empty() && !r.starts_with('/') && !r.chars().any(char::is_whitespace)
-            });
-            if !valid_scheme {
+            let valid_url = valid_http_url(&url);
+            if !valid_url {
                 all_ok = false;
                 recovery_actions.push(NextAction::human(&format!(
                     "FWASTE_SEALER_URL {url:?} must be a valid https:// or http:// URL with a non-empty host"
                 )));
             }
             json!({
-                "ok": valid_scheme,
+                "ok": valid_url,
                 "mode": "configured_endpoint_offline_check",
                 "url": url,
                 "note": "doctor checks endpoint configuration offline without issuing network requests",
