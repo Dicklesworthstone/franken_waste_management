@@ -1,0 +1,674 @@
+//! GATE-VERIFY-02 (BD-022): `fwaste-verify beads audit` lists every closed bead without evidence that counts, and
+//! refuses with FWASTE-REF-537; a self-written PASS is recorded as `pass_self_verified` and not counted (PM-8).
+//!
+//! - The repository's own tracker export: every closure so far stands on its bootstrap bundle, each checked against
+//!   its manifest. This test is ignored by default, because rch does not sync `.beads/` to build workers.
+//! - Then a planted tracker: one bead per way a closure can stand or fail, with real bundles and records signed by
+//!   real Ed25519 keys (a runner key the trust file authorizes, and an author key it does not).
+//!
+//! Each step logs one ADR-VER-04 line (run id from `FWASTE_E2E_RUN_ID`).
+
+use ed25519_dalek::{Signer, SigningKey};
+use fwaste_verify::beads::{self, Audit, BOOTSTRAP_CLAUSE, Records, Standing, audit};
+use fwaste_verify::gates::{self, LOG, LOG_KIND, RECORD, RECORD_KIND, Trust};
+use fwaste_verify::{VerifyError, digest};
+use fwaste_wire::canonical::to_canonical_bytes;
+use fwaste_wire::envelope::{Envelope, NextActionKind};
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+const RUNNER: &str = "gaterun-1";
+const RUNNER_SEED: [u8; 32] = [7; 32];
+const AUTHOR_SEED: [u8; 32] = [9; 32];
+const CHECKOUT: &str = "0123456789abcdef0123456789abcdef01234567";
+const LOG_BYTES: &[u8] = b"test result: ok. 3 passed; 0 failed\n";
+
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fresh(name: &str) -> Scratch {
+    let n = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("beads-audit")
+        .join(format!("{name}-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    Scratch(d)
+}
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Run `fwaste-verify args…`; return its exit and its checked envelope, and log one ADR-VER-04 line.
+fn verify(step: &str, args: &[&str]) -> (i32, Envelope) {
+    let started = Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_fwaste-verify"))
+        .args(args)
+        .output()
+        .expect("run fwaste-verify");
+    let exit = out.status.code().unwrap_or(-1);
+    let env = Envelope::<Value>::decode(out.stdout.trim_ascii_end()).unwrap_or_else(|e| {
+        panic!(
+            "{step}: not a checked envelope ({e:?}): {}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    });
+    assert_eq!(exit, i32::from(env.exit.code()), "{step}");
+    println!(
+        "{}",
+        json!({
+            "log": "ADR-VER-04",
+            "gate": "GATE-VERIFY-02",
+            "bead": "BD-022",
+            "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into()),
+            "step": step,
+            "command": format!("fwaste-verify {}", args.join(" ")),
+            "exit_code": exit,
+            "envelope_digest": format!("sha256:{:x}", Sha256::digest(&out.stdout)),
+            "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "refusal_codes": env.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>(),
+            "next_actions": env.next_actions.iter().map(|n| json!({"kind": n.kind, "argv": n.argv})).collect::<Vec<_>>(),
+        })
+    );
+    (exit, env)
+}
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+/// Ignored by default: it reads `.beads/issues.jsonl`, and rch never syncs `.beads/` to build workers (it is in rch's
+/// transfer excludes). Where the checkout has the export: `cargo test -p fwaste-verify --test beads_audit -- --ignored`.
+#[test]
+#[ignore = "reads .beads/issues.jsonl, which rch does not sync to build workers"]
+fn the_repositorys_closures_stand_on_their_bootstrap_bundles() {
+    let issues = root().join(".beads/issues.jsonl");
+    let a = audit(&issues, &root(), None).unwrap();
+    assert!(a.beads > 150, "{} beads", a.beads);
+    assert!(a.closed.len() >= 6, "{} closed", a.closed.len());
+    let bad: Vec<String> = a
+        .unsupported()
+        .iter()
+        .map(|x| format!("{} {:?}", x.id, x.standing))
+        .collect();
+    assert!(bad.is_empty(), "unsupported closures:\n{}", bad.join("\n"));
+    for x in &a.closed {
+        if let Standing::Bootstrap {
+            bundle, revision, ..
+        } = &x.standing
+        {
+            assert_eq!(
+                bundle,
+                &format!("evidence/bootstrap/{}/", x.plan_id.as_deref().unwrap())
+            );
+            assert!(revision.is_some(), "{bundle} names no revision");
+        }
+    }
+    let (exit, env) = verify(
+        "repository-audit",
+        &["beads", "audit", s(&issues), "--root", s(&root())],
+    );
+    assert_eq!(exit, 0);
+    let r = env.result.unwrap();
+    assert_eq!(r["report"], "beads_audit");
+    assert_eq!(r["closed"], json!(a.closed.len()));
+    assert_eq!(r["unsupported"], json!([]));
+    println!("awaiting a GateRecord: {}", r["awaiting_gate_record"]);
+}
+
+// ---- The planted tracker. ----
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn public(seed: [u8; 32]) -> String {
+    hex(&SigningKey::from_bytes(&seed).verifying_key().to_bytes())
+}
+
+fn trust() -> Trust {
+    let t = json!({
+        "format": gates::TRUST_FORMAT,
+        "runners": [{"runner": RUNNER, "key": public(RUNNER_SEED), "from": "2026-12-01T00:00:00Z", "until": "2027-06-01T00:00:00Z"}],
+        "commands": ["gate:GATE-VERIFY-02", "ka:KA-WST-61"],
+    });
+    Trust::parse(&serde_json::to_vec(&t).unwrap()).unwrap()
+}
+
+/// Write a record signed with `seed` into `records/<name>/`; return its id.
+fn record(
+    records: &Path,
+    name: &str,
+    gate: &str,
+    command: &str,
+    result: Value,
+    seed: [u8; 32],
+) -> String {
+    let body = json!({
+        "at": "2027-01-15T08:00:00Z",
+        "checkout": CHECKOUT,
+        "class": "exit",
+        "closure": digest("cargo_lock", b"the locked closure"),
+        "command": command,
+        "format": gates::RECORD_FORMAT,
+        "gate": gate,
+        "inputs": [],
+        "log": digest(LOG_KIND, LOG_BYTES),
+        "milestone": "M0",
+        "result": result,
+        "rung": "SC",
+        "runner": RUNNER,
+        "toolchain": "rustc 1.95.0 (stable) x86_64-unknown-linux-gnu",
+    });
+    let sig = SigningKey::from_bytes(&seed).sign(&gates::signing_message(&body).unwrap());
+    let rec = json!({
+        "attestation": {"alg": "ed25519", "key": public(seed), "sig": hex(&sig.to_bytes())},
+        "body": body,
+    });
+    let dir = records.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bytes = to_canonical_bytes(&rec).unwrap();
+    std::fs::write(dir.join(RECORD), &bytes).unwrap();
+    std::fs::write(dir.join(LOG), LOG_BYTES).unwrap();
+    digest(RECORD_KIND, &bytes)
+}
+
+/// Write a bootstrap bundle for `bd` with `files`, and its manifest over `listed` (default: all of them).
+fn bundle(root: &Path, bd: &str, files: &[(&str, &str)], listed: Option<&[&str]>) {
+    let dir = root.join("evidence/bootstrap").join(bd);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut manifest = String::new();
+    for (name, body) in files {
+        std::fs::write(dir.join(name), body).unwrap();
+    }
+    let names: Vec<&str> = match listed {
+        Some(l) => l.to_vec(),
+        None => files.iter().map(|(n, _)| *n).collect(),
+    };
+    for name in names {
+        let bytes = std::fs::read(dir.join(name)).unwrap_or_default();
+        manifest.push_str(&format!("{:x}  {name}\n", Sha256::digest(&bytes)));
+    }
+    std::fs::write(dir.join("MANIFEST.sha256"), manifest).unwrap();
+}
+
+const GOOD_BUNDLE: [(&str, &str); 3] = [
+    ("command.txt", "cargo test -p x\n"),
+    (
+        "source_revision.txt",
+        "revision 0123456789abcdef0123456789abcdef01234567\n",
+    ),
+    ("e2e.jsonl", "{\"bead\":\"BD-x\",\"step\":\"a\"}\n"),
+];
+
+fn bead(
+    id: &str,
+    title: &str,
+    status: &str,
+    gates: &str,
+    bootstrap: bool,
+    reason: &str,
+    parent: Option<&str>,
+) -> Value {
+    let clause = if bootstrap {
+        format!("\n\n{BOOTSTRAP_CLAUSE} as amended).** This bead may close on a bundle.")
+    } else {
+        String::new()
+    };
+    let mut b = json!({
+        "id": id,
+        "title": title,
+        "status": status,
+        "issue_type": "task",
+        "description": format!("**Plan ID:** x\n\n## Done when (closing evidence)\n{gates}{clause}\n\n## Why\n- GATE-NOT-THIS-01 is named elsewhere\n"),
+    });
+    if !reason.is_empty() {
+        b["close_reason"] = json!(reason);
+    }
+    if let Some(p) = parent {
+        b["dependencies"] = json!([{"issue_id": id, "depends_on_id": p, "type": "parent-child"}]);
+    }
+    b
+}
+
+struct Planted {
+    _dir: Scratch,
+    root: PathBuf,
+    issues: PathBuf,
+    records: PathBuf,
+    trust_file: PathBuf,
+}
+
+fn planted() -> Planted {
+    let dir = fresh("planted");
+    let root = dir.0.clone();
+    let records = root.join("records");
+    std::fs::create_dir_all(&records).unwrap();
+    let pass = record(
+        &records,
+        "pass",
+        "GATE-VERIFY-02",
+        "gate:GATE-VERIFY-02",
+        json!({"kind": "pass"}),
+        RUNNER_SEED,
+    );
+    let selfp = record(
+        &records,
+        "self",
+        "GATE-VERIFY-02",
+        "gate:GATE-VERIFY-02",
+        json!({"kind": "pass_self_verified"}),
+        RUNNER_SEED,
+    );
+    let author = record(
+        &records,
+        "author",
+        "GATE-VERIFY-02",
+        "gate:GATE-VERIFY-02",
+        json!({"kind": "pass"}),
+        AUTHOR_SEED,
+    );
+    let failed = record(
+        &records,
+        "failed",
+        "GATE-VERIFY-02",
+        "gate:GATE-VERIFY-02",
+        json!({"kind": "fail", "detail": "2 failed"}),
+        RUNNER_SEED,
+    );
+    let ka = record(
+        &records,
+        "ka",
+        "GATE-DECIDE-01",
+        "ka:KA-WST-61",
+        json!({"kind": "pass"}),
+        RUNNER_SEED,
+    );
+    for bd in ["BD-900", "BD-902"] {
+        bundle(&root, bd, &GOOD_BUNDLE, None);
+    }
+    bundle(&root, "BD-904", &GOOD_BUNDLE, None);
+    std::fs::write(
+        root.join("evidence/bootstrap/BD-904/e2e.jsonl"),
+        "{\"edited\":true}\n",
+    )
+    .unwrap();
+    bundle(
+        &root,
+        "BD-914",
+        &GOOD_BUNDLE,
+        Some(&["command.txt", "e2e.jsonl"][..]),
+    );
+    bundle(&root, "BD-915", &GOOD_BUNDLE, None);
+    let m = root.join("evidence/bootstrap/BD-915/MANIFEST.sha256");
+    let mut text = std::fs::read_to_string(&m).unwrap();
+    text.push_str(&format!(
+        "{:x}  ../BD-900/command.txt\n",
+        Sha256::digest(b"cargo test -p x\n")
+    ));
+    std::fs::write(&m, text).unwrap();
+
+    let zero = format!("sha256:{}", "0".repeat(64));
+    let rows = vec![
+        bead(
+            "t-900",
+            "BD-900 boot",
+            "closed",
+            "GATE-X-01",
+            true,
+            "Bootstrap closure: evidence/bootstrap/BD-900/ at abc",
+            Some("e-2"),
+        ),
+        bead(
+            "t-901",
+            "BD-901 nothing",
+            "closed",
+            "GATE-X-01",
+            true,
+            "done",
+            None,
+        ),
+        bead(
+            "t-902",
+            "BD-902 not granted",
+            "closed",
+            "GATE-X-01",
+            false,
+            "evidence/bootstrap/BD-902/",
+            None,
+        ),
+        bead(
+            "t-903",
+            "BD-903 borrowed",
+            "closed",
+            "GATE-X-01",
+            true,
+            "evidence/bootstrap/BD-900/",
+            None,
+        ),
+        bead(
+            "t-904",
+            "BD-904 tampered",
+            "closed",
+            "GATE-X-01",
+            true,
+            "evidence/bootstrap/BD-904/",
+            None,
+        ),
+        bead(
+            "t-905",
+            "BD-905 record",
+            "closed",
+            "GATE-VERIFY-02",
+            false,
+            &format!("GateRecord gate_record:{pass}."),
+            None,
+        ),
+        bead(
+            "t-906",
+            "BD-906 self",
+            "closed",
+            "GATE-VERIFY-02",
+            false,
+            &format!("gate_record:{selfp}"),
+            None,
+        ),
+        bead(
+            "t-907",
+            "BD-907 author",
+            "closed",
+            "GATE-VERIFY-02",
+            false,
+            &format!("gate_record:{author}"),
+            None,
+        ),
+        bead(
+            "t-908",
+            "BD-908 other gate",
+            "closed",
+            "GATE-OTHER-01",
+            false,
+            &format!("gate_record:{pass}"),
+            None,
+        ),
+        bead(
+            "t-909",
+            "BD-909 missing",
+            "closed",
+            "GATE-VERIFY-02",
+            false,
+            &format!("gate_record:{zero}"),
+            None,
+        ),
+        bead(
+            "t-910",
+            "BD-910 ka",
+            "closed",
+            "KA-WST-61 and KA-WST-62",
+            false,
+            &format!("gate_record:{ka}"),
+            None,
+        ),
+        bead(
+            "t-911",
+            "BD-911 failed",
+            "closed",
+            "GATE-VERIFY-02",
+            false,
+            &format!("gate_record:{failed}"),
+            None,
+        ),
+        bead(
+            "t-912",
+            "BD-912 open child",
+            "open",
+            "GATE-X-01",
+            false,
+            "",
+            Some("e-1"),
+        ),
+        bead(
+            "t-913",
+            "BD-913 open",
+            "in_progress",
+            "GATE-X-01",
+            false,
+            "",
+            None,
+        ),
+        bead(
+            "t-914",
+            "BD-914 short manifest",
+            "closed",
+            "GATE-X-01",
+            true,
+            "evidence/bootstrap/BD-914/",
+            None,
+        ),
+        bead(
+            "t-915",
+            "BD-915 escape",
+            "closed",
+            "GATE-X-01",
+            true,
+            "evidence/bootstrap/BD-915/",
+            None,
+        ),
+        json!({"id": "e-1", "title": "WP-1 epic", "status": "closed", "issue_type": "epic"}),
+        json!({"id": "e-2", "title": "WP-2 epic", "status": "closed", "issue_type": "epic"}),
+    ];
+    let issues = root.join(".beads/issues.jsonl");
+    std::fs::create_dir_all(issues.parent().unwrap()).unwrap();
+    let lines: Vec<String> = rows.iter().map(Value::to_string).collect();
+    std::fs::write(&issues, lines.join("\n") + "\n").unwrap();
+    let trust_file = root.join("trust.json");
+    let t = json!({
+        "format": gates::TRUST_FORMAT,
+        "runners": [{"runner": RUNNER, "key": public(RUNNER_SEED), "from": "2026-12-01T00:00:00Z", "until": "2027-06-01T00:00:00Z"}],
+        "commands": ["gate:GATE-VERIFY-02", "ka:KA-WST-61"],
+    });
+    std::fs::write(&trust_file, serde_json::to_vec(&t).unwrap()).unwrap();
+    Planted {
+        _dir: dir,
+        root,
+        issues,
+        records,
+        trust_file,
+    }
+}
+
+fn standing<'a>(a: &'a Audit, id: &str) -> &'a Standing {
+    &a.closed
+        .iter()
+        .find(|x| x.id == id)
+        .unwrap_or_else(|| panic!("{id} not audited"))
+        .standing
+}
+
+#[track_caller]
+fn unsupported(a: &Audit, id: &str, needle: &str) {
+    match standing(a, id) {
+        Standing::Unsupported { why } => {
+            assert!(why.contains(needle), "{id}: {why:?} lacks {needle:?}")
+        }
+        other => panic!("{id}: expected unsupported ({needle}), got {other:?}"),
+    }
+}
+
+#[test]
+fn each_planted_closure_is_judged_for_its_own_reason() {
+    let p = planted();
+    let t = trust();
+    let a = audit(
+        &p.issues,
+        &p.root,
+        Some(Records {
+            dir: &p.records,
+            trust: &t,
+        }),
+    )
+    .unwrap();
+    assert_eq!(a.beads, 18);
+    // Open beads are not audited; every closed one is.
+    assert_eq!(a.closed.len(), 16);
+    assert!(a.closed.iter().all(|x| x.id != "t-912" && x.id != "t-913"));
+
+    assert!(matches!(
+        standing(&a, "t-900"),
+        Standing::Bootstrap {
+            files: 3,
+            revision: Some(_),
+            ..
+        }
+    ));
+    assert!(
+        matches!(standing(&a, "t-905"), Standing::Record { gate, .. } if gate == "GATE-VERIFY-02")
+    );
+    assert!(
+        matches!(standing(&a, "t-910"), Standing::Record { gate, .. } if gate == "GATE-DECIDE-01")
+    );
+    assert!(matches!(
+        standing(&a, "t-906"),
+        Standing::PassSelfVerified { .. }
+    ));
+    assert!(matches!(
+        standing(&a, "e-2"),
+        Standing::Epic { children: 1 }
+    ));
+    unsupported(&a, "t-901", "cites no gate_record");
+    unsupported(&a, "t-902", "not granted the bootstrap route");
+    unsupported(&a, "t-903", "not this bead's own bundle");
+    unsupported(&a, "t-904", "e2e.jsonl does not match");
+    unsupported(&a, "t-907", "does not verify");
+    unsupported(&a, "t-908", "not a gate or KA row this bead closes on");
+    unsupported(&a, "t-909", "which no record under");
+    unsupported(&a, "t-911", "does not count");
+    unsupported(&a, "t-914", "does not list source_revision.txt");
+    unsupported(&a, "t-915", "not inside the bundle");
+    unsupported(&a, "e-1", "open children: t-912");
+
+    // The outcome refuses with FWASTE-REF-537 and names every closure that does not count, and only those.
+    let bad: Vec<&str> = a.unsupported().iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(
+        bad,
+        [
+            "t-901", "t-902", "t-903", "t-904", "t-906", "t-907", "t-908", "t-909", "t-911",
+            "t-914", "t-915", "e-1"
+        ]
+    );
+    match beads::outcome(&a) {
+        Err(VerifyError::Refused(r)) => {
+            assert_eq!(r.code.code(), "FWASTE-REF-537");
+            assert_eq!(r.evidence.len(), bad.len());
+            assert!(
+                r.evidence
+                    .iter()
+                    .any(|e| e.starts_with("t-906 BD-906: record")
+                        && e.contains("pass_self_verified"))
+            );
+        }
+        other => panic!("expected REF-537, got {other:?}"),
+    }
+
+    // Without --records, a record citation cannot be checked and does not count.
+    let without = audit(&p.issues, &p.root, None).unwrap();
+    unsupported(&without, "t-905", "no --records and --trust");
+    assert!(matches!(
+        standing(&without, "t-900"),
+        Standing::Bootstrap { .. }
+    ));
+}
+
+#[test]
+fn the_binary_refuses_an_unsupported_closure_and_passes_a_clean_tracker() {
+    let p = planted();
+    let (exit, env) = verify(
+        "planted-audit",
+        &[
+            "beads",
+            "audit",
+            s(&p.issues),
+            "--root",
+            s(&p.root),
+            "--records",
+            s(&p.records),
+            "--trust",
+            s(&p.trust_file),
+        ],
+    );
+    assert_eq!(exit, 8);
+    assert_eq!(env.refusals.len(), 1);
+    let r = &env.refusals[0];
+    assert_eq!(r.code, "FWASTE-REF-537");
+    assert_eq!(r.next.kind, NextActionKind::Cmd);
+    assert_eq!(r.next.argv, ["fwaste-verify", "beads", "audit"]);
+    assert!(r.evidence.iter().any(|e| e.starts_with("t-901 ")));
+
+    // Only the closures that stand: exit 0, with the bootstrap one awaiting its GateRecord.
+    let text = std::fs::read_to_string(&p.issues).unwrap();
+    let keep: Vec<&str> = text
+        .lines()
+        .filter(|l| {
+            [
+                "\"t-900\"",
+                "\"t-905\"",
+                "\"t-910\"",
+                "\"e-2\"",
+                "\"t-913\"",
+            ]
+            .iter()
+            .any(|id| l.contains(id))
+        })
+        .collect();
+    let clean = p.root.join(".beads/clean.jsonl");
+    std::fs::write(&clean, keep.join("\n") + "\n").unwrap();
+    let (exit, env) = verify(
+        "clean-audit",
+        &[
+            "beads",
+            "audit",
+            s(&clean),
+            "--root",
+            s(&p.root),
+            "--records",
+            s(&p.records),
+            "--trust",
+            s(&p.trust_file),
+        ],
+    );
+    assert_eq!(exit, 0);
+    let r = env.result.unwrap();
+    assert_eq!(
+        (r["closed"].clone(), r["standing"].clone()),
+        (json!(4), json!(4))
+    );
+    assert_eq!(r["awaiting_gate_record"], json!(["BD-900"]));
+
+    for (step, args) in [
+        ("usage-no-path", vec!["beads", "audit"]),
+        ("usage-no-audit", vec!["beads", s(&clean)]),
+        (
+            "usage-records-without-trust",
+            vec!["beads", "audit", s(&clean), "--records", s(&p.records)],
+        ),
+        (
+            "usage-missing-file",
+            vec!["beads", "audit", "/nonexistent/issues.jsonl"],
+        ),
+    ] {
+        let (exit, env) = verify(step, &args);
+        assert_eq!(exit, 2, "{step}");
+        assert!(env.refusals.is_empty() && env.result.is_none(), "{step}");
+    }
+}

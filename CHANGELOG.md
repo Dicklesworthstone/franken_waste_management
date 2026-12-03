@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, restore drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` (BD-050/BD-055), `fwaste-core::authz` (BD-033), and `fwaste robot-docs schema`: every verb's input schema and the envelope's (BD-030) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, restore drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` (BD-050/BD-055), `fwaste-core::authz` (BD-033), `fwaste robot-docs schema`: every verb's input schema and the envelope's (BD-030), and the bead-closure audit `fwaste-verify beads audit` (BD-022) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,66 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### The bead-closure audit: `fwaste-verify beads audit` (BD-022, GATE-VERIFY-02, in progress)
+
+ADR-VER-05 says a bead closes only with evidence: a `GateRecord` from the independent runner, or, for the bootstrap
+beads, a hash-addressed bundle that a `GateRecord` rerun later replaces. Nothing checked that. A bead could be closed
+with any reason at all, and PM-8 (a self-verified PASS closing a milestone) had no guard. Every bead's closure
+depends on this audit (it is a closing prerequisite outside the graph for all of them), and GATE-VERIFY-02 is an M0
+exit gate.
+
+**Delivered capability** ([`beads.rs`](crates/fwaste-verify/src/beads.rs),
+[`beads_audit.rs`](crates/fwaste-verify/tests/beads_audit.rs))
+- **`fwaste-verify beads audit <issues.jsonl> [--root <dir>] [--records <dir> --trust <file>]`** reads the tracker's
+  export and judges every closed bead by what its close reason cites:
+  - `gate_record:sha256:<hex>`: the record is found under `--records`. It is checked by the BD-021 verifier against
+    the operator's trust file, and counts only when it verifies, its result is `pass`, and it is for a gate or KA row
+    the bead's "Done when" line names. A `pass_self_verified` record verifies and never counts (PM-8). A record
+    signed by a key the trust file does not authorize does not verify.
+  - `evidence/bootstrap/BD-xxx/`: accepted only for a bead whose own text grants the bootstrap route, only for its
+    own bundle, and only when every manifest line matches a regular file inside the bundle and the manifest lists
+    `command.txt` and `source_revision.txt`. These closures are listed as awaiting their `GateRecord`.
+  - A closed epic stands when all its children are closed.
+
+  Exit 0 when every closure stands. Otherwise exit 8 with FWASTE-REF-537, naming each closure that does not and why.
+  The audit changes nothing; reopening is `br reopen <id>`.
+- **FWASTE-REF-537** joins `fwaste-core`'s typed codes, with its registered next action.
+- **On this repository:** the six closed beads are BD-000, BD-010, BD-011, BD-012, BD-015 and BD-021. Each cites its
+  own bundle, is granted the bootstrap route, and its bundle verifies with `shasum -a 256 -c` (checked locally). A
+  test audits the real export, but it is `#[ignore]`d: rch never syncs `.beads/` to build workers (it is in rch's own
+  transfer excludes, which this repository does not change), so that test has not run. Run it where the checkout
+  has the export: `cargo test -p fwaste-verify --test beads_audit -- --ignored`.
+- **Tests**, a planted tracker with real bundles and records signed by real Ed25519 keys. Each of 16 closures stands
+  or fails for its own reason:
+  - **stand:** a bootstrap bundle, a gate record, a KA-run record, an epic with closed children;
+  - **self-verified:** a `pass_self_verified` record is reported as such and not counted;
+  - **fail:** no citation; the bootstrap route not granted; another bead's bundle; a tampered bundle file; a
+    manifest missing `source_revision.txt`; a manifest line escaping the bundle; an author-signed record; a record
+    for another gate; a record not found; a failed result; an epic with an open child.
+
+  The binary refuses the planted tracker with REF-537 (exit 8), passes its clean subset (exit 0), and treats four
+  malformed calls as usage errors.
+- **Gate run** on rch workers: the planted-tracker and binary tests pass; `cargo test --workspace` passed 331, 0
+  failed, 1 ignored (the repository audit above); workspace clippy is clean. Two compile errors in the new test
+  were fixed before any test ran: a refusal code compared with a number (caught by the remote build), and an array
+  where a slice was expected (found on rereading).
+- **Mutation check.** Nine single mutations of the audit, sources restored byte-identical. A test failed for every
+  one:
+  - bundle files never hashed;
+  - the bootstrap route granted to every bead;
+  - another bead's bundle accepted;
+  - a self-verified pass counted;
+  - a record for any gate accepted;
+  - an epic with open children standing;
+  - the audit passing whatever it found;
+  - manifest paths allowed outside the bundle;
+  - the required bundle files not required.
+
+**Does not claim.** A bootstrap bundle's log is its author's; the audit checks the bundle's integrity, not that the
+tests ran as logged (the `GateRecord` rerun is that check). It does not check that a bundle holds no file beyond its
+manifest, nor that a record's checkout is the commit the bead's work landed in. No bead has a `GateRecord` yet: that
+needs the independent runner account and trust file, an owner decision.
 
 ### Every verb's schema, example and `--json`: `fwaste robot-docs schema` (BD-030, GATE-SURF-01 schema arm)
 

@@ -96,6 +96,8 @@ pub enum RefCode {
     /// A gate PASS not produced by an independent runner, or a runner attestation that fails offline verification
     /// (ADR-VER-02; BD-021).
     Ref536,
+    /// A bead closed without a gate record or KA run id (ADR-VER-05; BD-022).
+    Ref537,
     /// A locked KA revision, fixture or note edited in place or removed (ADR-VER-06; BD-024).
     Ref538,
     /// A commit's planned digest differs from the current one; here, an `ExpectedState` that is no longer the ledger head.
@@ -128,7 +130,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 53] = [
+    pub const ALL: [RefCode; 54] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -168,6 +170,7 @@ impl RefCode {
         RefCode::Ref533,
         RefCode::Ref535,
         RefCode::Ref536,
+        RefCode::Ref537,
         RefCode::Ref538,
         RefCode::Ref539,
         RefCode::Ref541,
@@ -238,6 +241,7 @@ impl RefCode {
             RefCode::Ref533 => 533,
             RefCode::Ref535 => 535,
             RefCode::Ref536 => 536,
+            RefCode::Ref537 => 537,
             RefCode::Ref538 => 538,
             RefCode::Ref539 => 539,
             RefCode::Ref541 => 541,
@@ -301,6 +305,7 @@ impl RefCode {
             RefCode::Ref533 => "FWASTE-REF-533",
             RefCode::Ref535 => "FWASTE-REF-535",
             RefCode::Ref536 => "FWASTE-REF-536",
+            RefCode::Ref537 => "FWASTE-REF-537",
             RefCode::Ref538 => "FWASTE-REF-538",
             RefCode::Ref539 => "FWASTE-REF-539",
             RefCode::Ref541 => "FWASTE-REF-541",
@@ -377,6 +382,8 @@ impl RefCode {
             | RefCode::Ref535
             | RefCode::Ref536
             | RefCode::Ref539
+            // The bead-closure audit's code (BD-022).
+            | RefCode::Ref537
             // The KA register's codes (BD-024).
             | RefCode::Ref538
             | RefCode::Ref541

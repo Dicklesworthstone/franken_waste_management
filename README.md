@@ -51,6 +51,13 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   from the clean checkout, and an `e2e` script passes only if it logs well-formed ADR-VER-04 steps under the
 >   run id it was given. Not yet: registration in dsr (the owner's release registry), and an account the code's
 >   author cannot read.
+> - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
+>   `fwaste-verify beads audit .beads/issues.jsonl [--records <dir> --trust <file>]` checks that every closed bead
+>   cites evidence that counts. That evidence is either a runner's `GateRecord` for one of the gates the bead closes
+>   on, verified against the trust file, or the bead's own bootstrap bundle, checked line by line against its
+>   manifest. A `pass_self_verified` record never counts. Any closure without such evidence is refused with
+>   REF-537, which names each one and why. Every bead closed so far stands on its bootstrap bundle and awaits its
+>   `GateRecord`.
 > - **BD-024** (the known-answer register) is in progress. `registries/ka.toml` holds all 94 KA rows of Appendix K
 >   and their 121 revisions, each word for word: a correction is a new revision citing its ruling, and the old one
 >   stays. `registries/ka.lock` is append-only, and editing or removing a locked revision, fixture or note is refused

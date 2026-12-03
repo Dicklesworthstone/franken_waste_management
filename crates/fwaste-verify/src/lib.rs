@@ -26,6 +26,9 @@
 //!
 //! `fwaste-verify record` checks a gate runner's signed `GateRecord` ([`gates`]; FWASTE-REF-536).
 //!
+//! `fwaste-verify beads audit` checks that every closed bead cites evidence that counts ([`beads`];
+//! FWASTE-REF-537).
+//!
 //! `fwaste-verify census <manifest>` checks one fold against its census on its own.
 
 use fwaste_core::refusal::{RefCode, Refusal};
@@ -40,6 +43,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
+pub mod beads;
 pub mod census;
 pub mod gates;
 
@@ -745,7 +749,8 @@ pub fn envelope_with(
 
 pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwaste-verify census <manifest> \
                          [--as-of <t>] | fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> \
-                         [--as-of <t>]";
+                         [--as-of <t>] | fwaste-verify beads audit <issues.jsonl> [--root <dir>] \
+                         [--records <dir> --trust <file>] [--as-of <t>]";
 
 /// `<path>` then `--flag value` pairs, each flag from `allowed` and at most once.
 fn parse_args<'a>(
@@ -781,12 +786,18 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         Some((v, rest)) if v == "bundle" => (VERB, rest),
         Some((v, rest)) if v == "record" => (gates::VERB, rest),
         Some((v, rest)) if v == "census" => (census::VERB, rest),
+        Some((v, rest)) if v == "beads" => match rest.split_first() {
+            Some((a, rest)) if a == "audit" => (beads::VERB, rest),
+            _ => return usage(beads::VERB, format!("beads takes `audit`; {USAGE}")),
+        },
         _ => return usage(VERB, USAGE.to_string()),
     };
-    let allowed: &[&str] = if verb != gates::VERB {
-        &["--as-of"]
-    } else {
+    let allowed: &[&str] = if verb == gates::VERB {
         &["--as-of", "--gate", "--checkout", "--trust"]
+    } else if verb == beads::VERB {
+        &["--as-of", "--root", "--records", "--trust"]
+    } else {
+        &["--as-of"]
     };
     let (path, flags) = match parse_args(rest, allowed) {
         Ok(p) => p,
@@ -802,6 +813,9 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
     if verb == VERB {
         let outcome = verify_bundle(Path::new(path));
         return envelope_with(verb, outcome.as_ref().map(Report::to_json), &as_of);
+    }
+    if verb == beads::VERB {
+        return beads_audit(path, &flags, &as_of);
     }
     if verb == census::VERB {
         let outcome = census::verify_census(Path::new(path));
@@ -846,6 +860,36 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         outcome.as_ref().map(gates::RecordReport::to_json),
         &as_of,
     )
+}
+
+/// `fwaste-verify beads audit <issues.jsonl> [--root <dir>] [--records <dir> --trust <file>]`. The root defaults to
+/// the directory that holds the export's `.beads/` directory.
+fn beads_audit(path: &str, flags: &BTreeMap<&str, &str>, as_of: &str) -> (Envelope, i32) {
+    let usage = |why: String| envelope_with(beads::VERB, Err(&VerifyError::Usage(why)), as_of);
+    let issues = Path::new(path);
+    let root = match flags.get("--root") {
+        Some(r) => Path::new(r).to_path_buf(),
+        None => issues
+            .parent()
+            .and_then(Path::parent)
+            .map_or_else(|| Path::new(".").to_path_buf(), Path::to_path_buf),
+    };
+    let trust = match (flags.get("--records"), flags.get("--trust")) {
+        (None, None) => None,
+        (Some(dir), Some(file)) => match std::fs::read(file) {
+            Ok(b) => match gates::Trust::parse(&b) {
+                Ok(t) => Some((Path::new(dir), t)),
+                Err(e) => return usage(format!("--trust {file}: {e}")),
+            },
+            Err(e) => return usage(format!("--trust {file}: {e}")),
+        },
+        _ => return usage(format!("--records and --trust go together; {USAGE}")),
+    };
+    let records = trust
+        .as_ref()
+        .map(|(dir, t)| beads::Records { dir, trust: t });
+    let outcome = beads::audit(issues, &root, records).and_then(|a| beads::outcome(&a));
+    envelope_with(beads::VERB, outcome.as_ref().cloned(), as_of)
 }
 
 /// The current instant as `YYYY-MM-DDTHH:MM:SSZ`.
