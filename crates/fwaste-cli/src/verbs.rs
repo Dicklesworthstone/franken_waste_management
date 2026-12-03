@@ -205,7 +205,7 @@ pub static VERBS: &[VerbDef] = &[
     VerbDef { id: "robot-docs.gym.seal", words: &["robot-docs", "gym", "seal"], milestone: "M1", section: "42.9", args: &[], flags: &[], required: &[] },
     VerbDef { id: "robot-docs.nouns", words: &["robot-docs", "nouns"], milestone: "M0", section: "44.5", args: &[], flags: &[], required: &[] },
     VerbDef { id: "robot-docs.refusals", words: &["robot-docs", "refusals"], milestone: "M0", section: "44.5", args: &[], flags: &[], required: &[] },
-    VerbDef { id: "robot-docs.schema", words: &["robot-docs", "schema"], milestone: "M0", section: "44.5", args: &[], flags: &[], required: &[] },
+    VerbDef { id: "robot-docs.schema", words: &["robot-docs", "schema"], milestone: "M0", section: "44.5", args: &[], flags: &["--milestone <m>", "--verb <id>"], required: &[] },
     VerbDef { id: "robot-docs.study", words: &["robot-docs", "study"], milestone: "M0", section: "44.5", args: &[], flags: &[], required: &[] },
     VerbDef { id: "robot-docs.tour", words: &["robot-docs", "tour"], milestone: "M0", section: "44.5", args: &[], flags: &[], required: &[] },
     VerbDef { id: "robot-docs.units", words: &["robot-docs", "units"], milestone: "M0", section: "9.6", args: &[], flags: &[], required: &[] },

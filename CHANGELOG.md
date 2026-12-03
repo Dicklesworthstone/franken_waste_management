@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, restore drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` (BD-050/BD-055), and `fwaste-core::authz` (BD-033) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, restore drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` (BD-050/BD-055), `fwaste-core::authz` (BD-033), and `fwaste robot-docs schema`: every verb's input schema and the envelope's (BD-030) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,72 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### Every verb's schema, example and `--json`: `fwaste robot-docs schema` (BD-030, GATE-SURF-01 schema arm)
+
+GATE-SURF-01 is an M0 exit gate. Its schema arm asks that every verb in `registries/verbs.toml` have a schema, an
+example and `--json`. ADR-SURF-01 says the schemas are generated from that registry, and §44.4 pins the envelope's
+`no_claim` members with `const: false` "in the schema". Until now there was no schema for anything: an agent learnt
+a verb's inputs from its synopsis string, and nothing checked that every verb's output was one well-formed
+envelope.
+
+**Delivered capability** ([`schema.rs`](crates/fwaste-wire/src/schema.rs),
+[`schema.rs`](crates/fwaste-cli/src/schema.rs), [`schema.rs`](crates/fwaste-cli/tests/schema.rs))
+- **The envelope schema.** `fwaste_wire::schema::envelope_schema()` is the JSON Schema (draft 2020-12) of
+  `FMT-ENV-1`. It is built from the constants the envelope's own check uses: the exit codes, worlds, result kinds,
+  next-action programs and the eight no-claim names, each pinned `const: false`. Refusals and next actions are
+  `$defs`; a `cmd` action must start with `fwaste`, `fwaste-verify` or `fwaste-gaterun`, and a `human` one has no
+  argv. The rules that tie fields together stay in `Envelope::check`, which every envelope passes on the way out.
+- **A validator that fails closed.** `fwaste_wire::schema::validate` asserts `type`, `const`, `enum`, `properties`,
+  `required`, `additionalProperties`, `prefixItems`, `items`, `minItems`, `maxItems`, `minLength`, `maxLength`,
+  `oneOf` and local `$ref`. Any other keyword is reported as a violation, so a schema cannot claim a rule the
+  validator skips.
+- **Every verb's input schema and example**, generated from the verb table:
+  - one member per positional arg, flag and global flag, named without dashes (`--as-of` is `as_of`), with
+    `x-fwaste-position` or `x-fwaste-flag` saying where it goes on the command line;
+  - `--owner <merchant|integrated|public>` becomes an `enum`, a flag without a value a boolean, any other a string;
+  - the args and required flags are required, and nothing else is allowed;
+  - the example is the shortest call, with its `<placeholders>` listed.
+- **`fwaste robot-docs schema [--verb <id>] [--milestone <m>]`** prints the envelope schema and each verb's entry
+  (synopsis, milestone, section, built flag, input schema, example). The default is the verbs registered by this
+  build's milestone. A misspelt `--verb` gets a runnable "did you mean"; `robot-docs` now points at the command.
+- **Tests** (`cargo test -p fwaste-cli --test schema`, `-p fwaste-wire`):
+  - for all 252 verbs, the example resolves to its verb and binds; the bound call, as an object, fits the verb's
+    input schema with and without `--json`; members never collide;
+  - planted inputs are refused: a missing required flag or arg, a misspelt member, a string for a boolean, a value
+    outside a flag's set, a dashed member name;
+  - **`--json` on every verb:** each of the 252 examples runs through the real binary with `--json` in an empty
+    scratch directory. Each prints exactly one line, a checked `FMT-ENV-1` envelope that names its verb, matches the
+    process exit and fits the envelope schema. Verbs registered for a later milestone must be FWASTE-REF-535, and
+    unbuilt M0 verbs a usage error. The directory must still be empty afterwards;
+  - 23 planted envelope defects, each reported (a `no_claim` member true or null, a ninth member, result kind
+    `card`, exit 1, an unknown key, a `cmd` action running `rm`, a `human` action with an argv, a refusal with exit 0,
+    and more), and the validator's fail-closed cases.
+- **Parse arm extended to e2e scripts.** GATE-SURF-01 names "docs, refusals and e2e scripts"; `doc_commands` now
+  also scans every script under `tests/e2e/`.
+- **Gate run** on rch workers: the new tests pass (4 in `fwaste-cli`'s schema test, 4 schema unit tests in
+  `fwaste-wire`, the extended parse test and its scanner test, the 15 CLI tests with the index's fourth pointer).
+  `cargo test --workspace` passed 331, 0 failed, 1 ignored (BD-022's, below). Workspace clippy with `-D warnings`
+  is clean, and `cargo fmt --all --check` passes. Two slips were fixed on the way: the remote build rejected a new
+  unit test (a temporary borrowed past its statement) before any test ran, and the first clippy run flagged an
+  explicit dereference in the schema test.
+- **Mutation check.** Ten single mutations, one per run, sources restored byte-identical. A test failed for every
+  one:
+  - `no_claim` members no longer pinned `false`;
+  - `oneOf` accepting two branches;
+  - an unknown keyword skipped;
+  - `additionalProperties: false` not enforced;
+  - global flags left out of verb schemas;
+  - required flags not required;
+  - the example missing its required flags;
+  - the default ignoring the milestone;
+  - the did-you-mean pointing elsewhere;
+  - member names keeping their dashes.
+
+**Does not claim.** The schemas describe inputs and the shared envelope, not each verb's result. A verb's result
+schema needs the verb built, and 48 of the 59 M0 verbs are not. The example is a call's shape with placeholders,
+not a run on real inputs. Two GATE-SURF-01 arms remain: a refusal known-answer per verb and triage within 1 s, both
+BD-031's.
 
 ### Isolated ingest closure, `fwaste-mirror`, `DatasetRights`, sentinels, dialects and restore drill (BD-001..BD-006b, in progress)
 

@@ -768,7 +768,7 @@ fn the_robot_docs_index_is_where_an_agent_starts_and_every_pointer_runs() {
     );
     // Every pointer the index gives runs.
     let next = cmd_argvs(&env);
-    assert_eq!(next.len(), 3);
+    assert_eq!(next.len(), 4);
     for (i, argv) in next.iter().enumerate() {
         let (exit, env) = fwaste(&format!("robot-docs-next-{i}"), &argv_of(argv));
         assert_eq!(exit, 0, "{argv:?}: {}", why(&env));

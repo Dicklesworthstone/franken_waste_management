@@ -8,6 +8,8 @@
 //! - [`envelope`]: `FMT-ENV-1`, the one envelope every verb returns (ADR-SURF-02).
 //! - [`claimcheck`]: GATE-CLAIM-01's schema check on a result: no bare number, and basis, evidence class and knowledge
 //!   state on every claim (BD-013).
+//! - [`schema`]: the JSON Schema of `FMT-ENV-1`, and a validator for the keywords it uses that fails closed on any
+//!   other (BD-030).
 #![forbid(unsafe_code)]
 
 pub mod canonical;
@@ -15,6 +17,7 @@ pub mod claimcheck;
 pub mod envelope;
 pub mod exact;
 pub mod noclaim;
+pub mod schema;
 
 use std::fmt;
 

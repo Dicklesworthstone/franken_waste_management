@@ -119,6 +119,10 @@ pub enum World {
     Reality,
 }
 
+impl World {
+    pub const ALL: [World; 4] = [World::Sim, World::Replay, World::Shadow, World::Reality];
+}
+
 /// The determinism class a result was produced under (§13).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]

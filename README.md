@@ -102,11 +102,14 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   sealer refuses with FWASTE-REF-604; `fwaste-sealer witness` is that account's evidence.
 > - **BD-030** (CLI) is in progress. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
->   later milestone is refused with FWASTE-REF-535. Nine verbs run:
+>   later milestone is refused with FWASTE-REF-535. Eleven verbs run (`fwaste quote special` is under BD-084a
+>   above):
 >   - `fwaste robot-docs`, the index: the worlds (only `sim` runs here), the grammar, the verb groups and the
 >     topics, each saying whether this build has it;
 >   - `fwaste robot-docs verb list`;
 >   - `fwaste robot-docs refusals`, which lists every refusal code and whether this build runs its next action;
+>   - `fwaste robot-docs schema [--verb <id>]`, the JSON Schema of `FMT-ENV-1` and of every verb's input, with an
+>     example call. With `--json`, every one of the 252 verbs prints exactly one envelope that fits that schema;
 >   - `fwaste units convert --from <q> --to <basis>`, an exact conversion returned as a checked claim (a point, or
 >     a certified enclosure when the decimal does not terminate). A bare ton, a stateless volume, a change of mass
 >     basis or a mass ↔ volume conversion without a density is refused. `fwaste robot-docs units` lists the units,
@@ -119,8 +122,8 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >     internal or public prospective claim, and a declared monitor's state. Registering and resolving wait for
 >     mandates (BD-033).
 >
->   A test parses every `fwaste …` command in the plan, docs and refusal next actions against the registry, so a
->   synonym fails it.
+>   A test parses every `fwaste …` command in the plan, docs, refusal next actions and e2e scripts against the
+>   registry, so a synonym fails it.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
 >   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, and placement comparisons that count
 >   each native observation once across all declared sources. Fixed-charge billing screens both discrepancy

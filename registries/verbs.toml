@@ -1230,6 +1230,7 @@ id = "robot-docs.schema"
 words = ["robot-docs", "schema"]
 milestone = "M0"
 section = "44.5"
+flags = ["--milestone <m>", "--verb <id>"]
 
 [[verb]]
 id = "robot-docs.study"

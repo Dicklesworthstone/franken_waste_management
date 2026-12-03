@@ -10,6 +10,7 @@
 use crate::export::{self, ExportError};
 use crate::forecast::{self, Shown};
 use crate::grammar::{self, Call, Globals, ParseError};
+use crate::schema;
 use crate::special;
 use crate::units;
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
@@ -29,7 +30,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 10] = [
+pub const BUILT: [&str; 11] = [
     "forecast.monitor",
     "forecast.show",
     "quote.special",
@@ -37,6 +38,7 @@ pub const BUILT: [&str; 10] = [
     "replay",
     "robot-docs",
     "robot-docs.refusals",
+    "robot-docs.schema",
     "robot-docs.units",
     "robot-docs.verb.list",
     "units.convert",
@@ -161,6 +163,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "robot-docs" => robot_docs_index(&call, &as_of),
         "robot-docs.verb.list" => verb_list(&call, &as_of),
         "robot-docs.refusals" => refusals(&call, &as_of),
+        "robot-docs.schema" => robot_docs_schema(&call, &as_of),
         "replay" => replay(&call, &globals, &as_of),
         "forecast.show" => forecast_show(&call, &globals, &as_of),
         "forecast.monitor" => forecast_monitor(&call, &globals, &as_of),
@@ -643,5 +646,78 @@ fn robot_docs_index(call: &Call, as_of: &str) -> Envelope {
         &["fwaste", "robot-docs", "units"],
         "the units, qualifiers and examples quantities are written with",
     ));
+    env.next_actions.push(NextAction::cmd(
+        &["fwaste", "robot-docs", "schema"],
+        "the input schema and an example call of every verb here, and the envelope's schema",
+    ));
     env
+}
+
+/// `fwaste robot-docs schema [--verb <id>] [--milestone <m>]` (GATE-SURF-01's schema arm): the `FMT-ENV-1` schema,
+/// and the input schema and an example call ([`schema`]) of one verb, or of every verb registered by milestone `m`
+/// (default: this build's).
+fn robot_docs_schema(call: &Call, as_of: &str) -> Envelope {
+    let verbs: Vec<&VerbDef> = match (call.flag("--verb"), call.flag("--milestone")) {
+        (Some(_), Some(_)) => {
+            return usage(
+                call.verb.id,
+                as_of,
+                "give --verb <id> for one verb or --milestone <m> for a milestone's, not both"
+                    .into(),
+                Vec::new(),
+            );
+        }
+        (Some(id), None) => match grammar::by_id(id) {
+            Some(v) => vec![v],
+            None => {
+                let ids: Vec<&str> = VERBS.iter().map(|v| v.id).collect();
+                let mut next: Vec<NextAction> = grammar::suggest(id, &ids)
+                    .map(|s| {
+                        NextAction::cmd(
+                            &["fwaste", "robot-docs", "schema", "--verb", s],
+                            &format!("did you mean `{s}`?"),
+                        )
+                    })
+                    .into_iter()
+                    .collect();
+                next.push(list_action("the registered verb ids"));
+                return usage(
+                    call.verb.id,
+                    as_of,
+                    format!("--verb takes a registered verb id such as quote.special, not {id:?}"),
+                    next,
+                );
+            }
+        },
+        (None, m) => {
+            let m = m.unwrap_or(MILESTONE);
+            let Some(limit) = grammar::milestone_rank(m) else {
+                return usage(
+                    call.verb.id,
+                    as_of,
+                    format!(
+                        "--milestone takes one of {}, not {m:?}",
+                        grammar::MILESTONES.join(", ")
+                    ),
+                    Vec::new(),
+                );
+            };
+            VERBS
+                .iter()
+                .filter(|v| grammar::milestone_rank(v.milestone).is_some_and(|r| r <= limit))
+                .collect()
+        }
+    };
+    let entries: Vec<Value> = verbs
+        .iter()
+        .map(|v| schema::entry(v, BUILT.contains(&v.id)))
+        .collect();
+    let result = json!({
+        "kind": "report",
+        "dialect": fwaste_wire::schema::DIALECT,
+        "build_milestone": MILESTONE,
+        "envelope": fwaste_wire::schema::envelope_schema(),
+        "verbs": entries,
+    });
+    envelope(call.verb.id, as_of, ExitCode::Ok, Some(result))
 }
