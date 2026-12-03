@@ -7,6 +7,17 @@
 #![forbid(unsafe_code)]
 
 use fwaste_core::time::{Date, TxTime};
+use fwaste_ingest::compile::adapters::{
+    aggregate_rdrs_annual_st, parse_ca_rdrs_csv, parse_ca_swis_export, parse_tx_as187_csv,
+};
+use fwaste_ingest::compile::check_staleness_clock;
+use fwaste_ingest::compile::cumulative::{
+    AnnualTableInput, FacilityYearTotal, compile_cumulative_disposal,
+};
+use fwaste_ingest::compile::identity::{
+    GhgrpFacilityRecord, LmopLandfillRecord, crosswalk_lmop_ghgrp,
+};
+use fwaste_ingest::compile::owners::OwnerAliasTable;
 use fwaste_ingest::dialects::{
     ClosureYear, DialectRuleId, GaRawRow, GhgrpWasteMethodRow, NySourceCrs,
     check_indiana_truncation_with_dialect, decode_npri_cp1252, deduplicate_ghgrp_method_rows_e609,
@@ -62,7 +73,12 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                     "check-gate-data-03",
                     "check-gate-data-04",
                     "check-circular",
-                    "check-capture-report"
+                    "check-capture-report",
+                    "twin-crosswalk",
+                    "twin-owner-resolve",
+                    "twin-cumulative",
+                    "twin-parse-tx",
+                    "twin-parse-ca"
                 ]
             }),
         );
@@ -88,6 +104,11 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         "check-gate-data-04" => cmd_check_gate_data_04(rest),
         "check-circular" => cmd_check_circular(rest),
         "check-capture-report" => cmd_check_capture_report(rest),
+        "twin-crosswalk" => cmd_twin_crosswalk(rest),
+        "twin-owner-resolve" => cmd_twin_owner_resolve(rest),
+        "twin-cumulative" => cmd_twin_cumulative(rest),
+        "twin-parse-tx" => cmd_twin_parse_tx(rest),
+        "twin-parse-ca" => cmd_twin_parse_ca(rest),
         other => Err(IngestError::Usage(format!(
             "unknown subcommand {other:?}; run `fwaste-mirror help`"
         ))),
@@ -928,6 +949,232 @@ fn cmd_check_capture_report(args: &[String]) -> IngestResult<(String, Value)> {
             "has_unavailable_series": has_unavailable,
             "has_alternate_sources": has_alternates,
             "ok": true,
+        }),
+    ))
+}
+
+// ============================================================================
+// WP-05 Twin Compile Subcommands (BD-040, BD-041, BD-042, BD-043, BD-046)
+// ============================================================================
+
+fn cmd_twin_crosswalk(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(args, &["ghgrp", "lmop", "valid-from", "known-from"], &[])?;
+    let ghgrp_path = Path::new(f.req("ghgrp")?);
+    let lmop_path = Path::new(f.req("lmop")?);
+    let valid_from = Date::parse(f.req("valid-from")?)
+        .map_err(|e| IngestError::Usage(format!("invalid --valid-from: {e}")))?;
+    let known_from_s = f.req("known-from")?;
+    let known_from = TxTime::parse(known_from_s)
+        .map_err(|e| IngestError::Usage(format!("invalid --known-from: {e}")))?;
+
+    let g_bytes = fs::read(ghgrp_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", ghgrp_path.display())))?;
+    let l_bytes = fs::read(lmop_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", lmop_path.display())))?;
+    let ghgrp: Vec<GhgrpFacilityRecord> = serde_json::from_slice(&g_bytes)
+        .map_err(|e| IngestError::Usage(format!("invalid --ghgrp JSON: {e}")))?;
+    let lmop: Vec<LmopLandfillRecord> = serde_json::from_slice(&l_bytes)
+        .map_err(|e| IngestError::Usage(format!("invalid --lmop JSON: {e}")))?;
+
+    let report = crosswalk_lmop_ghgrp(&ghgrp, &lmop, valid_from, known_from)?;
+    let val = serde_json::to_value(&report)
+        .map_err(|e| IngestError::Io(format!("encode CrosswalkReport: {e}")))?;
+    Ok((known_from_s.to_string(), val))
+}
+
+fn cmd_twin_owner_resolve(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(args, &["raw", "sites-json", "as-of", "known-at"], &[])?;
+    if f.opt("raw").is_some() && f.opt("sites-json").is_some() {
+        return Err(IngestError::Usage(
+            "--raw and --sites-json are mutually exclusive".into(),
+        ));
+    }
+    let table = OwnerAliasTable::standard_north_america()?;
+    if let Some(raw) = f.opt("raw") {
+        let resolved = table.resolve_alias(raw);
+        return Ok((
+            DEFAULT_AS_OF.to_string(),
+            json!({
+                "raw": raw,
+                "identified": resolved.is_some(),
+                "resolution": resolved,
+            }),
+        ));
+    }
+    let sites_path = Path::new(f.req("sites-json")?);
+    let as_of_s = f.opt("as-of").unwrap_or(DEFAULT_AS_OF);
+    let as_of =
+        Date::parse(as_of_s).map_err(|e| IngestError::Usage(format!("invalid --as-of: {e}")))?;
+    let known_s = f.opt("known-at").unwrap_or("2026-12-03T00:00:00Z");
+    let known_at = TxTime::parse(known_s)
+        .map_err(|e| IngestError::Usage(format!("invalid --known-at: {e}")))?;
+    let raw_bytes = fs::read(sites_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", sites_path.display())))?;
+    let pairs: Vec<(String, String)> = serde_json::from_slice(&raw_bytes)
+        .map_err(|e| IngestError::Usage(format!("invalid --sites-json: {e}")))?;
+    let borrowed: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let cov = table.evaluate_coverage(&borrowed, as_of, known_at)?;
+    let val = serde_json::to_value(&cov)
+        .map_err(|e| IngestError::Io(format!("encode OwnerCoverageReport: {e}")))?;
+    Ok((as_of_s.to_string(), val))
+}
+
+fn cmd_twin_cumulative(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(args, &["site", "hist", "annual", "closed-before"], &[])?;
+    if f.opt("annual").is_some() && f.opt("closed-before").is_some() {
+        return Err(IngestError::Usage(
+            "--annual and --closed-before are mutually exclusive".into(),
+        ));
+    }
+    let site_id = f.req("site")?;
+    let hist_path = Path::new(f.req("hist")?);
+    let hist_bytes = fs::read(hist_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", hist_path.display())))?;
+    let hist: Vec<FacilityYearTotal> = serde_json::from_slice(&hist_bytes)
+        .map_err(|e| IngestError::Usage(format!("invalid --hist JSON: {e}")))?;
+
+    let annual_rows_owned: Vec<FacilityYearTotal>;
+    let annual_input = if let Some(ann_p) = f.opt("annual") {
+        let ann_path = Path::new(ann_p);
+        let ann_bytes = fs::read(ann_path)
+            .map_err(|e| IngestError::Missing(format!("{}: {e}", ann_path.display())))?;
+        annual_rows_owned = serde_json::from_slice(&ann_bytes)
+            .map_err(|e| IngestError::Usage(format!("invalid --annual JSON: {e}")))?;
+        AnnualTableInput::AnnualRows(&annual_rows_owned)
+    } else if let Some(closed_s) = f.opt("closed-before") {
+        let yr: u16 = closed_s.parse().map_err(|e| {
+            IngestError::Usage(format!("invalid --closed-before {closed_s:?}: {e}"))
+        })?;
+        AnnualTableInput::ClosedBeforeAnnualEra { closure_year: yr }
+    } else {
+        AnnualTableInput::OmittedHistOnly
+    };
+
+    let (compilation, _w_int) = compile_cumulative_disposal(site_id, &hist, annual_input)?;
+    let val = serde_json::to_value(&compilation)
+        .map_err(|e| IngestError::Io(format!("encode CumulativeCompilation: {e}")))?;
+    Ok((DEFAULT_AS_OF.to_string(), val))
+}
+
+fn cmd_twin_parse_tx(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(
+        args,
+        &[
+            "as187",
+            "source-snapshot",
+            "valid-from",
+            "known-from",
+            "as-of",
+            "max-age-days",
+        ],
+        &[],
+    )?;
+    let csv_path = Path::new(f.req("as187")?);
+    let snap = f.req("source-snapshot")?;
+    let valid_from = Date::parse(f.req("valid-from")?)
+        .map_err(|e| IngestError::Usage(format!("invalid --valid-from: {e}")))?;
+    let known_from_s = f.req("known-from")?;
+    let known_from = TxTime::parse(known_from_s)
+        .map_err(|e| IngestError::Usage(format!("invalid --known-from: {e}")))?;
+
+    match (f.opt("as-of"), f.opt("max-age-days")) {
+        (Some(as_of_s), Some(max_s)) => {
+            let as_of = Date::parse(as_of_s)
+                .map_err(|e| IngestError::Usage(format!("invalid --as-of: {e}")))?;
+            let max_age: i64 = max_s.parse().map_err(|e| {
+                IngestError::Usage(format!("invalid --max-age-days {max_s:?}: {e}"))
+            })?;
+            check_staleness_clock("tx.tceq_as187", valid_from, as_of, max_age)?;
+        }
+        (None, None) => {}
+        _ => {
+            return Err(IngestError::Usage(
+                "--as-of and --max-age-days must be passed together".into(),
+            ));
+        }
+    }
+
+    let text = fs::read_to_string(csv_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", csv_path.display())))?;
+    let records = parse_tx_as187_csv(&text, snap, valid_from, known_from)?;
+    Ok((
+        known_from_s.to_string(),
+        json!({
+            "adapter": "tx.tceq_as187",
+            "row_count": records.len(),
+            "records": records,
+        }),
+    ))
+}
+
+fn cmd_twin_parse_ca(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(
+        args,
+        &[
+            "swis",
+            "rdrs",
+            "source-snapshot",
+            "valid-from",
+            "known-from",
+            "as-of",
+            "max-age-days",
+        ],
+        &[],
+    )?;
+    let swis_path = Path::new(f.req("swis")?);
+    let snap = f.req("source-snapshot")?;
+    let valid_from = Date::parse(f.req("valid-from")?)
+        .map_err(|e| IngestError::Usage(format!("invalid --valid-from: {e}")))?;
+    let known_from_s = f.req("known-from")?;
+    let known_from = TxTime::parse(known_from_s)
+        .map_err(|e| IngestError::Usage(format!("invalid --known-from: {e}")))?;
+
+    match (f.opt("as-of"), f.opt("max-age-days")) {
+        (Some(as_of_s), Some(max_s)) => {
+            let as_of = Date::parse(as_of_s)
+                .map_err(|e| IngestError::Usage(format!("invalid --as-of: {e}")))?;
+            let max_age: i64 = max_s.parse().map_err(|e| {
+                IngestError::Usage(format!("invalid --max-age-days {max_s:?}: {e}"))
+            })?;
+            check_staleness_clock("ca.calrecycle_swis", valid_from, as_of, max_age)?;
+        }
+        (None, None) => {}
+        _ => {
+            return Err(IngestError::Usage(
+                "--as-of and --max-age-days must be passed together".into(),
+            ));
+        }
+    }
+
+    let swis_bytes = fs::read(swis_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", swis_path.display())))?;
+    let swis_records = parse_ca_swis_export(&swis_bytes, snap, valid_from, known_from)?;
+
+    let rdrs_annual: Option<BTreeMap<String, String>> = if let Some(rdrs_p) = f.opt("rdrs") {
+        let rdrs_path = Path::new(rdrs_p);
+        let rdrs_text = fs::read_to_string(rdrs_path)
+            .map_err(|e| IngestError::Missing(format!("{}: {e}", rdrs_path.display())))?;
+        let rows = parse_ca_rdrs_csv(&rdrs_text, snap, valid_from, known_from)?;
+        let agg = aggregate_rdrs_annual_st(&rows)?;
+        Some(
+            agg.into_iter()
+                .map(|((swis, yr), tons)| (format!("{swis}:{yr}"), tons.to_string()))
+                .collect(),
+        )
+    } else {
+        None
+    };
+
+    Ok((
+        known_from_s.to_string(),
+        json!({
+            "adapter": "ca.calrecycle_swis_rdrs",
+            "swis_count": swis_records.len(),
+            "swis_records": swis_records,
+            "rdrs_annual_st": rdrs_annual,
         }),
     ))
 }

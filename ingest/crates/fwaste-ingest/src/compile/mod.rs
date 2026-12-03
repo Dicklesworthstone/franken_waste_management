@@ -10,9 +10,11 @@
 //!   disagreeing-duplicate quarantine (`BD-041`, `GATE-TWIN-07`, `KA-WST-63`, `KA-WST-92`, `ADR-TWIN-13`,
 //!   `FWASTE-REF-260`, `INV-TWIN-1..3`, `INV-TWIN-7`).
 
+pub mod adapters;
 pub mod cumulative;
 pub mod identity;
 pub mod owners;
+pub mod quantity_set;
 
 use crate::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use fwaste_core::ratio::{Ratio, Rounding, pow10};

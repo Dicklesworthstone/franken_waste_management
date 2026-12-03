@@ -8,9 +8,11 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT" || exit 5
 RUN_ID="${FWASTE_E2E_RUN_ID:-bd-040-$(date -u +%Y%m%dT%H%M%SZ)}"
 STEPS=5
+TOOLCHAIN="${FWASTE_CARGO_TOOLCHAIN:-}"
 
 OUT="$(FWASTE_E2E_RUN_ID="$RUN_ID" RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID \
-  timeout -k 10 1800 cargo test --manifest-path ingest/Cargo.toml -j 1 --locked \
+  timeout -k 10 1800 cargo ${TOOLCHAIN:+$TOOLCHAIN} test --manifest-path ingest/Cargo.toml -j 1 --locked \
+    --config 'profile.dev.debug=false' --config 'profile.test.debug=false' \
     -p fwaste-ingest --test gate_twin_02_bd040 -- --nocapture --test-threads 1 2>&1)"
 rc=$?
 LINES="$(printf '%s\n' "$OUT" | grep '"log":"ADR-VER-04"' | grep '"gate":"GATE-TWIN-02"' || true)"

@@ -191,6 +191,8 @@ pub mod codes {
     pub const REF_FIXED_DENSITY: u16 = 110;
     /// Backdated knowledge path (`INV-P13`, `BD-002`; exit 3).
     pub const REF_BACKDATED_KNOWLEDGE: u16 = 208;
+    /// Statistical or structural members intersected without a jointly valid basis (review A04; exit 3).
+    pub const REF_INVALID_INTERSECTION_SEMANTICS: u16 = 213;
     /// Point value asked of a set-only twin quantity (`INV-TWIN-1`; exit 3).
     pub const REF_POINT_OF_SET: u16 = 230;
     /// Source past its staleness clock (`ADR-TWIN-12`; exit 4).
@@ -217,6 +219,8 @@ pub mod codes {
     pub const REF_HIST_ONLY_CUMULATIVE: u16 = 260;
     /// `ProcurementPriority` heuristic serialized as dollar VOI, or EVSIs of shared latent added (review R07; exit 3).
     pub const REF_PROCUREMENT_HEURISTIC_VOI: u16 = 408;
+    /// Point capacity disclosure tone ("remaining capacity is …"; §37.7; exit 3).
+    pub const REF_CAPACITY_DISCLOSURE_TONE: u16 = 492;
     /// Payload expired or retention lease expired (exit 5).
     pub const REF_EXPIRED: u16 = 511;
     /// CAS digest mismatch (exit 8).

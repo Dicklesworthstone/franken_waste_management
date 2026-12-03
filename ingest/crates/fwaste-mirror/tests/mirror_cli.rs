@@ -631,3 +631,248 @@ fn fresh_eyes_mirror_cli_rejects_unknown_flags_duplicates_and_unclocked_lease_ba
     );
     assert_eq!(c_lease_no_at, 2);
 }
+
+#[test]
+fn cli_end_to_end_wp05_twin_subcommands() {
+    let tmp = TempDir::new("wp05-cli");
+
+    // 1. twin-crosswalk (BD-040 / GATE-TWIN-02): Grade-A 7-digit GHGRP ID match (even with ".0" suffix)
+    let ghgrp_path = tmp.path().join("ghgrp.json");
+    let lmop_path = tmp.path().join("lmop.json");
+    fs::write(
+        &ghgrp_path,
+        r#"[{"ghgrp_id":"1004512","frs_id":"110000112233","name":"Sunshine Canyon Landfill","state":"CA","county":"Los Angeles","source_snapshot":"snap:ghgrp-2023"}]"#,
+    )
+    .unwrap();
+    fs::write(
+        &lmop_path,
+        r#"[{"lmop_id":"LMOP-001","ghgrp_id":"1004512.0","frs_id":"110099998888","name":"Sunshine Canyon City/County LF","state":"CA","county":"Los Angeles","source_snapshot":"snap:lmop-2025"}]"#,
+    )
+    .unwrap();
+    let (c_xw, e_xw) = run_mirror(
+        "GATE-TWIN-02",
+        "BD-040",
+        "cli_twin_crosswalk",
+        &[
+            "twin-crosswalk",
+            "--ghgrp",
+            ghgrp_path.to_str().unwrap(),
+            "--lmop",
+            lmop_path.to_str().unwrap(),
+            "--valid-from",
+            "2026-01-01",
+            "--known-from",
+            "2026-12-03T00:00:00Z",
+        ],
+    );
+    assert_eq!(c_xw, 0);
+    assert_eq!(e_xw["result"]["grade_a_count"], 1);
+    assert_eq!(e_xw["result"]["grade_a_recall_pct"], "100.00");
+
+    // 2. twin-owner-resolve (BD-046): public county waste dept never hijacked by WM, WM DBA resolves to WM
+    let (c_own1, e_own1) = run_mirror(
+        "BD-046",
+        "BD-046",
+        "cli_owner_public_county",
+        &[
+            "twin-owner-resolve",
+            "--raw",
+            "Kern County Waste Management Department",
+        ],
+    );
+    assert_eq!(c_own1, 0);
+    assert_eq!(
+        e_own1["result"]["resolution"]["entity_id"],
+        "entity:public_ca_county"
+    );
+
+    let (c_own2, e_own2) = run_mirror(
+        "BD-046",
+        "BD-046",
+        "cli_owner_wm_dba",
+        &[
+            "twin-owner-resolve",
+            "--raw",
+            "Waste Management of Alameda County",
+        ],
+    );
+    assert_eq!(c_own2, 0);
+    assert_eq!(e_own2["result"]["resolution"]["entity_id"], "entity:wm");
+
+    // 3. twin-cumulative (BD-041 / GATE-TWIN-07): hist-only refused REF-260 (exit 3), union succeeds with quarantine!
+    let hist_path = tmp.path().join("hist.json");
+    let ann_path = tmp.path().join("ann.json");
+    fs::write(
+        &hist_path,
+        r#"[
+          {"facility_id":"1002222","year":2009,"tons":"100000","method":"HH-2","table":"historic","reporting_vintage":2023,"t3_isolated":false},
+          {"facility_id":"1002222","year":2010,"tons":"120000","method":"OTHER","table":"historic","reporting_vintage":2023,"t3_isolated":false}
+        ]"#,
+    )
+    .unwrap();
+    fs::write(
+        &ann_path,
+        r#"[
+          {"facility_id":"1002222","year":2010,"tons":"150000","method":"HH-1","table":"annual","reporting_vintage":2023,"t3_isolated":false},
+          {"facility_id":"1002222","year":2022,"tons":"200000","method":"HH-1","table":"annual","reporting_vintage":2023,"t3_isolated":false}
+        ]"#,
+    )
+    .unwrap();
+    let (c_hist, e_hist) = run_mirror(
+        "GATE-TWIN-07",
+        "BD-041",
+        "cli_cumulative_hist_only_ref_260",
+        &[
+            "twin-cumulative",
+            "--site",
+            "site:tx-cli",
+            "--hist",
+            hist_path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(c_hist, 3);
+    assert_eq!(e_hist["refusals"][0]["code"], "FWASTE-REF-260");
+
+    let (c_uni, e_uni) = run_mirror(
+        "GATE-TWIN-07",
+        "BD-041",
+        "cli_cumulative_union_quarantine",
+        &[
+            "twin-cumulative",
+            "--site",
+            "site:tx-cli",
+            "--hist",
+            hist_path.to_str().unwrap(),
+            "--annual",
+            ann_path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(c_uni, 0);
+    assert_eq!(
+        e_uni["result"]["quarantined_duplicates"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(e_uni["result"]["w_tons"]["lo"], "420000.000000");
+    assert_eq!(e_uni["result"]["w_tons"]["hi"], "450000.000000");
+
+    // 4. twin-parse-tx (BD-043): fresh AS-187 succeeds (exit 0); stale AS-187 propagates REF-231 (exit 4)!
+    let as187_path = tmp.path().join("as187.csv");
+    fs::write(
+        &as187_path,
+        "permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_cy,remaining_years,compaction_lb_per_cy,latitude,longitude,owner_name\n\
+         2278A,McCommas Bluff Landfill,Dallas,2024,1850000,28000000,15.1,1320,32.68,-96.74,City of Dallas\n",
+    )
+    .unwrap();
+    let (c_tx, e_tx) = run_mirror(
+        "BD-043",
+        "BD-043",
+        "cli_parse_tx_as187_fresh",
+        &[
+            "twin-parse-tx",
+            "--as187",
+            as187_path.to_str().unwrap(),
+            "--source-snapshot",
+            "snap:as187-fy24",
+            "--valid-from",
+            "2026-06-01",
+            "--known-from",
+            "2026-12-03T00:00:00Z",
+            "--as-of",
+            "2026-12-03",
+            "--max-age-days",
+            "365",
+        ],
+    );
+    assert_eq!(c_tx, 0);
+    assert_eq!(e_tx["result"]["row_count"], 1);
+
+    let (c_tx_stale, e_tx_stale) = run_mirror(
+        "BD-043",
+        "BD-043",
+        "cli_parse_tx_as187_stale_ref_231",
+        &[
+            "twin-parse-tx",
+            "--as187",
+            as187_path.to_str().unwrap(),
+            "--source-snapshot",
+            "snap:as187-fy20",
+            "--valid-from",
+            "2020-06-01",
+            "--known-from",
+            "2020-07-01T00:00:00Z",
+            "--as-of",
+            "2026-12-03",
+            "--max-age-days",
+            "365",
+        ],
+    );
+    assert_eq!(c_tx_stale, 4);
+    assert_eq!(e_tx_stale["refusals"][0]["code"], "FWASTE-REF-231");
+
+    // 5. twin-parse-ca (BD-043): UTF-16LE shifted-header SWIS (9 headers, 10 data cols after ZIP Code) + RDRS CSV!
+    let swis_path = tmp.path().join("swis_utf16le.bin");
+    let rdrs_path = tmp.path().join("rdrs.csv");
+    let swis_csv = "SWIS Number,Site Name,County,ZIP Code,Owner Name,Remaining Capacity,Latitude,Longitude\n\
+                    19-AA-2000,Sunshine Canyon Landfill,Los Angeles,91344,,Republic Services,15000000,34.3350,-118.5150\n";
+    let swis_utf16 = fwaste_ingest::dialects::encode_utf16le_no_bom(swis_csv);
+    fs::write(&swis_path, swis_utf16).unwrap();
+    fs::write(
+        &rdrs_path,
+        "swis_number,reporting_year,quarter,disposal_tons_st\n\
+         19-AA-2000,2025,1,520000\n\
+         19-AA-2000,2025,2,540000\n",
+    )
+    .unwrap();
+    let (c_ca, e_ca) = run_mirror(
+        "BD-043",
+        "BD-043",
+        "cli_parse_ca_swis_rdrs",
+        &[
+            "twin-parse-ca",
+            "--swis",
+            swis_path.to_str().unwrap(),
+            "--rdrs",
+            rdrs_path.to_str().unwrap(),
+            "--source-snapshot",
+            "snap:swis-2026-06",
+            "--valid-from",
+            "2026-06-01",
+            "--known-from",
+            "2026-12-03T00:00:00Z",
+        ],
+    );
+    assert_eq!(c_ca, 0);
+    assert_eq!(e_ca["result"]["swis_count"], 1);
+    assert_eq!(
+        e_ca["result"]["swis_records"][0]["header_shift_repaired"],
+        true
+    );
+    assert_eq!(
+        e_ca["result"]["rdrs_annual_st"]["19-AA-2000:2025"],
+        "1060000.00"
+    );
+
+    // Partial staleness flag (--as-of without --max-age-days) must exit 2 (Usage), never silently ignored!
+    let (c_partial, _) = run_mirror(
+        "BD-043",
+        "BD-043",
+        "cli_parse_tx_partial_staleness_flag_rejected",
+        &[
+            "twin-parse-tx",
+            "--as187",
+            as187_path.to_str().unwrap(),
+            "--source-snapshot",
+            "snap:as187-fy24",
+            "--valid-from",
+            "2026-06-01",
+            "--known-from",
+            "2026-12-03T00:00:00Z",
+            "--as-of",
+            "2026-12-03",
+        ],
+    );
+    assert_eq!(c_partial, 2);
+}
