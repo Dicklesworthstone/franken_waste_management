@@ -238,6 +238,9 @@ pub struct ObligationSet {
     pub share_alike_odbl: bool,
     pub open_geo_1_review_required: bool,
     pub tenant_confidential: bool,
+    /// Preserved independently of `route` so joining a T3 isolated dataset with an ODbL dataset never loses T3
+    /// isolation (`INV-TWIN-5`, `FWASTE-REF-252`).
+    pub t3_isolated_lane: bool,
 }
 
 impl ObligationSet {
@@ -261,11 +264,13 @@ impl ObligationSet {
             open_geo_1_review_required: self.open_geo_1_review_required
                 || other.open_geo_1_review_required,
             tenant_confidential: self.tenant_confidential || other.tenant_confidential,
+            t3_isolated_lane: self.t3_isolated_lane || other.t3_isolated_lane,
         }
     }
 
     /// Enforce `INV-TWIN-5`: verify `derived` preserves EVERY obligation required by `self`.
-    /// Dropping attribution, ODbL share-alike, open-road isolation or tenant confidentiality raises `FWASTE-REF-250`.
+    /// Dropping attribution, ODbL share-alike, open-road isolation, T3 isolation, or tenant confidentiality raises
+    /// `FWASTE-REF-250` (or `FWASTE-REF-252` when a T3 isolated obligation is dropped).
     pub fn verify_propagated(
         &self,
         derived: &ObligationSet,
@@ -300,6 +305,14 @@ impl ObligationSet {
                 intended,
                 "ODbL-derived output must stay in isolated_open_road_odbl service route (ADR-TWIN-11)",
             )
+            .into());
+        }
+        if self.t3_isolated_lane && !derived.t3_isolated_lane {
+            return Err(IngestRefusal::new(
+                codes::REF_T3_ISOLATED,
+                "derived output dropped T3 isolated-lane obligation (INV-TWIN-5)",
+            )
+            .with_arg("<src>", source)
             .into());
         }
         if self.open_geo_1_review_required && !derived.open_geo_1_review_required {
@@ -382,16 +395,28 @@ pub fn evaluate_use(
         .into());
     }
 
-    // 4. Use-specific field checks (admission decided by rights fields, NEVER by tier summary alone).
+    // 4. Use-specific field checks (admission decided strictly by rights fields, NEVER by tier summary alone).
     match intended {
         IntendedUse::InternalT1Lane => {
-            if rights.tier_summary == LicenceTier::T4 && !rights.commercial.is_admitted() {
+            if rights.licence == LicenceId::CommercialRestricted && rights.access_contract.is_none()
+            {
                 return Err(ref_250(
                     source,
                     intended,
                     format!(
-                        "release {:?} does not permit T1 internal analysis",
+                        "commercial restricted release {:?} lacks an active access_contract for T1 internal analysis",
                         rights.rights_ref
+                    ),
+                )
+                .into());
+            }
+            if !rights.commercial.is_admitted() && rights.access_contract.is_none() {
+                return Err(ref_250(
+                    source,
+                    intended,
+                    format!(
+                        "release {:?} does not permit T1 internal analysis (commercial={:?}, no access_contract)",
+                        rights.rights_ref, rights.commercial
                     ),
                 )
                 .into());
@@ -486,6 +511,7 @@ pub fn evaluate_use(
         share_alike_odbl,
         open_geo_1_review_required: share_alike_odbl,
         tenant_confidential: rights.tenant_confidential,
+        t3_isolated_lane: rights.t3_isolated_lane,
     })
 }
 

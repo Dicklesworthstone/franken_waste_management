@@ -299,3 +299,96 @@ proptest! {
         prop_assert_eq!(reparsed.unix_seconds(), secs);
     }
 }
+
+#[test]
+fn fresh_eyes_gzip_window_isolation_warc_chunked_truncation_and_no_orphan_cas() {
+    use fwaste_ingest::gzip::decompress_gzip_bytes;
+    use fwaste_ingest::warc::visit_warc_responses;
+
+    // 1. Multi-member gzip MUST reject back-reference past bytes written in the CURRENT member (no stale window leak)
+    //    and MUST verify FHCRC when flag bit 0x02 is set.
+    let member1 = compress_gzip_stored(b"SECRET_FROM_MEMBER_ONE_1234567890");
+    // Construct a second gzip member with FHCRC set and wrong CRC16 (0xDEAD):
+    let mut bad_fhcrc = member1.clone();
+    bad_fhcrc.extend_from_slice(&[
+        0x1F, 0x8B, 0x08, 0x02, 0, 0, 0, 0, 0, 0xFF, // FHCRC flag = 0x02
+        0xAD, 0xDE, // bogus CRC16
+        0x01, 0x00, 0x00, 0xFF, 0xFF, // empty stored block
+        0, 0, 0, 0, 0, 0, 0, 0, // crc32 + isize
+    ]);
+    assert!(
+        decompress_gzip_bytes(&bad_fhcrc).is_err(),
+        "bad gzip FHCRC must fail decompression"
+    );
+
+    // Construct a second gzip member with a fixed-Huffman back-reference (length=3, dist=1) BEFORE any byte is emitted:
+    // Header (10 bytes), then bits LSB-first: BFINAL=1 (1), BTYPE=01 (01), sym 257 (length 3, 7-bit code 0000001 -> reversed 1000000),
+    // dist code 0 (5-bit code 00000 -> dist=1).
+    let mut bad_dist = member1;
+    // Bit stream LSB-first:
+    // bit 0: 1 (BFINAL)
+    // bit 1..2: 1,0 (BTYPE=1 -> 0b01)
+    // bit 3..9: sym 257 = code 0b0000001 MSB-first -> bits 0,0,0,0,0,0,1
+    // bit 10..14: dist 0 = 00000
+    // Byte 0 (bits 0..7): b0=1, b1=1, b2=0, b3=0, b4=0, b5=0, b6=0, b7=0 => 0x03
+    // Byte 1 (bits 8..15): b8=0, b9=1, b10..14=0, b15=0 => 0x02
+    bad_dist.extend_from_slice(&[
+        0x1F, 0x8B, 0x08, 0x00, 0, 0, 0, 0, 0, 0xFF, 0x03, 0x02, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    assert!(
+        decompress_gzip_bytes(&bad_dist).is_err(),
+        "DEFLATE distance > member_bytes_written must fail instead of leaking prior member window"
+    );
+
+    // 2. WARC chunked decoder MUST reject truncated chunked HTTP responses missing the 0\r\n terminator.
+    let tmp = TempDir::new("warc-trunc");
+    let bad_warc = tmp.path().join("trunc.warc");
+    let http = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n";
+    let record = format!(
+        "WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: https://example.org/x\r\n\
+         WARC-Date: 2026-12-01T00:00:00Z\r\nContent-Type: application/http; msgtype=response\r\n\
+         Content-Length: {}\r\n\r\n",
+        http.len()
+    );
+    let mut raw = record.into_bytes();
+    raw.extend_from_slice(http);
+    fs::write(&bad_warc, &raw).unwrap();
+    assert!(
+        visit_warc_responses(&bad_warc, |_| Ok(())).is_err(),
+        "truncated chunked WARC body without terminating 0 chunk must fail"
+    );
+
+    // 3. Rejected backdated put_snapshot MUST NOT leave an orphan CAS object on disk.
+    let store = MirrorStore::open(&tmp.path().join("store")).expect("open store");
+    store
+        .put_snapshot(
+            &sample_input(
+                "epa.test",
+                "2026-12-02",
+                "2026-12-02T12:00:00Z",
+                FetchStatus::Admitted,
+                false,
+            ),
+            b"valid_v2",
+        )
+        .expect("put v2");
+    let before = store.cas().list().unwrap().len();
+    let err = store
+        .put_snapshot(
+            &sample_input(
+                "epa.test",
+                "2026-12-01",
+                "2026-12-01T12:00:00Z",
+                FetchStatus::Admitted,
+                false,
+            ),
+            b"backdated_should_not_touch_cas",
+        )
+        .expect_err("backdated write must refuse");
+    assert_eq!(err.refusal().unwrap().code_str(), "FWASTE-REF-208");
+    let after = store.cas().list().unwrap().len();
+    assert_eq!(
+        before, after,
+        "rejected put_snapshot must leave zero orphan CAS objects"
+    );
+}

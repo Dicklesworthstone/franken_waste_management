@@ -281,3 +281,74 @@ fn ref_251_circular_validation_refused_with_exit_3_and_next_action() {
         vec!["fwaste", "twin", "bench", "plan"]
     );
 }
+
+#[test]
+fn fresh_eyes_restore_drill_preserves_leases_rejects_traversal_and_expire_is_idempotent() {
+    let tmp = TempDir::new("fresh-eyes-restore");
+    let src_dir = tmp.path().join("src");
+    let backup_dir = tmp.path().join("backup");
+    let restored_dir = tmp.path().join("restored");
+
+    let store = MirrorStore::open(&src_dir).expect("open store");
+    let snap = store
+        .put_snapshot(
+            &input("epa.lmop", "2026-12-01T10:00:00Z", FetchStatus::Admitted),
+            b"site,tons\nS1,100\n",
+        )
+        .expect("put snapshot");
+
+    // Register a lease and verify it survives backup + restore_drill!
+    let lease = ExportLease::new(
+        "lease-survives-restore",
+        "tenant:beta",
+        TxTime::parse("2026-12-31T00:00:00Z").unwrap(),
+        "dpo@operator",
+    );
+    store.register_export_lease(&lease).expect("register lease");
+
+    // Calling expire_payload twice must be idempotent and leave prefix_digest identical.
+    let exp_at = TxTime::parse("2026-12-02T00:00:00Z").unwrap();
+    store
+        .expire_payload(&snap.cas_digest, "dpo@operator", "retention", exp_at)
+        .expect("first expire");
+    let p1 = store.prefix_digest().expect("prefix after 1st expire");
+    store
+        .expire_payload(&snap.cas_digest, "dpo@operator", "retention", exp_at)
+        .expect("second expire idempotent");
+    let p2 = store.prefix_digest().expect("prefix after 2nd expire");
+    assert_eq!(
+        p1, p2,
+        "repeated expire_payload must not drift prefix_digest"
+    );
+
+    let bp = store
+        .backup(
+            &backup_dir,
+            Some(&lease),
+            TxTime::parse("2026-12-02T01:00:00Z").unwrap(),
+        )
+        .expect("backup");
+    let (restored, report) =
+        MirrorStore::restore_drill(&backup_dir, &restored_dir, Some(&bp)).expect("restore drill");
+    assert!(report.prefix_matches);
+    let restored_lease = restored
+        .verify_export_lease(
+            "lease-survives-restore",
+            TxTime::parse("2026-12-15T00:00:00Z").unwrap(),
+        )
+        .expect("export lease must survive restore_drill");
+    assert_eq!(restored_lease.lease_id, "lease-survives-restore");
+
+    // Planted path traversal in MANIFEST.sha256 MUST be rejected with FWASTE-REF-530!
+    let bad_backup = tmp.path().join("bad-backup");
+    fs::create_dir_all(&bad_backup).unwrap();
+    fs::write(
+        bad_backup.join("MANIFEST.sha256"),
+        format!("{}  ../escape.txt\n", "0".repeat(64)),
+    )
+    .unwrap();
+    let bad_target = tmp.path().join("bad-target");
+    let err = MirrorStore::restore_drill(&bad_backup, &bad_target, None)
+        .expect_err("path traversal in MANIFEST.sha256 must refuse");
+    assert_eq!(err.refusal().unwrap().code_str(), "FWASTE-REF-530");
+}

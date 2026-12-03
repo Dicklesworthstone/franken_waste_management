@@ -306,6 +306,7 @@ proptest! {
                 share_alike_odbl: odbl,
                 open_geo_1_review_required: odbl,
                 tenant_confidential: priv_flag,
+                t3_isolated_lane: false,
             }
         };
         let a = make(has_attr_a, odbl_a, priv_a, "A");
@@ -358,4 +359,55 @@ proptest! {
             .expect_err("RightsUnresolved must refuse");
         prop_assert_eq!(err.refusal().unwrap().code_str(), "FWASTE-REF-250");
     }
+}
+
+#[test]
+fn fresh_eyes_licence_t3_never_lost_under_odbl_union_and_no_tier_summary_bypass() {
+    let reg = RightsRegistry::builtin_m0();
+
+    // 1. Joining a T3-isolated dataset (EIP FOIA) with an ODbL dataset (Overture Transportation) MUST preserve
+    //    `t3_isolated_lane = true` alongside ODbL share-alike, and dropping it MUST trigger FWASTE-REF-252!
+    let t3 = reg.get("rights:eip.ghgrp_ry2024@foia-2026").unwrap();
+    let odbl = reg.get("rights:overture.transportation@2026-10").unwrap();
+    let o_t3 = evaluate_use(t3, "eip.ghgrp_ry2024", IntendedUse::InternalT3IsolatedLane).unwrap();
+    let o_odbl = evaluate_use(
+        odbl,
+        "overture.transportation",
+        IntendedUse::CommercialInternal,
+    )
+    .unwrap();
+    let joined = o_t3.union(&o_odbl);
+    assert!(joined.t3_isolated_lane);
+    assert!(joined.share_alike_odbl);
+    let mut dropped_t3 = joined.clone();
+    dropped_t3.t3_isolated_lane = false;
+    let err = joined
+        .verify_propagated(
+            &dropped_t3,
+            "joined.src",
+            IntendedUse::InternalT3IsolatedLane,
+        )
+        .expect_err("dropping t3_isolated_lane must refuse");
+    assert_eq!(err.refusal().unwrap().code_str(), "FWASTE-REF-252");
+
+    // 2. Policy-bypass guard: a CommercialRestricted dataset mislabeled as T3 (with no access_contract) MUST still
+    //    be refused for InternalT1Lane by its rights fields (never gated by tier_summary alone).
+    let disguised = DatasetRights {
+        rights_ref: "rights:paid.disguised@v1".into(),
+        release: "paid-disguised".into(),
+        theme: None,
+        licence: LicenceId::CommercialRestricted,
+        tier_summary: LicenceTier::T3,
+        t3_isolated_lane: false,
+        attribution: AttributionReq::None,
+        redistribution: RightState::Prohibited,
+        derivative_db: DerivativeObligation::Prohibited,
+        commercial: RightState::Prohibited,
+        access_contract: None,
+        tenant_confidential: false,
+        export: RightState::Prohibited,
+    };
+    let bypass_err = evaluate_use(&disguised, "paid.disguised", IntendedUse::InternalT1Lane)
+        .expect_err("CommercialRestricted without contract must not bypass via tier_summary=T3");
+    assert_eq!(bypass_err.refusal().unwrap().code_str(), "FWASTE-REF-250");
 }

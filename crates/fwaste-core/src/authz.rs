@@ -89,14 +89,25 @@ impl AuthzRefusal {
     }
 
     pub fn envelope(&self, verb: &str, world: World, as_of: &str) -> Envelope {
+        self.envelope_with_context(verb, world, as_of, None, None)
+    }
+
+    pub fn envelope_with_context(
+        &self,
+        verb: &str,
+        world: World,
+        as_of: &str,
+        mandate: Option<String>,
+        principal: Option<String>,
+    ) -> Envelope {
         Envelope {
             fmt: FmtEnv1,
             ok: false,
             exit: self.exit(),
             verb: verb.to_string(),
             world,
-            mandate: None,
-            principal: None,
+            mandate,
+            principal,
             plan_digest: None,
             as_of: as_of.to_string(),
             determinism: Determinism::Bitwise,
@@ -144,9 +155,19 @@ impl ActionClass {
     }
 
     /// Check whether `world` admits this action class (`ADR-AUTH-02`, `INV-P3`, `GATE-AUTH-01`).
+    ///
+    /// - `Replay` executes nothing new (`Read` only).
+    /// - `Shadow` permits read, evidence requests and non-committing preparation; NEVER `SimCommit`, `ForecastRegister`
+    ///   or `Admin`.
+    /// - `Reality` permits read, evidence requests, non-committing preparation and append-only `ForecastRegister`;
+    ///   NEVER `SimCommit` or `Admin`.
+    /// - `Sim` permits all six classes under mandate governance.
     pub fn permitted_in_world(&self, world: World) -> bool {
         match self {
-            ActionClass::Read | ActionClass::EvidenceRequest | ActionClass::Prepare => true,
+            ActionClass::Read => true,
+            ActionClass::EvidenceRequest | ActionClass::Prepare => {
+                matches!(world, World::Sim | World::Shadow | World::Reality)
+            }
             ActionClass::SimCommit => world == World::Sim,
             ActionClass::ForecastRegister => matches!(world, World::Sim | World::Reality),
             ActionClass::Admin { .. } => world == World::Sim,
@@ -242,6 +263,17 @@ pub struct AuthzDecision {
 /// 5. Separation of duties: same principal prepares and approves -> `FWASTE-REF-305` (exit 7).
 /// 6. Mandate scope, world, verb, expiry, digest-bound Admin check, and exposure limits -> `FWASTE-REF-301` (exit 7).
 pub fn authorize(req: &AuthzRequest<'_>) -> AuthzResult<AuthzDecision> {
+    // 0. Principal identity must be non-empty.
+    if req.principal.trim().is_empty() {
+        return Err(AuthzRefusal::new(
+            codes::REF_MANDATE_EXCEEDED,
+            format!(
+                "verb {:?} requires a non-empty principal identifier",
+                req.verb
+            ),
+        ));
+    }
+
     // 1. A score or receipt is NEVER authority (ADR-AUTH-03 -> FWASTE-REF-304).
     if req.authority_basis == AuthorityBasis::ScoreOrReceipt {
         return Err(AuthzRefusal::new(
@@ -311,15 +343,41 @@ pub fn authorize(req: &AuthzRequest<'_>) -> AuthzResult<AuthzDecision> {
         ));
     }
 
-    // 6. Separation of duties: the principal who prepares NEVER approves (ADR-AUTH-03 -> FWASTE-REF-305).
-    if let Some(preparer) = req.prepared_by
-        && preparer.trim() == req.principal.trim()
-    {
+    // 6. Separation of duties: the principal who prepares NEVER approves, and a principal NEVER grants their own
+    //    mandate (ADR-AUTH-03 -> FWASTE-REF-305).
+    if let Some(preparer) = req.prepared_by {
+        let p = preparer.trim();
+        if p.is_empty() {
+            return Err(AuthzRefusal::new(
+                codes::REF_SELF_APPROVAL,
+                format!(
+                    "verb {:?} supplied an empty prepared_by principal; separation of duties requires an explicit distinct preparer (ADR-AUTH-03)",
+                    req.verb
+                ),
+            ));
+        }
+        if p == req.principal.trim() {
+            return Err(AuthzRefusal::new(
+                codes::REF_SELF_APPROVAL,
+                format!(
+                    "principal {:?} prepared and attempted to approve verb {:?}; separation of duties forbids self-approval (ADR-AUTH-03)",
+                    req.principal, req.verb
+                ),
+            ));
+        }
+    }
+    if mandate.granted_by.trim().is_empty() {
+        return Err(AuthzRefusal::new(
+            codes::REF_MANDATE_EXCEEDED,
+            format!("mandate {:?} has an empty granted_by issuer", mandate.id),
+        ));
+    }
+    if mandate.granted_by.trim() == mandate.principal.trim() {
         return Err(AuthzRefusal::new(
             codes::REF_SELF_APPROVAL,
             format!(
-                "principal {:?} prepared and attempted to approve verb {:?}; separation of duties forbids self-approval (ADR-AUTH-03)",
-                req.principal, req.verb
+                "mandate {:?} is self-granted by principal {:?}; separation of duties forbids self-granted mandates (ADR-AUTH-03)",
+                mandate.id, mandate.principal
             ),
         ));
     }
@@ -362,17 +420,26 @@ pub fn authorize(req: &AuthzRequest<'_>) -> AuthzResult<AuthzDecision> {
         ));
     }
     if let ActionClass::Admin { digest } = &req.action_class
-        && (!digest.starts_with("sha256:") || digest.len() != 71)
+        && !is_valid_sha256_digest(digest)
     {
         return Err(AuthzRefusal::new(
             codes::REF_MANDATE_EXCEEDED,
             format!(
-                "Admin verb {:?} requires a valid sha256:<64hex> bound digest (ADR-AUTH-01)",
+                "Admin verb {:?} requires a valid sha256:<64-lowercase-hex> bound digest (ADR-AUTH-01)",
                 req.verb
             ),
         ));
     }
     if let Some((metric, amount)) = req.requested_exposure {
+        if amount < 0 {
+            return Err(AuthzRefusal::new(
+                codes::REF_MANDATE_EXCEEDED,
+                format!(
+                    "requested exposure {amount} for {metric:?} is negative and invalid for mandate {:?}",
+                    mandate.id
+                ),
+            ));
+        }
         let limit = mandate
             .exposure_limits
             .iter()
@@ -386,6 +453,15 @@ pub fn authorize(req: &AuthzRequest<'_>) -> AuthzResult<AuthzDecision> {
                     ),
                 )
             })?;
+        if limit.max_value < 0 {
+            return Err(AuthzRefusal::new(
+                codes::REF_MANDATE_EXCEEDED,
+                format!(
+                    "mandate {:?} carries an invalid negative limit {} for {metric:?}",
+                    mandate.id, limit.max_value
+                ),
+            ));
+        }
         if amount > limit.max_value {
             return Err(AuthzRefusal::new(
                 codes::REF_MANDATE_EXCEEDED,
@@ -406,7 +482,17 @@ pub fn authorize(req: &AuthzRequest<'_>) -> AuthzResult<AuthzDecision> {
     })
 }
 
+fn is_valid_sha256_digest(digest: &str) -> bool {
+    let Some(hex) = digest.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Classify a verb id from `registries/verbs.toml` into its authoritative [`ActionClass`] (`GATE-AUTH-01`).
+///
+/// Exhaustive exact-match table over all 252 registered verb IDs — unknown or unregistered verbs fail closed
+/// (`None`), never falling back to a permissive prefix wildcard.
 ///
 /// `commit` is `true` when the caller passes `--commit` on a two-phase prepare/commit verb (`quote.special`,
 /// `route.rebalance`, `plan.propose`, etc.). Every verb in `registries/verbs.toml` MUST resolve to `Some(...)`.
@@ -422,7 +508,7 @@ pub fn classify_verb(verb_id: &str, commit: bool) -> Option<ActionClass> {
         return Some(ActionClass::ForecastRegister);
     }
 
-    // 2. Governance / Admin digest-bound mutations (Sim-only; never Reality/Shadow).
+    // 2. Governance / Admin digest-bound mutations (Sim-only; never Reality/Shadow/Replay).
     if matches!(
         verb_id,
         "mandate.grant"
@@ -455,27 +541,46 @@ pub fn classify_verb(verb_id: &str, commit: bool) -> Option<ActionClass> {
     // 4. Two-phase Prepare -> SimCommit modelled business decision verbs (ADR-AUTH-01/02).
     if matches!(
         verb_id,
-        "quote.special"
-            | "route.rebalance"
-            | "route.remove"
-            | "route.quote-stop"
-            | "plan.propose"
-            | "plan.reverse"
-            | "decide.card"
+        "accept.screen"
+            | "capital.program"
+            | "capital.tuckin"
             | "cell.build-plan"
+            | "cell.sequence"
+            | "cell.timing"
+            | "closure.cap-sequence"
             | "closure.plan"
             | "cover.plan"
+            | "decide.card"
+            | "disposal.internalize"
             | "face.plan"
             | "fleet.pm-plan"
             | "fleet.replace"
+            | "fleet.size"
+            | "gym.compile-family"
+            | "incidents.drill"
+            | "incidents.recover"
             | "landfill.equipment.replace"
             | "leachate.haul-plan"
+            | "lfg.calibrate"
+            | "lfg.size"
             | "mrf.contract"
+            | "muni.bid-npv"
+            | "muni.rate-case"
+            | "org.divert"
+            | "plan.bundle"
+            | "plan.propose"
+            | "plan.reverse"
             | "price.plan"
-            | "service.redesign"
-            | "incidents.recover"
-            | "disposal.internalize"
+            | "quote.special"
+            | "route.quote-stop"
+            | "route.rebalance"
+            | "route.remove"
+            | "route.remove-check"
+            | "scrap.segregate"
             | "scrap.settle"
+            | "service.redesign"
+            | "shadow.study.plan"
+            | "twin.bench.plan"
             | "world.open"
     ) {
         return Some(if commit {
@@ -485,20 +590,201 @@ pub fn classify_verb(verb_id: &str, commit: bool) -> Option<ActionClass> {
         });
     }
 
-    // 5. All remaining registered read/query/inspect/simulate/check verbs across every namespace in `registries/verbs.toml`.
-    let prefix = verb_id.split('.').next()?;
-    match prefix {
-        "accept" | "acct" | "admit" | "airspace" | "ask" | "assure" | "capital" | "cell"
-        | "charter" | "claim" | "close" | "closure" | "cnd" | "company" | "container"
-        | "contract" | "covenant" | "cover" | "cust" | "decide" | "desk" | "disposal"
-        | "doctor" | "effect" | "evidence" | "face" | "field" | "fleet" | "forecast" | "gate"
-        | "geo" | "gym" | "hca" | "impact" | "incidents" | "job" | "labor" | "landfill"
-        | "leachate" | "lfg" | "lift" | "mandate" | "market" | "measure" | "mrf" | "muni"
-        | "obligations" | "org" | "owner" | "parcel" | "physics" | "plan" | "policy" | "price"
-        | "quarantine" | "quote" | "receipt" | "recover" | "remote" | "replay" | "robot-docs"
-        | "route" | "school" | "scope" | "scrap" | "service" | "set" | "shadow" | "site"
-        | "source" | "stream" | "tax" | "ticket" | "triage" | "twin" | "units" | "wall"
-        | "wastedb" | "world" | "xfer" => Some(ActionClass::Read),
+    // 5. Exhaustive exact list of registered Read verbs from `registries/verbs.toml` (fail closed on unknown IDs).
+    match verb_id {
+        "acct.aro-layers"
+        | "acct.covenant-check"
+        | "acct.depletion"
+        | "acct.post-status"
+        | "acct.reconcile-airspace"
+        | "acct.workpaper"
+        | "admit.explain"
+        | "airspace.accept-check"
+        | "airspace.attribute"
+        | "airspace.auf"
+        | "airspace.certificate"
+        | "airspace.expansion-branches"
+        | "airspace.life"
+        | "airspace.reconcile"
+        | "airspace.regime"
+        | "airspace.shadow-price"
+        | "airspace.status"
+        | "airspace.value"
+        | "ask"
+        | "assure.funnel"
+        | "assure.holdout"
+        | "assure.match"
+        | "assure.scan"
+        | "capital.permit-option"
+        | "capital.remedy-branches"
+        | "capital.rng-breakeven"
+        | "capital.screen"
+        | "charter.show"
+        | "claim.diff"
+        | "claim.fuse"
+        | "claim.lineage"
+        | "claim.show"
+        | "claim.why"
+        | "close.quantities"
+        | "closure.fa-check"
+        | "closure.liabilities"
+        | "closure.tail"
+        | "cnd.balance"
+        | "cnd.recycle"
+        | "company.summary"
+        | "container.inventory"
+        | "container.show"
+        | "container.turns"
+        | "contract.show"
+        | "contract.simulate"
+        | "covenant.clock"
+        | "cover.compare"
+        | "cust.profit"
+        | "decide.frontier"
+        | "desk.list"
+        | "doctor"
+        | "effect.status"
+        | "evidence.price"
+        | "field.connector.status"
+        | "field.quarantine.show"
+        | "fleet.condition"
+        | "fleet.tco"
+        | "forecast.leaderboard"
+        | "forecast.monitor"
+        | "forecast.score"
+        | "forecast.show"
+        | "gate.status"
+        | "geo.snapshot.list"
+        | "geo.snapshot.show"
+        | "geo.time"
+        | "gym.baselines"
+        | "gym.error-bound"
+        | "gym.exploits"
+        | "gym.oracle"
+        | "gym.power"
+        | "gym.receipt.status"
+        | "gym.season.show"
+        | "hca.show"
+        | "hca.simulate"
+        | "impact"
+        | "job.status"
+        | "job.wait"
+        | "labor.check"
+        | "labor.exposure"
+        | "labor.rules"
+        | "labor.tokens"
+        | "leachate.balance"
+        | "leachate.head"
+        | "leachate.outlets"
+        | "lfg.attributes"
+        | "lfg.authority"
+        | "lfg.carbon-close"
+        | "lfg.collection"
+        | "lfg.forecast"
+        | "lfg.observe"
+        | "lift.ledger"
+        | "mandate.show"
+        | "market.catchment.flows"
+        | "market.catchment.headroom"
+        | "market.catchment.show"
+        | "market.hhi"
+        | "market.legal"
+        | "market.limit-price"
+        | "market.paths"
+        | "market.rival-rule-lint"
+        | "mrf.audit"
+        | "mrf.balance"
+        | "mrf.bales"
+        | "mrf.evaluate-unit"
+        | "muni.determinants"
+        | "muni.options"
+        | "muni.rates"
+        | "muni.reserve-check"
+        | "obligations.due"
+        | "obligations.evidence"
+        | "obligations.list"
+        | "obligations.watch"
+        | "org.ad"
+        | "org.compost"
+        | "owner.show"
+        | "parcel.balance"
+        | "parcel.show"
+        | "parcel.trace"
+        | "physics.compare"
+        | "physics.tiers"
+        | "plan.diff"
+        | "plan.show"
+        | "plan.stress"
+        | "policy.diff"
+        | "price.churn-sim"
+        | "price.decompose"
+        | "price.escalator-basis"
+        | "quarantine.show"
+        | "receipt.export"
+        | "recover.pathways"
+        | "remote.difference"
+        | "remote.epochs"
+        | "remote.footprint"
+        | "remote.plumes"
+        | "replay"
+        | "replay.diff"
+        | "robot-docs"
+        | "robot-docs.nouns"
+        | "robot-docs.refusals"
+        | "robot-docs.schema"
+        | "robot-docs.study"
+        | "robot-docs.tour"
+        | "robot-docs.units"
+        | "robot-docs.verb.list"
+        | "robot-docs.verb.plan"
+        | "route.boundary"
+        | "route.payload"
+        | "school.level"
+        | "school.status"
+        | "scope.show"
+        | "scrap.links"
+        | "scrap.lots"
+        | "set.show"
+        | "shadow.drift"
+        | "shadow.ticket-month"
+        | "site.search"
+        | "site.show"
+        | "source.drift"
+        | "source.rights"
+        | "source.sentinel"
+        | "source.snapshots"
+        | "source.status"
+        | "stream.profile.show"
+        | "tax.cash"
+        | "ticket.audit"
+        | "triage"
+        | "twin.bench"
+        | "twin.card.export"
+        | "twin.conflict.show"
+        | "twin.contradictions"
+        | "twin.link.stats"
+        | "twin.market"
+        | "twin.overlay.show"
+        | "twin.resilience"
+        | "twin.tasks"
+        | "units.convert"
+        | "wall.check"
+        | "wall.provenance"
+        | "wall.tenant-diversity"
+        | "wastedb.bundle.check"
+        | "wastedb.links"
+        | "wastedb.pack"
+        | "wastedb.parity"
+        | "wastedb.query"
+        | "wastedb.sidecar-share"
+        | "wastedb.upstream-diff"
+        | "world.analog"
+        | "world.list"
+        | "xfer.breakeven"
+        | "xfer.queue"
+        | "xfer.rail"
+        | "xfer.slots"
+        | "xfer.trailers" => Some(ActionClass::Read),
         _ => None,
     }
 }

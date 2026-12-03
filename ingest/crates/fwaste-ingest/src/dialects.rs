@@ -435,7 +435,7 @@ pub fn parse_bc_ams_with_dialect(
         (excel_1900_serial_to_date(serial)?, true)
     } else if let Ok(serial_f) = trimmed.parse::<f64>()
         && serial_f.is_finite()
-        && serial_f >= 1.0
+        && (1.0..=100_000.0).contains(&serial_f)
     {
         (excel_1900_serial_to_date(serial_f.floor() as i64)?, true)
     } else {
@@ -607,8 +607,8 @@ pub struct TxCoordinate {
 
 /// Strict sub-100m point matcher with NO TX 2-dp dialect: rejects 2-dp quantized coordinates (`REF-903`).
 pub fn strict_parse_tx_coord(lat_str: &str, lon_str: &str) -> IngestResult<TxCoordinate> {
-    let lat_dp = decimal_places(lat_str);
-    let lon_dp = decimal_places(lon_str);
+    let lat_dp = decimal_places(lat_str)?;
+    let lon_dp = decimal_places(lon_str)?;
     let lat: f64 = lat_str.trim().parse().map_err(|_| {
         IngestRefusal::new(
             codes::REF_COORD_DEFECT,
@@ -621,6 +621,17 @@ pub fn strict_parse_tx_coord(lat_str: &str, lon_str: &str) -> IngestResult<TxCoo
             format!("invalid TX lon {lon_str:?}"),
         )
     })?;
+    if !lat.is_finite()
+        || !lon.is_finite()
+        || !(25.5..=36.8).contains(&lat)
+        || !(-107.0..=-93.3).contains(&lon)
+    {
+        return Err(IngestRefusal::new(
+            codes::REF_COORD_DEFECT,
+            format!("TX coordinate ({lat}, {lon}) outside Texas bounds"),
+        )
+        .into());
+    }
     if lat_dp <= 2 || lon_dp <= 2 {
         return Err(IngestRefusal::new(
             codes::REF_COORD_DEFECT,
@@ -643,8 +654,8 @@ pub fn strict_parse_tx_coord(lat_str: &str, lon_str: &str) -> IngestResult<TxCoo
 /// Apply ADR-DATA-03 Rule 5: admit TX 2-dp coordinates with explicit `horizontal_uncertainty_m = 750` (preventing
 /// false-precision sub-100m joins while preserving valid TX facilities).
 pub fn parse_tx_coord_with_dialect(lat_str: &str, lon_str: &str) -> IngestResult<TxCoordinate> {
-    let lat_dp = decimal_places(lat_str);
-    let lon_dp = decimal_places(lon_str);
+    let lat_dp = decimal_places(lat_str)?;
+    let lon_dp = decimal_places(lon_str)?;
     let lat: f64 = lat_str.trim().parse().map_err(|_| {
         IngestRefusal::new(
             codes::REF_COORD_DEFECT,
@@ -657,7 +668,11 @@ pub fn parse_tx_coord_with_dialect(lat_str: &str, lon_str: &str) -> IngestResult
             format!("invalid TX lon {lon_str:?}"),
         )
     })?;
-    if !(25.5..=36.8).contains(&lat) || !(-107.0..=-93.3).contains(&lon) {
+    if !lat.is_finite()
+        || !lon.is_finite()
+        || !(25.5..=36.8).contains(&lat)
+        || !(-107.0..=-93.3).contains(&lon)
+    {
         return Err(IngestRefusal::new(
             codes::REF_COORD_DEFECT,
             format!("TX coordinate ({lat}, {lon}) outside Texas bounds"),
@@ -685,11 +700,37 @@ pub fn parse_tx_coord_with_dialect(lat_str: &str, lon_str: &str) -> IngestResult
     })
 }
 
-fn decimal_places(s: &str) -> u8 {
+fn decimal_places(s: &str) -> IngestResult<u8> {
     let t = s.trim();
-    match t.split_once('.') {
-        Some((_, frac)) => frac.len().min(u8::MAX as usize) as u8,
-        None => 0,
+    let body = t
+        .strip_prefix('-')
+        .or_else(|| t.strip_prefix('+'))
+        .unwrap_or(t);
+    match body.split_once('.') {
+        Some((int_part, frac)) => {
+            if int_part.is_empty()
+                || frac.is_empty()
+                || !int_part.bytes().all(|b| b.is_ascii_digit())
+                || !frac.bytes().all(|b| b.is_ascii_digit())
+            {
+                return Err(IngestRefusal::new(
+                    codes::REF_COORD_DEFECT,
+                    format!("non-decimal TX coordinate {s:?}"),
+                )
+                .into());
+            }
+            Ok(frac.len().min(u8::MAX as usize) as u8)
+        }
+        None => {
+            if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(IngestRefusal::new(
+                    codes::REF_COORD_DEFECT,
+                    format!("non-decimal TX coordinate {s:?}"),
+                )
+                .into());
+            }
+            Ok(0)
+        }
     }
 }
 
@@ -940,16 +981,18 @@ pub struct GhgrpDeduplicatedYear {
 pub fn strict_naive_ghgrp_sum(rows: &[GhgrpWasteMethodRow]) -> BTreeMap<(String, u16), i64> {
     let mut totals: BTreeMap<(String, u16), i64> = BTreeMap::new();
     for r in rows {
-        *totals
+        let entry = totals
             .entry((r.facility_id.clone(), r.reporting_year))
-            .or_insert(0) += r.waste_disposed_t;
+            .or_insert(0);
+        *entry = entry.saturating_add(r.waste_disposed_t);
     }
     totals
 }
 
 /// Apply ADR-DATA-03 Rule 9 (E609): collapse duplicate `(facility_id, reporting_year)` rows across GHGRP methods
 /// without double-counting, selecting the deterministic canonical method order (`HH-1` scales > `HH-2` > `HH-4` >
-/// lexicographic) and recording every alternate method row + whether the methods disagreed.
+/// lexicographic, with deterministic quantity tie-break) and recording every alternate method row + whether the
+/// methods disagreed.
 pub fn deduplicate_ghgrp_method_rows_e609(
     rows: &[GhgrpWasteMethodRow],
 ) -> Vec<GhgrpDeduplicatedYear> {
@@ -967,6 +1010,7 @@ pub fn deduplicate_ghgrp_method_rows_e609(
             method_rank(&a.method)
                 .cmp(&method_rank(&b.method))
                 .then_with(|| a.method.cmp(&b.method))
+                .then_with(|| a.waste_disposed_t.cmp(&b.waste_disposed_t))
         });
         let primary = group[0];
         let mut duplicates = Vec::new();

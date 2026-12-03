@@ -187,7 +187,50 @@ fn evaluate_pages(
     let first_headers = &pages[0].headers;
     let observed_digest = headers_digest(first_headers);
     let total_rows: u64 = pages.iter().map(|p| p.rows.len() as u64).sum();
-    let page_count = pages.len() as u32;
+    let page_count = u32::try_from(pages.len()).unwrap_or(u32::MAX);
+
+    // 0. Validate all column indices declared on SentinelSpec against expected_headers (never panic on OOB).
+    let ncols = spec.expected_headers.len();
+    for (&idx, role) in spec
+        .numeric_cols
+        .iter()
+        .map(|i| (i, "numeric_cols"))
+        .chain(
+            spec.primary_key_cols
+                .iter()
+                .map(|i| (i, "primary_key_cols")),
+        )
+        .chain(
+            spec.control_total_col
+                .iter()
+                .map(|i| (i, "control_total_col")),
+        )
+        .chain(
+            spec.authentic_negative_col
+                .iter()
+                .map(|i| (i, "authentic_negative_col")),
+        )
+        .chain(
+            spec.coord_cols
+                .iter()
+                .flat_map(|(lat, lon)| [(lat, "coord_cols.lat"), (lon, "coord_cols.lon")]),
+        )
+    {
+        if idx >= ncols {
+            return make_verdict(
+                spec,
+                expected_digest,
+                Some(observed_digest),
+                total_rows,
+                page_count,
+                FetchStatus::ParserIncompatible,
+                vec![format!(
+                    "sentinel spec {role} column index {idx} is out of bounds for {ncols} expected headers"
+                )],
+                Vec::new(),
+            );
+        }
+    }
 
     // 1. Schema / header digest check across every page.
     if observed_digest != expected_digest {
@@ -505,17 +548,42 @@ fn evaluate_pages(
 
     if let Some(ctrl_col) = spec.control_total_col {
         let mut sum: f64 = 0.0;
+        let mut non_neg_sum: f64 = 0.0;
         for page in pages {
             for row in &page.rows {
                 if let Some(v) = parse_decimal_f64(row[ctrl_col].trim()) {
                     sum += v;
+                    if v > 0.0 {
+                        non_neg_sum += v;
+                    }
                 }
             }
         }
+        if !sum.is_finite() || sum.abs() > (i64::MAX as f64) {
+            return make_verdict(
+                spec,
+                expected_digest,
+                Some(observed_digest),
+                total_rows,
+                page_count,
+                FetchStatus::SemanticChange,
+                vec![format!(
+                    "control total for {:?} overflowed finite integer range ({sum})",
+                    spec.expected_headers[ctrl_col]
+                )],
+                Vec::new(),
+            );
+        }
         let rounded = sum.round() as i64;
+        let floor_explained_by_authentic_negative = spec.authentic_negative_col == Some(ctrl_col)
+            && !contradictions.is_empty()
+            && non_neg_sum.is_finite()
+            && spec
+                .baseline_total_min
+                .is_some_and(|min_t| (non_neg_sum.round() as i64) >= min_t);
         if let Some(min_t) = spec.baseline_total_min
             && rounded < min_t
-            && contradictions.is_empty()
+            && !floor_explained_by_authentic_negative
         {
             return make_verdict(
                 spec,
@@ -648,6 +716,18 @@ pub fn check_independent_validation(
     left: &SubmissionProvenance,
     right: &SubmissionProvenance,
 ) -> IngestResult<()> {
+    if left.source_id.trim().is_empty()
+        || left.reporter_id.trim().is_empty()
+        || left.submission_id.trim().is_empty()
+        || right.source_id.trim().is_empty()
+        || right.reporter_id.trim().is_empty()
+        || right.submission_id.trim().is_empty()
+    {
+        return Err(crate::refusals::IngestError::Usage(
+            "submission provenance requires non-empty source_id, reporter_id and submission_id"
+                .into(),
+        ));
+    }
     if left
         .reporter_id
         .trim()
@@ -953,6 +1033,9 @@ pub fn gate_data_04_fixtures() -> Vec<GateData04Fixture> {
 }
 
 fn parse_decimal_f64(raw: &str) -> Option<f64> {
+    if raw.starts_with(',') || raw.ends_with(',') || raw.contains(",,") {
+        return None;
+    }
     let cleaned = raw.replace(',', "");
     let v: f64 = cleaned.parse().ok()?;
     if v.is_finite() { Some(v) } else { None }

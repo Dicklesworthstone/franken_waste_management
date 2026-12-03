@@ -356,3 +356,177 @@ proptest! {
         prop_assert_eq!(err.code_str(), "FWASTE-REF-300");
     }
 }
+
+#[test]
+fn fresh_eyes_authz_regressions_fail_closed_hex_negative_and_self_grant() {
+    let now = 1_764_547_200;
+
+    // 1. Unknown/unregistered verbs sharing a known prefix MUST fail closed (None), never Read!
+    for bogus in [
+        "plan.delete_everything",
+        "quote.hack",
+        "mandate.root",
+        "wastedb.drop_all",
+        "unknown.verb",
+        "",
+    ] {
+        assert_eq!(
+            classify_verb(bogus, false),
+            None,
+            "unknown verb {bogus:?} must fail closed"
+        );
+        assert_eq!(
+            classify_verb(bogus, true),
+            None,
+            "unknown verb {bogus:?} (commit=true) must fail closed"
+        );
+    }
+
+    // 2. Non-hex garbage in Admin sha256 digest MUST refuse with REF-301.
+    let mut am = valid_sim_mandate("mandate.grant");
+    am.allowed_verbs = vec!["mandate.grant".into()];
+    let bad_hex = authorize(&AuthzRequest {
+        verb: "mandate.grant",
+        world: World::Sim,
+        action_class: ActionClass::Admin {
+            digest: format!("sha256:{}", "Z".repeat(64)),
+        },
+        principal: "agent-approver",
+        mandate: Some(&am),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("agent-preparer"),
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("non-hex Admin digest must refuse");
+    assert_eq!(bad_hex.code_str(), "FWASTE-REF-301");
+
+    // Valid lowercase hex Admin digest in Sim ADMITS.
+    authorize(&AuthzRequest {
+        verb: "mandate.grant",
+        world: World::Sim,
+        action_class: ActionClass::Admin {
+            digest: format!("sha256:{}", "0123456789abcdef".repeat(4)),
+        },
+        principal: "agent-approver",
+        mandate: Some(&am),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("agent-preparer"),
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect("valid lowercase hex Admin digest must admit in Sim");
+
+    // 3. Negative exposure or negative mandate limit MUST refuse with REF-301.
+    let m = valid_sim_mandate("quote.special");
+    let neg_exp = authorize(&AuthzRequest {
+        verb: "quote.special",
+        world: World::Sim,
+        action_class: ActionClass::SimCommit,
+        principal: "agent-approver",
+        mandate: Some(&m),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("agent-preparer"),
+        requested_exposure: Some(("airspace_usd", -1)),
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("negative requested exposure must refuse");
+    assert_eq!(neg_exp.code_str(), "FWASTE-REF-301");
+
+    let mut neg_limit_m = m.clone();
+    neg_limit_m.exposure_limits[0].max_value = -5;
+    let neg_lim = authorize(&AuthzRequest {
+        verb: "quote.special",
+        world: World::Sim,
+        action_class: ActionClass::SimCommit,
+        principal: "agent-approver",
+        mandate: Some(&neg_limit_m),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("agent-preparer"),
+        requested_exposure: Some(("airspace_usd", 0)),
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("negative mandate limit must refuse");
+    assert_eq!(neg_lim.code_str(), "FWASTE-REF-301");
+
+    // 4. Empty principal, empty prepared_by, and self-granted mandate MUST refuse.
+    let empty_p = authorize(&AuthzRequest {
+        verb: "quote.special",
+        world: World::Sim,
+        action_class: ActionClass::Read,
+        principal: "   ",
+        mandate: None,
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: None,
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("empty principal must refuse");
+    assert_eq!(empty_p.code_str(), "FWASTE-REF-301");
+
+    let empty_prep = authorize(&AuthzRequest {
+        verb: "quote.special",
+        world: World::Sim,
+        action_class: ActionClass::SimCommit,
+        principal: "agent-approver",
+        mandate: Some(&m),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("  "),
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("empty prepared_by must refuse");
+    assert_eq!(empty_prep.code_str(), "FWASTE-REF-305");
+
+    let mut self_grant = m.clone();
+    self_grant.granted_by = self_grant.principal.clone();
+    let sg = authorize(&AuthzRequest {
+        verb: "quote.special",
+        world: World::Sim,
+        action_class: ActionClass::SimCommit,
+        principal: "agent-approver",
+        mandate: Some(&self_grant),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("agent-preparer"),
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("self-granted mandate must refuse");
+    assert_eq!(sg.code_str(), "FWASTE-REF-305");
+
+    // 5. Replay disallows Prepare and EvidenceRequest (ADR-AUTH-02: Read only in Replay).
+    for cls in [ActionClass::Prepare, ActionClass::EvidenceRequest] {
+        let rep = authorize(&AuthzRequest {
+            verb: "quote.special",
+            world: World::Replay,
+            action_class: cls,
+            principal: "agent-approver",
+            mandate: Some(&m),
+            authority_basis: AuthorityBasis::CharterMandate,
+            prepared_by: Some("agent-preparer"),
+            requested_exposure: None,
+            now_secs: now,
+            receipt_world_for_reality_guard: None,
+        })
+        .expect_err("Replay must refuse non-Read classes");
+        assert_eq!(rep.code_str(), "FWASTE-REF-300");
+    }
+
+    // 6. envelope_with_context preserves mandate and principal on FMT-ENV-1 refusal envelopes.
+    let env = sg.envelope_with_context(
+        "quote.special",
+        World::Sim,
+        "2026-12-03T00:00:00Z",
+        Some("mandate-sim-01".into()),
+        Some("agent-approver".into()),
+    );
+    assert_eq!(env.mandate.as_deref(), Some("mandate-sim-01"));
+    assert_eq!(env.principal.as_deref(), Some("agent-approver"));
+}

@@ -289,10 +289,28 @@ impl MirrorStore {
         input: &SnapshotInput,
         payload: &[u8],
     ) -> IngestResult<SourceSnapshot> {
-        let cas_ref = self
-            .cas
-            .put(CAS_KIND, payload)
-            .map_err(IngestError::from_ledger)?;
+        // Validate input metadata BEFORE writing to CAS so rejected inputs never leave orphan CAS objects.
+        if input.source.trim().is_empty() {
+            return Err(IngestError::Usage("source id must not be empty".into()));
+        }
+        if input.url.trim().is_empty() {
+            return Err(IngestError::Usage("snapshot url must not be empty".into()));
+        }
+        if input.rights_ref.trim().is_empty() {
+            return Err(IngestError::Usage("rights_ref must not be empty".into()));
+        }
+        if input.parser_version.trim().is_empty() {
+            return Err(IngestError::Usage(
+                "parser_version must not be empty".into(),
+            ));
+        }
+        TxTime::parse(&input.retrieval_time).map_err(|e| {
+            IngestError::Usage(format!(
+                "invalid retrieval_time {:?}: {e}",
+                input.retrieval_time
+            ))
+        })?;
+
         let payload_sha256 = raw_sha256_hex(payload);
         let valid_from = input.valid_from.to_string();
         let known_from = input
@@ -311,8 +329,54 @@ impl MirrorStore {
             input.status,
         );
 
+        // Check if this snapshot id already exists in fsqlite before touching CAS.
+        if let Some(existing_snap) =
+            self.snapshot_by_id(&id, KnownAtCut::from_unix_seconds(i64::MAX))?
+        {
+            if existing_snap.payload_sha256 == payload_sha256 {
+                return Ok(existing_snap);
+            }
+            return Err(IngestRefusal::new(
+                codes::REF_CAS_MISMATCH,
+                format!(
+                    "snapshot {id} already exists with payload_sha256 {}, cannot replace with {payload_sha256}",
+                    existing_snap.payload_sha256
+                ),
+            )
+            .into());
+        }
+
+        // INV-P13: Reject backdated knowledge for the same source BEFORE writing to CAS.
+        let max_known: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT MAX(known_from_secs) FROM snapshots WHERE source = ?1",
+                params![input.source.as_str()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| db_err("check monotonic known_from", e))?
+            .flatten();
+        if let Some(prev_max) = max_known
+            && known_from_secs < prev_max
+        {
+            return Err(IngestRefusal::new(
+                codes::REF_BACKDATED_KNOWLEDGE,
+                format!(
+                    "backdated knowledge rejected for source {:?}: known_from_secs {known_from_secs} < latest committed {prev_max} (INV-P13)",
+                    input.source
+                ),
+            )
+            .into());
+        }
+
+        let cas_ref = self
+            .cas
+            .put(CAS_KIND, payload)
+            .map_err(IngestError::from_ledger)?;
+
         let snap = SourceSnapshot {
-            id: id.clone(),
+            id,
             source: input.source.clone(),
             url: input.url.clone(),
             retrieval_time: input.retrieval_time.clone(),
@@ -332,54 +396,6 @@ impl MirrorStore {
             baseline_immutable: input.baseline_immutable,
         };
         snap.validate()?;
-
-        // Check if this snapshot id already exists in fsqlite.
-        let existing: Option<(String, i64)> = self
-            .conn
-            .query_row(
-                "SELECT cas_digest, baseline_immutable FROM snapshots WHERE id = ?1",
-                params![snap.id.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|e| db_err("check existing snapshot", e))?;
-        if let Some((existing_digest, _)) = existing {
-            if existing_digest == snap.cas_digest {
-                return Ok(snap);
-            }
-            return Err(IngestRefusal::new(
-                codes::REF_CAS_MISMATCH,
-                format!(
-                    "snapshot {} already exists with cas_digest {existing_digest}, cannot replace with {}",
-                    snap.id, snap.cas_digest
-                ),
-            )
-            .into());
-        }
-
-        // INV-P13: Reject backdated knowledge for the same source (`known_from < latest known_from`).
-        let max_known: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT MAX(known_from_secs) FROM snapshots WHERE source = ?1",
-                params![snap.source.as_str()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| db_err("check monotonic known_from", e))?
-            .flatten();
-        if let Some(prev_max) = max_known
-            && snap.known_from_secs < prev_max
-        {
-            return Err(IngestRefusal::new(
-                codes::REF_BACKDATED_KNOWLEDGE,
-                format!(
-                    "backdated knowledge rejected for source {:?}: known_from_secs {} < latest committed {prev_max} (INV-P13)",
-                    snap.source, snap.known_from_secs
-                ),
-            )
-            .into());
-        }
 
         self.insert_snapshot_row(&snap)?;
         append_jsonl(&self.root.join(SNAPSHOTS_LOG), &snap)?;
@@ -585,7 +601,7 @@ impl MirrorStore {
             .map_err(|e| db_err("query snapshots_at", e))?;
         let mut out = Vec::new();
         for row in rows {
-            out.push(row.map_err(|e| db_err("read snapshot row", e))?);
+            out.push(row.map_err(|e| db_err("read snapshot row", e))??);
         }
         Ok(out)
     }
@@ -609,7 +625,7 @@ impl MirrorStore {
             .map_err(|e| db_err("query all_snapshots_at", e))?;
         let mut out = Vec::new();
         for row in rows {
-            out.push(row.map_err(|e| db_err("read snapshot row", e))?);
+            out.push(row.map_err(|e| db_err("read snapshot row", e))??);
         }
         Ok(out)
     }
@@ -633,7 +649,8 @@ impl MirrorStore {
             .map_err(|e| db_err("prepare snapshot_by_id", e))?;
         stmt.query_row(params![id, cut.unix_seconds()], row_to_snapshot)
             .optional()
-            .map_err(|e| db_err("query snapshot_by_id", e))
+            .map_err(|e| db_err("query snapshot_by_id", e))?
+            .transpose()
     }
 
     /// Return the latest snapshot for `source` as known at `cut`, refusing with `FWASTE-REF-253` if no snapshot
@@ -725,29 +742,49 @@ impl MirrorStore {
         let rows = stmt
             .query_map(params![cut.unix_seconds()], |row| {
                 let status_s: String = row.get(3)?;
-                let status =
-                    FetchStatus::parse(&status_s).unwrap_or(FetchStatus::ParserIncompatible);
-                Ok(QuarantineTask {
-                    task_id: row.get(0)?,
-                    snapshot_id: row.get(1)?,
-                    source: row.get(2)?,
-                    status,
-                    detail: row.get(4)?,
-                    opened_at: row.get(5)?,
-                    opened_at_secs: row.get(6)?,
-                })
+                let task_id: String = row.get(0)?;
+                let snapshot_id: String = row.get(1)?;
+                let source: String = row.get(2)?;
+                let detail: String = row.get(4)?;
+                let opened_at: String = row.get(5)?;
+                let opened_at_secs: i64 = row.get(6)?;
+                Ok((
+                    task_id,
+                    snapshot_id,
+                    source,
+                    status_s,
+                    detail,
+                    opened_at,
+                    opened_at_secs,
+                ))
             })
             .map_err(|e| db_err("query quarantine_tasks", e))?;
         let mut out = Vec::new();
         for r in rows {
-            out.push(r.map_err(|e| db_err("read quarantine row", e))?);
+            let (task_id, snapshot_id, source, status_s, detail, opened_at, opened_at_secs) =
+                r.map_err(|e| db_err("read quarantine row", e))?;
+            let status = FetchStatus::parse(&status_s).map_err(|_| {
+                IngestError::Io(format!(
+                    "corrupted quarantine_tasks status {status_s:?} for task {task_id}"
+                ))
+            })?;
+            out.push(QuarantineTask {
+                task_id,
+                snapshot_id,
+                source,
+                status,
+                detail,
+                opened_at,
+                opened_at_secs,
+            });
         }
         Ok(out)
     }
 
     /// Record an authorized payload expiry and remove the CAS bytes on disk (GATE-DATA-05; review A15).
     ///
-    /// Subsequent reads see an explicit `Expired` refusal (`FWASTE-REF-511`), never a cache hit.
+    /// Idempotent when `cas_digest` is already expired. Subsequent reads see an explicit `Expired` refusal
+    /// (`FWASTE-REF-511`), never a cache hit.
     pub fn expire_payload(
         &self,
         cas_digest: &str,
@@ -762,6 +799,13 @@ impl MirrorStore {
         }
         let digest = Digest::parse(cas_digest)
             .map_err(|e| IngestError::Usage(format!("invalid cas_digest {cas_digest:?}: {e}")))?;
+        if let Some(existing) = self.expiry_for(cas_digest)? {
+            let obj_path = self.cas.object_path(&digest);
+            if obj_path.is_file() {
+                fs::remove_file(&obj_path).map_err(|e| io_err(&obj_path, e))?;
+            }
+            return Ok(existing);
+        }
         let exp = PayloadExpiry {
             cas_digest: cas_digest.to_string(),
             authority: authority.to_string(),
@@ -826,11 +870,39 @@ impl MirrorStore {
         Ok(lease)
     }
 
+    /// List all recorded payload expiries in deterministic `cas_digest` order from `fsqlite`.
+    pub fn all_expiries(&self) -> IngestResult<Vec<PayloadExpiry>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT cas_digest, authority, reason, expired_at, expired_at_secs
+                 FROM payload_expiries
+                 ORDER BY cas_digest ASC",
+            )
+            .map_err(|e| db_err("prepare all_expiries", e))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(PayloadExpiry {
+                    cas_digest: row.get(0)?,
+                    authority: row.get(1)?,
+                    reason: row.get(2)?,
+                    expired_at: row.get(3)?,
+                    expired_at_secs: row.get(4)?,
+                })
+            })
+            .map_err(|e| db_err("query all_expiries", e))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| db_err("read expiry row", e))?);
+        }
+        Ok(out)
+    }
+
     /// Compute the deterministic committed-prefix digest over all snapshots + expiries in `fsqlite` order.
     pub fn prefix_digest(&self) -> IngestResult<String> {
         let cut = KnownAtCut::from_unix_seconds(i64::MAX);
         let snaps = self.all_snapshots_at(cut)?;
-        let expiries: Vec<PayloadExpiry> = read_jsonl(&self.root.join(EXPIRIES_LOG))?;
+        let expiries = self.all_expiries()?;
         let mut h = Sha256::new();
         h.update(b"fwaste\0mirror_prefix\0v1\0");
         for s in &snaps {
@@ -876,9 +948,12 @@ impl MirrorStore {
             }
         }
 
-        // Copy all non-expired CAS objects.
+        // Copy all non-expired CAS objects (explicitly skipping any digest recorded in payload_expiries).
         let objects = self.cas.list().map_err(IngestError::from_ledger)?;
         for d in objects {
+            if self.expiry_for(&d.to_string())?.is_some() {
+                continue;
+            }
             let h = d.hex();
             let rel = format!("cas/objects/{}/{}", &h[..2], &h[2..]);
             let src = self.root.join(&rel);
@@ -927,11 +1002,25 @@ impl MirrorStore {
                 )
                 .into());
             };
-            let file_path = backup_dir.join(rel);
-            let bytes = fs::read(&file_path).map_err(|_| {
+            let rel_path = validate_manifest_rel_path(rel)?;
+            let file_path = backup_dir.join(rel_path);
+            let meta = fs::symlink_metadata(&file_path).map_err(|_| {
                 IngestRefusal::new(
                     codes::REF_CAS_MISMATCH,
                     format!("backup file missing from manifest: {rel}"),
+                )
+            })?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                return Err(IngestRefusal::new(
+                    codes::REF_CAS_MISMATCH,
+                    format!("backup manifest entry {rel:?} must be a regular file, not a symlink or directory"),
+                )
+                .into());
+            }
+            let bytes = fs::read(&file_path).map_err(|_| {
+                IngestRefusal::new(
+                    codes::REF_CAS_MISMATCH,
+                    format!("backup file unreadable from manifest: {rel}"),
                 )
             })?;
             let got_hex = raw_sha256_hex(&bytes);
@@ -995,11 +1084,15 @@ impl MirrorStore {
             append_jsonl(&target_dir.join(SNAPSHOTS_LOG), snap)?;
         }
 
-        // 5. Replay quarantine tasks.
+        // 5. Replay quarantine tasks and export retention leases.
         let tasks: Vec<QuarantineTask> = read_jsonl(&backup_dir.join(QUARANTINE_LOG))?;
         for task in &tasks {
             restored.insert_quarantine_row(task)?;
             append_jsonl(&target_dir.join(QUARANTINE_LOG), task)?;
+        }
+        let leases: Vec<ExportLease> = read_jsonl(&backup_dir.join(LEASES_LOG))?;
+        for lease in &leases {
+            append_jsonl(&target_dir.join(LEASES_LOG), lease)?;
         }
 
         let restored_prefix = restored.prefix_digest()?;
@@ -1031,34 +1124,119 @@ impl MirrorStore {
     }
 }
 
+fn validate_manifest_rel_path(rel: &str) -> IngestResult<&Path> {
+    use std::path::Component;
+    if rel.is_empty() {
+        return Err(IngestRefusal::new(
+            codes::REF_CAS_MISMATCH,
+            "empty relative path in MANIFEST.sha256",
+        )
+        .into());
+    }
+    let p = Path::new(rel);
+    if p.is_absolute() {
+        return Err(IngestRefusal::new(
+            codes::REF_CAS_MISMATCH,
+            format!("absolute path {rel:?} forbidden in MANIFEST.sha256"),
+        )
+        .into());
+    }
+    for comp in p.components() {
+        if !matches!(comp, Component::Normal(_)) {
+            return Err(IngestRefusal::new(
+                codes::REF_CAS_MISMATCH,
+                format!("unsafe path component in MANIFEST.sha256 entry {rel:?}"),
+            )
+            .into());
+        }
+    }
+    Ok(p)
+}
+
 fn row_to_snapshot(
     row: &fsqlite::blocking::Row<'_>,
-) -> Result<SourceSnapshot, fsqlite::blocking::Error> {
-    let headers_json: String = row.get(5)?;
-    let headers: BTreeMap<String, String> = serde_json::from_str(&headers_json).unwrap_or_default();
+) -> Result<IngestResult<SourceSnapshot>, fsqlite::blocking::Error> {
+    let id: String = row.get(0)?;
+    let source: String = row.get(1)?;
+    let url: String = row.get(2)?;
+    let retrieval_time: String = row.get(3)?;
     let http_status: Option<i64> = row.get(4)?;
+    let headers_json: String = row.get(5)?;
+    let payload_sha256: String = row.get(6)?;
+    let cas_digest: String = row.get(7)?;
     let byte_len: i64 = row.get(8)?;
     let tier_s: String = row.get(9)?;
+    let rights_ref: String = row.get(10)?;
+    let parser_version: String = row.get(11)?;
+    let valid_from: String = row.get(12)?;
+    let known_from: String = row.get(13)?;
+    let known_from_secs: i64 = row.get(14)?;
     let status_s: String = row.get(15)?;
+    let provenance: Option<String> = row.get(16)?;
     let baseline: i64 = row.get(17)?;
-    Ok(SourceSnapshot {
-        id: row.get(0)?,
-        source: row.get(1)?,
-        url: row.get(2)?,
-        retrieval_time: row.get(3)?,
-        http_status: http_status.and_then(|v| u16::try_from(v).ok()),
+
+    let headers: BTreeMap<String, String> = match serde_json::from_str(&headers_json) {
+        Ok(h) => h,
+        Err(e) => {
+            return Ok(Err(IngestError::Io(format!(
+                "corrupted headers_json for snapshot {id}: {e}"
+            ))));
+        }
+    };
+    let http_status = match http_status {
+        Some(v) => match u16::try_from(v) {
+            Ok(code) => Some(code),
+            Err(_) => {
+                return Ok(Err(IngestError::Io(format!(
+                    "corrupted http_status {v} for snapshot {id}"
+                ))));
+            }
+        },
+        None => None,
+    };
+    let byte_len = match u64::try_from(byte_len) {
+        Ok(n) => n,
+        Err(_) => {
+            return Ok(Err(IngestError::Io(format!(
+                "corrupted negative byte_len {byte_len} for snapshot {id}"
+            ))));
+        }
+    };
+    let tier = match LicenceTier::parse(&tier_s) {
+        Ok(t) => t,
+        Err(_) => {
+            return Ok(Err(IngestError::Io(format!(
+                "corrupted tier {tier_s:?} for snapshot {id}"
+            ))));
+        }
+    };
+    let status = match FetchStatus::parse(&status_s) {
+        Ok(s) => s,
+        Err(_) => {
+            return Ok(Err(IngestError::Io(format!(
+                "corrupted status {status_s:?} for snapshot {id}"
+            ))));
+        }
+    };
+
+    Ok(Ok(SourceSnapshot {
+        id,
+        source,
+        url,
+        retrieval_time,
+        http_status,
         headers,
-        payload_sha256: row.get(6)?,
-        cas_digest: row.get(7)?,
-        byte_len: u64::try_from(byte_len).unwrap_or(0),
-        tier: LicenceTier::parse(&tier_s).unwrap_or(LicenceTier::T3),
-        rights_ref: row.get(10)?,
-        parser_version: row.get(11)?,
-        valid_from: row.get(12)?,
-        known_from: row.get(13)?,
-        known_from_secs: row.get(14)?,
-        status: FetchStatus::parse(&status_s).unwrap_or(FetchStatus::ParserIncompatible),
-        provenance: row.get(16)?,
+        payload_sha256,
+        cas_digest,
+        byte_len,
+        tier,
+        rights_ref,
+        parser_version,
+        valid_from,
+        known_from,
+        known_from_secs,
+        status,
+        provenance,
         baseline_immutable: baseline != 0,
-    })
+    }))
 }

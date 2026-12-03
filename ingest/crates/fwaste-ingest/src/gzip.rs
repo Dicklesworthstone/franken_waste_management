@@ -289,6 +289,7 @@ pub struct MultiGzipDecoder<R: BufRead> {
     final_block: bool,
     window: Vec<u8>,
     wpos: usize,
+    member_bytes_written: u64,
     out_buf: Vec<u8>,
     out_pos: usize,
     crc: Crc32,
@@ -304,6 +305,7 @@ impl<R: BufRead> MultiGzipDecoder<R> {
             final_block: false,
             window: vec![0u8; WINDOW_SIZE],
             wpos: 0,
+            member_bytes_written: 0,
             out_buf: Vec::with_capacity(65_536),
             out_pos: 0,
             crc: Crc32::new(),
@@ -319,6 +321,7 @@ impl<R: BufRead> MultiGzipDecoder<R> {
     fn push_byte(&mut self, b: u8) {
         self.window[self.wpos] = b;
         self.wpos = (self.wpos + 1) & WINDOW_MASK;
+        self.member_bytes_written = self.member_bytes_written.saturating_add(1);
         self.out_buf.push(b);
     }
 
@@ -348,30 +351,66 @@ impl<R: BufRead> MultiGzipDecoder<R> {
         let mut skip6 = [0u8; 6];
         self.bits.read_exact_bytes(&mut skip6)?;
 
+        let mut hdr_crc = Crc32::new();
+        if flg & 0x02 != 0 {
+            hdr_crc.update(&[id1, id2, cm, flg]);
+            hdr_crc.update(&skip6);
+        }
+
         // FEXTRA
         if flg & 0x04 != 0 {
-            let xlen = self.bits.read_u16_le()? as usize;
-            for _ in 0..xlen {
-                let _ = self.bits.read_byte_exact()?;
+            let xlen = self.bits.read_u16_le()?;
+            if flg & 0x02 != 0 {
+                hdr_crc.update(&xlen.to_le_bytes());
+            }
+            for _ in 0..usize::from(xlen) {
+                let b = self.bits.read_byte_exact()?;
+                if flg & 0x02 != 0 {
+                    hdr_crc.update(&[b]);
+                }
             }
         }
         // FNAME (zero-terminated)
         if flg & 0x08 != 0 {
-            while self.bits.read_byte_exact()? != 0 {}
+            loop {
+                let b = self.bits.read_byte_exact()?;
+                if flg & 0x02 != 0 {
+                    hdr_crc.update(&[b]);
+                }
+                if b == 0 {
+                    break;
+                }
+            }
         }
         // FCOMMENT (zero-terminated)
         if flg & 0x10 != 0 {
-            while self.bits.read_byte_exact()? != 0 {}
+            loop {
+                let b = self.bits.read_byte_exact()?;
+                if flg & 0x02 != 0 {
+                    hdr_crc.update(&[b]);
+                }
+                if b == 0 {
+                    break;
+                }
+            }
         }
-        // FHCRC
+        // FHCRC: RFC 1952 low 16 bits of CRC32 over all preceding header bytes.
         if flg & 0x02 != 0 {
-            let _ = self.bits.read_u16_le()?;
+            let expected_crc16 = self.bits.read_u16_le()?;
+            let actual_crc16 = (hdr_crc.finalize() & 0xFFFF) as u16;
+            if actual_crc16 != expected_crc16 {
+                return Err(invalid_data(format!(
+                    "gzip FHCRC mismatch: expected {expected_crc16:#06x}, got {actual_crc16:#06x}"
+                )));
+            }
         }
 
         self.crc = Crc32::new();
         self.member_len = 0;
+        self.member_bytes_written = 0;
         self.final_block = false;
         self.wpos = 0;
+        self.window.fill(0);
         Ok(true)
     }
 
@@ -513,8 +552,14 @@ impl<R: BufRead> MultiGzipDecoder<R> {
                                 }
                                 let distance = usize::from(DIST_BASE[dsym])
                                     + self.bits.read_bits(DIST_EXTRA[dsym])? as usize;
-                                if distance == 0 || distance > WINDOW_SIZE {
-                                    return Err(invalid_data("invalid deflate distance"));
+                                if distance == 0
+                                    || distance > WINDOW_SIZE
+                                    || (distance as u64) > self.member_bytes_written
+                                {
+                                    return Err(invalid_data(format!(
+                                        "invalid deflate distance {distance} (available in member: {})",
+                                        self.member_bytes_written
+                                    )));
                                 }
                                 for _ in 0..length {
                                     let src = (self.wpos + WINDOW_SIZE - distance) & WINDOW_MASK;

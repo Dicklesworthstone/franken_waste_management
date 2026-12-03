@@ -573,3 +573,61 @@ fn cli_end_to_end_gate_data_03_04_05_and_capture_report() {
     assert_eq!(crep, 0);
     assert_eq!(erep["result"]["ok"], true);
 }
+
+#[test]
+fn fresh_eyes_mirror_cli_rejects_unknown_flags_duplicates_and_unclocked_lease_backup() {
+    let tmp = TempDir::new("fresh-cli");
+    let store = tmp.path().join("store");
+    let backup = tmp.path().join("backup");
+
+    // 1. Unknown flag MUST exit 2 (Usage), never silently ignored!
+    let (c_unk, _) = run_mirror(
+        "BD-001",
+        "BD-001",
+        "reject_unknown_flag",
+        &[
+            "snapshots",
+            "--store",
+            store.to_str().unwrap(),
+            "--as-known-at",
+            "2026-12-01T00:00:00Z",
+            "--bogus-flag",
+            "oops",
+        ],
+    );
+    assert_eq!(c_unk, 2);
+
+    // 2. Duplicate flag MUST exit 2 (Usage), never silently overwritten!
+    let (c_dup, _) = run_mirror(
+        "BD-001",
+        "BD-001",
+        "reject_duplicate_flag",
+        &[
+            "snapshots",
+            "--store",
+            store.to_str().unwrap(),
+            "--store",
+            store.to_str().unwrap(),
+            "--as-known-at",
+            "2026-12-01T00:00:00Z",
+        ],
+    );
+    assert_eq!(c_dup, 2);
+
+    // 3. `backup --lease-id <id>` WITHOUT `--at <RFC3339>` MUST exit 2 instead of defaulting to epoch 0!
+    let (c_lease_no_at, _) = run_mirror(
+        "GATE-DATA-05",
+        "BD-006",
+        "reject_lease_backup_without_at",
+        &[
+            "backup",
+            "--store",
+            store.to_str().unwrap(),
+            "--dest",
+            backup.to_str().unwrap(),
+            "--lease-id",
+            "lease-1",
+        ],
+    );
+    assert_eq!(c_lease_no_at, 2);
+}

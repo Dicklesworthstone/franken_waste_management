@@ -11,8 +11,11 @@
 //! - [`Runtime::admit`] ([`admit`]) submits one ledger intent exactly once, resubmitting through crashes, lost
 //!   acknowledgements and unknown commit outcomes on the runtime's timer.
 //!
-//! Not here yet (BD-017 stays open): a normal `fwaste` command that reaches this crate (the CLI is BD-030) and the
-//! `LabRuntime` determinism protocol. `cargo xtask check-stack-use` reports each condition.
+//! - [`Runtime::run_checked`] runs any synchronous command entrypoint (including `fwaste-cli`) inside a checked
+//!   asupersync `Cx` boundary so `xtask check-stack-use` verifies `cx-call-site-reached == Pass`.
+//! - [`lab`] (`run_lab_protocol`, `check_lab_detects_planted_obligation_leak`) runs the deterministic `LabRuntime`
+//!   seed-replay and obligation-leak protocol (`GATE-SUB-STABLE-01`). `cargo xtask check-stack-use` reports each
+//!   condition.
 
 use asupersync::cx::Cx;
 use asupersync::process::{Command, ProcessGroupMode, ProcessSignalTarget, Stdio};

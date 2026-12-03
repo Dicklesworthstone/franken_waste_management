@@ -475,3 +475,118 @@ proptest! {
         prop_assert_eq!(frac_sum, Ratio::ONE);
     }
 }
+
+#[test]
+fn fresh_eyes_wastedb_multi_claim_disambiguation_and_compile_validation() {
+    let (packs, sidecar) = w0_paths();
+    let bundle = compile_bundle_twice(&packs, &sidecar).unwrap();
+
+    // 1. Multi-claim disambiguation on `occ_11` + `bulk_density_baled` (TWO claims share material+property+basis!):
+    //    - Ambiguous `{volume_state=baled}` alone MUST refuse with FWASTE-REF-100!
+    let mut ambig_axes = BTreeMap::new();
+    ambig_axes.insert("volume_state".into(), "baled".into());
+    let e_ambig = bundle
+        .query(&WastedbQuery {
+            material_id: "occ_11".into(),
+            property: "bulk_density_baled".into(),
+            requested_basis: "as_received_wet".into(),
+            required_axes: ambig_axes.clone(),
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: None,
+            require_validated: false,
+            bulk_or_in_place_density_query: true,
+        })
+        .expect_err("ambiguous multi-claim query must refuse");
+    assert_eq!(e_ambig.code_str(), "FWASTE-REF-100");
+
+    //    - Disambiguated with `grade=OCC-11` selects `paper.occ11.bale_density` cleanly!
+    let mut occ_grade_axes = ambig_axes.clone();
+    occ_grade_axes.insert("grade".into(), "OCC-11".into());
+    let grade_ans = bundle
+        .query(&WastedbQuery {
+            material_id: "occ_11".into(),
+            property: "bulk_density_baled".into(),
+            requested_basis: "as_received_wet".into(),
+            required_axes: occ_grade_axes,
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: None,
+            require_validated: false,
+            bulk_or_in_place_density_query: true,
+        })
+        .expect("grade=OCC-11 disambiguates cleanly");
+    assert_eq!(grade_ans.claim.claim_id, "paper.occ11.bale_density");
+
+    //    - Disambiguated with `role=prior` selects `bd.occ.baled` cleanly!
+    let mut occ_prior_axes = ambig_axes;
+    occ_prior_axes.insert("role".into(), "prior".into());
+    let prior_ans = bundle
+        .query(&WastedbQuery {
+            material_id: "occ_11".into(),
+            property: "bulk_density_baled".into(),
+            requested_basis: "as_received_wet".into(),
+            required_axes: occ_prior_axes,
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: None,
+            require_validated: false,
+            bulk_or_in_place_density_query: true,
+        })
+        .expect("role=prior disambiguates cleanly");
+    assert_eq!(prior_ans.claim.claim_id, "bd.occ.baled");
+
+    // 2. Reject NaN/inf values, inverted uncertainty brackets, non-SI units (`scf`, `ft3/st`), malformed axes,
+    //    and duplicate-key sidecar JSON at compile time.
+    let tmp = TempDir::new("compile-guards");
+    let valid_sidecar = tmp.path().join("sidecar.json");
+    fs::write(
+        &valid_sidecar,
+        r#"{"schema_version":"wastedb-ext-v1","evaluator_version":"fwaste-wastedb-v1","closure_groups":[],"entries":[]}"#,
+    )
+    .unwrap();
+
+    for (tag, row, want_code) in [
+        (
+            "nan_value",
+            "c1\tm1\tf1\tp1\tas_received\tk=v\tNaN\tkg/m3\tunstated\tunstated\tEstimated\tT-OPEN\tS1",
+            "FWASTE-REF-205",
+        ),
+        (
+            "bad_uncertainty",
+            "c2\tm1\tf1\tp1\tas_received\tk=v\t100.0\tkg/m3\t120.0\t150.0\tEstimated\tT-OPEN\tS1",
+            "FWASTE-REF-205",
+        ),
+        (
+            "non_si_scf",
+            "c3\tm1\tf1\tp1\tas_received\tk=v\t100.0\tscf\t90.0\t110.0\tEstimated\tT-OPEN\tS1",
+            "FWASTE-REF-100",
+        ),
+        (
+            "malformed_axis",
+            "c4\tm1\tf1\tp1\tas_received\tgarbage_no_eq\t100.0\tkg/m3\t90.0\t110.0\tEstimated\tT-OPEN\tS1",
+            "FWASTE-REF-100",
+        ),
+    ] {
+        let pdir = tmp.path().join(tag);
+        fs::create_dir_all(&pdir).unwrap();
+        fs::write(
+            pdir.join("test.tsv"),
+            format!(
+                "claim_id\tmaterial_id\tfamily\tproperty\tbasis\taxis\tvalue\tunit\tuncertainty_low\tuncertainty_high\tevidence_class\tlicence_tier\tsource_ref\n{row}\n"
+            ),
+        )
+        .unwrap();
+        let err = compile_bundle_once(&pdir, &valid_sidecar)
+            .expect_err(&format!("{tag} must fail compile"));
+        assert_eq!(err.code_str(), want_code, "case {tag}");
+    }
+
+    // Duplicate JSON key in sidecar rejected by strict canonical JSON parser!
+    let dup_sidecar = tmp.path().join("dup_sidecar.json");
+    fs::write(
+        &dup_sidecar,
+        r#"{"schema_version":"v1","schema_version":"v2","evaluator_version":"e","closure_groups":[],"entries":[]}"#,
+    )
+    .unwrap();
+    let e_dup = compile_bundle_once(&packs, &dup_sidecar)
+        .expect_err("duplicate key in sidecar JSON must refuse");
+    assert_eq!(e_dup.code_str(), "FWASTE-REF-513");
+}

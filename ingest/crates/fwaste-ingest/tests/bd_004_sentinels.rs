@@ -315,3 +315,130 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn fresh_eyes_sentinel_oob_index_and_floor_collapse_with_negative_row() {
+    use fwaste_ingest::dialects::{
+        GhgrpWasteMethodRow, deduplicate_ghgrp_method_rows_e609, strict_parse_tx_coord,
+    };
+    use fwaste_ingest::sentinel::{
+        FetchObservation, SentinelSpec, SubmissionProvenance, TabularPage,
+        check_independent_validation, evaluate_sentinel,
+    };
+
+    // 1. Out-of-bounds spec index must return ParserIncompatible, NEVER panic!
+    let oob_spec = SentinelSpec {
+        source: "bad.spec".into(),
+        sentinel_version: "v1".into(),
+        expected_headers: vec!["id".into(), "val".into()],
+        min_rows: 1,
+        baseline_max_rows: 10,
+        truncation_row_cap: None,
+        expected_unit: None,
+        expected_basis: None,
+        primary_key_cols: vec![0],
+        numeric_cols: vec![99], // out of bounds!
+        control_total_col: None,
+        baseline_total_min: None,
+        baseline_total_max: None,
+        coord_cols: None,
+        allow_legitimate_expansion: false,
+        authentic_negative_col: None,
+    };
+    let verdict = evaluate_sentinel(
+        &oob_spec,
+        &FetchObservation::Pages {
+            pages: vec![TabularPage {
+                page_index: 0,
+                headers: vec!["id".into(), "val".into()],
+                unit_declaration: None,
+                basis_declaration: None,
+                rows: vec![vec!["1".into(), "42".into()]],
+            }],
+        },
+    );
+    assert_eq!(verdict.status, FetchStatus::ParserIncompatible);
+
+    // 2. Massive floor collapse MUST STILL trigger SemanticChange even if one row is slightly negative!
+    let floor_spec = SentinelSpec {
+        source: "floor.check".into(),
+        sentinel_version: "v1".into(),
+        expected_headers: vec!["id".into(), "cap".into()],
+        min_rows: 2,
+        baseline_max_rows: 100,
+        truncation_row_cap: None,
+        expected_unit: None,
+        expected_basis: None,
+        primary_key_cols: vec![0],
+        numeric_cols: vec![1],
+        control_total_col: Some(1),
+        baseline_total_min: Some(1_000_000),
+        baseline_total_max: Some(10_000_000),
+        coord_cols: None,
+        allow_legitimate_expansion: true,
+        authentic_negative_col: Some(1),
+    };
+    let collapse = evaluate_sentinel(
+        &floor_spec,
+        &FetchObservation::Pages {
+            pages: vec![TabularPage {
+                page_index: 0,
+                headers: vec!["id".into(), "cap".into()],
+                unit_declaration: None,
+                basis_declaration: None,
+                rows: vec![
+                    vec!["S1".into(), "-10".into()],
+                    vec!["S2".into(), "50".into()],
+                ],
+            }],
+        },
+    );
+    assert_eq!(
+        collapse.status,
+        FetchStatus::SemanticChange,
+        "one small negative row must not mask a 1M -> 40 floor collapse"
+    );
+
+    // 3. Empty provenance fields rejected cleanly.
+    assert!(
+        check_independent_validation(
+            &SubmissionProvenance {
+                source_id: "a".into(),
+                reporter_id: "".into(),
+                submission_id: "s".into(),
+            },
+            &SubmissionProvenance {
+                source_id: "b".into(),
+                reporter_id: "r".into(),
+                submission_id: "s2".into(),
+            }
+        )
+        .is_err()
+    );
+
+    // 4. strict_parse_tx_coord rejects NaN/out-of-state/scientific notation.
+    assert!(strict_parse_tx_coord("NaN.1234", "-97.1234").is_err());
+    assert!(strict_parse_tx_coord("99.1234", "-97.1234").is_err());
+    assert!(strict_parse_tx_coord("30.25e0", "-97.7400").is_err());
+
+    // 5. GHGRP E609 deduplication is permutation-invariant even when same method appears twice.
+    let rows_a = vec![
+        GhgrpWasteMethodRow {
+            facility_id: "F1".into(),
+            reporting_year: 2023,
+            method: "HH-1".into(),
+            waste_disposed_t: 200,
+        },
+        GhgrpWasteMethodRow {
+            facility_id: "F1".into(),
+            reporting_year: 2023,
+            method: "HH-1".into(),
+            waste_disposed_t: 100,
+        },
+    ];
+    let rows_b = vec![rows_a[1].clone(), rows_a[0].clone()];
+    assert_eq!(
+        deduplicate_ghgrp_method_rows_e609(&rows_a),
+        deduplicate_ghgrp_method_rows_e609(&rows_b)
+    );
+}

@@ -19,7 +19,7 @@
 use crate::ratio::Ratio;
 use crate::refusal::{RetryClass, registered_next};
 use crate::registry;
-use fwaste_wire::canonical::to_canonical_bytes;
+use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
 use fwaste_wire::envelope::{
     Determinism, Envelope, ExitCode, FmtEnv1, NextAction, WireRefusal, World,
 };
@@ -285,17 +285,27 @@ const EXPECTED_HEADER: [&str; 13] = [
     "source_ref",
 ];
 
-const BANNED_NON_SI_UNITS: [&str; 10] = [
+const BANNED_NON_SI_UNITS: [&str; 20] = [
     "lb",
     "lb/cy",
     "lb/ft3",
+    "lb/ft^3",
+    "lb/yd3",
+    "yd",
     "yd3",
     "cy",
     "st",
     "short_ton",
+    "ton",
+    "tons",
     "gal",
+    "gal/day",
     "psi",
     "btu",
+    "mmbtu",
+    "scf",
+    "ft3",
+    "ft3/st",
 ];
 
 /// Compile the W0 TSV packs and sidecar TWICE independently, proving bitwise digest equality
@@ -447,14 +457,24 @@ pub fn compile_bundle_once(
     }
     let pack_root_digest = format!("sha256:{}", hex_lower(&pack_hasher.finalize()));
 
-    // Load & bind sidecar (`ADR-MAT-02`, `FWASTE-REF-513`).
+    if claims.is_empty() {
+        return Err(WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!(
+                "packs directory {} contained zero valid claims",
+                packs_dir.display()
+            ),
+        ));
+    }
+
+    // Load & bind sidecar (`ADR-MAT-02`, `FWASTE-REF-513`) via strict JSON (rejects duplicate keys & non-NFC).
     let sidecar_bytes = fs::read(sidecar_path).map_err(|e| {
         WastedbRefusal::new(
             codes::REF_BUNDLE_MISMATCH,
             format!("missing sidecar {}: {e}", sidecar_path.display()),
         )
     })?;
-    let sidecar: WastedbSidecar = serde_json::from_slice(&sidecar_bytes).map_err(|e| {
+    let sidecar: WastedbSidecar = from_strict_json(&sidecar_bytes).map_err(|e| {
         WastedbRefusal::new(
             codes::REF_BUNDLE_MISMATCH,
             format!("invalid sidecar {}: {e}", sidecar_path.display()),
@@ -502,9 +522,21 @@ pub fn compile_bundle_once(
 
     let total_claims = claims.len() as u64;
     let total_sidecar_items = (sidecar.entries.len() + sidecar.closure_groups.len()) as u64;
-    let sidecar_share_bps = (total_sidecar_items * 10_000)
-        .checked_div(total_claims)
-        .unwrap_or(0) as u32;
+    let share_raw = total_sidecar_items
+        .checked_mul(10_000)
+        .and_then(|v| v.checked_div(total_claims))
+        .ok_or_else(|| {
+            WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                "sidecar share calculation overflow",
+            )
+        })?;
+    let sidecar_share_bps = u32::try_from(share_raw).map_err(|_| {
+        WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("sidecar share {share_raw} bps exceeds u32::MAX"),
+        )
+    })?;
 
     Ok(WasteMaterialBundle {
         schema_version: sidecar.schema_version.clone(),
@@ -580,11 +612,39 @@ fn validate_and_build_claim(pack_file: &str, cols: &[&str]) -> WastedbResult<Pac
         ));
     }
 
-    // Basis & axis mandatory (`ADR-MAT-06`).
+    // Basis & axis mandatory (`ADR-MAT-06`), and every `;`-separated axis entry must be `key=value`.
     if basis.is_empty() || axis.is_empty() {
         return Err(WastedbRefusal::new(
             codes::REF_MISSING_BASIS_OR_AXIS,
             format!("claim {claim_id:?} is missing required basis or axis (ADR-MAT-06)"),
+        ));
+    }
+    let mut axis_count = 0usize;
+    for part in axis.split(';') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = trimmed.split_once('=') else {
+            return Err(WastedbRefusal::new(
+                codes::REF_MISSING_BASIS_OR_AXIS,
+                format!(
+                    "claim {claim_id:?} has malformed axis token {trimmed:?} (expected key=value)"
+                ),
+            ));
+        };
+        if k.trim().is_empty() || v.trim().is_empty() {
+            return Err(WastedbRefusal::new(
+                codes::REF_MISSING_BASIS_OR_AXIS,
+                format!("claim {claim_id:?} has empty axis key or value in {trimmed:?}"),
+            ));
+        }
+        axis_count += 1;
+    }
+    if axis_count == 0 {
+        return Err(WastedbRefusal::new(
+            codes::REF_MISSING_BASIS_OR_AXIS,
+            format!("claim {claim_id:?} has no valid key=value axes (ADR-MAT-06)"),
         ));
     }
 
@@ -598,16 +658,69 @@ fn validate_and_build_claim(pack_file: &str, cols: &[&str]) -> WastedbResult<Pac
         ));
     }
 
-    // Numeric value check.
-    let _parsed: f64 = value.parse().map_err(|_| {
+    // Finite numeric value & uncertainty bracket check (`low <= value <= high`).
+    let parsed: f64 = value.parse().map_err(|_| {
         WastedbRefusal::new(
             codes::REF_PARITY_OR_JSON_MANIFEST,
             format!("claim {claim_id:?} has non-numeric value {value:?}"),
         )
     })?;
+    if !parsed.is_finite() {
+        return Err(WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("claim {claim_id:?} has non-finite value {value:?}"),
+        ));
+    }
+    if !uncertainty_low.eq_ignore_ascii_case("unstated") {
+        let low: f64 = uncertainty_low.parse().map_err(|_| {
+            WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!("claim {claim_id:?} has non-numeric uncertainty_low {uncertainty_low:?}"),
+            )
+        })?;
+        if !low.is_finite() || low > parsed {
+            return Err(WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!(
+                    "claim {claim_id:?} has invalid uncertainty_low {uncertainty_low:?} for value {value:?}"
+                ),
+            ));
+        }
+    }
+    if !uncertainty_high.eq_ignore_ascii_case("unstated") {
+        let high: f64 = uncertainty_high.parse().map_err(|_| {
+            WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!("claim {claim_id:?} has non-numeric uncertainty_high {uncertainty_high:?}"),
+            )
+        })?;
+        if !high.is_finite() || high < parsed {
+            return Err(WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!(
+                    "claim {claim_id:?} has invalid uncertainty_high {uncertainty_high:?} for value {value:?}"
+                ),
+            ));
+        }
+    }
 
+    let trimmed_cols = [
+        claim_id,
+        material_id,
+        family,
+        property,
+        basis,
+        axis,
+        value,
+        unit,
+        uncertainty_low,
+        uncertainty_high,
+        evidence_class,
+        licence_tier,
+        source_ref,
+    ];
     let mut ch = Sha256::new();
-    for c in cols {
+    for c in trimmed_cols {
         ch.update((c.len() as u64).to_be_bytes());
         ch.update(c.as_bytes());
     }
@@ -769,13 +882,14 @@ impl WasteMaterialBundle {
             ));
         }
 
-        // Locate matching claim by `(material_id, property)`. If only an alternate basis variant of moisture/BMP
+        // Locate all matching claims by `(material_id, property)`. If only an alternate basis variant of moisture/BMP
         // exists for this material, raise explicit basis-swap refusal (`FWASTE-REF-103`, Negative #1)!
-        let Some(claim) = self
+        let candidates: Vec<&PackClaim> = self
             .claims
             .values()
-            .find(|c| c.material_id == q.material_id && c.property == q.property)
-        else {
+            .filter(|c| c.material_id == q.material_id && c.property == q.property)
+            .collect();
+        if candidates.is_empty() {
             if let Some(alt) = self.find_swapped_basis_claim(&q.material_id, &q.property) {
                 return Err(WastedbRefusal::new(
                     codes::REF_BASIS_SWAP,
@@ -792,6 +906,90 @@ impl WasteMaterialBundle {
                     q.material_id, q.property
                 ),
             ));
+        }
+
+        // Negative #1 (`ADR-MAT-06`): explicit basis filtering across all matching claims!
+        let basis_matches: Vec<&PackClaim> = candidates
+            .iter()
+            .copied()
+            .filter(|c| c.basis == q.requested_basis)
+            .collect();
+        if basis_matches.is_empty() {
+            let available: Vec<&str> = candidates.iter().map(|c| c.basis.as_str()).collect();
+            return Err(WastedbRefusal::new(
+                codes::REF_BASIS_SWAP,
+                format!(
+                    "basis swap on {}:{}: pack holds basis {:?}, query requested {:?}",
+                    q.material_id, q.property, available, q.requested_basis
+                ),
+            ));
+        }
+
+        // Negative #4: empty required_axes is always refused before selecting among candidates.
+        if q.required_axes.is_empty() {
+            return Err(WastedbRefusal::new(
+                codes::REF_MISSING_BASIS_OR_AXIS,
+                format!(
+                    "query for {}:{} omitted required axes (ADR-MAT-06)",
+                    q.material_id, q.property
+                ),
+            ));
+        }
+
+        // Resolve the unique claim matching `(material_id, property, basis, required_axes)`.
+        let claim = if basis_matches.len() == 1 {
+            basis_matches[0]
+        } else {
+            let axis_matches: Vec<&PackClaim> = basis_matches
+                .iter()
+                .copied()
+                .filter(|c| {
+                    let cmap = c.axis_map();
+                    q.required_axes.iter().all(|(k, v)| cmap.get(k) == Some(v))
+                })
+                .collect();
+            match axis_matches.as_slice() {
+                [only] => *only,
+                [] => {
+                    let any_missing_mandatory = basis_matches.iter().any(|c| {
+                        c.axis_map().keys().any(|k| {
+                            (k.ends_with("_known") || k == "volume_state" || k == "stp")
+                                && !q.required_axes.contains_key(k)
+                        })
+                    });
+                    if any_missing_mandatory {
+                        return Err(WastedbRefusal::new(
+                            codes::REF_MISSING_BASIS_OR_AXIS,
+                            format!(
+                                "query for {}:{} missing required axis among {} candidate claims (ADR-MAT-06)",
+                                q.material_id,
+                                q.property,
+                                basis_matches.len()
+                            ),
+                        ));
+                    }
+                    return Err(WastedbRefusal::new(
+                        codes::REF_OUTSIDE_VALIDITY,
+                        format!(
+                            "no candidate claim for {}:{} matched requested axes {:?}",
+                            q.material_id, q.property, q.required_axes
+                        ),
+                    ));
+                }
+                many => {
+                    let ids: Vec<&str> = many.iter().map(|c| c.claim_id.as_str()).collect();
+                    return Err(WastedbRefusal::new(
+                        codes::REF_MISSING_BASIS_OR_AXIS,
+                        format!(
+                            "ambiguous query for {}:{} matched {} claims {:?}; supply distinguishing axes (ADR-MAT-06)",
+                            q.material_id,
+                            q.property,
+                            many.len(),
+                            ids
+                        ),
+                    ));
+                }
+            }
         };
 
         // Negative #2 (`ADR-MAT-07`): authority parameter queried as a measurement -> FWASTE-REF-200!
@@ -805,28 +1003,8 @@ impl WasteMaterialBundle {
             ));
         }
 
-        // Negative #1 (`ADR-MAT-06`): explicit basis check!
-        if claim.basis != q.requested_basis {
-            return Err(WastedbRefusal::new(
-                codes::REF_BASIS_SWAP,
-                format!(
-                    "basis swap on {:?}: claim basis is {:?}, query requested {:?}",
-                    claim.claim_id, claim.basis, q.requested_basis
-                ),
-            ));
-        }
-
-        // Negative #4: missing or mismatched required axis!
+        // Negative #4: verify all mandatory axes on the selected claim and reject mismatched requested axes.
         let claim_axes = claim.axis_map();
-        if q.required_axes.is_empty() {
-            return Err(WastedbRefusal::new(
-                codes::REF_MISSING_BASIS_OR_AXIS,
-                format!(
-                    "query for {:?} omitted required axes (claim requires {:?}; ADR-MAT-06)",
-                    claim.claim_id, claim_axes
-                ),
-            ));
-        }
         for (k, want_v) in &claim_axes {
             // Every `*_known`, `volume_state`, or `stp` axis declared on the claim MUST be asserted by the query!
             if k.ends_with("_known") || k == "volume_state" || k == "stp" {
@@ -851,6 +1029,19 @@ impl WasteMaterialBundle {
                         ));
                     }
                 }
+            }
+        }
+        for (k, req_v) in &q.required_axes {
+            if let Some(claim_v) = claim_axes.get(k)
+                && claim_v != req_v
+            {
+                return Err(WastedbRefusal::new(
+                    codes::REF_OUTSIDE_VALIDITY,
+                    format!(
+                        "axis {k:?} mismatch on {:?}: claim has {claim_v:?}, query asked {req_v:?}",
+                        claim.claim_id
+                    ),
+                ));
             }
         }
 
@@ -950,7 +1141,12 @@ impl WasteMaterialBundle {
         let mut recovered_paper_kg = Ratio::ZERO;
 
         for cid in &group.member_claim_ids {
-            let claim = &self.claims[cid];
+            let claim = self.claims.get(cid).ok_or_else(|| {
+                WastedbRefusal::new(
+                    codes::REF_BUNDLE_MISMATCH,
+                    format!("closure group references missing claim_id {cid:?}"),
+                )
+            })?;
             let frac = parse_exact_decimal_ratio(&claim.value)?;
             let comp_mass = total_in
                 .checked_mul(frac)
@@ -1053,6 +1249,12 @@ impl WasteMaterialBundle {
             total_dry_kg += dry_kg;
             total_ch4_l += dry_kg * bmp;
         }
+        if !total_dry_kg.is_finite() || total_dry_kg <= 0.0 {
+            return Err(WastedbRefusal::new(
+                codes::REF_OUTSIDE_VALIDITY,
+                "weighted dry mass must be positive and finite",
+            ));
+        }
         Ok(total_ch4_l / total_dry_kg)
     }
 }
@@ -1128,7 +1330,12 @@ pub fn parse_exact_decimal_ratio(s: &str) -> WastedbResult<Ratio> {
         )
     })?;
     if neg {
-        num = -num;
+        num = num.checked_neg().ok_or_else(|| {
+            WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!("decimal negation overflow {s:?}"),
+            )
+        })?;
     }
     let den = 10_i128.checked_pow(frac_part.len() as u32).ok_or_else(|| {
         WastedbRefusal::new(

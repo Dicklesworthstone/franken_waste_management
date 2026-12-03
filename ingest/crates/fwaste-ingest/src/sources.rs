@@ -229,6 +229,12 @@ impl SourceSnapshot {
         Date::parse(&self.valid_from).map_err(|e| {
             IngestError::Usage(format!("invalid valid_from {:?}: {e}", self.valid_from))
         })?;
+        TxTime::parse(&self.retrieval_time).map_err(|e| {
+            IngestError::Usage(format!(
+                "invalid retrieval_time {:?}: {e}",
+                self.retrieval_time
+            ))
+        })?;
         let tx = TxTime::parse(&self.known_from).map_err(|e| {
             IngestError::Usage(format!("invalid known_from {:?}: {e}", self.known_from))
         })?;
@@ -249,7 +255,12 @@ impl SourceSnapshot {
                 self.payload_sha256
             )));
         }
-        if !self.cas_digest.starts_with("sha256:") || self.cas_digest.len() != 71 {
+        let cas_hex = self.cas_digest.strip_prefix("sha256:");
+        if !cas_hex.is_some_and(|h| {
+            h.len() == 64
+                && h.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }) {
             return Err(IngestError::Usage(format!(
                 "invalid cas_digest {:?}",
                 self.cas_digest

@@ -84,8 +84,8 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         "lease-check" => cmd_lease_check(rest),
         "lint-rights" => cmd_lint_rights(rest),
         "check-rights" => cmd_check_rights(rest),
-        "check-gate-data-03" => cmd_check_gate_data_03(),
-        "check-gate-data-04" => cmd_check_gate_data_04(),
+        "check-gate-data-03" => cmd_check_gate_data_03(rest),
+        "check-gate-data-04" => cmd_check_gate_data_04(rest),
         "check-circular" => cmd_check_circular(rest),
         "check-capture-report" => cmd_check_capture_report(rest),
         other => Err(IngestError::Usage(format!(
@@ -204,7 +204,7 @@ fn err_envelope(verb: &str, as_of: &str, err: IngestError) -> (ExitCode, Envelop
 }
 
 // ============================================================================
-// Flag parsing (zero-dep, strict unknown-flag rejection)
+// Flag parsing (zero-dep, strict unknown-flag & duplicate-flag rejection)
 // ============================================================================
 
 struct Flags {
@@ -213,7 +213,7 @@ struct Flags {
 }
 
 impl Flags {
-    fn parse(args: &[String], bool_flags: &[&str]) -> IngestResult<Self> {
+    fn parse(args: &[String], allowed_kv: &[&str], bool_flags: &[&str]) -> IngestResult<Self> {
         let mut kv = BTreeMap::new();
         let mut bools = BTreeMap::new();
         let mut i = 0;
@@ -225,14 +225,24 @@ impl Flags {
                 )));
             };
             if bool_flags.contains(&name) {
-                bools.insert(name.to_string(), true);
+                if bools.insert(name.to_string(), true).is_some() {
+                    return Err(IngestError::Usage(format!(
+                        "duplicate boolean flag --{name}"
+                    )));
+                }
                 i += 1;
-            } else {
+            } else if allowed_kv.contains(&name) {
                 let val = args
                     .get(i + 1)
                     .ok_or_else(|| IngestError::Usage(format!("flag --{name} requires a value")))?;
-                kv.insert(name.to_string(), val.clone());
+                if kv.insert(name.to_string(), val.clone()).is_some() {
+                    return Err(IngestError::Usage(format!("duplicate flag --{name}")));
+                }
                 i += 2;
+            } else {
+                return Err(IngestError::Usage(format!(
+                    "unknown flag --{name}; run `fwaste-mirror help`"
+                )));
             }
         }
         Ok(Self { kv, bools })
@@ -259,7 +269,27 @@ impl Flags {
 // ============================================================================
 
 fn cmd_put(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &["baseline-immutable"])?;
+    let f = Flags::parse(
+        args,
+        &[
+            "store",
+            "source",
+            "url",
+            "file",
+            "tier",
+            "rights-ref",
+            "parser",
+            "valid-from",
+            "known-from",
+            "status",
+            "http-status",
+            "retrieval-time",
+            "content-type",
+            "provenance",
+            "quarantine-detail",
+        ],
+        &["baseline-immutable"],
+    )?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let source = f.req("source")?.to_string();
     let url = f.req("url")?.to_string();
@@ -284,10 +314,16 @@ fn cmd_put(args: &[String]) -> IngestResult<(String, Value)> {
         ),
         None => Some(200),
     };
-    let retrieval_time = f
-        .opt("retrieval-time")
-        .map(str::to_string)
-        .unwrap_or_else(|| f.req("known-from").unwrap_or(DEFAULT_AS_OF).to_string());
+    let retrieval_time = match f.opt("retrieval-time") {
+        Some(rt) => {
+            TxTime::parse(rt)
+                .map_err(|e| IngestError::Usage(format!("invalid --retrieval-time: {e}")))?;
+            rt.to_string()
+        }
+        None => known_from
+            .to_rfc3339()
+            .ok_or_else(|| IngestError::Usage("known-from out of range".into()))?,
+    };
 
     let mut headers = BTreeMap::new();
     if let Some(ct) = f.opt("content-type") {
@@ -325,7 +361,20 @@ fn cmd_put(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &["baseline-immutable"])?;
+    let f = Flags::parse(
+        args,
+        &[
+            "store",
+            "source",
+            "warc",
+            "tier",
+            "rights-ref",
+            "parser",
+            "valid-from",
+            "known-from",
+        ],
+        &["baseline-immutable"],
+    )?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let source = f.req("source")?;
     let warc_path = Path::new(f.req("warc")?);
@@ -358,7 +407,18 @@ fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_read(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(
+        args,
+        &[
+            "store",
+            "source",
+            "as-known-at",
+            "max-age-days",
+            "as-of",
+            "out",
+        ],
+        &[],
+    )?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let source = f.req("source")?;
     let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
@@ -395,7 +455,7 @@ fn cmd_read(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_snapshots(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(args, &["store", "as-known-at", "source"], &[])?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
     let snaps = match f.opt("source") {
@@ -413,7 +473,7 @@ fn cmd_snapshots(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_status(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(args, &["store", "source", "as-known-at"], &[])?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let source = f.req("source")?;
     let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
@@ -431,7 +491,7 @@ fn cmd_status(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_quarantine(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(args, &["store", "as-known-at"], &[])?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
     let tasks = store.quarantine_tasks_at(cut)?;
@@ -446,12 +506,18 @@ fn cmd_quarantine(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_backup(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(args, &["store", "dest", "at", "lease-id"], &[])?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let dest = Path::new(f.req("dest")?);
     let now = match f.opt("at") {
         Some(s) => {
             TxTime::parse(s).map_err(|e| IngestError::Usage(format!("invalid --at: {e}")))?
+        }
+        None if f.opt("lease-id").is_some() => {
+            return Err(IngestError::Usage(
+                "flag --at <RFC3339> is required when --lease-id is specified so lease expiry is checked honestly"
+                    .into(),
+            ));
         }
         None => TxTime::from_unix_seconds(0),
     };
@@ -470,7 +536,7 @@ fn cmd_backup(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_restore_drill(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(args, &["backup", "target", "expected-prefix"], &[])?;
     let backup = Path::new(f.req("backup")?);
     let target = Path::new(f.req("target")?);
     let expected = f.opt("expected-prefix");
@@ -482,7 +548,11 @@ fn cmd_restore_drill(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_expire(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(
+        args,
+        &["store", "cas-digest", "authority", "reason", "expired-at"],
+        &[],
+    )?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let cas_digest = f.req("cas-digest")?;
     let authority = f.req("authority")?;
@@ -501,7 +571,11 @@ fn cmd_expire(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_lease_register(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(
+        args,
+        &["store", "lease-id", "scope", "expires-at", "authority"],
+        &[],
+    )?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let expires_at = TxTime::parse(f.req("expires-at")?)
         .map_err(|e| IngestError::Usage(format!("invalid --expires-at: {e}")))?;
@@ -519,7 +593,7 @@ fn cmd_lease_register(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_lease_check(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(args, &["store", "lease-id", "at"], &[])?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let lease_id = f.req("lease-id")?;
     let at = TxTime::parse(f.req("at")?)
@@ -535,7 +609,7 @@ fn cmd_lease_check(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_lint_rights(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(args, &["store", "as-known-at", "use"], &[])?;
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
     let intended = match f.opt("use") {
@@ -576,7 +650,7 @@ fn cmd_lint_rights(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_check_rights(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(args, &["rights-ref", "source", "use"], &[])?;
     let rights_ref = f.req("rights-ref")?;
     let source = f.req("source")?;
     let intended = IntendedUse::parse(f.req("use")?)?;
@@ -604,7 +678,8 @@ fn cmd_check_rights(args: &[String]) -> IngestResult<(String, Value)> {
     ))
 }
 
-fn cmd_check_gate_data_03() -> IngestResult<(String, Value)> {
+fn cmd_check_gate_data_03(args: &[String]) -> IngestResult<(String, Value)> {
+    let _ = Flags::parse(args, &[], &[])?;
     let mut results = Vec::new();
 
     // 1. SWIS UTF-16LE no-BOM + shifted header after "ZIP Code"
@@ -613,11 +688,11 @@ fn cmd_check_gate_data_03() -> IngestResult<(String, Value)> {
     let swis_bytes = encode_utf16le_no_bom(swis_csv);
     let swis_strict_failed = strict_parse_swis(&swis_bytes).is_err();
     let swis_ok = parse_swis_with_dialect(&swis_bytes)?;
-    assert!(swis_strict_failed && swis_ok.header_shift_repaired);
     results.push(json!({
         "rule": DialectRuleId::SwisUtf16LeShiftedHeader.as_str(),
         "strict_failed": swis_strict_failed,
-        "dialect_passed": swis_ok.header_shift_repaired && swis_ok.rows[0].get("County").map(String::as_str) == Some("Riverside"),
+        "dialect_passed": swis_ok.header_shift_repaired
+            && swis_ok.rows.first().and_then(|r| r.get("County")).map(String::as_str) == Some("Riverside"),
     }));
 
     // 2. NPRI cp1252 ("Montréal – Québec")
@@ -730,18 +805,27 @@ fn cmd_check_gate_data_03() -> IngestResult<(String, Value)> {
         "dialect_passed": deduped.len() == 1 && deduped[0].waste_disposed_t == 450_000 && deduped[0].duplicate_method_rows.len() == 1,
     }));
 
+    let all_passed = results
+        .iter()
+        .all(|r| r["strict_failed"] == true && r["dialect_passed"] == true);
+    if !all_passed {
+        return Err(IngestError::Io(
+            "one or more GATE-DATA-03 dialect checks failed".into(),
+        ));
+    }
     Ok((
         DEFAULT_AS_OF.to_string(),
         json!({
             "gate": "GATE-DATA-03",
             "rule_count": results.len(),
-            "all_passed": results.iter().all(|r| r["strict_failed"] == true && r["dialect_passed"] == true),
+            "all_passed": all_passed,
             "rules": results,
         }),
     ))
 }
 
-fn cmd_check_gate_data_04() -> IngestResult<(String, Value)> {
+fn cmd_check_gate_data_04(args: &[String]) -> IngestResult<(String, Value)> {
+    let _ = Flags::parse(args, &[], &[])?;
     let fixtures = gate_data_04_fixtures();
     let mut rows = Vec::with_capacity(fixtures.len());
     let mut all_passed = true;
@@ -779,7 +863,7 @@ fn cmd_check_gate_data_04() -> IngestResult<(String, Value)> {
 }
 
 fn cmd_check_circular(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(args, &["left", "right"], &[])?;
     let left = parse_prov(f.req("left")?)?;
     let right = parse_prov(f.req("right")?)?;
     check_independent_validation(&left, &right)?;
@@ -810,7 +894,7 @@ fn parse_prov(s: &str) -> IngestResult<SubmissionProvenance> {
 /// Verify a BD-000 / GATE-DATA-05 capture report lists captured series, unavailable/omitted/withheld series,
 /// and alternate sources.
 fn cmd_check_capture_report(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &[])?;
+    let f = Flags::parse(args, &["report"], &[])?;
     let report_path = Path::new(f.req("report")?);
     let text = fs::read_to_string(report_path)
         .map_err(|e| IngestError::Missing(format!("{}: {e}", report_path.display())))?;
@@ -823,9 +907,14 @@ fn cmd_check_capture_report(args: &[String]) -> IngestResult<(String, Value)> {
     let has_alternates = lower.contains("alternate:");
     let family_sections = text.lines().filter(|l| l.starts_with("## ")).count();
     let alternate_entries = lower.matches("alternate:").count();
-    if !(has_captured && has_unavailable && has_alternates) {
+    if !(has_captured
+        && has_unavailable
+        && has_alternates
+        && family_sections > 0
+        && alternate_entries > 0)
+    {
         return Err(IngestError::Io(format!(
-            "capture report {} is missing required GATE-DATA-05 sections (captured={has_captured}, unavailable_or_not_captured={has_unavailable}, alternates={has_alternates})",
+            "capture report {} is missing required GATE-DATA-05 sections (captured={has_captured}, unavailable_or_not_captured={has_unavailable}, alternates={has_alternates}, family_sections={family_sections}, alternate_entries={alternate_entries})",
             report_path.display()
         )));
     }

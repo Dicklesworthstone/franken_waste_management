@@ -215,6 +215,7 @@ fn decode_chunked<R: BufRead>(
 ) -> io::Result<u64> {
     let mut line = Vec::new();
     let mut total = 0u64;
+    let mut saw_terminator = false;
     loop {
         let n = block.read_line(&mut line)?;
         if n == 0 {
@@ -230,11 +231,31 @@ fn decode_chunked<R: BufRead>(
         })?;
         if size == 0 {
             let _ = parse_http_headers(block)?;
+            saw_terminator = true;
             break;
         }
-        total += block.read_exact_into(size, out, hasher)?;
+        let got = block.read_exact_into(size, out, hasher)?;
+        if got != size {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!("truncated HTTP chunk: expected {size} bytes, got {got}"),
+            ));
+        }
         // Trailing CRLF after chunk payload
-        let _ = block.read_line(&mut line)?;
+        let crlf_n = block.read_line(&mut line)?;
+        if crlf_n == 0 || (line != b"\r\n" && line != b"\n") {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing CRLF delimiter after HTTP chunk payload",
+            ));
+        }
+        total += got;
+    }
+    if !saw_terminator {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "truncated HTTP chunked body: missing terminating 0-length chunk",
+        ));
     }
     Ok(total)
 }
@@ -275,14 +296,26 @@ where
                 IngestError::Io(format!("{}: invalid Content-Length: {e}", path.display()))
             })?;
 
-        let is_response = warc_headers.get("warc-type").map(String::as_str) == Some("response");
+        let is_response = warc_headers
+            .get("warc-type")
+            .is_some_and(|v| v.eq_ignore_ascii_case("response"));
+        let is_http_response = is_response
+            && warc_headers
+                .get("content-type")
+                .is_none_or(|ct| ct.to_ascii_lowercase().starts_with("application/http"));
         let mut block = Bounded::new(r, content_length);
-        if is_response {
+        if is_http_response {
             let mut status_line = Vec::new();
             let _ = block
                 .read_line(&mut status_line)
                 .map_err(|e| IngestError::Io(format!("{}: {e}", path.display())))?;
             let status_text = decode_latin1(&status_line);
+            if !status_text.starts_with("HTTP/") {
+                block
+                    .drain()
+                    .map_err(|e| IngestError::Io(format!("{}: {e}", path.display())))?;
+                continue;
+            }
             let http_status = status_text
                 .split_whitespace()
                 .nth(1)
