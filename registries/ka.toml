@@ -902,6 +902,9 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
   "**KA-WST-40 and KA-WST-60 rev 2** (ADR-AIR-08). As KA-04 rev 2: −$20,000,000 undiscounted.",
 ]
+inputs = { tons_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_contribution_per_cy = "32", rate = "0" }
+expected = { airspace_cy = "1250000", offer = "20000000", displaced_value = "40000000", net = "-20000000", verdict = "robust_reject" }
+runner = "fwaste-gaterun ka run KA-WST-60"
 
 [[ka]]
 id = "KA-WST-61"
@@ -921,6 +924,9 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+inputs = { tons_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_contribution_per_cy = "32", rate = "0.07" }
+expected = { annuity_factor = "4.1002", offer_pv = "16400790", t_star_years = "13.18" }
+runner = "fwaste-gaterun ka run KA-WST-61"
 
 [[ka]]
 id = "KA-WST-61b"
@@ -933,6 +939,9 @@ ruling = []
 text = [
   "**KA-WST-61b** (B4). Same, T = 8 / 13 / 20 / 40 → −6,879,574 / −197,788 / +6,064,030 / +13,729,575",
 ]
+inputs = { tons_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_contribution_per_cy = "32", rate = "0.07", life_a = "8", life_b = "13", life_c = "20", life_d = "40" }
+expected = { net_life_a = "-6879574", net_life_b = "-197788", net_life_c = "6064030", net_life_d = "13729575" }
+runner = "fwaste-gaterun ka run KA-WST-61b"
 
 [[ka]]
 id = "KA-WST-61c"
@@ -945,6 +954,9 @@ ruling = []
 text = [
   "**KA-WST-61c** (B4). Same, r = 4% / 10% → T* 20.63 / 10.18 yr",
 ]
+inputs = { tons_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_contribution_per_cy = "32", rate = "0.07", rate_a = "0.04", rate_b = "0.10" }
+expected = { t_star_rate_a = "20.63", t_star_rate_b = "10.18" }
+runner = "fwaste-gaterun ka run KA-WST-61c"
 
 [[ka]]
 id = "KA-WST-62"
@@ -964,6 +976,9 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+inputs = { tons_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_contribution_per_cy = "32", rate = "0.07", life = "8", auf_a = "0.40", auf_b = "0.35", auf_c = "0.45" }
+expected = { price_auf_a = "61.78", price_auf_b = "69.89", price_auf_c = "55.47" }
+runner = "fwaste-gaterun ka run KA-WST-62"
 
 [[ka]]
 id = "KA-WST-63"

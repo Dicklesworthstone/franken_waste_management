@@ -10,6 +10,7 @@
 use crate::export::{self, ExportError};
 use crate::forecast::{self, Shown};
 use crate::grammar::{self, Call, Globals, ParseError};
+use crate::special;
 use crate::units;
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
 use fwaste_core::CoreError;
@@ -28,9 +29,10 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 9] = [
+pub const BUILT: [&str; 10] = [
     "forecast.monitor",
     "forecast.show",
+    "quote.special",
     "receipt.export",
     "replay",
     "robot-docs",
@@ -164,6 +166,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "forecast.monitor" => forecast_monitor(&call, &globals, &as_of),
         "receipt.export" => receipt_export(&call, &as_of),
         "units.convert" => units_convert(&call, &as_of),
+        "quote.special" => quote_special(&call, &as_of),
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
         other => unreachable!("{other} is in BUILT without a handler"),
     }
@@ -527,6 +530,45 @@ fn units_convert(call: &Call, as_of: &str) -> Envelope {
                 "the units, qualifiers and examples",
             )],
         ),
+    }
+}
+
+/// `fwaste quote special --profile <file>` (§4.3 J2; BD-084a): the E124 special-waste card in closed form, from a
+/// profile file. `--site` names a site whose AUF set and λ are read from the twin at M1 (BD-084); at M0 the profile
+/// carries them.
+fn quote_special(call: &Call, as_of: &str) -> Envelope {
+    let id = call.verb.id;
+    if call.has("--site") {
+        return usage(
+            id,
+            as_of,
+            "--site reads a site's AUF set and λ from the twin, which arrives at M1 (BD-084); at M0 put \
+             auf_st_per_cy and displaced_contribution_per_cy in the profile file"
+                .to_string(),
+            Vec::new(),
+        );
+    }
+    let path = call
+        .flag("--profile")
+        .expect("--profile is a required flag");
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
+            env.next_actions.push(NextAction::human(&format!(
+                "the profile file {path} could not be read ({e})"
+            )));
+            return env;
+        }
+    };
+    match special::parse_profile(&bytes).and_then(|p| special::card(&p)) {
+        Ok((result, next)) => {
+            let mut env = envelope(id, as_of, ExitCode::Ok, Some(result));
+            env.next_actions = next;
+            env
+        }
+        Err(special::CardError::Refused(r)) => r.envelope(id, as_of),
+        Err(special::CardError::Usage(why)) => usage(id, as_of, why, Vec::new()),
     }
 }
 

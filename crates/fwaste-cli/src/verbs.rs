@@ -192,7 +192,7 @@ pub static VERBS: &[VerbDef] = &[
     VerbDef { id: "price.plan", words: &["price", "plan"], milestone: "M1", section: "4.2", args: &[], flags: &["--baseline <baseline>", "--segment <segment>"], required: &[] },
     VerbDef { id: "quarantine.release", words: &["quarantine", "release"], milestone: "M1", section: "43.3", args: &[], flags: &["--rerun <id>"], required: &[] },
     VerbDef { id: "quarantine.show", words: &["quarantine", "show"], milestone: "M1", section: "43.3", args: &[], flags: &["--rerun <id>"], required: &[] },
-    VerbDef { id: "quote.special", words: &["quote", "special"], milestone: "M1", section: "4.3", args: &[], flags: &["--profile <profile>", "--site <site>"], required: &[] },
+    VerbDef { id: "quote.special", words: &["quote", "special"], milestone: "M0", section: "4.3", args: &[], flags: &["--profile <profile>", "--site <site>"], required: &["--profile"] },
     VerbDef { id: "receipt.export", words: &["receipt", "export"], milestone: "M0", section: "13.4", args: &["run"], flags: &["--out <dir>"], required: &["--out"] },
     VerbDef { id: "recover.pathways", words: &["recover", "pathways"], milestone: "M4", section: "58.5", args: &["lot"], flags: &[], required: &[] },
     VerbDef { id: "remote.difference", words: &["remote", "difference"], milestone: "M2", section: "38.3", args: &[], flags: &["--site <id>"], required: &[] },

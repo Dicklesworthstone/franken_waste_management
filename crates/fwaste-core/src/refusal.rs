@@ -30,6 +30,9 @@ pub enum RefCode {
     Ref120,
     /// A nominal flow discounted on a real curve, or the reverse (OPEN-AIR-5; review E01).
     Ref121,
+    /// A decision that mixes airspace-value bases: contribution on one side, gross gate revenue on the other
+    /// (ADR-AIR-08; raised by the E124 card, BD-084a).
+    Ref122,
     /// A present value discounted again, or values at different `valued_at` dates added (review E01).
     Ref123,
     /// Marginal λ multiplied by a finite quantity as a stock or finite-change value outside a certified linear region
@@ -42,6 +45,12 @@ pub enum RefCode {
     /// A point decision asked for while the λ interval flips it: the answer is `Indeterminate` plus the
     /// discriminating test (ADR-AIR-05; BD-027).
     Ref400,
+    /// Internalization rate used as an objective; it is reported only (raised by the E124 card, BD-084a).
+    Ref174,
+    /// A local KPI used as a desk objective instead of the company score (§42; BD-084a).
+    Ref185,
+    /// Unprofiled special waste: a profile with no determination (§4.3; raised by the E124 card, BD-084a).
+    Ref808,
     /// tons ↔ yd³ via a density with no named state.
     Ref141,
     /// Transfer price used as a decision input.
@@ -119,7 +128,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 49] = [
+    pub const ALL: [RefCode; 53] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -133,6 +142,10 @@ impl RefCode {
         RefCode::Ref126,
         RefCode::Ref170,
         RefCode::Ref400,
+        RefCode::Ref122,
+        RefCode::Ref174,
+        RefCode::Ref185,
+        RefCode::Ref808,
         RefCode::Ref141,
         RefCode::Ref173,
         RefCode::Ref179,
@@ -196,6 +209,10 @@ impl RefCode {
             RefCode::Ref121 => 121,
             RefCode::Ref123 => 123,
             RefCode::Ref124 => 124,
+            RefCode::Ref122 => 122,
+            RefCode::Ref174 => 174,
+            RefCode::Ref185 => 185,
+            RefCode::Ref808 => 808,
             RefCode::Ref126 => 126,
             RefCode::Ref170 => 170,
             RefCode::Ref400 => 400,
@@ -255,6 +272,10 @@ impl RefCode {
             RefCode::Ref121 => "FWASTE-REF-121",
             RefCode::Ref123 => "FWASTE-REF-123",
             RefCode::Ref124 => "FWASTE-REF-124",
+            RefCode::Ref122 => "FWASTE-REF-122",
+            RefCode::Ref174 => "FWASTE-REF-174",
+            RefCode::Ref185 => "FWASTE-REF-185",
+            RefCode::Ref808 => "FWASTE-REF-808",
             RefCode::Ref126 => "FWASTE-REF-126",
             RefCode::Ref170 => "FWASTE-REF-170",
             RefCode::Ref400 => "FWASTE-REF-400",
@@ -375,7 +396,12 @@ impl RefCode {
             // The thin trace's airspace codes (BD-027), owned by the M1 airspace beads (BD-083, BD-083b).
             | RefCode::Ref124
             | RefCode::Ref170
-            | RefCode::Ref400 => registered_next(self.def()),
+            | RefCode::Ref400
+            // The E124 card's codes (BD-084a): 185 is its own; 122, 174 and 808 are raised at its boundary.
+            | RefCode::Ref122
+            | RefCode::Ref174
+            | RefCode::Ref185
+            | RefCode::Ref808 => registered_next(self.def()),
         }
     }
 }

@@ -9,14 +9,15 @@
 //!   `FMT-ENV-1` envelope, and its exit is the process exit.
 //!
 //! Built so far: `robot-docs` (the index), `robot-docs verb list`, `robot-docs refusals`, `robot-docs units`,
-//! `replay`, `receipt export` ([`export`]), `units convert` ([`units`]), and `forecast show` and `forecast monitor`
-//! ([`forecast`]). Output is JSON whether or not stdout is a terminal; there is no human rendering yet.
+//! `replay`, `receipt export` ([`export`]), `units convert` ([`units`]), `forecast show` and `forecast monitor`
+//! ([`forecast`]), and `quote special`, the E124 card in closed form ([`special`]). Output is JSON whether or not stdout is a terminal; there is no human rendering yet.
 #![forbid(unsafe_code)]
 
 pub mod export;
 pub mod forecast;
 pub mod grammar;
 pub mod run;
+pub mod special;
 pub mod units;
 pub mod verbs;
 

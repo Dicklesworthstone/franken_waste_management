@@ -55,9 +55,17 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   and their 121 revisions, each word for word: a correction is a new revision citing its ruling, and the old one
 >   stays. `registries/ka.lock` is append-only, and editing or removing a locked revision, fixture or note is refused
 >   (REF-538). An executable fixture runs only at its row's active revision, so a stale one is refused even when its
->   amounts match (REF-541). KA-WST-01, 02, 03 and 66 run from their fixtures against `fwaste-core`'s units
->   (`cargo test -p xtask --test ka_register`). KA-60 to 66, 76 and 92 wait for their modules (the E124 card and
->   the twin compiler) and for the bench data.
+>   amounts match (REF-541). KA-WST-01, 02, 03 and 66 run from their fixtures against `fwaste-core`'s units, and
+>   KA-WST-60, 61, 61b, 61c and 62 through the E124 card (`cargo test -p xtask --test ka_register`). KA-63 to 65,
+>   76 and 92 wait for the twin compiler and the bench data.
+> - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
+>   `fwaste quote special --profile <file>` prices a special-waste offer from a profile file: E124 in closed form, on
+>   one contribution basis, over an AUF interval and a remaining-life set. The answer is `robust` (accept or reject)
+>   or `indeterminate` with its flip T* and the robust-accept price, never one action inside the flip. E124 as
+>   journey J2 states it is indeterminate over a life of 8–20 yr, with T* = 13.18 yr and accepting robust at $61.78/st
+>   or more. λ (the displaced $32/cy) is marked uncertified. KA-WST-60, 61, 61b, 61c and 62 run through it from the
+>   register. A profile with no determination (REF-808), mixed bases (REF-122) or a local-KPI objective (REF-174,
+>   REF-185) is refused. The λ-certified card and `--site` are BD-084's, at M1.
 > - **BD-027** (the M0 thin trace, GATE-SCOPE-02) is in progress. A test fixture runs one scale ticket through the
 >   real crates to a receipt that `fwaste-verify` checks offline:
 >   - the ticket, a conserved custody move of 20 st;

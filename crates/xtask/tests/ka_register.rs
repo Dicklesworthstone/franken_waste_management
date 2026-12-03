@@ -4,10 +4,12 @@
 //! - A locked part edited or removed is FWASTE-REF-538; an inconsistent register (a broken rule, an unlocked part,
 //!   an undefined or stale reference) is FWASTE-REF-541. Each planted defect below is refused with its code.
 //! - The smoke rows whose module exists run from their fixtures: KA-WST-01, 02, 03 and 66 against `fwaste-core`'s
-//!   units (K.5: `fwaste-core::units`). Each selects the revision it was written for, so a correction stops it.
+//!   units (K.5: `fwaste-core::units`), and KA-WST-60, 61, 61b, 61c and 62 through the E124 card of
+//!   `fwaste quote special` (BD-084a). Each selects the revision it was written for, so a correction stops it.
 //!
 //! Each test prints one ADR-VER-04 step line.
 
+use fwaste_cli::special;
 use fwaste_core::CoreError;
 use fwaste_core::ratio::{Ratio, Rounding};
 use fwaste_core::refusal::{RefCode, Refusal};
@@ -166,7 +168,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         revisions += row.revision.len();
         fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
     }
-    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 4));
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 9));
     // KA-05 is read at rev 4, KA-04 at rev 3 (the bead's polishing note and K.2).
     assert_eq!(reg.row("KA-WST-05").unwrap().active().revision, 4);
     assert_eq!(reg.row("KA-WST-04").unwrap().active().revision, 3);
@@ -646,4 +648,170 @@ fn ka_wst_66() {
         ),
     ];
     step("ka_wst_66", started, log.join(" ").as_bytes(), &[]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The E124 card's rows (K.5: E124 card, `lambda` + `cli`), through `fwaste quote special`'s card (BD-084a): KA-WST-60
+// rev 2, 61 rev 2, 61b, 61c and 62 rev 2, the closed-form set GATE-DECIDE-01's M0 arm names.
+// ---------------------------------------------------------------------------------------------------------------
+
+/// The card for the fixture's E124 inputs, with `overrides` applied to the profile.
+fn e124_card(f: &Fixture<'_>, overrides: &[(&str, Value)]) -> Value {
+    let auf = f.input("auf_st_per_cy");
+    let mut p = json!({
+        "format": special::FORMAT,
+        "id": "ka-fixture",
+        "determination": "ka-fixture",
+        "displaced_basis": "contribution",
+        "tons_per_year": f.input("tons_per_year"),
+        "years": f.input("years"),
+        "price_per_st": f.input("price_per_st"),
+        "variable_cost_per_st": f.input("variable_cost_per_st"),
+        "auf_st_per_cy": {"lo": auf, "hi": auf},
+        "displaced_contribution_per_cy": f.input("displaced_contribution_per_cy"),
+        "rate": f.input("rate"),
+        "life_years": {"lo": "8", "hi": "20"},
+    });
+    for (k, v) in overrides {
+        p[*k] = v.clone();
+    }
+    let profile = special::parse_profile(p.to_string().as_bytes()).expect("a valid profile");
+    special::card(&profile).expect("a card").0
+}
+
+/// Check an outward interval `{lo, hi}` against the fixture's `name`: both ends, at the places the expected value
+/// is written with, give it. Returns the line logged.
+fn check_iv(f: &Fixture<'_>, name: &str, iv: &Value) -> String {
+    let want = f.expected(name);
+    for end in ["lo", "hi"] {
+        let got = ratio(
+            iv[end]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name}: no {end} in {iv}")),
+        );
+        let shown = got
+            .to_decimal(places(want), Rounding::HalfAwayFromZero)
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            shown, want,
+            "{} rev {}: {name} ({end} of {iv})",
+            f.id, f.revision
+        );
+    }
+    format!("{name}={want}")
+}
+
+fn check_text(f: &Fixture<'_>, name: &str, got: &Value) -> String {
+    assert_eq!(
+        got.as_str(),
+        Some(f.expected(name)),
+        "{} rev {}: {name}",
+        f.id,
+        f.revision
+    );
+    format!("{name}={got}")
+}
+
+#[test]
+fn ka_wst_60() {
+    let started = Instant::now();
+    let reg = register();
+    let f = reg
+        .fixture("KA-WST-60", 2)
+        .unwrap_or_else(|r| panic!("{}", shown(&r)));
+    let c = e124_card(&f, &[]);
+    let log = [
+        check_iv(&f, "airspace_cy", &c["airspace_cy"]),
+        check_iv(&f, "offer", &c["offer_pv"]),
+        check_iv(&f, "displaced_value", &c["displaced_value"]),
+        check_iv(&f, "net", &c["net_pv"]["worst"]),
+        check_iv(&f, "net", &c["net_pv"]["best"]),
+        check_text(&f, "verdict", &c["verdict"]),
+    ];
+    step("ka_wst_60", started, log.join(" ").as_bytes(), &[]);
+}
+
+#[test]
+fn ka_wst_61() {
+    let started = Instant::now();
+    let reg = register();
+    let f = reg
+        .fixture("KA-WST-61", 2)
+        .unwrap_or_else(|r| panic!("{}", shown(&r)));
+    let c = e124_card(&f, &[]);
+    let log = [
+        check_iv(&f, "annuity_factor", &c["annuity_factor"]),
+        check_iv(&f, "offer_pv", &c["offer_pv"]),
+        check_text(&f, "t_star_years", &c["flips"][0]["t_star_years"]),
+    ];
+    assert_eq!(c["flips"][0]["inside_life_set"], json!(true));
+    step("ka_wst_61", started, log.join(" ").as_bytes(), &[]);
+}
+
+#[test]
+fn ka_wst_61b() {
+    let started = Instant::now();
+    let reg = register();
+    let f = reg
+        .fixture("KA-WST-61b", 1)
+        .unwrap_or_else(|r| panic!("{}", shown(&r)));
+    let mut log = Vec::new();
+    for x in ["a", "b", "c", "d"] {
+        let t = f.input(&format!("life_{x}"));
+        let c = e124_card(&f, &[("life_years", json!({"lo": t, "hi": t}))]);
+        log.push(check_iv(
+            &f,
+            &format!("net_life_{x}"),
+            &c["net_pv"]["worst"],
+        ));
+        log.push(check_iv(&f, &format!("net_life_{x}"), &c["net_pv"]["best"]));
+    }
+    step("ka_wst_61b", started, log.join(" ").as_bytes(), &[]);
+}
+
+#[test]
+fn ka_wst_61c() {
+    let started = Instant::now();
+    let reg = register();
+    let f = reg
+        .fixture("KA-WST-61c", 1)
+        .unwrap_or_else(|r| panic!("{}", shown(&r)));
+    let mut log = Vec::new();
+    for x in ["a", "b"] {
+        let c = e124_card(&f, &[("rate", json!(f.input(&format!("rate_{x}"))))]);
+        log.push(check_text(
+            &f,
+            &format!("t_star_rate_{x}"),
+            &c["flips"][0]["t_star_years"],
+        ));
+    }
+    step("ka_wst_61c", started, log.join(" ").as_bytes(), &[]);
+}
+
+#[test]
+fn ka_wst_62() {
+    let started = Instant::now();
+    let reg = register();
+    let f = reg
+        .fixture("KA-WST-62", 2)
+        .unwrap_or_else(|r| panic!("{}", shown(&r)));
+    let t = f.input("life");
+    let mut log = Vec::new();
+    for x in ["a", "b", "c"] {
+        let auf = f.input(&format!("auf_{x}"));
+        let c = e124_card(
+            &f,
+            &[
+                ("life_years", json!({"lo": t, "hi": t})),
+                ("auf_st_per_cy", json!({"lo": auf, "hi": auf})),
+            ],
+        );
+        log.push(check_text(
+            &f,
+            &format!("price_auf_{x}"),
+            &c["robust_accept_price_per_st"],
+        ));
+    }
+    step("ka_wst_62", started, log.join(" ").as_bytes(), &[]);
 }

@@ -1138,9 +1138,10 @@ flags = ["--rerun <id>"]
 [[verb]]
 id = "quote.special"
 words = ["quote", "special"]
-milestone = "M1"
+milestone = "M0"
 section = "4.3"
 flags = ["--profile <profile>", "--site <site>"]
+required = ["--profile"]
 
 [[verb]]
 id = "receipt.export"

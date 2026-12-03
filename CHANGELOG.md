@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry) and `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027) and the known-answer register with its append-only lock (BD-024) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry) and `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027) the known-answer register with its append-only lock (BD-024) and the first decision card, `fwaste quote special` (BD-084a) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -201,6 +201,90 @@ table, both already built.
 - Generator: the "before the verb registry" note in eight bootstrap beads said no `fwaste` verb exists until
   BD-014 closes. The verb registry is BD-030's, so the note now names BD-030.
 - GATE-CORE-02's 25% cap on `human` next actions is unchanged and still fails. It stays an owner decision.
+
+### The first decision card: `fwaste quote special`, E124 in closed form (BD-084a, in progress)
+
+GATE-DECIDE-01's M0 arm asks for the E124 special-waste card in closed form: KA-60..62's rev 2 set, λ marked
+uncertified, and the profile as an input file. Journey J2 (§4.3) is the use: a merchant landfill prices a special-waste
+offer, and the answer is a robust-accept price band with the conditions under which the decision flips. Before this,
+the thin trace (BD-027) showed the card's shape undiscounted, inside a test.
+
+**Delivered capability** ([`special.rs`](crates/fwaste-cli/src/special.rs),
+[`quote_special.rs`](crates/fwaste-cli/tests/quote_special.rs))
+- **The verb.** `fwaste quote special --profile <file>` reads a JSON profile (`fwaste.special_waste_profile.v1`). The
+  profile states:
+  - tons a year, years, price and variable cost per short ton;
+  - the AUF interval;
+  - the displaced stream's contribution per cy and its basis;
+  - the discount rate and the remaining-life set.
+
+  The verb returns one `FMT-ENV-1` envelope. It is now registered for M0, with `--profile` required.
+- **The card.** On one basis, contribution per cy (ADR-AIR-08):
+  - the offer is worth `(price − variable cost) × tons a year × a(years, r)`;
+  - the displaced airspace is worth `airspace × contribution per cy`, realised at the remaining life T;
+  - the net rises with T and with the AUF, so its range over the sets is reached at their corners.
+
+  The verdict is `robust_accept`, `robust_reject` or `indeterminate` (ADR-DECIDE-01). An indeterminate card never
+  names one action. It reports:
+  - the flip T* at each AUF end, and whether it lies inside the life set (decided exactly);
+  - the robust-accept price, the lowest price at which accepting is positive at every corner;
+  - the price at or below which accepting never pays;
+  - two next actions: narrow the life set (the cheapest separating evidence), or counter at the robust-accept price.
+- **E124 as J2 states it.** 100,000 st a year for 5 years at $45/st with a $5/st variable cost, 0.40 st/cy, $32/cy,
+  r = 7%, life [8, 20] yr gives:
+  - an `indeterminate` verdict, with T* = 13.18 yr inside the set;
+  - a robust-accept price of $61.78/st;
+  - a net PV of −$6,879,574 at T = 8 and +$6,064,030 at T = 20.
+- **λ is marked uncertified.** The $32/cy is the displaced stream's contribution (E123). The closed form treats
+  displacement as linear and values it as a finite change at T. That is an assumption, not a dual certificate, so the
+  card says `certified: false`. The λ-certified card is BD-084's, at M1.
+- **Exact arithmetic.** Discount factors to 200 years exceed i128 rationals. Every amount is therefore an interval of
+  exact rationals, rounded outward to 10⁻¹⁸ at each step, and money is printed as its interval to the cent. T* needs a
+  logarithm, so it is a display value computed in floating point.
+- **Refusals, each with its registered next action** (now in `fwaste-core`'s `RefCode`):
+  - FWASTE-REF-808: a profile with no determination (unprofiled special waste). The card is not an acceptance
+    determination.
+  - FWASTE-REF-122: the displaced side stated on gross revenue. This is KA-60 rev 1's error, mixing bases.
+  - FWASTE-REF-174: the internalization rate as the objective.
+  - FWASTE-REF-185: any other local KPI as the objective.
+- **Known answers.** KA-WST-60 (rev 2), 61 (rev 2), 61b, 61c and 62 (rev 2) now carry fixtures in the KA register.
+  They run through the card (`cargo test -p xtask --test ka_register`). Results:
+  - −$20,000,000 undiscounted;
+  - a 4.1002 annuity, $16,400,790 and T* 13.18 yr;
+  - nets at T = 8, 13, 20 and 40;
+  - T* 20.63 and 10.18 yr at 4% and 10%;
+  - $61.78, $69.89 and $55.47/st at 0.40, 0.35 and 0.45 st/cy.
+
+  Each is compared at the places the row states, with both ends of its interval required to agree.
+- **e2e.** [`bd-084a.sh`](tests/e2e/gate-decide-01-m0-arm/bd-084a.sh) runs the verb's tests under a run id and counts
+  their ADR-VER-04 steps.
+- **Decisions made for the owner.**
+  - `quote.special` moved from M1 to M0 in `registries/verbs.toml`: its milestone had been bootstrapped mechanically,
+    and this M0 gate drives it.
+  - REF-122, 174 and 808 are raised at the card's boundary, although other beads own them.
+- **Does not claim.**
+  - The λ-certified arm, `--site` (the twin's AUF set and λ) and the annual-cap regime are BD-084's, at M1. `--site`
+    is refused at M0 with that explanation.
+  - The card values one offer, not the joint continuation value (ADR-AIR-06).
+  - No independent re-implementation. The KA rows' published figures are the external check.
+- **Gate run.** On rch workers: the verb's 4 tests (21 ADR-VER-04 steps) and the 13 register tests, including the
+  five E124 rows, pass. Workspace clippy with `-D warnings` is clean. `cargo test --workspace` passed 310, 0 failed (a first run stalled in a worker's dependency build and was rerun). Three failures on the way were fixed:
+  - the result kind `card` is not one the envelope allows, so the card now says `robust` (with its action) or
+    `indeterminate`;
+  - two rounded factors multiplied overflowed i128;
+  - rounding a quotient by scaling its numerator overflowed. The card now rounds by long division, and compares with
+    `Ratio`'s overflow-free ordering. An earlier min/max silently kept its first value when a comparison overflowed.
+- **Mutation check.** Nine mutations of the card, one per run, with the source restored byte-identical. A test
+  failed for every one:
+  - the worst corner taken at the high AUF;
+  - discounting by (1 + r) rather than its reciprocal;
+  - the robust-accept price rounded down;
+  - a gross displaced basis accepted;
+  - the annuity starting at year 0;
+  - every flip reported inside the life set;
+  - robust acceptance decided at the best corner;
+  - any objective accepted;
+  - an unprofiled waste priced.
 
 ### The known-answer register: every Appendix K row and revision, locked (BD-024, in progress)
 
