@@ -1,0 +1,1156 @@
+//! `wastedb`: genuine upstream-shaped matdb TSV packs + `wastedb-ext` sidecar bound as one inseparable
+//! [`WasteMaterialBundle`] (`BD-050`, `BD-055`, `GATE-MAT-03`; plan §47, ADR-MAT-01..08; future home
+//! `fwaste-stream::wastedb` at M1 per ADR-SCOPE-02).
+//!
+//! Enforces:
+//! - Deterministic double-build parity (`FWASTE-REF-205` on nondeterminism or JSON manifest).
+//! - No prices in any pack (`INV-MAT-1`, `FWASTE-REF-203`).
+//! - `Estimated` evidence ceiling (`INV-MAT-2`, `FWASTE-REF-201`).
+//! - Unstated uncertainty refused for point use (`FWASTE-REF-202`).
+//! - Basis-keyed identity (`ADR-MAT-06`, `FWASTE-REF-103` on moisture/BMP basis swap, `FWASTE-REF-100` on missing axis).
+//! - Authority parameter sets answer purpose queries only (`ADR-MAT-07`, `FWASTE-REF-200`).
+//! - False-friend solid density guard (`G-FALSE-FRIEND-W`, `FWASTE-REF-212`).
+//! - Complete simplex composition closure to `1.000` with `Other = 2.9%` and no renormalization (`GATE-MAT-03`,
+//!   `FWASTE-REF-105`, review P09).
+//! - Inseparable pack + sidecar `WasteMaterialBundle` digest binding & indispensable sidecar fields (`ADR-MAT-02`,
+//!   `FWASTE-REF-513`, review A22).
+//! - Maintainability sidecar share tracking (`<= 40%` for W0).
+
+use crate::ratio::Ratio;
+use crate::refusal::{RetryClass, registered_next};
+use crate::registry;
+use fwaste_wire::canonical::to_canonical_bytes;
+use fwaste_wire::envelope::{
+    Determinism, Envelope, ExitCode, FmtEnv1, NextAction, WireRefusal, World,
+};
+use fwaste_wire::noclaim::NoClaimFlags;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs;
+use std::path::Path;
+
+pub const BUNDLE_FORMAT_TAG: &str = "fwaste-wastedb-bundle-v1";
+pub const MAX_W0_SIDECAR_SHARE_BPS: u32 = 4_000; // 40.00%
+
+/// Appendix I refusal codes used by `wastedb`.
+pub mod codes {
+    pub const REF_MISSING_BASIS_OR_AXIS: u16 = 100;
+    pub const REF_BASIS_SWAP: u16 = 103;
+    pub const REF_COMPOSITION_UNCLOSED: u16 = 105;
+    pub const REF_AUTHORITY_AS_MEASUREMENT: u16 = 200;
+    pub const REF_ESTIMATED_CEILING: u16 = 201;
+    pub const REF_UNSTATED_UNCERTAINTY: u16 = 202;
+    pub const REF_PRICE_IN_PACK: u16 = 203;
+    pub const REF_OUTSIDE_VALIDITY: u16 = 204;
+    pub const REF_PARITY_OR_JSON_MANIFEST: u16 = 205;
+    pub const REF_FALSE_FRIEND: u16 = 212;
+    pub const REF_BUNDLE_MISMATCH: u16 = 513;
+}
+
+/// Registry-backed refusal raised by `wastedb` compilation or query evaluation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WastedbRefusal {
+    pub code: u16,
+    pub cause: String,
+    pub evidence: Vec<String>,
+}
+
+impl WastedbRefusal {
+    pub fn new(code: u16, cause: impl Into<String>) -> Self {
+        debug_assert!(
+            registry::lookup(code).is_some(),
+            "FWASTE-REF-{code:03} must exist in fwaste_core::registry"
+        );
+        Self {
+            code,
+            cause: cause.into(),
+            evidence: Vec::new(),
+        }
+    }
+
+    pub fn with_evidence(mut self, line: impl Into<String>) -> Self {
+        self.evidence.push(line.into());
+        self
+    }
+
+    pub fn code_str(&self) -> String {
+        format!("FWASTE-REF-{:03}", self.code)
+    }
+
+    pub fn exit(&self) -> ExitCode {
+        let def = registry::lookup(self.code).expect("code in registry");
+        ExitCode::from_code(def.exit).expect("valid exit code")
+    }
+
+    pub fn next(&self) -> NextAction {
+        let def = registry::lookup(self.code).expect("code in registry");
+        registered_next(def)
+    }
+
+    pub fn to_wire(&self) -> WireRefusal {
+        WireRefusal {
+            code: self.code_str(),
+            exit: self.exit(),
+            cause: self.cause.clone(),
+            evidence: self.evidence.clone(),
+            next: self.next(),
+            retry: RetryClass::AfterInputChange.as_str().to_string(),
+        }
+    }
+
+    pub fn envelope(&self, verb: &str, as_of: &str) -> Envelope {
+        Envelope {
+            fmt: FmtEnv1,
+            ok: false,
+            exit: self.exit(),
+            verb: verb.to_string(),
+            world: World::Sim,
+            mandate: None,
+            principal: None,
+            plan_digest: None,
+            as_of: as_of.to_string(),
+            determinism: Determinism::Bitwise,
+            result: None,
+            refusals: vec![self.to_wire()],
+            next_actions: vec![self.next()],
+            receipts: Vec::new(),
+            no_claim: NoClaimFlags::NONE,
+        }
+    }
+}
+
+impl fmt::Display for WastedbRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code_str(), self.cause)
+    }
+}
+
+impl std::error::Error for WastedbRefusal {}
+
+pub type WastedbResult<T> = Result<T, WastedbRefusal>;
+
+/// One compiled claim row from a genuine matdb TSV pack (`waste-v1/*.tsv`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackClaim {
+    pub pack_file: String,
+    pub claim_id: String,
+    pub material_id: String,
+    pub family: String,
+    pub property: String,
+    pub basis: String,
+    pub axis: String,
+    pub value: String,
+    pub unit: String,
+    pub uncertainty_low: String,
+    pub uncertainty_high: String,
+    pub evidence_class: String,
+    pub licence_tier: String,
+    pub source_ref: String,
+    /// Full content digest (`sha256:...`) of this canonical TSV claim (ADR-MAT-02 sidecar key).
+    pub claim_digest: String,
+}
+
+impl PackClaim {
+    /// Parse `axis` (`k1=v1;k2=v2`) into a sorted map.
+    pub fn axis_map(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for pair in self.axis.split(';') {
+            let trimmed = pair.trim();
+            if let Some((k, v)) = trimmed.split_once('=') {
+                out.insert(k.trim().to_string(), v.trim().to_string());
+            }
+        }
+        out
+    }
+
+    pub fn is_solid_false_friend(&self) -> bool {
+        let axes = self.axis_map();
+        self.property == "solid_density_intrinsic"
+            || axes.get("density_class").map(String::as_str) == Some("solid_intrinsic")
+            || axes.contains_key("false_friend")
+    }
+
+    pub fn is_authority_parameter(&self) -> bool {
+        self.family == "authority_parameter_set"
+            || self.basis == "authority_convention"
+            || self.axis_map().contains_key("authority_class")
+    }
+
+    pub fn has_unstated_uncertainty(&self) -> bool {
+        self.uncertainty_low.trim().eq_ignore_ascii_case("unstated")
+            || self
+                .uncertainty_high
+                .trim()
+                .eq_ignore_ascii_case("unstated")
+            || self.uncertainty_low.trim().is_empty()
+            || self.uncertainty_high.trim().is_empty()
+    }
+}
+
+/// Sidecar closure group declaration (`ADR-MAT-02`, `GATE-MAT-03`, review P09).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClosureGroup {
+    pub group_id: String,
+    pub basis: String,
+    pub other_member_claim_id: String,
+    pub allow_renormalization: bool,
+    pub member_claim_ids: Vec<String>,
+}
+
+/// Sidecar entry attached to one TSV claim (`ADR-MAT-02`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SidecarEntry {
+    pub claim_id: String,
+    pub kind: String,
+    pub payload: serde_json::Value,
+}
+
+/// The `wastedb-ext` sidecar JSON file bound to the TSV packs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WastedbSidecar {
+    pub schema_version: String,
+    pub evaluator_version: String,
+    pub closure_groups: Vec<ClosureGroup>,
+    pub entries: Vec<SidecarEntry>,
+}
+
+/// One inseparable compiled pack + sidecar bundle (`ADR-MAT-02`, `BD-050`, `BD-055`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WasteMaterialBundle {
+    pub schema_version: String,
+    pub evaluator_version: String,
+    pub pack_files: Vec<String>,
+    pub pack_root_digest: String,
+    pub sidecar_root_digest: String,
+    pub bundle_digest: String,
+    pub total_claims: u64,
+    pub total_sidecar_items: u64,
+    /// Sidecar share in basis points (`10_000` = 100%; W0 target `<= 4_000` = 40%).
+    pub sidecar_share_bps: u32,
+    pub claims: BTreeMap<String, PackClaim>,
+    pub sidecar: WastedbSidecar,
+}
+
+/// Purpose of a wastedb query (`ADR-MAT-07`: authority parameters answer regulatory purpose queries ONLY).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryPurpose {
+    PhysicalMeasurement,
+    RegulatoryPurpose,
+}
+
+/// Typed query against a verified [`WasteMaterialBundle`].
+#[derive(Debug, Clone)]
+pub struct WastedbQuery {
+    pub material_id: String,
+    pub property: String,
+    pub requested_basis: String,
+    pub required_axes: BTreeMap<String, String>,
+    pub purpose: QueryPurpose,
+    /// If set, this sidecar entry kind is indispensable for the decision: missing refuses with `FWASTE-REF-513`.
+    pub indispensable_sidecar_kind: Option<String>,
+    /// True if the caller demands `Validated` evidence (refused with `FWASTE-REF-201` per `INV-MAT-2`).
+    pub require_validated: bool,
+    /// True when the query is asking for bulk or in-place density (triggers `G-FALSE-FRIEND-W` / `FWASTE-REF-212`).
+    pub bulk_or_in_place_density_query: bool,
+}
+
+/// Verified query response carrying both the TSV claim and any bound sidecar entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueryAnswer {
+    pub bundle_digest: String,
+    pub claim: PackClaim,
+    pub sidecar_entries: Vec<SidecarEntry>,
+}
+
+const EXPECTED_HEADER: [&str; 13] = [
+    "claim_id",
+    "material_id",
+    "family",
+    "property",
+    "basis",
+    "axis",
+    "value",
+    "unit",
+    "uncertainty_low",
+    "uncertainty_high",
+    "evidence_class",
+    "licence_tier",
+    "source_ref",
+];
+
+const BANNED_NON_SI_UNITS: [&str; 10] = [
+    "lb",
+    "lb/cy",
+    "lb/ft3",
+    "yd3",
+    "cy",
+    "st",
+    "short_ton",
+    "gal",
+    "psi",
+    "btu",
+];
+
+/// Compile the W0 TSV packs and sidecar TWICE independently, proving bitwise digest equality
+/// (`BD-050`: "W0 packs build digest-equal twice") and checking every W0/M0 structural invariant.
+pub fn compile_bundle_twice(
+    packs_dir: &Path,
+    sidecar_path: &Path,
+) -> WastedbResult<WasteMaterialBundle> {
+    let pass1 = compile_bundle_once(packs_dir, sidecar_path)?;
+    let pass2 = compile_bundle_once(packs_dir, sidecar_path)?;
+    if pass1.bundle_digest != pass2.bundle_digest
+        || pass1.pack_root_digest != pass2.pack_root_digest
+        || pass1.sidecar_root_digest != pass2.sidecar_root_digest
+    {
+        return Err(WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!(
+                "nondeterministic pack build: pass1={} vs pass2={}",
+                pass1.bundle_digest, pass2.bundle_digest
+            ),
+        ));
+    }
+    Ok(pass1)
+}
+
+/// Compile all `.tsv` packs under `packs_dir` together with `sidecar_path` into one verified [`WasteMaterialBundle`].
+pub fn compile_bundle_once(
+    packs_dir: &Path,
+    sidecar_path: &Path,
+) -> WastedbResult<WasteMaterialBundle> {
+    let entries = fs::read_dir(packs_dir).map_err(|e| {
+        WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("cannot read packs directory {}: {e}", packs_dir.display()),
+        )
+    })?;
+
+    let mut tsv_paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!("dir entry: {e}"),
+            )
+        })?;
+        let path = entry.path();
+        if path.is_dir() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        // Negative #5: JSON manifest inside packs directory is explicitly refused (FWASTE-REF-205)!
+        if ext == "json" {
+            return Err(WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!(
+                    "JSON manifest {} found inside packs directory; wastedb packs must be genuine matdb TSV (ADR-MAT-02)",
+                    path.display()
+                ),
+            ));
+        }
+        if ext == "tsv" {
+            tsv_paths.push(path);
+        }
+    }
+    tsv_paths.sort();
+    if tsv_paths.is_empty() {
+        return Err(WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("no .tsv pack files found in {}", packs_dir.display()),
+        ));
+    }
+
+    let mut claims: BTreeMap<String, PackClaim> = BTreeMap::new();
+    let mut pack_files = Vec::with_capacity(tsv_paths.len());
+    let mut pack_hasher = Sha256::new();
+
+    for path in &tsv_paths {
+        let fname = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let text = fs::read_to_string(path).map_err(|e| {
+            WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!("cannot read pack {}: {e}", path.display()),
+            )
+        })?;
+        let mut lines = text.lines();
+        let header_line = lines.next().ok_or_else(|| {
+            WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!("pack {fname} is empty"),
+            )
+        })?;
+        let header_cols: Vec<&str> = header_line.split('\t').collect();
+        if header_cols != EXPECTED_HEADER {
+            return Err(WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!(
+                    "pack {fname} header mismatch: expected {:?}, got {:?}",
+                    EXPECTED_HEADER, header_cols
+                ),
+            ));
+        }
+
+        pack_files.push(fname.clone());
+        for (idx, line) in lines.enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let cols: Vec<&str> = line.split('\t').collect();
+            if cols.len() != EXPECTED_HEADER.len() {
+                return Err(WastedbRefusal::new(
+                    codes::REF_PARITY_OR_JSON_MANIFEST,
+                    format!(
+                        "pack {fname} line {} has {} columns, expected {}",
+                        idx + 2,
+                        cols.len(),
+                        EXPECTED_HEADER.len()
+                    ),
+                ));
+            }
+            let claim = validate_and_build_claim(&fname, &cols)?;
+            if claims.contains_key(&claim.claim_id) {
+                return Err(WastedbRefusal::new(
+                    codes::REF_PARITY_OR_JSON_MANIFEST,
+                    format!("duplicate claim_id {:?} in pack {fname}", claim.claim_id),
+                ));
+            }
+            claims.insert(claim.claim_id.clone(), claim);
+        }
+    }
+
+    // Hash claims in canonical sorted claim_id order so pack_root_digest is filesystem-order-independent.
+    for claim in claims.values() {
+        let bytes = to_canonical_bytes(claim).map_err(|e| {
+            WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!("canonical claim serialization failed: {e}"),
+            )
+        })?;
+        pack_hasher.update((bytes.len() as u64).to_be_bytes());
+        pack_hasher.update(&bytes);
+    }
+    let pack_root_digest = format!("sha256:{}", hex_lower(&pack_hasher.finalize()));
+
+    // Load & bind sidecar (`ADR-MAT-02`, `FWASTE-REF-513`).
+    let sidecar_bytes = fs::read(sidecar_path).map_err(|e| {
+        WastedbRefusal::new(
+            codes::REF_BUNDLE_MISMATCH,
+            format!("missing sidecar {}: {e}", sidecar_path.display()),
+        )
+    })?;
+    let sidecar: WastedbSidecar = serde_json::from_slice(&sidecar_bytes).map_err(|e| {
+        WastedbRefusal::new(
+            codes::REF_BUNDLE_MISMATCH,
+            format!("invalid sidecar {}: {e}", sidecar_path.display()),
+        )
+    })?;
+
+    // Foreign-key check for every sidecar entry (ADR-MAT-02).
+    for entry in &sidecar.entries {
+        if !claims.contains_key(&entry.claim_id) {
+            return Err(WastedbRefusal::new(
+                codes::REF_BUNDLE_MISMATCH,
+                format!(
+                    "sidecar entry references unknown claim_id {:?} (broken bundle foreign key)",
+                    entry.claim_id
+                ),
+            ));
+        }
+    }
+
+    // Verify every composition closure group (`GATE-MAT-03`, review P09, `FWASTE-REF-105`).
+    for group in &sidecar.closure_groups {
+        validate_closure_group(group, &claims)?;
+    }
+
+    let sidecar_canonical = to_canonical_bytes(&sidecar).map_err(|e| {
+        WastedbRefusal::new(
+            codes::REF_BUNDLE_MISMATCH,
+            format!("canonical sidecar serialization failed: {e}"),
+        )
+    })?;
+    let sidecar_root_digest = format!("sha256:{}", sha256_hex(&sidecar_canonical));
+
+    let mut bh = Sha256::new();
+    for part in [
+        BUNDLE_FORMAT_TAG,
+        &sidecar.schema_version,
+        &sidecar.evaluator_version,
+        &pack_root_digest,
+        &sidecar_root_digest,
+    ] {
+        bh.update((part.len() as u64).to_be_bytes());
+        bh.update(part.as_bytes());
+    }
+    let bundle_digest = format!("sha256:{}", hex_lower(&bh.finalize()));
+
+    let total_claims = claims.len() as u64;
+    let total_sidecar_items = (sidecar.entries.len() + sidecar.closure_groups.len()) as u64;
+    let sidecar_share_bps = (total_sidecar_items * 10_000)
+        .checked_div(total_claims)
+        .unwrap_or(0) as u32;
+
+    Ok(WasteMaterialBundle {
+        schema_version: sidecar.schema_version.clone(),
+        evaluator_version: sidecar.evaluator_version.clone(),
+        pack_files,
+        pack_root_digest,
+        sidecar_root_digest,
+        bundle_digest,
+        total_claims,
+        total_sidecar_items,
+        sidecar_share_bps,
+        claims,
+        sidecar,
+    })
+}
+
+fn validate_and_build_claim(pack_file: &str, cols: &[&str]) -> WastedbResult<PackClaim> {
+    let claim_id = cols[0].trim();
+    let material_id = cols[1].trim();
+    let family = cols[2].trim();
+    let property = cols[3].trim();
+    let basis = cols[4].trim();
+    let axis = cols[5].trim();
+    let value = cols[6].trim();
+    let unit = cols[7].trim();
+    let uncertainty_low = cols[8].trim();
+    let uncertainty_high = cols[9].trim();
+    let evidence_class = cols[10].trim();
+    let licence_tier = cols[11].trim();
+    let source_ref = cols[12].trim();
+
+    if claim_id.is_empty() || material_id.is_empty() || property.is_empty() {
+        return Err(WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("pack {pack_file} row missing claim_id, material_id or property"),
+        ));
+    }
+
+    // Negative #3 (`INV-MAT-1`, `ADR-MAT-08`): NO prices inside any pack!
+    let lower_prop = property.to_ascii_lowercase();
+    let lower_unit = unit.to_ascii_lowercase();
+    if lower_prop.contains("price")
+        || lower_prop.contains("tip_fee")
+        || lower_prop.contains("rate_usd")
+        || lower_unit.contains("usd")
+        || lower_unit.contains('$')
+        || lower_unit.contains("eur")
+        || lower_unit.contains("cad")
+    {
+        return Err(WastedbRefusal::new(
+            codes::REF_PRICE_IN_PACK,
+            format!(
+                "claim {claim_id:?} in {pack_file} embeds a price ({property}, unit {unit:?}); use a market-index-link (INV-MAT-1)"
+            ),
+        ));
+    }
+
+    // `INV-MAT-2`: Every pack claim is bounded at `Estimated` ceiling (never `Validated`).
+    if evidence_class != "Estimated" {
+        return Err(WastedbRefusal::new(
+            codes::REF_ESTIMATED_CEILING,
+            format!(
+                "claim {claim_id:?} declares evidence_class {evidence_class:?}; wastedb packs are capped at Estimated (INV-MAT-2)"
+            ),
+        ));
+    }
+
+    // Licence tier discipline (`R1 §4.4`, `OPEN-MAT-1`): never pack T-PROPRIETARY or T-QUARANTINE.
+    if licence_tier == "T-PROPRIETARY" || licence_tier == "T-QUARANTINE" {
+        return Err(WastedbRefusal::new(
+            codes::REF_OUTSIDE_VALIDITY,
+            format!("claim {claim_id:?} carries forbidden pack licence_tier {licence_tier:?}"),
+        ));
+    }
+
+    // Basis & axis mandatory (`ADR-MAT-06`).
+    if basis.is_empty() || axis.is_empty() {
+        return Err(WastedbRefusal::new(
+            codes::REF_MISSING_BASIS_OR_AXIS,
+            format!("claim {claim_id:?} is missing required basis or axis (ADR-MAT-06)"),
+        ));
+    }
+
+    // SI-only units in TSV packs (`E051`; US source literals belong in sidecar).
+    if BANNED_NON_SI_UNITS.contains(&lower_unit.as_str()) {
+        return Err(WastedbRefusal::new(
+            codes::REF_MISSING_BASIS_OR_AXIS,
+            format!(
+                "claim {claim_id:?} uses non-SI unit {unit:?} in TSV pack; packs are SI-only (put US literals in sidecar)"
+            ),
+        ));
+    }
+
+    // Numeric value check.
+    let _parsed: f64 = value.parse().map_err(|_| {
+        WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("claim {claim_id:?} has non-numeric value {value:?}"),
+        )
+    })?;
+
+    let mut ch = Sha256::new();
+    for c in cols {
+        ch.update((c.len() as u64).to_be_bytes());
+        ch.update(c.as_bytes());
+    }
+    let claim_digest = format!("sha256:{}", hex_lower(&ch.finalize()));
+
+    Ok(PackClaim {
+        pack_file: pack_file.to_string(),
+        claim_id: claim_id.to_string(),
+        material_id: material_id.to_string(),
+        family: family.to_string(),
+        property: property.to_string(),
+        basis: basis.to_string(),
+        axis: axis.to_string(),
+        value: value.to_string(),
+        unit: unit.to_string(),
+        uncertainty_low: uncertainty_low.to_string(),
+        uncertainty_high: uncertainty_high.to_string(),
+        evidence_class: evidence_class.to_string(),
+        licence_tier: licence_tier.to_string(),
+        source_ref: source_ref.to_string(),
+        claim_digest,
+    })
+}
+
+fn validate_closure_group(
+    group: &ClosureGroup,
+    claims: &BTreeMap<String, PackClaim>,
+) -> WastedbResult<()> {
+    if group.allow_renormalization {
+        return Err(WastedbRefusal::new(
+            codes::REF_COMPOSITION_UNCLOSED,
+            format!(
+                "closure group {:?} sets allow_renormalization=true; composition packs must close explicitly without renormalization (P09)",
+                group.group_id
+            ),
+        ));
+    }
+    if !group
+        .member_claim_ids
+        .contains(&group.other_member_claim_id)
+    {
+        return Err(WastedbRefusal::new(
+            codes::REF_COMPOSITION_UNCLOSED,
+            format!(
+                "closure group {:?} omits explicit Other/Unknown member {:?} (P09)",
+                group.group_id, group.other_member_claim_id
+            ),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let mut sum = Ratio::ZERO;
+    for cid in &group.member_claim_ids {
+        if !seen.insert(cid) {
+            return Err(WastedbRefusal::new(
+                codes::REF_COMPOSITION_UNCLOSED,
+                format!("closure group {:?} repeats member {cid:?}", group.group_id),
+            ));
+        }
+        let claim = claims.get(cid).ok_or_else(|| {
+            WastedbRefusal::new(
+                codes::REF_BUNDLE_MISMATCH,
+                format!(
+                    "closure group {:?} references missing claim_id {cid:?}",
+                    group.group_id
+                ),
+            )
+        })?;
+        if claim.basis != group.basis {
+            return Err(WastedbRefusal::new(
+                codes::REF_COMPOSITION_UNCLOSED,
+                format!(
+                    "closure group {:?} mixes basis {:?} with claim {cid:?} basis {:?}",
+                    group.group_id, group.basis, claim.basis
+                ),
+            ));
+        }
+        let frac = parse_exact_decimal_ratio(&claim.value)?;
+        if frac.is_negative() {
+            return Err(WastedbRefusal::new(
+                codes::REF_COMPOSITION_UNCLOSED,
+                format!(
+                    "closure group {:?} member {cid:?} has negative mass fraction",
+                    group.group_id
+                ),
+            ));
+        }
+        sum = sum.checked_add(frac).map_err(|e| {
+            WastedbRefusal::new(
+                codes::REF_COMPOSITION_UNCLOSED,
+                format!("exact closure sum overflow: {e}"),
+            )
+        })?;
+    }
+
+    if sum != Ratio::ONE {
+        return Err(WastedbRefusal::new(
+            codes::REF_COMPOSITION_UNCLOSED,
+            format!(
+                "closure group {:?} sums to {sum} instead of exact 1 (no renormalization permitted; P09)",
+                group.group_id
+            ),
+        ));
+    }
+    Ok(())
+}
+
+impl WasteMaterialBundle {
+    /// Enforce inseparable bundle binding (`ADR-MAT-02`, `BD-055`, `FWASTE-REF-513`): a consumer cannot evaluate
+    /// a pack alone or mix sidecar versions.
+    pub fn verify_binding(
+        &self,
+        expected_bundle_digest: &str,
+        expected_sidecar_digest: &str,
+    ) -> WastedbResult<()> {
+        if self.bundle_digest != expected_bundle_digest
+            || self.sidecar_root_digest != expected_sidecar_digest
+        {
+            return Err(WastedbRefusal::new(
+                codes::REF_BUNDLE_MISMATCH,
+                format!(
+                    "WasteMaterialBundle binding mismatch: bundle={} (want {}), sidecar={} (want {})",
+                    self.bundle_digest,
+                    expected_bundle_digest,
+                    self.sidecar_root_digest,
+                    expected_sidecar_digest
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Execute a typed query against this bundle, enforcing ALL 6 negatives (`BD-050`) and indispensable sidecar
+    /// fields (`BD-055`).
+    pub fn query(&self, q: &WastedbQuery) -> WastedbResult<QueryAnswer> {
+        // `INV-MAT-2`: pack answers are always `Estimated`, never `Validated`.
+        if q.require_validated {
+            return Err(WastedbRefusal::new(
+                codes::REF_ESTIMATED_CEILING,
+                format!(
+                    "query for {}:{} demanded Validated evidence; wastedb is capped at Estimated (INV-MAT-2)",
+                    q.material_id, q.property
+                ),
+            ));
+        }
+
+        // Negative #6 (`G-FALSE-FRIEND-W`): querying a solid-crystal material as bulk or in-place density!
+        if q.bulk_or_in_place_density_query
+            && let Some(solid) = self
+                .claims
+                .values()
+                .find(|c| c.material_id == q.material_id && c.is_solid_false_friend())
+        {
+            return Err(WastedbRefusal::new(
+                codes::REF_FALSE_FRIEND,
+                format!(
+                    "false friend: material {:?} carries solid intrinsic density ({} {}), refused for bulk or in-place query (G-FALSE-FRIEND-W)",
+                    solid.material_id, solid.value, solid.unit
+                ),
+            ));
+        }
+
+        // Locate matching claim by `(material_id, property)`. If only an alternate basis variant of moisture/BMP
+        // exists for this material, raise explicit basis-swap refusal (`FWASTE-REF-103`, Negative #1)!
+        let Some(claim) = self
+            .claims
+            .values()
+            .find(|c| c.material_id == q.material_id && c.property == q.property)
+        else {
+            if let Some(alt) = self.find_swapped_basis_claim(&q.material_id, &q.property) {
+                return Err(WastedbRefusal::new(
+                    codes::REF_BASIS_SWAP,
+                    format!(
+                        "moisture/BMP basis swap: requested {:?} on {:?}, but pack holds {:?} (basis {:?}); convert explicitly (KA-WST-03)",
+                        q.property, q.material_id, alt.property, alt.basis
+                    ),
+                ));
+            }
+            return Err(WastedbRefusal::new(
+                codes::REF_OUTSIDE_VALIDITY,
+                format!(
+                    "no claim found for material {:?} property {:?}",
+                    q.material_id, q.property
+                ),
+            ));
+        };
+
+        // Negative #2 (`ADR-MAT-07`): authority parameter queried as a measurement -> FWASTE-REF-200!
+        if claim.is_authority_parameter() && q.purpose != QueryPurpose::RegulatoryPurpose {
+            return Err(WastedbRefusal::new(
+                codes::REF_AUTHORITY_AS_MEASUREMENT,
+                format!(
+                    "claim {:?} is an authority-parameter-set convention, refused as a physical measurement (ADR-MAT-07)",
+                    claim.claim_id
+                ),
+            ));
+        }
+
+        // Negative #1 (`ADR-MAT-06`): explicit basis check!
+        if claim.basis != q.requested_basis {
+            return Err(WastedbRefusal::new(
+                codes::REF_BASIS_SWAP,
+                format!(
+                    "basis swap on {:?}: claim basis is {:?}, query requested {:?}",
+                    claim.claim_id, claim.basis, q.requested_basis
+                ),
+            ));
+        }
+
+        // Negative #4: missing or mismatched required axis!
+        let claim_axes = claim.axis_map();
+        if q.required_axes.is_empty() {
+            return Err(WastedbRefusal::new(
+                codes::REF_MISSING_BASIS_OR_AXIS,
+                format!(
+                    "query for {:?} omitted required axes (claim requires {:?}; ADR-MAT-06)",
+                    claim.claim_id, claim_axes
+                ),
+            ));
+        }
+        for (k, want_v) in &claim_axes {
+            // Every `*_known`, `volume_state`, or `stp` axis declared on the claim MUST be asserted by the query!
+            if k.ends_with("_known") || k == "volume_state" || k == "stp" {
+                match q.required_axes.get(k) {
+                    Some(got_v) if got_v == want_v => {}
+                    Some(got_v) => {
+                        return Err(WastedbRefusal::new(
+                            codes::REF_OUTSIDE_VALIDITY,
+                            format!(
+                                "axis {k:?} mismatch on {:?}: claim has {want_v:?}, query asked {got_v:?}",
+                                claim.claim_id
+                            ),
+                        ));
+                    }
+                    None => {
+                        return Err(WastedbRefusal::new(
+                            codes::REF_MISSING_BASIS_OR_AXIS,
+                            format!(
+                                "query for {:?} missing required axis {k}={want_v} (ADR-MAT-06)",
+                                claim.claim_id
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Unstated uncertainty -> NoClaim for point use (`FWASTE-REF-202`).
+        if claim.has_unstated_uncertainty() {
+            return Err(WastedbRefusal::new(
+                codes::REF_UNSTATED_UNCERTAINTY,
+                format!(
+                    "claim {:?} has unstated uncertainty; refused as NoClaim for point use",
+                    claim.claim_id
+                ),
+            ));
+        }
+
+        // Collect bound sidecar entries for this claim and verify indispensable sidecar field (`FWASTE-REF-513`).
+        let sidecar_entries: Vec<SidecarEntry> = self
+            .sidecar
+            .entries
+            .iter()
+            .filter(|e| e.claim_id == claim.claim_id)
+            .cloned()
+            .collect();
+        if let Some(req_kind) = &q.indispensable_sidecar_kind
+            && !sidecar_entries.iter().any(|e| &e.kind == req_kind)
+        {
+            return Err(WastedbRefusal::new(
+                codes::REF_BUNDLE_MISMATCH,
+                format!(
+                    "indispensable sidecar field {req_kind:?} missing for claim {:?}; never defaults (ADR-MAT-02)",
+                    claim.claim_id
+                ),
+            ));
+        }
+
+        Ok(QueryAnswer {
+            bundle_digest: self.bundle_digest.clone(),
+            claim: claim.clone(),
+            sidecar_entries,
+        })
+    }
+
+    fn find_swapped_basis_claim(&self, material_id: &str, property: &str) -> Option<&PackClaim> {
+        let swapped = match property {
+            "moisture_content_dry_basis" => "moisture_content_wet_basis",
+            "moisture_content_wet_basis" => "moisture_content_dry_basis",
+            "bmp_per_volatile_solids" => "bmp_per_dry_mass",
+            "bmp_per_dry_mass" => "bmp_per_volatile_solids",
+            _ => return None,
+        };
+        self.claims
+            .values()
+            .find(|c| c.material_id == material_id && c.property == swapped)
+    }
+
+    /// `GATE-MAT-03` MRF paper-removal transformation oracle: removes `paper_capture_fraction` (e.g. `3/5`) of the
+    /// `msw_paper` component from an `input_mass_kg` stream carrying the exact `msw_composition_2018_as_generated`
+    /// simplex (`Other = 2.9%`, exact sum `1.000`, zero renormalization).
+    ///
+    /// Proves:
+    /// - Exact total mass conservation: `recovered_paper_kg + residual_total_kg == input_mass_kg`
+    /// - Exact per-component mass conservation
+    /// - Downstream residual composition closes to exact `1/1` with `msw_other` still present
+    /// - Downstream dry-basis BMP (`m3_CH4/Mg_dry`) changes deterministically when paper is removed!
+    pub fn mrf_remove_paper_oracle(
+        &self,
+        input_mass_kg: i128,
+        paper_capture_fraction: Ratio,
+    ) -> WastedbResult<MrfPaperRemovalResult> {
+        if input_mass_kg <= 0 {
+            return Err(WastedbRefusal::new(
+                codes::REF_OUTSIDE_VALIDITY,
+                "input_mass_kg must be positive",
+            ));
+        }
+        if paper_capture_fraction.is_negative() || paper_capture_fraction > Ratio::ONE {
+            return Err(WastedbRefusal::new(
+                codes::REF_OUTSIDE_VALIDITY,
+                "paper_capture_fraction must lie in [0, 1]",
+            ));
+        }
+        let group = self
+            .sidecar
+            .closure_groups
+            .iter()
+            .find(|g| g.group_id == "msw_composition_2018_as_generated")
+            .ok_or_else(|| {
+                WastedbRefusal::new(
+                    codes::REF_BUNDLE_MISMATCH,
+                    "missing msw_composition_2018_as_generated closure group",
+                )
+            })?;
+
+        let total_in = Ratio::int(input_mass_kg)
+            .map_err(|e| WastedbRefusal::new(codes::REF_COMPOSITION_UNCLOSED, e.to_string()))?;
+        let mut upstream_masses: BTreeMap<String, Ratio> = BTreeMap::new();
+        let mut residual_masses: BTreeMap<String, Ratio> = BTreeMap::new();
+        let mut recovered_paper_kg = Ratio::ZERO;
+
+        for cid in &group.member_claim_ids {
+            let claim = &self.claims[cid];
+            let frac = parse_exact_decimal_ratio(&claim.value)?;
+            let comp_mass = total_in
+                .checked_mul(frac)
+                .map_err(|e| WastedbRefusal::new(codes::REF_COMPOSITION_UNCLOSED, e.to_string()))?;
+            upstream_masses.insert(claim.material_id.clone(), comp_mass);
+            if claim.material_id == "msw_paper" {
+                let removed = comp_mass.checked_mul(paper_capture_fraction).map_err(|e| {
+                    WastedbRefusal::new(codes::REF_COMPOSITION_UNCLOSED, e.to_string())
+                })?;
+                let kept = comp_mass.checked_sub(removed).map_err(|e| {
+                    WastedbRefusal::new(codes::REF_COMPOSITION_UNCLOSED, e.to_string())
+                })?;
+                recovered_paper_kg = removed;
+                residual_masses.insert(claim.material_id.clone(), kept);
+            } else {
+                residual_masses.insert(claim.material_id.clone(), comp_mass);
+            }
+        }
+
+        let mut residual_total_kg = Ratio::ZERO;
+        for m in residual_masses.values() {
+            residual_total_kg = residual_total_kg
+                .checked_add(*m)
+                .map_err(|e| WastedbRefusal::new(codes::REF_COMPOSITION_UNCLOSED, e.to_string()))?;
+        }
+
+        // Exact conservation check.
+        let conserved_sum = recovered_paper_kg
+            .checked_add(residual_total_kg)
+            .map_err(|e| WastedbRefusal::new(codes::REF_COMPOSITION_UNCLOSED, e.to_string()))?;
+        if conserved_sum != total_in {
+            return Err(WastedbRefusal::new(
+                codes::REF_COMPOSITION_UNCLOSED,
+                format!("mass conservation failed: {conserved_sum} != {total_in}"),
+            ));
+        }
+
+        let mut residual_fractions = BTreeMap::new();
+        let mut residual_frac_sum = Ratio::ZERO;
+        for (mat, m) in &residual_masses {
+            let f = m
+                .checked_div(residual_total_kg)
+                .map_err(|e| WastedbRefusal::new(codes::REF_COMPOSITION_UNCLOSED, e.to_string()))?;
+            residual_frac_sum = residual_frac_sum
+                .checked_add(f)
+                .map_err(|e| WastedbRefusal::new(codes::REF_COMPOSITION_UNCLOSED, e.to_string()))?;
+            residual_fractions.insert(mat.clone(), f);
+        }
+        if residual_frac_sum != Ratio::ONE {
+            return Err(WastedbRefusal::new(
+                codes::REF_COMPOSITION_UNCLOSED,
+                format!("residual composition did not close to 1: {residual_frac_sum}"),
+            ));
+        }
+
+        // Compute mass-weighted dry BMP (m3 CH4 / Mg dry) before and after paper removal.
+        let upstream_bmp = self.weighted_dry_bmp(&upstream_masses)?;
+        let residual_bmp = self.weighted_dry_bmp(&residual_masses)?;
+
+        Ok(MrfPaperRemovalResult {
+            input_mass_kg: total_in,
+            recovered_paper_kg,
+            residual_total_kg,
+            upstream_masses,
+            residual_masses,
+            residual_fractions,
+            upstream_dry_bmp_m3_per_mg: upstream_bmp,
+            residual_dry_bmp_m3_per_mg: residual_bmp,
+        })
+    }
+
+    fn weighted_dry_bmp(&self, wet_masses: &BTreeMap<String, Ratio>) -> WastedbResult<f64> {
+        let mut total_dry_kg = 0.0_f64;
+        let mut total_ch4_l = 0.0_f64; // m3/Mg == L/kg
+        for (mat, wet_ratio) in wet_masses {
+            let wet_kg = wet_ratio.num() as f64 / wet_ratio.den() as f64;
+            let moist = self
+                .claims
+                .values()
+                .find(|c| c.material_id == *mat && c.property == "moisture_content_wet_basis")
+                .and_then(|c| c.value.parse::<f64>().ok())
+                .ok_or_else(|| {
+                    WastedbRefusal::new(
+                        codes::REF_OUTSIDE_VALIDITY,
+                        format!("missing moisture_content_wet_basis for {mat}"),
+                    )
+                })?;
+            let bmp = self
+                .claims
+                .values()
+                .find(|c| c.material_id == *mat && c.property == "bmp_per_dry_mass")
+                .and_then(|c| c.value.parse::<f64>().ok())
+                .ok_or_else(|| {
+                    WastedbRefusal::new(
+                        codes::REF_OUTSIDE_VALIDITY,
+                        format!("missing bmp_per_dry_mass for {mat}"),
+                    )
+                })?;
+            let dry_kg = wet_kg * (1.0 - moist);
+            total_dry_kg += dry_kg;
+            total_ch4_l += dry_kg * bmp;
+        }
+        Ok(total_ch4_l / total_dry_kg)
+    }
+}
+
+/// Output of [`WasteMaterialBundle::mrf_remove_paper_oracle`] (`GATE-MAT-03`).
+#[derive(Debug, Clone)]
+pub struct MrfPaperRemovalResult {
+    pub input_mass_kg: Ratio,
+    pub recovered_paper_kg: Ratio,
+    pub residual_total_kg: Ratio,
+    pub upstream_masses: BTreeMap<String, Ratio>,
+    pub residual_masses: BTreeMap<String, Ratio>,
+    pub residual_fractions: BTreeMap<String, Ratio>,
+    pub upstream_dry_bmp_m3_per_mg: f64,
+    pub residual_dry_bmp_m3_per_mg: f64,
+}
+
+/// First oracle (§47.4): Buswell stoichiometry for cellulose `C6H10O5 + H2O -> 3 CH4 + 3 CO2` at STP
+/// (`22.414 L/mol`, molar mass `162.1406 g/mol`) -> `0.4147 L CH4 / g`.
+pub fn buswell_cellulose_ch4_l_per_g() -> f64 {
+    const MOLAR_VOLUME_STP_L: f64 = 22.414;
+    const CELLULOSE_MOLAR_MASS_G: f64 = 162.1406;
+    (3.0 * MOLAR_VOLUME_STP_L) / CELLULOSE_MOLAR_MASS_G
+}
+
+/// First oracle (§47.4): unit conversion `100 m³/Mg = 3,203.69 ft³/st` at stated gas standard conditions.
+/// Exact SI factors: `1 st = 0.90718474 Mg`, `1 m³ = 35.31466672148859 ft³`.
+pub fn gas_yield_m3_per_mg_to_ft3_per_st(m3_per_mg: f64) -> f64 {
+    const FT3_PER_M3: f64 = 1.0 / (0.3048 * 0.3048 * 0.3048);
+    const MG_PER_SHORT_TON: f64 = 0.907_184_74;
+    m3_per_mg * FT3_PER_M3 * MG_PER_SHORT_TON
+}
+
+/// Parse an exact finite decimal string (e.g. `"0.231"`, `"1.000"`, `"29"`) into an exact [`Ratio`].
+pub fn parse_exact_decimal_ratio(s: &str) -> WastedbResult<Ratio> {
+    let t = s.trim();
+    if t.is_empty() {
+        return Err(WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            "empty decimal literal",
+        ));
+    }
+    let (neg, body) = if let Some(rest) = t.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = t.strip_prefix('+') {
+        (false, rest)
+    } else {
+        (false, t)
+    };
+    let (int_part, frac_part) = match body.split_once('.') {
+        Some((a, b)) => (a, b),
+        None => (body, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return Err(WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("invalid decimal {s:?}"),
+        ));
+    }
+    if !int_part.bytes().all(|b| b.is_ascii_digit())
+        || !frac_part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("non-digit in decimal {s:?}"),
+        ));
+    }
+    let digits = format!("{int_part}{frac_part}");
+    let mut num: i128 = digits.parse().map_err(|_| {
+        WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("decimal overflow {s:?}"),
+        )
+    })?;
+    if neg {
+        num = -num;
+    }
+    let den = 10_i128.checked_pow(frac_part.len() as u32).ok_or_else(|| {
+        WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("decimal scale overflow {s:?}"),
+        )
+    })?;
+    Ratio::new(num, den)
+        .map_err(|e| WastedbRefusal::new(codes::REF_PARITY_OR_JSON_MANIFEST, e.to_string()))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    hex_lower(&h.finalize())
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}

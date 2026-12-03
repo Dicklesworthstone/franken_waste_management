@@ -14,6 +14,7 @@
 //! returns a [`Refusal`] (exit 3) with its next action, never a number. Exact values cross the wire as canonical
 //! decimal strings through `fwaste-wire`.
 
+pub mod authz;
 pub mod claim;
 pub mod ids;
 pub mod money;
@@ -22,6 +23,7 @@ pub mod refusal;
 pub mod registry;
 pub mod time;
 pub mod units;
+pub mod wastedb;
 pub mod wording;
 
 pub use ratio::{ArithError, Ratio, Rounding};

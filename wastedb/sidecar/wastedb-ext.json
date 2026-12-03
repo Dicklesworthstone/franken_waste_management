@@ -1,0 +1,150 @@
+{
+  "schema_version": "wastedb-ext-v1",
+  "evaluator_version": "fwaste-wastedb-v1",
+  "closure_groups": [
+    {
+      "group_id": "msw_composition_2018_as_generated",
+      "basis": "as_generated_wet",
+      "other_member_claim_id": "msw2018.other.frac",
+      "allow_renormalization": false,
+      "member_claim_ids": [
+        "msw2018.paper.frac",
+        "msw2018.food.frac",
+        "msw2018.plastics.frac",
+        "msw2018.yard.frac",
+        "msw2018.rlt.frac",
+        "msw2018.metals.frac",
+        "msw2018.wood.frac",
+        "msw2018.glass.frac",
+        "msw2018.other.frac"
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "claim_id": "bd.msw.loose",
+      "kind": "us_source_literal",
+      "payload": { "literal": "225 lb/cy", "note": "EPA Volume-to-Weight 2016 loose MSW prior" }
+    },
+    {
+      "claim_id": "bd.msw.truck",
+      "kind": "us_source_literal",
+      "payload": { "literal": "600 lb/cy", "note": "EPA Volume-to-Weight 2016 packer truck prior" }
+    },
+    {
+      "claim_id": "bd.msw.baled",
+      "kind": "us_source_literal",
+      "payload": { "literal": "1200 lb/cy", "note": "EPA Volume-to-Weight 2016 baled MSW prior" }
+    },
+    {
+      "claim_id": "bd.occ.baled",
+      "kind": "us_source_literal",
+      "payload": { "literal": "1000 lb/cy", "note": "EPA Volume-to-Weight 2016 baled OCC prior" }
+    },
+    {
+      "claim_id": "paper.occ11.prohibitives",
+      "kind": "categorical",
+      "payload": { "grade_spec": "ReMA PS-2024 #11 OCC", "sortable_class": "fiber_occ" }
+    },
+    {
+      "claim_id": "paper.dlk13.prohibitives",
+      "kind": "categorical",
+      "payload": { "grade_spec": "ReMA PS-2024 #13 DLK", "sortable_class": "fiber_dlk" }
+    },
+    {
+      "claim_id": "paper.mixed54.prohibitives",
+      "kind": "categorical",
+      "payload": { "grade_spec": "ReMA PS-2024 #54 Mixed Paper", "sortable_class": "fiber_mixed" }
+    },
+    {
+      "claim_id": "paper.srpn56.prohibitives",
+      "kind": "categorical",
+      "payload": { "grade_spec": "ReMA PS-2024 #56 SRPN", "sortable_class": "fiber_srpn" }
+    },
+    {
+      "claim_id": "paper.sop.prohibitives",
+      "kind": "categorical",
+      "payload": { "grade_spec": "ReMA PS-2024 #37 SOP", "sortable_class": "fiber_sop" }
+    },
+    {
+      "claim_id": "paper.onp.prohibitives",
+      "kind": "categorical",
+      "payload": { "grade_spec": "ReMA PS-2024 ONP", "sortable_class": "fiber_onp" }
+    },
+    {
+      "claim_id": "ferrous.hms1.density",
+      "kind": "categorical",
+      "payload": { "magnetic_class": "ferromagnetic", "grade_spec": "ISRI-200" }
+    },
+    {
+      "claim_id": "ferrous.hms2.density",
+      "kind": "categorical",
+      "payload": { "magnetic_class": "ferromagnetic", "grade_spec": "ISRI-203" }
+    },
+    {
+      "claim_id": "ferrous.ps.density",
+      "kind": "categorical",
+      "payload": { "magnetic_class": "ferromagnetic", "grade_spec": "ISRI-231" }
+    },
+    {
+      "claim_id": "ferrous.bush.density",
+      "kind": "categorical",
+      "payload": { "magnetic_class": "ferromagnetic", "grade_spec": "ISRI-207" }
+    },
+    {
+      "claim_id": "ferrous.bundles.density",
+      "kind": "categorical",
+      "payload": { "magnetic_class": "ferromagnetic", "grade_spec": "ISRI-208" }
+    },
+    {
+      "claim_id": "ferrous.shred.density",
+      "kind": "categorical",
+      "payload": { "magnetic_class": "ferromagnetic", "grade_spec": "ISRI-210" }
+    },
+    {
+      "claim_id": "ferrous.cast.density",
+      "kind": "categorical",
+      "payload": { "magnetic_class": "ferromagnetic", "grade_spec": "ISRI-252" }
+    },
+    {
+      "claim_id": "ferrous.tin.density",
+      "kind": "categorical",
+      "payload": { "magnetic_class": "ferromagnetic", "grade_spec": "ISRI-213" }
+    },
+    {
+      "claim_id": "mkt.occ11.ppi",
+      "kind": "market_index_link",
+      "payload": { "opaque_id": "bls-ppi:WPU091201", "unit_basis": "index_1982_100", "licence_tier": "T-OPEN" }
+    },
+    {
+      "claim_id": "mkt.mixed54.ppi",
+      "kind": "market_index_link",
+      "payload": { "opaque_id": "bls-ppi:WPU0912", "unit_basis": "index_1982_100", "licence_tier": "T-OPEN" }
+    },
+    {
+      "claim_id": "mkt.ferrous.ppi",
+      "kind": "market_index_link",
+      "payload": { "opaque_id": "bls-ppi:WPU1012", "unit_basis": "index_1982_100", "licence_tier": "T-OPEN" }
+    },
+    {
+      "claim_id": "mkt.al.ppi",
+      "kind": "market_index_link",
+      "payload": { "opaque_id": "bls-ppi:WPU102302", "unit_basis": "index_1982_100", "licence_tier": "T-OPEN" }
+    },
+    {
+      "claim_id": "mkt.cu.ppi",
+      "kind": "market_index_link",
+      "payload": { "opaque_id": "bls-ppi:WPU102301", "unit_basis": "index_1982_100", "licence_tier": "T-OPEN" }
+    },
+    {
+      "claim_id": "mkt.collect.ppi",
+      "kind": "market_index_link",
+      "payload": { "opaque_id": "bls-ppi:PCU562111562111", "unit_basis": "index_2002_100", "licence_tier": "T-OPEN" }
+    },
+    {
+      "claim_id": "mkt.landfill.ppi",
+      "kind": "market_index_link",
+      "payload": { "opaque_id": "bls-ppi:PCU562212562212", "unit_basis": "index_2002_100", "licence_tier": "T-OPEN" }
+    }
+  ]
+}

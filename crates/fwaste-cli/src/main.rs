@@ -10,7 +10,20 @@ fn main() -> ExitCode {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    let env = fwaste_cli::run(&argv, TxTime::from_unix_seconds(now));
+    let rt = match fwaste_runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("fwaste: failed to initialize runtime: {e}");
+            return ExitCode::from(8);
+        }
+    };
+    let env = match rt.run_checked(|| fwaste_cli::run(&argv, TxTime::from_unix_seconds(now))) {
+        Ok(env) => env,
+        Err(e) => {
+            eprintln!("fwaste: runtime execution failed: {e}");
+            return ExitCode::from(8);
+        }
+    };
     match env.to_canonical_bytes() {
         Ok(mut bytes) => {
             bytes.push(b'\n');

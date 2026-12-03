@@ -21,9 +21,10 @@ fn this_repository_pins_one_runtime_and_is_not_yet_admitted() {
         .iter()
         .find(|c| c.id == "cx-call-site-reached")
         .unwrap();
-    assert!(
-        !reached.detail.contains("(0 non-test"),
-        "fwaste-runtime has no call site: {reached:?}"
+    assert_eq!(
+        reached.status,
+        Status::Pass,
+        "fwaste-cli must reach fwaste-runtime's non-test Cx call site: {reached:?}"
     );
     for id in [
         "one-durable-event-through-retry",

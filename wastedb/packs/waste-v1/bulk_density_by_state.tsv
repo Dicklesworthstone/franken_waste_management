@@ -1,0 +1,12 @@
+claim_id	material_id	family	property	basis	axis	value	unit	uncertainty_low	uncertainty_high	evidence_class	licence_tier	source_ref
+bd.msw.loose	msw_mixed	bulk_density_by_state	bulk_density_loose	as_received_wet	volume_state=loose;role=prior	133.5	kg/m3	89.0	178.0	Estimated	T-OPEN	EPA-V2W-2016
+bd.msw.cart	msw_mixed	bulk_density_by_state	bulk_density_cart	as_received_wet	volume_state=cart;role=prior	160.2	kg/m3	118.7	207.7	Estimated	T-OPEN	EPA-V2W-2016
+bd.msw.truck	msw_mixed	bulk_density_by_state	bulk_density_in_truck_compacted	as_received_wet	volume_state=in_truck_compacted;role=prior	356.0	kg/m3	267.0	474.6	Estimated	T-OPEN	EPA-V2W-2016
+bd.msw.baled	msw_mixed	bulk_density_by_state	bulk_density_baled	as_received_wet	volume_state=baled;role=prior	712.0	kg/m3	593.3	830.6	Estimated	T-OPEN	EPA-V2W-2016
+bd.occ.loose	occ_11	bulk_density_by_state	bulk_density_loose	as_received_wet	volume_state=loose;role=prior	59.3	kg/m3	44.5	89.0	Estimated	T-OPEN	EPA-V2W-2016
+bd.occ.cart	occ_11	bulk_density_by_state	bulk_density_cart	as_received_wet	volume_state=cart;role=prior	89.0	kg/m3	65.3	118.7	Estimated	T-OPEN	EPA-V2W-2016
+bd.occ.truck	occ_11	bulk_density_by_state	bulk_density_in_truck_compacted	as_received_wet	volume_state=in_truck_compacted;role=prior	237.3	kg/m3	178.0	296.6	Estimated	T-OPEN	EPA-V2W-2016
+bd.occ.baled	occ_11	bulk_density_by_state	bulk_density_baled	as_received_wet	volume_state=baled;role=prior	593.3	kg/m3	474.6	712.0	Estimated	T-OPEN	EPA-V2W-2016
+bd.food.loose	msw_food	bulk_density_by_state	bulk_density_loose	as_received_wet	volume_state=loose;role=prior	534.0	kg/m3	415.3	712.0	Estimated	T-OPEN	EPA-V2W-2016
+bd.yard.loose	msw_yard	bulk_density_by_state	bulk_density_loose	as_received_wet	volume_state=loose;role=prior	237.3	kg/m3	148.3	356.0	Estimated	T-OPEN	EPA-V2W-2016
+bd.al.solid_ref	aluminum_solid	bulk_density_by_state	solid_density_intrinsic	solid_crystal	density_class=solid_intrinsic;false_friend=bulk_or_in_place	2700.0	kg/m3	2695.0	2705.0	Estimated	T-OPEN	NIST-CRC-Al

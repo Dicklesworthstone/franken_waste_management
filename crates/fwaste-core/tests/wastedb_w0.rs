@@ -1,0 +1,477 @@
+//! BD-050 & BD-055 / GATE-MAT-03 tests: W0 genuine matdb TSV packs + `wastedb-ext` sidecar,
+//! deterministic double-build parity, sidecar share <= 40%, ALL 6/6 negatives (basis swap,
+//! authority-as-measured, price in pack, missing axis, JSON manifest, false friend), inseparable
+//! `WasteMaterialBundle` binding (REF-513), exact `1.000` composition closure with `Other = 2.9%`
+//! and no renormalization (REF-105), MRF paper-removal conservation oracle, Buswell & LFG unit
+//! oracles, and proptest conservation over generated MRF capture fractions.
+
+use fwaste_core::ratio::Ratio;
+use fwaste_core::wastedb::{
+    MAX_W0_SIDECAR_SHARE_BPS, QueryPurpose, WastedbQuery, buswell_cellulose_ch4_l_per_g,
+    compile_bundle_once, compile_bundle_twice, gas_yield_m3_per_mg_to_ft3_per_st,
+    parse_exact_decimal_ratio,
+};
+use proptest::prelude::*;
+use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let base = std::env::var_os("CARGO_TARGET_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = base.join(format!("fwaste-wastedb-{tag}-{}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn w0_paths() -> (PathBuf, PathBuf) {
+    let root = repo_root();
+    (
+        root.join("wastedb/packs/waste-v1"),
+        root.join("wastedb/sidecar/wastedb-ext.json"),
+    )
+}
+
+fn log_adr_ver_04(
+    gate: &str,
+    bead: &str,
+    step: &str,
+    exit_code: i32,
+    refusal_codes: &[&str],
+    payload: &str,
+) {
+    let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
+    let digest = format!("sha256:{:x}", Sha256::digest(payload.as_bytes()));
+    let line = serde_json::json!({
+        "log": "ADR-VER-04",
+        "gate": gate,
+        "bead": bead,
+        "run_id": run_id,
+        "step": step,
+        "command": format!("cargo test -p fwaste-core --test wastedb_w0 {step}"),
+        "exit_code": exit_code,
+        "envelope_digest": digest,
+        "duration_ms": 0,
+        "refusal_codes": refusal_codes,
+        "next_actions": [],
+    });
+    println!("{line}");
+}
+
+#[test]
+fn bd_050_w0_packs_compile_digest_equal_twice_and_sidecar_under_40_percent() {
+    let (packs, sidecar) = w0_paths();
+    let bundle =
+        compile_bundle_twice(&packs, &sidecar).expect("W0 packs must compile digest-equal twice");
+
+    assert_eq!(
+        bundle.pack_files.len(),
+        5,
+        "all 5 W0 pack families must be present"
+    );
+    assert!(bundle.bundle_digest.starts_with("sha256:"));
+    assert!(bundle.pack_root_digest.starts_with("sha256:"));
+    assert!(bundle.sidecar_root_digest.starts_with("sha256:"));
+    assert!(
+        bundle.sidecar_share_bps <= MAX_W0_SIDECAR_SHARE_BPS,
+        "sidecar share {} bps exceeds 4000 bps (40%) cap",
+        bundle.sidecar_share_bps
+    );
+
+    // Verify every MSW 2018 member closes to exact 1 with Other = 2.9% (29/1000).
+    let other_claim = bundle
+        .claims
+        .get("msw2018.other.frac")
+        .expect("Other 2.9% present");
+    assert_eq!(
+        parse_exact_decimal_ratio(&other_claim.value).unwrap(),
+        Ratio::new(29, 1000).unwrap()
+    );
+
+    // Positive queries across all W0 families work with bound sidecar entries.
+    let mut axes = BTreeMap::new();
+    axes.insert("volume_state".into(), "loose".into());
+    let ans = bundle
+        .query(&WastedbQuery {
+            material_id: "msw_mixed".into(),
+            property: "bulk_density_loose".into(),
+            requested_basis: "as_received_wet".into(),
+            required_axes: axes,
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: Some("us_source_literal".into()),
+            require_validated: false,
+            bulk_or_in_place_density_query: true,
+        })
+        .expect("bulk_density_loose query with sidecar literal succeeds");
+    assert_eq!(ans.claim.value, "133.5");
+    assert_eq!(ans.sidecar_entries.len(), 1);
+    assert_eq!(ans.sidecar_entries[0].payload["literal"], "225 lb/cy");
+
+    // Market index link returns opaque publisher:series id with zero price.
+    let mut mkt_axes = BTreeMap::new();
+    mkt_axes.insert("publisher".into(), "bls-ppi".into());
+    let mkt = bundle
+        .query(&WastedbQuery {
+            material_id: "aluminum_scrap".into(),
+            property: "market_index_link".into(),
+            requested_basis: "index_opaque".into(),
+            required_axes: mkt_axes,
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: Some("market_index_link".into()),
+            require_validated: false,
+            bulk_or_in_place_density_query: false,
+        })
+        .expect("market_index_link query succeeds");
+    assert_eq!(
+        mkt.sidecar_entries[0].payload["opaque_id"],
+        "bls-ppi:WPU102302"
+    );
+
+    log_adr_ver_04(
+        "BD-050",
+        "BD-050",
+        "compile_w0_twice_and_sidecar_share",
+        0,
+        &[],
+        &bundle.bundle_digest,
+    );
+}
+
+#[test]
+fn bd_050_all_six_negatives_refused_with_exact_codes_and_next_actions() {
+    let (packs, sidecar) = w0_paths();
+    let bundle = compile_bundle_twice(&packs, &sidecar).unwrap();
+
+    // Negative 1: Basis swap (moisture dry vs wet, and BMP per VS vs per dry mass) -> FWASTE-REF-103 (exit 3)
+    let mut axes1 = BTreeMap::new();
+    axes1.insert("moisture_basis_known".into(), "true".into());
+    let e1 = bundle
+        .query(&WastedbQuery {
+            material_id: "msw_paper".into(),
+            property: "moisture_content_dry_basis".into(),
+            requested_basis: "dry_mass".into(),
+            required_axes: axes1,
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: None,
+            require_validated: false,
+            bulk_or_in_place_density_query: false,
+        })
+        .expect_err("moisture basis swap must be refused");
+    assert_eq!(e1.code_str(), "FWASTE-REF-103");
+    assert_eq!(e1.exit().code(), 3);
+
+    // Negative 2: Authority-as-measured -> FWASTE-REF-200 (exit 3, next `fwaste lfg authority --purpose`)
+    let tmp_auth = TempDir::new("neg-auth");
+    let auth_packs = tmp_auth.path().join("packs");
+    fs::create_dir_all(&auth_packs).unwrap();
+    fs::write(
+        auth_packs.join("authority.tsv"),
+        "claim_id\tmaterial_id\tfamily\tproperty\tbasis\taxis\tvalue\tunit\tuncertainty_low\tuncertainty_high\tevidence_class\tlicence_tier\tsource_ref\n\
+         auth.landgem.k\tlandgem_conv\tauthority_parameter_set\tfod_k\tauthority_convention\tauthority_class=caa_nsps;year_basis=Julian365_25\t5.703856e-6\t1/h\t5.703856e-6\t5.703856e-6\tEstimated\tT-OPEN\t40CFR60-WWW\n",
+    )
+    .unwrap();
+    let auth_sidecar = tmp_auth.path().join("sidecar.json");
+    fs::write(
+        &auth_sidecar,
+        r#"{"schema_version":"wastedb-ext-v1","evaluator_version":"fwaste-wastedb-v1","closure_groups":[],"entries":[]}"#,
+    )
+    .unwrap();
+    let auth_bundle = compile_bundle_once(&auth_packs, &auth_sidecar).unwrap();
+    let mut auth_axes = BTreeMap::new();
+    auth_axes.insert("authority_class".into(), "caa_nsps".into());
+    let e2 = auth_bundle
+        .query(&WastedbQuery {
+            material_id: "landgem_conv".into(),
+            property: "fod_k".into(),
+            requested_basis: "authority_convention".into(),
+            required_axes: auth_axes.clone(),
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: None,
+            require_validated: false,
+            bulk_or_in_place_density_query: false,
+        })
+        .expect_err("authority parameter queried as measurement must refuse with REF-200");
+    assert_eq!(e2.code_str(), "FWASTE-REF-200");
+    assert_eq!(e2.exit().code(), 3);
+    assert_eq!(
+        e2.next().argv,
+        vec!["fwaste", "lfg", "authority", "--purpose"]
+    );
+    // Same claim succeeds when explicitly queried with RegulatoryPurpose!
+    auth_bundle
+        .query(&WastedbQuery {
+            material_id: "landgem_conv".into(),
+            property: "fod_k".into(),
+            requested_basis: "authority_convention".into(),
+            required_axes: auth_axes,
+            purpose: QueryPurpose::RegulatoryPurpose,
+            indispensable_sidecar_kind: None,
+            require_validated: false,
+            bulk_or_in_place_density_query: false,
+        })
+        .expect("authority parameter answers RegulatoryPurpose query");
+
+    // Negative 3: Price inside a pack -> FWASTE-REF-203 (exit 3)
+    let tmp_price = TempDir::new("neg-price");
+    let price_packs = tmp_price.path().join("packs");
+    fs::create_dir_all(&price_packs).unwrap();
+    fs::write(
+        price_packs.join("bad_price.tsv"),
+        "claim_id\tmaterial_id\tfamily\tproperty\tbasis\taxis\tvalue\tunit\tuncertainty_low\tuncertainty_high\tevidence_class\tlicence_tier\tsource_ref\n\
+         bad.price\tocc_11\tmarkets\tspot_price\tas_received\tregion=US\t110.0\tUSD/Mg\t90.0\t130.0\tEstimated\tT-OPEN\tBadFixture\n",
+    )
+    .unwrap();
+    let e3 = compile_bundle_once(&price_packs, &auth_sidecar)
+        .expect_err("price in pack must refuse with REF-203");
+    assert_eq!(e3.code_str(), "FWASTE-REF-203");
+    assert_eq!(e3.exit().code(), 3);
+
+    // Negative 4: Missing required axis -> FWASTE-REF-100 (exit 3)
+    let e4 = bundle
+        .query(&WastedbQuery {
+            material_id: "msw_mixed".into(),
+            property: "bulk_density_loose".into(),
+            requested_basis: "as_received_wet".into(),
+            required_axes: BTreeMap::new(),
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: None,
+            require_validated: false,
+            bulk_or_in_place_density_query: true,
+        })
+        .expect_err("missing volume_state axis must refuse with REF-100");
+    assert_eq!(e4.code_str(), "FWASTE-REF-100");
+    assert_eq!(e4.exit().code(), 3);
+
+    // Negative 5: JSON manifest inside packs directory -> FWASTE-REF-205 (exit 8)
+    let tmp_json = TempDir::new("neg-json");
+    let json_packs = tmp_json.path().join("packs");
+    fs::create_dir_all(&json_packs).unwrap();
+    fs::write(json_packs.join("manifest.json"), r#"{"claims":[]}"#).unwrap();
+    let e5 = compile_bundle_once(&json_packs, &auth_sidecar)
+        .expect_err("JSON manifest inside packs must refuse with REF-205");
+    assert_eq!(e5.code_str(), "FWASTE-REF-205");
+    assert_eq!(e5.exit().code(), 8);
+    assert_eq!(e5.next().argv, vec!["fwaste", "wastedb", "parity"]);
+
+    // Negative 6: False friend (Al solid density 2,700 kg/m³ as bulk/in-place) -> FWASTE-REF-212 (exit 3)
+    let mut ff_axes = BTreeMap::new();
+    ff_axes.insert("volume_state".into(), "loose".into());
+    let e6 = bundle
+        .query(&WastedbQuery {
+            material_id: "aluminum_solid".into(),
+            property: "bulk_density_loose".into(),
+            requested_basis: "as_received_wet".into(),
+            required_axes: ff_axes,
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: None,
+            require_validated: false,
+            bulk_or_in_place_density_query: true,
+        })
+        .expect_err(
+            "Al 2700 kg/m3 solid density must be refused for bulk query (G-FALSE-FRIEND-W)",
+        );
+    assert_eq!(e6.code_str(), "FWASTE-REF-212");
+    assert_eq!(e6.exit().code(), 3);
+
+    // Also confirm INV-MAT-2 (`Estimated` ceiling): demanding Validated refuses with FWASTE-REF-201.
+    let mut v_axes = BTreeMap::new();
+    v_axes.insert("volume_state".into(), "loose".into());
+    let ev = bundle
+        .query(&WastedbQuery {
+            material_id: "msw_mixed".into(),
+            property: "bulk_density_loose".into(),
+            requested_basis: "as_received_wet".into(),
+            required_axes: v_axes,
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: None,
+            require_validated: true,
+            bulk_or_in_place_density_query: true,
+        })
+        .expect_err("Estimated ceiling refuses require_validated=true");
+    assert_eq!(ev.code_str(), "FWASTE-REF-201");
+
+    log_adr_ver_04(
+        "BD-050",
+        "BD-050",
+        "six_negatives_passed",
+        0,
+        &[
+            "FWASTE-REF-103",
+            "FWASTE-REF-200",
+            "FWASTE-REF-203",
+            "FWASTE-REF-100",
+            "FWASTE-REF-205",
+            "FWASTE-REF-212",
+        ],
+        "6/6 negatives verified",
+    );
+}
+
+#[test]
+fn bd_055_gate_mat_03_bundle_binding_closure_no_renorm_and_mrf_paper_removal() {
+    let (packs, sidecar) = w0_paths();
+    let bundle = compile_bundle_twice(&packs, &sidecar).unwrap();
+
+    // 1. WasteMaterialBundle binding mismatch -> FWASTE-REF-513 (exit 8, next `fwaste wastedb bundle check`)
+    let e_bind = bundle
+        .verify_binding(
+            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            &bundle.sidecar_root_digest,
+        )
+        .expect_err("mismatched bundle digest must raise REF-513");
+    assert_eq!(e_bind.code_str(), "FWASTE-REF-513");
+    assert_eq!(e_bind.exit().code(), 8);
+    assert_eq!(
+        e_bind.next().argv,
+        vec!["fwaste", "wastedb", "bundle", "check"]
+    );
+
+    // 2. Indispensable sidecar field missing -> FWASTE-REF-513 (never defaults!)
+    let mut axes = BTreeMap::new();
+    axes.insert("volume_state".into(), "cart".into());
+    let e_indisp = bundle
+        .query(&WastedbQuery {
+            material_id: "msw_mixed".into(),
+            property: "bulk_density_cart".into(),
+            requested_basis: "as_received_wet".into(),
+            required_axes: axes,
+            purpose: QueryPurpose::PhysicalMeasurement,
+            indispensable_sidecar_kind: Some("us_source_literal".into()),
+            require_validated: false,
+            bulk_or_in_place_density_query: true,
+        })
+        .expect_err("missing indispensable sidecar field must raise REF-513");
+    assert_eq!(e_indisp.code_str(), "FWASTE-REF-513");
+    assert_eq!(e_indisp.exit().code(), 8);
+
+    // 3. Unclosed composition (rev 1 97.1% omitting Other) refused with FWASTE-REF-105!
+    let tmp_unclosed = TempDir::new("unclosed-971");
+    let u_packs = tmp_unclosed.path().join("packs");
+    fs::create_dir_all(&u_packs).unwrap();
+    fs::copy(
+        packs.join("msw_composition_2018.tsv"),
+        u_packs.join("msw_composition_2018.tsv"),
+    )
+    .unwrap();
+    let u_sidecar = tmp_unclosed.path().join("sidecar.json");
+    fs::write(
+        &u_sidecar,
+        r#"{
+          "schema_version":"wastedb-ext-v1",
+          "evaluator_version":"fwaste-wastedb-v1",
+          "closure_groups":[{
+            "group_id":"bad_971",
+            "basis":"as_generated_wet",
+            "other_member_claim_id":"msw2018.paper.frac",
+            "allow_renormalization":false,
+            "member_claim_ids":[
+              "msw2018.paper.frac","msw2018.food.frac","msw2018.plastics.frac",
+              "msw2018.yard.frac","msw2018.rlt.frac","msw2018.metals.frac",
+              "msw2018.wood.frac","msw2018.glass.frac"
+            ]
+          }],
+          "entries":[]
+        }"#,
+    )
+    .unwrap();
+    let e_unclosed = compile_bundle_once(&u_packs, &u_sidecar)
+        .expect_err("97.1% composition without Other must refuse with REF-105");
+    assert_eq!(e_unclosed.code_str(), "FWASTE-REF-105");
+    assert_eq!(e_unclosed.exit().code(), 3);
+
+    // 4. GATE-MAT-03: MRF removes 60% of paper from 10,000 kg MSW.
+    let mrf = bundle
+        .mrf_remove_paper_oracle(10_000, Ratio::new(3, 5).unwrap())
+        .expect("MRF paper removal succeeds");
+    // 10,000 * 0.231 * 0.6 = 1,386 kg recovered paper; 8,614 kg residual!
+    assert_eq!(mrf.recovered_paper_kg, Ratio::int(1_386).unwrap());
+    assert_eq!(mrf.residual_total_kg, Ratio::int(8_614).unwrap());
+    assert_eq!(
+        mrf.recovered_paper_kg
+            .checked_add(mrf.residual_total_kg)
+            .unwrap(),
+        mrf.input_mass_kg
+    );
+    // Paper share drops from 23.1% to 924 / 8614 (~10.73%), Other stays conserved (290 kg -> 290/8614 ~ 3.37%).
+    assert_eq!(mrf.residual_masses["msw_other"], Ratio::int(290).unwrap());
+    assert_eq!(
+        mrf.residual_fractions["msw_paper"],
+        Ratio::new(924, 8614).unwrap()
+    );
+    assert!(
+        (mrf.residual_dry_bmp_m3_per_mg - mrf.upstream_dry_bmp_m3_per_mg).abs() > 1.0,
+        "removing high-BMP paper must shift downstream dry BMP: upstream={} residual={}",
+        mrf.upstream_dry_bmp_m3_per_mg,
+        mrf.residual_dry_bmp_m3_per_mg
+    );
+
+    // 5. First oracles (§47.4): Buswell cellulose and LFG gas yield unit conversion.
+    let buswell = buswell_cellulose_ch4_l_per_g();
+    assert!(
+        (buswell - 0.4147).abs() < 0.0002,
+        "Buswell cellulose oracle expected ~0.4147 L CH4/g, got {buswell}"
+    );
+    let ft3_st = gas_yield_m3_per_mg_to_ft3_per_st(100.0);
+    assert!(
+        (ft3_st - 3_203.69).abs() < 0.02,
+        "100 m3/Mg expected ~3203.69 ft3/st, got {ft3_st}"
+    );
+
+    log_adr_ver_04(
+        "GATE-MAT-03",
+        "BD-055",
+        "gate_mat_03_closure_and_mrf_conservation",
+        0,
+        &["FWASTE-REF-513", "FWASTE-REF-105"],
+        &bundle.bundle_digest,
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Conservation property: for ANY positive input mass and ANY paper capture fraction in [0, 1],
+    /// MRF paper removal conserves total mass and every non-paper component exactly, and closes
+    /// downstream residual fractions to exact 1/1.
+    #[test]
+    fn prop_mrf_paper_removal_conserves_mass_and_simplex_closure(
+        mass_kg in 100i128..1_000_000i128,
+        capture_pct in 0i128..=100i128,
+    ) {
+        let (packs, sidecar) = w0_paths();
+        let bundle = compile_bundle_once(&packs, &sidecar).unwrap();
+        let cap = Ratio::new(capture_pct, 100).unwrap();
+        let res = bundle.mrf_remove_paper_oracle(mass_kg, cap).unwrap();
+        prop_assert_eq!(res.recovered_paper_kg.checked_add(res.residual_total_kg).unwrap(), res.input_mass_kg);
+        prop_assert_eq!(res.residual_masses["msw_other"], res.upstream_masses["msw_other"]);
+        let mut frac_sum = Ratio::ZERO;
+        for f in res.residual_fractions.values() {
+            frac_sum = frac_sum.checked_add(*f).unwrap();
+        }
+        prop_assert_eq!(frac_sum, Ratio::ONE);
+    }
+}

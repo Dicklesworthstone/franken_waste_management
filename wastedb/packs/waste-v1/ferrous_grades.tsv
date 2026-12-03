@@ -1,0 +1,17 @@
+claim_id	material_id	family	property	basis	axis	value	unit	uncertainty_low	uncertainty_high	evidence_class	licence_tier	source_ref
+ferrous.hms1.density	hms_1	ferrous	bulk_density_loose	as_received_dry	volume_state=loose;grade=ReMA-200	720.0	kg/m3	560.0	960.0	Estimated	T-SPEC	ReMA-ISRI-200-Facts
+ferrous.hms1.cu_max	hms_1	ferrous	residual_copper_max_mass_fraction	dry_mass	limit=max;grade=ReMA-200	0.0040	kg/kg	0.0025	0.0050	Estimated	T-SPEC	ReMA-ISRI-200-Facts
+ferrous.hms2.density	hms_2	ferrous	bulk_density_loose	as_received_dry	volume_state=loose;grade=ReMA-203	640.0	kg/m3	480.0	880.0	Estimated	T-SPEC	ReMA-ISRI-203-Facts
+ferrous.hms2.cu_max	hms_2	ferrous	residual_copper_max_mass_fraction	dry_mass	limit=max;grade=ReMA-203	0.0050	kg/kg	0.0035	0.0065	Estimated	T-SPEC	ReMA-ISRI-203-Facts
+ferrous.ps.density	plate_and_structural	ferrous	bulk_density_loose	as_received_dry	volume_state=loose;grade=ReMA-231	960.0	kg/m3	720.0	1280.0	Estimated	T-SPEC	ReMA-ISRI-231-Facts
+ferrous.ps.cu_max	plate_and_structural	ferrous	residual_copper_max_mass_fraction	dry_mass	limit=max;grade=ReMA-231	0.0020	kg/kg	0.0010	0.0030	Estimated	T-SPEC	ReMA-ISRI-231-Facts
+ferrous.bush.density	busheling	ferrous	bulk_density_loose	as_received_dry	volume_state=loose;grade=ReMA-207	880.0	kg/m3	640.0	1120.0	Estimated	T-SPEC	ReMA-ISRI-207-Facts
+ferrous.bush.cu_max	busheling	ferrous	residual_copper_max_mass_fraction	dry_mass	limit=max;grade=ReMA-207	0.0010	kg/kg	0.0005	0.0015	Estimated	T-SPEC	ReMA-ISRI-207-Facts
+ferrous.bundles.density	bundles_no1	ferrous	bulk_density_baled	as_received_dry	volume_state=baled;grade=ReMA-208	1200.0	kg/m3	1120.0	1600.0	Estimated	T-SPEC	ReMA-ISRI-208-Facts
+ferrous.bundles.cu_max	bundles_no1	ferrous	residual_copper_max_mass_fraction	dry_mass	limit=max;grade=ReMA-208	0.0010	kg/kg	0.0005	0.0015	Estimated	T-SPEC	ReMA-ISRI-208-Facts
+ferrous.shred.density	shredded	ferrous	bulk_density_loose	as_received_dry	volume_state=loose;grade=ReMA-210	1120.0	kg/m3	960.0	1280.0	Estimated	T-SPEC	ReMA-ISRI-210-Facts
+ferrous.shred.cu_max	shredded	ferrous	residual_copper_max_mass_fraction	dry_mass	limit=max;grade=ReMA-210	0.0025	kg/kg	0.0015	0.0035	Estimated	T-SPEC	ReMA-ISRI-210-Facts
+ferrous.cast.density	cast_iron	ferrous	bulk_density_loose	as_received_dry	volume_state=loose;grade=ReMA-252	1100.0	kg/m3	850.0	1400.0	Estimated	T-SPEC	ReMA-ISRI-252-Facts
+ferrous.cast.cu_max	cast_iron	ferrous	residual_copper_max_mass_fraction	dry_mass	limit=max;grade=ReMA-252	0.0030	kg/kg	0.0015	0.0045	Estimated	T-SPEC	ReMA-ISRI-252-Facts
+ferrous.tin.density	tin_cans	ferrous	bulk_density_baled	as_received_dry	volume_state=baled;grade=ReMA-213	1200.0	kg/m3	800.0	1440.0	Estimated	T-SPEC	ReMA-ISRI-213-Facts
+ferrous.tin.cu_max	tin_cans	ferrous	residual_copper_max_mass_fraction	dry_mass	limit=max;grade=ReMA-213	0.0030	kg/kg	0.0015	0.0045	Estimated	T-SPEC	ReMA-ISRI-213-Facts

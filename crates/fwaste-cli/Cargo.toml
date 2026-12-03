@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 fwaste-core = { path = "../fwaste-core" }
 fwaste-ledger = { path = "../fwaste-ledger" }
+fwaste-runtime = { path = "../fwaste-runtime" }
 fwaste-verify = { path = "../fwaste-verify" }
 fwaste-wire = { path = "../fwaste-wire" }
 serde_json.workspace = true

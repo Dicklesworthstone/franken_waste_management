@@ -23,7 +23,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 pub mod admit;
+pub mod lab;
 pub use admit::{AdmitError, Admitted, Attempt, LedgerSession, Retry};
+pub use lab::{LabProtocolReport, check_lab_detects_planted_obligation_leak, run_lab_protocol};
 
 /// How long a timed-out child's process group is watched for after the kill, on Linux.
 pub const REAP_WATCH: Duration = Duration::from_secs(5);
@@ -99,6 +101,19 @@ impl Runtime {
             .build()
             .map_err(|e| RuntimeError::Build(e.to_string()))?;
         Ok(Runtime { executor })
+    }
+
+    /// Run `f` inside the current-thread `asupersync` executor after checking the ambient `Cx` checkpoint
+    /// (`ADR-SUB-03`: a normal `fwaste` command reaches a non-test `asupersync::Cx` call site while kernels
+    /// never see a `Cx`, `ADR-SUB-04`).
+    pub fn run_checked<T>(&self, f: impl FnOnce() -> T) -> Result<T, RuntimeError> {
+        self.executor.block_on(async {
+            let cx = Cx::current()
+                .ok_or_else(|| RuntimeError::Build("no ambient Cx in block_on".into()))?;
+            cx.checkpoint()
+                .map_err(|e| RuntimeError::Build(format!("ambient Cx cancelled: {e:?}")))?;
+            Ok(f())
+        })
     }
 
     /// Run `spec` to its end or its deadline, whichever comes first.

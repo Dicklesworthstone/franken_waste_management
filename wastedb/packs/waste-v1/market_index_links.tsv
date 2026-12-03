@@ -1,0 +1,8 @@
+claim_id	material_id	family	property	basis	axis	value	unit	uncertainty_low	uncertainty_high	evidence_class	licence_tier	source_ref
+mkt.occ11.ppi	occ_11	markets	market_index_link	index_opaque	publisher=bls-ppi;series=WPU091201	0	index_link	0	0	Estimated	T-OPEN	BLS-PPI-WPU091201
+mkt.mixed54.ppi	mixed_54	markets	market_index_link	index_opaque	publisher=bls-ppi;series=WPU0912	0	index_link	0	0	Estimated	T-OPEN	BLS-PPI-WPU0912
+mkt.ferrous.ppi	hms_1	markets	market_index_link	index_opaque	publisher=bls-ppi;series=WPU1012	0	index_link	0	0	Estimated	T-OPEN	BLS-PPI-WPU1012
+mkt.al.ppi	aluminum_scrap	markets	market_index_link	index_opaque	publisher=bls-ppi;series=WPU102302	0	index_link	0	0	Estimated	T-OPEN	BLS-PPI-WPU102302
+mkt.cu.ppi	copper_scrap	markets	market_index_link	index_opaque	publisher=bls-ppi;series=WPU102301	0	index_link	0	0	Estimated	T-OPEN	BLS-PPI-WPU102301
+mkt.collect.ppi	solid_waste_collection	markets	market_index_link	index_opaque	publisher=bls-ppi;series=PCU562111562111	0	index_link	0	0	Estimated	T-OPEN	BLS-PPI-PCU562111562111
+mkt.landfill.ppi	solid_waste_landfill	markets	market_index_link	index_opaque	publisher=bls-ppi;series=PCU562212562212	0	index_link	0	0	Estimated	T-OPEN	BLS-PPI-PCU562212562212

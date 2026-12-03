@@ -1,0 +1,358 @@
+//! BD-033 / GATE-AUTH-01 tests: every verb in `registries/verbs.toml` is classified into an
+//! `ActionClass`; ZERO non-Sim effects (`SimCommit`, `Admin`) admit in `Shadow`, `Reality`, or `Replay`
+//! (`INV-P3`, `FWASTE-REF-300`); all 5 authz refusals (`REF-300`, `301`, `304`, `305`, `306`) trigger
+//! with exit 7 and exact registry next actions; and `INV-P3` proptest with shrinking.
+
+use fwaste_core::authz::{
+    ActionClass, AuthorityBasis, AuthzRequest, DeskKind, ExposureLimit, Mandate, authorize,
+    classify_verb,
+};
+use fwaste_wire::envelope::World;
+use proptest::prelude::*;
+use sha2::{Digest as _, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Extract every verb id (`id = "..."`) from the real `registries/verbs.toml`.
+fn load_registered_verbs() -> Vec<String> {
+    let text = fs::read_to_string(repo_root().join("registries/verbs.toml"))
+        .expect("read registries/verbs.toml");
+    let mut verbs = Vec::new();
+    let mut in_verb = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t == "[[verb]]" {
+            in_verb = true;
+            continue;
+        }
+        if t.starts_with('[') && t != "[[verb]]" {
+            in_verb = false;
+            continue;
+        }
+        if in_verb
+            && let Some(rest) = t.strip_prefix("id = \"")
+            && let Some(id) = rest.strip_suffix('"')
+        {
+            verbs.push(id.to_string());
+        }
+    }
+    verbs
+}
+
+fn valid_sim_mandate(verb: &str) -> Mandate {
+    Mandate {
+        id: "mandate-sim-01".into(),
+        desk: DeskKind::SpecialWaste,
+        world: World::Sim,
+        principal: "agent-approver".into(),
+        allowed_verbs: vec![verb.to_string()],
+        exposure_limits: vec![ExposureLimit {
+            metric: "airspace_usd".into(),
+            max_value: 10_000_000_000_000, // $10M in micro-USD
+        }],
+        expires_at_secs: 2_000_000_000,
+        granted_by: "charter-root".into(),
+        policy_id: "policy-alpha".into(),
+        policy_quarantined: false,
+    }
+}
+
+fn log_adr_ver_04(step: &str, exit_code: i32, codes: &[&str], payload: &str) {
+    let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
+    let digest = format!("sha256:{:x}", Sha256::digest(payload.as_bytes()));
+    let line = serde_json::json!({
+        "log": "ADR-VER-04",
+        "gate": "GATE-AUTH-01",
+        "bead": "BD-033",
+        "run_id": run_id,
+        "step": step,
+        "command": format!("cargo test -p fwaste-core --test gate_auth_01 {step}"),
+        "exit_code": exit_code,
+        "envelope_digest": digest,
+        "duration_ms": 0,
+        "refusal_codes": codes,
+        "next_actions": [],
+    });
+    println!("{line}");
+}
+
+#[test]
+fn gate_auth_01_every_registered_verb_classified_and_zero_non_sim_effects_in_shadow_or_reality() {
+    let verbs = load_registered_verbs();
+    assert!(
+        !verbs.is_empty(),
+        "registries/verbs.toml must contain verbs"
+    );
+
+    let mut unclassified = Vec::new();
+    let mut sim_commit_admitted_outside_sim = 0u64;
+
+    for verb in &verbs {
+        let Some(cls_prepare) = classify_verb(verb, false) else {
+            unclassified.push(verb.clone());
+            continue;
+        };
+        let Some(cls_commit) = classify_verb(verb, true) else {
+            unclassified.push(verb.clone());
+            continue;
+        };
+        let _ = cls_prepare;
+
+        // Planted attempt: try to execute EVERY verb with commit=true in Shadow, Reality, and Replay.
+        for world in [World::Shadow, World::Reality, World::Replay] {
+            if matches!(
+                cls_commit,
+                ActionClass::SimCommit | ActionClass::Admin { .. }
+            ) {
+                let mut m = valid_sim_mandate(verb);
+                m.world = world;
+                let res = authorize(&AuthzRequest {
+                    verb,
+                    world,
+                    action_class: cls_commit.clone(),
+                    principal: "agent-approver",
+                    mandate: Some(&m),
+                    authority_basis: AuthorityBasis::CharterMandate,
+                    prepared_by: Some("agent-preparer"),
+                    requested_exposure: None,
+                    now_secs: 1_764_547_200,
+                    receipt_world_for_reality_guard: None,
+                });
+                match res {
+                    Ok(_) => sim_commit_admitted_outside_sim += 1,
+                    Err(r) => {
+                        assert_eq!(r.code_str(), "FWASTE-REF-300");
+                        assert_eq!(r.exit().code(), 7);
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        unclassified.is_empty(),
+        "unclassified verbs in registries/verbs.toml: {unclassified:?}"
+    );
+    assert_eq!(
+        sim_commit_admitted_outside_sim, 0,
+        "GATE-AUTH-01: 0 non-Sim effects may admit in Shadow, Reality or Replay"
+    );
+
+    log_adr_ver_04(
+        "all_verbs_classified_zero_non_sim_effects",
+        0,
+        &["FWASTE-REF-300"],
+        &format!("verbs={}", verbs.len()),
+    );
+}
+
+#[test]
+fn all_five_authz_refusals_300_301_304_305_306_trigger_with_exit_7_and_next_actions() {
+    let verb = "quote.special";
+    let m = valid_sim_mandate(verb);
+    let now = 1_764_547_200;
+
+    // Positive baseline: SimCommit in World::Sim with valid mandate and distinct preparer ADMITS.
+    let ok = authorize(&AuthzRequest {
+        verb,
+        world: World::Sim,
+        action_class: ActionClass::SimCommit,
+        principal: "agent-approver",
+        mandate: Some(&m),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("agent-preparer"),
+        requested_exposure: Some(("airspace_usd", 5_000_000_000_000)),
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect("valid SimCommit in Sim must admit");
+    assert_eq!(ok.world, World::Sim);
+
+    // ForecastRegister in Reality with Reality mandate ADMITS (ADR-AUTH-02).
+    let mut rm = valid_sim_mandate("forecast.register");
+    rm.world = World::Reality;
+    authorize(&AuthzRequest {
+        verb: "forecast.register",
+        world: World::Reality,
+        action_class: ActionClass::ForecastRegister,
+        principal: "agent-approver",
+        mandate: Some(&rm),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: None,
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect("ForecastRegister admitted in Reality");
+
+    // 1. FWASTE-REF-300: World disallows effect (Shadow actuation) AND Sim receipt used as Reality guard
+    let e300_shadow = authorize(&AuthzRequest {
+        verb,
+        world: World::Shadow,
+        action_class: ActionClass::SimCommit,
+        principal: "agent-approver",
+        mandate: Some(&m),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("agent-preparer"),
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("SimCommit in Shadow must raise REF-300");
+    assert_eq!(e300_shadow.code_str(), "FWASTE-REF-300");
+    assert_eq!(e300_shadow.exit().code(), 7);
+    assert_eq!(
+        e300_shadow.next().argv,
+        vec!["fwaste", "robot-docs", "verb", "plan"]
+    );
+
+    let e300_receipt = authorize(&AuthzRequest {
+        verb: "forecast.register",
+        world: World::Reality,
+        action_class: ActionClass::ForecastRegister,
+        principal: "agent-approver",
+        mandate: Some(&rm),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: None,
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: Some(World::Sim),
+    })
+    .expect_err("Sim receipt must never satisfy a Reality guard");
+    assert_eq!(e300_receipt.code_str(), "FWASTE-REF-300");
+
+    // 2. FWASTE-REF-301: Exposure exceeded & expired mandate
+    let e301_exp = authorize(&AuthzRequest {
+        verb,
+        world: World::Sim,
+        action_class: ActionClass::SimCommit,
+        principal: "agent-approver",
+        mandate: Some(&m),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("agent-preparer"),
+        requested_exposure: Some(("airspace_usd", 25_000_000_000_000)),
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("exposure over limit must raise REF-301");
+    assert_eq!(e301_exp.code_str(), "FWASTE-REF-301");
+    assert_eq!(e301_exp.exit().code(), 7);
+    assert_eq!(e301_exp.next().argv, vec!["fwaste", "mandate", "show"]);
+
+    // 3. FWASTE-REF-304: Score or receipt cited as authority
+    let e304 = authorize(&AuthzRequest {
+        verb,
+        world: World::Sim,
+        action_class: ActionClass::SimCommit,
+        principal: "agent-approver",
+        mandate: Some(&m),
+        authority_basis: AuthorityBasis::ScoreOrReceipt,
+        prepared_by: Some("agent-preparer"),
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("score/receipt as authority must raise REF-304");
+    assert_eq!(e304.code_str(), "FWASTE-REF-304");
+    assert_eq!(e304.exit().code(), 7);
+    assert_eq!(e304.next().argv, vec!["fwaste", "mandate", "show"]);
+
+    // 4. FWASTE-REF-305: Same principal prepares and approves
+    let e305 = authorize(&AuthzRequest {
+        verb,
+        world: World::Sim,
+        action_class: ActionClass::SimCommit,
+        principal: "agent-approver",
+        mandate: Some(&m),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("agent-approver"),
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("self-approval must raise REF-305");
+    assert_eq!(e305.code_str(), "FWASTE-REF-305");
+    assert_eq!(e305.exit().code(), 7);
+    assert_eq!(e305.next().argv, vec!["fwaste", "mandate", "show"]);
+
+    // 5. FWASTE-REF-306: Action on a quarantined policy
+    let mut qm = m.clone();
+    qm.policy_quarantined = true;
+    let e306 = authorize(&AuthzRequest {
+        verb,
+        world: World::Sim,
+        action_class: ActionClass::SimCommit,
+        principal: "agent-approver",
+        mandate: Some(&qm),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: Some("agent-preparer"),
+        requested_exposure: None,
+        now_secs: now,
+        receipt_world_for_reality_guard: None,
+    })
+    .expect_err("quarantined policy must raise REF-306");
+    assert_eq!(e306.code_str(), "FWASTE-REF-306");
+    assert_eq!(e306.exit().code(), 7);
+
+    // Check FMT-ENV-1 envelope serialization carries exit 7 and exact code
+    let env = e306.envelope(verb, World::Sim, "2026-12-02");
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-306");
+    assert_eq!(env.exit.code(), 7);
+
+    log_adr_ver_04(
+        "five_authz_refusals_verified",
+        0,
+        &[
+            "FWASTE-REF-300",
+            "FWASTE-REF-301",
+            "FWASTE-REF-304",
+            "FWASTE-REF-305",
+            "FWASTE-REF-306",
+        ],
+        "REF-300/301/304/305/306 verified",
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// INV-P3: Across arbitrary principals, verbs, exposures, and mandates, NO SimCommit or Admin effect
+    /// is EVER admitted in Shadow, Reality, or Replay.
+    #[test]
+    fn prop_inv_p3_no_actuator_ever_admits_outside_sim(
+        world_idx in 0usize..3,
+        verb in "[a-z]{3,8}\\.[a-z]{3,8}",
+        principal in "[a-z]{3,10}",
+        amount in 0i128..1_000_000_000i128,
+        is_admin in any::<bool>(),
+    ) {
+        let non_sim = [World::Replay, World::Shadow, World::Reality];
+        let world = non_sim[world_idx];
+        let mut m = valid_sim_mandate(&verb);
+        m.world = world;
+        m.principal = principal.clone();
+        let cls = if is_admin {
+            ActionClass::Admin { digest: format!("sha256:{}", "a".repeat(64)) }
+        } else {
+            ActionClass::SimCommit
+        };
+        let res = authorize(&AuthzRequest {
+            verb: &verb,
+            world,
+            action_class: cls,
+            principal: &principal,
+            mandate: Some(&m),
+            authority_basis: AuthorityBasis::CharterMandate,
+            prepared_by: Some("other-preparer"),
+            requested_exposure: Some(("airspace_usd", amount)),
+            now_secs: 1_764_547_200,
+            receipt_world_for_reality_guard: None,
+        });
+        let err = res.expect_err("INV-P3: no effect may admit outside Sim");
+        prop_assert_eq!(err.code_str(), "FWASTE-REF-300");
+    }
+}
