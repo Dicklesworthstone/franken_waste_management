@@ -12,15 +12,19 @@
 //! its floor and ceiling at 10⁻¹² of the target unit, so no value is rounded into place. A change of mass basis is
 //! FWASTE-REF-103, and a mass ↔ volume conversion without a density is FWASTE-REF-906.
 
+use crate::wastedb_cmd;
 use fwaste_core::CoreError;
 use fwaste_core::claim::{
     Estimation, EvidenceClass, IntervalKind, KnowledgeStatus, Representation,
 };
-use fwaste_core::ids::RefId;
+use fwaste_core::ids::{RefId, RuleId};
 use fwaste_core::ratio::{Ratio, Rounding, pow10};
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::units::{
     self, CoverInclusion, MassBasis, MassUnit, SourceQuantity, VolumeState, VolumeUnit,
+};
+use fwaste_core::wastedb::{
+    PackClaim, WastedbRefusal, codes as wastedb_codes, parse_exact_decimal_ratio,
 };
 use fwaste_wire::exact::{Decimal, Exact};
 use serde_json::{Value, json};
@@ -254,6 +258,332 @@ pub fn represent(r: Ratio, unit: &str, basis: &str) -> Result<Representation, Co
     })
 }
 
+/// Error returned by [`convert_with_wastedb`]: either a core/unit refusal or usage error, or a typed `wastedb`
+/// refusal (such as `FWASTE-REF-212` `G-FALSE-FRIEND-W` for solid intrinsic density).
+#[derive(Debug)]
+pub enum ConvertError {
+    Core(CoreError),
+    Wastedb(WastedbRefusal),
+}
+
+impl From<CoreError> for ConvertError {
+    fn from(e: CoreError) -> Self {
+        ConvertError::Core(e)
+    }
+}
+
+impl From<Refusal> for ConvertError {
+    fn from(e: Refusal) -> Self {
+        ConvertError::Core(e.into())
+    }
+}
+
+impl From<fwaste_core::ArithError> for ConvertError {
+    fn from(e: fwaste_core::ArithError) -> Self {
+        ConvertError::Core(e.into())
+    }
+}
+
+impl From<fwaste_wire::WireError> for ConvertError {
+    fn from(e: fwaste_wire::WireError) -> Self {
+        ConvertError::Core(e.into())
+    }
+}
+
+impl From<WastedbRefusal> for ConvertError {
+    fn from(e: WastedbRefusal) -> Self {
+        ConvertError::Wastedb(e)
+    }
+}
+
+fn wastedb_volume_state(claim: &PackClaim) -> Option<VolumeState> {
+    let axes = claim.axis_map();
+    let raw = axes.get("volume_state")?.as_str();
+    match raw {
+        "in_truck_compacted" => Some(VolumeState::CompactedInTruck),
+        other => STATES.iter().find(|(n, _)| *n == other).map(|(_, st)| *st),
+    }
+}
+
+fn wastedb_mass_basis(claim: &PackClaim) -> Option<MassBasis> {
+    match claim.basis.as_str() {
+        "as_received_wet" | "as_received" => Some(MassBasis::AsReceived),
+        "dry" | "dry_basis" => Some(MassBasis::Dry),
+        "volatile_solids" => Some(MassBasis::VolatileSolids),
+        "doc" => Some(MassBasis::Doc),
+        "carbon" => Some(MassBasis::Carbon),
+        _ => None,
+    }
+}
+
+fn sanitize_ref_id(prefix: &str, raw: &str) -> Result<RefId, CoreError> {
+    let mut s = String::with_capacity(prefix.len() + raw.len());
+    s.push_str(prefix);
+    for ch in raw.chars() {
+        let low = ch.to_ascii_lowercase();
+        if low.is_ascii_lowercase() || low.is_ascii_digit() || matches!(low, '.' | '_' | ':' | '-')
+        {
+            s.push(low);
+        } else {
+            s.push('_');
+        }
+    }
+    s.truncate(128);
+    RefId::new(&s)
+}
+
+fn convert_via_wastedb_density(
+    from: &Quantity,
+    to: (Unit, Option<Qualifier>),
+    claim_id: &str,
+) -> Result<Value, ConvertError> {
+    let (to_unit, to_q) = to;
+    let explicit_wastedb = std::env::var_os("FWASTE_WASTEDB_ROOT").is_some();
+    let bundle = match wastedb_cmd::load_bundle() {
+        Ok(b) => b,
+        Err(refusal) => {
+            if explicit_wastedb {
+                return Err(refusal.into());
+            }
+            return Err(invalid(format!(
+                "density claim {claim_id:?} could not be resolved (no W0 wastedb bundle loaded and this build has \
+                 no claim store to read it from, BD-013); a mass ↔ volume conversion needs a wastedb density claim \
+                 or a claim store"
+            ))
+            .into());
+        }
+    };
+    let Some(claim) = bundle.claims.get(claim_id) else {
+        return Err(invalid(format!(
+            "density claim {claim_id:?} is not in the W0 wastedb bundle, and this build has no claim store to read \
+             it from (BD-013); pass a wastedb density claim (e.g. bd.msw.loose) or wait for a claim store"
+        ))
+        .into());
+    };
+
+    // Guard G-FALSE-FRIEND-W (`FWASTE-REF-212`): solid intrinsic density must NEVER be used as bulk/in-place density.
+    if claim.is_solid_false_friend() {
+        return Err(WastedbRefusal::new(
+            wastedb_codes::REF_FALSE_FRIEND,
+            format!(
+                "false friend: density claim {:?} ({}) carries solid intrinsic density ({} {}), refused for bulk or \
+                 in-place mass ↔ volume conversion (G-FALSE-FRIEND-W)",
+                claim.claim_id, claim.material_id, claim.value, claim.unit
+            ),
+        )
+        .into());
+    }
+
+    if claim.unit != "kg/m3" {
+        return Err(invalid(format!(
+            "wastedb claim {:?} has unit {:?} (property {:?}), not density kg/m3",
+            claim.claim_id, claim.unit, claim.property
+        ))
+        .into());
+    }
+
+    let Some(claim_state) = wastedb_volume_state(claim) else {
+        return Err(Refusal::new(
+            RefCode::Ref141,
+            format!(
+                "density claim {:?} names no VolumeState in its axis ({:?})",
+                claim.claim_id, claim.axis
+            ),
+        )
+        .into());
+    };
+    let claim_mass_basis = wastedb_mass_basis(claim);
+    let rho_kg_per_m3 = parse_exact_decimal_ratio(&claim.value)?;
+    if rho_kg_per_m3.is_negative() || rho_kg_per_m3 == Ratio::ZERO {
+        return Err(invalid(format!(
+            "density claim {:?} has non-positive value {:?}",
+            claim.claim_id, claim.value
+        ))
+        .into());
+    }
+
+    let kg_in_ug = Ratio::int(MassUnit::Kg.ug_per_unit())?;
+    let m3_in_cm3 = VolumeUnit::M3.cm3_per_unit();
+
+    let (value, measurand, qualifier) = match (from.unit, to_unit) {
+        (Unit::Mass(f_m), Unit::Volume(t_v)) => {
+            if let (Some(Qualifier::Mass(from_mb)), Some(claim_mb)) =
+                (from.qualifier, claim_mass_basis)
+                && from_mb != claim_mb
+            {
+                return Err(Refusal::new(
+                    RefCode::Ref103,
+                    format!(
+                        "{} mass cannot convert through density claim {:?} on {} basis",
+                        from_mb.as_str(),
+                        claim.claim_id,
+                        claim_mb.as_str()
+                    ),
+                )
+                .into());
+            }
+            let Some(Qualifier::State(target_state)) = to_q else {
+                let sym = Unit::Volume(t_v).symbol();
+                return Err(Refusal::new(
+                    RefCode::Ref101,
+                    format!(
+                        "target volume {sym} has no VolumeState; write it as `{sym} {}` to match density claim {:?}",
+                        state_name(claim_state),
+                        claim.claim_id
+                    ),
+                )
+                .into());
+            };
+            if target_state != claim_state {
+                return Err(Refusal::new(
+                    RefCode::Ref101,
+                    format!(
+                        "density claim {:?} is at {} state, cannot convert to {} volume",
+                        claim.claim_id,
+                        state_name(claim_state),
+                        state_name(target_state)
+                    ),
+                )
+                .into());
+            }
+            let mass_kg = SourceQuantity::new(from.literal, f_m)
+                .exact_ug()?
+                .checked_div(kg_in_ug)?;
+            let vol_m3 = mass_kg.checked_div(rho_kg_per_m3)?;
+            let vol_target = vol_m3
+                .checked_mul(m3_in_cm3)?
+                .checked_div(t_v.cm3_per_unit())?;
+            (vol_target, "volume", Some(Qualifier::State(target_state)))
+        }
+        (Unit::Volume(f_v), Unit::Mass(t_m)) => {
+            let Some(Qualifier::State(source_state)) = from.qualifier else {
+                let sym = Unit::Volume(f_v).symbol();
+                return Err(Refusal::new(
+                    RefCode::Ref101,
+                    format!(
+                        "volume {} {sym} has no VolumeState; write it as `{} {sym} {}`",
+                        from.literal,
+                        from.literal,
+                        state_name(claim_state)
+                    ),
+                )
+                .into());
+            };
+            if source_state != claim_state {
+                return Err(Refusal::new(
+                    RefCode::Ref101,
+                    format!(
+                        "{} volume cannot convert through density claim {:?} at {} state",
+                        state_name(source_state),
+                        claim.claim_id,
+                        state_name(claim_state)
+                    ),
+                )
+                .into());
+            }
+            if let (Some(Qualifier::Mass(target_mb)), Some(claim_mb)) = (to_q, claim_mass_basis)
+                && target_mb != claim_mb
+            {
+                return Err(Refusal::new(
+                    RefCode::Ref103,
+                    format!(
+                        "density claim {:?} on {} basis cannot produce {} mass",
+                        claim.claim_id,
+                        claim_mb.as_str(),
+                        target_mb.as_str()
+                    ),
+                )
+                .into());
+            }
+            let vol_m3 = Ratio::from_decimal(from.literal)?
+                .checked_mul(f_v.cm3_per_unit())?
+                .checked_div(m3_in_cm3)?;
+            let mass_kg = vol_m3.checked_mul(rho_kg_per_m3)?;
+            let mass_target = mass_kg
+                .checked_mul(kg_in_ug)?
+                .checked_div(Ratio::int(t_m.ug_per_unit())?)?;
+            (
+                mass_target,
+                "mass",
+                to_q.or_else(|| claim_mass_basis.map(Qualifier::Mass)),
+            )
+        }
+        _ => unreachable!("convert_via_wastedb_density only handles cross-dimension conversions"),
+    };
+
+    let basis = qualifier_name(qualifier);
+    let representation = represent(value, to_unit.symbol(), basis)?;
+    let source = Exact::new(
+        from.literal,
+        Decimal::new(1, from.literal.scale())?,
+        from.unit.symbol(),
+        qualifier_name(from.qualifier),
+    )?;
+    let basis_key = if measurand == "mass" {
+        "mass_basis"
+    } else {
+        "state"
+    };
+    let mut basis_vector = serde_json::Map::new();
+    basis_vector.insert("unit".into(), json!(to_unit.symbol()));
+    basis_vector.insert(basis_key.into(), json!(basis));
+    // INV-MAT-2: wastedb densities are Estimated priors, never Measured or Validated.
+    let evidence = EvidenceClass::Transferred {
+        from: sanitize_ref_id("wastedb:", &claim.claim_id)?,
+        rule: RuleId::new("wastedb.density.prior")?,
+    };
+    let knowledge = KnowledgeStatus::observed(Estimation::Estimated);
+    Ok(json!({
+        "kind": "value",
+        "measurand": measurand,
+        "representation": representation,
+        "from": source,
+        "basis": basis_vector,
+        "evidence": evidence,
+        "knowledge": knowledge,
+        "identity": format!(
+            "exact rational conversion through wastedb prior {} ({} {} at {} state, basis {}; INV-MAT-2 Estimated ceiling)",
+            claim.claim_id,
+            claim.value,
+            claim.unit,
+            state_name(claim_state),
+            claim.basis
+        ),
+        "density_claim": {
+            "claim_id": claim.claim_id,
+            "material_id": claim.material_id,
+            "property": claim.property,
+            "value": claim.value,
+            "unit": claim.unit,
+            "basis": claim.basis,
+            "state": state_name(claim_state),
+            "uncertainty_low": claim.uncertainty_low,
+            "uncertainty_high": claim.uncertainty_high,
+            "evidence_class": claim.evidence_class,
+            "licence_tier": claim.licence_tier,
+            "source_ref": claim.source_ref,
+            "bundle_digest": bundle.bundle_digest,
+        },
+    }))
+}
+
+/// Convert `from` into the basis `to`, resolving `--density <claim>` against the W0 `wastedb` bundle when present
+/// and enforcing `G-FALSE-FRIEND-W` (`FWASTE-REF-212`), `VolumeState` (`FWASTE-REF-101`), `MassBasis`
+/// (`FWASTE-REF-103`), and `INV-MAT-2` (`Estimated` ceiling).
+pub fn convert_with_wastedb(
+    from: &Quantity,
+    to: (Unit, Option<Qualifier>),
+    density: Option<&str>,
+) -> Result<Value, ConvertError> {
+    match (from.unit, to.0, density) {
+        (Unit::Mass(_), Unit::Volume(_), Some(claim_id))
+        | (Unit::Volume(_), Unit::Mass(_), Some(claim_id)) => {
+            convert_via_wastedb_density(from, to, claim_id)
+        }
+        _ => convert(from, to, density).map_err(ConvertError::Core),
+    }
+}
+
 /// Convert `from` into the basis `to`. The result is a `value` claim: the exact conversion of a stated operand.
 pub fn convert(
     from: &Quantity,
@@ -412,13 +742,15 @@ pub fn docs() -> Value {
             {"code": "FWASTE-REF-100", "rule": "a bare ton is refused: write st (short ton) or t (tonne)"},
             {"code": "FWASTE-REF-101", "rule": "a volume names its state, and converts only within it"},
             {"code": "FWASTE-REF-103", "rule": "a change of mass basis (as_received to dry) is not a unit conversion"},
-            {"code": "FWASTE-REF-906", "rule": "mass and volume convert only through a density claim at a named state"},
+            {"code": "FWASTE-REF-212", "rule": "solid intrinsic crystal density (e.g. bd.al.solid_ref) is refused for bulk/in-place conversion (G-FALSE-FRIEND-W)"},
+            {"code": "FWASTE-REF-906", "rule": "mass and volume convert only through a density claim at a named state (e.g. --density bd.msw.loose)"},
         ],
         "results": "exact: a point when the value terminates within 10^-12 of the target unit, else a certified enclosure one quantum wide",
         "examples": [
             ["fwaste", "units", "convert", "--from", "12.5 st", "--to", "t"],
             ["fwaste", "units", "convert", "--from", "1000 kg dry", "--to", "lb"],
             ["fwaste", "units", "convert", "--from", "40 cy loose", "--to", "m3"],
+            ["fwaste", "units", "convert", "--from", "133.5 kg", "--to", "m3 loose", "--density", "bd.msw.loose"],
         ],
     })
 }

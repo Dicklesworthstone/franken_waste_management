@@ -13,10 +13,11 @@
 
 use fwaste_core::ratio::Ratio;
 use fwaste_core::wastedb::{
-    MAX_W0_SIDECAR_SHARE_BPS, WasteMaterialBundle, WastedbRefusal, compile_bundle_once,
-    compile_bundle_twice,
+    BUNDLE_FORMAT_TAG, MAX_W0_SIDECAR_SHARE_BPS, WasteMaterialBundle, WastedbRefusal, codes,
+    compile_bundle_once, compile_bundle_twice, parse_exact_decimal_ratio,
 };
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -25,7 +26,7 @@ use std::path::PathBuf;
 /// 2. Walk `cwd` and its ancestors for `wastedb/packs/waste-v1` + `wastedb/sidecar/wastedb-ext.json`
 ///    (so `fwaste wastedb …` works from any subdirectory of a checkout, just like `git` or `cargo`);
 /// 3. Fallback to `./wastedb/…` so missing packs cleanly raise `FWASTE-REF-205`.
-fn wastedb_paths() -> (PathBuf, PathBuf) {
+pub fn wastedb_paths() -> (PathBuf, PathBuf) {
     if let Some(root) = std::env::var_os("FWASTE_WASTEDB_ROOT").map(PathBuf::from) {
         return (
             root.join("packs/waste-v1"),
@@ -45,6 +46,27 @@ fn wastedb_paths() -> (PathBuf, PathBuf) {
         PathBuf::from("wastedb/packs/waste-v1"),
         PathBuf::from("wastedb/sidecar/wastedb-ext.json"),
     )
+}
+
+/// Compile the active W0 `WasteMaterialBundle` once from [`wastedb_paths`].
+pub fn load_bundle() -> Result<WasteMaterialBundle, WastedbRefusal> {
+    let (packs, sidecar) = wastedb_paths();
+    compile_bundle_once(&packs, &sidecar)
+}
+
+fn recompute_bundle_digest(bundle: &WasteMaterialBundle) -> String {
+    let mut bh = Sha256::new();
+    for part in [
+        BUNDLE_FORMAT_TAG,
+        &bundle.schema_version,
+        &bundle.evaluator_version,
+        &bundle.pack_root_digest,
+        &bundle.sidecar_root_digest,
+    ] {
+        bh.update((part.len() as u64).to_be_bytes());
+        bh.update(part.as_bytes());
+    }
+    format!("sha256:{:x}", bh.finalize())
 }
 
 fn family_counts(bundle: &WasteMaterialBundle) -> BTreeMap<String, usize> {
@@ -91,8 +113,35 @@ pub fn parity() -> Result<Value, WastedbRefusal> {
 pub fn bundle_check() -> Result<Value, WastedbRefusal> {
     let (packs, sidecar) = wastedb_paths();
     let bundle = compile_bundle_twice(&packs, &sidecar)?;
-    bundle.verify_binding(&bundle.bundle_digest, &bundle.sidecar_root_digest)?;
-    let within_cap = bundle.sidecar_share_bps <= MAX_W0_SIDECAR_SHARE_BPS;
+
+    // Independently recompute the inseparable bundle digest from its constituent roots and optional pins.
+    let recomputed = recompute_bundle_digest(&bundle);
+    let expected_bundle =
+        std::env::var("FWASTE_WASTEDB_EXPECTED_BUNDLE").unwrap_or_else(|_| recomputed.clone());
+    let expected_sidecar = std::env::var("FWASTE_WASTEDB_EXPECTED_SIDECAR")
+        .unwrap_or_else(|_| bundle.sidecar_root_digest.clone());
+    bundle.verify_binding(&expected_bundle, &expected_sidecar)?;
+    if bundle.bundle_digest != recomputed {
+        return Err(WastedbRefusal::new(
+            codes::REF_BUNDLE_MISMATCH,
+            format!(
+                "recomputed bundle digest {recomputed} differs from compiled {}",
+                bundle.bundle_digest
+            ),
+        ));
+    }
+
+    // Fail closed if sidecar share exceeds the 40% W0 ceiling (ADR-MAT-02 / GATE-MAT-03).
+    if bundle.sidecar_share_bps > MAX_W0_SIDECAR_SHARE_BPS {
+        return Err(WastedbRefusal::new(
+            codes::REF_BUNDLE_MISMATCH,
+            format!(
+                "sidecar share {} bps exceeds W0 cap {} bps (ADR-MAT-02 / GATE-MAT-03)",
+                bundle.sidecar_share_bps, MAX_W0_SIDECAR_SHARE_BPS
+            ),
+        ));
+    }
+
     Ok(json!({
         "kind": "report",
         "binding_verified": true,
@@ -106,7 +155,7 @@ pub fn bundle_check() -> Result<Value, WastedbRefusal> {
         "sidecar_entries": bundle.sidecar.entries.len(),
         "sidecar_share_bps": bundle.sidecar_share_bps,
         "max_w0_sidecar_share_bps": MAX_W0_SIDECAR_SHARE_BPS,
-        "within_sidecar_cap": within_cap,
+        "within_sidecar_cap": true,
     }))
 }
 
@@ -155,50 +204,65 @@ pub fn query(closure: bool) -> Result<Value, WastedbRefusal> {
     let (packs, sidecar) = wastedb_paths();
     let bundle = compile_bundle_once(&packs, &sidecar)?;
     if closure {
-        let groups: Vec<Value> = bundle
+        let mut groups = Vec::with_capacity(bundle.sidecar.closure_groups.len());
+        for g in &bundle.sidecar.closure_groups {
+            let mut exact_sum = Ratio::ZERO;
+            let mut members = Vec::with_capacity(g.member_claim_ids.len());
+            for cid in &g.member_claim_ids {
+                let c = bundle.claims.get(cid).ok_or_else(|| {
+                    WastedbRefusal::new(
+                        codes::REF_BUNDLE_MISMATCH,
+                        format!(
+                            "closure group {:?} references missing claim {cid:?}",
+                            g.group_id
+                        ),
+                    )
+                })?;
+                let frac = parse_exact_decimal_ratio(&c.value)?;
+                exact_sum = exact_sum.checked_add(frac).map_err(|e| {
+                    WastedbRefusal::new(
+                        codes::REF_COMPOSITION_UNCLOSED,
+                        format!("closure sum overflow in {:?}: {e}", g.group_id),
+                    )
+                })?;
+                members.push(json!({
+                    "claim_id": c.claim_id,
+                    "material_id": c.material_id,
+                    "value": c.value,
+                    "unit": c.unit,
+                    "basis": c.basis,
+                }));
+            }
+            groups.push(json!({
+                "group_id": g.group_id,
+                "basis": g.basis,
+                "other_member_claim_id": g.other_member_claim_id,
+                "allow_renormalization": g.allow_renormalization,
+                "exact_sum": exact_sum.to_string(),
+                "members": members,
+            }));
+        }
+        let has_msw_group = bundle
             .sidecar
             .closure_groups
             .iter()
-            .map(|g| {
-                let members: Vec<Value> = g
-                    .member_claim_ids
-                    .iter()
-                    .filter_map(|cid| bundle.claims.get(cid))
-                    .map(|c| {
-                        json!({
-                            "claim_id": c.claim_id,
-                            "material_id": c.material_id,
-                            "value": c.value,
-                            "unit": c.unit,
-                            "basis": c.basis,
-                        })
-                    })
-                    .collect();
-                json!({
-                    "group_id": g.group_id,
-                    "basis": g.basis,
-                    "other_member_claim_id": g.other_member_claim_id,
-                    "allow_renormalization": g.allow_renormalization,
-                    "exact_sum": "1",
-                    "members": members,
-                })
-            })
-            .collect();
-        let mrf_60 = bundle
-            .mrf_remove_paper_oracle(10_000, Ratio::new(3, 5).expect("valid 3/5 ratio"))
-            .ok()
-            .map(|r| {
-                json!({
-                    "input_mass_kg": r.input_mass_kg.to_string(),
-                    "paper_capture_fraction": "3/5",
-                    "recovered_paper_kg": r.recovered_paper_kg.to_string(),
-                    "residual_total_kg": r.residual_total_kg.to_string(),
-                    "other_residual_kg": r.residual_masses.get("msw_other").map(ToString::to_string),
-                    "paper_residual_fraction": r.residual_fractions.get("msw_paper").map(ToString::to_string),
-                    "upstream_dry_bmp_m3_per_mg": format!("{:.4}", r.upstream_dry_bmp_m3_per_mg),
-                    "residual_dry_bmp_m3_per_mg": format!("{:.4}", r.residual_dry_bmp_m3_per_mg),
-                })
-            });
+            .any(|g| g.group_id == "msw_composition_2018_as_generated");
+        let mrf_60 = if has_msw_group {
+            let r = bundle
+                .mrf_remove_paper_oracle(10_000, Ratio::new(3, 5).expect("valid 3/5 ratio"))?;
+            Some(json!({
+                "input_mass_kg": r.input_mass_kg.to_string(),
+                "paper_capture_fraction": "3/5",
+                "recovered_paper_kg": r.recovered_paper_kg.to_string(),
+                "residual_total_kg": r.residual_total_kg.to_string(),
+                "other_residual_kg": r.residual_masses.get("msw_other").map(ToString::to_string),
+                "paper_residual_fraction": r.residual_fractions.get("msw_paper").map(ToString::to_string),
+                "upstream_dry_bmp_m3_per_mg": format!("{:.4}", r.upstream_dry_bmp_m3_per_mg),
+                "residual_dry_bmp_m3_per_mg": format!("{:.4}", r.residual_dry_bmp_m3_per_mg),
+            }))
+        } else {
+            None
+        };
         return Ok(json!({
             "kind": "report",
             "mode": "closure",

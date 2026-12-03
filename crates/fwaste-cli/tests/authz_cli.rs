@@ -302,4 +302,157 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
     );
     assert_eq!(exit, 7);
     assert_eq!(env.refusals[0].code, "FWASTE-REF-301");
+
+    // 8. Negative & edge-case CLI validation (no filesystem path leaked into Envelope.mandate;
+    //    invalid --world, empty --principal, --plan + --commit contradiction, missing/malformed mandate,
+    //    bad --commit digest format, and valid Sim mandate + valid sha256 --commit digest).
+    let (exit, env, _) = run_fwaste(
+        "reject-unknown-world",
+        &d.0,
+        &["--world", "mars", "robot-docs", "units"],
+    );
+    assert_eq!(exit, 2);
+    assert!(env.mandate.is_none());
+
+    let (exit, env, _) = run_fwaste(
+        "reject-empty-principal",
+        &d.0,
+        &["--principal", "   ", "robot-docs", "units"],
+    );
+    assert_eq!(exit, 2);
+    assert!(env.principal.is_none());
+
+    let (exit, env, _) = run_fwaste(
+        "reject-plan-and-commit",
+        &d.0,
+        &["--plan", "--commit", &commit_digest, "robot-docs", "units"],
+    );
+    assert_eq!(exit, 2);
+    assert!(
+        env.next_actions[0]
+            .why
+            .contains("give --plan or --commit, not both")
+    );
+
+    let missing_mandate = d.0.join("does-not-exist.json");
+    let (exit, env, _) = run_fwaste(
+        "reject-missing-mandate-file",
+        &d.0,
+        &[
+            "--mandate",
+            missing_mandate.to_str().unwrap(),
+            "robot-docs",
+            "units",
+        ],
+    );
+    assert_eq!(exit, 5);
+    assert_eq!(
+        env.mandate, None,
+        "filesystem path must never leak into Envelope.mandate"
+    );
+
+    let bad_mandate = d.0.join("malformed.json");
+    fs::write(&bad_mandate, b"{not json").unwrap();
+    let (exit, env, _) = run_fwaste(
+        "reject-malformed-mandate-json",
+        &d.0,
+        &[
+            "--mandate",
+            bad_mandate.to_str().unwrap(),
+            "robot-docs",
+            "units",
+        ],
+    );
+    assert_eq!(exit, 2);
+    assert_eq!(
+        env.mandate, None,
+        "filesystem path must never leak into Envelope.mandate"
+    );
+
+    // Shadow refusal with --mandate attached must also NOT leak filesystem path into Envelope.mandate.
+    let (exit, env, _) = run_fwaste(
+        "shadow-refusal-does-not-leak-mandate-path",
+        &d.0,
+        &[
+            "--world",
+            "shadow",
+            "--mandate",
+            missing_mandate.to_str().unwrap(),
+            "quote",
+            "special",
+            "--commit",
+            &commit_digest,
+            "--profile",
+            "p.json",
+        ],
+    );
+    assert_eq!(exit, 7);
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-300");
+    assert_eq!(env.mandate, None);
+
+    // Valid Sim mandate + malformed --commit digest -> exit 2 usage; valid sha256 digest -> stamps mandate + plan_digest.
+    let ok_path = d.0.join("valid_sim.json");
+    write_mandate(
+        &ok_path,
+        &Mandate {
+            id: "mandate-sim-ok".into(),
+            desk: DeskKind::SpecialWaste,
+            world: World::Sim,
+            principal: "agent-approver".into(),
+            allowed_verbs: vec!["quote.special".into()],
+            exposure_limits: vec![],
+            expires_at_secs: 2_000_000_000,
+            granted_by: "charter-root".into(),
+            policy_id: "policy-ok".into(),
+            policy_quarantined: false,
+        },
+    );
+    let (exit, env, _) = run_fwaste(
+        "reject-bad-commit-digest-format",
+        &d.0,
+        &[
+            "--world",
+            "sim",
+            "--principal",
+            "agent-approver",
+            "--mandate",
+            ok_path.to_str().unwrap(),
+            "--as-of",
+            "2026-12-03T00:00:00Z",
+            "quote",
+            "special",
+            "--commit",
+            "not-a-sha256",
+            "--profile",
+            "p.json",
+        ],
+    );
+    assert_eq!(exit, 2);
+    assert_eq!(env.mandate.as_deref(), Some("mandate-sim-ok"));
+    assert!(env.plan_digest.is_none());
+
+    let (exit, env, _) = run_fwaste(
+        "valid-sim-commit-passes-authz-and-stamps-plan-digest",
+        &d.0,
+        &[
+            "--world",
+            "sim",
+            "--principal",
+            "agent-approver",
+            "--mandate",
+            ok_path.to_str().unwrap(),
+            "--as-of",
+            "2026-12-03T00:00:00Z",
+            "quote",
+            "special",
+            "--commit",
+            &commit_digest,
+            "--profile",
+            "p.json",
+        ],
+    );
+    assert_eq!(exit, 2);
+    assert!(env.refusals.is_empty());
+    assert_eq!(env.mandate.as_deref(), Some("mandate-sim-ok"));
+    assert_eq!(env.plan_digest.as_deref(), Some(commit_digest.as_str()));
 }

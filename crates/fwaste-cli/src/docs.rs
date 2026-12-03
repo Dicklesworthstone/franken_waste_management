@@ -13,7 +13,7 @@ use crate::grammar;
 use crate::run::BUILT;
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
 use fwaste_core::authz::{ActionClass, classify_verb};
-use fwaste_core::registry::REFUSALS;
+use fwaste_core::registry::{REFUSALS, lookup};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -85,42 +85,54 @@ pub fn tour() -> Value {
         "steps": [
             {
                 "step": 1,
+                "title": "Run operational triage (bare fwaste)",
+                "argv": ["fwaste"],
+                "why": "See active world, season, holds, open forecasts, wastedb health, and top-3 heuristic next_actions."
+            },
+            {
+                "step": 2,
+                "title": "Run workspace and runtime diagnostics",
+                "argv": ["fwaste", "doctor"],
+                "why": "Verify install/authz verb coverage, W0 wastedb parity & binding, mirror/sealer config, and runtime obligations."
+            },
+            {
+                "step": 3,
                 "title": "Inspect the index and registered verbs",
                 "argv": ["fwaste", "robot-docs"],
                 "why": "Start here to see every topic, group, world, and global flag."
             },
             {
-                "step": 2,
+                "step": 4,
                 "title": "List every verb registered at this milestone",
                 "argv": ["fwaste", "robot-docs", "verb", "list"],
                 "why": "See which verbs are built vs registered for later milestones."
             },
             {
-                "step": 3,
+                "step": 5,
                 "title": "Inspect the noun taxonomy and action classes",
                 "argv": ["fwaste", "robot-docs", "nouns"],
                 "why": "Understand every domain noun, its verbs, and which verbs are Read vs Prepare/SimCommit vs Admin."
             },
             {
-                "step": 4,
+                "step": 6,
                 "title": "Read the exact unit grammar and run an exact conversion",
                 "argv": ["fwaste", "units", "convert", "--from", "12.5 st", "--to", "t"],
                 "why": "Verify exact rational mass conversion (short tons to metric tonnes) with certified wire encoding."
             },
             {
-                "step": 5,
+                "step": 7,
                 "title": "Inspect refusal codes and their runnable next actions",
                 "argv": ["fwaste", "robot-docs", "refusals"],
                 "why": "Every typed refusal names its exit code, cause, and recovery command."
             },
             {
-                "step": 6,
+                "step": 8,
                 "title": "Inspect input and envelope JSON Schemas",
                 "argv": ["fwaste", "robot-docs", "schema", "--verb", "quote.special"],
                 "why": "Machine-check arguments and FMT-ENV-1 output before calling any verb."
             },
             {
-                "step": 7,
+                "step": 9,
                 "title": "Study the flight-school discipline and no-claims rules",
                 "argv": ["fwaste", "robot-docs", "study"],
                 "why": "Review Indeterminate refusals, world isolation, and verification rules before running tasks."
@@ -190,6 +202,24 @@ pub fn nouns() -> Value {
 /// `fwaste robot-docs study`: flight-school curriculum, epistemic discipline (`Indeterminate` / `no_claim`),
 /// authorization invariants (`INV-P3`), and runnable M0 self-check exercises.
 pub fn study() -> Value {
+    // Derive every key refusal's exit code, part, and condition directly from the generated refusal registry
+    // so nothing is hand-maintained twice (ADR-SURF-01).
+    const KEY_REFUSAL_CODES: [u16; 13] = [
+        100, 101, 103, 105, 200, 212, 300, 301, 304, 305, 306, 513, 535,
+    ];
+    let key_refusals: Vec<Value> = KEY_REFUSAL_CODES
+        .iter()
+        .map(|&code| {
+            let def = lookup(code).expect("every study key refusal code is registered");
+            json!({
+                "code": format!("FWASTE-REF-{:03}", def.code),
+                "exit": def.exit,
+                "part": def.part,
+                "condition": def.condition,
+            })
+        })
+        .collect();
+
     json!({
         "kind": "report",
         "topic": "study",
@@ -230,21 +260,7 @@ pub fn study() -> Value {
                 "detail": "Self-review never closes a gate. Export receipts with `fwaste receipt export <run> --out <dir>` and re-check offline with `fwaste-verify bundle <dir>`."
             }
         ],
-        "key_refusals": [
-            {"code": "FWASTE-REF-100", "exit": 3, "meaning": "Missing unit basis/axis or ambiguous bare ton"},
-            {"code": "FWASTE-REF-101", "exit": 3, "meaning": "Volume without VolumeState or cross-state volume conversion"},
-            {"code": "FWASTE-REF-103", "exit": 3, "meaning": "Mass-basis swap (as_received vs dry) without moisture conversion"},
-            {"code": "FWASTE-REF-105", "exit": 3, "meaning": "Unclosed composition simplex (missing Other or sum != 1)"},
-            {"code": "FWASTE-REF-200", "exit": 3, "meaning": "Authority parameter queried as a physical measurement"},
-            {"code": "FWASTE-REF-212", "exit": 3, "meaning": "False-friend solid crystal density used as bulk/in-place density"},
-            {"code": "FWASTE-REF-300", "exit": 7, "meaning": "World disallows action class or non-Reality receipt used as Reality guard"},
-            {"code": "FWASTE-REF-301", "exit": 7, "meaning": "Missing, expired, out-of-scope or over-limit Charter mandate"},
-            {"code": "FWASTE-REF-304", "exit": 7, "meaning": "Score or receipt cited as authority"},
-            {"code": "FWASTE-REF-305", "exit": 7, "meaning": "Separation of duties violation (self-approval or self-granted mandate)"},
-            {"code": "FWASTE-REF-306", "exit": 7, "meaning": "Action attempted on a quarantined policy"},
-            {"code": "FWASTE-REF-513", "exit": 8, "meaning": "WasteMaterialBundle pack/sidecar binding mismatch or missing indispensable field"},
-            {"code": "FWASTE-REF-535", "exit": 2, "meaning": "Verb registered for a later milestone"}
-        ],
+        "key_refusals": key_refusals,
         "drills": [
             {
                 "name": "exact_mass_conversion",

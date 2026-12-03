@@ -1,9 +1,13 @@
 //! Dispatch. A call goes through, in order:
-//! 1. the global flags and the verb its words name ([`grammar`]);
-//! 2. the milestone check: a verb registered for a later milestone is FWASTE-REF-535;
-//! 3. the build check: a registered verb this build does not implement is a usage error that names the verbs it
+//! 1. the global flags (`--json`, `--plan`, `--as-of`, `--commit`, `--world`, `--principal`, `--mandate`) and the
+//!    verb its words name ([`grammar`]);
+//! 2. `ADR-AUTH-01` verb classification (`fwaste_core::authz::classify_verb`) and fail-closed world capability
+//!    enforcement (`INV-P3`, `FWASTE-REF-300`);
+//! 3. the milestone check: a verb registered for a later milestone is FWASTE-REF-535;
+//! 4. the build check: a registered verb this build does not implement is a usage error that names the verbs it
 //!    does implement (they are listed in [`BUILT`]);
-//! 4. its args and flags, then the verb itself.
+//! 5. its args and flags, Charter mandate loading & full authorization (`FWASTE-REF-301/304/305/306`), then the verb
+//!    itself.
 //!
 //! Every outcome is one `FMT-ENV-1` envelope (ADR-SURF-02 rule 9); its `exit` is the process exit code.
 
@@ -13,6 +17,7 @@ use crate::forecast::{self, Shown};
 use crate::grammar::{self, Call, Globals, ParseError};
 use crate::schema;
 use crate::special;
+use crate::triage;
 use crate::units;
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
 use crate::wastedb_cmd;
@@ -37,7 +42,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 21] = [
+pub const BUILT: [&str; 23] = [
+    "doctor",
     "forecast.monitor",
     "forecast.show",
     "quote.special",
@@ -51,6 +57,7 @@ pub const BUILT: [&str; 21] = [
     "robot-docs.tour",
     "robot-docs.units",
     "robot-docs.verb.list",
+    "triage",
     "units.convert",
     "wastedb.bundle.check",
     "wastedb.links",
@@ -122,6 +129,15 @@ fn stamp(
     env
 }
 
+fn is_sha256_digest(s: &str) -> bool {
+    s.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 fn load_mandate(
     path: &str,
     verb: &str,
@@ -136,7 +152,7 @@ fn load_mandate(
             env.next_actions.push(NextAction::human(&format!(
                 "the mandate file {path:?} could not be read ({e}); pass a valid JSON Charter mandate"
             )));
-            return Err(Box::new(stamp(env, world, principal, Some(path))));
+            return Err(Box::new(stamp(env, world, principal, None)));
         }
     };
     from_strict_json(&bytes).map_err(|e| {
@@ -149,7 +165,7 @@ fn load_mandate(
             ),
             world,
             principal,
-            Some(path),
+            None,
         ))
     })
 }
@@ -187,7 +203,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
                 ),
                 world,
                 None,
-                globals.mandate.as_deref(),
+                None,
             );
         }
         other => other,
@@ -204,21 +220,29 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
                 ),
                 world,
                 principal_opt,
-                mandate_arg,
+                None,
             );
         }
         Some(cut) => cut.clone(),
         None => now_text,
     };
+    if globals.plan && globals.commit.is_some() {
+        return stamp(
+            usage(
+                "fwaste",
+                &as_of,
+                "give --plan or --commit, not both".to_string(),
+                Vec::new(),
+            ),
+            world,
+            principal_opt,
+            None,
+        );
+    }
     let (verb, used) = match grammar::resolve(&rest) {
         Ok(x) => x,
         Err(e) => {
-            return stamp(
-                unresolved(&rest, &e, &as_of),
-                world,
-                principal_opt,
-                mandate_arg,
-            );
+            return stamp(unresolved(&rest, &e, &as_of), world, principal_opt, None);
         }
     };
 
@@ -234,7 +258,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
                 verb.id,
                 world,
                 &as_of,
-                mandate_arg.map(str::to_string),
+                None,
                 principal_opt.map(str::to_string),
             );
         }
@@ -269,7 +293,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             verb.id,
             world,
             &as_of,
-            mandate_arg.map(str::to_string),
+            None,
             principal_opt.map(str::to_string),
         );
     }
@@ -289,7 +313,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             .envelope(verb.id, &as_of),
             world,
             principal_opt,
-            mandate_arg,
+            None,
         );
     }
     if !BUILT.contains(&verb.id) {
@@ -309,7 +333,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             ),
             world,
             principal_opt,
-            mandate_arg,
+            None,
         );
     }
     let call = match grammar::bind(verb, &rest[used..]) {
@@ -319,7 +343,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
                 usage(verb.id, &as_of, e.message(Some(verb)), Vec::new()),
                 world,
                 principal_opt,
-                mandate_arg,
+                None,
             );
         }
     };
@@ -332,10 +356,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         },
         None => None,
     };
-    let mandate_id = loaded_mandate
-        .as_ref()
-        .map(|m| m.id.as_str())
-        .or(mandate_arg);
+    let mandate_id = loaded_mandate.as_ref().map(|m| m.id.as_str());
     let requires_mandate_check = loaded_mandate.is_some()
         || matches!(
             action_class,
@@ -365,7 +386,42 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         }
     }
 
-    if globals.commit.is_some() {
+    if let Some(commit_digest) = &globals.commit {
+        if matches!(action_class, ActionClass::SimCommit) {
+            if !is_sha256_digest(commit_digest) {
+                return stamp(
+                    usage(
+                        verb.id,
+                        &as_of,
+                        format!(
+                            "--commit takes a plan digest formatted sha256:<64 lowercase hex>, not {commit_digest:?}"
+                        ),
+                        Vec::new(),
+                    ),
+                    world,
+                    principal_opt,
+                    mandate_id,
+                );
+            }
+            let mut env = stamp(
+                usage(
+                    verb.id,
+                    &as_of,
+                    format!(
+                        "`{}` passed Sim authorization with mandate {:?}, but this M0 build has no ledger commit \
+                         actuator for it yet; drop --commit or use --plan",
+                        verb.id,
+                        mandate_id.unwrap_or("")
+                    ),
+                    Vec::new(),
+                ),
+                world,
+                principal_opt,
+                mandate_id,
+            );
+            env.plan_digest = Some(commit_digest.clone());
+            return env;
+        }
         return stamp(
             usage(
                 verb.id,
@@ -392,6 +448,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         );
     }
     let out = match verb.id {
+        "triage" => triage::triage(world, loaded_mandate.as_ref(), &globals, &as_of),
+        "doctor" => triage::doctor(world, &as_of),
         "robot-docs" => robot_docs_index(&call, &as_of),
         "robot-docs.tour" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(docs::tour())),
         "robot-docs.nouns" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(docs::nouns())),
@@ -782,11 +840,16 @@ fn units_convert(call: &Call, as_of: &str) -> Envelope {
     let from = call.flag("--from").expect("--from is a required flag");
     let to = call.flag("--to").expect("--to is a required flag");
     let out = units::parse_quantity(from)
-        .and_then(|q| units::convert(&q, units::parse_basis(to)?, call.flag("--density")));
+        .map_err(units::ConvertError::Core)
+        .and_then(|q| {
+            let to_basis = units::parse_basis(to).map_err(units::ConvertError::Core)?;
+            units::convert_with_wastedb(&q, to_basis, call.flag("--density"))
+        });
     match out {
         Ok(claim) => envelope(id, as_of, ExitCode::Ok, Some(claim)),
-        Err(CoreError::Refused(r)) => r.envelope(id, as_of),
-        Err(e) => usage(
+        Err(units::ConvertError::Core(CoreError::Refused(r))) => r.envelope(id, as_of),
+        Err(units::ConvertError::Wastedb(r)) => r.envelope(id, as_of),
+        Err(units::ConvertError::Core(e)) => usage(
             id,
             as_of,
             e.to_string(),
@@ -837,7 +900,8 @@ fn quote_special(call: &Call, as_of: &str) -> Envelope {
     }
 }
 
-/// The worlds a run can be in (§12). This build runs only `Sim`: every envelope it prints says so.
+/// The worlds a run can be in (§12). This M0 build executes only in `Sim` while enforcing `ADR-AUTH-01`
+/// world boundaries on `--world replay|shadow|reality`.
 const WORLDS: [World; 4] = [World::Sim, World::Replay, World::Shadow, World::Reality];
 
 /// `fwaste robot-docs`: where an agent starts (BET-5). The worlds, the grammar, the verbs registered by this build's

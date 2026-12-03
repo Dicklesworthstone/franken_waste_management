@@ -132,7 +132,9 @@ fn the_verb_list_reports_every_verb_registered_by_a_milestone() {
         get("replay")["command"],
         "fwaste replay <run> [--as-known-at <t>]"
     );
-    assert_eq!(get("doctor")["built"], false);
+    assert_eq!(get("doctor")["built"], true);
+    assert_eq!(get("triage")["built"], true);
+    assert_eq!(get("site.search")["built"], false);
     assert_eq!(r["built"].as_u64(), Some(fwaste_cli::BUILT.len() as u64));
     assert_eq!(
         get("decide.card"),
@@ -213,7 +215,7 @@ fn a_verb_registered_for_a_later_milestone_is_refused_with_535_and_its_next_acti
 
 #[test]
 fn a_registered_verb_this_build_lacks_says_so_and_points_at_the_list() {
-    let (exit, env) = fwaste("unbuilt-m0", &["doctor"]);
+    let (exit, env) = fwaste("unbuilt-m0", &["site", "search"]);
     assert_eq!(exit, 2);
     assert!(env.refusals.is_empty());
     assert!(
@@ -221,7 +223,7 @@ fn a_registered_verb_this_build_lacks_says_so_and_points_at_the_list() {
         "{}",
         why(&env)
     );
-    assert!(why(&env).contains("plan §44.5"), "{}", why(&env));
+    assert!(why(&env).contains("plan §36.5"), "{}", why(&env));
     assert!(cmd_argvs(&env).contains(&vec![
         "fwaste".into(),
         "robot-docs".into(),
