@@ -187,13 +187,19 @@ pub type IngestResult<T> = Result<T, IngestError>;
 
 /// Well-known Appendix I codes used in WP-04 and WP-05.
 pub mod codes {
+    /// Fixed-density conversion presented as a site fact (`C019`, `ADJ-20`; exit 3).
+    pub const REF_FIXED_DENSITY: u16 = 110;
     /// Backdated knowledge path (`INV-P13`, `BD-002`; exit 3).
     pub const REF_BACKDATED_KNOWLEDGE: u16 = 208;
-    /// Source past its staleness clock (exit 4).
+    /// Point value asked of a set-only twin quantity (`INV-TWIN-1`; exit 3).
+    pub const REF_POINT_OF_SET: u16 = 230;
+    /// Source past its staleness clock (`ADR-TWIN-12`; exit 4).
     pub const REF_STALE_SOURCE: u16 = 231;
+    /// Back-cast history (`METHOD=OTHER`) cited as measured (exit 4).
+    pub const REF_BACKCAST_AS_MEASURED: u16 = 232;
     /// Use not permitted by DatasetRights or derived output drops obligations (exit 7).
     pub const REF_RIGHTS_DENIED: u16 = 250;
-    /// Circular validation: same reporter and submission (exit 3).
+    /// Circular validation: same reporter and submission (`INV-TWIN-3`; exit 3).
     pub const REF_CIRCULAR_VALIDATION: u16 = 251;
     /// T3 isolated copy requested in a T1 lane (exit 7).
     pub const REF_T3_ISOLATED: u16 = 252;
@@ -201,14 +207,34 @@ pub mod codes {
     pub const REF_NO_SNAPSHOT: u16 = 253;
     /// Export or snapshot quarantined (schema drift or unmapped) (exit 4).
     pub const REF_QUARANTINED: u16 = 254;
+    /// Candidate/parcel geometry certifying a join, or site crosswalk used for unit pooling (review A16; exit 3).
+    pub const REF_BAD_GEOM_OR_UNIT_POOL: u16 = 255;
     /// Fetch status FetchFailed, IncompleteExport or ParserIncompatible read as absence (exit 5).
     pub const REF_FETCH_NOT_ABSENCE: u16 = 256;
     /// Semantic sentinel failure: unit/basis/key/control/monotonicity/reconciliation drift (exit 4).
     pub const REF_SEMANTIC_DRIFT: u16 = 257;
+    /// Hist-only cumulative disposal (`ADJ-20`, `GATE-TWIN-07`; exit 3).
+    pub const REF_HIST_ONLY_CUMULATIVE: u16 = 260;
+    /// `ProcurementPriority` heuristic serialized as dollar VOI, or EVSIs of shared latent added (review R07; exit 3).
+    pub const REF_PROCUREMENT_HEURISTIC_VOI: u16 = 408;
     /// Payload expired or retention lease expired (exit 5).
     pub const REF_EXPIRED: u16 = 511;
     /// CAS digest mismatch (exit 8).
     pub const REF_CAS_MISMATCH: u16 = 530;
+    /// Identity merge below grade B (`INV-TWIN-4`, `BD-040`; exit 3).
+    pub const REF_MERGE_BELOW_B: u16 = 900;
+    /// Site claim from a state, company or national fit (exit 3).
+    pub const REF_AGGREGATE_FIT_CLAIM: u16 = 901;
+    /// Rescinded or withheld vintage (HH RY2024+; exit 4).
+    pub const REF_RESCINDED_VINTAGE: u16 = 902;
     /// Coordinate defect (placeholder, wrong sign, > 10 km apart) (exit 4).
     pub const REF_COORD_DEFECT: u16 = 903;
+    /// Empty intersection of sources (both sets shown) (`INV-TWIN-1`; exit 4).
+    pub const REF_EMPTY_INTERSECTION: u16 = 904;
+    /// Closure-year outlier > 2200 (exit 4).
+    pub const REF_CLOSURE_YEAR_OUTLIER: u16 = 905;
+    /// t vs st vs cy conversion without a declared AUF set (`INV-TWIN-2`; exit 3).
+    pub const REF_NO_AUF_CONVERSION: u16 = 906;
+    /// Joined-site error scale applied to an unjoined or sub-threshold site as observed (`INV-TWIN-7`, `C021`; exit 3).
+    pub const REF_JOINED_ERROR_TO_UNJOINED: u16 = 907;
 }

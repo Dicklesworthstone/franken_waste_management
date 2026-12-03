@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod compile;
 pub mod dialects;
 pub mod gzip;
 pub mod licence;

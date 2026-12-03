@@ -7,7 +7,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT" || exit 5
 RUN_ID="${FWASTE_E2E_RUN_ID:-bd-018-$(date -u +%Y%m%dT%H%M%SZ)}"
-STEPS=5
+STEPS=6
 
 OUT1="$(FWASTE_E2E_RUN_ID="$RUN_ID" RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID \
   timeout -k 10 1800 cargo test -j 1 --locked -p fwaste-ledger --test gate_data_02 \

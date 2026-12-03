@@ -251,6 +251,67 @@ fn bd_018_refusals_207_208_and_boundary_206_match_registry_and_schema() {
     .unwrap_err();
     assert_eq!(err207_shared.code(), Some(RefCode::Ref207));
 
+    // 1c. FWASTE-REF-207 also fires if a validation observation sits inside cal_window on a month
+    //     absent from cal_obs (no direct cal_obs/val_obs collision, only cal_window leakage!).
+    let started_1c = Instant::now();
+    let cal_wide = Window::new(
+        Date::new(2027, 1, 1).unwrap(),
+        Date::new(2027, 3, 1).unwrap(),
+    )
+    .unwrap();
+    let val_after = Window::new(
+        Date::new(2027, 3, 1).unwrap(),
+        Date::new(2027, 4, 1).unwrap(),
+    )
+    .unwrap();
+    let wide_spec = CalibrationSpec {
+        cut: BitemporalCut::new(TxTime::from_unix_seconds(t_cut)),
+        ledger_head: StateRoot::genesis(),
+        snapshot_digest: fwaste_ledger::Digest::of("test", 1, b"w"),
+        series: &series,
+        cal_window: cal_wide,
+        val_window: val_after,
+    };
+    let cal_m1 = sample_rev(1, t_cut - 10_000, 1, 1000, true);
+    let sneaky_val_m2 = sample_rev(2, t_cut - 9_000, 1, 1200, true); // inside cal_wide, absent from cal_obs!
+    let err207_val_in_cal =
+        calibrate_observations(&wide_spec, std::slice::from_ref(&cal_m1), &[sneaky_val_m2])
+            .unwrap_err();
+    assert_eq!(err207_val_in_cal.code(), Some(RefCode::Ref207));
+    let env207_leak = refusal_envelope(err207_val_in_cal.refusal().unwrap(), "replay", as_of);
+    let env207_leak_bytes = to_canonical_bytes(&env207_leak).unwrap();
+    assert_eq!(
+        claimcheck::check_envelope(&env207_leak_bytes).unwrap(),
+        Vec::new()
+    );
+    log_step(
+        "ref-207-val-obs-inside-cal-window",
+        "bitemporal::calibrate_observations (validation observation inside calibration window)",
+        env207_leak.exit.code(),
+        &env207_leak_bytes,
+        started_1c.elapsed().as_millis() as u64,
+        &["FWASTE-REF-207"],
+        vec![
+            json!({"kind": env207_leak.refusals[0].next.kind, "argv": env207_leak.refusals[0].next.argv}),
+        ],
+    );
+
+    // 1d. Partially overlapping calibration intervals on the same series must be rejected (no double-counting).
+    let mut half_a = sample_rev(1, t_cut - 10_000, 1, 500, true);
+    half_a.valid_from = Date::new(2027, 1, 1).unwrap();
+    half_a.valid_end = Date::new(2027, 1, 20).unwrap();
+    let mut half_b = sample_rev(1, t_cut - 9_500, 1, 500, true);
+    half_b.valid_from = Date::new(2027, 1, 10).unwrap();
+    half_b.valid_end = Date::new(2027, 2, 1).unwrap();
+    let err_overlap_cal = calibrate_observations(&wide_spec, &[half_a, half_b], &[]).unwrap_err();
+    assert_eq!(err_overlap_cal.code(), None); // Usage error
+
+    // 1e. Out-of-window validation observation must be rejected cleanly too.
+    let mut out_val = sample_rev(5, t_cut - 8_000, 1, 1300, true);
+    out_val.valid_from = Date::new(2027, 5, 1).unwrap();
+    out_val.valid_end = Date::new(2027, 6, 1).unwrap();
+    assert!(calibrate_observations(&wide_spec, &[cal_m1], &[out_val]).is_err());
+
     // 2. FWASTE-REF-208 (exit 3): planted backdated knowledge path (`known_from > cut`) in calibration.
     let started = Instant::now();
     let future_obs = sample_rev(1, t_cut + 3_600, 2, 9999, true);
@@ -388,6 +449,17 @@ fn bd_018_persistence_torn_tail_recovery_tamper_detection_and_inv_twin_8() {
     let mut bad_dig = sample_rev(3, t3, 1, 500, true);
     bad_dig.snapshot_digest = "sha256:SHORT".into();
     assert!(bad_dig.validate().is_err());
+
+    // Embedded blank line inside the committed log must fail closed with FWASTE-REF-536 (never silently skipped).
+    let blank_dir = d.0.join("revs-blank");
+    let (mut bstore, _) = RevisionStore::open(&blank_dir).unwrap();
+    bstore.append(sample_rev(1, t1, 1, 1000, true)).unwrap();
+    let mut bf = OpenOptions::new().append(true).open(bstore.path()).unwrap();
+    bf.write_all(b"\n").unwrap();
+    bf.sync_all().unwrap();
+    drop(bf);
+    let err_blank = RevisionStore::open(&blank_dir).unwrap_err();
+    assert_eq!(err_blank.code(), Some(RefCode::Ref536));
 
     // Tamper committed line on disk -> FWASTE-REF-536 (exit 8)!
     let bytes = fs::read(reopened.path()).unwrap();

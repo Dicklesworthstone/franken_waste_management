@@ -28,7 +28,7 @@ use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
 use fwaste_wire::envelope::World;
 use fwaste_wire::exact::{Decimal, Exact};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -249,49 +249,59 @@ impl RevisionStore {
                 .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
         }
 
-        for (line_idx, line) in complete.split(|&b| b == b'\n').enumerate() {
-            if line.is_empty() {
-                continue;
+        if !complete.is_empty() {
+            let body = complete.strip_suffix(b"\n").unwrap_or(complete);
+            for (line_idx, line) in body.split(|&b| b == b'\n').enumerate() {
+                if line.is_empty() {
+                    return Err(LedgerError::refused(
+                        RefCode::Ref536,
+                        format!(
+                            "{}: committed revision line {} is empty",
+                            path.display(),
+                            line_idx + 1
+                        ),
+                    ));
+                }
+                let env: RevisionEnvelope = from_canonical_json(line).map_err(|e| {
+                    LedgerError::refused(
+                        RefCode::Ref536,
+                        format!(
+                            "{}: committed revision line {} is malformed ({e})",
+                            path.display(),
+                            line_idx + 1
+                        ),
+                    )
+                })?;
+                env.rev.validate().map_err(|e| {
+                    LedgerError::refused(
+                        RefCode::Ref536,
+                        format!(
+                            "{}: committed revision line {} fails invariant ({e})",
+                            path.display(),
+                            line_idx + 1
+                        ),
+                    )
+                })?;
+                let expected = revision_digest(&env.rev)?.to_string();
+                if env.digest != expected {
+                    return Err(LedgerError::refused(
+                        RefCode::Ref536,
+                        format!(
+                            "{}: revision line {} digest mismatch (stored {}, recomputed {expected})",
+                            path.display(),
+                            line_idx + 1,
+                            env.digest
+                        ),
+                    ));
+                }
+                store.record_in_memory(env.rev)?;
             }
-            let env: RevisionEnvelope = from_canonical_json(line).map_err(|e| {
-                LedgerError::refused(
-                    RefCode::Ref536,
-                    format!(
-                        "{}: committed revision line {} is malformed ({e})",
-                        path.display(),
-                        line_idx + 1
-                    ),
-                )
-            })?;
-            env.rev.validate().map_err(|e| {
-                LedgerError::refused(
-                    RefCode::Ref536,
-                    format!(
-                        "{}: committed revision line {} fails invariant ({e})",
-                        path.display(),
-                        line_idx + 1
-                    ),
-                )
-            })?;
-            let expected = revision_digest(&env.rev)?.to_string();
-            if env.digest != expected {
-                return Err(LedgerError::refused(
-                    RefCode::Ref536,
-                    format!(
-                        "{}: revision line {} digest mismatch (stored {}, recomputed {expected})",
-                        path.display(),
-                        line_idx + 1,
-                        env.digest
-                    ),
-                ));
-            }
-            store.record_in_memory(env.rev)?;
         }
 
         Ok((store, torn_tail_bytes))
     }
 
-    fn record_in_memory(&mut self, rev: ObservationRevision) -> Result<(), LedgerError> {
+    fn check_monotonic(&self, rev: &ObservationRevision) -> Result<(), LedgerError> {
         let key = rev.cell_key();
         if let Some(&(prev_known, prev_vintage)) = self.latest_by_cell.get(&key) {
             if rev.known_from < prev_known {
@@ -314,6 +324,12 @@ impl RevisionStore {
                 )));
             }
         }
+        Ok(())
+    }
+
+    fn record_in_memory(&mut self, rev: ObservationRevision) -> Result<(), LedgerError> {
+        self.check_monotonic(&rev)?;
+        let key = rev.cell_key();
         self.latest_by_cell
             .insert(key, (rev.known_from, rev.vintage));
         self.revisions.push(rev);
@@ -326,28 +342,7 @@ impl RevisionStore {
         let digest = revision_digest(&rev)?;
 
         // Check monotonicity BEFORE writing to disk so a refused append leaves zero bytes behind.
-        let key = rev.cell_key();
-        if let Some(&(prev_known, prev_vintage)) = self.latest_by_cell.get(&key) {
-            if rev.known_from < prev_known {
-                return Err(LedgerError::refused(
-                    RefCode::Ref208,
-                    format!(
-                        "backdated knowledge path for {:?} [{}..{}): known_from {} precedes committed {}",
-                        key.series,
-                        key.valid_from,
-                        key.valid_end,
-                        rev.known_from.unix_seconds(),
-                        prev_known.unix_seconds()
-                    ),
-                ));
-            }
-            if rev.vintage <= prev_vintage {
-                return Err(LedgerError::Usage(format!(
-                    "revision vintage {} must exceed previous vintage {} for {:?}",
-                    rev.vintage, prev_vintage, key.series
-                )));
-            }
-        }
+        self.check_monotonic(&rev)?;
 
         let env = RevisionEnvelope {
             digest: digest.to_string(),
@@ -455,6 +450,9 @@ struct ResolutionSummary {
 #[derive(Serialize)]
 struct ForecastSummary {
     forecast: String,
+    witness_seq: u64,
+    witness_root: String,
+    witness_tx_time: i64,
     resolutions: Vec<ResolutionSummary>,
 }
 
@@ -491,6 +489,9 @@ pub fn read_across_stores(
         }
         forecast_summaries.push(ForecastSummary {
             forecast: f.forecast.to_string(),
+            witness_seq: f.witness.seq,
+            witness_root: f.witness.root.0.to_string(),
+            witness_tx_time: f.witness.tx_time,
             resolutions,
         });
     }
@@ -608,13 +609,13 @@ pub fn calibrate_observations(
         ));
     }
 
-    let mut cal_cells: BTreeSet<CellKey> = BTreeSet::new();
+    let mut cal_intervals: Vec<(Date, Date)> = Vec::with_capacity(cal_obs.len());
     for c in cal_obs {
-        let key = c.cell_key();
-        if !cal_cells.insert(key.clone()) {
+        c.validate()?;
+        if &c.series != series {
             return Err(LedgerError::Usage(format!(
-                "duplicate observation cell {:?} [{}..{}) in calibration input",
-                key.series, key.valid_from, key.valid_end
+                "calibration observation series {:?} does not match requested series {:?}",
+                c.series, series
             )));
         }
         if val_window.overlaps(Window::new(c.valid_from, c.valid_end)?) {
@@ -632,8 +633,40 @@ pub fn calibrate_observations(
                 c.series, c.valid_from, c.valid_end, cal_window.start, cal_window.end
             )));
         }
+        cal_intervals.push((c.valid_from, c.valid_end));
+    }
+    cal_intervals.sort_unstable();
+    for pair in cal_intervals.windows(2) {
+        if pair[0].1 > pair[1].0 {
+            return Err(LedgerError::Usage(format!(
+                "overlapping calibration intervals for {:?}: [{}..{}) and [{}..{})",
+                series, pair[0].0, pair[0].1, pair[1].0, pair[1].1
+            )));
+        }
     }
     for v in val_obs {
+        v.validate()?;
+        if &v.series != series {
+            return Err(LedgerError::Usage(format!(
+                "validation observation series {:?} does not match requested series {:?}",
+                v.series, series
+            )));
+        }
+        if cal_window.overlaps(Window::new(v.valid_from, v.valid_end)?) {
+            return Err(LedgerError::refused(
+                RefCode::Ref207,
+                format!(
+                    "validation observation {:?} [{}..{}) overlaps calibration window [{}..{})",
+                    v.series, v.valid_from, v.valid_end, cal_window.start, cal_window.end
+                ),
+            ));
+        }
+        if !val_window.contains_interval(v.valid_from, v.valid_end) {
+            return Err(LedgerError::Usage(format!(
+                "validation observation {:?} [{}..{}) lies outside validation window [{}..{})",
+                v.series, v.valid_from, v.valid_end, val_window.start, val_window.end
+            )));
+        }
         for c in cal_obs {
             if c.series == v.series && c.valid_from < v.valid_end && v.valid_from < c.valid_end {
                 return Err(LedgerError::refused(
@@ -661,13 +694,6 @@ pub fn calibrate_observations(
     let first_unit = cal_obs[0].unit.clone();
     let first_basis = cal_obs[0].basis.clone();
     for rev in cal_obs {
-        rev.validate()?;
-        if &rev.series != series {
-            return Err(LedgerError::Usage(format!(
-                "calibration observation series {:?} does not match requested series {:?}",
-                rev.series, series
-            )));
-        }
         if !rev.admitted {
             return Err(LedgerError::Usage(format!(
                 "non-admitted revision for {:?} cannot enter calibration (INV-TWIN-8)",
