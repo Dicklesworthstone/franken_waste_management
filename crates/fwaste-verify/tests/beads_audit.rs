@@ -147,6 +147,7 @@ fn trust() -> Trust {
 }
 
 /// Write a record signed with `seed` into `records/<name>/`; return its id.
+/// A record for `gate`: class exit and milestone M0, with the rung the gate register gives it.
 fn record(
     records: &Path,
     name: &str,
@@ -155,6 +156,11 @@ fn record(
     result: Value,
     seed: [u8; 32],
 ) -> String {
+    let rung = match gate {
+        "GATE-VERIFY-02" => "FI",
+        "GATE-DECIDE-01" => "KA",
+        other => panic!("no fixture rung for {other}"),
+    };
     let body = json!({
         "at": "2027-01-15T08:00:00Z",
         "checkout": CHECKOUT,
@@ -167,7 +173,7 @@ fn record(
         "log": digest(LOG_KIND, LOG_BYTES),
         "milestone": "M0",
         "result": result,
-        "rung": "SC",
+        "rung": rung,
         "runner": RUNNER,
         "toolchain": "rustc 1.95.0 (stable) x86_64-unknown-linux-gnu",
     });

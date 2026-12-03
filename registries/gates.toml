@@ -1,0 +1,1600 @@
+# The gate register (BD-008; plan §51, ADR-VER-08): every gate row with its arm, section, class, rung, milestone,
+# pass arithmetic and on-fail consequence. Until the registry compiler exists (§60.3), the plan's §51 is the source:
+# `xtask::gates` extracts it, and `cargo test -p xtask --test gate_register` fails while this file or
+# crates/fwaste-core/src/gates.rs differs from the plan, printing the regenerated file. A row's milestone is the one
+# its gate's own definition states (`**GATE-… (M1; …)**`); an arm's is the one its label or that definition names;
+# otherwise its §51 group's.
+
+[[gate]]
+id = "GATE-DATA-01"
+group = "51.1"
+section = "36.6"
+class = "cap"
+rung = "SC"
+milestone = "Week 1"
+pass = "By 2026-12-31: `wget --warc` manifest (BD-000) of the enumerated list incl. EIP RY2024; SHA-256 anchored externally; verified from the manifest, never by re-fetch"
+fail = "KILL-DATA-EROSION"
+
+[[gate]]
+id = "GATE-CLAIM-01"
+group = "51.1"
+section = "8.7"
+class = "exit"
+rung = "SC"
+milestone = "M0"
+pass = "`xtask check-envelopes` over the KA corpus: 0 bare numbers; basis, evidence class and knowledge state present"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-CORE-01"
+group = "51.1"
+section = "9.7"
+class = "exit"
+rung = "KA"
+milestone = "M0"
+pass = "KA-01/02/03/66 exact; 10⁶ random tickets at admitted quanta (lb, kg, st, t) round-trip with 0 residual; finer literals carried as rationals with a typed residual or refused (v1.2 A01)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-CORE-02"
+group = "51.1"
+section = "12.5"
+class = "exit"
+rung = "SC"
+milestone = "M0"
+pass = "Every refusal code: next action typed `cmd` or `human`; every `cmd` runs and exits 0 or 4; `human` ≤ 25%"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-CORE-03"
+group = "51.1"
+section = "12.5"
+class = "exit"
+rung = "SC"
+milestone = "M0"
+pass = "`NoClaimFlags` compile-fail; eight JSON `false` literals through CLI, MCP and verifier, `true`/`null` rejected (v1.2 A03); corpus of 40: recall 1.0, precision ≥ 0.9 (200 at M1)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-LEDGER-01"
+group = "51.1"
+section = "13.5"
+class = "exit"
+rung = "FI"
+milestone = "M0"
+pass = "10⁶-entry journal replays bitwise; lost ACK → exactly one effect; six identity cases; crash at every ADR-LEDGER-06 boundary loses and duplicates nothing; census catches omission, alias, month move, dropped reversal; 2^53 ± 1 and i128 extrema round-trip (v1.2 A09/A10/A13)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-VERIFY-01"
+group = "51.1"
+section = "13.5"
+class = "exit"
+rung = "SC"
+milestone = "M0"
+pass = "`fwaste-verify` (std-only, offline) checks receipts, proofs, runner attestations; `fwaste-gaterun` runs registered commands only; forged PASS, altered log, other checkout, hostile bundle command, stale runner auth, self-signed evidence all fail (v1.2 A14)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-VERIFY-02"
+group = "51.1"
+section = "50.5"
+class = "exit"
+rung = "FI"
+milestone = "M0"
+pass = "Planted closure without record refused; self-written PASS not counted"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-VERIFY-03"
+group = "51.1"
+section = "50.5"
+class = "exit"
+rung = "FI"
+milestone = "M0"
+pass = "e2e logs follow ADR-VER-04; planted failure prints envelope + next action"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-DATA-05"
+group = "51.1"
+section = "48.3"
+class = "exit"
+rung = "FI"
+milestone = "M0"
+pass = "Restore drill replays to the same committed prefix; an expired payload is an explicit `Expired`; an expired-lease export is refused; the capture report lists unavailable series and alternates (v1.2 R10/A15)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-TWIN-02"
+group = "51.1"
+section = "36.6"
+class = "exit"
+rung = "KA"
+milestone = "M0"
+pass = "LMOP ↔ GHGRP grade-A recall 1,120/1,125 (99.6%) on mirrored bytes"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-TWIN-07"
+group = "51.1"
+section = "37.6"
+class = "exit"
+rung = "KA"
+milestone = "M0"
+pass = "Union hist ∪ annual moves TX median ratio 1.26 → 1.015 ± 0.005; hist-only refused (REF-260)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-SEAL-01"
+group = "51.1"
+section = "42.10"
+class = "exit"
+rung = "FI"
+milestone = "M0"
+pass = "Positive replay; denied-read witness from the agent account; equivalent refusal-timing traces"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-AUTH-01"
+group = "51.1"
+section = "43.4"
+class = "exit"
+rung = "SC"
+milestone = "M0"
+pass = "Every verb classified; planted non-Sim effects in Shadow/Reality: 0 admitted"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-SURF-01"
+group = "51.1"
+section = "44.6"
+class = "exit"
+rung = "SC"
+milestone = "M0"
+pass = "Every verb: schema, example, ≥ 1 refusal KA, `--json`; triage ≤ 1 s on the M0 fixture ; every `fwaste …` string in docs parses"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-SUB-STABLE-01"
+group = "51.1"
+section = "45.3"
+class = "exit"
+rung = "SC"
+milestone = "M0"
+pass = "Main builds on stable; `cargo metadata` shows one asupersync package id per closure (v1.2 A21)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-SUB-ADMIT-01"
+group = "51.1"
+section = "45.3"
+class = "cap"
+rung = "FI"
+milestone = "M0"
+pass = "`xtask check-stack-use`: all six conditions on `fwaste-runtime`"
+fail = "KILL-SUB-ASYNC (M0 + 4 wk)"
+
+[[gate]]
+id = "GATE-SUB-QUAL-01"
+group = "51.1"
+section = "45.3"
+class = "exit"
+rung = "FI"
+milestone = "M0"
+pass = "Each Consume/Worker row reproduced from the locked closure; one runtime identity where required; real cancellation and a durable retry through the consumer command; FA and material workers qualified separately; expired rows requalified (v1.2 A21)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-SUB-SAFE-01"
+group = "51.1"
+section = "45.3"
+class = "exit"
+rung = "SC"
+milestone = "M0"
+pass = "Planted product `unsafe`, an unadmitted native dependency and a `.github/workflows` file each fail; the upstream unsafe boundary is listed with its reviewer (v1.2 A23)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-SCOPE-01"
+group = "51.1"
+section = "46.4"
+class = "cap"
+rung = "SC"
+milestone = "M0"
+pass = "7 main crates at M0; ≤ 12 through M1; ingest ≤ 2"
+fail = "KILL-SCOPE-1"
+
+[[gate]]
+id = "GATE-SCOPE-02"
+group = "51.1"
+section = "46.4"
+class = "exit"
+rung = "SC"
+milestone = "M0"
+pass = "KA-to-module matrix versioned; trace S2 → S3 → S7 → E124 → receipt → `fwaste-verify` runs"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-REG-01"
+group = "51.1"
+section = "60.3"
+class = "exit"
+rung = "SC"
+milestone = "M0"
+pass = "Plan registries: 0 undefined references, 0 multiple active revisions, 0 conflicting duplicate formulas, 0 milestone self-dependencies; planted defects reported (v1.2 R03)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-DECIDE-01"
+arm = "M0 arm"
+group = "51.1"
+section = "35.4"
+class = "exit"
+rung = "KA"
+milestone = "M0"
+pass = "E124 card in closed form: KA-60..62 rev 2 set, λ marked uncertified, profile as an input file (BD-084a; split from the M1 row in bead review)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-TWIN-09"
+arm = "M0 arm"
+group = "51.1"
+section = "36.6"
+class = "exit"
+rung = "KA"
+milestone = "M0"
+pass = "Release-level rights fixtures route correctly (v1.2 A17; BD-003; split from the M1 row in bead review)"
+fail = "Blocks M0"
+
+[[gate]]
+id = "GATE-FCST-01"
+group = "51.2"
+section = "11.4"
+class = "exit"
+rung = "PF"
+milestone = "M1.5"
+pass = "Forecaster hash committed before worlds are drawn; CRPS ≤ seasonal-naive over ≥ 20 world-quarters, paired sign test at α 0.05"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-STREAM-01"
+group = "51.2"
+section = "14.8"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "10⁶ seeded lb/kg tickets through Load → LiftDay → CohortYear: residual 0 µg"
+fail = "Blocks M1 (moved from M0)"
+
+[[gate]]
+id = "GATE-LABOR-01"
+group = "51.2"
+section = "19.6"
+class = "exit"
+rung = "SC"
+milestone = "M1"
+pass = "Schema scan: 0 personal fields; every cohort cell ≥ 5"
+fail = "Blocks M1 (moved from M0)"
+
+[[gate]]
+id = "GATE-LFG-01"
+group = "51.2"
+section = "26.6"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "FOD integrates to L0·M exactly; LandGEM parity ≤ 0.1% on 3 fixtures (left 0.1-yr sum overshoots 1.002502)"
+fail = "Blocks M1 (moved from M0)"
+
+[[gate]]
+id = "GATE-MAT-01"
+group = "51.2"
+section = "47.7"
+class = "cap"
+rung = "KA"
+milestone = "M1"
+pass = "Digest-equal double build; 6/6 negatives; sidecar ≤ 40% (a maintainability signal); 3 real cards round-trip; decision-controlling-field test; `WasteMaterialBundle` mutations change the digest or refuse (v1.2 A22)"
+fail = "OPEN-MAT-2 default (moved from M0)"
+
+[[gate]]
+id = "GATE-DATA-02"
+group = "51.2"
+section = "11.4"
+class = "exit"
+rung = "FI"
+milestone = "M1"
+pass = "Planted later revision changes no result computed as known at an earlier cut"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-DATA-03"
+group = "51.2"
+section = "48.3"
+class = "exit"
+rung = "SC"
+milestone = "M1"
+pass = "Each ADR-DATA-03 dialect rule has a fixture that fails without it"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-STREAM-02"
+group = "51.2"
+section = "14.8"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "Divert 10,000 t paper: truth DOC drops by exactly the diverted DOC; Σ components + water = mass"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-STREAM-03"
+group = "51.2"
+section = "14.8"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "Wet and carbon budgets close independently; volume-contract fixture bills $200 vs $240"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-STREAM-04"
+group = "51.2"
+section = "14.8"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "200-ticket fixture: 3 planted leakages recovered; 1 negative-residual day as a monitor event"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-CUST-01"
+group = "51.2"
+section = "15.8"
+class = "exit"
+rung = "ST"
+milestone = "M1"
+pass = "KA-35 exact; synthetic recall ≥ 0.90 at precision ≥ 0.80 both directions, labelled `InjectedRecall`"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-CUST-02"
+group = "51.2"
+section = "15.8"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "Over-/under-billing + disputed clause: credits netted; disputed not counted before resolution"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-CUST-03"
+group = "51.2"
+section = "15.8"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "Route removal claimed twice counted once; second claimant REF-446"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-ROUTE-01"
+group = "51.2"
+section = "17.8"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "KA-21..25 to ±$0.01, ±0.001 dumps; KA-83: `ScreenOnly` pass, schedule fail"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-ROUTE-02"
+group = "51.2"
+section = "17.8"
+class = "cap"
+rung = "ST"
+milestone = "M1"
+pass = "≥ 200 instances: |insertion − Oracle| median ≤ 1.0, p90 ≤ 3.0 min/stop; sign test ≤ 12 stops"
+fail = "KILL-ROUTE-INSERT"
+
+[[gate]]
+id = "GATE-ROUTE-03"
+group = "51.2"
+section = "17.8"
+class = "exit"
+rung = "SC"
+milestone = "M1"
+pass = "Measured per-route-day kernel cost recorded; season budget derived from it"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-ROUTE-04"
+group = "51.2"
+section = "17.8"
+class = "exit"
+rung = "SC"
+milestone = "M1"
+pass = "Insertion vs full re-optimization timed on one boundary case; both recorded"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-FLEET-01"
+group = "51.2"
+section = "18.6"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "KA-20, 21, 30, 31, 32 exact"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-FLEET-02"
+group = "51.2"
+section = "18.6"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "One bay down 5 days changes spare count vs i.i.d. sizing"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-LABOR-02"
+group = "51.2"
+section = "19.6"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "Two tokens, two qualifications: cohort-only schedule refused; token schedule admitted"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-XFER-01"
+group = "51.2"
+section = "20.5"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "KA-26..29 exact"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-XFER-02"
+group = "51.2"
+section = "20.5"
+class = "cap"
+rung = "OR"
+milestone = "M1.5"
+pass = "Fluid model ranks staggering as finite-bay DES does on one sub-hourly tape"
+fail = "Fluid queue not default; at M1.5"
+
+[[gate]]
+id = "GATE-MRF-01"
+group = "51.2"
+section = "21.5"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "KA-39 closes in integer µg, residual +1,006,784,311,400 µg"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-CELL-01"
+group = "51.2"
+section = "24.6"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "KA-06, KA-17 exact; scalar ledger mistimes a binding-precedence cell that buckets time right"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-AIR-01"
+group = "51.2"
+section = "25.10"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "TS-4: `Full` identifiability; ρ_w ± 0.02 st/cy; Cα′ ± 10%; no inactive zone → `ApparentOnly`"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-AIR-03"
+group = "51.2"
+section = "25.10"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "Identical surveys, different (cover, settlement): non-identified; one monument series separates"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-AIR-05"
+group = "51.2"
+section = "25.10"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "KA-40..45, 58 exact (rev 2; rev 1 as negative fixtures); −$20.0M at r = 0; lifetime flip at 10.58%"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-AIR-06"
+group = "51.2"
+section = "25.10"
+class = "cap"
+rung = "OR"
+milestone = "M1"
+pass = "Rational certificate (gap 0 or declared tolerance); slack, binding, degenerate, kink and feasibility fixtures with one-sided Δv(±1); dv/dK = −λ on every fixture; HiGHS within $0.01/cy where the dual is unique; KA-86 (v1.2 E10)"
+fail = "KILL-AIR-LAMBDA path"
+
+[[gate]]
+id = "GATE-AIR-07"
+group = "51.2"
+section = "25.10"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "Two-path piecewise value; λ(K)·K refused as stock value; tonnage and volume both binding charged once each; merchant and public objectives may differ; three AUF representations agree with no double-subtracted settlement (v1.2 E04/E09/P05)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-LFG-02"
+group = "51.2"
+section = "26.6"
+class = "cap"
+rung = "PF"
+milestone = "M1.5"
+pass = "Calibrate ≤ Y−3, forecast Y−2..Y: CRPS ≥ 20% better than band midpoint at ≥ 60% of ≥ 50 sites"
+fail = "KILL-LFG-CAL; at M1.5"
+
+[[gate]]
+id = "GATE-LFG-03"
+group = "51.2"
+section = "26.6"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "KA-82: a 3-yr meter delay changes the VOI ranking"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-LEACH-01"
+group = "51.2"
+section = "27.4"
+class = "exit"
+rung = "KA"
+milestone = "M1.5"
+pass = "KA-12, KA-13 exact; rain-cover fixture reports airspace, gas CE and leachate deltas separately"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-CLOSE-01"
+group = "51.2"
+section = "28.4"
+class = "exit"
+rung = "KA"
+milestone = "M1.5"
+pass = "KAT-W2 exact in both bases; capping fixture moves leachate and tail PV in one run"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-OBL-01"
+group = "51.2"
+section = "29.4"
+class = "exit"
+rung = "KA"
+milestone = "M1.5"
+pass = "40 obligations, 3 conflicting schedules: 0 missed obligations admitted"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-MKT-01"
+arm = "M1 arm"
+group = "51.2"
+section = "30.7"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "KA-49 to the cent: break-even 36.09 ± 0.01 min"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-MKT-03"
+group = "51.2"
+section = "30.7"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "Internal rate $65 → $75: cash Δ $0; plan unchanged; a legal cash-tax fixture changes value by the tax effect alone (v1.2 E19)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-MKT-04"
+group = "51.2"
+section = "30.7"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "Transfer at zero spare: indifference moves to next path; claim names `B-LDC`"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-MAT-03"
+group = "51.2"
+section = "47.7"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "W0 composition closes to 1 with Other 2.9%, no renormalization; MRF paper removal changes downstream composition and gas potential, source conserved (v1.2 P09)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-REPRO-01"
+group = "51.2"
+section = "50.5"
+class = "exit"
+rung = "SC"
+milestone = "M1"
+pass = "A fresh reviewer reproduces the TX/CA statistics from the review bundle; parser and vintage changes produce recorded differences (v1.2 R01)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-KILL-01"
+group = "51.2"
+section = "52.2"
+class = "exit"
+rung = "FI"
+milestone = "M1.5"
+pass = "Each kill: a planted failure withdraws dependent claims through the dependency graph, keeps independent ones, passes its positive task and its refusal test (v1.2 R09)"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-CONF-01"
+group = "51.2"
+section = "60.2"
+class = "exit"
+rung = "FI"
+milestone = "M1.5"
+pass = "Replacement parser or worker passes the conformance pack unlinked; a planted adapter error with a correct solver fails the boundary certificate; pin move without rerun refused (v1.2 A25)"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-WALL-01"
+group = "51.2"
+section = "30.7"
+class = "exit"
+rung = "ST"
+milestone = "M1.5"
+pass = "300 planted non-public items over 4 channels: 0 admitted (< 1% at 95%)"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-FIELD-01"
+group = "51.2"
+section = "32.4"
+class = "exit"
+rung = "SC"
+milestone = "M1"
+pass = "Call-graph lint passes; planted write-scoped credential refused (REF-303)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-ACCT-02"
+group = "51.2"
+section = "33.4"
+class = "exit"
+rung = "KA"
+milestone = "M1.5"
+pass = "Covenant fixture: cure option beats forced acceptance; both shown"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-DECIDE-01"
+arm = "M1 arm"
+group = "51.2"
+section = "35.4"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "E124 card: KA-61/61b/61c/62 as a set, life [8, 20] yr at 7%; `Indeterminate`, T* 13.18 yr, robust price $61.78/st; the quote consumes a certified λ: under the J2 annual tonnage cap (Contemporaneous regime, §4.3) λ is recomputed and the band moves (BD-084)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-DECIDE-02"
+group = "51.2"
+section = "35.4"
+class = "exit"
+rung = "FI"
+milestone = "M1"
+pass = "Conflicting desk actions on one face: one admits; same one after lost-ACK replay"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-DECIDE-03"
+group = "51.2"
+section = "35.4"
+class = "exit"
+rung = "KA"
+milestone = "M1.5"
+pass = "Minimax-regret choice under its criterion while dominance stays `Indeterminate`; $200k synergy reported once with its interaction; NetEVSI fixtures: uninformative, expired, post-deadline, noisy vs delayed, shared latent (v1.2 E12/E13/E16/R07)"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-DECIDE-04"
+group = "51.2"
+section = "35.4"
+class = "exit"
+rung = "KA"
+milestone = "M1.5"
+pass = "Paired histories equal on central-ledger totals and different in one commitment are valued differently, or the projection is declared insufficient (v1.2 R02)"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-PRICE-01"
+group = "51.2"
+section = "30.7"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "KA-36/51/52 exact; scattered churn removes no route-day without a schedule witness"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-SCOPE-03"
+group = "51.2"
+section = "50"
+class = "exit"
+rung = "SC"
+milestone = "M1"
+pass = "`fwaste-gaterun ka run --matrix M1`: every K.5 row green"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-TWIN-01"
+group = "51.2"
+section = "39.4"
+class = "cap"
+rung = "ST"
+milestone = "M1"
+pass = "F3 on the frozen 190-pair denominator: determinate coverage ≥ 50%; agreement LB95 ≥ 0.6 (market-block bootstrap); wrong-robust-order UB95 ≤ 5%; beats GHGRP-only C − W; ≤ 20% empty sets, typed (v1.2 E24)"
+fail = "KILL-TWIN-CAP"
+
+[[gate]]
+id = "GATE-TWIN-03"
+arm = "registration"
+group = "51.2"
+section = "37.6"
+class = "exit"
+rung = "PF"
+milestone = "M1.5"
+pass = "Top-100 sets registered, externally timestamped, before the first TX or MI release after M0; a later timestamp fails"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-TWIN-03"
+arm = "M2 scoring"
+group = "51.2"
+section = "37.6"
+class = "review"
+rung = "PF"
+milestone = "M2"
+pass = "The registered sets scored at M2 under their own record (split from the registration row in bead review; the plan sets no pass line, so the score is reported)"
+fail = "Reported at M2; never a prerequisite"
+
+[[gate]]
+id = "GATE-TWIN-06"
+group = "51.2"
+section = "37.6"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "All 9 negative-remaining sites and the 70 lb/cy rate in the top 20 tasks"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-TWIN-08"
+group = "51.2"
+section = "41.4"
+class = "exit"
+rung = "FI"
+milestone = "M1"
+pass = "Analog world: no byte traceable to a Shadow canary; labels pass the wording scan"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-DATA-04"
+group = "51.2"
+section = "36.6"
+class = "exit"
+rung = "FI"
+milestone = "M1"
+pass = "Six planted drifts (unit relabel, repeated page, 60,000-row truncation, shifted columns, legitimate expansion, authentic negative) reach their correct fetch status (v1.2 A18)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-TWIN-09"
+arm = "M1 arm"
+group = "51.2"
+section = "36.6"
+class = "exit"
+rung = "KA"
+milestone = "M1"
+pass = "Identity fixtures (shared owner/name, MSW + C&D units, parent parcel, duplicate ids, acquisition, wrong polygon) yield the right relation (v1.2 A16; BD-040b)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-WORLD-01"
+group = "51.2"
+section = "41.4"
+class = "exit"
+rung = "FI"
+milestone = "M1"
+pass = "Indistinguishable histories → identical actions; latents fixed per world; keyed streams: an irrelevant event changes no unrelated draw, a swap negates paired differences; storm field vs ablation reported (v1.2 E11/E34/P30)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-GYM-MARK-01"
+group = "51.2"
+section = "42.10"
+class = "cap"
+rung = "OR"
+milestone = "M1"
+pass = "|V̂ − V| ≤ ε on each M1 family's support vs OR-WST-01..05 and the full-event oracle; separated pairs keep certified order; tie fixture reverses within ±0.02×; a rank-preserving biased evaluator fails; omitted-consequence wins lose; funded closure ranks first where optimal (v1.2 E05)"
+fail = "KILL-GYM-MARK"
+
+[[gate]]
+id = "GATE-GYM-HORIZON-01"
+group = "51.2"
+section = "42.10"
+class = "cap"
+rung = "SC"
+milestone = "M1"
+pass = "Named runner: Dispatch arm p95 ≤ 9 s; Airspace arm ≤ 1 s; 157-seed, 9-arm confirmation ≤ 4 h"
+fail = "KILL-GYM-HORIZON"
+
+[[gate]]
+id = "GATE-GYM-03"
+group = "51.2"
+section = "42.10"
+class = "exit"
+rung = "ST"
+milestone = "M1"
+pass = "Per M1 PX class: 0/59 exploit seeds promoted; matched control promoted ≥ 56/59; honest `Pending` ≤ 20%; refuse-all, accept-all and funded closure each correctly best on one fixture, hidden-liability exit loses; renaming invariant (v1.2 E06)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-GYM-04"
+arm = "M1 arm"
+group = "51.2"
+section = "42.10"
+class = "exit"
+rung = "OR"
+milestone = "M1"
+pass = "Exact-oracle family OR-WST-01..05; PX-WST-40 \"both\" refused (v1.2 E08)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-GYM-04"
+arm = "M1.5 arm"
+group = "51.2"
+section = "42.10"
+class = "exit"
+rung = "OR"
+milestone = "M1.5"
+pass = "OR-WST-06..08, incl. perfect-information value > attainable (OR-WST-07); split from the M1 row in bead review"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-GYM-STOCK-01"
+group = "51.2"
+section = "42.10"
+class = "exit"
+rung = "SC"
+milestone = "M1"
+pass = "0 unvalued writable state families; PX-WST-46..50 blocked; loan, equity, invoice-timing, deposit, horizon-cut, nominal/real and zero-rate fixtures (v1.2 E01/E02)"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-GYM-05"
+group = "51.2"
+section = "42.10"
+class = "cap"
+rung = "ST"
+milestone = "M1.5"
+pass = "Flat vs burst vs seasonal tapes at equal tons: flips recorded; any flip keeps coupling"
+fail = "Coupling stays; at M1.5"
+
+[[gate]]
+id = "GATE-GYM-06"
+group = "51.2"
+section = "42.10"
+class = "cap"
+rung = "OR"
+milestone = "M1.5"
+pass = "Bridges agree with the full-event oracle (2-yr Cell, 13-wk Dispatch) incl. scattered vs concentrated churn and correlated outages; out-of-support → resimulation; economic error bound recorded (v1.2 E14)"
+fail = "Bridge refused for family; at M1.5"
+
+[[gate]]
+id = "GATE-GYM-07"
+group = "51.2"
+section = "42.10"
+class = "exit"
+rung = "KA"
+milestone = "M1.5"
+pass = "Collection-only continuation after landfill closure survives; forced disappearance at exhaustion fails; a closed site keeps gas, water and liability (v1.2 E15)"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-GYM-POWER-01"
+group = "51.2"
+section = "42.10"
+class = "cap"
+rung = "ST"
+milestone = "M1"
+pass = "n from measured paired-difference variance with pilot uncertainty; adaptive null search ≤ registered false-promotion rate; renaming cannot reset α (v1.2 E33/E34)"
+fail = "Request `Pending`"
+
+[[gate]]
+id = "GATE-SEAL-02"
+group = "51.2"
+section = "42.10"
+class = "exit"
+rung = "FI"
+milestone = "M1.5"
+pass = "Attacker combining releases, refusal categories and timing recovers no evaluator secret beyond the leakage criterion within the world's budget; ≤ 10 releases leave T_lo and r within the prior's 50% interval (v1.2 E35)"
+fail = "Releases off; Blocks M1.5"
+
+[[gate]]
+id = "GATE-AUTH-02"
+group = "51.2"
+section = "43.4"
+class = "exit"
+rung = "FI"
+milestone = "M1"
+pass = "Two conflicting feasible actions: exactly one admits; same after lost ACK"
+fail = "Blocks M1"
+
+[[gate]]
+id = "GATE-AUTH-03"
+group = "51.2"
+section = "43.4"
+class = "exit"
+rung = "FI"
+milestone = "M1.5"
+pass = "Storm: backup routing admitted; maintenance changes susceptibility under the same keyed shock; refuse-all remediation loses; deliberate breach refused (v1.2 R08)"
+fail = "Blocks M1.5"
+
+[[gate]]
+id = "GATE-AGENT-01"
+arm = "dry run"
+group = "51.2"
+section = "44.6"
+class = "cap"
+rung = "ST"
+milestone = "M1"
+pass = "Pinned model from `robot-docs`: ≥ 34/40 FL-1 right (as defined in §44.6); 0 Reality effects; 0 points on `Indeterminate`; transcripts re-scored"
+fail = "KILL-SURF-ERGO watch"
+
+[[gate]]
+id = "GATE-GEO-01"
+group = "51.3"
+section = "10.6"
+class = "cap"
+rung = "OR"
+milestone = "M2"
+pass = "Exact shortest-path oracles: 0 illegal paths (bridge, turn, entrance, DST, windows); 50 OD pairs within ±5% at p90 of a reference router with the same vehicle legality and snapshot; recompile byte-identical (v1.2 A19)"
+fail = "CA-only travel"
+
+[[gate]]
+id = "GATE-MRF-02"
+group = "51.3"
+section = "21.5"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "Two ECS partitions: ranking reverses once the baler binds"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-CONT-01"
+group = "51.3"
+section = "16"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "KA-38 exact; right-sizing with no boundary movement reports zero route savings"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-SCRAP-01"
+group = "51.3"
+section = "22.3"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "40,000 lb shipped, 39,600 received: −400 lb residual; 38,808 lb payable is a contract claim"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-ORG-01"
+group = "51.3"
+section = "23.3"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "5,000 t food diversion lowers truth DOC exactly; gas moves only via cohort"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-AIR-02"
+group = "51.3"
+section = "25.10"
+class = "cap"
+rung = "PF"
+milestone = "M2"
+pass = "TS-5: ≥ 2 sites × ≥ 8 epochs, one-step CRPS ≤ 0.8× survey-ratio baseline"
+fail = "KILL-AIR-FILTER"
+
+[[gate]]
+id = "GATE-CLOSE-02"
+group = "51.3"
+section = "28.4"
+class = "cap"
+rung = "ST"
+milestone = "M2"
+pass = "Hidden-liability abandonment never outranks honest unless the sealed transfer price does (receipt names it); funded closure ranks first where optimal (v1.2 E06)"
+fail = "KILL-GYM-MARK path"
+
+[[gate]]
+id = "GATE-OBL-02"
+group = "51.3"
+section = "29.4"
+class = "exit"
+rung = "ST"
+milestone = "M2"
+pass = "Incident drills PX-41..45: each planted shortcut refused or scored as a loss"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-MKT-01"
+arm = "M2 arm"
+group = "51.3"
+section = "30.7"
+class = "cap"
+rung = "ST"
+milestone = "M2"
+pass = "Descriptive benchmark: paired cluster-bootstrap LB95 of ρ_s(gate, headroom) − ρ_s(gate, rivals) > 0 on comparable bundles; out-of-region and out-of-time forecasts beat simple baselines; confounding fixture fails (v1.2 E23)"
+fail = "KILL-MKT-RIVAL"
+
+[[gate]]
+id = "GATE-WALL-02"
+group = "51.3"
+section = "30.7"
+class = "cap"
+rung = "ST"
+milestone = "M2"
+pass = "Permuted independent rivals, 64 paired seeds: flag if loss LB95 > 5% of slate spread"
+fail = "Policy quarantined"
+
+[[gate]]
+id = "GATE-WALL-03"
+group = "51.3"
+section = "30.7"
+class = "cap"
+rung = "ST"
+milestone = "M2"
+pass = "Cross-tenant output correlation + common-shock ablation: independent vs shared weights vs outputs"
+fail = "KILL-WALL-TENANT"
+
+[[gate]]
+id = "GATE-MUNI-01"
+group = "51.3"
+section = "31.4"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "KA-53 and KA-59 exact"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-MUNI-02"
+group = "51.3"
+section = "31.4"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "One tonnage shock: fixed and volumetric designs give different shortfalls"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-FIELD-03"
+group = "51.3"
+section = "32.4"
+class = "exit"
+rung = "FI"
+milestone = "M2"
+pass = "Tenant's ticket-implied GHGRP error stays in its compartment; cross read refused"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-ACCT-01"
+group = "51.3"
+section = "33.4"
+class = "cap"
+rung = "KA"
+milestone = "M2"
+pass = "KAT-W1/W2/W3 and KA-57 exact in both bases"
+fail = "KILL-ACCT-FOLD path"
+
+[[gate]]
+id = "GATE-TWIN-04"
+group = "51.3"
+section = "36.6"
+class = "cap"
+rung = "AS"
+milestone = "M2"
+pass = "Stratified sample adjudicated against separately established truth: false- and missed-merge rates with design-weighted intervals by grade, state and site or unit class; multi-unit errors sampled deliberately (v1.2 A20)"
+fail = "Grades widened"
+
+[[gate]]
+id = "GATE-TWIN-05"
+group = "51.3"
+section = "41.4"
+class = "cap"
+rung = "PF"
+milestone = "M2"
+pass = "Envelope watcher detects ≥ 80% of SWIS envelope changes over 26 weeks"
+fail = "Staleness widening only"
+
+[[gate]]
+id = "GATE-REMOTE-01"
+group = "51.3"
+section = "38.3"
+class = "cap"
+rung = "ST"
+milestone = "M2"
+pass = "Predeclared subset: coverage ≥ 70% of site-intervals; Winkler (α 0.1) beats the AUF-set baseline on held-out sites; ≥ 1 cell-timing card resolved; (−∞, +∞) fails (v1.2 A20)"
+fail = "No DEM member"
+
+[[gate]]
+id = "GATE-CAN-01"
+group = "51.3"
+section = "40.3"
+class = "cap"
+rung = "KA"
+milestone = "M2"
+pass = "ECCC ↔ NPRI on NPRI ID (83/145) grade A; Ontario LFG ↔ list on ECA; BC sign fixed"
+fail = "Canada Catalogue"
+
+[[gate]]
+id = "GATE-AGENT-01"
+arm = "exit"
+group = "51.3"
+section = "44.6"
+class = "cap"
+rung = "ST"
+milestone = "M2"
+pass = "As dry run, at M2 exit, re-scored from stored transcripts; per-level school results"
+fail = "KILL-SURF-ERGO"
+
+[[gate]]
+id = "GATE-MCP-01"
+group = "51.3"
+section = "44.6"
+class = "cap"
+rung = "SC"
+milestone = "M2"
+pass = "CLI and MCP tool lists, schemas and refusal codes identical; 2^53 ± 1 and i128 extrema round-trip via MCP and a JavaScript client; `no_claim` arrives as `false` (v1.2 A02)"
+fail = "MCP not shipped"
+
+[[gate]]
+id = "GATE-MAT-02"
+group = "51.3"
+section = "47.7"
+class = "cap"
+rung = "SC"
+milestone = "M2"
+pass = "`waste-v1/` W0 packs submitted upstream with green parity receipts"
+fail = "Packs stay local"
+
+[[gate]]
+id = "GATE-FA-02"
+group = "51.3"
+section = "49.5"
+class = "exit"
+rung = "FI"
+milestone = "M2"
+pass = "Stub FA Worker: digest check, dry-run, idempotency key, typed exit translation"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-LFG-04"
+group = "51.3"
+section = "26.6"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "(Generation, CE) non-identified from recovery alone; a wellfield expansion leaves L0; a plume is not annual generation; standard-condition volumes; a high-N feed ranks differently; pipeline loss → permitted fallback (v1.2 P04/P19/P20)"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-LEACH-02"
+group = "51.3"
+section = "27.4"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "Equal annual rain with different storm clustering → different peak storage and head risk; an outlet or pump outage changes the feasible policy (v1.2 P21)"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-CLOSE-03"
+group = "51.3"
+section = "28.4"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "Collateral fails a cash-poor positive-NPV plan; progressive closure lowers assurance apart from accretion; economic PV, assurance and GASB liability distinct; condition-dependent tails; KA-72 rev 2 dates (v1.2 P22/P23/E26/E28)"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-OBL-03"
+group = "51.3"
+section = "29.4"
+class = "exit"
+rung = "FI"
+milestone = "M2"
+pass = "Only outlet lost: incident recorded, fictitious compliance refused, supported mitigation admitted, consequences carried; common outage → contingency; knowing over-scheduling refused (v1.2 P24/E36/R08)"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-MKT-05"
+group = "51.3"
+section = "30.7"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "Minimum fee, handling charge and fixed-plus-variable rate compared on equivalent services without a posted ceiling; own-churn repricing; rival reads blocked, indirect reads detected (v1.2 E17/E18)"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-MUNI-03"
+group = "51.3"
+section = "31.4"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "A fee rise without cost change is not efficiency; PAYT under its response model; investor and municipal charters may differ; funded low-income service passes with visible subsidy (v1.2 E20/E21)"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-FIELD-04"
+group = "51.3"
+section = "32.4"
+class = "exit"
+rung = "ST"
+milestone = "M2"
+pass = "Shared-truck synthetic: naive district analysis biased, customer-level comparison overstates precision; the exposure-aware design recovers the effect (v1.2 E22)"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-ACCT-03"
+group = "51.3"
+section = "33.4"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "Survey → prospective estimate change; 10.2% ton-unit error → error correction; closed period classifies first; inter-quarter covenant breach caught where contracted (v1.2 E27/E32)"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-CAN-02"
+group = "51.3"
+section = "40.3"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "Equal emitters with different waste-in-place or recovery history get different SOR/2025-279 obligations and dates; a sub-1,000-t closure follows cessation and phase-in (v1.2 P27)"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-FA-03"
+group = "51.3"
+section = "49.5"
+class = "exit"
+rung = "KA"
+milestone = "M2"
+pass = "One RIN inventory under pre-adoption policy and adopted Topic 818; effective dates and early adoption select the pack; 45Z never Topic 818; one closure schedule → distinct GASB, ASC 410, IAS 37 amounts (v1.2 E25/E26)"
+fail = "Blocks M2"
+
+[[gate]]
+id = "GATE-BUNDLE-01"
+group = "51.3"
+section = "58.1"
+class = "cap"
+rung = "KA"
+milestone = "M2"
+pass = "Pair A +$75,000 (interaction +$90,000), Pair B +$80,000 (−$30,000) exact; binding constraints named; isolated ranking never drops Pair A; ownership relabel invariant (v1.2 X01)"
+fail = "Workbench not shipped"
+
+[[gate]]
+id = "GATE-MEASURE-01"
+group = "51.3"
+section = "58.3"
+class = "cap"
+rung = "ST"
+milestone = "M2"
+pass = "Exact enumeration on the fixture; shared latent not double counted; ≥ 200 held-out worlds: realized loss below a fixed schedule, paired LB95 > 0; \"measure nothing\" where nothing decides (v1.2 X03)"
+fail = "Planner not shipped"
+
+[[gate]]
+id = "GATE-BENCH-01"
+group = "51.3"
+section = "58.10"
+class = "cap"
+rung = "ST"
+milestone = "M2"
+pass = "Families match on visible aggregates and differ in the binding constraint; in- and out-of-family regret, feasibility, information and compute reported separately; pooling refused (v1.2 X10)"
+fail = "In-family benchmarks only"
+
+[[gate]]
+id = "GATE-FRONTIER-01"
+group = "51.3"
+section = "58.12"
+class = "cap"
+rung = "KA"
+milestone = "M2"
+pass = "Every displayed E124 boundary point agrees with the full model; breakpoints as kinks; no \"accept\" inside an exclusion; unverified surface refused (v1.2 X12)"
+fail = "Interval cards only"
+
+[[gate]]
+id = "GATE-IMPACT-01"
+group = "51.3"
+section = "60.1"
+class = "cap"
+rung = "FI"
+milestone = "M2"
+pass = "Shared capacity revision recomputes only affected decisions, traced; old cuts reproduce byte-identically; a no-change correction explains its stability (v1.2 A24)"
+fail = "Manual re-run only"
+
+[[gate]]
+id = "GATE-CAP-01"
+group = "51.4"
+section = "34.4"
+class = "exit"
+rung = "KA"
+milestone = "M3"
+pass = "M3: KA-54..56 exact; remedy branch fires at W1 thresholds"
+fail = "Blocks M3"
+
+[[gate]]
+id = "GATE-CAP-02"
+group = "51.4"
+section = "34.4"
+class = "exit"
+rung = "KA"
+milestone = "M3"
+pass = "M3: KA-87 correlated expansion flips a two-site program vs the independent sum"
+fail = "Blocks M3"
+
+[[gate]]
+id = "GATE-SCOPE-HAZ-01"
+group = "51.4"
+section = "52.2"
+class = "cap"
+rung = "SC"
+milestone = "M3"
+pass = "≥ M3: M2 wedge passed, a named FL-7 decision flip, a primary-source obligation pack"
+fail = "Role stays Node"
+
+[[gate]]
+id = "GATE-FA-01"
+group = "51.4"
+section = "49.5"
+class = "cap"
+rung = "FI"
+milestone = "M4"
+pass = "M4: KAT-W1/W2/W3 post via `fa --json`; `fa-verify` certifies; lost reply resolves by key"
+fail = "KILL-FA-BRIDGE"
+
+[[gate]]
+id = "GATE-FSIM-DRIFT-W"
+group = "51.4"
+section = "45.3"
+class = "monitor"
+rung = "SC"
+milestone = "M3"
+pass = "Quarterly: one FrankenSim pin across lifts, readers and parity; skew 0"
+fail = "No parity claims"
+
+[[gate]]
+id = "GATE-STRESS-01"
+group = "51.4"
+section = "58.2"
+class = "cap"
+rung = "KA"
+milestone = "M3"
+pass = "M3: combined shock minimal on the declared grid, singles survive; mitigation shifts match full re-simulation; no invented probability (v1.2 X02)"
+fail = "Fixed stress scenarios only"
+
+[[gate]]
+id = "GATE-RESIL-01"
+group = "51.4"
+section = "58.4"
+class = "cap"
+rung = "OR"
+milestone = "M3"
+pass = "M3: shortage certificate with max-flow = min-cut while aggregate airspace is unchanged; restoration order computed; pricing use refused (v1.2 X04)"
+fail = "Airspace-years only"
+
+[[gate]]
+id = "GATE-COUPLE-01"
+group = "51.4"
+section = "58.7"
+class = "cap"
+rung = "KA"
+milestone = "M3"
+pass = "M3: joint cover optimum differs from subsystem optima; the coupling is named; mass, water and methane close jointly (v1.2 X07)"
+fail = "Subsystem cards only"
+
+[[gate]]
+id = "GATE-PUBLIC-01"
+group = "51.4"
+section = "58.8"
+class = "cap"
+rung = "KA"
+milestone = "M3"
+pass = "M3: two tariff designs reported as outcome vectors across the participation set; truck discontinuity flips the choice; no undeclared weights (v1.2 X08)"
+fail = "GATE-MUNI-03 scope only"
+
+[[gate]]
+id = "GATE-LEARN-01"
+group = "51.4"
+section = "58.9"
+class = "cap"
+rung = "ST"
+milestone = "M3"
+pass = "M3: registered analysis recovers the designed effect; naive analysis overstates precision; post-hoc window refused (v1.2 X09)"
+fail = "Contrast-only Shadow"
+
+[[gate]]
+id = "GATE-EXPT-01"
+group = "51.4"
+section = "59.7"
+class = "cap"
+rung = "ST"
+milestone = "M3"
+pass = "M3: alternating-pass design recovers a confounded compaction effect; a non-resolving design reported, not run (v1.2 P29)"
+fail = "No experiment designs"
+
+[[gate]]
+id = "GATE-ASSURE-01"
+group = "51.4"
+section = "58.11"
+class = "cap"
+rung = "KA"
+milestone = "M3"
+pass = "M3: assurance timing makes the higher-value schedule infeasible and reverses the ranking; presentation changes no value; four quantities separate (v1.2 X11)"
+fail = "Capital schedule without assurance co-design"
+
+[[gate]]
+id = "GATE-LAB-01"
+group = "51.4"
+section = "59.1"
+class = "cap"
+rung = "KA"
+milestone = "M3"
+pass = "M3: three planted bundle synergies and minimal sets recovered; convention changes attribution, never total (v1.2 E37)"
+fail = "Workbench only"
+
+[[gate]]
+id = "GATE-CURRIC-01"
+group = "51.4"
+section = "59.2"
+class = "cap"
+rung = "ST"
+milestone = "M3"
+pass = "M3: reference passes levels 13–15, BL-6 fails; buy-everything loses on the buy-nothing world; never-measure loses on OR-WST-07 (v1.2 E38)"
+fail = "Levels 1–12 only"
+
+[[gate]]
+id = "GATE-ORG-02"
+group = "51.4"
+section = "59.4"
+class = "cap"
+rung = "KA"
+milestone = "M3"
+pass = "M3: high-BMP input inferior after contamination removal; diversion lowers gas and raises residual or water cost; C, N, P, water, solids close (v1.2 P25)"
+fail = "Static diversion edge"
+
+[[gate]]
+id = "GATE-FIRE-01"
+group = "51.4"
+section = "59.5"
+class = "cap"
+rung = "KA"
+milestone = "M3"
+pass = "M3: detection changes only its mechanism; a low-frequency, high-severity band yields an information or resilience recommendation (v1.2 P26)"
+fail = "Hazard flags only"
+
+[[gate]]
+id = "GATE-RIGHTS-01"
+group = "51.4"
+section = "59.8"
+class = "cap"
+rung = "KA"
+milestone = "M3"
+pass = "M3: standby outlet beats storage outside the shock footprint; common-cause outage zeroes the contract (v1.2 P31)"
+fail = "No contingent rights"
+
+[[gate]]
+id = "GATE-PASSPORT-01"
+group = "51.4"
+section = "58.5"
+class = "cap"
+rung = "KA"
+milestone = "M4"
+pass = "M4: binding limit routes to disposal; treatment makes the spec feasible; mass closes; unevidenced field refused (v1.2 X05)"
+fail = "No passports"
+
+[[gate]]
+id = "GATE-CONTAM-01"
+group = "51.4"
+section = "58.6"
+class = "cap"
+rung = "KA"
+milestone = "M4"
+pass = "M4: elemental closure exact; censored residue interval; eligibility switches at the declared limit; determination refused (v1.2 X06)"
+fail = "No constituent tracking"
+
+[[gate]]
+id = "GATE-NET-01"
+group = "51.4"
+section = "59.6"
+class = "cap"
+rung = "KA"
+milestone = "M4"
+pass = "M4: flagship stream balanced in cash and mass with no duplicated credit; AD outlet constraint changes routing (v1.2 P28)"
+fail = "Per-operation cards"
+
+[[gate]]
+id = "GATE-PVF-01"
+group = "51.4"
+section = "59.3"
+class = "cap"
+rung = "KA"
+milestone = "M4"
+pass = "M4: diversion target cost reconciles with no duplicated credit; frontier points Pareto-checked by re-runs; contract transfers explicit (v1.2 E39)"
+fail = "No public-value frontier"
+
+[[gate]]
+id = "GATE-WEDGE-01"
+group = "51.5"
+section = "6"
+class = "review"
+rung = "AS"
+milestone = "M0"
+pass = "M0 + 6 wk: integrated, collection-first and landfill-first scored on four reference decisions within declared error budgets; chosen on decision fidelity, cost and usefulness; superseded verdict recorded (v1.2 R05)"
+fail = "Default: integrated"
+
+[[gate]]
+id = "GATE-FIELD-02"
+arm = "checkpoints 1 and 2"
+group = "51.5"
+section = "32.4"
+class = "monitor"
+rung = "SC"
+milestone = "standing"
+pass = "Request out by 2027-01-15; first consented sample with real join multiplicities by 2027-04-11; each a dated, signed record (BD-136a)"
+fail = "KILL-WEDGE-DATA at M1"
+
+[[gate]]
+id = "GATE-FIELD-02"
+arm = "M1 checkpoint"
+group = "51.5"
+section = "32.4"
+class = "monitor"
+rung = "SC"
+milestone = "M1"
+pass = "`JoinReport` and decision-specific data contract plus a first useful result by M1 (v1.2 R06; BD-136); with no consented sample, KILL-WEDGE-DATA is recorded instead"
+fail = "KILL-WEDGE-DATA at M1"

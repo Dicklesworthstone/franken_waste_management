@@ -15,7 +15,9 @@ use xtask::gaterun::{
     run_gate, run_registered,
 };
 
-const GATE: &str = "GATE-TEST-01";
+/// A registered gate (exit, rung KA, M0) whose row matches the records these tests sign: `fwaste-verify record`
+/// holds every record to the gate register (BD-008).
+const GATE: &str = "GATE-CORE-01";
 
 /// A scratch directory under `CARGO_TARGET_TMPDIR`, removed when dropped (AGENTS.md).
 struct Scratch(PathBuf);

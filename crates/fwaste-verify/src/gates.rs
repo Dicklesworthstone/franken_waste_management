@@ -320,10 +320,8 @@ fn check_body(
     need("gate", s("gate").is_some_and(is_gate_id), "a gate id");
     need(
         "milestone",
-        s("milestone").is_some_and(|m| {
-            m.len() == 2 && m.starts_with('M') && m.as_bytes()[1].is_ascii_digit()
-        }),
-        "a milestone (M0–M9)",
+        s("milestone").is_some_and(|m| fwaste_core::gates::MILESTONES.contains(&m)),
+        "a register milestone (Week 1, M0, M1, M1.5, M2, M3, M4 or standing)",
     );
     need(
         "class",
@@ -509,4 +507,179 @@ fn check_log(dir: &Path, body: &Map<String, Value>, f: &mut Vec<String>) {
             }
         }
     }
+}
+
+/// The gate register's verdict on a record body (BD-008; `fwaste_core::gates`): a finding when its gate is not
+/// registered, or when no register row for that gate has its class, rung and milestone. A record names no arm; those
+/// three fields select it, since no two rows of one gate share all three.
+pub fn register_findings(body: &Map<String, Value>) -> Vec<String> {
+    let s = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("");
+    let (gate, class, rung, milestone) = (s("gate"), s("class"), s("rung"), s("milestone"));
+    let rows: Vec<_> = fwaste_core::gates::rows(gate).collect();
+    if rows.is_empty() {
+        return vec![format!(
+            "{gate} is not in the gate register (registries/gates.toml)"
+        )];
+    }
+    if rows
+        .iter()
+        .any(|r| (r.class, r.rung, r.milestone) == (class, rung, milestone))
+    {
+        return Vec::new();
+    }
+    let register: Vec<String> = rows
+        .iter()
+        .map(|r| {
+            format!(
+                "{}class {}, rung {}, milestone {}",
+                r.arm.map(|a| format!("{a}: ")).unwrap_or_default(),
+                r.class,
+                r.rung,
+                r.milestone
+            )
+        })
+        .collect();
+    vec![format!(
+        "the record says class {class}, rung {rung}, milestone {milestone} for {gate}; the register says {}",
+        register.join("; ")
+    )]
+}
+
+/// [`verify_record`], then hold the record to the gate register: a record whose gate is unregistered, or whose
+/// class, rung or milestone the register does not give that gate, is FWASTE-REF-536. Every operator-facing path
+/// (`fwaste-verify record`, `beads audit`, `gates`) checks records this way.
+pub fn verify_registered(
+    dir: &Path,
+    gate: &str,
+    checkout: &str,
+    trust: &Trust,
+) -> Result<RecordReport, VerifyError> {
+    let report = verify_record(dir, gate, checkout, trust)?;
+    let findings = register_findings(&report.body);
+    if findings.is_empty() {
+        return Ok(report);
+    }
+    Err(VerifyError::Refused(
+        refusal(
+            RefCode::Ref536,
+            format!("the gate record for {gate} at {checkout} disagrees with the gate register"),
+            findings,
+        )
+        .with_arg("<id>", gate),
+    ))
+}
+
+pub const GATES_VERB: &str = "verify.gates";
+
+/// `fwaste-verify gates [--milestone <m>] [--records <dir> --trust <file>]`: the gate register, or one milestone's
+/// rows (`M0` includes `Week 1`, which sits inside M0's record), and with records, which rows have a record that
+/// counts. Every record under `<dir>` is checked by [`verify_registered`] at the gate and checkout it names; one that
+/// does not verify is listed with why and never counts. A milestone can close when each of its `exit` rows has a
+/// record that counts (ADR-VER-02, M0's acceptance in §55).
+pub fn gates_view(
+    milestone: Option<&str>,
+    records: Option<(&Path, &Trust)>,
+) -> Result<Value, VerifyError> {
+    use fwaste_core::gates::{GATES, MILESTONES};
+    if let Some(m) = milestone
+        && !MILESTONES.contains(&m)
+    {
+        return Err(VerifyError::Usage(format!(
+            "--milestone takes one of {MILESTONES:?}, not {m:?}"
+        )));
+    }
+    let in_view = |m: &str| match milestone {
+        None => true,
+        Some("M0") => m == "M0" || m == "Week 1",
+        Some(want) => m == want,
+    };
+    // Every record under the directory, checked against the register; by (gate, class, rung, milestone).
+    let mut counting: std::collections::BTreeMap<(String, String, String, String), Vec<String>> =
+        std::collections::BTreeMap::new();
+    let mut not_counting = Vec::new();
+    let mut rejected = Vec::new();
+    if let Some((dir, trust)) = records {
+        let rd = std::fs::read_dir(dir)
+            .map_err(|e| VerifyError::Usage(format!("--records {}: {e}", dir.display())))?;
+        let mut dirs: Vec<_> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+            .collect();
+        dirs.sort();
+        for d in dirs {
+            let name = d
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let body = std::fs::read(d.join(RECORD))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .map(|v| v["body"].clone())
+                .unwrap_or(Value::Null);
+            let field = |k: &str| body[k].as_str().unwrap_or("").to_string();
+            match verify_registered(&d, &field("gate"), &field("checkout"), trust) {
+                Ok(r) if r.counts => counting
+                    .entry((
+                        field("gate"),
+                        field("class"),
+                        field("rung"),
+                        field("milestone"),
+                    ))
+                    .or_default()
+                    .push(r.record),
+                Ok(r) => not_counting.push(json!({
+                    "dir": name,
+                    "record": r.record,
+                    "gate": field("gate"),
+                    "result": body["result"]["kind"],
+                })),
+                Err(VerifyError::Refused(r)) => {
+                    rejected.push(json!({"dir": name, "why": r.cause, "findings": r.evidence}))
+                }
+                Err(VerifyError::Usage(why)) => rejected.push(json!({"dir": name, "why": why})),
+            }
+        }
+    }
+    let rows: Vec<Value> = GATES
+        .iter()
+        .filter(|g| in_view(g.milestone))
+        .map(|g| {
+            let key = (
+                g.id.to_string(),
+                g.class.to_string(),
+                g.rung.to_string(),
+                g.milestone.to_string(),
+            );
+            json!({
+                "gate": g.id,
+                "arm": g.arm,
+                "section": g.section,
+                "class": g.class,
+                "rung": g.rung,
+                "milestone": g.milestone,
+                "pass": g.pass,
+                "fail": g.fail,
+                "records": counting.get(&key).cloned().unwrap_or_default(),
+            })
+        })
+        .collect();
+    let exit_rows: Vec<&Value> = rows.iter().filter(|r| r["class"] == "exit").collect();
+    let exit_passed = exit_rows
+        .iter()
+        .filter(|r| r["records"].as_array().is_some_and(|a| !a.is_empty()))
+        .count();
+    Ok(json!({
+        "kind": "report",
+        "report": "gates",
+        "milestone": milestone,
+        "rows": rows.len(),
+        "exit_rows": exit_rows.len(),
+        "exit_rows_with_record": exit_passed,
+        "records_checked": records.is_some(),
+        "closable": milestone.is_some() && records.is_some() && exit_passed == exit_rows.len(),
+        "not_counting": not_counting,
+        "rejected": rejected,
+        "gates": rows,
+    }))
 }

@@ -5,9 +5,9 @@
 //! bootstrap bundles sit under. A closed task is judged by what its close reason cites:
 //! - **`gate_record:sha256:<hex>`**, a record id (`digest("gate_record", record.json)`, as `fwaste-verify record`
 //!   prints it). With `--records <dir> --trust <file>`, the record is found among the directories under `<dir>` and
-//!   checked by [`crate::gates::verify_record`] at the checkout it names. It counts when it verifies, its result is
-//!   `pass`, and its gate is one the bead closes on, or its command is `ka:<id>` for a KA row the bead closes on.
-//!   A `pass_self_verified` result verifies and never counts.
+//!   checked by [`crate::gates::verify_registered`] at the checkout it names, so it must also agree with the gate
+//!   register. It counts when it verifies, its result is `pass`, and its gate is one the bead closes on, or its
+//!   command is `ka:<id>` for a KA row the bead closes on. A `pass_self_verified` result verifies and never counts.
 //! - **`evidence/bootstrap/BD-xxx/`**, a bootstrap bundle. It is accepted only for a bead whose own text grants the
 //!   bootstrap route (ADR-VER-05 as amended), only when it is the bead's own bundle, and only when every line of its
 //!   `MANIFEST.sha256` matches and the manifest lists `command.txt` and `source_revision.txt`. Such a closure is
@@ -302,7 +302,7 @@ fn judge_record(
         .unwrap_or(Value::Null);
     let gate = body["gate"].as_str().unwrap_or("").to_string();
     let checkout = body["checkout"].as_str().unwrap_or("");
-    let report = match gates::verify_record(dir, &gate, checkout, rec.trust) {
+    let report = match gates::verify_registered(dir, &gate, checkout, rec.trust) {
         Ok(r) => r,
         Err(VerifyError::Refused(r)) => {
             return unsupported(format!(

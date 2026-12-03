@@ -6,6 +6,8 @@
 //!   signed `GateRecord` (ADR-VER-02).
 //! - `fwaste-verify beads audit <issues.jsonl> [--root <dir>] [--records <dir> --trust <file>]`: every closed bead
 //!   cites a gate record or its bootstrap bundle, and the evidence checks (ADR-VER-05; GATE-VERIFY-02).
+//! - `fwaste-verify gates [--milestone <m>] [--records <dir> --trust <file>]`: the gate register, and which rows have
+//!   a record that counts (BD-008).
 
 use std::io::Write;
 

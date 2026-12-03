@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), and the bead-closure audit `fwaste-verify beads audit` (BD-022) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), and the gate register with `fwaste-verify gates` (BD-008) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,59 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### The gate register, and which gates a milestone still owes: `fwaste-verify gates` (BD-008, in progress)
+
+§60.3 makes `registries/*.toml` the one definition of each gate, and GATE-REG-01 (an M0 exit gate) checks the plan's
+registries. Refusals, verbs and KA rows had registries; gates lived only in §51's tables. So nothing outside the bead
+generator knew a gate's class, rung or milestone. A runner record could claim any class for any gate, and no tool
+could say which of a milestone's exit gates were still unrecorded.
+
+**Delivered capability** ([`gates.rs`](crates/xtask/src/gates.rs), [`registries/gates.toml`](registries/gates.toml),
+[`gates.rs`](crates/fwaste-core/src/gates.rs), [`gate_register.rs`](crates/xtask/tests/gate_register.rs),
+[`milestone_gates.rs`](crates/fwaste-verify/tests/milestone_gates.rs))
+- **`registries/gates.toml`**: all 158 rows of §51 with their arm, section, class, rung, milestone, pass arithmetic
+  and on-fail consequence. The counts are 101 exit, 52 cap, 2 review and 3 monitor. `fwaste_core::gates` serves the
+  same rows compiled in. Until the registry compiler exists, the plan stays the source: `xtask::gates` extracts §51,
+  and a test fails while either file differs, printing the regenerated file (the refusal registry's pattern).
+- **Milestones from the gates' own definitions**: `**GATE-SURF-01 (M0; new).**`, inline ones such as
+  `**GATE-KILL-01 (M1.5)**`, arm labels (`M0 arm`), and labels the definition dates (`M1 dry run`). Otherwise a row
+  takes its §51 group's milestone. These are the bead generator's rules; on the generator's own output they agree
+  for all 153 gates it files under a milestone. The exception is GATE-DATA-01, which is `Week 1` in the register;
+  the generator files Week 1 under M0, and `gates --milestone M0` includes it.
+- **Defects refused**: a class outside ADR-VER-08's four, a rung outside ADR-VER-01's seven, a gate registered
+  twice, a row missing a cell, an empty section, pass or fail, a malformed id, and a §51.5 row with no milestone.
+  Each is planted in a copy of the plan and reported. Every `GATE-…` id the plan names is registered (0 undefined;
+  a planted one is reported with its line). A family such as `GATE-SUB-*` stands for its registered members and is
+  reported only when it has none (a planted `GATE-NOPE-*` is).
+- **Records held to the register**: `fwaste-verify record`, `beads audit` and `gates` now check a record's class,
+  rung and milestone against the register (`verify_registered`). A runner-signed record that calls GATE-SURF-01 a cap
+  gate, gives GATE-CORE-01 the wrong rung or dates GATE-STREAM-01 to M0 is FWASTE-REF-536. A record names no arm;
+  no two rows of one gate share class, rung and milestone, so those select it.
+- **A fix on the way**: the record body check accepted only two-character milestones (`M0`–`M9`), so a genuine
+  record for an M1.5, Week 1 or standing gate would have been refused. It now accepts the register's milestones.
+- **`fwaste-verify gates [--milestone <m>] [--records <dir> --trust <file>]`** lists the register, or one
+  milestone's rows. With records, every record under `<dir>` is checked against the trust file and the register. For
+  each row it shows the records that count; it lists those that verify but do not count (failed,
+  `pass_self_verified`) and those rejected, with why. A milestone is `closable` when every exit row has a record that
+  counts. M0 has 25 rows, 21 of them exit gates, as the bead generator lists them.
+- **A runner test moved to a real gate**: `fwaste-gaterun`'s binary test signed records for a fictional
+  `GATE-TEST-01`, and `fwaste-verify record` now refuses a record for a gate the register lacks. The test now
+  signs for GATE-CORE-01, whose register row (exit, rung KA, M0) is what it signs; nothing else changed.
+- **Verified** on rch workers (self-run; not independently verified): `xtask` lib 19 and `gate_register` 4 pass (ts1);
+  every `fwaste-verify` and `fwaste-core` test passes, `milestone_gates` 3 and `beads_audit` 2 (plus the
+  repository audit, ignored where `.beads/` is not synced) (vmi1153651); `gaterun` 16 pass (vmi1227854; rch reported its completion unconfirmed, and the log holds the full result); workspace
+  `clippy --all-targets -D warnings` is clean (ovh-a); the workspace test run passed 348, with 1 ignored and 1
+  failure, the runner test above, before its fix. Ten bugs planted one at a time were each caught and the
+  sources restored byte for byte. One survived at first: preferring a definition-shaped mention in §50–54 over
+  the gate's own definition. The plan never puts such a mention first, so a planted one now pins it.
+
+**Does not claim.** Undefined references are checked for gate ids only, not yet for refusal codes, KA rows or beads.
+GATE-REG-01's other arms are not here: one active revision per id across all registries (the
+KA register checks its own), conflicting duplicate formulas, and milestone self-dependencies. A bead that closes on
+a later milestone's gate needs the bead table's arm and harness distinctions, which the generator models.
+`fwaste-verify plan check` itself is not built: it needs the compiled registry the verifier can read without a TOML
+parser. No gate has a record yet, so every milestone shows 0 exit gates recorded.
 
 ### Fresh-eyes audit fixes + `BD-031` bare `fwaste` triage & `fwaste doctor` + live `wastedb` `--density` wiring (`BUILT`: 21 → 23 verbs, in progress)
 

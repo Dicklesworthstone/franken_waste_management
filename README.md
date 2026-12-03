@@ -51,6 +51,12 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   from the clean checkout, and an `e2e` script passes only if it logs well-formed ADR-VER-04 steps under the
 >   run id it was given. Not yet: registration in dsr (the owner's release registry), and an account the code's
 >   author cannot read.
+> - **BD-008** (the registry compiler, GATE-REG-01) is in progress. `registries/gates.toml` holds all 158 rows of
+>   the plan's §51 gate register, each with its class, rung, milestone and pass arithmetic. A test keeps it, and the
+>   table compiled into `fwaste-core`, equal to the plan. `fwaste-verify record` and `beads audit` hold every record
+>   to it, so a runner record that mislabels a gate's class, rung or milestone is refused (REF-536).
+>   `fwaste-verify gates --milestone M0 [--records <dir> --trust <file>]` lists a milestone's gates and, with
+>   records, which exit gates have one that counts.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
 >   `fwaste-verify beads audit .beads/issues.jsonl [--records <dir> --trust <file>]` checks that every closed bead
 >   cites evidence that counts. That evidence is either a runner's `GateRecord` for one of the gates the bead closes

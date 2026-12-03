@@ -29,6 +29,9 @@
 //! `fwaste-verify beads audit` checks that every closed bead cites evidence that counts ([`beads`];
 //! FWASTE-REF-537).
 //!
+//! `fwaste-verify gates [--milestone <m>]` lists the gate register's rows, and with `--records <dir> --trust <file>`
+//! which have a record that counts: whether a milestone's exit gates are all recorded ([`gates::gates_view`]).
+//!
 //! `fwaste-verify census <manifest>` checks one fold against its census on its own.
 
 use fwaste_core::refusal::{RefCode, Refusal};
@@ -750,6 +753,7 @@ pub fn envelope_with(
 pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwaste-verify census <manifest> \
                          [--as-of <t>] | fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> \
                          [--as-of <t>] | fwaste-verify beads audit <issues.jsonl> [--root <dir>] \
+                         [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify gates [--milestone <m>] \
                          [--records <dir> --trust <file>] [--as-of <t>]";
 
 /// `<path>` then `--flag value` pairs, each flag from `allowed` and at most once.
@@ -782,6 +786,11 @@ fn parse_args<'a>(
 pub fn cli(args: &[String]) -> (Envelope, i32) {
     let usage =
         |verb: &str, why: String| envelope_with(verb, Err(&VerifyError::Usage(why)), &utc_now());
+    if let Some((v, rest)) = args.split_first()
+        && v == "gates"
+    {
+        return gates_cli(rest);
+    }
     let (verb, rest) = match args.split_first() {
         Some((v, rest)) if v == "bundle" => (VERB, rest),
         Some((v, rest)) if v == "record" => (gates::VERB, rest),
@@ -854,7 +863,7 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         },
         Err(e) => return usage(verb, format!("--trust {trust}: {e}")),
     };
-    let outcome = gates::verify_record(Path::new(path), gate, checkout, &trust);
+    let outcome = gates::verify_registered(Path::new(path), gate, checkout, &trust);
     envelope_with(
         verb,
         outcome.as_ref().map(gates::RecordReport::to_json),
@@ -890,6 +899,47 @@ fn beads_audit(path: &str, flags: &BTreeMap<&str, &str>, as_of: &str) -> (Envelo
         .map(|(dir, t)| beads::Records { dir, trust: t });
     let outcome = beads::audit(issues, &root, records).and_then(|a| beads::outcome(&a));
     envelope_with(beads::VERB, outcome.as_ref().cloned(), as_of)
+}
+
+/// `fwaste-verify gates [--milestone <m>] [--records <dir> --trust <file>] [--as-of <t>]` ([`gates::gates_view`]).
+fn gates_cli(args: &[String]) -> (Envelope, i32) {
+    let verb = gates::GATES_VERB;
+    let usage = |why: String| envelope_with(verb, Err(&VerifyError::Usage(why)), &utc_now());
+    let mut flags = BTreeMap::new();
+    for pair in args.chunks(2) {
+        let [flag, value] = pair else {
+            return usage(format!("{} takes a value; {USAGE}", pair[0]));
+        };
+        if !["--milestone", "--records", "--trust", "--as-of"].contains(&flag.as_str()) {
+            return usage(format!("unknown flag {flag}; {USAGE}"));
+        }
+        if flags.insert(flag.as_str(), value.as_str()).is_some() {
+            return usage(format!("{flag} given twice"));
+        }
+    }
+    let as_of = match flags.get("--as-of") {
+        Some(t) => match fwaste_wire::envelope::check_as_of(t) {
+            Ok(()) => t.to_string(),
+            Err(e) => return usage(format!("--as-of: {e:?}")),
+        },
+        None => utc_now(),
+    };
+    let trust = match (flags.get("--records"), flags.get("--trust")) {
+        (None, None) => None,
+        (Some(dir), Some(file)) => match std::fs::read(file) {
+            Ok(b) => match gates::Trust::parse(&b) {
+                Ok(t) => Some((Path::new(*dir), t)),
+                Err(e) => return usage(format!("--trust {file}: {e}")),
+            },
+            Err(e) => return usage(format!("--trust {file}: {e}")),
+        },
+        _ => return usage(format!("--records and --trust go together; {USAGE}")),
+    };
+    let outcome = gates::gates_view(
+        flags.get("--milestone").copied(),
+        trust.as_ref().map(|(d, t)| (*d, t)),
+    );
+    envelope_with(verb, outcome.as_ref().cloned(), &as_of)
 }
 
 /// The current instant as `YYYY-MM-DDTHH:MM:SSZ`.
