@@ -243,7 +243,7 @@ tests ran as logged (the `GateRecord` rerun is that check). It does not check th
 manifest, nor that a record's checkout is the commit the bead's work landed in. No bead has a `GateRecord` yet: that
 needs the independent runner account and trust file, an owner decision.
 
-### Every verb's schema, example and `--json`: `fwaste robot-docs schema` (BD-030, GATE-SURF-01 schema arm)
+### Every verb's schema, example and `--json`: `fwaste robot-docs schema` (BD-030 closed, GATE-SURF-01 schema arm)
 
 GATE-SURF-01 is an M0 exit gate. Its schema arm asks that every verb in `registries/verbs.toml` have a schema, an
 example and `--json`. ADR-SURF-01 says the schemas are generated from that registry, and §44.4 pins the envelope's
@@ -303,6 +303,13 @@ envelope.
   - the default ignoring the milestone;
   - the did-you-mean pointing elsewhere;
   - member names keeping their dashes.
+
+**BD-030 closed** on its bootstrap bundle, [`evidence/bootstrap/BD-030/`](evidence/bootstrap/BD-030/) at 92b23b5.
+The whole `fwaste-cli` suite passed on rch worker vmi1227854 with the tested paths clean, logging 332 ADR-VER-04
+steps. The manifest verifies, and its planted tampered-log and missing-file copies are rejected. Both of the bead's
+closing arms have tests: schema (above) and parse (every `fwaste …` command in the plan, docs, refusal next actions
+and e2e scripts parses). The run is self-run and not independently verified: `fwaste-gaterun` reruns it for a
+`GateRecord` once the independent runner exists, and BD-022's audit reopens the bead if that rerun fails.
 
 **Does not claim.** The schemas describe inputs and the shared envelope, not each verb's result. A verb's result
 schema needs the verb built, and 48 of the 59 M0 verbs are not. The example is a call's shape with placeholders,
@@ -1984,7 +1991,8 @@ franken_accounting, and the workspace with its first checks.
 ## Closed workstreams
 
 BD-000 (`fw-94u.1`), BD-010 (`fw-ddb.3`), BD-011 (`fw-ddb.4`), BD-012 (`fw-ddb.5`), BD-015 (`fw-ddb.8`) and
-BD-021 (`fw-zjh.3`, bundle `evidence/bootstrap/BD-021/` at f9f8356) are closed under the bootstrap route (above). No epic is closed. The open workstreams are the
+BD-021 (`fw-zjh.3`, bundle `evidence/bootstrap/BD-021/` at f9f8356) and BD-030 (`fw-rew.1`, bundle
+`evidence/bootstrap/BD-030/` at 92b23b5) are closed under the bootstrap route (above). No epic is closed. The open workstreams are the
 work-package epics in
 [`.beads/issues.jsonl`](.beads/issues.jsonl):
 

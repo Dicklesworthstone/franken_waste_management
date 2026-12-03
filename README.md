@@ -107,7 +107,7 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   block on a retry. Each receipt carries a commitment to its seed, which the sealer re-derives and checks on
 >   every load (positive replay). From an account that cannot read the store, every read is denied alike and the
 >   sealer refuses with FWASTE-REF-604; `fwaste-sealer witness` is that account's evidence.
-> - **BD-030** (CLI) is in progress. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
+> - **BD-030** (CLI) is closed on its bootstrap bundle. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
 >   later milestone is refused with FWASTE-REF-535. Eleven verbs run (`fwaste quote special` is under BD-084a
 >   above):

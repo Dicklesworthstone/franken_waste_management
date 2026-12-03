@@ -1,0 +1,4 @@
+# BD-030 bootstrap closure, run from the repository root (ADR-VER-05). FWASTE_E2E_RUN_ID reaches the tests;
+# FWASTE_BOOTSTRAP_BEAD names the bundle this run is still writing, which the bundle check cannot yet verify.
+FWASTE_E2E_RUN_ID=bd-030-20261203T095113Z FWASTE_BOOTSTRAP_BEAD=BD-030 RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID,FWASTE_BOOTSTRAP_BEAD cargo test -j 1 --locked -p fwaste-cli -- --nocapture --test-threads 1
+# written and checked by: bash tests/e2e/bootstrap.sh BD-030 260 -p fwaste-cli

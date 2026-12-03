@@ -1,0 +1,5 @@
+revision 92b23b5cd098237d2f365f30fa229a3f978c28db
+tested_paths_clean yes (crates registries tests Cargo.toml Cargo.lock rust-toolchain.toml AGENTS.md)
+local_toolchain rustc 1.100.1 (20ddd0171 2026-11-25)
+wall_seconds 1589
+build_worker vmi1227854
