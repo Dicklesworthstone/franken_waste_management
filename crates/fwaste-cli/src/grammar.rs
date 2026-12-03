@@ -13,12 +13,15 @@
 use crate::verbs::{VERBS, VerbDef};
 use std::collections::BTreeMap;
 
-/// The flags every verb takes, and whether each takes a value (ADR-SURF-02 rules 2, 4, 6 and 11).
-pub const GLOBAL_FLAGS: [(&str, bool); 4] = [
+/// The flags every verb takes, and whether each takes a value (ADR-SURF-02 rules 2, 4, 6 and 11; ADR-AUTH-01..02).
+pub const GLOBAL_FLAGS: [(&str, bool); 7] = [
     ("--json", false),
     ("--plan", false),
     ("--as-of", true),
     ("--commit", true),
+    ("--world", true),
+    ("--principal", true),
+    ("--mandate", true),
 ];
 
 /// The milestones a verb can be registered for, in order.
@@ -221,6 +224,9 @@ pub struct Globals {
     pub plan: bool,
     pub as_of: Option<String>,
     pub commit: Option<String>,
+    pub world: Option<String>,
+    pub principal: Option<String>,
+    pub mandate: Option<String>,
 }
 
 /// Take the global flags out of `argv`, wherever they stand, and return the rest in order.
@@ -259,7 +265,11 @@ pub fn split_globals(argv: &[String]) -> Result<(Globals, Vec<String>), ParseErr
             "--json" => g.json = true,
             "--plan" => g.plan = true,
             "--as-of" => g.as_of = value,
-            _ => g.commit = value,
+            "--commit" => g.commit = value,
+            "--world" => g.world = value,
+            "--principal" => g.principal = value,
+            "--mandate" => g.mandate = value,
+            _ => unreachable!("unhandled global flag {name}"),
         }
     }
     Ok((g, rest))

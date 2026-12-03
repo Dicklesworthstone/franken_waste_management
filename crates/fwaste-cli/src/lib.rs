@@ -8,13 +8,16 @@
 //!   build does not implement says so; the verbs it does implement ([`run::BUILT`]) run. Every outcome is one
 //!   `FMT-ENV-1` envelope, and its exit is the process exit.
 //!
-//! Built so far: `robot-docs` (the index), `robot-docs verb list`, `robot-docs refusals`, `robot-docs units`,
-//! `robot-docs schema` (every verb's input schema and example, and the envelope's schema; [`schema`]), `replay`,
-//! `receipt export` ([`export`]), `units convert` ([`units`]), `forecast show` and `forecast monitor`
-//! ([`forecast`]), and `quote special`, the E124 card in closed form ([`special`]). Output is JSON whether or not
-//! stdout is a terminal; there is no human rendering yet.
+//! Built so far: `robot-docs` (the index), `robot-docs tour` / `nouns` / `study` ([`docs`]),
+//! `robot-docs verb list`, `robot-docs refusals`, `robot-docs units`, `robot-docs schema` (every verb's input schema
+//! and example, and the envelope's schema; [`schema`]), `replay`, `receipt export` ([`export`]), `units convert`
+//! ([`units`]), `forecast show` and `forecast monitor` ([`forecast`]), `quote special` (the E124 card in closed
+//! form; [`special`]), and all seven M0 `wastedb …` verbs ([`wastedb_cmd`]). Authorization (`ADR-AUTH-01..04`) is
+//! enforced via `fwaste_core::authz` on every dispatch (`--world`, `--principal`, `--mandate`, `--commit`). Output is
+//! JSON whether or not stdout is a terminal; there is no human rendering yet.
 #![forbid(unsafe_code)]
 
+pub mod docs;
 pub mod export;
 pub mod forecast;
 pub mod grammar;
@@ -23,5 +26,6 @@ pub mod schema;
 pub mod special;
 pub mod units;
 pub mod verbs;
+pub mod wastedb_cmd;
 
 pub use run::{BUILT, run};

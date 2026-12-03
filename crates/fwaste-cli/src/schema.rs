@@ -30,6 +30,9 @@ fn global_value(name: &str) -> &'static str {
     match name {
         "--as-of" => "cut",
         "--commit" => "plan_digest",
+        "--world" => "sim|replay|shadow|reality",
+        "--principal" => "id",
+        "--mandate" => "file",
         _ => "value",
     }
 }
@@ -137,6 +140,15 @@ pub fn call_object(call: &Call, globals: &Globals) -> Value {
     }
     if let Some(digest) = &globals.commit {
         o.insert("commit".into(), json!(digest));
+    }
+    if let Some(world) = &globals.world {
+        o.insert("world".into(), json!(world));
+    }
+    if let Some(principal) = &globals.principal {
+        o.insert("principal".into(), json!(principal));
+    }
+    if let Some(mandate) = &globals.mandate {
+        o.insert("mandate".into(), json!(mandate));
     }
     Value::Object(o)
 }

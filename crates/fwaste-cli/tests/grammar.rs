@@ -75,9 +75,20 @@ fn global_flags_stand_anywhere_once() {
             json: true,
             plan: true,
             as_of: Some("2027-01-01T00:00:00Z".into()),
-            commit: None
+            commit: None,
+            world: None,
+            principal: None,
+            mandate: None,
         }
     );
+    let (gw, rest_w) = split_globals(&argv(
+        "--world shadow --principal alice --mandate m.json replay r",
+    ))
+    .unwrap();
+    assert_eq!(gw.world.as_deref(), Some("shadow"));
+    assert_eq!(gw.principal.as_deref(), Some("alice"));
+    assert_eq!(gw.mandate.as_deref(), Some("m.json"));
+    assert_eq!(rest_w, argv("replay r"));
     assert_eq!(rest, argv("replay r"));
     let (g, _) = split_globals(&argv("--commit=sha256:ab replay r")).unwrap();
     assert_eq!(g.commit.as_deref(), Some("sha256:ab"));

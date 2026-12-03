@@ -7,6 +7,7 @@
 //!
 //! Every outcome is one `FMT-ENV-1` envelope (ADR-SURF-02 rule 9); its `exit` is the process exit code.
 
+use crate::docs;
 use crate::export::{self, ExportError};
 use crate::forecast::{self, Shown};
 use crate::grammar::{self, Call, Globals, ParseError};
@@ -14,7 +15,12 @@ use crate::schema;
 use crate::special;
 use crate::units;
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
+use crate::wastedb_cmd;
 use fwaste_core::CoreError;
+use fwaste_core::authz::{
+    ActionClass, AuthorityBasis, AuthzRefusal, AuthzRequest, Mandate, authorize, classify_verb,
+    codes as authz_codes,
+};
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::registry::{NextDef, REFUSALS};
 use fwaste_core::time::TxTime;
@@ -22,6 +28,7 @@ use fwaste_ledger::forecast_score::Monitor;
 use fwaste_ledger::journal;
 use fwaste_ledger::{EffectKey, LedgerError};
 use fwaste_verify::VerifyError;
+use fwaste_wire::canonical::from_strict_json;
 use fwaste_wire::envelope::{
     Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World, check_as_of,
 };
@@ -30,18 +37,28 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 11] = [
+pub const BUILT: [&str; 21] = [
     "forecast.monitor",
     "forecast.show",
     "quote.special",
     "receipt.export",
     "replay",
     "robot-docs",
+    "robot-docs.nouns",
     "robot-docs.refusals",
     "robot-docs.schema",
+    "robot-docs.study",
+    "robot-docs.tour",
     "robot-docs.units",
     "robot-docs.verb.list",
     "units.convert",
+    "wastedb.bundle.check",
+    "wastedb.links",
+    "wastedb.pack",
+    "wastedb.parity",
+    "wastedb.query",
+    "wastedb.sidecar-share",
+    "wastedb.upstream-diff",
 ];
 
 const LIST: [&str; 4] = ["fwaste", "robot-docs", "verb", "list"];
@@ -77,6 +94,66 @@ fn list_action(why: &str) -> NextAction {
     NextAction::cmd(&LIST, why)
 }
 
+fn parse_world(raw: Option<&str>) -> Result<World, String> {
+    match raw {
+        None | Some("sim") => Ok(World::Sim),
+        Some("replay") => Ok(World::Replay),
+        Some("shadow") => Ok(World::Shadow),
+        Some("reality") => Ok(World::Reality),
+        Some(other) => Err(format!(
+            "--world takes one of sim, replay, shadow, reality, not {other:?}"
+        )),
+    }
+}
+
+fn stamp(
+    mut env: Envelope,
+    world: World,
+    principal: Option<&str>,
+    mandate: Option<&str>,
+) -> Envelope {
+    env.world = world;
+    if env.principal.is_none() {
+        env.principal = principal.map(str::to_string);
+    }
+    if env.mandate.is_none() {
+        env.mandate = mandate.map(str::to_string);
+    }
+    env
+}
+
+fn load_mandate(
+    path: &str,
+    verb: &str,
+    world: World,
+    as_of: &str,
+    principal: Option<&str>,
+) -> Result<Mandate, Box<Envelope>> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            let mut env = envelope(verb, as_of, ExitCode::MissingInput, None);
+            env.next_actions.push(NextAction::human(&format!(
+                "the mandate file {path:?} could not be read ({e}); pass a valid JSON Charter mandate"
+            )));
+            return Err(Box::new(stamp(env, world, principal, Some(path))));
+        }
+    };
+    from_strict_json(&bytes).map_err(|e| {
+        Box::new(stamp(
+            usage(
+                verb,
+                as_of,
+                format!("--mandate {path:?} is not a valid Charter mandate JSON ({e})"),
+                Vec::new(),
+            ),
+            world,
+            principal,
+            Some(path),
+        ))
+    })
+}
+
 /// Run one `fwaste` call (`argv` without the program name) at `now`.
 pub fn run(argv: &[String], now: TxTime) -> Envelope {
     let now_text = now
@@ -93,13 +170,41 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             );
         }
     };
+    let world = match parse_world(globals.world.as_deref()) {
+        Ok(w) => w,
+        Err(why) => {
+            return usage("fwaste", &now_text, why, Vec::new());
+        }
+    };
+    let principal_opt = match globals.principal.as_deref() {
+        Some(p) if p.trim().is_empty() => {
+            return stamp(
+                usage(
+                    "fwaste",
+                    &now_text,
+                    "--principal must not be empty".to_string(),
+                    Vec::new(),
+                ),
+                world,
+                None,
+                globals.mandate.as_deref(),
+            );
+        }
+        other => other,
+    };
+    let mandate_arg = globals.mandate.as_deref();
     let as_of = match &globals.as_of {
         Some(cut) if check_as_of(cut).is_err() => {
-            return usage(
-                "fwaste",
-                &now_text,
-                format!("--as-of takes an instant written YYYY-MM-DDTHH:MM:SSZ, not {cut:?}"),
-                Vec::new(),
+            return stamp(
+                usage(
+                    "fwaste",
+                    &now_text,
+                    format!("--as-of takes an instant written YYYY-MM-DDTHH:MM:SSZ, not {cut:?}"),
+                    Vec::new(),
+                ),
+                world,
+                principal_opt,
+                mandate_arg,
             );
         }
         Some(cut) => cut.clone(),
@@ -107,60 +212,190 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
     };
     let (verb, used) = match grammar::resolve(&rest) {
         Ok(x) => x,
-        Err(e) => return unresolved(&rest, &e, &as_of),
+        Err(e) => {
+            return stamp(
+                unresolved(&rest, &e, &as_of),
+                world,
+                principal_opt,
+                mandate_arg,
+            );
+        }
     };
+
+    // ADR-AUTH-01/02 (GATE-AUTH-01): classify every registered verb and enforce world boundaries before execution.
+    let mut action_class = match classify_verb(verb.id, globals.commit.is_some()) {
+        Some(cls) => cls,
+        None => {
+            return AuthzRefusal::new(
+                authz_codes::REF_WORLD_DISALLOWS,
+                format!("verb {:?} is unclassified by authz (fail-closed)", verb.id),
+            )
+            .envelope_with_context(
+                verb.id,
+                world,
+                &as_of,
+                mandate_arg.map(str::to_string),
+                principal_opt.map(str::to_string),
+            );
+        }
+    };
+    if let ActionClass::Admin { digest } = &mut action_class
+        && let Some(commit_digest) = &globals.commit
+    {
+        *digest = commit_digest.clone();
+    }
+    let effective_now_secs = TxTime::parse(&as_of)
+        .map(|t| t.unix_seconds())
+        .unwrap_or_else(|_| now.unix_seconds());
+    let effective_principal = principal_opt.unwrap_or("local-agent");
+
+    // Enforce world capability boundary immediately (INV-P3: 0 non-Sim effects admit in Shadow/Reality/Replay,
+    // even for verbs registered for later milestones).
+    if !action_class.permitted_in_world(world) {
+        let err = authorize(&AuthzRequest {
+            verb: verb.id,
+            world,
+            action_class,
+            principal: effective_principal,
+            mandate: None,
+            authority_basis: AuthorityBasis::CharterMandate,
+            prepared_by: None,
+            requested_exposure: None,
+            now_secs: effective_now_secs,
+            receipt_world_for_reality_guard: None,
+        })
+        .expect_err("disallowed world action class must refuse");
+        return err.envelope_with_context(
+            verb.id,
+            world,
+            &as_of,
+            mandate_arg.map(str::to_string),
+            principal_opt.map(str::to_string),
+        );
+    }
+
     let rank = |m: &str| grammar::milestone_rank(m).unwrap_or(usize::MAX);
     if rank(verb.milestone) > rank(MILESTONE) {
-        return Refusal::new(
-            RefCode::Ref535,
-            format!(
-                "`{}` is registered for {}; this build is at {MILESTONE}",
-                grammar::synopsis(verb),
-                verb.milestone
-            ),
-        )
-        .with_arg("<m>", MILESTONE)
-        .envelope(verb.id, &as_of);
+        return stamp(
+            Refusal::new(
+                RefCode::Ref535,
+                format!(
+                    "`{}` is registered for {}; this build is at {MILESTONE}",
+                    grammar::synopsis(verb),
+                    verb.milestone
+                ),
+            )
+            .with_arg("<m>", MILESTONE)
+            .envelope(verb.id, &as_of),
+            world,
+            principal_opt,
+            mandate_arg,
+        );
     }
     if !BUILT.contains(&verb.id) {
-        return usage(
-            verb.id,
-            &as_of,
-            format!(
-                "`{}` is registered for {} (plan §{}) and this build does not implement it yet",
-                grammar::synopsis(verb),
-                verb.milestone,
-                verb.section
+        return stamp(
+            usage(
+                verb.id,
+                &as_of,
+                format!(
+                    "`{}` is registered for {} (plan §{}) and this build does not implement it yet",
+                    grammar::synopsis(verb),
+                    verb.milestone,
+                    verb.section
+                ),
+                vec![list_action(
+                    "the verbs this build implements are marked built",
+                )],
             ),
-            vec![list_action(
-                "the verbs this build implements are marked built",
-            )],
+            world,
+            principal_opt,
+            mandate_arg,
         );
     }
     let call = match grammar::bind(verb, &rest[used..]) {
         Ok(c) => c,
         Err(e) => {
-            return usage(verb.id, &as_of, e.message(Some(verb)), Vec::new());
+            return stamp(
+                usage(verb.id, &as_of, e.message(Some(verb)), Vec::new()),
+                world,
+                principal_opt,
+                mandate_arg,
+            );
         }
     };
+
+    // Load optional Charter mandate and run full authorization for governed actions or whenever a mandate is attached.
+    let loaded_mandate = match mandate_arg {
+        Some(path) => match load_mandate(path, verb.id, world, &as_of, principal_opt) {
+            Ok(m) => Some(m),
+            Err(env) => return *env,
+        },
+        None => None,
+    };
+    let mandate_id = loaded_mandate
+        .as_ref()
+        .map(|m| m.id.as_str())
+        .or(mandate_arg);
+    let requires_mandate_check = loaded_mandate.is_some()
+        || matches!(
+            action_class,
+            ActionClass::SimCommit | ActionClass::Admin { .. } | ActionClass::ForecastRegister
+        );
+    if requires_mandate_check {
+        let req = AuthzRequest {
+            verb: verb.id,
+            world,
+            action_class: action_class.clone(),
+            principal: effective_principal,
+            mandate: loaded_mandate.as_ref(),
+            authority_basis: AuthorityBasis::CharterMandate,
+            prepared_by: None,
+            requested_exposure: None,
+            now_secs: effective_now_secs,
+            receipt_world_for_reality_guard: None,
+        };
+        if let Err(refusal) = authorize(&req) {
+            return refusal.envelope_with_context(
+                verb.id,
+                world,
+                &as_of,
+                mandate_id.map(str::to_string),
+                principal_opt.map(str::to_string),
+            );
+        }
+    }
+
     if globals.commit.is_some() {
-        return usage(
-            verb.id,
-            &as_of,
-            format!(
-                "`{}` changes no ledger state and has no plan to commit; drop --commit",
-                verb.id
+        return stamp(
+            usage(
+                verb.id,
+                &as_of,
+                format!(
+                    "`{}` changes no ledger state and has no plan to commit; drop --commit",
+                    verb.id
+                ),
+                Vec::new(),
             ),
-            Vec::new(),
+            world,
+            principal_opt,
+            mandate_id,
         );
     }
     if globals.plan {
         // No verb built so far changes ledger state: its plan is the verb alone, with no effects and no admissions.
         let plan = json!({"kind": "report", "plan": {"verbs": [verb.id], "effects": [], "admissions": []}});
-        return envelope(verb.id, &as_of, ExitCode::Ok, Some(plan));
+        return stamp(
+            envelope(verb.id, &as_of, ExitCode::Ok, Some(plan)),
+            world,
+            principal_opt,
+            mandate_id,
+        );
     }
-    match verb.id {
+    let out = match verb.id {
         "robot-docs" => robot_docs_index(&call, &as_of),
+        "robot-docs.tour" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(docs::tour())),
+        "robot-docs.nouns" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(docs::nouns())),
+        "robot-docs.study" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(docs::study())),
         "robot-docs.verb.list" => verb_list(&call, &as_of),
         "robot-docs.refusals" => refusals(&call, &as_of),
         "robot-docs.schema" => robot_docs_schema(&call, &as_of),
@@ -171,7 +406,34 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "units.convert" => units_convert(&call, &as_of),
         "quote.special" => quote_special(&call, &as_of),
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
+        "wastedb.pack" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::pack()),
+        "wastedb.parity" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::parity()),
+        "wastedb.bundle.check" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::bundle_check()),
+        "wastedb.sidecar-share" => {
+            wastedb_result(call.verb.id, &as_of, wastedb_cmd::sidecar_share())
+        }
+        "wastedb.links" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::links()),
+        "wastedb.query" => wastedb_result(
+            call.verb.id,
+            &as_of,
+            wastedb_cmd::query(call.has("--closure")),
+        ),
+        "wastedb.upstream-diff" => {
+            wastedb_result(call.verb.id, &as_of, wastedb_cmd::upstream_diff())
+        }
         other => unreachable!("{other} is in BUILT without a handler"),
+    };
+    stamp(out, world, principal_opt, mandate_id)
+}
+
+fn wastedb_result(
+    verb: &str,
+    as_of: &str,
+    res: Result<Value, fwaste_core::wastedb::WastedbRefusal>,
+) -> Envelope {
+    match res {
+        Ok(val) => envelope(verb, as_of, ExitCode::Ok, Some(val)),
+        Err(refusal) => refusal.envelope(verb, as_of),
     }
 }
 
@@ -589,7 +851,7 @@ fn robot_docs_index(call: &Call, as_of: &str) -> Envelope {
         .collect();
     let worlds: Vec<Value> = WORLDS
         .iter()
-        .map(|w| json!({"world": w, "in_this_build": *w == World::Sim}))
+        .map(|w| json!({"world": w, "in_this_build": *w == World::Sim, "authz_enforced": true}))
         .collect();
     let mut groups: std::collections::BTreeMap<&str, (usize, usize)> =
         std::collections::BTreeMap::new();
@@ -616,6 +878,9 @@ fn robot_docs_index(call: &Call, as_of: &str) -> Envelope {
         .map(|(name, valued)| match (*name, *valued) {
             ("--as-of", true) => "--as-of <cut>".to_string(),
             ("--commit", true) => "--commit <plan_digest>".to_string(),
+            ("--world", true) => "--world <sim|replay|shadow|reality>".to_string(),
+            ("--principal", true) => "--principal <id>".to_string(),
+            ("--mandate", true) => "--mandate <file>".to_string(),
             (n, true) => format!("{n} <value>"),
             (n, false) => n.to_string(),
         })
