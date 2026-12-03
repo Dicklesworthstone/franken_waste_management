@@ -1,0 +1,301 @@
+//! BD-001 & BD-002 tests: CAS + fsqlite mirror store, WARC/gzip import, repeat-vintage immutability,
+//! staleness clock (REF-231), missing snapshot (REF-253), CAS corruption (REF-530), and proptests for
+//! INV-P13 (append-only bitemporal knowledge) and INV-TWIN-6 (explicit as-known-at cut).
+
+use fwaste_core::time::{Date, TxTime};
+use fwaste_ingest::gzip::compress_gzip_stored;
+use fwaste_ingest::mirror::{MirrorStore, SnapshotInput};
+use fwaste_ingest::sources::{FetchStatus, KnownAtCut, LicenceTier};
+use fwaste_ingest::warc::build_warc_response_record;
+use proptest::prelude::*;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let base = std::env::var_os("CARGO_TARGET_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = base.join(format!("fwaste-bd001-{tag}-{}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sample_input(
+    source: &str,
+    valid_from: &str,
+    known_from: &str,
+    status: FetchStatus,
+    baseline_immutable: bool,
+) -> SnapshotInput {
+    let mut headers = BTreeMap::new();
+    headers.insert("content-type".into(), "text/csv; charset=utf-8".into());
+    SnapshotInput {
+        source: source.into(),
+        url: format!("https://example.gov/data/{source}/{valid_from}.csv"),
+        retrieval_time: known_from.into(),
+        http_status: Some(200),
+        headers,
+        tier: LicenceTier::T1,
+        rights_ref: "rights:epa.ghgrp_hh_tt@ry2023".into(),
+        parser_version: "parser-v1".into(),
+        valid_from: Date::parse(valid_from).unwrap(),
+        known_from: TxTime::parse(known_from).unwrap(),
+        status,
+        provenance: Some("test-fixture".into()),
+        baseline_immutable,
+        quarantine_detail: None,
+    }
+}
+
+#[test]
+fn warc_gz_multi_member_import_and_byte_identical_reread() {
+    let tmp = TempDir::new("warc-gz");
+    let store = MirrorStore::open(&tmp.path().join("store")).expect("open store");
+
+    let body1 = b"facility_id,year,ch4_t\n1000001,2023,12345\n";
+    let body2 = b"facility_id,year,ch4_t\n1000002,2023,67890\n";
+    let rec1 = build_warc_response_record(
+        "https://enviro.epa.gov/ghgrp/hh/2023-part1.csv",
+        "2026-12-01T12:00:00Z",
+        "urn:uuid:11111111-1111-1111-1111-111111111111",
+        200,
+        "text/csv",
+        body1,
+    );
+    let rec2 = build_warc_response_record(
+        "https://enviro.epa.gov/ghgrp/hh/2023-part2.csv",
+        "2026-12-01T12:00:05Z",
+        "urn:uuid:22222222-2222-2222-2222-222222222222",
+        200,
+        "text/csv",
+        body2,
+    );
+
+    // Multi-member gzip stream (exact format produced by `wget --warc-file`).
+    let mut warc_gz = compress_gzip_stored(&rec1);
+    warc_gz.extend_from_slice(&compress_gzip_stored(&rec2));
+    let warc_path = tmp.path().join("ghgrp.warc.gz");
+    fs::write(&warc_path, &warc_gz).expect("write warc.gz");
+
+    let report = store
+        .import_warc(
+            &warc_path,
+            "epa.ghgrp_hh_tt",
+            LicenceTier::T1,
+            "rights:epa.ghgrp_hh_tt@ry2023",
+            "warc-import-v1",
+            Date::parse("2026-12-01").unwrap(),
+            TxTime::parse("2026-12-01T12:05:00Z").unwrap(),
+            true,
+        )
+        .expect("import warc.gz");
+
+    assert_eq!(report.snapshot_ids.len(), 2);
+    let cut = KnownAtCut::parse("2026-12-01T12:05:00Z").unwrap();
+    let snap0 = store
+        .snapshot_by_id(&report.snapshot_ids[0], cut)
+        .expect("load snap 0")
+        .expect("snap 0 present");
+    let snap1 = store
+        .snapshot_by_id(&report.snapshot_ids[1], cut)
+        .expect("load snap 1")
+        .expect("snap 1 present");
+    assert_eq!(snap0.http_status, Some(200));
+    assert_eq!(snap0.byte_len, body1.len() as u64);
+    assert_eq!(snap1.byte_len, body2.len() as u64);
+
+    // Re-read each payload byte-identically and verify CAS + raw SHA-256.
+    let read1 = store.read_payload(&snap0).expect("read snap 0");
+    let read2 = store.read_payload(&snap1).expect("read snap 1");
+    assert_eq!(read1, body1);
+    assert_eq!(read2, body2);
+
+    // Re-open store from disk (fresh fsqlite connection) and verify persistence.
+    drop(store);
+    let reopened = MirrorStore::open(&tmp.path().join("store")).expect("reopen store");
+    let listed = reopened
+        .snapshots_at("epa.ghgrp_hh_tt", cut)
+        .expect("list after reopen");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].payload_sha256, snap0.payload_sha256);
+    assert_eq!(listed[1].payload_sha256, snap1.payload_sha256);
+}
+
+#[test]
+fn bd_002_repeat_vintage_preserves_day1_baseline_and_blocks_backdating() {
+    let tmp = TempDir::new("repeat-vintage");
+    let store = MirrorStore::open(tmp.path()).expect("open store");
+
+    let day1_bytes = b"day1-anchored-lmop-sept-2024\n";
+    let day2_bytes = b"day2-updated-lmop-dec-2026\n";
+
+    let t1 = "2026-12-01T09:00:00Z";
+    let t2 = "2026-12-08T09:00:00Z";
+
+    let s1 = store
+        .put_snapshot(
+            &sample_input("epa.lmop", "2024-09-01", t1, FetchStatus::Admitted, true),
+            day1_bytes,
+        )
+        .expect("put day-1 baseline");
+    let s2 = store
+        .put_snapshot(
+            &sample_input("epa.lmop", "2026-12-01", t2, FetchStatus::Admitted, false),
+            day2_bytes,
+        )
+        .expect("put day-2 revision");
+
+    // Reading as-known-at T1 MUST still return the day-1 baseline byte-identically (INV-P13).
+    let (got1, bytes1) = store
+        .read_latest_at("epa.lmop", KnownAtCut::parse(t1).unwrap())
+        .expect("read at T1");
+    assert_eq!(got1.id, s1.id);
+    assert_eq!(bytes1, day1_bytes);
+
+    // Reading as-known-at T2 returns the day-2 revision.
+    let (got2, bytes2) = store
+        .read_latest_at("epa.lmop", KnownAtCut::parse(t2).unwrap())
+        .expect("read at T2");
+    assert_eq!(got2.id, s2.id);
+    assert_eq!(bytes2, day2_bytes);
+
+    // Planted backdating violation: attempting to insert known_from BEFORE T2 is refused!
+    let backdated = store.put_snapshot(
+        &sample_input(
+            "epa.lmop",
+            "2025-01-01",
+            "2026-12-05T00:00:00Z",
+            FetchStatus::Admitted,
+            false,
+        ),
+        b"sneaky-backdated-revision\n",
+    );
+    assert!(
+        backdated.is_err(),
+        "backdated known_from must be rejected (INV-P13)"
+    );
+}
+
+#[test]
+fn refusal_253_missing_snapshot_and_231_staleness_clock_and_530_cas_tamper() {
+    let tmp = TempDir::new("refusals");
+    let store = MirrorStore::open(tmp.path()).expect("open store");
+
+    // FWASTE-REF-253: missing snapshot at cut (exit 5, runnable next action)
+    let err = store
+        .latest_snapshot_at(
+            "epa.echo",
+            KnownAtCut::parse("2026-12-01T00:00:00Z").unwrap(),
+        )
+        .expect_err("missing snapshot must refuse");
+    let r = err.refusal().expect("typed refusal");
+    assert_eq!(r.code_str(), "FWASTE-REF-253");
+    assert_eq!(r.exit().code(), 5);
+    let env = r.envelope("source status", "2026-12-02");
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-253");
+    assert!(env.next_actions[0].argv.contains(&"epa.echo".to_string()));
+
+    // Store a snapshot valid_from 2022-06-01 (LMOP WIP stale case!)
+    let snap = store
+        .put_snapshot(
+            &sample_input(
+                "epa.lmop_wip",
+                "2022-06-01",
+                "2026-12-01T09:00:00Z",
+                FetchStatus::Admitted,
+                false,
+            ),
+            b"wip_2022_payload\n",
+        )
+        .expect("put stale snap");
+
+    // FWASTE-REF-231: past 365-day staleness clock at 2026-12-02 (exit 4)
+    let stale_err = snap
+        .check_staleness(365, Date::parse("2026-12-02").unwrap())
+        .expect_err("stale snapshot must trigger REF-231");
+    let sr = stale_err.refusal().expect("typed REF-231");
+    assert_eq!(sr.code_str(), "FWASTE-REF-231");
+    assert_eq!(sr.exit().code(), 4);
+    assert!(sr.next().argv.contains(&"epa.lmop_wip".to_string()));
+
+    // FWASTE-REF-530: tamper 1 byte of the CAS object on disk and confirm read catches it!
+    let hex = snap.cas_digest.strip_prefix("sha256:").unwrap();
+    let obj_path = tmp
+        .path()
+        .join("cas/objects")
+        .join(&hex[..2])
+        .join(&hex[2..]);
+    let mut raw = fs::read(&obj_path).expect("read cas obj");
+    raw[0] ^= 0xFF;
+    fs::write(&obj_path, &raw).expect("tamper cas obj");
+
+    let tamper_err = store
+        .read_payload(&snap)
+        .expect_err("corrupted CAS payload must trigger REF-530");
+    let tr = tamper_err.refusal().expect("typed REF-530");
+    assert_eq!(tr.code_str(), "FWASTE-REF-530");
+    assert_eq!(tr.exit().code(), 8);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    /// INV-P13: For any monotone sequence of revisions `(known_from_1 < known_from_2 < ...)` with arbitrary
+    /// payloads, appending later revisions NEVER alters what `read_latest_at(source, cut)` returns at any
+    /// earlier cut `known_from_i`.
+    #[test]
+    fn prop_inv_p13_later_revisions_never_rewrite_earlier_cuts(
+        payloads in prop::collection::vec(prop::collection::vec(any::<u8>(), 1..64), 2..6),
+        deltas in prop::collection::vec(1i64..86_400, 2..6),
+    ) {
+        let count = payloads.len().min(deltas.len());
+        let tmp = TempDir::new("prop-p13");
+        let store = MirrorStore::open(tmp.path()).expect("open store");
+
+        let mut ts = 1_764_547_200i64; // 2025-12-01T00:00:00Z
+        let mut recorded: Vec<(KnownAtCut, Vec<u8>)> = Vec::with_capacity(count);
+
+        for i in 0..count {
+            ts += deltas[i];
+            let tx = TxTime::from_unix_seconds(ts);
+            let known_str = tx.to_rfc3339().unwrap();
+            let input = sample_input("prop.src", "2026-01-01", &known_str, FetchStatus::Admitted, i == 0);
+            store.put_snapshot(&input, &payloads[i]).expect("put revision");
+            recorded.push((KnownAtCut::from_unix_seconds(ts), payloads[i].clone()));
+        }
+
+        // After ALL later revisions have landed, EVERY earlier cut must still return its exact original payload!
+        for (cut, want_bytes) in &recorded {
+            let (_snap, got_bytes) = store.read_latest_at("prop.src", *cut).expect("read at earlier cut");
+            prop_assert_eq!(&got_bytes, want_bytes);
+        }
+    }
+
+    /// INV-TWIN-6: Invalid as-known-at strings are rejected; valid RFC 3339 timestamps round-trip identically.
+    #[test]
+    fn prop_inv_twin_6_known_at_cut_round_trip(secs in 0i64..2_500_000_000i64) {
+        let cut = KnownAtCut::from_unix_seconds(secs);
+        let formatted = cut.to_rfc3339();
+        let reparsed = KnownAtCut::parse(&formatted).expect("reparse valid RFC3339");
+        prop_assert_eq!(reparsed.unix_seconds(), secs);
+    }
+}

@@ -1,0 +1,26 @@
+# Public-data mirror store, rights enforcement, endpoint/semantic sentinels, dialect rules and twin ingest
+# (WP-04, BD-001..BD-006; WP-05, BD-040..BD-046; plan §36, §48).
+
+[package]
+name = "fwaste-ingest"
+description = "FrankenWaste public-data ingest: CAS + fsqlite bitemporal snapshot mirror, DatasetRights, sentinels, dialect rules and twin compilation"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+fsqlite = { version = "=0.5.1", default-features = false, features = ["native"] }
+fwaste-core = { path = "../../../crates/fwaste-core" }
+fwaste-ledger = { path = "../../../crates/fwaste-ledger" }
+fwaste-wire = { path = "../../../crates/fwaste-wire" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

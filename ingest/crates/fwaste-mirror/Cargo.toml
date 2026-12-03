@@ -1,0 +1,30 @@
+# Non-agent mirror binary (ADR-DATA-01, BD-001, BD-002, BD-006; plan §48).
+# Agents never fetch; operators run `fwaste-mirror` to import WARCs / snapshots into CAS + fsqlite and run restore drills.
+
+[package]
+name = "fwaste-mirror"
+description = "FrankenWaste non-agent mirror binary: WARC import into CAS, bitemporal snapshot reads, rights lint and restore drills"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fwaste-mirror"
+path = "src/main.rs"
+
+[dependencies]
+fsqlite = { version = "=0.5.1", default-features = false, features = ["native"] }
+fwaste-core = { path = "../../../crates/fwaste-core" }
+fwaste-ingest = { path = "../fwaste-ingest" }
+fwaste-ledger = { path = "../../../crates/fwaste-ledger" }
+fwaste-wire = { path = "../../../crates/fwaste-wire" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

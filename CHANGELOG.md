@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry) and `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027) the known-answer register with its append-only lock (BD-024) and the first decision card, `fwaste quote special` (BD-084a) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, restore drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` (BD-050/BD-055), and `fwaste-core::authz` (BD-033) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,112 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### Isolated ingest closure, `fwaste-mirror`, `DatasetRights`, sentinels, dialects and restore drill (BD-001..BD-006b, in progress)
+
+The `ingest/` workspace isolates `fsqlite = "=0.5.1"` (carrying `asupersync 0.6.2`) from the main closure
+(`asupersync = "=0.7.0"`), per ADR-SUB-02 and `registries/scope.toml`. Agents never fetch; operators drive
+`fwaste-mirror` to import WARCs into CAS + `fsqlite`, enforce licence rights, detect drift, and verify backups.
+
+**Delivered capability** ([`ingest/Cargo.toml`](ingest/Cargo.toml),
+[`fwaste-ingest`](ingest/crates/fwaste-ingest/src/lib.rs),
+[`fwaste-mirror`](ingest/crates/fwaste-mirror/src/lib.rs))
+- **Mirror store (`BD-001`, `BD-002`).** Content-addressed payload store (`fwaste-ledger::Cas`) backed by a
+  bitemporal `fsqlite` index (`mirror.db`), multi-member `.warc.gz` decoder (zero-dep RFC 1952/1951 inflate +
+  WARC/1.0-1.1 parser), byte-identical payload re-read with CAS tamper detection (`FWASTE-REF-530`), `as-known-at`
+  snapshot cuts (`INV-P13`, `INV-TWIN-6`), staleness clock (`FWASTE-REF-231`), missing-snapshot refusal
+  (`FWASTE-REF-253`), and repeat-vintage immutability that blocks backdating (`FWASTE-REF-208`).
+- **Release- and theme-level `DatasetRights` (`BD-003`, `GATE-TWIN-09` M0 arm).** Per-release/theme rights records
+  separating Overture Places vs Transportation and Microsoft CDLA-2.0 vs archived ODbL, enforcing `FWASTE-REF-250`
+  (disallowed use / unresolved holding state / ODbL obligation drop / private rates / `OPEN-TWIN-4`) and
+  `FWASTE-REF-252` (T3 `eip.ghgrp_ry2024` isolated from T1 core lanes), plus store-wide `lint_store`.
+- **Sentinels, quarantine and semantic drift (`BD-004`, `BD-006b`, `GATE-DATA-04`).** Typed `FetchStatus`
+  (`Admitted`, `FetchFailed`, `NotFound`, `SchemaDrift`, `SemanticDrift`, `Unchanged`, `Expired`), HTTP 500
+  transport failure never read as absence (`INV-TWIN-8`, `FWASTE-REF-256`), quarantine tasks (`FWASTE-REF-254`,
+  `FWASTE-REF-257`), and all 6 planted semantic drift fixtures (`GATE-DATA-04`).
+- **All 9 ADR-DATA-03 dialect rules (`BD-005`, `GATE-DATA-03`).** SWIS UTF-16LE + shifted header, NPRI cp1252, BC
+  AMS positive longitude + Excel serial date, GA 90/0 placeholders + duplicate capacity rows, TX 2-dp coords, NY
+  mixed WGS84/UTM18N CRS, closure years 3660/4158/4820, IN 60,000-row truncation check, and GHGRP duplicate method
+  rows (E609) — each verified with fixtures that fail without the rule and pass with it.
+- **Backup, restore drill and payload expiry (`BD-006`, `GATE-DATA-05`).** Backup and restore drill replaying to
+  an identical committed-prefix digest (tampered backup refused with `FWASTE-REF-530`), authorized payload expiry
+  and half-open retention lease expiry (`now >= expires_at` -> `FWASTE-REF-511`, never a cache hit), circular
+  validation refusal (`FWASTE-REF-251`), and `fwaste-mirror check-capture-report` verified against the anchored
+  [`evidence/bootstrap/BD-000/report.md`](evidence/bootstrap/BD-000/report.md).
+- **E2E scripts.** Executable scripts in `tests/e2e/{bd-001,bd-002,bd-004,gate-twin-09-m0-arm,gate-data-03,gate-data-04,gate-data-05}/`
+  emitting `gaterun::check_steps`-compatible ADR-VER-04 JSON lines from the compiled `fwaste-mirror` binary.
+- **Verification.**
+  - `cargo fmt --manifest-path ingest/Cargo.toml -p fwaste-ingest -p fwaste-mirror -- --check`: pass.
+  - `cargo +1.100.0 clippy --manifest-path ingest/Cargo.toml --workspace --all-targets -j 1 --locked -- -D warnings`
+    (remote `vmi1167313`): pass (198 crates, 0 warnings).
+  - `cargo test --manifest-path ingest/Cargo.toml --workspace -j 1 --locked --config 'profile.dev.debug=false' --config 'profile.test.debug=false'`
+    (remote `ts1`): pass, 39/39 tests (2 unit + 5 `bd_001_mirror` + 4 `bd_004_sentinels` + 12 `gate_data_03_dialects`
+    + 5 `gate_data_05_restore` + 8 `gate_twin_09_m0` + 3 `fwaste-mirror` binary CLI tests). Two real bugs caught and
+    fixed during testing: `ExportLease::check_valid_at` `>` vs `>=` boundary and `check-capture-report` matching
+    `Not captured:`/`withheld` in `evidence/bootstrap/BD-000/report.md`.
+  - `xtask::gate_scope_01` and `xtask::stack_use` (remote `ts1`): pass, validating the `ingest/` closure allowlist
+    and single `asupersync 0.6.2` package id.
+  - `cd evidence/bootstrap/BD-000 && shasum -a 256 -c MANIFEST.sha256`: pass (32/32 OK).
+- **Not in this slice; BD-001..BD-006b stay open:**
+  - Live import of the 3.9 GB local `data/week1/` WARCs (git-ignored and rch-ignored on this host);
+  - Live bash E2E script execution under `fwaste-gaterun e2e` and independent `GateRecord` + `BD-022` audit closure.
+
+### `wastedb` W0 packs, sidecar, `WasteMaterialBundle` and `GATE-MAT-03` oracle (BD-050, BD-055, in progress)
+
+W0 waste-domain material data authored as upstream-shaped matdb TSV packs under
+[`wastedb/packs/waste-v1/`](wastedb/packs/waste-v1/) paired with
+[`wastedb/sidecar/wastedb-ext.json`](wastedb/sidecar/wastedb-ext.json) and compiled/validated by
+[`crates/fwaste-core/src/wastedb.rs`](crates/fwaste-core/src/wastedb.rs).
+
+**Delivered capability**
+- Five SI-only TSV packs (`msw_composition_2018.tsv`, `bulk_density_by_state.tsv`, `paper_occ_grades.tsv`,
+  `ferrous_grades.tsv`, `market_index_links.tsv`) with zero prices (`INV-MAT-1`), `T-OPEN` tier (honoring
+  `OPEN-MAT-1`), exact `as_generated` simplex closure to `1.000` with explicit `other = 0.029` and
+  `allow_renormalization = false` (P09), aluminum solid false-friend guard row (`2700 kg/m³`), and opaque BLS PPI
+  links.
+- Deterministic double-build parity (`compile_bundle_twice`, `FWASTE-REF-205`), all 6/6 negative refusals
+  (`REF-103`, `REF-200`, `REF-203`, `REF-100`, `REF-205`, `REF-212`), `INV-MAT-2` (`REF-201`), unstated
+  uncertainty (`REF-202`), sidecar share check (~26.8% `<= 40%`), inseparable `WasteMaterialBundle` digest binding
+  and indispensable sidecar fields (`REF-513`, A22), composition closure (`REF-105`), exact `Ratio` MRF
+  paper-removal conservation oracle (`GATE-MAT-03`), Buswell cellulose oracle (`0.4147 L CH4/g`), and LFG unit
+  oracle (`100 m³/Mg = 3,203.69 ft³/st`).
+- Tests in [`crates/fwaste-core/tests/wastedb_w0.rs`](crates/fwaste-core/tests/wastedb_w0.rs) (4/4 pass on `ts1`,
+  including `prop_mrf_paper_removal_conserves_mass_and_simplex_closure`) and E2E scripts
+  [`tests/e2e/bd-050/run.sh`](tests/e2e/bd-050/run.sh) and
+  [`tests/e2e/gate-mat-03/bd-055.sh`](tests/e2e/gate-mat-03/bd-055.sh).
+- **Not in this slice; BD-050 and BD-055 stay open:**
+  - `xtask matdb-pack` parity against pinned FrankenSim on the verification runner (BD-051);
+  - `fwaste wastedb` CLI verbs and independent `fwaste-gaterun` closure.
+
+### Runtime CLI wiring, `LabRuntime` determinism, and authorization matrix (BD-017, BD-033, in progress)
+
+Closed the top M0 wiring gap from the reality check (`fwaste-cli` had not linked `fwaste-runtime`, leaving
+`xtask check-stack-use`'s `cx-call-site-reached` at `Fail`), added real `asupersync::lab::LabRuntime` determinism
+checks, and implemented the `GATE-AUTH-01` authorization matrix across all 224 registered verbs.
+
+**Delivered capability**
+- **BD-017 (`fwaste-runtime` + `fwaste-cli`).** Added `Runtime::run_checked` in
+  [`crates/fwaste-runtime/src/lib.rs`](crates/fwaste-runtime/src/lib.rs) (checks ambient `asupersync::cx::Cx`
+  checkpoint without exposing `Cx` to kernels, ADR-SUB-04), wired [`crates/fwaste-cli/src/main.rs`](crates/fwaste-cli/src/main.rs)
+  through it, tightened [`crates/xtask/tests/stack_use.rs`](crates/xtask/tests/stack_use.rs) to assert
+  `cx-call-site-reached == Status::Pass`, and added real `asupersync::lab::LabRuntime` bitwise-determinism and
+  planted-obligation-leak oracle tests in [`crates/fwaste-runtime/src/lab.rs`](crates/fwaste-runtime/src/lab.rs)
+  and [`crates/fwaste-runtime/tests/lab.rs`](crates/fwaste-runtime/tests/lab.rs) (3/3 pass on `ts1`). E2E scripts
+  in `tests/e2e/gate-sub-admit-01/bd-017.sh` and `tests/e2e/gate-sub-stable-01/bd-017.sh`.
+- **BD-033 (`GATE-AUTH-01`).** Added [`crates/fwaste-core/src/authz.rs`](crates/fwaste-core/src/authz.rs)
+  implementing `ActionClass`, `DeskKind`, `ExposureLimit`, `Mandate`, `AuthorityBasis`, `authorize`, and
+  `classify_verb` covering all 224 verbs in `registries/verbs.toml`, enforcing all five exit-7 refusals
+  (`FWASTE-REF-300`, `301`, `304`, `305`, `306`). Verified in
+  [`crates/fwaste-core/tests/gate_auth_01.rs`](crates/fwaste-core/tests/gate_auth_01.rs) (3/3 pass on `ts1`,
+  including 64-case `INV-P3` proptest) with E2E script
+  [`tests/e2e/gate-auth-01/bd-033.sh`](tests/e2e/gate-auth-01/bd-033.sh).
+- **Verification.** `cargo test -j 1 --locked --config 'profile.dev.debug=false' --config 'profile.test.debug=false' -p fwaste-core -p fwaste-runtime -p fwaste-cli -p xtask`
+  on `ts1`: 198/198 passed (exit 0); `cargo clippy --workspace --all-targets -j 1 -- -D warnings` on `ts1` prior to
+  concurrent WIP edits in `fwaste-wire`: pass (125 crates, 0 warnings); `cargo fmt -p fwaste-core -p fwaste-runtime -p fwaste-cli -p xtask -- --check`: pass.
+- **Not in this slice; BD-017 and BD-033 stay open:**
+  - Enforcing `fwaste_core::authz::authorize` inside live `fwaste` CLI verb dispatch for effectful verbs (M1/M2);
+  - Live `tests/e2e/{bd-050,gate-mat-03,gate-auth-01}` bash runs hit transient `RCH-E330` fleet disk contention;
+  - Independent `fwaste-gaterun` `GateRecord` runs and `BD-022` audit closure (ADR-VER-05).
 
 ### Plan amendment: the CLI no longer waits for the refusal gates (BD-030 / BD-014)
 
