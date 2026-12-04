@@ -74,6 +74,10 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   amounts match (REF-541). KA-WST-01, 02, 03 and 66 run from their fixtures against `fwaste-core`'s units, and
 >   KA-WST-60, 61, 61b, 61c and 62 through the E124 card (`cargo test -p xtask --test ka_register`). KA-63 to 65,
 >   76 and 92 wait for the twin compiler and the bench data.
+> - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
+>   `registries/ka.toml` must equal Appendix K.5's assignment (87 rows: 76 at M1, 11 at M2), and the test plants
+>   each kind of drift. `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
+>   run id.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
 >   `fwaste quote special --profile <file>` prices a special-waste offer from a profile file: E124 in closed form, on
 >   one contribution basis, over an AUF interval and a remaining-life set. The answer is `robust` (accept or reject)

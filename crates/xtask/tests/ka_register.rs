@@ -24,7 +24,9 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
-use xtask::ka::{Fixture, LOCK, REGISTER, Register, appendix_k, ids_in};
+use xtask::ka::{
+    Fixture, LOCK, REGISTER, Register, appendix_k, ids_in, k5_matrix, matrix_findings,
+};
 
 const AS_OF: &str = "2026-12-02T00:00:00Z";
 
@@ -814,4 +816,117 @@ fn ka_wst_62() {
         ));
     }
     step("ka_wst_62", started, log.join(" ").as_bytes(), &[]);
+}
+
+// GATE-SCOPE-02 (BD-025): the KA-to-module matrix is version-controlled. Each row's `module` and `milestone` in
+// registries/ka.toml are Appendix K.5's assignment of its base row, and each K.5 row is in the register.
+#[test]
+fn the_register_carries_the_k5_ka_to_module_matrix() {
+    let t = Instant::now();
+    let plan =
+        std::fs::read_to_string(root().join("COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md"))
+            .unwrap();
+    let matrix = k5_matrix(&plan).unwrap_or_else(|e| panic!("K.5 does not parse: {e}"));
+    let at = |m: &str| matrix.iter().filter(|a| a.milestone == m).count();
+    assert_eq!(
+        (matrix.len(), at("M1"), at("M2")),
+        (87, 76, 11),
+        "{matrix:#?}"
+    );
+    let module = |base: &str| {
+        matrix
+            .iter()
+            .find(|a| a.base == base)
+            .and_then(|a| a.module.clone())
+    };
+    // Hand-checked against the table: plain rows, an en-dash range, a revision note, an M2 parenthetical, the
+    // "M2 adds" line, and the oracle row, whose OR-WST ids are not KA rows.
+    assert_eq!(module("KA-WST-01").as_deref(), Some("fwaste-core::units"));
+    assert_eq!(
+        module("KA-WST-06").as_deref(),
+        Some("fwaste-disposal::{airspace,cell}")
+    );
+    assert_eq!(
+        module("KA-WST-16").as_deref(),
+        Some("fwaste-disposal::{airspace,cell}")
+    );
+    assert_eq!(module("KA-WST-18").as_deref(), Some("fwaste-disposal::mrf"));
+    assert_eq!(
+        module("KA-WST-60").as_deref(),
+        Some("E124 card (lambda + cli)")
+    );
+    assert!(
+        matrix
+            .iter()
+            .any(|a| a.base == "KA-WST-55" && a.module.is_none() && a.milestone == "M2")
+    );
+    assert!(
+        !matrix
+            .iter()
+            .any(|a| a.module.as_deref() == Some("fwaste-gym::oracle"))
+    );
+    let reg = register();
+    let findings = matrix_findings(reg.rows(), &matrix);
+    assert!(findings.is_empty(), "{findings:#?}");
+    // Lettered rows take their base row's assignment.
+    let card = reg.row("KA-WST-61b").unwrap();
+    assert_eq!(card.module.as_deref(), Some("E124 card (lambda + cli)"));
+
+    // Planted drift: the plan moves a row, the register moves a row, a row leaves the register.
+    let moved = once(
+        &plan,
+        "| `fwaste-core::units` | 01, 02, 03, 66 |",
+        "| `fwaste-core::units` | 02, 03, 66 |",
+    );
+    let f = matrix_findings(reg.rows(), &k5_matrix(&moved).unwrap());
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(
+        f[0].starts_with("KA-WST-01: register has module Some(\"fwaste-core::units\")"),
+        "{f:?}"
+    );
+    let mut rows = reg.rows().to_vec();
+    rows.iter_mut()
+        .find(|r| r.id == "KA-WST-05")
+        .unwrap()
+        .module = Some("fwaste-gym::oracle".into());
+    let f = matrix_findings(&rows, &matrix);
+    assert!(f.len() == 1 && f[0].starts_with("KA-WST-05:"), "{f:?}");
+    // A row K.5 assigns at M2 registered at M1: its module is right, its milestone is not.
+    let mut early = reg.rows().to_vec();
+    early
+        .iter_mut()
+        .find(|r| r.id == "KA-WST-18")
+        .unwrap()
+        .milestone = Some("M1".into());
+    let f = matrix_findings(&early, &matrix);
+    assert!(f.len() == 1 && f[0].starts_with("KA-WST-18:"), "{f:?}");
+    rows.retain(|r| r.id != "KA-WST-66");
+    let f = matrix_findings(&rows, &matrix);
+    assert!(
+        f.iter()
+            .any(|x| x == "KA-WST-66 is in K.5 but not in the register"),
+        "{f:?}"
+    );
+    // Malformed matrices are refused.
+    for (what, old, new) in [
+        ("backward range", "04–08, 16 (rev 2)", "08–04, 16 (rev 2)"),
+        (
+            "three-digit row",
+            "| 01, 02, 03, 66 |",
+            "| 001, 02, 03, 66 |",
+        ),
+        ("double assignment", "| 26–29 |", "| 26–29, 01 |"),
+        ("unclosed note", "16 (rev 2), 17", "16 (rev 2, 17"),
+    ] {
+        assert!(k5_matrix(&once(&plan, old, new)).is_err(), "{what}");
+    }
+    println!(
+        "{}",
+        json!({"log": "ADR-VER-04", "bead": "BD-025", "gate": "GATE-SCOPE-02", "step": "k5_matrix",
+            "command": "cargo test -p xtask --test ka_register the_register_carries_the_k5_ka_to_module_matrix",
+            "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_default(),
+            "envelope_digest": format!("sha256:{:x}", Sha256::digest(format!("{matrix:?}").as_bytes())),
+            "duration_ms": u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "exit_code": 0, "refusal_codes": [], "next_actions": []})
+    );
 }

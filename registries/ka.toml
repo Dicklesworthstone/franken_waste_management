@@ -15,7 +15,7 @@
 
 [[ka]]
 id = "KA-WST-01"
-module = "fwaste-gym::oracle"
+module = "fwaste-core::units"
 milestone = "M1"
 
 [[ka.revision]]
@@ -94,7 +94,7 @@ text = [
 
 [[ka]]
 id = "KA-WST-05"
-module = "fwaste-gym::oracle"
+module = "fwaste-disposal::{airspace,cell}"
 milestone = "M1"
 
 [[ka.revision]]
@@ -127,7 +127,7 @@ text = [
 
 [[ka]]
 id = "KA-WST-06"
-module = "fwaste-gym::oracle"
+module = "fwaste-disposal::{airspace,cell}"
 milestone = "M1"
 
 [[ka.revision]]
@@ -151,7 +151,7 @@ text = [
 
 [[ka]]
 id = "KA-WST-08"
-module = "fwaste-gym::oracle"
+module = "fwaste-disposal::{airspace,cell}"
 milestone = "M1"
 
 [[ka.revision]]

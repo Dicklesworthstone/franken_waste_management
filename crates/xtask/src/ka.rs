@@ -546,3 +546,164 @@ pub fn appendix_k(plan: &str) -> Result<Vec<Bullet>, String> {
     }
     Ok(out)
 }
+
+/// One K.5 assignment: a KA row (`KA-WST-NN`, no letter) to its module and milestone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assignment {
+    pub base: String,
+    pub module: Option<String>,
+    pub milestone: String,
+}
+
+/// The base row of a KA id: `KA-WST-61b` is `KA-WST-61`.
+pub fn base_row(id: &str) -> &str {
+    id.strip_suffix(|c: char| c.is_ascii_lowercase())
+        .unwrap_or(id)
+}
+
+fn two(n: &str) -> Option<u32> {
+    (n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| n.parse().ok())
+        .flatten()
+}
+
+/// The KA rows a K.5 cell lists: two-digit numbers and `NN–NN` ranges, comma-separated. Ids of other families
+/// (`KAT-W2`, `OR-WST-01..05`) and prose ("One refusal KA per verb") are not KA rows. A parenthetical `(M2: 18, 33)`
+/// lists rows of the module at M2; any other parenthetical (`(rev 2)`, `(K.6; …)`) is a note.
+fn cell_rows(cell: &str) -> Result<(Vec<u32>, Vec<u32>), String> {
+    let mut m1 = Vec::new();
+    let mut m2 = Vec::new();
+    let mut rest = String::new();
+    let mut s = cell;
+    while let Some(open) = s.find('(') {
+        rest.push_str(&s[..open]);
+        let close = s[open..]
+            .find(')')
+            .ok_or_else(|| format!("unclosed parenthesis in {cell:?}"))?
+            + open;
+        if let Some(inner) = s[open + 1..close].strip_prefix("M2:") {
+            m2.extend(list(inner, cell)?);
+        }
+        s = &s[close + 1..];
+    }
+    rest.push_str(s);
+    m1.extend(list(&rest, cell)?);
+    Ok((m1, m2))
+}
+
+fn list(text: &str, cell: &str) -> Result<Vec<u32>, String> {
+    let mut out = Vec::new();
+    for t in text.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        if t.contains(|c: char| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        match t.split_once('–') {
+            Some((a, b)) => {
+                let (Some(a), Some(b)) = (two(a.trim()), two(b.trim())) else {
+                    return Err(format!("range {t:?} in {cell:?}"));
+                };
+                if a > b {
+                    return Err(format!("range {t:?} in {cell:?} runs backwards"));
+                }
+                out.extend(a..=b);
+            }
+            None => out.push(two(t).ok_or_else(|| format!("row {t:?} in {cell:?}"))?),
+        }
+    }
+    Ok(out)
+}
+
+/// Appendix K.5, the M1 KA-to-module matrix: each table row's module and KA rows (at M1, and at M2 where the cell
+/// says so), and the rows the line "M2 adds …" names (at M2, with no module unless the table gives one). A row
+/// assigned twice is an error.
+pub fn k5_matrix(plan: &str) -> Result<Vec<Assignment>, String> {
+    let start = plan
+        .find("### K.5 ")
+        .ok_or("the plan has no ### K.5 section")?;
+    let section = &plan[start..];
+    let end = section[4..].find("\n### ").map_or(section.len(), |e| e + 4);
+    let section = &section[..end];
+    let mut out: Vec<Assignment> = Vec::new();
+    let mut put = |n: u32, module: Option<&str>, milestone: &str| -> Result<(), String> {
+        let base = format!("KA-WST-{n:02}");
+        if let Some(prev) = out.iter().find(|a| a.base == base) {
+            // "M2 adds" repeats rows the table already gives an M2 module; anything else is a double assignment.
+            if module.is_none() && prev.milestone == milestone {
+                return Ok(());
+            }
+            return Err(format!("{base} is assigned twice in K.5"));
+        }
+        out.push(Assignment {
+            base,
+            module: module.map(str::to_string),
+            milestone: milestone.into(),
+        });
+        Ok(())
+    };
+    for line in section.lines() {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        if cells.len() == 6
+            && cells[0].is_empty()
+            && cells[5].is_empty()
+            && cells[1] != "Module"
+            && !cells[1].starts_with("---")
+        {
+            let module = cells[1].replace('`', "");
+            let (m1, m2) = cell_rows(cells[2])?;
+            for n in m1 {
+                put(n, Some(module.as_str()), "M1")?;
+            }
+            for n in m2 {
+                put(n, Some(module.as_str()), "M2")?;
+            }
+        }
+    }
+    let adds = section
+        .find("M2 adds ")
+        .ok_or("K.5 has no \"M2 adds\" line")?;
+    let tail = &section[adds + "M2 adds ".len()..];
+    let tail = &tail[..tail.find(".\n").ok_or("the M2 adds line does not end")?];
+    // Tokens split on commas and any whitespace (the line wraps): `KA-18`, `33`, `54–56 (capital)` → 54, 55, 56.
+    for t in tail
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|t| !t.is_empty())
+    {
+        let t = t.trim_start_matches("KA-");
+        let lead = |s: &str| -> String { s.chars().take_while(char::is_ascii_digit).collect() };
+        let (a, b) = match t.split_once('–') {
+            Some((a, b)) => (two(&lead(a)), two(&lead(b))),
+            None => (two(&lead(t)), two(&lead(t))),
+        };
+        if let (Some(a), Some(b)) = (a, b) {
+            for n in a..=b {
+                put(n, None, "M2")?;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Every row of the register whose module and milestone differ from K.5's assignment of its base row, and every K.5
+/// row the register lacks. A lettered row (`61b`) takes its base row's assignment; a row K.5 does not assign has
+/// neither.
+pub fn matrix_findings(rows: &[Row], matrix: &[Assignment]) -> Vec<String> {
+    let mut out = Vec::new();
+    for r in rows {
+        let want = matrix.iter().find(|a| a.base == base_row(&r.id));
+        let (module, milestone) = want.map_or((None, None), |a| {
+            (a.module.clone(), Some(a.milestone.clone()))
+        });
+        if r.module != module || r.milestone != milestone {
+            out.push(format!(
+                "{}: register has module {:?} at {:?}; K.5 assigns {module:?} at {milestone:?}",
+                r.id, r.module, r.milestone
+            ));
+        }
+    }
+    for a in matrix {
+        if !rows.iter().any(|r| r.id == a.base) {
+            out.push(format!("{} is in K.5 but not in the register", a.base));
+        }
+    }
+    out
+}
