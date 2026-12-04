@@ -256,13 +256,14 @@ words = ["claim", "diff"]
 milestone = "M0"
 section = "8.6"
 args = ["a", "b"]
+flags = ["--store <file>", "--assume-independent"]
 
 [[verb]]
 id = "claim.fuse"
 words = ["claim", "fuse"]
 milestone = "M0"
 section = "8.6"
-flags = ["--rule <r>"]
+flags = ["--rule <r>", "--store <file>", "--set <id>", "--point"]
 
 [[verb]]
 id = "claim.lineage"
@@ -270,6 +271,7 @@ words = ["claim", "lineage"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
+flags = ["--store <file>", "--against <id>"]
 
 [[verb]]
 id = "claim.show"
@@ -277,6 +279,7 @@ words = ["claim", "show"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
+flags = ["--store <file>", "--require-known", "--cite-as-measured"]
 
 [[verb]]
 id = "claim.why"
@@ -284,6 +287,7 @@ words = ["claim", "why"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
+flags = ["--store <file>"]
 
 [[verb]]
 id = "close.quantities"
@@ -442,6 +446,7 @@ words = ["effect", "status"]
 milestone = "M0"
 section = "13.4"
 args = ["key"]
+flags = ["--run <dir>"]
 
 [[verb]]
 id = "evidence.price"
@@ -528,7 +533,7 @@ id = "forecast.leaderboard"
 words = ["forecast", "leaderboard"]
 milestone = "M0"
 section = "11.3"
-flags = ["--model <id>"]
+flags = ["--model <id>", "--run <dir>", "--vintage <v>", "--as-known-at <t>"]
 
 [[verb]]
 id = "forecast.monitor"
@@ -544,12 +549,14 @@ id = "forecast.register"
 words = ["forecast", "register"]
 milestone = "M0"
 section = "11.3"
+flags = ["--run <dir>", "--record <file>", "--occurrence <hex>"]
 
 [[verb]]
 id = "forecast.score"
 words = ["forecast", "score"]
 milestone = "M0"
 section = "11.3"
+flags = ["--run <dir>", "--resolution <file>", "--occurrence <hex>"]
 
 [[verb]]
 id = "forecast.show"
@@ -1200,6 +1207,7 @@ id = "replay.diff"
 words = ["replay", "diff"]
 milestone = "M0"
 section = "13.4"
+flags = ["--a <dir>", "--b <dir>", "--as-known-at <t>"]
 
 [[verb]]
 id = "robot-docs"

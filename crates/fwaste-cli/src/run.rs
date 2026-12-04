@@ -11,7 +11,9 @@
 //!
 //! Every outcome is one `FMT-ENV-1` envelope (ADR-SURF-02 rule 9); its `exit` is the process exit code.
 
+use crate::claim_cmd::{self, ClaimCmdError};
 use crate::docs;
+use crate::effect_cmd::{self, DiffError};
 use crate::export::{self, ExportError};
 use crate::forecast::{self, Shown};
 use crate::grammar::{self, Call, Globals, ParseError};
@@ -29,9 +31,10 @@ use fwaste_core::authz::{
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::registry::{NextDef, REFUSALS};
 use fwaste_core::time::TxTime;
+use fwaste_ledger::forecast_registry::{ForecastRecord, ResolutionRecord};
 use fwaste_ledger::forecast_score::Monitor;
 use fwaste_ledger::journal;
-use fwaste_ledger::{EffectKey, LedgerError};
+use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
 use fwaste_verify::VerifyError;
 use fwaste_wire::canonical::from_strict_json;
 use fwaste_wire::envelope::{
@@ -42,14 +45,24 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 24] = [
+pub const BUILT: [&str; 34] = [
+    "claim.diff",
+    "claim.fuse",
+    "claim.lineage",
+    "claim.show",
+    "claim.why",
     "doctor",
+    "effect.status",
+    "forecast.leaderboard",
     "forecast.monitor",
+    "forecast.register",
+    "forecast.score",
     "forecast.show",
     "gate.status",
     "quote.special",
     "receipt.export",
     "replay",
+    "replay.diff",
     "robot-docs",
     "robot-docs.nouns",
     "robot-docs.refusals",
@@ -388,22 +401,71 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
     }
 
     if let Some(commit_digest) = &globals.commit {
-        if matches!(action_class, ActionClass::SimCommit) {
-            if !is_sha256_digest(commit_digest) {
-                return stamp(
-                    usage(
-                        verb.id,
-                        &as_of,
-                        format!(
-                            "--commit takes a plan digest formatted sha256:<64 lowercase hex>, not {commit_digest:?}"
-                        ),
-                        Vec::new(),
+        if !is_sha256_digest(commit_digest)
+            && (matches!(
+                action_class,
+                ActionClass::SimCommit | ActionClass::ForecastRegister
+            ) || verb.id == "forecast.score")
+        {
+            return stamp(
+                usage(
+                    verb.id,
+                    &as_of,
+                    format!(
+                        "--commit takes a plan digest formatted sha256:<64 lowercase hex>, not {commit_digest:?}"
                     ),
+                    Vec::new(),
+                ),
+                world,
+                principal_opt,
+                mandate_id,
+            );
+        }
+        if verb.id == "forecast.register" {
+            let out = forecast_register(
+                &call,
+                world,
+                effective_principal,
+                now,
+                &as_of,
+                RegisterMode::Commit(commit_digest),
+            );
+            return stamp(out, world, principal_opt, mandate_id);
+        }
+        if verb.id == "forecast.score" {
+            // Committing a resolution mutates the ledger: enforce ForecastRegister world & mandate authz.
+            let req = AuthzRequest {
+                verb: verb.id,
+                world,
+                action_class: ActionClass::ForecastRegister,
+                principal: effective_principal,
+                mandate: loaded_mandate.as_ref(),
+                authority_basis: AuthorityBasis::CharterMandate,
+                prepared_by: None,
+                requested_exposure: None,
+                now_secs: effective_now_secs,
+                receipt_world_for_reality_guard: None,
+            };
+            if let Err(refusal) = authorize(&req) {
+                return refusal.envelope_with_context(
+                    verb.id,
                     world,
-                    principal_opt,
-                    mandate_id,
+                    &as_of,
+                    mandate_id.map(str::to_string),
+                    principal_opt.map(str::to_string),
                 );
             }
+            let out = forecast_score(
+                &call,
+                world,
+                effective_principal,
+                now,
+                &as_of,
+                Some(commit_digest),
+            );
+            return stamp(out, world, principal_opt, mandate_id);
+        }
+        if matches!(action_class, ActionClass::SimCommit) {
             let mut env = stamp(
                 usage(
                     verb.id,
@@ -439,7 +501,21 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         );
     }
     if globals.plan {
-        // No verb built so far changes ledger state: its plan is the verb alone, with no effects and no admissions.
+        if verb.id == "forecast.register" {
+            let out = forecast_register(
+                &call,
+                world,
+                effective_principal,
+                now,
+                &as_of,
+                RegisterMode::Plan,
+            );
+            return stamp(out, world, principal_opt, mandate_id);
+        }
+        if verb.id == "forecast.score" {
+            let out = forecast_score(&call, world, effective_principal, now, &as_of, None);
+            return stamp(out, world, principal_opt, mandate_id);
+        }
         let plan = json!({"kind": "report", "plan": {"verbs": [verb.id], "effects": [], "admissions": []}});
         return stamp(
             envelope(verb.id, &as_of, ExitCode::Ok, Some(plan)),
@@ -459,8 +535,31 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "robot-docs.refusals" => refusals(&call, &as_of),
         "robot-docs.schema" => robot_docs_schema(&call, &as_of),
         "replay" => replay(&call, &globals, &as_of),
+        "replay.diff" => replay_diff_cmd(&call, &globals, &as_of),
+        "effect.status" => effect_status_cmd(
+            &call,
+            effective_principal,
+            loaded_mandate.as_ref(),
+            now,
+            &as_of,
+        ),
+        "claim.show" => claim_show_cmd(&call, &as_of),
+        "claim.why" => claim_why_cmd(&call, &as_of),
+        "claim.lineage" => claim_lineage_cmd(&call, &as_of),
+        "claim.diff" => claim_diff_cmd(&call, &as_of),
+        "claim.fuse" => claim_fuse_cmd(&call, &as_of),
         "forecast.show" => forecast_show(&call, &globals, &as_of),
         "forecast.monitor" => forecast_monitor(&call, &globals, &as_of),
+        "forecast.register" => forecast_register(
+            &call,
+            world,
+            effective_principal,
+            now,
+            &as_of,
+            RegisterMode::RequirePlanOrCommit,
+        ),
+        "forecast.score" => forecast_score(&call, world, effective_principal, now, &as_of, None),
+        "forecast.leaderboard" => forecast_leaderboard(&call, &globals, &as_of),
         "gate.status" => gate_status(&call, &as_of),
         "receipt.export" => receipt_export(&call, &as_of),
         "units.convert" => units_convert(&call, &as_of),
@@ -1095,4 +1194,464 @@ fn robot_docs_schema(call: &Call, as_of: &str) -> Envelope {
         "verbs": entries,
     });
     envelope(call.verb.id, as_of, ExitCode::Ok, Some(result))
+}
+
+fn resolve_run_dir(call: &Call, as_of: &str) -> Result<String, Box<Envelope>> {
+    if let Some(dir) = call.flag("--run") {
+        return Ok(dir.to_string());
+    }
+    if let Ok(dir) = std::env::var("FWASTE_LEDGER_DIR")
+        && !dir.trim().is_empty()
+    {
+        return Ok(dir);
+    }
+    Err(Box::new(usage(
+        call.verb.id,
+        as_of,
+        format!(
+            "`{}` needs a ledger directory: pass --run <dir> (or set FWASTE_LEDGER_DIR)",
+            grammar::synopsis(call.verb)
+        ),
+        Vec::new(),
+    )))
+}
+
+fn resolve_claim_store(call: &Call, as_of: &str) -> Result<String, Box<Envelope>> {
+    if let Some(file) = call.flag("--store") {
+        return Ok(file.to_string());
+    }
+    if let Ok(file) = std::env::var("FWASTE_CLAIM_STORE")
+        && !file.trim().is_empty()
+    {
+        return Ok(file);
+    }
+    Err(Box::new(usage(
+        call.verb.id,
+        as_of,
+        format!(
+            "`{}` needs a claim store JSON file: pass --store <file> (or set FWASTE_CLAIM_STORE)",
+            grammar::synopsis(call.verb)
+        ),
+        Vec::new(),
+    )))
+}
+
+/// `fwaste effect status <key> [--run <dir>]` (plan §13.4; `FWASTE-REF-533` next action; `franken-stack.lock`
+/// consumer command).
+fn effect_status_cmd(
+    call: &Call,
+    principal: &str,
+    mandate: Option<&Mandate>,
+    now: TxTime,
+    as_of: &str,
+) -> Envelope {
+    let id = call.verb.id;
+    let key = match EffectKey::parse(&call.args[0]) {
+        Ok(k) => k,
+        Err(e) => {
+            return usage(
+                id,
+                as_of,
+                format!("key must be <32-hex>:sha256:<64-hex> ({e})"),
+                Vec::new(),
+            );
+        }
+    };
+    let run = match resolve_run_dir(call, as_of) {
+        Ok(d) => d,
+        Err(env) => return *env,
+    };
+    let authorized_until = mandate.map_or(now, |m| TxTime::from_unix_seconds(m.expires_at_secs));
+    match effect_cmd::effect_status(Path::new(&run), &key, principal, authorized_until, now) {
+        Ok(rep) => {
+            let mut env = envelope(id, as_of, ExitCode::Ok, Some(rep.result));
+            if let Some(k) = rep.receipt_key {
+                env.receipts.push(format!("cas:{k}"));
+            }
+            env
+        }
+        Err(e) => ledger_failure(id, as_of, e),
+    }
+}
+
+/// `fwaste replay diff [--a <dir> --b <dir> --as-known-at <t>]` (plan §13.4; `FWASTE-REF-531` next action).
+fn replay_diff_cmd(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+    let id = call.verb.id;
+    let cut = match known_at_cut(call, globals, as_of) {
+        Ok(c) => c,
+        Err(env) => return *env,
+    };
+    let (Some(a), Some(b)) = (call.flag("--a"), call.flag("--b")) else {
+        return usage(
+            id,
+            as_of,
+            "pass both --a <dir> and --b <dir> to compare two ledgers or exported receipt bundles"
+                .into(),
+            Vec::new(),
+        );
+    };
+    match effect_cmd::replay_diff(Path::new(a), Path::new(b), cut, call.flag("--as-known-at")) {
+        Ok(r) => envelope(id, as_of, ExitCode::Ok, Some(r)),
+        Err(DiffError::Refused(r)) => r.envelope(id, as_of),
+        Err(DiffError::Ledger(e)) => ledger_failure(id, as_of, e),
+        Err(DiffError::Verify(VerifyError::Refused(r))) => r.envelope(id, as_of),
+        Err(DiffError::Verify(VerifyError::Usage(why))) => usage(id, as_of, why, Vec::new()),
+    }
+}
+
+fn claim_outcome(verb: &str, as_of: &str, res: Result<Value, ClaimCmdError>) -> Envelope {
+    match res {
+        Ok(val) => envelope(verb, as_of, ExitCode::Ok, Some(val)),
+        Err(ClaimCmdError::Refused(r)) => r.envelope(verb, as_of),
+        Err(ClaimCmdError::PointRefused(pr)) => {
+            let mut env = pr.refusal.envelope(verb, as_of);
+            env.result = Some(json!({
+                "kind": "report",
+                "set": pr.set,
+                "combined": pr.combined,
+            }));
+            env
+        }
+        Err(ClaimCmdError::MissingInput(why)) => {
+            let mut env = envelope(verb, as_of, ExitCode::MissingInput, None);
+            env.next_actions.push(NextAction::human(&why));
+            env
+        }
+        Err(ClaimCmdError::Usage(why)) => usage(verb, as_of, why, Vec::new()),
+    }
+}
+
+/// `fwaste claim show <id> [--store <file>] [--require-known] [--cite-as-measured]` (plan §8.6).
+fn claim_show_cmd(call: &Call, as_of: &str) -> Envelope {
+    let store = match resolve_claim_store(call, as_of) {
+        Ok(s) => s,
+        Err(env) => return *env,
+    };
+    claim_outcome(
+        call.verb.id,
+        as_of,
+        claim_cmd::show(
+            Path::new(&store),
+            &call.args[0],
+            call.has("--require-known"),
+            call.has("--cite-as-measured"),
+        ),
+    )
+}
+
+/// `fwaste claim why <id> [--store <file>]` (plan §8.6).
+fn claim_why_cmd(call: &Call, as_of: &str) -> Envelope {
+    let store = match resolve_claim_store(call, as_of) {
+        Ok(s) => s,
+        Err(env) => return *env,
+    };
+    claim_outcome(
+        call.verb.id,
+        as_of,
+        claim_cmd::why(Path::new(&store), &call.args[0]),
+    )
+}
+
+/// `fwaste claim lineage <id> [--store <file>] [--against <id>]` (plan §8.6).
+fn claim_lineage_cmd(call: &Call, as_of: &str) -> Envelope {
+    let store = match resolve_claim_store(call, as_of) {
+        Ok(s) => s,
+        Err(env) => return *env,
+    };
+    claim_outcome(
+        call.verb.id,
+        as_of,
+        claim_cmd::lineage(Path::new(&store), &call.args[0], call.flag("--against")),
+    )
+}
+
+/// `fwaste claim diff <a> <b> [--store <file>] [--assume-independent]` (plan §8.6).
+fn claim_diff_cmd(call: &Call, as_of: &str) -> Envelope {
+    let store = match resolve_claim_store(call, as_of) {
+        Ok(s) => s,
+        Err(env) => return *env,
+    };
+    claim_outcome(
+        call.verb.id,
+        as_of,
+        claim_cmd::diff(
+            Path::new(&store),
+            &call.args[0],
+            &call.args[1],
+            call.has("--assume-independent"),
+        ),
+    )
+}
+
+/// `fwaste claim fuse [--rule <r>] [--store <file>] [--set <id>] [--point]` (plan §8.6).
+fn claim_fuse_cmd(call: &Call, as_of: &str) -> Envelope {
+    let store = match resolve_claim_store(call, as_of) {
+        Ok(s) => s,
+        Err(env) => return *env,
+    };
+    claim_outcome(
+        call.verb.id,
+        as_of,
+        claim_cmd::fuse(
+            Path::new(&store),
+            call.flag("--rule"),
+            call.flag("--set"),
+            call.has("--point"),
+        ),
+    )
+}
+
+enum RegisterMode<'a> {
+    Plan,
+    Commit(&'a str),
+    RequirePlanOrCommit,
+}
+
+fn parse_optional_occurrence(
+    call: &Call,
+    as_of: &str,
+) -> Result<Option<OccurrenceId>, Box<Envelope>> {
+    match call.flag("--occurrence") {
+        None => Ok(None),
+        Some(raw) => OccurrenceId::parse(raw).map(Some).map_err(|e| {
+            Box::new(usage(
+                call.verb.id,
+                as_of,
+                format!("--occurrence takes 32 lowercase hex digits ({e})"),
+                Vec::new(),
+            ))
+        }),
+    }
+}
+
+/// `fwaste [--plan | --commit <plan_digest>] --mandate <file> forecast register --run <dir> --record <file>`
+/// (plan §11.3; BD-016).
+fn forecast_register(
+    call: &Call,
+    world: World,
+    principal: &str,
+    now: TxTime,
+    as_of: &str,
+    mode: RegisterMode<'_>,
+) -> Envelope {
+    let id = call.verb.id;
+    let run = match resolve_run_dir(call, as_of) {
+        Ok(d) => d,
+        Err(env) => return *env,
+    };
+    let Some(record_path) = call.flag("--record") else {
+        return usage(
+            id,
+            as_of,
+            "pass --record <file> naming a JSON ForecastRecord to register".into(),
+            Vec::new(),
+        );
+    };
+    let occ = match parse_optional_occurrence(call, as_of) {
+        Ok(o) => o,
+        Err(env) => return *env,
+    };
+    let bytes = match std::fs::read(record_path) {
+        Ok(b) => b,
+        Err(e) => {
+            let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
+            env.next_actions.push(NextAction::human(&format!(
+                "the forecast record file {record_path:?} could not be read ({e})"
+            )));
+            return env;
+        }
+    };
+    let rec: ForecastRecord = match from_strict_json(&bytes) {
+        Ok(r) => r,
+        Err(e) => {
+            return usage(
+                id,
+                as_of,
+                format!("--record {record_path:?} is not a valid ForecastRecord JSON ({e:?})"),
+                Vec::new(),
+            );
+        }
+    };
+    match mode {
+        RegisterMode::RequirePlanOrCommit => usage(
+            id,
+            as_of,
+            "forecast registration is a ledger effect: preview with --plan, then commit with --commit <plan_digest>"
+                .into(),
+            vec![NextAction::cmd(
+                &[
+                    "fwaste",
+                    "--plan",
+                    "forecast",
+                    "register",
+                    "--run",
+                    &run,
+                    "--record",
+                    record_path,
+                ],
+                "preview the canonical forecast registration plan and obtain its plan_digest",
+            )],
+        ),
+        RegisterMode::Plan => match forecast::plan_register(Path::new(&run), world, &rec, occ, now) {
+            Ok(out) => {
+                let mut env = envelope(id, as_of, ExitCode::Ok, Some(out.result));
+                env.plan_digest = Some(out.plan_digest.clone());
+                let occ_hex = out.occurrence.hex();
+                env.next_actions.push(NextAction::cmd(
+                    &[
+                        "fwaste",
+                        "--commit",
+                        &out.plan_digest,
+                        "forecast",
+                        "register",
+                        "--run",
+                        &run,
+                        "--record",
+                        record_path,
+                        "--occurrence",
+                        &occ_hex,
+                    ],
+                    "commit this planned forecast registration (pass the same --mandate and --world)",
+                ));
+                env
+            }
+            Err(e) => ledger_failure(id, as_of, e),
+        },
+        RegisterMode::Commit(digest) => match forecast::commit_register(
+            Path::new(&run),
+            world,
+            principal,
+            &rec,
+            occ,
+            digest,
+            now,
+        ) {
+            Ok(out) => {
+                let mut env = envelope(id, as_of, ExitCode::Ok, Some(out.result));
+                env.plan_digest = Some(out.plan_digest);
+                if let Some(key) = out.receipt_key {
+                    env.receipts.push(format!("cas:{key}"));
+                    env.next_actions.push(NextAction::cmd(
+                        &["fwaste", "forecast", "show", &run, "--forecast", &key],
+                        "inspect the committed forecast registration and its witness",
+                    ));
+                }
+                env
+            }
+            Err(e) => ledger_failure(id, as_of, e),
+        },
+    }
+}
+
+/// `fwaste forecast score --run <dir> --resolution <file> [--occurrence <hex>]` (plan §11.3; BD-016):
+/// pure read-only proper scoring preview, or with `--commit <plan_digest> --mandate <file>` persists the resolution.
+fn forecast_score(
+    call: &Call,
+    world: World,
+    principal: &str,
+    now: TxTime,
+    as_of: &str,
+    commit_digest: Option<&str>,
+) -> Envelope {
+    let id = call.verb.id;
+    let run = match resolve_run_dir(call, as_of) {
+        Ok(d) => d,
+        Err(env) => return *env,
+    };
+    let Some(res_path) = call.flag("--resolution") else {
+        return usage(
+            id,
+            as_of,
+            "pass --resolution <file> naming a JSON ResolutionRecord to score".into(),
+            Vec::new(),
+        );
+    };
+    let occ = match parse_optional_occurrence(call, as_of) {
+        Ok(o) => o,
+        Err(env) => return *env,
+    };
+    let bytes = match std::fs::read(res_path) {
+        Ok(b) => b,
+        Err(e) => {
+            let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
+            env.next_actions.push(NextAction::human(&format!(
+                "the resolution file {res_path:?} could not be read ({e})"
+            )));
+            return env;
+        }
+    };
+    let res: ResolutionRecord = match from_strict_json(&bytes) {
+        Ok(r) => r,
+        Err(e) => {
+            return usage(
+                id,
+                as_of,
+                format!("--resolution {res_path:?} is not a valid ResolutionRecord JSON ({e:?})"),
+                Vec::new(),
+            );
+        }
+    };
+    let outcome = match commit_digest {
+        None => forecast::preview_score(Path::new(&run), world, &res, occ),
+        Some(d) => forecast::commit_score(Path::new(&run), world, principal, &res, occ, d, now),
+    };
+    match outcome {
+        Ok(out) => {
+            let mut env = envelope(id, as_of, ExitCode::Ok, Some(out.result));
+            env.plan_digest = Some(out.plan_digest.clone());
+            if let Some(key) = out.receipt_key {
+                env.receipts.push(format!("cas:{key}"));
+                env.next_actions.push(show_action(&run));
+            } else {
+                let occ_hex = out.occurrence.hex();
+                env.next_actions.push(NextAction::cmd(
+                    &[
+                        "fwaste",
+                        "--commit",
+                        &out.plan_digest,
+                        "forecast",
+                        "score",
+                        "--run",
+                        &run,
+                        "--resolution",
+                        res_path,
+                        "--occurrence",
+                        &occ_hex,
+                    ],
+                    "commit this scored resolution to the ledger (pass a valid --mandate)",
+                ));
+            }
+            env
+        }
+        Err(e) => ledger_failure(id, as_of, e),
+    }
+}
+
+/// `fwaste forecast leaderboard --run <dir> [--model <id>] [--vintage <v>] [--as-known-at <t>]` (plan §11.3).
+fn forecast_leaderboard(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+    let id = call.verb.id;
+    let cut = match known_at_cut(call, globals, as_of) {
+        Ok(c) => c.unwrap_or(forecast::HEAD),
+        Err(env) => return *env,
+    };
+    let run = match resolve_run_dir(call, as_of) {
+        Ok(d) => d,
+        Err(env) => return *env,
+    };
+    let vintage = match call
+        .flag("--vintage")
+        .map(forecast::parse_vintage_filter)
+        .transpose()
+    {
+        Ok(v) => v,
+        Err(why) => return usage(id, as_of, why, Vec::new()),
+    };
+    match forecast::leaderboard(Path::new(&run), cut, call.flag("--model"), vintage.as_ref()) {
+        Ok(r) => {
+            let mut env = envelope(id, as_of, ExitCode::Ok, Some(r));
+            env.next_actions.push(show_action(&run));
+            env
+        }
+        Err(e) => ledger_failure(id, as_of, e),
+    }
 }

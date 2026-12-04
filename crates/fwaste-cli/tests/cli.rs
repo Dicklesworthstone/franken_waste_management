@@ -513,16 +513,204 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
         ),
         (Some("robot-docs.verb.list"), Some(true))
     );
-    // REF-533's next action names `effect status`: registered, not built yet.
+    // REF-533's next action (`effect.status`) is now built; REF-231 (`source.status`) is registered, not built yet.
     let r533 = get("FWASTE-REF-533");
     assert_eq!(
         (
             r533["next"]["verb"].as_str(),
             r533["next"]["built"].as_bool()
         ),
-        (Some("effect.status"), Some(false))
+        (Some("effect.status"), Some(true))
+    );
+    let r231 = get("FWASTE-REF-231");
+    assert_eq!(
+        (
+            r231["next"]["verb"].as_str(),
+            r231["next"]["built"].as_bool()
+        ),
+        (Some("source.status"), Some(false))
     );
     assert_eq!(get("FWASTE-REF-100")["next"]["kind"], "human");
+
+    // Real fixtures so every newly built refusal next action executes end-to-end against the real binary.
+    let fx = fresh("refusal-next-actions");
+    let ledger_dir = fx.0.join("ledger");
+    let (mut w, _) = Writer::open(
+        &ledger_dir,
+        "cli-test",
+        TxTime::from_unix_seconds(1_700_000_000),
+        60,
+    )
+    .unwrap();
+    let payload = to_canonical_bytes(&json!({"event": "seed"})).unwrap();
+    let rec = w
+        .admit(
+            &Intent {
+                occurrence: OccurrenceId::mint(),
+                kind: EffectKind::CustodyMove,
+                world: World::Sim,
+                cell: "cell-a",
+                payload: &payload,
+                parents: &[],
+                valid: TimeInterval::new(
+                    Date::new(2026, 1, 1).unwrap(),
+                    Date::new(2026, 1, 2).unwrap(),
+                )
+                .unwrap(),
+                expected: None,
+            },
+            TxTime::from_unix_seconds(1_700_000_000),
+        )
+        .unwrap();
+    let committed_key = rec.key.to_string();
+    let ledger_str = ledger_dir.to_str().unwrap().to_string();
+
+    let claim_store = fx.0.join("claims.json");
+    std::fs::write(
+        &claim_store,
+        serde_json::to_vec_pretty(&json!({
+            "claims": [{
+                "id": "claim.ref-test-1",
+                "world": "sim",
+                "subject": "site.tx-1",
+                "measurand": {
+                    "id": "mass.disposed",
+                    "family": {"family": "world", "operator": "op.scale-house"}
+                },
+                "support": "day.2026-01-01",
+                "valid_from": "2026-01-01",
+                "valid_to": "2026-01-02",
+                "as_of": "2026-01-02T00:00:00Z",
+                "cut": "cut.head",
+                "value": {
+                    "kind": "point",
+                    "value": {"amount": "12.50", "quantum": "0.01", "unit": "st", "basis": "as_received"}
+                },
+                "evidence": {"class": "measured", "instrument": "certified_scale"},
+                "knowledge": {
+                    "availability": {"state": "observed"},
+                    "freshness": {"state": "current"},
+                    "consistency": {"state": "consistent"},
+                    "visibility": {"state": "visible"},
+                    "estimation": "known"
+                },
+                "lineage": [{"event": "obs.scale-1", "citations": ["src.tceq"], "shared_errors": []}],
+                "ancestry": [],
+                "verification": "source_inspected",
+                "basis": {"mass": "as_received", "volume": null, "energy": null, "price": null, "acct": null, "year": null},
+                "forecast": null,
+                "supersedes": null
+            }],
+            "sets": [{
+                "id": "set.ref-test-1",
+                "subject": "site.tx-1",
+                "target": "mass.remaining",
+                "common_basis": {"mass": "as_received", "volume": null, "energy": null, "price": null, "acct": null, "year": null},
+                "members": [
+                    {
+                        "method": "method.a",
+                        "claim": "claim.ref-test-a",
+                        "evidence": {"class": "reported", "reporter": "src.tceq", "method": "scales"},
+                        "basis": {"mass": "as_received", "volume": null, "energy": null, "price": null, "acct": null, "year": null},
+                        "knowledge": {
+                            "availability": {"state": "observed"},
+                            "freshness": {"state": "current"},
+                            "consistency": {"state": "consistent"},
+                            "visibility": {"state": "visible"},
+                            "estimation": "estimated"
+                        },
+                        "semantics": {
+                            "target": "mass.remaining",
+                            "interp": "certified_enclosure",
+                            "nominal_coverage": null,
+                            "population": "site.tx-1",
+                            "conditioning": "cond.as-is",
+                            "assumptions": "asm.v1",
+                            "dependence": "dep.none"
+                        },
+                        "lo": {"amount": "100.00", "quantum": "0.01", "unit": "st", "basis": "as_received"},
+                        "hi": {"amount": "120.00", "quantum": "0.01", "unit": "st", "basis": "as_received"}
+                    },
+                    {
+                        "method": "method.b",
+                        "claim": "claim.ref-test-b",
+                        "evidence": {"class": "reported", "reporter": "src.ghgrp", "method": "calculated"},
+                        "basis": {"mass": "as_received", "volume": null, "energy": null, "price": null, "acct": null, "year": null},
+                        "knowledge": {
+                            "availability": {"state": "observed"},
+                            "freshness": {"state": "current"},
+                            "consistency": {"state": "consistent"},
+                            "visibility": {"state": "visible"},
+                            "estimation": "estimated"
+                        },
+                        "semantics": {
+                            "target": "mass.remaining",
+                            "interp": "certified_enclosure",
+                            "nominal_coverage": null,
+                            "population": "site.tx-1",
+                            "conditioning": "cond.as-is",
+                            "assumptions": "asm.v1",
+                            "dependence": "dep.none"
+                        },
+                        "lo": {"amount": "110.00", "quantum": "0.01", "unit": "st", "basis": "as_received"},
+                        "hi": {"amount": "130.00", "quantum": "0.01", "unit": "st", "basis": "as_received"}
+                    }
+                ],
+                "fusion": {"rule": "union"},
+                "coverage": "decision_grade"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let claim_store_str = claim_store.to_str().unwrap().to_string();
+
+    let mandate_path = fx.0.join("mandate.json");
+    std::fs::write(
+        &mandate_path,
+        serde_json::to_vec_pretty(&json!({
+            "id": "mandate.ref-test",
+            "desk": "disposal",
+            "world": "sim",
+            "principal": "local-agent",
+            "allowed_verbs": ["forecast.register"],
+            "exposure_limits": [],
+            "expires_at_secs": 4_102_444_800i64,
+            "granted_by": "charter.lead",
+            "policy_id": "policy.v1",
+            "policy_quarantined": false
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mandate_str = mandate_path.to_str().unwrap().to_string();
+
+    let forecast_rec_path = fx.0.join("forecast.json");
+    std::fs::write(
+        &forecast_rec_path,
+        serde_json::to_vec_pretty(&json!({
+            "estimand": "tonnage.monthly",
+            "subject": "site.tx-1",
+            "horizon_start": "2099-01-01",
+            "horizon_end": "2099-02-01",
+            "cut": format!("sha256:{}", "0".repeat(64)),
+            "dist": {"kind": "quantiles", "points": [
+                {"level": "0.25", "value": "100"},
+                {"level": "0.50", "value": "110"},
+                {"level": "0.75", "value": "120"}
+            ]},
+            "rule": {"kind": "crps"},
+            "resolution_source": "src.tceq",
+            "publication_by": "2099-03-01",
+            "target_vintage": {"kind": "first_release"},
+            "model": "model.alpha",
+            "baseline": "model.base",
+            "purpose": "prospective"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let forecast_rec_str = forecast_rec_path.to_str().unwrap().to_string();
 
     // Every next action this build runs does run: bound, it exits 0 with a checked envelope.
     let runnable: Vec<&Value> = codes
@@ -535,19 +723,49 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
     );
     assert!(!runnable.is_empty());
     for c in runnable {
-        let argv: Vec<String> = c["next"]["argv"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .skip(1)
-            .map(|a| match a.as_str().unwrap() {
-                "<m>" => MILESTONE.to_string(),
-                other => {
-                    assert!(!other.starts_with('<'), "{}: bind {other} here", c["code"]);
-                    other.to_string()
-                }
-            })
-            .collect();
+        let verb_id = c["next"]["verb"].as_str().unwrap_or("");
+        let mut argv: Vec<String> = Vec::new();
+        if verb_id == "forecast.register" {
+            argv.extend(["--mandate".into(), mandate_str.clone(), "--plan".into()]);
+        }
+        argv.extend(
+            c["next"]["argv"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .skip(1)
+                .map(|a| match a.as_str().unwrap() {
+                    "<m>" => MILESTONE.to_string(),
+                    "<key>" => committed_key.clone(),
+                    "<id>" => "claim.ref-test-1".to_string(),
+                    "<r>" => "union".to_string(),
+                    other => {
+                        assert!(!other.starts_with('<'), "{}: bind {other} here", c["code"]);
+                        other.to_string()
+                    }
+                }),
+        );
+        match verb_id {
+            "effect.status" => argv.extend(["--run".into(), ledger_str.clone()]),
+            "replay.diff" => argv.extend([
+                "--a".into(),
+                ledger_str.clone(),
+                "--b".into(),
+                ledger_str.clone(),
+            ]),
+            "claim.why" | "claim.fuse" | "claim.lineage" => {
+                argv.extend(["--store".into(), claim_store_str.clone()]);
+            }
+            "forecast.register" => {
+                argv.extend([
+                    "--run".into(),
+                    ledger_str.clone(),
+                    "--record".into(),
+                    forecast_rec_str.clone(),
+                ]);
+            }
+            _ => {}
+        }
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
         let step = format!("next-action-of-{}", c["code"].as_str().unwrap());
         let (exit, env) = fwaste(&step, &args);

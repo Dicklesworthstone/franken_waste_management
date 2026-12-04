@@ -1,24 +1,36 @@
-//! `fwaste forecast show` and `fwaste forecast monitor` (plan §11.3): reads of the forecast registry
-//! ([`fwaste_ledger::forecast_registry`], BD-016) in the ledger at `<run>`.
+//! Forecast CLI verbs (`fwaste forecast show|monitor|register|score|leaderboard`, plan §11.3; BD-016):
+//! reads, scoring, leaderboards, monitors, and plan-bound prospective registration & resolution over
+//! [`fwaste_ledger::forecast_registry`] and [`fwaste_ledger::forecast_score`].
 //!
-//! A read is cut in transaction time with `--as-known-at <t>`, as `fwaste replay` is: a forecast, resolution or
-//! revision committed after the cut never appears (INV-P13). With no cut, the read is of every commit.
-//!
-//! Registering and resolving are effects. They wait for plan-bound commits and mandates (BD-033), so
-//! `forecast register` and `forecast score` are not built here.
+//! - Reads (`show`, `monitor`, `leaderboard`) cut transaction time with `--as-known-at <t>` (INV-P13).
+//! - Effects (`register`, and `score --commit`) are plan-bound: `--plan` validates the canonical record, checks
+//!   horizon/publication order (`FWASTE-REF-206`), writes nothing to disk, and returns a deterministic `plan_digest`;
+//!   `--commit <plan_digest>` verifies the digest and admits the effect into the `fwaste-ledger` journal via
+//!   [`register`] / [`resolve`].
 
+use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::time::TxTime;
+use fwaste_core::{Ratio, Rounding};
 use fwaste_ledger::forecast_registry::{
-    Audience, ForecastView, ResolutionView, TimeWitness, WitnessStrength, check_prospective_claim,
-    known_at,
+    Audience, Distribution, ForecastRecord, ForecastView, Outcome, Purpose, ResolutionRecord,
+    ResolutionView, ScoringRule, TimeWitness, Vintage, WitnessStrength, check_prospective_claim,
+    known_at, register as ledger_register, resolve as ledger_resolve,
 };
-use fwaste_ledger::forecast_score::{Monitor, MonitorStatus};
-use fwaste_ledger::{EffectKey, LedgerError};
+use fwaste_ledger::forecast_score::{Monitor, MonitorStatus, SCORE_SCALE, Score, score_in};
+use fwaste_ledger::journal::Writer;
+use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
+use fwaste_wire::canonical::to_canonical_bytes;
+use fwaste_wire::envelope::World;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The cut of a read with no `--as-known-at`: every commit.
 pub const HEAD: TxTime = TxTime::from_unix_seconds(i64::MAX);
+
+const DAY: i64 = 86_400;
+const CLI_LEASE_SECS: i64 = 60;
 
 fn instant(secs: i64) -> Value {
     match TxTime::from_unix_seconds(secs).to_rfc3339() {
@@ -127,5 +139,481 @@ pub fn monitor(run: &Path, cut: TxTime, m: &Monitor) -> Result<Value, LedgerErro
         "monitor": m,
         "status": status,
         "consequence": consequence,
+    }))
+}
+
+/// Derive a deterministic 128-bit `OccurrenceId` from a tag and canonical payload bytes when `--occurrence` is omitted,
+/// so retrying `--plan` -> `--commit` over the same record stays idempotent.
+fn derive_occurrence(tag: &str, payload: &[u8]) -> OccurrenceId {
+    let mut h = Sha256::new();
+    h.update(tag.as_bytes());
+    h.update(b":");
+    h.update(payload);
+    let digest = h.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    OccurrenceId::from_bytes(bytes)
+}
+
+fn sha256_prefixed(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+fn plan_digest_for(plan_payload: &Value) -> Result<String, LedgerError> {
+    let bytes = to_canonical_bytes(plan_payload)
+        .map_err(|e| LedgerError::Usage(format!("plan serialization: {e:?}")))?;
+    Ok(sha256_prefixed(&bytes))
+}
+
+/// Outcome of a planned or committed `forecast.register` or `forecast.score`.
+#[derive(Debug)]
+pub struct PlanOutcome {
+    pub plan_digest: String,
+    pub occurrence: OccurrenceId,
+    pub result: Value,
+    pub receipt_key: Option<String>,
+}
+
+/// Validate a [`ForecastRecord`] and produce its deterministic `plan_digest` without touching disk.
+/// Refuses prospective records whose horizon has already begun at `now` with `FWASTE-REF-206`.
+pub fn plan_register(
+    run: &Path,
+    world: World,
+    rec: &ForecastRecord,
+    occurrence: Option<OccurrenceId>,
+    now: TxTime,
+) -> Result<PlanOutcome, LedgerError> {
+    rec.check()?;
+    let payload = to_canonical_bytes(rec)
+        .map_err(|e| LedgerError::Usage(format!("forecast record: {e:?}")))?;
+    let occ = occurrence.unwrap_or_else(|| derive_occurrence("forecast.register", &payload));
+    if rec.purpose == Purpose::Prospective
+        && rec.horizon_start.days_since_epoch() <= now.unix_seconds().div_euclid(DAY)
+    {
+        return Err(LedgerError::Refused(
+            Refusal::new(
+                RefCode::Ref206,
+                format!(
+                    "the forecast's horizon starts {} but it would be registered at {}: the outcome period has begun",
+                    rec.horizon_start,
+                    now.to_rfc3339().unwrap_or_else(|| format!("{}s", now.unix_seconds()))
+                ),
+            )
+            .with_evidence(format!("horizon [{}, {})", rec.horizon_start, rec.horizon_end)),
+        ));
+    }
+    let plan_obj = json!({
+        "verb": "forecast.register",
+        "run": run.display().to_string(),
+        "world": world,
+        "occurrence": occ.hex(),
+        "record": rec,
+    });
+    let plan_digest = plan_digest_for(&plan_obj)?;
+    let result = json!({
+        "kind": "report",
+        "phase": "plan",
+        "plan_digest": plan_digest,
+        "occurrence": occ.hex(),
+        "run": run.display().to_string(),
+        "world": world,
+        "record": rec,
+        "plan": {
+            "verbs": ["forecast.register"],
+            "effects": ["forecast_registration"],
+            "admissions": [{"cell": fwaste_ledger::forecast_registry::CELL, "occurrence": occ.hex()}],
+        },
+    });
+    Ok(PlanOutcome {
+        plan_digest,
+        occurrence: occ,
+        result,
+        receipt_key: None,
+    })
+}
+
+/// Commit a planned `forecast.register` into the ledger at `run` via [`ledger_register`], after verifying
+/// `commit_digest` matches the canonical plan digest.
+pub fn commit_register(
+    run: &Path,
+    world: World,
+    principal: &str,
+    rec: &ForecastRecord,
+    occurrence: Option<OccurrenceId>,
+    commit_digest: &str,
+    now: TxTime,
+) -> Result<PlanOutcome, LedgerError> {
+    rec.check()?;
+    let payload = to_canonical_bytes(rec)
+        .map_err(|e| LedgerError::Usage(format!("forecast record: {e:?}")))?;
+    let occ = occurrence.unwrap_or_else(|| derive_occurrence("forecast.register", &payload));
+    let plan_obj = json!({
+        "verb": "forecast.register",
+        "run": run.display().to_string(),
+        "world": world,
+        "occurrence": occ.hex(),
+        "record": rec,
+    });
+    let expected = plan_digest_for(&plan_obj)?;
+    if commit_digest != expected {
+        return Err(LedgerError::Usage(format!(
+            "--commit digest {commit_digest} does not match the canonical plan digest {expected}; run with --plan first"
+        )));
+    }
+    let (mut writer, _rec) = Writer::open(run, principal, now, CLI_LEASE_SECS)?;
+    let reg = ledger_register(&mut writer, occ, world, rec, now)?;
+    let fv = ForecastView {
+        forecast: reg.forecast,
+        world,
+        record: rec.clone(),
+        witness: reg.witness.clone(),
+        resolutions: Vec::new(),
+    };
+    let result = json!({
+        "kind": "report",
+        "phase": "committed",
+        "plan_digest": expected,
+        "run": run.display().to_string(),
+        "forecast": reg.forecast.to_string(),
+        "occurrence": occ.hex(),
+        "seq": reg.receipt.seq,
+        "root": reg.receipt.root.0.to_string(),
+        "witness": witness(&reg.witness),
+        "may_back": {
+            "internal": may_back(&fv, Audience::Internal),
+            "public": may_back(&fv, Audience::Public),
+        },
+    });
+    Ok(PlanOutcome {
+        plan_digest: expected,
+        occurrence: occ,
+        result,
+        receipt_key: Some(reg.forecast.to_string()),
+    })
+}
+
+fn validate_resolution_against_view(
+    view: &ForecastView,
+    res: &ResolutionRecord,
+) -> Result<(), LedgerError> {
+    if res.retrieved < res.published {
+        return Err(LedgerError::Usage(format!(
+            "retrieved at {}s before published at {}s",
+            res.retrieved, res.published
+        )));
+    }
+    if res.published < view.witness.tx_time {
+        return Err(LedgerError::Refused(
+            Refusal::new(
+                RefCode::Ref206,
+                format!(
+                    "the resolution data were published at {}s, before the forecast was registered at {}s",
+                    res.published, view.witness.tx_time
+                ),
+            )
+            .with_evidence(format!(
+                "forecast {} registered at seq {}",
+                view.forecast, view.witness.seq
+            )),
+        ));
+    }
+    match (&res.outcome, &view.record.dist) {
+        (Outcome::Value { .. }, Distribution::Quantiles { .. } | Distribution::Sample { .. }) => {}
+        (Outcome::Category { category }, Distribution::Categorical { probabilities }) => {
+            if !probabilities.iter().any(|c| &c.category == category) {
+                return Err(LedgerError::Usage(format!(
+                    "category {category:?} is not one the forecast named"
+                )));
+            }
+        }
+        (Outcome::Unresolved { reason }, _) if !reason.trim().is_empty() => {}
+        (o, _) => {
+            return Err(LedgerError::Usage(format!(
+                "outcome {o:?} does not resolve this forecast's distribution"
+            )));
+        }
+    }
+    if let Vintage::Named { name } = &res.vintage
+        && name.trim().is_empty()
+    {
+        return Err(LedgerError::Usage("a named vintage has a name".into()));
+    }
+    Ok(())
+}
+
+/// Pure read-only scoring preview for `fwaste forecast score` (writes nothing to disk).
+/// Checks registration existence, publication order (`FWASTE-REF-206`), computes the exact proper score, and returns
+/// the deterministic `plan_digest` so callers may optionally commit the resolution with `--commit <plan_digest>`.
+pub fn preview_score(
+    run: &Path,
+    world: World,
+    res: &ResolutionRecord,
+    occurrence: Option<OccurrenceId>,
+) -> Result<PlanOutcome, LedgerError> {
+    let key = EffectKey::parse(&res.forecast)
+        .map_err(|e| LedgerError::Usage(format!("forecast {:?}: {e:?}", res.forecast)))?;
+    let views = known_at(run, HEAD)?;
+    let fv = views.iter().find(|v| v.forecast == key).ok_or_else(|| {
+        LedgerError::Usage(format!(
+            "{key} is not a forecast registration in {}",
+            run.display()
+        ))
+    })?;
+    validate_resolution_against_view(fv, res)?;
+    let computed = score_in(run, &fv.record, &res.outcome)?;
+    let payload = to_canonical_bytes(res)
+        .map_err(|e| LedgerError::Usage(format!("resolution record: {e:?}")))?;
+    let occ = occurrence.unwrap_or_else(|| derive_occurrence("forecast.score", &payload));
+    let plan_obj = json!({
+        "verb": "forecast.score",
+        "run": run.display().to_string(),
+        "world": world,
+        "occurrence": occ.hex(),
+        "resolution": res,
+    });
+    let plan_digest = plan_digest_for(&plan_obj)?;
+    let result = json!({
+        "kind": "report",
+        "phase": "scored_preview",
+        "plan_digest": plan_digest,
+        "occurrence": occ.hex(),
+        "run": run.display().to_string(),
+        "forecast": fv.forecast.to_string(),
+        "model": fv.record.model,
+        "baseline": fv.record.baseline,
+        "rule": fv.record.rule,
+        "vintage": res.vintage,
+        "outcome": res.outcome,
+        "score": computed,
+        "committed": false,
+    });
+    Ok(PlanOutcome {
+        plan_digest,
+        occurrence: occ,
+        result,
+        receipt_key: None,
+    })
+}
+
+/// Commit a resolved outcome and proper score into the ledger at `run` via [`ledger_resolve`].
+pub fn commit_score(
+    run: &Path,
+    world: World,
+    principal: &str,
+    res: &ResolutionRecord,
+    occurrence: Option<OccurrenceId>,
+    commit_digest: &str,
+    now: TxTime,
+) -> Result<PlanOutcome, LedgerError> {
+    let preview = preview_score(run, world, res, occurrence)?;
+    if commit_digest != preview.plan_digest {
+        return Err(LedgerError::Usage(format!(
+            "--commit digest {commit_digest} does not match the canonical plan digest {}; run `fwaste forecast score` first",
+            preview.plan_digest
+        )));
+    }
+    let (mut writer, _rec) = Writer::open(run, principal, now, CLI_LEASE_SECS)?;
+    let receipt = ledger_resolve(&mut writer, preview.occurrence, world, res, now)?;
+    let mut result = preview.result;
+    result["phase"] = json!("committed");
+    result["committed"] = json!(true);
+    result["seq"] = json!(receipt.seq);
+    result["root"] = json!(receipt.root.0.to_string());
+    result["resolution_key"] = json!(receipt.key.to_string());
+    Ok(PlanOutcome {
+        plan_digest: preview.plan_digest,
+        occurrence: preview.occurrence,
+        result,
+        receipt_key: Some(receipt.key.to_string()),
+    })
+}
+
+/// Parse `--vintage <first_release|final|named:<name>>`.
+pub fn parse_vintage_filter(raw: &str) -> Result<Vintage, String> {
+    match raw {
+        "first_release" => Ok(Vintage::FirstRelease),
+        "final" => Ok(Vintage::Final),
+        other => match other.strip_prefix("named:") {
+            Some(name) if !name.trim().is_empty() => Ok(Vintage::Named {
+                name: name.to_string(),
+            }),
+            _ => Err(format!(
+                "--vintage takes first_release, final, or named:<name>, not {raw:?}"
+            )),
+        },
+    }
+}
+
+fn rule_label(rule: &ScoringRule) -> String {
+    match rule {
+        ScoringRule::Crps => "crps".to_string(),
+        ScoringRule::Log => "log".to_string(),
+        ScoringRule::Brier => "brier".to_string(),
+        ScoringRule::IntervalScore { alpha } => format!("interval_score({alpha})"),
+    }
+}
+
+fn vintage_label(v: &Vintage) -> String {
+    match v {
+        Vintage::FirstRelease => "first_release".to_string(),
+        Vintage::Final => "final".to_string(),
+        Vintage::Named { name } => format!("named:{name}"),
+    }
+}
+
+fn ratio_mean(sum: Ratio, count: usize) -> Result<String, LedgerError> {
+    let n = i128::try_from(count).map_err(|_| LedgerError::Usage("count overflow".into()))?;
+    let mean = sum
+        .checked_div(Ratio::int(n).map_err(|e| LedgerError::Usage(format!("arith: {e:?}")))?)
+        .map_err(|e| LedgerError::Usage(format!("arith: {e:?}")))?;
+    let dec = mean
+        .to_decimal(SCORE_SCALE, Rounding::HalfEven)
+        .map_err(|e| LedgerError::Usage(format!("arith: {e:?}")))?;
+    Ok(dec.to_string())
+}
+
+#[derive(Default)]
+struct Bucket {
+    scored: usize,
+    infinite: usize,
+    unresolved: usize,
+    not_computable: usize,
+    prospective: usize,
+    backtest: usize,
+    score_sum: Option<Ratio>,
+    paired: usize,
+    excess_sum: Option<Ratio>,
+}
+
+/// `fwaste forecast leaderboard --run <dir> [--model <id>] [--vintage <v>] [--as-known-at <t>]` (plan §11.3):
+/// per-model proper-score leaderboard at transaction-time cut `cut` (INV-P13), with exact paired excess over each
+/// model's declared baseline (ADR-FCST-03, lower is better).
+pub fn leaderboard(
+    run: &Path,
+    cut: TxTime,
+    model_filter: Option<&str>,
+    vintage_filter: Option<&Vintage>,
+) -> Result<Value, LedgerError> {
+    let views = known_at(run, cut)?;
+
+    // Index every model's numeric score by (model, estimand, subject, horizon_start, horizon_end, vintage) for pairing.
+    let mut index: BTreeMap<(String, String, String, String, String, String), Ratio> =
+        BTreeMap::new();
+    for fv in &views {
+        for rv in &fv.resolutions {
+            if let Some(Score::Value { score, .. }) = &rv.score
+                && let Ok(val) = Ratio::from_decimal(*score)
+            {
+                let key = (
+                    fv.record.model.clone(),
+                    fv.record.estimand.clone(),
+                    fv.record.subject.clone(),
+                    fv.record.horizon_start.to_string(),
+                    fv.record.horizon_end.to_string(),
+                    vintage_label(&rv.record.vintage),
+                );
+                index.insert(key, val);
+            }
+        }
+    }
+
+    // Group by (model, baseline, rule, vintage).
+    let mut buckets: BTreeMap<(String, String, String, String), Bucket> = BTreeMap::new();
+    for fv in &views {
+        if model_filter.is_some_and(|m| fv.record.model != m) {
+            continue;
+        }
+        let rule = rule_label(&fv.record.rule);
+        for rv in &fv.resolutions {
+            if vintage_filter.is_some_and(|vf| &rv.record.vintage != vf) {
+                continue;
+            }
+            let vlabel = vintage_label(&rv.record.vintage);
+            let bkey = (
+                fv.record.model.clone(),
+                fv.record.baseline.clone(),
+                rule.clone(),
+                vlabel.clone(),
+            );
+            let b = buckets.entry(bkey).or_default();
+            match fv.record.purpose {
+                Purpose::Prospective => b.prospective += 1,
+                Purpose::Backtest => b.backtest += 1,
+            }
+            match &rv.score {
+                None => b.unresolved += 1,
+                Some(Score::Infinite) => b.infinite += 1,
+                Some(Score::NotComputable { .. }) => b.not_computable += 1,
+                Some(Score::Value { score, .. }) => {
+                    let val = Ratio::from_decimal(*score)
+                        .map_err(|e| LedgerError::Usage(format!("score decimal: {e:?}")))?;
+                    b.scored += 1;
+                    b.score_sum = Some(match b.score_sum {
+                        None => val,
+                        Some(acc) => acc
+                            .checked_add(val)
+                            .map_err(|e| LedgerError::Usage(format!("arith: {e:?}")))?,
+                    });
+                    let base_key = (
+                        fv.record.baseline.clone(),
+                        fv.record.estimand.clone(),
+                        fv.record.subject.clone(),
+                        fv.record.horizon_start.to_string(),
+                        fv.record.horizon_end.to_string(),
+                        vlabel,
+                    );
+                    if let Some(&base_val) = index.get(&base_key) {
+                        let diff = val
+                            .checked_sub(base_val)
+                            .map_err(|e| LedgerError::Usage(format!("arith: {e:?}")))?;
+                        b.paired += 1;
+                        b.excess_sum = Some(match b.excess_sum {
+                            None => diff,
+                            Some(acc) => acc
+                                .checked_add(diff)
+                                .map_err(|e| LedgerError::Usage(format!("arith: {e:?}")))?,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    let mut rows = Vec::with_capacity(buckets.len());
+    for ((model, baseline, rule, vintage), b) in buckets {
+        let mean_score = match b.score_sum {
+            Some(s) if b.scored > 0 => Some(ratio_mean(s, b.scored)?),
+            _ => None,
+        };
+        let mean_excess_over_baseline = match b.excess_sum {
+            Some(s) if b.paired > 0 => Some(ratio_mean(s, b.paired)?),
+            _ => None,
+        };
+        rows.push(json!({
+            "model": model,
+            "baseline": baseline,
+            "rule": rule,
+            "vintage": vintage,
+            "orientation": "lower_is_better",
+            "scored": b.scored,
+            "infinite": b.infinite,
+            "unresolved": b.unresolved,
+            "not_computable": b.not_computable,
+            "prospective": b.prospective,
+            "backtest": b.backtest,
+            "mean_score": mean_score,
+            "paired_with_baseline": b.paired,
+            "mean_excess_over_baseline": mean_excess_over_baseline,
+        }));
+    }
+
+    Ok(json!({
+        "kind": "report",
+        "scope": "per_model_single_ledger",
+        "run": run.display().to_string(),
+        "model_filter": model_filter,
+        "vintage_filter": vintage_filter.map(vintage_label),
+        "count": rows.len(),
+        "rows": rows,
     }))
 }
