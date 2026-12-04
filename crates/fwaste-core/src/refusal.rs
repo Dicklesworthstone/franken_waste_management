@@ -133,10 +133,12 @@ pub enum RefCode {
     Ref907,
     /// Read of sealed truth, a seed or a mark table (ADR-GYM-04; BD-020).
     Ref604,
+    /// Sim truth component breach: a kernel bug, and the run is quarantined (INV-STREAM-2; BD-020).
+    Ref119,
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 57] = [
+    pub const ALL: [RefCode; 58] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -194,6 +196,7 @@ impl RefCode {
         RefCode::Ref904,
         RefCode::Ref907,
         RefCode::Ref604,
+        RefCode::Ref119,
     ];
 
     /// The wording guards, in code order.
@@ -268,6 +271,7 @@ impl RefCode {
             RefCode::Ref904 => 904,
             RefCode::Ref907 => 907,
             RefCode::Ref604 => 604,
+            RefCode::Ref119 => 119,
         }
     }
 
@@ -335,6 +339,7 @@ impl RefCode {
             RefCode::Ref904 => "FWASTE-REF-904",
             RefCode::Ref907 => "FWASTE-REF-907",
             RefCode::Ref604 => "FWASTE-REF-604",
+            RefCode::Ref119 => "FWASTE-REF-119",
         }
     }
 
@@ -416,8 +421,9 @@ impl RefCode {
             | RefCode::Ref705
             | RefCode::Ref904
             | RefCode::Ref907
-            // The sealer's code (BD-020).
+            // The sealer's codes (BD-020).
             | RefCode::Ref604
+            | RefCode::Ref119
             // The thin trace's airspace codes (BD-027), owned by the M1 airspace beads (BD-083, BD-083b).
             | RefCode::Ref124
             | RefCode::Ref170
@@ -453,7 +459,8 @@ pub enum RetryClass {
     /// The same call is safe to repeat once the next action has run: it returns the committed result rather than a
     /// second effect (a lost acknowledgement, REF-533).
     Idempotent,
-    /// Retrying cannot help: the stored evidence itself failed verification.
+    /// Retrying cannot help: the stored evidence itself failed verification, or the failure is deterministic (a
+    /// sim truth breach replays as the same breach).
     Never,
 }
 
@@ -470,9 +477,11 @@ impl RetryClass {
     pub fn of(code: RefCode) -> RetryClass {
         match code {
             RefCode::Ref533 => RetryClass::Idempotent,
-            RefCode::Ref509 | RefCode::Ref530 | RefCode::Ref531 | RefCode::Ref604 => {
-                RetryClass::Never
-            }
+            RefCode::Ref509
+            | RefCode::Ref530
+            | RefCode::Ref531
+            | RefCode::Ref604
+            | RefCode::Ref119 => RetryClass::Never,
             _ => RetryClass::AfterInputChange,
         }
     }

@@ -1,6 +1,7 @@
 //! BD-020 (GATE-SEAL-01's arms, as far as one account can show them): seed blocks drawn at commit and never reused
-//! within a family, positive replay from the key, a store other accounts could read refused, and the denied-read
-//! witness with equal traces for items that exist and items that do not.
+//! within a family, positive replay from the key, a store other accounts could read refused, sealed truth kept in
+//! the store under its digest, and the denied-read witness with equal traces for items that exist and items that do
+//! not.
 //!
 //! The other account. Run as root (8 of the build workers), the tests run the sealer binary as `nobody` through
 //! `setpriv`: a real second account against a store of mode 0700. Run as an ordinary user, they take every
@@ -10,7 +11,8 @@
 
 use fwaste_sealer::SealerError;
 use fwaste_sealer::seeds::{SeedBlock, StreamKey};
-use fwaste_sealer::store::{DRAWS, KEY, SealedStore};
+use fwaste_sealer::store::{DRAWS, KEY, SealedStore, TRUTH};
+use fwaste_sealer::truth::TruthParcel;
 use fwaste_sealer::witness::witness;
 use serde_json::Value;
 use std::fs;
@@ -46,6 +48,16 @@ fn fresh(name: &str) -> Scratch {
     Scratch {
         store: root.join("store"),
         root,
+    }
+}
+
+/// One parcel of paper: `dry` dry mass of which `carbon` is degradable carbon, and `water`.
+fn truth(id: &str, dry: i128, water: i128, carbon: i128) -> TruthParcel {
+    TruthParcel {
+        id: id.into(),
+        dry_by_component: [("paper".to_string(), dry)].into(),
+        water,
+        degradable_c_remaining: [("paper".to_string(), carbon)].into(),
     }
 }
 
@@ -312,6 +324,7 @@ fn another_account_is_denied_every_read_alike_and_refused_with_604() {
     let s = fresh("witness");
     let st = SealedStore::init(&s.store).unwrap();
     st.draw("fl-1", &req(1)).unwrap();
+    st.put_truth("w-1", &[truth("p1", 100, 40, 30)]).unwrap();
     drop(st);
     let store = s.store.to_str().unwrap();
     let log = fs::read(s.store.join(DRAWS)).unwrap();
@@ -336,17 +349,18 @@ fn another_account_is_denied_every_read_alike_and_refused_with_604() {
                 "read".into(),
                 "read".into(),
                 "read".into(),
+                "read".into(),
                 "missing".into()
             ]
         )
     );
 
-    // From the other account: the store is visible, and the listing, the key, the log and an item that does not
-    // exist are all denied alike.
+    // From the other account: the store is visible, and the listing, the key, the log, the sealed truth and an item
+    // that does not exist are all denied alike.
     let (w, code) = as_other(&s, false, &["witness", "--store", store]);
     assert_eq!(code, 0, "{w}");
     assert_eq!(w["witness"]["reachable"], true);
-    assert_eq!(answers(&w), ["denied"; 4]);
+    assert_eq!(answers(&w), ["denied"; 5]);
     // The control: an account that cannot even see the store learns nothing about the store's own mode, so its
     // witness does not report it sealed.
     let (w, code) = as_other(&s, true, &["witness", "--store", store]);
@@ -426,4 +440,87 @@ fn the_binary_draws_and_replays() {
         SealedStore::open(&s.store).unwrap().draws().unwrap().len(),
         2
     );
+}
+
+#[test]
+fn sealed_truth_is_read_back_only_under_its_digest_and_only_if_it_conserves() {
+    let s = fresh("truth");
+    let st = SealedStore::init(&s.store).unwrap();
+    let whole = truth("load-1", 1_000, 400, 300);
+    let parts = whole.split(&[("bale-1", 2), ("bale-2", 1)]).unwrap();
+    let digest = st.put_truth("w-1", &parts).unwrap();
+    // The same truth seals to the same digest, and reads back exactly under it.
+    assert_eq!(st.put_truth("w-1", &parts).unwrap(), digest);
+    assert_eq!(st.truth("w-1", &digest).unwrap(), parts);
+    let file = s.store.join(TRUTH).join("w-1.json");
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(s.store.join(TRUTH))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    // Reopened, the store reads the same truth.
+    let st = SealedStore::open(&s.store).unwrap();
+    assert_eq!(st.truth("w-1", &digest).unwrap(), parts);
+
+    // An edited file fails its digest (exit 8) whatever the edit.
+    let bytes = fs::read(&file).unwrap();
+    // Still canonical, still conserving on its own: one bale's water gains a leading digit.
+    let edited =
+        String::from_utf8(bytes.clone())
+            .unwrap()
+            .replacen("\"water\":\"", "\"water\":\"1", 1);
+    assert_ne!(edited.as_bytes(), bytes.as_slice());
+    fs::write(&file, &edited).unwrap();
+    match st.truth("w-1", &digest) {
+        Err(e @ SealerError::Corrupt(_)) => assert_eq!(e.exit(), 8),
+        other => panic!("{other:?}"),
+    }
+
+    // Truth that breaks INV-STREAM-2 is refused with FWASTE-REF-119 even under its own digest, and is never sealed.
+    let mut bad = parts.clone();
+    bad[0].degradable_c_remaining.insert("paper".into(), 10_000);
+    let bad_bytes = fwaste_wire::canonical::to_canonical_bytes(&bad).unwrap();
+    fs::write(&file, &bad_bytes).unwrap();
+    let bad_digest = {
+        use sha2::{Digest as _, Sha256};
+        let h = Sha256::digest(&bad_bytes);
+        format!(
+            "sha256:{}",
+            h.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        )
+    };
+    let refused = |r: Result<_, SealerError>| match r {
+        Err(SealerError::Refused(r)) => r.code.code().to_string(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        refused(st.truth("w-1", &bad_digest).map(|_| ())),
+        "FWASTE-REF-119"
+    );
+    assert_eq!(
+        refused(st.put_truth("w-2", &bad).map(|_| ())),
+        "FWASTE-REF-119"
+    );
+    assert!(!s.store.join(TRUTH).join("w-2.json").exists());
+
+    // A parcel id twice, a bad world id and an unsealed world are usage errors and a missing item.
+    assert!(matches!(
+        st.put_truth("w-3", &[parts[0].clone(), parts[0].clone()]),
+        Err(SealerError::Usage(_))
+    ));
+    assert!(matches!(
+        st.put_truth("../w", &parts),
+        Err(SealerError::Usage(_))
+    ));
+    assert!(matches!(
+        st.truth("w-9", &digest),
+        Err(SealerError::Missing(_))
+    ));
 }

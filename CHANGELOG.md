@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), the full WP-05 national landfill twin compiler in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, contradiction work queue BD-044/`GATE-TWIN-06`, MI EGLE & NC DEQ holdout adapters BD-140a, Top-100 prospective forecast-tape registration in `fwaste-ledger` BD-045/`GATE-TWIN-03`, F3 regional scarcity ranking + `KA-WST-87` + `KILL-TWIN-CAP` BD-047/`GATE-TWIN-01`, and 9 live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009), the K.5 KA-to-module matrix held to `registries/ka.toml` (BD-025), one ADR-VER-04 log schema in the verifier and the e2e step runner (BD-023), `fwaste-verify plan check` (BD-008) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), the full WP-05 national landfill twin compiler in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, contradiction work queue BD-044/`GATE-TWIN-06`, MI EGLE & NC DEQ holdout adapters BD-140a, Top-100 prospective forecast-tape registration in `fwaste-ledger` BD-045/`GATE-TWIN-03`, F3 regional scarcity ranking + `KA-WST-87` + `KILL-TWIN-CAP` BD-047/`GATE-TWIN-01`, and 9 live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009), the K.5 KA-to-module matrix held to `registries/ka.toml` (BD-025), one ADR-VER-04 log schema in the verifier and the e2e step runner (BD-023), `fwaste-verify plan check` (BD-008), sealed truth and FWASTE-REF-119 (BD-020) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,65 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### Sealed truth in the sealer: exact `TruthParcel`s, FWASTE-REF-119, sealed under a digest (BD-020, in progress)
+
+ADR-STREAM-02 splits parcel state in two. The agent sees custody and claims, while the sealer holds the parcel's
+exact composition, and that composition must be conserved at every event (INV-STREAM-2). Without it,
+MRF-diverted paper keeps its degradable carbon in landfill gas (PX-WST-05). BD-020's first slice built the sealed
+store, seed blocks and the denied-read witness. Truth, the store's other occupant, did not exist, and
+FWASTE-REF-119 had no code.
+
+**Delivered capability** ([`truth.rs`](crates/fwaste-sealer/src/truth.rs),
+[`store.rs`](crates/fwaste-sealer/src/store.rs), [`seal.rs`](crates/fwaste-sealer/tests/seal.rs))
+- **`TruthParcel`**: dry mass by component, water, and the degradable carbon each component still holds. Each
+  mass is a whole count of the world's truth quantum and crosses the wire as a canonical decimal string. A parcel
+  is well formed with no negative mass and no component holding more degradable carbon than dry mass.
+- **Exact operations.**
+  - `split` divides every component by weight using largest remainder. Degradable carbon and the rest of each
+    component's dry mass are divided separately, so no part can hold more carbon than dry mass.
+  - `merge` adds parcels.
+  - `remove_water` takes water out and reports what left.
+  - `check_event` holds any event to INV-STREAM-2: what the parcels held before equals what they hold after plus
+    what left, component by component, for dry mass, water and carbon. The budgets are never balanced against each
+    other.
+  - A breach is FWASTE-REF-119 (exit 8, a kernel bug; `RefCode` gains it, with retry class `never`).
+- **Sealed in the store.** `SealedStore::put_truth` checks a world's parcels and writes them as canonical JSON to
+  `truth/<world>.json` (0600, in a 0700 directory, replaced atomically). It returns the digest a receipt commits to.
+  `SealedStore::truth` reads them back only under that digest, so an edited file fails (exit 8), and re-checks
+  INV-STREAM-2. Truth that breaks it is refused even under its own digest, and is never sealed.
+- **The witness covers truth.** `fwaste-sealer witness` now also probes the sealed truth. From another account,
+  the listing, key, draw log, truth and an absent item are all denied alike.
+- **Tested.**
+  - 2,000 generated parcels and splits each conserve every component exactly and merge back to the same mass.
+  - Each malformed parcel, an over-large water removal, and an event that loses water or relabels dry mass are
+    each refused with REF-119, naming the component.
+  - Masses round-trip as canonical strings, and a leading zero, a fraction, a `+` or a bare number is refused.
+  - The store round trip, an edited file, a breaching file under its own digest, a repeated parcel id, a bad world
+    id and an unsealed world are all covered.
+- **Verified** (self-run on the rch fleet; not independently verified): `cargo test -p fwaste-sealer -p fwaste-core`
+  passes (hz4). The workspace runs 389 passed, 0 failed, 1 ignored (ts1). Seven planted bugs, one per remote run and
+  each reverted byte for byte, each fail a test:
+  - the units left over after the floors never handed out;
+  - a split dividing each component's whole dry mass as well as its carbon;
+  - more carbon than dry mass accepted;
+  - an event's water never compared;
+  - a sealed file read without its digest checked;
+  - sealed truth read back without INV-STREAM-2 checked;
+  - the witness never probing the truth.
+
+  Clippy `-D warnings` found one test assertion (`cloned_ref_to_slice_refs`). It was fixed, and clippy and the
+  sealer's unit tests were re-run on it: clippy is clean (ts1) and the 10 unit tests pass (ts1). The host stopped
+  the round's script for low memory before it logged its last two results; both were read from their own logs.
+
+**Does not claim.**
+- Not built here:
+  - the observation operators through which truth reaches agents;
+  - decay of degradable carbon into gas, which needs the stream kernel's chemistry (M1, BD-060/061);
+  - the mark tables;
+  - opening a world from a seed block.
+- No kernel calls `check_event` yet. The stream kernel is M1 work.
+- GATE-SEAL-01 still needs the sealer's OS user and its record from the independent runner.
 
 ### WP-05 M1/M1.5 completion: `BD-044` (`GATE-TWIN-06`), `BD-140a` (MI/NC holdouts), `BD-045` (`GATE-TWIN-03` registration), `BD-047` (`GATE-TWIN-01` / `KILL-TWIN-CAP` / `KA-WST-87`), and live `fwaste-mirror` CLI wiring (in progress)
 

@@ -1,13 +1,13 @@
 //! The denied-read witness (GATE-SEAL-01), run from the agent account against the sealer's store.
 //!
-//! It tries to list the store and to open the key, the draw log and an item that cannot exist. The store is sealed
+//! It tries to list the store and to open the key, the draw log, the sealed truth and an item that cannot exist. The store is sealed
 //! from this account only if the operating system denies every attempt, and denies them alike: an item that exists
 //! and one that does not must be indistinguishable (the "equivalent traces" half of the gate). On a store of mode
 //! 0700 owned by another account, every path inside it is refused before the name is looked up, which is what
 //! makes the traces equal. The store itself must be visible to the account (a control): a store whose parent
 //! hides it shows nothing about the store's own mode, and is not reported sealed.
 
-use crate::store::{DRAWS, KEY};
+use crate::store::{DRAWS, KEY, TRUTH};
 use serde::Serialize;
 use std::fs::{self, File};
 use std::io::ErrorKind;
@@ -51,7 +51,7 @@ pub fn witness(store: &Path) -> Witness {
         item: ".".into(),
         answer: answer(fs::read_dir(store).map(|_| ())),
     }];
-    for item in [KEY, DRAWS, absent.as_str()] {
+    for item in [KEY, DRAWS, TRUTH, absent.as_str()] {
         probes.push(Probe {
             item: item.into(),
             answer: answer(File::open(store.join(item)).map(|_| ())),

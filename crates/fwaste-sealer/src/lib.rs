@@ -8,15 +8,21 @@
 //!   principal family. A block's seed is HMAC-SHA-256 of the key, so draws are keyed by a [`seeds::StreamKey`] and
 //!   never depend on call order (review E34). Each block's receipt carries a commitment to its seed, and
 //!   [`store::SealedStore::replay`] re-derives the seed and checks it against that commitment (positive replay).
+//! - [`truth`]: sealed truth. A [`truth::TruthParcel`] holds a parcel's exact dry mass by component, water and
+//!   degradable carbon; splits, merges and removals conserve every component exactly, and a breach is FWASTE-REF-119
+//!   (INV-STREAM-2). [`store::SealedStore::put_truth`] seals a world's parcels in the store and returns the digest a
+//!   receipt commits to; [`store::SealedStore::truth`] reads them back against it.
 //! - [`witness`]: the denied-read witness, run from the agent account. Every read of the store, of an item that
 //!   exists or of one that does not, must be denied by the operating system in the same way.
 //!
-//! Not here yet (BD-020 stays open): the sealed truth (`TruthParcel`), the mark tables, opening a world from a
-//! block, the sealer's OS user (an install step), and the GATE-SEAL-01 run under `fwaste-gaterun` (BD-028).
+//! Not here yet (BD-020 stays open): the observation operators through which truth reaches agents, the mark tables,
+//! opening a world from a block, the sealer's OS user (an install step), and the GATE-SEAL-01 run under
+//! `fwaste-gaterun` (BD-028).
 
 pub mod hmac;
 pub mod seeds;
 pub mod store;
+pub mod truth;
 pub mod witness;
 
 use fwaste_core::refusal::Refusal;

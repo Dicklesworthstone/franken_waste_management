@@ -1,6 +1,8 @@
 //! The sealed store: a directory of mode 0700 owned by the sealer's OS user, holding
 //! - `sealer.key`, 32 bytes from the operating system's random source (mode 0600), and
-//! - `draws.log`, one canonical-JSON [`SeedBlock`] per line, appended and synced under an exclusive lock (0600).
+//! - `draws.log`, one canonical-JSON [`SeedBlock`] per line, appended and synced under an exclusive lock (0600);
+//! - `truth/` (0700), one canonical-JSON file per world holding its sealed [`TruthParcel`]s (0600). A receipt
+//!   commits to the file's digest, and every read checks it, then checks INV-STREAM-2 (FWASTE-REF-119).
 //!
 //! Opening checks the modes first: a store any other account could read is refused, never used. From an account
 //! that cannot read the store, opening is refused with FWASTE-REF-604. Every load re-derives each recorded block's
@@ -9,8 +11,10 @@
 
 use crate::SealerError;
 use crate::seeds::{BlockSeed, SeedBlock, check_family, check_request};
+use crate::truth::TruthParcel;
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
@@ -19,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 pub const KEY: &str = "sealer.key";
 pub const DRAWS: &str = "draws.log";
+pub const TRUTH: &str = "truth";
 
 /// FWASTE-REF-604. The cause is the same whatever was asked for, so a refusal says nothing about what the store
 /// holds.
@@ -45,6 +50,19 @@ fn private(path: &Path, md: &fs::Metadata) -> Result<(), SealerError> {
         });
     }
     Ok(())
+}
+
+/// A world id: the same rule as a family name, 1–64 characters of `[a-z0-9-]`, so it is a safe file name.
+fn check_world(world: &str) -> Result<(), SealerError> {
+    check_family(world).map_err(|_| {
+        SealerError::Usage(format!(
+            "world {world:?} is not 1-64 characters of [a-z0-9-]"
+        ))
+    })
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    format!("sha256:{}", crate::hex(&Sha256::digest(bytes)))
 }
 
 /// An open sealed store. Only the sealer's own account can hold one.
@@ -225,6 +243,79 @@ impl SealedStore {
             .and_then(|()| f.sync_data())
             .map_err(|e| io_err(&p, "append", e))?;
         Ok(b)
+    }
+
+    /// Seal a world's truth (ADR-STREAM-02): every parcel well formed (INV-STREAM-2, FWASTE-REF-119) and each id
+    /// once, written as canonical JSON to `truth/<world>.json` (mode 0600), replacing any earlier file atomically.
+    /// Returns the file's digest, which a receipt commits to.
+    pub fn put_truth(&self, world: &str, parcels: &[TruthParcel]) -> Result<String, SealerError> {
+        check_world(world)?;
+        let mut ids = BTreeSet::new();
+        for p in parcels {
+            p.check()?;
+            if !ids.insert(p.id.as_str()) {
+                return Err(SealerError::Usage(format!(
+                    "parcel {} appears twice in world {world}",
+                    p.id
+                )));
+            }
+        }
+        let dir = self.dir.join(TRUTH);
+        match DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(io_err(&dir, "create", e)),
+        }
+        private(
+            &dir,
+            &fs::metadata(&dir).map_err(|e| io_err(&dir, "stat", e))?,
+        )?;
+        let bytes = to_canonical_bytes(parcels).map_err(|e| SealerError::Io(e.to_string()))?;
+        let tmp = dir.join(format!(".{world}.json.tmp"));
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| io_err(&tmp, "create", e))?;
+        private(&tmp, &f.metadata().map_err(|e| io_err(&tmp, "stat", e))?)?;
+        f.write_all(&bytes)
+            .and_then(|()| f.sync_all())
+            .map_err(|e| io_err(&tmp, "write", e))?;
+        let path = dir.join(format!("{world}.json"));
+        fs::rename(&tmp, &path).map_err(|e| io_err(&path, "rename", e))?;
+        File::open(&dir)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| io_err(&dir, "sync", e))?;
+        Ok(sha256(&bytes))
+    }
+
+    /// A world's sealed truth, checked against the digest [`SealedStore::put_truth`] returned (an edited file fails,
+    /// exit 8) and then against INV-STREAM-2 (FWASTE-REF-119).
+    pub fn truth(&self, world: &str, digest: &str) -> Result<Vec<TruthParcel>, SealerError> {
+        check_world(world)?;
+        let path = self.dir.join(TRUTH).join(format!("{world}.json"));
+        let mut f = File::open(&path).map_err(|e| match e.kind() {
+            ErrorKind::NotFound => SealerError::Missing(path.clone()),
+            _ => io_err(&path, "open", e),
+        })?;
+        private(&path, &f.metadata().map_err(|e| io_err(&path, "stat", e))?)?;
+        let mut bytes = Vec::new();
+        f.read_to_end(&mut bytes)
+            .map_err(|e| io_err(&path, "read", e))?;
+        let got = sha256(&bytes);
+        if got != digest {
+            return Err(SealerError::Corrupt(format!(
+                "the truth of world {world} has digest {got}, not the committed {digest}"
+            )));
+        }
+        let parcels: Vec<TruthParcel> = from_canonical_json(&bytes)
+            .map_err(|e| SealerError::Corrupt(format!("the truth of world {world}: {e}")))?;
+        for p in &parcels {
+            p.check()?;
+        }
+        Ok(parcels)
     }
 
     /// Positive replay: the seed of a block this store drew, re-derived from the key and checked against the
