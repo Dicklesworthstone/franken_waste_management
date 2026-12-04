@@ -309,6 +309,35 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
     assert_eq!(exit, 7);
     assert_eq!(env.refusals[0].code, "FWASTE-REF-301");
 
+    // 7b. `--as-of` before the expiry does not backdate the mandate into force: authority is read at the real clock.
+    let (exit, env, _) = run_fwaste(
+        "refuse-expired-mandate-backdated",
+        &d.0,
+        &[
+            "--world",
+            "sim",
+            "--principal",
+            "agent-approver",
+            "--mandate",
+            exp_path.to_str().unwrap(),
+            "--as-of",
+            "2023-01-01T00:00:00Z",
+            "quote",
+            "special",
+            "--commit",
+            &commit_digest,
+            "--profile",
+            "p.json",
+        ],
+    );
+    assert_eq!(exit, 7);
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-301");
+    assert!(
+        env.refusals[0].cause.contains("expired"),
+        "{:?}",
+        env.refusals[0].cause
+    );
+
     // 8. Negative & edge-case CLI validation (no filesystem path leaked into Envelope.mandate;
     //    invalid --world, empty --principal, --plan + --commit contradiction, missing/malformed mandate,
     //    bad --commit digest format, and valid Sim mandate + valid sha256 --commit digest).

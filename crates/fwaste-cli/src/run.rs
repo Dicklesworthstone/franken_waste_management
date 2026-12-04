@@ -269,9 +269,9 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
     {
         *digest = commit_digest.clone();
     }
-    let effective_now_secs = TxTime::parse(&as_of)
-        .map(|t| t.unix_seconds())
-        .unwrap_or_else(|_| now.unix_seconds());
+    // Authority is read at the real clock. `--as-of` cuts what a read sees in transaction time; it never moves the
+    // instant a mandate is checked against, so an expired mandate cannot be backdated into force.
+    let effective_now_secs = now.unix_seconds();
     let effective_principal = principal_opt.unwrap_or("local-agent");
 
     // Enforce world capability boundary immediately (INV-P3: 0 non-Sim effects admit in Shadow/Reality/Replay,
