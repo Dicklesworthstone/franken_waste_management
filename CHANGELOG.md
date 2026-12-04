@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), the full WP-05 national landfill twin compiler in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, contradiction work queue BD-044/`GATE-TWIN-06`, MI EGLE & NC DEQ holdout adapters BD-140a, Top-100 prospective forecast-tape registration in `fwaste-ledger` BD-045/`GATE-TWIN-03`, F3 regional scarcity ranking + `KA-WST-87` + `KILL-TWIN-CAP` BD-047/`GATE-TWIN-01`, and 9 live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009), the K.5 KA-to-module matrix held to `registries/ka.toml` (BD-025), one ADR-VER-04 log schema in the verifier and the e2e step runner (BD-023), `fwaste-verify plan check` (BD-008), sealed truth and FWASTE-REF-119 (BD-020), mandate expiry read at the real clock (BD-033), sample forecasts stored, scored from the CAS and monitored (BD-016), log-scored zeros refused and infinite scores fail a monitor closed (BD-016), the BD-000 timestamp CA certificate committed so a clone can re-verify (BD-000), and 10 more M0 CLI verbs wired live in `fwaste-cli` (`effect status`, `replay diff`, `forecast register|score|leaderboard` with plan-bound `--plan`/`--commit`, and `claim show|why|lineage|diff|fuse`; 34 verbs built) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), the full WP-05 national landfill twin compiler in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, contradiction work queue BD-044/`GATE-TWIN-06`, MI EGLE & NC DEQ holdout adapters BD-140a, Top-100 prospective forecast-tape registration in `fwaste-ledger` BD-045/`GATE-TWIN-03`, F3 regional scarcity ranking + `KA-WST-87` + `KILL-TWIN-CAP` BD-047/`GATE-TWIN-01`, and 9 live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009), the K.5 KA-to-module matrix held to `registries/ka.toml` (BD-025), one ADR-VER-04 log schema in the verifier and the e2e step runner (BD-023), `fwaste-verify plan check` (BD-008), sealed truth and FWASTE-REF-119 (BD-020), mandate expiry read at the real clock (BD-033), sample forecasts stored, scored from the CAS and monitored (BD-016), log-scored zeros refused and infinite scores fail a monitor closed (BD-016), the BD-000 timestamp CA certificate committed so a clone can re-verify (BD-000), and 10 more M0 CLI verbs wired live in `fwaste-cli` (`effect status`, `replay diff`, `forecast register|score|leaderboard` with plan-bound `--plan`/`--commit`, and `claim show|why|lineage|diff|fuse`; 34 verbs built), the bitemporal store's knowledge frontier refuses any backdated append (BD-018) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,48 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### Knowledge only moves forward in the bitemporal revision store (BD-018, in progress)
+
+GATE-DATA-02 requires that a later revision never changes a result computed as known at an earlier cut, and the
+plan says the store "must reject any backdated knowledge path". The revision store checked backdating only within a
+cell: a new revision of a series and month could not claim to be known before that cell's last revision. A revision
+for a cell the store had not seen before could claim any `known_from`. So after a calibration was computed as known
+at a cut, a later append could still slip a backdated observation into it. Every calibration result also carries
+the digest of the whole snapshot at its cut, so a backdated revision of any series changed all of them.
+
+**Delivered capability** ([`bitemporal.rs`](crates/fwaste-ledger/src/bitemporal.rs))
+- The store keeps a frontier: the latest `known_from` it has committed. An append known before the frontier is
+  refused with FWASTE-REF-208 and writes nothing, whatever its cell or series. Every cut before the frontier is
+  therefore closed.
+- An append exactly at the frontier is accepted, so the revisions parsed from one snapshot can share their
+  `known_from`.
+- Reopening the store rebuilds the frontier from the file. `RevisionStore::frontier()` exposes it.
+- **Tested.** A new GATE-DATA-02 test calibrates as known at a cut, then moves knowledge past it. It shows three
+  appends refused with REF-208 and the file unchanged:
+  - a month never observed, known before the cut;
+  - another series, known before the cut;
+  - a month known after the cut but before the frontier.
+
+  After a reopen, the frontier is the same and the refusal holds. An append at the frontier succeeds. The
+  calibration and snapshot digest at the cut are byte-identical to before.
+- **Verified on the rch fleet** (round 67; not independently verified).
+  - `cargo test -j 1 -p fwaste-ledger --no-fail-fast`: 56 passed, 0 failed.
+  - Four planted bugs, each applied, tested and reverted on its own, sources byte-identical afterwards. All four
+    failed the new test.
+    - The store-wide check removed: it also failed the existing same-cell backdating test.
+    - The frontier taking the minimum instead of the maximum: only the new test caught it.
+    - A `known_from` equal to the frontier refused: the existing persistence test also failed, because it appends
+      two revisions known at the same instant.
+    - The frontier never recorded.
+  - Clippy and the workspace tests ran on a clean checkout of `9bd2de5` plus this change's two files.
+    - `cargo clippy --workspace --all-targets -j 1 -- -D warnings` was clean.
+    - `cargo test --workspace -j 1 --no-fail-fast` gave 396 passed, 1 failed, 1 ignored. The failure is the
+      robot-docs tour's `fwaste doctor` step under the clean checkout, as before, again on worker `trj`.
+
+**Does not claim.** The store does not stamp `known_from` from a clock. A cut at or after the frontier is still
+open: an append at the frontier can change a read as known at it. Committed lines are not chained, so deleting a
+whole line from `revisions.jsonl` is not detected.
 
 ### Ten finished M0 engines wired live into `fwaste-cli`: `effect status`, `replay diff`, `forecast register|score|leaderboard`, and `claim show|why|lineage|diff|fuse` (BD-013, BD-015, BD-016, BD-009; 34 verbs built)
 

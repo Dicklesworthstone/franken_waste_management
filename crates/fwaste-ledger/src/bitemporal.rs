@@ -12,7 +12,7 @@
 //! - **INV-TWIN-8:** a non-`admitted` revision never reads as zero or absence.
 //! - **FWASTE-REF-207 (exit 3):** calibration and validation windows or observation paths must be disjoint.
 //! - **FWASTE-REF-208 (exit 3):** any backdated knowledge path (`known_from > cut` or `published_at > cut` in
-//!   calibration, or appending a revision whose `known_from` moves backward for a cell) is refused.
+//!   calibration, or appending a revision known before the store's latest `known_from`, for any cell) is refused.
 //! - **FWASTE-REF-206 (exit 3):** forecast registration at a cut propagates `REF-206` unchanged when resolution
 //!   data predate registration.
 
@@ -204,11 +204,16 @@ fn revision_digest(rev: &ObservationRevision) -> Result<Digest, LedgerError> {
 }
 
 /// Append-only, content-addressed, crash-recoverable bitemporal observation store (`<dir>/revisions.jsonl`).
+///
+/// Knowledge only moves forward. The store's frontier is the latest `known_from` it has committed, and an append
+/// known before the frontier is refused, whatever its cell or series. So every cut before the frontier is closed:
+/// no later append can change what a read as known at it returns (GATE-DATA-02).
 #[derive(Debug, Clone)]
 pub struct RevisionStore {
     path: PathBuf,
     revisions: Vec<ObservationRevision>,
-    latest_by_cell: BTreeMap<CellKey, (TxTime, u32)>,
+    latest_by_cell: BTreeMap<CellKey, u32>,
+    frontier: Option<TxTime>,
 }
 
 impl RevisionStore {
@@ -230,6 +235,7 @@ impl RevisionStore {
             path: path.clone(),
             revisions: Vec::new(),
             latest_by_cell: BTreeMap::new(),
+            frontier: None,
         };
 
         // Split on '\n': any trailing bytes after the final '\n' are an uncommitted torn tail.
@@ -303,26 +309,32 @@ impl RevisionStore {
 
     fn check_monotonic(&self, rev: &ObservationRevision) -> Result<(), LedgerError> {
         let key = rev.cell_key();
-        if let Some(&(prev_known, prev_vintage)) = self.latest_by_cell.get(&key) {
-            if rev.known_from < prev_known {
-                return Err(LedgerError::refused(
-                    RefCode::Ref208,
-                    format!(
-                        "backdated knowledge path for {:?} [{}..{}): known_from {} precedes committed {}",
-                        key.series,
-                        key.valid_from,
-                        key.valid_end,
-                        rev.known_from.unix_seconds(),
-                        prev_known.unix_seconds()
-                    ),
-                ));
-            }
-            if rev.vintage <= prev_vintage {
-                return Err(LedgerError::Usage(format!(
-                    "revision vintage {} must exceed previous vintage {} for {:?}",
-                    rev.vintage, prev_vintage, key.series
-                )));
-            }
+        // Checked across the whole store, not per cell: a revision of a cell never seen before, known before what is
+        // already committed, would change a read as known at an earlier cut just as a backdated revision of an old
+        // cell would. Every calibration also carries the digest of the whole snapshot at its cut.
+        if let Some(frontier) = self.frontier
+            && rev.known_from < frontier
+        {
+            return Err(LedgerError::refused(
+                RefCode::Ref208,
+                format!(
+                    "backdated knowledge path for {:?} [{}..{}): known_from {} precedes the store's latest \
+                     known_from {}; an append cannot be known before what is already committed",
+                    key.series,
+                    key.valid_from,
+                    key.valid_end,
+                    rev.known_from.unix_seconds(),
+                    frontier.unix_seconds()
+                ),
+            ));
+        }
+        if let Some(&prev_vintage) = self.latest_by_cell.get(&key)
+            && rev.vintage <= prev_vintage
+        {
+            return Err(LedgerError::Usage(format!(
+                "revision vintage {} must exceed previous vintage {} for {:?}",
+                rev.vintage, prev_vintage, key.series
+            )));
         }
         Ok(())
     }
@@ -330,13 +342,18 @@ impl RevisionStore {
     fn record_in_memory(&mut self, rev: ObservationRevision) -> Result<(), LedgerError> {
         self.check_monotonic(&rev)?;
         let key = rev.cell_key();
-        self.latest_by_cell
-            .insert(key, (rev.known_from, rev.vintage));
+        self.latest_by_cell.insert(key, rev.vintage);
+        self.frontier = Some(
+            self.frontier
+                .map_or(rev.known_from, |f| f.max(rev.known_from)),
+        );
         self.revisions.push(rev);
         Ok(())
     }
 
-    /// Append a new revision durably (`fsync`). Refuses backdated `known_from` with `FWASTE-REF-208`.
+    /// Append a new revision durably (`fsync`). Refuses a `known_from` before the store's frontier with
+    /// `FWASTE-REF-208`, writing nothing. A `known_from` equal to the frontier is accepted, so one snapshot's
+    /// revisions can share it.
     pub fn append(&mut self, rev: ObservationRevision) -> Result<Digest, LedgerError> {
         rev.validate()?;
         let digest = revision_digest(&rev)?;
@@ -395,6 +412,11 @@ impl RevisionStore {
 
     pub fn total_revisions(&self) -> usize {
         self.revisions.len()
+    }
+
+    /// The latest `known_from` committed, if any. Reads as known at an earlier cut can no longer change.
+    pub fn frontier(&self) -> Option<TxTime> {
+        self.frontier
     }
 
     pub fn path(&self) -> &Path {

@@ -603,6 +603,98 @@ proptest! {
 }
 
 #[test]
+fn a_backdated_revision_is_refused_for_any_cell_and_an_earlier_cut_never_changes() {
+    let d = fresh("backdated-any-cell");
+    let ledger_dir = d.0.join("ledger");
+    let rev_dir = d.0.join("revs");
+    let t0 = TxTime::parse("2027-01-05T00:00:00Z")
+        .unwrap()
+        .unix_seconds();
+    let cut_ts = TxTime::parse("2027-05-01T00:00:00Z")
+        .unwrap()
+        .unix_seconds();
+    let cut = BitemporalCut::new(TxTime::from_unix_seconds(cut_ts));
+    let (_w, _) =
+        Writer::open(&ledger_dir, "backdate", TxTime::from_unix_seconds(t0), 3600).unwrap();
+    let (mut store, _) = RevisionStore::open(&rev_dir).unwrap();
+    store
+        .append(sample_rev(1, cut_ts - 30_000, 1, 1000, true))
+        .unwrap();
+    store
+        .append(sample_rev(2, cut_ts - 20_000, 1, 1100, true))
+        .unwrap();
+    store
+        .append(sample_rev(4, cut_ts - 10_000, 1, 1300, true))
+        .unwrap();
+    let cal_win = Window::new(
+        Date::new(2027, 1, 1).unwrap(),
+        Date::new(2027, 4, 1).unwrap(),
+    )
+    .unwrap();
+    let val_win = Window::new(
+        Date::new(2027, 4, 1).unwrap(),
+        Date::new(2027, 5, 1).unwrap(),
+    )
+    .unwrap();
+    let series = sample_series();
+    let before =
+        calibrate_as_known_at(&ledger_dir, &store, cut, &series, cal_win, val_win).unwrap();
+    assert_eq!(before.sample_count, 2);
+    let snap_before = read_across_stores(&ledger_dir, &store, cut).unwrap();
+
+    // Knowledge moves past the cut: a second vintage of month 1, known an hour after it.
+    store
+        .append(sample_rev(1, cut_ts + 3600, 2, 5000, true))
+        .unwrap();
+    let frontier = store.frontier().unwrap();
+    assert_eq!(frontier.unix_seconds(), cut_ts + 3600);
+    let bytes = fs::metadata(store.path()).unwrap().len();
+
+    // Month 3 was never observed. A revision of it known before the cut would enter the calibration at the cut.
+    let err = store
+        .append(sample_rev(3, cut_ts - 5_000, 1, 9000, true))
+        .unwrap_err();
+    assert_eq!(err.code(), Some(RefCode::Ref208), "{err:?}");
+    // Another series: it would change the snapshot digest that every calibration at the cut carries.
+    let mut other = sample_rev(1, cut_ts - 5_000, 1, 7, true);
+    other.series = SeriesKey::new("epa.ghgrp", "site:tx-002", "tonnage.msw.monthly").unwrap();
+    assert_eq!(
+        store.append(other.clone()).unwrap_err().code(),
+        Some(RefCode::Ref208)
+    );
+    // After the cut but before the frontier is still before what is committed.
+    let between = sample_rev(3, cut_ts + 60, 1, 9000, true);
+    assert_eq!(
+        store.append(between).unwrap_err().code(),
+        Some(RefCode::Ref208)
+    );
+    assert_eq!(fs::metadata(store.path()).unwrap().len(), bytes);
+
+    // Reopened, the store rebuilds its frontier from the file and still refuses.
+    let (mut reopened, torn) = RevisionStore::open(&rev_dir).unwrap();
+    assert_eq!((torn, reopened.frontier()), (0, Some(frontier)));
+    assert_eq!(
+        reopened.append(other).unwrap_err().code(),
+        Some(RefCode::Ref208)
+    );
+    // At the frontier a revision is accepted, so one snapshot's revisions can share their known_from.
+    reopened
+        .append(sample_rev(3, cut_ts + 3600, 1, 9000, true))
+        .unwrap();
+    assert_eq!(reopened.total_revisions(), 5);
+
+    // The cut before the frontier reads exactly as it did.
+    let after =
+        calibrate_as_known_at(&ledger_dir, &reopened, cut, &series, cal_win, val_win).unwrap();
+    assert_eq!(
+        to_canonical_bytes(&after).unwrap(),
+        to_canonical_bytes(&before).unwrap()
+    );
+    let snap_after = read_across_stores(&ledger_dir, &reopened, cut).unwrap();
+    assert_eq!(snap_after.snapshot_digest, snap_before.snapshot_digest);
+}
+
+#[test]
 fn gate_data_02_m0_fixture_harness_end_to_end() {
     let started = Instant::now();
     let d = fresh("m0-fixture");
