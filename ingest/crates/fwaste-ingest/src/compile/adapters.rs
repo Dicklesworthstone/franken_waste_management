@@ -1085,6 +1085,7 @@ pub fn compile_mvc0_twin_card(inputs: TwinCardInputs<'_>) -> IngestResult<TwinCa
                 "pull_state_permit_expansion_and_swis_diff"
             }
             ContradictionKind::DuplicateYearDisagreement => "reconcile_ghgrp_subpart_hh_submission",
+            ContradictionKind::UnitAsRateField => "audit_reported_compaction_unit_vs_rate",
             ContradictionKind::CoordinateDefect => "verify_facility_footprint_geometry",
             ContradictionKind::OwnerMismatch => "check_sec_8k_and_doj_decree",
         };

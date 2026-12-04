@@ -346,7 +346,7 @@ fn bd_041_refusals_260_901_902_905_907_251_230_110_906_boundary_408_and_duplicat
         &raw260,
         started.elapsed().as_millis() as u64,
         &["FWASTE-REF-260"],
-        vec![json!({"why": ref260.next().why})],
+        vec![serde_json::to_value(ref260.next()).unwrap()],
     );
 
     // 2. Disagreeing duplicate quarantine (ADR-TWIN-13, E609): NEVER resolved with `max`!
@@ -482,7 +482,7 @@ fn bd_041_refusals_260_901_902_905_907_251_230_110_906_boundary_408_and_duplicat
             "FWASTE-REF-905",
             "FWASTE-REF-907",
         ],
-        vec![json!({"why": ref907.next().why})],
+        vec![serde_json::to_value(ref907.next()).unwrap()],
     );
 
     // REF-251 (INV-TWIN-3): circular validation (same reporter & submission)
@@ -595,7 +595,7 @@ fn bd_041_refusals_260_901_902_905_907_251_230_110_906_boundary_408_and_duplicat
         &raw408,
         started.elapsed().as_millis() as u64,
         &["FWASTE-REF-408"],
-        vec![json!({"argv": ref408.next().argv})],
+        vec![serde_json::to_value(ref408.next()).unwrap()],
     );
 }
 

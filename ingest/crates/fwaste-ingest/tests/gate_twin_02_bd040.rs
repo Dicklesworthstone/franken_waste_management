@@ -232,7 +232,7 @@ fn bd_040_refusals_900_255_903_and_boundary_231_match_registry_and_schema() {
         envelope_bytes: &raw900,
         elapsed_ms: started.elapsed().as_millis() as u64,
         refusal_codes: &["FWASTE-REF-900"],
-        next_actions: vec![json!({"argv": ref900.next().argv})],
+        next_actions: vec![serde_json::to_value(ref900.next()).unwrap()],
     });
 
     // Grade U unreviewed also refuses with FWASTE-REF-900, while attaching a ReviewRef admits Grade C.
@@ -361,7 +361,7 @@ fn bd_040_refusals_900_255_903_and_boundary_231_match_registry_and_schema() {
         envelope_bytes: &raw255,
         elapsed_ms: started.elapsed().as_millis() as u64,
         refusal_codes: &["FWASTE-REF-255"],
-        next_actions: vec![json!({"argv": ref255.next().argv})],
+        next_actions: vec![serde_json::to_value(ref255.next()).unwrap()],
     });
 
     // 3. Coordinate defects (FWASTE-REF-903, exit 4): GA (90,0) placeholder & BC positive longitude!
@@ -407,7 +407,7 @@ fn bd_040_refusals_900_255_903_and_boundary_231_match_registry_and_schema() {
         envelope_bytes: &raw231,
         elapsed_ms: started.elapsed().as_millis() as u64,
         refusal_codes: &["FWASTE-REF-231"],
-        next_actions: vec![json!({"argv": ref231.next().argv})],
+        next_actions: vec![serde_json::to_value(ref231.next()).unwrap()],
     });
 
     // Backdated split_edge (known_from < edge.known_from) MUST refuse with FWASTE-REF-208 (INV-P13)!

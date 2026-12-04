@@ -76,19 +76,7 @@ fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value)
         .as_array()
         .map(|a| a.iter().filter_map(|r| r["code"].as_str()).collect())
         .unwrap_or_default();
-    let next_actions: Vec<String> = env["next_actions"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| {
-                    v.as_str()
-                        .or_else(|| v.get("command").and_then(Value::as_str))
-                        .or_else(|| v.get("text").and_then(Value::as_str))
-                        .map(str::to_string)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let next_actions: Vec<Value> = env["next_actions"].as_array().cloned().unwrap_or_default();
     let line = serde_json::json!({
         "log": "ADR-VER-04",
         "gate": gate,
@@ -875,4 +863,202 @@ fn cli_end_to_end_wp05_twin_subcommands() {
         ],
     );
     assert_eq!(c_partial, 2);
+}
+
+#[test]
+fn cli_end_to_end_wp05_m1_tasks_mi_tape_f3() {
+    let tmp = TempDir::new("wp05-m1-cli");
+
+    // 1. twin-tasks (BD-044 / GATE-TWIN-06): active liability task outranks huge-volume no-decision task!
+    let queue_path = tmp.path().join("queue.json");
+    fs::write(
+        &queue_path,
+        r#"[
+          {
+            "task": {
+              "id": "task:no-dec-huge",
+              "kind": "empty_intersection",
+              "sites": ["site:mega"],
+              "resolver": "survey",
+              "value": {"kind": "procurement_priority", "score": "999999"},
+              "cost_lo_usd": "100",
+              "cost_hi_usd": "200",
+              "delay_days": 5
+            },
+            "market_id": "mkt:ca-socal",
+            "decision_impact": "none",
+            "affected_decisions": [],
+            "latent_id": "lat:cosmetic",
+            "market_annual_tons_st": "20000000"
+          },
+          {
+            "task": {
+              "id": "task:liability-small",
+              "kind": "negative_remaining",
+              "sites": ["site:tx-small"],
+              "resolver": "permit_audit",
+              "value": {"kind": "net_evsi", "usd": "250000"},
+              "cost_lo_usd": "1000",
+              "cost_hi_usd": "2000",
+              "delay_days": 7
+            },
+            "market_id": "mkt:tx-austin",
+            "decision_impact": "liability_or_acceptance",
+            "affected_decisions": ["dec:e124"],
+            "latent_id": "lat:cell",
+            "market_annual_tons_st": "50000"
+          }
+        ]"#,
+    )
+    .unwrap();
+    let (c_q, e_q) = run_mirror(
+        "GATE-TWIN-06",
+        "BD-044",
+        "cli_twin_tasks_r07_rank",
+        &["twin-tasks", "--queue", queue_path.to_str().unwrap()],
+    );
+    assert_eq!(c_q, 0);
+    assert_eq!(e_q["result"]["task_count"], 2);
+    assert_eq!(
+        e_q["result"]["tasks"][0]["item"]["task"]["id"],
+        "task:liability-small"
+    );
+    assert_eq!(
+        e_q["result"]["tasks"][1]["item"]["task"]["id"],
+        "task:no-dec-huge"
+    );
+
+    // 2. twin-parse-mi (BD-140a): MI EGLE dialect parser reproduces FY25 capacity & import share!
+    let mi_path = tmp.path().join("mi_egle.csv");
+    fs::write(
+        &mi_path,
+        "facility_id,site_name,county,fiscal_year,annual_disposal_cy,in_state_cy,other_us_import_cy,canada_import_cy,remaining_capacity_cy,closure_year,owner_name\n\
+         MI-82-001,Carleton Farms,Wayne,FY2025,\"10,000,000 gate cy\",\"8,200,000\",\"400,000\",\"1,400,000\",\"42,000,000 cy\",Unreported,Republic Services\n",
+    )
+    .unwrap();
+    let (c_mi, e_mi) = run_mirror(
+        "BD-140a",
+        "BD-140a",
+        "cli_twin_parse_mi",
+        &[
+            "twin-parse-mi",
+            "--mi-egle",
+            mi_path.to_str().unwrap(),
+            "--source-snapshot",
+            "snap:mi-fy25",
+            "--valid-from",
+            "2026-02-15",
+            "--known-from",
+            "2026-12-03T00:00:00Z",
+            "--as-of",
+            "2026-06-01",
+            "--max-age-days",
+            "365",
+        ],
+    );
+    assert_eq!(c_mi, 0);
+    assert_eq!(e_mi["result"]["summary"]["import_share_pct"], "18.00");
+    assert_eq!(e_mi["result"]["summary"]["canada_share_pct"], "14.00");
+
+    // 3. twin-forecast-tape (BD-045 / GATE-TWIN-03): pre-release anchor succeeds (exit 0); post-release -> REF-206 (exit 3)!
+    let cands_path = tmp.path().join("cands.json");
+    let ledger_ok = tmp.path().join("ledger-ok");
+    let ledger_late = tmp.path().join("ledger-late");
+    fs::write(
+        &cands_path,
+        r#"[
+          {"site_id":"site:TX-001","state":"TX","annual_tons_st":"1500000","life_years":{"lo":"8","hi":"12","unit":"yr","basis":"interval_life"},"resolution_source":"tx.tceq_as187"},
+          {"site_id":"site:MI-001","state":"MI","annual_tons_st":"1200000","life_years":{"lo":"10","hi":"14","unit":"yr","basis":"interval_life"},"resolution_source":"mi.egle_solid_waste"}
+        ]"#,
+    )
+    .unwrap();
+    // 2027-03-01T12:05:00Z = 1803902700 < 2027-04-15T00:00:00Z (1807747200)
+    let (c_tape, e_tape) = run_mirror(
+        "GATE-TWIN-03",
+        "BD-045",
+        "cli_twin_forecast_tape_ok",
+        &[
+            "twin-forecast-tape",
+            "--ledger",
+            ledger_ok.to_str().unwrap(),
+            "--tape-id",
+            "tape:cli-ok",
+            "--candidates",
+            cands_path.to_str().unwrap(),
+            "--first-release",
+            "2027-04-15",
+            "--registered-at",
+            "2027-03-01T12:00:00Z",
+            "--anchor-scheme",
+            "rfc3161-tsa",
+            "--anchor-ref",
+            "tsa:cli-001",
+            "--anchor-at",
+            "1803902700",
+            "--top-n",
+            "2",
+        ],
+    );
+    assert_eq!(c_tape, 0);
+    assert_eq!(e_tape["result"]["registered_count"], 2);
+
+    // Late anchor (2027-04-16T00:00:00Z = 1807833600 >= 2027-04-15) MUST exit 3 with FWASTE-REF-206!
+    let (c_late, e_late) = run_mirror(
+        "GATE-TWIN-03",
+        "BD-045",
+        "cli_twin_forecast_tape_late_ref_206",
+        &[
+            "twin-forecast-tape",
+            "--ledger",
+            ledger_late.to_str().unwrap(),
+            "--tape-id",
+            "tape:cli-late",
+            "--candidates",
+            cands_path.to_str().unwrap(),
+            "--first-release",
+            "2027-04-15",
+            "--registered-at",
+            "2027-03-01T12:00:00Z",
+            "--anchor-scheme",
+            "rfc3161-tsa",
+            "--anchor-ref",
+            "tsa:cli-late",
+            "--anchor-at",
+            "1807833600",
+            "--top-n",
+            "2",
+        ],
+    );
+    assert_eq!(c_late, 3);
+    assert_eq!(e_late["refusals"][0]["code"], "FWASTE-REF-206");
+
+    // 4. twin-f3-eval (BD-047 / GATE-TWIN-01): 20 predeclared markets evaluated via CLI!
+    let f3_path = tmp.path().join("f3_markets.json");
+    let mut f3_arr = Vec::new();
+    for i in 0..20usize {
+        let lo = 4 + i * 3;
+        let hi = lo + 2;
+        let g_pos = if i % 3 == 0 { 19 - i } else { i };
+        let g_lo = 4 + g_pos * 3;
+        f3_arr.push(serde_json::json!({
+            "market_id": format!("mkt:{:02}", i + 1),
+            "state": if i >= 14 { "MI" } else { "TX" },
+            "is_publishing_state": i < 16,
+            "is_holdout_state": i >= 14,
+            "twin_life": if i >= 18 { serde_json::Value::Null } else { serde_json::json!({"lo": lo.to_string(), "hi": hi.to_string(), "unit": "yr", "basis": "regional_life"}) },
+            "ghgrp_only_life": {"lo": g_lo.to_string(), "hi": (g_lo + 2).to_string(), "unit": "yr", "basis": "ghgrp_c_minus_w"},
+            "holdout_scarcity_rank": (i + 1) as u32,
+            "unmatched_sites_retained": 1
+        }));
+    }
+    fs::write(&f3_path, serde_json::to_vec(&f3_arr).unwrap()).unwrap();
+    let (c_f3, e_f3) = run_mirror(
+        "GATE-TWIN-01",
+        "BD-047",
+        "cli_twin_f3_eval_pass",
+        &["twin-f3-eval", "--markets", f3_path.to_str().unwrap()],
+    );
+    assert_eq!(c_f3, 0);
+    assert_eq!(e_f3["result"]["frozen_pair_denominator"], 190);
+    assert_eq!(e_f3["result"]["gate_outcome"]["outcome"], "passed");
 }

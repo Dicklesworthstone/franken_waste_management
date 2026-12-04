@@ -14,10 +14,16 @@ use fwaste_ingest::compile::check_staleness_clock;
 use fwaste_ingest::compile::cumulative::{
     AnnualTableInput, FacilityYearTotal, compile_cumulative_disposal,
 };
+use fwaste_ingest::compile::f3_eval::{F3Market, KillTriggerPolicy, evaluate_f3_gate_twin_01};
+use fwaste_ingest::compile::forecast_tape::{
+    ForecastTapeCandidate, register_forecast_tape_n, verify_forecast_tape_offline,
+};
+use fwaste_ingest::compile::holdout::{parse_mi_egle_with_dialect, reproduce_mi_capacity_table};
 use fwaste_ingest::compile::identity::{
     GhgrpFacilityRecord, LmopLandfillRecord, crosswalk_lmop_ghgrp,
 };
 use fwaste_ingest::compile::owners::OwnerAliasTable;
+use fwaste_ingest::compile::work_queue::{WorkQueueItem, filter_queue_by_market, rank_work_queue};
 use fwaste_ingest::dialects::{
     ClosureYear, DialectRuleId, GaRawRow, GhgrpWasteMethodRow, NySourceCrs,
     check_indiana_truncation_with_dialect, decode_npri_cp1252, deduplicate_ghgrp_method_rows_e609,
@@ -78,7 +84,11 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                     "twin-owner-resolve",
                     "twin-cumulative",
                     "twin-parse-tx",
-                    "twin-parse-ca"
+                    "twin-parse-ca",
+                    "twin-tasks",
+                    "twin-parse-mi",
+                    "twin-forecast-tape",
+                    "twin-f3-eval"
                 ]
             }),
         );
@@ -109,6 +119,10 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         "twin-cumulative" => cmd_twin_cumulative(rest),
         "twin-parse-tx" => cmd_twin_parse_tx(rest),
         "twin-parse-ca" => cmd_twin_parse_ca(rest),
+        "twin-tasks" => cmd_twin_tasks(rest),
+        "twin-parse-mi" => cmd_twin_parse_mi(rest),
+        "twin-forecast-tape" => cmd_twin_forecast_tape(rest),
+        "twin-f3-eval" => cmd_twin_f3_eval(rest),
         other => Err(IngestError::Usage(format!(
             "unknown subcommand {other:?}; run `fwaste-mirror help`"
         ))),
@@ -1177,4 +1191,151 @@ fn cmd_twin_parse_ca(args: &[String]) -> IngestResult<(String, Value)> {
             "rdrs_annual_st": rdrs_annual,
         }),
     ))
+}
+
+fn cmd_twin_tasks(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(args, &["queue", "market"], &[])?;
+    let queue_path = Path::new(f.req("queue")?);
+    let raw = fs::read(queue_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", queue_path.display())))?;
+    let items: Vec<WorkQueueItem> = serde_json::from_slice(&raw)
+        .map_err(|e| IngestError::Usage(format!("invalid --queue JSON: {e}")))?;
+    let ranked = rank_work_queue(&items)?;
+    let filtered = match f.opt("market") {
+        Some(m) => filter_queue_by_market(&ranked, m),
+        None => ranked,
+    };
+    Ok((
+        DEFAULT_AS_OF.to_string(),
+        json!({
+            "task_count": filtered.len(),
+            "tasks": filtered,
+        }),
+    ))
+}
+
+fn cmd_twin_parse_mi(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(
+        args,
+        &[
+            "mi-egle",
+            "source-snapshot",
+            "valid-from",
+            "known-from",
+            "as-of",
+            "max-age-days",
+        ],
+        &[],
+    )?;
+    let csv_path = Path::new(f.req("mi-egle")?);
+    let snap = f.req("source-snapshot")?;
+    let valid_from = Date::parse(f.req("valid-from")?)
+        .map_err(|e| IngestError::Usage(format!("invalid --valid-from: {e}")))?;
+    let known_from_s = f.req("known-from")?;
+    let known_from = TxTime::parse(known_from_s)
+        .map_err(|e| IngestError::Usage(format!("invalid --known-from: {e}")))?;
+    let (as_of, max_age) = match (f.opt("as-of"), f.opt("max-age-days")) {
+        (Some(as_of_s), Some(max_s)) => (
+            Date::parse(as_of_s)
+                .map_err(|e| IngestError::Usage(format!("invalid --as-of: {e}")))?,
+            max_s.parse::<i64>().map_err(|e| {
+                IngestError::Usage(format!("invalid --max-age-days {max_s:?}: {e}"))
+            })?,
+        ),
+        (None, None) => (valid_from, 365),
+        _ => {
+            return Err(IngestError::Usage(
+                "--as-of and --max-age-days must be passed together".into(),
+            ));
+        }
+    };
+    let text = fs::read_to_string(csv_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", csv_path.display())))?;
+    let records = parse_mi_egle_with_dialect(&text, snap, valid_from, known_from)?;
+    let summary = reproduce_mi_capacity_table(&records, as_of, known_from, max_age)?;
+    Ok((
+        known_from_s.to_string(),
+        json!({
+            "adapter": "mi.egle_solid_waste",
+            "summary": summary,
+            "records": records,
+        }),
+    ))
+}
+
+fn cmd_twin_forecast_tape(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(
+        args,
+        &[
+            "ledger",
+            "tape-id",
+            "candidates",
+            "first-release",
+            "registered-at",
+            "anchor-scheme",
+            "anchor-ref",
+            "anchor-at",
+            "top-n",
+        ],
+        &[],
+    )?;
+    let ledger_dir = Path::new(f.req("ledger")?);
+    let tape_id = f.req("tape-id")?;
+    let cand_path = Path::new(f.req("candidates")?);
+    let first_release = Date::parse(f.req("first-release")?)
+        .map_err(|e| IngestError::Usage(format!("invalid --first-release: {e}")))?;
+    let reg_s = f.req("registered-at")?;
+    let registered_at = TxTime::parse(reg_s)
+        .map_err(|e| IngestError::Usage(format!("invalid --registered-at: {e}")))?;
+    let anchor_scheme = f.req("anchor-scheme")?.to_string();
+    let anchor_ref = f.req("anchor-ref")?.to_string();
+    let anchor_at: i64 = f
+        .req("anchor-at")?
+        .parse()
+        .map_err(|e| IngestError::Usage(format!("invalid --anchor-at: {e}")))?;
+    let top_n: usize = match f.opt("top-n") {
+        Some(n) => n
+            .parse()
+            .map_err(|e| IngestError::Usage(format!("invalid --top-n {n:?}: {e}")))?,
+        None => fwaste_ingest::compile::forecast_tape::GATE_TWIN_03_TOP_N,
+    };
+
+    let raw = fs::read(cand_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", cand_path.display())))?;
+    let candidates: Vec<ForecastTapeCandidate> = serde_json::from_slice(&raw)
+        .map_err(|e| IngestError::Usage(format!("invalid --candidates JSON: {e}")))?;
+    let (mut writer, _) =
+        fwaste_ledger::journal::Writer::open(ledger_dir, "fwaste-mirror-tape", registered_at, 3600)
+            .map_err(IngestError::from_ledger)?;
+    let anchor = fwaste_ledger::forecast_registry::AnchorRef {
+        scheme: anchor_scheme,
+        reference: anchor_ref,
+        at: anchor_at,
+    };
+    let manifest = register_forecast_tape_n(
+        &mut writer,
+        tape_id,
+        &candidates,
+        top_n,
+        first_release,
+        registered_at,
+        anchor,
+    )?;
+    verify_forecast_tape_offline(ledger_dir, &manifest, top_n)?;
+    let val = serde_json::to_value(&manifest)
+        .map_err(|e| IngestError::Io(format!("encode ForecastTapeManifest: {e}")))?;
+    Ok((reg_s.to_string(), val))
+}
+
+fn cmd_twin_f3_eval(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(args, &["markets"], &[])?;
+    let markets_path = Path::new(f.req("markets")?);
+    let raw = fs::read(markets_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", markets_path.display())))?;
+    let markets: Vec<F3Market> = serde_json::from_slice(&raw)
+        .map_err(|e| IngestError::Usage(format!("invalid --markets JSON: {e}")))?;
+    let report = evaluate_f3_gate_twin_01(&markets, KillTriggerPolicy::AnyGateFailureTriggersKill)?;
+    let val = serde_json::to_value(&report)
+        .map_err(|e| IngestError::Io(format!("encode F3EvaluationReport: {e}")))?;
+    Ok((DEFAULT_AS_OF.to_string(), val))
 }

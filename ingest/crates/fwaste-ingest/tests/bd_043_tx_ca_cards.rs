@@ -417,7 +417,7 @@ permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_cy,remaining_yea
         envelope_bytes: &raw231,
         elapsed_ms: started_231.elapsed().as_millis() as u64,
         refusal_codes: &["FWASTE-REF-231"],
-        next_actions: vec![json!({"argv": ref231.next().argv})],
+        next_actions: vec![serde_json::to_value(ref231.next()).unwrap()],
     });
 
     // ========================================================================

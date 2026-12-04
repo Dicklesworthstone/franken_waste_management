@@ -284,7 +284,7 @@ fn ka_wst_64_64b_64c_65_and_ka_wst_89_exact() {
         envelope_bytes: &raw904,
         elapsed_ms: started.elapsed().as_millis() as u64,
         refusal_codes: &["FWASTE-REF-904"],
-        next_actions: vec![json!({"argv": ref904.next().argv})],
+        next_actions: vec![serde_json::to_value(ref904.next()).unwrap()],
     });
 
     // KA-WST-89 (ADJ-20 / ADR-TWIN-14): 10 Mcy remaining; +5 Mcy expansion approved after last snapshot!
@@ -476,7 +476,7 @@ fn bd_042_refusals_213_492_230_251_boundary_408_and_third_lineage_decision_grade
         envelope_bytes: &raw213,
         elapsed_ms: started.elapsed().as_millis() as u64,
         refusal_codes: &["FWASTE-REF-213"],
-        next_actions: vec![json!({"argv": ref213.next().argv})],
+        next_actions: vec![serde_json::to_value(ref213.next()).unwrap()],
     });
 
     // 2. ADR-TWIN-02: DecisionGrade for RemainingCapacity requires a THIRD distinct lineage (DEM/Permit/StateCum)!
@@ -628,7 +628,7 @@ fn bd_042_refusals_213_492_230_251_boundary_408_and_third_lineage_decision_grade
         envelope_bytes: &raw408,
         elapsed_ms: 0,
         refusal_codes: &["FWASTE-REF-408"],
-        next_actions: vec![json!({"argv": ref408.next().argv})],
+        next_actions: vec![serde_json::to_value(ref408.next()).unwrap()],
     });
 }
 

@@ -12,9 +12,13 @@
 
 pub mod adapters;
 pub mod cumulative;
+pub mod f3_eval;
+pub mod forecast_tape;
+pub mod holdout;
 pub mod identity;
 pub mod owners;
 pub mod quantity_set;
+pub mod work_queue;
 
 use crate::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use fwaste_core::ratio::{Ratio, Rounding, pow10};

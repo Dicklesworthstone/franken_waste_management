@@ -595,6 +595,7 @@ pub enum ContradictionKind {
     NegativeRemaining,
     CapacityBelowCumulative,
     EmptyIntersection,
+    UnitAsRateField,
     CoordinateDefect,
     OwnerMismatch,
 }

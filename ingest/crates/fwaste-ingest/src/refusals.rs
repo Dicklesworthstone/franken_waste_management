@@ -189,6 +189,8 @@ pub type IngestResult<T> = Result<T, IngestError>;
 pub mod codes {
     /// Fixed-density conversion presented as a site fact (`C019`, `ADJ-20`; exit 3).
     pub const REF_FIXED_DENSITY: u16 = 110;
+    /// Forecast registered after resolution data existed (`INV-P4`, `GATE-TWIN-03`; exit 3).
+    pub const REF_PROSPECTIVE_TOO_LATE: u16 = 206;
     /// Backdated knowledge path (`INV-P13`, `BD-002`; exit 3).
     pub const REF_BACKDATED_KNOWLEDGE: u16 = 208;
     /// Statistical or structural members intersected without a jointly valid basis (review A04; exit 3).
@@ -217,8 +219,12 @@ pub mod codes {
     pub const REF_SEMANTIC_DRIFT: u16 = 257;
     /// Hist-only cumulative disposal (`ADJ-20`, `GATE-TWIN-07`; exit 3).
     pub const REF_HIST_ONLY_CUMULATIVE: u16 = 260;
+    /// Catchment HHI stated as a legal market (`BD-047`; exit 3).
+    pub const REF_CATCHMENT_AS_LEGAL_MARKET: u16 = 402;
     /// `ProcurementPriority` heuristic serialized as dollar VOI, or EVSIs of shared latent added (review R07; exit 3).
     pub const REF_PROCUREMENT_HEURISTIC_VOI: u16 = 408;
+    /// Catchment or regional life requested as a point (`BD-047`; exit 3).
+    pub const REF_REGIONAL_LIFE_POINT: u16 = 440;
     /// Point capacity disclosure tone ("remaining capacity is …"; §37.7; exit 3).
     pub const REF_CAPACITY_DISCLOSURE_TONE: u16 = 492;
     /// Payload expired or retention lease expired (exit 5).
@@ -241,4 +247,6 @@ pub mod codes {
     pub const REF_NO_AUF_CONVERSION: u16 = 906;
     /// Joined-site error scale applied to an unjoined or sub-threshold site as observed (`INV-TWIN-7`, `C021`; exit 3).
     pub const REF_JOINED_ERROR_TO_UNJOINED: u16 = 907;
+    /// Regional capacity summed as independent across correlated expansions (`KA-WST-87`, `BD-047`; exit 3).
+    pub const REF_CORRELATED_REGIONAL_SUM: u16 = 910;
 }
