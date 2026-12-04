@@ -1,15 +1,21 @@
 //! BD-016's scores and monitors (ADR-FCST-01 and 03): hand-computed scores for every rule, the Brier score's
 //! propriety over generated forecasts, the log score's monotonicity, and a monitor over forecasts registered and
-//! resolved in a real ledger.
+//! resolved in a real ledger. Sample forecasts: CRPS checked against hand values and against an independent oracle
+//! (the exact integral of the squared CDF gap), and a sample monitor in a real ledger whose stored sample is then
+//! altered.
 
 use fwaste_core::claim::{Estimation, KnowledgeStatus};
+use fwaste_core::refusal::RefCode;
 use fwaste_core::time::{Date, TxTime};
+use fwaste_core::{Ratio, Rounding};
+use fwaste_ledger::cas::Cas;
 use fwaste_ledger::forecast_registry::{
     CategoryProbability, Distribution, ForecastRecord, Outcome, Purpose, QuantilePoint,
-    ResolutionRecord, ScoringRule, Vintage, VintageRule, known_at, register, resolve,
+    ResolutionRecord, ScoringRule, Vintage, VintageRule, known_at, read_sample, register, resolve,
+    sample_distribution, store_sample,
 };
-use fwaste_ledger::forecast_score::{Monitor, MonitorStatus, Score, score};
-use fwaste_ledger::{LedgerError, OccurrenceId, StateRoot, Writer};
+use fwaste_ledger::forecast_score::{Monitor, MonitorStatus, Score, score, score_in, score_sample};
+use fwaste_ledger::{Digest, LedgerError, OccurrenceId, StateRoot, Writer};
 use fwaste_wire::envelope::World;
 use fwaste_wire::exact::Decimal;
 use proptest::prelude::*;
@@ -422,4 +428,288 @@ fn a_monitor_breaches_when_the_model_trails_its_baseline() {
             .estimation,
         Estimation::Known
     );
+}
+
+// --------------------------------------------------------------------------------------------------- samples
+
+fn draws(xs: &[&str]) -> Vec<Decimal> {
+    xs.iter().map(|x| dec(x)).collect()
+}
+
+fn sample_forecast(values: &[Decimal]) -> ForecastRecord {
+    feb(sample_distribution(values).unwrap(), ScoringRule::Crps)
+}
+
+#[test]
+fn crps_from_a_sample_is_the_crps_of_its_empirical_distribution() {
+    for (xs, y, want, exact) in [
+        // One draw: the absolute error.
+        (&["7"][..], "10", "3.000000000000000000", true),
+        // F = 1/2 on [0, 1): the integral of (1/2 − 1)² over it is 1/4.
+        (&["0", "1"][..], "0", "0.250000000000000000", true),
+        // Mean |x − y| is 1 and the pairwise spread 10/16: 1 − 5/8.
+        (
+            &["1", "2", "3", "4"][..],
+            "2.5",
+            "0.375000000000000000",
+            true,
+        ),
+        // Draw order changes the digest, not the score.
+        (
+            &["4", "1", "3", "2"][..],
+            "2.5",
+            "0.375000000000000000",
+            true,
+        ),
+        // 2000 − 400/9 = 17600/9.
+        (
+            &["9900", "10000", "10100"][..],
+            "12000",
+            "1955.555555555555555556",
+            false,
+        ),
+    ] {
+        let values = draws(xs);
+        let rec = sample_forecast(&values);
+        assert_eq!(
+            written(score_sample(&rec, &value(y), &values).unwrap()),
+            (want.to_string(), exact),
+            "{xs:?} at {y}"
+        );
+        // Without the values the pure score cannot be computed.
+        assert!(matches!(
+            score(&rec, &value(y)).unwrap(),
+            Some(Score::NotComputable { .. })
+        ));
+    }
+    let values = draws(&["1", "2", "3", "4"]);
+    let rec = sample_forecast(&values);
+    let unresolved = Outcome::Unresolved {
+        reason: "not yet published".into(),
+    };
+    assert_eq!(score_sample(&rec, &unresolved, &values).unwrap(), None);
+    // Values that are not the registered sample: reordered, one dropped, one changed.
+    for other in [
+        draws(&["4", "3", "2", "1"]),
+        draws(&["1", "2", "3"]),
+        draws(&["1", "2", "3", "5"]),
+    ] {
+        match score_sample(&rec, &value("2.5"), &other) {
+            Err(LedgerError::Refused(r)) => assert_eq!(r.code, RefCode::Ref530, "{other:?}"),
+            x => panic!("{other:?}: expected REF-530, got {x:?}"),
+        }
+    }
+    assert!(matches!(
+        score_sample(&rec, &category("a"), &values),
+        Err(LedgerError::Usage(_))
+    ));
+    assert!(matches!(
+        sample_distribution(&[]),
+        Err(LedgerError::Usage(_))
+    ));
+}
+
+/// The CRPS of the empirical distribution of `xs` at `y` (both in tenths), as the integral of
+/// (F_n(t) − 1{t ≥ y})² summed exactly over the intervals between consecutive points: an oracle independent of the
+/// scorer's pairwise form.
+fn crps_by_integral(xs: &[i64], y: i64) -> Ratio {
+    let n = i128::try_from(xs.len()).unwrap();
+    let mut points = xs.to_vec();
+    points.push(y);
+    points.sort_unstable();
+    points.dedup();
+    let mut total = Ratio::int(0).unwrap();
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let at_or_below = i128::try_from(xs.iter().filter(|x| **x <= a).count()).unwrap();
+        let gap = Ratio::new(at_or_below, n)
+            .unwrap()
+            .checked_sub(Ratio::int(i128::from(a >= y)).unwrap())
+            .unwrap();
+        let width = Ratio::new(i128::from(b - a), 10).unwrap();
+        total = total
+            .checked_add(gap.checked_mul(gap).unwrap().checked_mul(width).unwrap())
+            .unwrap();
+    }
+    total
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+    /// The scorer's pairwise form equals the integral of the squared CDF gap, written to 18 places.
+    #[test]
+    fn sample_crps_equals_the_integral_of_the_squared_cdf_gap(
+        xs in prop::collection::vec(-500i64..500, 1..40),
+        y in -600i64..600,
+    ) {
+        let values: Vec<Decimal> = xs
+            .iter()
+            .map(|x| Decimal::new(i128::from(*x), 1).unwrap())
+            .collect();
+        let rec = sample_forecast(&values);
+        let outcome = Outcome::Value { value: Decimal::new(i128::from(y), 1).unwrap() };
+        let want = crps_by_integral(&xs, y).to_decimal(18, Rounding::HalfEven).unwrap();
+        let (got, _) = written(score_sample(&rec, &outcome, &values).unwrap());
+        prop_assert_eq!(got, want.to_string());
+    }
+}
+
+#[test]
+fn a_sample_forecast_is_stored_scored_from_the_cas_and_monitored() {
+    let dir = Scratch(
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("forecast-score")
+            .join(format!("sample-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let (mut w, _) = Writer::open(&dir.0, "w", TxTime::from_unix_seconds(T0), 3600).unwrap();
+    let around = |centre: i64| -> Vec<Decimal> {
+        [centre - 100, centre, centre + 100]
+            .iter()
+            .map(|v| Decimal::new(i128::from(*v), 0).unwrap())
+            .collect()
+    };
+    let feb1 = Date::new(2027, 2, 1).unwrap();
+
+    // A sample that was never stored is refused at registration: its values could be withheld once the outcome is
+    // known, leaving the forecast unscored and its monitor blind.
+    let dist = sample_distribution(&around(10_000)).unwrap();
+    let unstored = record(
+        feb1,
+        "fcst-v1",
+        "seasonal-naive",
+        dist.clone(),
+        ScoringRule::Crps,
+    );
+    match register(
+        &mut w,
+        OccurrenceId::from_bytes([200; 16]),
+        World::Sim,
+        &unstored,
+        TxTime::from_unix_seconds(T0),
+    ) {
+        Err(LedgerError::Usage(m)) => assert!(m.contains("store_sample"), "{m}"),
+        other => panic!("expected a usage error, got {other:?}"),
+    }
+    // Stored, it is the same distribution. Registered with another size, it is still refused.
+    assert_eq!(store_sample(&w, &around(10_000)).unwrap(), dist);
+    let Distribution::Sample { digest, .. } = &dist else {
+        unreachable!()
+    };
+    let wrong_size = record(
+        feb1,
+        "fcst-v1",
+        "seasonal-naive",
+        Distribution::Sample {
+            digest: digest.clone(),
+            n: 4,
+        },
+        ScoringRule::Crps,
+    );
+    match register(
+        &mut w,
+        OccurrenceId::from_bytes([201; 16]),
+        World::Sim,
+        &wrong_size,
+        TxTime::from_unix_seconds(T0),
+    ) {
+        Err(LedgerError::Usage(m)) => assert!(m.contains("registered with 4"), "{m}"),
+        other => panic!("expected a usage error, got {other:?}"),
+    }
+    assert_eq!(w.len(), 0);
+
+    // Three months of model and baseline samples: the model centres on 10000, the baseline on the outcome, 12000.
+    let mut n = 0u8;
+    let mut keys = Vec::new();
+    for month in 2..=4u8 {
+        let start = Date::new(2027, month, 1).unwrap();
+        for (model, baseline, centre) in [
+            ("fcst-v1", "seasonal-naive", 10_000),
+            ("seasonal-naive", "climatology", 12_000),
+        ] {
+            n += 1;
+            let dist = store_sample(&w, &around(centre)).unwrap();
+            let rec = record(start, model, baseline, dist, ScoringRule::Crps);
+            let reg = register(
+                &mut w,
+                OccurrenceId::from_bytes([n; 16]),
+                World::Sim,
+                &rec,
+                TxTime::from_unix_seconds(T0),
+            )
+            .unwrap();
+            keys.push(reg.forecast.to_string());
+        }
+    }
+    let published = T0 + 120 * DAY;
+    for k in &keys {
+        n += 1;
+        resolve(
+            &mut w,
+            OccurrenceId::from_bytes([n; 16]),
+            World::Sim,
+            &ResolutionRecord {
+                forecast: k.clone(),
+                vintage: Vintage::FirstRelease,
+                outcome: value("12000"),
+                published,
+                retrieved: published + 3600,
+            },
+            TxTime::from_unix_seconds(published + 7200),
+        )
+        .unwrap();
+    }
+    let cut = TxTime::from_unix_seconds(published + DAY);
+    let views = known_at(&dir.0, cut).unwrap();
+    assert_eq!(views.len(), 6);
+    // Each resolution is scored from the stored sample: the model's CRPS is 2000 − 400/9, the baseline's 200/9.
+    let (model, baseline) = (&views[0], &views[1]);
+    assert_eq!(
+        read_sample(&dir.0, &model.record.dist).unwrap(),
+        around(10_000)
+    );
+    assert_eq!(
+        written(model.resolutions[0].score.clone()),
+        ("1955.555555555555555556".to_string(), false)
+    );
+    assert_eq!(
+        written(baseline.resolutions[0].score.clone()),
+        ("22.222222222222222222".to_string(), false)
+    );
+    assert_eq!(
+        score_in(&dir.0, &model.record, &value("12000")).unwrap(),
+        model.resolutions[0].score
+    );
+
+    let monitor = Monitor {
+        model: "fcst-v1".into(),
+        baseline: "seasonal-naive".into(),
+        vintage: Vintage::FirstRelease,
+        min_pairs: 3,
+        threshold: dec("100"),
+    };
+    // Without the ledger the monitor cannot score a sample, and refuses rather than leave the pairs out.
+    match monitor.evaluate(&views) {
+        Err(LedgerError::Usage(m)) => assert!(m.contains("evaluate_in"), "{m}"),
+        other => panic!("expected a usage error, got {other:?}"),
+    }
+    // With it, the mean excess is 17600/9 − 200/9 = 5800/3 over three pairs: breached.
+    let s = monitor.evaluate_in(&dir.0, &views).unwrap();
+    let MonitorStatus::Breached { pairs, mean_excess } = &s else {
+        panic!("expected a breach, got {s:?}");
+    };
+    assert_eq!(
+        (*pairs, mean_excess.to_string()),
+        (3, "1933.333333333333333333".to_string())
+    );
+
+    // Altering the stored sample is caught by every read that scores it (FWASTE-REF-530).
+    let path = Cas::at(&dir.0).object_path(&Digest::parse(digest).unwrap());
+    let altered = fwaste_wire::canonical::to_canonical_bytes(&around(10_001)).unwrap();
+    std::fs::write(&path, altered).unwrap();
+    let is_530 = |e: LedgerError| matches!(e, LedgerError::Refused(r) if r.code == RefCode::Ref530);
+    assert!(is_530(read_sample(&dir.0, &model.record.dist).unwrap_err()));
+    assert!(is_530(known_at(&dir.0, cut).unwrap_err()));
+    assert!(is_530(monitor.evaluate_in(&dir.0, &views).unwrap_err()));
 }

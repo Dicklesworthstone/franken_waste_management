@@ -16,11 +16,17 @@
 //!
 //! Each resolution read by [`known_at`] carries its score ([`crate::forecast_score`], with the monitors of ADR-FCST-03).
 //!
+//! A sample forecast registers a digest, so its values are stored in the ledger's CAS first ([`store_sample`]).
+//! Registration reads them back, re-hashes and counts them: a forecaster cannot register a sample's digest and then
+//! withhold the values once the outcome turns against it, which would leave the forecast unscored and its monitor
+//! blind.
+//!
 //! Not here yet: censored outcomes, the `fwaste forecast` verbs (BD-030), and any
 //! external anchor. Which anchor serves `IndependentlyWitnessedBefore` is OPEN-FCST-1 (LEDGER lead, due M1), so the
 //! registry itself never yields a witness stronger than `LocalSequence`.
 
-use crate::cas::Cas;
+use crate::cas::{Cas, CasRef};
+use crate::digest::Digest;
 use crate::error::LedgerError;
 use crate::identity::{EffectKey, EffectKind, OccurrenceId, PayloadDigest, StateRoot};
 use crate::journal::{self, CommitBody, Intent, Receipt, Writer};
@@ -422,6 +428,83 @@ fn local_witness(ledger: &Path, receipt: &Receipt) -> Result<TimeWitness, Ledger
     })
 }
 
+/// The CAS kind a forecast's sample is stored under.
+pub const SAMPLE_KIND: &str = "forecast_sample";
+
+/// A sample's canonical bytes: its values in draw order, as a canonical JSON array of decimal strings.
+pub fn sample_bytes(values: &[Decimal]) -> Result<Vec<u8>, LedgerError> {
+    if values.is_empty() {
+        return Err(usage("a forecast sample holds at least one value"));
+    }
+    to_canonical_bytes(values).map_err(|e| usage(format!("forecast sample: {e:?}")))
+}
+
+/// The distribution that registers `values` as a sample: the CAS address of their canonical bytes, and their count.
+pub fn sample_distribution(values: &[Decimal]) -> Result<Distribution, LedgerError> {
+    let bytes = sample_bytes(values)?;
+    Ok(Distribution::Sample {
+        digest: Cas::address(SAMPLE_KIND, &bytes).digest.to_string(),
+        n: values.len() as u64,
+    })
+}
+
+/// Store a forecast's sample durably in the writer's CAS, before the forecast that names it registers, and return
+/// the distribution that registers it.
+pub fn store_sample(w: &Writer, values: &[Decimal]) -> Result<Distribution, LedgerError> {
+    let bytes = sample_bytes(values)?;
+    w.cas().put(SAMPLE_KIND, &bytes)?;
+    sample_distribution(values)
+}
+
+/// A sample distribution's values, read back from the ledger's CAS and re-hashed. A sample that is missing, altered,
+/// not an array of decimals or not the registered size is FWASTE-REF-530 (exit 8); one removed under retention is
+/// FWASTE-REF-511.
+pub fn read_sample(ledger: &Path, dist: &Distribution) -> Result<Vec<Decimal>, LedgerError> {
+    let Distribution::Sample { digest, n } = dist else {
+        return Err(usage("only a sample distribution has stored values"));
+    };
+    let d = Digest::parse(digest).map_err(usage)?;
+    let cas = Cas::at(ledger);
+    // The registered digest fixes the content; the length is read only so the CAS can compare it.
+    let len = std::fs::metadata(cas.object_path(&d)).map_or(0, |m| m.len());
+    let retention = Retention::load(ledger).map_err(LedgerError::Io)?;
+    let r = CasRef {
+        digest: d,
+        kind: SAMPLE_KIND.to_string(),
+        len,
+    };
+    let bytes = cas.get(&r, &retention)?;
+    let values: Vec<Decimal> = from_canonical_json(&bytes).map_err(|e| {
+        LedgerError::refused(
+            RefCode::Ref530,
+            format!("sample {digest} is not a canonical array of decimals: {e:?}"),
+        )
+    })?;
+    if values.len() as u64 != *n {
+        return Err(LedgerError::refused(
+            RefCode::Ref530,
+            format!(
+                "sample {digest} holds {} values but was registered with {n}",
+                values.len()
+            ),
+        ));
+    }
+    Ok(values)
+}
+
+/// A sample forecast registers only once its values are in the ledger's CAS and match its digest and size.
+fn stored_for_registration(ledger: &Path, dist: &Distribution) -> Result<(), LedgerError> {
+    match read_sample(ledger, dist) {
+        Ok(_) => Ok(()),
+        Err(LedgerError::Refused(r)) if r.code == RefCode::Ref530 => Err(usage(format!(
+            "a sample forecast registers only once its values are stored in this ledger's CAS (store_sample), so \
+             they cannot be withheld when the outcome turns against it: {}",
+            r.cause
+        ))),
+        Err(e) => Err(e),
+    }
+}
+
 /// Register `rec` (ADR-FCST-01). Mint `occurrence` once and reuse it on every retry: a retry of a committed
 /// registration returns its receipt and witness unchanged, even after the horizon has begun.
 ///
@@ -440,6 +523,9 @@ pub fn register(
         occurrence,
         payload: PayloadDigest::of(&payload),
     };
+    if w.committed(&key).is_none() && matches!(rec.dist, Distribution::Sample { .. }) {
+        stored_for_registration(w.root(), &rec.dist)?;
+    }
     if w.committed(&key).is_none() && rec.purpose == Purpose::Prospective {
         let at = w.commit_time(now);
         if rec.horizon_start.days_since_epoch() <= at.div_euclid(DAY) {
@@ -635,7 +721,8 @@ pub fn known_at(ledger: &Path, cut: TxTime) -> Result<Vec<ForecastView>, LedgerE
                 let record: ResolutionRecord = read_payload(ledger, b)?;
                 let parent = b.parents.first().copied();
                 if let Some(f) = out.iter_mut().find(|f| Some(f.forecast) == parent) {
-                    let score = crate::forecast_score::score(&f.record, &record.outcome)?;
+                    let score =
+                        crate::forecast_score::score_in(ledger, &f.record, &record.outcome)?;
                     f.resolutions.push(ResolutionView {
                         record,
                         seq: b.seq,

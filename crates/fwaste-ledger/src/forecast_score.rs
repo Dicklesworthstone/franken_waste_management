@@ -12,23 +12,30 @@
 //! - **Log score**: `−ln p_y`. A logarithm has no exact decimal, so this one score is computed with deterministic
 //!   integer arithmetic (18-digit fixed point) and written to 12 decimal places, half-even. It is reproducible bit
 //!   for bit on every platform. An outcome given probability 0 has an infinite log score.
-//! - A sample distribution is scored from its stored values, which are not read here yet, so its score is
-//!   [`Score::NotComputable`]. An unresolved outcome has no score.
+//! - **CRPS from a sample**: the CRPS of the sample's empirical distribution,
+//!   `(1/n) Σ|x_i − y| − (1/(2n²)) Σ_i Σ_j |x_i − x_j|`, exact. [`score_in`] reads the values from the ledger's CAS
+//!   and [`score_sample`] takes them; either way they must hash to the registered digest (FWASTE-REF-530 otherwise).
+//!   [`score`] has no ledger, so a sample's score there is [`Score::NotComputable`].
+//! - An unresolved outcome has no score.
 //!
 //! A [`Monitor`] (ADR-FCST-03) compares a model's scores with its declared baseline's on paired forecasts (same
 //! estimand, subject, horizon and vintage). When the mean excess over at least `min_pairs` pairs is above the
 //! threshold, the monitor is breached, and the model's claims are demoted to `Estimated` until it is recalibrated
-//! and registered anew.
+//! and registered anew. [`Monitor::evaluate_in`] scores sample forecasts from the ledger's CAS. [`Monitor::evaluate`]
+//! has no ledger, so it refuses a pair it cannot score rather than leave it out.
 
 use crate::error::LedgerError;
 use crate::forecast_registry::{
     Distribution, ForecastRecord, ForecastView, Outcome, ScoringRule, Vintage,
 };
+use crate::forecast_registry::{read_sample, sample_distribution};
 use fwaste_core::claim::{Estimation, KnowledgeStatus};
+use fwaste_core::refusal::RefCode;
 use fwaste_core::{Ratio, Rounding};
 use fwaste_wire::exact::Decimal;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::path::Path;
 
 /// The scale exact scores are written at.
 pub const SCORE_SCALE: u8 = 18;
@@ -87,6 +94,94 @@ fn write(raw: Raw) -> Result<Score, LedgerError> {
     })
 }
 
+/// The score of a sample forecast `rec` against `outcome`, from the sample's values. They must be the registered
+/// values, in draw order: they are re-hashed against the registered digest and counted (FWASTE-REF-530 otherwise).
+/// `None` when the outcome is unresolved.
+pub fn score_sample(
+    rec: &ForecastRecord,
+    outcome: &Outcome,
+    values: &[Decimal],
+) -> Result<Option<Score>, LedgerError> {
+    raw_sample(rec, outcome, values)?.map(write).transpose()
+}
+
+/// The score of `rec` against `outcome`, reading a sample forecast's values from the CAS of the ledger at `ledger`.
+pub fn score_in(
+    ledger: &Path,
+    rec: &ForecastRecord,
+    outcome: &Outcome,
+) -> Result<Option<Score>, LedgerError> {
+    raw_in(ledger, rec, outcome)?.map(write).transpose()
+}
+
+fn raw_in(
+    ledger: &Path,
+    rec: &ForecastRecord,
+    outcome: &Outcome,
+) -> Result<Option<Raw>, LedgerError> {
+    match (&rec.dist, outcome) {
+        (_, Outcome::Unresolved { .. }) => Ok(None),
+        (Distribution::Sample { .. }, _) => {
+            raw_sample(rec, outcome, &read_sample(ledger, &rec.dist)?)
+        }
+        _ => raw(rec, outcome),
+    }
+}
+
+fn raw_sample(
+    rec: &ForecastRecord,
+    outcome: &Outcome,
+    values: &[Decimal],
+) -> Result<Option<Raw>, LedgerError> {
+    let Distribution::Sample { digest, n } = &rec.dist else {
+        return Err(usage("not a sample forecast"));
+    };
+    let y = match (&rec.rule, outcome) {
+        (_, Outcome::Unresolved { .. }) => return Ok(None),
+        (ScoringRule::Crps, Outcome::Value { value }) => r(value)?,
+        (rule, o) => {
+            return Err(usage(format!(
+                "a sample forecast is scored by CRPS against a value, not by {rule:?} against {o:?}"
+            )));
+        }
+    };
+    if sample_distribution(values)? != rec.dist {
+        return Err(LedgerError::refused(
+            RefCode::Ref530,
+            format!(
+                "the {} values given are not the registered sample {digest} of {n}",
+                values.len()
+            ),
+        ));
+    }
+    Ok(Some(Raw::Exact(empirical_crps(values, y)?)))
+}
+
+/// The CRPS of the empirical distribution of `xs` at `y`, exact: `(1/n) Σ|x_i − y| − (1/(2n²)) Σ_i Σ_j |x_i − x_j|`.
+/// Over the sorted values the double sum is `2 Σ_k (2k − n − 1) x_(k)`, k from 1, so the cost is n log n.
+fn empirical_crps(xs: &[Decimal], y: Ratio) -> Result<Ratio, LedgerError> {
+    let mut v = xs.iter().map(r).collect::<Result<Vec<_>, _>>()?;
+    v.sort();
+    let n = i128::try_from(v.len()).map_err(|_| usage("too many sample values"))?;
+    let mut abs = Ratio::int(0).map_err(arith)?;
+    let mut spread = Ratio::int(0).map_err(arith)?;
+    for (k, x) in (1i128..).zip(&v) {
+        let d = x.checked_sub(y).map_err(arith)?;
+        abs = abs
+            .checked_add(if d.is_negative() { d.negated() } else { d })
+            .map_err(arith)?;
+        let weight = Ratio::int(2 * k - n - 1).map_err(arith)?;
+        spread = spread
+            .checked_add(x.checked_mul(weight).map_err(arith)?)
+            .map_err(arith)?;
+    }
+    let count = Ratio::int(n).map_err(arith)?;
+    let squared = count.checked_mul(count).map_err(arith)?;
+    abs.checked_div(count)
+        .and_then(|a| a.checked_sub(spread.checked_div(squared)?))
+        .map_err(arith)
+}
+
 /// The score of `rec` against `outcome`, under the rule it registered. `None` when the outcome is unresolved.
 pub fn score(rec: &ForecastRecord, outcome: &Outcome) -> Result<Option<Score>, LedgerError> {
     raw(rec, outcome)?.map(write).transpose()
@@ -96,7 +191,7 @@ fn raw(rec: &ForecastRecord, outcome: &Outcome) -> Result<Option<Raw>, LedgerErr
     let s = match (&rec.rule, &rec.dist, outcome) {
         (_, _, Outcome::Unresolved { .. }) => return Ok(None),
         (_, Distribution::Sample { n, .. }, Outcome::Value { .. }) => Raw::NotComputable(format!(
-            "the {n} sample values are stored in the CAS and not read here yet"
+            "the {n} sample values are in the ledger's CAS, which score_in reads"
         )),
         (ScoringRule::Crps, Distribution::Quantiles { points }, Outcome::Value { value }) => {
             let y = r(value)?;
@@ -293,7 +388,14 @@ fn same_target(a: &ForecastRecord, b: &ForecastRecord) -> bool {
         && a.horizon_end == b.horizon_end
 }
 
-fn scored(v: &ForecastView, vintage: &Vintage) -> Result<Option<Ratio>, LedgerError> {
+/// How a monitor scores one forecast against one outcome.
+type RawOf<'a> = dyn Fn(&ForecastRecord, &Outcome) -> Result<Option<Raw>, LedgerError> + 'a;
+
+fn scored(
+    v: &ForecastView,
+    vintage: &Vintage,
+    raw_of: &RawOf<'_>,
+) -> Result<Option<Ratio>, LedgerError> {
     let Some(res) = v
         .resolutions
         .iter()
@@ -302,18 +404,43 @@ fn scored(v: &ForecastView, vintage: &Vintage) -> Result<Option<Ratio>, LedgerEr
     else {
         return Ok(None);
     };
-    match raw(&v.record, &res.record.outcome)? {
+    match raw_of(&v.record, &res.record.outcome)? {
         Some(Raw::Exact(x)) => Ok(Some(x)),
         Some(Raw::Log(d)) => Ok(Some(r(&d)?)),
-        _ => Ok(None),
+        Some(Raw::NotComputable(why)) => Err(usage(format!(
+            "forecast {} cannot be scored here ({why}); evaluate the monitor with evaluate_in, which reads the \
+             ledger's CAS",
+            v.forecast
+        ))),
+        Some(Raw::Infinite) | None => Ok(None),
     }
 }
 
 impl Monitor {
     /// Evaluate the monitor over forecasts known at a cut, on exact scores (the log score at its written scale). A model forecast pairs with the baseline forecast of the
     /// same estimand, subject and horizon; a pair counts when both have a finite score at the monitor's vintage.
-    /// Infinite and not-computable scores are left out, so they never improve a model's standing.
+    /// An infinite score is left out. A forecast this call cannot score, a sample (it has no ledger to read the values
+    /// from), is refused rather than left out: use [`Monitor::evaluate_in`].
     pub fn evaluate(&self, views: &[ForecastView]) -> Result<MonitorStatus, LedgerError> {
+        self.evaluate_with(views, &raw)
+    }
+
+    /// As [`Monitor::evaluate`], scoring each sample forecast from its values in the CAS of the ledger at `ledger`, so
+    /// a model that registers samples is monitored like any other. A sample that is missing, altered or expired fails
+    /// the evaluation; it is never left out.
+    pub fn evaluate_in(
+        &self,
+        ledger: &Path,
+        views: &[ForecastView],
+    ) -> Result<MonitorStatus, LedgerError> {
+        self.evaluate_with(views, &|rec, o| raw_in(ledger, rec, o))
+    }
+
+    fn evaluate_with(
+        &self,
+        views: &[ForecastView],
+        raw_of: &RawOf<'_>,
+    ) -> Result<MonitorStatus, LedgerError> {
         let mut pairs: u32 = 0;
         let mut excess = Ratio::int(0).map_err(arith)?;
         for m in views
@@ -326,7 +453,10 @@ impl Monitor {
             else {
                 continue;
             };
-            if let (Some(sm), Some(sb)) = (scored(m, &self.vintage)?, scored(b, &self.vintage)?) {
+            if let (Some(sm), Some(sb)) = (
+                scored(m, &self.vintage, raw_of)?,
+                scored(b, &self.vintage, raw_of)?,
+            ) {
                 excess = excess
                     .checked_add(sm.checked_sub(sb).map_err(arith)?)
                     .map_err(arith)?;

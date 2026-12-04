@@ -9,7 +9,7 @@ use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_ledger::forecast_registry::{
     AnchorRef, Audience, CategoryProbability, Distribution, ForecastRecord, Outcome, Purpose,
     QuantilePoint, ResolutionRecord, ScoringRule, Vintage, VintageRule, WitnessStrength,
-    check_prospective_claim, known_at, register, resolve,
+    check_prospective_claim, known_at, register, resolve, store_sample,
 };
 use fwaste_ledger::journal;
 use fwaste_ledger::{EffectKind, Intent, LedgerError, OccurrenceId, StateRoot, Writer};
@@ -800,6 +800,16 @@ fn malformed_records_are_rejected_before_anything_is_written() {
             "size of at least 1",
         ),
         (
+            "sample not stored in the CAS",
+            |r| {
+                r.dist = Distribution::Sample {
+                    digest: StateRoot::genesis().0.to_string(),
+                    n: 1000,
+                }
+            },
+            "store_sample",
+        ),
+        (
             "nameless vintage",
             |r| {
                 r.target_vintage = VintageRule::NamedVintage {
@@ -827,12 +837,6 @@ fn malformed_records_are_rejected_before_anything_is_written() {
         ("interval score with its quantiles", |r| {
             r.rule = ScoringRule::IntervalScore { alpha: dec("0.1") }
         }),
-        ("sample under CRPS", |r| {
-            r.dist = Distribution::Sample {
-                digest: StateRoot::genesis().0.to_string(),
-                n: 1000,
-            }
-        }),
     ];
     for (i, (name, mutate)) in good.iter().enumerate() {
         let mut rec = february();
@@ -840,6 +844,11 @@ fn malformed_records_are_rejected_before_anything_is_written() {
         register(&mut w, occ(100 + i as u8), World::Sim, &rec, at(0))
             .unwrap_or_else(|e| panic!("{name}: {e:?}"));
     }
+    // A sample forecast registers once its values are stored in the ledger's CAS.
+    let mut rec = february();
+    rec.dist = store_sample(&w, &[dec("9500"), dec("10000"), dec("10750")]).unwrap();
+    register(&mut w, occ(110), World::Sim, &rec, at(0))
+        .unwrap_or_else(|e| panic!("sample under CRPS: {e:?}"));
     step(
         "malformed_records_are_rejected_before_anything_is_written",
         t,

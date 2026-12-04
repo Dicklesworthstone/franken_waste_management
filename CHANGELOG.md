@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), the full WP-05 national landfill twin compiler in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, contradiction work queue BD-044/`GATE-TWIN-06`, MI EGLE & NC DEQ holdout adapters BD-140a, Top-100 prospective forecast-tape registration in `fwaste-ledger` BD-045/`GATE-TWIN-03`, F3 regional scarcity ranking + `KA-WST-87` + `KILL-TWIN-CAP` BD-047/`GATE-TWIN-01`, and 9 live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009), the K.5 KA-to-module matrix held to `registries/ka.toml` (BD-025), one ADR-VER-04 log schema in the verifier and the e2e step runner (BD-023), `fwaste-verify plan check` (BD-008), sealed truth and FWASTE-REF-119 (BD-020), mandate expiry read at the real clock (BD-033) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), the full WP-05 national landfill twin compiler in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, contradiction work queue BD-044/`GATE-TWIN-06`, MI EGLE & NC DEQ holdout adapters BD-140a, Top-100 prospective forecast-tape registration in `fwaste-ledger` BD-045/`GATE-TWIN-03`, F3 regional scarcity ranking + `KA-WST-87` + `KILL-TWIN-CAP` BD-047/`GATE-TWIN-01`, and 9 live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009), the K.5 KA-to-module matrix held to `registries/ka.toml` (BD-025), one ADR-VER-04 log schema in the verifier and the e2e step runner (BD-023), `fwaste-verify plan check` (BD-008), sealed truth and FWASTE-REF-119 (BD-020), mandate expiry read at the real clock (BD-033), sample forecasts stored, scored from the CAS and monitored (BD-016) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,65 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### Sample forecasts: stored before they register, scored from the CAS, and monitored (BD-016, in progress)
+
+ADR-FCST-01 lets a forecast register its distribution as quantiles or as a sample digest. Until now a sample
+forecast registered with a digest alone, and nothing ever read its values. Its score was `NotComputable`, and a
+monitor left the pair out. That left two ways for a model to escape the register-before-resolve rule:
+- the forecaster could register a digest and never produce the values, or produce them only when the outcome
+  favoured the forecast;
+- a model that registered samples was never monitored, so it could never breach and be demoted (ADR-FCST-03).
+
+**Delivered capability** ([`forecast_registry.rs`](crates/fwaste-ledger/src/forecast_registry.rs),
+[`forecast_score.rs`](crates/fwaste-ledger/src/forecast_score.rs),
+[`forecast_score` tests](crates/fwaste-ledger/tests/forecast_score.rs))
+- **Stored before it registers.**
+  - `store_sample` writes a sample's values to the ledger's CAS, in draw order, as a canonical JSON array of
+    decimals under the kind `forecast_sample`, and returns the distribution to register.
+  - Registration reads the sample back, re-hashes it and counts it. A sample that is missing, altered or not the
+    registered size is refused (exit 2) and pointed at `store_sample`.
+- **Scored exactly.**
+  - The CRPS of the sample's empirical distribution is `(1/n) Σ|x_i − y| − (1/(2n²)) Σ_i Σ_j |x_i − x_j|`. It is
+    computed exactly, in n log n over the sorted values, and written to 18 places.
+  - `score_in` reads the values from the ledger's CAS, and `score_sample` takes them. Either way, values that do not
+    hash to the registered digest are FWASTE-REF-530.
+  - `known_at`, and so `fwaste forecast show`, now carries a real score for every resolved sample forecast.
+- **Monitored.**
+  - `Monitor::evaluate_in` scores sample pairs from the CAS.
+  - `Monitor::evaluate`, which has no ledger, now refuses a pair it cannot score rather than leaving it out.
+  - A missing, altered or expired sample fails the evaluation, and is never skipped.
+- **Tested.**
+  - Hand values (one draw, two, four in two orders, and a three-draw case).
+  - 512 generated samples against an independent oracle, the exact integral of `(F_n(t) − 1{t ≥ y})²`.
+  - Reordered, shortened or changed values are refused with REF-530.
+  - In a real ledger: a sample that was never stored, and one registered with the wrong size, are refused; three
+    months of model and baseline samples are scored and breach the monitor (mean excess 5800/3); then altering a
+    stored sample makes `read_sample`, `known_at` and `evaluate_in` all refuse with REF-530.
+  - The registry test's sample case now stores its sample first, and an unstored sample joins its malformed-record
+    cases.
+- **Verified** (self-run on the rch fleet; not independently verified): `cargo test -p fwaste-ledger` passes, 54
+  tests, among them the three new ones and the updated registry test (vmi1264463). The workspace runs 392 passed,
+  0 failed, 1 ignored (ovh-a). Seven planted bugs, one per remote run and each reverted byte for byte, each fail a
+  test:
+  - the pairwise weight off by one;
+  - the spread term dropped;
+  - the values never compared with the registered digest;
+  - registration not checking the sample is stored;
+  - the stored sample's size not checked;
+  - `known_at` scoring without the ledger;
+  - the ledger-less monitor leaving sample pairs out, as before.
+
+  Clippy `-D warnings` is clean (hz2). Its first run failed on a worker fault (ovh-a lost a build-script file in
+  its target directory), not on a lint, and was re-run.
+
+**Does not claim.**
+- `fwaste forecast monitor` still calls `Monitor::evaluate`. A model that registers samples now gets a refusal
+  there instead of a silent omission, until the verb calls `evaluate_in`. That verb's file is another agent's
+  uncommitted work in progress, so it was left alone.
+- Not built here: the widened interval on a breach, censored outcomes, or sample upload through the CLI.
+- An infinite log score, from a categorical model that gave the outcome probability 0, is still left out of a
+  monitor's pairs. That excuses the model's worst miss; how such a pair should count is still undecided.
 
 ### Mandate expiry is read at the real clock, not at `--as-of` (BD-033, in progress)
 
