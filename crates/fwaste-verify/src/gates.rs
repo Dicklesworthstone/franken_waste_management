@@ -55,25 +55,14 @@ pub const BODY_FIELDS: [&str; 14] = [
     "runner",
     "toolchain",
 ];
-/// Gate classes (plan §51: exit, cap, review, monitor).
-pub const CLASSES: [&str; 4] = ["exit", "cap", "review", "monitor"];
-/// Evidence rungs (ADR-VER-01).
-pub const RUNGS: [&str; 7] = ["KA", "OR", "SC", "FI", "ST", "PF", "AS"];
+/// Gate classes, evidence rungs and the gate id rule are the plan parser's, defined once ([`crate::plan`]).
+pub use crate::plan::{CLASSES, RUNGS, is_gate_id};
 
 /// The bytes a runner signs for `body`.
 pub fn signing_message(body: &Value) -> Result<Vec<u8>, String> {
     let mut m = DOMAIN.to_vec();
     m.extend(to_canonical_bytes(body).map_err(|e| format!("{e:?}"))?);
     Ok(m)
-}
-
-/// `GATE-` and upper-case letters, digits and hyphens.
-pub fn is_gate_id(s: &str) -> bool {
-    s.strip_prefix("GATE-").is_some_and(|r| {
-        !r.is_empty()
-            && r.bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
-    })
 }
 
 /// A git commit id: 40 (SHA-1) or 64 (SHA-256) lowercase hex digits.

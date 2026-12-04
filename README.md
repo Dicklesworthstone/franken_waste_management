@@ -57,7 +57,9 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   to it, so a runner record that mislabels a gate's class, rung or milestone is refused (REF-536).
 >   `fwaste-verify gates --milestone M0 [--records <dir> --trust <file>]` lists a milestone's gates and, with
 >   records, which exit gates have one that counts; `fwaste gate status` is the same view on the agent surface.
->   Every gate, refusal code, KA row and bead the plan names is defined in its registry. `fwaste-gaterun`
+>   `fwaste-verify plan check [--plan <file>]` checks the plan offline: §51 equals the compiled register, every row
+>   that blocks a milestone is an `exit` gate due by it, and every gate, refusal code, KA row and bead the plan
+>   names is defined (exit 8 with FWASTE-REF-541 or 540, naming each finding). `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.

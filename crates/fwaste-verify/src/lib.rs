@@ -50,6 +50,7 @@ pub mod beads;
 pub mod census;
 pub mod e2e;
 pub mod gates;
+pub mod plan;
 
 pub const MANIFEST: &str = "MANIFEST.sha256";
 pub const JOURNAL: &str = "journal.jsonl";
@@ -755,7 +756,8 @@ pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwas
                          [--as-of <t>] | fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> \
                          [--as-of <t>] | fwaste-verify beads audit <issues.jsonl> [--root <dir>] \
                          [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify gates [--milestone <m>] \
-                         [--records <dir> --trust <file>] [--as-of <t>]";
+                         [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify plan check \
+                         [--plan <file>] [--as-of <t>]";
 
 /// `<path>` then `--flag value` pairs, each flag from `allowed` and at most once.
 fn parse_args<'a>(
@@ -791,6 +793,11 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         && v == "gates"
     {
         return gates_cli(rest);
+    }
+    if let Some((v, rest)) = args.split_first()
+        && v == "plan"
+    {
+        return plan_cli(rest);
     }
     let (verb, rest) = match args.split_first() {
         Some((v, rest)) if v == "bundle" => (VERB, rest),
@@ -941,6 +948,88 @@ fn gates_cli(args: &[String]) -> (Envelope, i32) {
         trust.as_ref().map(|(d, t)| (*d, t)),
     );
     envelope_with(verb, outcome.as_ref().cloned(), &as_of)
+}
+
+/// `fwaste-verify plan check [--plan <file>] [--as-of <t>]` (BD-008; §60.3, GATE-REG-01): the plan's own registries,
+/// offline ([`plan::check`]). Exit 0 with what it read; otherwise 8 with FWASTE-REF-541 for the findings, and
+/// FWASTE-REF-540 for a gate row without a class or one that blocks a milestone it cannot, each naming every finding.
+fn plan_cli(args: &[String]) -> (Envelope, i32) {
+    let verb = plan::PLAN_VERB;
+    let usage = |why: String| envelope_with(verb, Err(&VerifyError::Usage(why)), &utc_now());
+    let rest = match args.split_first() {
+        Some((sub, rest)) if sub == "check" => rest,
+        Some((sub, _)) => return usage(format!("plan takes `check`, not {sub:?}; {USAGE}")),
+        None => return usage(format!("plan takes `check`; {USAGE}")),
+    };
+    let mut flags = BTreeMap::new();
+    for pair in rest.chunks(2) {
+        let [flag, value] = pair else {
+            return usage(format!("{} takes a value; {USAGE}", pair[0]));
+        };
+        if !["--plan", "--as-of"].contains(&flag.as_str()) {
+            return usage(format!("unknown flag {flag}; {USAGE}"));
+        }
+        if flags.insert(flag.as_str(), value.as_str()).is_some() {
+            return usage(format!("{flag} given twice"));
+        }
+    }
+    let as_of = match flags.get("--as-of") {
+        Some(t) => match fwaste_wire::envelope::check_as_of(t) {
+            Ok(()) => t.to_string(),
+            Err(e) => return usage(format!("--as-of: {e:?}")),
+        },
+        None => utc_now(),
+    };
+    let path = flags.get("--plan").copied().unwrap_or(plan::PLAN_FILE);
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            return usage(format!(
+                "--plan {path}: {e} (run from the repository root, or name the plan)"
+            ));
+        }
+    };
+    let report = plan::check(&text);
+    if report.findings.is_empty() {
+        return envelope_with(verb, Ok(report.to_json()), &as_of);
+    }
+    let named = |class: bool| -> Vec<String> {
+        report
+            .findings
+            .iter()
+            .filter(|f| matches!(f.arm, "gate-class" | "milestone") == class)
+            .map(|f| format!("{}: {}", f.arm, f.detail))
+            .collect()
+    };
+    let (classless, other) = (named(true), named(false));
+    let mut refusals = Vec::new();
+    if !other.is_empty() {
+        refusals.push(refusal(
+            RefCode::Ref541,
+            format!(
+                "the plan's registries are inconsistent: {} finding(s) (GATE-REG-01)",
+                other.len()
+            ),
+            other,
+        ));
+    }
+    if !classless.is_empty() {
+        refusals.push(refusal(
+            RefCode::Ref540,
+            format!(
+                "{} gate row(s) without a class, or blocking a milestone they cannot (§55.3)",
+                classless.len()
+            ),
+            classless,
+        ));
+    }
+    let first = refusals.remove(0);
+    let (mut env, code) = envelope_with(verb, Err(&VerifyError::Refused(first)), &as_of);
+    for r in &refusals {
+        env.refusals.push(r.to_wire());
+        env.next_actions.push(r.next());
+    }
+    (env, code)
 }
 
 /// The current instant as `YYYY-MM-DDTHH:MM:SSZ`.

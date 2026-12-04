@@ -8,6 +8,7 @@
 //!   cites a gate record or its bootstrap bundle, and the evidence checks (ADR-VER-05; GATE-VERIFY-02).
 //! - `fwaste-verify gates [--milestone <m>] [--records <dir> --trust <file>]`: the gate register, and which rows have
 //!   a record that counts (BD-008).
+//! - `fwaste-verify plan check [--plan <file>]`: the plan's own registries, offline (GATE-REG-01; BD-008).
 
 use std::io::Write;
 

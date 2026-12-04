@@ -106,6 +106,8 @@ pub enum RefCode {
     Ref538,
     /// A commit's planned digest differs from the current one; here, an `ExpectedState` that is no longer the ledger head.
     Ref539,
+    /// A milestone's exit depends on a gate scheduled after the milestone, or a gate has no class (§60.3; BD-008).
+    Ref540,
     /// A plan registry that is inconsistent: here, the KA register (an undefined or stale reference, a broken rule,
     /// an unlocked part; §60.3, BD-024).
     Ref541,
@@ -134,7 +136,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 56] = [
+    pub const ALL: [RefCode; 57] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -179,6 +181,7 @@ impl RefCode {
         RefCode::Ref537,
         RefCode::Ref538,
         RefCode::Ref539,
+        RefCode::Ref540,
         RefCode::Ref541,
         RefCode::Ref201,
         RefCode::Ref210,
@@ -252,6 +255,7 @@ impl RefCode {
             RefCode::Ref537 => 537,
             RefCode::Ref538 => 538,
             RefCode::Ref539 => 539,
+            RefCode::Ref540 => 540,
             RefCode::Ref541 => 541,
             RefCode::Ref201 => 201,
             RefCode::Ref210 => 210,
@@ -318,6 +322,7 @@ impl RefCode {
             RefCode::Ref537 => "FWASTE-REF-537",
             RefCode::Ref538 => "FWASTE-REF-538",
             RefCode::Ref539 => "FWASTE-REF-539",
+            RefCode::Ref540 => "FWASTE-REF-540",
             RefCode::Ref541 => "FWASTE-REF-541",
             RefCode::Ref201 => "FWASTE-REF-201",
             RefCode::Ref210 => "FWASTE-REF-210",
@@ -398,6 +403,7 @@ impl RefCode {
             | RefCode::Ref537
             // The KA register's codes (BD-024).
             | RefCode::Ref538
+            | RefCode::Ref540
             | RefCode::Ref541
             // The claim codes (BD-013).
             | RefCode::Ref201

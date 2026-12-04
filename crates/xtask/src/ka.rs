@@ -30,6 +30,8 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+pub use fwaste_verify::plan::{Bullet, appendix_k, ids_in, is_ka_id};
+
 pub const REGISTER: &str = "registries/ka.toml";
 pub const LOCK: &str = "registries/ka.lock";
 /// The digest kind of a locked part.
@@ -121,17 +123,6 @@ fn inconsistent(cause: impl Into<String>) -> Refusal {
 
 fn collapsed(s: &str) -> bool {
     !s.is_empty() && s.split_whitespace().collect::<Vec<_>>().join(" ") == s
-}
-
-/// `KA-WST-` and two digits, optionally one lowercase letter (KA-WST-61b).
-pub fn is_ka_id(id: &str) -> bool {
-    let Some(rest) = id.strip_prefix("KA-WST-") else {
-        return false;
-    };
-    let b = rest.as_bytes();
-    (b.len() == 2 || (b.len() == 3 && b[2].is_ascii_lowercase()))
-        && b[0].is_ascii_digit()
-        && b[1].is_ascii_digit()
 }
 
 fn is_key(k: &str) -> bool {
@@ -417,134 +408,6 @@ impl Register {
             ))),
         }
     }
-}
-
-/// One Appendix K bullet that names KA rows: its bold heading, its text (the bullet with `- ` removed and whitespace
-/// collapsed), the rows it names, and its revision (`rev N`), if any.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Bullet {
-    pub heading: String,
-    pub text: String,
-    pub ids: Vec<String>,
-    pub revision: Option<u32>,
-}
-
-impl Bullet {
-    /// A row's own bullet: the heading is exactly its id.
-    pub fn is_row(&self) -> bool {
-        is_ka_id(&self.heading)
-    }
-
-    /// A scope note (`KA-WST-25 scope`).
-    pub fn is_scope(&self) -> bool {
-        self.revision.is_none() && self.heading.ends_with(" scope")
-    }
-}
-
-fn revision_of(heading: &str) -> Option<(usize, usize, u32)> {
-    let at = heading.find("rev ")?;
-    let digits: String = heading[at + 4..]
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    let n = digits.parse().ok()?;
-    Some((at, at + 4 + digits.len(), n))
-}
-
-/// The KA ids a heading names: `KA-WST-NN` and, after the first, bare `NN`, `NNx` and `NN–MM` ranges.
-pub fn ids_in(heading: &str) -> Vec<String> {
-    let h = match revision_of(heading) {
-        Some((a, b, _)) => format!("{}{}", &heading[..a], &heading[b..]),
-        None => heading.to_string(),
-    };
-    let Some(start) = h.find("KA-WST-") else {
-        return Vec::new();
-    };
-    let c: Vec<char> = h[start..].chars().collect();
-    let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
-    let two = |i: usize| -> u32 {
-        c[i].to_digit(10).unwrap_or(0) * 10 + c[i + 1].to_digit(10).unwrap_or(0)
-    };
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < c.len() {
-        if !(digit(i) && digit(i + 1) && !digit(i + 2) && (i == 0 || !digit(i - 1))) {
-            i += 1;
-            continue;
-        }
-        let lo = two(i);
-        i += 2;
-        if c.get(i) == Some(&'–') && digit(i + 1) && digit(i + 2) && !digit(i + 3) {
-            let hi = two(i + 1);
-            out.extend((lo..=hi).map(|n| format!("KA-WST-{n:02}")));
-            i += 3;
-            continue;
-        }
-        match c.get(i) {
-            Some(l)
-                if l.is_ascii_lowercase()
-                    && !c.get(i + 1).is_some_and(char::is_ascii_alphanumeric) =>
-            {
-                out.push(format!("KA-WST-{lo:02}{l}"));
-                i += 1;
-            }
-            _ => out.push(format!("KA-WST-{lo:02}")),
-        }
-    }
-    out
-}
-
-/// The bullets of Appendix K's known-answer sections (K.1 and K.2) whose headings name KA rows.
-pub fn appendix_k(plan: &str) -> Result<Vec<Bullet>, String> {
-    let lines: Vec<&str> = plan.lines().collect();
-    let k1 = lines
-        .iter()
-        .position(|l| l.starts_with("### K.1 "))
-        .ok_or("no `### K.1` heading")?;
-    let k3 = lines
-        .iter()
-        .position(|l| l.starts_with("### K.3 "))
-        .ok_or("no `### K.3` heading")?;
-    let mut raw: Vec<Vec<&str>> = Vec::new();
-    let mut open = false;
-    for l in &lines[k1..k3] {
-        if l.starts_with("- **") {
-            raw.push(vec![l]);
-            open = true;
-        } else if open && l.starts_with("  ") && !l.trim().is_empty() {
-            raw.last_mut().expect("open").push(l.trim());
-        } else {
-            open = false;
-        }
-    }
-    let mut out = Vec::new();
-    for b in raw {
-        let first = &b[0][2..];
-        let heading = first
-            .strip_prefix("**")
-            .and_then(|r| r.split_once("**"))
-            .map(|(h, _)| h.to_string())
-            .ok_or_else(|| format!("unterminated heading in {first:?}"))?;
-        let ids = ids_in(&heading);
-        if ids.is_empty() {
-            continue;
-        }
-        let mut words = vec![first];
-        words.extend(&b[1..]);
-        let text = words
-            .join(" ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let revision = revision_of(&heading).map(|(_, _, n)| n);
-        out.push(Bullet {
-            heading,
-            text,
-            ids,
-            revision,
-        });
-    }
-    Ok(out)
 }
 
 /// One K.5 assignment: a KA row (`KA-WST-NN`, no letter) to its module and milestone.
