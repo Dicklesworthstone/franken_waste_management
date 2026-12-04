@@ -67,6 +67,11 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   manifest. A `pass_self_verified` record never counts. Any closure without such evidence is refused with
 >   REF-537, which names each one and why. Every bead closed so far stands on its bootstrap bundle and awaits its
 >   `GateRecord`.
+> - **BD-023** (the e2e harness and log schema, GATE-VERIFY-03) is in progress. `python3 -I tests/e2e/harness.py step
+>   --gate … --bead … --step … [--expect N] [--timeout S] -- COMMAND…` runs one step in its own process group with a
+>   deadline and prints one ADR-VER-04 line. A step that fails prints its last envelope and each next action as a
+>   shell line, and exits 8. `fwaste_verify::e2e::check_steps` is the one log-schema check, used by `fwaste-gaterun
+>   e2e`; it accepts next actions as command strings or in the envelope's `{kind, argv}` form.
 > - **BD-024** (the known-answer register) is in progress. `registries/ka.toml` holds all 94 KA rows of Appendix K
 >   and their 121 revisions, each word for word: a correction is a new revision citing its ruling, and the old one
 >   stays. `registries/ka.lock` is append-only, and editing or removing a locked revision, fixture or note is refused

@@ -688,86 +688,8 @@ fn read_input(work: &Path, rel: &str) -> Result<Vec<u8>, String> {
     std::fs::read(&p).map_err(|e| e.to_string())
 }
 
-/// ADR-VER-04's check on an `e2e` log: the number of step lines logged under `run_id`.
-///
-/// A step line is a JSON object, alone on its line or embedded in it, with a `run_id` or a `step`. Every one must
-/// carry this run's id (a step under another id is a stale or borrowed log) and be well formed: a non-empty `step`
-/// and `command`, an integer `exit_code`, an `envelope_digest` of the form `sha256:<64 hex>`, a non-negative
-/// integer `duration_ms`, and `refusal_codes` and `next_actions` as arrays of strings. At least one step must be
-/// logged. A step's own exit code may be non-zero: a step that expects a refusal exits 4.
-pub fn check_steps(log: &str, run_id: &str) -> Result<usize, String> {
-    let mut n = 0;
-    for (i, line) in log.lines().enumerate() {
-        let (Some(a), Some(b)) = (line.find('{'), line.rfind('}')) else {
-            continue;
-        };
-        if b < a {
-            continue;
-        }
-        let Ok(Value::Object(o)) = serde_json::from_str::<Value>(&line[a..=b]) else {
-            continue;
-        };
-        if !o.contains_key("run_id") && !o.contains_key("step") {
-            continue;
-        }
-        let at = i + 1;
-        if o.get("run_id").and_then(Value::as_str) != Some(run_id) {
-            return Err(format!(
-                "log line {at} is a step under run id {}, not this run's {run_id}",
-                o.get("run_id")
-                    .map_or_else(|| "(none)".into(), Value::to_string)
-            ));
-        }
-        let text = |k: &str| {
-            o.get(k)
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty())
-        };
-        let strings = |k: &str| {
-            o.get(k)
-                .and_then(Value::as_array)
-                .is_some_and(|a| a.iter().all(Value::is_string))
-        };
-        let digest_ok = o
-            .get("envelope_digest")
-            .and_then(Value::as_str)
-            .and_then(|d| d.strip_prefix("sha256:"))
-            .is_some_and(|h| {
-                h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-            });
-        let bad: Vec<&str> = [
-            ("step", text("step")),
-            ("command", text("command")),
-            ("exit_code", o.get("exit_code").is_some_and(|v| v.is_i64())),
-            ("envelope_digest", digest_ok),
-            (
-                "duration_ms",
-                o.get("duration_ms").is_some_and(Value::is_u64),
-            ),
-            ("refusal_codes", strings("refusal_codes")),
-            ("next_actions", strings("next_actions")),
-        ]
-        .into_iter()
-        .filter(|(_, ok)| !ok)
-        .map(|(k, _)| k)
-        .collect();
-        if !bad.is_empty() {
-            return Err(format!(
-                "log line {at} (step {}) lacks a well-formed {}",
-                o.get("step")
-                    .map_or_else(|| "(none)".into(), Value::to_string),
-                bad.join(", ")
-            ));
-        }
-        n += 1;
-    }
-    if n == 0 {
-        return Err(format!(
-            "no ADR-VER-04 step was logged under run id {run_id}"
-        ));
-    }
-    Ok(n)
-}
+/// ADR-VER-04's log schema lives in the verifier, one definition for the runner and every reader of a log.
+pub use fwaste_verify::e2e::{check_steps, next_action_ok};
 
 /// Run `cmd` in `dir` with `preamble` and then its stdout and stderr written to `log`, killing it at its timeout.
 /// An `e2e` script gets `run_id` in `FWASTE_E2E_RUN_ID`. The command's result.

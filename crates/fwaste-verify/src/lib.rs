@@ -48,6 +48,7 @@ use std::path::Path;
 
 pub mod beads;
 pub mod census;
+pub mod e2e;
 pub mod gates;
 
 pub const MANIFEST: &str = "MANIFEST.sha256";

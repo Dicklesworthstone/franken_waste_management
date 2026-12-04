@@ -885,6 +885,39 @@ fn an_e2e_script_passes_only_with_well_formed_steps_under_its_own_run_id() {
         "exit status 3",
         "a failing script's own exit comes first"
     );
+    // Next actions in the envelope's own form, as steps that relay an FMT-ENV-1 envelope log them, count; a
+    // malformed one does not.
+    let with = |next: Value| {
+        let mut v: Value =
+            serde_json::from_str(log.lines().find(|l| l.contains("ADR-VER-04")).unwrap()).unwrap();
+        v["next_actions"] = next;
+        check_steps(&format!("{v}\n"), run_id)
+    };
+    assert_eq!(
+        with(json!([
+            {"kind": "cmd", "argv": ["fwaste", "gate", "status"]},
+            {"kind": "human", "argv": [], "why": "ask the owner"},
+            "fwaste-verify beads audit",
+        ])),
+        Ok(1)
+    );
+    for bad in [
+        json!([{"kind": "cmd", "argv": []}]),
+        json!([{"kind": "magic", "argv": ["x"]}]),
+        json!([{"kind": "cmd", "argv": ["x", 1]}]),
+        json!([{"kind": "cmd", "argv": ["x"], "extra": true}]),
+        json!([{"kind": "cmd", "argv": ["x"], "why": 7}]),
+        json!([{"argv": ["x"]}]),
+        json!([""]),
+        json!([1]),
+        json!("fwaste"),
+    ] {
+        let r = with(bad.clone());
+        assert!(
+            r.as_ref().is_err_and(|e| e.contains("next_actions")),
+            "{bad}: {r:?}"
+        );
+    }
     // A step line embedded in a test harness's output still counts.
     let line = log.lines().find(|l| l.contains("ADR-VER-04")).unwrap();
     assert_eq!(

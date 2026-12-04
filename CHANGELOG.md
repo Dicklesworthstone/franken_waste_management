@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), and the WP-05 twin compile spine in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, and live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009), the K.5 KA-to-module matrix held to `registries/ka.toml` (BD-025) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), and the WP-05 twin compile spine in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, and live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009), the K.5 KA-to-module matrix held to `registries/ka.toml` (BD-025), one ADR-VER-04 log schema in the verifier and the e2e step runner (BD-023) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,51 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### The e2e step runner and one log schema: `tests/e2e/harness.py`, `fwaste_verify::e2e` (BD-023, GATE-VERIFY-03, in progress)
+
+ADR-VER-04 has every end-to-end step log one JSON line. A failing step must print its last envelope and the
+refusal's next action, so the failure explains itself. Two gaps stood between that and GATE-VERIFY-03. First, the
+schema check lived only inside the gate runner, and it took next actions only as strings. Ten test files log them in
+the envelope's own `{kind, argv}` form, and five e2e scripts relay those lines (BD-018's, BD-031's, BD-032's,
+BD-033's and BD-084a's); BD-030's bootstrap log uses the same form. `fwaste-gaterun e2e` would have refused any of
+those logs with a step that has a next action. Second, no script had a step runner: each one re-implemented its
+logging, and a failure printed a log tail rather than an envelope and a next action.
+
+**Delivered capability** ([`e2e.rs`](crates/fwaste-verify/src/e2e.rs), [`harness.py`](tests/e2e/harness.py),
+[`e2e_harness.rs`](crates/fwaste-cli/tests/e2e_harness.rs), [`bd-023.sh`](tests/e2e/gate-verify-03/bd-023.sh))
+- **One log schema, in the verifier**: `fwaste_verify::e2e::check_steps` is the ADR-VER-04 check, which
+  `fwaste-gaterun e2e` now uses. A next action is a non-empty command string, or the envelope's form: `kind` `cmd`
+  with a non-empty `argv` of strings, or `kind` `human`, with an optional `why`. An unknown kind, an empty `cmd`, a
+  non-string argument, an extra key or a bare number is refused (nine planted cases).
+- **`python3 -I tests/e2e/harness.py step --gate … --bead … --step … [--expect N] [--timeout S] -- COMMAND…`**
+  (standard library only). It runs the command once, in its own process group with a deadline. At the deadline it
+  signals that group alone, and the step's exit is 124. It prints one ADR-VER-04 line: the run id, the step, the
+  command, the exit, the SHA-256 of the command's stdout, the duration, and the envelope's refusal codes and next
+  actions. A step passes on its expected exit, so a step that expects a refusal (`--expect 2`, say) passes on it.
+  Otherwise it prints the failure, the last envelope exactly as the command printed it, and each next action (a
+  `cmd` one as a shell line), and exits 8.
+- **Tested against the real `fwaste` binary**:
+  - A passing step's digest equals the envelope's own bytes.
+  - A planted typo (`fwaste gate stats`) fails its step. It prints the envelope its digest names and "did you mean"
+    `fwaste gate status`, and every printed next action then runs and exits 0.
+  - A later-milestone verb is an expected refusal that logs FWASTE-REF-535.
+  - `sleep 30` with a 1 s deadline is killed and reported.
+  - A missing run id or command is a usage error.
+  - Every logged line passes `check_steps`.
+- **Verified** (self-run on the rch fleet; not independently verified): the `e2e_harness` tests pass (5) and the
+  `gaterun` tests pass; the workspace runs 379 passed, 0 failed, 1 ignored, with clippy `-D warnings` clean. Five
+  planted bugs, one per remote run and each reverted byte for byte, each fail a test: a `cmd` next action with an
+  empty `argv` accepted, unknown keys in a next action accepted, the harness never killing a step past its deadline,
+  a digest that is not the envelope's, and `--expect` ignored. `bash tests/e2e/gate-verify-03/bd-023.sh` passed,
+  with four steps logged under one run id: the verb list (exit 0), the planted typo (exit 2, three next actions),
+  the deadline (exit 124) and the expected refusal (exit 2, FWASTE-REF-535). Earlier attempts ended on rch fleet
+  refusals: a worker whose rustc is older than the lockfile needs, and a source sync failure.
+
+**Does not claim.** That every existing e2e script now uses the step runner: the scripts that wrap `cargo test`
+still relay their tests' lines, and those lines now pass the shared schema. Scripts adopt the runner as they gain
+CLI steps. Logs are not yet stored as CAS artifacts beside the receipts: that is the runner's record (BD-028) and the
+CAS import (BD-015).
 
 ### The KA-to-module matrix, held to Appendix K.5, and the GATE-SCOPE-02 script (BD-025, in progress)
 

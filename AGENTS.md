@@ -77,6 +77,9 @@ cargo test --workspace -j 1
 
 - **Where scripts live.** E2E scripts live in `tests/e2e/<gate>/` and run under `fwaste-gaterun e2e` once BD-028
   lands.
+- **The step runner.** `python3 -I tests/e2e/harness.py step --gate GATE-… --bead BD-… --step NAME [--expect N]
+  [--timeout SECS] -- COMMAND…` runs one step and prints its ADR-VER-04 line. A step that expects a refusal passes
+  `--expect` with the refusal's exit code. `fwaste_verify::e2e::check_steps` is the schema check every log must pass.
 - **The ADR-VER-04 log.** Each step emits one JSON line:
 
   ```json
