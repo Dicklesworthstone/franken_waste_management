@@ -64,3 +64,6 @@ flamegraph.svg
 .env.*
 *.pem
 *.key
+# Exception: a timestamp authority's public root certificate is evidence, not a secret. Without it a clone cannot
+# re-run the RFC 3161 verification its bundle records.
+!evidence/bootstrap/*/timestamps/*-cacert.pem
