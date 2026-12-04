@@ -1,0 +1,76 @@
+# The native and unsafe boundaries of each admitted closure (BD-009; ADR-SUB-07, GATE-SUB-SAFE-01; plan §45.2).
+# Checked by `cargo xtask check-safety-policy`:
+# - every package a closure's resolved graph builds natively (it declares `links`, or its resolved build
+#   dependencies include cc, cmake, pkg-config or bindgen) has a `native` row for that closure;
+# - every Consume substrate (a `class = "runtime"` dependency in registries/scope.toml admitted for the closure)
+#   has an `unsafe` row: its permitted low-level modules are its unsafe boundary;
+# - a row for a package the closure no longer resolves as such is stale;
+# - every row names its reviewer and review date (YYYY-MM-DD). A person reviews a boundary; the check only refuses
+#   an unreviewed one. Rows below were inventoried from `cargo metadata` and a source read of the locked versions;
+#   none is reviewed yet.
+#
+# Fields: package, closure (main | ingest | mcp | oracle), kind (native | unsafe), detail, reviewer, reviewed.
+
+[[boundary]]
+package = "asupersync"
+closure = "main"
+kind = "unsafe"
+detail = "=0.7.0, owned by fwaste-runtime alone. The crate root sets #![deny(unsafe_code)]; 31 source files opt out with #[allow(unsafe_code)] (the reactor, process, net and config modules among them), and 27 hold unsafe fns, impls or blocks (source read of the locked 0.7.0)."
+reviewer = ""
+reviewed = ""
+
+[[boundary]]
+package = "wasm-bindgen-shared"
+closure = "main"
+kind = "native"
+detail = "0.2.130 declares links = \"wasm_bindgen\". It is reached only through wasm32 target dependencies; no FrankenWaste binary is built for wasm32."
+reviewer = ""
+reviewed = ""
+
+[[boundary]]
+package = "fsqlite"
+closure = "ingest"
+kind = "unsafe"
+detail = "=0.5.1, used by fwaste-mirror and fwaste-ingest. No crate-level unsafe lint; unsafe fns, impls or blocks sit in fsqlite-vfs (9 source files), fsqlite-core (1) and fsqlite-mvcc (1). It carries asupersync 0.6.2, whose root denies unsafe_code with 31 opted-out files (source read of the locked versions)."
+reviewer = ""
+reviewed = ""
+
+[[boundary]]
+package = "blake3"
+closure = "ingest"
+kind = "native"
+detail = "1.8.9: its build script assembles the x86-64 SIMD kernels (SSE2, SSE4.1, AVX2, and AVX-512 where the C compiler supports it) and, on aarch64, compiles NEON C intrinsics with cc, unless the pure feature is set."
+reviewer = ""
+reviewed = ""
+
+[[boundary]]
+package = "psm"
+closure = "ingest"
+kind = "native"
+detail = "0.1.32: its build script assembles the per-architecture stack-switching routines with cc. Reached through stacker."
+reviewer = ""
+reviewed = ""
+
+[[boundary]]
+package = "stacker"
+closure = "ingest"
+kind = "native"
+detail = "0.1.25: its build script compiles C (src/arch/windows.c) with cc for Windows targets only; on other targets it compiles nothing. It depends on psm."
+reviewer = ""
+reviewed = ""
+
+[[boundary]]
+package = "iana-time-zone-haiku"
+closure = "ingest"
+kind = "native"
+detail = "0.1.2: its build script compiles C++ (src/implementation.cc) with cc. It is reached only on Haiku targets; no FrankenWaste binary targets Haiku."
+reviewer = ""
+reviewed = ""
+
+[[boundary]]
+package = "wasm-bindgen-shared"
+closure = "ingest"
+kind = "native"
+detail = "0.2.130 declares links = \"wasm_bindgen\". It is reached only through wasm32 target dependencies; no FrankenWaste binary is built for wasm32."
+reviewer = ""
+reviewed = ""

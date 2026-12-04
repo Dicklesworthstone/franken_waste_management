@@ -12,6 +12,8 @@ use xtask::allowlist::{self, Milestone};
 const USAGE: &str = "usage: cargo xtask check-allowlist [--root DIR] [--milestone M] [--exposed-verbs FILE]
        cargo xtask check-agents-md [--root DIR] [--list] [--checkout DIR] [--timeout-secs N]
        cargo xtask check-envelopes PATH...
+       cargo xtask check-safety-policy [--root DIR]
+       cargo xtask check-stack-lock [--root DIR]
        cargo xtask check-stack-use [--root DIR]
 
   check-allowlist   refuse a crate, closure, dependency or verb not allowed at the current milestone
@@ -34,6 +36,20 @@ const USAGE: &str = "usage: cargo xtask check-allowlist [--root DIR] [--mileston
                     basis, evidence class and knowledge state (BD-013). Prints one JSON report on stdout. Finding no
                     envelope at all is missing input, never a pass.
 
+  check-safety-policy  ADR-SUB-07 (GATE-SUB-SAFE-01): every crate of each admitted closure inherits
+                    unsafe_code = \"forbid\"; no .github/workflows file exists; every natively built package
+                    and each Consume substrate's unsafe boundary has a row in registries/boundaries.toml,
+                    and every row names its reviewer (BD-009). Prints one JSON report on stdout; exit 0 only
+                    when there is no finding.
+    --root DIR          repository root (default: nearest ancestor holding registries/scope.toml)
+
+  check-stack-lock  ADR-SUB-06 (GATE-SUB-QUAL-01's structural arm): each admitted Consume pin has a row in
+                    franken-stack.lock whose version, Cargo.lock checksum, published commit, features,
+                    consumer command and expiry match what the build consumes (BD-009). Qualification needs a
+                    gate-runner record, which this check cannot see: it reports `unproven` and exits 3 until
+                    then. Prints one JSON report on stdout.
+    --root DIR          repository root (default: nearest ancestor holding registries/scope.toml)
+
   check-stack-use   ADR-SUB-03 (GATE-SUB-ADMIT-01): is asupersync admitted? Checks one package id per closure at
                     the pinned version with fwaste-runtime its only user, and a non-test call site a product
                     binary reaches; the four conditions that need recorded runs are reported unproven (BD-017).
@@ -48,6 +64,8 @@ fn main() -> ExitCode {
         Some("check-allowlist") => check_allowlist(&args[1..]),
         Some("check-agents-md") => check_agents_md(&args[1..]),
         Some("check-envelopes") => check_envelopes(&args[1..]),
+        Some("check-safety-policy") => check_safety_policy(&args[1..]),
+        Some("check-stack-lock") => check_stack_lock(&args[1..]),
         Some("check-stack-use") => check_stack_use(&args[1..]),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
@@ -60,6 +78,70 @@ fn main() -> ExitCode {
 fn usage(msg: &str) -> ExitCode {
     eprintln!("xtask: {msg}\n\n{USAGE}");
     ExitCode::from(2)
+}
+
+fn check_safety_policy(args: &[String]) -> ExitCode {
+    let root = match args {
+        [] => std::env::current_dir()
+            .ok()
+            .and_then(|d| allowlist::find_root(&d)),
+        [flag, dir] if flag == "--root" => Some(PathBuf::from(dir)),
+        _ => return usage("check-safety-policy takes only --root DIR"),
+    };
+    let Some(root) = root else {
+        eprintln!(
+            "xtask: check-safety-policy: no registries/scope.toml above the current directory"
+        );
+        return ExitCode::from(5);
+    };
+    match xtask::safety::check(&root) {
+        Ok(report) => {
+            println!(
+                "{}",
+                serde_json::to_string(&report).expect("the report serializes")
+            );
+            if report.pass {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(3)
+            }
+        }
+        Err(e) => {
+            eprintln!("xtask: check-safety-policy: {e}");
+            ExitCode::from(5)
+        }
+    }
+}
+
+fn check_stack_lock(args: &[String]) -> ExitCode {
+    let root = match args {
+        [] => std::env::current_dir()
+            .ok()
+            .and_then(|d| allowlist::find_root(&d)),
+        [flag, dir] if flag == "--root" => Some(PathBuf::from(dir)),
+        _ => return usage("check-stack-lock takes only --root DIR"),
+    };
+    let Some(root) = root else {
+        eprintln!("xtask: check-stack-lock: no registries/scope.toml above the current directory");
+        return ExitCode::from(5);
+    };
+    match xtask::stack_lock::check(&root) {
+        Ok(report) => {
+            println!(
+                "{}",
+                serde_json::to_string(&report).expect("the report serializes")
+            );
+            if report.qualified {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(3)
+            }
+        }
+        Err(e) => {
+            eprintln!("xtask: check-stack-lock: {e}");
+            ExitCode::from(5)
+        }
+    }
 }
 
 fn check_stack_use(args: &[String]) -> ExitCode {

@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), and the WP-05 twin compile spine in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, and live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), and the WP-05 twin compile spine in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, and live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,66 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### Safety policy and qualification matrix, executable: `xtask check-safety-policy` and `check-stack-lock` (BD-009, in progress)
+
+ADR-SUB-07 makes memory safety and release executable boundaries. Every FrankenWaste production crate forbids
+`unsafe`; the native and unsafe code underneath is inventoried per closure and reviewed; GitHub Actions is not used.
+GATE-SUB-SAFE-01, an M0 exit gate, fails on a planted `unsafe` block, an unadmitted native linked dependency or a
+workflow file, and wants the upstream unsafe boundary listed with its reviewer. Nothing checked any of that: the
+workspace lint was set, but no gate would have noticed a crate dropping it, a new C build in the closure, or a
+`.github/workflows` file.
+
+**Delivered capability** ([`safety.rs`](crates/xtask/src/safety.rs),
+[`boundaries.toml`](registries/boundaries.toml), [`safety_policy.rs`](crates/xtask/tests/safety_policy.rs))
+- **`cargo xtask check-safety-policy [--root DIR]`** prints one JSON report and exits 0 only with no finding (3
+  otherwise). It checks each closure `registries/scope.toml` admits by the milestone and has a manifest (`main` and
+  `ingest` at M0), with four kinds of finding:
+  - `forbid-unsafe`: a workspace without `[workspace.lints.rust] unsafe_code = "forbid"`, or a member crate that
+    does not inherit it or sets `[lints.rust]` itself. Cargo hands the lint to rustc as `-F unsafe_code`; the test
+    compiles a planted `unsafe` block, an `unsafe fn` and an `#[allow(unsafe_code)]` escape under that flag, and
+    each fails to compile.
+  - `no-workflows`: any file under `.github/workflows/`, nested ones included.
+  - `native-inventoried`: a package the closure's resolved graph builds natively (it declares `links`, or its
+    resolved build dependencies include `cc`, `cmake`, `pkg-config` or `bindgen`) without a `native` row, a Consume
+    substrate (`asupersync` in `main`, `fsqlite` in `ingest`) without an `unsafe` row, or a stale row.
+  - `boundary-reviewed`: a row without its reviewer and review date.
+- **The inventory**, `registries/boundaries.toml`, has 8 rows, from `cargo metadata` and a source read of the locked
+  versions. In `main`: `asupersync` 0.7.0 (its root denies `unsafe_code`; 31 files opt out) and
+  `wasm-bindgen-shared` (`links`, reached only on wasm32). In `ingest`: `fsqlite` 0.5.1 (unsafe in `fsqlite-vfs`,
+  `-core` and `-mvcc`, carrying `asupersync` 0.6.2), `blake3` (SIMD assembly and NEON C through `cc`), `psm`
+  (stack-switching assembly), `stacker` (C on Windows only), `iana-time-zone-haiku` (C++ on Haiku only) and
+  `wasm-bindgen-shared`. A `cc` build dependency that the resolve does not enable, such as `signal-hook`'s, does not
+  count.
+- **`franken-stack.lock` and `cargo xtask check-stack-lock [--root DIR]`** (ADR-SUB-06, plan H.6; GATE-SUB-QUAL-01's
+  structural arm). The file holds one row per admitted Consume pin: `asupersync =0.7.0` in `main` and
+  `fsqlite =0.5.1` in `ingest`. The check binds each row to what the build consumes. Its version must be the one
+  `scope.toml` pins, and its checksum the closure's `Cargo.lock`. Its commit must be the one the published crate's
+  `.cargo_vcs_info.json` names. Every workspace member that declares the crate must use its `default-features` and
+  feature set. Its consumer command must be reachable: `fwaste effect status <key>` is a registered verb, and
+  `fwaste-mirror import-warc <warc>` a binary the `ingest` closure builds. Today must fall within its verification
+  window. The eighth condition, `qualified`, needs a passing GATE-SUB-QUAL-01 record from the gate runner, so the
+  check reports it `unproven` and exits 3; it never reports the matrix qualified on its own.
+- **A finding the commit check surfaced**: the plan's observed asupersync pin (`1b6db0c1`, §45.2 and H.6) came from
+  a source read of the upstream repository. The published 0.7.0 the workspace consumes was built from `d6364ac4`,
+  and the row records that commit. The 90-day expiry is a proposal, and `fsqlite`'s fallback is recorded as not
+  stated: the plan names one only for asupersync. Both are the owner's to set.
+- **Where the gates stand**: GATE-SUB-SAFE-01 passes three arms on this repository. The fourth fails, by design. No
+  row has a reviewer, because reviewing a boundary is a person's job; the check names each unreviewed row, and the
+  gate passes once the owner fills them in. GATE-SUB-QUAL-01's structural conditions pass; qualification waits on the
+  runner.
+- **Verified** (self-run on the rch fleet; not independently verified): the `safety_policy` and `stack_lock` tests
+  pass in the workspace run (373 passed, 0 failed, 1 ignored; ovh-a), and workspace clippy with `-D warnings` is
+  clean. All 18 planted bugs were caught, one per remote run and each reverted byte for byte: 11 in the safety arms
+  (lint inheritance, workflow files, native detection, stale and duplicate rows, reviewer and date) and 7 in the
+  stack-lock conditions (row set, version, checksum, commit, features, consumer, window).
+
+**Does not claim.** That a dependency without `links` or a native build dependency is free of `unsafe` code: the
+inventory covers the boundaries ADR-SUB-07 names, not a crate-by-crate audit of the closure. That any pin is
+qualified: GATE-SUB-QUAL-01 needs the consumer binary reproduced from the locked closure, one runtime identity, and
+real cancellation and a durable retry through the consumer command. That takes runs from the gate runner, and
+`fwaste effect status` is not built. The FA and material-worker rows (Worker posture) come with their closures. dsr
+job registration is the owner's.
 
 ### `fwaste gate status`, every id the plan names defined, and the runner registers every milestone (BD-008, in progress)
 

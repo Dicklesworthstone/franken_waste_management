@@ -15,6 +15,11 @@
 //! - [`envelopes`]: `check-envelopes`, GATE-CLAIM-01's schema check over envelope files (BD-013).
 //! - [`refusals`]: the refusal registry generated from the plan's Appendix I, and GATE-CORE-02's static conditions
 //!   (BD-014).
+//! - [`safety`]: `check-safety-policy`, ADR-SUB-07's executable memory-safety and release boundary: inherited
+//!   `forbid(unsafe_code)`, no GitHub Actions workflow, and a reviewed inventory of native and unsafe boundaries
+//!   per closure (GATE-SUB-SAFE-01; BD-009).
+//! - [`stack_lock`]: `check-stack-lock`, `franken-stack.lock`'s qualification rows bound to the version,
+//!   checksum, published commit and features the build consumes (GATE-SUB-QUAL-01's structural arm; BD-009).
 //! - [`stack_use`]: `check-stack-use`, ADR-SUB-03's six conditions for admitting asupersync (GATE-SUB-ADMIT-01) and
 //!   the one-package-id arm of GATE-SUB-STABLE-01 (BD-017).
 //! - [`verbs`]: the verb registry `registries/verbs.toml`, checked, and the table `fwaste-cli` is generated from
@@ -29,5 +34,7 @@ pub mod gates;
 pub mod ka;
 pub mod plan_refs;
 pub mod refusals;
+pub mod safety;
+pub mod stack_lock;
 pub mod stack_use;
 pub mod verbs;

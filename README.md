@@ -103,6 +103,15 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   only jointly valid members, return the set when asked for a point (REF-230), and show contradictions rather
 >   than averaging them (REF-904). Synthetic and Shadow data stay out of the twin. `xtask check-envelopes` runs
 >   GATE-CLAIM-01's check: no bare numbers, and basis, evidence class and knowledge state on every claim.
+> - **BD-009** (the safety and supply-chain policy, GATE-SUB-SAFE-01 and GATE-SUB-QUAL-01) is in progress.
+>   `cargo xtask check-safety-policy` fails when a crate of an admitted closure stops inheriting
+>   `unsafe_code = "forbid"`, when a `.github/workflows` file exists, or when a natively built dependency or a
+>   Consume substrate's unsafe boundary has no row in `registries/boundaries.toml`. It also fails while a row has
+>   no reviewer, which holds today: the 8 inventoried boundaries (asupersync and wasm-bindgen-shared in `main`;
+>   fsqlite, blake3, psm, stacker, iana-time-zone-haiku and wasm-bindgen-shared in `ingest`) await the owner's
+>   review. `cargo xtask check-stack-lock` binds each Consume row of `franken-stack.lock` (asupersync, fsqlite) to
+>   the version, `Cargo.lock` checksum, published commit and features the build consumes; qualifying a pin needs a
+>   gate-runner record (GATE-SUB-QUAL-01), so it reports `unproven` until one exists.
 > - **BD-017** (runtime) is in progress. `fwaste-runtime` is the only crate that links asupersync (`=0.7.0`, slim
 >   stable profile). It runs pinned binaries out of process in their own process group, with a cleared
 >   environment and a native deadline. At the deadline the whole group is killed and reaped. `Runtime::admit`
