@@ -713,3 +713,110 @@ fn a_sample_forecast_is_stored_scored_from_the_cas_and_monitored() {
     assert!(is_530(known_at(&dir.0, cut).unwrap_err()));
     assert!(is_530(monitor.evaluate_in(&dir.0, &views).unwrap_err()));
 }
+
+// --------------------------------------------------------------------------------------- infinite scores
+
+#[test]
+fn a_monitor_refuses_an_infinite_score_and_registration_refuses_its_cause() {
+    let dir = Scratch(
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("forecast-score")
+            .join(format!("infinite-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let (mut w, _) = Writer::open(&dir.0, "w", TxTime::from_unix_seconds(T0), 3600).unwrap();
+    let at = TxTime::from_unix_seconds(T0);
+    let feb1 = Date::new(2027, 2, 1).unwrap();
+    let sure_b = || categorical(&[("a", "0"), ("b", "1")]);
+
+    // Under the log rule a zero is an infinite score if that category happens, so it never registers.
+    let zero = record(
+        feb1,
+        "fcst-v1",
+        "seasonal-naive",
+        sure_b(),
+        ScoringRule::Log,
+    );
+    match register(
+        &mut w,
+        OccurrenceId::from_bytes([1; 16]),
+        World::Sim,
+        &zero,
+        at,
+    ) {
+        Err(LedgerError::Usage(m)) => assert!(m.contains("positive probability"), "{m}"),
+        other => panic!("expected a usage error, got {other:?}"),
+    }
+    assert_eq!(w.len(), 0);
+
+    // Under the Brier score the same forecast registers: its worst score is a finite 2.
+    let model = record(
+        feb1,
+        "fcst-v1",
+        "seasonal-naive",
+        sure_b(),
+        ScoringRule::Brier,
+    );
+    let baseline = record(
+        feb1,
+        "seasonal-naive",
+        "climatology",
+        categorical(&[("a", "0.5"), ("b", "0.5")]),
+        ScoringRule::Brier,
+    );
+    let mut keys = Vec::new();
+    for (i, rec) in [model, baseline].iter().enumerate() {
+        let occ = OccurrenceId::from_bytes([10 + i as u8; 16]);
+        keys.push(
+            register(&mut w, occ, World::Sim, rec, at)
+                .unwrap()
+                .forecast
+                .to_string(),
+        );
+    }
+    let published = T0 + 120 * DAY;
+    for (i, k) in keys.iter().enumerate() {
+        resolve(
+            &mut w,
+            OccurrenceId::from_bytes([20 + i as u8; 16]),
+            World::Sim,
+            &ResolutionRecord {
+                forecast: k.clone(),
+                vintage: Vintage::FirstRelease,
+                outcome: category("a"),
+                published,
+                retrieved: published + 3600,
+            },
+            TxTime::from_unix_seconds(published + 7200),
+        )
+        .unwrap();
+    }
+    let views = known_at(&dir.0, TxTime::from_unix_seconds(published + DAY)).unwrap();
+    let monitor = Monitor {
+        model: "fcst-v1".into(),
+        baseline: "seasonal-naive".into(),
+        vintage: Vintage::FirstRelease,
+        min_pairs: 1,
+        threshold: dec("1"),
+    };
+    // Brier: the model scores (0 − 1)² + (1 − 0)² = 2, the baseline 1/4 + 1/4 = 1/2. Excess 3/2 over one pair.
+    let s = monitor.evaluate(&views).unwrap();
+    let MonitorStatus::Breached { pairs, mean_excess } = &s else {
+        panic!("expected a breach, got {s:?}");
+    };
+    assert_eq!(
+        (*pairs, mean_excess.to_string()),
+        (1, "1.500000000000000000".to_string())
+    );
+
+    // Read under the log rule, the model's score is infinite. The monitor refuses the pair rather than leave the
+    // model's worst miss out of its mean.
+    let mut as_log = views.clone();
+    for v in &mut as_log {
+        v.record.rule = ScoringRule::Log;
+    }
+    match monitor.evaluate(&as_log) {
+        Err(LedgerError::Usage(m)) => assert!(m.contains("infinite score"), "{m}"),
+        other => panic!("expected a usage error, got {other:?}"),
+    }
+}

@@ -245,7 +245,19 @@ fn central_levels(alpha: &Decimal) -> Option<(Decimal, Decimal)> {
 fn check_rule(rule: &ScoringRule, dist: &Distribution) -> Result<(), LedgerError> {
     match (rule, dist) {
         (ScoringRule::Crps, Distribution::Quantiles { .. } | Distribution::Sample { .. }) => Ok(()),
-        (ScoringRule::Log | ScoringRule::Brier, Distribution::Categorical { .. }) => Ok(()),
+        // A zero under the log rule is an infinite score if that category happens: no finite record of it exists, and
+        // a monitor could only excuse it or refuse it. So a log-scored forecast gives every category some probability.
+        (ScoringRule::Log, Distribution::Categorical { probabilities }) => {
+            match probabilities.iter().find(|c| c.p.mantissa() == 0) {
+                Some(c) => Err(usage(format!(
+                    "a log-scored forecast gives every category a positive probability; {:?} has 0, an infinite score \
+                     if it happens",
+                    c.category
+                ))),
+                None => Ok(()),
+            }
+        }
+        (ScoringRule::Brier, Distribution::Categorical { .. }) => Ok(()),
         (ScoringRule::IntervalScore { alpha }, Distribution::Quantiles { points }) => {
             if !strictly_between_0_and_1(alpha) {
                 return Err(usage(format!(

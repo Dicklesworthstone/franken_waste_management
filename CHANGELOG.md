@@ -24,7 +24,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
-| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), the full WP-05 national landfill twin compiler in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, contradiction work queue BD-044/`GATE-TWIN-06`, MI EGLE & NC DEQ holdout adapters BD-140a, Top-100 prospective forecast-tape registration in `fwaste-ledger` BD-045/`GATE-TWIN-03`, F3 regional scarcity ranking + `KA-WST-87` + `KILL-TWIN-CAP` BD-047/`GATE-TWIN-01`, and 9 live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009), the K.5 KA-to-module matrix held to `registries/ka.toml` (BD-025), one ADR-VER-04 log schema in the verifier and the e2e step runner (BD-023), `fwaste-verify plan check` (BD-008), sealed truth and FWASTE-REF-119 (BD-020), mandate expiry read at the real clock (BD-033), sample forecasts stored, scored from the CAS and monitored (BD-016) |
+| Unreleased | 2026-12-01 | commits from [`3b187e0`](https://github.com/Dicklesworthstone/franken_waste_management/commit/3b187e0) (no tag, no Release) | Implementation begins: the BD-000 day-1 capture, the BD-152 ask set filed upstream, the Rust workspace with `xtask`, `fwaste-wire`, `fwaste-core`, `fwaste-ledger` (BD-015 closed), `fwaste-verify`, `fwaste-runtime` (supervised subprocesses, exactly-once admission through retry, `LabRuntime` determinism, CLI wiring), `fwaste-sealer` (seed blocks, the denied-read witness), the forecast registry with proper scores and monitors, the claim model with GATE-CLAIM-01's check, the operator-sample preflight tools, the gate runner `fwaste-gaterun` (BD-028), the M0 thin trace from scale ticket to verified receipt (BD-027), the known-answer register with its append-only lock (BD-024), the first decision card `fwaste quote special` (BD-084a), the isolated `ingest/` closure (`fwaste-ingest`, `fwaste-mirror`, DatasetRights, sentinels, ADR-DATA-03 dialects, recovery drill; BD-001..BD-006b), `wastedb` W0 packs + sidecar + `WasteMaterialBundle` wired into all 7 M0 `fwaste wastedb …` verbs and `fwaste units convert --density` (BD-050/BD-055), `fwaste-core::authz` wired live into `fwaste-cli` (`--world`, `--principal`, `--mandate`, `GATE-AUTH-01`; BD-033), `fwaste robot-docs schema` (BD-030 closed), `fwaste robot-docs tour`, `nouns`, `study` (BD-032), bare `fwaste` (`triage`) + `fwaste doctor` (BD-031; `GATE-SURF-01` triage arm), the bead-closure audit `fwaste-verify beads audit` (BD-022), the gate register with `fwaste-verify gates` (BD-008), bitemporal `as-known-at` reads across stores (BD-018; `GATE-DATA-02`), the full WP-05 national landfill twin compiler in `fwaste-ingest::compile` (identity spine + LMOP↔GHGRP Grade-A crosswalk BD-040/`GATE-TWIN-02`, owner alias table with dated edges BD-046/`C024`, cumulative `W(t) = hist ∪ annual` with duplicate quarantine & interval `R`/`Life` BD-041/`GATE-TWIN-07`/`KA-WST-63`/`KA-WST-92`, `QuantitySet` + `CapacityEnvelope` staleness BD-042/`KA-WST-64..65`/`KA-WST-89`, TX AS-187 & CA SWIS/RDRS adapters + MVC-0 `TwinCard`s BD-043/`KA-WST-66`/`KA-WST-76`, contradiction work queue BD-044/`GATE-TWIN-06`, MI EGLE & NC DEQ holdout adapters BD-140a, Top-100 prospective forecast-tape registration in `fwaste-ledger` BD-045/`GATE-TWIN-03`, F3 regional scarcity ranking + `KA-WST-87` + `KILL-TWIN-CAP` BD-047/`GATE-TWIN-01`, and 9 live WP-05 subcommands in `fwaste-mirror`), `fwaste gate status` and every refusal code, KA row and bead the plan names defined (BD-008), `xtask check-safety-policy`, `registries/boundaries.toml`, `franken-stack.lock` and `check-stack-lock` (BD-009), the K.5 KA-to-module matrix held to `registries/ka.toml` (BD-025), one ADR-VER-04 log schema in the verifier and the e2e step runner (BD-023), `fwaste-verify plan check` (BD-008), sealed truth and FWASTE-REF-119 (BD-020), mandate expiry read at the real clock (BD-033), sample forecasts stored, scored from the CAS and monitored (BD-016), log-scored zeros refused and infinite scores fail a monitor closed (BD-016) |
 | Unreleased | 2026-11-30 | commit [`960e25d`](https://github.com/Dicklesworthstone/franken_waste_management/commit/960e25d4a481e7daa09cdb2b1bab817a5b9712fe) (no tag, no Release) | Bead review round 4: per-arm gates for DECIDE-01, TWIN-09 and FIELD-02; 13 dependency edges; scoped generator tests; 545 blocking edges |
 | Unreleased | 2026-11-30 | first public commit [`93efa99`](https://github.com/Dicklesworthstone/franken_waste_management/commit/93efa99c8476b864c12265b27ff4f078813a2590) (no tag, no Release) | Plan v1.2 with the bead-review amendments, the evidence record, every review, and a bead graph of 177 tasks, 19 epics and 6 milestones |
 | Plan v1.2 + bead-review amendments | 2026-11-30 | plan document version (no tag) | Changes made while compiling the plan into beads, marked "added in bead review" in place |
@@ -182,6 +182,43 @@ epic. It found three recurring generator patterns as well as bead-specific gaps.
   - Refusals another bead owns are tested only as context; the REF-712/713 owners were corrected.
 
 ## Implementation begins (2026-12-01)
+
+### A log-scored forecast gives every category a positive probability; a monitor refuses an infinite score (BD-016, in progress)
+
+A categorical forecast scored by the log rule could register a probability of 0. If that category then happened,
+its score was infinite, and a monitor left the pair out of its mean. That excused the model's worst possible miss:
+the more confidently wrong the model, the less the monitor saw of it. A resolution must name a listed category, so
+in a ledger an infinite score can only come from such a zero.
+
+**Delivered capability** ([`forecast_registry.rs`](crates/fwaste-ledger/src/forecast_registry.rs),
+[`forecast_score.rs`](crates/fwaste-ledger/src/forecast_score.rs))
+- Registration refuses a log-scored forecast that gives any category probability 0 (exit 2, naming the category).
+  A zero stays legal under the Brier score, whose worst score is a finite 2.
+- A monitor that meets an infinite score refuses the evaluation rather than leaving the pair out. With the
+  registration check, this is the guard for a record written before the check existed.
+- **Tested.**
+  - The registry's malformed-record cases gain a log-scored zero, and its accepted cases gain a zero under Brier.
+  - In a real ledger, a log-scored zero is refused. The same forecast under Brier registers, resolves and breaches
+    its monitor (mean excess 3/2 over one pair). Read under the log rule, that pair makes the monitor refuse.
+- **Verified on the rch fleet** (round 65; not independently verified).
+  - `cargo test -j 1 -p fwaste-ledger`: 55 passed, 0 failed.
+  - Two planted bugs, each applied, tested and reverted on its own, sources byte-identical afterwards:
+    - registration accepting a log-scored zero failed `malformed_records_are_rejected_before_anything_is_written`
+      and the new ledger test;
+    - a monitor leaving an infinite score out again failed the new ledger test.
+  - The other agent's uncommitted CLI work in the tree does not compile, so clippy and the workspace tests ran on a
+    clean checkout of the parent commit plus this change's four files (`rch exec --clean-overlay`).
+    - `cargo clippy --workspace --all-targets -j 1 -- -D warnings` was clean.
+    - `cargo test --workspace -j 1 --no-fail-fast` gave 391 passed, 2 failed, 1 ignored. Neither failure touches
+      forecasts.
+      - The BD-000 bundle test counted a certificate that was never committed (fixed in the next entry).
+      - The robot-docs tour's `fwaste doctor` step refused with FWASTE-REF-205. Run from the root of the same
+        clean checkout, `fwaste doctor` exits 0 with its wastedb pins verified. The tour runs doctor from a
+        temporary folder under the worker's build directory, and doctor searches that folder's ancestors for a
+        `wastedb/` tree. That search most likely found a different tree on the worker. Not fixed here.
+
+**Does not claim.** The pure `score` function still returns `Score::Infinite` for a zero, as the log rule defines.
+Only registration and monitors changed.
 
 ### Sample forecasts: stored before they register, scored from the CAS, and monitored (BD-016, in progress)
 

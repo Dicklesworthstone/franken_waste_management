@@ -11,7 +11,8 @@
 //!   α/2 and 1 − α/2 quantiles; exact.
 //! - **Log score**: `−ln p_y`. A logarithm has no exact decimal, so this one score is computed with deterministic
 //!   integer arithmetic (18-digit fixed point) and written to 12 decimal places, half-even. It is reproducible bit
-//!   for bit on every platform. An outcome given probability 0 has an infinite log score.
+//!   for bit on every platform. An outcome given probability 0 has an infinite log score. Registration refuses a
+//!   log-scored forecast with a zero probability, so a registered forecast never scores infinitely.
 //! - **CRPS from a sample**: the CRPS of the sample's empirical distribution,
 //!   `(1/n) Σ|x_i − y| − (1/(2n²)) Σ_i Σ_j |x_i − x_j|`, exact. [`score_in`] reads the values from the ledger's CAS
 //!   and [`score_sample`] takes them; either way they must hash to the registered digest (FWASTE-REF-530 otherwise).
@@ -412,15 +413,20 @@ fn scored(
              ledger's CAS",
             v.forecast
         ))),
-        Some(Raw::Infinite) | None => Ok(None),
+        Some(Raw::Infinite) => Err(usage(format!(
+            "forecast {} has an infinite score (it gave the outcome probability 0), which no mean can carry; a \
+             monitor refuses it rather than leave the model's worst miss out",
+            v.forecast
+        ))),
+        None => Ok(None),
     }
 }
 
 impl Monitor {
     /// Evaluate the monitor over forecasts known at a cut, on exact scores (the log score at its written scale). A model forecast pairs with the baseline forecast of the
     /// same estimand, subject and horizon; a pair counts when both have a finite score at the monitor's vintage.
-    /// An infinite score is left out. A forecast this call cannot score, a sample (it has no ledger to read the values
-    /// from), is refused rather than left out: use [`Monitor::evaluate_in`].
+    /// A forecast this call cannot score is refused rather than left out: a sample (it has no ledger to read the
+    /// values from; use [`Monitor::evaluate_in`]) or an infinite score.
     pub fn evaluate(&self, views: &[ForecastView]) -> Result<MonitorStatus, LedgerError> {
         self.evaluate_with(views, &raw)
     }

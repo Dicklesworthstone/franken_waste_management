@@ -742,6 +742,14 @@ fn malformed_records_are_rejected_before_anything_is_written() {
             "not exactly 1",
         ),
         (
+            "log score with a zero probability",
+            |r| {
+                cat(r, &[("a", "1"), ("b", "0")]);
+                r.rule = ScoringRule::Log;
+            },
+            "positive probability",
+        ),
+        (
             "negative probability",
             |r| cat(r, &[("a", "1.5"), ("b", "-0.5")]),
             "is negative",
@@ -833,6 +841,9 @@ fn malformed_records_are_rejected_before_anything_is_written() {
     let good: Vec<(&str, Mutate)> = vec![
         ("probabilities at mixed scales", |r| {
             cat(r, &[("a", "0.25"), ("b", "0.750")])
+        }),
+        ("a zero probability under the Brier score", |r| {
+            cat(r, &[("a", "1"), ("b", "0")])
         }),
         ("interval score with its quantiles", |r| {
             r.rule = ScoringRule::IntervalScore { alpha: dec("0.1") }
