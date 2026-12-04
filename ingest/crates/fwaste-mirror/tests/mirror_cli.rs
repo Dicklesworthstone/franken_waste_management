@@ -1062,3 +1062,275 @@ fn cli_end_to_end_wp05_m1_tasks_mi_tape_f3() {
     assert_eq!(e_f3["result"]["frozen_pair_denominator"], 190);
     assert_eq!(e_f3["result"]["gate_outcome"]["outcome"], "passed");
 }
+
+#[test]
+fn cli_end_to_end_bd040b_bd135_bd136() {
+    let tmp = TempDir::new("bd040b-bd135-bd136-cli");
+
+    // 1. BD-040b / GATE-TWIN-09 (M1 arm): twin-identity-relations (6 fixtures pass, REF-255, REF-231).
+    let (c_id_ok, e_id_ok) = run_mirror(
+        "GATE-TWIN-09",
+        "BD-040b",
+        "cli_twin_identity_relations_six_fixtures",
+        &["twin-identity-relations"],
+    );
+    assert_eq!(c_id_ok, 0);
+    assert_eq!(e_id_ok["result"]["total_fixtures"], 6);
+    assert_eq!(e_id_ok["result"]["passed_fixtures"], 6);
+    assert_eq!(e_id_ok["result"]["all_passed"], true);
+
+    let (c_id_255, e_id_255) = run_mirror(
+        "GATE-TWIN-09",
+        "BD-040b",
+        "cli_twin_identity_relations_unit_pool_ref_255",
+        &["twin-identity-relations", "--check-unit-pool"],
+    );
+    assert_eq!(c_id_255, 3);
+    assert_eq!(e_id_255["refusals"][0]["code"], "FWASTE-REF-255");
+
+    let (c_id_231, e_id_231) = run_mirror(
+        "GATE-TWIN-09",
+        "BD-040b",
+        "cli_twin_identity_relations_stale_ref_231",
+        &["twin-identity-relations", "--as-of", "2029-01-01"],
+    );
+    assert_eq!(c_id_231, 4);
+    assert_eq!(e_id_231["refusals"][0]["code"], "FWASTE-REF-231");
+
+    // 2. BD-135 / GATE-FIELD-01: field-lint-readonly on REAL src/field passes; planted write -> REF-303;
+    //    field-ingest-drop refuses write-scoped grant (REF-303) & cross-compartment read (REF-705).
+    let real_field_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fwaste-ingest/src/field");
+    let (c_lint_ok, e_lint_ok) = run_mirror(
+        "GATE-FIELD-01",
+        "BD-135",
+        "cli_field_lint_readonly_pass",
+        &[
+            "field-lint-readonly",
+            "--src-dir",
+            real_field_src.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(c_lint_ok, 0);
+    assert_eq!(e_lint_ok["result"]["passed"], true);
+
+    let planted_dir = tmp.path().join("planted-write-src");
+    fs::create_dir_all(&planted_dir).unwrap();
+    fs::write(
+        planted_dir.join("bad_conn.rs"),
+        "pub fn mutate() { let _ = std::fs::File::create(\"x\"); }\n",
+    )
+    .unwrap();
+    let (c_lint_bad, e_lint_bad) = run_mirror(
+        "GATE-FIELD-01",
+        "BD-135",
+        "cli_field_lint_readonly_planted_write_ref_303",
+        &[
+            "field-lint-readonly",
+            "--src-dir",
+            planted_dir.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(c_lint_bad, 7);
+    assert_eq!(e_lint_bad["refusals"][0]["code"], "FWASTE-REF-303");
+
+    let write_grant_path = tmp.path().join("write_grant.json");
+    let ro_grant_path = tmp.path().join("ro_grant.json");
+    let drop_csv_path = tmp.path().join("tickets.csv");
+    fs::write(&drop_csv_path, "ticket_id,net_tons\nT1,12.50\n").unwrap();
+    fs::write(
+        &write_grant_path,
+        r#"{
+          "grant_id": "grant:bad",
+          "tenant_id": "tenant:cli",
+          "connector_name": "erp",
+          "allowed_kinds": ["scale_house_tickets"],
+          "transport": "file_drop_only",
+          "scope": {"kind": "write_capability", "scope": "erp:write"},
+          "consent": {"status": "not_consented"},
+          "issued_at": "2027-02-01T00:00:00Z",
+          "revoked": false
+        }"#,
+    )
+    .unwrap();
+    let dpa_hex = "a".repeat(64);
+    fs::write(
+        &ro_grant_path,
+        format!(
+            r#"{{
+              "grant_id": "grant:ro-ok",
+              "tenant_id": "tenant:cli",
+              "connector_name": "drop",
+              "allowed_kinds": ["scale_house_tickets"],
+              "transport": "file_drop_only",
+              "scope": {{"kind": "read_only_file_drop"}},
+              "consent": {{
+                "status": "consented",
+                "agreement_ref": "dpa:cli-1",
+                "signed_date": "2027-01-15",
+                "retention_days": 365,
+                "dpa_sha256": "sha256:{dpa_hex}"
+              }},
+              "issued_at": "2027-02-01T00:00:00Z",
+              "revoked": false
+            }}"#
+        ),
+    )
+    .unwrap();
+
+    let (c_wgrant, e_wgrant) = run_mirror(
+        "GATE-FIELD-01",
+        "BD-135",
+        "cli_field_ingest_write_grant_ref_303",
+        &[
+            "field-ingest-drop",
+            "--grant",
+            write_grant_path.to_str().unwrap(),
+            "--drop-id",
+            "drop:bad",
+            "--kind",
+            "scale_house_tickets",
+            "--file",
+            drop_csv_path.to_str().unwrap(),
+            "--received",
+            "2027-02-10T12:00:00Z",
+        ],
+    );
+    assert_eq!(c_wgrant, 7);
+    assert_eq!(e_wgrant["refusals"][0]["code"], "FWASTE-REF-303");
+
+    let (c_wall, e_wall) = run_mirror(
+        "GATE-FIELD-01",
+        "BD-135",
+        "cli_field_ingest_public_twin_ref_705",
+        &[
+            "field-ingest-drop",
+            "--grant",
+            ro_grant_path.to_str().unwrap(),
+            "--drop-id",
+            "drop:ok-1",
+            "--kind",
+            "scale_house_tickets",
+            "--file",
+            drop_csv_path.to_str().unwrap(),
+            "--received",
+            "2027-02-10T12:00:00Z",
+            "--schema-map",
+            "map:tickets-v1",
+            "--admit",
+            "--read-target",
+            "public_twin",
+        ],
+    );
+    assert_eq!(c_wall, 7);
+    assert_eq!(e_wall["refusals"][0]["code"], "FWASTE-REF-705");
+
+    // 3. BD-136 / GATE-FIELD-02 (M1 checkpoint): consented sample -> JoinReport + contract,
+    //    INV-FIELD-4 point mass refusal (REF-230), REF-444/445 boundary, and KILL-WEDGE-DATA fallback!
+    let sample_path = tmp.path().join("sample.json");
+    fs::write(
+        &sample_path,
+        r#"{
+          "sample_id": "sample:cli-2027-03",
+          "tenant_id": "tenant:cli",
+          "consent_ref": "dpa:cli-1",
+          "sample_received_date": "2027-04-08",
+          "month_label": "2027-03",
+          "tickets": [
+            {"ticket_id":"T1","tenant_id":"tenant:cli","site_id":"site:lf1","route_id":"R1","vehicle_id":"V1","ticket_date":"2027-03-05","net_tons":"12.00","weighed_account_id":null,"is_correction":false,"corrects_ticket_id":null},
+            {"ticket_id":"T2","tenant_id":"tenant:cli","site_id":"site:lf1","route_id":"R2","vehicle_id":"V2","ticket_date":"2027-03-06","net_tons":"5.50","weighed_account_id":"acct:ro1","is_correction":false,"corrects_ticket_id":null}
+          ],
+          "stops": [
+            {"stop_id":"S1","tenant_id":"tenant:cli","route_id":"R1","account_id":"acct:a","service_date":"2027-03-05","lift_count":2,"estimated_cy":null},
+            {"stop_id":"S2","tenant_id":"tenant:cli","route_id":"R1","account_id":"acct:b","service_date":"2027-03-05","lift_count":1,"estimated_cy":null},
+            {"stop_id":"S3","tenant_id":"tenant:cli","route_id":"R2","account_id":"acct:ro1","service_date":"2027-03-06","lift_count":1,"estimated_cy":null}
+          ],
+          "invoices": [
+            {"invoice_id":"I1","tenant_id":"tenant:cli","account_id":"acct:a","period_start":"2027-03-01","period_end":"2027-03-31","billed_lifts":1,"billed_tons":null,"billed_usd":"300.00"},
+            {"invoice_id":"I2","tenant_id":"tenant:cli","account_id":"acct:b","period_start":"2027-03-01","period_end":"2027-03-31","billed_lifts":1,"billed_tons":null,"billed_usd":"200.00"},
+            {"invoice_id":"I3","tenant_id":"tenant:cli","account_id":"acct:ro1","period_start":"2027-03-01","period_end":"2027-03-31","billed_lifts":1,"billed_tons":"5.50","billed_usd":"450.00"}
+          ],
+          "placements": [
+            {"placement_id":"P1","tenant_id":"tenant:cli","ticket_id":"T1","site_id":"site:lf1","cell_id":"C1","placed_tons":"12.00","placement_date":"2027-03-05"},
+            {"placement_id":"P2","tenant_id":"tenant:cli","ticket_id":"T2","site_id":"site:lf1","cell_id":"C1","placed_tons":"5.50","placement_date":"2027-03-06"}
+          ]
+        }"#,
+    )
+    .unwrap();
+
+    let (c_jr_ok, e_jr_ok) = run_mirror(
+        "GATE-FIELD-02",
+        "BD-136",
+        "cli_field_join_report_contract_ok",
+        &[
+            "field-join-report",
+            "--sample",
+            sample_path.to_str().unwrap(),
+            "--point-mass-account",
+            "acct:ro1",
+            "--claim-kind",
+            "contrast_only",
+            "--design-kind",
+            "contrast_only",
+        ],
+    );
+    assert_eq!(c_jr_ok, 0);
+    assert_eq!(e_jr_ok["result"]["outcome"], "contract_established");
+    assert_eq!(e_jr_ok["result"]["point_mass_tons"], "5.500000");
+    assert_eq!(
+        e_jr_ok["result"]["data_contract"]["first_useful_result"]["validates_financial_lift"],
+        false
+    );
+
+    // INV-FIELD-4: requesting point mass on shared-load acct:a must exit 3 with FWASTE-REF-230!
+    let (c_jr_230, e_jr_230) = run_mirror(
+        "GATE-FIELD-02",
+        "BD-136",
+        "cli_field_join_report_shared_load_ref_230",
+        &[
+            "field-join-report",
+            "--sample",
+            sample_path.to_str().unwrap(),
+            "--point-mass-account",
+            "acct:a",
+        ],
+    );
+    assert_eq!(c_jr_230, 3);
+    assert_eq!(e_jr_230["refusals"][0]["code"], "FWASTE-REF-230");
+
+    // Boundary REF-445: causal lift under contrast_only design must exit 3 with FWASTE-REF-445!
+    let (c_jr_445, e_jr_445) = run_mirror(
+        "GATE-FIELD-02",
+        "BD-136",
+        "cli_field_join_report_causal_lift_ref_445",
+        &[
+            "field-join-report",
+            "--sample",
+            sample_path.to_str().unwrap(),
+            "--claim-kind",
+            "causal_lift",
+            "--design-kind",
+            "contrast_only",
+        ],
+    );
+    assert_eq!(c_jr_445, 3);
+    assert_eq!(e_jr_445["refusals"][0]["code"], "FWASTE-REF-445");
+
+    // Second closing route: --no-sample-m1 emits KILL-WEDGE-DATA disposition cleanly (exit 0)!
+    let (c_kill, e_kill) = run_mirror(
+        "GATE-FIELD-02",
+        "BD-136",
+        "cli_field_join_report_kill_wedge_data",
+        &[
+            "field-join-report",
+            "--no-sample-m1",
+            "--checkpoint-date",
+            "2027-05-31",
+            "--m1-deadline",
+            "2027-05-31",
+        ],
+    );
+    assert_eq!(c_kill, 0);
+    assert_eq!(e_kill["result"]["outcome"], "kill_wedge_data_fired");
+    assert_eq!(e_kill["result"]["kill_id"], "KILL-WEDGE-DATA");
+    assert_eq!(e_kill["result"]["fl1_shadow_deferred_to"], "M3");
+}

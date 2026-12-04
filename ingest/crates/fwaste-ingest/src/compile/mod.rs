@@ -16,6 +16,7 @@ pub mod f3_eval;
 pub mod forecast_tape;
 pub mod holdout;
 pub mod identity;
+pub mod identity_relations;
 pub mod owners;
 pub mod quantity_set;
 pub mod work_queue;

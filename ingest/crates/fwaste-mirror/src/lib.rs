@@ -22,6 +22,10 @@ use fwaste_ingest::compile::holdout::{parse_mi_egle_with_dialect, reproduce_mi_c
 use fwaste_ingest::compile::identity::{
     GhgrpFacilityRecord, LmopLandfillRecord, crosswalk_lmop_ghgrp,
 };
+use fwaste_ingest::compile::identity_relations::{
+    authorize_unit_mass_pooling, canonical_gate_twin_09_m1_scenario, evaluate_gate_twin_09_m1,
+    forbid_geometry_union, parse_identity_scenario_json,
+};
 use fwaste_ingest::compile::owners::OwnerAliasTable;
 use fwaste_ingest::compile::work_queue::{WorkQueueItem, filter_queue_by_market, rank_work_queue};
 use fwaste_ingest::dialects::{
@@ -32,6 +36,15 @@ use fwaste_ingest::dialects::{
     parse_tx_coord_with_dialect, strict_check_indiana_row_count, strict_decode_npri_utf8,
     strict_naive_ghgrp_sum, strict_parse_bc_ams, strict_parse_closure_year, strict_parse_ga_rows,
     strict_parse_ny_coord, strict_parse_swis, strict_parse_tx_coord,
+};
+use fwaste_ingest::field::connector::{
+    CompartmentReadTarget, ExportKind, ShadowClaimKind, ShadowStudyDesign, TenantCompartment,
+    admit_drop_to_compartment, enforce_field_read_only_lint, ingest_file_drop, map_drop_schema,
+    parse_connector_grant_json,
+};
+use fwaste_ingest::field::join_report::{
+    GateField02Outcome, evaluate_gate_field_02_m1, evaluate_shadow_leakage_claim,
+    parse_consented_sample_json, request_per_account_point_mass,
 };
 use fwaste_ingest::licence::{IntendedUse, RightsRegistry, evaluate_use, lint_store};
 use fwaste_ingest::mirror::{ExportLease, MirrorStore, SnapshotInput};
@@ -88,7 +101,11 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                     "twin-tasks",
                     "twin-parse-mi",
                     "twin-forecast-tape",
-                    "twin-f3-eval"
+                    "twin-f3-eval",
+                    "twin-identity-relations",
+                    "field-ingest-drop",
+                    "field-lint-readonly",
+                    "field-join-report"
                 ]
             }),
         );
@@ -123,6 +140,10 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         "twin-parse-mi" => cmd_twin_parse_mi(rest),
         "twin-forecast-tape" => cmd_twin_forecast_tape(rest),
         "twin-f3-eval" => cmd_twin_f3_eval(rest),
+        "twin-identity-relations" => cmd_twin_identity_relations(rest),
+        "field-ingest-drop" => cmd_field_ingest_drop(rest),
+        "field-lint-readonly" => cmd_field_lint_readonly(rest),
+        "field-join-report" => cmd_field_join_report(rest),
         other => Err(IngestError::Usage(format!(
             "unknown subcommand {other:?}; run `fwaste-mirror help`"
         ))),
@@ -1338,4 +1359,221 @@ fn cmd_twin_f3_eval(args: &[String]) -> IngestResult<(String, Value)> {
     let val = serde_json::to_value(&report)
         .map_err(|e| IngestError::Io(format!("encode F3EvaluationReport: {e}")))?;
     Ok((DEFAULT_AS_OF.to_string(), val))
+}
+
+fn cmd_twin_identity_relations(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(
+        args,
+        &["scenario", "as-of"],
+        &["check-unit-pool", "check-parcel-union"],
+    )?;
+    let mut scenario = match f.opt("scenario") {
+        Some(path_s) => {
+            let p = Path::new(path_s);
+            let raw =
+                fs::read(p).map_err(|e| IngestError::Missing(format!("{}: {e}", p.display())))?;
+            parse_identity_scenario_json(&raw)?
+        }
+        None => canonical_gate_twin_09_m1_scenario()?,
+    };
+    if let Some(as_of_s) = f.opt("as-of") {
+        scenario.as_of = Date::parse(as_of_s)
+            .map_err(|e| IngestError::Usage(format!("invalid --as-of: {e}")))?;
+    }
+    if f.has("check-unit-pool") {
+        authorize_unit_mass_pooling(
+            &scenario.multi_unit_site_crosswalk,
+            scenario.as_of,
+            scenario.source_freshness.as_ref(),
+        )?;
+    }
+    if f.has("check-parcel-union") {
+        forbid_geometry_union(&scenario.parcel_site, &scenario.parcel_candidate_edge.id)?;
+    }
+    let report = evaluate_gate_twin_09_m1(&scenario)?;
+    let val = serde_json::to_value(&report)
+        .map_err(|e| IngestError::Io(format!("encode GateTwin09M1Report: {e}")))?;
+    Ok((scenario.as_of.to_string(), val))
+}
+
+fn cmd_field_ingest_drop(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(
+        args,
+        &[
+            "grant",
+            "drop-id",
+            "kind",
+            "file",
+            "received",
+            "schema-map",
+            "read-target",
+        ],
+        &["schema-invalid", "admit"],
+    )?;
+    let grant_path = Path::new(f.req("grant")?);
+    let grant_bytes = fs::read(grant_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", grant_path.display())))?;
+    let grant = parse_connector_grant_json(&grant_bytes)?;
+    let drop_id = f.req("drop-id")?;
+    let kind = ExportKind::parse(f.req("kind")?)?;
+    let file_path = Path::new(f.req("file")?);
+    let raw_bytes = fs::read(file_path)
+        .map_err(|e| IngestError::Missing(format!("{}: {e}", file_path.display())))?;
+    let received_s = f.req("received")?;
+    let received = TxTime::parse(received_s)
+        .map_err(|e| IngestError::Usage(format!("invalid --received: {e}")))?;
+
+    let mut drop = ingest_file_drop(&grant, drop_id, kind, &raw_bytes, received)?;
+    if let Some(schema_map_ref) = f.opt("schema-map") {
+        drop = map_drop_schema(
+            &drop,
+            schema_map_ref,
+            !f.has("schema-invalid"),
+            "schema drift detected on incoming export drop",
+        )?;
+    }
+    if f.has("admit") {
+        drop = admit_drop_to_compartment(&grant, &drop)?;
+    }
+
+    let mut compartment_read_ok: Option<bool> = None;
+    if let Some(target_s) = f.opt("read-target") {
+        let mut comp = TenantCompartment::new(&grant.tenant_id)?;
+        comp.insert_admitted(drop.clone())?;
+        let target = if target_s == "same" {
+            CompartmentReadTarget::SameTenantShadow {
+                tenant_id: grant.tenant_id.clone(),
+            }
+        } else if target_s == "public_twin" {
+            CompartmentReadTarget::PublicTwin
+        } else if let Some(other) = target_s.strip_prefix("other:") {
+            CompartmentReadTarget::OtherTenant {
+                tenant_id: other.to_string(),
+            }
+        } else {
+            return Err(IngestError::Usage(format!(
+                "invalid --read-target {target_s:?}; expected same, public_twin, or other:<tenant>"
+            )));
+        };
+        let _ = comp.read_drop(&target, &drop.drop_id)?;
+        compartment_read_ok = Some(true);
+    }
+
+    Ok((
+        received_s.to_string(),
+        json!({
+            "drop": drop,
+            "compartment_read_ok": compartment_read_ok,
+        }),
+    ))
+}
+
+fn cmd_field_lint_readonly(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(args, &["src-dir"], &[])?;
+    let src_dir = Path::new(f.req("src-dir")?);
+    let report = enforce_field_read_only_lint(src_dir)?;
+    let val = serde_json::to_value(&report)
+        .map_err(|e| IngestError::Io(format!("encode ReadOnlyLintReport: {e}")))?;
+    Ok((DEFAULT_AS_OF.to_string(), val))
+}
+
+fn cmd_field_join_report(args: &[String]) -> IngestResult<(String, Value)> {
+    let f = Flags::parse(
+        args,
+        &[
+            "sample",
+            "checkpoint-date",
+            "m1-deadline",
+            "point-mass-account",
+            "claim-kind",
+            "design-kind",
+        ],
+        &["no-sample-m1"],
+    )?;
+    let checkpoint_s = f.opt("checkpoint-date").unwrap_or("2027-04-11");
+    let deadline_s = f.opt("m1-deadline").unwrap_or("2027-05-31");
+    let checkpoint_date = Date::parse(checkpoint_s)
+        .map_err(|e| IngestError::Usage(format!("invalid --checkpoint-date: {e}")))?;
+    let m1_deadline = Date::parse(deadline_s)
+        .map_err(|e| IngestError::Usage(format!("invalid --m1-deadline: {e}")))?;
+
+    let sample = match (f.opt("sample"), f.has("no-sample-m1")) {
+        (Some(path_s), false) => {
+            let p = Path::new(path_s);
+            let raw =
+                fs::read(p).map_err(|e| IngestError::Missing(format!("{}: {e}", p.display())))?;
+            Some(parse_consented_sample_json(&raw)?)
+        }
+        (None, true) => None,
+        (Some(_), true) => {
+            return Err(IngestError::Usage(
+                "pass either --sample <path> or --no-sample-m1, not both".into(),
+            ));
+        }
+        (None, false) => {
+            return Err(IngestError::Usage(
+                "missing --sample <path> (or pass --no-sample-m1 to record KILL-WEDGE-DATA)".into(),
+            ));
+        }
+    };
+
+    let outcome = evaluate_gate_field_02_m1(sample.as_ref(), checkpoint_date, m1_deadline)?;
+
+    let mut point_mass_result: Option<String> = None;
+    let mut shadow_claim_summary: Option<Value> = None;
+    if let GateField02Outcome::ContractEstablished {
+        ref join_report,
+        ref data_contract,
+    } = outcome
+    {
+        if let Some(acct) = f.opt("point-mass-account") {
+            let exact = request_per_account_point_mass(join_report, acct)?;
+            point_mass_result = Some(exact.to_string());
+        }
+        if let Some(claim_s) = f.opt("claim-kind") {
+            let claim = match claim_s {
+                "contrast_only" => ShadowClaimKind::ContrastOnly,
+                "causal_lift" => ShadowClaimKind::CausalLift,
+                other => {
+                    return Err(IngestError::Usage(format!(
+                        "invalid --claim-kind {other:?}; expected contrast_only or causal_lift"
+                    )));
+                }
+            };
+            let design = match f.opt("design-kind").unwrap_or("none") {
+                "none" => None,
+                "contrast_only" => Some(ShadowStudyDesign::ContrastOnly {
+                    design_id: "design:cli-contrast".into(),
+                }),
+                "cluster" => Some(ShadowStudyDesign::PreregisteredCluster {
+                    design_id: "design:cli-cluster".into(),
+                    prereg_forecast_id: "fc:cli-prereg-1".into(),
+                    exposure_graph_ref: "exp:shared-truck-v1".into(),
+                    assignment_unit: "depot_cluster".into(),
+                }),
+                other => {
+                    return Err(IngestError::Usage(format!(
+                        "invalid --design-kind {other:?}; expected none, contrast_only, or cluster"
+                    )));
+                }
+            };
+            let summary = evaluate_shadow_leakage_claim(data_contract, design.as_ref(), claim)?;
+            shadow_claim_summary = Some(
+                serde_json::to_value(&summary)
+                    .map_err(|e| IngestError::Io(format!("encode ShadowContrastSummary: {e}")))?,
+            );
+        }
+    }
+
+    let mut val = serde_json::to_value(&outcome)
+        .map_err(|e| IngestError::Io(format!("encode GateField02Outcome: {e}")))?;
+    if let Some(obj) = val.as_object_mut() {
+        if let Some(pm) = point_mass_result {
+            obj.insert("point_mass_tons".into(), json!(pm));
+        }
+        if let Some(sc) = shadow_claim_summary {
+            obj.insert("shadow_claim".into(), sc);
+        }
+    }
+    Ok((checkpoint_s.to_string(), val))
 }

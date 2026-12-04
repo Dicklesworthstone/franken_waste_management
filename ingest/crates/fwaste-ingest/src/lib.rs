@@ -8,6 +8,7 @@
 
 pub mod compile;
 pub mod dialects;
+pub mod field;
 pub mod gzip;
 pub mod licence;
 pub mod mirror;

@@ -219,18 +219,26 @@ pub mod codes {
     pub const REF_SEMANTIC_DRIFT: u16 = 257;
     /// Hist-only cumulative disposal (`ADJ-20`, `GATE-TWIN-07`; exit 3).
     pub const REF_HIST_ONLY_CUMULATIVE: u16 = 260;
+    /// Connector write capability requested (`ADR-FIELD-01`, `GATE-FIELD-01`; exit 7).
+    pub const REF_CONNECTOR_WRITE_CAP: u16 = 303;
     /// Catchment HHI stated as a legal market (`BD-047`; exit 3).
     pub const REF_CATCHMENT_AS_LEGAL_MARKET: u16 = 402;
     /// `ProcurementPriority` heuristic serialized as dollar VOI, or EVSIs of shared latent added (review R07; exit 3).
     pub const REF_PROCUREMENT_HEURISTIC_VOI: u16 = 408;
     /// Catchment or regional life requested as a point (`BD-047`; exit 3).
     pub const REF_REGIONAL_LIFE_POINT: u16 = 440;
+    /// Shadow effect claimed without an evaluation design (`ADR-FIELD-03`; exit 3).
+    pub const REF_SHADOW_NO_DESIGN: u16 = 444;
+    /// Causal lift claimed from an unrandomized Shadow study (`ADR-FIELD-03`; exit 3).
+    pub const REF_SHADOW_UNRANDOMIZED_CAUSAL: u16 = 445;
     /// Point capacity disclosure tone ("remaining capacity is …"; §37.7; exit 3).
     pub const REF_CAPACITY_DISCLOSURE_TONE: u16 = 492;
     /// Payload expired or retention lease expired (exit 5).
     pub const REF_EXPIRED: u16 = 511;
     /// CAS digest mismatch (exit 8).
     pub const REF_CAS_MISMATCH: u16 = 530;
+    /// Shadow data routed to public twin or another tenant (`ADR-FIELD-04`, `INV-FIELD-2`; exit 7).
+    pub const REF_SHADOW_TO_TWIN_OR_TENANT: u16 = 705;
     /// Identity merge below grade B (`INV-TWIN-4`, `BD-040`; exit 3).
     pub const REF_MERGE_BELOW_B: u16 = 900;
     /// Site claim from a state, company or national fit (exit 3).
