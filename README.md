@@ -108,7 +108,9 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later
 >   vintages never reach an earlier cut. Each resolution is scored by its registered rule (CRPS, Brier, interval
->   or log score), and a monitor demotes a model that trails its declared baseline to `Estimated`.
+>   or log score), and a monitor demotes a model that trails its declared baseline to `Estimated`. A sample
+>   forecast registers only once its values are stored in the ledger's CAS, so they cannot be withheld after the
+>   outcome. It is scored by the exact CRPS of its empirical distribution and monitored like any other.
 > - **BD-013** (claim model) is in progress. A claim cannot exist without an evidence class and a basis (REF-210),
 >   and its value is read only together with them and its five-dimension knowledge state. Quantity sets intersect
 >   only jointly valid members, return the set when asked for a point (REF-230), and show contradictions rather
