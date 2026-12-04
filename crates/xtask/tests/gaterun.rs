@@ -412,6 +412,10 @@ fn malformed_registrations_are_refused() {
         ("id", json!("gate:GATE-OTHER-02")),
         ("gate", json!("gate-test-01")),
         ("milestone", json!("M10")),
+        // A gate's own command whose class, rung or milestone is not a row of the gate register.
+        ("class", json!("cap")),
+        ("rung", json!("SC")),
+        ("milestone", json!("M1")),
         ("class", json!("vibes")),
         ("rung", json!("ZZ")),
         ("argv", json!([])),
@@ -423,6 +427,24 @@ fn malformed_registrations_are_refused() {
         let mut c = good.clone();
         c[k] = v;
         bad.push((k, c));
+    }
+    // A milestone outside the register's, on commands other than a gate's own (whose register row would refuse it
+    // anyway): a KA row, an e2e script and a monitor.
+    for (id, class, milestone) in [
+        ("ka:KA-TEST-01", "exit", "M10"),
+        ("e2e:smoke", "exit", "Week 2"),
+        ("monitor:lambda-flip", "monitor", "m1"),
+    ] {
+        let mut c = good.clone();
+        c["id"] = json!(id);
+        c["class"] = json!(class);
+        c["milestone"] = json!("M1");
+        assert!(
+            parse_commands(wrap(c.clone()).as_bytes()).is_ok(),
+            "{id} at M1"
+        );
+        c["milestone"] = json!(milestone);
+        bad.push(("a milestone outside the register", c));
     }
     let mut missing = good.clone();
     missing.as_object_mut().unwrap().remove("rung");
@@ -440,6 +462,27 @@ fn malformed_registrations_are_refused() {
         "a gate registered twice"
     );
     assert!(parse_commands(br#"{"commands":[],"format":"other"}"#).is_err());
+    // An unregistered gate's own command; the error names the register.
+    let mut nope = good.clone();
+    nope["gate"] = json!("GATE-NOPE-01");
+    nope["id"] = json!("gate:GATE-NOPE-01");
+    let e = parse_commands(wrap(nope).as_bytes()).expect_err("an unregistered gate");
+    assert!(e.contains("not in the gate register"), "{e}");
+    let mut as_cap = good.clone();
+    as_cap["class"] = json!("cap");
+    let e = parse_commands(wrap(as_cap).as_bytes()).expect_err("a mislabelled class");
+    assert!(e.contains("exit KA M0"), "{e}");
+    // Every register milestone can be registered: M1.5, Week 1 and standing gates have commands too.
+    for (gate, class, rung, milestone) in [
+        ("GATE-KILL-01", "exit", "FI", "M1.5"),
+        ("GATE-DATA-01", "cap", "SC", "Week 1"),
+        ("GATE-FIELD-02", "monitor", "SC", "standing"),
+    ] {
+        let c = json!({"argv": ["true"], "class": class, "gate": gate, "id": format!("gate:{gate}"),
+            "milestone": milestone, "rung": rung});
+        let r = parse_commands(wrap(c).as_bytes()).unwrap_or_else(|e| panic!("{gate}: {e}"));
+        assert_eq!(r[0].milestone, milestone);
+    }
     step(
         "malformed_registrations_are_refused",
         started,

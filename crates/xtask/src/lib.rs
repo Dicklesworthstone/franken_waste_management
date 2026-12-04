@@ -10,6 +10,8 @@
 //!   §51, with GATE-REG-01's check that every gate the plan names is registered (BD-008).
 //! - [`ka`]: the known-answer register `registries/ka.toml`: every Appendix K row and revision, executable
 //!   fixtures, and the append-only lock that refuses an edit in place (ADR-VER-06; BD-024).
+//! - [`plan_refs`]: the rest of GATE-REG-01's undefined-reference arm: every refusal code, KA row and bead the
+//!   plan names is in its registry (BD-008).
 //! - [`envelopes`]: `check-envelopes`, GATE-CLAIM-01's schema check over envelope files (BD-013).
 //! - [`refusals`]: the refusal registry generated from the plan's Appendix I, and GATE-CORE-02's static conditions
 //!   (BD-014).
@@ -25,6 +27,7 @@ pub mod envelopes;
 pub mod gaterun;
 pub mod gates;
 pub mod ka;
+pub mod plan_refs;
 pub mod refusals;
 pub mod stack_use;
 pub mod verbs;

@@ -42,10 +42,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 23] = [
+pub const BUILT: [&str; 24] = [
     "doctor",
     "forecast.monitor",
     "forecast.show",
+    "gate.status",
     "quote.special",
     "receipt.export",
     "replay",
@@ -460,6 +461,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "replay" => replay(&call, &globals, &as_of),
         "forecast.show" => forecast_show(&call, &globals, &as_of),
         "forecast.monitor" => forecast_monitor(&call, &globals, &as_of),
+        "gate.status" => gate_status(&call, &as_of),
         "receipt.export" => receipt_export(&call, &as_of),
         "units.convert" => units_convert(&call, &as_of),
         "quote.special" => quote_special(&call, &as_of),
@@ -650,6 +652,50 @@ fn forecast_show(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
             ));
             env
         }
+    }
+}
+
+/// `fwaste gate status [--milestone <m>] [--records <dir> --trust <file>]` (plan §50.4): the read-only view of the
+/// gate register and of the records that count for it ([`fwaste_verify::gates::gates_view`], BD-008). Without
+/// records it lists the register, or one milestone's rows; with them, every record is checked offline against the
+/// trust file and the register, and a milestone is `closable` when each of its exit rows has a record that counts.
+fn gate_status(call: &Call, as_of: &str) -> Envelope {
+    use fwaste_verify::gates::{Trust, gates_view};
+    let id = call.verb.id;
+    let register = || {
+        vec![NextAction::cmd(
+            &["fwaste", "gate", "status"],
+            "the gate register without records",
+        )]
+    };
+    let trust = match (call.flag("--records"), call.flag("--trust")) {
+        (None, None) => None,
+        (Some(dir), Some(file)) => {
+            match std::fs::read(file)
+                .map_err(|e| e.to_string())
+                .and_then(|b| Trust::parse(&b))
+            {
+                Ok(t) => Some((Path::new(dir), t)),
+                Err(e) => return usage(id, as_of, format!("--trust {file}: {e}"), register()),
+            }
+        }
+        _ => {
+            return usage(
+                id,
+                as_of,
+                "--records <dir> and --trust <file> go together: records are checked against the trust file"
+                    .into(),
+                register(),
+            );
+        }
+    };
+    match gates_view(
+        call.flag("--milestone"),
+        trust.as_ref().map(|(d, t)| (*d, t)),
+    ) {
+        Ok(v) => envelope(id, as_of, ExitCode::Ok, Some(v)),
+        Err(VerifyError::Refused(r)) => r.envelope(id, as_of),
+        Err(VerifyError::Usage(why)) => usage(id, as_of, why, register()),
     }
 }
 

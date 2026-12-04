@@ -56,7 +56,10 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   table compiled into `fwaste-core`, equal to the plan. `fwaste-verify record` and `beads audit` hold every record
 >   to it, so a runner record that mislabels a gate's class, rung or milestone is refused (REF-536).
 >   `fwaste-verify gates --milestone M0 [--records <dir> --trust <file>]` lists a milestone's gates and, with
->   records, which exit gates have one that counts.
+>   records, which exit gates have one that counts; `fwaste gate status` is the same view on the agent surface.
+>   Every gate, refusal code, KA row and bead the plan names is defined in its registry. `fwaste-gaterun`
+>   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
+>   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
 >   `fwaste-verify beads audit .beads/issues.jsonl [--records <dir> --trust <file>]` checks that every closed bead
 >   cites evidence that counts. That evidence is either a runner's `GateRecord` for one of the gates the bead closes

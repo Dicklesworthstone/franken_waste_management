@@ -9,7 +9,9 @@
 //! - `runner`: the runner id the trust file names;
 //! - `commands.json` (`fwaste.gaterun_commands.v1`): the registered commands. Each entry gives a command id, the gate
 //!   it serves with that gate's milestone, class and rung, the argv, a timeout, and optionally `inputs`: paths inside
-//!   the checkout whose digests the record binds. A checkout never supplies a command, so the author of the code
+//!   the checkout whose digests the record binds. The milestone is one of the gate register's (`Week 1`, `M0` …
+//!   `M1.5` … `standing`), and a `gate:` command's class, rung and milestone must be a row of the register
+//!   (`fwaste_core::gates`, BD-008): its records could not count otherwise. A checkout never supplies a command, so the author of the code
 //!   under test cannot register a weaker one (L13). A command id is `<kind>:<arg>`, one kind per verb:
 //!   - `gate:<gate id>`, the gate's own command;
 //!   - `ka:<KA id>`, a known-answer row (Appendix K), whose rung is `KA`;
@@ -276,14 +278,32 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
                 ));
             }
         };
-        if milestone.len() != 2
-            || !milestone.starts_with('M')
-            || !milestone.as_bytes()[1].is_ascii_digit()
-        {
-            return Err(format!("commands[{i}]: milestone {milestone:?}"));
+        if !fwaste_core::gates::MILESTONES.contains(&milestone) {
+            return Err(format!(
+                "commands[{i}]: milestone {milestone:?} is not one of {:?}",
+                fwaste_core::gates::MILESTONES
+            ));
         }
         if !gates::CLASSES.contains(&class) || !gates::RUNGS.contains(&rung) {
             return Err(format!("commands[{i}]: class {class:?} or rung {rung:?}"));
+        }
+        // A gate's own command signs that gate's records, and a record counts only when its class, rung and
+        // milestone are a row of the gate register (`fwaste-verify`'s `verify_registered`, REF-536). Refuse a
+        // command that could only sign records that never count.
+        if kind == Kind::Gate
+            && !fwaste_core::gates::rows(gate)
+                .any(|r| (r.class, r.rung, r.milestone) == (class, rung, milestone))
+        {
+            let rows: Vec<String> = fwaste_core::gates::rows(gate)
+                .map(|r| format!("{} {} {}", r.class, r.rung, r.milestone))
+                .collect();
+            return Err(if rows.is_empty() {
+                format!("commands[{i}]: {gate} is not in the gate register (registries/gates.toml)")
+            } else {
+                format!(
+                    "commands[{i}]: {gate} is registered as {rows:?}, not {class} {rung} {milestone}"
+                )
+            });
         }
         if kind == Kind::Ka && rung != "KA" {
             return Err(format!("commands[{i}]: a KA row's rung is KA, not {rung}"));

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 use xtask::gates::{self, Gate};
+use xtask::plan_refs;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -262,5 +263,49 @@ fn a_gate_is_dated_by_its_own_definition_not_by_a_mention_in_sections_50_to_54()
         "definition_outside_sections_50_to_54_wins",
         t,
         &format!("{reg:?}"),
+    );
+}
+
+#[test]
+fn every_refusal_code_ka_row_and_bead_the_plan_names_is_defined() {
+    let t = Instant::now();
+    let text = plan();
+    let ka = xtask::ka::Register::load(&root()).unwrap_or_else(|e| panic!("{e:?}"));
+    let defined = |plan: &str| plan_refs::Defined {
+        refusals: fwaste_core::registry::REFUSALS
+            .iter()
+            .map(|r| r.code)
+            .collect(),
+        ka: ka.rows().iter().map(|r| r.id.clone()).collect(),
+        beads: plan_refs::beads(plan),
+    };
+    let d = defined(&text);
+    assert_eq!(d.beads.len(), 177, "the §57 bead table");
+    assert_eq!(d.refusals.len(), 248);
+    let undefined = plan_refs::undefined(&text, &d);
+    assert!(
+        undefined.is_empty(),
+        "undefined references:\n{}",
+        undefined.join("\n")
+    );
+    // Planted: an unregistered refusal code, KA row and bead, named twice; and a bead row outside §57, which
+    // defines nothing.
+    let planted = format!(
+        "{text}\nSee FWASTE-REF-999, KA-99, BD-999, and BD-999 again.\n## 99. Elsewhere\n| BD-998 | not the bead table |\n"
+    );
+    let found = plan_refs::undefined(&planted, &defined(&planted));
+    let ids: Vec<&str> = found
+        .iter()
+        .map(|f| f.split(": ").nth(1).unwrap().split(' ').next().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["REF-999", "KA-WST-99", "BD-999", "BD-998"],
+        "{found:?}"
+    );
+    step(
+        "no_undefined_refusal_ka_or_bead_references",
+        t,
+        &found.join("\n"),
     );
 }
