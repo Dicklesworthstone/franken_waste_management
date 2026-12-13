@@ -221,7 +221,7 @@ impl RevisionStore {
     ///
     /// A partial trailing line without a newline (from a crash mid-append) is truncated away on recovery without
     /// losing any committed line; any tampered or corrupt committed line before EOF fails closed with
-    /// `FWASTE-REF-536`.
+    /// `FWASTE-REF-530`: each line is content-addressed, and one that does not re-hash or parse is a CAS mismatch.
     pub fn open(dir: &Path) -> Result<(Self, usize), LedgerError> {
         fs::create_dir_all(dir).map_err(|e| LedgerError::Io(format!("{}: {e}", dir.display())))?;
         let path = dir.join(REVISIONS_FILE);
@@ -260,7 +260,7 @@ impl RevisionStore {
             for (line_idx, line) in body.split(|&b| b == b'\n').enumerate() {
                 if line.is_empty() {
                     return Err(LedgerError::refused(
-                        RefCode::Ref536,
+                        RefCode::Ref530,
                         format!(
                             "{}: committed revision line {} is empty",
                             path.display(),
@@ -270,7 +270,7 @@ impl RevisionStore {
                 }
                 let env: RevisionEnvelope = from_canonical_json(line).map_err(|e| {
                     LedgerError::refused(
-                        RefCode::Ref536,
+                        RefCode::Ref530,
                         format!(
                             "{}: committed revision line {} is malformed ({e})",
                             path.display(),
@@ -280,7 +280,7 @@ impl RevisionStore {
                 })?;
                 env.rev.validate().map_err(|e| {
                     LedgerError::refused(
-                        RefCode::Ref536,
+                        RefCode::Ref530,
                         format!(
                             "{}: committed revision line {} fails invariant ({e})",
                             path.display(),
@@ -291,7 +291,7 @@ impl RevisionStore {
                 let expected = revision_digest(&env.rev)?.to_string();
                 if env.digest != expected {
                     return Err(LedgerError::refused(
-                        RefCode::Ref536,
+                        RefCode::Ref530,
                         format!(
                             "{}: revision line {} digest mismatch (stored {}, recomputed {expected})",
                             path.display(),

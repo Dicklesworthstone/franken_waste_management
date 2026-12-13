@@ -122,9 +122,9 @@ pub fn show(run: &Path, cut: TxTime, only: Option<&EffectKey>) -> Result<Shown, 
 
 /// `fwaste forecast monitor <run> --monitor <file>`: a declared monitor (ADR-FCST-03) evaluated over the forecasts the
 /// ledger held at `cut`. A breach demotes the model's claims to `Estimated` until it is recalibrated and registered
-/// anew.
+/// anew. Sample forecasts are scored from the samples stored in the run's CAS.
 pub fn monitor(run: &Path, cut: TxTime, m: &Monitor) -> Result<Value, LedgerError> {
-    let status = m.evaluate(&known_at(run, cut)?)?;
+    let status = m.evaluate_in(run, &known_at(run, cut)?)?;
     let consequence = match status {
         MonitorStatus::Breached { .. } => {
             "breached: the model's claims are demoted to estimated until it is recalibrated and registered anew"

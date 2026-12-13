@@ -10,7 +10,7 @@
 //!    commits + forecast registrations/resolutions, planting arbitrary later revisions (`known_from > cut`)
 //!    changes NO snapshot digest, forecast view, or calibration result computed as known at `cut`, while a
 //!    planted look-ahead leak into calibration IS ALWAYS CAUGHT (`FWASTE-REF-208`).
-//! 4. Persistence, determinism, fault injection (torn-tail crash recovery, byte-tamper `FWASTE-REF-536`), and
+//! 4. Persistence, determinism, fault injection (torn-tail crash recovery, byte-tamper `FWASTE-REF-530`), and
 //!    `INV-TWIN-8` (non-admitted revisions never read as zero or replace admitted values).
 //! 5. Emits structured ADR-VER-04 JSON logs for `GATE-DATA-02` / `BD-018`.
 
@@ -450,7 +450,7 @@ fn bd_018_persistence_torn_tail_recovery_tamper_detection_and_inv_twin_8() {
     bad_dig.snapshot_digest = "sha256:SHORT".into();
     assert!(bad_dig.validate().is_err());
 
-    // Embedded blank line inside the committed log must fail closed with FWASTE-REF-536 (never silently skipped).
+    // Embedded blank line inside the committed log must fail closed with FWASTE-REF-530 (never silently skipped).
     let blank_dir = d.0.join("revs-blank");
     let (mut bstore, _) = RevisionStore::open(&blank_dir).unwrap();
     bstore.append(sample_rev(1, t1, 1, 1000, true)).unwrap();
@@ -459,16 +459,16 @@ fn bd_018_persistence_torn_tail_recovery_tamper_detection_and_inv_twin_8() {
     bf.sync_all().unwrap();
     drop(bf);
     let err_blank = RevisionStore::open(&blank_dir).unwrap_err();
-    assert_eq!(err_blank.code(), Some(RefCode::Ref536));
+    assert_eq!(err_blank.code(), Some(RefCode::Ref530));
 
-    // Tamper committed line on disk -> FWASTE-REF-536 (exit 8)!
+    // Tamper committed line on disk -> FWASTE-REF-530 (exit 8)!
     let bytes = fs::read(reopened.path()).unwrap();
     let tampered = String::from_utf8(bytes)
         .unwrap()
         .replacen("\"1000\"", "\"9999\"", 1);
     fs::write(reopened.path(), tampered.as_bytes()).unwrap();
     let err_tamper = RevisionStore::open(&rev_dir).unwrap_err();
-    assert_eq!(err_tamper.code(), Some(RefCode::Ref536));
+    assert_eq!(err_tamper.code(), Some(RefCode::Ref530));
 
     let env_tamper = refusal_envelope(
         err_tamper.refusal().unwrap(),
@@ -477,12 +477,12 @@ fn bd_018_persistence_torn_tail_recovery_tamper_detection_and_inv_twin_8() {
     );
     let raw = to_canonical_bytes(&env_tamper).unwrap();
     log_step(
-        "fault-torn-tail-and-tamper-ref-536",
-        "bitemporal::RevisionStore::open (torn tail recovery + tampered commit REF-536)",
+        "fault-torn-tail-and-tamper-ref-530",
+        "bitemporal::RevisionStore::open (torn tail recovery + tampered commit REF-530)",
         env_tamper.exit.code(),
         &raw,
         0,
-        &["FWASTE-REF-536"],
+        &["FWASTE-REF-530"],
         vec![
             json!({"kind": env_tamper.refusals[0].next.kind, "argv": env_tamper.refusals[0].next.argv}),
         ],

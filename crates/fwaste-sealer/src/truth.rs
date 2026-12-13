@@ -282,6 +282,105 @@ impl TruthParcel {
         )?;
         Ok((after, left))
     }
+
+    /// Total remaining degradable organic carbon across all components in truth quanta.
+    pub fn total_degradable_c(&self) -> Result<i128, SealerError> {
+        self.degradable_c_remaining
+            .values()
+            .try_fold(0i128, |acc, m| acc.checked_add(*m))
+            .ok_or_else(|| truth_breach(format!("{}'s degradable carbon overflows", self.id)))
+    }
+
+    /// Divert `dry_divert` of `component` (plus `water_divert` water and exact proportional
+    /// degradable carbon of `component`) into a separate parcel (`BD-062`, `GATE-STREAM-02`,
+    /// `INV-STREAM-2`). Returns `(remaining, diverted)` verified by [`check_event`].
+    pub fn divert_component(
+        &self,
+        component: &str,
+        dry_divert: i128,
+        water_divert: i128,
+        remaining_id: &str,
+        diverted_id: &str,
+    ) -> Result<(TruthParcel, TruthParcel), SealerError> {
+        self.check()?;
+        check_component(component)?;
+        if remaining_id.is_empty() || diverted_id.is_empty() || remaining_id == diverted_id {
+            return Err(SealerError::Usage(
+                "divert_component requires distinct non-empty remaining_id and diverted_id".into(),
+            ));
+        }
+        let dry_avail = self.dry_by_component.get(component).copied().unwrap_or(0);
+        let carbon_avail = self
+            .degradable_c_remaining
+            .get(component)
+            .copied()
+            .unwrap_or(0);
+        if dry_divert < 0 || dry_divert > dry_avail || water_divert < 0 || water_divert > self.water
+        {
+            return Err(truth_breach(format!(
+                "diverting {dry_divert} dry {component} + {water_divert} water from {} (holds {dry_avail} dry, {} water)",
+                self.id, self.water
+            )));
+        }
+
+        // Exact integer proportional carbon split so remaining_c + diverted_c == carbon_avail.
+        let carbon_divert = if dry_avail == 0 || dry_divert == 0 {
+            0
+        } else {
+            let num = carbon_avail.checked_mul(dry_divert).ok_or_else(|| {
+                truth_breach(format!(
+                    "degradable carbon overflow diverting {dry_divert} of {component}"
+                ))
+            })?;
+            // Half-up / exact division bounded strictly by carbon_avail and dry_divert.
+            let q = num / dry_avail;
+            let r = num % dry_avail;
+            let rounded = if r * 2 >= dry_avail { q + 1 } else { q };
+            rounded.min(carbon_avail).min(dry_divert)
+        };
+
+        let mut remaining = self.clone();
+        remaining.id = remaining_id.to_string();
+        remaining.water -= water_divert;
+        let rem_dry = dry_avail - dry_divert;
+        if rem_dry == 0 {
+            remaining.dry_by_component.remove(component);
+        } else {
+            remaining
+                .dry_by_component
+                .insert(component.to_string(), rem_dry);
+        }
+        let rem_c = carbon_avail - carbon_divert;
+        if rem_c == 0 {
+            remaining.degradable_c_remaining.remove(component);
+        } else {
+            remaining
+                .degradable_c_remaining
+                .insert(component.to_string(), rem_c);
+        }
+
+        let mut div_dry = Masses::new();
+        if dry_divert > 0 {
+            div_dry.insert(component.to_string(), dry_divert);
+        }
+        let mut div_c = Masses::new();
+        if carbon_divert > 0 {
+            div_c.insert(component.to_string(), carbon_divert);
+        }
+        let diverted = TruthParcel {
+            id: diverted_id.to_string(),
+            dry_by_component: div_dry,
+            water: water_divert,
+            degradable_c_remaining: div_c,
+        };
+
+        check_event(
+            std::slice::from_ref(self),
+            &[remaining.clone(), diverted.clone()],
+            &Totals::default(),
+        )?;
+        Ok((remaining, diverted))
+    }
 }
 
 /// INV-STREAM-2 across one event: every parcel after it is well formed, and the parcels before it held exactly what

@@ -1004,7 +1004,7 @@ mod forecasts {
     use fwaste_core::time::{Date, TxTime};
     use fwaste_ledger::forecast_registry::{
         Distribution, ForecastRecord, Outcome, Purpose, QuantilePoint, ResolutionRecord,
-        ScoringRule, Vintage, VintageRule, register, resolve,
+        ScoringRule, Vintage, VintageRule, register, resolve, store_sample,
     };
     use fwaste_ledger::journal::Writer;
     use fwaste_ledger::{OccurrenceId, StateRoot};
@@ -1338,5 +1338,76 @@ mod forecasts {
         let (exit, env) = fwaste("forecast-monitor-no-flag", &["forecast", "monitor", run]);
         assert_eq!(exit, 2);
         assert!(why(&env).contains("--monitor"), "{}", why(&env));
+    }
+
+    #[test]
+    fn forecast_monitor_scores_sample_forecasts_from_the_cas() {
+        // A model and its baseline for February 2027, each a sample stored in the run's CAS before it registered.
+        let dir = fresh("forecast-sample");
+        let run = dir.0.to_str().unwrap();
+        let (mut w, _) =
+            Writer::open(&dir.0, "cli-test", TxTime::from_unix_seconds(T0), 3600).unwrap();
+        let start = Date::new(2027, 2, 1).unwrap();
+        let dec = |v: i128| Decimal::new(v, 0).unwrap();
+        let mut keys = Vec::new();
+        for (i, (values, model, baseline)) in [
+            (vec![dec(9_900), dec(10_000), dec(10_100)], MODEL, BASELINE),
+            (vec![dec(11_900), dec(12_100)], BASELINE, "climatology"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut rec = record(start, 0, model, baseline, Purpose::Prospective);
+            rec.dist = store_sample(&w, &values).unwrap();
+            assert!(matches!(rec.dist, Distribution::Sample { .. }));
+            let at = TxTime::from_unix_seconds(T0 + 60 * (i as i64 + 1));
+            let occ = OccurrenceId::from_bytes([1 + i as u8; 16]);
+            keys.push(
+                register(&mut w, occ, World::Sim, &rec, at)
+                    .unwrap()
+                    .forecast
+                    .to_string(),
+            );
+        }
+        for (i, key) in keys.iter().enumerate() {
+            let res = ResolutionRecord {
+                forecast: key.clone(),
+                vintage: Vintage::FirstRelease,
+                outcome: Outcome::Value { value: dec(12_000) },
+                published: PUBLISHED,
+                retrieved: PUBLISHED + 3_600,
+            };
+            let at = TxTime::from_unix_seconds(PUBLISHED + 7_200 + 60 * i as i64);
+            let occ = OccurrenceId::from_bytes([10 + i as u8; 16]);
+            resolve(&mut w, occ, World::Sim, &res, at).unwrap();
+        }
+        drop(w);
+        let strict = dir.0.join("strict.json");
+        let m = json!({
+            "model": MODEL,
+            "baseline": BASELINE,
+            "vintage": {"kind": "first_release"},
+            "min_pairs": 1,
+            "threshold": "0",
+        });
+        std::fs::write(&strict, m.to_string()).unwrap();
+
+        // Empirical CRPS against 12000. The model: mean |x − y| = 2000, less 800/18 for its spread, so 17600/9.
+        // The baseline: 100 − 400/8 = 50. The model trails by 17150/9.
+        let (exit, env) = fwaste(
+            "forecast-monitor-sample",
+            &[
+                "forecast",
+                "monitor",
+                run,
+                "--monitor",
+                strict.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(exit, 0, "{}", why(&env));
+        assert_eq!(
+            env.result.clone().unwrap()["status"],
+            json!({"state": "breached", "pairs": 1, "mean_excess": "1905.555555555555555556"})
+        );
     }
 }

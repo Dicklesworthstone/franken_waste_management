@@ -135,10 +135,32 @@ pub enum RefCode {
     Ref604,
     /// Sim truth component breach: a kernel bug, and the run is quarantined (INV-STREAM-2; BD-020).
     Ref119,
+    /// Composition not closed on one basis (BD-062; GATE-STREAM-02).
+    Ref105,
+    /// Residual written as a plug, including an MRF residual booked as moisture loss (BD-060, BD-064; INV-STREAM-3).
+    Ref108,
+    /// Estimated move as CustodyMass, or agent-side conserved composition (BD-060, BD-062; INV-STREAM-1).
+    Ref109,
+    /// Cell entry without placement cohort (BD-060; ADR-STREAM-04).
+    Ref118,
+    /// Mass asserted for an Unmeasured parcel, or a later weight back-dated to the collection event (BD-060; INV-STREAM-6).
+    Ref127,
+    /// Open-system balance with omitted boundary flow absorbed into residual, or carbon closed as inequality (BD-060/061).
+    Ref131,
+    /// Mass balance not exact, or plugged (BD-060, BD-064; INV-STREAM-3).
+    Ref146,
+    /// Service measure converted to mass without a weighed disposition (BD-061; INV-STREAM-5, KA-WST-81).
+    Ref157,
+    /// Wet-mass and carbon budgets cross-balanced (BD-061; INV-STREAM-4, KA-WST-80).
+    Ref158,
+    /// Export or ticket quarantined (schema drift or missing scale class / tare / lane; G-TICKET-1).
+    Ref254,
+    /// Hazardous determination or profile approval requested (BD-063; ADR-STREAM-06).
+    Ref443,
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 58] = [
+    pub const ALL: [RefCode; 69] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -197,6 +219,17 @@ impl RefCode {
         RefCode::Ref907,
         RefCode::Ref604,
         RefCode::Ref119,
+        RefCode::Ref105,
+        RefCode::Ref108,
+        RefCode::Ref109,
+        RefCode::Ref118,
+        RefCode::Ref127,
+        RefCode::Ref131,
+        RefCode::Ref146,
+        RefCode::Ref157,
+        RefCode::Ref158,
+        RefCode::Ref254,
+        RefCode::Ref443,
     ];
 
     /// The wording guards, in code order.
@@ -272,6 +305,17 @@ impl RefCode {
             RefCode::Ref907 => 907,
             RefCode::Ref604 => 604,
             RefCode::Ref119 => 119,
+            RefCode::Ref105 => 105,
+            RefCode::Ref108 => 108,
+            RefCode::Ref109 => 109,
+            RefCode::Ref118 => 118,
+            RefCode::Ref127 => 127,
+            RefCode::Ref131 => 131,
+            RefCode::Ref146 => 146,
+            RefCode::Ref157 => 157,
+            RefCode::Ref158 => 158,
+            RefCode::Ref254 => 254,
+            RefCode::Ref443 => 443,
         }
     }
 
@@ -340,6 +384,17 @@ impl RefCode {
             RefCode::Ref907 => "FWASTE-REF-907",
             RefCode::Ref604 => "FWASTE-REF-604",
             RefCode::Ref119 => "FWASTE-REF-119",
+            RefCode::Ref105 => "FWASTE-REF-105",
+            RefCode::Ref108 => "FWASTE-REF-108",
+            RefCode::Ref109 => "FWASTE-REF-109",
+            RefCode::Ref118 => "FWASTE-REF-118",
+            RefCode::Ref127 => "FWASTE-REF-127",
+            RefCode::Ref131 => "FWASTE-REF-131",
+            RefCode::Ref146 => "FWASTE-REF-146",
+            RefCode::Ref157 => "FWASTE-REF-157",
+            RefCode::Ref158 => "FWASTE-REF-158",
+            RefCode::Ref254 => "FWASTE-REF-254",
+            RefCode::Ref443 => "FWASTE-REF-443",
         }
     }
 
@@ -432,7 +487,19 @@ impl RefCode {
             | RefCode::Ref122
             | RefCode::Ref174
             | RefCode::Ref185
-            | RefCode::Ref808 => registered_next(self.def()),
+            | RefCode::Ref808
+            // WP-06 stream, custody, transformation, composition, and profile codes (BD-060..BD-064).
+            | RefCode::Ref105
+            | RefCode::Ref108
+            | RefCode::Ref109
+            | RefCode::Ref118
+            | RefCode::Ref127
+            | RefCode::Ref131
+            | RefCode::Ref146
+            | RefCode::Ref157
+            | RefCode::Ref158
+            | RefCode::Ref254
+            | RefCode::Ref443 => registered_next(self.def()),
         }
     }
 }

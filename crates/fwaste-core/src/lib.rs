@@ -23,6 +23,7 @@ pub mod money;
 pub mod ratio;
 pub mod refusal;
 pub mod registry;
+pub mod stream;
 pub mod time;
 pub mod units;
 pub mod wastedb;
