@@ -109,7 +109,8 @@ def compile_sites(source_pages):
             if table == DIM:
                 if key in locations:
                     raise ValueError(f"repeated facility dimension {key}")
-                locations[key] = {k: row[k] for k in ("state", "latitude", "longitude", "frs_id", "facility_name")}
+                locations[key] = {k: row[k] for k in ("state", "county", "latitude", "longitude",
+                                                       "frs_id", "facility_name")}
                 continue
             counts[table] += 1
             if table == INFO:

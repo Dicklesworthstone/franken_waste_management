@@ -333,6 +333,30 @@ Quantities are metric tons. An empty source marker supplies no tonnage. With no 
 the reader returns `FWASTE-REF-260`. Source rows alone establish neither a site identity match
 nor a capacity estimate. Run `python3 -I -B -m unittest discover -s tools/week1_capture` without the archive.
 
+### Check the national identity match
+
+The September 2024 LMOP workbook and the RY2023 HH data are both in the local BD-000 capture.
+The [reader](tools/week1_capture/lmop.py) checks both archive digests and the workbook digest.
+It records every unique pair and lists the exceptions. To inspect the exceptions and export
+the two arrays for `fwaste-mirror twin-crosswalk`, run
+
+```bash
+python3 -I -B tools/week1_capture/lmop.py --out data/hh-lmop |
+  jq '{hh_rows, lmop_rows, with_program_id, unique_program_ids, ambiguous, no_program_match, mirror_argv}'
+```
+
+Omit `--out` to read without writing files. The emitted `mirror_argv` uses the later capture time
+as the observation cut. The two program releases have different vintages.
+
+**The unique-match target is short by one.** The workbook references 1,120 of 1,125 HH facilities.
+Only 1,119 have a single match. GHGRP `1007615` occurs on both GROWS (`1249`) and Fairless (`21203`).
+Both stay candidates, even though the GROWS coordinates agree. Another five HH facilities have
+no matching program ID. The workbook supplies no FRS key for a second exact join.
+
+`bash tests/e2e/gate-twin-02/source.sh` records the diagnostic and then requires 1,120 unique
+matches. On these bytes it exits 8 with `FWASTE-REF-531`. The generated Rust cohort is a separate
+algorithm test. Neither comparison establishes the accuracy of a physical site match.
+
 ### Rebuild the Texas comparison
 
 With the same archive, join 98 Texas facilities to the retained [FRS and AS-187 extracts](.mor/run-20261130T2200Z/repro/P02-SB-landfill-identification/).
