@@ -1,5 +1,6 @@
 """Exercise the profile consumer. Quote-shaped arithmetic vectors are not native run evidence."""
 from collections import defaultdict
+from contextlib import nullcontext
 from fractions import Fraction
 import hashlib
 import json
@@ -246,9 +247,10 @@ class Quote(unittest.TestCase):
 
     def test_cli_failures_and_recovery(self):
         def cli(data, status, *args):
-            p = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).with_name("check.py")),
-                                "measurement", "--profile", *args], input=data, capture_output=True,
-                               check=False, timeout=15)
+            with data.open("rb") if isinstance(data, Path) else nullcontext() as stream:
+                p = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).with_name("check.py")),
+                                    "measurement", "--profile", *args], stdin=stream,
+                                   input=None if stream else data, capture_output=True, check=False, timeout=15)
             self.assertEqual(p.returncode, status, p.stderr)
             if status == 2:
                 self.assertFalse(p.stdout)
@@ -268,9 +270,9 @@ class Quote(unittest.TestCase):
             self.assertEqual(output["refusals"], [dict(code=f"FWASTE-REF-{code}")])
             self.assertTrue(output["next_actions"][0]["why"])
         cli(b"[]", 2, "-")
-        cli(RAW, 2, "-", "--quote", "-")
-        cli(RAW, 2, "-", "--reading-years", "8")
-        cli(RAW, 2, "-", "--error-years", "1")
+        cli(PROFILE, 2, "-", "--quote", "-")
+        cli(PROFILE, 2, "-", "--reading-years", "8")
+        cli(PROFILE, 2, "-", "--error-years", "1")
         bad_reading = cli(RAW, 4, "-", "--reading-years", "22", "--error-years", "1")
         self.assertEqual(bad_reading["refusals"][0]["code"], "FWASTE-REF-904")
         self.assertEqual((bad_reading["profile_years"], bad_reading["reported_years"]), ([8, 20], [21, 23]))

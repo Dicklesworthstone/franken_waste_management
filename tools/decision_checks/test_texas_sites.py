@@ -4,6 +4,7 @@ from fractions import Fraction
 import json
 from math import ceil, floor
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import unittest
@@ -85,20 +86,28 @@ class Sites(unittest.TestCase):
         self.assertTrue(overlap)
 
     def test_saved_choices_cli_checks_unselected_width_and_recovers(self):
-        def invoke(args, data):
+        def invoke(args, **source):
             return subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).with_name("check.py")), *args],
-                                  input=data, capture_output=True, check=False, timeout=15)
+                                  **source, capture_output=True, check=False, timeout=15)
 
         base = ["texas-review", "--report", "-"]
         for bad in (["texas", "--reviews", "3"], [*base, "--method", "gap"],
                     [*base, "--reviews", "0"], [*base, "--reviews", "2", "--stress-pct", "1"]):
-            p = invoke(bad, self.saved)
+            # argparse writes the usage error before reading stdin. Queue the
+            # entire saved report first, so neither process waits for a write
+            # while the other is reporting the error on a second pipe.
+            writer, reader = socket.socketpair()
+            with writer, reader:
+                writer.settimeout(3)
+                writer.sendall(self.saved)
+                writer.shutdown(socket.SHUT_WR)
+                p = invoke(bad, stdin=reader)
             self.assertEqual((p.returncode, p.stdout), (2, b""))
         cohorts = self.comparison["cohorts"]
         altered = dict(self.comparison, cohorts=[*cohorts[:-1], dict(cohorts[-1], mandatory=[])])
         tampered = json.dumps(dict(case="texas", diagnostic_only=True, result=altered)).encode()
         for code, data in ((8, tampered), (0, self.saved)):
-            p = invoke([*base, "--reviews", "3", "--method", "gap", "--stress-pct", "0"], data)
+            p = invoke([*base, "--reviews", "3", "--method", "gap", "--stress-pct", "0"], input=data)
             self.assertEqual(p.returncode, code, p.stderr)
             try:
                 output = json.loads(p.stdout)
