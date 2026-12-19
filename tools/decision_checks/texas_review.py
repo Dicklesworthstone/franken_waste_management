@@ -6,11 +6,14 @@ from hashlib import sha256
 import io
 from itertools import combinations
 import json
-from math import comb
+from math import ceil, comb, floor
 from time import monotonic
 
 
 REPORT_LIMIT = 64 * 1024
+WIDTHS = (0, 5, 10, 20)
+METHODS = ("optimal", "gap", "degree", "greedy")
+TONNES_PER_ST = Fraction(90_718_474, 100_000_000)
 
 
 def unique(fields):
@@ -26,7 +29,7 @@ def require(actual, expected, field):
         raise ValueError(f"Texas replay mismatch at {field}")
 
 
-def read_join(raw):
+def read_join(raw, *, sites=None):
     rows = csv.reader(io.StringIO(raw.decode("utf-8")), strict=True)
     header = next(rows)
     population = set()
@@ -38,15 +41,28 @@ def read_join(raw):
         if not key.isascii() or not key.isdecimal() or key in population:
             raise ValueError("invalid facility identity in Texas join")
         population.add(key)
-        if (site["is_open"] != "Y" or site["grade"] not in ("A", "B")
-                or site["permit_shared_with_other_fid"] != "False"):
+        reasons = []
+        if site["is_open"] != "Y":
+            reasons.append("not_open")
+        if site["grade"] not in ("A", "B"):
+            reasons.append("outside_grades_A_B")
+        if site["permit_shared_with_other_fid"] != "False":
+            reasons.append("shared_permit")
+        if sites is not None:
+            sites[key] = dict(name=site["ghgrp_name"], grade=site["grade"],
+                              permits=site["permits"].split("|"), excluded_for=reasons)
+        if reasons:
             continue
         # Put both measures in metric tons. The common positive conversion
         # preserves order, separation percentages and relative gaps.
-        state = Fraction(Decimal(site["s_rem_st"])) * Fraction(90_718_474, 100_000_000)
+        state = Fraction(Decimal(site["s_rem_st"])) * TONNES_PER_ST
         federal = Fraction(Decimal(site["capacity_t"])) - Fraction(Decimal(site["g_cum_t_asof"]))
         if state <= 0:
             raise ValueError("invalid Texas state remainder")
+        if sites is not None:
+            sites[key].update(state_st=site["s_rem_st"], capacity_t=site["capacity_t"],
+                              cumulative_t=site["g_cum_t_asof"], federal_st=short_tons(federal),
+                              federal_minus_state_st=short_tons(federal - state))
         if federal < 0:
             mandatory.append(key)
         else:
@@ -54,6 +70,34 @@ def read_join(raw):
     if len(pool) + len(mandatory) > 64 or len(pool) < 3:
         raise ValueError("unsupported Texas review cohort")
     return len(population), sorted(mandatory), pool
+
+
+def short_tons(tonnes):
+    """Outward whole short tons for display only. Compare exact tonnes upstream."""
+    amount = tonnes / TONNES_PER_ST
+    return [floor(amount), ceil(amount)]
+
+
+def explain(sites, pool, edges, width, row, method):
+    choice = row[method]
+    selected = set(choice["ids"])
+    reached = []
+    lo, hi = Fraction(100 - width, 100), Fraction(100 + width, 100)
+    for pair in sorted(edges):
+        if selected.isdisjoint(pair):
+            continue
+        # Both leads are positive even at the closest ends of the stressed ranges.
+        a, b = sorted(pair, key=lambda i: pool[i][0])
+        state = lo * pool[b][0] - hi * pool[a][0]
+        federal = lo * pool[a][1] - hi * pool[b][1]
+        if min(state, federal) <= 0:
+            raise ValueError("Texas pair lacks a strict reversal")
+        reached.append(dict(higher_state=b, higher_federal=a, min_state_lead_st=short_tons(state),
+                            min_federal_lead_st=short_tons(federal)))
+    require(len(reached), choice["reached"], "distinct pairs reached")
+    return dict(stress_pct=width, method=method, selected=choice["ids"], sites=sites,
+                reached=reached, untouched=len(edges) - len(reached), equal_cost_review_only=True,
+                optimal_sets=row["co_optimal"], best_reach=row["optimal"]["reached"])
 
 
 def reversals(pool, width):
@@ -132,7 +176,7 @@ def choices(ids, gap, edges):
     return rows, [i for i in ids if degree[i] == degree[static[0]]]
 
 
-def verify(report, raw, digest):
+def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal"):
     """Return the stress comparison only after every claim and both witnesses check."""
     require(sha256(raw).hexdigest(), digest, "source digest")
     if len(report) > REPORT_LIMIT:
@@ -150,11 +194,16 @@ def verify(report, raw, digest):
     require(result, {"source_sha256": digest, "equal_cost_review_only": True}, "cut and costs")
     if not isinstance(cohorts, list) or len(cohorts) != 4:
         raise ValueError("expected all four Texas comparisons")
-    total, mandatory, pool = read_join(raw)
+    if reviews is not None and (type(reviews) is not int or reviews not in (1, 2, 3)
+                                or type(stress_pct) is not int or stress_pct not in WIDTHS
+                                or method not in METHODS):
+        raise ValueError("unsupported Texas review selection")
+    sites = {} if reviews is not None else None
+    total, mandatory, pool = read_join(raw, sites=sites)
     ids = sorted(pool)
     gap = sorted(ids, key=lambda i: -abs(pool[i][1] / pool[i][0] - 1))
     stress = []
-    for cohort, width in zip(cohorts, (0, 5, 10, 20), strict=True):
+    for cohort, width in zip(cohorts, WIDTHS, strict=True):
         edges = reversals(pool, width)
         if width == 0:
             verify_witness(pool, edges, witness)
@@ -164,9 +213,14 @@ def verify(report, raw, digest):
                              alternatives=rows), f"{width}% review choices")
         if width == 0:
             original = set(rows[-1]["optimal"]["ids"])
+        if reviews is not None and width == stress_pct:
+            detail = explain(sites, pool, edges, width, rows[reviews - 1], method)
         stress.append(dict(stress_pct=width, conflicts=len(edges), best_single_ids=first,
                            best_single_reach=rows[0]["optimal"]["reached"],
                            original_reach=sum(not original.isdisjoint(edge) for edge in edges),
                            reoptimized=rows[-1]["optimal"], gap_reach=rows[-1]["gap"]["reached"]))
-    return dict(source_sha256=digest, source_rows=total, mandatory=mandatory, optional=len(ids),
-                minimum_cover=len(witness["cover"]), independent=len(witness["cliques"]), stress=stress)
+    summary = dict(source_sha256=digest, source_rows=total, mandatory=mandatory, optional=len(ids),
+                   minimum_cover=len(witness["cover"]), independent=len(witness["cliques"]), stress=stress)
+    if reviews is not None:
+        summary["review"] = detail
+    return summary

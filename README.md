@@ -352,6 +352,22 @@ comparison, pass its path to `texas-review --report` in place of `-`. The summar
 the original choices still reach as both estimates widen, alongside the best choices at each width.
 At 20% the best single review changes to `1006465`. The widths are stress assumptions.
 
+To inspect the permits and balances behind a choice, add `--reviews 1`, `2` or `3` to the saved-report
+check. For example, this prints the two mandatory reviews followed by the three additional sites.
+
+```bash
+python3 -I tools/decision_checks/check.py texas |
+  python3 -I tools/decision_checks/check.py texas-review --report - --reviews 3 |
+  jq '.result | (.mandatory + .review.selected)[] as $id | {id: $id} + .review.sites[$id]'
+```
+
+`--method` selects `optimal` (default), `gap`, `degree` or `greedy`. Use `--stress-pct` for 0 (default),
+5, 10 or 20. At zero width the optimal triple touches 60 of 172 disagreements, compared with 26 for
+the largest gaps. Each pair in `.result.review.reached` names the site ranked higher by each source
+and the smallest leads after widening. The site index retains all 76 identities and exclusion reasons.
+Capacity and cumulative amounts are metric tons. Fields ending in `_st` are short tons. Brackets round
+outward to whole short tons for display. Negative federal balances stay outside the optional comparison.
+
 ### Rebuild the task graph
 
 The plan governs and the beads are compiled from it, so change the plan, never a bead by hand:
