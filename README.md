@@ -342,7 +342,7 @@ python3 planning/plan_tools/check12.py           # §57 bead table: rows, depend
 # 2. recompile the beads and check that every definition reaches a bead
 cd planning/beads_gen
 python3 gen.py
-python3 coverage.py                              # exits 1 if any ADR, invariant, gate, kill, refusal or OPEN item is lost
+python3 coverage.py --self-test                  # check coverage and reject six corrupted graphs in memory
 python3 load.py                                  # only when §57 gained new BD rows
 python3 sync.py                                  # push changed bodies and dependencies into br
 br dep cycles

@@ -47,18 +47,10 @@ print('SUBSECTIONS under half present in the beads: %s' % (thin or 'none'))
 
 # §57.21 adds tests for joins between deliverables. A passing definition scan alone cannot
 # detect a missing dependency, an unreachable scenario, or a monitor turned into an exit.
-spec = json.loads(Path(HERE + 'spec.json').read_text(encoding="utf-8"))
-tasks = {b['id']: b for b in spec['beads']}
-companions = {k for k, b in tasks.items() if 'integration-test' in b['labels']}
-reserve = companions | {k for k, b in tasks.items() if 'integration' in b['labels']}
-reviews = {'BD-213', 'BD-223'}
-stages = ['Week 1', 'M0', 'M1', 'M1.5', 'M2', 'M3', 'M4']
-edges = {k: set(b['deps']) for k, b in tasks.items()}
-for m in spec['milestones']:
-    edges[m['id']] = set(m['deps']) | ({m['prev']} if m['prev'] else set())
-ancestors = {}
-for k in TopologicalSorter(edges).static_order():
-    ancestors[k] = edges[k].union(*(ancestors[d] for d in edges[k]))
+try:
+    spec = json.loads(Path(HERE + 'spec.json').read_text(encoding="utf-8"))
+except json.JSONDecodeError as exc:
+    sys.exit(f"Invalid spec.json at line {exc.lineno}, column {exc.colno}. Run gen.py and repeat coverage.py.")
 
 
 def require_set(name, actual, expected):
@@ -66,24 +58,98 @@ def require_set(name, actual, expected):
         raise ValueError(f'{name} missing {sorted(expected - actual)}, extra {sorted(actual - expected)}')
 
 
-require_set('§57.21 rows', reserve, set(re.findall(r'^\| (BD-\d+[a-z]?) \| .* · integration budget ', plan, re.M)))
-require_set('tasks with companion tests', set(tasks) - companions,
-            set().union(*(edges[k] for k in companions)) - companions)
-require_set('final journey', ancestors['BD-226'] & companions, companions - reviews - {'BD-226'})
-for m in spec['milestones']:
-    require_set(m['id'] + ' integration scope', ancestors[m['id']] & reserve,
-                {k for k in reserve - reviews if stages.index(tasks[k]['ms']) <= stages.index(m['id'])})
-for k, b in tasks.items():
-    body = Path(HERE + 'desc/' + k + '.md').read_text(encoding="utf-8")
-    needed = ['## Tests (required before closing)']
-    if k in reserve:
-        needed += ['tests/e2e/' + k.lower() + '/run.sh', 'fwaste-gaterun e2e ' + k.lower(),
-                   'ADR-VER-04', 'ADR-VER-05', 'unit tests', 'property test']
-    if any(t not in body for t in needed):
-        raise ValueError('incomplete test instructions for ' + k)
-    for dep in edges[k]:
-        if stages.index(tasks[dep]['ms']) > stages.index(b['ms']):
-            raise ValueError(f'{k} requires later work {dep}')
-print(f'{len(tasks) - len(companions)} tasks covered by {len(companions)} companions, '
-      f'{len(reviews)} dated follow-ups outside milestone admission')
+def check_graph(spec):
+    tasks = {b['id']: b for b in spec['beads']}
+    companions = {k for k, b in tasks.items() if 'integration-test' in b['labels']}
+    reserve = companions | {k for k, b in tasks.items() if 'integration' in b['labels']}
+    reviews = {'BD-213', 'BD-223'}
+    stages = ['Week 1', 'M0', 'M1', 'M1.5', 'M2', 'M3', 'M4']
+    edges = {k: set(b['deps']) for k, b in tasks.items()}
+    for m in spec['milestones']:
+        edges[m['id']] = set(m['deps']) | ({m['prev']} if m['prev'] else set())
+    ancestors = {}
+    for k in TopologicalSorter(edges).static_order():
+        ancestors[k] = edges[k].union(*(ancestors[d] for d in edges[k]))
+
+    require_set('§57.21 rows', reserve, set(re.findall(r'^\| (BD-\d+[a-z]?) \| .* · integration budget ', plan, re.M)))
+    # A companion can still reach a producer after a gate owner loses its own prerequisite.
+    # Compare direct inputs to the plan as well as checking transitive reachability below.
+    rows = re.findall(r'^\| (BD-\d{3}[a-z]?) \| .*? \| (.*?) \| (.*) \|$', plan, re.M)
+    require_set('§57 tasks', set(tasks), {k for k, _, _ in rows})
+    if len(rows) != len(tasks) or len(spec['beads']) != len(tasks):
+        raise ValueError('duplicate §57 task or generated ID')
+    for k, prerequisites, done in rows:
+        if tasks[k]['deps'] != re.findall(r'BD-\d{3}[a-z]?', prerequisites):
+            raise ValueError('direct prerequisites differ from §57 for ' + k)
+        if k in reserve:
+            budget = re.search(r' · integration budget (\d+) h · ', done)
+            if not budget or tasks[k]['est'] != 60 * int(budget[1]):
+                raise ValueError('integration estimate differs from §57.21 for ' + k)
+            priority = re.search(r' · P([0-4]) · ', done)
+            if priority and tasks[k]['priority'] != int(priority[1]):
+                raise ValueError('priority differs from §57.21 for ' + k)
+    require_set('tasks with companion tests', set(tasks) - companions,
+                set().union(*(edges[k] for k in companions)) - companions)
+    require_set('final journey', ancestors['BD-226'] & companions, companions - reviews - {'BD-226'})
+    for m in spec['milestones']:
+        require_set(m['id'] + ' integration scope', ancestors[m['id']] & reserve,
+                    {k for k in reserve - reviews if stages.index(tasks[k]['ms']) <= stages.index(m['id'])})
+    for k, b in tasks.items():
+        body = Path(HERE + 'desc/' + k + '.md').read_text(encoding="utf-8")
+        needed = ['## Tests (required before closing)']
+        if k in reserve:
+            needed += ['tests/e2e/' + k.lower() + '/run.sh', 'fwaste-gaterun e2e ' + k.lower(),
+                       'ADR-VER-04', 'ADR-VER-05', 'unit tests', 'property test']
+        if any(t not in body for t in needed):
+            raise ValueError('incomplete test instructions for ' + k)
+        for dep in edges[k]:
+            if stages.index(tasks[dep]['ms']) > stages.index(b['ms']):
+                raise ValueError(f'{k} requires later work {dep}')
+    return (f'{len(tasks) - len(companions)} tasks covered by {len(companions)} companions, '
+            f'{len(reviews)} dated follow-ups outside milestone admission')
+
+
+def test_graph():
+    """Recheck the actual generated graph after one mutation at a time, entirely in memory."""
+    from copy import deepcopy
+    from graphlib import CycleError
+
+    for case, diagnostic in [
+        ('prerequisite', 'direct prerequisites differ from §57 for BD-047'),
+        ('estimate', 'integration estimate differs from §57.21 for BD-230'),
+        ('priority', 'priority differs from §57.21 for BD-227'),
+        ('duplicate', 'duplicate §57 task'),
+        ('cycle', None),
+        ('dated review', 'M1 integration scope'),
+    ]:
+        candidate = deepcopy(spec)
+        tasks = {b['id']: b for b in candidate['beads']}
+        if case == 'prerequisite':
+            tasks['BD-047']['deps'].remove('BD-228')
+        elif case == 'estimate':
+            tasks['BD-230']['est'] -= 1
+        elif case == 'priority':
+            tasks['BD-227']['priority'] = 4
+        elif case == 'duplicate':
+            candidate['beads'].append(tasks['BD-236'])
+        elif case == 'cycle':
+            tasks['BD-227']['deps'].append('BD-047')
+        else:
+            next(m for m in candidate['milestones'] if m['id'] == 'M1')['deps'].append('BD-213')
+        try:
+            check_graph(candidate)
+        except CycleError:
+            if case != 'cycle':
+                raise
+        except ValueError as exc:
+            if not diagnostic or not str(exc).startswith(diagnostic):
+                raise
+        else:
+            raise AssertionError('coverage accepted invalid ' + case)
+        print('Rejected invalid ' + case)
+
+
+print(check_graph(spec))
+if sys.argv[1:] == ['--self-test']:
+    test_graph()
 sys.exit(1 if gaps else 0)

@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-008 · [Task graph](planning/beads_gen/coverage.py) | Publish BD-227 through BD-237 in Beads. Check direct prerequisites even when a downstream test can still reach an omitted input. Reject duplicate tasks and mismatched integration budgets and priorities before sync. |
 | Unreleased | 2026-12-19 | BD-227 · [Regional ranking](ingest/crates/fwaste-ingest/src/compile/f3_eval.rs) | Fix order-dependent cap verdicts and fallback digests. Keep equal margins together without consulting the holdout answers. Reject unrepresentable margins. Add the 20 rotations, 190 swaps, both cap policies and an offline comparison of 58,000 replicate counts. |
 | Unreleased | 2026-12-19 | BD-230 and BD-231 · [Decision checks](README.md#replay-the-decision-examples) | Count exact tails on two dependence patterns, reproduce the retained Texas conflict graph and test joint information on E124. Check the 11 new tracker rows against the plan, including direct prerequisites, priority overrides and estimates. No field validation or closure is implied. |
 | Unreleased | 2026-12-19 | BD-008 · [Decision evidence](planning/plan_parts/80_part_VIII.md#5721-integration-work-and-companion-tests) | Allocate 128 M1 and 36 M2 hours to eight deliverables and three companion tests. Connect regional ranking, Texas evidence review and joint measurement challenges to the existing gate owners. Keep the M0 reserve and all original estimates intact. |
