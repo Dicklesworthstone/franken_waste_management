@@ -68,14 +68,30 @@ class Review(unittest.TestCase):
         for mask in range(1 << len(pairs)):
             edges = {e for index, e in enumerate(pairs) if mask & (1 << index)}
             rows, first = texas_review.choices(ids, ids, edges)
+            greedy = []
             for k, row in enumerate(rows, 1):
                 scores = {s: sum(a in s or b in s for a, b in edges) for s in combinations(ids, k)}
+                next_scores = {i: scores[tuple(sorted([*greedy, i]))] for i in ids if i not in greedy}
+                greedy.append(max(next_scores, key=next_scores.get))
+                self.assertEqual(row["greedy"], dict(ids=greedy, reached=max(next_scores.values())))
                 best = max(scores.values())
                 winners = [s for s, v in scores.items() if v == best]
                 self.assertEqual(row["optimal"], dict(ids=list(winners[0]), reached=best))
                 self.assertEqual(row["co_optimal"], len(winners))
                 if k == 1:
                     self.assertEqual(first, [s[0] for s in winners])
+
+    def test_subset_boundary_and_all_ties_keep_first_ids(self):
+        ids = list(range(54))
+        rows, first = texas_review.choices(ids, ids[::-1], set())
+        self.assertEqual(first, ids)
+        for k, (row, total) in enumerate(zip(rows, [54, 1431, 24804], strict=True), 1):
+            self.assertEqual(row["subsets"], total)
+            self.assertEqual(row["co_optimal"], total)
+            for method in ("greedy", "degree", "optimal"):
+                self.assertEqual(row[method], dict(ids=ids[:k], reached=0))
+        with self.assertRaisesRegex(TimeoutError, "subset limit"):
+            texas_review.choices(list(range(55)), ids, set())
 
     def test_reject_stale_cut_and_forged_report_then_recover(self):
         original = self.report
@@ -132,3 +148,7 @@ class Review(unittest.TestCase):
             else:
                 self.assertIs(envelope["diagnostic_only"], True)
                 self.assertEqual(envelope["result"], self.verify(self.report))
+
+
+if __name__ == "__main__":
+    unittest.main()

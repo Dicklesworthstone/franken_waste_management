@@ -130,12 +130,21 @@ def verify_witness(pool, edges, witness):
 
 def choices(ids, gap, edges):
     deadline = monotonic() + 0.1
+    if not 3 <= len(ids) <= 64 or comb(len(ids), 3) > 25_000:
+        raise TimeoutError("Texas replay exceeds the subset limit")
     neighbors = {i: set() for i in ids}
     for a, b in edges:
         neighbors[a].add(b)
         neighbors[b].add(a)
     degree = {i: len(neighbors[i]) for i in ids}
     static = sorted(ids, key=lambda i: (-degree[i], i))
+    # Adding site c covers degree[c] new edges minus one for each selected
+    # neighbor. Reuse that first subtraction across every pair and triple.
+    n = len(ids)
+    degrees = [degree[i] for i in ids]
+    adjacent = [[j in neighbors[i] for j in ids] for i in ids]
+    gains = [[d - hit for d, hit in zip(degrees, row, strict=True)] for row in adjacent]
+    zeros = [0] * n
 
     def reach(selected):
         return sum(not selected.isdisjoint(edge) for edge in edges)
@@ -146,27 +155,28 @@ def choices(ids, gap, edges):
     greedy = []
     rows = []
     for k in (1, 2, 3):
-        if comb(len(ids), k) > 25_000:
-            raise TimeoutError("Texas replay exceeds the subset limit")
-        greedy.append(max((i for i in ids if i not in greedy), key=lambda i: reach({*greedy, i})))
-        best = -1
-        for count, candidate in enumerate(combinations(ids, k), 1):
-            if count % 256 == 0 and monotonic() >= deadline:
+        greedy.append(max((i for i in ids if i not in greedy), key=lambda i: len(neighbors[i].difference(greedy))))
+        best, count = -1, 0
+        # Complete each prefix in ID order. Each block has at most 64
+        # candidates, so the wall clock is checked even on small graphs.
+        for prefix in combinations(range(n-1), k-1):
+            if monotonic() >= deadline:
                 raise TimeoutError("Texas replay search timed out")
-            # An edge internal to the selection occurs twice in the degree
-            # sum. Subtract it once. IDs and edge endpoints are in ID order.
-            a = candidate[0]
-            score = degree[a]
-            if k >= 2:
-                b = candidate[1]
-                score += degree[b] - (b in neighbors[a])
+            start = prefix[-1]+1 if prefix else 0
+            base = degrees[prefix[0]] if prefix else 0
+            gain = gains[prefix[0]] if prefix else degrees
+            subtract = zeros
             if k == 3:
-                c = candidate[2]
-                score += degree[c] - (c in neighbors[a]) - (c in neighbors[b])
-            if score > best:
-                winner, best, ties = candidate, score, 1
-            elif score == best:
-                ties += 1
+                base += gain[prefix[1]]
+                subtract = adjacent[prefix[1]]
+            count += n - start
+            for c in range(start, n):
+                score = base + gain[c] - subtract[c]
+                if score > best:
+                    winner, best, ties = [ids[j] for j in (*prefix, c)], score, 1
+                elif score == best:
+                    ties += 1
+        require(count, comb(n, k), f"budget {k} subset count")
         optimum = record(winner)
         require(best, optimum["reached"], f"budget {k} edge count")
         rows.append(dict(k=k, subsets=count, co_optimal=ties, gap=record(gap[:k]),

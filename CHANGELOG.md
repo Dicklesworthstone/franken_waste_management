@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-231 · [Texas review replay](tools/decision_checks/texas_review.py) | Reuse edge counts for choices that start with the same sites. Check all subsets and ties under the original time and size limits. |
 | Unreleased | 2026-12-19 | BD-044 · [P02 contradictions](tools/decision_checks/contradictions.py) | Reconcile the nine negative balances and the 70 lb/cy field to the actual facilities. Check their identities and positions against a supplied queue and its complete mirror response. |
 | Unreleased | 2026-12-19 | BD-204 · [Facility investigation](tools/decision_checks/site_card.py) | Search both state cohorts by EPA name or ID. Trace dated measurements, compare owner and operator starts, check thresholds and show how shared Texas permits change the result. |
 | Unreleased | 2026-12-19 | BD-046 · [California role comparison](tools/decision_checks/california_owners.py) | Trace each of the five C024 corrections to dated parent, owner and operator rows. Separate broad public labels from name or brand matches and refuse a cut before the final capture. |
