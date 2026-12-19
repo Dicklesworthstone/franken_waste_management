@@ -7,6 +7,7 @@ decoded, so the digest is of the entity body the server sent.
 """
 import gzip
 import hashlib
+from contextlib import nullcontext
 
 CHUNK = 1 << 20
 
@@ -81,9 +82,9 @@ def _raw(block):
 
 
 def records(path):
-    """Yield (warc_headers, block) for every record; the caller may read the block, the rest is drained."""
+    """Read a path or a caller-owned, already decompressed stream. Drain each unread block."""
     opener = gzip.open if str(path).endswith('.gz') else open
-    with opener(path, 'rb') as f:
+    with nullcontext(path) if hasattr(path, 'read') else opener(path, 'rb') as f:
         while True:
             line = f.readline()
             if not line:

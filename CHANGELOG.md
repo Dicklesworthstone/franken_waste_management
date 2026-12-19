@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-001 · [EPA capture reader](tools/week1_capture/ghgrp.py) | Read the pinned RY2023 submission directly from the day-one WARC. Export both tables for twin-cumulative, preserving repeated method totals and refusing missing annual coverage. |
 | Unreleased | 2026-12-19 | BD-084a · [Offer sensitivity](tools/decision_checks/e124.py) | Read a special-waste profile, bound the value of lifetime evidence across the AUF interval and compare saved quote endpoints. Flag exact break-even counters. The offline comparison carries no authority. |
 | Unreleased | 2026-12-19 | BD-231 · [Texas site review](tools/decision_checks/texas_review.py) | Follow a checked selection to permits, signed balances and both sides of each distinct disagreement. Keep mandatory negatives and excluded records visible at every stress width. |
 | Unreleased | 2026-12-19 | BD-227 · [F3 reference](tools/decision_checks/test_resampling.py) | Keep the positional counterexample and separately verify 58,000 ID-based resamples across five ranking families. Compare every integer triple and both exact bounds. |

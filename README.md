@@ -308,6 +308,31 @@ BD-227–237 cover [F3 replay](planning/beads_gen/desc/BD-233.md),
 [the value of joint measurements](planning/beads_gen/desc/BD-237.md).
 These are acceptance requirements. A task or test plan alone supplies no evidence of delivery.
 
+### Read a facility from the public capture
+
+With the [BD-000](evidence/bootstrap/BD-000/WARC.sha256) EPA rows archive on disk, extract
+the RY2023 submission for a GHGRP facility. The archive stays out of git. Pass `--warc PATH`
+to read another local copy of the same bytes. The command verifies the SHA-256 before decoding
+and never fetches data.
+
+```bash
+python3 -I -B tools/week1_capture/ghgrp.py --facility-id 1005392 --out data/hh-1005392
+```
+
+Omit `--out` for stdout only. A new output directory gets two arrays in the Rust
+`FacilityYearTotal` format. With a built mirror, run the emitted `mirror_argv` for the union.
+
+```bash
+fwaste-mirror twin-cumulative --site site:ghgrp-1005392 \
+  --hist data/hh-1005392/historic.json --annual data/hh-1005392/annual.json
+```
+
+The example has 18 historical and 26 annual rows. Twelve annual totals repeat across methods.
+The reader preserves both copies and their method labels for the compiler's duplicate checks.
+Quantities are metric tons. An empty source marker supplies no tonnage. With no annual evidence
+the reader returns `FWASTE-REF-260`. Source rows alone establish neither a site identity match
+nor a capacity estimate. Run `python3 -I -B -m unittest discover -s tools/week1_capture` without the archive.
+
 ### Replay the decision examples
 
 The F3 evaluator orders the 20 markets by ID before drawing bootstrap positions. It includes the whole
