@@ -38,7 +38,7 @@ def check_step(raw, bead, run, step, code):
     if not isinstance(event, dict):
         raise ValueError("invalid step log")
     duration = event.pop("duration_ms", None)
-    if type(duration) is not int or duration < 0 or type(event.get("exit_code")) is not int:
+    if type(duration) is not int or not 0 <= duration < 2**64 or type(event.get("exit_code")) is not int:
         raise ValueError("invalid duration or exit code")
     codes, actions, digest = [], [], pin
     if code == 8:

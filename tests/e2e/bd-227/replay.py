@@ -58,9 +58,23 @@ def distinct(fields):
     return row
 
 
+def step_candidate(line):
+    # Keep truncated records for rejection. The Rust verifier also sees
+    # embedded objects whose field names use JSON Unicode escapes.
+    if any(key in line for key in ('"run_id"', '"step"', "ADR-VER-04")):
+        return True
+    start, end = line.find("{"), line.rfind("}")
+    if start < 0 or end < start or "\\u" not in line:
+        return False
+    try:
+        obj = json.loads(line[start:end + 1])
+    except json.JSONDecodeError:
+        return False
+    return isinstance(obj, dict) and ("run_id" in obj or "step" in obj)
+
+
 def gate_steps(transcript, run_id):
-    lines = [line for line in transcript.splitlines()
-             if any(key in line for key in ('"run_id"', '"step"', "ADR-VER-04"))]
+    lines = [line for line in transcript.splitlines() if step_candidate(line)]
     if not run_id.strip() or len(lines) != len(GATE_STEPS):
         raise ValueError(f"expected one run with {len(GATE_STEPS)} F3 steps, found {len(lines)}")
     for line, (name, command) in zip(lines, GATE_STEPS):
@@ -71,7 +85,7 @@ def gate_steps(transcript, run_id):
         if not isinstance(row, dict):
             raise ValueError(f"expected an object for {name}")
         duration = row.pop("duration_ms", None)
-        if type(duration) is not int or duration < 0 or type(row.get("exit_code")) is not int:
+        if type(duration) is not int or not 0 <= duration < 2**64 or type(row.get("exit_code")) is not int:
             raise ValueError(f"invalid duration or exit for {name}")
         expected = {"log": "ADR-VER-04", "bead": "BD-047", "gate": "GATE-TWIN-01", "run_id": run_id,
                     "step": name, "command": "f3_eval::" + command, "exit_code": 3 if name in RECOVERY else 0,

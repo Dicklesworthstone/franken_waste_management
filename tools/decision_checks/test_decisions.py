@@ -15,6 +15,15 @@ import texas
 
 
 class Bootstrap(unittest.TestCase):
+    def test_reject_extra_pairs_without_consuming_an_unbounded_stream(self):
+        def overfull():
+            yield (0, 1)
+            yield (0, 1)
+            self.fail("read beyond the maximum pair count plus one")
+
+        with self.assertRaises(ValueError):
+            bootstrap.distribution(2, overfull())
+
     def test_every_bin_against_ordered_draws(self):
         for n in range(2, 7):
             cases = [{(i, i+1) for i in range(0, 2*k, 2)} for k in range(n//2+1)]
@@ -55,6 +64,14 @@ class Bootstrap(unittest.TestCase):
 
 
 class Texas(unittest.TestCase):
+    def test_mandatory_reviews_are_still_eligible_sites(self):
+        values = {i: (i + 1, -1 if i < 2 else i) for i in range(65)}
+        self.assertIn("unavailable", texas.compare(values, picks=1))
+        with self.assertRaises(ValueError):
+            texas.cover_witness(values)
+        del values[64]
+        self.assertEqual(texas.cover_witness(values)["cover"], [])
+
     def test_exact_gap_and_certificate_types(self):
         cohort = {1: (1, 1), 2: (10**19, 10**19 + 1)}
         result = texas.compare(cohort, picks=1)
@@ -124,7 +141,9 @@ class Texas(unittest.TestCase):
         row = dict(grade="A", is_open="Y", permit_shared_with_other_fid="False",
                    facility_id="one", capacity_t="4", g_cum_t_asof="2", s_rem_st="3")
         for rows in ([row, row], [dict(row, s_rem_st="0")], [dict(row, capacity_t="")],
-                     [dict(row, facility_id=None)], [dict(row, grade="")], [{}]):
+                     [dict(row, facility_id=None)], [dict(row, grade="")], [{}], [None],
+                     [dict(row, grade="A ")], [dict(row, is_open="y")],
+                     [dict(row, permit_shared_with_other_fid="false")]):
             with self.assertRaises(ValueError):
                 texas.balances(rows)
         with self.assertRaises(texas.SourceMismatch):
@@ -136,6 +155,40 @@ class Texas(unittest.TestCase):
 
 
 class Measurement(unittest.TestCase):
+    def test_report_cannot_reprice_the_portfolio_or_change_the_payoff(self):
+        net = measurement.values()
+        costs = {"survey": 2 * max(net.values())}
+        baseline = measurement.portfolio(net, {}, {}, 0)
+
+        def reprice(t, bias):
+            costs["survey"] = 0
+            return t
+
+        self.assertEqual(measurement.portfolio(net, {"survey": reprice}, costs, 1), baseline)
+
+        def rewrite(t, bias):
+            net[t] = 0
+            return 0
+
+        self.assertEqual(measurement.portfolio(net, {"survey": rewrite}, costs, 1), baseline)
+
+    def test_one_report_per_instrument_and_world_across_all_subsets(self):
+        reads = Counter()
+
+        def sensor(name):
+            def read(t, bias):
+                key = name, t, bias
+                reads[key] += 1
+                return 0 if reads[key] == 1 else t
+            return read
+
+        signals = {name: sensor(name) for name in ("a", "b")}
+        args = measurement.values(), signals, dict.fromkeys(signals, 1)
+        baseline = measurement.portfolio(*args, 0)
+        self.assertFalse(reads)
+        self.assertEqual(measurement.portfolio(*args, 2), baseline)
+        self.assertEqual(reads, Counter((i, t, b) for i in signals for t, b in measurement.STATES))
+
     def test_a_failed_sensor_cannot_identify_every_world(self):
         net = measurement.values()
         for broken in (lambda t, b: float("nan"), lambda t, b: (t, float("nan")),

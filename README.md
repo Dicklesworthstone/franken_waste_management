@@ -316,9 +316,10 @@ checks the verdict, the fallback digest and the reported risk. A deterministic r
 holdout and independently verified pre-label evidence before anyone can rely on a regional claim.
 
 For `fwaste-mirror twin-f3-eval`, mark all rows from the chosen holdout state (MI or NC) and leave every
-other row unmarked. Use the same publishing flag for every market in a state. Use `yr` for both
-life intervals, with `regional_life` for the twin and
-`ghgrp_c_minus_w` for the baseline. A baseline without any comparable pairs cannot establish improvement.
+other row unmarked. Use NFC text for market IDs and states, trim state names and use the same publishing
+flag for every market in a state. Both life intervals require nonnegative years (`yr`), with
+`regional_life` for the twin and `ghgrp_c_minus_w` for the baseline. Keep signed capacity balances separate.
+A baseline without any comparable pairs cannot establish improvement.
 Run `bash tests/e2e/bd-227/run.sh` to check all 12 Rust tests through the Cargo shim.
 `bash tests/e2e/gate-twin-01/bd-047.sh` also checks the seven individual steps, including the
 three refusals and their recovery actions. These digests identify the test fixtures. Checking a fallback
@@ -337,7 +338,8 @@ python3 -I -B -m unittest discover -s tools/decision_checks
 The first example counts every possible bootstrap draw on two synthetic rankings. The Texas example
 uses the retained public comparison and counts distinct disagreements touched by equal-cost reviews.
 Its cover certificate does not say which source is right. The E124 example gives deterministic regret
-bounds in cents, including a biased reading that needs a separate calibration. These diagnostics cannot
+bounds in cents, including a biased reading that needs a separate calibration. It fixes the prices and
+payoffs before comparing portfolios and uses each sensor once per possible world. These diagnostics cannot
 authorize publication, resequence the live work queue, buy a measurement or accept a load.
 
 ### Rebuild the task graph

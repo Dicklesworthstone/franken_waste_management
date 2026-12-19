@@ -22,9 +22,11 @@ class SourceMismatch(ValueError):
 def balances(rows):
     values = {}
     for r in rows:
-        if any(not isinstance(r.get(k), str) or not r[k].strip()
-               for k in ("grade", "is_open", "permit_shared_with_other_fid")):
-            raise ValueError("missing cohort membership fields")
+        # Unknown spellings in this fixed cut cannot silently exclude a site.
+        if (not isinstance(r, dict) or r.get("grade") not in ("A", "B", "R")
+                or r.get("is_open") not in ("Y", "N")
+                or r.get("permit_shared_with_other_fid") not in ("False", "True")):
+            raise ValueError("missing or invalid cohort membership fields")
         if (r["grade"] not in {"A", "B"} or r["is_open"] != "Y"
                 or r["permit_shared_with_other_fid"] != "False"):
             continue
@@ -165,9 +167,9 @@ def check_cover(pool, edges, cover, groups):
 def cover_witness(values):
     if not valid_balances(values):
         raise ValueError("invalid facility balances")
-    pool = {i: pair for i, pair in values.items() if pair[1] >= 0}
-    if len(pool) > 64:
+    if len(values) > 64:
         raise ValueError("cover exceeds the registered cohort bound")
+    pool = {i: pair for i, pair in values.items() if pair[1] >= 0}
     # Longest nondecreasing state sequence after sorting by federal balance.
     # Break ties by state balance so an equal federal balance cannot create an edge.
     paths = {}

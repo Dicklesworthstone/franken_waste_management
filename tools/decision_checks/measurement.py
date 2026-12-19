@@ -53,17 +53,36 @@ def cents(value):
 
 def portfolio(net, signals, costs, budget, *, seconds=0.1):
     """Compare feasible subsets including doing nothing. Charge per instrument once."""
+    # A sensor callback can share these dictionaries with its caller. Keep
+    # the prices, payoffs and available functions fixed at decision time.
+    net, signals, costs = dict(net), dict(signals), dict(costs)
     if (type(budget) is not int or not 0 <= budget <= 2 or set(signals) != set(costs)
             or not isfinite(seconds) or any(type(i) is not str or not i.strip() for i in signals)
             or any(not exact(c) or c < 0 for c in costs.values())):
         raise ValueError("invalid measurement budget, signal IDs or costs")
     deadline = monotonic() + min(seconds, 0.1)
+    # Evaluate each instrument once per shared world. Only cell equality
+    # matters, so discard the raw reports before reading the next instrument.
+    readings = {}
+    if budget:
+        for name in sorted(signals):
+            cells = {}
+            column = bytearray()
+            for t, bias in STATES:
+                if monotonic() >= deadline:
+                    raise TimeoutError("measurement search exceeded its time budget")
+                report = signals[name](t, bias)
+                if not valid_report(report):
+                    raise ValueError("an observation must have an exact, nonmissing report")
+                # At most 169 distinct reports for this E124 diagnostic.
+                column.append(cells.setdefault(report, len(cells)))
+            readings[name] = column
     best = None
     for size in range(budget + 1):
-        for subset in combinations(sorted(signals), size):
+        for subset in combinations(readings, size):
             if monotonic() >= deadline:
                 raise TimeoutError("measurement search exceeded its time budget")
-            reports = ((t, tuple(signals[i](t, bias) for i in subset)) for t, bias in STATES)
+            reports = ((t, tuple(readings[i][pos] for i in subset)) for pos, (t, _) in enumerate(STATES))
             loss = regret(net, reports) + sum(costs[i] for i in subset)
             choice = loss, size, subset
             if best is None or choice < best:

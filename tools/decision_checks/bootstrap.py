@@ -1,7 +1,7 @@
 """BD-230 offline reference for fully ordered F3 fixtures, never a publication decision."""
 from collections import Counter
 from fractions import Fraction
-from itertools import combinations
+from itertools import combinations, islice
 from math import comb, isfinite
 from time import monotonic
 
@@ -17,8 +17,11 @@ def distribution(n, errors, *, max_states=25_000, seconds=5):
         raise ValueError("invalid state or time budget")
     deadline = monotonic() + min(seconds, 5)
     max_states = min(max_states, 25_000)
-    errors = tuple(errors)
-    if (type(n) is not int or not 2 <= n <= 20
+    if type(n) is not int or not 2 <= n <= 20:
+        raise ValueError("supply 2..20 markets")
+    limit = comb(n, 2)
+    errors = tuple(islice(errors, limit + 1))
+    if (len(errors) > limit
             or any(type(pair) not in (tuple, list) or len(pair) != 2 for pair in errors)
             or any(type(i) is not int or type(j) is not int or not 0 <= i < j < n for i, j in errors)
             or len({(i, j) for i, j in errors}) != len(errors)):

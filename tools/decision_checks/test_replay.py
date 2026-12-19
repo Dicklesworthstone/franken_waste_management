@@ -32,12 +32,18 @@ class Replay(unittest.TestCase):
                 refusal_codes=["FWASTE-" + name.upper()] if refusal else [],
                 next_actions=[suite["RECOVERY"][name]] if refusal else [])))
         self.assertEqual(check("\n".join(lines), "parser-control"), lines)
+        for extra in (r'{"st\u0065p":"extra"}', r'output: {"run\u005fid":"other"}'):
+            with self.assertRaises(ValueError):
+                check("\n".join([extra, *lines]), "parser-control")
+        self.assertEqual(check("\n".join([r'compiler: {"note":"\u0065"}', *lines]),
+                               "parser-control"), lines)
         for altered in (lines[:-1], lines + lines[:1], lines[::-1], [lines[1], *lines[1:]],
                         [lines[0][:-1], *lines[1:]], ['{"step":"extra",' + lines[0][1:], *lines[1:]]):
             with self.assertRaises(ValueError):
                 check("\n".join(altered), "parser-control")
         for key, change in (("run_id", "other"), ("gate", "GATE-OTHER"), ("next_actions", []),
-                            ("command", "replaced"), ("duration_ms", True), ("exit_code", 3.0),
+                            ("command", "replaced"), ("duration_ms", True), ("duration_ms", 2**64),
+                            ("exit_code", 3.0),
                             ("refusal_codes", []), ("envelope_digest", "sha256:" + "0" * 64)):
             row = json.loads(lines[0])
             row[key] = change
@@ -85,7 +91,7 @@ class Replay(unittest.TestCase):
                 except json.JSONDecodeError as exc:
                     self.fail(f"invalid step {exc}")
                 for key, change in (("command", "other"), ("step", "foreign"), ("run_id", "stale"),
-                                    ("duration_ms", -1), ("exit_code", float(code)),
+                                    ("duration_ms", -1), ("duration_ms", 2**64), ("exit_code", float(code)),
                                     ("envelope_digest", "sha256:" + "0"*64)):
                     with self.assertRaises(ValueError):
                         check(json.dumps({**event, key: change}), bead, run, step, code)
