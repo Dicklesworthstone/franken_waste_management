@@ -1,9 +1,12 @@
 """BD-230 offline reference for fully ordered F3 fixtures, never a publication decision."""
 from collections import Counter
+from collections.abc import Mapping, Set
 from fractions import Fraction
 from itertools import combinations, islice
 from math import comb, isfinite
 from time import monotonic
+
+import bootstrap_reference
 
 
 def distribution(n, errors, *, max_states=25_000, seconds=5):
@@ -62,23 +65,40 @@ def distribution(n, errors, *, max_states=25_000, seconds=5):
     return hist
 
 
-def exact_tail(ranks):
+def exact_tail(ranks, *, expected_errors=None, pattern=None):
     """Evaluate a complete permutation of holdout ranks in predicted order."""
+    deadline = monotonic() + 5
+    if isinstance(ranks, (Mapping, Set, str, bytes, bytearray)):
+        raise ValueError("expected a sequence of ranks in predicted order")
+    ranks = tuple(islice(ranks, 21))
     n = len(ranks)
     if (not 2 <= n <= 20 or any(type(rank) is not int for rank in ranks)
             or set(ranks) != set(range(1, n + 1))):
         raise ValueError("requires fully ordered ranks 1 through n with no abstentions")
     errors = {(i, j) for i, j in combinations(range(n), 2) if ranks[i] > ranks[j]}
+    if expected_errors is not None and (type(expected_errors) is not int or expected_errors != len(errors)):
+        raise ValueError("declared error count disagrees with the ranking")
+    if pattern is not None:
+        degrees = Counter(i for edge in errors for i in edge)
+        if not ((pattern == "matching" and len(degrees) == 2 * len(errors))
+                or (pattern == "star" and max(degrees.values(), default=0) == len(errors))):
+            raise ValueError("declared error pattern disagrees with the ranking")
+    hist = distribution(n, errors, seconds=deadline - monotonic())
+    if pattern is not None:
+        bootstrap_reference.check(hist, n, pattern, len(errors), deadline=deadline)
     rates = Counter()
-    for (den, wrong), mass in distribution(n, errors).items():
+    for (den, wrong), mass in hist.items():
         rates[Fraction(wrong, den) if den else Fraction()] += mass
     total = n**n
     cumulative = 0
     for rate, mass in sorted(rates.items()):
         cumulative += mass
         if 20 * cumulative >= 19 * total:
+            above = sum(m for r, m in rates.items() if 20 * r > 1)
+            if monotonic() >= deadline:
+                raise TimeoutError("exact tail unavailable within time budget")
             return {"wrong": len(errors), "pairs": comb(n, 2), "q95": str(rate),
-                    "above_five_percent": str(sum(m for r, m in rates.items() if 20 * r > 1)),
+                    "above_five_percent": str(above),
                     "strings": str(total)}
     raise ArithmeticError("empty bootstrap law")
 
@@ -86,4 +106,5 @@ def exact_tail(ranks):
 def challenge():
     matched = [2, 1, 4, 3, 6, 5, 8, 7, *range(9, 21)]
     shared = [2, 3, 4, 5, 1, *range(6, 21)]
-    return {"matching": exact_tail(matched), "star": exact_tail(shared)}
+    return {"matching": exact_tail(matched, expected_errors=4, pattern="matching"),
+            "star": exact_tail(shared, expected_errors=4, pattern="star")}

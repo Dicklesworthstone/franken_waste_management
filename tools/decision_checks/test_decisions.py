@@ -6,10 +6,12 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from time import monotonic
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap
+import bootstrap_reference
 import measurement
 import texas
 
@@ -36,6 +38,40 @@ class Bootstrap(unittest.TestCase):
                     bins[den, sum(pairs[e] for e in edges)] += 1
             for edges, counts in zip(cases, observed):
                 self.assertEqual(bootstrap.distribution(n, edges), counts)
+                if len(edges) <= 4:
+                    shape = "star" if len(edges) > 1 and all(i == 0 for i, _ in edges) else "matching"
+                    self.assertEqual(bootstrap_reference.histogram(
+                        n, shape, len(edges), deadline=monotonic() + 5), counts)
+
+    def test_verify_whole_distribution_and_declared_errors(self):
+        ranks = [2, 1, 4, 3, 6, 5, 8, 7, *range(9, 21)]
+        for count in (3, 5, 4.0, True):
+            with self.assertRaises(ValueError):
+                bootstrap.exact_tail(ranks, expected_errors=count)
+        with self.assertRaises(ValueError):
+            bootstrap.exact_tail(ranks, pattern="star", expected_errors=4)
+        for key in ("matching", "star"):
+            with self.assertRaises(TimeoutError):
+                bootstrap_reference.histogram(20, key, 4, deadline=monotonic())
+        with self.assertRaises(ValueError):
+            bootstrap_reference.histogram(6, "cycle", 3, deadline=monotonic() + 5)
+        # Moving one string between zero-error bins preserves every quantile.
+        # A comparison that only checks the reported tail would miss this.
+        law = bootstrap.distribution(4, {(0, 1), (2, 3)})
+        law[0, 0] -= 1
+        law[3, 0] += 1
+        with self.assertRaisesRegex(ArithmeticError, "bin.*0, 0"):
+            bootstrap_reference.check(law, 4, "matching", 2, deadline=monotonic() + 5)
+
+    def test_ordered_rank_stream_is_bounded(self):
+        def extra():
+            yield from range(1, 22)
+            self.fail("read beyond the first impossible rank count")
+
+        for bad in (extra(), {1, 2}, {1: None, 2: None}, bytes([1, 2])):
+            with self.assertRaises(ValueError):
+                bootstrap.exact_tail(bad)
+        self.assertEqual(bootstrap.exact_tail(iter([1, 2]), expected_errors=0)["q95"], "0")
 
     def test_matching_and_star(self):
         result = bootstrap.challenge()

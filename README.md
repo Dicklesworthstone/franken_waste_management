@@ -336,7 +336,9 @@ python3 -I tools/decision_checks/check.py measurement
 python3 -I -B -m unittest discover -s tools/decision_checks
 ```
 
-The first example counts every possible bootstrap draw on two synthetic rankings. The Texas example
+The first example counts every possible bootstrap draw on two synthetic rankings. It checks each
+pair of counts (distinct comparisons and errors) twice, by inserting markets and by enumerating
+the number of times each market is drawn. The Texas example
 uses the retained public comparison and counts distinct disagreements touched by equal-cost reviews.
 Its cover certificate does not say which source is right. The E124 example gives deterministic regret
 bounds in cents, including a biased reading that needs a separate calibration. It fixes the prices and
