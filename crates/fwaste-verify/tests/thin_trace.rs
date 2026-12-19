@@ -83,22 +83,43 @@ fn fresh(name: &str) -> Scratch {
     Scratch(d)
 }
 
-/// One ADR-VER-04 log line per test.
-fn step(test: &str, started: Instant, artifact: &[u8], codes: &[RefCode]) {
-    println!(
-        "{}",
-        json!({
-            "log": "ADR-VER-04", "gate": "GATE-SCOPE-02", "bead": "BD-027",
-            "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_default(),
-            "step": test,
-            "command": format!("cargo test -p fwaste-verify --test thin_trace {test}"),
-            "exit_code": 0,
-            "envelope_digest": format!("sha256:{:x}", Sha256::digest(artifact)),
-            "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            "refusal_codes": codes.iter().map(|c| c.code()).collect::<Vec<_>>(),
-            "next_actions": codes.iter().map(|c| c.next().argv.join(" ")).collect::<Vec<_>>(),
-        })
-    );
+/// Relay the raised refusal with its bindings, including human instructions. The step exit
+/// describes the operation under test, while the test process succeeds on an expected refusal.
+fn step(test: &str, started: Instant, artifact: &[u8], refusal: Option<&Refusal>) {
+    let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| format!("local-{TRACE}"));
+    let line = json!({
+        "log": "ADR-VER-04", "gate": "GATE-SCOPE-02", "bead": "BD-027",
+        "run_id": run_id,
+        "step": test,
+        "command": format!("cargo test -j 1 --locked -p fwaste-verify --test thin_trace {test}"),
+        "exit_code": refusal.map_or(0, |r| r.exit().code()),
+        "envelope_digest": format!("sha256:{:x}", Sha256::digest(artifact)),
+        "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "refusal_codes": refusal.into_iter().map(|r| r.code.code()).collect::<Vec<_>>(),
+        "next_actions": refusal.into_iter().map(Refusal::next).collect::<Vec<_>>(),
+    });
+    if refusal.is_some() {
+        let env: Value = serde_json::from_slice(artifact).unwrap();
+        assert_eq!(line["next_actions"], env["next_actions"]);
+        assert_eq!(line["exit_code"], env["exit"]);
+        assert_eq!(line["refusal_codes"][0], env["refusals"][0]["code"]);
+    }
+    let text = line.to_string();
+    assert_eq!(fwaste_verify::e2e::check_steps(&text, &run_id), Ok(1));
+    println!("{text}");
+
+    // Only the end-to-end invocation supplies the independent Node result. Emit that
+    // ninth step only after the runner's own schema accepts the entire transcript.
+    if let Ok(independent) = std::env::var("FWASTE_E2E_CARD_STEP") {
+        static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let mut log = LOG.lock().unwrap();
+        log.push(text);
+        if log.len() == 8 {
+            let transcript = format!("{independent}\n{}", log.join("\n"));
+            assert_eq!(fwaste_verify::e2e::check_steps(&transcript, &run_id), Ok(9));
+            println!("{independent}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -577,7 +598,7 @@ fn the_trace_runs_from_ticket_to_a_verified_receipt() {
         "the_trace_runs_from_ticket_to_a_verified_receipt",
         started,
         &env.to_canonical_bytes().unwrap(),
-        &[],
+        None,
     );
 }
 
@@ -614,7 +635,7 @@ fn the_card_matches_the_independently_computed_golden() {
         "the_card_matches_the_independently_computed_golden",
         started,
         &bytes,
-        &[],
+        None,
     );
 }
 
@@ -681,7 +702,7 @@ fn the_trace_replays_from_the_bundle_alone() {
         "the_trace_replays_from_the_bundle_alone",
         started,
         &t.payloads[2],
-        &[],
+        None,
     );
 }
 
@@ -701,7 +722,7 @@ fn the_trace_is_bitwise_deterministic() {
         "the_trace_is_bitwise_deterministic",
         started,
         a.head.0.to_string().as_bytes(),
-        &[],
+        None,
     );
 }
 
@@ -743,7 +764,7 @@ fn a_point_decision_inside_the_flip_is_refused() {
         "a_point_decision_inside_the_flip_is_refused",
         started,
         &bytes,
-        &[RefCode::Ref400],
+        Some(&r),
     );
 }
 
@@ -767,7 +788,7 @@ fn lambda_times_airspace_is_never_offered_as_the_opportunity_cost() {
         "lambda_times_airspace_is_never_offered_as_the_opportunity_cost",
         started,
         &bytes,
-        &[RefCode::Ref124],
+        Some(&r),
     );
 }
 
@@ -788,7 +809,7 @@ fn lambda_per_ton_needs_a_measured_density() {
         "lambda_per_ton_needs_a_measured_density",
         started,
         &bytes,
-        &[RefCode::Ref170],
+        Some(&r),
     );
 }
 
@@ -815,7 +836,7 @@ fn a_reused_ticket_occurrence_reaches_the_caller_unchanged() {
         "a_reused_ticket_occurrence_reaches_the_caller_unchanged",
         started,
         &bytes,
-        &[RefCode::Ref532],
+        Some(&r),
     );
 }
 

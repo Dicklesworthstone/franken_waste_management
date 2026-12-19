@@ -87,7 +87,7 @@ def step(a) -> int:
         "envelope_digest": "sha256:" + hashlib.sha256(out).hexdigest(),
         "duration_ms": duration,
         "refusal_codes": refusals,
-        "next_actions": [{"kind": n.get("kind"), "argv": n.get("argv", [])} for n in nexts],
+        "next_actions": nexts,
     }
     print(json.dumps(line, separators=(",", ":")), flush=True)
     if code == a.expect:

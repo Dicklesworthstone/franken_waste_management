@@ -17,20 +17,22 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT" || exit 5
 RUN_ID="${FWASTE_E2E_RUN_ID:-bd-027-$(date -u +%Y%m%dT%H%M%SZ)}"
 GOLDEN=crates/fwaste-verify/tests/golden/thin_trace_card.json
-STEPS=8
+for tool in node python3; do
+  command -v "$tool" >/dev/null || { echo "bd-027: $tool is not installed" >&2; exit 5; }
+done
+CARD="$(timeout -k 10 30 node "$HERE/card_check.js" check "$GOLDEN" "$RUN_ID")" || {
+  printf '%s\n' "$CARD" >&2
+  echo "bd-027: the golden card did not pass independent recomputation" >&2
+  exit 8
+}
 
-command -v node >/dev/null || { echo "bd-027: node is not installed; the independent leg cannot run" >&2; exit 5; }
-node "$HERE/card_check.js" check "$GOLDEN" "$RUN_ID" || { echo "bd-027: the golden card is not what node computes" >&2; exit 8; }
-
-OUT="$(FWASTE_E2E_RUN_ID="$RUN_ID" RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID \
+OUT="$(FWASTE_E2E_RUN_ID="$RUN_ID" FWASTE_E2E_CARD_STEP="$CARD" \
+  RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID,FWASTE_E2E_CARD_STEP \
   timeout -k 10 1800 cargo test -j 1 --locked -p fwaste-verify --test thin_trace -- --nocapture --test-threads 1 2>&1)"
 rc=$?
-LINES="$(printf '%s\n' "$OUT" | grep -o '{"bead":"BD-027"[^}]*}\|{[^{}]*"log":"ADR-VER-04"[^{}]*"bead":"BD-027"[^{}]*}' || true)"
-printf '%s\n' "$LINES"
-n="$(printf '%s\n' "$LINES" | grep -c "\"run_id\":\"$RUN_ID\"" || true)"
-if [ "$rc" -ne 0 ] || [ "$n" -lt "$STEPS" ]; then
+if [ "$rc" -ne 0 ] || ! printf '%s\n' "$OUT" | python3 -I "$HERE/check_trace.py" "$RUN_ID" "$CARD"; then
   printf '%s\n' "$OUT" | tail -40 >&2
-  echo "bd-027: cargo exit $rc, $n of $STEPS steps logged under $RUN_ID" >&2
+  echo "bd-027: cargo exit $rc, trace verification failed under $RUN_ID" >&2
   exit 8
 fi
-echo "bd-027: the trace ran and verified; $n steps logged under $RUN_ID, plus the independent card check"
+echo "bd-027: all nine steps verified under $RUN_ID"
