@@ -1,5 +1,6 @@
 """Recompute one offline diagnostic. Never promotes an F3 claim or an offer."""
 import argparse
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -55,9 +56,11 @@ def main():
     diagnostics = {"bootstrap": bootstrap.challenge, "measurement": measurement.challenge,
                    "texas": texas.challenge}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source", "california-source"])
+    california_cases = ("california-source", "california-owners")
+    parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source", *california_cases])
     parser.add_argument("--warc", type=Path, help="local BD-000 EPA rows archive for a state comparison")
     parser.add_argument("--swis-warc", type=Path, help="local BD-000 California SWIS archive")
+    parser.add_argument("--as-of", help="California ownership evidence cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--report", type=Path, help="saved texas output, or - for standard input")
     parser.add_argument("--reviews", type=int, choices=(1, 2, 3),
                         help="show sites and pairs for this many additional equal-cost Texas reviews")
@@ -73,10 +76,18 @@ def main():
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
-    if args.warc is not None and name not in ("texas-source", "california-source"):
-        parser.error("--warc requires texas-source or california-source")
-    if args.swis_warc is not None and name != "california-source":
-        parser.error("--swis-warc requires california-source")
+    if args.warc is not None and name not in ("texas-source", *california_cases):
+        parser.error("--warc requires a Texas or California source comparison")
+    if args.swis_warc is not None and name not in california_cases:
+        parser.error("--swis-warc requires a California source comparison")
+    if args.as_of is not None:
+        if name != "california-owners":
+            parser.error("--as-of requires california-owners")
+        try:
+            if datetime.strptime(args.as_of, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != args.as_of:
+                raise ValueError
+        except ValueError:
+            parser.error("expected --as-of in UTC to the second, YYYY-MM-DDTHH:MM:SSZ")
     if (name == "texas-review") != (args.report is not None):
         parser.error("use texas-review --report FILE to verify a saved Texas comparison")
     if args.reviews is not None and name not in ("texas-review", "texas-source"):
@@ -99,8 +110,9 @@ def main():
             report = read_input(args.report, texas_review.REPORT_LIMIT)
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
                             method=args.method or "optimal")
-        elif name == "california-source":
-            result = california.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS)
+        elif name in california_cases:
+            result = california.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
+                                          owners=name == "california-owners", as_of=args.as_of)
         elif name == "texas-source":
             result = texas_source.challenge(args.warc or texas_source.ghgrp.WARC, reviews=args.reviews,
                                             stress_pct=args.stress_pct or 0, method=args.method or "optimal")

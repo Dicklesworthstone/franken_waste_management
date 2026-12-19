@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-046 · [California role comparison](tools/decision_checks/california_owners.py) | Trace each of the five C024 corrections to dated parent, owner and operator rows. Separate broad public labels from name or brand matches and refuse a cut before the final capture. |
 | Unreleased | 2026-12-19 | BD-043 · [California comparison](tools/decision_checks/california.py) | Rebuild all 71 California matches from the SWIS and federal archives. Show registry disagreements, projected disposal and short-ton discrepancies. Preserve the historical pilot while withholding a single-date comparison for mixed dates. |
 | Unreleased | 2026-12-19 | BD-236 · [Joint measurement comparison](tools/decision_checks/portfolio.py) | Compare no purchase, single readings and pairs against one quote. Charge all costs once per instrument, share survey bias and AUF uncertainty, and preserve the quote if the search runs out of time or space. |
 | Unreleased | 2026-12-19 | BD-231 and BD-235 · [Decision CLI tests](tools/decision_checks/test_texas_sites.py) | Avoid simultaneous writes when the CLI rejects flags before reading stdin. Keep the full input and test exit codes, error handling and recovery. |

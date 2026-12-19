@@ -418,6 +418,35 @@ are above the band, nine below and 27 inside. The signed gap rounds outward in s
 These are historical comparisons for investigating mismatches. They establish neither present
 capacity nor which source is right. SWIS remains T3 and the diagnostic grants no export rights.
 
+### Trace the California owner comparison
+
+Use the same local captures to check the reported federal parent against the state owner and
+operator separately. This replays [C024](.mor/run-20261130T2200Z/audit/AUD01.jsonl) on the same
+57 open A/B sites, including the mixed-date site. Each role points to the capture digest and
+one-based source row. SWIS row numbers include the header. EPA row numbers start within each
+JSON page. A missing start date stays unknown.
+
+```bash
+python3 -I -B tools/decision_checks/check.py california-owners |
+  jq '.result | {p02_agreements, added_roles, corrected_agreements, direct_signals,
+                 unresolved, example: .sites["1004123"]}'
+bash tests/e2e/bd-046/source.sh
+```
+
+The original labels agree on 41 owners and 36 operators, with 41 sites in their union.
+Two spelling corrections and three brand matches bring the union to 46. For example, the
+original rule treated “County” in the name of a Republic Services operator as proof of a
+public agency. Only the operator matches at that site.
+
+**Agreement does not establish control.** The original 41 include 32 matches between broad
+public-sector labels. The separate `direct_signals` count requires a normalized organization
+name or one of four explicit brand prefixes. It finds 15 of 57 sites and can miss subsidiaries.
+The two counts overlap. Neither resolves transactions between the 2023 federal reporting year
+and the state snapshot.
+
+`--as-of 2026-12-01T05:46:55Z` sets the earliest complete capture cut. A second earlier
+returns `FWASTE-REF-253` and no comparison. A later cut still uses the same frozen releases.
+
 ### Replay the decision examples
 
 The F3 evaluator orders the 20 markets by ID before drawing bootstrap positions. It includes the whole

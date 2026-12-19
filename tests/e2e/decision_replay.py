@@ -16,6 +16,7 @@ PROFILE = ("--profile", "tests/e2e/gate-decide-01-m0-arm/e124.json")
 CASES = {
     "BD-041": ("GATE-TWIN-07", "texas-source", "6dc69c6980c5e0e62e182f77d81d87607240c0f195a722147e61f4e20d00cb73"),
     "BD-043": ("GATE-DATA-03", "california-source", "bb403ebabb0c3c9a5174c3d3194329eec60feb962cf42cd5f12910cb012e224c"),
+    "BD-046": ("GATE-TWIN-02", "california-owners", "8239cd65b4c63d4790d082bd7ff60f151d7ac23eddfc628b6a8f039166cda52c"),
     "BD-230": ("GATE-TWIN-01", "bootstrap", "5cb78c14eedf571b971cb5c17bea223f1c7a6572384d3e052d8b064866f1fac1"),
     "BD-231": ("GATE-TWIN-06", "texas", "b449ca542a61165d788daf84c3a92d381eb77983e48f14d0dcf7b2fa112bb704"),
     "BD-235": ("GATE-DECIDE-01", "measurement", "a5496d5e50bce39b4384f193e8384e87f51b8dfe1c77f0ce7bb4d874389302bc",

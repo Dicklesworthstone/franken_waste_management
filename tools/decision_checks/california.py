@@ -84,8 +84,7 @@ def check_disposal(records, reference):
         raise ValueError("SWIS disposal activities differ from the P02 release")
 
 
-def read_activity(path):
-    raw = verified(path, SWIS_SHA, 2 << 20)
+def read_activity(raw):
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
         rows = [r for r in warcread.responses(stream, keep_limit=4 << 20) if r["url"] == URL]
     if len(rows) != 1 or rows[0]["status"] != 200 or not rows[0]["body"]:
@@ -262,11 +261,17 @@ def reconstruct(sites, records, reference):
                                     if "screen_unavailable" in r})
 
 
-def challenge(path=EPA, swis=SWIS):
+def challenge(path=EPA, swis=SWIS, *, owners=False, as_of=None):
     try:
-        records, count, stamp = read_activity(swis)
-        sites = read_sites(path)
-        result = reconstruct(sites, records, saved(JOINED, JOINED_SHA))
+        archive = verified(swis, SWIS_SHA, 2 << 20)
+        records, count, stamp = read_activity(archive)
+        sites = read_sites(path, include_parents=owners)
+        joined = saved(JOINED, JOINED_SHA)
+        result = reconstruct(sites, records, joined)
+        if owners:
+            import california_owners
+            reference = saved(JOINED.with_name("ca_owner_operator_check.csv"), california_owners.REFERENCE_SHA)
+            result = california_owners.compare(archive, sites, result, joined, stamp, as_of, reference)
     except Refusal as exc:
         # Do not echo a supplied path or filename in a captured refusal.
         if exc.code == 530:
@@ -280,9 +285,11 @@ def challenge(path=EPA, swis=SWIS):
                       "Check local file permissions and restore the pinned releases.") from exc
     except (ValueError, KeyError, ArithmeticError, csv.Error) as exc:
         raise Refusal(531, 8, str(exc), "Check the first difference and restore the frozen releases.") from exc
+    if not owners:
+        result["extrapolation"] = "last reported annual rate after last submitted year"
+    digests = {EPA.name: EPA_SHA, SWIS.name: SWIS_SHA, "activity_body": ACTIVITY_SHA,
+               DISPOSAL.name: DISPOSAL_SHA, JOINED.name: JOINED_SHA}
+    result.setdefault("digest_sha256", {}).update(digests)
     return dict(result, reporting_year=2023, swis_captured_at=stamp, swis_activity_rows=count,
                 disposal_activities=len(records), swis_tier="T3", export_authorized=False,
-                capacity_disclosure_claim=False, decision_grade=False,
-                extrapolation="last reported annual rate after last submitted year",
-                digest_sha256={EPA.name: EPA_SHA, SWIS.name: SWIS_SHA, "activity_body": ACTIVITY_SHA,
-                               DISPOSAL.name: DISPOSAL_SHA, JOINED.name: JOINED_SHA})
+                capacity_disclosure_claim=False, decision_grade=False)

@@ -91,7 +91,7 @@ def disposal(table, row):
                 method=row[method], table=tag, reporting_vintage=2023, t3_isolated=False)
 
 
-def compile_sites(source_pages):
+def compile_sites(source_pages, *, include_parents=False):
     """Preserve one total per *source row*. The union consumer decides how duplicates count."""
     info, locations = {}, {}
     totals = defaultdict(lambda: {"historic": [], "annual": []})
@@ -99,7 +99,7 @@ def compile_sites(source_pages):
     origins = defaultdict(dict)
     counts = Counter()
     for table, rows, page in source_pages:
-        for row in rows:
+        for ordinal, row in enumerate(rows, 1):
             if row["year" if table == DIM else "reporting_year"] != "2023":
                 continue
             key = row["facility_id"]
@@ -111,6 +111,9 @@ def compile_sites(source_pages):
                     raise ValueError(f"repeated facility dimension {key}")
                 locations[key] = {k: row[k] for k in ("state", "county", "latitude", "longitude",
                                                        "frs_id", "facility_name")}
+                if include_parents:
+                    locations[key].update(parent_company=row["parent_company"],
+                                          parent_source=dict(page, row=ordinal))
                 continue
             counts[table] += 1
             if table == INFO:
@@ -138,10 +141,10 @@ def compile_sites(source_pages):
     return sites
 
 
-def read_sites(path=WARC):
+def read_sites(path=WARC, *, include_parents=False):
     raw = verified(path, DIGEST, 24 << 20)
     with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as stream:
-        return compile_sites(pages(warcread.responses(stream)))
+        return compile_sites(pages(warcread.responses(stream)), include_parents=include_parents)
 
 
 def extract(sites, key, out=None):
