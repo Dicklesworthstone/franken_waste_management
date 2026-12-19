@@ -1,36 +1,37 @@
 """Load spec.json into br: epics (work packages), task beads, milestone beads, blocking dependencies."""
 import json
 import os
-import re
+from pathlib import Path
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
 PROJ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
-spec = json.load(open(HERE + 'spec.json'))
-idmap = json.load(open(HERE + 'idmap.json')) if os.path.exists(HERE + 'idmap.json') else {}
+try:
+    spec = json.loads(Path(HERE, 'spec.json').read_text(encoding='utf-8'))
+    idmap = json.loads(Path(HERE, 'idmap.json').read_text(encoding='utf-8')) if Path(HERE, 'idmap.json').exists() else {}
+    cache = Path(HERE, 'deps_done.json')
+    done = set(map(tuple, json.loads(cache.read_text(encoding='utf-8')))) if cache.exists() else set()
+except json.JSONDecodeError as exc:
+    sys.exit(f'Invalid generated Beads data at line {exc.lineno}, column {exc.colno}')
 fails = []
 
 
 def br(*args):
-    p = subprocess.run(['br', *args], cwd=PROJ, capture_output=True, text=True)
+    p = subprocess.run(['br', *args], cwd=PROJ, capture_output=True, text=True, timeout=90)
     if p.returncode != 0:
         fails.append((args[:3], p.stderr.strip()[-300:]))
         return None
+    if args[0] == 'create' and not p.stdout.strip():
+        sys.exit('br create returned no ID. Reconcile the external reference before retrying.')
     return p.stdout.strip()
 
 
 def save():
-    json.dump(idmap, open(HERE + 'idmap.json', 'w'), indent=1)
+    Path(HERE, 'idmap.json').write_text(json.dumps(idmap, indent=1), encoding='utf-8')
 
 
 PRI_MS = {'Week 1': 0, 'M0': 1, 'M1': 1, 'M1.5': 2, 'M2': 2, 'M3': 3, 'M4': 3}
-gen = open(HERE + 'gen.py').read()
-WP_SW = {}
-for b in spec['epics']:
-    t = open(HERE + 'desc/%s.md' % b['id']).read()
-    m = re.search(r'Staff-weeks \(plan §56\.1\): ([\d.]+)', t)
-    WP_SW[b['id']] = float(m.group(1)) if m else 0.0
 kids_of = {e['id']: [b for b in spec['beads'] if e['id'] in b['wps']] for e in spec['epics']}
 
 # 1. epics
@@ -76,8 +77,6 @@ for m in spec['milestones']:
         save()
 
 # 4. dependencies
-done = set(tuple(x) for x in json.load(open(HERE + 'deps_done.json'))) if os.path.exists(HERE + 'deps_done.json') \
-    else set()
 edges = []
 for b in spec['beads']:
     for d in b['deps']:
@@ -92,8 +91,10 @@ for a, d in edges:
         continue
     if br('dep', 'add', idmap[a], idmap[d]) is not None:
         done.add((a, d))
-json.dump(sorted(done), open(HERE + 'deps_done.json', 'w'))
+cache.write_text(json.dumps(sorted(done)), encoding='utf-8')
 print('ids', len(idmap), 'edges', len(done), 'of', len(edges))
 print('FAILS', len(fails))
 for f in fails[:10]:
     print(f)
+if fails:
+    sys.exit(1)

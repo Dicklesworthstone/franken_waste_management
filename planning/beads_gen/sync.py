@@ -2,22 +2,29 @@
 import hashlib
 import json
 import os
+from pathlib import Path
 import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
 PROJ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
-spec = json.load(open(HERE + 'spec.json'))
-idmap = json.load(open(HERE + 'idmap.json'))
-state = json.load(open(HERE + 'sync_state.json')) if os.path.exists(HERE + 'sync_state.json') else {}
+try:
+    spec = json.loads(Path(HERE, 'spec.json').read_text(encoding='utf-8'))
+    idmap = json.loads(Path(HERE, 'idmap.json').read_text(encoding='utf-8'))
+    cache = Path(HERE, 'sync_state.json')
+    state = json.loads(cache.read_text(encoding='utf-8')) if cache.exists() else {}
+    dependencies = Path(HERE, 'deps_done.json')
+    done = set(map(tuple, json.loads(dependencies.read_text(encoding='utf-8'))))
+except json.JSONDecodeError as exc:
+    raise SystemExit(f'Invalid generated Beads data at line {exc.lineno}, column {exc.colno}') from exc
 fails = []
 forced = []
 
 
 def br(*args):
-    p = subprocess.run(['br', *args], cwd=PROJ, capture_output=True, text=True)
+    p = subprocess.run(['br', *args], cwd=PROJ, capture_output=True, text=True, timeout=90)
     if p.returncode != 0 and 'without --force' in p.stderr and args[0] == 'update':
         # shrink guard: intended when polishing removes irrelevant verbatim text; the new text is the reviewed one
-        p = subprocess.run(['br', *args, '--force'], cwd=PROJ, capture_output=True, text=True)
+        p = subprocess.run(['br', *args, '--force'], cwd=PROJ, capture_output=True, text=True, timeout=90)
         if p.returncode == 0:
             forced.append(args[1])
     if p.returncode != 0:
@@ -32,7 +39,7 @@ def h(*parts):
 
 changed = 0
 for b in spec['beads']:
-    d = open(HERE + 'desc/%s.md' % b['id']).read()
+    d = Path(HERE, 'desc', b['id'] + '.md').read_text(encoding='utf-8')
     acc = '\n'.join('- ' + a for a in b['acceptance'])
     key = h(b['title'], str(b['priority']), ','.join(b['labels']), d, acc, str(b.get('est', '')))
     if state.get(b['id']) == key:
@@ -43,7 +50,7 @@ for b in spec['beads']:
         state[b['id']] = key
         changed += 1
 for x in spec['epics'] + spec['milestones']:
-    d = open(HERE + 'desc/%s.md' % x['id']).read()
+    d = Path(HERE, 'desc', x['id'] + '.md').read_text(encoding='utf-8')
     acc = '\n'.join('- ' + a for a in x.get('acceptance', []))
     key = h(x['title'], d, acc)
     if x['id'] not in state:
@@ -54,9 +61,8 @@ for x in spec['epics'] + spec['milestones']:
                                     *(['--acceptance-criteria', acc] if acc else [])) is not None:
         state[x['id']] = key
         changed += 1
-json.dump(state, open(HERE + 'sync_state.json', 'w'))
+cache.write_text(json.dumps(state), encoding='utf-8')
 
-done = set(tuple(x) for x in json.load(open(HERE + 'deps_done.json')))
 want = set()
 for b in spec['beads']:
     for d in b['deps']:
@@ -75,7 +81,9 @@ for a, d in sorted(done - want):
     if br('dep', 'remove', idmap[a], idmap[d]) is not None:
         done.discard((a, d))
         removed += 1
-json.dump(sorted(done), open(HERE + 'deps_done.json', 'w'))
+dependencies.write_text(json.dumps(sorted(done)), encoding='utf-8')
 print('forced', len(forced), 'content updates', changed, 'deps added', added, 'removed', removed, 'FAILS', len(fails))
 for f in fails[:10]:
     print(f)
+if fails:
+    raise SystemExit(1)

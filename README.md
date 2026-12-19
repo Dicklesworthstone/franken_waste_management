@@ -315,6 +315,11 @@ group when several pairs have the same separation margin. The [regression suite]
 checks the verdict, the fallback digest and the reported risk. A deterministic run still needs a dated
 holdout and independently verified pre-label evidence before anyone can rely on a regional claim.
 
+For `fwaste-mirror twin-f3-eval`, mark all rows from the chosen holdout state (MI or NC) and leave every
+other row unmarked. Use `yr` for both life intervals, with `regional_life` for the twin and
+`ghgrp_c_minus_w` for the baseline. A baseline without any comparable pairs cannot establish improvement.
+Run `bash tests/e2e/bd-227/run.sh` to check the complete Rust test inventory through the Cargo shim.
+
 Run these offline checks from the repository root with Python 3.10 or later.
 
 ```bash
@@ -345,6 +350,8 @@ python3 gen.py
 python3 coverage.py --self-test                  # check coverage and reject six corrupted graphs in memory
 python3 load.py                                  # only when §57 gained new BD rows
 python3 sync.py                                  # push changed bodies and dependencies into br
+br sync --flush-only
+python3 coverage.py --live --self-test           # compare br and its export to the generated records and links
 br dep cycles
 ```
 

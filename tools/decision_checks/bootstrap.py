@@ -13,7 +13,10 @@ def distribution(n, errors, *, max_states=25_000, seconds=5):
     supply all determinate observations. A star and a matching have just one
     open endpoint at a time in the insertion orders used below.
     """
-    if not 2 <= n <= 20 or any(not 0 <= i < j < n for i, j in errors):
+    errors = tuple(errors)
+    if (type(n) is not int or not 2 <= n <= 20
+            or any(type(i) is not int or type(j) is not int or not 0 <= i < j < n for i, j in errors)
+            or len({(i, j) for i, j in errors}) != len(errors)):
         raise ValueError("supply 2..20 markets and distinct ordered endpoints i < j")
     degrees = Counter(i for pair in errors for i in pair)
     k = len(errors)
@@ -53,7 +56,8 @@ def distribution(n, errors, *, max_states=25_000, seconds=5):
 def exact_tail(ranks):
     """Evaluate a complete permutation of holdout ranks in predicted order."""
     n = len(ranks)
-    if not 2 <= n <= 20 or set(ranks) != set(range(1, n + 1)):
+    if (not 2 <= n <= 20 or any(type(rank) is not int for rank in ranks)
+            or set(ranks) != set(range(1, n + 1))):
         raise ValueError("requires fully ordered ranks 1 through n with no abstentions")
     errors = {(i, j) for i, j in combinations(range(n), 2) if ranks[i] > ranks[j]}
     rates = Counter()

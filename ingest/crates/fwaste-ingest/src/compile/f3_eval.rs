@@ -337,6 +337,7 @@ impl KillTwinCapFallback {
         output_kind: &str,
         market_is_publishing_state: bool,
     ) -> IngestResult<()> {
+        self.verify_offline()?;
         if self.withdrawn_outputs.iter().any(|w| w == output_kind) {
             return Err(IngestRefusal::new(
                 codes::REF_AGGREGATE_FIT_CLAIM,
@@ -347,12 +348,30 @@ impl KillTwinCapFallback {
             .with_arg("<id>", output_kind)
             .into());
         }
-        if output_kind == "scarcity_ranking" && !market_is_publishing_state {
+        let ranking = matches!(
+            output_kind,
+            "scarcity_ranking" | "publishing_state_scarcity_rankings"
+        );
+        if ranking && !market_is_publishing_state {
             return Err(IngestRefusal::new(
                 codes::REF_JOINED_ERROR_TO_UNJOINED,
                 "KILL-TWIN-CAP restricts scarcity rankings to publishing states only",
             )
             .into());
+        }
+        let preserved = if ranking {
+            "publishing_state_scarcity_rankings"
+        } else {
+            output_kind
+        };
+        if !matches!(
+            preserved,
+            "catalogue" | "state_one_method_sets" | "publishing_state_scarcity_rankings"
+        ) || !self.preserved_outputs.iter().any(|p| p == preserved)
+        {
+            return Err(IngestError::Usage(format!(
+                "unrecognized F3 fallback output {output_kind:?}, use a preserved output"
+            )));
         }
         Ok(())
     }
@@ -454,9 +473,27 @@ pub fn evaluate_f3_gate_twin_01(
         )));
     }
 
-    if !markets.iter().any(|m| m.is_holdout_state) {
+    let holdout = markets
+        .iter()
+        .find(|m| m.is_holdout_state)
+        .map(|m| m.state.as_str());
+    if !matches!(holdout, Some("MI" | "NC"))
+        || markets
+            .iter()
+            .any(|m| m.is_holdout_state != (Some(m.state.as_str()) == holdout))
+    {
         return Err(IngestError::Usage(
-            "GATE-TWIN-01 requires at least one market from a dated holdout state (MI or NC)"
+            "GATE-TWIN-01 requires all and only the markets of one holdout state (MI or NC) to be flagged".into(),
+        ));
+    }
+    if let KillTriggerPolicy::SevereTriggerOnly {
+        min_agreement_lb95_bps,
+        max_wrong_ub95_bps,
+    } = policy
+        && (min_agreement_lb95_bps > 6_000 || !(500..=10_000).contains(&max_wrong_ub95_bps))
+    {
+        return Err(IngestError::Usage(
+            "F3 severe thresholds require agreement in 0..=6000 and wrong order in 500..=10000 bps"
                 .into(),
         ));
     }
@@ -484,14 +521,25 @@ pub fn evaluate_f3_gate_twin_01(
                 "F3Market market_id and state must not be empty".into(),
             ));
         }
+        // Deserializing a QuantityInterval bypasses its constructor. Converting
+        // just the endpoints would silently compare, for example, tons to years.
+        let life = |iv: &QuantityInterval, basis: &str| {
+            if iv.unit != "yr" || iv.basis != basis {
+                return Err(IngestError::Usage(format!(
+                    "F3 market {:?} requires life in yr on basis {basis}",
+                    m.market_id
+                )));
+            }
+            iv.as_rational()
+        };
         match &m.twin_life {
-            Some(iv) => parsed_twin.push(Some(iv.as_rational()?)),
+            Some(iv) => parsed_twin.push(Some(life(iv, "regional_life")?)),
             None => {
                 empty_count += 1;
                 parsed_twin.push(None);
             }
         }
-        parsed_ghgrp.push(m.ghgrp_only_life.as_rational()?);
+        parsed_ghgrp.push(life(&m.ghgrp_only_life, "ghgrp_c_minus_w")?);
     }
 
     // Evaluate every pair (i < j) on the frozen 190-pair denominator.
@@ -635,7 +683,7 @@ pub fn evaluate_f3_gate_twin_01(
 
     // A threshold can only select a whole separation class. Using correctness to
     // split ties would let the held-out answers determine which pairs we report.
-    ordered_margins.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    ordered_margins.sort_unstable_by_key(|pair| std::cmp::Reverse(pair.0));
     let mut risk_curve = Vec::new();
     if !ordered_margins.is_empty() {
         let hundred = Ratio::int(100).map_err(|e| IngestError::Usage(e.to_string()))?;
@@ -674,7 +722,8 @@ pub fn evaluate_f3_gate_twin_01(
     let min_agr_lb95 = Ratio::new(60, 100).expect("0.60");
     let max_wrong_ub95 = Ratio::new(5, 100).expect("0.05");
     let max_empty = Ratio::new(20, 100).expect("0.20");
-    let beats_ghgrp = cond_corr > ghgrp_corr;
+    // Zero determined baseline pairs give no comparison, not evidence of zero skill.
+    let beats_ghgrp = ghgrp_det > 0 && cond_corr > ghgrp_corr;
 
     if det_cov < min_cov {
         fail_reasons.push(format!("determinate coverage {det_pairs}/190 < 50%"));
@@ -685,7 +734,9 @@ pub fn evaluate_f3_gate_twin_01(
     if wrong_ub95 > max_wrong_ub95 {
         fail_reasons.push("wrong-robust-order UB95 > 5% of frozen 190-pair denominator".into());
     }
-    if !beats_ghgrp {
+    if ghgrp_det == 0 {
+        fail_reasons.push("GHGRP-only C-W baseline has no determinate pairs".into());
+    } else if !beats_ghgrp {
         fail_reasons.push("F3 did not beat GHGRP-only C-W agreement".into());
     }
     if empty_rate > max_empty {

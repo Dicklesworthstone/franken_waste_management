@@ -11,6 +11,14 @@ import measurement
 import texas
 
 
+def mismatch(name, digest):
+    print(json.dumps({"case": name, "observed_sha256": digest,
+                      "refusals": [{"code": "FWASTE-REF-530"}],
+                      "next_actions": [{"kind": "cmd", "argv": ["fwaste-verify", "bundle"],
+                                        "why": "Quarantine the run and check the original bundle."}]}))
+    return 8
+
+
 def main():
     diagnostics = {"bootstrap": bootstrap.challenge, "measurement": measurement.challenge,
                    "texas": texas.challenge}
@@ -21,6 +29,14 @@ def main():
     name = args.case
     try:
         result = diagnostics[name]()
+    except texas.SourceMismatch as exc:
+        return mismatch(name, exc.observed)
+    except FileNotFoundError:
+        print(json.dumps({"case": name, "unavailable": "restore the pinned input and retry"}))
+        return 5
+    except TimeoutError as exc:
+        print(json.dumps({"case": name, "unavailable": str(exc)}))
+        return 4
     except (ArithmeticError, OSError, ValueError) as exc:
         print(json.dumps({"case": name, "unavailable": str(exc)}))
         return 8
@@ -29,12 +45,8 @@ def main():
         print(json.dumps({"case": name, "unavailable": "incomplete equal-cost search"}))
         return 4
     digest = hashlib.sha256((payload + "\n").encode()).hexdigest()
-    if args.expected_sha256 and args.expected_sha256 != digest:
-        print(json.dumps({"case": name, "observed_sha256": digest,
-                          "refusals": [{"code": "FWASTE-REF-530"}],
-                          "next_actions": [{"kind": "cmd", "argv": ["fwaste-verify", "bundle"],
-                                            "why": "Quarantine the run and check the original bundle."}]}))
-        return 8
+    if args.expected_sha256 is not None and args.expected_sha256 != digest:
+        return mismatch(name, digest)
     print(payload)
     return 0
 

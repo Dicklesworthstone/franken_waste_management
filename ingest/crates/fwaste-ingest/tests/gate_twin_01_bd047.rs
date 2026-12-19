@@ -80,10 +80,10 @@ fn assert_refusal_envelope(
 fn build_20_f3_markets(invert_count: usize, empty_count: usize) -> Vec<F3Market> {
     let mut out = Vec::with_capacity(20);
     for i in 0..20usize {
-        let is_holdout = i >= 14; // 6 holdout-state (MI/NC) markets + 14 TX/CA/other markets
-        let is_publishing = i < 16; // 16 publishing states, 4 non-publishing states (PA/WA/OR/IN)
+        let is_holdout = i >= 14;
+        let is_publishing = !(10..14).contains(&i);
         let state = if is_holdout {
-            if i % 2 == 0 { "MI" } else { "NC" }
+            "MI"
         } else if is_publishing {
             if i % 2 == 0 { "TX" } else { "CA" }
         } else {
@@ -285,6 +285,67 @@ fn invalid_rosters_reject_and_do_not_poison_a_valid_replay() {
     assert_eq!(evaluate(&markets), reference);
 }
 
+#[test]
+fn malformed_inputs_cannot_pass_the_cap() {
+    let markets = build_20_f3_markets(0, 0);
+    let policy = KillTriggerPolicy::AnyGateFailureTriggersKill;
+    let reference = evaluate(&markets);
+    assert_eq!(reference.gate_outcome, F3GateOutcome::Passed);
+    let mut nc = markets.clone();
+    for market in &mut nc[14..] {
+        "NC".clone_into(&mut market.state);
+    }
+    assert_eq!(evaluate(&nc), reference);
+    for change in 0..7 {
+        let mut bad = markets.clone();
+        match change {
+            0 => bad[14].state = "TX".into(),
+            1 => bad[14].state = "NC".into(),
+            2 => bad[19].is_holdout_state = false,
+            3 => bad[0].twin_life.as_mut().unwrap().unit = "st".into(),
+            4 => bad[0].twin_life.as_mut().unwrap().basis.clear(),
+            5 => bad[0].ghgrp_only_life.unit = "day".into(),
+            _ => bad[0].ghgrp_only_life.basis = "regional_life".into(),
+        }
+        let wire = to_canonical_bytes(&bad).unwrap();
+        let rows: Vec<F3Market> = from_canonical_json(&wire).unwrap();
+        assert!(
+            matches!(
+                evaluate_f3_gate_twin_01(&rows, policy),
+                Err(fwaste_ingest::refusals::IngestError::Usage(_))
+            ),
+            "mutation {change}"
+        );
+    }
+    for (floor, ceiling) in [(6001, 500), (6000, 499), (0, 10_001)] {
+        let bad = KillTriggerPolicy::SevereTriggerOnly {
+            min_agreement_lb95_bps: floor,
+            max_wrong_ub95_bps: ceiling,
+        };
+        assert!(evaluate_f3_gate_twin_01(&markets, bad).is_err());
+    }
+    assert_eq!(evaluate(&markets), reference);
+}
+
+#[test]
+fn an_abstaining_baseline_is_not_a_defeated_baseline() {
+    let mut markets = build_20_f3_markets(0, 0);
+    let baseline = markets[0].ghgrp_only_life.clone();
+    for market in &mut markets {
+        market.ghgrp_only_life.clone_from(&baseline);
+    }
+    let report = evaluate(&markets);
+    assert_eq!(report.correct_ordered_pairs, 190);
+    assert!(!report.beats_ghgrp_only);
+    let F3GateOutcome::KillTwinCapTriggered { reasons, .. } = report.gate_outcome else {
+        panic!("there was no measured GHGRP agreement to beat");
+    };
+    assert_eq!(
+        reasons,
+        ["GHGRP-only C-W baseline has no determinate pairs"]
+    );
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
     #[test]
@@ -468,6 +529,19 @@ fn gate_twin_01_f3_pass_and_both_cap_failure_paths() {
             fallback
                 .check_output_allowed("scarcity_ranking", true)
                 .unwrap();
+            fallback
+                .check_output_allowed("publishing_state_scarcity_rankings", true)
+                .unwrap();
+            assert_eq!(
+                fallback
+                    .check_output_allowed("publishing_state_scarcity_rankings", false)
+                    .unwrap_err()
+                    .refusal()
+                    .unwrap()
+                    .code,
+                codes::REF_JOINED_ERROR_TO_UNJOINED
+            );
+            assert!(fallback.check_output_allowed("unknown", true).is_err());
             // Withdrawn outputs (GHGRP C-W & non-publishing state rankings) are REFUSED!
             assert_eq!(
                 fallback
@@ -490,6 +564,15 @@ fn gate_twin_01_f3_pass_and_both_cap_failure_paths() {
             // Tampering with fallback digest fails offline verification with FWASTE-REF-530!
             let mut tampered = fallback.clone();
             tampered.withdrawn_outputs.clear();
+            assert_eq!(
+                tampered
+                    .check_output_allowed("ghgrp_c_minus_w_scarcity_ranking", true)
+                    .unwrap_err()
+                    .refusal()
+                    .unwrap()
+                    .code,
+                codes::REF_CAS_MISMATCH
+            );
             assert_eq!(
                 tampered
                     .verify_offline()

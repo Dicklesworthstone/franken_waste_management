@@ -13,6 +13,12 @@ SOURCE = (Path(__file__).resolve().parents[2] / ".mor/run-20261130T2200Z/repro"
 DIGEST = "789a0ab334809e4ea82fa148a4265b13a75405b3e392603dc554227d6c24a8a4"
 
 
+class SourceMismatch(ValueError):
+    def __init__(self, observed):
+        self.observed = observed
+        super().__init__("Texas source digest differs from the registered comparison")
+
+
 def balances(rows):
     values = {}
     for r in rows:
@@ -32,8 +38,9 @@ def balances(rows):
 
 def read_pinned(path=SOURCE):
     raw = path.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != DIGEST:
-        raise ValueError("Texas source digest differs from the registered comparison")
+    observed = hashlib.sha256(raw).hexdigest()
+    if observed != DIGEST:
+        raise SourceMismatch(observed)
     return balances(csv.DictReader(io.StringIO(raw.decode("utf-8"))))
 
 
@@ -107,12 +114,20 @@ def compare(values, percent=0, *, picks=3, seconds=0.1, subset_cap=25_000):
 
 def check_cover(pool, edges, cover, groups):
     """An upper bound by incidence and an equal lower bound by disjoint cliques."""
+    # A valid cover for an incomplete graph need not cover the source balances.
+    # Reconstruct the nominal relation independently of the interval search.
+    if len(pool) > 64 or any(s <= 0 or g < 0 for s, g in pool.values()):
+        return False
+    pairs = {(i, j) for i, j in combinations(sorted(pool), 2)
+             if (pool[i][0] - pool[j][0]) * (pool[i][1] - pool[j][1]) < 0}
+    supplied = list(edges)
+    if len(supplied) != len(pairs) or set(map(tuple, supplied)) != pairs:
+        return False
     vertices = [i for group in groups for i in group]
     if (sorted(vertices) != sorted(pool) or not set(cover) <= set(pool)
             or len(set(cover)) != len(cover) or any(not group for group in groups)):
         return False
     remaining = set(pool) - set(cover)
-    pairs = set(edges)
     if any(i in remaining and j in remaining for i, j in pairs):
         return False
     return (len(remaining) == len(groups)

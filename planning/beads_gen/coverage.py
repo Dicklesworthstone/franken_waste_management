@@ -1,8 +1,10 @@
 """Coverage check: every plan definition reaches at least one bead (run after gen.py). Exit 1 on any gap."""
+import argparse
 import glob
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from graphlib import TopologicalSorter
@@ -149,7 +151,92 @@ def test_graph():
         print('Rejected invalid ' + case)
 
 
+def check_tracker(ids, rows, exported):
+    """Validate the actual edges and content even when the sync caches report no changes."""
+    items = spec['beads'] + spec['epics'] + spec['milestones']
+    require_set('mapped plan IDs', set(ids), {b['id'] for b in items})
+
+    def index(records, name):
+        indexed = {r['id']: r for r in records}
+        require_set(name, set(indexed), set(ids.values()))
+        if len(records) != len(indexed) or len(indexed) != len(items):
+            raise ValueError('duplicate ID in ' + name)
+        return indexed
+
+    live, published = index(rows, 'live records'), index(exported, 'export')
+    tasks = {b['id'] for b in spec['beads']}
+    milestones = {m['id'] for m in spec['milestones']}
+    total = 0
+    for b in items:
+        key = b['id']
+        current = live[ids[key]]
+        saved = published[ids[key]]
+        fields = {
+            'external_ref': ('MILESTONE-' if key in milestones else '') + key,
+            'issue_type': 'task' if key in tasks | milestones else 'epic',
+            'title': b['title'],
+            'description': Path(HERE, 'desc', key + '.md').read_text(encoding='utf-8'),
+            'acceptance_criteria': '\n'.join('- ' + a for a in b.get('acceptance', [])),
+        }
+        links = [('blocks', ids[d]) for d in b.get('deps', [])]
+        if b.get('prev'):
+            links.append(('blocks', ids[b['prev']]))
+        if key in tasks:
+            fields.update(priority=b['priority'], estimated_minutes=b['est'], labels=sorted(b['labels']))
+            links.append(('parent-child', ids[b['wps'][0]]))
+        for field, value in fields.items():
+            if current.get(field, '') != value or saved.get(field, '') != value:
+                raise ValueError(f'{key} {field} differs from the generated graph')
+        for field in ('status', 'assignee', 'priority', 'labels', 'estimated_minutes'):
+            if current.get(field) != saved.get(field):
+                raise ValueError(f'{key} {field} differs between br and its export')
+        actual = [(d['dependency_type'], d['id']) for d in current.get('dependencies', [])]
+        committed = [(d['type'], d['depends_on_id']) for d in saved.get('dependencies', [])]
+        if sorted(links) != sorted(actual) or sorted(links) != sorted(committed):
+            raise ValueError(f'{key} dependencies differ from the generated graph')
+        total += len(links)
+    return f'{len(items)} records and {total} links match br and its export'
+
+
+def check_live(self_test):
+    root = Path(HERE).parents[1]
+    try:
+        ids = json.loads(Path(HERE, 'idmap.json').read_text(encoding='utf-8'))
+    except json.JSONDecodeError as exc:
+        sys.exit(f'Invalid idmap.json at line {exc.lineno}, column {exc.colno}')
+    output = subprocess.run(['br', '--no-auto-import', '--no-auto-flush', 'show', '--json', *ids.values()],
+                            cwd=root, text=True, stdout=subprocess.PIPE, check=True, timeout=90)
+    try:
+        rows = json.loads(output.stdout)
+        with (root / '.beads' / 'issues.jsonl').open(encoding='utf-8') as stream:
+            exported = [json.loads(line) for line in stream if line.strip()]
+    except json.JSONDecodeError as exc:
+        sys.exit(f'Invalid br output or JSONL export at line {exc.lineno}, column {exc.colno}')
+    print(check_tracker(ids, rows, exported))
+    if self_test:
+        for source, field in ((rows, 'dependencies'), (exported, 'title'), (exported, 'status')):
+            row = next(r for r in source if r['id'] == ids['BD-047'])
+            before = row[field]
+            row[field] = before[:-1] if field == 'dependencies' else 'changed'
+            try:
+                check_tracker(ids, rows, exported)
+            except ValueError as exc:
+                if not str(exc).startswith('BD-047 ' + field):
+                    raise
+            else:
+                raise AssertionError('tracker accepted altered ' + field)
+            finally:
+                row[field] = before
+            print('Rejected altered tracker ' + field)
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--self-test', action='store_true', help='reject corrupted in-memory copies')
+parser.add_argument('--live', action='store_true', help='also verify br and its JSONL export after sync')
+options = parser.parse_args()
 print(check_graph(spec))
-if sys.argv[1:] == ['--self-test']:
+if options.self_test:
     test_graph()
+if options.live:
+    check_live(options.self_test)
 sys.exit(1 if gaps else 0)

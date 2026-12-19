@@ -2,7 +2,9 @@
 from collections import Counter
 from fractions import Fraction
 from itertools import combinations, permutations, product
+import json
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -37,9 +39,12 @@ class Bootstrap(unittest.TestCase):
         self.assertGreater(20 * int(result["star"]["above_five_percent"]), 20**20)
 
     def test_unsupported_and_exhausted(self):
-        for bad in ([1, 1], [None, 2], [3, 2, 1], [1]):
+        for bad in ([1, 1], [None, 2], [3, 2, 1], [1], [True, 2], [1.0, 2]):
             with self.assertRaises(ValueError):
                 bootstrap.exact_tail(bad)
+        for bad in ([(0, 1), (0, 1)], [(0, 1), (0, 2), (0, 1)], [(0, True)]):
+            with self.assertRaises(ValueError):
+                bootstrap.distribution(4, bad)
         for budget in ({"seconds": 0}, {"max_states": 1}):
             with self.assertRaises(TimeoutError):
                 bootstrap.distribution(20, {(0, 1)}, **budget)
@@ -47,6 +52,15 @@ class Bootstrap(unittest.TestCase):
 
 
 class Texas(unittest.TestCase):
+    def test_source_relation_cannot_be_replaced_by_an_easier_graph(self):
+        pool = {1: (2, 4), 2: (3, 1), 3: (5, 6)}
+        self.assertTrue(texas.check_cover(pool, [(1, 2)], [1], [[1, 2], [3]]))
+        self.assertFalse(texas.check_cover(pool, [], [], [[1], [2], [3]]))
+        self.assertFalse(texas.check_cover(pool, [(1, 3)], [1], [[1, 3], [2]]))
+        self.assertFalse(texas.check_cover(pool, [(1, 2)] * 2, [1], [[1, 2], [3]]))
+        changed = {**pool, 1: (2, 1)}
+        self.assertFalse(texas.check_cover(changed, [(1, 2)], [1], [[1, 2], [3]]))
+
     def test_pinned_join(self):
         result = texas.challenge()
         cohorts = result["cohorts"]
@@ -90,7 +104,7 @@ class Texas(unittest.TestCase):
         for rows in ([row, row], [dict(row, s_rem_st="0")], [dict(row, capacity_t="")]):
             with self.assertRaises(ValueError):
                 texas.balances(rows)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(texas.SourceMismatch):
             texas.read_pinned(Path(__file__))
         for budget in ({"seconds": 0}, {"subset_cap": 1}, {"picks": 4}):
             report = texas.compare(texas.read_pinned(), **budget)
@@ -99,6 +113,21 @@ class Texas(unittest.TestCase):
 
 
 class Measurement(unittest.TestCase):
+    def test_missing_lifetimes_and_inexact_costs_cannot_hide_losses(self):
+        net = measurement.values()
+        with self.assertRaises(TimeoutError):
+            measurement.portfolio(net, {}, {}, 0, seconds=0)
+        for reports in ([], [(8, 0)], [(21, 0)], [(t, 0) for t in range(8, 20)]):
+            with self.assertRaises(ValueError):
+                measurement.regret(net, reports)
+        with self.assertRaises(ValueError):
+            measurement.regret(net, ((8 + i % 13, i) for i in range(1025)))
+        for bad in (0.1, float("nan"), True, -1):
+            with self.assertRaises(ValueError):
+                measurement.portfolio(net, {"a": lambda t, b: t}, {"a": bad}, 1)
+            with self.assertRaises(ValueError):
+                measurement.values(density=bad)
+
     def test_cut_and_bounds(self):
         result = measurement.challenge()
         self.assertEqual([c for c, v in result["cut_after_year"].items() if v == [0, 0]], ["13"])
@@ -129,6 +158,21 @@ class Measurement(unittest.TestCase):
         self.assertEqual(clone["signals"], [])
         with self.assertRaises(ValueError):
             measurement.portfolio(net, signals, {}, 2)
+
+
+class Replay(unittest.TestCase):
+    def test_explicit_empty_pin_fails_closed(self):
+        cli = Path(__file__).with_name("check.py")
+        run = subprocess.run([sys.executable, "-I", "-B", str(cli), "measurement",
+                              "--expected-sha256", ""], capture_output=True, timeout=10, check=False)
+        self.assertEqual(run.returncode, 8, run.stderr)
+        try:
+            envelope = json.loads(run.stdout)
+        except json.JSONDecodeError as exc:
+            self.fail(f"invalid refusal envelope {exc}")
+        self.assertNotIn("result", envelope)
+        self.assertEqual(envelope["refusals"], [{"code": "FWASTE-REF-530"}])
+        self.assertEqual(envelope["next_actions"][0]["argv"], ["fwaste-verify", "bundle"])
 
 
 if __name__ == "__main__":

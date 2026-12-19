@@ -1,0 +1,69 @@
+"""Check the real diagnostic step logs and the single-threaded Rust log parser."""
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import unittest
+import uuid
+
+
+ROOT = Path(__file__).resolve().parents[2]
+E2E = ROOT / "tests" / "e2e"
+
+
+class Replay(unittest.TestCase):
+    def test_libtest_inventory_parser(self):
+        # Unit-level format examples only. A runtime replay still needs Cargo.
+        suite = runpy.run_path(str(E2E / "bd-227" / "replay.py"))
+        source = ROOT / "ingest/crates/fwaste-ingest/tests/gate_twin_01_bd047.rs"
+        tests = sorted(re.findall(r"#\[test\]\s*fn (\w+)\(", source.read_text()))
+        self.assertEqual(tests, list(suite["EXPECTED"]))
+        body = [f"test {name} ... ok" for name in tests]
+        summary = (f"test result: ok. {len(tests)} passed; 0 failed; 0 ignored; "
+                   "0 measured; 0 filtered out; finished in 2.14s")
+        head = f"running {len(tests)} tests"
+        complete = [head, *body, summary]
+        check = suite["check"]
+        self.assertEqual(check("\n".join(complete))["passed"], tests)
+        for altered in ([], [summary], complete[:-1], complete[1:], complete + [summary],
+                        [head, *body[:-1], body[0], summary], [head, *reversed(body), summary],
+                        [head, *body, summary.replace("0 ignored", "1 ignored")],
+                        [head, *body, summary.replace("0 filtered", "1 filtered")],
+                        [head, *body[:-1], "test foreign ... ok", summary],
+                        [head, *body[:-1], body[-1].replace("ok", "FAILED"), summary]):
+            with self.assertRaises(ValueError):
+                check("\n".join(altered))
+
+    def test_real_steps_reject_log_mutations(self):
+        script = E2E / "decision_replay.py"
+        check = runpy.run_path(str(script))["check_step"]
+        for bead in ("BD-230", "BD-231"):
+            run = "recheck-" + uuid.uuid4().hex
+            proc = subprocess.run([sys.executable, "-I", "-B", str(script), bead], cwd=ROOT,
+                                  env={**os.environ, "FWASTE_E2E_RUN_ID": run},
+                                  capture_output=True, text=True, timeout=85, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            lines = proc.stdout.splitlines()
+            self.assertEqual(len(lines), 3)
+            steps = [("reproduce", 0), ("wrong-digest", 8), ("recover", 0)]
+            for raw, (step, code) in zip(lines, steps):
+                check(raw, bead, run, step, code)
+                try:
+                    event = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    self.fail(f"invalid step {exc}")
+                for key, change in (("command", "other"), ("step", "foreign"), ("run_id", "stale"),
+                                    ("duration_ms", -1), ("exit_code", float(code)),
+                                    ("envelope_digest", "sha256:" + "0"*64)):
+                    with self.assertRaises(ValueError):
+                        check(json.dumps({**event, key: change}), bead, run, step, code)
+                for changed in (raw[:-1], raw + "\n" + raw, '{"step":"extra",' + raw[1:]):
+                    with self.assertRaises(ValueError):
+                        check(changed, bead, run, step, code)
+                if code:
+                    event["next_actions"][0]["why"] = "different action"
+                    with self.assertRaises(ValueError):
+                        check(json.dumps(event), bead, run, step, code)

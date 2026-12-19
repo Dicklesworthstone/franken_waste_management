@@ -2,13 +2,18 @@
 from fractions import Fraction
 from itertools import combinations, product
 from math import ceil, floor
+from time import monotonic
 
 YEARS = range(8, 21)
 STATES = tuple(product(YEARS, range(-6, 7)))
 
 
+def exact(value):
+    return type(value) in (int, Fraction)
+
+
 def values(density=Fraction(2, 5), rate=Fraction(7, 100)):
-    if density <= 0 or rate < 0:
+    if not exact(density) or not exact(rate) or density <= 0 or rate < 0:
         raise ValueError("positive density and nonnegative discount rate required")
     discount = Fraction(1, 1 + rate)
     offer = (45 - 5) * 100_000 * sum(discount**k for k in range(1, 6))
@@ -19,10 +24,16 @@ def values(density=Fraction(2, 5), rate=Fraction(7, 100)):
 def regret(net, reports):
     """Minimax over deterministic accept/reject choices after each possible report."""
     cells = {}
+    covered = set()
     for state, report in reports:
+        if state not in net or not exact(net[state]):
+            raise ValueError("missing or inexact payoff")
+        covered.add(state)
         cells.setdefault(report, []).append(net[state])
-    if not cells:
-        raise ValueError("empty observation model")
+        if len(cells) > 1024:
+            raise ValueError("observation model exceeds cell budget")
+    if not cells or covered != net.keys():
+        raise ValueError("observation model must cover every feasible lifetime")
     return max(min(max(0, -min(v)), max(0, max(v))) for v in cells.values())
 
 
@@ -30,17 +41,25 @@ def cents(value):
     return [floor(value * 100), ceil(value * 100)]
 
 
-def portfolio(net, signals, costs, budget):
+def portfolio(net, signals, costs, budget, *, seconds=0.1):
     """Compare feasible subsets including doing nothing. Charge per instrument once."""
-    if not 0 <= budget <= 2 or set(signals) != set(costs) or any(c < 0 for c in costs.values()):
+    if (type(budget) is not int or not 0 <= budget <= 2 or set(signals) != set(costs)
+            or any(not exact(c) or c < 0 for c in costs.values())):
         raise ValueError("invalid budget or costs")
-    alternatives = []
+    deadline = monotonic() + seconds
+    best = None
     for size in range(budget + 1):
         for subset in combinations(sorted(signals), size):
+            if monotonic() >= deadline:
+                raise TimeoutError("measurement search exceeded its time budget")
             reports = ((t, tuple(signals[i](t, bias) for i in subset)) for t, bias in STATES)
             loss = regret(net, reports) + sum(costs[i] for i in subset)
-            alternatives.append((loss, size, subset))
-    loss, _, subset = min(alternatives)
+            choice = loss, size, subset
+            if best is None or choice < best:
+                best = choice
+    if monotonic() >= deadline:
+        raise TimeoutError("measurement search exceeded its time budget")
+    loss, _, subset = best
     return {"signals": list(subset), "worst_cost_cents": cents(loss)}
 
 
