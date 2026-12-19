@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-227 · [F3 reference](tools/decision_checks/test_resampling.py) | Keep the positional counterexample and separately verify 58,000 ID-based resamples across five ranking families. Compare every integer triple and both exact bounds. |
 | Unreleased | 2026-12-19 | BD-230 · [Bootstrap reference](tools/decision_checks/bootstrap_reference.py) | Cross-check all 6,705 histogram bins by enumerating unordered market counts. Reject a wrong declared count, mismatched error pattern or unordered ranking before reporting the tail. |
 | Unreleased | 2026-12-19 | BD-231 · [Texas review](tools/decision_checks/texas_review.py) | Recheck the saved comparison against the pinned join, every review set and both minimum-cover witnesses. Show ties and the reach of the original choices under stress. Detect duplicate IDs before filtering and withhold recommendations for mixed costs. |
 | Unreleased | 2026-12-19 | BD-227 · [Replay steps](tests/e2e/step_log.py) | Reject signed zero in integer fields before Python loses the sign. Detect extra F3 records even when an escaped key precedes a truncated value. |
