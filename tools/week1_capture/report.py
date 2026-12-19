@@ -14,18 +14,39 @@ the family's authorized alternate. Writes report.json and report.md into the bun
 """
 import argparse
 import collections
+import datetime
 import hashlib
 import json
 import os
 import re
 import sys
 import tomllib
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import warcread  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
+
+
+class InvalidArchive(ValueError):
+    """Name the archive in the refusal without logging any raw response data."""
+
+
+def checked_responses(path):
+    seen = False
+    try:
+        for response in warcread.responses(path):
+            stamp = datetime.datetime.strptime(response['date'], '%Y-%m-%dT%H:%M:%SZ')
+            if not response['url'] or stamp.isoformat() + 'Z' != response['date']:
+                raise ValueError('missing response identity')
+            seen = True
+            yield response
+    except (EOFError, OSError, ValueError, zlib.error) as exc:
+        raise InvalidArchive(os.path.basename(path)) from exc
+    if not seen:
+        raise InvalidArchive(os.path.basename(path))
 
 
 def load_run(run_dir):
@@ -40,10 +61,12 @@ def load_run(run_dir):
                 continue
             path = os.path.join(d, name)
             warcs.append(path)
-            for r in warcread.responses(path):
+            for r in checked_responses(path):
                 r['warc'] = os.path.relpath(path, ROOT)
                 attempts[r['url']] += 1
                 by_url[r['url']] = r
+    if not warcs:
+        raise InvalidArchive('the requested WARC directories')
     return by_url, attempts, warcs
 
 
@@ -106,6 +129,21 @@ def json_of(r):
         return None
 
 
+def complete_pages(lengths, count, page, url):
+    """Match capture.py's exact offsets and sizes, including its one empty page for zero."""
+    if type(count) is not int or count < 0 or len(lengths) != max(1, (count + page - 1) // page):
+        return False
+    return all(lengths.get(url(start)) == min(page, count - start)
+               for start in range(0, max(count, 1), page))
+
+
+def envirofacts_count(data):
+    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
+        return None
+    value = str(data[0].get('TOTALQUERYRESULTS'))
+    return int(value) if re.fullmatch('[0-9]{1,18}', value) else None
+
+
 def envirofacts(fam, by_url, attempts):
     base, page = fam['base'], int(fam['page_rows'])
     tables, failures = [], []
@@ -113,10 +151,10 @@ def envirofacts(fam, by_url, attempts):
     for t in fam['tables']:
         cu = '%s/%s/COUNT/JSON' % (base, t)
         cj = json_of(by_url.get(cu))
-        count = int(cj[0]['TOTALQUERYRESULTS']) if cj else None
+        count = envirofacts_count(cj)
         prefix = '%s/%s/ROWS/' % (base, t)
-        page_urls = sorted((u for u in by_url if u.startswith(prefix)),
-                           key=lambda u: int(u[len(prefix):].split(':')[0]))
+        page_urls = sorted(u for u in by_url if u.startswith(prefix))
+        lengths = {}
         received, first_page, bad_pages, rows, cross = 0, {}, [], [], 0
         for u in page_urls:
             body = json_of(by_url[u])
@@ -124,18 +162,18 @@ def envirofacts(fam, by_url, attempts):
                 bad_pages.append({'url': u, 'status': by_url[u]['status'], 'bytes': by_url[u]['bytes']})
                 continue
             received += len(body)
+            lengths[u] = len(body)
             for row in body:
-                d = hashlib.sha1(json.dumps(row, sort_keys=True).encode()).digest()
+                d = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).digest()
                 if first_page.setdefault(d, u) != u:
                     cross += 1
             if any(c['table'] == t for c in fam.get('plan_checks', [])):
                 rows.extend(body)
-        expected_pages = -(-count // page) if count else (1 if count == 0 else None)
-        missing_pages = (expected_pages - len(page_urls)) if expected_pages is not None else None
+        coverage = complete_pages(lengths, count, page, lambda start: f'{prefix}{start}:{start+page-1}/JSON')
         # Paging integrity, not uniqueness: some tables hold identical rows (no key column), so a duplicate inside
         # one page is the source's. A row seen on two pages means overlapping pages, which hides a missed row.
         complete = (count is not None and not bad_pages and received == count and cross == 0
-                    and missing_pages == 0)
+                    and coverage)
         tables.append({
             'table': t, 'server_count': count, 'rows_received': received, 'distinct_rows': len(first_page),
             'source_duplicate_rows': received - len(first_page) - cross, 'cross_page_duplicates': cross,
@@ -144,14 +182,14 @@ def envirofacts(fam, by_url, attempts):
         rows_by_table[t] = rows
         if not complete:
             failures.append({'what': 'table %s' % t, 'why': 'count %s, received %d, rows on two pages %d, failed '
-                             'pages %d, missing pages %s' % (count, received, cross, len(bad_pages), missing_pages)})
+                             'pages %d, exact page coverage %s' % (count, received, cross, len(bad_pages), coverage)})
     checks = []
     for c in fam.get('plan_checks', []):
         k, v = c['where'].split('=')
         captured = sum(1 for row in rows_by_table.get(c['table'], []) if str(row.get(k)) == v)
         su = '%s/%s/%s/%s/COUNT/JSON' % (base, c['table'], k, v)
         sj = json_of(by_url.get(su))
-        server = int(sj[0]['TOTALQUERYRESULTS']) if sj else None
+        server = envirofacts_count(sj)
         checks.append({'check': '%s where %s' % (c['table'], c['where']), 'plan_states': c['rows'],
                        'source': c['source'], 'server_count': server, 'captured_rows': captured,
                        'agrees': captured == c['rows']})
@@ -160,30 +198,44 @@ def envirofacts(fam, by_url, attempts):
 
 def arcgis(fam, by_url, attempts):
     svc = fam['service']
+    page = fam['page_rows']
     layers, failures = [], []
     for l in fam['layers']:
         cj = json_of(by_url.get('%s/%d/query?where=1%%3D1&returnCountOnly=true&f=json' % (svc, l)))
         count = cj.get('count') if isinstance(cj, dict) else None
-        meta = json_of(by_url.get('%s/%d?f=json' % (svc, l))) or {}
+        meta = json_of(by_url.get('%s/%d?f=json' % (svc, l)))
+        if not isinstance(meta, dict):
+            meta = {}
         prefix = '%s/%d/query?where=1%%3D1&outFields=*' % (svc, l)
-        feats, ids, bad = 0, set(), []
+        feats, ids, bad, lengths = 0, set(), [], {}
         oid = meta.get('objectIdField') or 'OBJECTID'
+        if not isinstance(oid, str):
+            bad.append('%s/%d?f=json' % (svc, l))
+            oid = 'OBJECTID'
         for u in (u for u in by_url if u.startswith(prefix)):
             body = json_of(by_url[u])
-            if not isinstance(body, dict) or 'features' not in body:
+            if not isinstance(body, dict) or not isinstance(body.get('features'), list):
                 bad.append(u)
                 continue
+            lengths[u] = len(body['features'])
             for f in body['features']:
                 feats += 1
-                ids.add((f.get('properties') or {}).get(oid, f.get('id')))
-        complete = count is not None and not bad and feats == count and len(ids) == count
+                if not isinstance(f, dict):
+                    continue
+                props = f.get('properties')
+                key = props.get(oid, f.get('id')) if isinstance(props, dict) else f.get('id')
+                if type(key) is int or (isinstance(key, str) and key and key == key.strip()):
+                    ids.add(str(key))
+        coverage = complete_pages(lengths, count, page, lambda start:
+                                  f'{prefix}&orderByFields={oid}&resultOffset={start}&resultRecordCount={page}&f=geojson')
+        complete = coverage and not bad and feats == count and len(ids) == count
         check = next((c for c in fam.get('plan_checks', []) if c['layer'] == l), None)
         layers.append({'layer': l, 'name': meta.get('name'), 'server_count': count, 'features': feats,
                        'distinct_ids': len(ids), 'failed_pages': bad, 'complete': complete,
                        'plan_states': check and check['rows'], 'plan_source': check and check['source']})
         if not complete:
             failures.append({'what': 'layer %d %s' % (l, meta.get('name')), 'why': 'count %s, features %d, failed '
-                             'pages %d' % (count, feats, len(bad))})
+                             'pages %d, exact page coverage %s' % (count, feats, len(bad), coverage)})
     return {'layers': layers}, failures
 
 
@@ -195,7 +247,15 @@ def main():
     run_dir = os.path.join(ROOT, 'data', 'week1', a.run_id)
     with open(os.path.join(HERE, 'inventory.toml'), 'rb') as f:
         inv = tomllib.load(f)
-    by_url, attempts, warcs = load_run(run_dir)
+    try:
+        by_url, attempts, warcs = load_run(run_dir)
+    except InvalidArchive as exc:
+        print(json.dumps({
+            'refusals': [{'code': 'FWASTE-REF-531', 'why': f'Incomplete or invalid capture in {exc}'}],
+            'next_actions': [{'kind': 'human', 'argv': [],
+                              'why': 'Restore the original archive and verify its digest before retrying.'}],
+        }))
+        return 8
     families, gate_ok = [], True
     for fam in sorted(inv['family'], key=lambda x: x['order']):
         detail, failures = {}, []
