@@ -170,9 +170,8 @@ def check_object(objects, address, body, name):
     try:
         directory = os.open(shard, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            def open_leaf(filename, flags):
-                return os.open(filename, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-            with open(address[2:], "rb", opener=open_leaf) as source:
+            flags = os.O_NOFOLLOW | os.O_NONBLOCK
+            with open(address[2:], "rb", opener=lambda p, f: os.open(p, f | flags, dir_fd=directory)) as source:
                 info = os.fstat(source.fileno())
                 if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == len(body)
                         and compare(source, body)):

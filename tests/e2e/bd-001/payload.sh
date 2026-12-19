@@ -34,6 +34,12 @@ jq -es 'length == 2 and .[0].envelope_digest == .[1].envelope_digest' \
 step compare-object 0 "" --compare-stage "$work/store" <<< "$page" | tee "$work/object.jsonl"
 head -c 35 "$work/entity" > "$work/short"
 step truncated 8 530 --compare "$work/short" <<< "$page"
+object=cas/objects/8a/8c1da91114c5137a73ca55412352d96473537471b8bbb74c0430e4b1b6eb28
+cmp "$work/entity" "$work/store/$object"
+mkdir -p "$work/damaged/cas/objects/8a" "$work/damaged/cas/tmp"
+step absent-object 8 530 --compare-stage "$work/damaged" <<< "$page"
+cp "$work/short" "$work/damaged/$object"
+step short-object 8 530 --compare-stage "$work/damaged" <<< "$page"
 step missing 5 253 <<< "${page/hh_landfill_info/absent}"
 step digest 8 530 <<< "${page/4bc80/0bc80}"
 step time 8 531 <<< "${page/05:29:39/05:29:38}"

@@ -354,6 +354,31 @@ The reader checks the full archive and its CDX index against BD-000 before decod
 records. It defaults to `epa.ghgrp_hh_tt-rows`. Use `--archive` with another T1 archive name
 without the `.warc.gz` suffix. It refuses all three T3 families before opening their files.
 
+### Stage the public capture for the mirror
+
+With the nine public archives and indexes on disk, [stage.py](tools/week1_capture/stage.py)
+puts the exact HTTP entities under the addresses used by `fwaste-mirror`. Choose a new
+directory with about 3 GiB free. The parent directory must exist.
+
+```bash
+store="${BIG_SCRATCH:-data/week1}/fwaste-week1-t1"
+python3 -I -B tools/week1_capture/stage.py "$store"
+python3 -I -B tools/week1_capture/stage.py "$store" --check
+python3 -I -B tools/week1_capture/ghgrp.py --facility-id 1005392 |
+  jq -ce '.pages[0]' | python3 -I -B tools/week1_capture/payload.py --compare-stage "$store"
+```
+
+The December capture has 303 public responses, including two redirects. The stage preserves
+them as transport evidence. Only a successful response can satisfy a page citation.
+For a small trial, add `--archive epa.ghgrp_hh_tt-counts` to both staging commands in a
+separate directory. An existing stage is always read-only. A missing, altered, linked or
+extra object fails the check. The summary omits URLs, headers and payloads.
+
+Staging fills only the content-addressed store. After verification, `fwaste-mirror import-warc`
+can reuse those objects in the same directory. Snapshot admission still needs the release
+rights, parser version and valid and known times. Once the native mirror opens the directory,
+use its commands for reads so its fetch status and retention rules apply.
+
 ### Check the national identity match
 
 The September 2024 LMOP workbook and the RY2023 HH data are both in the local BD-000 capture.

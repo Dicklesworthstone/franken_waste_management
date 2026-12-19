@@ -101,6 +101,9 @@ def materialize(root, archives, *, check=False):
     pending = tmp / "objects"
     pending.mkdir(parents=True, mode=0o700)
     result = populate(pending, archives, write=True)
+    if set(root.iterdir()) != {cas} or set(cas.iterdir()) != {tmp} or set(tmp.iterdir()) != {pending}:
+        raise payload.Refusal(531, 8, "another writer changed the staging directory",
+                              "Use a new directory and finish staging before opening the native mirror.")
     pending.rename(cas / "objects")
     for directory in (tmp, cas, root, root.parent):
         sync_directory(directory)
