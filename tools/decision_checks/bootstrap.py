@@ -2,7 +2,7 @@
 from collections import Counter
 from fractions import Fraction
 from itertools import combinations
-from math import comb
+from math import comb, isfinite
 from time import monotonic
 
 
@@ -13,8 +13,13 @@ def distribution(n, errors, *, max_states=25_000, seconds=5):
     supply all determinate observations. A star and a matching have just one
     open endpoint at a time in the insertion orders used below.
     """
+    if type(max_states) is not int or not isfinite(seconds):
+        raise ValueError("invalid state or time budget")
+    deadline = monotonic() + min(seconds, 5)
+    max_states = min(max_states, 25_000)
     errors = tuple(errors)
     if (type(n) is not int or not 2 <= n <= 20
+            or any(type(pair) not in (tuple, list) or len(pair) != 2 for pair in errors)
             or any(type(i) is not int or type(j) is not int or not 0 <= i < j < n for i, j in errors)
             or len({(i, j) for i, j in errors}) != len(errors)):
         raise ValueError("supply 2..20 markets and distinct ordered endpoints i < j")
@@ -29,7 +34,6 @@ def distribution(n, errors, *, max_states=25_000, seconds=5):
     else:
         raise ValueError("oracle supports only a matching or a single star")
 
-    deadline = monotonic() + seconds
     # (slots filled, same-ID pairs, errors, open endpoint copies) -> string count
     layer = {(0, 0, 0, 0): 1}
     for op in operations:
@@ -50,6 +54,8 @@ def distribution(n, errors, *, max_states=25_000, seconds=5):
             hist[comb(n, 2) - duplicates, wrong] += mass
     if sum(hist.values()) != n**n:
         raise ArithmeticError("bootstrap mass does not cover the sample space")
+    if monotonic() >= deadline:
+        raise TimeoutError("exact tail unavailable within time budget")
     return hist
 
 

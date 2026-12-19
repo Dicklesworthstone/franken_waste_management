@@ -42,9 +42,12 @@ class Bootstrap(unittest.TestCase):
         for bad in ([1, 1], [None, 2], [3, 2, 1], [1], [True, 2], [1.0, 2]):
             with self.assertRaises(ValueError):
                 bootstrap.exact_tail(bad)
-        for bad in ([(0, 1), (0, 1)], [(0, 1), (0, 2), (0, 1)], [(0, True)]):
+        for bad in ([(0, 1), (0, 1)], [(0, 1), (0, 2), (0, 1)], [(0, True)], [None], [(0,)]):
             with self.assertRaises(ValueError):
                 bootstrap.distribution(4, bad)
+        for budget in ({"seconds": float("nan")}, {"max_states": float("inf")}, {"max_states": True}):
+            with self.assertRaises(ValueError):
+                bootstrap.distribution(4, [(0, 1)], **budget)
         for budget in ({"seconds": 0}, {"max_states": 1}):
             with self.assertRaises(TimeoutError):
                 bootstrap.distribution(20, {(0, 1)}, **budget)
@@ -52,6 +55,23 @@ class Bootstrap(unittest.TestCase):
 
 
 class Texas(unittest.TestCase):
+    def test_exact_gap_and_certificate_types(self):
+        cohort = {1: (1, 1), 2: (10**19, 10**19 + 1)}
+        result = texas.compare(cohort, picks=1)
+        self.assertEqual(result["alternatives"][0]["gap"]["ids"], [2])
+        pool = {1: (2, 4), 2: (3, 1)}
+        for alias in (True, 1.0, "1", [], None):
+            self.assertFalse(texas.check_cover(pool, [(alias, 2)], [1], [[1, 2]]))
+            self.assertFalse(texas.check_cover(pool, [(1, 2)], [alias], [[1, 2]]))
+            self.assertFalse(texas.check_cover(pool, [(1, 2)], [1], [[alias, 2]]))
+        for bad in ((0, 4), (2, float("nan")), (True, 4), (2,)):
+            self.assertFalse(texas.check_cover({**pool, 1: bad}, [(1, 2)], [1], [[1, 2]]))
+            with self.assertRaises(ValueError):
+                texas.compare({**pool, 1: bad}, picks=1)
+        for bad in ({"seconds": float("nan")}, {"subset_cap": float("inf")}, {"picks": True}):
+            with self.assertRaises(ValueError):
+                texas.compare(pool, **bad)
+
     def test_source_relation_cannot_be_replaced_by_an_easier_graph(self):
         pool = {1: (2, 4), 2: (3, 1), 3: (5, 6)}
         self.assertTrue(texas.check_cover(pool, [(1, 2)], [1], [[1, 2], [3]]))
@@ -72,6 +92,8 @@ class Texas(unittest.TestCase):
         self.assertEqual([a["greedy"]["reached"] for a in nominal["alternatives"]], [22, 42, 60])
         self.assertEqual([a["optimal"]["reached"] for a in nominal["alternatives"]], [22, 42, 60])
         last = nominal["alternatives"][-1]
+        self.assertEqual(last["gap"]["ids"], ["1006538", "1002514", "1003044"])
+        self.assertEqual([a["degree"]["reached"] for a in nominal["alternatives"]], [22, 42, 60])
         self.assertEqual(last["optimal"]["ids"], ["1002514", "1006465", "1006817"])
         self.assertEqual((last["subsets"], last["co_optimal"]), (22100, 1))
         self.assertEqual([r["alternatives"][0]["co_optimal"] for r in cohorts], [1, 2, 2, 1])
@@ -101,7 +123,8 @@ class Texas(unittest.TestCase):
     def test_input_and_budget_rejection(self):
         row = dict(grade="A", is_open="Y", permit_shared_with_other_fid="False",
                    facility_id="one", capacity_t="4", g_cum_t_asof="2", s_rem_st="3")
-        for rows in ([row, row], [dict(row, s_rem_st="0")], [dict(row, capacity_t="")]):
+        for rows in ([row, row], [dict(row, s_rem_st="0")], [dict(row, capacity_t="")],
+                     [dict(row, facility_id=None)], [dict(row, grade="")], [{}]):
             with self.assertRaises(ValueError):
                 texas.balances(rows)
         with self.assertRaises(texas.SourceMismatch):
@@ -113,6 +136,17 @@ class Texas(unittest.TestCase):
 
 
 class Measurement(unittest.TestCase):
+    def test_a_failed_sensor_cannot_identify_every_world(self):
+        net = measurement.values()
+        for broken in (lambda t, b: float("nan"), lambda t, b: (t, float("nan")),
+                       lambda t, b: None if b == 6 else t, lambda t, b: " ", lambda t, b: []):
+            with self.assertRaises(ValueError):
+                measurement.portfolio(net, {"bad": broken}, {"bad": 1}, 1)
+        with self.assertRaises(ValueError):
+            measurement.portfolio(net, {}, {}, 0, seconds=float("nan"))
+        self.assertEqual(measurement.portfolio(net, {"ok": lambda t, b: (t, b)}, {"ok": 1}, 1),
+                         {"signals": ["ok"], "worst_cost_cents": [100, 100]})
+
     def test_missing_lifetimes_and_inexact_costs_cannot_hide_losses(self):
         net = measurement.values()
         with self.assertRaises(TimeoutError):

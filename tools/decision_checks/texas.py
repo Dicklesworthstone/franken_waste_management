@@ -4,7 +4,7 @@ import hashlib
 import io
 from fractions import Fraction
 from itertools import combinations
-from math import comb
+from math import comb, isfinite
 from pathlib import Path
 from time import monotonic
 
@@ -22,9 +22,15 @@ class SourceMismatch(ValueError):
 def balances(rows):
     values = {}
     for r in rows:
+        if any(not isinstance(r.get(k), str) or not r[k].strip()
+               for k in ("grade", "is_open", "permit_shared_with_other_fid")):
+            raise ValueError("missing cohort membership fields")
         if (r["grade"] not in {"A", "B"} or r["is_open"] != "Y"
                 or r["permit_shared_with_other_fid"] != "False"):
             continue
+        if any(not isinstance(r.get(k), str) or not r[k].strip()
+               for k in ("facility_id", "s_rem_st", "capacity_t", "g_cum_t_asof")):
+            raise ValueError("missing eligible facility ID or balance")
         key = r["facility_id"]
         if not key.strip() or key in values:
             raise ValueError("missing or repeated facility ID")
@@ -44,10 +50,21 @@ def read_pinned(path=SOURCE):
     return balances(csv.DictReader(io.StringIO(raw.decode("utf-8"))))
 
 
+def valid_balances(values):
+    if not isinstance(values, dict) or len({type(i) for i in values}) > 1:
+        return False
+    return all((type(i) is int or (type(i) is str and i.strip()))
+               and type(pair) in (tuple, list) and len(pair) == 2
+               and all(type(x) in (int, Fraction) for x in pair) and pair[0] > 0
+               for i, pair in values.items())
+
+
 def conflicts(values, percent):
     """Only count opposite *strict* orders that survive both interval expansions."""
-    if not 0 <= percent < 100:
+    if type(percent) not in (int, Fraction) or not 0 <= percent < 100:
         raise ValueError("invalid stress width")
+    if not valid_balances(values) or any(g < 0 for _, g in values.values()):
+        raise ValueError("the comparison requires exact balances after mandatory review exclusions")
     lo, hi = 100 - percent, 100 + percent
     def opposite(i, j):
         si, gi = values[i]
@@ -59,6 +76,10 @@ def conflicts(values, percent):
 
 
 def compare(values, percent=0, *, picks=3, seconds=0.1, subset_cap=25_000):
+    if not valid_balances(values):
+        raise ValueError("expected distinct facility IDs, positive state balances and exact amounts")
+    if type(picks) is not int or type(subset_cap) is not int or not isfinite(seconds):
+        raise ValueError("invalid review budget")
     mandatory = sorted(i for i, (_, g) in values.items() if g < 0)
     pool = {i: pair for i, pair in values.items() if pair[1] >= 0}
     result = {"eligible": len(values), "mandatory": mandatory, "stress_pct": percent,
@@ -84,14 +105,14 @@ def compare(values, percent=0, *, picks=3, seconds=0.1, subset_cap=25_000):
             raise ArithmeticError("edge incidence disagrees with mask union")
         return {"ids": list(selection), "reached": reached}
 
-    gap = sorted(masks, key=lambda i: abs(pool[i][1] / pool[i][0] - 1), reverse=True)
+    gap = sorted(masks, key=lambda i: abs(Fraction(pool[i][1], pool[i][0]) - 1), reverse=True)
     degree = sorted(masks, key=lambda i: masks[i].bit_count(), reverse=True)
     greedy = []
     alternatives = []
-    deadline = monotonic() + seconds
+    deadline = monotonic() + min(seconds, 0.1)
     for k in range(1, picks + 1):
         count = comb(len(masks), k)
-        if count > subset_cap:
+        if count > min(subset_cap, 25_000):
             return dict(result, unavailable="subset budget exceeded")
         greedy.append(max((i for i in masks if i not in greedy), key=lambda i: hit(greedy + [i])))
         best = -1
@@ -116,7 +137,14 @@ def check_cover(pool, edges, cover, groups):
     """An upper bound by incidence and an equal lower bound by disjoint cliques."""
     # A valid cover for an incomplete graph need not cover the source balances.
     # Reconstruct the nominal relation independently of the interval search.
-    if len(pool) > 64 or any(s <= 0 or g < 0 for s, g in pool.values()):
+    if not valid_balances(pool) or len(pool) > 64 or any(g < 0 for _, g in pool.values()):
+        return False
+    if not all(type(seq) in (list, tuple) for seq in (edges, cover, groups)):
+        return False
+    # Reject malformed IDs before Python can equate True, 1 and 1.0.
+    id_type = type(next(iter(pool), None))
+    if any(type(seq) not in (list, tuple)
+           or any(type(i) is not id_type for i in seq) for seq in [cover, *edges, *groups]):
         return False
     pairs = {(i, j) for i, j in combinations(sorted(pool), 2)
              if (pool[i][0] - pool[j][0]) * (pool[i][1] - pool[j][1]) < 0}
@@ -135,6 +163,8 @@ def check_cover(pool, edges, cover, groups):
 
 
 def cover_witness(values):
+    if not valid_balances(values):
+        raise ValueError("invalid facility balances")
     pool = {i: pair for i, pair in values.items() if pair[1] >= 0}
     if len(pool) > 64:
         raise ValueError("cover exceeds the registered cohort bound")

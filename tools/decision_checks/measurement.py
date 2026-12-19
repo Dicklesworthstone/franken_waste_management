@@ -1,7 +1,7 @@
 """Offline E124 counterexamples for the plan. No purchasing or acceptance authority."""
 from fractions import Fraction
 from itertools import combinations, product
-from math import ceil, floor
+from math import ceil, floor, isfinite
 from time import monotonic
 
 YEARS = range(8, 21)
@@ -10,6 +10,14 @@ STATES = tuple(product(YEARS, range(-6, 7)))
 
 def exact(value):
     return type(value) in (int, Fraction)
+
+
+def valid_report(value):
+    # A fresh NaN compares unequal even to another NaN. Using it as a cell
+    # key would give a broken instrument perfect information about the world.
+    if type(value) is tuple:
+        return all(valid_report(part) for part in value)
+    return exact(value) or type(value) is bool or (type(value) is str and bool(value.strip()))
 
 
 def values(density=Fraction(2, 5), rate=Fraction(7, 100)):
@@ -26,8 +34,10 @@ def regret(net, reports):
     cells = {}
     covered = set()
     for state, report in reports:
-        if state not in net or not exact(net[state]):
+        if type(state) is not int or state not in net or not exact(net[state]):
             raise ValueError("missing or inexact payoff")
+        if not valid_report(report):
+            raise ValueError("an observation must have an exact, nonmissing report")
         covered.add(state)
         cells.setdefault(report, []).append(net[state])
         if len(cells) > 1024:
@@ -44,9 +54,10 @@ def cents(value):
 def portfolio(net, signals, costs, budget, *, seconds=0.1):
     """Compare feasible subsets including doing nothing. Charge per instrument once."""
     if (type(budget) is not int or not 0 <= budget <= 2 or set(signals) != set(costs)
+            or not isfinite(seconds) or any(type(i) is not str or not i.strip() for i in signals)
             or any(not exact(c) or c < 0 for c in costs.values())):
-        raise ValueError("invalid budget or costs")
-    deadline = monotonic() + seconds
+        raise ValueError("invalid measurement budget, signal IDs or costs")
+    deadline = monotonic() + min(seconds, 0.1)
     best = None
     for size in range(budget + 1):
         for subset in combinations(sorted(signals), size):
