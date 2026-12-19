@@ -4,9 +4,13 @@
 
 use crate::ids::{ClaimId, MethodId, SiteId};
 use crate::refusal::{RefCode, Refusal};
-use crate::stream::{custody_mass_str, i128_str, opt_custody_mass_str, sha256_prefixed, tx_time_str};
+use crate::stream::{
+    custody_mass_str, i128_str, opt_custody_mass_str, sha256_prefixed, tx_time_str,
+};
 use crate::time::{Date, TxTime};
-use crate::units::{CustodyMass, MassBasis, MassUnit, ScaleClass, SourceQuantity, TareSource, VolumeState};
+use crate::units::{
+    CustodyMass, MassBasis, MassUnit, ScaleClass, SourceQuantity, TareSource, VolumeState,
+};
 use crate::{CoreError, CoreResult};
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::exact::Decimal;
@@ -343,7 +347,11 @@ impl CustodyParcel {
     }
 
     /// Effective placement role as known at `(valid_on, known_at)` (`ADR-STREAM-04`, review P10).
-    pub fn placement_role_as_of(&self, valid_on: Date, known_at: TxTime) -> CoreResult<PlacementRole> {
+    pub fn placement_role_as_of(
+        &self,
+        valid_on: Date,
+        known_at: TxTime,
+    ) -> CoreResult<PlacementRole> {
         let base = self.require_cell_placement()?;
         let mut role = base.role;
         for ev in &self.role_events {
@@ -683,7 +691,9 @@ impl ScaleTicket {
             ));
         }
         // G-TICKET-1: missing scale class, tare source, or lane is quarantined (FWASTE-REF-254).
-        if self.lane_id.trim().is_empty() || self.scale_class.is_none() || self.tare_source.is_none()
+        if self.lane_id.trim().is_empty()
+            || self.scale_class.is_none()
+            || self.tare_source.is_none()
         {
             return Err(Refusal::new(
                 RefCode::Ref254,
@@ -845,10 +855,20 @@ pub fn verify_scaled_balance(
 /// Lightweight ticket record for streaming large-scale `GATE-STREAM-01` rollups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeededTicket {
+    /// Zero-based Gregorian day of the declared year. January 1 has index 0.
     pub day_index: u32,
     pub year: i32,
     pub literal: Decimal,
     pub unit: MassUnit,
+}
+
+/// One independently comparable bucket. Mass stays exact across the JSON boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SupportMass<K> {
+    pub support: K,
+    #[serde(with = "i128_str")]
+    pub mass_ug: i128,
 }
 
 /// Deterministic report from rolling up `Load -> LiftDay -> CohortYear` (`GATE-STREAM-01`).
@@ -860,6 +880,8 @@ pub struct MultiSupportRollupReport {
     pub kg_tickets: u64,
     pub lift_day_count: u64,
     pub cohort_year_count: u64,
+    pub lift_days: Vec<SupportMass<Date>>,
+    pub cohort_years: Vec<SupportMass<i32>>,
     #[serde(with = "i128_str")]
     pub load_total_ug: i128,
     #[serde(with = "i128_str")]
@@ -875,7 +897,9 @@ pub struct MultiSupportRollupReport {
 
 /// Roll up an arbitrary iterator of `lb` and `kg` tickets through `Load -> LiftDay -> CohortYear`
 /// in exact integer micrograms (`CustodyMass`, `ADR-STREAM-03`, `GATE-STREAM-01`).
-pub fn rollup_loads_to_lift_day_and_cohort_year<I>(tickets: I) -> CoreResult<MultiSupportRollupReport>
+pub fn rollup_loads_to_lift_day_and_cohort_year<I>(
+    tickets: I,
+) -> CoreResult<MultiSupportRollupReport>
 where
     I: IntoIterator<Item = SeededTicket>,
 {
@@ -905,14 +929,36 @@ where
 
     let mut lift_day_total = CustodyMass::ZERO;
     let mut cohort_years: BTreeMap<i32, CustodyMass> = BTreeMap::new();
-    for (&(year, _day), &day_mass) in &lift_days {
+    let mut days = Vec::with_capacity(lift_days.len());
+    for (&(year, index), &day_mass) in &lift_days {
+        let date = Date::new(year, 1, 1)
+            .ok()
+            .and_then(|start| {
+                Date::from_days_since_epoch(start.days_since_epoch() + i64::from(index))
+            })
+            .filter(|d| d.year() == year)
+            .ok_or_else(|| {
+                Refusal::new(
+                    RefCode::Ref254,
+                    format!("unmapped ticket day index {index} in year {year}"),
+                )
+            })?;
+        days.push(SupportMass {
+            support: date,
+            mass_ug: day_mass.ug(),
+        });
         lift_day_total = lift_day_total.checked_add(day_mass)?;
         let yr_entry = cohort_years.entry(year).or_insert(CustodyMass::ZERO);
         *yr_entry = yr_entry.checked_add(day_mass)?;
     }
 
     let mut cohort_year_total = CustodyMass::ZERO;
-    for &yr_mass in cohort_years.values() {
+    let mut years = Vec::with_capacity(cohort_years.len());
+    for (&year, &yr_mass) in &cohort_years {
+        years.push(SupportMass {
+            support: year,
+            mass_ug: yr_mass.ug(),
+        });
         cohort_year_total = cohort_year_total.checked_add(yr_mass)?;
     }
 
@@ -932,6 +978,8 @@ where
         "kg_tickets": kg_tickets,
         "lift_day_count": lift_days.len() as u64,
         "cohort_year_count": cohort_years.len() as u64,
+        "lift_days": days,
+        "cohort_years": years,
         "load_total_ug": load_total.ug().to_string(),
         "lift_day_total_ug": lift_day_total.ug().to_string(),
         "cohort_year_total_ug": cohort_year_total.ug().to_string(),
@@ -944,6 +992,8 @@ where
         kg_tickets,
         lift_day_count: lift_days.len() as u64,
         cohort_year_count: cohort_years.len() as u64,
+        lift_days: days,
+        cohort_years: years,
         load_total_ug: load_total.ug(),
         lift_day_total_ug: lift_day_total.ug(),
         cohort_year_total_ug: cohort_year_total.ug(),
@@ -955,10 +1005,7 @@ where
 
 /// Deterministic seeded generator for `GATE-STREAM-01` (`count = 1_000_000` mixed `lb` and `kg`
 /// tickets at admitted `0.1 lb` and `1 kg` quanta across 3 years × 312 operating days).
-pub fn seeded_gate_stream_01_tickets(
-    seed: u64,
-    count: u64,
-) -> impl Iterator<Item = SeededTicket> {
+pub fn seeded_gate_stream_01_tickets(seed: u64, count: u64) -> impl Iterator<Item = SeededTicket> {
     let mut state = if seed == 0 {
         0x9e37_79b9_7f4a_7c15
     } else {
@@ -991,4 +1038,104 @@ pub fn seeded_gate_stream_01_tickets(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod rollup_tests {
+    use super::rollup_loads_to_lift_day_and_cohort_year as rollup;
+    use super::*;
+
+    #[test]
+    fn million_mixed_tickets_reconcile_at_every_support() {
+        let mut days = BTreeMap::<(i32, u32), i128>::new();
+        let mut years = BTreeMap::<i32, i128>::new();
+        let mut units = [0_u64; 2];
+        let tickets = seeded_gate_stream_01_tickets(60, 1_000_000).inspect(|t| {
+            // Independent integer conversions for tenths of a pound and whole kg.
+            let factor = match (t.unit, t.literal.scale()) {
+                (MassUnit::Lb, 1) => {
+                    units[0] += 1;
+                    45_359_237
+                }
+                (MassUnit::Kg, 0) => {
+                    units[1] += 1;
+                    1_000_000_000
+                }
+                _ => panic!("unexpected ticket {t:?}"),
+            };
+            let ug = t.literal.mantissa() * factor;
+            *days.entry((t.year, t.day_index)).or_default() += ug;
+            *years.entry(t.year).or_default() += ug;
+        });
+        let report = rollup(tickets).unwrap();
+        assert_eq!(report.total_tickets, 1_000_000);
+        assert_eq!([report.lb_tickets, report.kg_tickets], units);
+        assert!(units.iter().all(|n| *n > 0));
+        assert_eq!((report.lift_day_count, report.cohort_year_count), (936, 3));
+        assert_eq!(report.load_to_lift_day_residual_ug, 0);
+        assert_eq!(report.lift_day_to_cohort_year_residual_ug, 0);
+        let total: i128 = years.values().sum();
+        assert_eq!(
+            [
+                report.load_total_ug,
+                report.lift_day_total_ug,
+                report.cohort_year_total_ug
+            ],
+            [total; 3]
+        );
+        for day in &report.lift_days {
+            let year = day.support.year();
+            let index =
+                day.support.days_since_epoch() - Date::new(year, 1, 1).unwrap().days_since_epoch();
+            assert_eq!(
+                days.remove(&(year, u32::try_from(index).unwrap())),
+                Some(day.mass_ug)
+            );
+        }
+        for year in &report.cohort_years {
+            assert_eq!(years.remove(&year.support), Some(year.mass_ug));
+        }
+        assert!(days.is_empty() && years.is_empty());
+    }
+
+    fn kg(year: i32, day_index: u32, n: i128) -> SeededTicket {
+        SeededTicket {
+            year,
+            day_index,
+            literal: Decimal::new(n, 0).unwrap(),
+            unit: MassUnit::Kg,
+        }
+    }
+
+    #[test]
+    fn digest_commits_to_each_day_even_when_totals_and_counts_are_equal() {
+        let mut rows = [kg(2024, 59, 1), kg(2024, 365, 3), kg(2025, 0, 2)];
+        let report = rollup(rows).unwrap();
+        assert_eq!(report.lift_days[0].support, Date::new(2024, 2, 29).unwrap());
+        assert_eq!(
+            report.lift_days[1].support,
+            Date::new(2024, 12, 31).unwrap()
+        );
+        assert_eq!(report.lift_days[2].support, Date::new(2025, 1, 1).unwrap());
+        rows.reverse();
+        assert_eq!(report, rollup(rows).unwrap());
+        let moved = rollup([kg(2024, 59, 2), kg(2024, 365, 2), kg(2025, 0, 2)]).unwrap();
+        assert_eq!(report.cohort_years, moved.cohort_years);
+        assert_ne!(report.lift_days, moved.lift_days);
+        assert_ne!(report.report_digest, moved.report_digest);
+    }
+
+    #[test]
+    fn unknown_day_or_overflow_cannot_produce_a_report() {
+        for ticket in [
+            kg(2025, 365, 1),
+            kg(2024, 366, 1),
+            kg(0, 0, 1),
+            kg(9999, u32::MAX, 1),
+        ] {
+            let error = rollup([ticket]).unwrap_err();
+            assert_eq!(error.refusal().unwrap().code, RefCode::Ref254);
+        }
+        assert!(rollup([kg(2025, 0, i128::MAX)]).is_err());
+    }
 }
