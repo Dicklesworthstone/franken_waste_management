@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from step_log import parse_step
+from step_log import parse_step, step_candidate
 
 
 EXPECTED = (
@@ -53,14 +53,6 @@ STEP_DIGESTS = {
     "gate-twin-01-kill-twin-cap-fallback": "7d1561bd5402027cc6d6d655a07c24011fcaac6f7045fabe129fe9c1b49f859d",
     "gate-twin-01-failed-cap-no-kill": "444c909079c12221b502d051a43fb720518e6e053f832e06dde67a8278ec3b4a",
 }
-
-
-def step_candidate(line):
-    # A truncated object may have a complete escaped key but no closing
-    # brace. Decode markers for detection only. Always verify the raw line.
-    if "\\u" in line:
-        line = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), line)
-    return any(key in line for key in ('"run_id"', '"step"', '"bead"', '"envelope_digest"', "ADR-VER-04"))
 
 
 def gate_steps(transcript, run_id):

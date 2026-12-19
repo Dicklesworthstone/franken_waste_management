@@ -1,5 +1,14 @@
-"""Decode one decision replay step before checking its bead-specific inventory."""
+"""Find and decode ADR-VER-04 records before checking the expected steps of each run."""
 import json
+import re
+
+
+def step_candidate(line):
+    # A truncated object may have a complete escaped key but no closing
+    # brace. Decode markers for detection only. Always verify the raw line.
+    if "\\u" in line:
+        line = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), line)
+    return any(key in line for key in ('"run_id"', '"step"', '"bead"', '"envelope_digest"', "ADR-VER-04"))
 
 
 def distinct(fields):
@@ -27,6 +36,8 @@ def parse_step(raw, name):
     if not isinstance(row, dict):
         raise ValueError(f"expected an object for {name}")
     duration = row.pop("duration_ms", None)
-    if type(duration) is not int or not 0 <= duration < 2**64 or type(row.get("exit_code")) is not int:
+    code = row.get("exit_code")
+    if (type(duration) is not int or not 0 <= duration < 2**64
+            or type(code) is not int or not -(2**63) <= code < 2**63):
         raise ValueError(f"invalid duration or exit for {name}")
     return row
