@@ -347,13 +347,17 @@ python3 planning/plan_tools/check12.py           # §57 bead table: rows, depend
 # 2. recompile the beads and check that every definition reaches a bead
 cd planning/beads_gen
 python3 gen.py
-python3 coverage.py --self-test                  # check coverage and reject six corrupted graphs in memory
+python3 coverage.py --self-test                  # check gate owners and reject corrupted graphs in memory
 python3 load.py                                  # only when §57 gained new BD rows
 python3 sync.py                                  # push changed bodies and dependencies into br
 br sync --flush-only
 python3 coverage.py --live --self-test           # compare br and its export to the generated records and links
 br dep cycles
 ```
+
+Run `python3 -I -B test_sync.py` in `planning/beads_gen` to exercise failed replacements, stale caches and
+swapped issue IDs in isolated trackers. Sync keeps existing blockers until all replacements are present in
+`br`. If a write fails, reconcile the reported IDs or dependencies and rerun sync and the live check.
 
 ## How the plan was made
 

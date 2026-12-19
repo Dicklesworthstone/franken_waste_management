@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -20,11 +21,15 @@ fails = []
 def br(*args):
     p = subprocess.run(['br', *args], cwd=PROJ, capture_output=True, text=True, timeout=90)
     if p.returncode != 0:
+        if args[0] == 'create':
+            sys.exit('br create failed. Check the external reference before retrying. ' + p.stderr.strip()[-300:])
         fails.append((args[:3], p.stderr.strip()[-300:]))
         return None
-    if args[0] == 'create' and not p.stdout.strip():
-        sys.exit('br create returned no ID. Reconcile the external reference before retrying.')
-    return p.stdout.strip()
+    result = p.stdout.strip()
+    if args[0] == 'create' and (not re.fullmatch(r'[a-zA-Z0-9]+-[a-zA-Z0-9]+(?:\.\d+)*', result)
+                                or result in idmap.values()):
+        sys.exit('br create returned an invalid or repeated ID. Reconcile the external reference before retrying.')
+    return result
 
 
 def save():
@@ -43,7 +48,7 @@ for e in spec['epics']:
     out = br('create', e['title'], '-t', 'epic', '-p', str(pri), '--description-file', HERE + 'desc/%s.md' % e['id'],
              '--external-ref', e['id'], '-l', 'work-package,' + e['id'].lower(), '--silent')
     if out:
-        idmap[e['id']] = out.split()[-1]
+        idmap[e['id']] = out
         save()
 
 # 2. task beads
@@ -60,7 +65,7 @@ for b in spec['beads']:
         args += ['-e', str(est)]
     out = br(*args)
     if out:
-        idmap[b['id']] = out.split()[-1]
+        idmap[b['id']] = out
         save()
 
 # 3. milestone beads
@@ -73,7 +78,7 @@ for m in spec['milestones']:
              '--external-ref', 'MILESTONE-' + m['id'], '-l', 'milestone,ms-' + m['id'].lower().replace('.', '_'),
              '--silent')
     if out:
-        idmap[m['id']] = out.split()[-1]
+        idmap[m['id']] = out
         save()
 
 # 4. dependencies

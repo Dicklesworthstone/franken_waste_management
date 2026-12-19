@@ -16,7 +16,8 @@ gaps = 0
 for name, pat in [('ADR', r'^ *- \*\*(ADR-[A-Z0-9]+-\d\d[a-z]?)[ .(*]'),
                   ('INV', r'^(?: *- )?\*\*(INV-[A-Z0-9-]+?)[ .(*]'),
                   ('KILL', r'^(?: *- )?\*\*(KILL-[A-Z0-9-]+?)[ .(*]'),
-                  ('GATE', r'^(?: *- )?\*\*(GATE-[A-Z0-9-]+?)[ .(*]'),
+                  # GATE-KILL-01 is defined inline in §52.2.
+                  ('GATE', r'\*\*(GATE-[A-Z0-9-]+?)[ .(*]'),
                   ('PX', r'^- \*\*(PX-WST-\d+[a-z]?)\*\*'),
                   ('OR', r'^- \*\*(OR-WST-\d+)')]:
     ids = sorted(set(re.findall(pat, plan, re.M)))
@@ -80,16 +81,31 @@ def check_graph(spec):
     require_set('§57 tasks', set(tasks), {k for k, _, _ in rows})
     if len(rows) != len(tasks) or len(spec['beads']) != len(tasks):
         raise ValueError('duplicate §57 task or generated ID')
+    # These two rows explicitly mention someone else's closing evidence.
+    references = {'BD-002': {'GATE-DATA-01'}, 'BD-111': {'GATE-GYM-05'}}
     for k, prerequisites, done in rows:
         if tasks[k]['deps'] != re.findall(r'BD-\d{3}[a-z]?', prerequisites):
             raise ValueError('direct prerequisites differ from §57 for ' + k)
+        gates = set(re.findall(r'GATE-[A-Z0-9]+(?:-[A-Z0-9]+)*', done)) - references.get(k, set())
+        if sorted(tasks[k]['gates']) != sorted(gates):
+            raise ValueError('closing gates differ from §57 for ' + k)
         if k in reserve:
+            scope = re.search(r'\((M[0-4](?:\.5)?)\) · (WP-\d\d) · integration budget ', done)
+            if not scope or tasks[k]['ms'] != scope[1] or tasks[k]['wps'] != [scope[2]]:
+                raise ValueError('milestone or work package differs from §57.21 for ' + k)
+            role = 'integration-test' if ' · companion test' in done else 'integration'
+            labels = ['ms-' + scope[1].lower().replace('.', '_'), scope[2].lower(), role]
+            if sorted(tasks[k]['labels']) != sorted(labels):
+                raise ValueError('integration labels differ from §57.21 for ' + k)
             budget = re.search(r' · integration budget (\d+) h · ', done)
             if not budget or tasks[k]['est'] != 60 * int(budget[1]):
                 raise ValueError('integration estimate differs from §57.21 for ' + k)
             priority = re.search(r' · P([0-4]) · ', done)
             if priority and tasks[k]['priority'] != int(priority[1]):
                 raise ValueError('priority differs from §57.21 for ' + k)
+    registered = set(re.findall(r'^\| (GATE-[A-Z0-9-]+)(?: \([^|]*\))? \|', plan, re.M))
+    assignments = [g for b in tasks.values() for g in b['gates']]
+    require_set('§51 gates with closing tasks', set(assignments), registered)
     require_set('tasks with companion tests', set(tasks) - companions,
                 set().union(*(edges[k] for k in companions)) - companions)
     require_set('final journey', ancestors['BD-226'] & companions, companions - reviews - {'BD-226'})
@@ -99,6 +115,7 @@ def check_graph(spec):
     for k, b in tasks.items():
         body = Path(HERE + 'desc/' + k + '.md').read_text(encoding="utf-8")
         needed = ['## Tests (required before closing)']
+        needed += ['### ' + g + ' —' for g in b['gates']]
         if k in reserve:
             needed += ['tests/e2e/' + k.lower() + '/run.sh', 'fwaste-gaterun e2e ' + k.lower(),
                        'ADR-VER-04', 'ADR-VER-05', 'unit tests', 'property test']
@@ -107,7 +124,8 @@ def check_graph(spec):
         for dep in edges[k]:
             if stages.index(tasks[dep]['ms']) > stages.index(b['ms']):
                 raise ValueError(f'{k} requires later work {dep}')
-    return (f'{len(tasks) - len(companions)} tasks covered by {len(companions)} companions, '
+    return (f'{len(registered)} gates in {len(assignments)} closing assignments, '
+            f'{len(tasks) - len(companions)} tasks covered by {len(companions)} companions, '
             f'{len(reviews)} dated follow-ups outside milestone admission')
 
 
@@ -120,6 +138,11 @@ def test_graph():
         ('prerequisite', 'direct prerequisites differ from §57 for BD-047'),
         ('estimate', 'integration estimate differs from §57.21 for BD-230'),
         ('priority', 'priority differs from §57.21 for BD-227'),
+        ('work package', 'milestone or work package differs from §57.21 for BD-231'),
+        ('milestone', 'milestone or work package differs from §57.21 for BD-236'),
+        ('role', 'integration labels differ from §57.21 for BD-237'),
+        ('inline gate', 'closing gates differ from §57 for BD-155'),
+        ('nonclosing reference', 'closing gates differ from §57 for BD-002'),
         ('duplicate', 'duplicate §57 task'),
         ('cycle', None),
         ('dated review', 'M1 integration scope'),
@@ -132,6 +155,16 @@ def test_graph():
             tasks['BD-230']['est'] -= 1
         elif case == 'priority':
             tasks['BD-227']['priority'] = 4
+        elif case == 'work package':
+            tasks['BD-231']['wps'] = ['WP-19']
+        elif case == 'milestone':
+            tasks['BD-236']['ms'] = 'M3'
+        elif case == 'role':
+            tasks['BD-237']['labels'][-1] = 'integration'
+        elif case == 'inline gate':
+            tasks['BD-155']['gates'].remove('GATE-KILL-01')
+        elif case == 'nonclosing reference':
+            tasks['BD-002']['gates'].append('GATE-DATA-01')
         elif case == 'duplicate':
             candidate['beads'].append(tasks['BD-236'])
         elif case == 'cycle':
@@ -151,10 +184,12 @@ def test_graph():
         print('Rejected invalid ' + case)
 
 
-def check_tracker(ids, rows, exported):
+def check_tracker(ids, rows, exported, live_count):
     """Validate the actual edges and content even when the sync caches report no changes."""
     items = spec['beads'] + spec['epics'] + spec['milestones']
     require_set('mapped plan IDs', set(ids), {b['id'] for b in items})
+    if live_count != len(items):
+        raise ValueError(f'live tracker contains {live_count} issues, expected {len(items)}')
 
     def index(records, name):
         indexed = {r['id']: r for r in records}
@@ -187,7 +222,8 @@ def check_tracker(ids, rows, exported):
         for field, value in fields.items():
             if current.get(field, '') != value or saved.get(field, '') != value:
                 raise ValueError(f'{key} {field} differs from the generated graph')
-        for field in ('status', 'assignee', 'priority', 'labels', 'estimated_minutes'):
+        for field in ('status', 'assignee', 'priority', 'labels', 'estimated_minutes',
+                      'comments', 'close_reason', 'closed_at'):
             if current.get(field) != saved.get(field):
                 raise ValueError(f'{key} {field} differs between br and its export')
         actual = [(d['dependency_type'], d['id']) for d in current.get('dependencies', [])]
@@ -204,22 +240,36 @@ def check_live(self_test):
         ids = json.loads(Path(HERE, 'idmap.json').read_text(encoding='utf-8'))
     except json.JSONDecodeError as exc:
         sys.exit(f'Invalid idmap.json at line {exc.lineno}, column {exc.colno}')
-    output = subprocess.run(['br', '--no-auto-import', '--no-auto-flush', 'show', '--json', *ids.values()],
-                            cwd=root, text=True, stdout=subprocess.PIPE, check=True, timeout=90)
+    def read_br(*args):
+        return json.loads(subprocess.run(['br', '--no-auto-import', '--no-auto-flush', *args],
+                                        cwd=root, text=True, stdout=subprocess.PIPE,
+                                        check=True, timeout=90).stdout)
+
     try:
-        rows = json.loads(output.stdout)
+        # A lookup by generated ID alone cannot see an unexported extra issue.
+        count = read_br('count', '--include-closed', '--include-templates', '--json')['count']
+        rows = read_br('show', '--json', *ids.values())
         with (root / '.beads' / 'issues.jsonl').open(encoding='utf-8') as stream:
             exported = [json.loads(line) for line in stream if line.strip()]
     except json.JSONDecodeError as exc:
         sys.exit(f'Invalid br output or JSONL export at line {exc.lineno}, column {exc.colno}')
-    print(check_tracker(ids, rows, exported))
+    print(check_tracker(ids, rows, exported, count))
     if self_test:
-        for source, field in ((rows, 'dependencies'), (exported, 'title'), (exported, 'status')):
+        try:
+            check_tracker(ids, rows, exported, count + 1)
+        except ValueError as exc:
+            if not str(exc).startswith('live tracker contains'):
+                raise
+        else:
+            raise AssertionError('tracker accepted an extra issue')
+        print('Rejected extra live issue')
+        for source, field in ((rows, 'dependencies'), (exported, 'title'), (exported, 'status'),
+                              (exported, 'comments')):
             row = next(r for r in source if r['id'] == ids['BD-047'])
-            before = row[field]
+            before = row.get(field)
             row[field] = before[:-1] if field == 'dependencies' else 'changed'
             try:
-                check_tracker(ids, rows, exported)
+                check_tracker(ids, rows, exported, count)
             except ValueError as exc:
                 if not str(exc).startswith('BD-047 ' + field):
                     raise
