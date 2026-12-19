@@ -32,7 +32,8 @@ class Replay(unittest.TestCase):
                 refusal_codes=["FWASTE-" + name.upper()] if refusal else [],
                 next_actions=[suite["RECOVERY"][name]] if refusal else [])))
         self.assertEqual(check("\n".join(lines), "parser-control"), lines)
-        for extra in (r'{"st\u0065p":"extra"}', r'output: {"run\u005fid":"other"}'):
+        for extra in (r'{"st\u0065p":"extra"}', r'output: {"run\u005fid":"other"}',
+                      '{"bead":"BD-047","command":'):
             with self.assertRaises(ValueError):
                 check("\n".join([extra, *lines]), "parser-control")
         self.assertEqual(check("\n".join([r'compiler: {"note":"\u0065"}', *lines]),
@@ -63,6 +64,9 @@ class Replay(unittest.TestCase):
         complete = [head, *body, summary]
         check = suite["check"]
         self.assertEqual(check("\n".join(complete))["passed"], tests)
+        borrowed = [head, *body, '{"step":"borrowed","run_id":"old"}', summary]
+        with self.assertRaises(ValueError):
+            check("\n".join(borrowed))
         for altered in ([], [summary], complete[:-1], complete[1:], complete + [summary],
                         [head, *body[:-1], body[0], summary], [head, *reversed(body), summary],
                         [head, *body, summary.replace("0 ignored", "1 ignored")],

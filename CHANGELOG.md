@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-227 · [F3 replay](tests/e2e/bd-227/replay.py) | Reject an extra step alongside a valid 12-test summary and recognize incomplete step records even if they end before the run ID. |
 | Unreleased | 2026-12-19 | BD-227 and BD-047 · [F3 evaluation](ingest/crates/fwaste-ingest/src/compile/f3_eval.rs) | Check NFC text and state flags before ranking. Accept zero life and reject negative years on both bases. Detect extra replay steps with escaped field names and require durations the Rust verifier can read. |
 | Unreleased | 2026-12-19 | BD-230, BD-231 and BD-236 · [Decision examples](tools/decision_checks/test_decisions.py) | Hold observations, prices and payoffs fixed across portfolios. Bound the error-pair input, check the Texas cohort flags and count mandatory reviews against the 64-site limit. |
 | Unreleased | 2026-12-19 | BD-008 · [Tracker sync](planning/beads_gen/test_sync.py) | Verify identities, parents and live blockers when resuming a load. Compare all generated fields before any update, protect concurrent edits with the version read from Beads and recheck replacements before releasing old blockers. |

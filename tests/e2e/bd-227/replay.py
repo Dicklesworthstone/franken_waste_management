@@ -61,7 +61,7 @@ def distinct(fields):
 def step_candidate(line):
     # Keep truncated records for rejection. The Rust verifier also sees
     # embedded objects whose field names use JSON Unicode escapes.
-    if any(key in line for key in ('"run_id"', '"step"', "ADR-VER-04")):
+    if any(key in line for key in ('"run_id"', '"step"', '"bead"', '"envelope_digest"', "ADR-VER-04")):
         return True
     start, end = line.find("{"), line.rfind("}")
     if start < 0 or end < start or "\\u" not in line:
@@ -98,10 +98,14 @@ def gate_steps(transcript, run_id):
     return lines
 
 
-def check(transcript):
+def check(transcript, *, show_output=False):
     # RCH may merge the remote stdout into stderr. Keep build diagnostics
     # separate from the stable inventory that the harness hashes.
     lines = [line.strip() for line in transcript.splitlines()]
+    # With successful test output captured, Cargo should expose only the
+    # inventory. Never make a foreign step disappear inside a valid summary.
+    if not show_output and any(step_candidate(line) for line in lines):
+        raise ValueError("unexpected step in the captured F3 inventory")
     events = [line for line in lines if line.startswith("test ") or re.match(r"running \d+ tests?\b", line)]
     prefix = [f"running {len(EXPECTED)} tests", *(f"test {name} ... ok" for name in EXPECTED)]
     for index, expected in enumerate(prefix):
@@ -131,7 +135,7 @@ def main():
     try:
         if result.returncode:
             raise ValueError(f"Cargo exited {result.returncode}")
-        inventory = check(result.stdout)
+        inventory = check(result.stdout, show_output=gate)
         if gate:
             print(*gate_steps(result.stdout, os.environ.get("FWASTE_E2E_RUN_ID", "")), sep="\n")
         else:
