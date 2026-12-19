@@ -59,13 +59,13 @@ fn log_step(s: StepLog<'_>) {
 fn assert_refusal_envelope(
     refusal: &IngestRefusal,
     expected_code: u16,
-    expected_exit: u8,
-    verb: &str,
+    command: &str,
+    started: Instant,
     as_of: &str,
-) -> Vec<u8> {
+) {
     assert_eq!(refusal.code, expected_code);
-    let env = refusal.envelope(verb, as_of);
-    assert_eq!(env.exit.code(), expected_exit);
+    let env = refusal.envelope("market.catchment", as_of);
+    assert_eq!(env.exit.code(), 3);
     assert_eq!(
         env.refusals[0].code,
         format!("FWASTE-REF-{expected_code:03}")
@@ -74,7 +74,16 @@ fn assert_refusal_envelope(
     let val: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     assert_eq!(validate(&envelope_schema(), &val), Vec::<String>::new());
     assert_eq!(claimcheck::check_envelope(&raw).unwrap(), Vec::new());
-    raw
+    assert_eq!(env.next_actions, [refusal.next()]);
+    log_step(StepLog {
+        step: &format!("ref-{expected_code}"),
+        command,
+        exit_code: env.exit.code(),
+        envelope_bytes: &raw,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        refusal_codes: &[&env.refusals[0].code],
+        next_actions: vec![serde_json::to_value(&env.next_actions[0]).unwrap()],
+    });
 }
 
 fn build_20_f3_markets(invert_count: usize, empty_count: usize) -> Vec<F3Market> {
@@ -296,7 +305,7 @@ fn malformed_inputs_cannot_pass_the_cap() {
         "NC".clone_into(&mut market.state);
     }
     assert_eq!(evaluate(&nc), reference);
-    for change in 0..7 {
+    for change in 0..8 {
         let mut bad = markets.clone();
         match change {
             0 => bad[14].state = "TX".into(),
@@ -305,7 +314,8 @@ fn malformed_inputs_cannot_pass_the_cap() {
             3 => bad[0].twin_life.as_mut().unwrap().unit = "st".into(),
             4 => bad[0].twin_life.as_mut().unwrap().basis.clear(),
             5 => bad[0].ghgrp_only_life.unit = "day".into(),
-            _ => bad[0].ghgrp_only_life.basis = "regional_life".into(),
+            6 => bad[0].ghgrp_only_life.basis = "regional_life".into(),
+            _ => bad[14].is_publishing_state = false,
         }
         let wire = to_canonical_bytes(&bad).unwrap();
         let rows: Vec<F3Market> = from_canonical_json(&wire).unwrap();
@@ -325,6 +335,73 @@ fn malformed_inputs_cannot_pass_the_cap() {
         assert!(evaluate_f3_gate_twin_01(&markets, bad).is_err());
     }
     assert_eq!(evaluate(&markets), reference);
+}
+
+#[test]
+fn fallback_requires_a_complete_partition_and_the_registered_outputs() {
+    let F3GateOutcome::KillTwinCapTriggered { fallback, .. } =
+        evaluate(&near_threshold_markets()).gate_outcome
+    else {
+        panic!("expected a cap miss");
+    };
+    // Recompute the v1 commitment independently. All of these records have
+    // matching digests, including the historical (unsorted) positive control.
+    for change in 0..8 {
+        let mut record = fallback.clone();
+        match change {
+            0 => record.publishing_state_markets.reverse(),
+            1 => record.trigger_reason.clear(),
+            2 => record.withdrawn_outputs.clear(),
+            3 => record.preserved_outputs.push("national_ranking".into()),
+            4 => record.publishing_state_markets.truncate(1),
+            5 => record.sandboxed_ghgrp_markets[0] = "  ".into(),
+            6 => record.sandboxed_ghgrp_markets[0] = record.publishing_state_markets[0].clone(),
+            _ => record.publishing_state_markets[0] = record.publishing_state_markets[1].clone(),
+        }
+        let payload = json!({
+            "trigger_reason": record.trigger_reason,
+            "preserved": record.preserved_outputs,
+            "withdrawn": record.withdrawn_outputs,
+            "pub_markets": record.publishing_state_markets,
+            "sandbox_markets": record.sandboxed_ghgrp_markets,
+        });
+        let mut digest = Sha256::new();
+        digest.update(b"fwaste\0kill-twin-cap\0v1\0");
+        digest.update(to_canonical_bytes(&payload).unwrap());
+        record.fallback_digest = format!("sha256:{:x}", digest.finalize());
+        assert_eq!(record.verify_offline().is_ok(), change == 0, "{change}");
+        assert_eq!(
+            record.check_output_allowed("catalogue", true).is_ok(),
+            change == 0,
+            "{change}"
+        );
+    }
+}
+
+#[test]
+fn zero_capacity_cannot_change_the_shortfall_decision() {
+    let empty = RegionalExpansionOption {
+        site_id: "empty".into(),
+        regulator_group: "empty-group".into(),
+        expansion_mcy: dec("0"),
+        approval_prob_bps: 6000,
+    };
+    let live = RegionalExpansionOption {
+        site_id: "live".into(),
+        regulator_group: "live-group".into(),
+        expansion_mcy: dec("5"),
+        approval_prob_bps: 6000,
+    };
+    let only = combine_regional_expansions(std::slice::from_ref(&empty), false, 10000).unwrap();
+    assert_eq!(only.prob_zero, dec("1.0000"));
+    assert_eq!(only.prob_full, dec("1.0000"));
+    assert!(only.shortfall_decision_triggered);
+    let expected = combine_regional_expansions(std::slice::from_ref(&live), false, 3000).unwrap();
+    assert!(expected.shortfall_decision_triggered);
+    assert_eq!(
+        combine_regional_expansions(&[empty, live], false, 3000).unwrap(),
+        expected
+    );
 }
 
 #[test]
@@ -369,17 +446,18 @@ fn bd_047_refusals_402_440_910_and_ka_wst_87_exact() {
     // 1. FWASTE-REF-402 (exit 3): catchment HHI stated as a legal market
     let err402 = check_market_hhi_claim("catch:tx-dfw", 2850, false).unwrap_err();
     let ref402 = err402.refusal().unwrap();
-    let raw402 = assert_refusal_envelope(
+    assert_refusal_envelope(
         ref402,
         codes::REF_CATCHMENT_AS_LEGAL_MARKET,
-        3,
-        "market.catchment",
+        "f3_eval::check_market_hhi_claim",
+        started,
         as_of,
     );
     assert!(ref402.next().why.contains("LegalMarketDefinition"));
     check_market_hhi_claim("catch:tx-dfw", 2850, true).unwrap();
 
     // 2. FWASTE-REF-440 (exit 3): regional life requested as a point
+    let started = Instant::now();
     let rl = RegionalLifeInterval {
         market_id: "mkt:mi-detroit".into(),
         life_years: QuantityInterval::new(dec("12.0"), dec("18.0"), "yr", "regional_life").unwrap(),
@@ -387,11 +465,11 @@ fn bd_047_refusals_402_440_910_and_ka_wst_87_exact() {
     };
     let err440 = rl.require_point().unwrap_err();
     let ref440 = err440.refusal().unwrap();
-    let _ = assert_refusal_envelope(
+    assert_refusal_envelope(
         ref440,
         codes::REF_REGIONAL_LIFE_POINT,
-        3,
-        "market.catchment",
+        "f3_eval::RegionalLifeInterval::require_point",
+        started,
         as_of,
     );
     assert_eq!(
@@ -419,17 +497,19 @@ fn bd_047_refusals_402_440_910_and_ka_wst_87_exact() {
             approval_prob_bps: 6000,
         },
     ];
+    let started = Instant::now();
     let err910 = combine_regional_expansions(&shared_opts, true, 3000).unwrap_err();
     let ref910 = err910.refusal().unwrap();
-    let _ = assert_refusal_envelope(
+    assert_refusal_envelope(
         ref910,
         codes::REF_CORRELATED_REGIONAL_SUM,
-        3,
-        "market.catchment",
+        "f3_eval::combine_regional_expansions (shared regulator, independence requested)",
+        started,
         as_of,
     );
     assert!(ref910.next().why.contains("correlated scenario sum"));
 
+    let started = Instant::now();
     let corr = combine_regional_expansions(&shared_opts, false, 3000).unwrap();
     assert_eq!(corr.prob_zero.to_string(), "0.4000");
     assert_eq!(corr.prob_full.to_string(), "0.6000");
@@ -460,13 +540,13 @@ fn bd_047_refusals_402_440_910_and_ka_wst_87_exact() {
     assert!(!indep.shortfall_decision_triggered);
 
     log_step(StepLog {
-        step: "ref-402-440-910-and-ka-wst-87",
-        command: "f3_eval::{check_market_hhi_claim, require_point, combine_regional_expansions (KA-WST-87)}",
-        exit_code: 3,
-        envelope_bytes: &raw402,
+        step: "ka-wst-87",
+        command: "f3_eval::combine_regional_expansions (shared and separate regulators)",
+        exit_code: 0,
+        envelope_bytes: &to_canonical_bytes(&(corr, indep)).unwrap(),
         elapsed_ms: started.elapsed().as_millis() as u64,
-        refusal_codes: &["FWASTE-REF-402", "FWASTE-REF-440", "FWASTE-REF-910"],
-        next_actions: vec![serde_json::to_value(ref402.next()).unwrap()],
+        refusal_codes: &[],
+        next_actions: Vec::new(),
     });
 }
 

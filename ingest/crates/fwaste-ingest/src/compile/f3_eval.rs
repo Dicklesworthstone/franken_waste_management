@@ -30,7 +30,7 @@ use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::exact::Decimal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Frozen F3 market count (`N = 20` predeclared top disposal markets -> `C(20, 2) = 190` pairs).
 pub const F3_PREDECLARED_MARKETS: usize = 20;
@@ -114,11 +114,11 @@ pub struct RegionalExpansionOption {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CorrelatedExpansionResult {
-    /// Exact probability of zero added capacity `P(0)` (exact decimal, 4 dp).
+    /// Probability of zero added capacity `P(0)`, rounded to 4 dp for display.
     pub prob_zero: Decimal,
-    /// Exact probability of full added capacity `P(total)` (exact decimal, 4 dp).
+    /// Probability of full added capacity `P(total)`, rounded to 4 dp for display.
     pub prob_full: Decimal,
-    /// Exact expected added capacity `E[added]` in Mcy.
+    /// Expected added capacity `E[added]` in Mcy, rounded to 4 dp for display.
     pub expected_mcy: Decimal,
     /// Maximum possible added capacity in Mcy.
     pub full_mcy: Decimal,
@@ -216,6 +216,11 @@ pub fn combine_regional_expansions(
                 .checked_add(m)
                 .map_err(|e| IngestError::Usage(e.to_string()))?;
         }
+        // A group with no capacity contributes zero on either outcome. If all
+        // groups are empty, P(0) and P(total) describe the same certain event.
+        if grp_mcy == Ratio::ZERO {
+            continue;
+        }
         // Within one correlated regulator group, all sites succeed together (prob p) or fail together (prob 1-p).
         prob_zero = prob_zero
             .checked_mul(q)
@@ -306,6 +311,16 @@ pub struct KillTwinCapFallback {
     pub fallback_digest: String,
 }
 
+const PRESERVED: [&str; 3] = [
+    "catalogue",
+    "state_one_method_sets",
+    "publishing_state_scarcity_rankings",
+];
+const WITHDRAWN: [&str; 2] = [
+    "ghgrp_c_minus_w_scarcity_ranking",
+    "non_publishing_state_scarcity_rankings",
+];
+
 impl KillTwinCapFallback {
     /// Verify the fallback record offline without re-running F3 (`ADR-KILL-04`).
     pub fn verify_offline(&self) -> IngestResult<()> {
@@ -325,6 +340,33 @@ impl KillTwinCapFallback {
                 ),
             )
             .into());
+        }
+        // A matching digest only binds the supplied bytes. Check the v1 policy
+        // and partition without requiring historical IDs to be in sorted order.
+        if self.trigger_reason.trim().is_empty()
+            || self.preserved_outputs != PRESERVED
+            || self.withdrawn_outputs != WITHDRAWN
+        {
+            return Err(IngestError::Usage(
+                "KILL-TWIN-CAP requires a trigger and the registered fallback outputs".into(),
+            ));
+        }
+        let mut ids = BTreeSet::new();
+        for id in self
+            .publishing_state_markets
+            .iter()
+            .chain(&self.sandboxed_ghgrp_markets)
+        {
+            if id.trim().is_empty() || !ids.insert(id) {
+                return Err(IngestError::Usage(
+                    "KILL-TWIN-CAP requires distinct nonblank market IDs across both lists".into(),
+                ));
+            }
+        }
+        if ids.len() != F3_PREDECLARED_MARKETS {
+            return Err(IngestError::Usage(format!(
+                "KILL-TWIN-CAP requires {F3_PREDECLARED_MARKETS} markets across both lists"
+            )));
         }
         Ok(())
     }
@@ -364,11 +406,7 @@ impl KillTwinCapFallback {
         } else {
             output_kind
         };
-        if !matches!(
-            preserved,
-            "catalogue" | "state_one_method_sets" | "publishing_state_scarcity_rankings"
-        ) || !self.preserved_outputs.iter().any(|p| p == preserved)
-        {
+        if !PRESERVED.contains(&preserved) {
             return Err(IngestError::Usage(format!(
                 "unrecognized F3 fallback output {output_kind:?}, use a preserved output"
             )));
@@ -514,12 +552,22 @@ pub fn evaluate_f3_gate_twin_01(
     let mut parsed_twin: Vec<Option<RationalInterval>> = Vec::with_capacity(markets.len());
     let mut parsed_ghgrp: Vec<RationalInterval> = Vec::with_capacity(markets.len());
     let mut empty_count = 0u64;
+    let mut publishing = BTreeMap::new();
 
     for m in &markets {
         if m.market_id.trim().is_empty() || m.state.trim().is_empty() {
             return Err(IngestError::Usage(
                 "F3Market market_id and state must not be empty".into(),
             ));
+        }
+        if publishing
+            .insert(&m.state, m.is_publishing_state)
+            .is_some_and(|prior| prior != m.is_publishing_state)
+        {
+            return Err(IngestError::Usage(format!(
+                "inconsistent F3 publishing flags for state {:?}",
+                m.state
+            )));
         }
         // Deserializing a QuantityInterval bypasses its constructor. Converting
         // just the endpoints would silently compare, for example, tons to years.
@@ -761,15 +809,8 @@ pub fn evaluate_f3_gate_twin_01(
         };
         if triggers_kill {
             let trigger_reason = fail_reasons.join("; ");
-            let preserved = vec![
-                "catalogue".into(),
-                "state_one_method_sets".into(),
-                "publishing_state_scarcity_rankings".into(),
-            ];
-            let withdrawn = vec![
-                "ghgrp_c_minus_w_scarcity_ranking".into(),
-                "non_publishing_state_scarcity_rankings".into(),
-            ];
+            let preserved = PRESERVED.map(String::from).to_vec();
+            let withdrawn = WITHDRAWN.map(String::from).to_vec();
             let pub_markets: Vec<String> = markets
                 .iter()
                 .filter(|m| m.is_publishing_state)

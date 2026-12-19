@@ -155,7 +155,7 @@ impl GeoPoint {
             .into());
         }
         // GA placeholder (90, 0) or Null Island (0, 0)
-        if (lat_e6 == 90_000_000 && lon_e6 == 0) || (lat_e6 == 0 && lon_e6 == 0) {
+        if lon_e6 == 0 && matches!(lat_e6, 90_000_000 | 0) {
             return Err(IngestRefusal::new(
                 codes::REF_COORD_DEFECT,
                 format!("placeholder coordinate rejected: lat_e6={lat_e6}, lon_e6={lon_e6}"),
@@ -733,7 +733,7 @@ impl IdentityEdge {
                     .with_arg("<edge>", &self.id)
                     .into());
                 }
-                if !has_good_geom && !(has_point_1km && has_distinctive_token) {
+                if !(has_good_geom || (has_point_1km && has_distinctive_token)) {
                     return Err(IngestError::Usage(format!(
                         "grade-B edge {} requires certifying geometry or (PointWithin <= 1000m + distinctive NameToken)",
                         self.id

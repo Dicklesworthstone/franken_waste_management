@@ -1042,8 +1042,8 @@ fn cli_end_to_end_wp05_m1_tasks_mi_tape_f3() {
         let g_lo = 4 + g_pos * 3;
         f3_arr.push(serde_json::json!({
             "market_id": format!("mkt:{:02}", i + 1),
-            "state": if i >= 14 { "MI" } else { "TX" },
-            "is_publishing_state": i < 16,
+            "state": match i { 0..=9 => "TX", 10..=13 => "PA", _ => "MI" },
+            "is_publishing_state": !(10..14).contains(&i),
             "is_holdout_state": i >= 14,
             "twin_life": if i >= 18 { serde_json::Value::Null } else { serde_json::json!({"lo": lo.to_string(), "hi": hi.to_string(), "unit": "yr", "basis": "regional_life"}) },
             "ghgrp_only_life": {"lo": g_lo.to_string(), "hi": (g_lo + 2).to_string(), "unit": "yr", "basis": "ghgrp_c_minus_w"},

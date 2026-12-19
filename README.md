@@ -110,8 +110,8 @@ data, and let agents operate the company in a gym. The runtime uses
 >
 >   The card refuses λ × ΔK as an opportunity cost (REF-124), a point answer inside the flip (REF-400) and λ per ton
 >   without a density (REF-170). The bundle replays byte for byte. A node implementation recomputes the card
->   independently (`bash tests/e2e/bd-027/run.sh`). The script can exit successfully with empty next actions
->   that fail the runner's log schema. The M1 airspace modules replace the fixture.
+>   independently (`bash tests/e2e/bd-027/run.sh`). The script checks the nine-step transcript, including a
+>   typed next action for each of four refusals. The M1 airspace modules replace the fixture.
 > - **BD-016** (forecast registry) is in progress. Forecasts are registered as ledger effects before they
 >   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later
@@ -316,9 +316,14 @@ checks the verdict, the fallback digest and the reported risk. A deterministic r
 holdout and independently verified pre-label evidence before anyone can rely on a regional claim.
 
 For `fwaste-mirror twin-f3-eval`, mark all rows from the chosen holdout state (MI or NC) and leave every
-other row unmarked. Use `yr` for both life intervals, with `regional_life` for the twin and
+other row unmarked. Use the same publishing flag for every market in a state. Use `yr` for both
+life intervals, with `regional_life` for the twin and
 `ghgrp_c_minus_w` for the baseline. A baseline without any comparable pairs cannot establish improvement.
-Run `bash tests/e2e/bd-227/run.sh` to check the complete Rust test inventory through the Cargo shim.
+Run `bash tests/e2e/bd-227/run.sh` to check all 12 Rust tests through the Cargo shim.
+`bash tests/e2e/gate-twin-01/bd-047.sh` also checks the seven individual steps, including the
+three refusals and their recovery actions. These digests identify the test fixtures. Checking a fallback
+offline verifies the v1 output lists and a partition of 20 distinct market IDs. Verifying the markets
+against a predeclared roster still requires BD-228.
 
 Run these offline checks from the repository root with Python 3.10 or later.
 

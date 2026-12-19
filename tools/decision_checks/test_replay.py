@@ -15,6 +15,35 @@ E2E = ROOT / "tests" / "e2e"
 
 
 class Replay(unittest.TestCase):
+    def test_gate_step_sequence(self):
+        suite = runpy.run_path(str(E2E / "bd-227" / "replay.py"))
+        check = suite["gate_steps"]
+        steps = suite["GATE_STEPS"]
+        self.assertEqual([k for k, _ in steps], [
+            "ref-402", "ref-440", "ref-910", "ka-wst-87", "gate-twin-01-f3-pass-190-pairs",
+            "gate-twin-01-kill-twin-cap-fallback", "gate-twin-01-failed-cap-no-kill"])
+        lines = []
+        for name, command in steps:
+            refusal = name.startswith("ref-")
+            lines.append(json.dumps(dict(
+                log="ADR-VER-04", bead="BD-047", gate="GATE-TWIN-01", run_id="parser-control",
+                step=name, command="f3_eval::" + command, exit_code=3 if refusal else 0, duration_ms=7,
+                envelope_digest="sha256:" + suite["STEP_DIGESTS"][name],
+                refusal_codes=["FWASTE-" + name.upper()] if refusal else [],
+                next_actions=[suite["RECOVERY"][name]] if refusal else [])))
+        self.assertEqual(check("\n".join(lines), "parser-control"), lines)
+        for altered in (lines[:-1], lines + lines[:1], lines[::-1], [lines[1], *lines[1:]],
+                        [lines[0][:-1], *lines[1:]], ['{"step":"extra",' + lines[0][1:], *lines[1:]]):
+            with self.assertRaises(ValueError):
+                check("\n".join(altered), "parser-control")
+        for key, change in (("run_id", "other"), ("gate", "GATE-OTHER"), ("next_actions", []),
+                            ("command", "replaced"), ("duration_ms", True), ("exit_code", 3.0),
+                            ("refusal_codes", []), ("envelope_digest", "sha256:" + "0" * 64)):
+            row = json.loads(lines[0])
+            row[key] = change
+            with self.assertRaises(ValueError):
+                check("\n".join([json.dumps(row), *lines[1:]]), "parser-control")
+
     def test_libtest_inventory_parser(self):
         # Unit-level format examples only. A runtime replay still needs Cargo.
         suite = runpy.run_path(str(E2E / "bd-227" / "replay.py"))
