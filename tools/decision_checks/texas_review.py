@@ -176,6 +176,17 @@ def choices(ids, gap, edges):
     return rows, [i for i in ids if degree[i] == degree[static[0]]]
 
 
+def checked_choices(pool, mandatory, width, cohort, edges):
+    """Check a producer's entire equal-cost search with an independent incidence count."""
+    ids = sorted(pool)
+    gap = sorted(ids, key=lambda i: -abs(pool[i][1] / pool[i][0] - 1))
+    rows, first = choices(ids, gap, edges)
+    require(cohort, dict(eligible=len(pool) + len(mandatory), mandatory=mandatory,
+                         stress_pct=width, pairs=comb(len(pool), 2), conflicts=len(edges),
+                         alternatives=rows), f"{width}% review choices")
+    return rows, first
+
+
 def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal"):
     """Return the stress comparison only after every claim and both witnesses check."""
     require(sha256(raw).hexdigest(), digest, "source digest")
@@ -200,17 +211,12 @@ def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal")
         raise ValueError("unsupported Texas review selection")
     sites = {} if reviews is not None else None
     total, mandatory, pool = read_join(raw, sites=sites)
-    ids = sorted(pool)
-    gap = sorted(ids, key=lambda i: -abs(pool[i][1] / pool[i][0] - 1))
     stress = []
     for cohort, width in zip(cohorts, WIDTHS, strict=True):
         edges = reversals(pool, width)
         if width == 0:
             verify_witness(pool, edges, witness)
-        rows, first = choices(ids, gap, edges)
-        require(cohort, dict(eligible=len(pool) + len(mandatory), mandatory=mandatory,
-                             stress_pct=width, pairs=comb(len(pool), 2), conflicts=len(edges),
-                             alternatives=rows), f"{width}% review choices")
+        rows, first = checked_choices(pool, mandatory, width, cohort, edges)
         if width == 0:
             original = set(rows[-1]["optimal"]["ids"])
         if reviews is not None and width == stress_pct:
@@ -219,7 +225,7 @@ def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal")
                            best_single_reach=rows[0]["optimal"]["reached"],
                            original_reach=sum(not original.isdisjoint(edge) for edge in edges),
                            reoptimized=rows[-1]["optimal"], gap_reach=rows[-1]["gap"]["reached"]))
-    summary = dict(source_sha256=digest, source_rows=total, mandatory=mandatory, optional=len(ids),
+    summary = dict(source_sha256=digest, source_rows=total, mandatory=mandatory, optional=len(pool),
                    minimum_cover=len(witness["cover"]), independent=len(witness["cliques"]), stress=stress)
     if reviews is not None:
         summary["review"] = detail

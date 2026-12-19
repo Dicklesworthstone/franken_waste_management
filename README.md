@@ -333,6 +333,35 @@ Quantities are metric tons. An empty source marker supplies no tonnage. With no 
 the reader returns `FWASTE-REF-260`. Source rows alone establish neither a site identity match
 nor a capacity estimate. Run `python3 -I -B -m unittest discover -s tools/week1_capture` without the archive.
 
+### Rebuild the Texas comparison
+
+With the same archive, join 98 Texas facilities to the retained [FRS and AS-187 extracts](.mor/run-20261130T2200Z/repro/P02-SB-landfill-identification/).
+The command checks the saved join only after computing the links and balances. Pass `--warc PATH`
+if the local copy is elsewhere. The replay script expects the original BD-000 location.
+
+```bash
+python3 -I -B tools/decision_checks/check.py texas-source |
+  jq '.result | {matched, excluded, unmatched, union, near_full, other, mandatory}'
+python3 -I -B tools/decision_checks/check.py texas-source --reviews 3 --stress-pct 10 |
+  jq '.result | {conflicts, changed_pairs, review_unavailable, review}'
+bash tests/e2e/gate-twin-07/source.sh
+```
+
+Of 76 matches, 54 are open A/B sites without a shared permit. The 2023 union counts repeated
+facility-year totals once and refuses a point estimate on disagreement. The August 31, 2024 comparison
+adds eight months at the 2023 rate. That portion is an extrapolation. Fields ending in `_t` use
+metric tons and `_st` use short tons. The comparison uses exact amounts before display rounding.
+
+The median federal-to-state remainder ratio falls from 1.259057 using history alone to 1.014530
+with both tables and the extension. The median hides two negative remainders and substantial
+site differences. Only 4 of 10 near-full sites fall within a factor of two, versus 40 of 44 others.
+Near-full means the state remainder is below 30% of that remainder plus cumulative disposal.
+
+`--reviews` compares one to three additional equal-cost checks after setting aside the two negatives.
+Use the same methods and stress widths as `texas-review` below. `changed_pairs` shows where the
+saved cumulative tonnage precision changes a strict reversal. The comparison is retrospective site
+QA. It cannot establish what was known in 2024 or authorize a decision.
+
 ### Replay the decision examples
 
 The F3 evaluator orders the 20 markets by ID before drawing bootstrap positions. It includes the whole

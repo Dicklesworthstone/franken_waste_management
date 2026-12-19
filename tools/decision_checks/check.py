@@ -11,6 +11,7 @@ import e124
 import measurement
 import texas
 import texas_review
+import texas_source
 
 
 def mismatch(name, digest):
@@ -52,7 +53,8 @@ def main():
     diagnostics = {"bootstrap": bootstrap.challenge, "measurement": measurement.challenge,
                    "texas": texas.challenge}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=[*diagnostics, "texas-review"])
+    parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source"])
+    parser.add_argument("--warc", type=Path, help="local BD-000 EPA rows archive for texas-source")
     parser.add_argument("--report", type=Path, help="saved texas output, or - for standard input")
     parser.add_argument("--reviews", type=int, choices=(1, 2, 3),
                         help="show sites and pairs for this many additional equal-cost Texas reviews")
@@ -65,10 +67,12 @@ def main():
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
+    if args.warc is not None and name != "texas-source":
+        parser.error("--warc requires texas-source")
     if (name == "texas-review") != (args.report is not None):
         parser.error("use texas-review --report FILE to verify a saved Texas comparison")
-    if args.reviews is not None and name != "texas-review":
-        parser.error("--reviews requires texas-review --report FILE")
+    if args.reviews is not None and name not in ("texas-review", "texas-source"):
+        parser.error("--reviews requires texas-review --report FILE or texas-source")
     if args.reviews is None and (args.method is not None or args.stress_pct is not None):
         parser.error("--method and --stress-pct require --reviews")
     if args.profile is not None and name != "measurement":
@@ -80,6 +84,9 @@ def main():
             report = read_input(args.report, texas_review.REPORT_LIMIT)
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
                             method=args.method or "optimal")
+        elif name == "texas-source":
+            result = texas_source.challenge(args.warc or texas_source.ghgrp.WARC, reviews=args.reviews,
+                                            stress_pct=args.stress_pct or 0, method=args.method or "optimal")
         elif args.profile is not None:
             result = e124.analyze(read_input(args.profile, e124.LIMIT),
                                   read_input(args.quote, e124.LIMIT) if args.quote else None)
@@ -90,6 +97,10 @@ def main():
         output = payload(name, result)
         if name == "texas":
             review(output.encode())
+    except texas_source.ghgrp.Refusal as exc:
+        print(json.dumps({"case": name, "refusals": [{"code": f"FWASTE-REF-{exc.code}", "why": str(exc)}],
+                          "next_actions": [{"kind": "human", "argv": [], "why": exc.remedy}]}))
+        return exc.status
     except texas.SourceMismatch as exc:
         return mismatch(name, exc.observed)
     except FileNotFoundError:
