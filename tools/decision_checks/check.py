@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap
+import california
 import e124
 import measurement
 import portfolio
@@ -54,8 +55,9 @@ def main():
     diagnostics = {"bootstrap": bootstrap.challenge, "measurement": measurement.challenge,
                    "texas": texas.challenge}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source"])
-    parser.add_argument("--warc", type=Path, help="local BD-000 EPA rows archive for texas-source")
+    parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source", "california-source"])
+    parser.add_argument("--warc", type=Path, help="local BD-000 EPA rows archive for a state comparison")
+    parser.add_argument("--swis-warc", type=Path, help="local BD-000 California SWIS archive")
     parser.add_argument("--report", type=Path, help="saved texas output, or - for standard input")
     parser.add_argument("--reviews", type=int, choices=(1, 2, 3),
                         help="show sites and pairs for this many additional equal-cost Texas reviews")
@@ -71,8 +73,10 @@ def main():
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
-    if args.warc is not None and name != "texas-source":
-        parser.error("--warc requires texas-source")
+    if args.warc is not None and name not in ("texas-source", "california-source"):
+        parser.error("--warc requires texas-source or california-source")
+    if args.swis_warc is not None and name != "california-source":
+        parser.error("--swis-warc requires california-source")
     if (name == "texas-review") != (args.report is not None):
         parser.error("use texas-review --report FILE to verify a saved Texas comparison")
     if args.reviews is not None and name not in ("texas-review", "texas-source"):
@@ -95,6 +99,8 @@ def main():
             report = read_input(args.report, texas_review.REPORT_LIMIT)
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
                             method=args.method or "optimal")
+        elif name == "california-source":
+            result = california.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS)
         elif name == "texas-source":
             result = texas_source.challenge(args.warc or texas_source.ghgrp.WARC, reviews=args.reviews,
                                             stress_pct=args.stress_pct or 0, method=args.method or "optimal")

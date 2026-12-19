@@ -93,7 +93,7 @@ def join(sites, programs, permits):
     return results, sorted(tx.keys() - results.keys())
 
 
-def union(key, site):
+def year_bounds(key, site, *, through):
     """One interval per facility-year, across both tables. Never sum method rows."""
     if not site["annual"]:
         raise ghgrp.Refusal(260, 3, f"missing annual series for {key}", "Supply both disposal tables.")
@@ -105,10 +105,14 @@ def union(key, site):
                     or not 1900 <= row["year"] <= 2023):
                 raise ValueError(f"foreign disposal row for {key}")
             by_year[row["year"]].append(Fraction(ghgrp.decimal(row["tons"])))
-    if (not any(r["year"] == 2023 for r in site["annual"])
-            or set(by_year) != set(range(min(by_year), 2024))):
+    if (not any(r["year"] == through for r in site["annual"])
+            or set(by_year) != set(range(min(by_year), through + 1))):
         raise ValueError(f"incomplete disposal series at {key}")
-    bounds = {year: (min(q), max(q)) for year, q in by_year.items()}
+    return {year: (min(q), max(q)) for year, q in by_year.items()}, by_year
+
+
+def union(key, site):
+    bounds, by_year = year_bounds(key, site, through=2023)
     usage = [sum(q[end] for q in bounds.values()) for end in (0, 1)]
     # The FY2024 join extends the last observed year to August 31 by 8/12.
     # Keep the extrapolation separate from the submitted cumulative total.

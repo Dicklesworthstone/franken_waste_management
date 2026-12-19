@@ -386,6 +386,38 @@ Use the same methods and stress widths as `texas-review` below. `changed_pairs` 
 saved cumulative tonnage precision changes a strict reversal. The comparison is retrospective site
 QA. It cannot establish what was known in 2024 or authorize a decision.
 
+### Rebuild the California comparison
+
+Run this locally with the BD-000 EPA and CalRecycle captures. Use `--warc PATH` for a different
+location of the same EPA archive and `--swis-warc PATH` for the same SWIS archive.
+
+```bash
+python3 -I -B tools/decision_checks/check.py california-source |
+  jq '.result | {grades, registry_conflicts, fraction_ratio, conditional_airspace,
+                 screen_unavailable, example: .sites["1000046"]}'
+bash tests/e2e/bd-043/source.sh
+```
+
+The December 1 activity export uses a period between the ZIP and reporting agency fields.
+The reader checks this boundary on all 3,217 records and matches the 11 comparison fields on
+all 1,821 disposal activities against the November 30 tab export. It keeps 22 unmatched federal
+facilities visible alongside 71 matches. The 13 relaxed matches and one closed site are outside
+the 57-site pilot. Among 31 name and distance matches, 29 have different registry IDs.
+Inspect `frs_conflict` before relying on a match.
+
+For each site, the reader prorates the union of annual and historical disposal through the state
+measurement date. Later years use the last submitted rate. The federal fraction is remaining
+metric tons divided by design metric tons. The state fraction is remaining cubic yards divided by
+permitted cubic yards. The median ratio of those fractions is 1.085270. The earlier P02 calculation
+rounds each fraction first and gives 1.0853. Only 47 of 57 ratios are within a factor of two.
+
+The separate airspace check holds the federal balance fixed and applies the assumed range of
+0.40–0.90 short tons per cubic yard to the state volume. Site `1004010` combines measurements
+from 2002 and 2020, so it has no single-date check. Among the other 56 sites, 20 federal balances
+are above the band, nine below and 27 inside. The signed gap rounds outward in short tons.
+These are historical comparisons for investigating mismatches. They establish neither present
+capacity nor which source is right. SWIS remains T3 and the diagnostic grants no export rights.
+
 ### Replay the decision examples
 
 The F3 evaluator orders the 20 markets by ID before drawing bootstrap positions. It includes the whole
