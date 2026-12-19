@@ -13,10 +13,14 @@ from step_log import parse_step
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE = ("--profile", "tests/e2e/gate-decide-01-m0-arm/e124.json")
+POINT_REFUSAL = "ffd191cbb571af6ae965b3bd829d033e6f8548bc5bd08bede9ed93adb62eb01f"
 CASES = {
     "BD-041": ("GATE-TWIN-07", "texas-source", "6dc69c6980c5e0e62e182f77d81d87607240c0f195a722147e61f4e20d00cb73"),
     "BD-043": ("GATE-DATA-03", "california-source", "bb403ebabb0c3c9a5174c3d3194329eec60feb962cf42cd5f12910cb012e224c"),
     "BD-046": ("GATE-TWIN-02", "california-owners", "8239cd65b4c63d4790d082bd7ff60f151d7ac23eddfc628b6a8f039166cda52c"),
+    "BD-204": ("GATE-TWIN-07", "site", "8ae3e3a425ce0ee7ebadcfcfc8496420f712563bd51dce4dd47d382d1ba159a1",
+               "--facility-id", "1000090", "--facility-id", "1000046", "--facility-id", "1006899",
+               "--threshold-st", "5000000", "--as-of", "2026-12-01T05:46:55Z"),
     "BD-230": ("GATE-TWIN-01", "bootstrap", "5cb78c14eedf571b971cb5c17bea223f1c7a6572384d3e052d8b064866f1fac1"),
     "BD-231": ("GATE-TWIN-06", "texas", "b449ca542a61165d788daf84c3a92d381eb77983e48f14d0dcf7b2fa112bb704"),
     "BD-235": ("GATE-DECIDE-01", "measurement", "a5496d5e50bce39b4384f193e8384e87f51b8dfe1c77f0ce7bb4d874389302bc",
@@ -31,13 +35,24 @@ def command(case, expected, *options):
             "--expected-sha256", expected]
 
 
+def step_command(bead, code):
+    _, case, pin, *options = CASES[bead]
+    if bead == "BD-204" and code == 3:
+        return command(case, POINT_REFUSAL, *options, "--point")
+    return command(case, pin if code == 0 else "0" * 64, *options)
+
+
 def check_step(raw, bead, run, step, code):
-    gate, case, pin, *options = CASES[bead]
+    gate, case, pin, *_ = CASES[bead]
     if not run.strip():
         raise ValueError("expected a nonblank run ID")
     event = parse_step(raw, step)
     codes, actions, digest = [], [], pin
-    if code == 8:
+    if bead == "BD-204" and code == 3:
+        codes = ["FWASTE-REF-230"]
+        actions = [{"kind": "human", "argv": [], "why": "Omit --point and compare the dated source members."}]
+        digest = POINT_REFUSAL
+    elif code == 8:
         codes = ["FWASTE-REF-530"]
         actions = [{"kind": "cmd", "argv": ["fwaste-verify", "bundle"],
                     "why": "Quarantine the run and check the original bundle."}]
@@ -45,7 +60,7 @@ def check_step(raw, bead, run, step, code):
                    "refusals": [{"code": codes[0]}], "next_actions": actions}
         digest = hashlib.sha256((json.dumps(refusal) + "\n").encode()).hexdigest()
     expected = {"log": "ADR-VER-04", "gate": gate, "bead": bead, "run_id": run, "step": step,
-                "command": shlex.join(command(case, pin if code == 0 else "0" * 64, *options)),
+                "command": shlex.join(step_command(bead, code)),
                 "exit_code": code, "envelope_digest": "sha256:" + digest,
                 "refusal_codes": codes, "next_actions": actions}
     if event != expected:
@@ -55,13 +70,15 @@ def check_step(raw, bead, run, step, code):
 
 
 def replay(bead):
-    gate, case, pin, *options = CASES[bead]
+    gate = CASES[bead][0]
     run = os.environ.get("FWASTE_E2E_RUN_ID") or "local-" + uuid.uuid4().hex
-    for step, code in [("reproduce", 0), ("wrong-digest", 8), ("recover", 0)]:
-        expected = pin if code == 0 else "0" * 64
+    steps = [("reproduce", 0), ("wrong-digest", 8), ("recover", 0)]
+    if bead == "BD-204":
+        steps.insert(1, ("refuse-point", 3))
+    for step, code in steps:
         args = [sys.executable, "-I", "tests/e2e/harness.py", "step", "--gate", gate, "--bead", bead,
                 "--run-id", run, "--step", step, "--expect", str(code), "--timeout", "15", "--",
-                *command(case, expected, *options)]
+                *step_command(bead, code)]
         proc = subprocess.run(args, cwd=ROOT, text=True, stdout=subprocess.PIPE, timeout=25, check=False)
         if proc.returncode:
             print(proc.stdout, end="", file=sys.stderr)

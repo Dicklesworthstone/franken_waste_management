@@ -447,6 +447,37 @@ and the state snapshot.
 `--as-of 2026-12-01T05:46:55Z` sets the earliest complete capture cut. A second earlier
 returns `FWASTE-REF-253` and no comparison. A later cut still uses the same frozen releases.
 
+### Investigate one facility across the captured sources
+
+Search the 2023 EPA names or repeat `--facility-id` to compare sites at the same capture cut.
+Use `--state TX` or `--state CA` alone for the full state, including unmatched and closed facilities.
+Texas needs only the EPA archive and the retained P02 files. California also needs the local SWIS archive.
+
+```bash
+python3 -I -B tools/decision_checks/check.py site --name "McCarty Road" --threshold-st 20000000 |
+  jq '.result.texas.permit_groups'
+python3 -I -B tools/decision_checks/check.py site --facility-id 1000090 --facility-id 1000046 \
+  --threshold-st 5000000 --as-of 2026-12-01T05:46:55Z |
+  jq '.result.sites | map_values({name, comparison, roles, permits})'
+bash tests/e2e/bd-204/run.sh
+```
+
+At both Grand Prairie and Badlands the federal calculation clears five million short tons and
+the state calculation falls below it. The measurements come from different dates. Thresholds
+use exact amounts before rounding outward. A California result of `depends` means the answer
+changes within the assumed density range. Negative remainders and mixed dates get no threshold answer.
+
+McCarty Road and Galveston County both link to permit 1149B. The example holds the P02 type
+selection fixed and assigns each shared permit to one candidate or leaves it unresolved.
+Only one site can reach 20 million attributed short tons in any one assignment. Read the
+joint assignments together. Summing individual upper bounds would count 1149B twice.
+
+Follow `pages` to the federal releases. State and FRS row numbers include the header.
+Owner and operator starts are compared with each measurement date. A later start rules out
+that role at the earlier measurement. An earlier start alone cannot prove control.
+SWIS rows remain local. These historical checks confer no right to export data or accept waste.
+Requesting `--point` keeps the evidence and returns `FWASTE-REF-230` with exit 3.
+
 ### Replay the decision examples
 
 The F3 evaluator orders the 20 markets by ID before drawing bootstrap positions. It includes the whole

@@ -4,6 +4,7 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -12,6 +13,7 @@ import california
 import e124
 import measurement
 import portfolio
+import site_card
 import texas
 import texas_review
 import texas_source
@@ -41,8 +43,13 @@ def review(report, *, reviews=None, stress_pct=0, method="optimal"):
         raise ReviewMismatch(str(exc)) from exc
 
 
-def payload(name, result):
-    return json.dumps({"case": name, "diagnostic_only": True, "result": result}, sort_keys=True)
+def payload(name, result, *, point=False):
+    event = {"case": name, "diagnostic_only": True, "result": result}
+    if point:
+        event["refusals"] = [{"code": "FWASTE-REF-230", "why": "no single site value is justified"}]
+        event["next_actions"] = [{"kind": "human", "argv": [],
+                                  "why": "Omit --point and compare the dated source members."}]
+    return json.dumps(event, sort_keys=True)
 
 
 def read_input(path, limit):
@@ -57,10 +64,16 @@ def main():
                    "texas": texas.challenge}
     parser = argparse.ArgumentParser(description=__doc__)
     california_cases = ("california-source", "california-owners")
-    parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source", *california_cases])
+    parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source", *california_cases, "site"])
+    selector = parser.add_mutually_exclusive_group()
+    selector.add_argument("--facility-id", action="append", help="seven-digit EPA ID, repeat for several sites")
+    selector.add_argument("--name", help="substring of the public EPA facility name")
+    parser.add_argument("--state", choices=("TX", "CA"), help="limit the site search to one state")
+    parser.add_argument("--threshold-st", help="test a historical remainder against this many whole short tons")
+    parser.add_argument("--point", action="store_true", help="request a single value for the site (refused)")
     parser.add_argument("--warc", type=Path, help="local BD-000 EPA rows archive for a state comparison")
     parser.add_argument("--swis-warc", type=Path, help="local BD-000 California SWIS archive")
-    parser.add_argument("--as-of", help="California ownership evidence cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
+    parser.add_argument("--as-of", help="site or California ownership capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--report", type=Path, help="saved texas output, or - for standard input")
     parser.add_argument("--reviews", type=int, choices=(1, 2, 3),
                         help="show sites and pairs for this many additional equal-cost Texas reviews")
@@ -76,13 +89,26 @@ def main():
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
-    if args.warc is not None and name not in ("texas-source", *california_cases):
+    if name == "site":
+        if args.name is not None and not 1 <= len(args.name.strip()) <= 200:
+            parser.error("expected a nonblank --name of at most 200 characters")
+        if args.facility_id:
+            if (len(args.facility_id) != len(set(args.facility_id))
+                    or any(not re.fullmatch("[0-9]{7}", key) for key in args.facility_id)):
+                parser.error("expected distinct seven-digit EPA facility IDs")
+        elif args.name is None and args.state is None:
+            parser.error("select sites by --facility-id, --name or --state")
+        if args.threshold_st is not None and not re.fullmatch("[1-9][0-9]{0,11}", args.threshold_st):
+            parser.error("expected a positive whole --threshold-st of at most 12 digits")
+    elif args.point or any(x is not None for x in (args.facility_id, args.name, args.state, args.threshold_st)):
+        parser.error("facility selection, --threshold-st and --point require site")
+    if args.warc is not None and name not in ("texas-source", *california_cases, "site"):
         parser.error("--warc requires a Texas or California source comparison")
-    if args.swis_warc is not None and name not in california_cases:
+    if args.swis_warc is not None and (name not in (*california_cases, "site") or args.state == "TX"):
         parser.error("--swis-warc requires a California source comparison")
     if args.as_of is not None:
-        if name != "california-owners":
-            parser.error("--as-of requires california-owners")
+        if name not in ("california-owners", "site"):
+            parser.error("--as-of requires california-owners or site")
         try:
             if datetime.strptime(args.as_of, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != args.as_of:
                 raise ValueError
@@ -110,6 +136,10 @@ def main():
             report = read_input(args.report, texas_review.REPORT_LIMIT)
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
                             method=args.method or "optimal")
+        elif name == "site":
+            result = site_card.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
+                                         ids=args.facility_id, name=args.name, state=args.state,
+                                         as_of=args.as_of, threshold=int(args.threshold_st) if args.threshold_st else None)
         elif name in california_cases:
             result = california.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
                                           owners=name == "california-owners", as_of=args.as_of)
@@ -127,7 +157,7 @@ def main():
             result = diagnostics[name]()
         if name == "texas" and any("unavailable" in x for x in result["cohorts"]):
             raise TimeoutError("incomplete equal-cost search")
-        output = payload(name, result)
+        output = payload(name, result, point=args.point)
         if name == "texas":
             review(output.encode())
     except texas_source.ghgrp.Refusal as exc:
@@ -171,7 +201,7 @@ def main():
     if args.expected_sha256 is not None and args.expected_sha256 != digest:
         return mismatch(name, digest)
     print(output)
-    return 0
+    return 3 if args.point else 0
 
 
 if __name__ == "__main__":

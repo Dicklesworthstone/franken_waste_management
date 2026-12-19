@@ -65,7 +65,7 @@ def parse_activity(body):
         cells = activity_cells(line, i, len(fields))
         row = dict(zip(fields, cells, strict=True))
         if row["Activity Category"] == "Disposal":
-            records.append(activity({k: row[v] for k, v in {**TEXT, **NUMBERS}.items()}))
+            records.append(dict(activity({k: row[v] for k, v in {**TEXT, **NUMBERS}.items()}), row=i))
     return records, len(lines)-1
 
 
@@ -165,16 +165,25 @@ def cumulative(key, site, when):
     return observed, projection, sum(len(v)-1 for v in copies.values())
 
 
-def airspace_screen(remainder_t, cy):
-    """OPEN-TWIN-1 conditional consistency only, with the federal calculation held fixed."""
+def airspace_band(cy):
     if cy <= 0:
         raise ValueError("positive airspace required")
+    return Fraction(2, 5) * cy, Fraction(9, 10) * cy
+
+
+def airspace_screen(remainder_t, cy):
+    """OPEN-TWIN-1 conditional consistency only, with the federal calculation held fixed."""
     federal = remainder_t / source.TONNES_PER_ST
-    low, high = Fraction(2, 5) * cy, Fraction(9, 10) * cy
+    low, high = airspace_band(cy)
     position = "below" if federal < low else "above" if federal > high else "inside"
     return dict(position=position, state_st=[floor(low), ceil(high)],
                 federal_st=[floor(federal), ceil(federal)],
                 federal_minus_state_st=[floor(federal-high), ceil(federal-low)])
+
+
+def balance(key, site, when):
+    observed, projection, repeats = cumulative(key, site, when)
+    return observed, projection, repeats, Fraction(site["capacity_t"]) - observed - projection
 
 
 def compare_site(key, site, link):
@@ -184,9 +193,8 @@ def compare_site(key, site, link):
         raise ValueError(f"incomplete cubic-yard evidence at {key}")
     dates = sorted({measurement_date(a["rem_cap_date"]) for a in cy})
     when = dates[-1][1]
-    observed, projection, repeats = cumulative(key, site, when)
+    observed, projection, repeats, rem = balance(key, site, when)
     capacity = Fraction(site["capacity_t"])
-    rem = capacity - observed - projection
     state = sum(a["rem_cap"] for a in cy)
     maximum = sum(a["max_permit_cap"] for a in cy)
     if capacity <= 0 or state <= 0:
@@ -248,7 +256,7 @@ def reconstruct(sites, records, reference):
     check_join(sites, links, results, reference)
     rows = {k: result[0] for k, result in results.items()}
     cohort = {k: ratio for k, (row, _, ratio) in results.items() if not row["excluded_for"]}
-    return dict(sites=rows, matched=len(links), unmatched=unmatched, excluded=len(links)-len(cohort),
+    report = dict(sites=rows, matched=len(links), unmatched=unmatched, excluded=len(links)-len(cohort),
                 hh_facilities=len(links)+len(unmatched), swis_active_disposal_sites=group_count,
                 grades=Counter(row["grade"] for row in rows.values()),
                 registry_conflicts=Counter(row["grade"] for row in rows.values() if row["frs_conflict"]),
@@ -259,19 +267,37 @@ def reconstruct(sites, records, reference):
                                              for row in rows.values() if "conditional_airspace" in row),
                 screen_unavailable={k: r["screen_unavailable"] for k, r in rows.items()
                                     if "screen_unavailable" in r})
+    return report, links
+
+
+def replay(sites, archive, *, owners, as_of):
+    """One checked join supplies both the cohort reports and the individual site view."""
+    records, count, stamp = read_activity(archive)
+    joined = saved(JOINED, JOINED_SHA)
+    report, links = reconstruct(sites, records, joined)
+    roles = None
+    if owners:
+        import california_owners
+        reference = saved(JOINED.with_name("ca_owner_operator_check.csv"), california_owners.REFERENCE_SHA)
+        roles = california_owners.compare(archive, sites, report, joined, stamp, as_of, reference)
+    digests = {EPA.name: EPA_SHA, SWIS.name: SWIS_SHA, "activity_body": ACTIVITY_SHA,
+               DISPOSAL.name: DISPOSAL_SHA, JOINED.name: JOINED_SHA}
+    report["extrapolation"] = "last reported annual rate after last submitted year"
+    for result in (report, roles):
+        if result is not None:
+            result.setdefault("digest_sha256", {}).update(digests)
+            result.update(reporting_year=2023, swis_captured_at=stamp, swis_activity_rows=count,
+                          disposal_activities=len(records), swis_tier="T3", export_authorized=False,
+                          capacity_disclosure_claim=False, decision_grade=False)
+    return report, roles, links, records
 
 
 def challenge(path=EPA, swis=SWIS, *, owners=False, as_of=None):
     try:
         archive = verified(swis, SWIS_SHA, 2 << 20)
-        records, count, stamp = read_activity(archive)
         sites = read_sites(path, include_parents=owners)
-        joined = saved(JOINED, JOINED_SHA)
-        result = reconstruct(sites, records, joined)
-        if owners:
-            import california_owners
-            reference = saved(JOINED.with_name("ca_owner_operator_check.csv"), california_owners.REFERENCE_SHA)
-            result = california_owners.compare(archive, sites, result, joined, stamp, as_of, reference)
+        report, roles, _, _ = replay(sites, archive, owners=owners, as_of=as_of)
+        return roles if owners else report
     except Refusal as exc:
         # Do not echo a supplied path or filename in a captured refusal.
         if exc.code == 530:
@@ -285,11 +311,3 @@ def challenge(path=EPA, swis=SWIS, *, owners=False, as_of=None):
                       "Check local file permissions and restore the pinned releases.") from exc
     except (ValueError, KeyError, ArithmeticError, csv.Error) as exc:
         raise Refusal(531, 8, str(exc), "Check the first difference and restore the frozen releases.") from exc
-    if not owners:
-        result["extrapolation"] = "last reported annual rate after last submitted year"
-    digests = {EPA.name: EPA_SHA, SWIS.name: SWIS_SHA, "activity_body": ACTIVITY_SHA,
-               DISPOSAL.name: DISPOSAL_SHA, JOINED.name: JOINED_SHA}
-    result.setdefault("digest_sha256", {}).update(digests)
-    return dict(result, reporting_year=2023, swis_captured_at=stamp, swis_activity_rows=count,
-                disposal_activities=len(records), swis_tier="T3", export_authorized=False,
-                capacity_disclosure_claim=False, decision_grade=False)
