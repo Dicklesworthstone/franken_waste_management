@@ -124,16 +124,9 @@ fn a_planted_failing_step_prints_its_last_envelope_and_a_next_action_that_runs()
         l["envelope_digest"].as_str().unwrap(),
         "the printed envelope is the one the step's digest names"
     );
-    let logged: Vec<Value> = l["next_actions"].as_array().unwrap().clone();
-    let stated: Vec<Value> = env["next_actions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|n| json!({"kind": n["kind"], "argv": n["argv"]}))
-        .collect();
     assert_eq!(
-        logged, stated,
-        "the log carries the envelope's next actions"
+        l["next_actions"], env["next_actions"],
+        "the log carries every argument and the reason for each action"
     );
     // Each cmd next action is printed as a shell line, and the first one runs.
     let nexts: Vec<&str> = err

@@ -11,7 +11,7 @@ data, and let agents operate the company in a gym. The runtime uses
 > agent-readable TX/CA pilot and independently qualified milestone are still ahead.
 >
 > The repository holds the design plan (v1.2, about 10,450 lines), the
-> evidence it rests on, the full review record and a bead graph of 177 tasks. Implementation began on 2026-12-01:
+> evidence it rests on, the full review record and a bead graph of 207 tasks. Implementation began on 2026-12-01:
 > - **BD-000** (the day-1 web-archive capture of at-risk public data) is captured, verified and anchored with RFC 3161
 >   timestamps ([`evidence/bootstrap/BD-000/`](evidence/bootstrap/BD-000/)).
 > - The ask set for franken_accounting (**BD-152**) is filed as
@@ -294,10 +294,16 @@ bv --robot-triage        # graph-aware triage (never run bare `bv`; it opens a T
 br show <id> --json      # one bead: deliverable, closing evidence, governing decisions, tests, dependencies
 ```
 
-The graph has 177 task beads, 19 work-package epics and 6 milestone beads, with 554 blocking edges and no
+The graph has 207 task beads, 19 work-package epics and 6 milestone beads, with 811 blocking edges and no
 cycles. Each bead quotes the plan text it needs verbatim, so an engineer can work from the bead alone. Closure
 requires a `GateRecord` or known-answer run id that `fwaste-verify` checks offline (ADR-VER-05). Eligible bootstrap
 tasks can close provisionally on a hash-addressed bundle. All require independent reruns before M0 can close.
+
+The 30 tasks in §57.21 use 592 of the 880 integration hours in §56.1a. BD-037–039 and BD-043 own the
+25 missing pilot operations identified in the [reality check](planning/reviews/REALITY_CHECK_2026-12-18.md).
+BD-200–226 test work across components. Start at [BD-205](planning/beads_gen/desc/BD-205.md) for the clean
+M0 demonstration or [BD-226](planning/beads_gen/desc/BD-226.md) for the full service-to-books run.
+These are acceptance requirements. A task or test plan alone supplies no evidence of delivery.
 
 The plan governs and the beads are compiled from it, so change the plan, never a bead by hand:
 
