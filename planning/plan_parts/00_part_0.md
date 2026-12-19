@@ -392,7 +392,8 @@ Compiled from the ADR definitions in Parts I–IX. "§" is the defining section.
 
 ### 0.4 Implemented
 
-**Nothing in FrankenWaste is implemented.** This document is a plan. The artifacts that exist on 2026-11-30 are:
+**Baseline on 2026-11-30.** Implementation had yet to start. See the README for current progress.
+The following artifacts existed at the planning cutoff.
 - this plan;
 - `planning/PLAN_SPINE.md`;
 - the research memos R1–R3;
@@ -402,7 +403,7 @@ Compiled from the ADR definitions in Parts I–IX. "§" is the defining section.
 - the frozen TX/CA bench inputs behind C013–C025 and KA-WST-76/92;
 - the external deep review and the two fresh-eyes reviews in `planning/reviews/`.
 
-**The next steps, in order:**
+**The original implementation sequence**
 1. **Week 1 mirror (BD-000, BD-001, BD-002). This cannot wait for review.**
    - EPA states that the current LMOP information-collection approval expires on 2026-12-31, and the GHGRP
      Subpart HH rescission is pending.
@@ -470,3 +471,7 @@ gate defined, registered and closed by a bead, and prose lines of at most 118 co
       decision-journey metrics primary.
     - Ambition: Part IX adds journeys X01–X12 and extensions E37–E39, P25–P31 and A24–A25, each with a first
       slice, gate and beads; Appendix E.5 (source register) and Appendix L (disposition map).
+  - v1.2 implementation review (2026-12-18). §§57.7–57.20 specify the missing integration checks for
+    BD-001, 008, 014, 022–024, 027, 028, 031, 040, 041, 043, 046, 060, 064, 113 and 136.
+    `planning/reviews/REALITY_CHECK_2026-12-18.md` records the evidence at `1cee5e5`. Gate arithmetic,
+    kill triggers, OPEN defaults and known answers are unchanged.

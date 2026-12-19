@@ -66,8 +66,8 @@ cargo clippy --workspace --all-targets -j 1 -- -D warnings
 cargo test --workspace -j 1
 ```
 
-- `ingest/`, `mcp/` and `oracle/` are separate workspaces with their own `Cargo.lock` (ADR-SUB-02). Run the same
-  checks there with `--manifest-path`. They do not exist yet.
+- `ingest/` is a separate workspace with its own `Cargo.lock` (ADR-SUB-02). Run the same checks there with
+  `--manifest-path ingest/Cargo.toml`. Apply the same rule to `mcp/` and `oracle/` when they exist.
 - Commit `Cargo.lock` with the change that moved it.
 - Workspace lints forbid `unsafe` code.
 - `registries/scope.toml` is the crate and dependency allowlist for each milestone (GATE-SCOPE-01). A crate or
@@ -91,7 +91,7 @@ cargo test --workspace -j 1
 - **Exit codes** (§12): 0 ok, 2 usage, 3 refused by rule, 4 evidence insufficient, 5 missing input, 6 infeasible,
   7 not authorized, 8 verification failure, 9 outcome unknown.
 - **Closing a bead (ADR-VER-05).** A bead closes only with a `GateRecord` id or a KA run id from `fwaste-gaterun`,
-  checked by `fwaste-verify`. The tools it would need do not exist yet, so the bootstrap beads close on a
+  checked by `fwaste-verify`. Until BD-028 and BD-021 have both closed, eligible bootstrap beads close on a
   hash-addressed bundle in `evidence/bootstrap/BD-xxx/`. The bundle holds the command, the log, the source revision
   and `MANIFEST.sha256`; check it with `cd evidence/bootstrap/BD-xxx && shasum -a 256 -c MANIFEST.sha256`. When
   BD-028 and BD-021 land, `fwaste-gaterun` reruns each bundle from a clean checkout, and BD-022 reopens any that
@@ -130,7 +130,8 @@ br sync --flush-only                    # before committing .beads/
 | Path | What |
 |---|---|
 | `Cargo.toml`, `crates/` | The main workspace: `xtask` and the M0 crates `fwaste-wire`, `-core`, `-ledger`, `-runtime`, `-sealer`, `-verify` and `-cli` (the `fwaste` binary) |
-| `registries/` | Machine-checked registries: `scope.toml`, `refusals.toml` (generated from the plan) and `verbs.toml` (the CLI is generated from it); gates follow |
+| `ingest/` | The separate `fwaste-ingest` and `fwaste-mirror` workspace |
+| `registries/` | Scope, boundary, gate, KA, refusal and verb registries. The CLI grammar comes from `verbs.toml`. |
 | `tests/e2e/` | End-to-end scripts per gate |
 | `tools/week1_capture/` | The BD-000 day-1 public-data capture (`wget --warc`), its report and its anchoring |
 | `evidence/bootstrap/` | Bootstrap closure bundles (ADR-VER-05) |

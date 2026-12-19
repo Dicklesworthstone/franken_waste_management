@@ -1,17 +1,22 @@
 # FrankenWaste
 
-A bottom-up simulator of the whole waste enterprise, a national landfill and disposal-market digital twin built
-from free public data, and a gym in which AI agents run a waste company end to end. FrankenWaste is built on
-[asupersync](https://github.com/Dicklesworthstone/asupersync) and the franken suite. It keeps its books in
-[franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and adds waste materials to
-[FrankenSim](https://github.com/Dicklesworthstone/frankensim)'s materials database.
+FrankenWaste aims to simulate a waste company, build a national landfill and disposal-market twin from public
+data, and let agents operate the company in a gym. The runtime uses
+[asupersync](https://github.com/Dicklesworthstone/asupersync). Posting books through
+[franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and submitting waste materials to
+[FrankenSim](https://github.com/Dicklesworthstone/frankensim) are future milestones.
 
-> **Status: implementation started (M0).** The repository holds the design plan (v1.2, about 10,200 lines), the
+> **M0 is in progress.** The [December reality check](planning/reviews/REALITY_CHECK_2026-12-18.md) covers the
+> executable examples, failed checks and missing evidence. The ticket trace is a fixture. The commercial season,
+> agent-readable TX/CA pilot and independently qualified milestone are still ahead.
+>
+> The repository holds the design plan (v1.2, about 10,450 lines), the
 > evidence it rests on, the full review record and a bead graph of 177 tasks. Implementation began on 2026-12-01:
 > - **BD-000** (the day-1 web-archive capture of at-risk public data) is captured, verified and anchored with RFC 3161
 >   timestamps ([`evidence/bootstrap/BD-000/`](evidence/bootstrap/BD-000/)).
 > - The ask set for franken_accounting (**BD-152**) is filed as
 >   [franken_accounting#19](https://github.com/Dicklesworthstone/franken_accounting/issues/19).
+>   Its offline check still refuses the missing cross-reference on UA-FA-WM-03.
 > - The Rust workspace has `xtask check-allowlist` (**BD-010**), `xtask check-agents-md` (**BD-010a**),
 >   `fwaste-wire` (**BD-011**: the `FMT-ENV-1` envelope, false-only no-claim flags, exact decimal strings and the
 >   canonical JSON codec) and `fwaste-core` (**BD-012**: exact custody mass in micrograms over the admitted input
@@ -30,7 +35,7 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   - a monthly census that inclusion proofs cannot fake.
 >
 >   GATE-LEDGER-01's Rust and JavaScript legs pass, including a 10⁶-entry journal that replays bitwise. Its verifier
->   leg now passes through `fwaste-verify`. The MCP leg waits for BD-030, and `fwaste-gaterun` reruns the gate once
+>   leg now passes through `fwaste-verify`. The MCP leg waits for BD-036, and `fwaste-gaterun` reruns the gate once
 >   BD-028 closes.
 > - **BD-021** (`fwaste-verify`) is closed on its bootstrap bundle. `fwaste-verify bundle <dir>` checks a bundle offline without
 >   linking the ledger: the `MANIFEST.sha256`, hostile paths and links, the journal chain, CAS payloads, expiries
@@ -56,7 +61,9 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   table compiled into `fwaste-core`, equal to the plan. `fwaste-verify record` and `beads audit` hold every record
 >   to it, so a runner record that mislabels a gate's class, rung or milestone is refused (REF-536).
 >   `fwaste-verify gates --milestone M0 [--records <dir> --trust <file>]` lists a milestone's gates and, with
->   records, which exit gates have one that counts; `fwaste gate status` is the same view on the agent surface.
+>   records, which exit gates have one that counts. `fwaste gate status` is the same view on the agent surface.
+>   The view counts across checkouts and omits fallback decisions. Its `closable` field alone cannot authorize
+>   milestone closure.
 >   `fwaste-verify plan check [--plan <file>]` checks the plan offline: §51 equals the compiled register, every row
 >   that blocks a milestone is an `exit` gate due by it, and every gate, refusal code, KA row and bead the plan
 >   names is defined (exit 8 with FWASTE-REF-541 or 540, naming each finding). `fwaste-gaterun`
@@ -64,11 +71,11 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
 >   `fwaste-verify beads audit .beads/issues.jsonl [--records <dir> --trust <file>]` checks that every closed bead
->   cites evidence that counts. That evidence is either a runner's `GateRecord` for one of the gates the bead closes
+>   cites recognized evidence. That evidence is either a runner's `GateRecord` for one of the gates the bead closes
 >   on, verified against the trust file, or the bead's own bootstrap bundle, checked line by line against its
 >   manifest. A `pass_self_verified` record never counts. Any closure without such evidence is refused with
->   REF-537, which names each one and why. Every bead closed so far stands on its bootstrap bundle and awaits its
->   `GateRecord`.
+>   REF-537, which names each one and why. The audit stops at the first accepted record. Checking every required
+>   gate, arm and KA remains open. Every bead closed so far stands on its bootstrap bundle and awaits its `GateRecord`.
 > - **BD-023** (the e2e harness and log schema, GATE-VERIFY-03) is in progress. `python3 -I tests/e2e/harness.py step
 >   --gate … --bead … --step … [--expect N] [--timeout S] -- COMMAND…` runs one step in its own process group with a
 >   deadline and prints one ADR-VER-04 line. A step that fails prints its last envelope and each next action as a
@@ -80,7 +87,7 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   (REF-538). An executable fixture runs only at its row's active revision, so a stale one is refused even when its
 >   amounts match (REF-541). KA-WST-01, 02, 03 and 66 run from their fixtures against `fwaste-core`'s units, and
 >   KA-WST-60, 61, 61b, 61c and 62 through the E124 card (`cargo test -p xtask --test ka_register`). KA-63 to 65,
->   76 and 92 wait for the twin compiler and the bench data.
+>   76 and 92 still need executable register bindings to the ingest implementation.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
 >   `registries/ka.toml` must equal Appendix K.5's assignment (87 rows: 76 at M1, 11 at M2), and the test plants
 >   each kind of drift. `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
@@ -103,7 +110,8 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >
 >   The card refuses λ × ΔK as an opportunity cost (REF-124), a point answer inside the flip (REF-400) and λ per ton
 >   without a density (REF-170). The bundle replays byte for byte. A node implementation recomputes the card
->   independently (`bash tests/e2e/bd-027/run.sh`). The M1 airspace modules replace the fixture.
+>   independently (`bash tests/e2e/bd-027/run.sh`). The script can exit successfully with empty next actions
+>   that fail the runner's log schema. The M1 airspace modules replace the fixture.
 > - **BD-016** (forecast registry) is in progress. Forecasts are registered as ledger effects before they
 >   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later
@@ -131,8 +139,7 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   submits a ledger intent exactly once: through crashes, lost acknowledgements and unknown commit outcomes it
 >   reopens the writer and resubmits on the runtime's timer, and it never retries a refusal.
 >   `cargo xtask check-stack-use` reports ADR-SUB-03's six admission conditions; it does not admit asupersync
->   yet. No command reaches the runtime until the CLI (BD-030), and four conditions need recorded runs
->   (BD-028).
+>   yet. The CLI's doctor exercises the lab runtime. Qualification still needs recorded runs (BD-028).
 > - **BD-020** (sealer) is in progress. `fwaste-sealer` keeps an evaluator key in a store of mode 0700 and draws
 >   seed blocks when a request is committed: never chosen by the agent, never reused within a family, the same
 >   block on a retry. Each receipt carries a commitment to its seed, which the sealer re-derives and checks on
@@ -143,10 +150,11 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >   world's truth is sealed in the store under a digest and read back only under it.
 > - **BD-030** (CLI) is closed on its bootstrap bundle. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
->   later milestone is refused with FWASTE-REF-535. Eleven verbs run (`fwaste quote special` is under BD-084a
->   above):
+>   later milestone is refused with FWASTE-REF-535. The [dispatcher](crates/fwaste-cli/src/run.rs) lists 34 of
+>   59 M0 verbs as built. The following groups describe the implemented surface, including the special-waste
+>   quote above.
 >   - `fwaste robot-docs`, the index: the worlds (only `sim` runs here), the grammar, the verb groups and the
->     topics, each saying whether this build has it;
+>     topics, each saying whether this build has it. The tour, nouns and study topics are available too.
 >   - `fwaste robot-docs verb list`;
 >   - `fwaste robot-docs refusals`, which lists every refusal code and whether this build runs its next action;
 >   - `fwaste robot-docs schema [--verb <id>]`, the JSON Schema of `FMT-ENV-1` and of every verb's input, with an
@@ -160,11 +168,16 @@ from free public data, and a gym in which AI agents run a waste company end to e
 >     and hands the auditor `fwaste-verify bundle <dir>` (IW-10);
 >   - `fwaste forecast show <run>` and `fwaste forecast monitor <run> --monitor <file>`, reads of BD-016's registry
 >     at an `--as-known-at` cut: each forecast's record, witness, scored resolutions and whether it may back an
->     internal or public prospective claim, and a declared monitor's state. Registering and resolving wait for
->     mandates (BD-033).
+>     internal or public prospective claim, and a declared monitor's state.
+>   - The other handlers cover bare triage, doctor, gate status, effect status, replay diff, five claim
+>     operations, forecast registration, scoring and leaderboard, and seven W0 material operations.
+>     Local W0 digest equality is separate from parity with the pinned upstream tool.
 >
 >   A test parses every `fwaste …` command in the plan, docs, refusal next actions and e2e scripts against the
 >   registry, so a synonym fails it.
+> - The separate [ingest workspace](ingest/Cargo.toml) contains the mirror, rights and dialect checks, twin
+>   compiler and field connectors. Its test cohorts exercise algorithms. The original mirrored-byte benchmarks
+>   and the pilot card read through the agent CLI still need proof.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
 >   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, and placement comparisons that count
 >   each native observation once across all declared sources. Fixed-charge billing screens both discrepancy
@@ -238,6 +251,8 @@ prerequisites.
 ```
 AGENTS.md                                            rules and commands for implementation agents
 Cargo.toml, crates/                                  the main Rust workspace: xtask, fwaste-wire, fwaste-core, fwaste-ledger, fwaste-runtime, fwaste-sealer, fwaste-verify, fwaste-cli
+ingest/                                              isolated fwaste-ingest and fwaste-mirror workspace
+wastedb/                                             local W0 packs and extension sidecar
 registries/scope.toml                                crate and dependency allowlist per milestone (GATE-SCOPE-01)
 registries/refusals.toml                             every refusal code, exit and typed next action (generated; BD-014)
 registries/verbs.toml                                every verb, its words, args, flags and milestone; the CLI is generated from it (BD-030)
@@ -279,9 +294,10 @@ bv --robot-triage        # graph-aware triage (never run bare `bv`; it opens a T
 br show <id> --json      # one bead: deliverable, closing evidence, governing decisions, tests, dependencies
 ```
 
-The graph has 177 task beads, 19 work-package epics and 6 milestone beads, with 545 blocking edges and no
-cycles. Each bead quotes the plan text it needs verbatim, so an engineer can work from the bead alone. A bead closes
-only with a `GateRecord` or known-answer run id that `fwaste-verify` checks offline (ADR-VER-05).
+The graph has 177 task beads, 19 work-package epics and 6 milestone beads, with 554 blocking edges and no
+cycles. Each bead quotes the plan text it needs verbatim, so an engineer can work from the bead alone. Closure
+requires a `GateRecord` or known-answer run id that `fwaste-verify` checks offline (ADR-VER-05). Eligible bootstrap
+tasks can close provisionally on a hash-addressed bundle. All require independent reruns before M0 can close.
 
 The plan governs and the beads are compiled from it, so change the plan, never a bead by hand:
 

@@ -265,22 +265,23 @@ The user constraint stands for implementation as for planning: no swarms of doze
 ### 57.1 Conventions
 
 - Columns: `| Bead | Title | Depends on | Done when |`.
-- "Done when" names a gate, a KA or a refusal test that `fwaste-gaterun` can run and `fwaste-verify` can check.
-  Nothing else closes a bead.
-- The table is a DAG. `xtask check-beads` verifies acyclicity and that every bead has a consumer or a gate before the
-  table is converted to `br` issues.
+- "Done when" specifies the checks for closure. Include the registered command for a dated, signed record
+  where ADR-VER-05 calls for one. Keep the bootstrap exception and its rerun obligation explicit.
+- The table is a DAG. The planned `xtask check-beads` must verify acyclicity and that every bead has a
+  consumer or a gate. The current generation and graph checks are listed in the README.
 - Conversion to `br` copies each row with its section text, so a bead stands alone without this document. That
   conversion is the first post-plan step (§0.4).
 - Idea-wizard items IW-01..15 appear as beads tagged `(IW-nn)`. Beads added in v1.2 from the external deep review
   are tagged `(v1.2 <review id>)`.
-- After v1.2 the table is generated from `registries/beads.toml` by the registry compiler (§60.3).
+- The current compiler reads this table from the plan. Generating it from `registries/beads.toml` is
+  planned under §60.3.
 
 ### 57.2 Week 1 and M0
 
 | Bead | Title | Depends on | Done when |
 |---|---|---|---|
 | BD-000 | Day-1 `wget --warc` of the enumerated list (HH/TT tables with row counts, LMOP + history, EIP RY2024, EFOM, RIMOM, SWIS, ECHO); SHA-256 manifest anchored externally (signed tag or RFC 3161) | — | GATE-DATA-01: manifest complete, timestamps ≤ 2026-12-31 |
-| BD-001 | Mirror binary: CAS snapshot writer (URL, headers, SHA-256, tier, parser, `valid_from`/`known_from`) | BD-000 | BD-000 WARCs import into the CAS; one source re-reads byte-identically |
+| BD-001 | Mirror binary: CAS snapshot writer (URL, headers, SHA-256, tier, parser, `valid_from`/`known_from`) | BD-000 | BD-000 WARCs import into the CAS; one source re-reads byte-identically (§57.7) |
 | BD-002 | Federal at-risk mirror run: GHGRP HH/TT 2010–2023, `pub_dim_facility`, LMOP + history, ECHO, SWIS weekly | BD-001 | Mirror run lands in the CAS and repeats weekly; the BD-000 manifest remains the GATE-DATA-01 record |
 | BD-003 | `DatasetRights` per release and use + rights lint over every store (v1.2 A17) | BD-001 | REF-250 and REF-252 refusal tests pass; GATE-TWIN-09 rights (M0 arm) |
 | BD-004 | Endpoint and semantic sentinels; typed fetch status; quarantine (IW-15; v1.2 A18) | BD-001 | Planted schema drift quarantined with REF-254; a transport failure is never read as absence (REF-256) |
@@ -288,39 +289,39 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-006 | Restore drill and payload expiry (v1.2 R10/A15) | BD-001, BD-004 | GATE-DATA-05 (M0) |
 | BD-006b | Semantic drift fixtures (v1.2 A18; split from BD-006 in bead review) | BD-001, BD-004 | GATE-DATA-04 (M1) |
 | BD-007 | Review bundle: claim ledger, hashes, acquisition instructions, parser versions, join records, commands, expected outputs, correction history (v1.2 R01) | BD-024, BD-043 | GATE-REPRO-01 (M1) |
-| BD-008 | Registry compiler: `registries/*.toml`, generated tables, `fwaste-verify plan check` (v1.2 R03) | BD-010, BD-021 | GATE-REG-01 |
+| BD-008 | Registry compiler: `registries/*.toml`, generated tables, `fwaste-verify plan check` (v1.2 R03) | BD-010, BD-021 | GATE-REG-01 including coverage of closure evidence (§57.8) |
 | BD-009 | Dependency qualification matrix in `franken-stack.lock`; `forbid(unsafe_code)` and native-boundary inventory; dsr job registration (v1.2 A21/A23) | BD-010, BD-017 | GATE-SUB-QUAL-01, GATE-SUB-SAFE-01 |
 | BD-010 | `xtask` allowlists by milestone (crates, verbs, dependencies) | — | GATE-SCOPE-01 check runs on the dsr-registered runner |
 | BD-010a | Project `AGENTS.md` and `README.md` for implementation agents: build, fmt, clippy and test commands; `br`/`bv` workflow; e2e log schema; process-signal rule (added in bead polishing) | BD-010 | `xtask check-agents-md`: every command the files name runs green on a clean checkout |
 | BD-011 | `fwaste-wire`: `FMT-ENV-1` envelope; decimal-string exact values; `NoClaimFlags` with a hand-written `false` serializer (v1.2 A02/A03) | BD-010 | Compile-fail test for setting a flag true; golden `false` literals; `true`/`null` rejected |
 | BD-012 | `fwaste-core`: ids, `Qty` bases, `CustodyMass` µg with input-resolution quanta, `WasteTime`, `Money(i128)`, `PvMoney`, `ObjectiveConvention` (v1.2 A01/E01) | BD-011 | GATE-CORE-01 |
 | BD-013 | Claim model: evidence classes, orthogonal knowledge status, set semantics and fusion rules, observation lineage, verification level (v1.2 A04–A06, R01) | BD-012 | GATE-CLAIM-01 |
-| BD-014 | Refusal registry, exit codes, wording guards 490–497 | BD-012 | GATE-CORE-02, GATE-CORE-03 |
+| BD-014 | Refusal registry, exit codes, wording guards 490–497 | BD-012, BD-030 | GATE-CORE-02, GATE-CORE-03 including executable recovery (§57.9) |
 | BD-015 | `fwaste-ledger`: CAS, journal, occurrence and payload identity, crash protocol, census, semantic manifests, retention (v1.2 A09–A13, A15) | BD-012 | GATE-LEDGER-01 |
 | BD-016 | Forecast registry (register before resolve) + time witness | BD-015 | Planted late registration refused; OPEN-FCST-1 default in force |
 | BD-017 | `fwaste-runtime`: sole asupersync owner; subprocess supervision; `xtask check-stack-use` | BD-015 | GATE-SUB-ADMIT-01, GATE-SUB-STABLE-01 |
 | BD-018 | Bitemporal as-known-at reads across stores | BD-015, BD-001 | GATE-DATA-02 harness passes on the M0 fixture |
 | BD-020 | `fwaste-sealer`: own package, binary and OS user; seeds, truth, mark tables | BD-015 | GATE-SEAL-01 |
 | BD-021 | `fwaste-verify` (std-only, offline): receipts, proofs, runner attestations, `GateRecord` checks (v1.2 A14) | BD-015 | GATE-VERIFY-01 (verifier arm) |
-| BD-028 | `fwaste-gaterun`: registered commands only, clean checkouts, authenticated `GateRecord`s, KA runner, e2e and monitors; registered in dsr (v1.2 A14) | BD-021, BD-010 | GATE-VERIFY-01 (runner arm) |
+| BD-028 | `fwaste-gaterun`: registered commands only, clean checkouts, authenticated `GateRecord`s, KA runner, e2e and monitors; registered in dsr (v1.2 A14) | BD-021, BD-010 | GATE-VERIFY-01 (runner arm) including checkout and input binding (§57.10) |
 | BD-029 | Conformance packs: units, claims, bitemporal, completeness, authority, admission, idempotence, uncertainty loss (v1.2 A25) | BD-012, BD-015, BD-018, BD-028 | GATE-CONF-01 (M1.5) |
-| BD-022 | Bead-closure audit; `PassSelfVerified` handling | BD-021, BD-014 | GATE-VERIFY-02 |
-| BD-023 | e2e harness and log schema (`tests/e2e/`) | BD-028, BD-030 | GATE-VERIFY-03 |
-| BD-024 | KA register (Appendix K) as executable fixtures with revisions | BD-028 | KA-01/02/03, 60–66, 76 and 92 run; REF-538 test |
+| BD-022 | Bead-closure audit; `PassSelfVerified` handling | BD-021, BD-014 | GATE-VERIFY-02 including complete sets of records and fallback decisions (§57.11) |
+| BD-023 | e2e harness and log schema (`tests/e2e/`) | BD-028, BD-030 | GATE-VERIFY-03 including the real trace log (§57.16) |
+| BD-024 | KA register (Appendix K) as executable fixtures with revisions | BD-028 | KA-01/02/03, 60–66, 76 and 92 run; REF-538 test (§57.12) |
 | BD-025 | KA-to-module matrix + ticket-to-verifier trace | BD-024, BD-027 | GATE-SCOPE-02 |
-| BD-027 | Thin trace fixture: ticket → airspace debit → λ diagnostic → E124 card → receipt (replaced by M1 modules) | BD-012, BD-015, BD-021 | Trace replays and `fwaste-verify` re-checks its receipt |
+| BD-027 | Thin trace fixture: ticket → airspace debit → λ diagnostic → E124 card → receipt (replaced by M1 modules) | BD-012, BD-015, BD-021 | Trace replays and `fwaste-verify` re-checks its receipt and step log (§57.16) |
 | BD-084a | E124 card in closed form (KA-60..62, rev 2 set), λ marked uncertified, profile as an input file | BD-013, BD-027, BD-030, BD-024 | GATE-DECIDE-01 closed form (M0 arm) |
 | BD-026 | Wedge chooser record: three architectures scored on four reference decisions; superseded verdict recorded (v1.2 R05) | BD-025 | GATE-WEDGE-01 decision recorded at M0 + 6 wk |
 | BD-030 | `registries/verbs.toml` → generated CLI, schemas, `robot-docs` | BD-011, BD-012 | GATE-SURF-01 schema and parse arms |
-| BD-031 | Bare `fwaste` triage + `fwaste doctor` | BD-030, BD-024 | GATE-SURF-01 triage and refusal-KA arms (triage ≤ 1 s on the M0 fixture) |
+| BD-031 | Bare `fwaste` triage + `fwaste doctor` | BD-030, BD-024 | GATE-SURF-01 triage and refusal-KA arms (triage ≤ 1 s on the M0 fixture) and dispatch census (§57.13) |
 | BD-032 | `robot-docs`: tour, nouns, units, refusals, study | BD-030 | Every noun in §44.4 documented with units and verbs |
 | BD-033 | Authz: action classes, worlds, mandates | BD-030, BD-015 | GATE-AUTH-01 |
-| BD-040 | Identity spine: Site/Unit/RegRecord/LegalEntity/Event/Node; grades A/B/C/U | BD-002, BD-005, BD-012, BD-013 | GATE-TWIN-02 |
+| BD-040 | Identity spine: Site/Unit/RegRecord/LegalEntity/Event/Node; grades A/B/C/U | BD-002, BD-003, BD-005, BD-012, BD-013 | GATE-TWIN-02 on the mirrored cohort (§57.14) |
 | BD-040b | Identity relations, geometry claims and candidate-independent identity evidence (v1.2 A16) | BD-040, BD-003 | GATE-TWIN-09 (M1) |
-| BD-041 | Cumulative W(t) = hist ∪ annual with duplicate quarantine | BD-040, BD-014 | GATE-TWIN-07; KA-63 |
+| BD-041 | Cumulative W(t) = hist ∪ annual with duplicate quarantine | BD-040, BD-014 | GATE-TWIN-07; KA-63 and site residuals (§57.15) |
 | BD-042 | QuantitySet compiler: members, intersections, contradictions, envelope staleness | BD-041 | KA-64/64b/64c/65 exact |
-| BD-043 | TX (AS-187) and CA (SWIS, RDRS) adapters; MVC-0 cards | BD-042, BD-005 | KA-92 and KA-76 reproduce |
-| BD-046 | Owner alias table with dated edges | BD-040 | C024 share reproduced on CA A/B sites |
+| BD-043 | TX (AS-187) and CA (SWIS, RDRS) adapters; MVC-0 cards | BD-042, BD-005, BD-018, BD-030, BD-046 | KA-92 and KA-76 reproduce and an agent can read both cards (§57.17) |
+| BD-046 | Owner alias table with dated edges | BD-040 | C024 share reproduced on CA A/B sites with traceable edges (§57.14) |
 | BD-050 | `wastedb` W0 packs (composition, bulk densities, paper/OCC, ferrous, PPI links) + sidecar | BD-012 | W0 packs build digest-equal twice; 6/6 negatives; sidecar ≤ 40% |
 | BD-051 | FrankenSim pin + `matdb-pack` parity on the verification runner | BD-050, BD-055 | GATE-MAT-01 (M1) incl. bundle mutations; GATE-FSIM-DRIFT-W first pass; OPEN-MAT-2 closed, or its fail-closed default (no parity claims) recorded |
 | BD-052 | W1 packs: LFG authority sets, species, FOD | BD-050, BD-080 | GATE-LFG-01 |
@@ -335,8 +336,8 @@ The user constraint stands for implementation as for planning: no swarms of doze
   - GATE-CORE-02's "every registered verb has ≥ 1 refusal KA";
   - GATE-CORE-03's golden `false` literals through the CLI.
 
-  With the CLI blocked on that closure, neither bead could close. BD-030 is therefore a closing prerequisite of
-  BD-014 outside the blocking graph. An edge back would form a cycle through the WP-01 epic.
+  The blocking graph now records BD-030 as a prerequisite of BD-014. BD-030 depends only on BD-011 and
+  BD-012. Keep the reverse dependency out of the graph so the CLI can be built before testing recovery.
 
 ### 57.3 M1
 
@@ -346,11 +347,11 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-045 | Forecast tape: top-100 sets registered with an external timestamp | BD-043, BD-016, BD-140a | GATE-TWIN-03 registration (M1.5), timestamped before the first TX or MI release after M0 |
 | BD-045b | Forecast tape: registered top-100 sets scored (split from BD-045 in bead review) | BD-045 | GATE-TWIN-03 scoring (M2), under its own record |
 | BD-047 | F3 test: predeclared markets, holdout state, regional ranking | BD-043, BD-120, BD-140a | GATE-TWIN-01 |
-| BD-060 | Parcels, custody movements, scale tickets, placements | BD-012, BD-015 | GATE-STREAM-01 on the M1 types |
+| BD-060 | Parcels, custody movements, scale tickets, placements | BD-012, BD-015 | GATE-STREAM-01 on the M1 types including per-day and per-year checks (§57.20) |
 | BD-061 | TransformationAccount: wet and carbon budgets | BD-060, BD-050, BD-024 | GATE-STREAM-03 |
 | BD-062 | Truth composition vectors and DOC | BD-061 | GATE-STREAM-02 |
 | BD-063 | Special-waste profiles and acceptance refusals | BD-060 | Acceptance refusals tested; `waste_acceptance_determination` stays false |
-| BD-064 | Ticket-month quickstart (IW-04) | BD-060, BD-024 | GATE-STREAM-04 |
+| BD-064 | Ticket-month quickstart (IW-04) | BD-060, BD-024 | GATE-STREAM-04 through the ticket reader (§57.20) |
 | BD-070 | Accounts, service agreements, executable clauses (IW-08) | BD-060, BD-024 | KA-35; GATE-CUST-02 |
 | BD-071 | Revenue-assurance funnel + lift ledger (IW-01) | BD-070, BD-024, BD-014 | GATE-CUST-01, GATE-CUST-03 |
 | BD-072 | Containers and service design | BD-070 | KA-24 exact |
@@ -388,7 +389,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-109 | Flight school levels 1–6 (IW-03) | BD-104, BD-032, BD-075, BD-084, BD-090 | The reference policy passes each level and BL-6 fails it, with KA anchors |
 | BD-110 | Policy diff (IW-07) | BD-103 | INV-GYM-3: decomposition sums exactly |
 | BD-111 | Misspecification families sealed; attribute tapes stubbed (IW-11) | BD-101 | Families sealed; GATE-GYM-05 uses them |
-| BD-113 | Journey J1 end to end | BD-071, BD-077, BD-083, BD-103, BD-110 | `tests/e2e/j1` passes; the KILL-WEDGE-SPLIT monitor reads 0 µg |
+| BD-113 | Journey J1 end to end | BD-034, BD-071, BD-074, BD-076, BD-077, BD-083, BD-103, BD-106, BD-110 | `tests/e2e/j1` passes; the KILL-WEDGE-SPLIT monitor reads 0 µg (§57.18) |
 | BD-155 | Kill capability map: planted triggers, dependency-graph withdrawal, positive tasks (v1.2 R09) | BD-013, BD-113, BD-047, BD-026, BD-084, BD-118 | GATE-KILL-01 (M1.5) |
 | BD-114 | M1 KA-matrix run | BD-024, BD-113 | GATE-SCOPE-03 |
 | BD-019 | Forecaster frozen before the world draw; ≥ 20 world-quarters | BD-016, BD-101 | GATE-FCST-01 (M1.5) |
@@ -405,7 +406,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-123 | Baselines `B-LDC`/`B-CUR` and conditional limit prices | BD-120, BD-024 | GATE-MKT-04 |
 | BD-124 | Internal transfer price invariance | BD-123 | GATE-MKT-03 |
 | BD-135 | Read-only connectors: export drops; call-graph lint | BD-033 | GATE-FIELD-01 |
-| BD-136 | `JoinReport` and decision-specific data contract from the consented sample (v1.2 R06) | BD-136a, BD-135, BD-064 | GATE-FIELD-02 M1 checkpoint; with no consented sample by M1, closes on the recorded KILL-WEDGE-DATA disposition |
+| BD-136 | `JoinReport` and decision-specific data contract from the consented sample (v1.2 R06) | BD-136a, BD-135, BD-064 | GATE-FIELD-02 M1 checkpoint; with no consented sample by M1, closes on the recorded KILL-WEDGE-DATA disposition (§57.19) |
 | BD-146 | Analog-world generator (IW-13) | BD-043, BD-101 | GATE-TWIN-08 |
 | BD-149 | World latents, nonanticipative `DecisionRule`, keyed `StreamKey` RNG, `ScenarioField` (v1.2 E11/E34/P30) | BD-100, BD-111 | GATE-WORLD-01 (M1) |
 | BD-150 | Local accounting fold, covenant definitions, workpapers | BD-103 | Fold CPU < 10% of gym; KAT-W1 exact locally |
@@ -486,3 +487,186 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-186 | X06 constituent and liability propagation | BD-185 | GATE-CONTAM-01 (M4) |
 | BD-187 | P28 whole-enterprise transformation network | BD-182, BD-185, BD-171 | GATE-NET-01 (M4) |
 | BD-188 | E39 circular-materials and public-value frontier | BD-178, BD-187, BD-170 | GATE-PVF-01 (M4) |
+
+### 57.7 Prove the archive import
+
+BD-001 supplies BD-002 with a reproducible source. On a machine authorized to hold the capture, run the mirror
+against the anchored BD-000 inventory offline. Reconcile every response with its source, release, status,
+rights tier, parser, digest and two times. Keep restricted evidence isolated. Reopen the store and compare an
+admitted payload byte for byte. Repeat the import and require identical identities and no double counting.
+Plant truncation, a missing response and a changed digest separately. Require explicit failures with the source
+and recovery action, never zero rows. Log inventories, counts and digests under ADR-VER-04 without raw data.
+The small WARC used by the unit tests cannot stand in for this run.
+
+### 57.8 Compile the evidence each task needs
+
+BD-008 supplies BD-022 and BD-028 with the same machine-readable requirements. Compile each task and milestone
+into its required checks from the registry, including gate arms, full KA ids and active revisions, signed owner
+records, registered command ids and any authorized alternatives. Expand ranges and lettered rows explicitly.
+Keep conjunctions distinct from alternatives. A check on a command with no named gate must have a registered
+route to a record. A bootstrap exception expires under ADR-VER-05. Never infer scope from the first line of prose.
+Check all §57 rows in both directions. Plant a missing command, unknown revision, ambiguous arm and an impossible
+deadline (including a closure forbidden by the scope allowlist). Require a named diagnostic for each. Compile
+twice and diff the result, then run the real plan checker on a clean checkout with ADR-VER-04 logs. The compiler
+can be developed against the requirements before the runner and auditor are ready to issue final evidence.
+BD-022 must be able to use this definition before BD-008 closes. Reject a cycle that would require the
+compiler's own final audit as an input to generating the definition.
+
+### 57.9 Execute the recovery a user receives
+
+BD-014 uses the BD-030 dispatcher. For each code, cause the refusal and inspect the emitted action, including
+arguments bound from the evidence. Run command actions in isolated fixtures and require exit 0 or 4. A later
+verb, unresolved argument, syntax-only example, unrelated help page or loop to the same error cannot count as
+recovery. Check that the result helps resolve the original condition. Preserve human review where a decision
+requires a person. At 248 codes the 25% ceiling permits 62 human actions. Fail the gate on either excess share
+or a broken command even when registry generation passes. Exercise all verbs with a refusal KA. Report the
+denominators, actual exits and failed transitions under ADR-VER-04.
+
+For the false-only wire checks, test every flag as true and null as well as the positive eight-false case.
+§12.5 and §13.5 require MCP while §44 and the scope allowlist admit that closure at M2. Escalate the conflict
+under §0.5 before claiming M0. Keep the unresolved legs visible. Neither a JavaScript round trip nor a fixture
+without the actual projection satisfies them.
+
+### 57.10 Bind a runner result to the candidate
+
+BD-028 registers production jobs with dsr under an independently controlled account. The author must be unable
+to read its key or change its command set. Reproduce the admitted toolchain, lockfiles for each closure used,
+checkout and declared inputs. Verify both log and result against that externally selected candidate. Include
+the input identities of off-repository captures through verified manifests. Never put the captures into a build
+sync. A rerun of BD-000 verifies retained bytes offline.
+
+Execute the bootstrap commands on a clean checkout and reconcile their records against the census of bootstrap
+closures. Test an omitted record, a different checkout, wrong command kind, changed input and expired runner.
+Each fails independently. Log the command id, checkout, input and log digests, run id, exit and verifier outcome
+under ADR-VER-04. Keep local test keys out of the trust file used for promotion.
+
+### 57.11 Require complete evidence in the audit and milestone view
+
+BD-022 consumes BD-008's requirements and BD-028's verified records. Given a candidate selected by the caller,
+require every mandatory check for the right task, gate arm, command and revision. Preserve historical results
+separately. Do not join results from different checkouts into a milestone. Test BD-009 with just one of its
+two gates, BD-084 with only the earlier closed-form arm, BD-024 with one missing KA and BD-152 with a missing
+owner signature. All must fail. Reorder complete evidence and require the same answer. Test a stale bootstrap
+bundle after rerun, a self-verified pass and an empty epic. Name the missing or mismatched checks in each case.
+
+Run the verifier and agent status view on the same inputs. A milestone with zero exit rows still needs its
+§55 decisions. Exercise M4 with an empty directory, verified posting, and a documented bridge failure with
+signed workpapers. Only the last two can satisfy the books decision. Keep withdrawals separate from passes,
+honour cap-specific triggers, retain due OPEN dispositions, and never require a post-exit review for exit.
+Log the candidate, required and matched counts, missing checks, fallback and next actions under ADR-VER-04.
+
+### 57.12 Run the twin known answers from the register
+
+BD-024 retains the unit and E124 runs and binds the remaining smoke cases to the real ingest implementation
+across the workspace boundary. Include 63, 64, 64b, 64c, 65, 76 and 92. Use their frozen inputs, expected
+values and active revisions. Exercise duplicates, contradictions, correlated members, missing density and stale
+evidence where applicable. Check exact values before display rounding. A separate passing Rust test does not
+prove selection from the register. Run the registered cases singly and as a matrix. Reconcile requested,
+selected, executed and verified ids. Reject a stale revision with matching amounts, a missing case and an
+edited lock entry. Log revision, input digest, expected and actual result and refusal per case under ADR-VER-04.
+The test inputs may be prepared in parallel with the adapters. Do not make the registry depend on the final
+pilot's promotion.
+
+### 57.13 Check the difference between registration and execution
+
+BD-031 enumerates the generated grammar, dispatch and documented examples on a clean checkout. Report counts
+by milestone for registered, implemented, successfully exercised and refused calls. Classify every discrepancy
+with its owning task. A successful schema lookup or a usage error cannot prove the verb works. Run bare triage
+against the M0 fixture within one second and execute every suggested action from a fresh working directory.
+Repeat with explicit data roots and a missing or invalid root. Distinguish configuration checks from actual
+reachability. Include the BD-032 tour, doctor and the BD-043 card read in the M0 integration run. Plant a stale
+example, a missing handler and a broken data path. Log argv, duration, exit, envelope digest and recovery action
+under ADR-VER-04. Preserve the current gate arithmetic for all registered verbs.
+
+### 57.14 Reconstruct identity and ownership on evidence
+
+BD-040 decodes the admitted HH and LMOP releases through the real adapters after BD-003 checks rights.
+Bind the vintages, row counts, duplicate handling and parser versions. Recompute the 1,120/1,125 Grade A
+match on those bytes. Account individually for unmatched and ambiguous ids. This measures reproduction of the
+crosswalk, never independent truth. Plant a duplicate, permute rows and change a candidate's geometry. Require
+quarantine or stable results as appropriate. Keep the generated cohort as a separate algorithm test.
+
+BD-046 starts from the dated CA A/B population. Reconcile the 41 raw agreements with the corrected 46/57
+identifications using evidence for each additional brand or legal-entity edge. Keep owners and operators
+distinct. Move an acquisition across the knowledge cut and require the earlier report to stay unchanged.
+Both runs log input digests, cohort definition, exclusions by reason, numerator, denominator, unresolved ids
+and replay comparison under ADR-VER-04.
+
+### 57.15 Preserve the tails of the Texas benchmark
+
+BD-041 rebuilds the 54 open A/B joins without shared permits from the frozen releases. Recompute each remaining
+mass in short tons from the capacity and nonduplicated history and annual series, then divide by the matched
+state measure. Preserve the two negative residuals as contradictions. Reproduce the history-only diagnostic,
+the union median and quartiles at the specified precision. Refuse history-only decision use. Report the
+distribution of site errors and the near-full stratum separately. Do not fit a distribution to the median.
+Plant a month or year overlap, a conflicting repeated total and a swapped permit that leaves the median intact.
+Verify row identities, exclusions and source-to-site residuals against the retained join. Permutation must
+preserve the result. Log both input digests, cut, cohort counts, discrepancies and typed outcomes under
+ADR-VER-04. The retained CSV is a comparison target, never a replacement for rebuilding the join.
+
+### 57.16 Check the trace as the runner sees it
+
+BD-027 preserves the complete typed action from the raised refusal when logging the trace. A human action
+must retain its reason even with an empty argv. A command must bind the actual finite change or other required
+argument. Preserve the refusal code, step exit, envelope digest and replay comparison. BD-023 feeds the whole
+script output, including the independent card calculation, to the same step validator used by the runner.
+Require the expected distinct steps under one run id. Test an empty string, an unresolved argument, a missing
+step replaced by a duplicate, a stale id and a lost nested action. The script must fail on each malformed log
+even if the test process succeeds. Run the positive and negative cases through the harness with ADR-VER-04
+logs. Recheck receipt verification and byte replay without changing the golden card. BD-023 can test the
+existing trace output before BD-027 closes. Do not make the harness wait for a closure that requires it.
+
+### 57.17 Deliver the pilot to an agent
+
+BD-043 takes the BD-042 sets and BD-046 ownership at a BD-018 cut and serves them through BD-030's registered
+surface. Keep ingest in its own closure. Export a versioned, rights-checked artifact with input digests and read
+it from the CLI without linking the ingest crates. Starting in a clean directory, retrieve one real Texas and
+one California site through `fwaste site show <id> --set`, then inspect the members with
+`fwaste set show <id> --members`. Trace each amount back to the source release, unit, envelope date and
+evidence class. Show contradictions and the owner as known then. Require identical results offline.
+Plant a missing member, a forbidden use, a stale envelope and a later correction. A point request on a set must
+preserve the set and the refusal. The earlier cut must never change. Log input, export and result digests, cut,
+refusals and next actions under ADR-VER-04. The regional ranking and its holdout remain separate M1 work.
+
+### 57.18 Replace the ticket fixture in the Commercial season
+
+BD-113 joins pricing, assurance, route, airspace, scoring and policy through the actual agent commands.
+Run the lever screen (BD-034), price relative to the baseline, scan for leakage and require the route witness
+to respect kernel timing (BD-074) and driver hours (BD-076). Carry the service decision through the route-day,
+scale ticket, disposal cell, remaining capacity, continuation and independently replayed receipt. Link distinct
+effects by lineage and keep each occurrence stable on retry. Require zero mass residual, no second
+charge after a lost acknowledgement and no double counting of imputed scarcity in consolidated value. Compare
+against an unchanged policy on the same shocks. Switch the binding constraint and require a recomputed marginal
+value. A local gain that violates service or leaves a liability must not win. Hold an underpowered comparison
+indeterminate using BD-106's paired comparison. Log occurrence, policy and permitted evidence digests,
+residuals and checks under ADR-VER-04.
+Keep held-out truth and seed material sealed. Retire the fixture as journey evidence once this path runs.
+
+### 57.19 Reconcile the field preflight with the supported result
+
+BD-136 compares the owner preflight and the Rust read-only path on the same authorized population, cut and
+supported semantics. First use synthetic corrections, shared loads, credits, disputes, out-of-window postings
+and unmatched rows. Reconcile native controls, distinct observations, join multiplicities and interval bounds.
+Require explicit unsupported fields where the tools differ. Repeat under current authorization and reject
+withdrawn consent, tenant mismatch and changed source or evaluator. Keep the authorized real run separate.
+Store sensitive evidence only in the permitted compartment. Public logs carry no operator data. Retain
+ADR-VER-04 step records and the signed decision privately. An accurate replay alone cannot establish consent,
+financial lift or a billing determination. If no sample arrives, record the actual missed date and the M1
+fallback without claiming a field result. BD-136a supplies the signed outcome of each dated checkpoint,
+including a recorded miss. A miss cannot supply the consent needed for the positive path. It must still
+allow BD-136 to record the no-sample decision at M1 and BD-138 to continue on synthetic data.
+
+### 57.20 Check custody by support and the ticket month through its reader
+
+BD-060 exercises the stream implementation directly. Reconcile a million seeded pound and kilogram tickets
+with an independent integer sum for every day and cohort year. Require zero micrograms of residual at both
+boundaries. Test a leap day, a year transition, invalid day, overflow and a replayed occurrence. Swap equal
+and opposite amounts across days so the grand total stays unchanged. A comparison of daily results must catch
+the move. A digest of grand totals alone proves no allocation. Permuting input order must preserve every bucket.
+Run this test against the M1 types after the move out of core.
+
+BD-064 sends the 200-ticket fixture through CSV parsing and the actual quickstart. Recover all three planted
+contrasts and the negative-residual day. Test reordered rows, duplicate ids, an ambiguous mass unit, missing
+density and a correction after the cut. Check that a contrast never becomes a billing determination. Preserve
+the evidence class when the field preflight consumes a result. Both runs must log the seed or input digest,
+denominators, per-support discrepancies, refusals and replay comparisons under ADR-VER-04.

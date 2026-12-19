@@ -41,11 +41,11 @@
     "BD-000"
    ],
    "acceptance": [
-    "Done when: BD-000 WARCs import into the CAS; one source re-reads byte-identically",
+    "Done when: BD-000 WARCs import into the CAS; one source re-reads byte-identically (\u00a757.7)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 15081,
+   "size": 16887,
    "est": 1500
   },
   {
@@ -96,7 +96,7 @@
    "gates": [
     "GATE-TWIN-09"
    ],
-   "size": 18310,
+   "size": 18396,
    "est": 1500
   },
   {
@@ -259,13 +259,13 @@
    ],
    "acceptance": [
     "GATE-REG-01: Plan registries: 0 undefined references, 0 multiple active revisions, 0 conflicting duplicate formulas, 0 milestone self-dependencies; planted defects reported (v1.2 R03)",
-    "Done when: GATE-REG-01",
+    "Done when: GATE-REG-01 including coverage of closure evidence (\u00a757.8)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [
     "GATE-REG-01"
    ],
-   "size": 13024,
+   "size": 16985,
    "est": 1600
   },
   {
@@ -446,19 +446,20 @@
    ],
    "ms": "M0",
    "deps": [
-    "BD-012"
+    "BD-012",
+    "BD-030"
    ],
    "acceptance": [
     "GATE-CORE-02: Every refusal code: next action typed `cmd` or `human`; every `cmd` runs and exits 0 or 4; `human` \u2264 25%",
     "GATE-CORE-03: `NoClaimFlags` compile-fail; eight JSON `false` literals through CLI, MCP and verifier, `true`/`null` rejected (v1.2 A03); corpus of 40: recall 1.0, precision \u2265 0.9 (200 at M1)",
-    "Done when: GATE-CORE-02, GATE-CORE-03",
+    "Done when: GATE-CORE-02, GATE-CORE-03 including executable recovery (\u00a757.9)",
     "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
    ],
    "gates": [
     "GATE-CORE-02",
     "GATE-CORE-03"
    ],
-   "size": 13909,
+   "size": 15971,
    "est": 1600
   },
   {
@@ -569,7 +570,7 @@
    "gates": [
     "GATE-DATA-02"
    ],
-   "size": 11181,
+   "size": 11246,
    "est": 1600
   },
   {
@@ -647,13 +648,13 @@
    ],
    "acceptance": [
     "GATE-VERIFY-01: `fwaste-verify` (std-only, offline) checks receipts, proofs, runner attestations; `fwaste-gaterun` runs registered commands only; forged PASS, altered log, other checkout, hostile bundle command, stale runner auth, self-signed evidence all fail (v1.2 A14)",
-    "Done when: GATE-VERIFY-01 (runner arm)",
+    "Done when: GATE-VERIFY-01 (runner arm) including checkout and input binding (\u00a757.10)",
     "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
    ],
    "gates": [
     "GATE-VERIFY-01"
    ],
-   "size": 22806,
+   "size": 23857,
    "est": 1477
   },
   {
@@ -706,13 +707,13 @@
    ],
    "acceptance": [
     "GATE-VERIFY-02: Planted closure without record refused; self-written PASS not counted",
-    "Done when: GATE-VERIFY-02",
+    "Done when: GATE-VERIFY-02 including complete sets of records and fallback decisions (\u00a757.11)",
     "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
    ],
    "gates": [
     "GATE-VERIFY-02"
    ],
-   "size": 9868,
+   "size": 11934,
    "est": 1477
   },
   {
@@ -734,13 +735,13 @@
    ],
    "acceptance": [
     "GATE-VERIFY-03: e2e logs follow ADR-VER-04; planted failure prints envelope + next action",
-    "Done when: GATE-VERIFY-03",
+    "Done when: GATE-VERIFY-03 including the real trace log (\u00a757.16)",
     "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
    ],
    "gates": [
     "GATE-VERIFY-03"
    ],
-   "size": 9856,
+   "size": 10954,
    "est": 1477
   },
   {
@@ -759,11 +760,11 @@
     "BD-028"
    ],
    "acceptance": [
-    "Done when: KA-01/02/03, 60\u201366, 76 and 92 run; REF-538 test",
+    "Done when: KA-01/02/03, 60\u201366, 76 and 92 run; REF-538 test (\u00a757.12)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 32275,
+   "size": 34266,
    "est": 1477
   },
   {
@@ -812,11 +813,11 @@
     "BD-021"
    ],
    "acceptance": [
-    "Done when: Trace replays and `fwaste-verify` re-checks its receipt",
+    "Done when: Trace replays and `fwaste-verify` re-checks its receipt and step log (\u00a757.16)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 16983,
+   "size": 19064,
    "est": 1477
   },
   {
@@ -901,7 +902,7 @@
    "gates": [
     "GATE-SURF-01"
    ],
-   "size": 16884,
+   "size": 17048,
    "est": 1800
   },
   {
@@ -923,13 +924,13 @@
    ],
    "acceptance": [
     "GATE-SURF-01: Every verb: schema, example, \u2265 1 refusal KA, `--json`; triage \u2264 1 s on the M0 fixture ; every `fwaste \u2026` string in docs parses",
-    "Done when: GATE-SURF-01 triage and refusal-KA arms (triage \u2264 1 s on the M0 fixture)",
+    "Done when: GATE-SURF-01 triage and refusal-KA arms (triage \u2264 1 s on the M0 fixture) and dispatch census (\u00a757.13)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [
     "GATE-SURF-01"
    ],
-   "size": 13422,
+   "size": 15411,
    "est": 1800
   },
   {
@@ -998,19 +999,20 @@
    "ms": "M0",
    "deps": [
     "BD-002",
+    "BD-003",
     "BD-005",
     "BD-012",
     "BD-013"
    ],
    "acceptance": [
     "GATE-TWIN-02: LMOP \u2194 GHGRP grade-A recall 1,120/1,125 (99.6%) on mirrored bytes",
-    "Done when: GATE-TWIN-02",
+    "Done when: GATE-TWIN-02 on the mirrored cohort (\u00a757.14)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [
     "GATE-TWIN-02"
    ],
-   "size": 16847,
+   "size": 19117,
    "est": 1440
   },
   {
@@ -1061,13 +1063,13 @@
    ],
    "acceptance": [
     "GATE-TWIN-07: Union hist \u222a annual moves TX median ratio 1.26 \u2192 1.015 \u00b1 0.005; hist-only refused (REF-260)",
-    "Done when: GATE-TWIN-07; KA-63",
+    "Done when: GATE-TWIN-07; KA-63 and site residuals (\u00a757.15)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [
     "GATE-TWIN-07"
    ],
-   "size": 16535,
+   "size": 18618,
    "est": 1440
   },
   {
@@ -1107,14 +1109,17 @@
    "ms": "M0",
    "deps": [
     "BD-042",
-    "BD-005"
+    "BD-005",
+    "BD-018",
+    "BD-030",
+    "BD-046"
    ],
    "acceptance": [
-    "Done when: KA-92 and KA-76 reproduce",
+    "Done when: KA-92 and KA-76 reproduce and an agent can read both cards (\u00a757.17)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 17898,
+   "size": 20151,
    "est": 1440
   },
   {
@@ -1133,11 +1138,11 @@
     "BD-040"
    ],
    "acceptance": [
-    "Done when: C024 share reproduced on CA A/B sites",
+    "Done when: C024 share reproduced on CA A/B sites with traceable edges (\u00a757.14)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 12793,
+   "size": 15037,
    "est": 1440
   },
   {
@@ -1428,13 +1433,13 @@
    ],
    "acceptance": [
     "GATE-STREAM-01: 10\u2076 seeded lb/kg tickets through Load \u2192 LiftDay \u2192 CohortYear: residual 0 \u00b5g",
-    "Done when: GATE-STREAM-01 on the M1 types",
+    "Done when: GATE-STREAM-01 on the M1 types including per-day and per-year checks (\u00a757.20)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [
     "GATE-STREAM-01"
    ],
-   "size": 20966,
+   "size": 23265,
    "est": 1920
   },
   {
@@ -1536,13 +1541,13 @@
    ],
    "acceptance": [
     "GATE-STREAM-04: 200-ticket fixture: 3 planted leakages recovered; 1 negative-residual day as a monitor event",
-    "Done when: GATE-STREAM-04",
+    "Done when: GATE-STREAM-04 through the ticket reader (\u00a757.20)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [
     "GATE-STREAM-04"
    ],
-   "size": 18400,
+   "size": 20743,
    "est": 1920
   },
   {
@@ -1686,7 +1691,7 @@
     "GATE-ROUTE-03",
     "GATE-ROUTE-04"
    ],
-   "size": 15062,
+   "size": 15095,
    "est": 2133
   },
   {
@@ -1746,7 +1751,7 @@
     "GATE-LABOR-01",
     "GATE-LABOR-02"
    ],
-   "size": 13196,
+   "size": 13229,
    "est": 2133
   },
   {
@@ -2469,7 +2474,7 @@
     "GATE-GYM-MARK-01",
     "GATE-GYM-POWER-01"
    ],
-   "size": 21727,
+   "size": 21760,
    "est": 2112
   },
   {
@@ -2619,18 +2624,22 @@
    ],
    "ms": "M1",
    "deps": [
+    "BD-034",
     "BD-071",
+    "BD-074",
+    "BD-076",
     "BD-077",
     "BD-083",
     "BD-103",
+    "BD-106",
     "BD-110"
    ],
    "acceptance": [
-    "Done when: `tests/e2e/j1` passes; the KILL-WEDGE-SPLIT monitor reads 0 \u00b5g",
+    "Done when: `tests/e2e/j1` passes; the KILL-WEDGE-SPLIT monitor reads 0 \u00b5g (\u00a757.18)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 16912,
+   "size": 19523,
    "est": 2112
   },
   {
@@ -3103,13 +3112,13 @@
    ],
    "acceptance": [
     "GATE-FIELD-02 (M1 checkpoint): `JoinReport` and decision-specific data contract plus a first useful result by M1 (v1.2 R06; BD-136); with no consented sample, KILL-WEDGE-DATA is recorded instead",
-    "Done when: GATE-FIELD-02 M1 checkpoint; with no consented sample by M1, closes on the recorded KILL-WEDGE-DATA disposition",
+    "Done when: GATE-FIELD-02 M1 checkpoint; with no consented sample by M1, closes on the recorded KILL-WEDGE-DATA disposition (\u00a757.19)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [
     "GATE-FIELD-02"
    ],
-   "size": 16161,
+   "size": 18495,
    "est": 2400
   },
   {
@@ -3216,7 +3225,7 @@
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 15911,
+   "size": 15944,
    "est": 1800
   },
   {
