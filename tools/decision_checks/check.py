@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap
 import california
+import contradictions
 import e124
 import measurement
 import portfolio
@@ -64,7 +65,8 @@ def main():
                    "texas": texas.challenge}
     parser = argparse.ArgumentParser(description=__doc__)
     california_cases = ("california-source", "california-owners")
-    parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source", *california_cases, "site"])
+    parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source", *california_cases,
+                                         "site", "contradictions"])
     selector = parser.add_mutually_exclusive_group()
     selector.add_argument("--facility-id", action="append", help="seven-digit EPA ID, repeat for several sites")
     selector.add_argument("--name", help="substring of the public EPA facility name")
@@ -74,7 +76,8 @@ def main():
     parser.add_argument("--warc", type=Path, help="local BD-000 EPA rows archive for a state comparison")
     parser.add_argument("--swis-warc", type=Path, help="local BD-000 California SWIS archive")
     parser.add_argument("--as-of", help="site or California ownership capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
-    parser.add_argument("--report", type=Path, help="saved texas output, or - for standard input")
+    parser.add_argument("--report", type=Path, help="saved texas or mirror twin-tasks output, or - for stdin")
+    parser.add_argument("--queue", type=Path, help="original twin-tasks queue for contradictions --report")
     parser.add_argument("--reviews", type=int, choices=(1, 2, 3),
                         help="show sites and pairs for this many additional equal-cost Texas reviews")
     parser.add_argument("--stress-pct", type=int, choices=texas_review.WIDTHS,
@@ -102,7 +105,7 @@ def main():
             parser.error("expected a positive whole --threshold-st of at most 12 digits")
     elif args.point or any(x is not None for x in (args.facility_id, args.name, args.state, args.threshold_st)):
         parser.error("facility selection, --threshold-st and --point require site")
-    if args.warc is not None and name not in ("texas-source", *california_cases, "site"):
+    if args.warc is not None and name not in ("texas-source", *california_cases, "site", "contradictions"):
         parser.error("--warc requires a Texas or California source comparison")
     if args.swis_warc is not None and (name not in (*california_cases, "site") or args.state == "TX"):
         parser.error("--swis-warc requires a California source comparison")
@@ -114,7 +117,12 @@ def main():
                 raise ValueError
         except ValueError:
             parser.error("expected --as-of in UTC to the second, YYYY-MM-DDTHH:MM:SSZ")
-    if (name == "texas-review") != (args.report is not None):
+    if name == "contradictions":
+        if (args.report is None) != (args.queue is None):
+            parser.error("supply --queue and --report together to check a ranked mirror response")
+    elif args.queue is not None:
+        parser.error("--queue requires contradictions")
+    elif (name == "texas-review") != (args.report is not None):
         parser.error("use texas-review --report FILE to verify a saved Texas comparison")
     if args.reviews is not None and name not in ("texas-review", "texas-source"):
         parser.error("--reviews requires texas-review --report FILE or texas-source")
@@ -129,13 +137,21 @@ def main():
         parser.error("--measurements requires a profile without an observed reading")
     if args.quote is not None and args.profile is None:
         parser.error("--quote requires --profile FILE")
-    if (args.profile, args.quote, args.measurements).count(Path("-")) > 1:
+    if (args.profile, args.quote, args.measurements, args.queue, args.report).count(Path("-")) > 1:
         parser.error("only one input may come from stdin")
     try:
         if name == "texas-review":
             report = read_input(args.report, texas_review.REPORT_LIMIT)
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
                             method=args.method or "optimal")
+        elif name == "contradictions":
+            try:
+                queue = read_input(args.queue, contradictions.LIMIT) if args.queue else None
+                report = read_input(args.report, contradictions.LIMIT) if args.report else None
+            except OSError as exc:
+                raise texas_source.ghgrp.Refusal(253, 5, "unreadable queue or report",
+                                                 "Supply readable copies of both inputs.") from exc
+            result = contradictions.challenge(args.warc or california.EPA, queue, report)
         elif name == "site":
             result = site_card.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
                                          ids=args.facility_id, name=args.name, state=args.state,

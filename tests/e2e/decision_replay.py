@@ -17,6 +17,7 @@ POINT_REFUSAL = "ffd191cbb571af6ae965b3bd829d033e6f8548bc5bd08bede9ed93adb62eb01
 CASES = {
     "BD-041": ("GATE-TWIN-07", "texas-source", "6dc69c6980c5e0e62e182f77d81d87607240c0f195a722147e61f4e20d00cb73"),
     "BD-043": ("GATE-DATA-03", "california-source", "bb403ebabb0c3c9a5174c3d3194329eec60feb962cf42cd5f12910cb012e224c"),
+    "BD-044": ("GATE-TWIN-06", "contradictions", "10f2ff5dc5313f33400e44f99653f359094fbcdfe7984c00b171f8b59ea66c2e"),
     "BD-046": ("GATE-TWIN-02", "california-owners", "8239cd65b4c63d4790d082bd7ff60f151d7ac23eddfc628b6a8f039166cda52c"),
     "BD-204": ("GATE-TWIN-07", "site", "8ae3e3a425ce0ee7ebadcfcfc8496420f712563bd51dce4dd47d382d1ba159a1",
                "--facility-id", "1000090", "--facility-id", "1000046", "--facility-id", "1006899",

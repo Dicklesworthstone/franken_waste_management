@@ -478,6 +478,34 @@ that role at the earlier measurement. An earlier start alone cannot prove contro
 SWIS rows remain local. These historical checks confer no right to export data or accept waste.
 Requesting `--point` keeps the evidence and returns `FWASTE-REF-230` with exit 3.
 
+### Find the source records behind the contradiction queue
+
+```bash
+python3 -I -B tools/decision_checks/check.py contradictions |
+  jq '.result | {open_by_state, incomplete, compared, findings}'
+bash tests/e2e/gate-twin-06/source.sh
+```
+
+The federal check starts with all 151 open Texas and California reporters, before matching
+state records. Of 149 complete series, five Texas and four California sites reported cumulative
+disposal above design capacity through 2023. Paris Landfill last reported annual disposal for
+2013 and Pecan Prairie has no annual series. Both stay visible without a balance.
+The Texas rate check separately finds 70 lb/cy on Whispering Pines permit 1193.
+
+Each finding supplies an ID, kind, site list and suggested evidence to obtain. Keep those first
+three fields when preparing tasks with your own costs, priorities and decision inputs.
+Given an original queue and the full output from the mirror, check the order and whether
+each required task appears in the first 20.
+
+```bash
+fwaste-mirror twin-tasks --queue queue.json |
+  python3 -I -B tools/decision_checks/check.py contradictions --queue queue.json --report -
+```
+
+The check compares the whole supplied queue, including tie breaks before score rounding.
+It cannot establish that the queue includes every real decision or that the supplied costs
+are accurate. Running without a queue only reconstructs the source evidence.
+
 ### Replay the decision examples
 
 The F3 evaluator orders the 20 markets by ID before drawing bootstrap positions. It includes the whole
