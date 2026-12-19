@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-008 · [Tracker sync](planning/beads_gen/test_sync.py) | Verify identities, parents and live blockers when resuming a load. Compare all generated fields before any update, protect concurrent edits with the version read from Beads and recheck replacements before releasing old blockers. |
 | Unreleased | 2026-12-19 | BD-227 and BD-047 · [Regional evaluation](ingest/crates/fwaste-ingest/src/compile/f3_eval.rs) | Require consistent state flags and a complete partition of 20 markets under the registered fallback. Keep zero-capacity groups from changing the probability of shortfall. Check all 12 tests and give each refusal its own digest and next action in the seven-step gate replay. Simplify two equivalent coordinate and evidence checks flagged by ingest Clippy. |
 | Unreleased | 2026-12-19 | BD-230 and BD-231 · [Decision examples](tools/decision_checks/test_decisions.py) | Keep integer gap comparisons exact, reject malformed review certificates and bound the searches. Reject missing or inexact sensor reports before they can make a useless measurement look worth buying. |
 | Unreleased | 2026-12-19 | BD-008 · [Tracker sync](planning/beads_gen/test_sync.py) | Check external references and live dependencies before replacing blockers. Exercise failure and recovery with real isolated trackers. Check all 151 gates and 160 closing assignments, task ownership, milestone, role, comments and tracker size. |

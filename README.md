@@ -360,9 +360,12 @@ python3 coverage.py --live --self-test           # compare br and its export to 
 br dep cycles
 ```
 
-Run `python3 -I -B test_sync.py` in `planning/beads_gen` to exercise failed replacements, stale caches and
-swapped issue IDs in isolated trackers. Sync keeps existing blockers until all replacements are present in
-`br`. If a write fails, reconcile the reported IDs or dependencies and rerun sync and the live check.
+Run `python3 -I -B test_sync.py` in `planning/beads_gen` to exercise competing edits, failed replacements,
+stale caches and swapped issue IDs in isolated trackers. Both scripts verify mapped IDs and parents.
+Sync checks every managed field against the plan and its last synced value before writing. It requires
+`br update --if-unchanged` and keeps existing blockers until it verifies their replacements in `br`.
+If a write fails, inspect the reported issue and reconcile changes with the plan before rerunning sync
+and the live check. Earlier writes may already have succeeded.
 
 ## How the plan was made
 

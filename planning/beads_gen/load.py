@@ -2,11 +2,13 @@
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
+sys.path.insert(0, HERE)
+from tracker import ISSUE_ID, blockers, live_graph
+
 PROJ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 try:
     spec = json.loads(Path(HERE, 'spec.json').read_text(encoding='utf-8'))
@@ -26,8 +28,7 @@ def br(*args):
         fails.append((args[:3], p.stderr.strip()[-300:]))
         return None
     result = p.stdout.strip()
-    if args[0] == 'create' and (not re.fullmatch(r'[a-zA-Z0-9]+-[a-zA-Z0-9]+(?:\.\d+)*', result)
-                                or result in idmap.values()):
+    if args[0] == 'create' and (not ISSUE_ID.fullmatch(result) or result in idmap.values()):
         sys.exit('br create returned an invalid or repeated ID. Reconcile the external reference before retrying.')
     return result
 
@@ -38,6 +39,9 @@ def save():
 
 PRI_MS = {'Week 1': 0, 'M0': 1, 'M1': 1, 'M1.5': 2, 'M2': 2, 'M3': 3, 'M4': 3}
 kids_of = {e['id']: [b for b in spec['beads'] if e['id'] in b['wps']] for e in spec['epics']}
+
+# Validate a resumed load before even creating a child under a mapped parent.
+live_graph(br, spec, idmap, partial=True)
 
 # 1. epics
 for e in spec['epics']:
@@ -82,18 +86,10 @@ for m in spec['milestones']:
         save()
 
 # 4. dependencies
-edges = []
-for b in spec['beads']:
-    for d in b['deps']:
-        edges.append((b['id'], d))
-for m in spec['milestones']:
-    for d in m['deps']:
-        edges.append((m['id'], d))
-    if m['prev']:
-        edges.append((m['id'], m['prev']))
-for a, d in edges:
-    if (a, d) in done:
-        continue
+edges = blockers(spec)
+actual, _ = live_graph(br, spec, idmap)
+done = (done | edges) & actual
+for a, d in sorted(edges - done):
     if br('dep', 'add', idmap[a], idmap[d]) is not None:
         done.add((a, d))
 cache.write_text(json.dumps(sorted(done)), encoding='utf-8')

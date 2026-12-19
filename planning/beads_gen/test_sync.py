@@ -16,7 +16,7 @@ class Tracker(unittest.TestCase):
         self.gen = self.root / "planning/beads_gen"
         desc = self.gen / "desc"
         desc.mkdir(parents=True)
-        for script in ("load.py", "sync.py"):
+        for script in ("load.py", "sync.py", "tracker.py"):
             shutil.copyfile(Path(__file__).with_name(script), self.gen / script)
         self.command("br", "init", "--prefix", "review")
         self.assertTrue((self.root / ".beads").is_dir())
@@ -50,6 +50,80 @@ class Tracker(unittest.TestCase):
 
     def sync(self, success=True):
         return self.command(sys.executable, "-I", "-B", "planning/beads_gen/sync.py", success=success)
+
+    def load(self, success=True):
+        return self.command(sys.executable, "-I", "-B", "planning/beads_gen/load.py", success=success)
+
+    def issue(self, key):
+        issue, = json.loads(self.command("br", "show", self.ids[key], "--json"))
+        return issue
+
+    def test_competing_edits_survive_even_when_the_plan_also_changed(self):
+        before = self.read("sync_state")
+        self.command("br", "update", self.ids["BD-001"], "--title", "Concurrent edit")
+        self.tasks[0].update(title="Planned edit", deps=["BD-003"])
+        self.write("spec", self.spec)
+        self.sync(success=False)
+        self.assertEqual(self.issue("BD-001")["title"], "Concurrent edit")
+        self.assertEqual(self.read("sync_state"), before)
+        self.assert_links("BD-002")
+
+    def test_late_conflict_stops_earlier_writes_and_recovery_is_idempotent(self):
+        original = self.tasks[0]["title"]
+        self.tasks[0].update(title="Planned edit", labels=["qa", "integration"], est=90)
+        self.write("spec", self.spec)
+        self.command("br", "update", self.ids["BD-003"], "--title", "Concurrent edit")
+        self.sync(success=False)
+        self.assertEqual(self.issue("BD-001")["title"], original)
+        self.command("br", "update", self.ids["BD-003"], "--title", self.tasks[2]["title"])
+        self.assertIn("content updates 1", self.sync())
+        result = self.issue("BD-001")
+        self.assertEqual(result["title"], "Planned edit")
+        self.assertEqual(result["labels"], ["integration", "qa"])
+        self.assertEqual(result["estimated_minutes"], 90)
+        self.assertIn("content updates 0", self.sync())
+
+    def test_loader_checks_identity_before_adding_links(self):
+        self.tasks[2]["deps"] = ["BD-001"]
+        self.write("spec", self.spec)
+        self.write("idmap", {**self.ids, "BD-001": self.ids["BD-003"], "BD-003": self.ids["BD-001"]})
+        self.load(success=False)
+        self.assert_links("BD-002")
+
+    def test_loader_restores_a_missing_link_despite_cached_success(self):
+        self.command("br", "dep", "remove", self.ids["BD-001"], self.ids["BD-002"])
+        self.load()
+        self.assert_links("BD-002")
+
+    def test_reparented_task_cannot_replace_a_blocker(self):
+        self.tasks[0]["deps"] = ["BD-003"]
+        self.write("spec", self.spec)
+        self.command("br", "update", self.ids["BD-003"], "--parent", "")
+        self.load(success=False)
+        self.sync(success=False)
+        self.assert_links("BD-002")
+        self.command("br", "update", self.ids["BD-003"], "--parent", self.ids["WP-01"])
+        self.sync()
+        self.assert_links("BD-003")
+
+    def test_resumed_load_and_missing_cache_require_exact_agreement(self):
+        extra = dict(self.tasks[1], id="BD-004", title="Additional task", deps=["BD-003"])
+        self.tasks.append(extra)
+        self.write("spec", self.spec)
+        body = self.gen / "desc/BD-004.md"
+        body.write_text("Full text of the additional task.\n", encoding="utf-8")
+        self.load()
+        self.ids = self.read("idmap")
+        self.assertEqual(self.issue("BD-004")["parent"], self.ids["WP-01"])
+        self.command("br", "update", self.ids["BD-004"], "--title", "Unverified edit")
+        self.sync(success=False)
+        self.assertEqual(self.issue("BD-004")["title"], "Unverified edit")
+        self.command("br", "update", self.ids["BD-004"], "--title", extra["title"])
+        self.assertIn("content updates 0", self.sync())
+        body.write_text("Short.\n", encoding="utf-8")
+        self.assertIn("content updates 1", self.sync())
+        self.assertEqual(self.issue("BD-004")["description"], "Short.\n")
+        self.assertIn("content updates 0", self.sync())
 
     def assert_links(self, *wanted):
         issue, = json.loads(self.command("br", "show", self.ids["BD-001"], "--json"))
