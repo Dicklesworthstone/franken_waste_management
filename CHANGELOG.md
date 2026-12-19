@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-236 · [Joint measurement comparison](tools/decision_checks/portfolio.py) | Compare no purchase, single readings and pairs against one quote. Charge all costs once per instrument, share survey bias and AUF uncertainty, and preserve the quote if the search runs out of time or space. |
 | Unreleased | 2026-12-19 | BD-231 and BD-235 · [Decision CLI tests](tools/decision_checks/test_texas_sites.py) | Avoid simultaneous writes when the CLI rejects flags before reading stdin. Keep the full input and test exit codes, error handling and recovery. |
 | Unreleased | 2026-12-19 | BD-235 and BD-084a · [Read a lifetime survey](tools/decision_checks/e124.py) | Bound net value and the regret of accepting or rejecting after a reported lifetime. Preserve the original quote, distinguish exact break-even from a positive counter and surface incompatible intervals. |
 | Unreleased | 2026-12-19 | BD-040 and BD-001 · [National crosswalk](tools/week1_capture/lmop.py) | Export HH and LMOP rows for twin-crosswalk. The source check finds 1,119 unique matches, five missing IDs and one ambiguous ID. It refuses the 1,120 unique-match target. |

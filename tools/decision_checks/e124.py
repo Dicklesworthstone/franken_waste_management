@@ -210,7 +210,8 @@ def observation(q, lives, low, high, pv_tons, reading, error):
                 **price_bounds(q, worst, pv_tons))
 
 
-def analyze(raw, quote=None, *, reading=None, error=None):
+def valuation(raw, quote=None):
+    """Compute the quote once. Retain exact payoff columns for downstream evidence analysis."""
     p, q, densities, lives = profile(raw)
     low, high = (payoffs(q, lives, auf) for auf in densities)
     worst, best = low[lives[0]], high[lives[-1]]
@@ -224,6 +225,11 @@ def analyze(raw, quote=None, *, reading=None, error=None):
                   worst_cents=measurement.cents(worst), best_cents=measurement.cents(best),
                   **prices, lambda_certified=False, action=None, execution_authorized=False,
                   waste_acceptance_determination=False)
+    return result, q, densities, lives, low, high, pv_tons
+
+
+def analyze(raw, quote=None, *, reading=None, error=None):
+    result, q, _, lives, low, high, pv_tons = valuation(raw, quote)
     if reading is not None or error is not None:
         result["observation"] = observation(q, lives, low, high, pv_tons, reading, error)
     return result

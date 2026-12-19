@@ -1,0 +1,23 @@
+{
+  "format": "fwaste.measurement_scenario.v1",
+  "profile_sha256": "a9eb20968ee7285e2c604250bbfcf3a6071ecbdd1478104afcdda559f6443cb4",
+  "as_of": "2026-12-19T00:00:00Z",
+  "bias_radius_years": "6",
+  "instruments": [
+    {
+      "id": "survey", "model": "survey", "authorized": true,
+      "available_from": "2026-12-01T00:00:00Z", "expires_at": "2027-01-01T00:00:00Z",
+      "acquisition_cents": "80000", "delay_cents": "15000", "disruption_cents": "5000"
+    },
+    {
+      "id": "scale", "model": "calibration", "authorized": true,
+      "available_from": "2026-12-01T00:00:00Z", "expires_at": "2027-01-01T00:00:00Z",
+      "acquisition_cents": "90000", "delay_cents": "5000", "disruption_cents": "5000"
+    },
+    {
+      "id": "audit", "model": "composition_band", "authorized": true,
+      "available_from": "2026-12-01T00:00:00Z", "expires_at": "2027-01-01T00:00:00Z",
+      "acquisition_cents": "60000", "delay_cents": "10000", "disruption_cents": "5000"
+    }
+  ]
+}

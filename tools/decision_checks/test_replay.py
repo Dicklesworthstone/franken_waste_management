@@ -90,7 +90,7 @@ class Replay(unittest.TestCase):
     def test_real_steps_reject_log_mutations(self):
         script = E2E / "decision_replay.py"
         check = runpy.run_path(str(script))["check_step"]
-        for bead in ("BD-230", "BD-231", "BD-235"):
+        for bead in ("BD-230", "BD-231", "BD-235", "BD-236"):
             run = "recheck-" + uuid.uuid4().hex
             proc = subprocess.run([sys.executable, "-I", "-B", str(script), bead], cwd=ROOT,
                                   env={**os.environ, "FWASTE_E2E_RUN_ID": run},

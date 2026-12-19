@@ -497,6 +497,49 @@ including a wider interval or a counter at exact break-even. At zero discount in
 is a tie and the first strictly positive price is $85.01/st. The current Rust ceiling can return
 the tie. The comparison does not authenticate a quote, certify λ or check approval records.
 
+### Compare measurements before seeing the results
+
+Use the [example instruments](tests/e2e/bd-236/instruments.json) with the J2 profile to compare
+doing nothing, buying one reading and buying a pair. The example prices a hypothetical survey,
+scale calibration and composition audit. It grants no authority to purchase or accept waste.
+
+```bash
+profile=tests/e2e/gate-decide-01-m0-arm/e124.json
+python3 -I -B tools/decision_checks/check.py measurement --profile "$profile" \
+  --measurements tests/e2e/bd-236/instruments.json |
+  jq '.result.measurements | {states, excluded, unavailable, budgets}'
+bash tests/e2e/bd-236/run.sh
+```
+
+The survey reports remaining years plus a common integer bias from −6 to 6. Calibration
+reports that same bias. Each reading alone can leave the full loss unresolved. With two
+readings, subtracting the bias gives the lifetime. At fixed AUF the pair reduces the worst
+loss from about $6.064 million to its $2,000 cost. These are modeled bounds across 169
+possible states. They give no estimate of expected savings or performance on held-out data.
+
+For a different offer, bind the scenario to the exact profile bytes using the `profile_sha256`
+returned by the profile command. Supply costs in present cents as strings, including delay
+and disruption. A candidate must have `authorized` set to true in the scenario and be
+available at `as_of`, inclusive of its start and exclusive of its expiry. A saved quote must
+have the same valuation time. Use `--reading-years` separately after observing a reading.
+
+For uncertain AUF, a composition report needs an explicit split. For example, with a
+0.35–0.45 st/cy profile, add the following top-level field to the scenario.
+
+```json
+"auf_band": {"cut_st_per_cy": "0.40", "survey_shift_above_years": "3"}
+```
+
+The audit reports 0 at or below the cut and 1 above. The example assumes the survey reads
+three years higher in the upper band. The calculation retains all AUF values within each band.
+Both relationships are scenario assumptions. Identical instruments share the same reading.
+
+`alternatives` shows every eligible subset, its worst report and the net reduction after costs.
+The comparison uses exact amounts and breaks ties by fewer readings, then ID. The search allows
+eight candidates, two purchases, 1,024 joint states and 1,024 report cells across subsets.
+If it reaches a limit or exceeds 100 ms, the original quote analysis remains available and
+`measurements.unavailable` replaces the choices.
+
 ### Rebuild the task graph
 
 The plan governs and the beads are compiled from it, so change the plan, never a bead by hand:

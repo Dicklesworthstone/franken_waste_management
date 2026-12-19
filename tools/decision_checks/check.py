@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap
 import e124
 import measurement
+import portfolio
 import texas
 import texas_review
 import texas_source
@@ -66,6 +67,7 @@ def main():
     parser.add_argument("--quote", type=Path, help="compare a saved quote special envelope, or - for stdin")
     parser.add_argument("--reading-years", type=int, help="reported remaining life in whole years")
     parser.add_argument("--error-years", type=int, choices=range(7), help="maximum absolute error of the reading")
+    parser.add_argument("--measurements", type=Path, help="compare a dated measurement scenario before any reading")
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
@@ -82,8 +84,12 @@ def main():
     if (args.reading_years is None) != (args.error_years is None) or (
             args.reading_years is not None and args.profile is None):
         parser.error("use --reading-years and --error-years together with a measurement --profile")
-    if args.quote is not None and (args.profile is None or args.quote == args.profile == Path("-")):
-        parser.error("--quote requires --profile FILE and only one input on stdin")
+    if args.measurements is not None and (args.profile is None or args.reading_years is not None):
+        parser.error("--measurements requires a profile without an observed reading")
+    if args.quote is not None and args.profile is None:
+        parser.error("--quote requires --profile FILE")
+    if (args.profile, args.quote, args.measurements).count(Path("-")) > 1:
+        parser.error("only one input may come from stdin")
     try:
         if name == "texas-review":
             report = read_input(args.report, texas_review.REPORT_LIMIT)
@@ -93,9 +99,12 @@ def main():
             result = texas_source.challenge(args.warc or texas_source.ghgrp.WARC, reviews=args.reviews,
                                             stress_pct=args.stress_pct or 0, method=args.method or "optimal")
         elif args.profile is not None:
-            result = e124.analyze(read_input(args.profile, e124.LIMIT),
-                                  read_input(args.quote, e124.LIMIT) if args.quote else None,
-                                  reading=args.reading_years, error=args.error_years)
+            profile = read_input(args.profile, e124.LIMIT)
+            quote = read_input(args.quote, e124.LIMIT) if args.quote else None
+            if args.measurements is not None:
+                result = portfolio.analyze(profile, read_input(args.measurements, e124.LIMIT), quote)
+            else:
+                result = e124.analyze(profile, quote, reading=args.reading_years, error=args.error_years)
         else:
             result = diagnostics[name]()
         if name == "texas" and any("unavailable" in x for x in result["cohorts"]):
@@ -110,7 +119,7 @@ def main():
     except texas.SourceMismatch as exc:
         return mismatch(name, exc.observed)
     except FileNotFoundError:
-        why = "check the profile and quote paths" if args.profile else "restore the pinned input and retry"
+        why = "check the profile, quote and measurement paths" if args.profile else "restore the pinned input and retry"
         print(json.dumps({"case": name, "unavailable": why}))
         return 5
     except TimeoutError as exc:

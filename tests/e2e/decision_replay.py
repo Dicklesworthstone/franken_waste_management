@@ -19,6 +19,8 @@ CASES = {
     "BD-231": ("GATE-TWIN-06", "texas", "b449ca542a61165d788daf84c3a92d381eb77983e48f14d0dcf7b2fa112bb704"),
     "BD-235": ("GATE-DECIDE-01", "measurement", "a5496d5e50bce39b4384f193e8384e87f51b8dfe1c77f0ce7bb4d874389302bc",
                *PROFILE, "--reading-years", "14", "--error-years", "1"),
+    "BD-236": ("GATE-MEASURE-01", "measurement", "be43e8715570d17d9e227d495d6af5cd1d7e28b0442b4d3eddafdad03bed6580",
+               *PROFILE, "--measurements", "tests/e2e/bd-236/instruments.json"),
 }
 
 

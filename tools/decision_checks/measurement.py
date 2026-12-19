@@ -103,6 +103,39 @@ def lifetime_table(low, high):
                 separating_cuts=separating, cut_after_year=cuts, bounded_error=errors)
 
 
+def joint_cells(bounds, columns, deadline, limit):
+    """Group worlds by what is observable. No action may use the hidden bias or AUF."""
+    cells = {}
+    for pos, (lo, hi) in enumerate(bounds):
+        if pos % 64 == 0 and monotonic() >= deadline:
+            raise TimeoutError("measurement search exceeded its time budget")
+        report = tuple(column[pos] for column in columns)
+        if report in cells:
+            left, right = cells[report]
+            cells[report] = min(left, lo), max(right, hi)
+        else:
+            if len(cells) >= limit:
+                raise TimeoutError("measurement search exceeded its cell budget")
+            cells[report] = lo, hi
+    return cells
+
+
+def alternatives(bounds, readings, costs, budget, deadline):
+    """One pass over the empty, singleton and pair portfolios, in stable tie order."""
+    remaining = 1024
+    for size in range(budget + 1):
+        for subset in combinations(sorted(readings), size):
+            columns = [readings[i] for i in subset]
+            cells = joint_cells(bounds, columns, deadline, remaining)
+            remaining -= len(cells)
+            # A cell has one decision. Its two extreme payoffs bound the regret
+            # of each choice even if intermediate payoffs are not enumerated.
+            loss, report = max((cell_regret(*pair), outcome) for outcome, pair in cells.items())
+            if monotonic() >= deadline:
+                raise TimeoutError("measurement search exceeded its time budget")
+            yield (loss + sum(costs[i] for i in subset), size, subset), loss, len(cells), report, cells[report]
+
+
 def portfolio(net, signals, costs, budget, *, seconds=0.1):
     """Compare feasible subsets including doing nothing. Charge per instrument once."""
     # A sensor callback can share these dictionaries with its caller. Keep
@@ -113,6 +146,9 @@ def portfolio(net, signals, costs, budget, *, seconds=0.1):
             or any(not exact(c) or c < 0 for c in costs.values())):
         raise ValueError("invalid measurement budget, signal IDs or costs")
     deadline = monotonic() + min(seconds, 0.1)
+    if (set(net) != set(YEARS) or any(type(k) is not int or not exact(v) for k, v in net.items())):
+        raise ValueError("missing or inexact payoff")
+    bounds = [(net[t], net[t]) for t, _ in STATES]
     # Evaluate each instrument once per shared world. Only cell equality
     # matters, so discard the raw reports before reading the next instrument.
     readings = {}
@@ -129,19 +165,9 @@ def portfolio(net, signals, costs, budget, *, seconds=0.1):
                 # At most 169 distinct reports for this E124 diagnostic.
                 column.append(cells.setdefault(report, len(cells)))
             readings[name] = column
-    best = None
-    for size in range(budget + 1):
-        for subset in combinations(readings, size):
-            if monotonic() >= deadline:
-                raise TimeoutError("measurement search exceeded its time budget")
-            reports = ((t, tuple(readings[i][pos] for i in subset)) for pos, (t, _) in enumerate(STATES))
-            loss = regret(net, reports) + sum(costs[i] for i in subset)
-            choice = loss, size, subset
-            if best is None or choice < best:
-                best = choice
+    loss, _, subset = min(row[0] for row in alternatives(bounds, readings, costs, budget, deadline))
     if monotonic() >= deadline:
         raise TimeoutError("measurement search exceeded its time budget")
-    loss, _, subset = best
     return {"signals": list(subset), "worst_cost_cents": cents(loss)}
 
 
