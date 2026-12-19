@@ -1,12 +1,15 @@
 """Coverage check: every plan definition reaches at least one bead (run after gen.py). Exit 1 on any gap."""
 import glob
+import json
 import os
 import re
 import sys
+from pathlib import Path
+from graphlib import TopologicalSorter
 
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
-plan = open(HERE + '../../COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md').read()
-txt = ''.join(open(f).read() for f in glob.glob(HERE + 'desc/*.md'))
+plan = Path(HERE + '../../COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md').read_text(encoding="utf-8")
+txt = ''.join(Path(f).read_text(encoding="utf-8") for f in glob.glob(HERE + 'desc/*.md'))
 gaps = 0
 for name, pat in [('ADR', r'^ *- \*\*(ADR-[A-Z0-9]+-\d\d[a-z]?)[ .(*]'),
                   ('INV', r'^(?: *- )?\*\*(INV-[A-Z0-9-]+?)[ .(*]'),
@@ -41,4 +44,46 @@ for a, z in zip(heads, heads[1:] + [len(L)]):
         thin.append(L[a][:70])
 gaps += len(thin)
 print('SUBSECTIONS under half present in the beads: %s' % (thin or 'none'))
+
+# §57.21 adds tests for joins between deliverables. A passing definition scan alone cannot
+# detect a missing dependency, an unreachable scenario, or a monitor turned into an exit.
+spec = json.loads(Path(HERE + 'spec.json').read_text(encoding="utf-8"))
+tasks = {b['id']: b for b in spec['beads']}
+companions = {k for k, b in tasks.items() if 'integration-test' in b['labels']}
+reserve = companions | {k for k, b in tasks.items() if 'integration' in b['labels']}
+reviews = {'BD-213', 'BD-223'}
+stages = ['Week 1', 'M0', 'M1', 'M1.5', 'M2', 'M3', 'M4']
+edges = {k: set(b['deps']) for k, b in tasks.items()}
+for m in spec['milestones']:
+    edges[m['id']] = set(m['deps']) | ({m['prev']} if m['prev'] else set())
+ancestors = {}
+for k in TopologicalSorter(edges).static_order():
+    ancestors[k] = edges[k].union(*(ancestors[d] for d in edges[k]))
+
+
+def require_set(name, actual, expected):
+    if actual != expected:
+        raise ValueError(f'{name} missing {sorted(expected - actual)}, extra {sorted(actual - expected)}')
+
+
+require_set('§57.21 rows', reserve, set(re.findall(r'^\| (BD-\d+[a-z]?) \| .* · integration budget ', plan, re.M)))
+require_set('tasks with companion tests', set(tasks) - companions,
+            set().union(*(edges[k] for k in companions)) - companions)
+require_set('final journey', ancestors['BD-226'] & companions, companions - reviews - {'BD-226'})
+for m in spec['milestones']:
+    require_set(m['id'] + ' integration scope', ancestors[m['id']] & reserve,
+                {k for k in reserve - reviews if stages.index(tasks[k]['ms']) <= stages.index(m['id'])})
+for k, b in tasks.items():
+    body = Path(HERE + 'desc/' + k + '.md').read_text(encoding="utf-8")
+    needed = ['## Tests (required before closing)']
+    if k in reserve:
+        needed += ['tests/e2e/' + k.lower() + '/run.sh', 'fwaste-gaterun e2e ' + k.lower(),
+                   'ADR-VER-04', 'ADR-VER-05', 'unit tests', 'property test']
+    if any(t not in body for t in needed):
+        raise ValueError('incomplete test instructions for ' + k)
+    for dep in edges[k]:
+        if stages.index(tasks[dep]['ms']) > stages.index(b['ms']):
+            raise ValueError(f'{k} requires later work {dep}')
+print(f'{len(tasks) - len(companions)} tasks covered by {len(companions)} companions, '
+      f'{len(reviews)} dated follow-ups outside milestone admission')
 sys.exit(1 if gaps else 0)

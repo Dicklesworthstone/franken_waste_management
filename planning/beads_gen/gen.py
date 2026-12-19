@@ -8,12 +8,13 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')) + '/'
 PLAN = ROOT + 'COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md'
 OUT = os.path.dirname(os.path.abspath(__file__)) + '/'
 os.makedirs(OUT + 'desc', exist_ok=True)
-L = open(PLAN).read().split('\n')
+L = Path(PLAN).read_text(encoding="utf-8").split('\n')
 
 # ------------------------------------------------------------------ section tracking
 def _ishead(line):
@@ -268,7 +269,7 @@ for l in L:
 BEADS = []
 group = ''
 for i, l in enumerate(L):
-    m = re.match(r'^### (57\.\d) (.*)$', l)
+    m = re.match(r'^### (57\.\d+) (.*)$', l)
     if m:
         group = m.group(1)
     m = re.match(r'^\| (BD-\d{3}[a-z]?) \| (.*?) \| (.*?) \| (.*) \|$', l)
@@ -295,6 +296,19 @@ WP_OF = {}
 for w, d in WP.items():
     for k in expand_bd_list(d['beads']):
         WP_OF.setdefault(k, []).append(w)
+
+# The explicit reserve rows have a home package but do not dilute its implementation estimates.
+INTEGRATION = {}
+for b in BEADS:
+    if b['group'] != '57.21':
+        continue
+    wp, hours, role = re.search(r'(WP-\d\d) · integration budget (\d+) h · (implementation|companion test)',
+                                b['done']).groups()
+    if b['id'] in WP_OF or wp not in WP or not int(hours):
+        raise ValueError('invalid reserve row ' + b['id'])
+    WP_OF[b['id']] = [wp]
+    INTEGRATION[b['id']] = (int(hours), role)
+
 
 # ------------------------------------------------------------------ reference extraction
 def refs(text):
@@ -655,7 +669,7 @@ BOOT = {k for k in _DEPS if any(k == t or k in ANC[t] for t in TOOLS)} | {'BD-00
 # 3. else the table's milestone.
 # A gate's milestone is a deadline: a gate-derived milestone is pulled earlier, never below the table, when a
 # bead scheduled earlier depends on this one.
-_BASE = {'57.2': 'M0', '57.3': 'M1', '57.4': 'M2', '57.5': 'M3', '57.6': 'M2'}
+_BASE = {'57.2': 'M0', '57.3': 'M1', '57.4': 'M2', '57.5': 'M3', '57.6': 'M2', '57.21': 'M0'}
 MS, HOW, PULLED = {}, {}, {}
 for _b in BEADS:
     _k, _base = _b['id'], _BASE[_b['group']]
@@ -718,7 +732,7 @@ for _k, (_i, _t) in DEF.items():
             _secs |= _topsecs(WP[_w]['sections'])
         _gs = refs(_b['title'] + ' ' + _b['done'])['GATE']
         _secs |= {int(REG[g]['sec'].split('.')[0]) for g in _gs if g in REG}
-        if _n not in _secs or _b['id'] in NOCODE:
+        if _n not in _secs or _b['id'] in NOCODE or _b['id'] in INTEGRATION:
             continue
         _txt = _b['title'] + ' ' + _b['done'] + ' ' + ' '.join(DEF.get(g, (0, ''))[1] for g in _gs)
         _score = (len(_st & _stems(_txt)) + (3 if _k in _txt else 0)
@@ -745,7 +759,7 @@ def section_owner(ident, secs, text, allow_nocode=False, fallback=False):
     best = None
     for pool in ([True], [True, False]) if fallback else ([True],):
         for _b in BEADS:
-            if _b['id'] in NOCODE and not allow_nocode:
+            if _b['id'] in INTEGRATION or (_b['id'] in NOCODE and not allow_nocode):
                 continue
             _s, _gs = _bead_secs(_b)
             insec = bool(secs & _s)
@@ -843,6 +857,29 @@ KA_CAP, PX_CAP = 10 ** 6, 10 ** 6
 
 def fence(s):
     return s
+
+
+def integration_body(b):
+    key = b['id']
+    slug = key.lower()
+    wp = WP_OF[key][0]
+    scenario, = re.findall(r'§(57\.\d+)', b['done'].split('§57.22, ')[1])
+    if not SUBSEC[scenario][0].startswith(key + ' '):
+        raise ValueError('wrong acceptance scenario for ' + key)
+    lines = [f"**Plan ID:** {key} · **Milestone:** {MS[key]} · **Work package:** {wp} {WP[wp]['title']}",
+             '', '## Deliverable', b['title'], '', '## Done when (closing evidence)', b['done'],
+             '', '## Dependencies and the evidence each supplies']
+    for dep in b['deps']:
+        row = BID[dep]
+        lines.append(f"- {dep} {row['title']} — {row['done']}")
+    lines += ['', '## Tests (required before closing)', SUBSEC[scenario][1], '',
+              f"Register `tests/e2e/{slug}/run.sh` as `e2e:{slug}`. Run `fwaste-gaterun e2e {slug}`.",
+              '', SUBSEC['57.22'][1], '', '## Consumers']
+    for child in sorted(dependents.get(key, [])):
+        lines.append(f"- {child} {BID[child]['title']}")
+    if key not in dependents:
+        lines.append('Dated review only.' if 'nonblocking follow-up' in b['done'] else MS[key] + ' exit review.')
+    return '\n'.join(lines) + '\n', refs(''), refs(''), MS[key], [wp], [], []
 
 
 def bead_body(b):
@@ -1537,9 +1574,12 @@ PRI = {'Week 1': 0, 'M0': 1, 'M1': 1, 'M1.5': 2, 'M2': 2, 'M3': 3, 'M4': 4}
 spec = dict(beads=[], epics=[], milestones=[])
 gate_closer = {}
 for b in BEADS:
-    body, r, r0, ms, wps, tr, ti = bead_body(b)
-    body += '\n' + context_blocks(b, r, body)
-    body += '\n' + tests_section(b, r, r0, body)
+    if b['id'] in INTEGRATION:
+        body, r, r0, ms, wps, tr, ti = integration_body(b)
+    else:
+        body, r, r0, ms, wps, tr, ti = bead_body(b)
+        body += '\n' + context_blocks(b, r, body)
+        body += '\n' + tests_section(b, r, r0, body)
     body += ('\n## Provenance\nCompiled from plan v1.2 (2026-11-30). The plan text governs: if this bead and the '
              'plan disagree, fix the bead. IDs (BD-, GATE-, ADR-, REF-, KA-) are the plan\'s and never reused.\n')
     cg = closing_gates(b['id'], r0['GATE'])
@@ -1576,6 +1616,8 @@ for b in BEADS:
         pri += 1
     labels = ['ms-' + ms.lower().replace(' ', '').replace('.', '_')] + [w.lower() for w in wps]
     labels += ['review-' + x.lower() for x in tr] + [x.lower() for x in ti]
+    if b['id'] in INTEGRATION:
+        labels.append('integration-test' if INTEGRATION[b['id']][1] == 'companion test' else 'integration')
     if b['group'] == '57.6':
         labels.append('part-ix')
     if exitg:
@@ -1585,7 +1627,7 @@ for b in BEADS:
     if len(title) > 190:
         title = title[:187].rsplit(' ', 1)[0] + '…'
     title = '%s %s' % (b['id'], title)
-    open(OUT + 'desc/%s.md' % b['id'], 'w').write(body)
+    Path(OUT + 'desc/%s.md' % b['id']).write_text(body, encoding="utf-8")
     spec['beads'].append(dict(id=b['id'], title=title, priority=min(pri, 4), labels=labels, wps=wps, ms=ms,
                               deps=b['deps'], acceptance=acc, gates=cg, size=len(body),
                               est=int(round(sum(float(x) for x in re.findall(r'\d+(?:\.\d+)?', WP[wps[0]]['sw']))
@@ -1594,11 +1636,22 @@ for b in BEADS:
 # estimates: each package's §56.1a total (staff-weeks x 2400 min) split over its beads, remainders spread so the
 # package sums exactly (reserve weeks stay outside)
 for w in WP:
-    mine = sorted((x for x in spec['beads'] if x['wps'][0] == w), key=lambda x: x['id'])
+    mine = sorted((x for x in spec['beads'] if x['wps'][0] == w and x['id'] not in INTEGRATION), key=lambda x: x['id'])
     tot = int(round(float(WPA[w]['total']) * 2400))
     q, r = divmod(tot, max(1, len(mine)))
     for i, x in enumerate(mine):
         x['est'] = q + (1 if i < r else 0)
+
+reserve = next(line for line in L if line.startswith('| Integration and review reserve '))
+available = dict(zip(('M0', 'M1', 'M2', 'M3', 'M4'), (40 * int(n) for n in reserve.split('|')[2:7])))
+for x in spec['beads']:
+    if x['id'] in INTEGRATION:
+        hours, _ = INTEGRATION[x['id']]
+        x['est'] = hours * 60
+        available['M1' if x['ms'] == 'M1.5' else x['ms']] -= hours
+if min(available.values()) < 0:
+    raise ValueError(f'integration reserve overrun in hours {available}')
+print('remaining integration hours', available)
 print('estimate minutes', sum(x['est'] for x in spec['beads']), '= staff-weeks',
       sum(x['est'] for x in spec['beads']) / 2400)
 
@@ -1613,10 +1666,13 @@ for w, d in WP.items():
         body.append('- Allocation by stage (§56.1a): M0 %s · M1–M1.5 %s · M2 %s · M3 %s · M4 %s · total %s'
                     % (a['m0'], a['m1'], a['m2'], a['m3'], a['m4'], a['total']))
         body.append('- v1.2 delta: %s' % a['delta'])
+    hours = sum(INTEGRATION[k][0] for k in kids if k in INTEGRATION)
+    if hours:
+        body.append(f'- Additional work charged to the §56.1a integration reserve in §57.21 totals {hours} h.')
     body += ['', '## Child beads'] + ['- %s — %s' % (k, BID[k]['title'][:150]) for k in kids]
     body += ['', 'The epic closes when every child bead is closed with verified evidence. Budget rule (§56.1a): '
              'every staff-week is counted once; 22 reserve weeks sit outside the work packages.']
-    open(OUT + 'desc/%s.md' % w, 'w').write('\n'.join(body) + '\n')
+    Path(OUT + 'desc/%s.md' % w).write_text('\n'.join(body) + '\n', encoding="utf-8")
     spec['epics'].append(dict(id=w, title='%s %s' % (w, re.sub(r'`', '', d['title'])), kids=kids))
 
 # milestones
@@ -1676,6 +1732,7 @@ for msn, date in [('M0', '2027-02-28'), ('M1', '2027-05-31'), ('M1.5', '2027-08-
     closers = sorted({c for x in exits + caps for c in who(x)} | {c for p in pulls for c in p[3]})
     own = sorted(b['id'] for b in spec['beads'] if (b['ms'] == msn or (msn == 'M0' and b['ms'] == 'Week 1'))
                  and b['id'] not in closers
+                 and 'nonblocking follow-up' not in BID[b['id']]['done']
                  and not (b['gates'] and all((due(BID[b['id']], g)[0] or {}).get('cls') in ('review', 'monitor')
                                              for g in b['gates'])))
     body = ['**Milestone %s exit** (TARGET date %s).' % (msn, date), '', '## What the milestone delivers (§55.2)']
@@ -1731,12 +1788,12 @@ for msn, date in [('M0', '2027-02-28'), ('M1', '2027-05-31'), ('M1.5', '2027-08-
     if msn == 'M0':
         body += ['', 'Week 1 work (BD-000, the day-1 capture) precedes M0; the LMOP information-collection approval '
                  'expires 2026-12-31.']
-    open(OUT + 'desc/%s.md' % msn, 'w').write('\n'.join(body) + '\n')
+    Path(OUT + 'desc/%s.md' % msn).write_text('\n'.join(body) + '\n', encoding="utf-8")
     spec['milestones'].append(dict(id=msn, title='Milestone %s exit (%s)' % (msn, date), deps=sorted(set(closers) | set(own)),
                                    prev=prev, exits=exits, caps=caps, acceptance=MS_ACCEPT))
     prev = msn
 
-json.dump(spec, open(OUT + 'spec.json', 'w'), indent=1)
+Path(OUT + 'spec.json').write_text(json.dumps(spec, indent=1), encoding="utf-8")
 sizes = sorted(b['size'] for b in spec['beads'])
 print('beads', len(spec['beads']), 'epics', len(spec['epics']), 'milestones', len(spec['milestones']))
 print('size min/median/max', sizes[0], sizes[len(sizes) // 2], sizes[-1], 'total', sum(sizes))

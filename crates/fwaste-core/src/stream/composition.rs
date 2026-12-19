@@ -60,7 +60,7 @@ impl CompositionVector {
         }
         let mut sum_ppm: i64 = 0;
         for (comp, &share) in &self.shares_ppm {
-            if comp.trim().is_empty() || share < 0 || share > FULL_CLOSURE_PPM {
+            if comp.trim().is_empty() || !(0..=FULL_CLOSURE_PPM).contains(&share) {
                 return Err(Refusal::new(
                     RefCode::Ref105,
                     format!(
@@ -70,9 +70,7 @@ impl CompositionVector {
                 )
                 .into());
             }
-            sum_ppm = sum_ppm
-                .checked_add(share)
-                .ok_or(ArithError::Overflow)?;
+            sum_ppm = sum_ppm.checked_add(share).ok_or(ArithError::Overflow)?;
             let moist = self.moisture_wet_ppm.get(comp).copied().unwrap_or(0);
             if !(0..FULL_CLOSURE_PPM).contains(&moist) {
                 return Err(CoreError::Invalid(format!(
@@ -305,7 +303,10 @@ impl CohortTruthVector {
         if self.water_ug < 0 {
             return Err(Refusal::new(
                 RefCode::Ref119,
-                format!("cohort {} has negative water {} ug", self.cohort_id, self.water_ug),
+                format!(
+                    "cohort {} has negative water {} ug",
+                    self.cohort_id, self.water_ug
+                ),
             )
             .into());
         }
@@ -314,7 +315,10 @@ impl CohortTruthVector {
             if m < 0 {
                 return Err(Refusal::new(
                     RefCode::Ref119,
-                    format!("cohort {} has negative dry mass {m} ug for {c}", self.cohort_id),
+                    format!(
+                        "cohort {} has negative dry mass {m} ug for {c}",
+                        self.cohort_id
+                    ),
                 )
                 .into());
             }
@@ -371,13 +375,27 @@ impl CohortTruthVector {
             .chain(diverted.dry_by_component_ug.keys())
             .collect();
         for k in dry_keys {
-            let b = before.dry_by_component_ug.get(k).map(|d| d.mantissa()).unwrap_or(0);
-            let r = remaining.dry_by_component_ug.get(k).map(|d| d.mantissa()).unwrap_or(0);
-            let dv = diverted.dry_by_component_ug.get(k).map(|d| d.mantissa()).unwrap_or(0);
+            let b = before
+                .dry_by_component_ug
+                .get(k)
+                .map(|d| d.mantissa())
+                .unwrap_or(0);
+            let r = remaining
+                .dry_by_component_ug
+                .get(k)
+                .map(|d| d.mantissa())
+                .unwrap_or(0);
+            let dv = diverted
+                .dry_by_component_ug
+                .get(k)
+                .map(|d| d.mantissa())
+                .unwrap_or(0);
             if b != r + dv {
                 return Err(Refusal::new(
                     RefCode::Ref119,
-                    format!("dry {k} conservation breach: before={b} != remaining={r} + diverted={dv}"),
+                    format!(
+                        "dry {k} conservation breach: before={b} != remaining={r} + diverted={dv}"
+                    ),
                 )
                 .into());
             }
@@ -390,13 +408,27 @@ impl CohortTruthVector {
             .chain(diverted.doc_by_component_ug.keys())
             .collect();
         for k in doc_keys {
-            let b = before.doc_by_component_ug.get(k).map(|d| d.mantissa()).unwrap_or(0);
-            let r = remaining.doc_by_component_ug.get(k).map(|d| d.mantissa()).unwrap_or(0);
-            let dv = diverted.doc_by_component_ug.get(k).map(|d| d.mantissa()).unwrap_or(0);
+            let b = before
+                .doc_by_component_ug
+                .get(k)
+                .map(|d| d.mantissa())
+                .unwrap_or(0);
+            let r = remaining
+                .doc_by_component_ug
+                .get(k)
+                .map(|d| d.mantissa())
+                .unwrap_or(0);
+            let dv = diverted
+                .doc_by_component_ug
+                .get(k)
+                .map(|d| d.mantissa())
+                .unwrap_or(0);
             if b != r + dv {
                 return Err(Refusal::new(
                     RefCode::Ref119,
-                    format!("DOC {k} conservation breach: before={b} != remaining={r} + diverted={dv}"),
+                    format!(
+                        "DOC {k} conservation breach: before={b} != remaining={r} + diverted={dv}"
+                    ),
                 )
                 .into());
             }
@@ -508,10 +540,7 @@ pub enum TruthVectorSupportMode {
 }
 
 /// Evaluate `KILL-STREAM-TRUTH`: triggers `CohortYearFallback` when `truth_cpu_ms > 2 * gym_runtime_ms`.
-pub fn select_truth_support_mode(
-    truth_cpu_ms: u64,
-    gym_runtime_ms: u64,
-) -> TruthVectorSupportMode {
+pub fn select_truth_support_mode(truth_cpu_ms: u64, gym_runtime_ms: u64) -> TruthVectorSupportMode {
     if gym_runtime_ms == 0 || truth_cpu_ms > gym_runtime_ms.saturating_mul(2) {
         TruthVectorSupportMode::CohortYearFallback
     } else {

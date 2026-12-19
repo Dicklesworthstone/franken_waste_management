@@ -475,3 +475,5 @@ gate defined, registered and closed by a bead, and prose lines of at most 118 co
     BD-001, 008, 014, 022–024, 027, 028, 031, 040, 041, 043, 046, 060, 064, 113 and 136.
     `planning/reviews/REALITY_CHECK_2026-12-18.md` records the evidence at `1cee5e5`. Gate arithmetic,
     kill triggers, OPEN defaults and known answers are unchanged.
+  - v1.2 integration review (2026-12-18). §§57.21–57.52 assign pilot operations and cross-component
+    acceptance runs to the integration reserve. The original package estimates remain intact.

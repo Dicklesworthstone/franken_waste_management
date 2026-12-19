@@ -1,5 +1,8 @@
 # FrankenWaste reality check · 18 December 2026
 
+**Follow-up** · [See the current graph and runtime changes](#follow-up-on-the-full-delivery-path).
+The original assessment below describes the baseline before those changes.
+
 **M0 is in progress. No complete §4 journey has qualifying evidence.** An agent can price a supplied special-waste
 profile in closed form. It cannot yet run a commercial season or read a Texas or California site from the
 captured data through the promised CLI. A lender can check a receipt without trusting its author. That proves
@@ -287,3 +290,177 @@ files scanned). Use the plan, graph, JSON and document checks for this change.
 zero cycles. The insights, `bv --robot-triage`, `bv --robot-plan` and `bv --robot-forecast all` outputs shared
 one data hash. No clean-checkout `xtask check-agents-md`, independent promotion, sealer account drill, live
 operator run, upstream parity test or release was performed.
+
+## Follow-up on the full delivery path
+
+**No complete §5 goal or §4 journey has qualified.** One important change is observable. The ticket-to-receipt
+script now carries all four typed refusals through verification, including the human reasons and the actual
+finite-change interval. The agent still cannot query a pilot site or run a commercial season. This section
+updates the baseline above and covers the follow-up to `fa3a3e0`. The earlier sections retain their original
+denominators so relabeling planned work cannot look like delivery.
+
+### Passes 1 and 2 · Where the user stops and what would change the answer
+
+The dispatch comparison uses `registries/verbs.toml` and `fwaste_cli::BUILT`. There are 252 registered
+operations, 59 due at M0 and 34 in BUILT. **None of the 25 missing operation ids appeared literally in
+the 177 task descriptions at intake.** Related packages and underlying algorithms did exist. Each id now
+appears in its implementation instructions. No dispatcher has been added by this change.
+
+| Remaining user operation | Owning change and test | Failure visible to the user |
+|---|---|---|
+| Five source reads | [BD-037](../beads_gen/desc/BD-037.md) exposes mirror releases and release-specific terms. BD-200 checks offline restoration. | Outage, quarantine and rights refusal must be distinguishable from a new empty release. |
+| Four site, set and owner reads | [BD-043](../beads_gen/desc/BD-043.md) exports both dated cards across the workspace boundary. BD-204 reconciles their membership. | A disputed match must remain inspectable at the selected cut. |
+| Nine twin operations | [BD-038](../beads_gen/desc/BD-038.md) connects the benchmark, contradictory members, reviewer queue, redacted export and witnessed registration. BD-204 checks one history. | A retry cannot duplicate registration or expose a restricted row. |
+| Seven geographic, market and airspace operations | [BD-039](../beads_gen/desc/BD-039.md) reads a published snapshot with explicit units. BD-204 checks a path reversal and density change. | A new travel basis invalidates stale paths even if rounded mileage agrees. |
+
+The bridge starts with a bounded reconstruction. Run BD-001 on the anchored bytes, preserve a known cut,
+then connect the CLI consumers. In parallel, BD-008/021/022/023/028 must bind a complete, independently
+selected candidate and deny mixed results. Only then should [BD-205](../beads_gen/desc/BD-205.md) reproduce
+a second user's installation. The larger tests below combine several owners. Their costs are incremental
+integration estimates in §57.21. They assume the component implementations and their tests already exist.
+
+| Goal and journey | Smallest useful demonstration | Full decision test and reason to withhold credit |
+|---|---|---|
+| 1 · Sim, J1 and J3 | BD-206–208 feed BD-211 with actual custody, feasible routes and disposal prices. | BD-218 and BD-222 exercise rates and company seasons. A profitable route without labor or service capacity loses. |
+| 2 · Policy value, J2 | BD-203 checks the distinct special-waste examples. BD-208 changes the binding constraint. | BD-210/214/215/220 compare coupled policies, future information and delayed liabilities. BD-224 checks the exact small portfolio. A ranking reversal beyond the error bound blocks promotion. |
+| 3 · Public claims, J4 | BD-200/204/205 supply the two-state pilot. | BD-209 freezes 20 markets and all 190 pairs. BD-217 tests cross-border changes. BD-223 scores the dated tape separately. An unsupported national claim stays withdrawn. |
+| 4 · Replay and Shadow, J5 | BD-202 checks restart and authorization. BD-212 reconciles a portable month with no writeback. | BD-213 records the real owner outcome. BD-219 checks revocation and tenant substitution. A synthetic success cannot authorize a field run. |
+| 5 · Incremental cash, J1 and J5 | BD-207 prices consolidated service. BD-219 follows credits through actual collections. | BD-225 checks untouched shared-route blocks. A single exposure cluster or missing counterfactual cannot establish lift. |
+| 6 · Materials, J1 and J2 | BD-203/206 bind the pack and mass basis to ticket and downstream calculations. | BD-216 tracks residue and retired attributes. Local recompilation cannot establish independent upstream parity. |
+| 7 · Books, J1 | BD-211 reconciles the operating fold. BD-221 tests changes through the labelled stub. | [BD-226](../beads_gen/desc/BD-226.md) traces the service through five seasons and each posting. Report fallback workpapers and confirmed posting separately. |
+
+### Would finishing every task settle the eight bets in §3?
+
+There are four critical gaps in the first usable product and four major gaps in its wider claims.
+The size below estimates the scope of the remaining engineering, including the underlying components.
+Medium spans a bounded subsystem, large crosses several packages, and very large needs a new decision
+loop or real outside evidence. A complete experiment can disprove its bet.
+
+| Bet and priority | Would the original tasks settle it? | Evidence to demand before changing the verdict |
+|---|---|---|
+| 1 · State sufficiency, critical, very large | Partly. Custody and admission are pieces of the loop. | Compare histories with identical ledger totals but different obligations. BD-210/214 must show changed continuation value or declared insufficiency. For routes, use at least 200 instances and hold median and p90 insertion errors to 1 and 3 minutes per stop. |
+| 2 · Value ranking, critical, very large | Only the experiment. The value-error cap can fail. | Match OR-WST-01–05 and full-event support. Reject a biased evaluator even if it preserves rank. Time Dispatch at p95 ≤ 9 seconds, Airspace ≤ 1 second and the 157-seed, nine-arm confirmation ≤ 4 hours on the named runner. None of those times has been demonstrated here. |
+| 3 · Scarcity, critical, large | Only the experiment. Public records may be inadequate. | Carry the frozen denominator through the holdout. The retained Texas residuals cannot qualify the market-block bounds. A failed F3 narrows publication. |
+| 5 · Fresh-agent operation, critical, large | Partly. The missing operation ownership and conflicting MCP schedule break the demonstration. | Test the one-second entry point and 34/40 season requirement separately. Preserve the transcripts for independent scoring. No credit for indeterminate choices or real-world effects. |
+| 4 · Architecture, major, medium | Yes for the dated decision, independent of which architecture wins. | Six weeks after M0, compare integrated, collection-first and landfill-first approaches on the same four decisions. A crate count alone cannot choose among them. |
+| 6 · Real dependency use, major, large | Partly. Each stage still needs exercised call sites, qualification and a decision on MCP timing. | [The runtime](../../crates/fwaste-runtime/src/lib.rs) uses a live context and process command. [The mirror](../../ingest/crates/fwaste-ingest/src/mirror.rs) opens an fsqlite connection. Prove cancellation and recovery across both boundaries. Exercise the later MCP and cockpit projections and the separate accounting Worker. |
+| 7 · Materials, major, large | Only the experiment. A controlling field may fail to round-trip. | Test two byte-identical builds, all six negatives, three real cards and changes to decision-controlling fields. A failed cap leaves the local materials path labelled as such. |
+| 8 · Measured gains, major, very large | No. Code cannot supply permission, an independent assignment or collected cash. | Require a dated sample, gross-to-net reconciliation, registered holdout, uncertainty and matched observations. Keep the two owner checkpoints distinct from the M1 kill decision. |
+
+**Part IX has 19 planned first slices in BD-170–188.** BD-222 consumes the frontier, intervention,
+measurement, benchmark and evidence work. BD-224 consumes reverse stress, resilience, joint physical
+control, public service, assurance and rights. BD-225 consumes learning, advanced levels, processing
+and fire decisions. BD-226 consumes passports, liability propagation, the transformation network and
+circular public value. A25 conformance and R03 compilation enter through BD-029/214 and BD-008/201.
+No separate successful Part IX capability run was identified. Each failed optional capability needs its
+own withdrawal and a test that the remaining decisions still work.
+
+### Passes 3–5 · What changed in the plan and tracker
+
+The first review strengthened 17 task contracts. The follow-up generated three implementation tasks and
+27 cross-component test tasks. Every one of the 180 other tasks is a direct prerequisite of a companion.
+The final service-to-books test reaches the other 24 milestone tests transitively. Two time-dependent
+reviews, BD-213 and BD-223, remain outside milestone admission. The tests add no permission to move a
+deadline, close a gate on refusal alone, or link a sibling engine.
+
+Three revisions of the scenarios in [§57.21–57.52](../plan_parts/80_part_VIII.md#5721-integration-work-and-companion-tests)
+added boundary cases, failures across components and independent calculations. For example, the ranking test
+preserves dependence between pairs sharing a market. The route test enumerates feasible schedules. The
+causal test counts shared-truck exposure groups. The materials and accounting tests reconcile individual
+flows before summing so compensating errors remain visible. These diagnostics do not replace approved
+thresholds.
+
+Four further checks covered the following.
+
+1. Compare every original deliverable and acceptance condition with its downstream test. Retain both
+   pilot card reads and name their four handlers. Require a registered record path even for a command
+   without its own gate. The current runtime still needs the full BD-008/022/028 implementation.
+2. Sort all direct, parent and implicit verification prerequisites. Keep follow-ups outside admission.
+   Preserve every original estimate. Check the per-stage reserve and the end-to-end chain.
+3. Verify every task has test instructions and every integration row has a concrete script, positive and
+   negative behavior, runner identity, unit and property tests and a closure requirement. Extend
+   `coverage.py` to reject missing dependencies, broken reachability and stage inversions.
+4. Recompile and compare the assembled plan, spec and 232 descriptions byte for byte. Compare all 232
+   titles, descriptions and acceptance fields with the tracker, all 811 blocking edges and 207 parent
+   links. A repeat sync required zero updates. Five altered copies independently failed for an untested
+   task, a blocking review, a cycle, an inversion and a disconnected final test. This pass found no
+   further graph changes. It cannot certify a working product.
+
+| Stage | New work in hours | Reserve in hours | Remaining hours |
+|---|---:|---:|---:|
+| M0 | 152 | 160 | 8 |
+| M1 and M1.5 | 200 | 360 | 160 |
+| M2 | 156 | 200 | 44 |
+| M3 | 48 | 80 | 32 |
+| M4 | 36 | 80 | 44 |
+| Total | 592 | 880 | 288 |
+
+The estimate uses 40 hours per staff-week. The original 364,800 minutes remain assigned, bringing scheduled
+work to 400,320 minutes or 166.8 staff-weeks before the remaining reserve. Only eight hours of M0 contingency
+remain. Time the first reproducible installation and re-estimate before relying on the February target.
+
+`br` recorded 207 tasks, 19 epics and six milestones. Task status is 179 open, 21 in progress and seven
+provisional closures. All 554 existing blocking edges remain, with 257 added. `br dep cycles` and
+`bv --robot-insights` found zero cycles. Triage, insights, plan and forecast agreed on one graph.
+The 225 forecasts include open epics and milestones. The 36 actionable items in the triage summary
+include work already underway. Only BD-136a and BD-036 appear in `br ready --limit 0 --json`. BD-001
+remains the highest-impact active task with five immediate unblockings. Preserve the §0.5 decision on
+MCP timing and obtain real consent before using an operator sample.
+
+### Direct checks made through existing tasks
+
+**BD-023 and BD-027.** `bash tests/e2e/bd-027/run.sh` passed under `bd-027-20261219T043938Z`. Five
+success records and four expected refusals reached the runner's real `check_steps` function together.
+REF-400 exited 4, REF-532 exited 6, and REF-170 and REF-124 exited 3. The command argument on REF-124
+was `1190476.19..1315789.48`. Its explanatory text still quotes the registry template. The suggested
+finite-value operation is a separate capability. The independent card and Rust card retain the original
+golden digest. The previous log fails the new checker with exit 8.
+
+Capture stdout from that run as a log, then pass it on stdin to `python3 -I tests/e2e/bd-027/test_trace.py`.
+The real harness accepted the original and observed exit 8 on 13/13 mutations. These included a repeated
+step replacing another, lost nested instructions, a placeholder, duplicate field, stale run, substituted
+digest and incorrect exit. A successful developer run establishes the script behavior only. Other scripts
+that use loose step extraction still need their own replay.
+
+**BD-060.** The rollup now exposes ordered daily and yearly masses. Its digest includes both allocations.
+The seeded day index starts at zero on January 1. An index outside its year is quarantined. The tests
+check one million seeded mixed-unit tickets against independently accumulated integer totals, a leap day,
+year transition, reordered rows, equal-and-opposite transfers, overflow and invalid dates. The lightweight
+seeded type has no occurrence id. Replay deduplication still requires the real admission boundary.
+
+A separate Python integer calculation of the seed-60 inputs gives 500,663 pound and 499,337 kilogram
+tickets across 936 days. The annual totals for 2025–2027 are 3,728,588,979,319,558,026 µg,
+3,727,288,345,680,092,712 µg and 3,720,296,294,154,450,019 µg. The sum, 11,176,173,619,154,100,757 µg,
+exceeds a signed 64-bit integer. Keep the exact string representation through every consumer. This is
+a reference calculation, separate from executing the Rust rollup.
+
+**BD-064.** The [CSV reader](../../crates/fwaste-core/src/stream/quickstart.rs) checks the column count
+and just three positions of the 17-field header. A changed tare or placement unit can escape that check.
+Test every label and preserve the contrast-only interpretation after corrections. `br` refused the claim
+while BD-060 and BD-024 are pending. This remains open.
+
+### Follow-up verification
+
+The checks below refer to the revised working tree. The graph, code and archive checks are developer
+evidence. No milestone record was issued.
+
+| Command | Result |
+|---|---|
+| `python3 planning/plan_tools/assemble.py`, `python3 planning/plan_tools/check12.py`, then `python3 gen.py`, `python3 coverage.py`, `python3 load.py` and `python3 sync.py` in `planning/beads_gen` | 207 tasks, 0 missing dependencies, 0 missing registered gate closers. The same three family references and five long lines remain. No forced updates. |
+| `br sync --flush-only --json` and the four robot views above | 232 issues and 1,018 dependencies. No status, assignee, priority or estimate changed on existing work. |
+| `shasum -a 256 -c --quiet MANIFEST.sha256` per bootstrap bundle and `bash tests/e2e/gate-data-01/bd-000.sh week1-20261201` | 7/7 manifests and 8/8 archive checks passed again. This verifies the capture, leaving the full mirror import open. |
+| `python3 -B -I -m unittest discover -s tools/operator_sample` | 307 passed. |
+| `python3 -B -I -m unittest discover -s tests/e2e/bd-152` and `python3 -B -I tests/e2e/bd-152/check.py` | 8 checker tests passed. The actual filing still exits 8 on UA-FA-WM-03. |
+| `cargo fmt --all --check` and `cargo fmt --manifest-path ingest/Cargo.toml --all --check` | Both passed. |
+| `cargo clippy --workspace --all-targets -j 1 -- -D warnings` | Passed on a remote Linux worker. |
+| `cargo clippy --manifest-path ingest/Cargo.toml --workspace --all-targets -j 1 -- -D warnings` | RCH refused before compilation on two workers, exit 120. The earlier pass is historical. |
+| `BASH_COMPAT=5.0 ubs --ci --no-auto-update --no-cache --format=json` on changed paths | Initial exit 1. After fixing the nine file-handle findings and verifying identical generated output, exit 0 with zero critical findings. 379 Rust and six Python warnings remain on the scanned files. |
+| `cargo test -j 1 --locked -p fwaste-verify -p xtask -p fwaste-cli --test plan_check --test gate_register --test e2e_harness --no-fail-fast` | The first two-target attempt and this expanded retry both timed out in the RCH queue, exit 103. |
+| `cargo test --workspace -j 1` and `cargo test --manifest-path ingest/Cargo.toml --workspace -j 1` | Both exited 103 in the queue before execution. Neither suite has a pass or failure count from this attempt. |
+| `cargo test --locked -j 1 -p fwaste-core --lib rollup_tests` | Disk admission refused on two workers, exit 120. |
+| `cargo test -j 1 --locked -p fwaste-core -p fwaste-verify --lib --test plan_check --test thin_trace --no-fail-fast` | Retry exited 103. Final `rch diagnose` found zero admissible workers for this command. The million-ticket Rust test, plan checker and updated harness assertion remain unverified at runtime. |
+
+The post-comment graph hash shared by the four `bv` views was
+`95c4d9bca09e21ccbc6f3d3095e7fd085075c159cd3be6e370a0688cda9b7c92`.
+The release decision remains open. The next useful evidence is a clean run of both suites, the real
+archive-to-card demonstration, a complete candidate audit and the missing owner and reviewer records.

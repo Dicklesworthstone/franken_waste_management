@@ -280,7 +280,19 @@ fn every_refusal_code_ka_row_and_bead_the_plan_names_is_defined() {
         beads: plan_refs::beads(plan),
     };
     let d = defined(&text);
-    assert_eq!(d.beads.len(), 177, "the §57 bead table");
+    let mut original = d.beads.clone();
+    for n in (37..=39).chain(200..=226) {
+        assert!(
+            original.remove(&format!("BD-{n:03}")),
+            "missing §57.21 row {n}"
+        );
+    }
+    assert_eq!(original.len(), 177, "original §57 tasks");
+    assert_eq!(
+        d.beads.len(),
+        207,
+        "the §57 bead table including integration"
+    );
     assert_eq!(d.refusals.len(), 248);
     let undefined = plan_refs::undefined(&text, &d);
     assert!(

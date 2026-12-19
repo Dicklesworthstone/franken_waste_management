@@ -376,9 +376,7 @@ impl ElementBalance {
         let net_ext_c = ext_in_c
             .checked_sub(ext_out_c)
             .ok_or(ArithError::Overflow)?;
-        let implied_residual_c = delta_c
-            .checked_sub(net_ext_c)
-            .ok_or(ArithError::Overflow)?;
+        let implied_residual_c = delta_c.checked_sub(net_ext_c).ok_or(ArithError::Overflow)?;
         if implied_residual_c != self.declared_residual_c_ug {
             return Err(Refusal::new(
                 RefCode::Ref131,
@@ -437,7 +435,10 @@ pub fn oxidize_methane_carbon(
     co2_c_before_ug: i128,
     oxidized_c_ug: i128,
 ) -> CoreResult<MethaneOxidationCarbonStep> {
-    if ch4_c_before_ug < 0 || co2_c_before_ug < 0 || oxidized_c_ug < 0 || oxidized_c_ug > ch4_c_before_ug
+    if ch4_c_before_ug < 0
+        || co2_c_before_ug < 0
+        || oxidized_c_ug < 0
+        || oxidized_c_ug > ch4_c_before_ug
     {
         return Err(CoreError::Invalid(format!(
             "invalid methane oxidation carbon quantities: ch4={ch4_c_before_ug}, co2={co2_c_before_ug}, ox={oxidized_c_ug}"
@@ -740,5 +741,8 @@ pub fn evaluate_ka_wst_81_bills() -> CoreResult<(ServiceMeasureBill, ServiceMeas
         VolumeState::Loose,
         vec!["contract:bic-zone-1".into()],
     )?;
-    Ok((bill_service_measure(&m10, rate)?, bill_service_measure(&m12, rate)?))
+    Ok((
+        bill_service_measure(&m10, rate)?,
+        bill_service_measure(&m12, rate)?,
+    ))
 }

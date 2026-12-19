@@ -341,10 +341,7 @@ pub fn run_ticket_month_quickstart(
             ));
         }
         // G-TICKET-1: missing scale class, tare source, or lane -> quarantine (FWASTE-REF-254).
-        if row.lane_id.trim().is_empty()
-            || row.scale_class.is_none()
-            || row.tare_source.is_none()
-        {
+        if row.lane_id.trim().is_empty() || row.scale_class.is_none() || row.tare_source.is_none() {
             return Err(Refusal::new(
                 RefCode::Ref254,
                 format!(
@@ -371,11 +368,23 @@ pub fn run_ticket_month_quickstart(
             .into());
         }
 
-        let gross_ug = SourceQuantity::new(row.gross_lb, MassUnit::Lb).custody()?.ug();
-        let tare_ug = SourceQuantity::new(row.tare_lb, MassUnit::Lb).custody()?.ug();
-        let net_ug = SourceQuantity::new(row.net_lb, MassUnit::Lb).custody()?.ug();
-        let placed_ug = SourceQuantity::new(row.placed_lb, MassUnit::Lb).custody()?.ug();
-        if gross_ug < 0 || tare_ug < 0 || net_ug < 0 || placed_ug < 0 || gross_ug - tare_ug != net_ug
+        let gross_ug = SourceQuantity::new(row.gross_lb, MassUnit::Lb)
+            .custody()?
+            .ug();
+        let tare_ug = SourceQuantity::new(row.tare_lb, MassUnit::Lb)
+            .custody()?
+            .ug();
+        let net_ug = SourceQuantity::new(row.net_lb, MassUnit::Lb)
+            .custody()?
+            .ug();
+        let placed_ug = SourceQuantity::new(row.placed_lb, MassUnit::Lb)
+            .custody()?
+            .ug();
+        if gross_ug < 0
+            || tare_ug < 0
+            || net_ug < 0
+            || placed_ug < 0
+            || gross_ug - tare_ug != net_ug
         {
             return Err(Refusal::new(
                 RefCode::Ref146,
@@ -444,7 +453,10 @@ pub fn run_ticket_month_quickstart(
         let prev_sig = seen_signatures.insert(sig, row.ticket_id.clone());
         if *id_count > 1 || prev_sig.is_some() {
             let reason = if *id_count > 1 {
-                format!("duplicate ticket_id {} observed {} times", row.ticket_id, *id_count)
+                format!(
+                    "duplicate ticket_id {} observed {} times",
+                    row.ticket_id, *id_count
+                )
             } else {
                 format!(
                     "duplicate load signature matching {} (vehicle={}, date={}, min={}, gross={} lb)",
@@ -524,7 +536,8 @@ pub fn run_ticket_month_quickstart(
                      len: u32,
                      sum: i128,
                      events: &mut Vec<ResidualMonitorEvent>| {
-        if sign != 0 && len >= 3
+        if sign != 0
+            && len >= 3
             && let (Some(s), Some(e)) = (start, end)
         {
             events.push(ResidualMonitorEvent {

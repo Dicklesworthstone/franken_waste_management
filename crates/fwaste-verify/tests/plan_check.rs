@@ -1,7 +1,7 @@
 //! BD-008, GATE-REG-01: `fwaste-verify plan check [--plan <file>]` runs the plan's registry checks offline.
 //!
 //! - The plan passes. Its §51 equals the compiled gate register row for row, and every gate, refusal code, KA row and
-//!   bead it names is defined: 158 gate rows, 248 refusal codes, 94 KA rows, 177 beads.
+//!   bead it names is defined: 158 gate rows, 248 refusal codes, 94 KA rows, 207 beads.
 //! - Each planted defect is reported, by the real binary on a copy of the plan:
 //!   - an undefined refusal code, KA row, bead and gate (FWASTE-REF-541);
 //!   - a §51 row edited away from the compiled register, the case of a hand-edited generated table
@@ -136,7 +136,7 @@ fn the_plan_passes_its_own_check() {
     assert_eq!(res["gate_rows"], json!(158));
     assert_eq!(res["refusal_codes"], json!(248));
     assert_eq!(res["ka_rows"], json!(94));
-    assert_eq!(res["beads"], json!(177));
+    assert_eq!(res["beads"], json!(207));
     assert_eq!(res["findings"], json!([]));
     // Run from the repository root, the plan needs no flag.
     let (exit, v) = verify("plan-default", &r, &["plan", "check", "--as-of", AS_OF]);

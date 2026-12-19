@@ -475,6 +475,8 @@ gate defined, registered and closed by a bead, and prose lines of at most 118 co
     BD-001, 008, 014, 022–024, 027, 028, 031, 040, 041, 043, 046, 060, 064, 113 and 136.
     `planning/reviews/REALITY_CHECK_2026-12-18.md` records the evidence at `1cee5e5`. Gate arithmetic,
     kill triggers, OPEN defaults and known answers are unchanged.
+  - v1.2 integration review (2026-12-18). §§57.21–57.52 assign pilot operations and cross-component
+    acceptance runs to the integration reserve. The original package estimates remain intact.
 
 # Part I — Thesis
 
@@ -7930,7 +7932,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-040b | Identity relations, geometry claims and candidate-independent identity evidence (v1.2 A16) | BD-040, BD-003 | GATE-TWIN-09 (M1) |
 | BD-041 | Cumulative W(t) = hist ∪ annual with duplicate quarantine | BD-040, BD-014 | GATE-TWIN-07; KA-63 and site residuals (§57.15) |
 | BD-042 | QuantitySet compiler: members, intersections, contradictions, envelope staleness | BD-041 | KA-64/64b/64c/65 exact |
-| BD-043 | TX (AS-187) and CA (SWIS, RDRS) adapters; MVC-0 cards | BD-042, BD-005, BD-018, BD-030, BD-046 | KA-92 and KA-76 reproduce and an agent can read both cards (§57.17) |
+| BD-043 | TX (AS-187) and CA (SWIS, RDRS) adapters; MVC-0 cards | BD-042, BD-005, BD-018, BD-030, BD-046 | KA-92 and KA-76 reproduce and an agent can read both cards using site.search, site.show, owner.show and set.show (§57.17) |
 | BD-046 | Owner alias table with dated edges | BD-040 | C024 share reproduced on CA A/B sites with traceable edges (§57.14) |
 | BD-050 | `wastedb` W0 packs (composition, bulk densities, paper/OCC, ferrous, PPI links) + sidecar | BD-012 | W0 packs build digest-equal twice; 6/6 negatives; sidecar ≤ 40% |
 | BD-051 | FrankenSim pin + `matdb-pack` parity on the verification runner | BD-050, BD-055 | GATE-MAT-01 (M1) incl. bundle mutations; GATE-FSIM-DRIFT-W first pass; OPEN-MAT-2 closed, or its fail-closed default (no parity claims) recorded |
@@ -8280,6 +8282,553 @@ contrasts and the negative-residual day. Test reordered rows, duplicate ids, an 
 density and a correction after the cut. Check that a contrast never becomes a billing determination. Preserve
 the evidence class when the field preflight consumes a result. Both runs must log the seed or input digest,
 denominators, per-support discrepancies, refusals and replay comparisons under ADR-VER-04.
+
+### 57.21 Integration work and companion tests
+
+The pilot needs callable operations. Later users need an independent way to follow a decision across
+components. Charge each row once to the integration and review reserve in §56.1a at 40 hours per staff-week.
+These are initial engineering estimates. A measured overrun requires a new allocation or a dated slip.
+Keep implementation tests with their deliverables. Each companion here checks the indicated dependencies
+together. Two dated reviews remain outside milestone admission. Gate owners, budgets and deadlines stand.
+
+| Bead | Title | Depends on | Done when |
+|---|---|---|---|
+| BD-037 | Expose the five source operations through the agent CLI | BD-001, BD-003, BD-004, BD-005, BD-018, BD-030, BD-033 | All five handlers reconcile an admitted response and a quarantine (M0) · WP-03 · integration budget 20 h · implementation (§57.22, §57.23) |
+| BD-038 | Deliver the nine twin investigation and forecast operations | BD-016, BD-033, BD-037, BD-043 | Investigation, export and one authorized registration survive offline replay (M0) · WP-03 · integration budget 24 h · implementation (§57.22, §57.24) |
+| BD-039 | Expose snapshot, market and airspace diagnostics for the pilot | BD-030, BD-033, BD-043 | Seven diagnostic handlers agree with their frozen local inputs (M0) · WP-03 · integration budget 24 h · implementation (§57.22, §57.25) |
+| BD-200 | Replay a captured response through outage and restoration | BD-000, BD-001, BD-002, BD-003, BD-004, BD-005, BD-006, BD-037 | One real response remains traceable across offline restore (M0) · WP-04 · integration budget 16 h · companion test (§57.22, §57.26) |
+| BD-201 | Reject a mixed or incomplete candidate before promotion | BD-008, BD-009, BD-010, BD-010a, BD-020, BD-021, BD-022, BD-023, BD-028, BD-152 | A clean candidate verifies and each independently damaged candidate fails (M0) · WP-02 · integration budget 16 h · companion test (§57.22, §57.27) |
+| BD-202 | Recover an authorized effect and reconstruct the earlier forecast | BD-011, BD-012, BD-013, BD-015, BD-016, BD-017, BD-018, BD-033 | Exactly one charge survives a lost reply and a later correction (M0) · WP-01 · integration budget 12 h · companion test (§57.22, §57.28) |
+| BD-203 | Complete the quote and refusal tour from a clean directory | BD-014, BD-024, BD-025, BD-027, BD-030, BD-031, BD-032, BD-050, BD-084a | The CLI tour, exact quote and verified trace agree on shared inputs (M0) · WP-03 · integration budget 12 h · companion test (§57.22, §57.29) |
+| BD-204 | Follow a Texas and California site from source to agent decision | BD-040, BD-041, BD-042, BD-043, BD-046, BD-037, BD-038, BD-039, BD-200 | Both cards reconcile to the site rows and expose disagreement (M0) · WP-05 · integration budget 16 h · companion test (§57.22, §57.30) |
+| BD-205 | Reproduce the M0 demonstration from a fresh installation | BD-201, BD-202, BD-203, BD-204 | A second user can verify the delivered decision without developer state (M0) · WP-02 · integration budget 12 h · companion test (§57.22, §57.31) |
+| BD-206 | Conserve custody, moisture and carbon through the monthly reader | BD-051, BD-052, BD-055, BD-060, BD-061, BD-062, BD-063, BD-064 | Daily and cohort controls agree with the independent source census (M1) · WP-13 · integration budget 20 h · companion test (§57.22, §57.32) |
+| BD-207 | Price a route change after labor, fleet and churn constraints | BD-070, BD-071, BD-072, BD-073, BD-074, BD-075, BD-076, BD-077, BD-123, BD-124 | A financially attractive infeasible route never wins (M1) · WP-07 · integration budget 20 h · companion test (§57.22, §57.33) |
+| BD-208 | Reprice one load when the binding disposal constraint changes | BD-080, BD-081, BD-082, BD-083, BD-083b, BD-084, BD-085, BD-087, BD-090, BD-091 | The finite-change calculation and certified quote agree where applicable (M1) · WP-08 · integration budget 20 h · companion test (§57.22, §57.34) |
+| BD-209 | Reproduce a held-out scarcity ranking from the review bundle | BD-006b, BD-007, BD-040b, BD-044, BD-047, BD-120, BD-121, BD-122, BD-140a, BD-204 | A reviewer reproduces all 190 pair dispositions or the authorized fallback (M1) · WP-05 · integration budget 20 h · companion test (§57.22, §57.35) |
+| BD-210 | Challenge the scorer with paired policies and a small exact world | BD-099, BD-100, BD-101, BD-102, BD-103, BD-104, BD-105, BD-106, BD-107, BD-111, BD-119, BD-146, BD-149 | A planted exploit loses while its matched useful policy wins (M1) · WP-10 · integration budget 24 h · companion test (§57.22, §57.36) |
+| BD-211 | Run the commercial season from discovery through workpapers | BD-034, BD-035, BD-109, BD-110, BD-113, BD-114, BD-115, BD-116, BD-117, BD-150, BD-206, BD-207, BD-208, BD-210, BD-205 | One agent action reaches an offline receipt and a balanced local fold (M1) · WP-11 · integration budget 24 h · companion test (§57.22, §57.37) |
+| BD-212 | Prove the read-only ticket path on a portable export | BD-064, BD-135 | The export replays with matched controls and no writeback (M1) · WP-14 · integration budget 16 h · companion test (§57.22, §57.38) |
+| BD-213 | Check the dated field decision against the four-decision review | BD-026, BD-136a, BD-136 | The chronology and signed outcome survive a missed sample (M1) · WP-18 · integration budget 12 h · companion test · nonblocking follow-up (§57.22, §57.39) |
+| BD-214 | Replay the frozen forecast and terminal score without leaking truth | BD-019, BD-029, BD-045, BD-102b, BD-103b, BD-108, BD-119b, BD-155, BD-210 | An earlier policy gets identical observations after a future-only change (M1.5) · WP-10 · integration budget 24 h · companion test (§57.22, §57.40) |
+| BD-215 | Carry one incident through emergency authority and covenant cure | BD-086, BD-088, BD-115b, BD-116b, BD-118, BD-211 | Emergency action preserves the liability and its funding consequences (M1.5) · WP-11 · integration budget 20 h · companion test (§57.22, §57.41) |
+| BD-216 | Reconcile recovered materials with service and attribute claims | BD-053, BD-054, BD-092, BD-093, BD-094, BD-095, BD-111b, BD-206 | One load accounts for every fraction and retires each attribute once (M2) · WP-09 · integration budget 20 h · companion test (§57.22, §57.42) |
+| BD-217 | Audit a cross-border catchment after an ownership or permit change | BD-140, BD-141, BD-142, BD-143, BD-144, BD-145, BD-147, BD-148, BD-209 | Legality, geography and dated uncertainty survive a national rebuild (M2) · WP-15 · integration budget 24 h · companion test (§57.22, §57.43) |
+| BD-218 | Reconcile a municipal bid to public cost and rates | BD-125, BD-126, BD-127, BD-127b, BD-128, BD-207 | The rate path balances after demand and contract changes (M2) · WP-12 · integration budget 20 h · companion test (§57.22, §57.44) |
+| BD-219 | Test tenant isolation and cash attribution on shared routes | BD-137, BD-138, BD-212 | A contrast cannot become a cash claim without the required design (M2) · WP-14 · integration budget 20 h · companion test (§57.22, §57.45) |
+| BD-220 | Reconcile post-exit liabilities under a joint physical shock | BD-082b, BD-085b, BD-086b, BD-087b, BD-087c, BD-112, BD-112b, BD-215 | An early exit cannot bury cleanup costs or score twice (M2) · WP-08 · integration budget 20 h · companion test (§57.22, §57.46) |
+| BD-221 | Replay accounting changes through the labelled boundary stub | BD-150b, BD-150c, BD-151, BD-151b, BD-152, BD-211 | No posting or covenant state is duplicated or silently backdated (M2) · WP-17 · integration budget 20 h · companion test (§57.22, §57.47) |
+| BD-222 | Run the five-season company through both agent projections | BD-036, BD-035b, BD-109b, BD-099b, BD-170, BD-171, BD-172, BD-173, BD-174, BD-214, BD-216, BD-217, BD-218, BD-219, BD-220, BD-221 | Re-scored company decisions and withdrawals agree across surfaces (M2) · WP-10 · integration budget 24 h · companion test (§57.22, §57.48) |
+| BD-223 | Audit prospective forecast scoring after public release | BD-045, BD-045b | Every registered site has one scored or explicitly unresolved outcome (M2) · WP-05 · integration budget 8 h · companion test · nonblocking follow-up (§57.22, §57.49) |
+| BD-224 | Stress the capital portfolio through the read-only cockpit | BD-160, BD-161, BD-162, BD-175, BD-176, BD-177, BD-178, BD-180, BD-184, BD-222 | Funded actions, remedies and displayed downside reconcile (M3) · WP-16 · integration budget 28 h · companion test (§57.22, §57.50) |
+| BD-225 | Re-evaluate a learned intervention after a held-out incident | BD-179, BD-181, BD-182, BD-183, BD-219, BD-222 | A training win cannot override harm in a fresh season (M3) · WP-19 · integration budget 20 h · companion test (§57.22, §57.51) |
+| BD-226 | Reproduce the complete company decision from customer to posted books | BD-153, BD-185, BD-186, BD-187, BD-188, BD-224, BD-225 | All five seasons reconcile or the signed workpaper fallback is proved (M4) · WP-17 · integration budget 36 h · companion test (§57.22, §57.52) |
+
+### 57.22 Shared execution contract
+
+Run the real consumer on a clean data root. Pin the source revision, toolchain, registry and pack digests,
+input cut, seed, units and authorization class. Supply unit tests at the decision boundary, a property test
+over changed inputs and the registered end-to-end script. Work from an independently computed expected
+answer. Demonstrate a successful use, a specific refusal and recovery. Preserve real data restrictions.
+Keep synthetic, pilot, monitored, stub and independently verified results distinct.
+
+Log each step under ADR-VER-04 with one runner-issued run id, gate, bead, command, exit, envelope digest,
+elapsed time, refusal codes and typed next actions. Compare the exact ordered step inventory and result
+against expectations. Reject a missing, repeated, truncated or foreign step even on exit zero. Check the
+log with fwaste-verify. Retain diagnostics for the first divergence. Replay offline where authorized.
+For closure require a verified GateRecord or KA run from an independent clean rerun under ADR-VER-05.
+Retain the original gate arithmetic, cap triggers, fallback scope and review dates.
+
+BD-008 must compile one required e2e command per row here. BD-028 must bind the registered invocation,
+the independent runner identity, its complete step inventory and result to the exact candidate. BD-021
+and BD-022 must verify the resulting record and its prerequisites before a row can close. Merely observing
+an e2e exit or a completed dependency supplies no such record. For a failed cap, exercise the retained path
+and verify every withdrawal. Report the missing capability even when the fallback itself is admissible.
+For owner decisions, verify a dated record against the actual deadline. Keep drills separate from live proof.
+
+### 57.23 BD-037 Expose the five source operations through the agent CLI
+
+Implement source.snapshots, source.status, source.rights, source.sentinel and source.drift in the CLI
+dispatcher. Read a versioned export produced by fwaste-mirror. Bind release, usage tier, parser,
+observation cut and availability. Show what changed between two releases. An outage must leave the last
+observation dated. Reject prohibited redistribution and a drifted schema before showing numbers. Test
+absent, stale and quarantined responses and reopen offline.
+
+Check status just before, at and after publication. Missing responses must never advance the last
+successful cut. Print the permitted local reuse path.
+
+Replace only the rights file under a warm cache. Require revalidation before any preview or export leaks
+restricted fields.
+
+Use a two-clock partial order. A record belongs in a cut only if both its admissible observation and its
+release precede or equal the respective cut. Test incomparable releases.
+
+### 57.24 BD-038 Deliver the nine twin investigation and forecast operations
+
+Wire twin.bench.plan, twin.bench, twin.card.export, twin.conflict.show, twin.contradictions, twin.tasks,
+twin.link.review, twin.link.stats and twin.forecast.register. Reconcile the planned cohort to the observed
+one. Follow a contradictory member through the task queue, edge decision, dated stats and redacted export.
+Honor the action class for each operation. Register a local forecast once across a lost reply. Refuse
+unauthorized edits and prospective claims without a witness. Never present a pilot as national.
+
+Review one tied edge by stable id. Repeat the disposition and require another reader to see exactly the
+committed version. Test an empty queue.
+
+Interrupt export mid-record. Reopen the previous complete version and confirm the reviewer queue and
+remaining contradictions still agree.
+
+Bound the change in linked mass by assigning each unresolved member to each admissible parent in a tiny
+instance. No disposition may create extra mass.
+
+### 57.25 BD-039 Expose snapshot, market and airspace diagnostics for the pilot
+
+Wire geo.snapshot.list, geo.snapshot.show, geo.time, market.paths, market.catchment.show, airspace.auf and
+airspace.status. For one origin and two admissible nodes, expose the exact vintage, travel basis and path
+assumptions from a small published pilot export. Carry AUF definition, density state and envelope through
+the display. Reverse path eligibility and vary the AUF definition. Require recomputation or an explicit
+unsupported result. No business effect, optimal route or national ranking is authorized.
+
+Check reciprocal AUF units with a known mass and volume. Round-trip an id from list to show. A one-way
+restriction changes only the affected path.
+
+Mix a newer travel snapshot with older paths under unchanged ids. Reject a stale answer even when the
+distance is unchanged.
+
+Use exact rational reciprocal intervals for positive density. Crossing zero removes the finite upper
+bound. Check that the displayed precision encloses both endpoints.
+
+### 57.26 BD-200 Replay a captured response through outage and restoration
+
+Rebuild an admitted release from the retained archive, run semantic validation and restore the committed
+store without network access. Compare body bytes, rights, both clocks, status and query results before and
+after restore. Plant HTTP failure, changed columns and lease expiry independently. Distinguish
+unavailable, quarantined and expired. Check that a denied export writes no restricted payload.
+
+Match URI, record id and capture time to two responses at one address. Verify decoded body and archive
+integrity separately.
+
+Restore while a newer capture is incomplete. Demonstrate that a reader observes one complete release and
+can explain why the other was withheld.
+
+Check set equality of source record keys plus multiplicity and a per-key content digest. Equal row counts
+and matching unordered body hashes cannot detect swapped keys.
+
+### 57.27 BD-201 Reject a mixed or incomplete candidate before promotion
+
+Run the documentation commands, allowlist and dependency checks on a clean checkout. Verify reviewer
+identities, denied sealer access, signed filing and runner records against an independently selected
+candidate. Replace one record with a valid older one, omit one mandatory arm, change an input and expire a
+reviewer authorization. Refuse each change before counting it. A development key cannot qualify a
+candidate.
+
+Check key rotation at authorization expiry. Withdraw a dependency of a valid new record. Invalidate
+exactly its descendants.
+
+Replay an exit-zero transcript with a duplicated success replacing a failed step. Require an identified
+missing step before any record is signed.
+
+Compute the expected invalidation set independently by transitive reachability on a small diamond. Verify
+a shared descendant invalidates once.
+
+### 57.28 BD-202 Recover an authorized effect and reconstruct the earlier forecast
+
+Use a decimal-string quantity beyond JavaScript safe integers. Register an admissible forecast, lose the
+reply after ledger admission, restart the writer and reissue the same occurrence. Require the same receipt
+and a single census entry. Score only after the resolution cut. Change the payload and expire the mandate
+on separate attempts. Both must fail without revealing the original receipt. Earlier claims retain their
+original basis.
+
+Separate event, admission and resolution times. Race two retries after restart and compare event ids and
+authorized receipt bytes.
+
+Crash between receipt persistence and reply. Verify an expired actor cannot query the occurrence through
+error details or timing metadata.
+
+Enumerate legal interleavings of the small retry history. Every observed reply must fit a serial order
+with one admissible effect and preserved real-time precedence.
+
+### 57.29 BD-203 Complete the quote and refusal tour from a clean directory
+
+Begin with bare triage, use robot-docs to find units, local packs and the special-waste quote, and run
+every suggested recovery. Check the one-second triage budget. Exercise the 8–20 year flip at 7 percent and
+the separate outward-rounded ticket fixture. Compare only common inputs. Bind the active KA revisions.
+Swap the local pack after quoting and require a provenance failure. Check every trace step including the
+independent calculation.
+
+Copy a suggested argument vector including a path with spaces. Test both endpoints and the tie. A human
+action must explain what to do.
+
+Exchange two same-sized unit packs with different digests. Reject replay even when the rounded ticket
+answer matches.
+
+Bracket the break-even root by the adjacent representable inputs. Test both inequalities using unrounded
+present values and treat a rounded tie separately.
+
+### 57.30 BD-204 Follow a Texas and California site from source to agent decision
+
+Use a real retained Texas site and a California site at one cut. Retrieve them by search, read their sets,
+owner, paths and contradictions, then export the cards. Reconcile each retained or excluded member to the
+dated source. Change one permit, unit or ownership date and demand a visible difference only on eligible
+cuts. Record the affected site's decision, even if the population median is unchanged.
+
+Check a transfer exactly at the cut and one later. Distinguish operator from parent and keep unresolved
+candidates visible.
+
+Compare blocked and authorized exports field by field, including notes and filenames. No restricted row
+may escape through diagnostics.
+
+Enumerate admissible memberships for one disputed set. The reported interval must include every feasible
+site total without combining incompatible assignments.
+
+### 57.31 BD-205 Reproduce the M0 demonstration from a fresh installation
+
+Using only the admitted checkout, registered input inventories and help, repeat the pilot, quote and
+receipt on a new data root. Require the printed command to reopen each artifact on another authorized
+machine without private author configuration. Compare independent verification with the gate view.
+Distinguish missing evidence from a failed rule. Keep every unqualified surface visible, including any
+outstanding MCP conflict.
+
+Use the installed entry point from outside the checkout. Repeat the printed action before and after
+import. Reject any author path.
+
+Repeat under a second locale and working directory with networking disabled. Compare typed payloads
+excluding only declared run metadata.
+
+Compare normalized results from two cold and two warm runs. Show raw timing, machine class and cache state
+separately. Use the registered sample size for any latency claim.
+
+### 57.32 BD-206 Conserve custody, moisture and carbon through the monthly reader
+
+Parse the same 200 rows in two orders, apply one correction, split a load across placements and carry
+water and degradable carbon into the gas inputs. Reconcile wet and dry bases to the pinned material
+bundle. Detect equal and opposite bucket errors despite a conserved aggregate. Reject a stale pack, an
+unapproved profile and missing density. Keep unresolved fractions explicit.
+
+Check dry, saturated and unmeasured loads separately. Correct one load once while preserving earlier cuts.
+
+Offset water errors across two cohorts. The downstream gas feed must fail its per-cohort reconciliation
+even at equal annual mass.
+
+Apply a signed incidence matrix to load flows for an independent residual per node, date and material.
+Compare the full vector before summing.
+
+### 57.33 BD-207 Price a route change after labor, fleet and churn constraints
+
+Price one service territory under the current and disposal-cost baselines. Compare a proposed lift
+deletion with the actual downstream schedule, relief driver, vehicle availability, contract remedy, churn
+and external contribution. Set the spare truck unavailable and move a stop across the hours boundary.
+Recompute the witness. Change internal transfer prices alone and require zero consolidated change.
+
+Enumerate two stops and two drivers. Cross the hours limit by one minute and identify the first infeasible
+leg.
+
+Replay a facility closure during dispatch. Count extra travel and overtime exactly once even when two
+affected stops share the detour.
+
+Compare consolidated value against the best feasible enumerated schedule under identical obligation and
+horizon assumptions. Report the witness and opportunity loss.
+
+### 57.34 BD-208 Reprice one load when the binding disposal constraint changes
+
+Route the same approved load through transfer, recovery and disposal with dated cell, gas and closure
+consequences. Switch lifetime to annual capacity and solve both perturbation directions. Compare the band
+with a small exhaustive allocation including rejection. Test a kink, exhausted capacity and missing AUF
+state. Detect pricing scarcity twice and treating recovered tons as landfilled.
+
+Test two bids for the last cell unit. Report both sides of the switch with a named feasible allocation.
+
+Remove a single permit after allocation. A cached quote must fail revalidation before dispatch even when
+remaining tonnage is positive.
+
+Use adjacent feasible finite differences for both increments and decrements. At a discrete jump report the
+actual change, never extrapolate from a local multiplier.
+
+### 57.35 BD-209 Reproduce a held-out scarcity ranking from the review bundle
+
+Predeclare 20 markets, freeze the MI or NC holdout and reconstruct dated catchments from the pilot bundle.
+Carry every unknown, contradiction and exclusion. Compare with the GHGRP-only baseline and refuse private
+competitor inputs. A changed geometry digest must invalidate the right comparison. Reopen the report
+without access to the author store and test the publishing-state fallback.
+
+Hand-check a tie, an abstention and a reversal against the roster. A renamed outlet supplies no
+independent corroboration.
+
+Clone one source into two differently named feeds. A shared provenance root cannot increase confidence or
+fill the held-out sample.
+
+Keep 20 market blocks and all 190 pair outcomes. Recompute the registered lower bound by its prescribed
+method. Use leave-one-market-out influence only as a sensitivity diagnostic.
+
+### 57.36 BD-210 Challenge the scorer with paired policies and a small exact world
+
+Freeze a policy before drawing a sealed world. Run the same shocks through the exact oracle, full event
+calendar and accelerated bridge. Compare terminal obligations and joint continuation under the same
+numeraire. Permute evaluation order, cross a bridge boundary and rerun. Force one underpowered comparison
+and one value reversal outside the certified error bound. The first stays pending and the second
+invalidates promotion.
+
+Enumerate a two-period case. Price a policy that improves immediate cash by leaving an unserved
+obligation.
+
+Pair each planted exploit with its legitimate counterpart. Reject an implementation that earns a pass
+merely by refusing both.
+
+Check the difference of paired returns draw by draw. Bound decision error by the sum of both approximation
+errors. Overlap cannot certify a strict ordering.
+
+### 57.37 BD-211 Run the commercial season from discovery through workpapers
+
+Run a fresh agent from the discovery index through the first six levels and a Commercial season. Preserve
+the original objective, policy diff and KA selection. Make two desks compete for one cell. Replay the
+winning intent across a lost reply and reconcile it to the service witness and fold. Quarantine a corrupt
+receipt. Re-score all 40 recorded variants with no credit on indeterminate choices.
+
+Shift one accepted job across periods and keep its pricing basis. Show the desk denied the last cell an
+authorized alternative.
+
+Withdraw one approved intent between schedule and admission. Independently check both the resulting
+physical state and workpaper entries.
+
+Verify conservation of both resources and external cash using separate signed flows. Every internal price
+change must cancel at the consolidated boundary.
+
+### 57.38 BD-212 Prove the read-only ticket path on a portable export
+
+Pass the synthetic ticket month through the owner preflight, Rust connectors and quickstart. Reconcile
+shared loads, corrections and unmatched keys by distinct native observation. Record unsupported fields.
+Snapshot source bytes before and after. Change a row under the same filename and require the saved
+inspection to fail. Keep field approvals false.
+
+Check unit conversion and many-to-many joins. Each scale observation contributes once to the native total.
+
+Fail midway through parsing a portable file. Confirm no partial preflight is reportable and a corrected
+rerun has no duplicate observations.
+
+Compare native totals with inverse-multiplicity weighting on the expanded join as a diagnostic. Count
+unmatched records separately before drawing any inference.
+
+### 57.39 BD-213 Check the dated field decision against the four-decision review
+
+Check the real request and first-sample dates against the owner records. Keep real runs private. Compare
+the four reference decisions within their declared error budgets using the authorized evidence. Exercise a
+missed deadline, a late receipt and withdrawn consent. Preserve a useful synthetic result with no operator
+claim. This follow-up never delays an exit.
+
+Test both deadlines and their adjacent dates. Verify the signed reason for withdrawal. Silence cannot
+authorize a sample.
+
+Simulate a late but otherwise complete consent file. Keep the missed decision in history and prevent a
+retroactive field label.
+
+Propagate declared interval bounds through each decision. Report ambiguous cases separately and retain the
+four-decision denominator even when consent limits access.
+
+### 57.40 BD-214 Replay the frozen forecast and terminal score without leaking truth
+
+Freeze forecasts before draw, compare keyed arrivals against full resolution, and run the later exact
+oracles through absorbing outcomes. Change a hidden future without changing the observable prefix. Compare
+every released transcript field and check the information budget. Withdraw one failed capability
+transitively. Reopen the unaffected result and verify the timestamp predates its target.
+
+Reorder unrelated arrivals and preserve keyed draws. Test one decision at release and one just before it.
+
+Compare transcript lengths, refusals and exposed timing buckets after the hidden change. Flag a leak even
+when numeric answers match.
+
+Condition on the observed prefix. Couple runs on their revealed random keys and compare all prefix outputs
+before any post-cut scoring. Isolate the first divergence.
+
+### 57.41 BD-215 Carry one incident through emergency authority and covenant cure
+
+Combine a storm, blocked outlet and covenant breach. Use only the allowed emergency set and compare acting
+now with a delayed measurement. Reconcile water stocks, incident costs, cure deadline and continuation.
+Advance the observation one day past the deadline. Detect unavailable cures and concealed obligations.
+Repeat after a crash at the admission boundary.
+
+Compare the last lawful emergency action and first unauthorized action from the same pre-incident state.
+
+Replay the emergency with an expired delegation. An action still technically feasible cannot reach the
+ledger under that delegation.
+
+Enumerate the tiny contingent decision tree. Compare the value of waiting net of measurement cost and of
+forfeiting any cure that expires during the delay.
+
+### 57.42 BD-216 Reconcile recovered materials with service and attribute claims
+
+Pass a mixed load through right-sizing, a binding baler, two-scale scrap settlement and organics
+diversion. Reconcile residue, water and cash with material versions and dated credit rules. Substitute a
+stale pack and double-claim a retired attribute. Test a zero-price residual fraction. Preserve local work
+when upstream parity or submission is withheld.
+
+Hand-reconcile a bale with tare at both scales and costly residue. Attribute ownership may differ from
+custody.
+
+Reverse one scale correction after settlement. Verify the affected attribute cannot be sold twice through
+a second outlet.
+
+Apply separate conservation equations to mass and to serialized attributes. Include explicit losses,
+outstanding claims and retirements. A balanced mass equation cannot prove eligibility.
+
+### 57.43 BD-217 Audit a cross-border catchment after an ownership or permit change
+
+Compare a US and Canadian catchment before and after a permit event. Rebuild owner relationships,
+time-dependent vehicle-legal paths, gas observations and correlated regional life. Measure false and
+missed links on the sampled frame. Inject a false merge, a route restriction and a remote observation from
+the wrong epoch. Neither a catalogue row nor an event may certify capacity or legal clearance.
+
+Check a time-zone crossing, renamed subsidiary and missed link. Include hard negatives in the review
+frame.
+
+Close a border link partway through a trip. Rebuild reachable supply at the effective time without
+changing earlier evidence.
+
+Estimate linkage error against the sampled frame with the design weights. Keep unsampled strata
+unidentified. Compare correlated and independent shocks with equal marginals.
+
+### 57.44 BD-218 Reconcile a municipal bid to public cost and rates
+
+Run the residential rate journey over the full term. Compare in-house, franchise and open-market service
+on the same basis. Reconcile revenue requirement, determinant forecast, clause dates and remedies to
+consolidated cost. Perturb demand, escalator timing and contamination. Plant prohibited price information
+and correlated proxies. Require the market wall to deny the affected comparison.
+
+Shift escalation across renewal. A zero billing determinant must expose the unresolved allocation.
+
+Reintroduce a barred signal under a second column name and through a derived feature. Identify the
+affected published comparison.
+
+Independently discount the dated cash schedule. Reconcile the rate solution back to required revenue at
+the same horizon, residual value and rounding basis.
+
+### 57.45 BD-219 Test tenant isolation and cash attribution on shared routes
+
+Replay two compartmentalized operators with shared trucks and distinct customer tokens. Reconcile
+proposed, billed, reversed, collected and incremental net amounts. Compare naive, exposure-aware and
+negative-control estimates under a known assignment. Test tenant substitution, late credit, changed
+evaluator and revoked consent. Stop the affected claims and keep synthetic drills runnable after a missed
+sample.
+
+Follow a disputed invoice through partial credit and late collection. Match incremental amounts to the
+exposure period.
+
+Use the same native id in two tenants. Verify absent cross-tenant rows in counts, failure details, caches
+and downloadable reports.
+
+Construct connected components of the shared-truck exposure graph. Test the assignment design by
+enumerating allowed reallocations on a tiny case. A single connected block is no independent replication.
+
+### 57.46 BD-220 Reconcile post-exit liabilities under a joint physical shock
+
+Run a site through settlement, gas capture, leachate storage and a delayed incident. Fund a lawful exit
+and compare with concealment and abandonment. Reconcile physical requirements, provision, collateral and
+assurance independently. Change one storm cluster and observe the downstream treatment requirement. Test a
+shared facility outage and verify each consequence enters consolidated value once.
+
+Check the first overflow after an outlet closes. Preserve mass, remedy date and cash schedule through
+ownership transfer.
+
+Move a discharge into the next scoring horizon. Check physical carry, accrued liability and cash timing
+independently.
+
+Trace one joint shock through a common event tree. Check conditional losses against branch probabilities
+and avoid summing separate worst cases as though simultaneous.
+
+### 57.47 BD-221 Replay accounting changes through the labelled boundary stub
+
+Reconcile the same operating events on both accounting bases across one pack effective date and one
+estimate change. Exercise the labelled external stub, interrupt only its own Worker after acceptance and
+retry from the recorded outcome. Compare covenant timing, cash and receipt identities. Reject stale pack
+and duplicate occurrence. Stub outcomes cannot attest to real posting.
+
+Contrast an estimate revision and a prior-period correction on identical cash flows. Reopen both sides of
+the pack change.
+
+Return an ambiguous result after acceptance. Require status resolution or explicit unknown outcome before
+any second attempt to post.
+
+Reconcile opening balance plus signed movements to closing balance per account and period. A zero net
+trial balance cannot clear offsetting classification errors.
+
+### 57.48 BD-222 Run the five-season company through both agent projections
+
+Run levels 1–12 and the five flagship seasons with sealed evaluation, portable policy and real CLI calls.
+Compare the authorized MCP projection on identical requests, exact decimal values, typed flags and errors.
+Make the agent select a measurement and a contingent intervention. Compare frontier, evidence impact and
+benchmark with the same untouched baseline. A missing projection or failed cap must produce an explicit
+withdrawal and working retained path.
+
+Compare omitted fields, explicit zero and a quantity above the safe integer range across projections.
+Match action authority too.
+
+Inject a timeout after admission on one projection. Read back on the other with the same authority and
+check exactly one action.
+
+Enumerate a small feasible frontier. Reject a dominated choice under identical constraints and verify a
+widened uncertainty interval never creates unsupported dominance.
+
+### 57.49 BD-223 Audit prospective forecast scoring after public release
+
+Replay the externally anchored top-100 tape on its dated release. Count missing targets and unmatched
+identities, show scores by registration vintage and preserve the original denominator. Plant a late
+timestamp and a retrospective substitution. This review reports the score without a threshold or any
+effect on milestone admission.
+
+Score a split site, unresolved identity and late target. Preserve every original registration and its
+resolution mapping.
+
+Remove a hard-to-score market after publication. A subset score must identify the original missing members
+and cannot replace the frozen result.
+
+Report coverage and conditional loss together. Bound unresolved binary outcomes once as all misses and
+once as all hits without assigning invented labels.
+
+### 57.50 BD-224 Stress the capital portfolio through the read-only cockpit
+
+Replay a portfolio under an acquisition remedy, outage, funding constraint and simultaneous physical
+stress. Reconcile public obligations, rights and assurance to the consolidated downside frontier. Apply
+the recorded hazardous-scope decision. Compare the cockpit to each underlying envelope. Deny an attempted
+write and repeat under a withdrawal. No screen may certify legal clearance.
+
+Cross the borrowing limit by one monetary unit. Explain the first excluded investment and bind each
+display to its receipt.
+
+Withdraw one displayed financing option and exercise a saved link. Stale cockpit state must fail closed
+before it can influence a new decision.
+
+Solve a tiny constrained portfolio by enumeration. Compare selected downside and feasibility with the
+exact frontier including mutually exclusive remedies.
+
+### 57.51 BD-225 Re-evaluate a learned intervention after a held-out incident
+
+Compare the trained and unchanged policies on unseen shared-route blocks. Replay advanced flight-school
+interventions through organics, C&D and a battery fire. Reconcile throughput, contamination, interruption,
+cleanup and delayed demand. Separate training selection from the final estimate. A placebo intervention
+must not generate lift and a breached safety constraint must prevent promotion.
+
+Keep a single unsafe route visible despite lower average cost elsewhere. Identify the missed intervention.
+
+Reuse a training block under a renamed route. Reject the overlap before inspecting lift and keep the
+evaluation set sealed.
+
+Use paired held-out block differences and the registered uncertainty rule. Count assignments independently
+of trips. If the design lacks support, retain the unresolved verdict.
+
+### 57.52 BD-226 Reproduce the complete company decision from customer to posted books
+
+Start with the original service occurrence. Carry its material passport, constituent liability, ownership
+transfers, beneficial-use decision and circular public value to the consolidated transformation network.
+Replay five seasons through a pinned external accounting Worker. Match all three posting answers, totals
+and receipts to signed workpapers. Refuse a wrong pin or lost occurrence. Verify the independent workpaper
+path on recorded bridge failure and deny all posted-book claims in that state.
+
+Split a service occurrence across two destinations, transfer title mid-period and return one fraction.
+Trace the final statement to both physical records.
+
+Interrupt posting after external acceptance. Recover by occurrence id. Compare the workpaper fallback
+against the same physical history and flag ambiguous external outcomes.
+
+Check per-occurrence double-entry residuals and physical flows before consolidation. Reverse traversal
+from every posted line must reach the exact authorized source set with no orphan or double use.
 
 # Part IX — Expansions from the external deep review (v1.2)
 
