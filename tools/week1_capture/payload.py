@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -34,23 +35,27 @@ def verified(path, digest, limit):
     return raw
 
 
-def archive(name):
+def inventory():
     try:
         report = json.loads(verified(BUNDLE / "report.json", REPORT, 64 << 10))
     except json.JSONDecodeError as exc:
         raise ValueError("invalid BD-000 report") from exc
-    paths = [path for path in report["warcs"] if Path(path).name == name + ".warc.gz"]
-    if len(paths) != 1:
+    families = {f["id"]: f for f in report["families"]}
+    return {Path(p).name.removesuffix(".warc.gz"): (p, families[Path(p).name.rsplit("-", 1)[0]])
+            for p in report["warcs"]}
+
+
+def archive(name):
+    item = inventory().get(name)
+    if item is None:
         raise Refusal(253, 5, "unknown BD-000 archive", "Check the archive name in WARC.sha256.")
     # Two T3 sources share a directory with T1. Classify by family before opening either file.
-    family, _ = name.rsplit("-", 1)
-    row, = [f for f in report["families"] if f["id"] == family]
+    path, row = item
     if row["tier"] != "T1" or row["isolated"]:
-        raise Refusal(252, 7, f"{family} is outside the T1 reader",
+        raise Refusal(252, 7, f"{row['id']} is outside the T1 reader",
                       "Check source rights and use the isolated evidence lane.")
     files = verified(BUNDLE / "WARC.sha256", MANIFEST, 8192).decode().splitlines()
     pins = {path: digest for digest, path in (line.split("  ") for line in files)}
-    path = paths[0]
     index = path.removesuffix(".warc.gz") + ".cdx"
     return ROOT / path, pins[path], ROOT / index, pins[index]
 
@@ -136,6 +141,49 @@ def compare(stream, body):
     return not stream.read(1)
 
 
+def cas_hex(body):
+    """Digest::of(CAS_KIND, 1, body) for fwaste-mirror, distinct from the HTTP SHA-256."""
+    cas = hashlib.sha256(b"fwaste\0mirror_snapshot\0v1\0")
+    cas.update(body)
+    return cas.hexdigest()
+
+
+def staged_objects(root):
+    """Never treat a native store as a stage. Its reads must enforce retention and fetch status."""
+    cas = root / "cas"
+    objects = cas / "objects"
+    tmp = cas / "tmp"
+    if not root.exists() and not root.is_symlink():
+        raise Refusal(253, 5, "missing capture stage", "Stage the anchored T1 archives first.")
+    if (root.is_symlink() or not root.is_dir() or set(root.iterdir()) != {cas}
+            or cas.is_symlink() or not cas.is_dir() or set(cas.iterdir()) != {objects, tmp}
+            or objects.is_symlink() or not objects.is_dir() or tmp.is_symlink() or not tmp.is_dir()
+            or any(tmp.iterdir())):
+        raise Refusal(531, 8, "expected a complete standalone capture stage",
+                      "Use a fresh directory for staging. Read an admitted store through fwaste-mirror.")
+    return objects
+
+
+def check_object(objects, address, body, name):
+    shard = objects / address[:2]
+    remedy = "Quarantine this stage and rebuild from the pinned WARC in a new directory."
+    try:
+        directory = os.open(shard, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            def open_leaf(filename, flags):
+                return os.open(filename, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with open(address[2:], "rb", opener=open_leaf) as source:
+                info = os.fstat(source.fileno())
+                if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == len(body)
+                        and compare(source, body)):
+                    return
+        finally:
+            os.close(directory)
+    except OSError as exc:
+        raise Refusal(530, 8, f"unreadable CAS object for {name} at sha256:{address}", remedy) from exc
+    raise Refusal(530, 8, f"unsafe or changed CAS object for {name} at sha256:{address}", remedy)
+
+
 def read_page(stream):
     def distinct(pairs):
         obj = dict(pairs)
@@ -156,7 +204,7 @@ def read_page(stream):
     return page
 
 
-def recover(name, page, *, out=None, against=None):
+def recover(name, page, *, out=None, against=None, stage=None):
     row, = selected(name, {page["url"]})
     if row["status"] != 200 or not row["body"] or page["captured_at"] != row["date"]:
         raise Refusal(531, 8, f"wrong response or capture time in {name}",
@@ -164,6 +212,9 @@ def recover(name, page, *, out=None, against=None):
     body = row["body"]
     if page["sha256"] != row["sha256"]:
         raise Refusal(530, 8, f"payload digest mismatch for {name}", "Check the cited page SHA-256.")
+    address = cas_hex(body)
+    if stage is not None:
+        check_object(staged_objects(stage), address, body, name)
     if against is not None:
         try:
             with against.open("rb") as candidate:
@@ -176,12 +227,9 @@ def recover(name, page, *, out=None, against=None):
     if out is not None:
         with open(out, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as dest:
             dest.write(body)
-    # Digest::of(CAS_KIND, 1, body) in fwaste-ledger. This predicts the address only.
-    cas = hashlib.sha256(b"fwaste\0mirror_snapshot\0v1\0")
-    cas.update(body)
     return dict(archive=name, captured_at=row["date"], sha256=row["sha256"], bytes=len(body),
-                expected_cas_digest="sha256:" + cas.hexdigest(), tier="T1", source_only=True,
-                compared=against is not None, written=out is not None)
+                expected_cas_digest="sha256:" + address, tier="T1", source_only=True,
+                compared=against is not None or stage is not None, written=out is not None)
 
 
 def run(action):
@@ -211,6 +259,7 @@ if __name__ == "__main__":
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--out", type=Path, help="new local file for the original entity bytes")
     output.add_argument("--compare", type=Path, help="compare the entity to fwaste-mirror read --out FILE")
+    output.add_argument("--compare-stage", type=Path, help="reopen and compare the staged CAS object")
     args = parser.parse_args()
     sys.exit(run(lambda: recover(args.archive, read_page(sys.stdin.buffer),
-                                 out=args.out, against=args.compare)))
+                                 out=args.out, against=args.compare, stage=args.compare_stage)))
