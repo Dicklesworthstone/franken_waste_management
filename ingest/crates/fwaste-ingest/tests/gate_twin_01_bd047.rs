@@ -291,6 +291,19 @@ fn invalid_rosters_reject_and_do_not_poison_a_valid_replay() {
         m.is_holdout_state = false;
     }
     assert!(evaluate_f3_gate_twin_01(&bad, policy).is_err());
+    // A plain JSON reader can supply a non-NFC ID. It must be rejected even
+    // when a passing report would never serialize a fallback roster.
+    for mut rows in [markets.clone(), build_20_f3_markets(0, 0)] {
+        rows[0].market_id = "mkt:e\u{301}".into();
+        let input = serde_json::to_vec(&rows).unwrap();
+        let decoded: Vec<F3Market> = serde_json::from_slice(&input).unwrap();
+        assert!(matches!(
+            evaluate_f3_gate_twin_01(&decoded, policy),
+            Err(fwaste_ingest::refusals::IngestError::Usage(_))
+        ));
+        rows[0].market_id = "mkt:é".into();
+        evaluate_f3_gate_twin_01(&rows, policy).unwrap();
+    }
     assert_eq!(evaluate(&markets), reference);
 }
 
@@ -305,7 +318,12 @@ fn malformed_inputs_cannot_pass_the_cap() {
         "NC".clone_into(&mut market.state);
     }
     assert_eq!(evaluate(&nc), reference);
-    for change in 0..8 {
+    // Zero remaining life is physical. A signed raw balance is not a life.
+    let mut zero = markets.clone();
+    zero[0].twin_life.as_mut().unwrap().lo = dec("0");
+    zero[1].ghgrp_only_life.lo = dec("0");
+    assert_eq!(evaluate(&zero).gate_outcome, F3GateOutcome::Passed);
+    for change in 0..15 {
         let mut bad = markets.clone();
         match change {
             0 => bad[14].state = "TX".into(),
@@ -315,7 +333,21 @@ fn malformed_inputs_cannot_pass_the_cap() {
             4 => bad[0].twin_life.as_mut().unwrap().basis.clear(),
             5 => bad[0].ghgrp_only_life.unit = "day".into(),
             6 => bad[0].ghgrp_only_life.basis = "regional_life".into(),
-            _ => bad[14].is_publishing_state = false,
+            7 => bad[14].is_publishing_state = false,
+            8 => bad[0].twin_life.as_mut().unwrap().lo = dec("-0.01"),
+            9 => bad[0].ghgrp_only_life.lo = dec("-1"),
+            10 => {
+                let iv = bad[0].twin_life.as_mut().unwrap();
+                iv.lo = dec("-3");
+                iv.hi = dec("-1");
+            }
+            11 => bad[0].state = "MI ".into(),
+            12 => bad[0].state = "mi".into(),
+            13 => bad[19].state = "mi".into(),
+            _ => {
+                bad[0].state = "tx".into();
+                bad[0].is_publishing_state = false;
+            }
         }
         let wire = to_canonical_bytes(&bad).unwrap();
         let rows: Vec<F3Market> = from_canonical_json(&wire).unwrap();

@@ -31,6 +31,7 @@ use fwaste_wire::exact::Decimal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use unicode_normalization::is_nfc;
 
 /// Frozen F3 market count (`N = 20` predeclared top disposal markets -> `C(20, 2) = 190` pairs).
 pub const F3_PREDECLARED_MARKETS: usize = 20;
@@ -514,11 +515,15 @@ pub fn evaluate_f3_gate_twin_01(
     let holdout = markets
         .iter()
         .find(|m| m.is_holdout_state)
-        .map(|m| m.state.as_str());
-    if !matches!(holdout, Some("MI" | "NC"))
-        || markets
-            .iter()
-            .any(|m| m.is_holdout_state != (Some(m.state.as_str()) == holdout))
+        .map_or("", |m| m.state.as_str());
+    if !matches!(holdout, "MI" | "NC")
+        || markets.iter().any(|m| {
+            if m.is_holdout_state {
+                m.state != holdout
+            } else {
+                m.state.eq_ignore_ascii_case(holdout)
+            }
+        })
     {
         return Err(IngestError::Usage(
             "GATE-TWIN-01 requires all and only the markets of one holdout state (MI or NC) to be flagged".into(),
@@ -560,8 +565,15 @@ pub fn evaluate_f3_gate_twin_01(
                 "F3Market market_id and state must not be empty".into(),
             ));
         }
+        // The CLI can supply ordinary JSON. Check the roster before the
+        // verdict, including when no fallback will be serialized.
+        if !is_nfc(&m.market_id) || !is_nfc(&m.state) || m.state != m.state.trim() {
+            return Err(IngestError::Usage(
+                "F3 market IDs and states require NFC text and states cannot have surrounding whitespace".into(),
+            ));
+        }
         if publishing
-            .insert(&m.state, m.is_publishing_state)
+            .insert(m.state.to_ascii_uppercase(), m.is_publishing_state)
             .is_some_and(|prior| prior != m.is_publishing_state)
         {
             return Err(IngestError::Usage(format!(
@@ -578,7 +590,16 @@ pub fn evaluate_f3_gate_twin_01(
                     m.market_id
                 )));
             }
-            iv.as_rational()
+            let interval = iv.as_rational()?;
+            // compute_remaining_and_life preserves signed raw C-W separately.
+            // A negative balance cannot enter a ranking as negative years.
+            if interval.lo < Ratio::ZERO {
+                return Err(IngestError::Usage(format!(
+                    "F3 market {:?} requires non-negative life in yr on basis {basis}",
+                    m.market_id
+                )));
+            }
+            Ok(interval)
         };
         match &m.twin_life {
             Some(iv) => parsed_twin.push(Some(life(iv, "regional_life")?)),
