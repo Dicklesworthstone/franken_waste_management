@@ -21,21 +21,25 @@ class SourceMismatch(ValueError):
 
 def balances(rows):
     values = {}
+    seen = set()
     for r in rows:
         # Unknown spellings in this fixed cut cannot silently exclude a site.
         if (not isinstance(r, dict) or r.get("grade") not in ("A", "B", "R")
                 or r.get("is_open") not in ("Y", "N")
                 or r.get("permit_shared_with_other_fid") not in ("False", "True")):
             raise ValueError("missing or invalid cohort membership fields")
+        # Check the source population before exclusion. Two different grades
+        # or open flags for one ID cannot make it a unique observation.
+        key = r.get("facility_id")
+        if not isinstance(key, str) or not key or key != key.strip() or key in seen:
+            raise ValueError("invalid or repeated facility ID")
+        seen.add(key)
         if (r["grade"] not in {"A", "B"} or r["is_open"] != "Y"
                 or r["permit_shared_with_other_fid"] != "False"):
             continue
         if any(not isinstance(r.get(k), str) or not r[k].strip()
-               for k in ("facility_id", "s_rem_st", "capacity_t", "g_cum_t_asof")):
-            raise ValueError("missing eligible facility ID or balance")
-        key = r["facility_id"]
-        if not key.strip() or key in values:
-            raise ValueError("missing or repeated facility ID")
+               for k in ("s_rem_st", "capacity_t", "g_cum_t_asof")):
+            raise ValueError("missing eligible balance")
         state = Fraction(r["s_rem_st"])
         if state <= 0:
             raise ValueError("state denominator must be positive")
@@ -77,7 +81,8 @@ def conflicts(values, percent):
             if opposite(i, j) or opposite(j, i)]
 
 
-def compare(values, percent=0, *, picks=3, seconds=0.1, subset_cap=25_000):
+def compare(values, percent=0, *, picks=3, costs=None, seconds=0.1, subset_cap=25_000):
+    """Choose additional reviews at one unit each, or at a supplied common exact cost."""
     if not valid_balances(values):
         raise ValueError("expected distinct facility IDs, positive state balances and exact amounts")
     if type(picks) is not int or type(subset_cap) is not int or not isfinite(seconds):
@@ -89,6 +94,13 @@ def compare(values, percent=0, *, picks=3, seconds=0.1, subset_cap=25_000):
     # The 64-site cap bounds the bit table to 64 masks of at most 2,016 bits.
     if len(values) > 64 or not 1 <= picks <= min(3, len(pool)):
         return dict(result, unavailable="unsupported review budget or cohort")
+    if costs is not None:
+        id_type = type(next(iter(pool)))
+        if (type(costs) is not dict or costs.keys() != pool.keys()
+                or any(type(i) is not id_type or type(c) not in (int, Fraction) or c < 0
+                       for i, c in costs.items())
+                or len(set(costs.values())) != 1):
+            return dict(result, unavailable="one common exact cost required for all optional reviews")
     edges = conflicts(pool, percent)
     masks = dict.fromkeys(sorted(pool), 0)
     for pos, (i, j) in enumerate(edges):

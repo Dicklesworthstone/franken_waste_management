@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-231 · [Texas review](tools/decision_checks/texas_review.py) | Recheck the saved comparison against the pinned join, every review set and both minimum-cover witnesses. Show ties and the reach of the original choices under stress. Detect duplicate IDs before filtering and withhold recommendations for mixed costs. |
 | Unreleased | 2026-12-19 | BD-227 · [Replay steps](tests/e2e/step_log.py) | Reject signed zero in integer fields before Python loses the sign. Detect extra F3 records even when an escaped key precedes a truncated value. |
 | Unreleased | 2026-12-19 | BD-227 · [F3 replay](tests/e2e/bd-227/replay.py) | Reject an extra step alongside a valid 12-test summary and recognize incomplete step records even if they end before the run ID. |
 | Unreleased | 2026-12-19 | BD-227 and BD-047 · [F3 evaluation](ingest/crates/fwaste-ingest/src/compile/f3_eval.rs) | Check NFC text and state flags before ranking. Accept zero life and reject negative years on both bases. Detect extra replay steps with escaped field names and require durations the Rust verifier can read. |

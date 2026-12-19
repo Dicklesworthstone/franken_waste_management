@@ -331,6 +331,7 @@ Run these offline checks from the repository root with Python 3.10 or later.
 ```bash
 python3 -I tools/decision_checks/check.py bootstrap
 python3 -I tools/decision_checks/check.py texas
+python3 -I tools/decision_checks/check.py texas | python3 -I tools/decision_checks/check.py texas-review --report -
 python3 -I tools/decision_checks/check.py measurement
 python3 -I -B -m unittest discover -s tools/decision_checks
 ```
@@ -341,6 +342,13 @@ Its cover certificate does not say which source is right. The E124 example gives
 bounds in cents, including a biased reading that needs a separate calibration. It fixes the prices and
 payoffs before comparing portfolios and uses each sensor once per possible world. These diagnostics cannot
 authorize publication, resequence the live work queue, buy a measurement or accept a load.
+
+The Texas command checks all 76 source identities before selecting the 54 eligible sites. Two need mandatory
+review. For the remaining 52, a second reader scores each possible choice by adding the sites' degrees and
+subtracting shared edges. It also checks the 31-site cover against 21 disjoint cliques. To inspect a saved
+comparison, pass its path to `texas-review --report` in place of `-`. The summary shows how many disagreements
+the original choices still reach as both estimates widen, alongside the best choices at each width.
+At 20% the best single review changes to `1006465`. The widths are stress assumptions.
 
 ### Rebuild the task graph
 

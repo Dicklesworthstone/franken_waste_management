@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap
 import measurement
 import texas
+import texas_review
 
 
 def mismatch(name, digest):
@@ -19,16 +20,51 @@ def mismatch(name, digest):
     return 8
 
 
+class ReviewMismatch(ValueError):
+    pass
+
+
+def review(report):
+    raw = texas.SOURCE.read_bytes()
+    observed = hashlib.sha256(raw).hexdigest()
+    if observed != texas.DIGEST:
+        raise texas.SourceMismatch(observed)
+    try:
+        return texas_review.verify(report, raw, texas.DIGEST)
+    except ValueError as exc:
+        raise ReviewMismatch(str(exc)) from exc
+
+
+def payload(name, result):
+    return json.dumps({"case": name, "diagnostic_only": True, "result": result}, sort_keys=True)
+
+
 def main():
     diagnostics = {"bootstrap": bootstrap.challenge, "measurement": measurement.challenge,
                    "texas": texas.challenge}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=diagnostics)
+    parser.add_argument("case", choices=[*diagnostics, "texas-review"])
+    parser.add_argument("--report", type=Path, help="saved texas output, or - for standard input")
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
+    if (name == "texas-review") != (args.report is not None):
+        parser.error("use texas-review --report FILE to verify a saved Texas comparison")
     try:
-        result = diagnostics[name]()
+        if name == "texas-review":
+            limit = texas_review.REPORT_LIMIT + 1
+            if args.report == Path("-"):
+                result = review(sys.stdin.buffer.read(limit))
+            else:
+                with args.report.open("rb") as saved:
+                    result = review(saved.read(limit))
+        else:
+            result = diagnostics[name]()
+        if name == "texas" and any("unavailable" in x for x in result["cohorts"]):
+            raise TimeoutError("incomplete equal-cost search")
+        output = payload(name, result)
+        if name == "texas":
+            review(output.encode())
     except texas.SourceMismatch as exc:
         return mismatch(name, exc.observed)
     except FileNotFoundError:
@@ -37,17 +73,19 @@ def main():
     except TimeoutError as exc:
         print(json.dumps({"case": name, "unavailable": str(exc)}))
         return 4
+    except ReviewMismatch as exc:
+        print(json.dumps({"case": name, "unavailable": str(exc),
+                          "refusals": [{"code": "FWASTE-REF-531"}],
+                          "next_actions": [{"kind": "cmd", "argv": ["fwaste", "replay", "diff"],
+                                            "why": "Compare the saved output with a fresh replay."}]}))
+        return 8
     except (ArithmeticError, OSError, ValueError) as exc:
         print(json.dumps({"case": name, "unavailable": str(exc)}))
         return 8
-    payload = json.dumps({"case": name, "diagnostic_only": True, "result": result}, sort_keys=True)
-    if name == "texas" and any("unavailable" in x for x in result["cohorts"]):
-        print(json.dumps({"case": name, "unavailable": "incomplete equal-cost search"}))
-        return 4
-    digest = hashlib.sha256((payload + "\n").encode()).hexdigest()
+    digest = hashlib.sha256((output + "\n").encode()).hexdigest()
     if args.expected_sha256 is not None and args.expected_sha256 != digest:
         return mismatch(name, digest)
-    print(payload)
+    print(output)
     return 0
 
 
