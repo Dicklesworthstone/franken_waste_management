@@ -15,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[2]
 PROFILE = ("--profile", "tests/e2e/gate-decide-01-m0-arm/e124.json")
 POINT_REFUSAL = "ffd191cbb571af6ae965b3bd829d033e6f8548bc5bd08bede9ed93adb62eb01f"
 CASES = {
+    "BD-001": ("GATE-DATA-02", "site", "b46087873d30acd797ccf73b8ccbd5f770c11e15b6fcb5a3b5c1d5e0c2803f5c",
+               "--facility-id", "1000046", "--facility-id", "1000090", "--facility-id", "1002475",
+               "--facility-id", "1004882", "--facility-id", "1005894", "--facility-id", "1006899",
+               "--check-frs", "--threshold-st", "5000000", "--as-of", "2026-12-01T05:48:39Z"),
     "BD-041": ("GATE-TWIN-07", "texas-source", "6dc69c6980c5e0e62e182f77d81d87607240c0f195a722147e61f4e20d00cb73"),
     "BD-043": ("GATE-DATA-03", "california-source", "bb403ebabb0c3c9a5174c3d3194329eec60feb962cf42cd5f12910cb012e224c"),
     "BD-044": ("GATE-TWIN-06", "contradictions", "10f2ff5dc5313f33400e44f99653f359094fbcdfe7984c00b171f8b59ea66c2e"),
@@ -38,6 +42,8 @@ def command(case, expected, *options):
 
 def step_command(bead, code):
     _, case, pin, *options = CASES[bead]
+    if bead == "BD-001" and code == 5:
+        return command(case, pin, *options[:-1], "2026-12-01T05:48:38Z")
     if bead == "BD-204" and code == 3:
         return command(case, POINT_REFUSAL, *options, "--point")
     return command(case, pin if code == 0 else "0" * 64, *options)
@@ -53,6 +59,13 @@ def check_step(raw, bead, run, step, code):
         codes = ["FWASTE-REF-230"]
         actions = [{"kind": "human", "argv": [], "why": "Omit --point and compare the dated source members."}]
         digest = POINT_REFUSAL
+    elif bead == "BD-001" and code == 5:
+        codes = ["FWASTE-REF-253"]
+        actions = [{"kind": "human", "argv": [],
+                    "why": "Use --as-of 2026-12-01T05:48:39Z or later, or omit the FRS comparison."}]
+        refusal = {"case": case, "refusals": [{"code": codes[0], "why": "ECHO registry evidence was not yet available"}],
+                   "next_actions": actions}
+        digest = hashlib.sha256((json.dumps(refusal) + "\n").encode()).hexdigest()
     elif code == 8:
         codes = ["FWASTE-REF-530"]
         actions = [{"kind": "cmd", "argv": ["fwaste-verify", "bundle"],
@@ -74,13 +87,17 @@ def replay(bead):
     gate = CASES[bead][0]
     run = os.environ.get("FWASTE_E2E_RUN_ID") or "local-" + uuid.uuid4().hex
     steps = [("reproduce", 0), ("wrong-digest", 8), ("recover", 0)]
+    # The ECHO release includes nearly eight million CSV records.
+    deadline = 75 if bead == "BD-001" else 15
+    if bead == "BD-001":
+        steps.insert(1, ("before-capture", 5))
     if bead == "BD-204":
         steps.insert(1, ("refuse-point", 3))
     for step, code in steps:
         args = [sys.executable, "-I", "tests/e2e/harness.py", "step", "--gate", gate, "--bead", bead,
-                "--run-id", run, "--step", step, "--expect", str(code), "--timeout", "15", "--",
+                "--run-id", run, "--step", step, "--expect", str(code), "--timeout", str(deadline), "--",
                 *step_command(bead, code)]
-        proc = subprocess.run(args, cwd=ROOT, text=True, stdout=subprocess.PIPE, timeout=25, check=False)
+        proc = subprocess.run(args, cwd=ROOT, text=True, stdout=subprocess.PIPE, timeout=deadline + 10, check=False)
         if proc.returncode:
             print(proc.stdout, end="", file=sys.stderr)
             return proc.returncode

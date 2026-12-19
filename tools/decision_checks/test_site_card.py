@@ -52,6 +52,63 @@ class Search(unittest.TestCase):
         self.assertEqual(altered["assignments"][0], cases["assignments"][0])
         self.assertEqual([r["at_least"] for r in altered["assignments"]], [[], [], []])
 
+    def test_registry_permit_chain_is_distinct_from_spatial_or_missing_support(self):
+        programs = sc.tx.read_csv(sc.tx.FRS)
+        def check(key, other):
+            pair = dict(hh=dict(frs_id=self.sites[key]["frs_id"]), echo=dict(frs_id=other))
+            sc.texas_support(pair, programs, self.permits)
+            return pair["hh"]["tx_permit_links"], pair["echo"]["tx_permit_links"]
+        old, new = check("1006899", self.sites["1005894"]["frs_id"])
+        self.assertEqual(old, {"1149B": dict(as187_row=153, frs_rows=[445]),
+                               "261B": dict(as187_row=156, frs_rows=[446])})
+        self.assertEqual(new, {})
+        self.assertEqual(check("1005894", "110072141646"), ({}, None))
+        # No substring or empty-ID matches, even with a multi-RN permit.
+        pair = dict(hh=dict(frs_id="old"), echo=dict(frs_id=None))
+        rows = [dict(frs_id="old", pgm_sys_acrnm="TX-TCEQ ACR", pgm_sys_id=rn) for rn in ("RN1", "", "rn2")]
+        sc.texas_support(pair, rows, [dict(rn="RN10||RN2|RN2", permit="P")])
+        self.assertEqual(pair["hh"]["tx_permit_links"], {"P": dict(as187_row=2, frs_rows=[4])})
+        self.assertIsNone(pair["echo"]["tx_permit_links"])
+
+    def test_california_id_switch_keeps_unknowns_and_hides_state_identifiers(self):
+        pair = dict(hh=dict(frs_id="old"), echo=dict(frs_id="new"))
+        activities = [dict(row=i, frs_id=rid, act_status=status) for i, (rid, status) in enumerate(
+            [("old", "Inactive"), ("new", "Closing"), ("private", "Active"), ("", "Active"), ("old", "Closed")], 2)]
+        sc.california_support(pair, activities)
+        self.assertEqual(pair["hh"]["swis_activity_rows"], dict(same=[2], different=[3, 4], unknown=[5]))
+        self.assertEqual(pair["echo"]["swis_activity_rows"], dict(same=[3], different=[2, 4], unknown=[5]))
+        self.assertNotIn("private", json.dumps(pair))
+        pair["hh"]["frs_id"] = None
+        sc.california_support(pair, activities)
+        self.assertEqual(pair["hh"]["swis_activity_rows"]["unknown"], [2, 3, 4, 5])
+
+    def test_registry_cut_before_archive_never_reads_future_member(self):
+        key = "1000090"
+        site = dict(self.sites[key], pages=[dict(captured_at="2026-12-01T05:43:00Z")], parent_source={})
+        with self.assertRaises(sc.Refusal) as exc:
+            sc.investigate({key: site}, [key], None, "2026-12-01T05:48:38Z", None, Path(__file__))
+        self.assertEqual((exc.exception.code, exc.exception.status), (253, 5))
+        self.assertIn(sc.frs.CAPTURED, exc.exception.remedy)
+        with self.assertRaises(sc.Refusal) as exc:
+            sc.investigate({key: site}, [key], None, sc.frs.CAPTURED, None, Path(__file__))
+        self.assertEqual((exc.exception.code, exc.exception.status), (530, 8))
+
+    def test_review_preserves_uncertainty_and_compares_sets_not_counts(self):
+        def tx(old, new):
+            return dict(state="TX", registry=dict(hh=dict(tx_permit_links=old), echo=dict(tx_permit_links=new)))
+        def ca(old, new):
+            return dict(state="CA", registry=dict(hh=dict(swis_activity_rows=dict(same=old)),
+                                                  echo=dict(swis_activity_rows=dict(same=new))))
+        a, b = {"A": 1}, {"B": 1}
+        cards = dict(missing=tx(a, None), reverse=tx(None, b), changed=tx(a, b), none=tx({}, None),
+                     same=tx(a, {"A": 2}), unmapped=dict(state="CA", registry=dict(hh={}, echo={})),
+                     switch=ca([1, 2], [2, 3]), equal=ca([1, 2], [2, 1]))
+        self.assertEqual(sc.registry_review(cards), {
+            "missing": dict(reason="check_echo_permits", permits=["A"]),
+            "reverse": dict(reason="check_hh_permits", permits=["B"]),
+            "changed": dict(reason="different_permits", hh_only=["A"], echo_only=["B"]),
+            "switch": dict(reason="different_swis_support", hh_only=[1], echo_only=[3])})
+
     def test_graph_enumeration_against_edge_subsets(self):
         # Alternative oracle: enumerate binary subsets of incidence edges. Vary both
         # the amounts and which facility bridges the two shared permits.
@@ -135,7 +192,8 @@ class Boundary(unittest.TestCase):
         for args in (["site"], ["site", "--name", " "], ["site", "--facility-id", "1e00006"],
                      [*by_id, "--name", "x"], [*by_id, "--facility-id", "1000046"], ["texas", "--point"],
                      ["texas-source", "--threshold-st", "5"], [*by_id, "--as-of", "2026-12-01"],
-                     [*by_id, "--state", "TX", "--swis-warc", here]):
+                     [*by_id, "--state", "TX", "--swis-warc", here], ["texas-source", "--check-frs"],
+                     ["california-source", "--echo-warc", here], [*by_id, "--echo-warc", here, "--check-frs"]):
             self.assertEqual(cli(*args).returncode, 2, args)
         for value in ("+1", "0", "1.5", "1e4", "1"*13, "１２"):
             self.assertEqual(cli(*by_id, "--threshold-st", value).returncode, 2, value)

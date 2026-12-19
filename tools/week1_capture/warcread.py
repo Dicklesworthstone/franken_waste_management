@@ -7,6 +7,7 @@ decoded, so the digest is of the entity body the server sent.
 """
 import gzip
 import hashlib
+import io
 from contextlib import nullcontext
 
 CHUNK = 1 << 20
@@ -108,12 +109,16 @@ def responses(path, keep_limit=64 << 20):
         status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
         http = _headers(block)
         body = _dechunk(block) if 'chunked' in http.get('transfer-encoding', '').lower() else _raw(block)
-        digest, n, kept = hashlib.sha256(), 0, bytearray()
+        # BytesIO can share the immutable result of getvalue() on CPython.
+        # Avoid a second full copy of large ECHO downloads at yield time.
+        digest, n, kept = hashlib.sha256(), 0, io.BytesIO()
         for piece in body:
             digest.update(piece)
             n += len(piece)
             if n <= keep_limit:
-                kept += piece
+                kept.write(piece)
+            elif not kept.closed:
+                kept.close()
         yield {
             'url': h.get('warc-target-uri', '').strip('<>'),
             'date': h.get('warc-date', ''),
@@ -121,5 +126,5 @@ def responses(path, keep_limit=64 << 20):
             'headers': http,
             'sha256': digest.hexdigest(),
             'bytes': n,
-            'body': bytes(kept) if n <= keep_limit else None,
+            'body': kept.getvalue() if n <= keep_limit else None,
         }

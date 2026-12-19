@@ -7,6 +7,7 @@ from math import ceil, floor, prod
 
 import california as ca
 import texas_source as tx
+import frs
 from ghgrp import Refusal, read_sites, verified
 
 
@@ -85,6 +86,28 @@ def permit_cases(key, links, amounts, threshold):
                 attributed_bounds_st=bounds, assignments=cases)
 
 
+def texas_support(registry, programs, permits):
+    """Check the known P02 chains under both keys. ECHO itself has no TX-TCEQ ACR program."""
+    for source in ("hh", "echo"):
+        member = registry[source]
+        key = member["frs_id"]
+        rows = [(i, row) for i, row in enumerate(programs, 2) if key and row["frs_id"] == key]
+        # P02 only queried the 2023 keys. An unqueried ID is not a failed permit link.
+        if not rows:
+            member["tx_permit_links"] = None
+            continue
+        by_rn = defaultdict(list)
+        for i, row in rows:
+            rn = row["pgm_sys_id"].strip().upper()
+            if row["pgm_sys_acrnm"] == "TX-TCEQ ACR" and rn:
+                by_rn[rn].append(i)
+        member["tx_permit_links"] = {}
+        for i, permit in enumerate(permits, 2):
+            hits = sorted(n for rn in set(permit["rn"].upper().split("|")) for n in by_rn.get(rn, ()))
+            if hits:
+                member["tx_permit_links"][permit["permit"]] = dict(as187_row=i, frs_rows=hits)
+
+
 def texas_cards(sites, cards, result, threshold):
     programs, permits = tx.read_csv(tx.FRS), tx.read_csv(tx.STATE)
     links, _ = tx.join(sites, programs, permits)
@@ -93,6 +116,9 @@ def texas_cards(sites, cards, result, threshold):
     result["digest_sha256"].update({path.name: digest for path, digest in tx.DIGESTS.items()})
     result["texas"] = dict(measurement_date="2024-08-31", p02_release="2026-11-30",
                            extrapolation="8/12 of the 2023 annual rate")
+    for card in cards.values():
+        if card["state"] == "TX" and "registry" in card:
+            texas_support(card["registry"], programs, permits)
     rows = {r["permit"]: (i, r) for i, r in enumerate(permits, 2)}
     amounts = {}
     for permit, (_, row) in rows.items():
@@ -152,6 +178,45 @@ def role_timing(role, dates):
     return dict(role, candidates=candidates)
 
 
+def california_support(registry, activities):
+    """Compare against the same active P02 candidates. Keep the restricted keys local."""
+    for source in ("hh", "echo"):
+        member = registry[source]
+        key = member["frs_id"]
+        evidence = dict(same=[], different=[], unknown=[])
+        for row in activities:
+            if row["act_status"] not in ("Active", "Inactive", "Closing"):
+                continue
+            other = row["frs_id"]
+            status = "unknown" if not key or not other else "same" if key == other else "different"
+            evidence[status].append(row["row"])
+        member["swis_activity_rows"] = evidence
+
+
+def registry_review(cards):
+    """Flag changes in exact state support. Missing TX coverage cannot disprove a link."""
+    review = {}
+    for key, card in sorted(cards.items()):
+        registry = card["registry"]
+        hh, echo = registry["hh"], registry["echo"]
+        if card["state"] == "TX":
+            old, new = hh["tx_permit_links"], echo["tx_permit_links"]
+            if old and new is None:
+                review[key] = dict(reason="check_echo_permits", permits=sorted(old))
+            elif new and old is None:
+                review[key] = dict(reason="check_hh_permits", permits=sorted(new))
+            elif old is not None and new is not None and old.keys() != new.keys():
+                review[key] = dict(reason="different_permits", hh_only=sorted(old.keys() - new.keys()),
+                                   echo_only=sorted(new.keys() - old.keys()))
+        elif "swis_activity_rows" in hh:
+            before = set(hh["swis_activity_rows"]["same"])
+            after = set(echo["swis_activity_rows"]["same"])
+            if before != after:
+                review[key] = dict(reason="different_swis_support", hh_only=sorted(before - after),
+                                   echo_only=sorted(after - before))
+    return review
+
+
 def california_cards(sites, cards, result, threshold, swis, as_of):
     archive = verified(swis, ca.SWIS_SHA, 2 << 20)
     report, roles, links, records = ca.replay(sites, archive, owners=True, as_of=as_of)
@@ -163,7 +228,10 @@ def california_cards(sites, cards, result, threshold, swis, as_of):
     for key in sorted(cards.keys() & links.keys()):
         card, link, row = cards[key], links[key], report["sites"][key]
         counted = {a["row"] for a in link["cy"]}
-        members = [activity_member(a, counted) for a in records if a["swis"] in link["swis"]]
+        activities = [a for a in records if a["swis"] in link["swis"]]
+        members = [activity_member(a, counted) for a in activities]
+        if "registry" in card:
+            california_support(card["registry"], activities)
         card.update(grade=row["grade"], excluded_for=row["excluded_for"], activities=members,
                     frs_conflict=row["frs_conflict"], measurement_dates=row["activity_dates"])
         if key in roles["sites"]:
@@ -181,7 +249,7 @@ def california_cards(sites, cards, result, threshold, swis, as_of):
                         comparison=screen, position=row["conditional_airspace"]["position"])
 
 
-def investigate(sites, keys, swis, as_of, threshold):
+def investigate(sites, keys, swis, as_of, threshold, echo=None):
     latest = max(page["captured_at"] for site in sites.values() for page in site["pages"])
     if as_of is not None and as_of < latest:
         raise Refusal(253, 5, "incomplete federal evidence at this cut",
@@ -195,27 +263,40 @@ def investigate(sites, keys, swis, as_of, threshold):
     result = dict(sites=cards, reporting_year=2023, known_from=latest, threshold_st=threshold,
                   digest_sha256={ca.EPA.name: ca.EPA_SHA}, current_control_claim=False,
                   export_authorized=False, decision_grade=False, capacity_disclosure_claim=False)
+    if echo is not None:
+        if as_of is not None and as_of < frs.CAPTURED:
+            raise Refusal(253, 5, "ECHO registry evidence was not yet available",
+                          f"Use --as-of {frs.CAPTURED} or later, or omit the FRS comparison.")
+        national = frs.compare(sites, echo)
+        links = national.pop("sites")
+        result["digest_sha256"].update(national.pop("digest_sha256"))
+        result["national_frs"] = national
+        for key, card in cards.items():
+            card["registry"] = links[key]
     states = {card["state"] for card in cards.values()}
     if "CA" in states:
         california_cards(sites, cards, result, threshold, swis, as_of)
     if "TX" in states:
         texas_cards(sites, cards, result, threshold)
+    if echo is not None:
+        result["known_from"] = max(result["known_from"], frs.CAPTURED)
+        result["registry_review"] = registry_review(cards)
     result["as_of"] = as_of or result["known_from"]
     return result
 
 
-def challenge(path, swis, *, ids, name, state, as_of, threshold):
+def challenge(path, swis, *, ids, name, state, as_of, threshold, echo=None):
     try:
         sites = read_sites(path, include_parents=True)
         keys = select(sites, ids, name, state)
-        return investigate(sites, keys, swis, as_of, threshold)
+        return investigate(sites, keys, swis, as_of, threshold, echo)
     except Refusal as exc:
         if exc.code == 530:
             raise Refusal(530, 8, "unrecognized facility evidence", exc.remedy) from exc
         raise
     except FileNotFoundError as exc:
         raise Refusal(253, 5, "missing facility evidence",
-                      "Restore the P02 files and the required local EPA and SWIS captures.") from exc
+                      "Restore the P02 files and the required local EPA, ECHO and SWIS captures.") from exc
     except (ValueError, KeyError, ArithmeticError, OSError, csv.Error) as exc:
         raise Refusal(531, 8, "facility evidence failed reconciliation",
                       "Run the state source comparison and check the pinned releases.") from exc

@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-001, BD-040 and BD-204 · [EPA registry comparison](tools/week1_capture/frs.py) | Trace all 1,125 landfill reporters to the ECHO program links. Show shared IDs and distances, flag state matches that depend on the chosen ID, and keep later evidence out of earlier site cards. |
 | Unreleased | 2026-12-19 | BD-231 · [Texas review replay](tools/decision_checks/texas_review.py) | Reuse edge counts for choices that start with the same sites. Check all subsets and ties under the original time and size limits. |
 | Unreleased | 2026-12-19 | BD-044 · [P02 contradictions](tools/decision_checks/contradictions.py) | Reconcile the nine negative balances and the 70 lb/cy field to the actual facilities. Check their identities and positions against a supplied queue and its complete mirror response. |
 | Unreleased | 2026-12-19 | BD-204 · [Facility investigation](tools/decision_checks/site_card.py) | Search both state cohorts by EPA name or ID. Trace dated measurements, compare owner and operator starts, check thresholds and show how shared Texas permits change the result. |

@@ -478,6 +478,39 @@ that role at the earlier measurement. An earlier start alone cannot prove contro
 SWIS rows remain local. These historical checks confer no right to export data or accept waste.
 Requesting `--point` keeps the evidence and returns `FWASTE-REF-230` with exit 3.
 
+### Check which state matches depend on a registry ID
+
+Use the local BD-000 ECHO archive alongside the captures above. The first command compares
+all 1,125 landfill reporters to the EPA Facility Registry Service (FRS). The second traces
+the state evidence for three sites. Use `--echo-warc PATH` in place of `--check-frs` for
+another copy of the same archive.
+
+```bash
+python3 -I -B tools/week1_capture/frs.py | jq '{comparisons, shared_ids}'
+python3 -I -B tools/decision_checks/check.py site --check-frs \
+  --facility-id 1000046 --facility-id 1004882 --facility-id 1002475 |
+  jq '.result | {registry_review, badlands: .sites["1000046"].registry}'
+bash tests/e2e/bd-001/source.sh
+```
+
+Each 2023 reporter has one E-GGRT program link in the December ECHO download. Its FRS ID
+agrees with the filing for 902 reporters and differs for 213. Ten filings lack an ID.
+Six ECHO IDs each link to multiple reporters. The card keeps those reporters visible even
+when you select one site. Record numbers count CSV records from one, including the header.
+Distances compare the filing coordinates to the ECHO facility point for each ID. A missing
+point or facility record leaves the distance unknown. Neither distance nor a shared key
+establishes which permitted units belong together.
+
+`registry_review` lists changes in exact state support among the requested sites. Across
+California, three matches including Badlands agree only with the filing ID. One agrees
+only with the ECHO ID. Across Texas, the retained P02 extract supports permit links for
+39 reporters. Five need a new lookup under the ECHO ID. A null `tx_permit_links` means
+the extract has no program rows for that key. An empty object means it has rows but no
+matching permit. ECHO itself supplies no Texas permit crosswalk.
+
+This comparison requires a cut at or after `2026-12-01T05:48:39Z`. It preserves the
+original grades, balances and thresholds. It grants no export rights.
+
 ### Find the source records behind the contradiction queue
 
 ```bash

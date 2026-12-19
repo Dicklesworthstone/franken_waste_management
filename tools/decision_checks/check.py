@@ -75,6 +75,11 @@ def main():
     parser.add_argument("--point", action="store_true", help="request a single value for the site (refused)")
     parser.add_argument("--warc", type=Path, help="local BD-000 EPA rows archive for a state comparison")
     parser.add_argument("--swis-warc", type=Path, help="local BD-000 California SWIS archive")
+    registry = parser.add_mutually_exclusive_group()
+    registry.add_argument("--check-frs", dest="echo", action="store_const", const=site_card.frs.WARC,
+                          help="compare site registry IDs with the local EPA ECHO release")
+    registry.add_argument("--echo-warc", dest="echo", type=Path,
+                          help="compare registry IDs using another local copy of the pinned ECHO archive")
     parser.add_argument("--as-of", help="site or California ownership capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--report", type=Path, help="saved texas or mirror twin-tasks output, or - for stdin")
     parser.add_argument("--queue", type=Path, help="original twin-tasks queue for contradictions --report")
@@ -103,6 +108,8 @@ def main():
             parser.error("select sites by --facility-id, --name or --state")
         if args.threshold_st is not None and not re.fullmatch("[1-9][0-9]{0,11}", args.threshold_st):
             parser.error("expected a positive whole --threshold-st of at most 12 digits")
+    elif args.echo is not None:
+        parser.error("--check-frs and --echo-warc require site")
     elif args.point or any(x is not None for x in (args.facility_id, args.name, args.state, args.threshold_st)):
         parser.error("facility selection, --threshold-st and --point require site")
     if args.warc is not None and name not in ("texas-source", *california_cases, "site", "contradictions"):
@@ -155,7 +162,8 @@ def main():
         elif name == "site":
             result = site_card.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
                                          ids=args.facility_id, name=args.name, state=args.state,
-                                         as_of=args.as_of, threshold=int(args.threshold_st) if args.threshold_st else None)
+                                         as_of=args.as_of, threshold=int(args.threshold_st) if args.threshold_st else None,
+                                         echo=args.echo)
         elif name in california_cases:
             result = california.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
                                           owners=name == "california-owners", as_of=args.as_of)
