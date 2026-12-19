@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-227 · [Replay steps](tests/e2e/step_log.py) | Reject signed zero in integer fields before Python loses the sign. Detect extra F3 records even when an escaped key precedes a truncated value. |
 | Unreleased | 2026-12-19 | BD-227 · [F3 replay](tests/e2e/bd-227/replay.py) | Reject an extra step alongside a valid 12-test summary and recognize incomplete step records even if they end before the run ID. |
 | Unreleased | 2026-12-19 | BD-227 and BD-047 · [F3 evaluation](ingest/crates/fwaste-ingest/src/compile/f3_eval.rs) | Check NFC text and state flags before ranking. Accept zero life and reject negative years on both bases. Detect extra replay steps with escaped field names and require durations the Rust verifier can read. |
 | Unreleased | 2026-12-19 | BD-230, BD-231 and BD-236 · [Decision examples](tools/decision_checks/test_decisions.py) | Hold observations, prices and payoffs fixed across portfolios. Bound the error-pair input, check the Texas cohort flags and count mandatory reviews against the 64-site limit. |

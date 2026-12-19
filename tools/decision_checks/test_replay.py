@@ -33,21 +33,30 @@ class Replay(unittest.TestCase):
                 next_actions=[suite["RECOVERY"][name]] if refusal else [])))
         self.assertEqual(check("\n".join(lines), "parser-control"), lines)
         for extra in (r'{"st\u0065p":"extra"}', r'output: {"run\u005fid":"other"}',
-                      '{"bead":"BD-047","command":'):
-            with self.assertRaises(ValueError):
+                      '{"bead":"BD-047","command":', r'{"\u0073tep":"old",',
+                      r'{"b\u0065ad":"BD-047"}', r'test: {"envel\u006fpe_digest":',
+                      r'{"log":"ADR-VER-\u0030\u0034",'):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
                 check("\n".join([extra, *lines]), "parser-control")
+        for key, number in (("duration_ms", 7), ("exit_code", 0)):
+            altered = lines[-1].replace(f'"{key}": {number}', f'"{key}": -0')
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check("\n".join([*lines[:-1], altered]), "parser-control")
         self.assertEqual(check("\n".join([r'compiler: {"note":"\u0065"}', *lines]),
                                "parser-control"), lines)
         for altered in (lines[:-1], lines + lines[:1], lines[::-1], [lines[1], *lines[1:]],
                         [lines[0][:-1], *lines[1:]], ['{"step":"extra",' + lines[0][1:], *lines[1:]]):
             with self.assertRaises(ValueError):
                 check("\n".join(altered), "parser-control")
+        try:
+            first = json.loads(lines[0])
+        except json.JSONDecodeError as exc:
+            self.fail(f"invalid refusal fixture {exc}")
         for key, change in (("run_id", "other"), ("gate", "GATE-OTHER"), ("next_actions", []),
                             ("command", "replaced"), ("duration_ms", True), ("duration_ms", 2**64),
                             ("exit_code", 3.0),
                             ("refusal_codes", []), ("envelope_digest", "sha256:" + "0" * 64)):
-            row = json.loads(lines[0])
-            row[key] = change
+            row = {**first, key: change}
             with self.assertRaises(ValueError):
                 check("\n".join([json.dumps(row), *lines[1:]]), "parser-control")
 
@@ -67,6 +76,8 @@ class Replay(unittest.TestCase):
         borrowed = [head, *body, '{"step":"borrowed","run_id":"old"}', summary]
         with self.assertRaises(ValueError):
             check("\n".join(borrowed))
+        with self.assertRaises(ValueError):
+            check("\n".join([*complete, r'{"r\u0075n_id":']))
         for altered in ([], [summary], complete[:-1], complete[1:], complete + [summary],
                         [head, *body[:-1], body[0], summary], [head, *reversed(body), summary],
                         [head, *body, summary.replace("0 ignored", "1 ignored")],
@@ -101,6 +112,10 @@ class Replay(unittest.TestCase):
                         check(json.dumps({**event, key: change}), bead, run, step, code)
                 for changed in (raw[:-1], raw + "\n" + raw, '{"step":"extra",' + raw[1:]):
                     with self.assertRaises(ValueError):
+                        check(changed, bead, run, step, code)
+                for key in (["duration_ms"] if code else ["duration_ms", "exit_code"]):
+                    changed = re.sub(rf'"{key}":\s*\d+', f'"{key}":-0', raw)
+                    with self.subTest(bead=bead, step=step, key=key), self.assertRaises(ValueError):
                         check(changed, bead, run, step, code)
                 if code:
                     event["next_actions"][0]["why"] = "different action"

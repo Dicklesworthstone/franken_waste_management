@@ -8,18 +8,14 @@ import subprocess
 import sys
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from step_log import parse_step
+
 ROOT = Path(__file__).resolve().parents[2]
 CASES = {
     "BD-230": ("GATE-TWIN-01", "bootstrap", "5cb78c14eedf571b971cb5c17bea223f1c7a6572384d3e052d8b064866f1fac1"),
     "BD-231": ("GATE-TWIN-06", "texas", "b449ca542a61165d788daf84c3a92d381eb77983e48f14d0dcf7b2fa112bb704"),
 }
-
-
-def distinct(pairs):
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("duplicate field in step log")
-    return fields
 
 
 def command(case, expected):
@@ -29,17 +25,9 @@ def command(case, expected):
 
 def check_step(raw, bead, run, step, code):
     gate, case, pin = CASES[bead]
-    if not run.strip() or len(raw.splitlines()) != 1:
-        raise ValueError("expected one step with a nonblank run ID")
-    try:
-        event = json.loads(raw, object_pairs_hook=distinct)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"malformed {step} log at column {exc.colno}") from exc
-    if not isinstance(event, dict):
-        raise ValueError("invalid step log")
-    duration = event.pop("duration_ms", None)
-    if type(duration) is not int or not 0 <= duration < 2**64 or type(event.get("exit_code")) is not int:
-        raise ValueError("invalid duration or exit code")
+    if not run.strip():
+        raise ValueError("expected a nonblank run ID")
+    event = parse_step(raw, step)
     codes, actions, digest = [], [], pin
     if code == 8:
         codes = ["FWASTE-REF-530"]

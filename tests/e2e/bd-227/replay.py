@@ -1,9 +1,13 @@
 """Check the shared F3 suite before emitting BD-227's payload or BD-047's individual steps."""
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from step_log import parse_step
 
 
 EXPECTED = (
@@ -51,26 +55,12 @@ STEP_DIGESTS = {
 }
 
 
-def distinct(fields):
-    row = dict(fields)
-    if len(row) != len(fields):
-        raise ValueError("duplicate field in F3 log")
-    return row
-
-
 def step_candidate(line):
-    # Keep truncated records for rejection. The Rust verifier also sees
-    # embedded objects whose field names use JSON Unicode escapes.
-    if any(key in line for key in ('"run_id"', '"step"', '"bead"', '"envelope_digest"', "ADR-VER-04")):
-        return True
-    start, end = line.find("{"), line.rfind("}")
-    if start < 0 or end < start or "\\u" not in line:
-        return False
-    try:
-        obj = json.loads(line[start:end + 1])
-    except json.JSONDecodeError:
-        return False
-    return isinstance(obj, dict) and ("run_id" in obj or "step" in obj)
+    # A truncated object may have a complete escaped key but no closing
+    # brace. Decode markers for detection only. Always verify the raw line.
+    if "\\u" in line:
+        line = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), line)
+    return any(key in line for key in ('"run_id"', '"step"', '"bead"', '"envelope_digest"', "ADR-VER-04"))
 
 
 def gate_steps(transcript, run_id):
@@ -78,15 +68,7 @@ def gate_steps(transcript, run_id):
     if not run_id.strip() or len(lines) != len(GATE_STEPS):
         raise ValueError(f"expected one run with {len(GATE_STEPS)} F3 steps, found {len(lines)}")
     for line, (name, command) in zip(lines, GATE_STEPS):
-        try:
-            row = json.loads(line, object_pairs_hook=distinct)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"malformed {name} at column {exc.colno}") from exc
-        if not isinstance(row, dict):
-            raise ValueError(f"expected an object for {name}")
-        duration = row.pop("duration_ms", None)
-        if type(duration) is not int or not 0 <= duration < 2**64 or type(row.get("exit_code")) is not int:
-            raise ValueError(f"invalid duration or exit for {name}")
+        row = parse_step(line, name)
         expected = {"log": "ADR-VER-04", "bead": "BD-047", "gate": "GATE-TWIN-01", "run_id": run_id,
                     "step": name, "command": "f3_eval::" + command, "exit_code": 3 if name in RECOVERY else 0,
                     "envelope_digest": "sha256:" + STEP_DIGESTS[name],
