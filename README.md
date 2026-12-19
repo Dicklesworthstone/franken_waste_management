@@ -333,6 +333,27 @@ Quantities are metric tons. An empty source marker supplies no tonnage. With no 
 the reader returns `FWASTE-REF-260`. Source rows alone establish neither a site identity match
 nor a capacity estimate. Run `python3 -I -B -m unittest discover -s tools/week1_capture` without the archive.
 
+### Reopen the EPA page behind a facility
+
+Each entry in `pages` identifies a response by URL, capture time and SHA-256. Feed one entry
+to the [offline reader](tools/week1_capture/payload.py) to recover the original HTTP entity.
+The example keeps the exact JSON bytes, including the other rows on the page.
+
+```bash
+page=$(python3 -I -B tools/week1_capture/ghgrp.py --facility-id 1005392 | jq -ce '.pages[0]')
+printf '%s\n' "$page" | python3 -I -B tools/week1_capture/payload.py --out data/hh-page.json
+printf '%s\n' "$page" | python3 -I -B tools/week1_capture/payload.py --compare data/hh-page.json
+bash tests/e2e/bd-001/payload.sh
+```
+
+`--out` requires a new file. To check a mirror read, give `--compare` the file written by
+`fwaste-mirror read --out` for that same response. With neither option the reader prints only
+metadata. `expected_cas_digest` is the address the mirror would assign. It proves no admission.
+
+The reader checks the full archive and its CDX index against BD-000 before decoding selected
+records. It defaults to `epa.ghgrp_hh_tt-rows`. Use `--archive` with another T1 archive name
+without the `.warc.gz` suffix. It refuses all three T3 families before opening their files.
+
 ### Check the national identity match
 
 The September 2024 LMOP workbook and the RY2023 HH data are both in the local BD-000 capture.

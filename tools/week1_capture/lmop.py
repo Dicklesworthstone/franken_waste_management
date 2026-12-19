@@ -2,7 +2,6 @@
 import argparse
 from collections import defaultdict
 from fractions import Fraction
-import gzip
 import hashlib
 import io
 import json
@@ -16,7 +15,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ghgrp
-import warcread
+from payload import selected
 
 WARC = ghgrp.WARC.with_name("epa.lmop-fetch.warc.gz")
 DIGEST = "9d9edbd8da63fe67b4cf1b69cf5147fd2efb37d278c8699ced762ea9a372ad60"
@@ -88,9 +87,7 @@ def workbook(body):
 
 
 def read_landfills(path):
-    raw = ghgrp.verified(path, DIGEST, 16 << 20)
-    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
-        rows = [r for r in warcread.responses(stream) if r["url"] == URL]
+    rows = list(selected("epa.lmop-fetch", {URL}, path=path, standalone_limit=16 << 20))
     if len(rows) != 1 or rows[0]["status"] != 200 or not rows[0]["body"]:
         raise ValueError("missing, repeated or unsuccessful LMOP database response")
     return workbook(rows[0]["body"]), rows[0]["date"]

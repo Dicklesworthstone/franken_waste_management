@@ -152,6 +152,8 @@ def responses(path, keep_limit=64 << 20):
             elif not kept.closed:
                 kept.close()
         yield {
+            'record_id': h.get('warc-record-id', ''),
+            'warc_payload_digest': h.get('warc-payload-digest', ''),
             'url': h.get('warc-target-uri', '').strip('<>'),
             'date': h.get('warc-date', ''),
             'status': status,

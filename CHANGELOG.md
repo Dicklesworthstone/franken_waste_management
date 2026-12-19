@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-001 · [EPA page recovery](tools/week1_capture/payload.py) | Reopen a cited public response and compare its exact bytes with a mirror read. GHGRP and LMOP use the anchored CDX index to skip unrelated downloads. |
 | Unreleased | 2026-12-19 | BD-001 · [Capture integrity](tools/week1_capture/report.py) | Reject truncated WARC blocks, incomplete HTTP chunks and missing source pages even when totals agree. Give the failed archive and recovery action. Require a fresh, successful report before comparing it with the anchored copy. |
 | Unreleased | 2026-12-19 | BD-001, BD-040 and BD-204 · [EPA registry comparison](tools/week1_capture/frs.py) | Trace all 1,125 landfill reporters to the ECHO program links. Show shared IDs and distances, flag state matches that depend on the chosen ID, and keep later evidence out of earlier site cards. |
 | Unreleased | 2026-12-19 | BD-231 · [Texas review replay](tools/decision_checks/texas_review.py) | Reuse edge counts for choices that start with the same sites. Check all subsets and ties under the original time and size limits. |

@@ -1,16 +1,13 @@
 """Read the public RY2023 Subpart HH submission from BD-000 for twin-cumulative."""
 import argparse
 from collections import Counter, defaultdict
-import gzip
-import hashlib
-import io
 import json
 from pathlib import Path
 import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import warcread
+from payload import Refusal, run, selected, verified
 
 ROOT = Path(__file__).resolve().parents[2]
 WARC = ROOT / "data/week1/week1-20261201/warc/epa.ghgrp_hh_tt-rows.warc.gz"
@@ -28,26 +25,14 @@ FIELDS = {
 }
 
 
-class Refusal(ValueError):
-    def __init__(self, code, status, why, remedy):
-        super().__init__(why)
-        self.code, self.status, self.remedy = code, status, remedy
-
-
-def verified(path, digest, limit):
-    """Read once so the parser consumes the exact bytes whose digest matched."""
-    with path.open("rb") as source:
-        raw = source.read(limit + 1)
-    if len(raw) > limit or hashlib.sha256(raw).hexdigest() != digest:
-        raise Refusal(530, 8, f"unrecognized capture bytes for {path.name}",
-                      "Restore the pinned artifact and check its SHA-256 before retrying.")
-    return raw
+def page_inventory():
+    return {f"https://data.epa.gov/efservice/{table}/ROWS/{start}:{start + 9999}/JSON":
+            (table, min(10000, count - start))
+            for table, count in TOTALS.items() for start in range(0, count, 10000)}
 
 
 def pages(responses):
-    expected = {f"https://data.epa.gov/efservice/{table}/ROWS/{start}:{start + 9999}/JSON":
-                (table, min(10000, count - start))
-                for table, count in TOTALS.items() for start in range(0, count, 10000)}
+    expected = page_inventory()
     seen = set()
     for response in responses:
         url = response["url"]
@@ -142,9 +127,8 @@ def compile_sites(source_pages, *, include_parents=False):
 
 
 def read_sites(path=WARC, *, include_parents=False):
-    raw = verified(path, DIGEST, 24 << 20)
-    with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as stream:
-        return compile_sites(pages(warcread.responses(stream)), include_parents=include_parents)
+    rows = selected("epa.ghgrp_hh_tt-rows", page_inventory(), path=path, standalone_limit=24 << 20)
+    return compile_sites(pages(rows), include_parents=include_parents)
 
 
 def extract(sites, key, out=None):
@@ -166,27 +150,6 @@ def extract(sites, key, out=None):
             argv.extend([flag, str(path)])
         result["mirror_argv"] = argv
     return result
-
-
-def run(action):
-    try:
-        result = action()
-    except Refusal as exc:
-        error = exc
-    except FileNotFoundError:
-        error = Refusal(253, 5, "missing frozen input or output parent",
-                        "Restore the local source files and check the output parent directory.")
-    except FileExistsError:
-        print("Choose a new output directory. Existing files are never replaced.", file=sys.stderr)
-        return 2
-    except (ValueError, KeyError, OSError) as exc:
-        error = Refusal(531, 8, str(exc), "Check the first differing record and replay from the pinned inputs.")
-    else:
-        print(json.dumps(result, sort_keys=True, allow_nan=False))
-        return 0
-    print(json.dumps(dict(refusals=[dict(code=f"FWASTE-REF-{error.code}", why=str(error))],
-                          next_actions=[dict(kind="human", argv=[], why=error.remedy)])))
-    return error.status
 
 
 if __name__ == "__main__":

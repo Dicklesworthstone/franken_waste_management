@@ -1,0 +1,216 @@
+"""Read one T1 page reference from stdin and recover its exact BD-000 response offline."""
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import warcread
+
+ROOT = Path(__file__).resolve().parents[2]
+BUNDLE = ROOT / "evidence/bootstrap/BD-000"
+MANIFEST = "4a33a527109d54bb974b55fb2875ae5e15ac32d1f39825bd71d2c1867c8d6e17"
+REPORT = "6192f115d168c09df14803feba39637720ca2697d9030df4b6164b2e46ecaafe"
+
+
+class Refusal(ValueError):
+    def __init__(self, code, status, why, remedy):
+        super().__init__(why)
+        self.code, self.status, self.remedy = code, status, remedy
+
+
+def verified(path, digest, limit):
+    """Read once so the parser consumes the exact bytes whose digest matched."""
+    with path.open("rb") as source:
+        raw = source.read(limit + 1)
+    if len(raw) > limit or hashlib.sha256(raw).hexdigest() != digest:
+        raise Refusal(530, 8, f"unrecognized capture bytes for {path.name}",
+                      "Restore the pinned artifact and check its SHA-256 before retrying.")
+    return raw
+
+
+def archive(name):
+    try:
+        report = json.loads(verified(BUNDLE / "report.json", REPORT, 64 << 10))
+    except json.JSONDecodeError as exc:
+        raise ValueError("invalid BD-000 report") from exc
+    paths = [path for path in report["warcs"] if Path(path).name == name + ".warc.gz"]
+    if len(paths) != 1:
+        raise Refusal(253, 5, "unknown BD-000 archive", "Check the archive name in WARC.sha256.")
+    # Two T3 sources share a directory with T1. Classify by family before opening either file.
+    family, _ = name.rsplit("-", 1)
+    row, = [f for f in report["families"] if f["id"] == family]
+    if row["tier"] != "T1" or row["isolated"]:
+        raise Refusal(252, 7, f"{family} is outside the T1 reader",
+                      "Check source rights and use the isolated evidence lane.")
+    files = verified(BUNDLE / "WARC.sha256", MANIFEST, 8192).decode().splitlines()
+    pins = {path: digest for digest, path in (line.split("  ") for line in files)}
+    path = paths[0]
+    index = path.removesuffix(".warc.gz") + ".cdx"
+    return ROOT / path, pins[path], ROOT / index, pins[index]
+
+
+def entries(raw, name):
+    # Wget records an absolute path from the capture host. Never open it.
+    lines = raw.decode().splitlines()
+    if len(lines) < 2 or lines[0].split() != "CDX a b a m s k r M V g u".split():
+        raise ValueError("unrecognized CDX layout")
+    result = {}
+    previous = -1
+    for line in lines[1:]:
+        url, stamp, target, _, status, digest, _, _, offset, path, record = line.split()
+        if (url != target or url in result or Path(path).name != name + ".warc.gz"
+                or not re.fullmatch("[0-9]{14}", stamp) or not re.fullmatch("[1-5][0-9]{2}", status)
+                or not re.fullmatch("[0-9]+", offset) or int(offset) <= previous):
+            raise ValueError("repeated or invalid CDX entry")
+        previous = int(offset)
+        result[url] = (previous, stamp, int(status), record, "sha1:" + digest)
+    return result
+
+
+def members(stream, index, wanted, digest, name):
+    """Hash even skipped members. Keep only selected compressed spans, then decode those exact bytes."""
+    if not wanted or not set(wanted) <= index.keys():
+        raise Refusal(253, 5, f"missing response in {name}", "Check the archive and the page reference.")
+    checksum = hashlib.sha256()
+    spans = {}
+    kept = 0
+    sink = None
+    for url in [*index, None]:
+        stop = index[url][0] if url is not None else None
+        while stop is None or stream.tell() < stop:
+            size = warcread.CHUNK if stop is None else min(warcread.CHUNK, stop - stream.tell())
+            piece = stream.read(size)
+            if not piece:
+                break
+            checksum.update(piece)
+            if sink is not None:
+                kept += len(piece)
+                if kept > 512 << 20:
+                    raise Refusal(530, 8, f"oversized response span in {name}", "Restore the pinned WARC.")
+                sink.write(piece)
+        sink = None
+        if url in wanted:
+            sink = spans[url] = io.BytesIO()
+    if checksum.hexdigest() != digest:
+        raise Refusal(530, 8, f"archive digest mismatch for {name}", "Restore the pinned WARC.")
+    for url, span in spans.items():
+        span.seek(0)
+        with span, gzip.GzipFile(fileobj=span) as source:
+            row, = warcread.responses(source, keep_limit=512 << 20)
+        _, stamp, status, record, payload_digest = index[url]
+        date = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}T{stamp[8:10]}:{stamp[10:12]}:{stamp[12:]}Z"
+        if (row["url"], row["date"], row["status"], row["record_id"], row["warc_payload_digest"]) != (
+                url, date, status, record, payload_digest):
+            raise ValueError(f"CDX record mismatch in {name}")
+        yield row
+
+
+def selected(name, wanted, *, path=None, standalone_limit=None):
+    pinned, digest, cdx, index_digest = archive(name)
+    try:
+        # ghgrp.py and lmop.py also accept a standalone copy without the local CDX.
+        # Never fall back on an invalid index.
+        if standalone_limit and not cdx.exists():
+            raw = verified(path or pinned, digest, standalone_limit)
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+                yield from (r for r in warcread.responses(stream) if r["url"] in wanted)
+            return
+        index = entries(verified(cdx, index_digest, 128 << 10), name)
+        with (path or pinned).open("rb") as stream:
+            yield from members(stream, index, wanted, digest, name)
+    except FileNotFoundError as exc:
+        raise Refusal(253, 5, f"missing input for {name}", "Restore the pinned WARC and CDX.") from exc
+
+
+def compare(stream, body):
+    for start in range(0, len(body), warcread.CHUNK):
+        part = memoryview(body)[start:start + warcread.CHUNK]
+        if stream.read(len(part)) != part:
+            return False
+    return not stream.read(1)
+
+
+def read_page(stream):
+    def distinct(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate field in page reference")
+        return obj
+
+    raw = stream.read(16385)
+    if len(raw) > 16384:
+        raise ValueError("oversized page reference")
+    try:
+        page = json.loads(raw, object_pairs_hook=distinct)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("invalid page reference") from exc
+    if not isinstance(page, dict) or not all(isinstance(page.get(k), str)
+                                            for k in ("url", "captured_at", "sha256")):
+        raise ValueError("expected a page reference with url, captured_at and sha256")
+    return page
+
+
+def recover(name, page, *, out=None, against=None):
+    row, = selected(name, {page["url"]})
+    if row["status"] != 200 or not row["body"] or page["captured_at"] != row["date"]:
+        raise Refusal(531, 8, f"wrong response or capture time in {name}",
+                      "Check the page against the original source release.")
+    body = row["body"]
+    if page["sha256"] != row["sha256"]:
+        raise Refusal(530, 8, f"payload digest mismatch for {name}", "Check the cited page SHA-256.")
+    if against is not None:
+        try:
+            with against.open("rb") as candidate:
+                if not compare(candidate, body):
+                    raise Refusal(530, 8, f"byte comparison failed for {name}",
+                                  "Quarantine the differing payload and check the snapshot identity.")
+        except FileNotFoundError as exc:
+            raise Refusal(253, 5, f"missing comparison file for {name}",
+                          "Check the output path from fwaste-mirror read.") from exc
+    if out is not None:
+        with open(out, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as dest:
+            dest.write(body)
+    # Digest::of(CAS_KIND, 1, body) in fwaste-ledger. This predicts the address only.
+    cas = hashlib.sha256(b"fwaste\0mirror_snapshot\0v1\0")
+    cas.update(body)
+    return dict(archive=name, captured_at=row["date"], sha256=row["sha256"], bytes=len(body),
+                expected_cas_digest="sha256:" + cas.hexdigest(), tier="T1", source_only=True,
+                compared=against is not None, written=out is not None)
+
+
+def run(action):
+    try:
+        result = action()
+    except Refusal as exc:
+        error = exc
+    except FileNotFoundError:
+        error = Refusal(253, 5, "missing frozen input or output parent",
+                        "Restore the local source files and check the output parent directory.")
+    except FileExistsError:
+        print("Choose a new output path. Existing files are never replaced.", file=sys.stderr)
+        return 2
+    except (ValueError, KeyError, OSError) as exc:
+        error = Refusal(531, 8, str(exc), "Check the first differing record and replay from the pinned inputs.")
+    else:
+        print(json.dumps(result, sort_keys=True, allow_nan=False))
+        return 0
+    print(json.dumps(dict(refusals=[dict(code=f"FWASTE-REF-{error.code}", why=str(error))],
+                          next_actions=[dict(kind="human", argv=[], why=error.remedy)])))
+    return error.status
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive", default="epa.ghgrp_hh_tt-rows", help="BD-000 name without .warc.gz")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--out", type=Path, help="new local file for the original entity bytes")
+    output.add_argument("--compare", type=Path, help="compare the entity to fwaste-mirror read --out FILE")
+    args = parser.parse_args()
+    sys.exit(run(lambda: recover(args.archive, read_page(sys.stdin.buffer),
+                                 out=args.out, against=args.compare)))
