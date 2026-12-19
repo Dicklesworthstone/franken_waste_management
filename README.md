@@ -368,6 +368,42 @@ and the smallest leads after widening. The site index retains all 76 identities 
 Capacity and cumulative amounts are metric tons. Fields ending in `_st` are short tons. Brackets round
 outward to whole short tons for display. Negative federal balances stay outside the optional comparison.
 
+### Price a lifetime measurement for an offer
+
+The offline calculation accepts the same profile as `fwaste quote special`. Start with the
+[J2 example](tests/e2e/gate-decide-01-m0-arm/e124.json), which uses the test determination from the
+Rust integration test. Use only approved inputs for other profiles.
+
+```bash
+profile=tests/e2e/gate-decide-01-m0-arm/e124.json
+python3 -I tools/decision_checks/check.py measurement --profile "$profile" |
+  jq '.result | {separating_cuts, ambiguous_years, one_year_error: .bounded_error["1"]}'
+```
+
+For J2, knowing whether remaining life exceeds 13 years separates the signs of net present value
+on the integer grid. A reading accurate to one year leaves up to $888,100.11 of worst-case regret.
+At 0.35–0.45 st/cy, even perfect lifetime information leaves years 12–15 ambiguous because the
+observation says nothing about density. These amounts measure deterministic regret in present dollars.
+
+Each cut or error radius shows residual regret and the reduction from doing nothing, rounded
+outward in cents. `max_fee_cents` is the largest whole-cent **total** measurement cost that still
+strictly reduces worst-case loss. A null value means even a free observation cannot improve that
+bound. Repeating the identical report adds no information. The diagnostic issues no action.
+
+With a built `fwaste`, use the same file for both commands to compare a simulation quote.
+
+```bash
+fwaste quote special --profile "$profile" |
+  python3 -I tools/decision_checks/check.py measurement --profile "$profile" --quote -
+```
+
+Both inputs are limited to 64 KiB each. The comparison checks the economic inputs, no-claim flags,
+human review boundary, verdict, tight cent bounds on both net values and the first whole-cent
+price with strictly positive worst-case value. It rejects a discrepancy with `FWASTE-REF-531`,
+including a wider interval or a counter at exact break-even. At zero discount in J2, $85.00/st
+is a tie and the first strictly positive price is $85.01/st. The current Rust ceiling can return
+the tie. The comparison does not authenticate a quote, certify λ or check approval records.
+
 ### Rebuild the task graph
 
 The plan governs and the beads are compiled from it, so change the plan, never a bead by hand:

@@ -1,0 +1,238 @@
+"""Exercise the profile consumer. Quote-shaped arithmetic vectors are not native run evidence."""
+from collections import defaultdict
+from fractions import Fraction
+import hashlib
+import json
+from math import ceil, floor
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import e124
+import measurement
+
+PROFILE = Path(__file__).resolve().parents[2] / "tests/e2e/gate-decide-01-m0-arm/e124.json"
+RAW = PROFILE.read_bytes()
+
+
+def encode(value):
+    return json.dumps(value).encode()
+
+
+def changed(**changes):
+    return encode(dict(e124.document(RAW), **changes))
+
+
+def bounds(dollars):
+    return [floor(100 * dollars), ceil(100 * dollars)]
+
+
+def priced(baseline, loss):
+    delta = baseline - loss
+    fee = floor(delta * 100)
+    if Fraction(fee, 100) + loss >= baseline:
+        fee -= 1
+    return dict(regret_cents=bounds(loss), reduction_cents=bounds(delta),
+                max_fee_cents=fee if fee >= 0 else None)
+
+
+def enumerate_loss(worlds, observations):
+    # Independent full incidence table. A repeated report about life reveals
+    # nothing further about which of the feasible densities is present.
+    cells = defaultdict(list)
+    for t, payoffs in worlds.items():
+        for report in observations(t):
+            cells[report].extend(payoffs)
+    losses = []
+    for values in cells.values():
+        accept = max(max(0, -v) for v in values)
+        reject = max(max(0, v) for v in values)
+        losses.append(min(accept, reject))
+    return max(losses)
+
+
+class Lifetime(unittest.TestCase):
+    def test_compare_original_diagnostic_and_published_answers(self):
+        table = e124.analyze(RAW)
+        original = measurement.challenge()
+        self.assertEqual(table["net_pv_cents"], original["net_cents"])
+        for k in ("cut_after_year", "bounded_error"):
+            self.assertEqual({i: item["regret_cents"] for i, item in table[k].items()}, original[k])
+        self.assertEqual(table["separating_cuts"], [13])
+        self.assertEqual(table["first_strictly_positive_price_cents_per_st"], 6178)
+        self.assertEqual(table["bounded_error"]["6"]["reduction_cents"], [0, 0])
+        self.assertIsNone(table["quote_sha256"])
+        self.assertIsNone(table["action"])
+        self.assertIs(table["lambda_certified"], False)
+        self.assertIs(table["execution_authorized"], False)
+        self.assertIs(table["waste_acceptance_determination"], False)
+        self.assertEqual(e124.analyze(changed(rate="0"))["worst_cents"], [-2000000000] * 2)
+        extended = e124.analyze(changed(life_years=dict(lo="8", hi="40")))
+        d = Fraction(100, 107)
+        for t, expected in ((8, -6879574), (13, -197788), (20, 6064030), (40, 13729575)):
+            exact = 4000000 * (1 - d**5) / Fraction(7, 100) - 40000000 * d**t
+            self.assertEqual(round(exact), expected)
+            self.assertEqual(extended["net_pv_cents"][str(t)], bounds(exact))
+            # quote_special.rs rounds half dollars away from zero. The lower
+            # outward endpoint at year 40 is exactly $13,729,574.50.
+            for c in extended["net_pv_cents"][str(t)]:
+                self.assertEqual((-1 if c < 0 else 1) * ((abs(c) + 50) // 100), expected)
+
+    def test_every_report_at_both_auf_ends_and_an_interior_point(self):
+        for price, cost, years, tons, displaced, rate, first, last in (
+                (45, 5, 5, 100000, 32, "0.07", 8, 20), (60, 3, 3, 72500, 23, "0.1", 0, 15),
+                (1, 7, 1, 1200, 19, "0", 20, 20), (30, 0, 8, 135, 10, "0.035", 5, 10)):
+            table = e124.analyze(changed(tons_per_year=str(tons), years=str(years), price_per_st=str(price),
+                                         variable_cost_per_st=str(cost), rate=rate,
+                                         displaced_contribution_per_cy=str(displaced),
+                                         auf_st_per_cy=dict(lo="0.35", hi="0.45"),
+                                         life_years=dict(lo=str(first), hi=str(last))))
+            rate = Fraction(rate)
+            annuity = (1 - (1 + rate)**-years) / rate if rate else years
+            pv = (price - cost) * tons * annuity
+            worlds = {t: [pv - Fraction(tons * years * displaced * 100, d) / (1 + rate)**t
+                          for d in (35, 40, 45)] for t in range(first, last + 1)}
+            baseline = enumerate_loss(worlds, lambda t: [None])
+            self.assertEqual(table["no_information_cents"], bounds(baseline))
+            for cut in range(first - 1, last + 1):
+                loss = enumerate_loss(worlds, lambda t: [t <= cut])
+                self.assertEqual(loss, enumerate_loss(worlds, lambda t: [(t <= cut, t <= cut)]))
+                self.assertEqual(table["cut_after_year"][str(cut)], priced(baseline, loss))
+            for radius in range(7):
+                loss = enumerate_loss(worlds, lambda t: range(t-radius, t+radius+1))
+                self.assertEqual(table["bounded_error"][str(radius)],
+                                 dict(priced(baseline, loss), reports=len(worlds) + 2 * radius))
+            if price == 45:
+                self.assertEqual(table["ambiguous_years"], [12, 13, 14, 15])
+                self.assertEqual(table["separating_cuts"], [])
+                self.assertEqual(table["first_strictly_positive_price_cents_per_st"], 6989)
+                self.assertEqual(table["bounded_error"]["0"]["regret_cents"], [164649826, 164649827])
+
+    def test_cent_tie_is_not_strictly_positive_and_tiny_margins_stay_exact(self):
+        for price, interval in (("84.99", [-500000] * 2), ("85", [0, 0]),
+                                ("85.000000000000000001", [0, 1]), ("85.01", [500000] * 2)):
+            r = e124.analyze(changed(rate="0", price_per_st=price))
+            self.assertEqual(r["first_strictly_positive_price_cents_per_st"], 8501)
+            self.assertEqual(r["worst_cents"], interval)
+            self.assertEqual(r["ambiguous_years"], list(range(8, 21)) if price == "85" else [])
+            self.assertEqual(r["separating_cuts"], [])
+        long = e124.analyze(changed(years="200", life_years=dict(lo="0", hi="200")))
+        self.assertEqual(len(long["net_pv_cents"]), 201)
+
+    def test_fee_must_strictly_improve_the_unrounded_loss(self):
+        for amount, fee in ((0, None), (Fraction(1, 200), 0), (1, 99), (Fraction(1001, 1000), 100)):
+            net = {0: -amount, 1: amount}
+            table = measurement.lifetime_table(net, net)
+            self.assertEqual(table["cut_after_year"]["0"]["max_fee_cents"], fee)
+            self.assertIsNone(table["bounded_error"]["1"]["max_fee_cents"])
+        for bad in ({}, {0: 0.0}, {0: True}, {False: 0}, {1: 0, 3: 1}, {0: 1, 1: 0}):
+            with self.assertRaises(ValueError):
+                measurement.lifetime_table(bad, bad)
+
+    def test_unsupported_profile_never_falls_back_to_the_example(self):
+        for raw in (RAW + RAW, RAW.replace(b'"id":', b'"id":"extra","id":'),
+                    b" " * e124.LIMIT + RAW, changed(unknown=True), changed(tons_per_year="0"),
+                    changed(auf_st_per_cy=dict(lo="0.5", hi="0.1")), changed(years="201"),
+                    changed(life_years=dict(lo="7", hi="6")), changed(years="0"),
+                    changed(life_years=dict(lo="01", hi="6")), changed(determination=" "),
+                    changed(determination="\ud800")):
+            with self.assertRaises(ValueError):
+                e124.analyze(raw)
+        for bad in (True, 1, 0, None, {}, "00", "-0", "-0.0", "+1", "1e5", "0.0000000000000000001",
+                    "1/2", "٠", str(2**127)):
+            with self.assertRaises(ValueError):
+                e124.analyze(changed(rate=bad))
+
+
+def vector():
+    # Boundary input for testing the comparison, never a substitute for a CLI capture.
+    return dict(fmt="FMT-ENV-1", verb="quote.special", ok=True, exit=0, world="sim", determinism="bitwise",
+                mandate=None, principal=None, plan_digest=None, as_of="2026-12-19T00:00:00Z", receipts=[],
+                refusals=[], no_claim=dict.fromkeys(e124.FLAGS, False),
+                next_actions=[dict(kind="human", argv=[], why=s) for s in ("Narrow life", "Review price")],
+                result={"card": "special_waste_acceptance", "profile": "prof-0091",
+                        "kind": "indeterminate", "action": None, "verdict": "indeterminate",
+                        "basis": "ContributionPerCy", "criterion": "UniformlyDominant",
+                        "lambda": {"certified": False, "per_cy": "32"},
+                        "inputs": dict(tons_per_year="100000", years="5", price_per_st="45",
+                                       variable_cost_per_st="5", rate="0.07", life_years=dict(lo="8", hi="20"),
+                                       auf_st_per_cy=dict(lo="0.4", hi="0.4")),
+                        "net_pv": dict(worst=dict(lo="-6879574.44", hi="-6879574.43"),
+                                       best=dict(lo="6064029.63", hi="6064029.64")),
+                        "robust_accept_price_per_st": "61.78"})
+
+
+class Quote(unittest.TestCase):
+    def test_strict_price_and_both_robust_verdicts_at_zero_rate(self):
+        for price, action, net in (("45", "reject", "-20000000.00"), ("85", None, "0.00"),
+                                   ("85.01", "accept", "5000.00")):
+            raw = changed(rate="0", price_per_st=price)
+            env = vector()
+            card = env["result"]
+            card["inputs"].update(rate="0", price_per_st=price)
+            card["net_pv"] = {key: dict(lo=net, hi=net) for key in ("worst", "best")}
+            if action:
+                card.update(action=action, kind="robust", verdict=f"robust_{action}")
+                env["next_actions"] = env["next_actions"][1:] if action == "reject" else []
+            card["robust_accept_price_per_st"] = "85.00"
+            with self.assertRaisesRegex(e124.QuoteMismatch, "strictly positive"):
+                e124.analyze(raw, encode(env))
+            card["robust_accept_price_per_st"] = "85.01"
+            self.assertIsNone(e124.analyze(raw, encode(env))["action"])
+
+    def test_mismatched_or_unsafe_quote(self):
+        for path, value in (("world", "reality"), ("verb", "other"), ("ok", 1), ("exit", False),
+                            ("as_of", "2026-02-30T10:00:00Z"), ("no_claim.execution_authorized", 0),
+                            ("result.profile", "other"), ("result.inputs.rate", "0.08"),
+                            ("result.lambda.certified", True), ("result.lambda.per_cy", "33"),
+                            ("result.action", "accept"), ("result.basis", "Gross"), ("next_actions", []),
+                            ("result.net_pv.best.lo", "6064029.64"), ("result.net_pv.worst.hi", "0.00"),
+                            ("result.robust_accept_price_per_st", "61.77")):
+            env = vector()
+            node = env
+            *parts, key = path.split(".")
+            for part in parts:
+                node = node[part]
+            node[key] = value
+            with self.subTest(path=path), self.assertRaises(e124.QuoteMismatch):
+                e124.analyze(RAW, encode(env))
+        for data in (b"{}", encode(vector()).replace(b'"exit": 0', b'"exit": -0'), encode(vector())[:-1]):
+            with self.assertRaises(e124.QuoteMismatch):
+                e124.analyze(RAW, data)
+
+    def test_cli_failures_and_recovery(self):
+        def cli(data, status, *args):
+            p = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).with_name("check.py")),
+                                "measurement", "--profile", *args], input=data, capture_output=True,
+                               check=False, timeout=15)
+            self.assertEqual(p.returncode, status, p.stderr)
+            if status == 2:
+                self.assertFalse(p.stdout)
+                return
+            try:
+                output = json.loads(p.stdout)
+            except json.JSONDecodeError as exc:
+                self.fail(f"invalid measurement output {exc}")
+            self.assertEqual("result" in output, status == 0)
+            return output
+
+        no_approval = e124.document(RAW)
+        del no_approval["determination"]
+        for raw, code in ((encode(no_approval), 808), (changed(displaced_basis="gross"), 122),
+                          (changed(objective="internalization_rate"), 174), (changed(objective="local"), 185)):
+            output = cli(raw, 3, "-")
+            self.assertEqual(output["refusals"], [dict(code=f"FWASTE-REF-{code}")])
+            self.assertTrue(output["next_actions"][0]["why"])
+        cli(b"[]", 2, "-")
+        cli(RAW, 2, "-", "--quote", "-")
+        cli(b"", 5, str(PROFILE.with_name("missing-profile.json")))
+        args = str(PROFILE), "--quote", "-"
+        bad = cli(b"{}", 8, *args)
+        self.assertEqual(bad["refusals"], [dict(code="FWASTE-REF-531")])
+        data = encode(vector())
+        out = cli(data, 0, *args)
+        self.assertIs(out["diagnostic_only"], True)
+        self.assertEqual(out["result"]["quote_sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(cli(RAW, 0, "-")["result"], e124.analyze(RAW))

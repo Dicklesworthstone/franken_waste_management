@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap
+import e124
 import measurement
 import texas
 import texas_review
@@ -40,6 +41,13 @@ def payload(name, result):
     return json.dumps({"case": name, "diagnostic_only": True, "result": result}, sort_keys=True)
 
 
+def read_input(path, limit):
+    if path == Path("-"):
+        return sys.stdin.buffer.read(limit + 1)
+    with path.open("rb") as saved:
+        return saved.read(limit + 1)
+
+
 def main():
     diagnostics = {"bootstrap": bootstrap.challenge, "measurement": measurement.challenge,
                    "texas": texas.challenge}
@@ -52,6 +60,8 @@ def main():
                         help="widen both Texas balances by this percentage (default 0)")
     parser.add_argument("--method", choices=texas_review.METHODS,
                         help="which Texas selection to explain (default optimal)")
+    parser.add_argument("--profile", type=Path, help="measurement on a quote special profile, or - for stdin")
+    parser.add_argument("--quote", type=Path, help="compare a saved quote special envelope, or - for stdin")
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
@@ -61,16 +71,18 @@ def main():
         parser.error("--reviews requires texas-review --report FILE")
     if args.reviews is None and (args.method is not None or args.stress_pct is not None):
         parser.error("--method and --stress-pct require --reviews")
+    if args.profile is not None and name != "measurement":
+        parser.error("--profile requires measurement")
+    if args.quote is not None and (args.profile is None or args.quote == args.profile == Path("-")):
+        parser.error("--quote requires --profile FILE and only one input on stdin")
     try:
         if name == "texas-review":
-            limit = texas_review.REPORT_LIMIT + 1
-            if args.report == Path("-"):
-                report = sys.stdin.buffer.read(limit)
-            else:
-                with args.report.open("rb") as saved:
-                    report = saved.read(limit)
+            report = read_input(args.report, texas_review.REPORT_LIMIT)
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
                             method=args.method or "optimal")
+        elif args.profile is not None:
+            result = e124.analyze(read_input(args.profile, e124.LIMIT),
+                                  read_input(args.quote, e124.LIMIT) if args.quote else None)
         else:
             result = diagnostics[name]()
         if name == "texas" and any("unavailable" in x for x in result["cohorts"]):
@@ -81,18 +93,28 @@ def main():
     except texas.SourceMismatch as exc:
         return mismatch(name, exc.observed)
     except FileNotFoundError:
-        print(json.dumps({"case": name, "unavailable": "restore the pinned input and retry"}))
+        why = "check the profile and quote paths" if args.profile else "restore the pinned input and retry"
+        print(json.dumps({"case": name, "unavailable": why}))
         return 5
     except TimeoutError as exc:
         print(json.dumps({"case": name, "unavailable": str(exc)}))
         return 4
-    except ReviewMismatch as exc:
+    except e124.Rule as exc:
+        print(json.dumps({"case": name, "refusals": [{"code": exc.code}],
+                          "next_actions": [{"kind": "human", "argv": [], "why": str(exc)}]}))
+        return 3
+    except (ReviewMismatch, e124.QuoteMismatch) as exc:
         print(json.dumps({"case": name, "unavailable": str(exc),
                           "refusals": [{"code": "FWASTE-REF-531"}],
                           "next_actions": [{"kind": "cmd", "argv": ["fwaste", "replay", "diff"],
                                             "why": "Compare the saved output with a fresh replay."}]}))
         return 8
-    except (ArithmeticError, OSError, ValueError) as exc:
+    except ValueError as exc:
+        if args.profile is not None:
+            parser.error(str(exc))
+        print(json.dumps({"case": name, "unavailable": str(exc)}))
+        return 8
+    except (ArithmeticError, OSError) as exc:
         print(json.dumps({"case": name, "unavailable": str(exc)}))
         return 8
     digest = hashlib.sha256((output + "\n").encode()).hexdigest()

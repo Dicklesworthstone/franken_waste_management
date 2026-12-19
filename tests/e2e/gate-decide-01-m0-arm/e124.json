@@ -1,0 +1,14 @@
+{
+  "format": "fwaste.special_waste_profile.v1",
+  "id": "prof-0091",
+  "determination": "approval-0091",
+  "tons_per_year": "100000",
+  "years": "5",
+  "price_per_st": "45",
+  "variable_cost_per_st": "5",
+  "auf_st_per_cy": {"lo": "0.40", "hi": "0.40"},
+  "displaced_contribution_per_cy": "32",
+  "displaced_basis": "contribution",
+  "rate": "0.07",
+  "life_years": {"lo": "8", "hi": "20"}
+}
