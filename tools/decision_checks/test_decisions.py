@@ -1,0 +1,135 @@
+"""Independent small enumerations and regression cases for the decision diagnostics."""
+from collections import Counter
+from fractions import Fraction
+from itertools import combinations, permutations, product
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bootstrap
+import measurement
+import texas
+
+
+class Bootstrap(unittest.TestCase):
+    def test_every_bin_against_ordered_draws(self):
+        for n in range(2, 7):
+            cases = [{(i, i+1) for i in range(0, 2*k, 2)} for k in range(n//2+1)]
+            cases += [{(0, i) for i in range(1, k+1)} for k in range(1, n)]
+            observed = [Counter() for _ in cases]
+            for sample in product(range(n), repeat=n):
+                pairs = Counter((min(i, j), max(i, j)) for i, j in combinations(sample, 2) if i != j)
+                den = sum(pairs.values())
+                for edges, bins in zip(cases, observed):
+                    bins[den, sum(pairs[e] for e in edges)] += 1
+            for edges, counts in zip(cases, observed):
+                self.assertEqual(bootstrap.distribution(n, edges), counts)
+
+    def test_matching_and_star(self):
+        result = bootstrap.challenge()
+        for case, expected in [("matching", "1/20"), ("star", "1/15")]:
+            self.assertEqual(result[case]["q95"], expected)
+            self.assertEqual(result[case]["pairs"], 190)
+            self.assertEqual(result[case]["wrong"], 4)
+            self.assertEqual(int(result[case]["strings"]), 20**20)
+        self.assertLess(20 * int(result["matching"]["above_five_percent"]), 20**20)
+        self.assertGreater(20 * int(result["star"]["above_five_percent"]), 20**20)
+
+    def test_unsupported_and_exhausted(self):
+        for bad in ([1, 1], [None, 2], [3, 2, 1], [1]):
+            with self.assertRaises(ValueError):
+                bootstrap.exact_tail(bad)
+        for budget in ({"seconds": 0}, {"max_states": 1}):
+            with self.assertRaises(TimeoutError):
+                bootstrap.distribution(20, {(0, 1)}, **budget)
+        self.assertEqual(bootstrap.exact_tail([1, 2, 3])["q95"], "0")
+
+
+class Texas(unittest.TestCase):
+    def test_pinned_join(self):
+        result = texas.challenge()
+        cohorts = result["cohorts"]
+        nominal = cohorts[0]
+        self.assertEqual(nominal["mandatory"], ["1007276", "1007894"])
+        self.assertEqual((nominal["eligible"], nominal["pairs"]), (54, 1326))
+        self.assertEqual([r["conflicts"] for r in cohorts], [172, 116, 87, 48])
+        self.assertEqual([a["gap"]["reached"] for a in nominal["alternatives"]], [2, 24, 26])
+        self.assertEqual([a["greedy"]["reached"] for a in nominal["alternatives"]], [22, 42, 60])
+        self.assertEqual([a["optimal"]["reached"] for a in nominal["alternatives"]], [22, 42, 60])
+        last = nominal["alternatives"][-1]
+        self.assertEqual(last["optimal"]["ids"], ["1002514", "1006465", "1006817"])
+        self.assertEqual((last["subsets"], last["co_optimal"]), (22100, 1))
+        self.assertEqual([r["alternatives"][0]["co_optimal"] for r in cohorts], [1, 2, 2, 1])
+        self.assertEqual([r["alternatives"][0]["optimal"]["ids"][0] for r in cohorts],
+                         ["1002514", "1002514", "1002514", "1006465"])
+        self.assertEqual([r["alternatives"][-1]["optimal"]["reached"] for r in cohorts],
+                         [60, 58, 56, 40])
+        self.assertEqual([r["alternatives"][-1]["optimal"]["ids"] for r in cohorts],
+                         [last["optimal"]["ids"]] * 4)
+        self.assertEqual(cohorts[2]["alternatives"][-1]["gap"]["reached"], 24)
+        certificate = result["witness"]
+        self.assertEqual((len(certificate["cover"]), len(certificate["cliques"])), (31, 21))
+
+    def test_small_graphs_and_ties(self):
+        for order in permutations(range(5)):
+            values = {i: (i//2+1, g//2) for i, g in enumerate(order)}
+            edges = texas.conflicts(values, 0)
+            witness = texas.cover_witness(values)
+            optimum = min(k for k in range(6) if any(
+                all(a in t or b in t for a, b in edges) for t in combinations(values, k)))
+            self.assertEqual(len(witness["cover"]), optimum)
+            self.assertEqual(texas.compare(values), texas.compare(dict(reversed(values.items()))))
+            if optimum:
+                self.assertFalse(texas.check_cover(values, edges, witness["cover"][1:], witness["cliques"]))
+            self.assertFalse(texas.check_cover(values, edges, witness["cover"], witness["cliques"] + [[0]]))
+
+    def test_input_and_budget_rejection(self):
+        row = dict(grade="A", is_open="Y", permit_shared_with_other_fid="False",
+                   facility_id="one", capacity_t="4", g_cum_t_asof="2", s_rem_st="3")
+        for rows in ([row, row], [dict(row, s_rem_st="0")], [dict(row, capacity_t="")]):
+            with self.assertRaises(ValueError):
+                texas.balances(rows)
+        with self.assertRaises(ValueError):
+            texas.read_pinned(Path(__file__))
+        for budget in ({"seconds": 0}, {"subset_cap": 1}, {"picks": 4}):
+            report = texas.compare(texas.read_pinned(), **budget)
+            self.assertIn("unavailable", report)
+            self.assertNotIn("alternatives", report)
+
+
+class Measurement(unittest.TestCase):
+    def test_cut_and_bounds(self):
+        result = measurement.challenge()
+        self.assertEqual([c for c, v in result["cut_after_year"].items() if v == [0, 0]], ["13"])
+        self.assertEqual(result["net_cents"]["8"], [-687957444, -687957443])
+        self.assertEqual(result["net_cents"]["20"], [606402963, 606402964])
+        self.assertEqual(result["bounded_error"]["1"], [88810010, 88810011])
+        self.assertEqual(result["bounded_error"]["2"], [190294895, 190294896])
+        self.assertEqual(result["bounded_error"]["6"], [606402963, 606402964])
+        self.assertEqual(len(set(measurement.values(rate=0).values())), 1)
+        self.assertLess(measurement.values(density=Fraction(3, 10))[14], 0)
+        self.assertGreater(measurement.values()[14], 0)
+
+    def test_joint_information_and_cost_tie(self):
+        result = measurement.challenge()
+        self.assertEqual(result["worlds"], 169)
+        self.assertEqual([v["signals"] for v in result["budgets"]],
+                         [[], [], ["calibration", "survey"]])
+        net = measurement.values()
+        signals = {"a": lambda t, b: t+b, "b": lambda t, b: b}
+        threshold = max(net.values())
+        for name in signals:
+            one = measurement.portfolio(net, {name: signals[name]}, {name: 0}, 1)
+            self.assertEqual(one["worst_cost_cents"], measurement.cents(threshold))
+        tie = measurement.portfolio(net, signals, {"a": threshold, "b": 0}, 2)
+        self.assertEqual(tie["signals"], [])
+        signals["b"] = signals["a"]
+        clone = measurement.portfolio(net, signals, {"a": 0, "b": 0}, 2)
+        self.assertEqual(clone["signals"], [])
+        with self.assertRaises(ValueError):
+            measurement.portfolio(net, signals, {}, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-008 · [Decision evidence](planning/plan_parts/80_part_VIII.md#5721-integration-work-and-companion-tests) | Allocate 128 M1 and 36 M2 hours to eight deliverables and three companion tests. Connect regional ranking, Texas evidence review and joint measurement challenges to the existing gate owners. Keep the M0 reserve and all original estimates intact. |
 | Unreleased | 2026-12-18 | BD-008 · [Full delivery review](planning/reviews/REALITY_CHECK_2026-12-18.md#follow-up-on-the-full-delivery-path) | Allocate 592 integration hours to three pilot deliverables and 27 companion tests. Check reachability across 207 tasks and 811 blocking edges, including all five journeys and the M4 service-to-books run. Keep the two dated reviews outside admission. |
 | Unreleased | 2026-12-18 | BD-023 and BD-027 · Trace evidence | Relay the actual refusal, reason, bound argument and exit. Verify the independent card and eight Rust steps as one transcript. Add 13 negative controls. The golden bytes are unchanged. |
 | Unreleased | 2026-12-18 | BD-060 · Custody totals | Bind the report to dated mass allocations. Check a million seeded tickets by day and year, leap dates, bad indices, overflow, permutations and offsetting changes. Resolve the stream formatting and range lint findings. |

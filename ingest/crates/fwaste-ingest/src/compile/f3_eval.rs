@@ -30,7 +30,7 @@ use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::exact::Decimal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Frozen F3 market count (`N = 20` predeclared top disposal markets -> `C(20, 2) = 190` pairs).
 pub const F3_PREDECLARED_MARKETS: usize = 20;
@@ -436,7 +436,8 @@ impl SplitMix64 {
     }
 
     fn next_index(&mut self, upper: usize) -> usize {
-        (self.next_u64() as usize) % upper
+        // Reduce before narrowing, so a 32-bit reader replays the same draws.
+        (self.next_u64() % upper as u64) as usize
     }
 }
 
@@ -460,22 +461,28 @@ pub fn evaluate_f3_gate_twin_01(
         ));
     }
 
-    let mut seen_ids = BTreeSet::new();
+    // Draw positions and both fallback lists must refer to the same registered IDs
+    // regardless of file order. Sort references so the caller's input stays intact.
+    let mut markets: Vec<_> = markets.iter().collect();
+    markets.sort_unstable_by(|a, b| a.market_id.cmp(&b.market_id));
+    if let Some(pair) = markets
+        .windows(2)
+        .find(|p| p[0].market_id == p[1].market_id)
+    {
+        return Err(IngestError::Usage(format!(
+            "duplicate market_id {:?} in F3 predeclared markets",
+            pair[0].market_id
+        )));
+    }
     let mut parsed_twin: Vec<Option<RationalInterval>> = Vec::with_capacity(markets.len());
     let mut parsed_ghgrp: Vec<RationalInterval> = Vec::with_capacity(markets.len());
     let mut empty_count = 0u64;
 
-    for m in markets {
+    for m in &markets {
         if m.market_id.trim().is_empty() || m.state.trim().is_empty() {
             return Err(IngestError::Usage(
                 "F3Market market_id and state must not be empty".into(),
             ));
-        }
-        if !seen_ids.insert(m.market_id.as_str()) {
-            return Err(IngestError::Usage(format!(
-                "duplicate market_id {:?} in F3 predeclared markets",
-                m.market_id
-            )));
         }
         match &m.twin_life {
             Some(iv) => parsed_twin.push(Some(iv.as_rational()?)),
@@ -496,61 +503,58 @@ pub fn evaluate_f3_gate_twin_01(
     // (separation_margin, is_wrong) for selective risk/coverage curve
     let mut ordered_margins: Vec<(Ratio, bool)> = Vec::new();
 
+    // Only the point-estimate risk curve needs a margin. The baseline and
+    // bootstrap need the ordering alone, even for very wide intervals.
+    struct OrderedPair {
+        correct: bool,
+        earlier_hi: Ratio,
+        later_lo: Ratio,
+    }
     let pair_verdict = |iv_a: Option<RationalInterval>,
                         iv_b: Option<RationalInterval>,
                         rank_a: u32,
                         rank_b: u32|
-     -> (bool, bool, bool, Ratio) {
-        let (Some(a), Some(b)) = (iv_a, iv_b) else {
-            return (false, false, false, Ratio::ZERO);
-        };
+     -> Option<OrderedPair> {
+        let (a, b) = (iv_a?, iv_b?);
         if rank_a == rank_b {
-            return (false, false, false, Ratio::ZERO);
+            return None;
         }
         match compare_life_intervals(a, b) {
-            IntervalOrder::StrictlyLess => {
-                let margin = b.lo.checked_sub(a.hi).unwrap_or(Ratio::ZERO);
-                let ok = rank_a < rank_b;
-                (true, ok, !ok, margin)
-            }
-            IntervalOrder::StrictlyGreater => {
-                let margin = a.lo.checked_sub(b.hi).unwrap_or(Ratio::ZERO);
-                let ok = rank_a > rank_b;
-                (true, ok, !ok, margin)
-            }
-            IntervalOrder::Indeterminate => (false, false, false, Ratio::ZERO),
+            IntervalOrder::StrictlyLess => Some(OrderedPair {
+                correct: rank_a < rank_b,
+                earlier_hi: a.hi,
+                later_lo: b.lo,
+            }),
+            IntervalOrder::StrictlyGreater => Some(OrderedPair {
+                correct: rank_a > rank_b,
+                earlier_hi: b.hi,
+                later_lo: a.lo,
+            }),
+            IntervalOrder::Indeterminate => None,
         }
     };
 
     for i in 0..markets.len() {
         for j in (i + 1)..markets.len() {
-            let (det, ok, wrong, margin) = pair_verdict(
-                parsed_twin[i],
-                parsed_twin[j],
-                markets[i].holdout_scarcity_rank,
-                markets[j].holdout_scarcity_rank,
-            );
-            if det {
+            let rank_i = markets[i].holdout_scarcity_rank;
+            let rank_j = markets[j].holdout_scarcity_rank;
+            if let Some(pair) = pair_verdict(parsed_twin[i], parsed_twin[j], rank_i, rank_j) {
+                let margin = pair.later_lo.checked_sub(pair.earlier_hi).map_err(|e| {
+                    IngestError::Usage(format!(
+                        "unrepresentable F3 separation margin for {:?} and {:?}: {e}",
+                        markets[i].market_id, markets[j].market_id
+                    ))
+                })?;
                 det_pairs += 1;
-                if ok {
-                    correct_pairs += 1;
-                }
-                if wrong {
-                    wrong_pairs += 1;
-                }
-                ordered_margins.push((margin, wrong));
+                correct_pairs += u64::from(pair.correct);
+                wrong_pairs += u64::from(!pair.correct);
+                ordered_margins.push((margin, !pair.correct));
             }
-            let (g_det, g_ok, _, _) = pair_verdict(
-                Some(parsed_ghgrp[i]),
-                Some(parsed_ghgrp[j]),
-                markets[i].holdout_scarcity_rank,
-                markets[j].holdout_scarcity_rank,
-            );
-            if g_det {
+            if let Some(pair) =
+                pair_verdict(Some(parsed_ghgrp[i]), Some(parsed_ghgrp[j]), rank_i, rank_j)
+            {
                 ghgrp_det += 1;
-                if g_ok {
-                    ghgrp_correct += 1;
-                }
+                ghgrp_correct += u64::from(pair.correct);
             }
         }
     }
@@ -596,20 +600,15 @@ pub fn evaluate_f3_gate_twin_01(
                     continue;
                 }
                 b_den += 1;
-                let (det, ok, wrong, _) = pair_verdict(
+                if let Some(pair) = pair_verdict(
                     parsed_twin[ia],
                     parsed_twin[ib],
                     markets[ia].holdout_scarcity_rank,
                     markets[ib].holdout_scarcity_rank,
-                );
-                if det {
+                ) {
                     b_det += 1;
-                    if ok {
-                        b_ok += 1;
-                    }
-                    if wrong {
-                        b_wrong += 1;
-                    }
+                    b_ok += u64::from(pair.correct);
+                    b_wrong += u64::from(!pair.correct);
                 }
             }
         }
@@ -634,14 +633,21 @@ pub fn evaluate_f3_gate_twin_01(
     let agreement_lb95 = boot_agreements[(F3_BOOTSTRAP_REPLICATES / 20).saturating_sub(1)];
     let wrong_ub95 = boot_wrongs[(F3_BOOTSTRAP_REPLICATES * 19) / 20];
 
-    // Selective risk/coverage curve sorted by separation margin descending (deterministic tie-break).
-    ordered_margins.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    // A threshold can only select a whole separation class. Using correctness to
+    // split ties would let the held-out answers determine which pairs we report.
+    ordered_margins.sort_unstable_by(|a, b| b.0.cmp(&a.0));
     let mut risk_curve = Vec::new();
     if !ordered_margins.is_empty() {
         let hundred = Ratio::int(100).map_err(|e| IngestError::Usage(e.to_string()))?;
+        let mut previous = 0;
         for step in 1..=4usize {
-            let take = (ordered_margins.len() * step).div_ceil(4);
-            let take = take.min(ordered_margins.len()).max(1);
+            let target = (ordered_margins.len() * step).div_ceil(4);
+            if target <= previous {
+                continue;
+            }
+            let threshold = ordered_margins[target - 1].0;
+            let take = ordered_margins.partition_point(|&(margin, _)| margin >= threshold);
+            previous = take;
             let wrongs = ordered_margins[..take].iter().filter(|x| x.1).count() as u64;
             let cov_r = Ratio::new(
                 i128::from(take as u64),

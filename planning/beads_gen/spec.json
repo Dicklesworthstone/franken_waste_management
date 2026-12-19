@@ -370,7 +370,7 @@
     "Tests above pass with ADR-VER-04 logs; the bootstrap evidence bundle verifies offline; the fwaste-gaterun rerun GateRecord is required before M0 closes"
    ],
    "gates": [],
-   "size": 9383,
+   "size": 9454,
    "est": 1600
   },
   {
@@ -399,7 +399,7 @@
    "gates": [
     "GATE-CORE-01"
    ],
-   "size": 22806,
+   "size": 23029,
    "est": 1600
   },
   {
@@ -570,7 +570,7 @@
    "gates": [
     "GATE-DATA-02"
    ],
-   "size": 11390,
+   "size": 11461,
    "est": 1600
   },
   {
@@ -847,7 +847,7 @@
    "gates": [
     "GATE-DECIDE-01"
    ],
-   "size": 20313,
+   "size": 20388,
    "est": 1477
   },
   {
@@ -1041,7 +1041,7 @@
    "gates": [
     "GATE-TWIN-09"
    ],
-   "size": 17008,
+   "size": 17079,
    "est": 2160
   },
   {
@@ -1327,7 +1327,7 @@
    "gates": [
     "GATE-TWIN-06"
    ],
-   "size": 13892,
+   "size": 13973,
    "est": 1440
   },
   {
@@ -1400,7 +1400,8 @@
    "deps": [
     "BD-043",
     "BD-120",
-    "BD-140a"
+    "BD-140a",
+    "BD-228"
    ],
    "acceptance": [
     "GATE-TWIN-01: F3 on the frozen 190-pair denominator: determinate coverage \u2265 50%; agreement LB95 \u2265 0.6 (market-block bootstrap); wrong-robust-order UB95 \u2264 5%; beats GHGRP-only C \u2212 W; \u2264 20% empty sets, typed (v1.2 E24)",
@@ -1411,7 +1412,7 @@
    "gates": [
     "GATE-TWIN-01"
    ],
-   "size": 19384,
+   "size": 19524,
    "est": 1440
   },
   {
@@ -2752,7 +2753,7 @@
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 16376,
+   "size": 16447,
    "est": 1440
   },
   {
@@ -4476,7 +4477,8 @@
    "ms": "M2",
    "deps": [
     "BD-116b",
-    "BD-044"
+    "BD-044",
+    "BD-236"
    ],
    "acceptance": [
     "GATE-MEASURE-01: Exact enumeration on the fixture; shared latent not double counted; \u2265 200 held-out worlds: realized loss below a fixed schedule, paired LB95 > 0; \"measure nothing\" where nothing decides (v1.2 X03)",
@@ -4487,7 +4489,7 @@
    "gates": [
     "GATE-MEASURE-01"
    ],
-   "size": 11078,
+   "size": 11233,
    "est": 2274
   },
   {
@@ -4538,7 +4540,8 @@
     "BD-018",
     "BD-042",
     "BD-116b",
-    "BD-040b"
+    "BD-040b",
+    "BD-234"
    ],
    "acceptance": [
     "GATE-IMPACT-01: Shared capacity revision recomputes only affected decisions, traced; old cuts reproduce byte-identically; a no-change correction explains its stability (v1.2 A24)",
@@ -4549,7 +4552,7 @@
    "gates": [
     "GATE-IMPACT-01"
    ],
-   "size": 10301,
+   "size": 10462,
    "est": 2274
   },
   {
@@ -5224,7 +5227,7 @@
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 4929,
+   "size": 5008,
    "est": 960
   },
   {
@@ -5348,7 +5351,7 @@
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 4248,
+   "size": 4326,
    "est": 1200
   },
   {
@@ -5374,14 +5377,16 @@
     "BD-121",
     "BD-122",
     "BD-140a",
-    "BD-204"
+    "BD-204",
+    "BD-233",
+    "BD-234"
    ],
    "acceptance": [
     "Done when: A reviewer reproduces all 190 pair dispositions or the authorized fallback (M1) \u00b7 WP-05 \u00b7 integration budget 20 h \u00b7 companion test (\u00a757.22, \u00a757.35)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 4495,
+   "size": 4999,
    "est": 1200
   },
   {
@@ -5777,14 +5782,15 @@
     "BD-218",
     "BD-219",
     "BD-220",
-    "BD-221"
+    "BD-221",
+    "BD-237"
    ],
    "acceptance": [
     "Done when: Re-scored company decisions and withdrawals agree across surfaces (M2) \u00b7 WP-10 \u00b7 integration budget 24 h \u00b7 companion test (\u00a757.22, \u00a757.48)",
     "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
    ],
    "gates": [],
-   "size": 5723,
+   "size": 5970,
    "est": 1440
   },
   {
@@ -5903,6 +5909,286 @@
    "gates": [],
    "size": 4295,
    "est": 2160
+  },
+  {
+   "id": "BD-227",
+   "title": "BD-227 Make the F3 verdict and risk curve independent of row order",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-05",
+    "integration"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-011",
+    "BD-012"
+   ],
+   "acceptance": [
+    "Done when: All permutations preserve the normalized report and fallback digest, and no risk threshold splits equal margins (M1) \u00b7 WP-05 \u00b7 integration budget 16 h \u00b7 P1 \u00b7 implementation (\u00a757.22, \u00a757.53)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 4654,
+   "est": 960
+  },
+  {
+   "id": "BD-228",
+   "title": "BD-228 Bind a regional claim to its predeclared roster and holdout",
+   "priority": 1,
+   "labels": [
+    "ms-m1",
+    "wp-05",
+    "integration"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-227",
+    "BD-018",
+    "BD-040b",
+    "BD-140a"
+   ],
+   "acceptance": [
+    "Done when: A reviewer verifies pre-label inputs and rejects substitutions, stale cuts and unsealed claims (M1) \u00b7 WP-05 \u00b7 integration budget 24 h \u00b7 P1 \u00b7 implementation (\u00a757.22, \u00a757.54)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 4872,
+   "est": 1440
+  },
+  {
+   "id": "BD-229",
+   "title": "BD-229 Replay the market bootstrap from exact pair multiplicities",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-05",
+    "integration"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-227"
+   ],
+   "acceptance": [
+    "Done when: Every replicate matches the direct loop and a native comparison decides whether to enable the fast path (M1) \u00b7 WP-05 \u00b7 integration budget 16 h \u00b7 implementation (\u00a757.22, \u00a757.55)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 4123,
+   "est": 960
+  },
+  {
+   "id": "BD-230",
+   "title": "BD-230 Count the exact bootstrap law for clustered and disjoint reversals",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-05",
+    "integration"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-012"
+   ],
+   "acceptance": [
+    "Done when: Independent enumeration verifies the two exact tails and rejects unsupported error graphs (M1) \u00b7 WP-05 \u00b7 integration budget 16 h \u00b7 P2 \u00b7 implementation (\u00a757.22, \u00a757.56)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 3980,
+   "est": 960
+  },
+  {
+   "id": "BD-231",
+   "title": "BD-231 Compare Texas review choices by distinct disagreements reached",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-05",
+    "integration"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-012"
+   ],
+   "acceptance": [
+    "Done when: One fixed vintage reproduces the competing review sets without changing the decision queue (M1) \u00b7 WP-05 \u00b7 integration budget 16 h \u00b7 implementation (\u00a757.22, \u00a757.57)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 4297,
+   "est": 960
+  },
+  {
+   "id": "BD-232",
+   "title": "BD-232 Certify the smallest review cover and stress its stability",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-05",
+    "integration"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-231"
+   ],
+   "acceptance": [
+    "Done when: Two witnesses establish the minimum cover and interval stress preserves every contradiction (M1) \u00b7 WP-05 \u00b7 integration budget 12 h \u00b7 implementation (\u00a757.22, \u00a757.58)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 4135,
+   "est": 720
+  },
+  {
+   "id": "BD-233",
+   "title": "BD-233 Replay a near-threshold ranking through both cap policies",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-05",
+    "integration-test"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-047",
+    "BD-227",
+    "BD-228",
+    "BD-229",
+    "BD-230"
+   ],
+   "acceptance": [
+    "Done when: The sealed ranking, disclosure curve and authorized fallback survive an independent permutation challenge (M1) \u00b7 WP-05 \u00b7 integration budget 16 h \u00b7 companion test (\u00a757.22, \u00a757.59)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 4586,
+   "est": 960
+  },
+  {
+   "id": "BD-234",
+   "title": "BD-234 Check that a Texas evidence review cannot displace an active decision",
+   "priority": 2,
+   "labels": [
+    "ms-m1",
+    "wp-05",
+    "integration-test"
+   ],
+   "wps": [
+    "WP-05"
+   ],
+   "ms": "M1",
+   "deps": [
+    "BD-044",
+    "BD-204",
+    "BD-231",
+    "BD-232"
+   ],
+   "acceptance": [
+    "Done when: A second reader verifies the conflict witnesses and preserves the original queue and pilot population (M1) \u00b7 WP-05 \u00b7 integration budget 12 h \u00b7 companion test (\u00a757.22, \u00a757.60)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 4316,
+   "est": 720
+  },
+  {
+   "id": "BD-235",
+   "title": "BD-235 Price a decision-changing lifetime observation on the E124 card",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-19",
+    "integration"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-084a"
+   ],
+   "acceptance": [
+    "Done when: An exact loss table identifies the unique separating cut and rejects an unsupported measurement (M2) \u00b7 WP-19 \u00b7 integration budget 12 h \u00b7 P2 \u00b7 implementation (\u00a757.22, \u00a757.61)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 4304,
+   "est": 720
+  },
+  {
+   "id": "BD-236",
+   "title": "BD-236 Value complementary measurements and stop paying for duplicates",
+   "priority": 2,
+   "labels": [
+    "ms-m2",
+    "wp-19",
+    "integration"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-235"
+   ],
+   "acceptance": [
+    "Done when: Joint enumeration prices overlapping and complementary reports including the no-purchase option (M2) \u00b7 WP-19 \u00b7 integration budget 12 h \u00b7 P2 \u00b7 implementation (\u00a757.22, \u00a757.62)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 4319,
+   "est": 720
+  },
+  {
+   "id": "BD-237",
+   "title": "BD-237 Challenge the measurement planner on fresh worlds and stale evidence",
+   "priority": 3,
+   "labels": [
+    "ms-m2",
+    "wp-19",
+    "integration-test"
+   ],
+   "wps": [
+    "WP-19"
+   ],
+   "ms": "M2",
+   "deps": [
+    "BD-172",
+    "BD-174",
+    "BD-208",
+    "BD-234",
+    "BD-235",
+    "BD-236"
+   ],
+   "acceptance": [
+    "Done when: A paired replay proves the registered result or records withdrawal without changing the quote (M2) \u00b7 WP-19 \u00b7 integration budget 12 h \u00b7 companion test (\u00a757.22, \u00a757.63)",
+    "Unit, property and e2e tests above pass with ADR-VER-04 logs; GateRecord verified by fwaste-verify"
+   ],
+   "gates": [],
+   "size": 5151,
+   "est": 720
   }
  ],
  "epics": [
@@ -5995,7 +6281,15 @@
     "BD-140a",
     "BD-204",
     "BD-209",
-    "BD-223"
+    "BD-223",
+    "BD-227",
+    "BD-228",
+    "BD-229",
+    "BD-230",
+    "BD-231",
+    "BD-232",
+    "BD-233",
+    "BD-234"
    ]
   },
   {
@@ -6224,7 +6518,10 @@
     "BD-186",
     "BD-187",
     "BD-188",
-    "BD-225"
+    "BD-225",
+    "BD-235",
+    "BD-236",
+    "BD-237"
    ]
   }
  ],
@@ -6391,7 +6688,15 @@
     "BD-209",
     "BD-210",
     "BD-211",
-    "BD-212"
+    "BD-212",
+    "BD-227",
+    "BD-228",
+    "BD-229",
+    "BD-230",
+    "BD-231",
+    "BD-232",
+    "BD-233",
+    "BD-234"
    ],
    "prev": "M0",
    "exits": [
@@ -6564,7 +6869,10 @@
     "BD-219",
     "BD-220",
     "BD-221",
-    "BD-222"
+    "BD-222",
+    "BD-235",
+    "BD-236",
+    "BD-237"
    ],
    "prev": "M1.5",
    "exits": [

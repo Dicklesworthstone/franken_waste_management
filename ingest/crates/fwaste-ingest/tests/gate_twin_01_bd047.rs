@@ -144,6 +144,162 @@ fn build_20_f3_markets(invert_count: usize, empty_count: usize) -> Vec<F3Market>
     out
 }
 
+// Four errors among 190 pairs, with a finite bootstrap right on the cap boundary.
+fn near_threshold_markets() -> Vec<F3Market> {
+    let mut markets = build_20_f3_markets(0, 0);
+    let original = markets.clone();
+    for (i, market) in markets.iter_mut().enumerate() {
+        market.market_id = format!("mkt:{:02}", i + 1);
+        market.ghgrp_only_life = original[19 - i].twin_life.clone().unwrap();
+        "ghgrp_c_minus_w".clone_into(&mut market.ghgrp_only_life.basis);
+        if i < 8 {
+            market.twin_life = original[i ^ 1].twin_life.clone();
+        }
+    }
+    markets
+}
+
+fn evaluate(markets: &[F3Market]) -> F3EvaluationReport {
+    evaluate_f3_gate_twin_01(markets, KillTriggerPolicy::AnyGateFailureTriggersKill).unwrap()
+}
+
+#[test]
+fn serialization_cannot_choose_the_cap_or_fallback_digest() {
+    let mut markets = near_threshold_markets();
+    let expected = evaluate(&markets);
+    assert_eq!(
+        (expected.determinate_pairs, expected.wrong_robust_pairs),
+        (190, 4)
+    );
+    assert_eq!(expected.wrong_robust_ub95, dec("0.0517"));
+    assert_eq!(expected.agreement_lb95, dec("0.9483"));
+    let F3GateOutcome::KillTwinCapTriggered { fallback, .. } = &expected.gate_outcome else {
+        panic!("the original cap miss must remain a miss");
+    };
+    fallback.verify_offline().unwrap();
+    let bytes = to_canonical_bytes(&expected).unwrap();
+    for _ in 0..20 {
+        markets.rotate_right(1);
+        assert_eq!(to_canonical_bytes(&evaluate(&markets)).unwrap(), bytes);
+    }
+    for i in 0..20 {
+        for j in i + 1..20 {
+            markets.swap(i, j);
+            assert_eq!(evaluate(&markets), expected, "swapped rows {i}, {j}");
+            markets.swap(i, j);
+        }
+    }
+    // The same evidence under the alternative, preselected trigger records a miss without a kill.
+    let narrow = KillTriggerPolicy::SevereTriggerOnly {
+        min_agreement_lb95_bps: 5000,
+        max_wrong_ub95_bps: 1000,
+    };
+    let other = evaluate_f3_gate_twin_01(&markets, narrow).unwrap();
+    assert!(matches!(
+        other.gate_outcome,
+        F3GateOutcome::FailedCapNoKill { .. }
+    ));
+    markets.reverse();
+    assert_eq!(evaluate_f3_gate_twin_01(&markets, narrow).unwrap(), other);
+}
+
+#[test]
+fn margin_thresholds_never_split_a_tie_using_the_answers() {
+    let mut markets = build_20_f3_markets(0, 0);
+    let intervals = [markets[0].twin_life.clone(), markets[1].twin_life.clone()];
+    for (i, m) in markets.iter_mut().enumerate() {
+        m.twin_life.clone_from(&intervals[i / 10]);
+    }
+    let clean = evaluate(&markets);
+    for i in 5..10 {
+        markets[i].holdout_scarcity_rank += 5;
+        markets[i + 5].holdout_scarcity_rank -= 5;
+    }
+    let mixed = evaluate(&markets);
+    assert_eq!(
+        (mixed.determinate_pairs, mixed.wrong_robust_pairs),
+        (100, 25)
+    );
+    for (report, risk) in [(clean, "0.00"), (mixed, "25.00")] {
+        let [point] = report.risk_coverage_curve.as_slice() else {
+            panic!("one margin must yield exactly one operating point");
+        };
+        assert_eq!(point.pairs_included, 100);
+        assert_eq!(point.coverage_pct, dec("52.63"));
+        assert_eq!(point.selective_risk_pct, dec(risk));
+    }
+    // Three margin classes of 50, 25 and 50 pairs span four quartile targets.
+    let third = build_20_f3_markets(0, 0)[3].twin_life.clone();
+    for m in &mut markets[15..] {
+        m.twin_life.clone_from(&third);
+    }
+    let report = evaluate(&markets);
+    assert_eq!(
+        report
+            .risk_coverage_curve
+            .iter()
+            .map(|p| p.pairs_included)
+            .collect::<Vec<_>>(),
+        [50, 75, 125]
+    );
+    for m in &mut markets {
+        m.twin_life = None;
+    }
+    assert!(evaluate(&markets).risk_coverage_curve.is_empty());
+}
+
+#[test]
+fn an_unrepresentable_margin_cannot_become_a_spurious_tie() {
+    let mut markets = near_threshold_markets();
+    let left = markets[0].twin_life.as_mut().unwrap();
+    left.lo = dec("0.1");
+    left.hi = dec("0.1");
+    let right = markets[1].twin_life.as_mut().unwrap();
+    right.lo = Decimal::new(i128::MAX, 0).unwrap();
+    right.hi = right.lo;
+    let error = evaluate_f3_gate_twin_01(&markets, KillTriggerPolicy::AnyGateFailureTriggersKill)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("unrepresentable F3 separation margin")
+    );
+}
+
+#[test]
+fn invalid_rosters_reject_and_do_not_poison_a_valid_replay() {
+    let markets = near_threshold_markets();
+    let reference = evaluate(&markets);
+    let policy = KillTriggerPolicy::AnyGateFailureTriggersKill;
+    assert!(evaluate_f3_gate_twin_01(&markets[..19], policy).is_err());
+    let mut bad = markets.clone();
+    bad[2].market_id.clone_from(&markets[8].market_id);
+    assert!(evaluate_f3_gate_twin_01(&bad, policy).is_err());
+    bad[2].market_id = " ".into();
+    assert!(evaluate_f3_gate_twin_01(&bad, policy).is_err());
+    let mut bad = markets.clone();
+    for m in &mut bad {
+        m.is_holdout_state = false;
+    }
+    assert!(evaluate_f3_gate_twin_01(&bad, policy).is_err());
+    assert_eq!(evaluate(&markets), reference);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+    #[test]
+    fn permutation_preserves_empty_and_tied_markets(keys in any::<[u16;20]>(), empty in 0usize..10) {
+        let mut markets=build_20_f3_markets(0,empty);
+        markets[1].holdout_scarcity_rank=1;
+        markets[2].twin_life.as_mut().unwrap().hi = markets[3].twin_life.as_ref().unwrap().lo;
+        let expected=evaluate(&markets);
+        let mut keyed=keys.into_iter().zip(markets).collect::<Vec<_>>();
+        keyed.sort_by_key(|(k,_)|*k);
+        let reordered=keyed.into_iter().map(|(_,m)|m).collect::<Vec<_>>();
+        prop_assert_eq!(evaluate(&reordered),expected);
+    }
+}
+
 #[test]
 fn bd_047_refusals_402_440_910_and_ka_wst_87_exact() {
     let as_of = "2026-12-03T00:00:00Z";

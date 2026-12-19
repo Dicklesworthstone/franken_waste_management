@@ -10,8 +10,8 @@ data, and let agents operate the company in a gym. The runtime uses
 > executable examples, failed checks and missing evidence. The ticket trace is a fixture. The commercial season,
 > agent-readable TX/CA pilot and independently qualified milestone are still ahead.
 >
-> The repository holds the design plan (v1.2, about 10,450 lines), the
-> evidence it rests on, the full review record and a bead graph of 207 tasks. Implementation began on 2026-12-01:
+> The repository holds the design plan (v1.2, about 11,200 lines), the
+> evidence it rests on, the full review record and a bead graph of 218 tasks. Implementation began on 2026-12-01:
 > - **BD-000** (the day-1 web-archive capture of at-risk public data) is captured, verified and anchored with RFC 3161
 >   timestamps ([`evidence/bootstrap/BD-000/`](evidence/bootstrap/BD-000/)).
 > - The ask set for franken_accounting (**BD-152**) is filed as
@@ -294,16 +294,41 @@ bv --robot-triage        # graph-aware triage (never run bare `bv`; it opens a T
 br show <id> --json      # one bead: deliverable, closing evidence, governing decisions, tests, dependencies
 ```
 
-The graph has 207 task beads, 19 work-package epics and 6 milestone beads, with 811 blocking edges and no
+The graph has 218 task beads, 19 work-package epics and 6 milestone beads, with 855 blocking edges and no
 cycles. Each bead quotes the plan text it needs verbatim, so an engineer can work from the bead alone. Closure
 requires a `GateRecord` or known-answer run id that `fwaste-verify` checks offline (ADR-VER-05). Eligible bootstrap
 tasks can close provisionally on a hash-addressed bundle. All require independent reruns before M0 can close.
 
-The 30 tasks in §57.21 use 592 of the 880 integration hours in §56.1a. BD-037–039 and BD-043 own the
+The 41 tasks in §57.21 use 756 of the 880 integration hours in §56.1a. BD-037–039 and BD-043 own the
 25 missing pilot operations identified in the [reality check](planning/reviews/REALITY_CHECK_2026-12-18.md).
 BD-200–226 test work across components. Start at [BD-205](planning/beads_gen/desc/BD-205.md) for the clean
 M0 demonstration or [BD-226](planning/beads_gen/desc/BD-226.md) for the full service-to-books run.
+BD-227–237 cover [F3 replay](planning/beads_gen/desc/BD-233.md),
+[Texas review choices](planning/beads_gen/desc/BD-234.md) and
+[the value of joint measurements](planning/beads_gen/desc/BD-237.md).
 These are acceptance requirements. A task or test plan alone supplies no evidence of delivery.
+
+### Replay the decision examples
+
+The F3 evaluator orders the 20 markets by ID before drawing bootstrap positions. It includes the whole
+group when several pairs have the same separation margin. The [regression suite](ingest/crates/fwaste-ingest/tests/gate_twin_01_bd047.rs)
+checks the verdict, the fallback digest and the reported risk. A deterministic run still needs a dated
+holdout and independently verified pre-label evidence before anyone can rely on a regional claim.
+
+Run these offline checks from the repository root with Python 3.10 or later.
+
+```bash
+python3 -I tools/decision_checks/check.py bootstrap
+python3 -I tools/decision_checks/check.py texas
+python3 -I tools/decision_checks/check.py measurement
+python3 -I -B -m unittest discover -s tools/decision_checks
+```
+
+The first example counts every possible bootstrap draw on two synthetic rankings. The Texas example
+uses the retained public comparison and counts distinct disagreements touched by equal-cost reviews.
+Its cover certificate does not say which source is right. The E124 example gives deterministic regret
+bounds in cents, including a biased reading that needs a separate calibration. These diagnostics cannot
+authorize publication, resequence the live work queue, buy a measurement or accept a load.
 
 The plan governs and the beads are compiled from it, so change the plan, never a bead by hand:
 

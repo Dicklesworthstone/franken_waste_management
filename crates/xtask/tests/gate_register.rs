@@ -281,7 +281,7 @@ fn every_refusal_code_ka_row_and_bead_the_plan_names_is_defined() {
     };
     let d = defined(&text);
     let mut original = d.beads.clone();
-    for n in (37..=39).chain(200..=226) {
+    for n in (37..=39).chain(200..=237) {
         assert!(
             original.remove(&format!("BD-{n:03}")),
             "missing §57.21 row {n}"
@@ -290,7 +290,7 @@ fn every_refusal_code_ka_row_and_bead_the_plan_names_is_defined() {
     assert_eq!(original.len(), 177, "original §57 tasks");
     assert_eq!(
         d.beads.len(),
-        207,
+        218,
         "the §57 bead table including integration"
     );
     assert_eq!(d.refusals.len(), 248);

@@ -302,7 +302,7 @@ INTEGRATION = {}
 for b in BEADS:
     if b['group'] != '57.21':
         continue
-    wp, hours, role = re.search(r'(WP-\d\d) · integration budget (\d+) h · (implementation|companion test)',
+    wp, hours, role = re.search(r'(WP-\d\d) · integration budget (\d+) h · (?:P[0-4] · )?(implementation|companion test)',
                                 b['done']).groups()
     if b['id'] in WP_OF or wp not in WP or not int(hours):
         raise ValueError('invalid reserve row ' + b['id'])
@@ -1618,6 +1618,8 @@ for b in BEADS:
     labels += ['review-' + x.lower() for x in tr] + [x.lower() for x in ti]
     if b['id'] in INTEGRATION:
         labels.append('integration-test' if INTEGRATION[b['id']][1] == 'companion test' else 'integration')
+        if priority := re.search(r' · P([0-4]) · ', b['done']):
+            pri = int(priority[1])
     if b['group'] == '57.6':
         labels.append('part-ix')
     if exitg:

@@ -221,7 +221,8 @@ v1.2 additions are explicit, and integration and review reserve is its own row.
 ### 56.2 Critical paths
 
 1. **Data path.** BD-000 (week 1) → BD-001 → BD-002 → BD-040 → BD-041 → BD-042 → BD-043 → BD-120 → BD-047
-   (GATE-TWIN-01, M1 exit). Any slip in BD-000 costs data that cannot be recovered.
+   meets BD-227 → BD-228 and the dated BD-140a holdout at BD-047. GATE-TWIN-01 is a cap evaluated at
+   M1. Record failure and its applicable fallback. Any slip in BD-000 costs data that cannot be recovered.
 2. **Decision path.** BD-012 → BD-060 → BD-080 → BD-081 → BD-083 → BD-084 (GATE-DECIDE-01). This is the E124
    card: the first decision an agent can make that is worth money. Its closed-form arm ships at M0
    (BD-013 → BD-027 → BD-084a), so that decision does not wait for λ.
@@ -346,7 +347,7 @@ The user constraint stands for implementation as for planning: no swarms of doze
 | BD-044 | Contradiction work queue (IW-05) | BD-043 | GATE-TWIN-06 |
 | BD-045 | Forecast tape: top-100 sets registered with an external timestamp | BD-043, BD-016, BD-140a | GATE-TWIN-03 registration (M1.5), timestamped before the first TX or MI release after M0 |
 | BD-045b | Forecast tape: registered top-100 sets scored (split from BD-045 in bead review) | BD-045 | GATE-TWIN-03 scoring (M2), under its own record |
-| BD-047 | F3 test: predeclared markets, holdout state, regional ranking | BD-043, BD-120, BD-140a | GATE-TWIN-01 |
+| BD-047 | F3 test: predeclared markets, holdout state, regional ranking | BD-043, BD-120, BD-140a, BD-228 | GATE-TWIN-01 |
 | BD-060 | Parcels, custody movements, scale tickets, placements | BD-012, BD-015 | GATE-STREAM-01 on the M1 types including per-day and per-year checks (§57.20) |
 | BD-061 | TransformationAccount: wet and carbon budgets | BD-060, BD-050, BD-024 | GATE-STREAM-03 |
 | BD-062 | Truth composition vectors and DOC | BD-061 | GATE-STREAM-02 |
@@ -470,9 +471,9 @@ The user constraint stands for implementation as for planning: no swarms of doze
 |---|---|---|---|
 | BD-170 | X12 decision frontier on the E124 card | BD-084, BD-116b, BD-024 | GATE-FRONTIER-01 (M2) |
 | BD-171 | X01 intervention workbench | BD-110, BD-116b, BD-113 | GATE-BUNDLE-01 (M2) |
-| BD-172 | X03 measurement planner | BD-116b, BD-044 | GATE-MEASURE-01 (M2) |
+| BD-172 | X03 measurement planner | BD-116b, BD-044, BD-236 | GATE-MEASURE-01 (M2) |
 | BD-173 | X10 benchmark compiler | BD-149, BD-106 | GATE-BENCH-01 (M2) |
-| BD-174 | A24 `ImpactOfEvidence` | BD-018, BD-042, BD-116b, BD-040b | GATE-IMPACT-01 (M2) |
+| BD-174 | A24 `ImpactOfEvidence` | BD-018, BD-042, BD-116b, BD-040b, BD-234 | GATE-IMPACT-01 (M2) |
 | BD-175 | X02 reverse stress testing | BD-149, BD-118, BD-090 | GATE-STRESS-01 (M3) |
 | BD-176 | X04 regional resilience and shortage certificates | BD-143, BD-148, BD-149 | GATE-RESIL-01 (M3) |
 | BD-177 | X07 joint gas, water, settlement and cover control | BD-085b, BD-086b, BD-087c | GATE-COUPLE-01 (M3) |
@@ -693,7 +694,7 @@ together. Two dated reviews remain outside milestone admission. Gate owners, bud
 | BD-206 | Conserve custody, moisture and carbon through the monthly reader | BD-051, BD-052, BD-055, BD-060, BD-061, BD-062, BD-063, BD-064 | Daily and cohort controls agree with the independent source census (M1) · WP-13 · integration budget 20 h · companion test (§57.22, §57.32) |
 | BD-207 | Price a route change after labor, fleet and churn constraints | BD-070, BD-071, BD-072, BD-073, BD-074, BD-075, BD-076, BD-077, BD-123, BD-124 | A financially attractive infeasible route never wins (M1) · WP-07 · integration budget 20 h · companion test (§57.22, §57.33) |
 | BD-208 | Reprice one load when the binding disposal constraint changes | BD-080, BD-081, BD-082, BD-083, BD-083b, BD-084, BD-085, BD-087, BD-090, BD-091 | The finite-change calculation and certified quote agree where applicable (M1) · WP-08 · integration budget 20 h · companion test (§57.22, §57.34) |
-| BD-209 | Reproduce a held-out scarcity ranking from the review bundle | BD-006b, BD-007, BD-040b, BD-044, BD-047, BD-120, BD-121, BD-122, BD-140a, BD-204 | A reviewer reproduces all 190 pair dispositions or the authorized fallback (M1) · WP-05 · integration budget 20 h · companion test (§57.22, §57.35) |
+| BD-209 | Reproduce a held-out scarcity ranking from the review bundle | BD-006b, BD-007, BD-040b, BD-044, BD-047, BD-120, BD-121, BD-122, BD-140a, BD-204, BD-233, BD-234 | A reviewer reproduces all 190 pair dispositions or the authorized fallback (M1) · WP-05 · integration budget 20 h · companion test (§57.22, §57.35) |
 | BD-210 | Challenge the scorer with paired policies and a small exact world | BD-099, BD-100, BD-101, BD-102, BD-103, BD-104, BD-105, BD-106, BD-107, BD-111, BD-119, BD-146, BD-149 | A planted exploit loses while its matched useful policy wins (M1) · WP-10 · integration budget 24 h · companion test (§57.22, §57.36) |
 | BD-211 | Run the commercial season from discovery through workpapers | BD-034, BD-035, BD-109, BD-110, BD-113, BD-114, BD-115, BD-116, BD-117, BD-150, BD-206, BD-207, BD-208, BD-210, BD-205 | One agent action reaches an offline receipt and a balanced local fold (M1) · WP-11 · integration budget 24 h · companion test (§57.22, §57.37) |
 | BD-212 | Prove the read-only ticket path on a portable export | BD-064, BD-135 | The export replays with matched controls and no writeback (M1) · WP-14 · integration budget 16 h · companion test (§57.22, §57.38) |
@@ -706,11 +707,22 @@ together. Two dated reviews remain outside milestone admission. Gate owners, bud
 | BD-219 | Test tenant isolation and cash attribution on shared routes | BD-137, BD-138, BD-212 | A contrast cannot become a cash claim without the required design (M2) · WP-14 · integration budget 20 h · companion test (§57.22, §57.45) |
 | BD-220 | Reconcile post-exit liabilities under a joint physical shock | BD-082b, BD-085b, BD-086b, BD-087b, BD-087c, BD-112, BD-112b, BD-215 | An early exit cannot bury cleanup costs or score twice (M2) · WP-08 · integration budget 20 h · companion test (§57.22, §57.46) |
 | BD-221 | Replay accounting changes through the labelled boundary stub | BD-150b, BD-150c, BD-151, BD-151b, BD-152, BD-211 | No posting or covenant state is duplicated or silently backdated (M2) · WP-17 · integration budget 20 h · companion test (§57.22, §57.47) |
-| BD-222 | Run the five-season company through both agent projections | BD-036, BD-035b, BD-109b, BD-099b, BD-170, BD-171, BD-172, BD-173, BD-174, BD-214, BD-216, BD-217, BD-218, BD-219, BD-220, BD-221 | Re-scored company decisions and withdrawals agree across surfaces (M2) · WP-10 · integration budget 24 h · companion test (§57.22, §57.48) |
+| BD-222 | Run the five-season company through both agent projections | BD-036, BD-035b, BD-109b, BD-099b, BD-170, BD-171, BD-172, BD-173, BD-174, BD-214, BD-216, BD-217, BD-218, BD-219, BD-220, BD-221, BD-237 | Re-scored company decisions and withdrawals agree across surfaces (M2) · WP-10 · integration budget 24 h · companion test (§57.22, §57.48) |
 | BD-223 | Audit prospective forecast scoring after public release | BD-045, BD-045b | Every registered site has one scored or explicitly unresolved outcome (M2) · WP-05 · integration budget 8 h · companion test · nonblocking follow-up (§57.22, §57.49) |
 | BD-224 | Stress the capital portfolio through the read-only cockpit | BD-160, BD-161, BD-162, BD-175, BD-176, BD-177, BD-178, BD-180, BD-184, BD-222 | Funded actions, remedies and displayed downside reconcile (M3) · WP-16 · integration budget 28 h · companion test (§57.22, §57.50) |
 | BD-225 | Re-evaluate a learned intervention after a held-out incident | BD-179, BD-181, BD-182, BD-183, BD-219, BD-222 | A training win cannot override harm in a fresh season (M3) · WP-19 · integration budget 20 h · companion test (§57.22, §57.51) |
 | BD-226 | Reproduce the complete company decision from customer to posted books | BD-153, BD-185, BD-186, BD-187, BD-188, BD-224, BD-225 | All five seasons reconcile or the signed workpaper fallback is proved (M4) · WP-17 · integration budget 36 h · companion test (§57.22, §57.52) |
+| BD-227 | Make the F3 verdict and risk curve independent of row order | BD-011, BD-012 | All permutations preserve the normalized report and fallback digest, and no risk threshold splits equal margins (M1) · WP-05 · integration budget 16 h · P1 · implementation (§57.22, §57.53) |
+| BD-228 | Bind a regional claim to its predeclared roster and holdout | BD-227, BD-018, BD-040b, BD-140a | A reviewer verifies pre-label inputs and rejects substitutions, stale cuts and unsealed claims (M1) · WP-05 · integration budget 24 h · P1 · implementation (§57.22, §57.54) |
+| BD-229 | Replay the market bootstrap from exact pair multiplicities | BD-227 | Every replicate matches the direct loop and a native comparison decides whether to enable the fast path (M1) · WP-05 · integration budget 16 h · implementation (§57.22, §57.55) |
+| BD-230 | Count the exact bootstrap law for clustered and disjoint reversals | BD-012 | Independent enumeration verifies the two exact tails and rejects unsupported error graphs (M1) · WP-05 · integration budget 16 h · P2 · implementation (§57.22, §57.56) |
+| BD-231 | Compare Texas review choices by distinct disagreements reached | BD-012 | One fixed vintage reproduces the competing review sets without changing the decision queue (M1) · WP-05 · integration budget 16 h · implementation (§57.22, §57.57) |
+| BD-232 | Certify the smallest review cover and stress its stability | BD-231 | Two witnesses establish the minimum cover and interval stress preserves every contradiction (M1) · WP-05 · integration budget 12 h · implementation (§57.22, §57.58) |
+| BD-233 | Replay a near-threshold ranking through both cap policies | BD-047, BD-227, BD-228, BD-229, BD-230 | The sealed ranking, disclosure curve and authorized fallback survive an independent permutation challenge (M1) · WP-05 · integration budget 16 h · companion test (§57.22, §57.59) |
+| BD-234 | Check that a Texas evidence review cannot displace an active decision | BD-044, BD-204, BD-231, BD-232 | A second reader verifies the conflict witnesses and preserves the original queue and pilot population (M1) · WP-05 · integration budget 12 h · companion test (§57.22, §57.60) |
+| BD-235 | Price a decision-changing lifetime observation on the E124 card | BD-084a | An exact loss table identifies the unique separating cut and rejects an unsupported measurement (M2) · WP-19 · integration budget 12 h · P2 · implementation (§57.22, §57.61) |
+| BD-236 | Value complementary measurements and stop paying for duplicates | BD-235 | Joint enumeration prices overlapping and complementary reports including the no-purchase option (M2) · WP-19 · integration budget 12 h · P2 · implementation (§57.22, §57.62) |
+| BD-237 | Challenge the measurement planner on fresh worlds and stale evidence | BD-172, BD-174, BD-208, BD-234, BD-235, BD-236 | A paired replay proves the registered result or records withdrawal without changing the quote (M2) · WP-19 · integration budget 12 h · companion test (§57.22, §57.63) |
 
 ### 57.22 Shared execution contract
 
@@ -1217,3 +1229,197 @@ against the same physical history and flag ambiguous external outcomes.
 
 Check per-occurrence double-entry residuals and physical flows before consolidation. Reverse traversal
 from every posted line must reach the exact authorized source set with no orphan or double use.
+
+### 57.53 BD-227 Make the F3 verdict and risk curve independent of row order
+
+In fwaste-ingest's evaluate_f3_gate_twin_01, validate 20 unique nonblank IDs and sort by the exact
+UTF-8 market ID before parsing pairs, drawing positions or emitting ordered fallback lists. Define indexes
+by the u64 remainder before converting to an array index. Preserve both kill policies, all 190 point
+comparisons, the 200 market resamples, seed 0x00F3000120261203, sorted indices 9 and 190 (zero based),
+inclusive limits, empty and abstaining markets, and the GHGRP-only comparator. Do not retry a borderline
+sample. A stable diagnostic alone confers no publication authority.
+
+Use IDs 01 through 20, ranks 1 through 20 and life intervals [4+3i,6+3i] years for zero-based i. Exchange
+the first four adjacent pairs of intervals and reverse the baseline. Mark the last six markets MI holdouts.
+Four wrong out of 190 used to yield 3/58 versus 9/182 after moving the last row to the front. Require
+3/58 in both and the same fallback bytes. Test all 20 rotations, 190 swaps, random shuffles, an empty
+market, equal ranks, touching endpoints, duplicate IDs, a missing holdout and recovery from valid input.
+
+Sort determined pairs by descending interval separation alone. Extend each quartile through the final
+equal-margin pair and coalesce repeated endpoints. On two groups of ten with five ranks exchanged across
+groups, require one point at 100/190 coverage and 25/100 wrong. Vary outcome labels at fixed eligibility
+and margins. The selected sets must remain identical. Preserve old reports as historical artifacts.
+
+### 57.54 BD-228 Bind a regional claim to its predeclared roster and holdout
+
+At the review boundary, bind a versioned, independently timestamped pre-label commitment to canonical
+market IDs, membership and order, state and publishing flags, source vintage, MI or NC holdout identity,
+eligibility rule, cut, catchment and geometry digests, and the predictor and baseline definitions. Bind the
+fixed-width index rule, seed, draw schedule digest, replicate count, quantile convention and kill policy.
+Before labels arrive, bind the realized intervals, typed empties, unmatched counts, baseline values,
+units, bases and as-of source cells by stable ID. Use the canonical ID sequence independent of file
+order. Reject a one-endpoint edit even if every ID, input date and algorithm definition still agrees.
+Held-out ranks arrive separately. Check the original receipt against a trusted earlier cut before joining
+by exact ID. Never derive the expected receipt from the candidate being verified.
+
+Keep raw file digests distinct from the permutation-invariant semantic digest. Export all 190 dispositions,
+typed empties, retained unknowns, realized draws, bounds and applicable fallback for offline review. An
+unbound local evaluation is diagnostic only. Exercise a valid dated join and reject a renamed, swapped,
+missing or repeated identity, a false holdout flag, changed geometry, a changed draw, late authorization,
+or a label present at freeze time. Restore the original bundle and replay without the author store.
+On missing evidence withhold the claim, use the registered refusal and next action, retain prior versions
+for inspection and never convert a protocol failure to a scientific failure or a passing cap.
+
+### 57.55 BD-229 Replay the market bootstrap from exact pair multiplicities
+
+Build the reference on the same canonical roster and tie policy as the candidate. For each draw of 20
+IDs let c be the multiplicities. Give each distinct pair i < j weight c[i] times c[j]. The denominator
+must equal (400 minus the sum of squared counts) divided by two. Skip same-ID copies. Keep the frozen
+190 for point coverage. Compute agreement over determined copies and wrong order over all distinct-ID
+copies, with the specified zero-denominator behavior. Compare integer counts before rounding every
+replicate. The two occurrences can be chosen independently in exactly that many ways.
+
+Compare the plain double loop and cached table on five families (four inversions, a single tie class,
+missing estimates, tied ranks and all empty), 20 rotations each and every single swap of the first.
+Require all 58,000 replicate triples, both quantiles and normalized report bytes to agree. Include an
+all-one-ID draw. Benchmark only this change in alternating order on one native worker with warmup,
+100 samples, peak memory, revision and compiler flags. Target p50/p95/p99 ratios at most 0.8/0.9/1.0.
+Allow one 250 ms comparison with 8 MiB extra memory per diagnostic. On mismatch, overrun or no native
+benefit keep the direct loop, retain the first divergent draw and report the negative result.
+
+### 57.56 BD-230 Count the exact bootstrap law for clustered and disjoint reversals
+
+Construct two all-determinate rankings of 20 markets with exactly four errors. Reverse four disjoint
+adjacent pairs in one. In the other move the first market past the next four. Treat the markets as the
+sampling units. Both fixtures have 186 correct of 190 but the dependence differs.
+
+Count all length-20 strings with replacement using integer masses. For each added ID with c copies among
+u existing positions multiply by C(u+c,c), add C(c,2) to duplicates and count products across error edges.
+Retain the hub count through its last leaf. Divide errors by 190 minus duplicates, or use zero if empty.
+Check total mass 20^20 and the first value with cumulative mass at least 95%. Expect 1/20 for the matching
+and 1/15 for the star. Compare every histogram bin to brute force on two through six markets. Reject an
+unsupported graph, an indeterminate comparison or an inconsistent error count. Preserve a zero-error case.
+
+This offline diagnostic tests the inference implementation. It must never override the registered 200
+draws or claim field coverage. Stop at 25,000 states per layer or five seconds, report unavailability and
+keep the gate unchanged. Verify that identical error counts do not erase sensitivity to shared markets.
+
+### 57.57 BD-231 Compare Texas review choices by distinct disagreements reached
+
+Use the tracked P02-SB-landfill-identification/tx_joined.csv at the 20261130T2200Z cut with SHA-256
+789a0ab334809e4ea82fa148a4265b13a75405b3e392603dc554227d6c24a8a4. Keep open A/B rows without a shared
+permit. Check unique facility IDs and positive state remainder s. Reconstruct g in short tons as
+(capacity_t minus g_cum_t_asof) / 0.90718474. Keep two negative records visible for mandatory review.
+For the other 52 count a distinct disagreement only when the two signed differences have opposite signs.
+There are 172 among 1,326 comparisons. This is site QA, separate from the regional sample.
+The negative rows are 1007276 and 1007894. The gap order begins 1006538, 1002514, 1003044.
+Verify the unique optimal triple 1002514, 1006465, 1006817 by ID as well as by edge count.
+
+With one, two and three additional equal-cost reviews, compare largest absolute relative gaps, static
+degree, greedy new incident edges and enumeration. Tie by ascending ID. Reconcile bit unions with direct
+edge membership. Expect gap reach 2/24/26 and optima 22/42/60. Check 22,100 triples and their unique winner.
+Test duplicates, missing values, ties, permutation, overlap and stale digest. Cap at 64 eligible sites,
+three choices, 25,000 subsets per budget, 100 ms and 4 MiB working storage for the search. On exhaustion
+or mixed costs omit the optional recommendation and optimality claim. Keep all rows in their source
+population. Touching an edge proves neither resolution nor monetary value.
+
+### 57.58 BD-232 Certify the smallest review cover and stress its stability
+
+Sort the nonnegative Texas balances by reconstructed remainder, state remainder, then ID. A longest
+nondecreasing subsequence on state remainder leaves no reversals. Return its complement and a partition
+by longest subsequence length ending at each site. Members of one part must disagree pairwise, so at most
+one can remain unreviewed. A separate checker must verify every edge is hit and every part is a clique,
+with complete unique membership. Expect 21 independent sites and 31 covering all 172 disagreements.
+Reject a forged witness, an omitted endpoint and a duplicate. Compare against all subsets on tiny tied
+and disconnected examples, including no conflicts.
+
+Widen each balance independently by 0, 5, 10 and 20 percent. Count only strict opposite separations of
+both intervals. Preserve the original cohort, mandatory negatives and original three choices. Also
+re-optimize at each width under the same search limits. Expect 172/116/87/48 certain conflicts and
+60/58/56/40 reached by the original optimum. At ten percent the gap rule reaches 24. These widths are
+stress assumptions. Withdraw the certificate on changed inputs or incomplete verification.
+Recompute the first choice at each width. At 5% and 10%, 1002514 and 1006465 tie. At 20%, 1006465
+alone wins with 15. A cached nominal winner cannot satisfy this test.
+
+### 57.59 BD-233 Replay a near-threshold ranking through both cap policies
+
+Run the real mirror evaluator and offline verifier on the same sealed roster, then permute the serialized
+rows and compare normalized evidence and fallback digests. Retain distinct raw file digests. Independently
+recompute all 190 pair dispositions, each resample's denominator and wrong count, indices 9 and 190,
+and every equal-margin endpoint. Test the four-error matching, four-error star, one large tie group,
+a genuine pass, the narrow-trigger non-kill and the publishing-state fallback. Reopen a prior receipt.
+
+Change only an ID, holdout date, geometry digest or schedule. Reject before publication and recover by
+restoring the pin. Check both supported and withdrawn queries. Distinguish an invalid run from a valid
+scientific miss. A diagnostic exact tail or speedup must never promote the result. Compare the held-out
+pilot separately from synthetic fixtures. Fail on a drifted cap decision even if totals are identical.
+
+### 57.60 BD-234 Check that a Texas evidence review cannot displace an active decision
+
+Rebuild the Texas subset from the pinned join, reproduce all edge sets, the three review choices and
+the lower and upper witnesses in a second reader. Mutate a permit, row order, digest, cost, negative
+balance and one-to-many identity. Reject stale witnesses, retain unknowns and restore a valid cut.
+Check the California pilot still replays and that no site was filtered from either source population.
+
+Insert a high-volume reversal with no live decision beside real acceptance, liability and capital tasks.
+The diagnostic must never displace any active task, duplicate evidence credit, or change the published
+ranking. Preserve R07 net EVSI, regret and heuristic tiers and GATE-TWIN-06's nine negative sites plus
+the 70 lb/cy case in the top 20. The two retained Texas negatives are a different cohort. On timeout
+withdraw the extra view and compare the incumbent queue byte for byte.
+
+### 57.61 BD-235 Price a decision-changing lifetime observation on the E124 card
+
+Recompute the E124 decision independently from 100,000 short tons yearly for five years, price 45,
+variable cost 5, density 0.40 st/cy, displaced contribution 32 per cy and rate 7%. For integer life t
+from 8 to 20 and d=100/107, N(t) is four million times the sum of d^k for k=1..5 minus forty million
+times d^t. Compare the actual quote endpoints. In each feasible report cell minimize the maximum of
+accept regret max(0,−N) or reject regret max(0,N) over its years, then take the worst cell. Retain exact
+fractions and enclose cents outwards. These are deterministic loss bounds, never expected savings.
+Use an independent arbitrary-precision oracle. Year 20 exceeds a single i128 fraction. A checked or
+factored implementation must handle the standard profile, enclose the exact endpoints and refuse
+unsupported precision without silently rounding to a decision or adding an unapproved dependency.
+
+Enumerate all 14 cuts after years 7..20. Only the cut after 13 matches a perfect observation. Require
+worst regret about $6,064,030 without information, $888,100 with a ±1 year report, $1,902,949 with ±2
+and no benefit at ±6. Include every feasible integer report even outside the life set. Price a duplicate
+at zero incremental gain. Test zero rate, no flip, a tie, infeasible and unsupported bounds and changed
+density. A mixed-sign cell cannot authorize an action. Keep the original quote indeterminate with no
+action, λ uncertified and the human approval boundary intact.
+
+### 57.62 BD-236 Value complementary measurements and stop paying for duplicates
+
+Include the empty portfolio. Enumerate feasible signals jointly over shared latent states before seeing
+any outcome. Charge acquisition, delay and disruption once. Compare net reduction in worst regret without
+inventing probabilities. Prefer fewer purchases on ties, then stable IDs. A dominated report, missing
+authority, unsupported error model or nonpositive net improvement must never trigger a purchase.
+
+Challenge a greedy planner on all 169 combinations of E124 integer life 8..20 and common bias −6..6.
+One instrument reports life plus bias and a calibration reports bias. Either report alone leaves the
+full worst regret because at least one cell still spans both endpoints. Together they identify life and
+reduce residual regret to zero. With a $1,000 cost per signal, choose neither with budget one and the pair
+with budget two. A cloned reading adds no information. Test a joint cost equal to the full reduction,
+a stale calibration and a second density state that invalidates the apparent separating threshold.
+
+The example is a diagnostic alongside the required survey, scale recalibration and composition audit.
+Retain the joint density latent and no-purchase option. Bound the small search to two purchases, 1,024
+cells, 100 ms, 4 MiB extra storage and one attempt. On exhaustion disclose unavailability, retain the
+quote and do not suggest a purchase. Require independent exhaustive verification of every cell.
+
+### 57.63 BD-237 Challenge the measurement planner on fresh worlds and stale evidence
+
+Replay E124 and a density-sensitive counterexample through the quote, measurement and evidence-impact
+surfaces. Match exact cut, signal, cost and regret tables. Include the biased-instrument pair, duplicate
+lineage, a useless measurement, changed vintage and unsupported signal. Verify old cuts reproduce and
+only affected decisions change. Keep the Texas review heuristic out of acceptance economics.
+
+Freeze the policy, loss horizon, costs, one-sided method and sample size before observation. Derive n
+from measured paired pilot variance including pilot uncertainty. Under ADR-GYM-14 seal fresh blocks per
+principal family, assign lifetime α_i = 0.05/[i(i+1)] predictably and also enforce the registered lower
+bound. Reject a revealed block reused under a renamed policy or account (FWASTE-REF-614). No optional
+stopping on fixed-sample bounds. Test survey, scale and composition choices
+with a two-measurement budget and joint density uncertainty. Compare realized loss against annual survey
+on the same at least 200 held-out worlds. Require paired improvement LB95 above zero at the registered
+sample size and no purchase where nothing changes the decision. Never count the 169 diagnostic states
+as held-out worlds. Check response to an expired authorization, missing world, duplicate world, leaked
+future observation and exhaustion. Recover with the sealed inputs. On a failed cap record planner
+withdrawal and verify the quote and manual evidence path still work.
