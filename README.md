@@ -330,6 +330,8 @@ Its cover certificate does not say which source is right. The E124 example gives
 bounds in cents, including a biased reading that needs a separate calibration. These diagnostics cannot
 authorize publication, resequence the live work queue, buy a measurement or accept a load.
 
+### Rebuild the task graph
+
 The plan governs and the beads are compiled from it, so change the plan, never a bead by hand:
 
 ```bash
