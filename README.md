@@ -468,6 +468,21 @@ outward in cents. `max_fee_cents` is the largest whole-cent **total** measuremen
 strictly reduces worst-case loss. A null value means even a free observation cannot improve that
 bound. Repeating the identical report adds no information. The diagnostic issues no action.
 
+To examine a particular reading, supply its maximum absolute error in whole years. For example,
+a 14-year reading with a one-year error leaves 13–15 years feasible. At the example price the
+net present value still crosses zero. Inspect the loss on each side before relying on the reading.
+
+```bash
+python3 -I -B tools/decision_checks/check.py measurement --profile "$profile" \
+  --reading-years 14 --error-years 1 | jq '.result.observation'
+bash tests/e2e/bd-235/run.sh
+```
+
+Only the observation fields use the narrowed years. They retain the full AUF interval.
+An empty intersection returns both intervals and `FWASTE-REF-904` (exit 4). The first
+nonnegative price includes break-even under Appendix D. The first strictly positive price
+is the counter needed to promise a gain. They differ by a cent when equality lands on a cent.
+
 With a built `fwaste`, use the same file for both commands to compare a simulation quote.
 
 ```bash

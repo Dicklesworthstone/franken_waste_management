@@ -3,7 +3,7 @@ from datetime import datetime
 from fractions import Fraction
 from hashlib import sha256
 import json
-from math import floor
+from math import ceil, floor
 import re
 
 import measurement
@@ -24,6 +24,13 @@ class Rule(ValueError):
 
 class QuoteMismatch(ValueError):
     pass
+
+
+class ConflictingLife(ValueError):
+    def __init__(self, lives, reading, error):
+        self.profile = [lives[0], lives[-1]]
+        self.observation = [reading-error, reading+error]
+        super().__init__("the reported lifetime interval does not intersect the profile")
 
 
 def document(raw):
@@ -171,20 +178,52 @@ def compare_quote(raw, p, worst, best, strict_price):
         raise QuoteMismatch("quote price differs from the first cent with strictly positive worst net PV")
 
 
-def analyze(raw, quote=None):
+def payoffs(q, lives, auf):
+    return measurement.payoffs(lives, auf, q["rate"], q["tons_per_year"], q["years"],
+                               q["price_per_st"], q["variable_cost_per_st"],
+                               q["displaced_contribution_per_cy"])
+
+
+def price_bounds(q, worst, pv_tons):
+    # At exact-cent equality the minimum nonnegative price and the first
+    # strictly positive counter differ by one cent. Compare before rounding.
+    threshold = (q["price_per_st"] - worst / pv_tons) * 100
+    return dict(first_nonnegative_price_cents_per_st=ceil(threshold),
+                first_strictly_positive_price_cents_per_st=floor(threshold) + 1)
+
+
+def observation(q, lives, low, high, pv_tons, reading, error):
+    if type(reading) is not int or type(error) is not int or not 0 <= error <= 6:
+        raise ValueError("supply an integer reading and a maximum error of 0 through 6 years")
+    first, last = max(lives[0], reading-error), min(lives[-1], reading+error)
+    if first > last:
+        raise ConflictingLife(lives, reading, error)
+    # The survey reveals nothing about AUF. Extreme corners still bound all
+    # feasible years and the whole continuous AUF interval.
+    worst, best = low[first], high[last]
+    return dict(reading_years=reading, error_years=error, feasible_life_years=[first, last],
+                net_pv_cents=[floor(worst*100), ceil(best*100)],
+                accept_regret_cents=measurement.cents(max(0, -worst)),
+                reject_regret_cents=measurement.cents(max(0, best)),
+                minimax_regret_cents=measurement.cents(measurement.cell_regret(worst, best)),
+                sign="positive" if worst > 0 else "negative" if best < 0 else "unresolved",
+                **price_bounds(q, worst, pv_tons))
+
+
+def analyze(raw, quote=None, *, reading=None, error=None):
     p, q, densities, lives = profile(raw)
-    low, high = (measurement.payoffs(lives, density, q["rate"], q["tons_per_year"], q["years"],
-                                     q["price_per_st"], q["variable_cost_per_st"],
-                                     q["displaced_contribution_per_cy"]) for density in densities)
+    low, high = (payoffs(q, lives, auf) for auf in densities)
     worst, best = low[lives[0]], high[lives[-1]]
-    # At an exact-cent break-even the quote must move one more cent to be strictly positive.
     discount = 1 / (1 + q["rate"])
     pv_tons = q["tons_per_year"] * sum(discount**k for k in range(1, q["years"] + 1))
-    strict_price = floor((q["price_per_st"] - worst / pv_tons) * 100) + 1
+    prices = price_bounds(q, worst, pv_tons)
     if quote is not None:
-        compare_quote(quote, p, worst, best, strict_price)
-    return dict(measurement.lifetime_table(low, high), profile=p["id"], profile_sha256=sha256(raw).hexdigest(),
-                quote_sha256=sha256(quote).hexdigest() if quote is not None else None,
-                worst_cents=measurement.cents(worst), best_cents=measurement.cents(best),
-                first_strictly_positive_price_cents_per_st=strict_price, lambda_certified=False,
-                action=None, execution_authorized=False, waste_acceptance_determination=False)
+        compare_quote(quote, p, worst, best, prices["first_strictly_positive_price_cents_per_st"])
+    result = dict(measurement.lifetime_table(low, high), profile=p["id"], profile_sha256=sha256(raw).hexdigest(),
+                  quote_sha256=sha256(quote).hexdigest() if quote is not None else None,
+                  worst_cents=measurement.cents(worst), best_cents=measurement.cents(best),
+                  **prices, lambda_certified=False, action=None, execution_authorized=False,
+                  waste_acceptance_determination=False)
+    if reading is not None or error is not None:
+        result["observation"] = observation(q, lives, low, high, pv_tons, reading, error)
+    return result

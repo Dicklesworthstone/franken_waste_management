@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-235 and BD-084a · [Read a lifetime survey](tools/decision_checks/e124.py) | Bound net value and the regret of accepting or rejecting after a reported lifetime. Preserve the original quote, distinguish exact break-even from a positive counter and surface incompatible intervals. |
 | Unreleased | 2026-12-19 | BD-040 and BD-001 · [National crosswalk](tools/week1_capture/lmop.py) | Export HH and LMOP rows for twin-crosswalk. The source check finds 1,119 unique matches, five missing IDs and one ambiguous ID. It refuses the 1,120 unique-match target. |
 | Unreleased | 2026-12-19 | BD-041, BD-040 and BD-231 · [Texas reconstruction](tools/decision_checks/texas_source.py) | Rebuild the 76 Texas matches from the EPA capture and retained state and FRS extracts. Check all 54 eligible balances, report contradictions and near-full errors, and trace equal-cost reviews to the original totals. |
 | Unreleased | 2026-12-19 | BD-001 · [EPA capture reader](tools/week1_capture/ghgrp.py) | Read the pinned RY2023 submission directly from the day-one WARC. Export both tables for twin-cumulative, preserving repeated method totals and refusing missing annual coverage. |

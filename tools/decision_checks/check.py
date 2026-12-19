@@ -64,6 +64,8 @@ def main():
                         help="which Texas selection to explain (default optimal)")
     parser.add_argument("--profile", type=Path, help="measurement on a quote special profile, or - for stdin")
     parser.add_argument("--quote", type=Path, help="compare a saved quote special envelope, or - for stdin")
+    parser.add_argument("--reading-years", type=int, help="reported remaining life in whole years")
+    parser.add_argument("--error-years", type=int, choices=range(7), help="maximum absolute error of the reading")
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
@@ -77,6 +79,9 @@ def main():
         parser.error("--method and --stress-pct require --reviews")
     if args.profile is not None and name != "measurement":
         parser.error("--profile requires measurement")
+    if (args.reading_years is None) != (args.error_years is None) or (
+            args.reading_years is not None and args.profile is None):
+        parser.error("use --reading-years and --error-years together with a measurement --profile")
     if args.quote is not None and (args.profile is None or args.quote == args.profile == Path("-")):
         parser.error("--quote requires --profile FILE and only one input on stdin")
     try:
@@ -89,7 +94,8 @@ def main():
                                             stress_pct=args.stress_pct or 0, method=args.method or "optimal")
         elif args.profile is not None:
             result = e124.analyze(read_input(args.profile, e124.LIMIT),
-                                  read_input(args.quote, e124.LIMIT) if args.quote else None)
+                                  read_input(args.quote, e124.LIMIT) if args.quote else None,
+                                  reading=args.reading_years, error=args.error_years)
         else:
             result = diagnostics[name]()
         if name == "texas" and any("unavailable" in x for x in result["cohorts"]):
@@ -109,6 +115,12 @@ def main():
         return 5
     except TimeoutError as exc:
         print(json.dumps({"case": name, "unavailable": str(exc)}))
+        return 4
+    except e124.ConflictingLife as exc:
+        print(json.dumps({"case": name, "profile_years": exc.profile, "reported_years": exc.observation,
+                          "refusals": [{"code": "FWASTE-REF-904", "why": str(exc)}],
+                          "next_actions": [{"kind": "human", "argv": [],
+                                            "why": "Reconcile the profile and reading before repricing."}]}))
         return 4
     except e124.Rule as exc:
         print(json.dumps({"case": name, "refusals": [{"code": exc.code}],

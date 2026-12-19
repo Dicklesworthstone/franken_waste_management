@@ -12,20 +12,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from step_log import parse_step
 
 ROOT = Path(__file__).resolve().parents[2]
+PROFILE = ("--profile", "tests/e2e/gate-decide-01-m0-arm/e124.json")
 CASES = {
     "BD-041": ("GATE-TWIN-07", "texas-source", "6dc69c6980c5e0e62e182f77d81d87607240c0f195a722147e61f4e20d00cb73"),
     "BD-230": ("GATE-TWIN-01", "bootstrap", "5cb78c14eedf571b971cb5c17bea223f1c7a6572384d3e052d8b064866f1fac1"),
     "BD-231": ("GATE-TWIN-06", "texas", "b449ca542a61165d788daf84c3a92d381eb77983e48f14d0dcf7b2fa112bb704"),
+    "BD-235": ("GATE-DECIDE-01", "measurement", "a5496d5e50bce39b4384f193e8384e87f51b8dfe1c77f0ce7bb4d874389302bc",
+               *PROFILE, "--reading-years", "14", "--error-years", "1"),
 }
 
 
-def command(case, expected):
-    return [sys.executable, "-I", "-B", "tools/decision_checks/check.py", case,
+def command(case, expected, *options):
+    return [sys.executable, "-I", "-B", "tools/decision_checks/check.py", case, *options,
             "--expected-sha256", expected]
 
 
 def check_step(raw, bead, run, step, code):
-    gate, case, pin = CASES[bead]
+    gate, case, pin, *options = CASES[bead]
     if not run.strip():
         raise ValueError("expected a nonblank run ID")
     event = parse_step(raw, step)
@@ -38,7 +41,7 @@ def check_step(raw, bead, run, step, code):
                    "refusals": [{"code": codes[0]}], "next_actions": actions}
         digest = hashlib.sha256((json.dumps(refusal) + "\n").encode()).hexdigest()
     expected = {"log": "ADR-VER-04", "gate": gate, "bead": bead, "run_id": run, "step": step,
-                "command": shlex.join(command(case, pin if code == 0 else "0" * 64)),
+                "command": shlex.join(command(case, pin if code == 0 else "0" * 64, *options)),
                 "exit_code": code, "envelope_digest": "sha256:" + digest,
                 "refusal_codes": codes, "next_actions": actions}
     if event != expected:
@@ -48,13 +51,13 @@ def check_step(raw, bead, run, step, code):
 
 
 def replay(bead):
-    gate, case, pin = CASES[bead]
+    gate, case, pin, *options = CASES[bead]
     run = os.environ.get("FWASTE_E2E_RUN_ID") or "local-" + uuid.uuid4().hex
     for step, code in [("reproduce", 0), ("wrong-digest", 8), ("recover", 0)]:
         expected = pin if code == 0 else "0" * 64
         args = [sys.executable, "-I", "tests/e2e/harness.py", "step", "--gate", gate, "--bead", bead,
                 "--run-id", run, "--step", step, "--expect", str(code), "--timeout", "15", "--",
-                *command(case, expected)]
+                *command(case, expected, *options)]
         proc = subprocess.run(args, cwd=ROOT, text=True, stdout=subprocess.PIPE, timeout=25, check=False)
         if proc.returncode:
             print(proc.stdout, end="", file=sys.stderr)

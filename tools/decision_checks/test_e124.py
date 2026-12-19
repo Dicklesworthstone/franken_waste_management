@@ -114,10 +114,52 @@ class Lifetime(unittest.TestCase):
         for price, interval in (("84.99", [-500000] * 2), ("85", [0, 0]),
                                 ("85.000000000000000001", [0, 1]), ("85.01", [500000] * 2)):
             r = e124.analyze(changed(rate="0", price_per_st=price))
+            self.assertEqual(r["first_nonnegative_price_cents_per_st"], 8500)
             self.assertEqual(r["first_strictly_positive_price_cents_per_st"], 8501)
             self.assertEqual(r["worst_cents"], interval)
             self.assertEqual(r["ambiguous_years"], list(range(8, 21)) if price == "85" else [])
             self.assertEqual(r["separating_cuts"], [])
+
+    def test_every_feasible_reading_retains_auf_uncertainty_and_the_original_quote(self):
+        d = Fraction(100, 107)
+        pv_tons = 100000 * (1 - d**5) / Fraction(7, 100)
+        for auf in ((40,), (35, 40, 45)):
+            raw = changed(auf_st_per_cy=dict(lo=f"0.{auf[0]}", hi=f"0.{auf[-1]}"))
+            original = e124.analyze(raw)
+            for radius in range(7):
+                worst_loss = 0
+                for reading in range(8-radius, 21+radius):
+                    full = e124.analyze(raw, reading=reading, error=radius)
+                    cell = full.pop("observation")
+                    self.assertEqual(full, original)
+                    feasible = [t for t in range(8, 21) if abs(t-reading) <= radius]
+                    costs = [Fraction(500000 * 32 * 100, a) * d**t for a in auf for t in feasible]
+                    nets = [40 * pv_tons - cost for cost in costs]
+                    accept, reject = max(0, -min(nets)), max(0, max(nets))
+                    worst_loss = max(worst_loss, min(accept, reject))
+                    self.assertEqual(cell["feasible_life_years"], [min(feasible), max(feasible)])
+                    self.assertEqual(cell["net_pv_cents"], [floor(100*min(nets)), ceil(100*max(nets))])
+                    self.assertEqual(cell["accept_regret_cents"], bounds(accept))
+                    self.assertEqual(cell["reject_regret_cents"], bounds(reject))
+                    self.assertEqual(cell["minimax_regret_cents"], bounds(min(accept, reject)))
+                    self.assertEqual(cell["sign"], "positive" if min(nets) > 0 else
+                                     "negative" if max(nets) < 0 else "unresolved")
+                    counter = cell["first_strictly_positive_price_cents_per_st"]
+                    self.assertGreater((counter-500) * pv_tons, max(costs)*100)
+                    self.assertLessEqual((counter-501) * pv_tons, max(costs)*100)
+                self.assertEqual(original["bounded_error"][str(radius)]["regret_cents"], bounds(worst_loss))
+
+    def test_reading_with_no_overlap_and_zero_net(self):
+        for reading, error in ((1, 6), (27, 6)):
+            with self.assertRaises(e124.ConflictingLife):
+                e124.analyze(RAW, reading=reading, error=error)
+        for reading, error in ((8, -1), (8, 7), (True, 1), (8, None), (None, 1), (8, False)):
+            with self.assertRaises(ValueError):
+                e124.analyze(RAW, reading=reading, error=error)
+        r = e124.analyze(changed(rate="0", price_per_st="85"), reading=10, error=0)["observation"]
+        self.assertEqual(r["sign"], "unresolved")
+        self.assertEqual(r["first_nonnegative_price_cents_per_st"], 8500)
+        self.assertEqual(r["first_strictly_positive_price_cents_per_st"], 8501)
         long = e124.analyze(changed(years="200", life_years=dict(lo="0", hi="200")))
         self.assertEqual(len(long["net_pv_cents"]), 201)
 
@@ -227,12 +269,22 @@ class Quote(unittest.TestCase):
             self.assertTrue(output["next_actions"][0]["why"])
         cli(b"[]", 2, "-")
         cli(RAW, 2, "-", "--quote", "-")
+        cli(RAW, 2, "-", "--reading-years", "8")
+        cli(RAW, 2, "-", "--error-years", "1")
+        bad_reading = cli(RAW, 4, "-", "--reading-years", "22", "--error-years", "1")
+        self.assertEqual(bad_reading["refusals"][0]["code"], "FWASTE-REF-904")
+        self.assertEqual((bad_reading["profile_years"], bad_reading["reported_years"]), ([8, 20], [21, 23]))
+        self.assertTrue(bad_reading["next_actions"][0]["why"])
         cli(b"", 5, str(PROFILE.with_name("missing-profile.json")))
         args = str(PROFILE), "--quote", "-"
         bad = cli(b"{}", 8, *args)
         self.assertEqual(bad["refusals"], [dict(code="FWASTE-REF-531")])
         data = encode(vector())
         out = cli(data, 0, *args)
+        reading = cli(data, 0, *args, "--reading-years", "14", "--error-years", "1")
+        self.assertEqual(reading["result"].pop("observation")["sign"], "unresolved")
+        self.assertEqual(out, reading)
+        cli(b"{}", 8, *args, "--reading-years", "22", "--error-years", "1")
         self.assertIs(out["diagnostic_only"], True)
         self.assertEqual(out["result"]["quote_sha256"], hashlib.sha256(data).hexdigest())
         self.assertEqual(cli(RAW, 0, "-")["result"], e124.analyze(RAW))
