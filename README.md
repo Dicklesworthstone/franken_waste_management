@@ -150,7 +150,7 @@ data, and let agents operate the company in a gym. The runtime uses
 >   world's truth is sealed in the store under a digest and read back only under it.
 > - **BD-030** (CLI) is closed on its bootstrap bundle. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
->   later milestone is refused with FWASTE-REF-535. The [dispatcher](crates/fwaste-cli/src/run.rs) lists 39 of
+>   later milestone is refused with FWASTE-REF-535. The [dispatcher](crates/fwaste-cli/src/run.rs) lists 41 of
 >   59 M0 verbs as built. The following groups describe the implemented surface, including the special-waste
 >   quote above.
 >   - `fwaste robot-docs`, the index: the worlds (only `sim` runs here), the grammar, the verb groups and the
@@ -158,6 +158,7 @@ data, and let agents operate the company in a gym. The runtime uses
 >   - `fwaste robot-docs verb list`;
 >   - [Five offline source operations](#inspect-a-mirror-publication-offline) for status, snapshot history,
 >     release rights, sentinel outcomes and changes since the previous publication.
+>   - [Federal site search and detail](#search-a-pinned-federal-index) by ID, name, alias or distance.
 >   - `fwaste robot-docs refusals`, which lists every refusal code and whether this build runs its next action;
 >   - `fwaste robot-docs schema [--verb <id>]`, the JSON Schema of `FMT-ENV-1` and of every verb's input, with an
 >     example call. With `--json`, every one of the 252 verbs prints exactly one envelope that fits that schema;
@@ -494,6 +495,42 @@ Only committed snapshots contribute objects. A shared payload is copied once. Fa
 fetches retain their evidence and still refuse reads. Expired payloads stay expired even
 if the bytes were staged again. Keep the original WARCs for anything still awaiting import.
 For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual export time.
+
+### Search a pinned federal index
+
+An operator with the two local BD-000 EPA archives can prepare a small read-only file once.
+The [exporter](tools/decision_checks/site_index.py) verifies the archives, reconciles the
+full releases and refuses to overwrite a file. Keep the index under `data/` and retain the
+receipt separately. The agent needs only the file, the operator's pin and the desired cut.
+
+```bash
+index=data/federal-v1.json
+receipt=$(python3 -I -B tools/decision_checks/site_index.py --out "$index") &&
+pin=$(printf '%s\n' "$receipt" | jq -er .pin) &&
+cut=$(printf '%s\n' "$receipt" | jq -er .known_from)
+fwaste site search --index "$index" --pin "$pin" --as-of "$cut" --name GROWS --state PA
+fwaste site search --index "$index" --pin "$pin" --as-of "$cut" --near 40.151865,-74.758443,1000
+fwaste site search --index "$index" --pin "$pin" --as-of "$cut" --id hh:1007615
+fwaste site show lmop:21203 --index "$index" --pin "$pin" --as-of "$cut" --members
+fwaste site show 1000090 --index "$index" --pin "$pin" --as-of "$cut" --set --capacity-band-bps 1000
+```
+
+The earliest complete cut is `2026-12-01T05:46:21Z`. Search results in `.result.search.hits`
+identify individual records. A bare seven-digit ID means HH. Use `lmop:` for a program listing.
+The radius takes latitude, longitude and inclusive whole meters. Each point competes on its
+own, with missing points counted separately. Only Fairless falls inside the sample radius.
+Its detail at `.result.site` also retains GROWS, the other candidate for reporter 1007615.
+Reported parent, owner and operator refer to their own releases. None establishes current control.
+
+Use `--members` for the design capacity, deduplicated cumulative disposal and 2023 annual
+disposal in metric tons. The [history lookup](#look-up-a-landfill-nationwide) below traces
+individual years to source rows. A missing year withholds the balance. With `--set`, an
+optional band of 1 to 10,000 basis points varies design capacity symmetrically while
+holding cumulative disposal fixed. The example assumes ±10%. A negative signed balance
+stays visible. Without a band the command reports the source inputs and their consistency.
+`--point` returns FWASTE-REF-230 with the same evidence and a command to inspect it.
+This historical, single-method screen excludes state data. It grants no export rights
+and cannot establish remaining physical capacity or service life.
 
 ### Look up a landfill nationwide
 

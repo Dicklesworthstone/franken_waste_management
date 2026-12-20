@@ -17,6 +17,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 struct Scratch(PathBuf);
 
+#[path = "cli/site.rs"]
+mod site;
 #[path = "../../../tests/e2e/bd-037/fixture.rs"]
 mod source_fixture;
 
@@ -137,7 +139,9 @@ fn the_verb_list_reports_every_verb_registered_by_a_milestone() {
     );
     assert_eq!(get("doctor")["built"], true);
     assert_eq!(get("triage")["built"], true);
-    assert_eq!(get("site.search")["built"], false);
+    assert_eq!(get("site.search")["built"], true);
+    assert_eq!(get("site.show")["built"], true);
+    assert_eq!(get("owner.show")["built"], false);
     assert_eq!(r["built"].as_u64(), Some(fwaste_cli::BUILT.len() as u64));
     assert_eq!(
         get("decide.card"),
@@ -218,7 +222,7 @@ fn a_verb_registered_for_a_later_milestone_is_refused_with_535_and_its_next_acti
 
 #[test]
 fn a_registered_verb_this_build_lacks_says_so_and_points_at_the_list() {
-    let (exit, env) = fwaste("unbuilt-m0", &["site", "search"]);
+    let (exit, env) = fwaste("unbuilt-m0", &["owner", "show"]);
     assert_eq!(exit, 2);
     assert!(env.refusals.is_empty());
     assert!(
@@ -758,6 +762,7 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
                 .map(|a| match a.as_str().unwrap() {
                     "<m>" => MILESTONE.to_string(),
                     "<key>" => committed_key.clone(),
+                    "<id>" if verb_id == "site.show" => "hh:1000001".to_string(),
                     "<id>" => "claim.ref-test-1".to_string(),
                     "<r>" => "union".to_string(),
                     "<src>" => source_fixture::PUBLIC.to_string(),
@@ -769,6 +774,7 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
                 }),
         );
         match verb_id {
+            "site.show" => argv.extend(site::flags()),
             "source.status" | "source.rights" | "source.drift" => argv.extend([
                 "--catalog".into(),
                 fx.0.to_str().unwrap().into(),

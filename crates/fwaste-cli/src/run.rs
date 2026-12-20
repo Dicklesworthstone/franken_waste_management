@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 39] = [
+pub const BUILT: [&str; 41] = [
     "claim.diff",
     "claim.fuse",
     "claim.lineage",
@@ -71,6 +71,8 @@ pub const BUILT: [&str; 39] = [
     "robot-docs.tour",
     "robot-docs.units",
     "robot-docs.verb.list",
+    "site.search",
+    "site.show",
     "source.drift",
     "source.rights",
     "source.sentinel",
@@ -539,6 +541,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "robot-docs.verb.list" => verb_list(&call, &as_of),
         "robot-docs.refusals" => refusals(&call, &as_of),
         "robot-docs.schema" => robot_docs_schema(&call, &as_of),
+        "site.search" | "site.show" => crate::site_cmd::read(&call, &as_of),
         "source.status" | "source.snapshots" | "source.drift" | "source.rights"
         | "source.sentinel" => crate::source_cmd::read(&call, &as_of),
         "replay" => replay(&call, &globals, &as_of),

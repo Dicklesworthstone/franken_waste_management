@@ -1402,7 +1402,8 @@ id = "site.search"
 words = ["site", "search"]
 milestone = "M0"
 section = "36.5"
-flags = ["--id", "--name", "--near"]
+flags = ["--index <file>", "--pin <digest>", "--id <id>", "--name <text>", "--near <lat,lon,meters>", "--state <state>"]
+required = ["--index", "--pin"]
 
 [[verb]]
 id = "site.show"
@@ -1410,7 +1411,8 @@ words = ["site", "show"]
 milestone = "M0"
 section = "37.5"
 args = ["id"]
-flags = ["--country <country>", "--members", "--set"]
+flags = ["--index <file>", "--pin <digest>", "--country <country>", "--members", "--set", "--capacity-band-bps <bps>", "--point"]
+required = ["--index", "--pin"]
 
 [[verb]]
 id = "source.drift"

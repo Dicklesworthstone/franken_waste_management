@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-fn pinned(path: &Path, pin: &str) -> Option<Vec<u8>> {
+pub(crate) fn pinned(path: &Path, pin: &str) -> Option<Vec<u8>> {
     if !path.symlink_metadata().ok()?.is_file() {
         return None;
     }
@@ -30,7 +30,7 @@ fn pinned(path: &Path, pin: &str) -> Option<Vec<u8>> {
         .then_some(bytes)
 }
 
-fn hex(s: &str, len: usize) -> bool {
+pub(crate) fn hex(s: &str, len: usize) -> bool {
     s.len() == len
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
