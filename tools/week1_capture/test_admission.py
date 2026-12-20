@@ -28,6 +28,17 @@ class Admission(unittest.TestCase):
         result = dict(as_known_at=self.cut, count=len(rows), snapshots=rows)
         return admission.verify(result | changes, self.rows, self.cut)
 
+    def test_refresh_uses_its_own_observation_and_never_inherits_baseline_rights(self):
+        later = "2026-12-02T01:00:00Z"
+        with self.assertRaises(payload.Refusal):
+            admission.snapshot("record", "epa.sample", self.record, later)
+        new = admission.snapshot("record", "epa.sample", self.record, later, refresh_pin="a" * 64)
+        self.assertEqual(new["rights_ref"], "bd-002:" + "a" * 64 + "#epa.sample")
+        self.assertFalse(new["baseline_immutable"])
+        self.assertEqual(new["valid_from"], self.one["valid_from"])
+        self.assertNotEqual(new["id"], self.one["id"])
+        self.assertEqual(new["cas_digest"], self.one["cas_digest"])
+
     def test_identity_and_transport_status_do_not_merge_by_url(self):
         self.assertEqual(self.one["id"], "snap:87e6df684c74b704fe786573")
         self.assertEqual(self.one["valid_from"], "2026-12-01")

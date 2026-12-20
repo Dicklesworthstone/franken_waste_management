@@ -54,6 +54,15 @@ class Stage(unittest.TestCase):
         self.assertNotEqual(receipt["archives"]["repeated"]["inventory_sha256"],
                             distinct["archives"]["sample"]["inventory_sha256"])
 
+    def test_qualified_vintages_keep_both_inventories_and_share_identical_objects(self):
+        both = {prefix + "/sample": self.archives["sample"] for prefix in ("baseline", "later")}
+        receipt = stage.materialize(self.root, both)
+        self.assertEqual(receipt["archives"].keys(), both.keys())
+        self.assertEqual((receipt["responses"], receipt["objects"]), (6, 2))
+        self.assertEqual(receipt, stage.materialize(self.root, both, check=True))
+        with self.assertRaises(ValueError):
+            stage.materialize(self.root, {"later/wrong": self.archives["sample"]}, check=True)
+
     def test_equal_counts_and_object_sets_cannot_hide_swapped_record_bodies(self):
         left = self.write_archive("left", [1, 1, 1], (b"one", b"two", b""))
         right = self.write_archive("right", [1, 1, 1], (b"two", b"one", b""))

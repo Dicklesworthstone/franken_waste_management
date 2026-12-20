@@ -44,7 +44,9 @@ def populate(objects, archives, *, write):
         statuses = Counter()
         identity = hashlib.sha256()
         size = 0
-        for row in responses(name, paths):
+        # Two vintages can have the same WARC basename. A namespace in
+        # the inventory key distinguishes them without changing the CDX.
+        for row in responses(Path(name).name, paths):
             body = row["body"]
             if body is None:
                 raise ValueError(f"entity too large for staging in {name}")

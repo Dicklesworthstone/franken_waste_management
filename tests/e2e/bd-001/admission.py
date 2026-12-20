@@ -1,13 +1,10 @@
 """Import the anchored public capture into a new native store and prove replay and recovery."""
 import argparse
 from datetime import datetime, timedelta, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
-import shlex
 import sys
-import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -15,59 +12,8 @@ sys.path[:0] = [str(ROOT / "tools/week1_capture"), str(ROOT / "tests/e2e")]
 import admission
 from admission import COUNTS, LAST_CAPTURE, canonical, require
 import ghgrp
-import harness
+from mirror_steps import import_args, run_step
 import payload
-
-
-def run_step(run, step, command, *, drill=False, expected=0, refusal=None, source=None, cause=None,
-             mirror=True, inventory=None):
-    argv = list(map(str, command))
-    start = time.monotonic()
-    code, out, _, expired = harness.run(argv, 900)
-    elapsed = int((time.monotonic() - start) * 1000)
-    env, _ = harness.envelope_of(out)
-    require(env and not expired and len(out.splitlines()) == 1, f"{step} incomplete output (exit {code})")
-    codes, actions = harness.evidence(env)
-    # Neither the snapshots envelope nor any HTTP metadata belongs in the transcript.
-    gate, bead = ("GATE-DATA-05", "BD-200") if drill else ("GATE-DATA-02", "BD-001")
-    line = dict(log="ADR-VER-04", gate=gate, bead=bead, run_id=run, step=step,
-                command=shlex.join(argv), exit_code=code, duration_ms=elapsed,
-                envelope_digest="sha256:" + hashlib.sha256(out).hexdigest(),
-                refusal_codes=codes, next_actions=actions)
-    if inventory:
-        line["staged"] = {key: inventory[key] for key in ("warc_sha256", "inventory_sha256", "responses", "bytes")}
-    print(json.dumps(line, separators=(",", ":")), flush=True)
-    require(code == expected and codes == ([f"FWASTE-REF-{refusal}"] if refusal else []),
-            f"{step} unexpected exit {code} or refusals {codes}")
-    if not mirror:
-        return env
-    admission.check_context(env)
-    verb = "mirror.export-catalog" if argv[1] == "export-catalog" else "mirror " + argv[1]
-    require(env["fmt"] == "FMT-ENV-1" and env["verb"] == verb and env["ok"] is (code == 0)
-            and type(env["exit"]) is int and env["exit"] == code and out == canonical(env) + b"\n",
-            f"{step} envelope disagrees with command")
-    if refusal:
-        item = env["refusals"][0]
-        human = refusal in (208, 511)
-        require(env["result"] is None and item["exit"] == code and actions == [item["next"]]
-                and actions[0]["why"].strip() and actions[0]["kind"] == ("human" if human else "cmd")
-                and bool(actions[0]["argv"]) is not human,
-                f"{step} refusal lacks recovery details")
-        if source:
-            require(source in item["cause"] or any(source in s for s in item["evidence"]),
-                    f"{step} refusal does not identify {source}")
-        if cause:
-            require(cause in item["cause"], f"{step} wrong failure mechanism")
-    else:
-        require(not actions and env["refusals"] == [], f"{step} unexpected recovery request")
-    return env["result"]
-
-
-def import_args(row, path, digest, count):
-    return ["import-warc", "--source", row["source"], "--warc", path, "--tier", row["tier"],
-            "--rights-ref", row["rights_ref"], "--parser", row["parser_version"],
-            "--valid-from", row["valid_from"], "--known-from", row["known_from"],
-            "--baseline-immutable", "--staged-sha256", digest, "--expected-responses", str(count)]
 
 
 def faults(work, call, row, count):
@@ -146,7 +92,8 @@ def replay(work, binary, counts_only, drill):
     stage = [sys.executable, "-I", "-B", ROOT / "tools/week1_capture/stage.py", root]
     if counts_only:
         stage += ["--archive", COUNTS]
-    inventory = run_step(run, "stage", stage, mirror=False, drill=drill)
+    bead = "BD-200" if drill else "BD-001"
+    inventory = run_step(run, "stage", stage, mirror=False, bead=bead)
     archives = admission.archives(counts_only)
     require(inventory["tier"] == "T1" and inventory["source_only"] is True
             and set(inventory["archives"]) == archives.keys(), "unexpected staged archive set")
@@ -155,7 +102,7 @@ def replay(work, binary, counts_only, drill):
 
     def call(step, verb, *args, store=None, **options):
         location = [] if verb == "restore-drill" else ["--store", store or root]
-        return run_step(run, step, [binary, verb, *location, *args], drill=drill, **options)
+        return run_step(run, step, [binary, verb, *location, *args], bead=bead, **options)
 
     expected = []
     for name, source in archives.items():

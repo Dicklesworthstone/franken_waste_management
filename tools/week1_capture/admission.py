@@ -47,27 +47,29 @@ def last_stamp(name):
     return max(entry.stamp for entry in index.values())
 
 
-def snapshot(name, source, row, known):
+def snapshot(name, source, row, known, *, refresh_pin=None):
     """Independent encoding of the mirror's v1 identity, including both time axes."""
     # The subject is the HTTP observation on that day, never the effective date
     # of a permit or a quantity in the response. Publish the complete file at once.
     valid = row["date"][:10]
-    require(valid == known[:10] and row["date"] <= known, f"{name} spans multiple observation days")
+    require((refresh_pin is not None or valid == known[:10]) and row["date"] <= known,
+            f"{name} incompatible observation time")
     status = "admitted" if 200 <= row["status"] < 300 else "fetch_failed"
     identity = hashlib.sha256(b"fwaste\0mirror_snapshot_id\0v1\0")
     for field in (source, row["url"], row["sha256"], valid, known, PARSER, status):
         identity.update(field.encode() + b"\0")
     # This identifies the actual tier evidence. It deliberately has no DatasetRights
     # grant in the release registry. Never label a mixed archive with one workbook's rights.
+    reference = f"bd-000:{payload.REPORT}" if refresh_pin is None else f"bd-002:{refresh_pin}"
     return dict(id="snap:" + identity.hexdigest()[:24], source=source, url=row["url"],
                 retrieval_time=row["date"], http_status=row["status"], headers=row["headers"],
                 payload_sha256=row["sha256"], cas_digest="sha256:" + payload.cas_hex(row["body"]),
-                byte_len=row["bytes"], tier="T1", rights_ref=f"bd-000:{payload.REPORT}#{source}",
+                byte_len=row["bytes"], tier="T1", rights_ref=f"{reference}#{source}",
                 parser_version=PARSER, valid_from=valid, known_from=known,
                 known_from_secs=int(datetime.strptime(known, "%Y-%m-%dT%H:%M:%SZ")
                                     .replace(tzinfo=timezone.utc).timestamp()),
                 status=status, provenance=f'warc:{name}.warc.gz#{row["record_id"]}',
-                baseline_immutable=True)
+                baseline_immutable=refresh_pin is None)
 
 
 def release(name, source):
