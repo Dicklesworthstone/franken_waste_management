@@ -21,6 +21,24 @@ aside{border-left:1px solid #c5d2cc;overflow:auto;scrollbar-width:thin}.sidehead
 dialog{max-width:min(860px,94vw);max-height:86dvh;border:1px solid #b7c9bd;border-radius:12px;color:inherit;padding:22px}dialog::backdrop{background:#0d332c65}dialog .line{margin-bottom:10px}dialog button{padding:3px 8px}#matrix tr:hover{background:#edf5ed}
 @media(max-width:1020px){.stats section{gap:12px}.metric{padding-left:10px}.metric strong{font-size:22px}main{padding:16px}.controls select{max-width:185px}.identity span{display:none}.layout{grid-template-columns:minmax(0,1fr) 330px}.foot{flex-wrap:wrap}.legend{gap:9px}}
 @media(max-width:780px){header{height:52px;padding:0 12px}.status{font-size:10px}.identity b{font-size:15px}.identity svg{width:24px}.stats{display:block}.stats section{justify-content:space-between;margin-top:13px;flex-wrap:wrap;gap:5px}.metric{padding-left:6px}.metric strong{font-size:19px}.metric small{font-size:10px}.controls input{flex:1 1 100%}.controls select,.controls button{flex:1 1 28%;max-width:unset;font-size:12px;padding:9px 6px}.layout{display:block;height:auto}.map{height:55dvh;min-height:370px}aside{height:68dvh;border-left:0;border-top:1px solid #ccd9d2}.toolbar{padding:8px}.legend{font-size:11px;padding:9px}.info{max-width:83%;font-size:10px}main{padding:12px}.line{flex-wrap:wrap}dialog{padding:12px}.foot{font-size:10px}.identity{gap:6px}}
+.flows td{overflow-wrap:anywhere;vertical-align:top}.flows td:last-child{text-align:left}.flows th:last-child{text-align:left}
+.energy{background:#f4f7f3;border:1px solid #dce5db;border-radius:8px;padding:10px;margin-top:10px}
+.energy summary{font-weight:500;font-size:12px}.energy strong{font:23px Georgia,serif}
+.months{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin:10px 0 2px}
+.months div{text-align:center;font-size:10px;color:#4b6558}.months i{display:block;position:relative;height:72px;background:#e3ebe3;overflow:hidden}
+.months b{position:absolute;left:0;right:0;background:#19725e}.months .loss{background:#b44727}
+.months .absent{background:repeating-linear-gradient(45deg,#eee 0,#eee 3px,#d9ddda 3px,#d9ddda 4px)}
+.inset{font-size:12px;margin:9px 0}.inset button{padding:5px 8px}
+.trend{min-width:min(660px,76vw);margin:12px 0}.trend p{margin:8px 0}
+.trend .bar{height:9px;background:#d8e5de;margin:4px 0 12px;border-radius:6px;overflow:hidden}
+.trend .bar i{display:block;background:#1b7662;height:100%}
+.trend button{margin:3px;max-width:96%;overflow-wrap:anywhere}
+.trend .value{float:right;font-variant-numeric:tabular-nums}
+#residue{position:absolute;inset:0;overflow:auto;background:#f9faf5;padding:4% 6%;font-size:13px}
+#residue button{display:block;width:100%;text-align:left;padding:9px;margin:6px 0;white-space:normal;font-weight:500}
+#residue button strong{float:right;font-variant-numeric:tabular-nums}
+#residue button i{display:block;margin:5px 0;height:6px;border-radius:5px;background:#19725e}
+#residue button[aria-pressed=true]{border-color:#176c52;background:#e4f0e7}
 </style>
 <header><div class="identity"><svg viewBox="0 0 36 36" fill="none" stroke="#c1e6b4" stroke-width="2.3"><path d="M3 22 18 30 33 22 M3 16 18 24 33 16 M3 10 18 2 33 10 18 18Z"/></svg><b>FrankenWaste</b><span>National inventory</span></div><div class="status" id="stamp"></div></header>
 <main>
@@ -32,6 +50,7 @@ dialog{max-width:min(860px,94vw);max-height:86dvh;border:1px solid #b7c9bd;borde
 <select id="county" aria-label="Mapped county" hidden></select>
 <select id="kind" aria-label="Activity"><option value="">All activities</option><option value="landfill">All landfills</option></select>
 <select id="source" aria-label="Program"><option value="">All sources</option></select>
+<select id="waste" aria-label="Reported waste category" hidden><option value="">All waste classes</option></select>
 <select id="operation" aria-label="Filing status" hidden><option value="">Any filing status</option><option value="Y">Reported open</option><option value="N">Reported closed</option><option value="unknown">Status unknown</option><option value="gas">Gas collection</option></select>
 <button id="flag" aria-pressed="false">Review flags</button><button id="clear">Reset</button>
 </div>
@@ -40,7 +59,7 @@ dialog{max-width:min(860px,94vw);max-height:86dvh;border:1px solid #b7c9bd;borde
 <div class="legend" id="legend"></div>
 <div class="plot" id="plot"><canvas id="map" aria-label="Facility locations. Drag to pan, scroll to zoom or use the searchable list."></canvas>
 <div class="zoom"><button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit results" title="Fit results">⤢</button></div>
-<div class="info" id="view"></div><div id="hover" hidden></div></div>
+<div class="info" id="view"></div><div id="hover" hidden></div><section id="residue" hidden></section></div>
 <div class="toolbar"><div class="line tight"><button id="lower">Lower 48</button><button data-go="AK">Alaska</button><button data-go="HI">Hawaii</button><button id="islands">Territories</button><button id="gaps" aria-pressed="false">County gaps</button></div><button id="coverage">Coverage table ↗</button></div>
 </div>
 <aside id="side" aria-label="Records"></aside>
@@ -48,21 +67,32 @@ dialog{max-width:min(860px,94vw);max-height:86dvh;border:1px solid #b7c9bd;borde
 <footer class="foot"><span>Counts refer to source records. Locations may overlap. No verified operating, ownership, permit or acceptance claim.</span><span>EPA releases · Census 2024 outlines · Local use only</span></footer>
 </main>
 <dialog id="dialog"><div class="line between"><h2 id="dialog-title">Coverage by jurisdiction</h2><button id="close">Close</button></div>
-<div class="line"><button id="jurisdictions">Jurisdictions</button><button id="review">Landfill gaps</button></div>
+<div class="line"><button id="jurisdictions">Jurisdictions</button><button id="review">Landfill gaps</button><button id="trends" hidden>Fuel changes</button></div>
 <p class="muted" id="method"></p><div id="matrix"></div></dialog>
 <script id="inventory" type="application/json">__INVENTORY__</script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id), db=JSON.parse($("inventory").textContent), all=db.records;
+const ma=db.scope==="massdep",hasPower=db.scope==="eia",powerMode=()=>$("year").value.startsWith("EIA ");
+const countFmt=v=>v==null?"—":num(Number(v));
 const num=x=>x.toLocaleString("en-US"), fmt=v=>v===null||v===undefined||v===""?"—":String(v);
 const esc=s=>fmt(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
 const nice=s=>s.replaceAll("_"," ").replace(/^./,v=>v.toUpperCase());
 const labels={msw_landfill:"Municipal solid waste landfill",cd_landfill:"C&D landfill",cd_recycling:"C&D recycling",hazardous_landfill:"Hazardous landfill",industrial_landfill:"Industrial landfill",mrf:"Materials recovery (MRF)",gas_energy:"Landfill gas energy",transfer:"Transfer station",household_hazardous:"Household hazardous waste",digester:"Anaerobic digestion"};
 const names={ddrt:"EPA debris recovery",hh:"GHGRP · HH",tt:"GHGRP · TT",rimom:"Recycling infrastructure",efom:"Excess food map",lmop:"Landfill methane outreach"};
-const legend=["Landfill","Transfer","Organics","Recovery","Other services"], colors=["#b44727","#2266ad","#1a7851","#73529a","#806634"];
+Object.assign(names,{eia:"EIA power plants",ma:"MassDEP master",magis:"MassGIS only",mrf:"MRF reports"});
+Object.assign(labels,{state_landfill:"State-listed landfill",tire_fuel:"Tire-derived fuel",msw_power:"Municipal waste power",
+ landfill_gas_power:"Landfill gas power",other_biomass_gas:"Other biomass gas",sludge_power:"Sludge power"});
+const legend=ma?["Active","Inactive","Closed","GIS or report only"]:["Landfill","Transfer","Organics","Recovery","Other services"];
+const colors=ma?["#15705e","#c47a20","#6e519d","#3476ac"]:["#b44727","#2266ad","#1a7851","#73529a","#806634"];
+if(hasPower){legend.push("Power plant");colors.push("#b62765")}
 let palette=colors;
 const land=r=>r.kinds.some(k=>k.endsWith("_landfill")), title=k=>labels[k]||nice(k);
-function group(r){return land(r)?0:r.kinds.includes("transfer")?1:r.kinds.some(k=>k==="compost"||k==="digester")?2:r.kinds.some(k=>k==="demolition_contractor"||k==="organics_service")?4:3}
+function group(r){
+ if(ma)return {Active:0,Inactive:1,Closed:2}[r.status]??3;
+ if(r.source==="eia")return 5;
+ return land(r)?0:r.kinds.includes("transfer")?1:r.kinds.some(k=>k==="compost"||k==="digester")?2:r.kinds.some(k=>k==="demolition_contractor"||k==="organics_service")?4:3
+}
 function norm(s){return s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g," ").trim()}
 function project(x,y){
  const rad=Math.PI/180, n=.602902769, theta=n*((x+636)%360-180)*rad, rho=Math.sqrt(1.349182-n*2*Math.sin(y*rad))/n;
@@ -81,16 +111,46 @@ function km(a,b){
  return 12742.0176*Math.asin(Math.sqrt(Math.min(1,h)))
 }
 const states=Object.keys(db.summary.jurisdictions),events=all.flatMap(r=>r.history||[]);
+const energyYears=all.flatMap(r=>r.power_history||[]);
 let active=all,ids=new Map(all.map(r=>[r.id,r]));
-for(const r of [...all,...events]){
+for(const r of [...all,...events,...energyYears]){
  r.pos=r.point&&project(...r.point);r.group=group(r);
+ r.footprints=(r.geometry||[]).filter(p=>p.rings).map(p=>p.rings.map(ring=>ring.map(xy=>project(...xy))));
+ r.anchors=r.pos?[r.pos]:(r.geometry||[]).map(p=>project(...p.point));
  r.words=norm([r.id,r.name,r.address,r.county,r.city,r.reporter,r.frs,r.details["Reported owner"],r.details["Reported operator"],r.details.Alias,r.details["Source ID"]].join(" "))
 }
 for(const s of states)$("state").add(new Option(s,s));
-for(const y of Object.keys(db.summary.reporting).reverse())$("year").add(new Option("GHGRP "+y,y));
-$("state").add(new Option("Unresolved state","??"));
+for(const y of Object.keys(db.summary.power||{}).reverse())$("year").add(new Option("EIA "+y,"EIA "+y));
+for(const y of Object.keys(db.summary.reporting||{}).reverse())$("year").add(new Option("GHGRP "+y,y));
+if(!ma)$("state").add(new Option("Unresolved state","??"));
 for(const k of Object.keys(db.summary.us.kinds).sort((a,b)=>title(a).localeCompare(title(b))))$("kind").add(new Option(title(k),k));
-for(const k of Object.keys(names))$("source").add(new Option(names[k],k));
+for(const k of Object.keys(names))if(db.summary.us.sources[k])$("source").add(new Option(names[k],k));
+function shortcut(label,action){
+ const b=document.createElement("button");b.textContent=label;b.onclick=action;
+ $("gaps").before(b)
+}
+if(hasPower){
+ shortcut("Energy",()=>{$("clear").click();$("year").value="EIA 2025";chooseYear();filter()});
+ $("trends").hidden=false;
+ shortcut("Fuel changes",()=>showTrend("MSW"));
+ document.querySelector("footer span:last-child").textContent="EPA · EIA · Census 2024 outlines · Local use only"
+}
+if(ma){
+ document.title="Massachusetts · Waste asset atlas";
+ document.querySelector(".identity span").textContent="Massachusetts";
+ document.querySelector(".kicker").textContent="MassDEP · Local research only";
+ document.querySelector("h1").textContent="Facility register";
+ document.querySelector("footer span:last-child").textContent="MassDEP · MassGIS · Census · Isolated local view";
+ $("year").hidden=true;$("state").hidden=true;$("lower").textContent="Massachusetts";
+ $("waste").hidden=false;
+ for(const k of [...new Set(all.map(r=>r.details["Waste category"]))].filter(k=>k&&k!=="n/a").sort())$("waste").add(new Option(k,k));
+ $("operation").replaceChildren(new Option("All statuses",""),...["Active","Inactive","Closed"].map(s=>new Option(s,s)));
+ $("islands").hidden=true;for(const b of document.querySelectorAll("[data-go]"))b.hidden=true;
+ shortcut("Active landfills",()=>{$("clear").click();$("operation").value="Active";$("kind").value="state_landfill";filter()});
+ shortcut("Recycling flows",()=>{$("clear").click();$("source").value="mrf";filter()});
+ $("coverage").textContent="Register totals ↗";
+ $("q").placeholder="Find a name, town, address or account"
+}
 $("stamp").textContent="Offline  /  "+db.known_from.slice(0,10);
 function showLegend(items){
  $("legend").innerHTML=items.map((l,i)=>'<span><i class="dot" style="background:'+palette[i]+'"></i>'+l+'</span>').join("")
@@ -103,8 +163,9 @@ const lower=shapes.filter(([s])=>!["AK","HI","PR"].includes(s)).flatMap(([s,r])=
 function frame(points,label){
  let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
  for(const [x,y] of points){l=Math.min(x,l);r=Math.max(x,r);t=Math.min(t,y);b=Math.max(b,y)}
- if(!points.length)return frame(lower,"Lower 48");
- cx=(l+r)/2;cy=(t+b)/2;z=Math.min((W-38)/Math.max(.0011,r-l),(H-53)/Math.max(.0011,b-t));mode=label;draw()
+ if(!points.length)return frame(lower,ma?"Massachusetts":"Lower 48");
+ const min=label==="Disposal area"?.00016:.0011;
+ cx=(l+r)/2;cy=(t+b)/2;z=Math.min(3500000,(W-38)/Math.max(min,r-l),(H-53)/Math.max(min,b-t));mode=label;draw()
 }
 function refit(){
  const s=$("state").value;
@@ -113,7 +174,7 @@ function refit(){
  if(!s&&!$("q").value.trim())return frame(lower,"Lower 48");
  const boundary=shapes.find(([state])=>state===s);
  if(boundary&&!$("q").value.trim())return frame(boundary[1].flat(),s);
- frame(rows.filter(r=>r.pos).map(r=>r.pos),"Results")
+ frame(rows.flatMap(r=>r.anchors),"Results")
 }
 function screen([x,y]){return [(x-cx)*z+W/2,(y-cy)*z+H/2-7]}
 function drawCounties(){
@@ -147,7 +208,32 @@ function ringsAround(r){
   label(x-15,y+4,"~"+km+" km")
  }
 }
+function drawFootprints(records){
+ for(const r of records)for(const polygon of r.footprints){
+  ctx.beginPath();
+  for(const ring of polygon){
+   ctx.moveTo(...screen(ring[0]));
+   for(const p of ring.slice(1))ctx.lineTo(...screen(p));
+   ctx.closePath()
+  }
+  const color=palette[r.group];
+  ctx.lineWidth=r===current?2:1;ctx.strokeStyle=color;
+  ctx.fillStyle=color+(r===current?"54":"25");ctx.fill("evenodd");ctx.stroke()
+ }
+}
+function residue(){
+ const el=$("residue");
+ el.hidden=$("source").value!=="mrf"&&!current?.materials;
+ if(el.hidden)return;
+ const tons=r=>Number(r.details["Residue (tons)"]);
+ const reports=rows.filter(r=>r.materials).sort((a,b)=>tons(b)-tons(a));
+ const total=reports.reduce((a,r)=>a+tons(r),0),max=Math.max(1,...reports.map(tons));
+ el.innerHTML='<h3>Disposal residue · 2025</h3><h2>'+num(total)+' tons</h2><p class="muted">'+reports.length+' of nine reports · Each bar shows a combined total across the destinations listed below it.</p>'+
+  reports.map(r=>'<button data-report="'+esc(r.id)+'" aria-pressed="'+(current===r)+'"><strong>'+num(tons(r))+' tons</strong>'+esc(r.name)+'<i style="width:'+100*tons(r)/max+'%"></i><small>'+esc(r.materials.at(-1).destinations)+'</small></button>').join("")
+}
+$("residue").onclick=e=>{const b=e.target.closest("[data-report]");if(b)detail(ids.get(b.dataset.report))};
 function draw(){
+ if(ma)residue();
  ctx.clearRect(0,0,W,H);ctx.lineWidth=.9;ctx.strokeStyle="#afc4b8";
  for(const [state,rings] of shapes){
   ctx.fillStyle=$("state").value===state?"#fff9df":"#f9f9f0";
@@ -160,8 +246,11 @@ function draw(){
  }
  if(!current&&(gaps||$("state").value||z>3000))drawCounties();
  const local=current&&current.pos;
+ const focus=current&&current.footprints.length;
+ const records=local?nearby:focus?[current]:rows;
+ if(ma)drawFootprints(records);
  if(local)ringsAround(current);
- visible=[];for(const r of local?nearby:rows){if(!r.pos)continue;const [x,y]=screen(r.pos);if(x>=0&&y>=0&&x<W&&y<H)visible.push([r,x,y])}
+ visible=[];for(const r of records)for(const p of r.anchors){const [x,y]=screen(p);if(x>=0&&y>=0&&x<W&&y<H)visible.push([r,x,y])}
  const size=visible.length>12000?1.35:visible.length>3000?1.9:visible.length>400?2.7:4;
  ctx.globalAlpha=visible.length>3000?.55:.83;
  for(const [r,x,y] of visible){ctx.fillStyle=palette[r.group];ctx.beginPath();ctx.arc(x,y,size,0,Math.PI*2);ctx.fill()}
@@ -182,7 +271,8 @@ function draw(){
   label(x+12,y-10,current.city||current.id)
  }
  const yr=$("year").value;
- $("view").textContent=local?(yr?"Within 10 km · GHGRP "+yr:"Nearby records within 10 km + candidates · All sources"):(gaps?"Orange = no matching points · ":"")+mode+" · "+num(visible.length)+" in view · "+num(rows.filter(r=>!r.pos).length)+" without points"
+ const view=yr?(powerMode()?yr:"GHGRP "+yr):"All sources";
+ $("view").textContent=focus?"MassGIS disposal areas · Approximate boundaries":local?"Within 10 km + candidates · "+view:(gaps?"Orange = no matching points · ":"")+mode+" · "+num(visible.length)+" points in view · "+num(rows.filter(r=>!r.anchors.length).length)+" unlocated"
 }
 function zoom(f,x=W/2,y=H/2-7){const next=Math.min(3500000,Math.max(90,z*f));cx+=(x-W/2)*(1/z-1/next);cy+=(y-H/2+7)*(1/z-1/next);z=next;mode="Custom";draw()}
 function pickCounty(x,y){
@@ -213,9 +303,9 @@ canvas.onpointerup=e=>{
 canvas.onpointercancel=()=>drag=null;canvas.onpointerleave=()=>$("hover").hidden=true;
 canvas.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY<0?1.4:1/1.4,e.offsetX,e.offsetY)},{passive:false});
 $("plus").onclick=()=>zoom(1.7);$("minus").onclick=()=>zoom(1/1.7);
-$("fit").onclick=()=>current&&current.pos?frame([current.pos,...current.links.map(l=>ids.get(l.to).pos).filter(Boolean)],"Candidate links"):frame(rows.filter(r=>r.pos).map(r=>r.pos),"All points");
+$("fit").onclick=()=>current&&current.footprints.length?frame(current.footprints.flat(2),"Disposal area"):current&&current.pos?frame([current.pos,...current.links.map(l=>ids.get(l.to).pos).filter(Boolean)],"Candidate links"):frame(rows.flatMap(r=>r.anchors),"All points");
 
-function badge(r){return '<span class="badge tag"><i class="dot" style="background:'+palette[r.group]+'"></i>'+esc(r.source.toUpperCase())+' · '+esc(r.state)+'</span>'}
+function badge(r){return '<span class="badge tag"><i class="dot" style="background:'+palette[r.group]+'"></i>'+esc(ma?names[r.source]:r.source.toUpperCase()+' · '+r.state)+'</span>'}
 function item(r,extra){
  return '<button class="item" data-id="'+esc(r.id)+'">'+badge(r)+'<b>'+esc(r.name||r.id)+'</b><small>'+esc([r.city,...r.kinds.map(title)].filter(Boolean).join(" · "))+'</small>'+(extra?'<div class="muted">'+esc(extra)+'</div>':"")+'</button>'
 }
@@ -223,22 +313,65 @@ function list(){
  current=null;
  const start=page*40;
  const yr=$("year").value;
- const extra=r=>yr?({Y:"Reported open",N:"Reported closed"}[r.open]||"Status unknown")+(r.source==="hh"?" · "+(r.annual_t===null?"No total":r.annual_t+" t"):""):r.issues[0];
+ const extra=r=>r.energy?r.year+" · "+countFmt(Object.values(r.fuel).reduce((a,s)=>a+Number(s.net_mwh),0))+" MWh net":
+  ma?(r.status?[r.status,r.details["Waste category"]].filter(v=>v&&v!=="n/a").join(" · "):r.details["GIS activity codes"]?.join(", ")||"Residue · "+countFmt(r.details["Residue (tons)"])+" tons"):
+  yr?({Y:"Reported open",N:"Reported closed"}[r.open]||"Status unknown")+(r.source==="hh"?" · "+(r.annual_t===null?"No total":r.annual_t+" t"):""):r.issues[0];
  side.innerHTML='<div class="sidehead line between"><h3>'+(yr?"Filings · "+yr:"Source records")+'</h3><small>'+num(rows.length?start+1:0)+'–'+num(Math.min(start+40,rows.length))+' of '+num(rows.length)+'</small></div>'+
  (rows.length?rows.slice(start,start+40).map(r=>item(r,extra(r))).join(""):'<p class="pad">No matching records in this release. Try a broader search.</p>')+
  '<div class="line pad between"><button id="prev" '+(page?"":"disabled")+'>Previous</button><button id="next" '+(start+40>=rows.length?"disabled":"")+'>Next</button></div>';
  $("prev").onclick=()=>{page--;list()};$("next").onclick=()=>{page++;list()};side.scrollTop=0;draw()
+ if(ma&&$("source").value==="mrf")side.querySelector(".sidehead").insertAdjacentHTML("afterend",'<div class="pad">No coordinates in these reports. Select a report to inspect outbound materials.</div>');
 }
 function facts(obj){
  return '<dl>'+Object.entries(obj).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(Array.isArray(v)?v.join(" · "):v)+'</dd>').join("")+'</dl>'
 }
+const fuels={MSB:"Municipal · biogenic",MSN:"Municipal · nonbiogenic",LFG:"Landfill gas",SLW:"Sludge",TDF:"Tire-derived",OBG:"Other biomass gas"};
+const months=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function energySeries(row){
+ const net=row.monthly_net_mwh,high=Math.max(0,...net.map(Number)),low=Math.min(0,...net.map(Number));
+ const span=high-low||1;
+ const bars=net.map((v,i)=>{
+  const bottom=100*(Math.min(0,Number(v))-low)/span,h=100*Math.abs(Number(v))/span;
+  return '<div title="'+months[i]+' · '+countFmt(v)+' MWh"><i class="'+(v===null?"absent":"")+'"><b class="'+(v<0?"loss":"")+'" style="height:'+h+'%;bottom:'+bottom+'%"></b></i>'+months[i].slice(0,1)+'</div>'
+ }).join("");
+ return '<div class="energy"><h3>'+esc(fuels[row.fuel])+' · '+esc(row.prime_mover)+'</h3><strong>'+countFmt(row.net_mwh)+'</strong> MWh net'+
+  '<div class="months">'+bars+'</div><small>Fuel · '+countFmt(row.quantity)+' '+esc(row.unit)+' · '+countFmt(row.heat_mmbtu)+' MMBtu</small>'+
+  '<details><summary>Monthly data · row '+row.row+'</summary><p>Sheet '+row.sheet+' · CHP '+esc(row.chp)+' · EIA frequency '+esc(row.frequency)+'</p>'+
+  '<table><tr><th>Month</th><th>'+esc(row.unit)+'</th><th>Net MWh</th></tr>'+months.map((m,i)=>'<tr><td>'+m+'</td><td>'+countFmt(row.monthly_quantity[i])+'</td><td>'+countFmt(net[i])+'</td></tr>').join("")+'</table></details></div>'
+}
+function energyCard(r){
+ const history=r.power_history||[r];
+ return '<section class="block"><h3>Generation and fuel · '+r.year+'</h3><p class="muted">Selected fuel rows only. Hatched months are unreported. EIA may allocate annual data to months and split municipal waste into two components.</p>'+
+  (r.details["MSW fuel consumed (short tons)"]?'<p class="note">'+countFmt(r.details["MSW fuel consumed (short tons)"])+' short tons of municipal waste fuel across both components</p>':"")+
+  r.energy.map(energySeries).join("")+
+  '<details><summary>Reported years and source rows</summary>'+history.map(e=>'<div class="inset"><b>'+e.year+' · '+esc(e.state)+'</b> · '+esc(e.doc)+' · '+e.energy.map(p=>p.row).join(", ")+'<br>Plant · '+esc(e.details["Plant citation"]?.join(" / "))+"<br>"+
+    esc(e.details["Reported operator"])+"<br>"+
+    Object.entries(e.fuel).map(([k,v])=>esc(k)+" · "+countFmt(v.quantity)+" "+esc(v.unit)+" · "+countFmt(v.net_mwh)+" MWh").join("<br>")+'</div>').join("")+'</details></section>'
+}
+function stateCard(r){
+ if(r.materials)return '<section class="block"><h3>Reported outbound materials · 2025</h3><p class="muted">Sheet '+r.details.Sheet+' · Tons cover all listed destinations together. Dashes mean no value was reported.</p>'+
+  '<div class="note"><b>'+countFmt(r.details["Residue (tons)"])+' tons of residue</b><br>'+esc(r.materials.at(-1).destinations)+'</div><table class="flows"><tr><th>Row / material</th><th>Tons</th><th>Destination</th></tr>'+
+  r.materials.map(m=>'<tr><td>'+m.row+' · '+esc(m.material)+'</td><td>'+countFmt(m.tons)+'</td><td>'+esc(m.destinations)+(m.glass_market?" · "+esc(m.glass_market):"")+'</td></tr>').join("")+'</table></section>';
+ let s='<section class="block"><h3>'+esc(r.status||"GIS activity")+'</h3>';
+ if(r.status)s+='<p>'+esc(r.details.Class)+'</p><p class="inset">August 2026 register · '+(r.details["Reported maximum (tons/day)"]?countFmt(r.details["Reported maximum (tons/day)"])+" tons/day maximum":"No daily maximum listed")+'</p>';
+ if(land(r))s+='<div class="note">'+esc(r.details["Waste category"])+' · '+esc(r.details.Liner)+' · Closure '+esc(r.details["Closure status"])+'<br>Reported open days · '+esc(r.details["Open days"])+'<br>Waste class alone does not establish acceptance.</div>';
+ if(r.earlier)s+='<p class="muted">Earlier GIS table · '+esc(r.earlier.status)+' · SW_LD_POLY_DAT row '+r.earlier.row+'</p>';
+ if(r.footprints.length)s+='<div class="note">'+r.footprints.length+' disposal '+(r.footprints.length===1?"polygon":"polygons")+' · Historical extent, sometimes drawn around a point. Area can differ from the register.</div>';
+ for(const p of r.geometry||[]){
+  s+='<details><summary>'+esc(p.layer)+' · '+p.row+'</summary>'+facts(p.rings?{"GIS area (acres)":p.acres,"Point row":p.point_row,"Map date":p.map_date,"Accuracy field":p.map_accuracy_field,"Type and method codes":[p.map_type,p.map_method],"Regulated object":p.reg_object,"GIS class":p.category,"GIS waste":p.waste,"GIS liner":p.liner,"GIS cap":p.cap}:{"Activity":p.activity,"Facility ID":p.facility})+'</details>'
+ }
+ return s+'</section>'
+}
 function detail(r){
+ if(timer){clearTimeout(timer);filter()}
  current=r;$("hover").hidden=true;
  let s='<div class="sidehead line between"><button id="back">← Results</button>'+badge(r)+'</div><div class="pad stack"><h2>'+esc(r.name||r.id)+'</h2>'+
  '<p class="muted">'+esc([r.address,r.city,r.county,r.state].filter(Boolean).join(" · "))+'</p><div>'+r.kinds.map(k=>'<span class="pill">'+esc(title(k))+'</span>').join("")+'</div>'+
  '<code>'+esc(r.id)+'</code><div>'+r.issues.map(k=>'<span class="pill warn">'+esc(k)+'</span>').join("")+'</div>';
  if(r.point)s+='<small>'+r.point[1].toFixed(5)+', '+r.point[0].toFixed(5)+'</small>';
  if(r.map_county)s+='<p class="muted">Mapped to '+esc(db.counties[r.map_county].name)+' · '+esc(r.map_county)+' (generalized)</p>';
+ if(r.energy)s+=energyCard(r);
+ if(ma)s+=stateCard(r);
  if(r.links.length)s+='<section class="block"><h3>Candidate links · '+r.links.length+'</h3><small>Shared evidence only. Dashed lines connect reported points.</small>'+r.links.map(c=>item(ids.get(c.to),c.via.map(x=>x==="address"?"Street & city":x.toUpperCase()).join(" + ")+" · "+(c.meters===null?"Distance unknown":num(c.meters)+" m"))).join("")+'</section>';
  if(r.disposal_ry2023){
   const hist=r.disposal_ry2023,high=Math.max(1,...hist.map(x=>Number(x.t)));
@@ -264,8 +397,12 @@ function detail(r){
   nearby=[r,...r.links.map(l=>ids.get(l.to)),...around.map(([p])=>p)];
   s+='<details><summary>Other records within 10 km · '+around.length+'</summary><small>All US records in this time view. Straight-line distance does not establish a link or a route.</small>'+around.map(([p,d])=>item(p,num(Math.round(d*1000))+" m")).join("")+'</details>'
  }
- s+='<div class="block"><h3>Source details</h3>'+facts({"Federal registry ID":r.frs||null,"GHGRP ID":r.reporter||null,...r.details})+'</div>';
+ s+='<div class="block"><h3>Source details</h3>'+facts(ma||r.energy?r.details:{"Federal registry ID":r.frs||null,"GHGRP ID":r.reporter||null,...r.details})+'</div>';
  const refs=new Set([r.doc]);
+ if(r.geometry?.length||r.earlier)refs.add("ma-shapes");
+ if(r.energy)for(const e of r.power_history||[r]){
+  refs.add(e.doc);if(e.details["Plant citation"])refs.add(e.details["Plant citation"][0])
+ }
  if(r.projects)refs.add("projects");
  if(r.map_county)refs.add("counties");
  for(const e of r.history||[r]){
@@ -287,26 +424,33 @@ function detail(r){
   };
   $("sensitivity").oninput=scenario;scenario()
  }
- if(r.pos)frame([r.pos],"Selected record");
+ if(r.footprints.length)frame(r.footprints.flat(2),"Disposal area");
+ else if(r.pos)frame([r.pos],"Selected record");
  else refit()
 }
 side.onclick=e=>{const b=e.target.closest("[data-id]");if(b)detail(ids.get(b.dataset.id))};
 function filter(){
+ clearTimeout(timer);timer=null;
  const q=norm($("q").value),state=$("state").value,kind=$("kind").value,source=$("source").value;
  const county=$("county").value,numeric=/^(\d{7}|\d{12})$/.test(q);
- const yr=$("year").value,op=$("operation").value;
- rows=active.filter(r=>(state?r.state===state:states.includes(r.state))&&(numeric?r.reporter===q||r.frs===q:!q||r.words.includes(q))&&(!kind||(kind==="landfill"?land(r):r.kinds.includes(kind)))&&(!source||r.source===source)&&(!flags||r.issues.length)&&(!op||(op==="gas"?r.gas==="Y":(r.open||"unknown")===op)));
+ const yr=$("year").value,op=$("operation").value,waste=$("waste").value;
+ rows=active.filter(r=>(state?r.state===state:states.includes(r.state))&&(numeric?r.reporter===q||r.frs===q:!q||r.words.includes(q))&&(!kind||(kind==="landfill"?land(r):r.kinds.includes(kind)))&&(!source||r.source===source)&&(!flags||r.issues.length)&&(!op||(ma?r.status===op:op==="gas"?r.gas==="Y":(r.open||"unknown")===op)));
+ if(waste)rows=rows.filter(r=>r.details["Waste category"]===waste);
  mapped=new Set(rows.map(r=>r.map_county).filter(Boolean));
  if(county)rows=rows.filter(r=>r.map_county===county);
  $("gaps").classList.toggle("active",gaps);$("gaps").setAttribute("aria-pressed",gaps);
  $("hover").hidden=true;
  page=0;
- const metrics=yr?[["Filings",rows.length],["Reported open",rows.filter(r=>r.open==="Y").length],["Reported closed",rows.filter(r=>r.open==="N").length],["Gas collection",rows.filter(r=>r.gas==="Y").length]]:[["Source records",rows.length],["Landfill records",rows.filter(land).length],["With points",rows.filter(r=>r.pos).length],["To review",rows.filter(r=>r.issues.length).length]];
+ const metrics=powerMode()?[["Plants",rows.length],["With points",rows.filter(r=>r.pos).length],["MSW plants",rows.filter(r=>r.fuel.MSB).length],["Landfill gas",rows.filter(r=>r.fuel.LFG).length]]:
+ ma?[["Records",rows.length],["Active",rows.filter(r=>r.status==="Active").length],["Footprints",rows.reduce((a,r)=>a+r.footprints.length,0)],["To review",rows.filter(r=>r.issues.length).length]]:
+ yr?[["Filings",rows.length],["Reported open",rows.filter(r=>r.open==="Y").length],["Reported closed",rows.filter(r=>r.open==="N").length],["Gas collection",rows.filter(r=>r.gas==="Y").length]]:
+ [["Source records",rows.length],["Landfill records",rows.filter(land).length],["With points",rows.filter(r=>r.pos).length],["To review",rows.filter(r=>r.issues.length).length]];
  $("metrics").innerHTML=metrics.map(([k,v])=>'<div class="metric"><strong>'+num(v)+'</strong><small>'+k+'</small></div>').join("");
  $("flag").classList.toggle("active",flags);$("flag").setAttribute("aria-pressed",flags);
  list();refit()
 }
 function setState(s,county=""){
+ if(ma)s="MA";
  $("state").value=s;
  $("county").replaceChildren(new Option("All counties",""));
  for(const c of counties)if(c.state===s)$("county").add(new Option(c.name+" · "+c.k,c.k));
@@ -314,26 +458,69 @@ function setState(s,county=""){
  filter()
 }
 function chooseYear(){
- const yr=Number($("year").value);
- active=yr?events.filter(e=>e.year===yr):all;ids=new Map(active.map(r=>[r.id,r]));
- palette=yr?["#176c52","#ad4829","#705687"]:colors;
- if(yr)for(const r of active)r.group=r.open==="Y"?0:r.open==="N"?1:2;
- showLegend(yr?["Reported open","Reported closed","Status unknown"]:legend);
- $("operation").hidden=!yr;$("kind").hidden=!!yr;$("kind").value="";
- if(!yr)$("operation").value="";
- for(const opt of $("source").options)opt.disabled=!!yr&&!["","hh","tt"].includes(opt.value);
+ const energy=powerMode(),yr=Number($("year").value.replace("EIA ",""));
+ active=yr?(energy?energyYears:events).filter(e=>e.year===yr):all;ids=new Map(active.map(r=>[r.id,r]));
+ palette=energy?["#b44727","#1a7851","#2266ad","#73529a","#806634"]:yr?["#176c52","#ad4829","#705687"]:colors;
+ if(energy)for(const r of active)r.group=r.fuel.MSB?0:r.fuel.LFG?1:r.fuel.TDF?2:r.fuel.SLW?3:4;
+ else if(yr)for(const r of active)r.group=r.open==="Y"?0:r.open==="N"?1:2;
+ showLegend(energy?["Municipal waste","Landfill gas","Tire fuel","Sludge","Other biomass gas"]:yr?["Reported open","Reported closed","Status unknown"]:legend);
+ $("operation").hidden=!ma&&(!yr||energy);$("kind").hidden=!!yr&&!energy;$("kind").value="";
+ if(!yr||energy)$("operation").value="";
+ const allowed=new Set(active.flatMap(r=>r.kinds));
+ for(const opt of $("kind").options)opt.disabled=energy&&!!opt.value&&!allowed.has(opt.value);
+ for(const opt of $("source").options)opt.disabled=energy?!["","eia"].includes(opt.value):!!yr&&!["","hh","tt"].includes(opt.value);
  if($("source").selectedOptions[0].disabled)$("source").value="";
 }
 $("year").onchange=()=>{chooseYear();filter()};
-$("clear").onclick=()=>{flags=false;gaps=false;for(const id of ["kind","source","q","year"])$(id).value="";chooseYear();setState("")};
+$("clear").onclick=()=>{flags=false;gaps=false;for(const id of ["kind","source","q","year","waste"])$(id).value="";chooseYear();setState("")};
 $("gaps").onclick=()=>{gaps=!gaps;filter()};
-$("lower").onclick=()=>{setState("");frame(lower,"Lower 48")};
+$("lower").onclick=()=>{setState("");frame(lower,ma?"Massachusetts":"Lower 48")};
 $("flag").onclick=()=>{flags=!flags;filter()};
 for(const b of document.querySelectorAll("[data-go]"))b.onclick=()=>setState(b.dataset.go);
 $("state").onchange=()=>setState($("state").value);
-for(const id of ["county","kind","source","operation"])$(id).onchange=filter;
+for(const id of ["county","kind","source","operation","waste"])$(id).onchange=filter;
 let timer;$("q").oninput=()=>{clearTimeout(timer);timer=setTimeout(filter,120)};
+function showTrend(code){
+ const changes=db.summary.power_trends,t=changes[code];
+ const names={MSW:"Municipal waste",...fuels};
+ const max=Math.max(1,...Object.values(t.annual).map(y=>Number(y.quantity)));
+ const browse=(keys,year)=>keys.map(id=>{
+  const p=energyYears.find(r=>r.id===id&&r.year===year);
+  return '<button data-plant="'+esc(id)+'" data-year="'+year+'">'+esc(p.name)+' · '+esc(p.state)+'</button>'
+ }).join("");
+ $("dialog-title").textContent="Fuel use at identified plants";
+ $("method").textContent="National EIA-923 filings · Includes reported zeros. State-level adjustments stay separate. A missing fuel row does not establish that a plant opened or closed.";
+ $("matrix").innerHTML='<section class="trend"><div class="line tight">'+
+  Object.keys(changes).map(k=>'<button data-fuel="'+esc(k)+'" class="'+(k===code?"active":"")+'">'+esc(names[k])+'</button>').join("")+'</div>'+
+  '<h3>'+esc(names[code])+' · '+esc(t.unit)+'</h3><p class="muted">'+
+  (code==="MSW"?"Biogenic and nonbiogenic components combined.":code==="OBG"?"Other biomass gas can include non-waste sources.":"")+'</p>'+
+  Object.entries(t.annual).map(([y,d])=>'<span class="value"><b>'+countFmt(d.quantity)+'</b></span><b>'+y+'</b> · '+d.positive+' of '+d.plants+' positive<div class="bar"><i style="width:'+100*Number(d.quantity)/max+'%"></i></div>').join("")+
+  '<div class="note"><h3>'+t.first+' to '+t.last+' · '+esc(t.unit)+'</h3>'+
+  '<p><span class="value">'+countFmt(t.matched_change)+'</span>Change at '+t.both+' common plant codes</p>'+
+  '<p><span class="value">− '+countFmt(t.first_only_quantity)+'</span>'+t.first+' only · '+t.first_only.length+' codes</p>'+
+  '<p><span class="value">+ '+countFmt(t.last_only_quantity)+'</span>'+t.last+' only · '+t.last_only.length+' codes</p>'+
+  '<p><b class="value">'+countFmt(t.change)+'</b><b>Change in the reported total</b></p></div>'+
+  '<p>Inspect a plant with a fuel row at just one endpoint.</p>'+browse(t.first_only,t.first)+browse(t.last_only,t.last)+'</section>';
+ if(!$("dialog").open)$("dialog").showModal();
+ $("dialog").scrollTop=0
+}
+$("trends").onclick=()=>showTrend("MSW");
 function coverage(only){
+ if(ma){
+  const m=db.summary.massdep;
+  $("dialog-title").textContent="Massachusetts register";
+  $("jurisdictions").textContent="Account totals";
+  $("method").textContent="August 2026 accounts with June 2024 GIS evidence. Only single-location records count toward mapped county totals. Disposal areas can cross boundaries. An active account alone does not establish waste acceptance.";
+  $("matrix").innerHTML=facts({"Master accounts":num(m.accounts),...m.status,"Earlier status differs":m.changed,"Accounts with polygons":m.mapped_accounts,"Disposal polygons":m.polygons,"Additional GIS accounts":m.gis_only,"Recycling reports":m.mrf_reports,"2025 residue (tons)":countFmt(m.residue_tons)})+
+   '<h3>Active accounts by activity</h3>'+facts(Object.fromEntries(Object.entries(m.active).map(([k,v])=>[title(k),v])))+
+   '<h3>Landfill accounts</h3><table><tr><th>County</th><th>Active</th><th>Inactive</th><th>Closed</th><th>Active waste classes</th></tr>'+
+   Object.entries(m.landfills_by_county).map(([k,g])=>'<tr><td>'+(k==="unassigned"?"Unassigned":'<button data-landfill="'+esc(k)+'">'+esc(db.counties[k].name)+'</button>')+'</td>'+
+    ["Active","Inactive","Closed"].map(s=>'<td>'+(g.status[s]||0)+'</td>').join("")+'<td>'+esc(Object.entries(g.active_waste).map(([v,n])=>v+" × "+n).join(", "))+'</td></tr>').join("")+'</table>'+
+   '<p class="muted">'+m.possible_default_areas+' polygons match the MassGIS fallback area of 29.9 acres. Their actual extent requires review.</p>'+
+   '<p class="note">Knowledge cut '+esc(db.known_from)+'<br>Inventory SHA-256 <code>'+esc(db.pin)+'</code></p>';
+  if(!$("dialog").open)$("dialog").showModal();
+  $("dialog").scrollTop=0;return
+ }
  $("dialog-title").textContent=only?"Territory coverage":"Coverage by jurisdiction";
  $("method").textContent="Full release • "+num(db.summary.us.records)+" US records across 56 jurisdictions. Each source keeps its own IDs. Categories overlap. Unlisted activities remain unknown. "+db.summary.excluded["??"]+" unassigned records and "+num(db.summary.all_records-db.summary.us.records-db.summary.excluded["??"])+" records in freely associated states are excluded. Select a jurisdiction to reset filters and explore.";
  const c=db.summary.county_coverage;
@@ -360,6 +547,14 @@ $("review").onclick=()=>{
  show("priority")
 };
 $("matrix").onclick=e=>{
+ const {plant,year,fuel}=e.target.dataset;
+ if(fuel){showTrend(fuel);return}
+ if(plant){
+  $("dialog").close();$("clear").click();$("year").value="EIA "+year;chooseYear();filter();detail(ids.get(plant));return
+ }
+ if(e.target.dataset.landfill){
+  $("dialog").close();$("clear").click();$("kind").value="state_landfill";setState("MA",e.target.dataset.landfill);return
+ }
  const {zone,area,lead}=e.target.dataset;
  if(!zone&&!area&&!lead)return;
  $("dialog").close();$("clear").click();

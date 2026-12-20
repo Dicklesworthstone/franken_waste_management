@@ -18,6 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asset_sources as src
 from asset_sources import payload, require
 from admission import canonical
+import massdep
+import operations
+import power
 
 FORMAT = "fwaste-us-assets-v1"
 LIMIT = 96 << 20
@@ -70,9 +73,9 @@ def connect(rows):
             ids[key]["links"].append(dict(to=other, via=sorted(via), meters=length))
     for r in rows:
         counts = Counter(ids[c["to"]]["source"] for c in r["links"])
-        if any(n > 1 for n in counts.values()):
+        if any(n > 1 for n in counts.values()) and "Multiple candidates in one source" not in r["issues"]:
             r["issues"].append("Multiple candidates in one source")
-        if any((c["meters"] or 0) > 10000 for c in r["links"]):
+        if any((c["meters"] or 0) > 10000 for c in r["links"]) and "Candidate over 10 km away" not in r["issues"]:
             r["issues"].append("Candidate over 10 km away")
     return len(links)
 
@@ -102,7 +105,7 @@ def check_points(rows, shapes, counties, *, count=True):
         for key, x, y, u, v in edges[r["state"], math.floor(lat*10)]:
             if (y > lat) != (v > lat) and lon < x + (lat-y)*(u-x)/(v-y):
                 hits.symmetric_difference_update((key,))
-        if r["state"] not in hits:
+        if r["state"] not in hits and "Outside generalized state outline" not in r["issues"]:
             r["issues"].append("Outside generalized state outline")
         hits.discard(r["state"])
         if len(hits) == 1:
@@ -190,6 +193,13 @@ def reporting(events):
 
 def citations(r):
     refs = {r["doc"]}
+    if r.get("geometry") or r.get("earlier"):
+        refs.add("ma-shapes")
+    if "energy" in r:
+        for p in r.get("power_history", [r]):
+            refs.add(p["doc"])
+            if "Plant citation" in p["details"]:
+                refs.add(p["details"]["Plant citation"][0])
     if r.get("projects"):
         refs.add("projects")
     for e in r.get("history", [r]):
@@ -244,12 +254,68 @@ def build(directory, pin, output):
                 all_records=len(rows), candidate_pairs=links, us=summary["us"], excluded=summary["excluded"], **CLAIMS)
 
 
+def extend(base, opts):
+    """Attach federal operations or start a separate state view using only the Census basemap."""
+    require("scope" not in base, "use the original national inventory as the base")
+    scope = opts.source
+    cut, pages = operations.read(scope, opts.capture, opts.receipt)
+    known = max(cut, base["known_from"])
+    if opts.as_of < known:
+        raise payload.Refusal(253, 5, "later release not yet known", "Retry at " + known + " or later.")
+    isolated = scope == "massdep"
+    if isolated:
+        docs = {k: base["sources"][k] for k in ("states", "counties")}
+        rows, stats = massdep.collect(pages, docs)
+        areas = {"MA"}
+        shapes = {"MA": base["shapes"]["MA"]}
+        counties = {k: v for k, v in base["counties"].items() if v["state"] == "MA"}
+        extra = dict(massdep=stats)
+    else:
+        docs = base["sources"]
+        additions, annual = power.collect(pages, docs)
+        rows = base["records"] + additions
+        areas = src.STATES
+        shapes, counties = base["shapes"], base["counties"]
+        check_points((e for r in additions for e in r["power_history"]), shapes, counties, count=False)
+        extra = dict(power=annual, power_trends=power.trends(additions), reporting=base["summary"]["reporting"])
+    rows.sort(key=lambda r: r["id"])
+    require(len({r["id"] for r in rows}) == len(rows) and all(citations(r) <= docs.keys() for r in rows),
+            "duplicate or unbound operating record")
+    county = check_points(rows, shapes, counties)
+    county["no_outline"] = sorted(areas - {c["state"] for c in counties.values()})
+    if isolated:
+        extra["massdep"]["landfills_by_county"] = massdep.landfill_counts(rows)
+    domestic = [r for r in rows if r["state"] in areas]
+    links = 0 if isolated else connect(domestic)
+    by_state = defaultdict(list)
+    for r in domestic:
+        by_state[r["state"]].append(r)
+    summary = dict(us=coverage(domestic), all_records=len(rows), candidate_pairs=links, county_coverage=county,
+                   excluded=dict(Counter(r["state"] for r in rows if r["state"] not in areas)),
+                   jurisdictions={s: coverage(by_state[s]) for s in sorted(areas)}, **extra)
+    dataset = dict(format=FORMAT, scope=scope, isolated=isolated, base_pin=opts.pin, capture_pin=opts.receipt,
+                   bootstrap_report=payload.REPORT, known_from=known, summary=summary, sources=docs, shapes=shapes,
+                   counties=counties, records=rows, **CLAIMS)
+    if not isolated:
+        dataset["debris_pin"] = base["debris_pin"]
+    raw = canonical(dataset)
+    require(len(raw) <= LIMIT, "extended inventory exceeds the offline limit")
+    private(opts.out, raw)
+    return dict(pin=hashlib.sha256(raw).hexdigest(), known_from=known, bytes=len(raw), scope=scope, isolated=isolated,
+                records=len(domestic), located=summary["us"]["located"], sources=summary["us"]["sources"], **CLAIMS)
+
+
 def load(index, pin, cut):
     raw = payload.verified(index, pin, LIMIT)
     data = src.debris.decode_json(raw, "inventory")
     require(isinstance(data, dict) and data.get("format") == FORMAT
             and all(k in data and data[k] is v for k, v in CLAIMS.items())
             and data.get("bootstrap_report") == payload.REPORT, "wrong inventory format, origin or claim")
+    if "scope" in data:
+        ma = data["scope"] == "massdep"
+        require(data["scope"] in operations.FEEDS and data["isolated"] is ma
+                and all((r["source"] in {"ma", "magis", "mrf"}) == ma for r in data["records"]),
+                "invalid operations scope")
     for stamp in (data["known_from"], cut):
         require(datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").isoformat()+"Z" == stamp, "invalid UTC cutoff")
     if cut < data["known_from"]:
@@ -277,6 +343,10 @@ def search(rows, opts):
             continue
         if not has_kind(r, opts.kind) or (opts.source and opts.source != r["source"]):
             continue
+        if getattr(opts, "status", None) and opts.status != r.get("status"):
+            continue
+        if getattr(opts, "waste_category", None) and opts.waste_category != r["details"].get("Waste category"):
+            continue
         if opts.flagged and not r["issues"]:
             continue
         if re.fullmatch(r"\d{7}|\d{12}", term):
@@ -296,8 +366,13 @@ def search(rows, opts):
                 continue
             if distance > opts.near[1]:
                 continue
-        hits.append(dict(meters=distance, **{k: r[k] for k in ("id", "name", "state", "city", "map_county",
-                                                               "kinds", "issues")}))
+        hit = dict(meters=distance, **{k: r[k] for k in ("id", "name", "state", "city", "map_county",
+                                                        "kinds", "issues")})
+        if "status" in r:
+            hit.update(status=r["status"], waste_category=r["details"].get("Waste category"))
+        if "energy" in r:
+            hit.update(year=r["year"], fuel=r["fuel"])
+        hits.append(hit)
     hits.sort(key=lambda r: (r["meters"], r["id"]))
     return dict(in_scope=total, skipped_missing_points=missing, matches=len(hits),
                 hits=hits[opts.offset:opts.offset + opts.limit])
@@ -307,15 +382,40 @@ def run(opts):
     if opts.command == "build":
         return build(opts.capture, opts.pin, opts.out)
     data = load(opts.index, opts.pin, opts.as_of)
+    if opts.command == "extend":
+        return extend(data, opts)
     base = dict(known_from=data["known_from"], as_of=opts.as_of, pin=opts.pin, **CLAIMS)
+    if "scope" in data:
+        base.update(scope=data["scope"], isolated=data["isolated"], capture_pin=data["capture_pin"])
     if opts.command == "atlas":
         template = Path(__file__).with_name("atlas.html").read_bytes()
         require(template.count(b"__INVENTORY__") == 1, "invalid map template")
-        review = county_gaps(data["records"], data["counties"], None, "landfill")
+        review = county_gaps(data["records"], data["counties"], "MA" if data.get("isolated") else None, "landfill")
         raw = canonical(dict(data, pin=opts.pin, landfill_review=review)).replace(b"<", b"\\u003c")
         private(opts.out, template.replace(b"__INVENTORY__", raw))
         return dict(base, records=len(data["records"]), offline=True)
     rows = data["records"]
+    if opts.command == "search" and opts.source:
+        programs = data["summary"]["us"]["sources"]
+        if opts.energy_year:
+            programs = {"eia"} if data.get("scope") == "eia" else set()
+        elif opts.year:
+            programs = {"hh", "tt"} if not data.get("isolated") else set()
+        if opts.source not in programs:
+            raise payload.Refusal(253, 5, "program outside this view", "Use the matching index and reporting series.")
+    if (getattr(opts, "status", None) or getattr(opts, "waste_category", None)) and not data.get("isolated"):
+        raise payload.Refusal(253, 5, "state register missing", "Use the separate Massachusetts index.")
+    if data.get("isolated") and (opts.year or getattr(opts, "state", None) not in (None, "MA")):
+        raise payload.Refusal(253, 5, "outside Massachusetts register", "Use the federal index for other areas or years.")
+    if getattr(opts, "energy_year", None):
+        if data.get("scope") != "eia":
+            raise payload.Refusal(253, 5, "EIA release missing", "Supply an index extended with EIA filings.")
+        if getattr(opts, "kind", None) and opts.kind not in power.FUELS.values():
+            raise payload.Refusal(253, 5, "activity outside EIA", "Use a power plant activity or omit --energy-year.")
+        rows = [e for r in rows for e in r.get("power_history", []) if e["year"] == opts.energy_year]
+        base["energy_year"] = opts.energy_year
+        if opts.command == "summary":
+            return dict(base, **data["summary"]["power"][str(opts.energy_year)])
     if opts.year:
         rows = [e for r in rows for e in r.get("history", []) if e["year"] == opts.year]
         base["reporting_year"] = opts.year
@@ -324,7 +424,8 @@ def run(opts):
     if opts.command == "summary":
         return dict(base, **data["summary"])
     if opts.command == "gaps":
-        return dict(base, **county_gaps(rows, data["counties"], opts.state, opts.kind))
+        state = "MA" if data.get("isolated") else opts.state
+        return dict(base, **county_gaps(rows, data["counties"], state, opts.kind))
     if opts.command == "search":
         if opts.county and opts.county not in data["counties"]:
             raise payload.Refusal(253, 5, "unknown county", "Use a five-digit GEOID from the 2024 map.")
@@ -345,26 +446,37 @@ def main():
     builder.add_argument("--capture", type=Path, required=True)
     builder.add_argument("--pin", required=True, help="DDRT capture receipt SHA-256")
     builder.add_argument("--out", type=Path, required=True)
-    for command in ("atlas", "summary", "search", "show", "gaps"):
+    for command in ("atlas", "summary", "search", "show", "gaps", "extend"):
         p = commands.add_parser(command)
         p.add_argument("--index", type=Path, required=True)
         p.add_argument("--pin", required=True, help="inventory SHA-256")
         p.add_argument("--as-of", required=True, help="UTC instant to the second")
-        if command == "atlas":
+        if command == "extend":
+            p.add_argument("--capture", type=Path, required=True)
+            p.add_argument("--receipt", required=True, help="capture receipt SHA-256")
+            p.add_argument("--source", choices=operations.FEEDS, required=True)
+            p.add_argument("--out", type=Path, required=True)
+        elif command == "atlas":
             p.add_argument("--out", type=Path, required=True)
         else:
-            p.add_argument("--year", type=int, choices=range(2010, 2024), help="only that year's HH and TT filings")
+            view = p.add_mutually_exclusive_group()
+            view.add_argument("--year", type=int, choices=range(2010, 2024), help="only that year's HH and TT filings")
+            view.add_argument("--energy-year", type=int, choices=operations.YEARS, help="EIA reporting year")
         if command == "show":
             p.add_argument("id")
         if command in ("search", "gaps"):
             areas = src.STATES if command == "gaps" else src.STATES | src.OTHER | {"??"}
             p.add_argument("--state", type=str.upper, choices=sorted(areas))
-            p.add_argument("--kind", choices=sorted(set(src.RIMOM) | set(src.debris.KINDS.values()) |
+            p.add_argument("--kind", choices=sorted(set(src.RIMOM) | set(src.debris.KINDS.values()) | set(power.FUELS.values()) |
+                           {"state_landfill", "dumping_ground", "handling", "combustion", "recycling", "conversion"} |
                            {"landfill", "industrial_landfill", "digester", "organics_service", "gas_energy", "unclassified"}))
         if command == "search":
             p.add_argument("--county", help="mapped Census county GEOID (5 digits)")
-            p.add_argument("--source", choices=["ddrt", "hh", "tt", "lmop", "efom", "rimom"])
+            p.add_argument("--source", choices=["ddrt", "hh", "tt", "lmop", "efom", "rimom", "eia", "ma", "magis", "mrf"])
             p.add_argument("--flagged", action="store_true")
+            p.add_argument("--status", choices=["Active", "Inactive", "Closed"], help="MassDEP master status")
+            p.add_argument("--waste-category", choices=["MSW", "ASH", "SLUDGE", "C&D WASTE", "WOODWASTE", "TIRES"],
+                           help="MassDEP reported waste class, no waste acceptance determination")
             p.add_argument("--query", default="")
             p.add_argument("--near", type=near)
             p.add_argument("--offset", type=int, default=0)

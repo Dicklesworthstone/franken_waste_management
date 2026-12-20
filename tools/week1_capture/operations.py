@@ -50,10 +50,14 @@ def sheet(content, number):
                 fields = {}
                 for c in row.findall(NS+"c"):
                     col = c.attrib["r"].rstrip("0123456789")
-                    require(col not in fields, "duplicate cell")
+                    require(col.isascii() and col.isalpha() and col.isupper() and col + str(n) == c.attrib["r"]
+                            and col not in fields, "duplicate or misplaced cell")
                     value = c.findtext(NS+"is/"+NS+"t" if c.get("t") == "inlineStr" else NS+"v")
                     if value is not None:
-                        fields[col] = strings[int(value)] if c.get("t") == "s" else value
+                        if c.get("t") == "s":
+                            require(value.isdigit() and int(value) < len(strings), "invalid shared string")
+                            value = strings[int(value)]
+                        fields[col] = value
                 row.clear()
                 if fields:
                     yield n, fields

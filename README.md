@@ -8,7 +8,9 @@ data, and let agents operate the company in a gym. The runtime uses
 
 The [offline US Waste Atlas](#explore-the-us-waste-atlas) maps six EPA datasets,
 shows landfill filings year by year and lists counties where the sources leave gaps.
-It runs from local archives with Python and a browser.
+[Add EIA and Massachusetts records](#inspect-fuel-use-and-state-facility-records)
+to compare waste fuel consumption, inspect disposal polygons and trace reported
+recycling destinations. The maps run from local archives with Python and a browser.
 
 > **M0 is in progress.** The [December reality check](planning/reviews/REALITY_CHECK_2026-12-18.md) covers the
 > executable examples, failed checks and missing evidence. The ticket trace is a fixture. The commercial season,
@@ -715,6 +717,72 @@ The inventory cannot certify a count of distinct physical assets, current
 control, permit status, accepted materials, utilization or actual hauling
 routes. The [identity check](#check-the-national-identity-match) still requires
 1,120 unique HH–LMOP links. The observed 1,119 remain below that threshold.
+
+#### Inspect fuel use and state facility records
+
+The December 20 release adds 545 plant codes to the national view, bringing it to
+33,780 US records. A separate Massachusetts map uses the same Census outlines.
+It keeps state records local and separate from the federal inventory.
+
+Run from the repository root after [building the base inventory](#build-from-retained-releases).
+Keep `work`, `tool`, `index` and `pin` from that example. Each `--fetch` needs
+the network and a fresh directory. The [capture tool](tools/week1_capture/operations.py)
+checks the exact workbook and GIS releases before interpreting them. A changed
+release needs a new review. For an offline rebuild reuse the capture directories
+and receipts, skip the two fetches and choose fresh output paths.
+
+```bash
+for scope in eia massdep; do
+  python3 -I -B tools/week1_capture/operations.py "$scope" --fetch "$work/$scope" | tee "$work/$scope.pin"
+  python3 -I -B "$tool" extend --source "$scope" --index "$index" --pin "$pin" \
+    --capture "$work/$scope" --receipt "$(jq -er .pin "$work/$scope.pin")" \
+    --as-of "$(jq -er .known_from "$work/$scope.pin")" --out "$work/$scope.json" | tee "$work/$scope.receipt"
+  python3 -I -B "$tool" atlas --index "$work/$scope.json" --pin "$(jq -er .pin "$work/$scope.receipt")" \
+    --as-of "$(jq -er .known_from "$work/$scope.receipt")" --out "$work/$scope.html"
+done
+uspin=$(jq -er .pin "$work/eia.receipt")
+mapin=$(jq -er .pin "$work/massdep.receipt")
+us=(--index "$work/eia.json" --pin "$uspin" --as-of "$(jq -er .known_from "$work/eia.receipt")")
+ma=(--index "$work/massdep.json" --pin "$mapin" --as-of "$(jq -er .known_from "$work/massdep.receipt")")
+python3 -I -B "$tool" summary "${us[@]}" | jq .power_trends.MSW
+python3 -I -B "$tool" show eia:50290 "${us[@]}" --energy-year 2025
+python3 -I -B "$tool" search "${ma[@]}" --kind landfill --status Active --waste-category MSW
+python3 -I -B "$tool" show ma:172356 "${ma[@]}"
+python3 -I -B tests/e2e/bd-140/operations.py --federal "$work/eia.json" --federal-pin "$uspin" \
+  --state "$work/massdep.json" --state-pin "$mapin"
+```
+
+In **eia.html**, choose **Energy** and a year. [EIA-923](https://www.eia.gov/electricity/data/eia923/)
+supplies monthly fuel and net generation. [EIA-860](https://www.eia.gov/electricity/data/eia860/)
+locates a plant only when the same year and plant code match. The 1,546 plant-years
+contain 1,854 selected fuel rows. Another 47 state-level rows remain separate.
+Some figures may be allocated across months. Missing values, zero consumption
+and negative net generation have distinct meanings. Other biomass gas provides
+context because its fuel code alone cannot establish a waste feedstock.
+
+**Fuel changes** compares 2023 with 2025. Identified plants reported 1,508,400
+fewer short tons of municipal waste fuel across the two components combined.
+Of that difference, 859,638 tons came from 58 codes reporting at both endpoints.
+Three codes with no 2025 municipal fuel row accounted for the remaining 648,762
+tons in 2023. Select one to inspect its earlier filing. A missing row cannot
+establish a closure. Fuel consumption also differs from gate receipts.
+
+In **massdep.html**, select **Register totals** to inspect every county. The
+[MassDEP master list and recycling reports](https://www.mass.gov/lists/massachusetts-landfills-transfer-stations-compost-sites-recycling-facilities)
+cover 1,410 August 2026 accounts and nine separate 2025 material recovery reports.
+The 666 landfill accounts include 16 marked active, split across eight municipal
+solid waste, seven ash and one sludge account. The recorded maximum and open days
+do not establish actual throughput. **Recycling flows** retains each reported
+quantity across all listed destinations together. It assigns no tons to a
+specific route or recipient.
+
+[MassGIS](https://www.mass.gov/info-details/massgis-data-massdep-solid-waste-diversion-and-disposal)
+adds 298 accounts outside the master and 672 historical disposal polygons linked
+to 661 accounts. Five accounts have multiple mapped locations. The county totals
+use only single-location accounts. Thirty polygons match the 29.9-acre fallback
+used for some buffered points. Check the original map and date before interpreting
+any boundary. Six accounts marked inactive in the June 2024 table appear as
+closed in the newer register. Both statuses remain visible.
 
 ### Search a pinned federal index
 
