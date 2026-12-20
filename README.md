@@ -455,7 +455,37 @@ stage before returning results. The archives remain required. This checks only t
 used for the lookup. Use `stage.py --check` for the entire store.
 
 Run `bash tests/e2e/bd-001/national.sh` to replay the lookup. Set `FWASTE_T1_STAGE` to
-the standalone stage directory to include the full staged registry comparison.
+the standalone stage directory to include every history and the full registry comparison.
+
+#### Trace a balance to the original rows
+
+Add `--history` to any national selection. For example, reporter 1002655 lists two
+methods for 1968. Both report 316,700.0102 metric tons. Only one copy contributes to
+that year's total. Across its 56 years the filing contains 36 repeated rows.
+
+```bash
+python3 -I -B tools/decision_checks/check.py national --facility-id 1002655 --history |
+  jq '.result.sites["1002655"].disposal | {repeat_rows, cumulative_t, remainder_t,
+      first_year: .history.years[0], first_above_2023_capacity: .history.first_above_2023_capacity}'
+```
+
+The running total first exceeds the **fixed 2023 design capacity** in 2000. That
+comparison flags a discrepancy. It does not establish what capacity was permitted
+in 2000 or when the site filled. A gap, conflicting year or incomplete annual series
+withholds all running totals and the crossing year. Missing years have no rows and a
+null total. A reported zero keeps its rows. Check `history.empty_tables` for the
+source's explicit empty records.
+
+`page` counts from one in the reporter's `pages` list. `row` counts from one in the
+original JSON array, including other years and reporters. The same numbering applies
+to `history.capacity_source`. Reopen the first 1968 page and verify it against the
+standalone T1 stage with the existing payload reader.
+
+```bash
+python3 -I -B tools/decision_checks/check.py national --facility-id 1002655 --history |
+  jq -ce '.result.sites["1002655"] | .disposal.history.years[0].rows[0] as $r | .pages[$r.page - 1]' |
+  python3 -I -B tools/week1_capture/payload.py --compare-stage "$store"
+```
 
 #### Find nearby reports
 

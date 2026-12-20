@@ -22,9 +22,36 @@ def tons(value):
     return ("-" if value < 0 else "") + f"{whole}.{part:018d}".rstrip("0").rstrip(".")
 
 
+def history(sources, years, amounts, capacity):
+    """Explain each year's contribution against the fixed RY2023 design capacity."""
+    if sources["years"].keys() != years.keys():
+        raise ValueError("unmatched source year")
+    complete = amounts["cumulative_t"] is not None
+    cumulative, first_above = Fraction(0), None
+    entries = []
+    for year in sorted(years.keys() | set(amounts["missing_years"])):
+        values = years.get(year, ())
+        rows = sources["years"].get(year, [])
+        if sorted(values) != sorted(Fraction(ghgrp.decimal(row["reported_t"])) for row in rows):
+            raise ValueError("disposal citations disagree with the reported totals")
+        value = values[0] if len(set(values)) == 1 else None
+        if complete:
+            if value is None:
+                raise ValueError("unresolved year in a cumulative total")
+            cumulative += value
+            if first_above is None and cumulative > capacity:
+                first_above = year
+        entries.append(dict(year=year, rows=rows, total_t=tons(value) if value is not None else None,
+                            cumulative_t=tons(cumulative) if complete else None))
+    if complete and tons(cumulative) != amounts["cumulative_t"]:
+        raise ValueError("history disagrees with cumulative disposal")
+    return dict(sources, years=entries, first_above_2023_capacity=first_above)
+
+
 def disposal(key, site):
     """Balance only the contiguous submitted years, with no state-date extrapolation."""
     years = disposal_years(key, site)
+    capacity = Fraction(ghgrp.decimal(site["capacity_t"]))
     first = min(years, default=None)
     last_annual = max((r["year"] for r in site["annual"]), default=None)
     missing = sorted(set(range(first or 2023, 2024)) - years.keys())
@@ -45,9 +72,11 @@ def disposal(key, site):
         result["status"] = "conflicting_totals"
     else:
         used = sum(values[0] for values in years.values())
-        balance = Fraction(ghgrp.decimal(site["capacity_t"])) - used
+        balance = capacity - used
         result.update(cumulative_t=tons(used), remainder_t=tons(balance),
                       status="negative_remainder" if balance < 0 else "nonnegative_remainder")
+    if "quantity_sources" in site:
+        result["history"] = history(site["quantity_sources"], years, result, capacity)
     return result
 
 
@@ -209,12 +238,13 @@ def state_comparison(sites, result, swis, as_of, threshold):
     return pilot
 
 
-def challenge(hh_path, lmop_path, *, stage=None, echo=None, as_of=None, state_check=None, **selection):
+def challenge(hh_path, lmop_path, *, stage=None, echo=None, as_of=None, state_check=None,
+              history=False, **selection):
     try:
         if echo is not None and as_of is not None and as_of < frs.CAPTURED:
             raise ghgrp.Refusal(253, 5, "ECHO registry evidence was not yet available",
                                 f"Omit the registry check or select a cut at or after {frs.CAPTURED}.")
-        sites, hh_cut = ghgrp.read_release(hh_path, include_parents=True, stage=stage)
+        sites, hh_cut = ghgrp.read_release(hh_path, include_parents=True, stage=stage, history=history)
         landfills, lmop_cut = lmop.read_landfills(lmop_path, stage=stage, catalogue=True)
         result = investigate(sites, landfills, hh_cut, lmop_cut, as_of=as_of, **selection)
         if echo is not None:

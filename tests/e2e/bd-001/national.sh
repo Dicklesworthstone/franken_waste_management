@@ -23,6 +23,10 @@ lookup=(python3 -I -B tools/decision_checks/check.py national)
 all=026f77395c7c0f442b05cf85e7e0a68775b90a95bd3822b1ecc1a34a0edf4480
 both=d753f3fdcf3b720d4a10719599b46934f37a0206808451794529d4cf2077510a
 step catalogue 0 "" "${lookup[@]}" --all-sites --expected-sha256 "$all"
+# A negative remainder with 36 repeats, a gap, an empty annual table and a filing that stops early.
+step history 0 "" "${lookup[@]}" --history --facility-id 1002655 --facility-id 1010693 \
+    --facility-id 1000370 --facility-id 1000425 \
+    --expected-sha256 4569b73c5f709bd42fd7fadaabb324593f11208aa37b22e1a6aa3fa3f85ddd02
 step alias 0 "" "${lookup[@]}" --name "GROWS North" --state PA --expected-sha256 "$both"
 step other-candidate 0 "" "${lookup[@]}" --lmop-id 21203 --expected-sha256 "$both"
 # Fairless is the sole point inside the radius. Both LMOP candidates stay on the linked filing.
@@ -37,6 +41,8 @@ step point 3 230 "${lookup[@]}" --facility-id 1000191 --point
 step wrong-digest 8 530 "${lookup[@]}" --lmop-id 2295 --expected-sha256 "$both"
 if [[ -n "${FWASTE_T1_STAGE:-}" ]]; then
     # Keep local stage paths out of the command recorded by the harness.
+    step staged-history 0 "" bash -c "exec \"\$@\" --stage \"\$FWASTE_T1_STAGE\"" _ "${lookup[@]}" \
+        --all-sites --history --expected-sha256 861ee93f5c849db7e6c3bea8503f9a1f2ecfacf2fc1f464f928127fd56eb3c39
     step staged-registry 0 "" bash -c "exec \"\$@\" --stage \"\$FWASTE_T1_STAGE\"" _ "${lookup[@]}" \
         --all-sites --check-frs --expected-sha256 3f79fa5f33d60a13cad1183b87c202850f8d79a4df29fd1da885472b9055fa5b
 fi

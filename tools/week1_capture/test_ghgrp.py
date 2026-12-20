@@ -14,6 +14,20 @@ import warcread
 
 
 class Extraction(unittest.TestCase):
+    def test_cite_original_rows_after_filtering_and_sorting(self):
+        pages = [dict(url=u) for u in ["annual", "dimension", "historic", "info"]]
+        records = [("info", 940, ghgrp.INFO, None), ("historic", 53, ghgrp.HIST, None),
+                   ("annual", 10000, ghgrp.ANNUAL, dict(table="annual", method="A", tons="1", year=2023)),
+                   ("annual", 1, ghgrp.ANNUAL, dict(table="annual", method="B", tons="1.00", year=2023))]
+        expected = dict(capacity_source=dict(page=4, row=940), empty_tables=[
+            dict(page=3, row=53, table="historic")], years={2023: [
+                dict(page=1, row=1, table="annual", reported_t="1.00", method="B"),
+                dict(page=1, row=10000, table="annual", reported_t="1", method="A")]})
+        for order in (records, records[::-1]):
+            self.assertEqual(ghgrp.quantity_sources(pages, order), expected)
+        with self.assertRaisesRegex(ValueError, "capacity citation"):
+            ghgrp.quantity_sources(pages, records[1:])
+
     def test_pin_belongs_to_committed_capture(self):
         manifest = ghgrp.ROOT / "evidence/bootstrap/BD-000/WARC.sha256"
         self.assertIn(f"{ghgrp.DIGEST}  {ghgrp.WARC.relative_to(ghgrp.ROOT)}",

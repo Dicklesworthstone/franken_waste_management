@@ -19,6 +19,44 @@ class Disposal(unittest.TestCase):
     def calculate(self, annual, historic=(), cap="10"):
         return national.disposal("1000001", dict(annual=annual, historic=historic, capacity_t=cap))
 
+    def test_history_counts_once_at_equality_and_preserves_every_method(self):
+        earlier = row(2022, "1.000", "historic")
+        annual = [row(2022, "1", method="volume"), row(2023, ".000000000000000001")]
+        sources = national.ghgrp.quantity_sources([dict(url="a"), dict(url="b"), dict(url="c")], [
+            ("a", 5, national.ghgrp.INFO, None), ("b", 94, national.ghgrp.HIST, earlier),
+            ("c", 88, national.ghgrp.ANNUAL, annual[0]), ("c", 31, national.ghgrp.ANNUAL, annual[1])])
+        site = dict(annual=annual, historic=[earlier], capacity_t="1", quantity_sources=sources)
+        amount = national.disposal("1000001", site)
+        detail = amount.pop("history")
+        self.assertEqual(amount, self.calculate(annual, [earlier], "1"))
+        self.assertEqual(detail["first_above_2023_capacity"], 2023)
+        first, last = detail["years"]
+        self.assertEqual(first["total_t"], "1")
+        self.assertEqual([(r["method"], r["page"], r["row"]) for r in first["rows"]],
+                         [("weighed", 2, 94), ("volume", 3, 88)])
+        self.assertEqual(last["cumulative_t"], "1.000000000000000001")
+        self.assertEqual(last["cumulative_t"], amount["cumulative_t"])
+        sources["years"][2022][0]["reported_t"] = "2"
+        with self.assertRaisesRegex(ValueError, "citations disagree"):
+            national.disposal("1000001", site)
+        del sources["years"][2022]
+        with self.assertRaisesRegex(ValueError, "unmatched source year"):
+            national.disposal("1000001", site)
+
+    def test_history_cannot_supply_a_missing_or_conflicting_year(self):
+        annual = [row(2020, "2"), row(2022, "3"), row(2022, "1"), row(2023, "0")]
+        records = [("a", 1, national.ghgrp.INFO, None)]
+        records.extend(("b", n, national.ghgrp.ANNUAL, item) for n, item in enumerate(annual, 1))
+        sources = national.ghgrp.quantity_sources([dict(url="a"), dict(url="b")], records)
+        amount = national.disposal("1000001", dict(annual=annual, historic=[], capacity_t="1",
+                                                  quantity_sources=sources))
+        years = amount["history"]["years"]
+        self.assertEqual([y["total_t"] for y in years], ["2", None, None, "0"])
+        self.assertEqual([len(y["rows"]) for y in years], [1, 0, 2, 1])
+        self.assertEqual(amount["quarantine"], {"2022": ["1", "3"]})
+        self.assertIsNone(amount["history"]["first_above_2023_capacity"])
+        self.assertTrue(all(y["cumulative_t"] is None for y in years))
+
     def test_count_each_year_once_and_preserve_sub_microton_contradictions(self):
         annual = [row(2023, "9.000000000000000001"), row(2022, "1.00"), row(2022, "1", method="volume")]
         history = [row(2022, "1.0", "historic")]
@@ -225,6 +263,7 @@ class Command(unittest.TestCase):
                      ["national", "--threshold-st", "1"], ["national", "--as-of", "2023"],
                      ["national", "--all-sites", "--state", "TX"], ["national", "--swis-warc", "."],
                      ["national", "--compare-states"], ["site", "--state", "CA", "--compare-states"],
+                     ["national", "--history"], ["site", "--state", "TX", "--history"],
                      ["national", "--compare-states", "--state", "TX", "--swis-warc", "."],
                      ["national", "--compare-states", "--all-sites", "--threshold-st", "-1"],
                      ["national", "--lmop-id", "1e9"], ["site", "--lmop-id", "1234"],

@@ -76,12 +76,35 @@ def disposal(table, row):
                 method=row[method], table=tag, reporting_vintage=2023, t3_isolated=False)
 
 
-def compile_sites(source_pages, *, include_parents=False):
+def quantity_sources(pages, records):
+    """Cite the original page and JSON array position, before vintage filtering or method sorting."""
+    numbers = {page["url"]: i for i, page in enumerate(pages, 1)}
+    years = defaultdict(list)
+    blanks = []
+    capacity = None
+    for url, ordinal, table, total in records:
+        ref = dict(page=numbers[url], row=ordinal)
+        if table == INFO:
+            capacity = ref
+        elif total is None:
+            blanks.append(dict(ref, table=FIELDS[table][0]))
+        else:
+            years[total["year"]].append(dict(ref, table=total["table"], method=total["method"],
+                                             reported_t=total["tons"]))
+    if capacity is None:
+        raise ValueError("missing capacity citation")
+    for rows in [blanks, *years.values()]:
+        rows.sort(key=lambda r: (r["page"], r["row"]))
+    return dict(capacity_source=capacity, empty_tables=blanks, years=dict(years))
+
+
+def compile_sites(source_pages, *, include_parents=False, history=False):
     """Preserve one total per *source row*. The union consumer decides how duplicates count."""
     info, locations = {}, {}
     totals = defaultdict(lambda: {"historic": [], "annual": []})
     blank = defaultdict(list)
     origins = defaultdict(dict)
+    sources = defaultdict(list)
     counts = Counter()
     for table, rows, page in source_pages:
         for ordinal, row in enumerate(rows, 1):
@@ -101,6 +124,7 @@ def compile_sites(source_pages, *, include_parents=False):
                                           parent_source=dict(page, row=ordinal))
                 continue
             counts[table] += 1
+            total = None
             if table == INFO:
                 if key in info or row["is_landfill_open"] not in ("Y", "N"):
                     raise ValueError(f"ambiguous landfill identity {key}")
@@ -111,6 +135,8 @@ def compile_sites(source_pages, *, include_parents=False):
                     blank[key].append(FIELDS[table][0])
                 else:
                     totals[key][total["table"]].append(total)
+            if history:
+                sources[key].append((page["url"], ordinal, table, total))
     if (counts != VINTAGE or not info.keys() <= locations.keys()
             or (totals.keys() | blank.keys()) != info.keys()):
         raise ValueError("incomplete 2023 inventory or unmatched disposal rows")
@@ -123,10 +149,13 @@ def compile_sites(source_pages, *, include_parents=False):
             rows.sort(key=lambda item: (item["year"], item["method"], item["tons"]))
         sites[key] = dict(info[key], **locations[key], **tables, empty_tables=sorted(blank[key]),
                           pages=[origins[key][url] for url in sorted(origins[key])])
+        if history:
+            # Keep citations out of the two FacilityYearTotal arrays consumed by fwaste-mirror.
+            sites[key]["quantity_sources"] = quantity_sources(sites[key]["pages"], sources[key])
     return sites
 
 
-def read_release(path=WARC, *, include_parents=False, stage=None):
+def read_release(path=WARC, *, include_parents=False, stage=None, history=False):
     """Include the last page needed to establish coverage, even if it contributes no 2023 rows."""
     dates = []
 
@@ -137,7 +166,7 @@ def read_release(path=WARC, *, include_parents=False, stage=None):
             dates.append(page["captured_at"])
             yield table, records, page
 
-    sites = compile_sites(source(), include_parents=include_parents)
+    sites = compile_sites(source(), include_parents=include_parents, history=history)
     return sites, max(dates)
 
 

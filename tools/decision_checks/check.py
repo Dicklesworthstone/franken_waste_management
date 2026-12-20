@@ -76,6 +76,8 @@ def main():
     selector.add_argument("--name", help="substring of the EPA facility name (national also searches LMOP)")
     selector.add_argument("--all-sites", action="store_true", help="include all national site details")
     parser.add_argument("--state", help="two-letter postal code (site supports TX and CA)")
+    parser.add_argument("--history", action="store_true",
+                        help="show each selected national reporter's annual totals and original source rows")
     parser.add_argument("--compare-states", action="store_true",
                         help="include local TX and CA evidence for selected national reporters")
     parser.add_argument("--threshold-st", help="test a historical remainder against this many whole short tons")
@@ -118,9 +120,9 @@ def main():
         parser.error("--stage, --lmop-warc, --lmop-id and --all-sites require national")
     if args.lmop_id is not None and not re.fullmatch("[0-9]+", args.lmop_id):
         parser.error("expected a numeric LMOP landfill ID")
-    if args.compare_states and (name != "national" or not any(
+    if (args.compare_states or args.history) and (name != "national" or not any(
             (args.all_sites, args.name, args.near, args.lmop_id, args.facility_id, args.state))):
-        parser.error("--compare-states requires national and a selection or --all-sites")
+        parser.error("--history and --compare-states require national and a selection or --all-sites")
     if name != "site" and not args.compare_states and args.threshold_st is not None:
         parser.error("--threshold-st requires site or national --compare-states")
     if name in ("site", "national"):
@@ -197,7 +199,8 @@ def main():
             result = national.challenge(args.warc or national.ghgrp.WARC, args.lmop_warc or national.lmop.WARC,
                                         ids=args.facility_id, name=args.name, state=args.state, as_of=args.as_of,
                                         stage=args.stage, all_sites=args.all_sites, echo=args.echo,
-                                        lmop_id=args.lmop_id, near=args.near, state_check=state_check)
+                                        lmop_id=args.lmop_id, near=args.near, state_check=state_check,
+                                        history=args.history)
         elif name == "site":
             result = site_card.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
                                          ids=args.facility_id, name=args.name, state=args.state,
