@@ -64,7 +64,8 @@ def snapshot(name, source, row, known, *, refresh_pin=None):
     return dict(id="snap:" + identity.hexdigest()[:24], source=source, url=row["url"],
                 retrieval_time=row["date"], http_status=row["status"], headers=row["headers"],
                 payload_sha256=row["sha256"], cas_digest="sha256:" + payload.cas_hex(row["body"]),
-                byte_len=row["bytes"], tier="T1", rights_ref=f"{reference}#{source}",
+                byte_len=row["bytes"], tier="T3" if source == "ca.swis" else "T1",
+                rights_ref=f"{reference}#{source}",
                 parser_version=PARSER, valid_from=valid, known_from=known,
                 known_from_secs=int(datetime.strptime(known, "%Y-%m-%dT%H:%M:%SZ")
                                     .replace(tzinfo=timezone.utc).timestamp()),

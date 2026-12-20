@@ -23,6 +23,8 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-20 | BD-002 and BD-004 · [Later observations](README.md#capture-a-later-release-and-reopen-both-dates) | Collect GHGRP, LMOP, ECHO and isolated SWIS releases. Check complete responses, preserve the baseline, verify native reads across cutoffs and refuse unauthorized catalog export. |
+| Unreleased | 2026-12-20 | BD-040 · [Registry changes](tools/week1_capture/registry_changes.py) | Compare the original HH reporters across two ECHO releases and identify changes in the local TX and CA review queue. |
 | Unreleased | 2026-12-20 | BD-002 · [Repeat-vintage regression](tests/e2e/bd-002/run.sh) | Record measured steps for the bootstrap manifest and the synthetic revision test. Reject a successful Cargo exit that ran zero matching tests. |
 | Unreleased | 2026-12-20 | BD-040 · [Native identity replay](tests/e2e/gate-twin-02/native.py) | Reconcile every Grade A pair against the pinned program IDs. Test duplicate reporters, reversed input order and coincident candidates before applying the unchanged 1,120 target. |
 | Unreleased | 2026-12-20 | BD-001 · [Federal index inputs](README.md#search-a-pinned-federal-index) | Optionally require a native mirror read for every input page before writing a site index. Record the archive cutoff separately from the last page capture. |

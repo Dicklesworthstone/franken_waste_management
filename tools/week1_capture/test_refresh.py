@@ -46,6 +46,15 @@ class Refresh(RefreshCase):
                         [self.counts[0] | {"status": 503}, *self.counts[1:]]]:
             self.refused(256, 5, refresh.counts, self.item, records)
 
+    def test_long_inventory_never_splits_a_url_at_the_pipe_boundary(self):
+        item = refresh.family("ghgrp")
+        urls = list(refresh.pages(item, [120000] * len(item["tables"])))
+        self.assertGreater(len("\n".join(urls)), 16384)
+        self.assertIn("https://data.epa.gov/efservice/pub_dim_facility/ROWS/70000:79999/JSON", urls)
+        argv = refresh.wget_command(item["id"] + "-rows", urls)
+        self.assertNotIn("--input-file=-", argv)
+        self.assertEqual(argv[argv.index("--") + 1:], urls)
+
     def test_count_drift_is_not_a_new_size_or_permission_to_fetch(self):
         for body in (b"[]", b"<html>", b'[{"RENAMED":3}]',
                      b'[{"TOTALQUERYRESULTS":0,"TOTALQUERYRESULTS":3}]',
@@ -55,7 +64,7 @@ class Refresh(RefreshCase):
 
     def test_page_coverage_rejects_hidden_gaps_with_correct_totals(self):
         a, b, c = self.pages
-        for pages in ([b, a, c], [a, b, c | dict(body=b"")], [a, b, c | dict(status=503)],
+        for pages in ([b, a, c], [a, b], [a, b, c, c], [a, b, c | dict(body=b"")], [a, b, c | dict(status=503)],
                       [a, b | dict(body=b'[{"year":2023}]'), c], [a, b | dict(body=b"[]"), c],
                       [a, b | dict(body=b'[{"year":2023,"new":1}]'), c]):
             self.refused(256, 5, refresh.check_pages, self.item, self.values, pages)
@@ -90,7 +99,7 @@ def capture(*, stamp="20261202110500", status=200, omit=False):
     for i, url in enumerate(urls[:-1] if omit else urls):
         cdx.extend(f"{url} {stamp} {url} application/json {status} key{i} - - {len(warc)} "
                    f"{name}.warc.gz <urn:uuid:{i}>\n".encode())
-        body = canonical([dict(TOTALQUERYRESULTS=i)])
+        body = canonical([dict(TOTALQUERYRESULTS=1 + i % 18 if i < 18 else 1)])
         block = f"HTTP/1.1 {status} Test\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
         header = (f"WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: <{url}>\r\n"
                   f"WARC-Date: {date}\r\nWARC-Record-ID: <urn:uuid:{i}>\r\n"
@@ -128,7 +137,16 @@ class Observations(RefreshCase):
         self.assertEqual(hashlib.sha256((root / "observation.json").read_bytes()).hexdigest(), pin)
 
     def test_old_missing_and_failed_inputs_do_not_enter_the_mirror(self):
+        self.refused(253, 5, refresh.checked, Path(tempfile.mkdtemp(prefix="fwaste-absent-")),
+                     "counts", "0" * 64)
         for options, code, status in ((dict(stamp="20261201050100"), 254, 4),
                                       (dict(omit=True), 256, 5), (dict(status=503), 256, 5)):
             root, pin = capture(**options)
             self.refused(code, status, refresh.checked, root, "counts", pin)
+
+    def test_a_digest_does_not_make_a_bad_manifest_valid(self):
+        for raw in (b"{", b'{"scope":"counts","scope":"counts"}', b"NaN", b"[]"):
+            root = Path(tempfile.mkdtemp(prefix="fwaste-invalid-manifest-"))
+            with (root / "observation.json").open("xb") as stream:
+                stream.write(raw)
+            self.refused(254, 4, refresh.inputs, root, "counts", hashlib.sha256(raw).hexdigest())

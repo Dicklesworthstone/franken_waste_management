@@ -69,17 +69,25 @@ def counts(item, records):
             incomplete("missing or reordered Envirofacts count")
         try:
             rows = json.loads(record["body"], object_pairs_hook=distinct, parse_constant=invalid_number)
-        except ValueError:
+        except (ValueError, RecursionError):
             drift("invalid Envirofacts count JSON")
         if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
                 or set(rows[0]) != {"TOTALQUERYRESULTS"}):
             drift("unexpected Envirofacts count schema")
         value = rows[0]["TOTALQUERYRESULTS"]
-        if type(value) is not int or not 0 <= value <= 5_000_000:
+        if type(value) is not int or value < 0:
             drift("unexpected Envirofacts count value")
         values.append(value)
-    if sum(values[:len(item["tables"])]) > 2_500_000:
-        drift("Envirofacts inventory exceeds the reviewed acquisition size")
+    # Each CDX row contains the URL twice. Reject impossible requests before
+    # allocating a page list or invoking wget (the reader caps CDX at 128 KiB).
+    size = item["page_rows"]
+    lower_bound = sum(max(1, (n + size - 1) // size) * 2 * len(f'{item["base"]}/{table}/ROWS/0:0/JSON')
+                      for table, n in zip(item["tables"], values))
+    if lower_bound > 128 << 10:
+        drift("Envirofacts pages would exceed the CDX read limit")
+    for control, count in zip(item["plan_checks"], values[len(item["tables"]):], strict=True):
+        if count > values[item["tables"].index(control["table"])]:
+            drift("filtered count exceeds the complete table")
     return values
 
 
@@ -96,18 +104,23 @@ def sha(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def fetch(root, name, urls):
+def wget_command(name, urls):
     command = ["wget", "--no-config", "--no-hsts", "--no-cookies", "--max-redirect=0",
-               "--input-file=-", "--output-document=/dev/null", "--compression=none",
+               "--output-document=/dev/null", "--compression=none",
                "--warc-file=" + name, "--warc-cdx", "--warc-header=fwaste-bead: BD-002",
                "--user-agent=fwaste-refresh/1 (+https://github.com/Dicklesworthstone/franken_waste_management)",
                "--tries=2", "--waitretry=10", "--timeout=150", "--no-verbose",
                "--output-file=" + name + ".log"]
     if name.endswith("-rows"):
         command.append("--wait=1")
+    # Wget can split a long input pipe mid-URL. Each bounded inventory URL
+    # travels as one separate argument, never as shell text or a pipe fragment.
+    return [*command, "--", *urls]
+
+
+def fetch(root, name, urls):
     try:
-        result = subprocess.run(command, cwd=root, input=("\n".join(urls) + "\n").encode(),
-                                timeout=5400, check=False)
+        result = subprocess.run(wget_command(name, urls), cwd=root, timeout=5400, check=False)
     except subprocess.TimeoutExpired:
         result = None
     if result is None or result.returncode:
@@ -151,13 +164,23 @@ def finish(root, scope, names):
 
 
 def inputs(root, scope, pin):
+    parts = {"counts": ["counts"], "ghgrp": ["counts", "rows"]}.get(scope, ["fetch"])
+    return pinned_files(root, scope, pin, [SOURCES[scope] + "-" + part for part in parts])
+
+
+def pinned_files(root, scope, pin, names):
     # The pin comes from the caller. Only derive paths from the compiled inventory.
     if root.is_symlink() or (root / "observation.json").is_symlink():
         incomplete("linked observation manifest")
+    if not (root / "observation.json").is_file():
+        raise payload.Refusal(253, 5, "missing observation manifest", "Select a complete private capture.")
     raw = payload.verified(root / "observation.json", pin, 8192)
-    data = json.loads(raw)
-    parts = {"counts": ["counts"], "ghgrp": ["counts", "rows"]}.get(scope, ["fetch"])
-    names = [SOURCES[scope] + "-" + part for part in parts]
+    try:
+        data = json.loads(raw, object_pairs_hook=distinct, parse_constant=invalid_number)
+    except (ValueError, RecursionError):
+        drift("invalid observation manifest JSON")
+    if isinstance(data, dict) and data.get("scope") == "swis-isolated" and scope in SOURCES:
+        raise payload.Refusal(252, 7, "isolated SWIS input in a T1 lane", "Use swis-isolated in a fresh store.")
     files = data.get("files") if isinstance(data, dict) else None
     received = data.get("received_at") if isinstance(data, dict) else None
     if (not isinstance(files, dict) or admission.canonical(dict(format="fwaste-refresh-v1",
@@ -165,9 +188,11 @@ def inputs(root, scope, pin):
             or set(files) != {name + ext for name in names for ext in (".warc.gz", ".cdx")}
             or any(not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v) for v in files.values())):
         drift("capture manifest differs from the requested inventory")
-    if (not isinstance(received, str)
-            or datetime.strptime(received, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != received
-            or received > datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")):
+    try:
+        instant = datetime.strptime(received, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        drift("invalid receipt time")
+    if instant.isoformat() + "Z" != received or received > datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"):
         drift("invalid receipt time")
     for leaf in files:
         if (root / leaf).is_symlink() or not (root / leaf).is_file():
@@ -202,7 +227,11 @@ def check_pages(item, values, records):
     seen = set()
     previous = None
     requested = pages(item, values)
-    for (url, (table, count)), record in zip(requested.items(), records, strict=True):
+    records = iter(records)
+    for url, (table, count) in requested.items():
+        record = next(records, None)
+        if record is None:
+            incomplete(f"{table} missing page")
         if url != record["url"] or record["status"] != 200 or not record["body"]:
             incomplete(f"{table} missing, reordered or failed page")
         if previous != table:
@@ -229,6 +258,8 @@ def check_pages(item, values, records):
         if not seen.isdisjoint(page):
             incomplete(f"{table} overlapping pages")
         seen.update(page)
+    if next(records, None) is not None:
+        incomplete("unexpected extra page")
     if list(totals.values()) != values[len(item["tables"]):]:
         incomplete("filtered counts disagree with the row pages")
     return totals

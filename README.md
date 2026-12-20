@@ -444,6 +444,61 @@ the Rust tests when `FWASTE_BD001_WORK` names a new directory. The separate
 `tests/e2e/bd-002/run.sh` checks the bootstrap manifest and a synthetic revision
 test. It provides no evidence of a weekly collection.
 
+### Capture a later release and reopen both dates
+
+The [BD-002 operator replay](tests/e2e/bd-002/refresh.py) uses a new private
+directory for each capture and each store. The only network option is
+`--fetch NEW_DIR`. Run from the repository root with GNU Wget and
+`fwaste-mirror` on `PATH`, or pass `--binary PATH` for the mirror. The
+original BD-000 archives and CDX indexes must be available locally.
+
+For a small online check, fetch the 18 Envirofacts table counts and three filtered
+counts. Keep the capture, pin and log together in private storage.
+
+```bash
+set -euo pipefail
+umask 077
+run=$(mktemp -d data/refresh.XXXXXXXX)
+python3 -I -B tests/e2e/bd-002/refresh.py counts "$run/live" --fetch "$run/input" |
+  tee "$run/steps.jsonl"
+pin=$(jq -er '.observations[-1].capture_sha256' "$run/live/receipt.json")
+python3 -I -B tests/e2e/bd-002/refresh.py counts "$run/offline" --observation "$run/input" "$pin"
+```
+
+The second invocation works offline. To add another observation, pass the old
+`--observation DIR SHA256` pairs in time order and one new `--fetch NEW_DIR`.
+Use a fresh work path each time. Each run builds a separate store from the
+original baseline plus those observations. It refuses overlapping or reversed
+dates. The single-source command can be called by a weekly job. It installs no
+schedule. Retain each successful receipt and both the WARC and CDX files.
+
+| Scope | Inputs and checks |
+|---|---|
+| `counts` | Counts only. This cannot establish row coverage. |
+| `ghgrp` | HH, TT and facility dimension. Derive the exact page list from this capture. Check lengths, overlapping pages, explicit empty pages and three independent RY2023 counts. |
+| `lmop` | Four landing pages, seven workbooks and the historical ZIP. Check the download containers before admission. |
+| `echo` | Landing page and six bulk ZIP files. Allow several GiB for the two dates and the store. |
+| `swis-isolated` | CalRecycle SWIS public facility registry, T3. Use separate local storage. Check five UTF-16LE exports against the original schemas and compare disposal activities by SWIS number and activity. |
+
+The federal stage refuses SWIS. The SWIS run verifies private archive copies
+before native import and checks the returned digests and every snapshot field.
+The receipt reports aggregate differences, including changes in remaining
+capacity, measurement date, maximum permit capacity, units and activity status.
+A change is a reason to inspect the source. It does not establish permit approval.
+
+Each later observation becomes available together at `known_from`, the UTC
+second the completed downloads were hashed. The individual WARC times remain
+visible. Keep each archive within a single UTC day. The replay imports it twice,
+checks the prior view one second before each new cutoff, and reads both versions
+after the last import. Compare the `prefix_digest` values in `receipt.json` across
+runs. `body_changes` measures HTTP payload differences by URL. A changed ZIP may
+contain unchanged records. No replay authorizes export or changes the pinned
+federal site index.
+
+On failure, keep the download directory and private Wget logs for inspection.
+Use a new directory for the next attempt. An incomplete download cannot stand
+in for zero facilities. Treat a store without a completed receipt as unfinished.
+
 ### Read a cited page from an admitted mirror
 
 For the full T1 stage above, an authorized operator can import just the 220 GHGRP row
@@ -903,7 +958,7 @@ python3 -I -B tools/decision_checks/check.py site --check-frs \
 bash tests/e2e/bd-001/source.sh
 ```
 
-Each 2023 reporter has one E-GGRT program link in the December ECHO download. Its FRS ID
+Each 2023 reporter has one E-GGRT program link in the December 1 ECHO download. Its FRS ID
 agrees with the filing for 902 reporters and differs for 213. Ten filings lack an ID.
 Six ECHO IDs each link to multiple reporters. The card keeps those reporters visible even
 when you select one site. Record numbers count CSV records from one, including the header.
@@ -918,8 +973,27 @@ only with the ECHO ID. Across Texas, the retained P02 extract supports permit li
 the extract has no program rows for that key. An empty object means it has rows but no
 matching permit. ECHO itself supplies no Texas permit crosswalk.
 
-This comparison requires a cut at or after `2026-12-01T05:48:39Z`. It preserves the
-original grades, balances and thresholds. It grants no export rights.
+This baseline comparison requires a cut at or after `2026-12-01T05:48:39Z`.
+It preserves the original grades, balances and thresholds. It grants no export rights.
+
+To compare the same 1,125 reporters to a [later ECHO capture](#capture-a-later-release-and-reopen-both-dates),
+set `echo_work` to the ECHO replay directory and `echo_input` to the directory
+containing its later WARC. Use the pin and cutoff from the replay receipt. The optional
+`--state-review` uses the retained Texas and restricted California sources
+locally. It lists which reporters now need another lookup, with no state rows
+or contact details in the result.
+
+```bash
+pin=$(jq -er '.observations[-1].capture_sha256' "$echo_work/receipt.json")
+cut=$(jq -er '.observations[-1].known_from' "$echo_work/receipt.json")
+python3 -I -B tools/week1_capture/registry_changes.py "$echo_input" --pin "$pin" \
+  --as-known-at "$cut" --state-review |
+  jq '{before, after, transitions, changed: (.changed_ids | length), local_review}'
+```
+
+An ID can change even when neither ID agrees with the filing. The report
+compares the two IDs directly and keeps record numbers as citations. An E-GGRT
+link is a candidate match and cannot resolve the ambiguous LMOP link by itself.
 
 ### Find the source records behind the contradiction queue
 

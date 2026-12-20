@@ -1,4 +1,4 @@
-"""Load pinned federal observations into a fresh native store. No network calls."""
+"""Rebuild one source from local observations, optionally fetching a new one."""
 import argparse
 from datetime import datetime, timedelta
 import os
@@ -14,19 +14,32 @@ from mirror_steps import import_args, run_step
 import payload
 import refresh
 import stage
+import swis_refresh
 
 
-def replay(scope, work, observations, binary):
+def replay(scope, work, observations, binary, fetch=None):
+    isolated = scope == swis_refresh.SCOPE
+    source = swis_refresh.SOURCE if isolated else refresh.SOURCES[scope]
     run = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
     require(run.strip(), "missing run id")
     if work.exists() or work.is_symlink():
         raise FileExistsError(work)
-    releases = refresh.series(scope, observations)
+    if fetch is not None:
+        if fetch.exists() or fetch.is_symlink() or fetch.resolve() == work.resolve():
+            raise FileExistsError(fetch)
+        tool = swis_refresh if isolated else refresh
+        acquired = run_step(run, "capture-" + scope,
+                            [sys.executable, "-I", "-B", tool.__file__, scope, fetch, "--fetch"],
+                            mirror=False, bead="BD-002", timeout=10900)
+        require(acquired["scope"] == scope and acquired["export_authorized"] is False,
+                "unexpected acquisition response")
+        observations = [*observations, (fetch, acquired["capture_sha256"])]
+    releases = swis_refresh.series(observations) if isolated else refresh.series(scope, observations)
     work.mkdir(mode=0o700)
     store = work / "store"
     archives = {f"{i}/{name}": inputs for i, (paths, _, _) in enumerate(releases)
                 for name, inputs in paths.items()}
-    inventory = stage.materialize(store, archives)
+    inventory = None if isolated else stage.materialize(store, archives)
 
     def call(step, *args, **options):
         return run_step(run, step, [binary, *args, "--store", store], bead="BD-002", **options)
@@ -45,13 +58,23 @@ def replay(scope, work, observations, binary):
             label = f"{i}-{name}"
             first = rows[0]
             path, digest, _, _ = paths[name]
-            staged = inventory["archives"][f"{i}/{name}"]
-            require(staged["responses"] == len(rows) and staged["bytes"] == sum(r["byte_len"] for r in rows),
-                    f"{label} incomplete stage")
+            size = sum(r["byte_len"] for r in rows)
+            staged = None
+            if isolated:
+                require(all(r["source"] == source and r["tier"] == "T3" for r in rows),
+                        "unexpected source in isolated store")
+                raw = payload.verified(path, digest, 16 << 20)
+                path = work / str(i) / path.name
+                path.parent.mkdir(mode=0o700)
+                with path.open("xb") as copy:
+                    copy.write(raw)
+            else:
+                staged = inventory["archives"][f"{i}/{name}"]
+                require(staged["responses"] == len(rows) and staged["bytes"] == size, f"{label} incomplete stage")
             expected.extend(rows)
             args = import_args(first, path, digest, len(rows))
             report = dict(source=first["source"], warc_path=str(path), warc_sha256=digest,
-                          snapshots_imported=len(rows), total_bytes=staged["bytes"],
+                          snapshots_imported=len(rows), total_bytes=size,
                           snapshot_ids=[r["id"] for r in rows])
             wanted = dict(imported_count=len(rows), report=report, prefix_digest=admission.prefix(expected))
             for mode in ("import", "repeat"):
@@ -84,8 +107,12 @@ def replay(scope, work, observations, binary):
     denied = work / "catalog"
     call("no-grant", "export-catalog", "--as-known-at", latest, "--out", denied, expected=7, refusal=250)
     require(not denied.exists(), "unauthorized catalog written")
-    receipt = dict(run_id=run, source=refresh.SOURCES[scope], scope=scope, observations=checks,
-                   objects=inventory["objects"], object_bytes=inventory["object_bytes"],
+    objects = {row["cas_digest"]: row["byte_len"] for row in expected}
+    if inventory:
+        require(len(objects) == inventory["objects"] and sum(objects.values()) == inventory["object_bytes"],
+                "stage and admitted CAS membership disagree")
+    receipt = dict(run_id=run, source=source, scope=scope, observations=checks,
+                   objects=len(objects), object_bytes=sum(objects.values()),
                    export_authorized=False, source_only=True)
     with (work / "receipt.json").open("xb") as stream:
         stream.write(canonical(receipt) + b"\n")
@@ -95,18 +122,23 @@ def replay(scope, work, observations, binary):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scope", choices=refresh.SOURCES)
+    parser.add_argument("scope", choices=[*refresh.SOURCES, swis_refresh.SCOPE])
     parser.add_argument("work", type=Path, help="new private directory")
-    parser.add_argument("--observation", nargs=2, metavar=("DIR", "SHA256"), action="append", required=True)
+    parser.add_argument("--observation", nargs=2, metavar=("DIR", "SHA256"), action="append", default=[])
+    parser.add_argument("--fetch", type=Path, metavar="NEW_DIR", help="also acquire a new observation over HTTPS")
     parser.add_argument("--binary", default="fwaste-mirror")
     options = parser.parse_args()
     try:
-        replay(options.scope, options.work, [(Path(d), pin) for d, pin in options.observation], options.binary)
+        if not options.observation and options.fetch is None:
+            parser.error("supply --observation or --fetch")
+        replay(options.scope, options.work, [(Path(d), pin) for d, pin in options.observation], options.binary,
+               options.fetch)
     except payload.Refusal as exc:
         print(f"FWASTE-REF-{exc.code} {exc}. {exc.remedy}", file=sys.stderr)
         sys.exit(exc.status)
     except FileExistsError:
-        sys.exit("Use a new work directory.")
+        print("Use separate new directories for the work and the optional fetch.", file=sys.stderr)
+        sys.exit(2)
     except (ValueError, KeyError, OSError, TypeError, IndexError, ArithmeticError, AttributeError) as exc:
         print(f"FWASTE-REF-531 {exc}. Verify the capture and use a fresh store.", file=sys.stderr)
         sys.exit(8)

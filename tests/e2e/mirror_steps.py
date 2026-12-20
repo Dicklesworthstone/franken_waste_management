@@ -10,10 +10,10 @@ import harness
 
 
 def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None, cause=None,
-             mirror=True, inventory=None):
+             mirror=True, inventory=None, timeout=900):
     argv = list(map(str, command))
     start = time.monotonic()
-    code, out, _, expired = harness.run(argv, 900)
+    code, out, _, expired = harness.run(argv, timeout)
     elapsed = int((time.monotonic() - start) * 1000)
     env, _ = harness.envelope_of(out)
     require(env and not expired and len(out.splitlines()) == 1, f"{step} incomplete output (exit {code})")
@@ -27,6 +27,9 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
     if inventory:
         line["staged"] = {key: inventory[key] for key in ("warc_sha256", "inventory_sha256", "responses", "bytes")}
     print(json.dumps(line, separators=(",", ":")), flush=True)
+    if not mirror and code != expected and len(codes) == len(actions) == 1:
+        from payload import Refusal
+        raise Refusal(int(codes[0][-3:]), code, env["refusals"][0]["why"], actions[0]["why"])
     require(code == expected and codes == ([f"FWASTE-REF-{refusal}"] if refusal else []),
             f"{step} unexpected exit {code} or refusals {codes}")
     if not mirror:
@@ -54,8 +57,12 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
 
 
 def import_args(row, path, digest, count):
+    # Native staged admission is exclusively T1. The isolated SWIS reader
+    # supplies a private, byte-verified WARC and checks the returned digest.
+    pins = ["--staged-sha256", digest, "--expected-responses", str(count)]
+    if row["tier"] == "T3" and row["source"] == "ca.swis":
+        pins = []
     return ["import-warc", "--source", row["source"], "--warc", path, "--tier", row["tier"],
             "--rights-ref", row["rights_ref"], "--parser", row["parser_version"],
             "--valid-from", row["valid_from"], "--known-from", row["known_from"],
-            *(["--baseline-immutable"] if row["baseline_immutable"] else []),
-            "--staged-sha256", digest, "--expected-responses", str(count)]
+            *(["--baseline-immutable"] if row["baseline_immutable"] else []), *pins]
