@@ -135,6 +135,41 @@ class Search(unittest.TestCase):
 
 
 class Boundary(unittest.TestCase):
+    def test_whole_ton_ranges_against_all_thresholds_in_small_fractional_bands(self):
+        # Every endpoint and every relative ordering, including equalities.
+        quantities = [Fraction(n, 3) for n in range(13)]
+        for federal, low, high in product(quantities, repeat=3):
+            if low > high:
+                continue
+            bands = sc.compare(federal, (low, high), None, ranges=True)["threshold_ranges"]
+            for threshold in range(1, 6):
+                matches = [key for key, span in bands.items() if span and span[0] <= threshold <= span[1]]
+                if low < threshold <= high:
+                    expected = ["density_sensitive_st"]
+                elif high < threshold <= federal:
+                    expected = ["federal_only_st"]
+                elif federal < threshold <= low:
+                    expected = ["state_only_st"]
+                else:
+                    expected = []
+                self.assertEqual(matches, expected, (federal, low, high, threshold))
+
+    def test_ranges_use_exact_values_and_never_screen_a_negative_remainder(self):
+        epsilon = Fraction(1, 10**18)
+        result = sc.compare(10-epsilon, (8+epsilon, 9-epsilon), 9, ranges=True)
+        self.assertEqual(result["state_st"], [8, 9])
+        self.assertEqual(result["threshold_ranges"],
+                         dict(federal_only_st=[9, 9], state_only_st=None, density_sensitive_st=None))
+        self.assertEqual(result["threshold"], dict(federal="at_least", state="below"))
+        self.assertEqual(result["review"], "source_disagreement")
+        negative = sc.compare(-epsilon, (1, 2), 1, ranges=True)
+        self.assertEqual(negative["review"], "negative_remaining")
+        self.assertNotIn("threshold_ranges", negative)
+        self.assertNotIn("threshold", negative)
+        for band in ((2, 1), (-1, 1)):
+            with self.assertRaises(ValueError):
+                sc.compare(10, band, 1, ranges=True)
+
     def envelope(self, text):
         try:
             return json.loads(text)

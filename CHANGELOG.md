@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-20 | BD-001 and BD-204 · [State comparisons from national search](tools/decision_checks/national.py) | Check selected TX and CA reporters at one capture cut, show the exact short-ton thresholds where the sources disagree, and retain shared permit assignments and separate registry evidence. |
 | Unreleased | 2026-12-20 | BD-001 and BD-040 · [Nearby landfill search](tools/decision_checks/national.py) | Rank nearby HH and LMOP points by distance, report unlocated records and preserve the full candidate set even when only one point is in range. |
 | Unreleased | 2026-12-20 | BD-001, BD-040 and BD-041 · [National landfill lookup](tools/decision_checks/national.py) | Search all 1,125 RY2023 HH reporters and 2,641 LMOP listings, check staged public data and optional registry links, and trace signed balances to their source pages. Keep ambiguous matches visible and withhold balances for incomplete histories. |
 | Unreleased | 2026-12-19 | BD-001 · [Native mirror](ingest/crates/fwaste-mirror/src/lib.rs) | Check staged T1 archives by SHA-256 and response count before publishing snapshots. Reject incomplete HTTP bodies and damaged replays. Read one cited page by snapshot ID at a knowledge cut and protect existing output files. |

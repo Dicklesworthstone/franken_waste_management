@@ -35,12 +35,34 @@ CASES = {
 }
 
 
+# Same 191 state cards as the standalone comparisons. The five-million-ton
+# split includes eight federal-only, two state-only and sixteen density-sensitive answers.
+PAIR = ("--facility-id", "1000090", "--facility-id", "1000046", "--as-of")
+PAIR_DIGEST = "af818f1cb8508cf87d156df967fa10ae5516551fa51f0811f06c34ab8a6efad9"
+LOOKUPS = {
+    "all-reporters": ("40f42e75f82ae70bc408a796ce2c37100b9052d5637e604acb22992803d995ff", "--all-sites"),
+    "grand-prairie-alias": ("f899d6484af869b95d54df20cf8488076822a1d343aa389b8fc81d9006115eb0",
+                            "--name", "Meyers Road Landfill"),
+    "badlands-near": ("5435dfe6cde2893b9f1c4315c718d6c09444a5485d2e30e828117b04ae050d0b",
+                      "--near", "33.9541", "-117.1168", "1000"),
+    "shared-permit": ("f0cc31b671a4cfecdcbf924f82ea5aece86b5ae3e01c2f3adf32d89312438bed", "--lmop-id", "1465"),
+    "mixed-dates-negative-outside": ("cdc5d0682add82509aae81579f2fc904c9d0de99c8514ff847739678b1a2c29a",
+                                     "--facility-id", "1004010", "--facility-id", "1007276",
+                                     "--facility-id", "1007615"),
+    "before-state-capture": (PAIR_DIGEST, *PAIR, "2026-12-01T05:46:54Z"),
+    "at-state-capture": (PAIR_DIGEST, *PAIR, "2026-12-01T05:46:55Z"),
+}
+
+
 def command(case, expected, *options):
     return [sys.executable, "-I", "-B", "tools/decision_checks/check.py", case, *options,
             "--expected-sha256", expected]
 
 
-def step_command(bead, code):
+def step_command(bead, code, step):
+    if bead == "BD-204" and step in LOOKUPS:
+        pin, *options = LOOKUPS[step]
+        return command("national", pin, "--compare-states", "--threshold-st", "5000000", *options)
     _, case, pin, *options = CASES[bead]
     if bead == "BD-001" and code == 5:
         return command(case, pin, *options[:-1], "2026-12-01T05:48:38Z")
@@ -55,7 +77,21 @@ def check_step(raw, bead, run, step, code):
         raise ValueError("expected a nonblank run ID")
     event = parse_step(raw, step)
     codes, actions, digest = [], [], pin
-    if bead == "BD-204" and code == 3:
+    if bead == "BD-204" and step in LOOKUPS:
+        if step == "before-state-capture":
+            if code != 5:
+                raise ValueError("expected missing state evidence")
+            codes = ["FWASTE-REF-253"]
+            actions = [{"kind": "human", "argv": [],
+                        "why": "Use a snapshot available at the requested cut or replay the later comparison."}]
+            refusal = {"case": "national", "refusals": [{"code": codes[0],
+                        "why": "incomplete ownership evidence at this cut"}], "next_actions": actions}
+            digest = hashlib.sha256((json.dumps(refusal) + "\n").encode()).hexdigest()
+        else:
+            if code != 0:
+                raise ValueError("expected successful state lookup")
+            digest = LOOKUPS[step][0]
+    elif bead == "BD-204" and code == 3:
         codes = ["FWASTE-REF-230"]
         actions = [{"kind": "human", "argv": [], "why": "Omit --point and compare the dated source members."}]
         digest = POINT_REFUSAL
@@ -74,7 +110,7 @@ def check_step(raw, bead, run, step, code):
                    "refusals": [{"code": codes[0]}], "next_actions": actions}
         digest = hashlib.sha256((json.dumps(refusal) + "\n").encode()).hexdigest()
     expected = {"log": "ADR-VER-04", "gate": gate, "bead": bead, "run_id": run, "step": step,
-                "command": shlex.join(step_command(bead, code)),
+                "command": shlex.join(step_command(bead, code, step)),
                 "exit_code": code, "envelope_digest": "sha256:" + digest,
                 "refusal_codes": codes, "next_actions": actions}
     if event != expected:
@@ -93,10 +129,11 @@ def replay(bead):
         steps.insert(1, ("before-capture", 5))
     if bead == "BD-204":
         steps.insert(1, ("refuse-point", 3))
+        steps.extend((name, 5 if name == "before-state-capture" else 0) for name in LOOKUPS)
     for step, code in steps:
         args = [sys.executable, "-I", "tests/e2e/harness.py", "step", "--gate", gate, "--bead", bead,
                 "--run-id", run, "--step", step, "--expect", str(code), "--timeout", str(deadline), "--",
-                *step_command(bead, code)]
+                *step_command(bead, code, step)]
         proc = subprocess.run(args, cwd=ROOT, text=True, stdout=subprocess.PIPE, timeout=deadline + 10, check=False)
         if proc.returncode:
             print(proc.stdout, end="", file=sys.stderr)

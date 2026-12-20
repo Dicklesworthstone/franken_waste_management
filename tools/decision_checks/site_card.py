@@ -30,14 +30,31 @@ def threshold_result(low, high, threshold):
     return "below" if high < threshold else "depends"
 
 
-def compare(federal, band, threshold):
+def threshold_ranges(federal, low, high):
+    """Inclusive positive integer thresholds for each kind of disagreement, in short tons."""
+    if low < 0 or high < low or federal < 0:
+        raise ValueError("invalid remainder for threshold ranges")
+    # A source clears the threshold at equality. For a band, all values
+    # clear through floor(low) and none clear above floor(high).
+    def interval(a, b):
+        first, last = floor(a) + 1, floor(b)
+        return [first, last] if first <= last else None
+
+    return dict(federal_only_st=interval(high, federal), state_only_st=interval(federal, low),
+                density_sensitive_st=interval(low, high))
+
+
+def compare(federal, band, threshold, *, ranges=False):
     """Compare exact alternatives. Outward integer brackets are for display only."""
     low, high = band
     result = dict(federal_st=[floor(federal), ceil(federal)], state_st=[floor(low), ceil(high)],
                   federal_minus_state_st=[floor(federal-high), ceil(federal-low)])
     if federal < 0:
         result["review"] = "negative_remaining"
-    elif threshold is not None:
+        return result
+    if ranges:
+        result["threshold_ranges"] = threshold_ranges(federal, low, high)
+    if threshold is not None:
         a = threshold_result(federal, federal, threshold)
         b = threshold_result(low, high, threshold)
         result["threshold"] = dict(federal=a, state=b)
@@ -108,7 +125,8 @@ def texas_support(registry, programs, permits):
                 member["tx_permit_links"][permit["permit"]] = dict(as187_row=i, frs_rows=hits)
 
 
-def texas_cards(sites, cards, result, threshold):
+def texas_cards(sites, result, *, ranges=False):
+    cards, threshold = result["sites"], result["threshold_st"]
     programs, permits = tx.read_csv(tx.FRS), tx.read_csv(tx.STATE)
     links, _ = tx.join(sites, programs, permits)
     report, balances = tx.reconstruct(sites, links)
@@ -147,7 +165,7 @@ def texas_cards(sites, cards, result, threshold):
         if key in balances:
             state, federal = balances[key]
             card.update(observed_t=link["reported_cumulative_t"], extrapolated_t=link["extrapolated_t"],
-                        comparison=compare(federal, (state, state), threshold))
+                        comparison=compare(federal, (state, state), threshold, ranges=ranges))
     if disputes:
         result["texas"]["permit_groups"] = disputes
         result["texas"]["assumption"] = ("Fixed P02 type selection. Each shared permit goes to at most "
@@ -217,11 +235,12 @@ def registry_review(cards):
     return review
 
 
-def california_cards(sites, cards, result, threshold, swis, as_of):
+def california_cards(sites, result, swis, as_of, *, ranges=False):
+    cards, threshold = result["sites"], result["threshold_st"]
     archive = verified(swis, ca.SWIS_SHA, 2 << 20)
     report, roles, links, records = ca.replay(sites, archive, owners=True, as_of=as_of)
     result["digest_sha256"].update(roles["digest_sha256"])
-    result["known_from"] = roles["known_from"]
+    result["known_from"] = max(result["known_from"], roles["known_from"])
     result["california"] = dict(activity_url=ca.URL, captured_at=report["swis_captured_at"],
                                 role_sources=roles["role_sources"], tier=report["swis_tier"],
                                 auf_st_per_cy=report["auf_st_per_cy"], extrapolation=report["extrapolation"])
@@ -244,9 +263,19 @@ def california_cards(sites, cards, result, threshold, swis, as_of):
             activity = link["cy"][0]
             _, when = ca.measurement_date(activity["rem_cap_date"])
             _, _, _, rem = ca.balance(key, sites[key], when)
-            screen = compare(rem / tx.TONNES_PER_ST, ca.airspace_band(activity["rem_cap"]), threshold)
+            screen = compare(rem / tx.TONNES_PER_ST, ca.airspace_band(activity["rem_cap"]), threshold,
+                             ranges=ranges)
             card.update(observed_t=row["observed_t"], extrapolated_t=row["extrapolated_t"],
                         comparison=screen, position=row["conditional_airspace"]["position"])
+
+
+def compare_states(sites, result, swis, as_of, *, ranges=False):
+    """Join on the full release so a hidden co-claimant still constrains a selected permit."""
+    states = {card["state"] for card in result["sites"].values()}
+    if "CA" in states:
+        california_cards(sites, result, swis, as_of, ranges=ranges)
+    if "TX" in states:
+        texas_cards(sites, result, ranges=ranges)
 
 
 def investigate(sites, keys, swis, as_of, threshold, echo=None):
@@ -273,11 +302,7 @@ def investigate(sites, keys, swis, as_of, threshold, echo=None):
         result["national_frs"] = national
         for key, card in cards.items():
             card["registry"] = links[key]
-    states = {card["state"] for card in cards.values()}
-    if "CA" in states:
-        california_cards(sites, cards, result, threshold, swis, as_of)
-    if "TX" in states:
-        texas_cards(sites, cards, result, threshold)
+    compare_states(sites, result, swis, as_of)
     if echo is not None:
         result["known_from"] = max(result["known_from"], frs.CAPTURED)
         result["registry_review"] = registry_review(cards)

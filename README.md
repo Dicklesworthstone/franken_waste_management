@@ -476,6 +476,48 @@ candidate. Two hits can also describe the same landfill. Across both releases, 3
 points have coordinates and 318 LMOP listings lack them. Check `nearby.missing_points`
 even when the search returns no hits.
 
+#### Check whether state evidence changes the answer
+
+Add `--compare-states` to a national search to check the selected Texas and California
+reporters against the historical state comparisons. Use `--threshold-st` for a specific
+number of whole short tons, or omit it to see the ranges where the answer changes.
+
+```bash
+python3 -I -B tools/decision_checks/check.py national --name "Meyers Road Landfill" \
+  --compare-states --threshold-st 5000000 |
+  jq '.result.state_comparison.sites["1000090"] | {outcome, comparison, permits}'
+python3 -I -B tools/decision_checks/check.py national --near 33.9541 -117.1168 1000 \
+  --compare-states --threshold-st 5000000 |
+  jq '.result | {nearby, badlands: .state_comparison.sites["1000046"]}'
+python3 -I -B tools/decision_checks/check.py national --all-sites --compare-states \
+  --threshold-st 5000000 | jq '.result.state_comparison.outcomes'
+```
+
+Meyers Road is an alias for the Grand Prairie listing. At the August 2024 comparison
+date, the federal calculation alone clears thresholds from 3,447,689 through 5,908,585
+short tons. At Badlands in California, the state answer depends on the assumed density
+from 1,960,001 through 4,410,000 short tons. The `threshold_ranges` bounds are inclusive.
+A null range means no positive whole-ton threshold has that outcome. The calculations
+use unrounded amounts at the state measurement date, which can differ from year-end 2023.
+
+At five million short tons, 64 reporters clear both calculations, 18 fall below both,
+eight clear only the federal calculation and two clear only the state calculation.
+Sixteen depend on density. Two negative balances and 81 unavailable comparisons receive
+no threshold answer. Inspect `excluded_for`, `screen_unavailable` and any shared permit
+group before using a result. These are historical comparisons, with no claim about
+current capacity or waste acceptance.
+
+Each HH reporter counts once even if several points matched. Look under
+`state_comparison.sites` by its HH ID. Reporters outside the pilot and LMOP listings
+without a reporting link stay in the search and are counted separately. The state
+checks use the full release to detect shared permits even when only one party was selected.
+
+Texas uses the retained P02 files. Selecting California reporters requires the local
+restricted SWIS archive and a cut at or after `2026-12-01T05:46:55Z`. Keep the combined
+report local. The T1 label and optional stage check cover only the federal inputs.
+Adding `--check-frs` includes `state_comparison.registry_review` at the later ECHO cut.
+Run `bash tests/e2e/bd-204/run.sh` to replay both the original cards and these searches.
+
 ### Check the national identity match
 
 The September 2024 LMOP workbook and the RY2023 HH data are both in the local BD-000 capture.

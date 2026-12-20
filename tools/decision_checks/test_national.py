@@ -65,6 +65,17 @@ class Disposal(unittest.TestCase):
 
 
 class Search(unittest.TestCase):
+    def test_outcomes_distinguish_direction_and_no_answer(self):
+        compare = national.site_card.compare
+        cases = ((10, (4, 4), "federal_only"), (4, (5, 10), "state_only"),
+                 (5, (5, 8), "both_at_least"), (4, (2, 4), "both_below"),
+                 (8, (4, 5), "density_sensitive"), (2, (4, 5), "density_sensitive"),
+                 (-1, (4, 5), "negative_remaining"))
+        for value, band, expected in cases:
+            self.assertEqual(national.outcome(compare(value, band, 5, ranges=True)), expected)
+        self.assertEqual(national.outcome(compare(5, (1, 6), None)), "comparable")
+        self.assertEqual(national.outcome(None), "unavailable")
+
     def setUp(self):
         self.early = "2026-12-01T05:44:05Z"
         self.late = "2026-12-01T05:46:21Z"
@@ -122,6 +133,21 @@ class Search(unittest.TestCase):
         self.assertCountEqual(ids, [r["lmop_id"] for r in self.rows])
         with self.assertRaises(national.ghgrp.Refusal):
             self.search(lmop_id="4", state="PA")
+
+    def test_outside_the_pilot_never_reads_state_inputs_or_counts_unlinked_landfills_as_filings(self):
+        missing = Path(__file__).with_name("absent-swis")
+        for filters, counts in ((dict(all_sites=True), (3, 2)), (dict(lmop_id="4"), (0, 1)),
+                                (dict(ids=["1000001"]), (1, 0))):
+            result = self.search(**filters)
+            pilot = national.state_comparison(self.sites, result, missing, self.late, 100)
+            self.assertEqual((pilot["outside_pilot"], pilot["lmop_only"]), counts)
+            self.assertEqual(pilot["sites"], {})
+            self.assertFalse(pilot["outcomes"])
+            self.assertEqual(pilot["known_from"], self.late)
+            self.assertFalse(pilot["export_authorized"] or pilot["decision_grade"])
+        self.sites["1000001"]["state"] = "CA"
+        with self.assertRaises(FileNotFoundError):
+            national.state_comparison(self.sites, self.search(ids=["1000001"]), missing, self.late, 100)
 
     def test_near_search_keeps_source_points_separate_and_never_breaks_a_tie(self):
         query = national.radius_query("41", "-74", "1000")
@@ -198,6 +224,9 @@ class Command(unittest.TestCase):
                      ["texas", "--lmop-warc", "."], ["national", "--state", "P1"],
                      ["national", "--threshold-st", "1"], ["national", "--as-of", "2023"],
                      ["national", "--all-sites", "--state", "TX"], ["national", "--swis-warc", "."],
+                     ["national", "--compare-states"], ["site", "--state", "CA", "--compare-states"],
+                     ["national", "--compare-states", "--state", "TX", "--swis-warc", "."],
+                     ["national", "--compare-states", "--all-sites", "--threshold-st", "-1"],
                      ["national", "--lmop-id", "1e9"], ["site", "--lmop-id", "1234"],
                      ["site", "--near", "41", "-74", "1000"], ["national", "--near", "41", "190", "2"],
                      ["national", "--near", "41", "-74", "10", "--name", "Test"],

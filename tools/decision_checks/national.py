@@ -1,8 +1,12 @@
-"""Public RY2023 HH reporters and their September 2024 LMOP program links."""
+"""Public HH and LMOP catalogue with optional local Texas and California comparisons."""
 from collections import Counter
+import csv
 from fractions import Fraction
+from pathlib import Path
 import re
+from typing import NamedTuple
 
+import site_card
 from texas_source import disposal_years
 import frs
 import ghgrp
@@ -161,7 +165,51 @@ def investigate(sites, landfills, hh_cut, lmop_cut, *, ids=None, name=None, stat
     return result
 
 
-def challenge(hh_path, lmop_path, *, stage=None, echo=None, as_of=None, **selection):
+def outcome(comparison):
+    """One outcome per selected pilot reporter, independent of the number of linked listings."""
+    if comparison is None:
+        return "unavailable"
+    if "threshold" not in comparison:
+        return comparison.get("review", "comparable")
+    answers = comparison["threshold"]
+    if answers["state"] == "depends":
+        return "density_sensitive"
+    if answers["federal"] == answers["state"]:
+        return "both_" + answers["federal"]
+    return "federal_only" if answers["federal"] == "at_least" else "state_only"
+
+
+class StateCheck(NamedTuple):
+    swis: Path
+    threshold_st: int | None
+
+
+def state_comparison(sites, result, swis, as_of, threshold):
+    """Keep the public cards intact. State comparisons attach to HH IDs, never to individual LMOP hits."""
+    cards = {}
+    for key, source in result["sites"].items():
+        if source["state"] not in ("TX", "CA"):
+            continue
+        card = dict(state=source["state"], excluded_for=["unmatched"])
+        if "registry" in source:
+            # State support augments the two ID records. Keep those additions local.
+            registry = source["registry"]
+            card["registry"] = dict(hh=registry["hh"].copy(), echo=registry["echo"].copy())
+        cards[key] = card
+    pilot = dict(sites=cards, known_from=result["known_from"], digest_sha256={}, threshold_st=threshold,
+                 comparison_unit="short_tons",
+                 outside_pilot=len(result["sites"])-len(cards), lmop_only=len(result["lmop_only"]),
+                 export_authorized=False, decision_grade=False)
+    site_card.compare_states(sites, pilot, swis, as_of, ranges=True)
+    if "registry" in result:
+        pilot["registry_review"] = site_card.registry_review(cards)
+    for card in cards.values():
+        card["outcome"] = outcome(card.get("comparison"))
+    pilot["outcomes"] = Counter(card["outcome"] for card in cards.values())
+    return pilot
+
+
+def challenge(hh_path, lmop_path, *, stage=None, echo=None, as_of=None, state_check=None, **selection):
     try:
         if echo is not None and as_of is not None and as_of < frs.CAPTURED:
             raise ghgrp.Refusal(253, 5, "ECHO registry evidence was not yet available",
@@ -180,14 +228,21 @@ def challenge(hh_path, lmop_path, *, stage=None, echo=None, as_of=None, **select
             result["as_of"] = as_of or result["known_from"]
         result.update(ghgrp_warc_sha256=ghgrp.DIGEST, lmop_warc_sha256=lmop.DIGEST, workbook_url=lmop.URL,
                       workbook_sha256=lmop.XLSX, stage_checked=stage is not None)
+        if state_check is not None:
+            pilot = state_comparison(sites, result, state_check.swis, as_of, state_check.threshold_st)
+            # Neither the public tier nor the CAS check covers local state evidence.
+            result["federal_tier"] = result.pop("tier")
+            result["federal_stage_checked"] = result.pop("stage_checked")
+            result.update(state_comparison=pilot, known_from=pilot["known_from"],
+                          as_of=as_of or pilot["known_from"])
         return result
     except ghgrp.Refusal as exc:
         if exc.code == 530:
-            raise ghgrp.Refusal(530, 8, "unrecognized national evidence", exc.remedy) from exc
+            raise ghgrp.Refusal(530, 8, "unrecognized lookup evidence", exc.remedy) from exc
         raise
     except FileNotFoundError as exc:
-        raise ghgrp.Refusal(253, 5, "missing national evidence",
-                            "Restore the required HH, LMOP and any requested ECHO archives.") from exc
-    except (ValueError, KeyError, ArithmeticError, OSError) as exc:
-        raise ghgrp.Refusal(531, 8, "national evidence failed reconciliation",
-                            "Check the pinned HH and LMOP releases and any supplied stage.") from exc
+        raise ghgrp.Refusal(253, 5, "missing lookup evidence",
+                            "Restore the pinned archives and any requested state comparison files.") from exc
+    except (ValueError, KeyError, ArithmeticError, OSError, csv.Error) as exc:
+        raise ghgrp.Refusal(531, 8, "lookup evidence failed reconciliation",
+                            "Check the pinned releases, local comparisons and any supplied stage.") from exc
