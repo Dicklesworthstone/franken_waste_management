@@ -13,7 +13,7 @@
 //! units`, `robot-docs schema` (every verb's input schema and example, and the envelope's schema; [`schema`]),
 //! `replay`, `replay diff`, `effect status` ([`effect_cmd`]), `receipt export` ([`export`]), `units convert`
 //! ([`units`]), `claim show|why|lineage|diff|fuse` ([`claim_cmd`]), `forecast show|monitor|register|score|leaderboard`
-//! ([`forecast`]), `quote special` (the E124 card in closed form; [`special`]), and all seven M0 `wastedb …` verbs
+//! ([`forecast`]), the five offline `source` reads ([`source_cmd`]), `quote special` ([`special`]), and all seven M0 `wastedb …` verbs
 //! ([`wastedb_cmd`]). Authorization (`ADR-AUTH-01..04`) is enforced via `fwaste_core::authz` on every dispatch
 //! (`--world`, `--principal`, `--mandate`, `--commit`). Output is JSON whether or not stdout is a terminal; there is
 //! no human rendering yet.
@@ -28,6 +28,7 @@ pub mod gate_cmd;
 pub mod grammar;
 pub mod run;
 pub mod schema;
+mod source_cmd;
 pub mod special;
 pub mod triage;
 pub mod units;

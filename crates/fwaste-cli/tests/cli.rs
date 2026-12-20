@@ -17,6 +17,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 struct Scratch(PathBuf);
 
+#[path = "../../../tests/e2e/bd-037/fixture.rs"]
+mod source_fixture;
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -513,7 +516,7 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
         ),
         (Some("robot-docs.verb.list"), Some(true))
     );
-    // REF-533's next action (`effect.status`) is now built; REF-231 (`source.status`) is registered, not built yet.
+    // Both effect and source inspection now have runnable next actions.
     let r533 = get("FWASTE-REF-533");
     assert_eq!(
         (
@@ -528,7 +531,7 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
             r231["next"]["verb"].as_str(),
             r231["next"]["built"].as_bool()
         ),
-        (Some("source.status"), Some(false))
+        (Some("source.status"), Some(true))
     );
     assert_eq!(get("FWASTE-REF-100")["next"]["kind"], "human");
 
@@ -712,6 +715,24 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
     .unwrap();
     let forecast_rec_str = forecast_rec_path.to_str().unwrap().to_string();
 
+    // The registered REF-902 command names the HH-only source literally. Give that
+    // synthetic feed its own release instead of aliasing it to HH+TT in production.
+    let (mut catalog, mut rights) = source_fixture::expected();
+    let mut hh = catalog["snapshots"][0].clone();
+    hh["id"] = json!("snap:111111111111111111111111");
+    hh["source"] = json!("epa.ghgrp_hh");
+    hh["rights_ref"] = json!("rights:epa.ghgrp_hh@test");
+    catalog["snapshots"].as_array_mut().unwrap().push(hh);
+    let mut policy = rights[source_fixture::PUBLIC_REF].clone();
+    policy["source"] = json!("epa.ghgrp_hh");
+    policy["release"] = json!("synthetic-hh");
+    rights["rights:epa.ghgrp_hh@test"] = policy;
+    let policy_bytes = to_canonical_bytes(&rights).unwrap();
+    catalog["rights_digest"] = json!(source_fixture::digest(&policy_bytes));
+    let catalog_bytes = to_canonical_bytes(&catalog).unwrap();
+    std::fs::write(fx.0.join("catalog.json"), &catalog_bytes).unwrap();
+    std::fs::write(fx.0.join("rights.json"), policy_bytes).unwrap();
+
     // Every next action this build runs does run: bound, it exits 0 with a checked envelope.
     let runnable: Vec<&Value> = codes
         .iter()
@@ -739,6 +760,8 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
                     "<key>" => committed_key.clone(),
                     "<id>" => "claim.ref-test-1".to_string(),
                     "<r>" => "union".to_string(),
+                    "<src>" => source_fixture::PUBLIC.to_string(),
+                    "<u>" => "internal_t1_lane".to_string(),
                     other => {
                         assert!(!other.starts_with('<'), "{}: bind {other} here", c["code"]);
                         other.to_string()
@@ -746,6 +769,14 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
                 }),
         );
         match verb_id {
+            "source.status" | "source.rights" | "source.drift" => argv.extend([
+                "--catalog".into(),
+                fx.0.to_str().unwrap().into(),
+                "--pin".into(),
+                source_fixture::digest(&catalog_bytes),
+                "--as-of".into(),
+                source_fixture::CUT.into(),
+            ]),
             "effect.status" => argv.extend(["--run".into(), ledger_str.clone()]),
             "replay.diff" => argv.extend([
                 "--a".into(),

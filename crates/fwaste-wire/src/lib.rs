@@ -18,6 +18,7 @@ pub mod envelope;
 pub mod exact;
 pub mod noclaim;
 pub mod schema;
+pub mod source;
 
 use std::fmt;
 

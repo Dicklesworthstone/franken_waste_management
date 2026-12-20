@@ -16,6 +16,81 @@ use std::time::Instant;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+#[path = "../../../../tests/e2e/bd-037/fixture.rs"]
+mod fixture;
+
+#[test]
+fn source_catalog_handoff() {
+    use fixture::*;
+    let root = TempDir::new("handoff");
+    let local = root.path().join("store");
+    let store = local.to_str().unwrap();
+    let out = root.path().join("catalog");
+    let file = root.path().join("input");
+    let run = |step: &str, args: &[&str]| run_mirror("GATE-SURF-01", "BD-037", step, args);
+    for (src, day, valid, status, parser, body) in ROWS {
+        fs::write(&file, body).unwrap();
+        let (code, result) = run(
+            &format!("put-{day}"),
+            &[
+                "put",
+                "--store",
+                store,
+                "--source",
+                src,
+                "--url",
+                URL,
+                "--file",
+                file.to_str().unwrap(),
+                "--tier",
+                if src == PUBLIC { "T1" } else { "T3" },
+                "--rights-ref",
+                if src == PUBLIC {
+                    PUBLIC_REF
+                } else {
+                    ISOLATED_REF
+                },
+                "--parser",
+                parser,
+                "--status",
+                status,
+                "--valid-from",
+                &format!("2026-01-{valid:02}"),
+                "--known-from",
+                &format!("2026-01-{day:02}T12:00:00Z"),
+                "--provenance",
+                "private notes",
+            ],
+        );
+        assert_eq!(code, 0, "{result}");
+    }
+    let export = [
+        "export-catalog",
+        "--store",
+        store,
+        "--as-known-at",
+        CUT,
+        "--out",
+        out.to_str().unwrap(),
+    ];
+    let (code, result) = run("publish", &export);
+    assert_eq!(code, 0, "{result}");
+    fwaste_wire::envelope::Envelope::<Value>::decode(&serde_json::to_vec(&result).unwrap())
+        .unwrap();
+    let (catalog, rights) = expected();
+    let bytes = serde_json::to_vec(&catalog).unwrap();
+    assert_eq!(result["result"]["catalog_digest"], digest(&bytes));
+    assert_eq!(
+        fs::read(out.join("rights.json")).unwrap(),
+        serde_json::to_vec(&rights).unwrap()
+    );
+    assert_eq!(fs::read(out.join("catalog.json")).unwrap(), bytes);
+    let (code, error) = run("refuse-overwrite", &export);
+    assert_eq!(code, 2);
+    fwaste_wire::envelope::Envelope::<Value>::decode(&serde_json::to_vec(&error).unwrap()).unwrap();
+    assert_eq!(fs::read(out.join("catalog.json")).unwrap(), bytes);
+}
+
 struct TempDir(PathBuf);
 
 impl TempDir {

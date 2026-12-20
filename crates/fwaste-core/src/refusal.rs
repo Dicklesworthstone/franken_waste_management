@@ -153,14 +153,22 @@ pub enum RefCode {
     Ref157,
     /// Wet-mass and carbon budgets cross-balanced (BD-061; INV-STREAM-4, KA-WST-80).
     Ref158,
+    /// Stale source, prohibited use, isolated lane and absent snapshot (BD-037).
+    Ref231,
+    Ref250,
+    Ref252,
+    Ref253,
     /// Export or ticket quarantined (schema drift or missing scale class / tare / lane; G-TICKET-1).
     Ref254,
+    /// Transport or truncation failure, and quarantined semantic drift.
+    Ref256,
+    Ref257,
     /// Hazardous determination or profile approval requested (BD-063; ADR-STREAM-06).
     Ref443,
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 69] = [
+    pub const ALL: [RefCode; 75] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -228,7 +236,13 @@ impl RefCode {
         RefCode::Ref146,
         RefCode::Ref157,
         RefCode::Ref158,
+        RefCode::Ref231,
+        RefCode::Ref250,
+        RefCode::Ref252,
+        RefCode::Ref253,
         RefCode::Ref254,
+        RefCode::Ref256,
+        RefCode::Ref257,
         RefCode::Ref443,
     ];
 
@@ -314,7 +328,13 @@ impl RefCode {
             RefCode::Ref146 => 146,
             RefCode::Ref157 => 157,
             RefCode::Ref158 => 158,
+            RefCode::Ref231 => 231,
+            RefCode::Ref250 => 250,
+            RefCode::Ref252 => 252,
+            RefCode::Ref253 => 253,
             RefCode::Ref254 => 254,
+            RefCode::Ref256 => 256,
+            RefCode::Ref257 => 257,
             RefCode::Ref443 => 443,
         }
     }
@@ -393,7 +413,13 @@ impl RefCode {
             RefCode::Ref146 => "FWASTE-REF-146",
             RefCode::Ref157 => "FWASTE-REF-157",
             RefCode::Ref158 => "FWASTE-REF-158",
+            RefCode::Ref231 => "FWASTE-REF-231",
+            RefCode::Ref250 => "FWASTE-REF-250",
+            RefCode::Ref252 => "FWASTE-REF-252",
+            RefCode::Ref253 => "FWASTE-REF-253",
             RefCode::Ref254 => "FWASTE-REF-254",
+            RefCode::Ref256 => "FWASTE-REF-256",
+            RefCode::Ref257 => "FWASTE-REF-257",
             RefCode::Ref443 => "FWASTE-REF-443",
         }
     }
@@ -498,7 +524,13 @@ impl RefCode {
             | RefCode::Ref146
             | RefCode::Ref157
             | RefCode::Ref158
+            | RefCode::Ref231
+            | RefCode::Ref250
+            | RefCode::Ref252
+            | RefCode::Ref253
             | RefCode::Ref254
+            | RefCode::Ref256
+            | RefCode::Ref257
             | RefCode::Ref443 => registered_next(self.def()),
         }
     }

@@ -1418,6 +1418,7 @@ words = ["source", "drift"]
 milestone = "M0"
 section = "36.5"
 args = ["src"]
+flags = ["--catalog <dir>", "--pin <digest>", "--valid-at <date>", "--max-age-days <days>"]
 
 [[verb]]
 id = "source.rights"
@@ -1425,13 +1426,14 @@ words = ["source", "rights"]
 milestone = "M0"
 section = "36.5"
 args = ["src"]
-flags = ["--use <u>"]
+flags = ["--use <u>", "--catalog <dir>", "--pin <digest>", "--valid-at <date>", "--max-age-days <days>"]
 
 [[verb]]
 id = "source.sentinel"
 words = ["source", "sentinel"]
 milestone = "M0"
 section = "48.3"
+flags = ["--catalog <dir>", "--pin <digest>", "--valid-at <date>", "--max-age-days <days>"]
 
 [[verb]]
 id = "source.snapshots"
@@ -1439,6 +1441,7 @@ words = ["source", "snapshots"]
 milestone = "M0"
 section = "36.5"
 args = ["src"]
+flags = ["--catalog <dir>", "--pin <digest>", "--valid-at <date>", "--max-age-days <days>"]
 
 [[verb]]
 id = "source.status"
@@ -1446,6 +1449,7 @@ words = ["source", "status"]
 milestone = "M0"
 section = "36.5"
 args = ["src"]
+flags = ["--catalog <dir>", "--pin <digest>", "--valid-at <date>", "--max-age-days <days>"]
 
 [[verb]]
 id = "stream.profile.show"

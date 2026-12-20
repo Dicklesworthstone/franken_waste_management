@@ -66,6 +66,8 @@ use std::path::Path;
 
 const DEFAULT_AS_OF: &str = "2026-12-02";
 
+mod catalog;
+
 /// Execute a `fwaste-mirror` CLI command and return `(ExitCode, Envelope)`.
 pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     let Some(cmd) = args.first().map(String::as_str) else {
@@ -79,6 +81,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                 "binary": "fwaste-mirror",
                 "role": "non-agent operator mirror (ADR-DATA-01)",
                 "read": "read --store DIR --source SOURCE --as-known-at UTC [--snapshot-id ID] [--max-age-days DAYS --as-of DATE] [--out FILE]",
+                "export_catalog": "export-catalog --store DIR --as-known-at UTC --out NEW_DIR [--source ID]",
                 "backup": "backup --store DIR --dest EMPTY_DIR [--lease-id ID --at UTC]",
                 "restore": "restore-drill --backup DIR --target EMPTY_DIR [--expected-prefix DIGEST] [--expected-manifest DIGEST]",
                 "staged_import": "import-warc accepts --staged-sha256 HEX --expected-responses N together to verify existing T1 objects before admission",
@@ -87,6 +90,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                     "import-warc",
                     "read",
                     "snapshots",
+                    "export-catalog",
                     "status",
                     "quarantine",
                     "backup",
@@ -125,6 +129,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         "import-warc" => cmd_import_warc(rest),
         "read" => cmd_read(rest),
         "snapshots" => cmd_snapshots(rest),
+        "export-catalog" => return catalog::dispatch(rest),
         "status" => cmd_status(rest),
         "quarantine" => cmd_quarantine(rest),
         "backup" => cmd_backup(rest),

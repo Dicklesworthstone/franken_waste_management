@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 34] = [
+pub const BUILT: [&str; 39] = [
     "claim.diff",
     "claim.fuse",
     "claim.lineage",
@@ -71,6 +71,11 @@ pub const BUILT: [&str; 34] = [
     "robot-docs.tour",
     "robot-docs.units",
     "robot-docs.verb.list",
+    "source.drift",
+    "source.rights",
+    "source.sentinel",
+    "source.snapshots",
+    "source.status",
     "triage",
     "units.convert",
     "wastedb.bundle.check",
@@ -84,7 +89,7 @@ pub const BUILT: [&str; 34] = [
 
 const LIST: [&str; 4] = ["fwaste", "robot-docs", "verb", "list"];
 
-fn envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> Envelope {
+pub(crate) fn envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> Envelope {
     Envelope {
         fmt: FmtEnv1,
         ok: exit == ExitCode::Ok,
@@ -104,7 +109,7 @@ fn envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> E
     }
 }
 
-fn usage(verb: &str, as_of: &str, why: String, next: Vec<NextAction>) -> Envelope {
+pub(crate) fn usage(verb: &str, as_of: &str, why: String, next: Vec<NextAction>) -> Envelope {
     let mut e = envelope(verb, as_of, ExitCode::Usage, None);
     e.next_actions.push(NextAction::human(&why));
     e.next_actions.extend(next);
@@ -534,6 +539,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "robot-docs.verb.list" => verb_list(&call, &as_of),
         "robot-docs.refusals" => refusals(&call, &as_of),
         "robot-docs.schema" => robot_docs_schema(&call, &as_of),
+        "source.status" | "source.snapshots" | "source.drift" | "source.rights"
+        | "source.sentinel" => crate::source_cmd::read(&call, &as_of),
         "replay" => replay(&call, &globals, &as_of),
         "replay.diff" => replay_diff_cmd(&call, &globals, &as_of),
         "effect.status" => effect_status_cmd(
