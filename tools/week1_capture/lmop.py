@@ -24,6 +24,8 @@ XLSX = "2fc1d72ca9c022fb3ce9225f3b4ae5466b0b9c28b7d7efe7a10d2ac1415a0aa6"
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 FIELDS = dict(A="GHGRP ID", B="Landfill ID", C="Landfill Name", D="State", H="County",
               J="Latitude", K="Longitude")
+CATALOGUE = dict(FIELDS, E="Landfill Alias", G="City", N="Landfill Owner Organization(s)",
+                 O="Landfill Operator Organization", R="Current Landfill Status")
 TARGET = (1120, 1125)
 
 
@@ -56,7 +58,7 @@ def landfill(row):
                 location=point(row.get("J"), row.get("K")), source_snapshot="sha256:" + XLSX)
 
 
-def workbook(body):
+def workbook(body, *, catalogue=False):
     # Only this exact September release may reach ZIP/XML processing. The database is
     # sheet2.xml. The spreadsheet has no FRS column, so there is no second A-level key.
     if hashlib.sha256(body).hexdigest() != XLSX:
@@ -65,32 +67,40 @@ def workbook(body):
         strings = ["".join(t.text or "" for t in s.iter(NS+"t"))
                    for s in ET.fromstring(book.read("xl/sharedStrings.xml"))]
         sheet = ET.fromstring(book.read("xl/worksheets/sheet2.xml"))
+    fields = CATALOGUE if catalogue else FIELDS
     records = []
     for index, row in enumerate(sheet.iter(NS+"row")):
         cells = {}
         for cell in row.findall(NS+"c"):
             col = cell.attrib["r"].rstrip("0123456789")
             value = cell.findtext(NS+"v")
-            if col not in FIELDS or not value:
+            if col not in fields or not value:
                 continue
             if col in cells:
                 raise ValueError(f"duplicate field at {cell.attrib['r']}")
             cells[col] = strings[int(value)] if cell.get("t") == "s" else value
         if index == 0:
-            if cells != FIELDS:
+            if cells != fields:
                 raise ValueError("LMOP database columns changed")
         elif cells:
-            records.append(landfill(cells))
+            record = landfill(cells)
+            if catalogue:
+                if cells["R"] not in ("Open", "Closed", "Unknown"):
+                    raise ValueError("unrecognized LMOP status")
+                record.update(workbook_row=int(row.attrib["r"]), alias=cells.get("E"), city=cells.get("G"),
+                              reported_owner=cells.get("N"), reported_operator=cells.get("O"),
+                              status=cells["R"])
+            records.append(record)
     if len(records) != 2641:
         raise ValueError(f"expected 2641 LMOP landfills, got {len(records)}")
     return sorted(records, key=lambda r: r["lmop_id"])
 
 
-def read_landfills(path):
-    rows = list(selected("epa.lmop-fetch", {URL}, path=path, standalone_limit=16 << 20))
+def read_landfills(path, *, stage=None, catalogue=False):
+    rows = list(selected("epa.lmop-fetch", {URL}, path=path, standalone_limit=16 << 20, stage=stage))
     if len(rows) != 1 or rows[0]["status"] != 200 or not rows[0]["body"]:
         raise ValueError("missing, repeated or unsuccessful LMOP database response")
-    return workbook(rows[0]["body"]), rows[0]["date"]
+    return workbook(rows[0]["body"], catalogue=catalogue), rows[0]["date"]
 
 
 def facilities(sites):
@@ -152,10 +162,9 @@ def check_target(report):
 
 def crosswalk(hh_path, lmop_path, out=None, *, strict=False):
     lmop, captured = read_landfills(lmop_path)
-    sites = ghgrp.read_sites(hh_path)
+    sites, latest_hh = ghgrp.read_release(hh_path)
     hh = facilities(sites)
     report = reconcile(hh, lmop)
-    latest_hh = max(p["captured_at"] for s in sites.values() for p in s["pages"])
     cut = max(latest_hh, captured)
     report.update(diagnostic_only=True, parser="lmop-2024-09-v1", lmop_release="2024-09",
                   target_unique=TARGET[0], target_met=(report["unique_program_ids"], report["hh_rows"]) == TARGET,

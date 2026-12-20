@@ -13,6 +13,7 @@ import california
 import contradictions
 import e124
 import measurement
+import national
 import portfolio
 import site_card
 import texas
@@ -66,21 +67,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     california_cases = ("california-source", "california-owners")
     parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source", *california_cases,
-                                         "site", "contradictions"])
+                                         "site", "national", "contradictions"])
     selector = parser.add_mutually_exclusive_group()
     selector.add_argument("--facility-id", action="append", help="seven-digit EPA ID, repeat for several sites")
-    selector.add_argument("--name", help="substring of the public EPA facility name")
-    parser.add_argument("--state", choices=("TX", "CA"), help="limit the site search to one state")
+    selector.add_argument("--lmop-id", help="look up a national LMOP landfill ID and any linked reporters")
+    selector.add_argument("--name", help="substring of the EPA facility name (national also searches LMOP)")
+    selector.add_argument("--all-sites", action="store_true", help="include all national site details")
+    parser.add_argument("--state", help="two-letter postal code (site supports TX and CA)")
     parser.add_argument("--threshold-st", help="test a historical remainder against this many whole short tons")
     parser.add_argument("--point", action="store_true", help="request a single value for the site (refused)")
-    parser.add_argument("--warc", type=Path, help="local BD-000 EPA rows archive for a state comparison")
+    parser.add_argument("--warc", type=Path, help="local BD-000 EPA rows archive")
+    parser.add_argument("--lmop-warc", type=Path, help="local BD-000 LMOP archive for national")
+    parser.add_argument("--stage", type=Path, help="check national inputs against a standalone T1 CAS stage")
     parser.add_argument("--swis-warc", type=Path, help="local BD-000 California SWIS archive")
     registry = parser.add_mutually_exclusive_group()
     registry.add_argument("--check-frs", dest="echo", action="store_const", const=site_card.frs.WARC,
                           help="compare site registry IDs with the local EPA ECHO release")
     registry.add_argument("--echo-warc", dest="echo", type=Path,
                           help="compare registry IDs using another local copy of the pinned ECHO archive")
-    parser.add_argument("--as-of", help="site or California ownership capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
+    parser.add_argument("--as-of", help="capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--report", type=Path, help="saved texas or mirror twin-tasks output, or - for stdin")
     parser.add_argument("--queue", type=Path, help="original twin-tasks queue for contradictions --report")
     parser.add_argument("--reviews", type=int, choices=(1, 2, 3),
@@ -97,28 +102,38 @@ def main():
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
-    if name == "site":
+    if name != "national" and (args.stage is not None or args.lmop_warc is not None or args.all_sites
+                               or args.lmop_id is not None):
+        parser.error("--stage, --lmop-warc, --lmop-id and --all-sites require national")
+    if args.lmop_id is not None and not re.fullmatch("[0-9]+", args.lmop_id):
+        parser.error("expected a numeric LMOP landfill ID")
+    if name != "site" and args.threshold_st is not None:
+        parser.error("--threshold-st requires site")
+    if name in ("site", "national"):
+        if args.state is not None:
+            if args.all_sites or not re.fullmatch("[A-Z]{2}", args.state):
+                parser.error("expected a two-letter --state without --all-sites")
+            if name == "site" and args.state not in ("TX", "CA"):
+                parser.error("site supports TX and CA, use national for other states")
         if args.name is not None and not 1 <= len(args.name.strip()) <= 200:
             parser.error("expected a nonblank --name of at most 200 characters")
         if args.facility_id:
             if (len(args.facility_id) != len(set(args.facility_id))
                     or any(not re.fullmatch("[0-9]{7}", key) for key in args.facility_id)):
                 parser.error("expected distinct seven-digit EPA facility IDs")
-        elif args.name is None and args.state is None:
+        elif name == "site" and args.name is None and args.state is None:
             parser.error("select sites by --facility-id, --name or --state")
         if args.threshold_st is not None and not re.fullmatch("[1-9][0-9]{0,11}", args.threshold_st):
             parser.error("expected a positive whole --threshold-st of at most 12 digits")
-    elif args.echo is not None:
-        parser.error("--check-frs and --echo-warc require site")
-    elif args.point or any(x is not None for x in (args.facility_id, args.name, args.state, args.threshold_st)):
-        parser.error("facility selection, --threshold-st and --point require site")
-    if args.warc is not None and name not in ("texas-source", *california_cases, "site", "contradictions"):
-        parser.error("--warc requires a Texas or California source comparison")
+    elif args.point or any(x is not None for x in (args.facility_id, args.name, args.state, args.echo)):
+        parser.error("facility selection, registry comparison and --point require site or national")
+    if args.warc is not None and name not in ("texas-source", *california_cases, "site", "national", "contradictions"):
+        parser.error("--warc requires a source comparison")
     if args.swis_warc is not None and (name not in (*california_cases, "site") or args.state == "TX"):
         parser.error("--swis-warc requires a California source comparison")
     if args.as_of is not None:
-        if name not in ("california-owners", "site"):
-            parser.error("--as-of requires california-owners or site")
+        if name not in ("california-owners", "site", "national"):
+            parser.error("--as-of requires california-owners, site or national")
         try:
             if datetime.strptime(args.as_of, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != args.as_of:
                 raise ValueError
@@ -159,6 +174,11 @@ def main():
                 raise texas_source.ghgrp.Refusal(253, 5, "unreadable queue or report",
                                                  "Supply readable copies of both inputs.") from exc
             result = contradictions.challenge(args.warc or california.EPA, queue, report)
+        elif name == "national":
+            result = national.challenge(args.warc or national.ghgrp.WARC, args.lmop_warc or national.lmop.WARC,
+                                        ids=args.facility_id, name=args.name, state=args.state, as_of=args.as_of,
+                                        stage=args.stage, all_sites=args.all_sites, echo=args.echo,
+                                        lmop_id=args.lmop_id)
         elif name == "site":
             result = site_card.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
                                          ids=args.facility_id, name=args.name, state=args.state,

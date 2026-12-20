@@ -13,6 +13,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ghgrp
 import lmop
+import payload
 import warcread
 
 WARC = ghgrp.WARC.with_name("epa.echo-fetch.warc.gz")
@@ -50,7 +51,7 @@ def verified_tail(stream, offset, size, digest):
     return tail
 
 
-def download(path):
+def download(path, *, stage=None):
     with path.open("rb") as stream:
         tail = verified_tail(stream, OFFSET, SIZE, DIGEST)
     with gzip.GzipFile(fileobj=io.BytesIO(tail), mode="rb") as stream:
@@ -62,6 +63,9 @@ def download(path):
         raise ValueError("wrong or unsuccessful FRS response")
     if row["sha256"] != ZIP_SHA:
         raise ghgrp.Refusal(530, 8, "FRS download digest mismatch", "Restore the anchored EPA ECHO release.")
+    if stage is not None:
+        payload.check_object(payload.staged_objects(stage), payload.cas_hex(row["body"]), row["body"],
+                             "epa.echo-fetch")
     return row["body"]
 
 
@@ -132,9 +136,9 @@ def reconcile(sites, links, facilities):
     return result
 
 
-def compare(sites, path):
+def compare(sites, path, *, stage=None):
     try:
-        with zipfile.ZipFile(io.BytesIO(download(path))) as archive:
+        with zipfile.ZipFile(io.BytesIO(download(path, stage=stage))) as archive:
             rows = reconcile(sites, members(archive, LINKS), members(archive, FACILITIES))
     except (csv.Error, zipfile.BadZipFile, EOFError, ArithmeticError) as exc:
         raise ValueError("invalid FRS download") from exc

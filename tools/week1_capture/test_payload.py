@@ -74,6 +74,17 @@ class Indexed(unittest.TestCase):
         for damaged in (data[:-1], data + b"x", b"x" + data[1:], data[:-1] + b"x"):
             self.assertFalse(payload.compare(io.BytesIO(damaged), data))
 
+    def test_staged_selection_checks_tier_then_stage_before_opening_a_custom_archive(self):
+        here = Path(__file__)
+        for name, stage, code in (("ca.swis-fetch", here, 252),
+                                  ("epa.lmop-fetch", here, 531),
+                                  ("epa.ghgrp_hh_tt-rows", here.with_name("absent-stage"), 253)):
+            with self.subTest(name=name), self.assertRaises(payload.Refusal) as caught:
+                next(payload.selected(name, {"https://example.org"}, path=here, stage=stage))
+            self.assertEqual(caught.exception.code, code)
+            self.assertTrue(caught.exception.remedy)
+            self.assertNotIn(here.name, str(caught.exception))
+
     def test_reference_is_one_bounded_unambiguous_object(self):
         for raw in (b'{"url":"a","u\\u0072l":"b"}', b"{} {}", b"{}" + b" " * 16383,
                     b"[" * 1500 + b"]" * 1500, b"\xff"):

@@ -93,10 +93,8 @@ def join(sites, programs, permits):
     return results, sorted(tx.keys() - results.keys())
 
 
-def year_bounds(key, site, *, through):
-    """One interval per facility-year, across both tables. Never sum method rows."""
-    if not site["annual"]:
-        raise ghgrp.Refusal(260, 3, f"missing annual series for {key}", "Supply both disposal tables.")
+def disposal_years(key, site):
+    """Keep every method row for a facility-year together, including repeats across tables."""
     by_year = defaultdict(list)
     for tag in ("historic", "annual"):
         for row in site[tag]:
@@ -105,6 +103,14 @@ def year_bounds(key, site, *, through):
                     or not 1900 <= row["year"] <= 2023):
                 raise ValueError(f"foreign disposal row for {key}")
             by_year[row["year"]].append(Fraction(ghgrp.decimal(row["tons"])))
+    return by_year
+
+
+def year_bounds(key, site, *, through):
+    """One interval per facility-year, across both tables. Never sum method rows."""
+    if not site["annual"]:
+        raise ghgrp.Refusal(260, 3, f"missing annual series for {key}", "Supply both disposal tables.")
+    by_year = disposal_years(key, site)
     if (not any(r["year"] == through for r in site["annual"])
             or set(by_year) != set(range(min(by_year), through + 1))):
         raise ValueError(f"incomplete disposal series at {key}")

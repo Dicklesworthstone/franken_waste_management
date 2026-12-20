@@ -126,9 +126,23 @@ def compile_sites(source_pages, *, include_parents=False):
     return sites
 
 
+def read_release(path=WARC, *, include_parents=False, stage=None):
+    """Include the last page needed to establish coverage, even if it contributes no 2023 rows."""
+    dates = []
+
+    def source():
+        rows = selected("epa.ghgrp_hh_tt-rows", page_inventory(), path=path, standalone_limit=24 << 20,
+                        stage=stage)
+        for table, records, page in pages(rows):
+            dates.append(page["captured_at"])
+            yield table, records, page
+
+    sites = compile_sites(source(), include_parents=include_parents)
+    return sites, max(dates)
+
+
 def read_sites(path=WARC, *, include_parents=False):
-    rows = selected("epa.ghgrp_hh_tt-rows", page_inventory(), path=path, standalone_limit=24 << 20)
-    return compile_sites(pages(rows), include_parents=include_parents)
+    return read_release(path, include_parents=include_parents)[0]
 
 
 def extract(sites, key, out=None):

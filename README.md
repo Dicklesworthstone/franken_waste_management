@@ -416,6 +416,47 @@ Omitting `--snapshot-id` requests the latest snapshot at that cut. A supplied ID
 back to the latest. Both paths enforce fetch status, retention, integrity and any requested
 staleness limit. Choose a new path for each `--out`.
 
+### Look up a landfill nationwide
+
+Use the local BD-000 EPA rows and LMOP archives. With no selector, the
+[national lookup](tools/decision_checks/national.py) summarizes 1,125 federal reporters and
+2,641 program listings. Search by name or alias, state or territory, seven-digit reporting
+ID, or LMOP landfill ID. Repeat `--facility-id` for a batch. Every requested ID must match.
+
+```bash
+python3 -I -B tools/decision_checks/check.py national | jq '.result.cohort'
+python3 -I -B tools/decision_checks/check.py national --state PA --name "GROWS North" |
+  jq '.result.sites["1007615"] | {name, open_2023, program_match, lmop_candidates, disposal}'
+python3 -I -B tools/decision_checks/check.py national --lmop-id 2295 | jq '.result.lmop_only'
+python3 -I -B tools/decision_checks/check.py national --facility-id 1001766 --check-frs |
+  jq '.result.sites["1001766"].registry'
+```
+
+`--all-sites` includes every record. The `sites` map holds RY2023 filings and all candidate
+program links. Searching for one candidate keeps its alternatives visible. The `lmop_only`
+map holds the other 1,520 workbook listings, including 357 marked open. These have no linked
+RY2023 disposal balance. Each listing gives the September 2024 workbook row and keeps its
+owner, operator and status separate from the filing's parent and open flag.
+
+For 925 reporters the reader can subtract the sum of reported disposal from design capacity.
+It counts equal totals once per year across methods and tables. Conflicting totals go into
+`quarantine` and prevent a balance. Values in `_t` are exact metric tons. The 67 negative
+remainders stay signed for review. A further 136 filings lack annual data, 63 stop before
+2023 and one has a gap. Their cumulative totals and remainders stay null. No balance
+establishes usable capacity today. Requesting a single site value with `--point` returns
+`FWASTE-REF-230` and exit 3 alongside the evidence.
+
+`--as-of` requires both releases to have been captured by that UTC second, at or after
+`2026-12-01T05:46:21Z`. Adding `--check-frs` requires the ECHO archive and moves the cut
+to `2026-12-01T05:48:39Z`. Use `--warc`, `--lmop-warc` and `--echo-warc` for other local
+copies of the pinned archives. With `--stage "$store"`, the reader also compares all 97
+required HH pages, the workbook and any requested registry download against the standalone
+stage before returning results. The archives remain required. This checks only the objects
+used for the lookup. Use `stage.py --check` for the entire store.
+
+Run `bash tests/e2e/bd-001/national.sh` to replay the lookup. Set `FWASTE_T1_STAGE` to
+the standalone stage directory to include the full staged registry comparison.
+
 ### Check the national identity match
 
 The September 2024 LMOP workbook and the RY2023 HH data are both in the local BD-000 capture.

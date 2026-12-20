@@ -116,8 +116,8 @@ def members(stream, index, wanted, digest, name):
         yield row
 
 
-def selected(name, wanted, *, path=None, standalone_limit=None):
-    pinned, digest, cdx, index_digest = archive(name)
+def _selected(name, wanted, paths, path, standalone_limit):
+    pinned, digest, cdx, index_digest = paths
     try:
         # ghgrp.py and lmop.py also accept a standalone copy without the local CDX.
         # Never fall back on an invalid index.
@@ -131,6 +131,19 @@ def selected(name, wanted, *, path=None, standalone_limit=None):
             yield from members(stream, index, wanted, digest, name)
     except FileNotFoundError as exc:
         raise Refusal(253, 5, f"missing input for {name}", "Restore the pinned WARC and CDX.") from exc
+
+
+def selected(name, wanted, *, path=None, standalone_limit=None, stage=None):
+    """Check each requested entity against the standalone stage before parsing it."""
+    paths = archive(name)  # Check tier before touching a supplied path.
+    objects = staged_objects(stage) if stage is not None else None
+    for row in _selected(name, wanted, paths, path, standalone_limit):
+        if objects is not None:
+            body = row["body"]
+            if body is None:
+                raise Refusal(530, 8, f"unavailable payload in {name}", "Check the capture and entity size.")
+            check_object(objects, cas_hex(body), body, name)
+        yield row
 
 
 def compare(stream, body):
