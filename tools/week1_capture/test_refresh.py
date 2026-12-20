@@ -88,7 +88,7 @@ class Refresh(RefreshCase):
         self.refused(254, 4, refresh.compare, rows, later * 2)
 
 
-def capture(*, stamp="20261202110500", status=200, omit=False):
+def capture(*, stamp="20261202110500", status=200, omit=False, first_body=None):
     """Construct the real count URL layout with synthetic, small response bodies."""
     root = Path(tempfile.mkdtemp(prefix="fwaste-refresh-"))
     name = "epa.ghgrp_hh_tt-counts"
@@ -100,6 +100,8 @@ def capture(*, stamp="20261202110500", status=200, omit=False):
         cdx.extend(f"{url} {stamp} {url} application/json {status} key{i} - - {len(warc)} "
                    f"{name}.warc.gz <urn:uuid:{i}>\n".encode())
         body = canonical([dict(TOTALQUERYRESULTS=1 + i % 18 if i < 18 else 1)])
+        if i == 0 and first_body is not None:
+            body = first_body
         block = f"HTTP/1.1 {status} Test\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
         header = (f"WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: <{url}>\r\n"
                   f"WARC-Date: {date}\r\nWARC-Record-ID: <urn:uuid:{i}>\r\n"

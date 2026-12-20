@@ -58,6 +58,20 @@ def invalid_number(_):
     drift("non-finite Envirofacts number")
 
 
+def count_value(body):
+    try:
+        rows = json.loads(body, object_pairs_hook=distinct, parse_constant=invalid_number)
+    except (ValueError, RecursionError):
+        drift("invalid Envirofacts count JSON")
+    if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+            or set(rows[0]) != {"TOTALQUERYRESULTS"}):
+        drift("unexpected Envirofacts count schema")
+    value = rows[0]["TOTALQUERYRESULTS"]
+    if type(value) is not int or value < 0:
+        drift("unexpected Envirofacts count value")
+    return value
+
+
 def counts(item, records):
     values = []
     expected = count_urls(item)
@@ -67,17 +81,7 @@ def counts(item, records):
     for url, record in zip(expected, records):
         if record["url"] != url or record["status"] != 200 or not record["body"]:
             incomplete("missing or reordered Envirofacts count")
-        try:
-            rows = json.loads(record["body"], object_pairs_hook=distinct, parse_constant=invalid_number)
-        except (ValueError, RecursionError):
-            drift("invalid Envirofacts count JSON")
-        if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
-                or set(rows[0]) != {"TOTALQUERYRESULTS"}):
-            drift("unexpected Envirofacts count schema")
-        value = rows[0]["TOTALQUERYRESULTS"]
-        if type(value) is not int or value < 0:
-            drift("unexpected Envirofacts count value")
-        values.append(value)
+        values.append(count_value(record["body"]))
     # Each CDX row contains the URL twice. Reject impossible requests before
     # allocating a page list or invoking wget (the reader caps CDX at 128 KiB).
     size = item["page_rows"]

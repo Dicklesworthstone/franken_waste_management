@@ -19,7 +19,8 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
     require(env and not expired and len(out.splitlines()) == 1, f"{step} incomplete output (exit {code})")
     codes, actions = harness.evidence(env)
     # Neither the snapshots envelope nor any HTTP metadata belongs in the transcript.
-    gate = {"BD-001": "GATE-DATA-02", "BD-002": "GATE-DATA-02", "BD-200": "GATE-DATA-05"}[bead]
+    gate = {"BD-001": "GATE-DATA-02", "BD-002": "GATE-DATA-02", "BD-004": "GATE-DATA-02",
+            "BD-200": "GATE-DATA-05"}[bead]
     line = dict(log="ADR-VER-04", gate=gate, bead=bead, run_id=run, step=step,
                 command=shlex.join(argv), exit_code=code, duration_ms=elapsed,
                 envelope_digest="sha256:" + hashlib.sha256(out).hexdigest(),

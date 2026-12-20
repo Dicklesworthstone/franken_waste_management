@@ -499,6 +499,29 @@ On failure, keep the download directory and private Wget logs for inspection.
 Use a new directory for the next attempt. An incomplete download cannot stand
 in for zero facilities. Treat a store without a completed receipt as unfinished.
 
+### Inspect a failed GHGRP page
+
+The [BD-004 diagnostic replay](tests/e2e/bd-004/failure.py) takes the retained
+WARC and CDX hashes and one record ID from the last CDX column, including the
+angle brackets. Use `rows` or `counts`. For example, with a failed rows download
+in `$capture` and a fresh directory name in `$work`, run
+
+```bash
+python3 -I -B tests/e2e/bd-004/failure.py rows "$capture" "$work" \
+  --pins "$warc_sha256" "$cdx_sha256" --record-id "$record_id"
+```
+
+The replay keeps just that failure in a separate private store. It checks that
+the mirror opens one task at diagnosis time, preserves the retrieval time and
+refuses both reads without writing a result. HTTP errors and empty bodies return
+`FWASTE-REF-256` on read. An unrecognized count schema returns `FWASTE-REF-254`.
+The original WARC retains the response headers. Inspect the task in
+`$work/receipt.json` and retry the whole capture in a new directory.
+
+To exercise the same native checks offline with synthetic inputs, run
+`python3 -I -B tests/e2e/bd-004/test_failure.py schema NEW_DIR`, then repeat
+with `empty` and another new directory. Both scripts accept `--binary PATH`.
+
 ### Read a cited page from an admitted mirror
 
 For the full T1 stage above, an authorized operator can import just the 220 GHGRP row
