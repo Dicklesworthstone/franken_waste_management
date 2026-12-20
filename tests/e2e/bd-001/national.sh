@@ -25,6 +25,9 @@ both=d753f3fdcf3b720d4a10719599b46934f37a0206808451794529d4cf2077510a
 step catalogue 0 "" "${lookup[@]}" --all-sites --expected-sha256 "$all"
 step alias 0 "" "${lookup[@]}" --name "GROWS North" --state PA --expected-sha256 "$both"
 step other-candidate 0 "" "${lookup[@]}" --lmop-id 21203 --expected-sha256 "$both"
+# Fairless is the sole point inside the radius. Both LMOP candidates stay on the linked filing.
+step near 0 "" "${lookup[@]}" --near 40.151865 -74.758443 1000 \
+    --expected-sha256 22536d6db2735dc7d9d6d7dc7a224dc5586505edfebf66013055f48264284883
 step program-only 0 "" "${lookup[@]}" --lmop-id 2295 --state VI \
     --expected-sha256 eafd0c07da174e630d9d02ae349affb0619198aed07c768f442e5dfe223d5811
 step partial-batch 5 253 "${lookup[@]}" --facility-id 1007615 --facility-id 9999999

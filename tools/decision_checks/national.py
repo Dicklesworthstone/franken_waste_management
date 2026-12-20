@@ -1,6 +1,7 @@
 """Public RY2023 HH reporters and their September 2024 LMOP program links."""
 from collections import Counter
 from fractions import Fraction
+import re
 
 from texas_source import disposal_years
 import frs
@@ -46,8 +47,42 @@ def disposal(key, site):
     return result
 
 
+def radius_query(lat, lon, radius):
+    """Use the same integer microdegrees as the release readers."""
+    def degrees(text, limit):
+        if not re.fullmatch(r"-?[0-9]{1,3}(?:\.[0-9]{1,6})?", text) or abs(Fraction(text)) > limit:
+            raise ValueError(f"expected degrees from -{limit} to {limit} with at most six decimal places")
+        return int(Fraction(text) * 1_000_000)
+
+    if not re.fullmatch("[1-9][0-9]{0,7}", radius):
+        raise ValueError("expected a positive radius in whole meters with at most eight digits")
+    return dict(lat_e6=degrees(lat, 90), lon_e6=degrees(lon, 180)), int(radius)
+
+
+def nearby(facilities, landfills, query, state):
+    """Search reported points independently. A hit on a candidate never validates a link."""
+    origin, radius = query
+    if state and not any(row["state"] == state for rows in (facilities, landfills) for row in rows):
+        raise ghgrp.Refusal(253, 5, "no HH or LMOP records for this jurisdiction",
+                            "Check the postal code or omit --state to search across borders.")
+    hits, missing = [], {}
+    for source, key, rows in (("hh", "ghgrp_id", facilities), ("lmop", "lmop_id", landfills)):
+        missing[source] = 0
+        for row in rows:
+            if state and row["state"] != state:
+                continue
+            distance = lmop.meters(origin, row["location"])
+            if distance is None:
+                missing[source] += 1
+            elif distance <= radius:
+                hits.append(dict(source=source, id=row[key], name=row["name"], meters=distance,
+                                 location=row["location"], ghgrp_id=row["ghgrp_id"]))
+    hits.sort(key=lambda h: (h["meters"], h["source"], h["id"]))
+    return dict(radius_m=radius, state=state, missing_points=missing, hits=hits)
+
+
 def investigate(sites, landfills, hh_cut, lmop_cut, *, ids=None, name=None, state=None, as_of=None,
-                all_sites=False, lmop_id=None):
+                all_sites=False, lmop_id=None, near=None):
     cut = max(hh_cut, lmop_cut)
     if as_of is not None and as_of < cut:
         raise ghgrp.Refusal(253, 5, "incomplete national evidence at this cut",
@@ -57,9 +92,15 @@ def investigate(sites, landfills, hh_cut, lmop_cut, *, ids=None, name=None, stat
     by_id = {row["lmop_id"]: row for row in landfills}
     query = name.strip().casefold() if name else None
     requested = set(ids or ())
-    details = any((requested, query, state, all_sites, lmop_id))
+    details = any((requested, query, state, all_sites, lmop_id, near))
+    if near:
+        area = nearby(facilities, landfills, near, state)
+        reporters = {hit["ghgrp_id"] for hit in area["hits"]}
+        listings = {hit["id"] for hit in area["hits"] if hit["source"] == "lmop"}
 
     def matches(row):
+        if near:
+            return row["lmop_id"] in listings
         if lmop_id:
             return row["lmop_id"] == lmop_id
         return not query or any(query in text.casefold() for text in (row["name"], row["alias"]) if text)
@@ -78,7 +119,10 @@ def investigate(sites, landfills, hh_cut, lmop_cut, *, ids=None, name=None, stat
         states[site["state"]] += 1
         if not details:
             continue
-        if (state and site["state"] != state) or (requested and key not in requested):
+        if near:
+            if key not in reporters:
+                continue
+        elif (state and site["state"] != state) or (requested and key not in requested):
             continue
         # Filter by name only after reconciliation. Matching one alias cannot resolve a tie.
         if key in links["unique_pairs"]:
@@ -98,7 +142,7 @@ def investigate(sites, landfills, hh_cut, lmop_cut, *, ids=None, name=None, stat
                           pages=site["pages"], capacity_t=site["capacity_t"], disposal=amounts,
                           program_match=match, lmop_candidates=[
                               dict(r, meters=lmop.meters(facility["location"], r["location"])) for r in candidates])
-    if (requested and requested != cards.keys()) or (details and not cards and not lmop_only):
+    if (requested and requested != cards.keys()) or (details and not near and not cards and not lmop_only):
         raise ghgrp.Refusal(253, 5, "missing requested HH reporter or LMOP listing",
                             "Check each ID, program and state, or search by a shorter name.")
     cohort = dict(reporters=len(sites), by_state=states, open_2023=sum(s["is_open"] == "Y" for s in sites.values()),
@@ -108,10 +152,13 @@ def investigate(sites, landfills, hh_cut, lmop_cut, *, ids=None, name=None, stat
                   ambiguous=sorted(links["ambiguous"]), unmatched=links["no_program_match"],
                   target_unique=lmop.TARGET[0], target_reporters=lmop.TARGET[1],
                   target_met=(links["unique_program_ids"], len(sites)) == lmop.TARGET)
-    return dict(cohort=cohort, sites=cards, lmop_only=lmop_only, reporting_year=2023, lmop_release="2024-09",
-                known_from=cut, as_of=as_of or cut, hh_last_page_at=hh_cut, lmop_captured_at=lmop_cut,
-                unit="metric_tons", tier="T1", source_only=True, export_authorized=False,
-                current_control_claim=False, capacity_disclosure_claim=False, decision_grade=False)
+    result = dict(cohort=cohort, sites=cards, lmop_only=lmop_only, reporting_year=2023, lmop_release="2024-09",
+                  known_from=cut, as_of=as_of or cut, hh_last_page_at=hh_cut, lmop_captured_at=lmop_cut,
+                  unit="metric_tons", tier="T1", source_only=True, export_authorized=False,
+                  current_control_claim=False, capacity_disclosure_claim=False, decision_grade=False)
+    if near:
+        result["nearby"] = area
+    return result
 
 
 def challenge(hh_path, lmop_path, *, stage=None, echo=None, as_of=None, **selection):

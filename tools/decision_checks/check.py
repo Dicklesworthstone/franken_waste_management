@@ -71,6 +71,8 @@ def main():
     selector = parser.add_mutually_exclusive_group()
     selector.add_argument("--facility-id", action="append", help="seven-digit EPA ID, repeat for several sites")
     selector.add_argument("--lmop-id", help="look up a national LMOP landfill ID and any linked reporters")
+    selector.add_argument("--near", nargs=3, metavar=("LAT", "LON", "METERS"),
+                          help="national search around decimal degrees, inclusive whole-meter radius")
     selector.add_argument("--name", help="substring of the EPA facility name (national also searches LMOP)")
     selector.add_argument("--all-sites", action="store_true", help="include all national site details")
     parser.add_argument("--state", help="two-letter postal code (site supports TX and CA)")
@@ -102,6 +104,13 @@ def main():
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
+    if args.near:
+        if name != "national":
+            parser.error("--near requires national")
+        try:
+            args.near = national.radius_query(*args.near)
+        except ValueError as exc:
+            parser.error(str(exc))
     if name != "national" and (args.stage is not None or args.lmop_warc is not None or args.all_sites
                                or args.lmop_id is not None):
         parser.error("--stage, --lmop-warc, --lmop-id and --all-sites require national")
@@ -178,7 +187,7 @@ def main():
             result = national.challenge(args.warc or national.ghgrp.WARC, args.lmop_warc or national.lmop.WARC,
                                         ids=args.facility_id, name=args.name, state=args.state, as_of=args.as_of,
                                         stage=args.stage, all_sites=args.all_sites, echo=args.echo,
-                                        lmop_id=args.lmop_id)
+                                        lmop_id=args.lmop_id, near=args.near)
         elif name == "site":
             result = site_card.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
                                          ids=args.facility_id, name=args.name, state=args.state,

@@ -123,6 +123,52 @@ class Search(unittest.TestCase):
         with self.assertRaises(national.ghgrp.Refusal):
             self.search(lmop_id="4", state="PA")
 
+    def test_near_search_keeps_source_points_separate_and_never_breaks_a_tie(self):
+        query = national.radius_query("41", "-74", "1000")
+        result = self.search(near=query)
+        self.assertEqual(result["sites"], self.search(lmop_id="2")["sites"])
+        self.assertEqual(result["sites"]["1000001"]["program_match"], "ambiguous")
+        self.assertEqual([r["id"] for r in result["nearby"]["hits"]], ["2"])
+        self.assertEqual(result["nearby"]["missing_points"], {"hh": 0, "lmop": 1})
+        self.assertEqual(result["lmop_only"], {})
+        self.rows.reverse()
+        self.assertEqual(result, self.search(near=query))
+        at_site = national.radius_query("42", "-74", "1")
+        pa = self.search(near=at_site, state="PA")
+        self.assertEqual([(r["source"], r["id"]) for r in pa["nearby"]["hits"]],
+                         [("hh", "1000001"), ("hh", "1000003"), ("lmop", "1")])
+        vi = self.search(near=at_site, state="VI")
+        self.assertEqual(list(vi["lmop_only"]), ["4"])
+        self.assertEqual(vi["sites"], {})
+        self.assertEqual(vi["nearby"]["missing_points"], {"hh": 0, "lmop": 0})
+        self.assertEqual(self.search(near=query, state="VI")["nearby"]["hits"], [])
+        with self.assertRaises(national.ghgrp.Refusal) as exc:
+            self.search(near=query, state="ZZ")
+        self.assertEqual((exc.exception.code, exc.exception.status), (253, 5))
+
+    def test_dateline_whole_meter_boundary_and_missing_positions(self):
+        self.sites["1000001"].update(latitude="60", longitude="179.999")
+        self.sites["1000002"].update(latitude=None, longitude=None)
+        # 0.002 degrees along the 60th parallel spans about 111.195 m.
+        at = self.search(near=national.radius_query("60", "-179.999", "111"))
+        self.assertEqual([(r["id"], r["meters"]) for r in at["nearby"]["hits"]], [("1000001", 111)])
+        self.assertEqual(at["nearby"]["missing_points"], {"hh": 1, "lmop": 1})
+        outside = self.search(near=national.radius_query("60", "-179.999", "110"))
+        self.assertEqual(outside["nearby"]["hits"], [])
+        self.assertEqual(outside["sites"], {})
+        self.rows[0].update(location=national.lmop.point("13.5", "144.75"), state="GU")
+        gu = self.search(near=national.radius_query("13.5", "144.75", "50"), state="GU")
+        self.assertEqual(gu["nearby"]["hits"][0]["id"], "1")
+        self.assertEqual(gu["sites"]["1000001"]["program_match"], "ambiguous")
+
+    def test_bad_coordinates_and_radii(self):
+        for lat, lon, radius in (("90.000001", "0", "1"), ("0", "-180.000001", "1"),
+                                 ("-91", "0", "1"), ("1.0000001", "1", "1"), ("NaN", "1", "1"),
+                                 ("1", "1e2", "1"), ("0", "0", "-1"), ("0", "0", "1.1"),
+                                 ("0", "0", "0"), ("0", "0", "２")):
+            with self.subTest(lat=lat, lon=lon, radius=radius), self.assertRaises(ValueError):
+                national.radius_query(lat, lon, radius)
+
     def test_latest_cut_before_selection_and_no_partial_batch(self):
         for selection in (dict(ids=["1000001", "1999999"]), dict(name="absent"), dict(state="ZZ"),
                           dict(ids=["1000001", "1000002"], state="GU")):
@@ -153,6 +199,8 @@ class Command(unittest.TestCase):
                      ["national", "--threshold-st", "1"], ["national", "--as-of", "2023"],
                      ["national", "--all-sites", "--state", "TX"], ["national", "--swis-warc", "."],
                      ["national", "--lmop-id", "1e9"], ["site", "--lmop-id", "1234"],
+                     ["site", "--near", "41", "-74", "1000"], ["national", "--near", "41", "190", "2"],
+                     ["national", "--near", "41", "-74", "10", "--name", "Test"],
                      ["national", "--facility-id", "1000001", "--facility-id", "1000001"]):
             self.assertEqual(self.cli(*args).returncode, 2, args)
 

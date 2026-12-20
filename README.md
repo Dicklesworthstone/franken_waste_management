@@ -457,6 +457,25 @@ used for the lookup. Use `stage.py --check` for the entire store.
 Run `bash tests/e2e/bd-001/national.sh` to replay the lookup. Set `FWASTE_T1_STAGE` to
 the standalone stage directory to include the full staged registry comparison.
 
+#### Find nearby reports
+
+```bash
+python3 -I -B tools/decision_checks/check.py national --near 40.151865 -74.758443 1000 |
+  jq '.result | {nearby, candidates: .sites["1007615"].lmop_candidates}'
+```
+
+Give latitude and longitude in decimal degrees with up to six decimal places, then a
+positive radius in whole meters. Add `--state` to limit the search to points in one
+jurisdiction. In `nearby.hits`, each point is ranked by its great-circle distance
+from the query, rounded to the nearest meter. The boundary counts. In
+`lmop_candidates`, distances are measured from the HH filing point. Neither measure
+establishes road access, haul time or permit boundaries.
+
+Fairless is the only point within 1 km here. The filing still shows GROWS as another
+candidate. Two hits can also describe the same landfill. Across both releases, 3,448
+points have coordinates and 318 LMOP listings lack them. Check `nearby.missing_points`
+even when the search returns no hits.
+
 ### Check the national identity match
 
 The September 2024 LMOP workbook and the RY2023 HH data are both in the local BD-000 capture.
