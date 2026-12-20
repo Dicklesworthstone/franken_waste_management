@@ -1,0 +1,88 @@
+"""Synthetic adversarial checks for the public capture verifier. No private files required."""
+import hashlib
+import io
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import admission
+import payload
+
+
+class Admission(unittest.TestCase):
+    def setUp(self):
+        self.cut = "2026-12-01T01:02:03Z"
+        self.record = dict(url="https://example.org/page", date="2026-12-01T01:02:01Z",
+                           status=200, headers={"content-length": "3"}, bytes=3, body=b"abc",
+                           sha256=hashlib.sha256(b"abc").hexdigest(), record_id="<urn:uuid:1>")
+        self.one = self.snapshot()
+        self.two = self.snapshot(record_id="<urn:uuid:2>", status=302, date=self.cut,
+                                 body=b"xyz", sha256=hashlib.sha256(b"xyz").hexdigest())
+        self.rows = [self.one, self.two]
+
+    def snapshot(self, **changes):
+        return admission.snapshot("epa.sample-fetch", "epa.sample", self.record | changes, self.cut)
+
+    def verify(self, rows, **changes):
+        result = dict(as_known_at=self.cut, count=len(rows), snapshots=rows)
+        return admission.verify(result | changes, self.rows, self.cut)
+
+    def test_identity_and_transport_status_do_not_merge_by_url(self):
+        self.assertEqual(self.one["id"], "snap:87e6df684c74b704fe786573")
+        self.assertEqual(self.one["valid_from"], "2026-12-01")
+        self.assertEqual(self.one["known_from"], self.cut)
+        self.assertNotEqual(self.one["retrieval_time"], self.cut)
+        self.assertEqual(self.two["status"], "fetch_failed")
+        self.assertNotEqual(self.one["id"], self.two["id"])
+        receipt = self.verify(self.rows)
+        self.assertEqual((receipt["snapshots"], receipt["failed_fetches"], receipt["bytes"]), (2, 1, 6))
+        self.assertIs(receipt["export_authorized"], False)
+        self.assertNotIn(b"example.org", admission.canonical(receipt))
+        self.assertNotIn(b"content-length", admission.canonical(receipt))
+
+    def test_full_metadata_is_bound_even_when_the_native_id_would_be_unchanged(self):
+        for field in self.one:
+            value = self.one[field]
+            altered = 1 if value is True else str(value) + "!"
+            with self.subTest(field=field), self.assertRaises(payload.Refusal) as caught:
+                self.verify([self.one | {field: altered}, self.two])
+            self.assertEqual(caught.exception.code, 531)
+            self.assertNotIn("example.org", str(caught.exception))
+            self.assertTrue(caught.exception.remedy)
+        different = self.snapshot(headers={"set-cookie": "hidden"})
+        self.assertEqual(self.one["id"], different["id"])
+        self.assertNotEqual(admission.prefix([self.one]), admission.prefix([different]))
+
+    def test_equal_body_sets_cannot_conceal_swapped_citations_or_multiplicity(self):
+        def body(row):
+            return {key: row[key] for key in ("payload_sha256", "cas_digest", "byte_len")}
+
+        swapped = [self.one | body(self.two), self.two | body(self.one)]
+        for rows in (swapped, self.rows[::-1], [self.one, self.one], self.rows[:1], self.rows * 2, []):
+            with self.assertRaises(payload.Refusal):
+                self.verify(rows)
+
+    def test_time_and_count_types(self):
+        for changes in (dict(count=2.0), dict(count=1), dict(as_known_at=self.record["date"])):
+            with self.assertRaises(payload.Refusal):
+                self.verify(self.rows, **changes)
+        for date in ("2026-11-30T23:59:59Z", "2026-12-01T01:02:04Z"):
+            with self.assertRaises(payload.Refusal):
+                self.snapshot(date=date)
+
+    def test_public_inventory_excludes_every_restricted_family(self):
+        all_files = admission.archives(False)
+        self.assertEqual(len(all_files), 9)
+        self.assertEqual(next(iter(all_files)), admission.COUNTS)
+        self.assertEqual(admission.archives(True), {admission.COUNTS: "epa.ghgrp_hh_tt"})
+        self.assertTrue(all(name.startswith("epa.") for name in all_files))
+        self.assertEqual([admission.last_stamp(name) for name in all_files],
+                         sorted(map(admission.last_stamp, all_files)))
+
+    def test_malformed_or_failed_envelopes_refuse_before_opening_a_capture(self):
+        for data in (b"", b"{}", b"null\n", b"[]\n", b'{"ok":false}\n', b'{"ok":false,"ok":true}\n',
+                     b"{}\n{}\n", b'{"ok":true,"result":NaN}\n', b"x" * ((8 << 20) + 1)):
+            with self.assertRaises(payload.Refusal) as caught:
+                admission.check(io.BytesIO(data), True)
+            self.assertEqual((caught.exception.code, caught.exception.status), (531, 8))
