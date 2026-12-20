@@ -30,7 +30,16 @@ def main():
                 "--gate", "GATE-VERIFY-03", "--bead", "BD-023", "--step", name,
                 "--run-id", run_id, "--expect", str(expected), "--timeout", "10",
                 "--", sys.executable, "-I", str(here / "check_trace.py"), run_id, independent]
-        subprocess.run(args, input="\n".join(case) + "\n", text=True, timeout=20, check=True)
+        proc = subprocess.run(args, input="\n".join(case) + "\n", text=True, stdout=subprocess.PIPE,
+                              timeout=20, check=False)
+        print(proc.stdout, end="", flush=True)
+        if proc.returncode:
+            raise ValueError(f"{name} failed the step runner")
+        row = decode(proc.stdout)
+        if expected == 8 and (row["refusal_codes"] != ["FWASTE-REF-531"] or row["next_actions"] != [
+                {"kind": "cmd", "argv": ["bash", "tests/e2e/bd-027/run.sh"],
+                 "why": "Recompute the card and replay all nine steps."}]):
+            raise ValueError(f"{name} did not identify the replay mismatch and recovery")
 
     def change(index, **fields):
         row = decode(lines[index])

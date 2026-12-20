@@ -15,6 +15,73 @@ E2E = ROOT / "tests" / "e2e"
 
 
 class Replay(unittest.TestCase):
+    def event(self, proc):
+        self.assertEqual(len(proc.stdout.splitlines()), 1, proc.stderr)
+        try:
+            return json.loads(proc.stdout)
+        except json.JSONDecodeError as exc:
+            self.fail(f"invalid step line at {exc.colno}")
+
+    def step(self, *options, command=("cat",), data=b""):
+        return subprocess.run([sys.executable, "-I", "-B", str(E2E / "harness.py"), "step",
+                               "--gate", "GATE-VERIFY-03", "--bead", "BD-023", "--step", "transport",
+                               "--run-id", "transport-test", *options, "--", *command],
+                              cwd=ROOT, input=data, capture_output=True, timeout=8, check=False)
+
+    def test_runner_keeps_both_action_forms_including_failure_output(self):
+        actions = ["fwaste gate status", {"kind": "human", "argv": [], "why": "a\u2028b"},
+                   {"kind": "cmd", "argv": ["fwaste", "site", "search", "two words"]}]
+        raw = json.dumps({"next_actions": actions}, ensure_ascii=False).encode()
+        for expected, status in (("0", 0), ("3", 8)):
+            proc = self.step("--expect", expected, data=raw)
+            self.assertEqual(proc.returncode, status, proc.stderr)
+            self.assertEqual(self.event(proc)["next_actions"], actions)
+        self.assertIn(b"harness: next action: fwaste gate status", proc.stderr)
+        self.assertIn(b"harness: next action: fwaste site search 'two words'", proc.stderr)
+
+    def test_runner_cannot_pass_or_silently_drop_broken_evidence(self):
+        for raw in (b'{"next_actions":null}', b'{"refusals":[{"code":1}]}',
+                    b'{"refusals":[{"code":"typo"}]}', br'{"next_actions":["\ud800"]}',
+                    b'{"next_actions":["fwaste gate status",false]}', b'{"refusals":[{}]}',
+                    b'{"next_actions":[{"kind":"cmd","argv":[]}]}',
+                    b'{"next_actions":[{"kind":"cmd","argv":[7]}]}',
+                    b'{"next_actions":[{"kind":"human","argv":[],"why":true}]}',
+                    b'{"next_actions":[{"kind":"human","argv":[],"extra":1}]}',
+                    b'{"next_actions":[{"kind":"human","argv":[],"argv":["different"]}]}',
+                    b'{"next_actions":["fwaste gate status"],"next_actions":[]}',
+                    b'{"next_actions":[]}\n{"next_actions":'):
+            with self.subTest(raw=raw):
+                proc = self.step(data=raw)
+                self.assertEqual(proc.returncode, 8, proc.stderr)
+                self.assertEqual(self.event(proc)["exit_code"], 0)
+                self.assertNotIn(b"Traceback", proc.stderr)
+
+    def test_runner_deadline_cannot_satisfy_an_expected_exit(self):
+        for deadline in ("0", "-1", "nan", "inf"):
+            self.assertEqual(self.step("--timeout", deadline).returncode, 2)
+        proc = self.step("--timeout", "0.05", "--expect", "124", command=("sleep", "3"))
+        self.assertEqual(proc.returncode, 8)
+        self.assertEqual(self.event(proc)["exit_code"], 124)
+        self.assertIn(b"timed out", proc.stderr)
+
+    def test_runner_distinguishes_an_expected_refusal_from_a_missing_executable(self):
+        # The inner harness returns 5 before its child can start. No evidence was produced.
+        missing = str(E2E / "absent-command")
+        inner = (sys.executable, "-I", "-B", str(E2E / "harness.py"), "step", "--gate",
+                 "GATE-VERIFY-03", "--bead", "BD-023", "--step", "missing",
+                 "--run-id", "absent-command", "--", missing)
+        failed = self.step("--expect", "5", command=inner)
+        self.assertEqual(failed.returncode, 8, failed.stderr)
+        self.assertEqual(self.event(failed)["exit_code"], 5)
+        self.assertIn(b"expected refusal", failed.stderr)
+        reader = (sys.executable, "-I", "-B", "tools/week1_capture/ghgrp.py", "--facility-id",
+                  "1002655", "--warc", str(E2E / "absent.warc.gz"))
+        passed = self.step("--expect", "5", command=reader)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        event = self.event(passed)
+        self.assertEqual(event["refusal_codes"], ["FWASTE-REF-253"])
+        self.assertTrue(event["next_actions"][0]["why"])
+
     def test_gate_step_sequence(self):
         suite = runpy.run_path(str(E2E / "bd-227" / "replay.py"))
         check = suite["gate_steps"]

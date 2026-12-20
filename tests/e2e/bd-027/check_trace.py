@@ -86,6 +86,16 @@ def check(lines, run_id, independent):
 if __name__ == "__main__":
     try:
         print(*check(sys.stdin, sys.argv[1], sys.argv[2]), sep="\n")
-    except (ValueError, TypeError, KeyError, IndexError, OSError) as error:
+    except OSError as error:
+        # An unreadable input cannot count as a detected transcript mutation.
         print(f"bd-027: {error}", file=sys.stderr)
+        print(json.dumps({"refusals": [{"code": "FWASTE-REF-253", "why": "Missing trace input."}],
+                          "next_actions": [{"kind": "human", "argv": [],
+                                            "why": "Check the golden card and refusal registry in the checkout."}]}))
+        sys.exit(5)
+    except (ValueError, TypeError, KeyError, IndexError) as error:
+        print(f"bd-027: {error}", file=sys.stderr)
+        print(json.dumps({"refusals": [{"code": "FWASTE-REF-531", "why": "Thin trace replay mismatch."}],
+                          "next_actions": [{"kind": "cmd", "argv": ["bash", "tests/e2e/bd-027/run.sh"],
+                                            "why": "Recompute the card and replay all nine steps."}]}))
         sys.exit(8)

@@ -8,46 +8,79 @@ Runs COMMAND once and prints one ADR-VER-04 line on stdout: the run id (FWASTE_E
 step, the command, its exit code, the SHA-256 of its stdout (the envelope it printed), the duration, and the
 envelope's refusal codes and next actions as the envelope states them.
 
-The step passes when the command exits with --expect (default 0); a step that expects a refusal says so, e.g.
---expect 3. Otherwise the failure explains itself on stderr: the exit and the expected exit, the last envelope the
+The step requires the expected exit (default 0) and intact evidence. An expected refusal, e.g. --expect 3,
+must supply its code and next action. A failure explains itself on stderr with the exit, the last envelope the
 command printed, and each next action, a `cmd` one as a runnable shell line. The harness then exits 8.
 
 The command runs in its own process group with a timeout (default 600 s). At the deadline the harness signals that
-group only, the one it created, and never anything by name or pattern; the step's exit code is then 124.
+group only, the one it created, and never anything by name or pattern. A deadline logs 124 and fails the step.
 """
 import argparse
 import hashlib
 import json
 import os
+from pathlib import Path
+import re
 import shlex
 import signal
 import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from step_log import distinct
+
 TIMED_OUT = 124
 
 
 def envelope_of(stdout: bytes):
-    """The last line of stdout that parses as a JSON object, as (object, the line as printed), or (None, None)."""
-    for line in reversed(stdout.decode("utf-8", "replace").splitlines()):
-        line = line.strip()
-        if line.startswith("{"):
+    """A damaged final object must not fall back to an earlier envelope."""
+    # Split bytes first. U+2028 and U+2029 are legal inside a JSON string.
+    for raw in reversed(stdout.splitlines()):
+        raw = raw.strip()
+        if raw.startswith(b"{"):
+            line = raw.decode("utf-8")
             try:
-                v = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(v, dict):
-                return v, line
+                return json.loads(line, object_pairs_hook=distinct), line
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"malformed envelope at column {exc.colno}") from exc
     return None, None
 
 
+def action_ok(action):
+    """Accept both ADR-VER-04 forms read by fwaste_verify::e2e::next_action_ok."""
+    if isinstance(action, str):
+        return bool(action)
+    if not isinstance(action, dict) or action.keys() - {"kind", "argv", "why"}:
+        return False
+    argv = action.get("argv")
+    if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
+        return False
+    return isinstance(action.get("why", ""), str) and (
+        action.get("kind") == "human" or (action.get("kind") == "cmd" and bool(argv)))
+
+
+def evidence(env):
+    refusals = env.get("refusals", [])
+    actions = env.get("next_actions", [])
+    if not isinstance(refusals, list) or not all(
+            isinstance(r, dict) and isinstance(r.get("code"), str)
+            and re.fullmatch(r"FWASTE-REF-[0-9]{3}", r["code"]) for r in refusals):
+        raise ValueError("invalid refusal code")
+    if not isinstance(actions, list) or not all(map(action_ok, actions)):
+        raise ValueError("invalid next action")
+    codes = [r["code"] for r in refusals]
+    # Python's decoder also accepts escaped unpaired surrogates. Rust strings cannot hold them.
+    json.dumps([codes, actions], ensure_ascii=False).encode("utf-8")
+    return codes, actions
+
+
 def run(argv, timeout):
-    """Run argv in a new process group; return (exit code, stdout bytes, stderr bytes)."""
+    """Keep an actual deadline distinct from a child that exits with status 124."""
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
         out, err = p.communicate(timeout=timeout)
-        return p.returncode, out, err
+        return p.returncode, out, err, False
     except subprocess.TimeoutExpired:
         # The child leads the group start_new_session created; signal that group and nothing else.
         try:
@@ -55,27 +88,40 @@ def run(argv, timeout):
         except ProcessLookupError:
             pass
         out, err = p.communicate()
-        return TIMED_OUT, out, err
+        return TIMED_OUT, out, err, True
 
 
 def step(a) -> int:
     run_id = os.environ.get("FWASTE_E2E_RUN_ID") or a.run_id
-    if not run_id:
+    if not run_id.strip():
         print("harness: no run id: set FWASTE_E2E_RUN_ID or pass --run-id", file=sys.stderr)
+        return 2
+    if not a.step.strip() or not a.gate.strip() or not a.bead.strip():
+        print("harness: a step needs a nonblank gate, bead and step name", file=sys.stderr)
+        return 2
+    # poll(2) takes a signed int in milliseconds. Validate before starting a child.
+    if not 0 < a.timeout <= (2**31 - 1) / 1000:
+        print("harness: expected a positive timeout within the poll range", file=sys.stderr)
         return 2
     if not a.command:
         print("harness: no command after --", file=sys.stderr)
         return 2
     started = time.monotonic()
     try:
-        code, out, err = run(a.command, a.timeout)
+        code, out, err, expired = run(a.command, a.timeout)
     except OSError as e:
         print(f"harness: step {a.step}: cannot run {a.command[0]!r}: {e}", file=sys.stderr)
         return 5
     duration = int((time.monotonic() - started) * 1000)
-    env, printed = envelope_of(out)
-    refusals = [r.get("code", "") for r in (env or {}).get("refusals", []) if isinstance(r, dict)]
-    nexts = [n for n in (env or {}).get("next_actions", []) if isinstance(n, dict)]
+    env, printed, invalid = None, None, None
+    refusals, nexts = [], []
+    try:
+        env, printed = envelope_of(out)
+        refusals, nexts = evidence(env or {})
+        if code == a.expect and 3 <= code <= 9 and not (refusals and nexts):
+            invalid = "expected refusal lacks a code or next action"
+    except (ValueError, RecursionError):
+        invalid = "malformed envelope, refusal or next action"
     line = {
         "log": "ADR-VER-04",
         "gate": a.gate,
@@ -90,9 +136,9 @@ def step(a) -> int:
         "next_actions": nexts,
     }
     print(json.dumps(line, separators=(",", ":")), flush=True)
-    if code == a.expect:
+    if code == a.expect and not expired and invalid is None:
         return 0
-    why = "timed out after %ss" % a.timeout if code == TIMED_OUT else "exited %d" % code
+    why = "timed out after %ss" % a.timeout if expired else invalid or "exited %d" % code
     print(f"harness: step {a.step} {why}; expected exit {a.expect}", file=sys.stderr)
     if env is None:
         print("harness: the command printed no envelope; its stderr ends:", file=sys.stderr)
@@ -102,7 +148,9 @@ def step(a) -> int:
         if not nexts:
             print("harness: the envelope names no next action", file=sys.stderr)
         for n in nexts:
-            if n.get("kind") == "cmd" and n.get("argv"):
+            if isinstance(n, str):
+                print("harness: next action: " + n, file=sys.stderr)
+            elif n["kind"] == "cmd":
                 print("harness: next action: " + shlex.join(n["argv"]), file=sys.stderr)
             else:
                 print("harness: next action (human): " + str(n.get("why", "")), file=sys.stderr)
