@@ -1,7 +1,9 @@
 # US waste twin field guide
 
 **Open `data/atlas/current/index.html` in a local browser.** Use the United States map for the national
-inventory and the Massachusetts map for the state register. Clicking **FrankenWaste** returns to
+inventory and the Massachusetts map for the state register. Open **3D terrain** from the landing
+page or from a disposal polygon on a state record. The [terrain and water guide](landfill-physics.md)
+covers the site controls, data quality, assumptions and replay. Clicking **FrankenWaste** returns to
 the same edition. These files contain embedded data. Keep them, the original archives, queries and
 logs private. A fresh clone contains the reader and tests. It needs the source captures to build the maps.
 
@@ -20,6 +22,7 @@ The [source table](../README.md#explore-the-us-waste-atlas) defines each populat
 | Is a site operating? | Dated filings and separately attributed state account statuses | A receipt, power row or registry point cannot prove present operations, legal authority, control or acceptance. |
 | How much waste moves? | Reported annual disposal, Form WR receipts, EIA fuel use, and separate state reports | Each has its own unit, material definition and coverage. The same waste can appear at multiple stages. |
 | How much room remains? | HH scenario ranges from reported design capacity and contiguous disposal history | Usable airspace, density, daily cover, permit changes and engineering sign-off require additional evidence. |
+| Where could rain travel? | 672 Massachusetts terrain grids, 631 polygon volume scenarios and 607 downhill screens | Unknown current limits, cover fractions, subsurface flows and actual drainage networks. 193 of 512 comparable grids show a material resolution change. |
 
 ## Read a current edition
 
@@ -220,7 +223,12 @@ current edition. Extend the base with EIA, then extend EIA with RCRA. Build Mass
 from the original base using only its Census geography. The state reader and national
 reader reject each other's data. Each step uses the later of its input cutoffs.
 
-### Verify inputs and publish locally
+### Add terrain and verify inputs
+
+For the full edition, [prepare the terrain study](landfill-physics.md#build-the-terrain-study)
+now using the same Bash session and `out` directory. This adds a fifth, separately pinned
+USGS observation. Keep a two-map development preview under its own scratch root.
+The publisher refuses to remove a previously attached terrain study from the current edition.
 
 The replay scripts below check the retained December observation. A later source release
 may change measured populations and must be investigated separately. Keep the raw logs local.
@@ -233,17 +241,19 @@ python3 -I -B tests/e2e/bd-140/operations.py --federal "$out/eia.json" --federal
   --state "$out/massdep.json" --state-pin "$(jq -er .pin "$out/massdep.receipt")"
 python3 -I -B tests/e2e/bd-140/flows.py --index "$out/rcra.json" --pin "$(jq -er .pin "$out/rcra.receipt")" --capture "$rcra"
 publisher=tools/decision_checks/atlas_release.py
-cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt")
+cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt" "$out/terrain.receipt")
 python3 -I -B "$publisher" publish --national "$out/rcra.json" \
   --national-pin "$(jq -er .pin "$out/rcra.receipt")" --massachusetts "$out/massdep.json" \
-  --massachusetts-pin "$(jq -er .pin "$out/massdep.receipt")" --as-of "$cut" | tee "$out/edition.receipt"
+  --massachusetts-pin "$(jq -er .pin "$out/massdep.receipt")" --as-of "$cut" \
+  --terrain "$out/terrain.json" --terrain-pin "$(jq -er .pin "$out/terrain.receipt")" \
+  --renderer "$HOME/projects/franken_threed" | tee "$out/edition.receipt"
 release=$(jq -er .release "$out/edition.receipt")
 python3 -I -B "$publisher" verify --expect "$release"
 ```
 
-The [publisher](../tools/decision_checks/atlas_release.py) writes only local files. It checks both
-pins, dates, scopes, source coverage, shared base and claim limits. A private release directory
-contains a landing page, both maps, both indexes and a manifest. Its name is the manifest's
+The [publisher](../tools/decision_checks/atlas_release.py) writes only local files. It checks
+pins, dates, scopes, source coverage, shared base, terrain linkage and claim limits. A full release
+contains a landing page, both maps, both indexes, terrain JSON and HTML and a manifest. Its name is the manifest's
 SHA-256. After verifying every file it switches one relative `current` symlink. Repeating the
 same inputs reuses the same edition. A capture cutoff regression in either view, conflicting
 indexes at one cutoff, an unmanaged pointer or a damaged current edition stops promotion.

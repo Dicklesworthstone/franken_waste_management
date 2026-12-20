@@ -9,6 +9,10 @@ data, and let agents operate the company in a gym. The runtime uses
 Open `data/atlas/current/index.html` for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
 Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
 The separate Massachusetts register adds disposal polygons and recycling reports.
+Open **3D terrain** to orbit 672 mapped Massachusetts disposal areas, inspect
+elevations and replay nine storm scenarios. [Landfill terrain and water](docs/landfill-physics.md)
+explains the FrankenThreeD surface, the external FrankenSim hydraulic solver,
+and where the model withholds site volumes or flags sensitivity to grid spacing.
 The [national twin guide](docs/us-waste-twin.md) explains the evidence, remaining
 gaps and how to build and verify the current edition.
 
@@ -630,7 +634,7 @@ For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual ex
 
 ### Explore the US Waste Atlas
 
-Use **`data/atlas/current/index.html`** for both local views. In a fresh checkout,
+Use **`data/atlas/current/index.html`** for the national, state and terrain views. In a fresh checkout,
 [build from the retained releases](docs/us-waste-twin.md#reproduce-the-edition) first.
 The [inventory reader](tools/decision_checks/us_assets.py) keeps a separate row
 for each program record. One site can have several rows, one row can describe

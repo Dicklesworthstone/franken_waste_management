@@ -440,6 +440,7 @@ function stateCard(r){
  if(r.earlier)s+='<p class="muted">Earlier GIS table · '+esc(r.earlier.status)+' · SW_LD_POLY_DAT row '+r.earlier.row+'</p>';
  if(r.footprints.length)s+='<div class="note">'+r.footprints.length+' disposal '+(r.footprints.length===1?"polygon":"polygons")+' · Historical extent, sometimes drawn around a point. Area can differ from the register.</div>';
  for(const p of r.geometry||[]){
+  if(db.released&&db.terrain&&p.rings)s+='<p><a href="terrain.html#'+encodeURIComponent(p.row)+'">Explore 3D terrain &amp; storm scenarios · '+esc(p.row)+' ↗</a></p>';
   s+='<details><summary>'+esc(p.layer)+' · '+p.row+'</summary>'+facts(p.rings?{"GIS area (acres)":p.acres,"Point row":p.point_row,"Map date":p.map_date,"Accuracy field":p.map_accuracy_field,"Type and method codes":[p.map_type,p.map_method],"Regulated object":p.reg_object,"GIS class":p.category,"GIS waste":p.waste,"GIS liner":p.liner,"GIS cap":p.cap}:{"Activity":p.activity,"Facility ID":p.facility})+'</details>'
  }
  return s+'</section>'
@@ -698,5 +699,9 @@ function resize(){
  if(current)draw();else refit()
 }
 new ResizeObserver(resize).observe($("plot"));resize();chooseYear();setState($("state").value);
+if(db.released&&db.terrain&&location.hash){
+ const selected=ids.get(decodeURIComponent(location.hash.slice(1)));
+ if(selected)detail(selected)
+}
 </script>
 </html>

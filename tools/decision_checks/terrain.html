@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'">
+<title>Landfill terrain & water · FrankenWaste</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#133e39;--paper:#fcfcf6;--stroke:#ccd8cc;--gold:#945000;--green:#147466;--muted:#506b64;--sky:#e8efe8}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header{max-width:1640px;margin:auto;padding:0 3.3vw}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--stroke);min-height:58px;padding-block:10px}
+a{color:inherit;text-decoration-thickness:1px;text-underline-offset:4px}
+.label,header,#viewtag{font:600 11px/1.4 ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase}
+small,.hint,footer{font-size:12px;color:var(--muted)}
+button,select,input{font:inherit;color:inherit;accent-color:var(--green);max-width:100%}
+button,select,input[type=search]{border:1px solid #b6cabe;background:var(--paper);border-radius:7px;padding:8px 10px;min-width:0;cursor:pointer}
+input[type=search]{cursor:text}button:hover,select:hover{background:#e1ede4}
+button[aria-pressed=true],#play{color:white;background:var(--ink);border-color:var(--ink)}
+:focus-visible{outline:3px solid #d88c22;outline-offset:2px}
+h1,h2{font:normal clamp(30px,3.35vw,51px)/1.11 Georgia,serif;letter-spacing:-.028em;margin:6px 0 10px;overflow-wrap:anywhere}
+h2{font-size:30px;margin:5px 0 8px}p{margin:6px 0 10px}
+#search{display:grid;grid-template-columns:minmax(160px,2fr) minmax(180px,3fr);gap:7px;margin:20px 0 0}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(335px,29%);gap:clamp(20px,2.4vw,40px);margin:22px 0}
+article,aside{min-width:0}
+#space{background:radial-gradient(ellipse at 48% 40%,#fbfcf4,#dce6dd);position:relative;height:clamp(390px,50vh,690px);border-radius:14px;overflow:hidden;border:1px solid var(--stroke)}
+#space canvas{display:block;width:100%;height:100%;touch-action:none}
+#viewtag,#key,#north{position:absolute;pointer-events:none;left:17px;top:15px}
+#north{right:18px;left:auto;display:grid;justify-items:center;font-size:12px;font-weight:650}
+#arrow{width:17px;height:32px;transform-origin:center}
+#key{top:auto;bottom:13px;font-size:12px;background:#fcfcf6e8;border-radius:6px;padding:6px 9px;max-width:90%}
+#key i{display:inline-block;background:#ed9935;vertical-align:middle;width:20px;height:3px;margin-right:5px}
+#views{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}#views label{margin-left:auto}
+#stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;border-top:1px solid var(--stroke);padding-top:14px;margin-top:17px}
+#stats strong{display:block;font:normal 25px/1.3 Georgia,serif}
+#routing{background:#eff3ec;padding:13px 16px;border-radius:9px;margin-top:14px}
+#routing b{font-weight:600}#routing p:last-child{margin-bottom:0}
+#routing[data-sensitive=true]{background:#fff1d4}
+[hidden]{display:none!important}
+#probe{font-weight:560;color:var(--ink)}
+aside{border-left:1px solid var(--stroke);padding-left:clamp(18px,2vw,30px)}
+#choices{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:14px}
+#choices select{display:block;width:100%;margin:5px 0 12px}
+#warning{color:#704109;background:#fff1d4;padding:10px;border-radius:6px}
+#rain{font:normal 36px/1.17 Georgia,serif;letter-spacing:-.03em}
+#chart{width:100%;height:auto;display:block;cursor:crosshair;margin:6px 0 0}
+#time{width:100%;margin:9px 0 12px;cursor:ew-resize}
+.metric{display:grid;grid-template-columns:11px 1fr auto;align-items:center;gap:8px;border-bottom:1px solid var(--stroke);padding:8px 0}
+.metric i{height:10px;width:10px;border-radius:50%}
+details{padding:14px 0;border-top:1px solid var(--stroke);overflow-wrap:anywhere}
+summary{font-weight:620;cursor:pointer}
+footer{padding-bottom:36px}
+#error{padding:18px;color:#87350c;background:#ffeee0}
+#proof{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:24px}
+code,pre{font:11px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:855px){.layout{grid-template-columns:minmax(0,1fr)}aside{border-left:0;border-top:1px solid var(--stroke);padding:20px 0 0}#space{height:clamp(320px,79vw,500px)}#search{grid-template-columns:1fr}#views label{margin-left:0}#stats strong{font-size:20px}header{font-size:10px}#key{font-size:10px}input,select{font-size:16px}#chart{max-width:530px;margin-inline:auto}}
+</style>
+<header><nav><a href="index.html">FrankenWaste</a> / <a id="state" href="massachusetts.html">Massachusetts</a> / Terrain</nav><span id="edition">Snapshot</span></header>
+<main>
+<div id="error" role="alert" hidden></div>
+<div id="search"><input id="find" type="search" placeholder="Filter by town, site, ID or GIS row" aria-label="Filter areas"><select id="sites" aria-label="Mapped disposal area"></select></div>
+<div id="matches" role="status" class="hint"></div>
+<div class="layout">
+<article>
+<div class="label" id="identity"></div><h1 id="title">Disposal area</h1>
+<p id="meta"></p>
+<div id="space"><canvas id="model" aria-label="3D elevation model with a mapped disposal boundary"></canvas>
+<div id="viewtag">Building terrain…</div>
+<div id="north">N<svg id="arrow" viewBox="0 0 18 32"><path fill="#113f38" d="M9 0L1 29L9 23L17 29Z"/><path fill="#81a89b" d="M9 0V23L17 29Z"/></svg></div>
+<div id="key"><i></i>MassGIS boundary &nbsp; · &nbsp; <span id="extent"></span></div>
+</div>
+<div id="views">
+<button id="oblique" aria-pressed="true">Oblique</button><button id="plan" aria-pressed="false">Plan</button><button id="profile" aria-pressed="false">Profile</button>
+<button id="paths" aria-pressed="false">Downhill paths</button>
+<label>Vertical <select id="scale"><option value="1">1× actual</option><option value="2" selected>2×</option><option value="4">4×</option></select></label>
+</div>
+<div class="hint">Drag to orbit · Pinch or scroll to zoom · Two fingers or right drag to pan · Double-click to reset</div>
+<div class="hint" id="probe">Tap terrain to inspect the nearest grid elevation</div>
+<div id="stats"><div>Elevation range<strong id="height"></strong></div><div>Mapped footprint<strong id="area"></strong></div><div>Register area<strong id="master"></strong></div></div>
+<p class="hint" id="source"></p>
+<div id="routing"><div class="label">Runoff paths · terrain screen</div><p id="allocation"></p>
+<p class="hint" id="sensitivity"></p><p class="hint" id="symbols"></p></div>
+</article>
+<aside>
+<div class="label">FrankenSim &nbsp; / &nbsp; Scenario</div>
+<h2>Where does rain go?</h2>
+<p>Six hours of steady rain, then 42 hours of drainage. Both stores start empty.</p>
+<div id="choices"><label>Storm depth<select id="depth"><option value="25">25 mm</option><option value="50" selected>50 mm</option><option value="100">100 mm</option></select></label>
+<label>Fast share<select id="share"><option value="20">20%</option><option value="55" selected>55%</option><option value="85">85%</option></select></label></div>
+<p id="warning" hidden></p>
+<div class="row"><span id="rain"></span><span class="label" id="basis"></span></div>
+<div class="hint" id="phase"></div>
+<svg id="chart" viewBox="0 0 330 156" role="img" aria-label="Stacked water balance from 0 to 48 hours"></svg>
+<div class="row"><button id="play">▶ Play</button><strong id="clock"></strong><button id="peak">End of rain</button></div>
+<input type="range" id="time" aria-label="Elapsed half hours" min="0" max="96" value="12">
+<div id="budget"></div>
+<p class="hint" id="balance"></p>
+<p class="hint">The split and 2 h / 36 h residence times are assumptions. Slow drainage is a proxy. Site leachate and actual runoff remain unknown.</p>
+</aside>
+</div>
+<details open><summary>Evidence &amp; limits</summary><div id="proof">
+<div><p class="label">Mapped extent</p><p id="mapping"></p><p id="ages"></p></div>
+<div><p class="label">Elevation</p><p>USGS 3DEP bare earth, ⅓ arc-second. Heights in metres above NAVD88. Block walls are display edges. Relief shows terrain, including surroundings. Waste thickness, liner depth and remaining capacity are unknown.</p>
+<p>Blue paths follow the steepest downhill neighbour. They stop at sinks or grid edges. The screen below the model follows only the part inside the mapped area. The slope calculation allocates released runoff after the storm simulation.</p></div>
+<div><p class="label">Model basis</p><p id="modelbasis"></p><p>Uniform rain on a horizontal area. No evaporation, snow, lateral inflow, pumping, treatment, pipe limits or calibration. Keep this private. Unsuitable for engineering decisions.</p></div>
+</div></details>
+<details><summary>Source identifiers &amp; software</summary><pre id="provenance"></pre><pre id="license"></pre></details>
+<footer id="stamp"></footer>
+</main>
+<script type="application/json" id="study">__STUDY__</script>
+<script type="module">
+const $=id=>document.getElementById(id);
+function fail(error){
+ $("error").hidden=false;
+ $("error").textContent="FWASTE-REF-531 · "+error.message+" · Verify the edition and reopen with WebGL 2 and WebAssembly available.";
+ $("space").hidden=true;
+ console.error(error);
+}
+window.addEventListener("error",e=>fail(e.error||new Error(e.message)));
+window.addEventListener("unhandledrejection",e=>fail(e.reason));
+const db=JSON.parse($("study").textContent);
+$("study").remove();
+function bytes(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+const text=name=>new TextDecoder().decode(bytes(db.runtime[name]));
+const moduleUrl=s=>URL.createObjectURL(new Blob([s],{type:"text/javascript"}));
+const core=moduleUrl(text("three.core.js")), three=moduleUrl(text("three.module.js").replaceAll("./three.core.js",core));
+const T=await import(three);
+const {OrbitControls}=await import(moduleUrl(text("OrbitControls.js").replaceAll("'three'","'"+three+"'")));
+const {initSync,F3dMarchingCubes}=await import(moduleUrl(text("f3d_runtime.js")));
+initSync({module:bytes(db.runtime["f3d_runtime_bg.wasm"])});
+$("license").textContent=text("LICENSE");
+delete db.runtime;
+const renderer=new T.WebGLRenderer({canvas:$("model"),antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(2,devicePixelRatio));
+const scene=new T.Scene(), camera=new T.OrthographicCamera(-1,1,1,-1,.1,100000);
+const orbit=new OrbitControls(camera,$("model"));
+orbit.maxPolarAngle=Math.PI*.495;orbit.minZoom=.4;orbit.maxZoom=12;
+const sun=new T.DirectionalLight(0xfff2d6,2.35);
+sun.position.set(-.65,.72,-.5);scene.add(sun,new T.HemisphereLight(0xf2fcff,0xa2b39b,1.78));
+const tile=new T.Group(), markers=new T.Group();scene.add(tile,markers);
+let site,heights,base,span,paths,mode="oblique",playing,ground;
+const fmt=(x,d=1)=>x.toLocaleString("en-US",{maximumFractionDigits:d,minimumFractionDigits:d});
+function draw(){
+ renderer.render(scene,camera);
+ $("arrow").style.transform="rotate("+orbit.getAzimuthalAngle()+"rad)";
+}
+orbit.addEventListener("change",draw);
+function resize(){
+ if(!span)return;
+ const w=$("space").clientWidth,h=$("space").clientHeight;
+ if(!w||!h)return;
+ const a=w/h, lift=(site.high_m-site.low_m)/span, scale=tile.scale.y;
+ const half=span*Math.max(.65,.81/a,mode==="plan"?0:.50+scale*(lift/2+.034));
+ camera.left=-half*a;camera.right=half*a;camera.top=half;camera.bottom=-half;
+ camera.updateProjectionMatrix();renderer.setSize(w,h,false);draw();
+}
+new ResizeObserver(resize).observe($("space"));
+function view(name){
+ mode=name;
+ for(const m of ["oblique","plan","profile"])$(m).setAttribute("aria-pressed",String(m===mode));
+ camera.position.set(...({oblique:[.82,1.09,1.16],plan:[0,2,.00001],profile:[0,.20,2]})[mode]).multiplyScalar(span);
+ camera.zoom=mode==="plan"?1.12:1;
+ orbit.target.set(0,0,0);orbit.update();resize();
+}
+for(const m of ["oblique","plan","profile"])$(m).onclick=()=>view(m);
+$("model").ondblclick=()=>view("oblique");
+$("scale").onchange=()=>{tile.scale.y=+$("scale").value;resize();chart()};
+$("paths").onclick=()=>{
+ const enable=$("paths").getAttribute("aria-pressed")!=="true";
+ $("paths").setAttribute("aria-pressed",String(enable));if(paths)paths.visible=enable;chart();
+};
+const N=db.grid, last=N-1;
+function heightAt(x,z){
+ const u=(x/span+.5)*last,v=(z/span+.5)*last;
+ const j=Math.max(0,Math.min(last-1,Math.floor(u))), k=Math.max(0,Math.min(last-1,Math.floor(v)));
+ const p=j+k*N, a=u-j,b=v-k;
+ return (heights[p]*(1-a)+heights[p+1]*a)*(1-b)+(heights[p+N]*(1-a)+heights[p+N+1]*a)*b;
+}
+function surface(){
+ // 3..83 are sample centres. Half-cell margins close the display sides and floor.
+ const dim=N+5, half=dim/2, low=site.low_m, relief=site.high_m-low;
+ const step=Math.max(relief/66,span/2000), floor=low-span*.034;
+ const mc=new F3dMarchingCubes(dim,false,false,160000);
+ let p,vertices;
+ try{
+  mc.reset();mc.isolation=0;
+  for(let z=0;z<dim;z++)for(let x=0;x<dim;x++){
+   const h=heights[Math.max(0,Math.min(last,z-3))*N+Math.max(0,Math.min(last,x-3))];
+   const lid=12+(h-low)/step;
+   const edge=Math.min(x-2.5,dim-2.5-x,z-2.5,dim-2.5-z);
+   for(let y=0;y<dim;y++)mc.setCell(x,y,z,Math.min(edge,y-2.5,lid-y));
+  }
+  vertices=mc.update(false);
+  if(mc.bufferOverflowed||vertices<last*last*6||vertices%3)throw Error("Incomplete FrankenThreeD mesh");
+  p=new Float32Array(vertices*3);mc.copyActivePositions(p);
+ }finally{mc.free()}
+ const colors=new Float32Array(p.length);
+ const ramp=["#386e68","#74a07d","#adc08c","#d9d596","#e2bb78","#f7e2b7"].map(s=>new T.Color(s));
+ const c=new T.Color(),wall=new T.Color("#53665c");
+ for(let i=0;i<p.length;i+=3){
+  const x=p[i]*half,y=p[i+1]*half+half,z=p[i+2]*half;
+  const h=y<12?floor+(low-floor)*(y-2.5)/9.5:low+(y-12)*step;
+  p[i]=x*span/last;p[i+1]=h-base;p[i+2]=z*span/last;
+  if(Math.max(Math.abs(x),Math.abs(z))>40.48||y<11.99)c.copy(wall);
+  else{
+   const level=Math.max(0,Math.min(4.9999,(h-low)/Math.max(.1,relief)*5)),k=Math.floor(level);
+   c.copy(ramp[k]).lerp(ramp[k+1],level-k);
+   if(Math.abs(h/5-Math.round(h/5))<.045)c.multiplyScalar(.84);
+  }
+  c.toArray(colors,i);
+ }
+ const geo=new T.BufferGeometry();
+ geo.setAttribute("position",new T.BufferAttribute(p,3));geo.setAttribute("color",new T.BufferAttribute(colors,3));
+ geo.computeVertexNormals();geo.computeBoundingBox();
+ const box=geo.boundingBox;
+ if(Math.abs(box.max.y+base-site.high_m)>.05||Math.abs(box.min.x/span+.50625)>.001)
+  throw Error("Unexpected FrankenThreeD coordinates");
+ ground=new T.Mesh(geo,new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.93}));
+ tile.add(ground);
+ $("model").dataset.vertices=vertices;
+ $("model").dataset.top=(box.max.y+base).toFixed(1);
+}
+function stroke(points,color,radius,parent,overlay){
+ if(points.length<2)return;
+ const line=new T.CurvePath();
+ for(let i=1;i<points.length;i++)line.add(new T.LineCurve3(points[i-1],points[i]));
+ const mesh=new T.Mesh(new T.TubeGeometry(line,points.length*2,radius,5,false),
+   new T.MeshBasicMaterial({color,depthTest:!overlay,depthWrite:!overlay}));
+ mesh.renderOrder=overlay?3:1;parent.add(mesh);
+}
+function boundary(){
+ for(const ring of site.rings){
+  const points=[];
+  for(let j=1;j<ring.length;j++){
+   const [a,b]=ring[j-1],dx=ring[j][0]-a,dz=ring[j][1]-b;
+   const n=Math.ceil(Math.hypot(dx,dz)*last*2/span);
+   for(let k=0;k<n;k++){
+    const x=a+k*dx/n,z=b+k*dz/n;
+    points.push(new T.Vector3(x,heightAt(x,z)-base+span*.001,z));
+   }
+  }
+  if(points.length){
+   points.push(points[0]);
+   stroke(points,0x794308,span*.0027,tile,true);
+   stroke(points,0xffbe48,span*.00165,tile,true);
+  }
+ }
+}
+function downstream(){
+ // Steepest strictly descending neighbour, diagonal distance accounted for.
+ const next=new Int32Array(N*N).fill(-1), count=new Int32Array(N*N).fill(1);
+ const order=Array.from(next.keys()).sort((a,b)=>heights[b]-heights[a]);
+ for(const i of order){
+  const x=i%N,z=Math.floor(i/N);
+  if(!x||!z||x===last||z===last)continue;
+  let best=0;
+  for(const dx of [-1,0,1])for(const dz of [-1,0,1]){
+   if(!dx&&!dz)continue;
+   const k=i+dx+N*dz,d=(heights[i]-heights[k])/Math.hypot(dx,dz);
+   if(d>best){best=d;next[i]=k}
+  }
+  if(next[i]>=0)count[next[i]]+=count[i];
+ }
+ paths=new T.Group();tile.add(paths);
+ const drawn=new Set();
+ for(let i of order){
+  if(count[i]<32||drawn.has(i))continue;
+  const points=[];
+  while(i>=0){
+   points.push(new T.Vector3((i%N/last-.5)*span,heights[i]-base+span*.002,(Math.floor(i/N)/last-.5)*span));
+   if(drawn.has(i))break;
+   drawn.add(i);i=next[i];
+  }
+  stroke(points,0x0062a5,span*.00125,paths,true);
+ }
+ paths.visible=$("paths").getAttribute("aria-pressed")==="true";
+ $("model").dataset.paths=paths.children.length;
+}
+function mesh(){
+ $("probe").textContent="Tap terrain to inspect the nearest grid elevation";
+ markers.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose()});
+ markers.clear();
+ tile.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose()});
+ tile.clear();paths=null;span=site.span;
+ $("space").hidden=!site.heights;$("views").hidden=!site.heights;
+ if(!site.heights){$("height").textContent="Unavailable";return}
+ base=(site.low_m+site.high_m)/2;
+ const data=new DataView(bytes(site.heights).buffer);
+ heights=Array.from({length:N*N},(_,i)=>data.getInt16(2*i,true)/10);
+ surface();boundary();downstream();tile.scale.y=+$("scale").value;view(mode);
+ for(const [i,count,kind] of site.drainage?.endpoints.slice(0,12)||[]){
+  const dot=new T.Mesh(new T.SphereGeometry(1,16,10),new T.MeshBasicMaterial({
+   color:kind==="edge"?0x0b4cbb:0x962a80,depthTest:false,depthWrite:false}));
+  dot.renderOrder=5;dot.userData={i,count};markers.add(dot);
+ }
+ $("viewtag").textContent="FrankenThreeD · "+N+" × "+N+" grid";
+ $("extent").textContent=fmt(span,0)+" m grid width";
+ $("height").textContent=fmt(site.low_m)+"–"+fmt(site.high_m)+" m";
+}
+let down;
+$("model").addEventListener("pointerdown",e=>{down=[e.clientX,e.clientY]});
+$("model").addEventListener("pointerup",e=>{
+ if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4)return;
+ const rect=$("model").getBoundingClientRect(),ray=new T.Raycaster();
+ ray.setFromCamera(new T.Vector2((e.clientX-rect.left)*2/rect.width-1,1-(e.clientY-rect.top)*2/rect.height),camera);
+ const hit=ray.intersectObject(ground)[0];if(!hit)return;
+ const x=Math.round((hit.point.x/span+.5)*last),z=Math.round((hit.point.z/span+.5)*last);
+ if(x<0||x>last||z<0||z>last)return;
+ const east=site.origin_m[0]+(x/last-.5)*span,north=site.origin_m[1]-(z/last-.5)*span;
+ $("probe").textContent="Grid "+x+", "+z+" · "+fmt(heights[x+N*z])+" m NAVD88 · "+fmt(east,0)+" E / "+fmt(north,0)+" N · EPSG:26986";
+});
+function routing(runoff){
+ const d=site.drainage,c=site.coarse;
+ $("routing").dataset.sensitive="false";
+ markers.visible=!!d&&paths.visible&&runoff>0;
+ $("symbols").textContent="";
+ $("sensitivity").textContent="";
+ if(!d){
+  $("allocation").textContent="Split withheld. This requires a checked area, at least 25 interior samples and grid area within 5% of polygon area.";
+  draw();return;
+ }
+ const f=d.to_edge/d.samples, amount=runoff*site.polygon_m2/1000;
+ $("allocation").textContent=fmt(amount*f)+" m³ toward the mapped edge · "+fmt(amount*(1-f))+" m³ toward interior stops.";
+ const sensitive=c&&Math.abs(f-c.to_edge/c.samples)>=.1;
+ $("routing").dataset.sensitive=String(!!sensitive);
+ $("sensitivity").textContent=(sensitive?"Resolution warning · edge share shifts by at least 10 percentage points. ":"")+
+  d.samples+" samples · "+fmt(100*f)+"% edge share. "+
+  (c?"At twice the spacing the share is "+fmt(c.to_edge/c.samples*100)+"%.":"Coarser grid fails the support check.")+
+  " Uniform runoff, no travel time. Flats and pits stop a path. No inference of discharge or pond depth.";
+ $("symbols").textContent="Enable downhill paths for up to 12 leading destinations. Blue marks the last inside sample and purple marks a stop. Dot area follows cumulative volume within this scenario.";
+ for(const o of markers.children){
+  const {i,count}=o.userData;
+  o.position.set((i%N/last-.5)*span,(heights[i]-base)*tile.scale.y+span*.003,(Math.floor(i/N)/last-.5)*span);
+  o.scale.setScalar(span*.055*Math.sqrt(count/d.samples*runoff/50));
+ }
+ draw();
+}
+const parts=["Fast storage","Slow storage","Runoff released","Slow drainage"];
+const palette=["#66b9bf","#236e76","#c1cc83","#617e4b"];
+function scenario(){return db.scenarios.find(c=>c.mm===+$("depth").value&&c.surface_pct===+$("share").value)}
+function chart(){
+ const c=scenario(),i=+$("time").value;
+ const x=k=>5+k*320/96,y=v=>126-v*115/c.mm;
+ const sum=(r,n)=>r.slice(0,n).reduce((a,b)=>a+b,0);
+ let svg='<rect x="5" y="11" width="320" height="115" rx="2" fill="#edf1ea"/>';
+ for(let j=0;j<4;j++){
+  const points=c.rows.map((r,k)=>x(k)+","+y(sum(r,j+1))).concat(c.rows.map((r,k)=>x(k)+","+y(sum(r,j))).reverse());
+  svg+='<polygon points="'+points.join(" ")+'" fill="'+palette[j]+'"/>';
+ }
+ for(const h of [0,6,12,24,36,48]){
+  const pos=x(h*2);
+  svg+='<text x="'+pos+'" y="144" fill="#365752" text-anchor="'+(h===0?'start':h===48?'end':'middle')+'" font-size="11">'+h+'h</text>';
+ }
+ svg+='<path d="M45 6V129" stroke="#456" stroke-dasharray="3 3"/><path d="M'+x(i)+' 5V130" stroke="#133e39" stroke-width="2"/>';
+ $("chart").innerHTML=svg;
+ const scaled=!site.flags.length, factor=scaled?site.polygon_m2/1000:1, units=scaled?" m³":" mm";
+ const total=c.mm*Math.min(1,i/12),row=c.rows[i];
+ const show=v=>fmt(v*factor,scaled?1:2)+units;
+ $("rain").textContent=show(total);
+ $("phase").textContent="Cumulative input · "+(i<12?"Raining at "+fmt(c.mm/6,2)+" mm/h":"Rain stopped");
+ $("basis").textContent=scaled?"Mapped area":"Per unit area";
+ $("clock").textContent=fmt(i/2)+" h / 48 h";
+ $("time").setAttribute("aria-valuetext",fmt(i/2)+" hours");
+ $("budget").innerHTML=row.map((v,k)=>'<div class="metric"><i style="background:'+palette[k]+'"></i><span>'+parts[k]+'</span><strong>'+show(v)+'</strong></div>').join("");
+ $("balance").textContent="Stored "+show(row[0]+row[1])+" · Released "+show(row[2]+row[3])+". Values rounded separately.";
+ routing(row[2]);
+ $("modelbasis").textContent=(scaled?"Depth × "+fmt(site.polygon_m2,2)+" m² of projected polygon. ":"Depth only. ")+
+  "Uniform split into independent linear reservoirs. These scenarios use the mapped extent only. Terrain does not determine the split.";
+ $("provenance").textContent="Study "+db.pin+"\nState "+db.state_pin+"\nFrankenSim "+db.solver+"\nScene "+c.scene+
+  "\nMaximum storage difference from analytic solution "+c.max_error_mm.toPrecision(4)+" mm\n3DEP receipt "+db.capture_pin+
+  "\n"+site.tiles.map(key=>JSON.stringify(db.sources[key])).join("\n");
+}
+function stop(){clearInterval(playing);playing=null;$("play").textContent="▶ Play"}
+$("play").onclick=()=>{
+ if(playing){stop();return}
+ if(+$("time").value===96)$("time").value=0;
+ $("play").textContent="Ⅱ Pause";
+ playing=setInterval(()=>{$("time").stepUp();chart();if(+$("time").value===96)stop()},190);
+};
+$("peak").onclick=()=>{stop();$("time").value=12;chart()};
+$("chart").onclick=e=>{
+ stop();const rect=$("chart").getBoundingClientRect();
+ $("time").value=Math.round(((e.clientX-rect.left)/rect.width*330-5)*96/320);chart();
+};
+for(const k of ["depth","share","time"])$(k).oninput=()=>{stop();chart()};
+function select(s){
+ stop();site=s;
+ $("sites").value=s.row;
+ $("state").href="massachusetts.html#"+encodeURIComponent(s.id);
+ $("identity").textContent=s.city+" · "+s.id+" · GIS "+s.row;
+ $("title").textContent=s.name;
+ $("meta").textContent=[s.category,s.waste,"GIS status "+(s.status||"unknown")].filter(Boolean).join("  ·  ");
+ $("area").textContent=s.polygon_m2?fmt(s.polygon_m2/4046.8564224)+" ac":"Withheld";
+ $("master").textContent=s.register_acres?s.register_acres+" ac":"Unknown";
+ $("mapping").textContent="MassGIS "+s.layer+" row "+s.row+" · "+s.acres+" ac on file · object "+s.reg_object+
+  ". GIS cap: "+(s.cap||"unknown")+". Liner: "+(s.liner||"unknown")+".";
+ const date=String(s.map_date||"unknown").replace(/^(\d{4})(\d{2})(\d{2})$/,"$1-$2-$3");
+ $("source").textContent="Map date "+date+" · "+s.tiles.join(", ")+" · "+fmt(s.span/last,2)+" m sample spacing. Register and mapped areas may describe different limits or years.";
+ $("ages").textContent="Method "+(s.map_method||"unknown")+" · accuracy field "+(s.map_accuracy_field||"unknown")+
+  ". Capture time is not the survey date. The outline is drawn over the terrain for visibility.";
+ $("warning").hidden=!s.flags.length;
+ $("warning").textContent=s.flags.join(" · ")+". Site volumes withheld.";
+ $("stamp").textContent="Private research · "+db.known_from+" · "+db.pin.slice(0,12);
+ mesh();chart();
+}
+function filter(){
+ const q=$("find").value.toLowerCase().trim();
+ const list=ordered.filter(s=>[s.name,s.city,s.id,s.row].join(" ").toLowerCase().includes(q));
+ $("sites").replaceChildren(...list.map(s=>new Option(s.city+" · "+s.name+" · "+s.row,s.row)));
+ $("matches").textContent=list.length+" of "+ordered.length+" areas · "+new Set(ordered.map(s=>s.id)).size+
+  " accounts"+(list.length?"":" · No matches. Previous area remains visible.");
+ if(list.includes(site))$("sites").value=site.row;
+ else if(site&&list.length){
+  const first=new Option("Select a match…","",true,true);first.disabled=true;$("sites").prepend(first);
+ }
+}
+function route(){
+ const id=location.hash.slice(1);
+ const chosen=ordered.find(s=>String(s.row)===(id||"648"));
+ if(!chosen){fail(Error("Unknown GIS row. Return to the atlas"));return}
+ $("error").hidden=true;
+ if(!Array.from($("sites").options).some(o=>o.value===String(chosen.row))){$("find").value="";filter()}
+ select(chosen);
+}
+const ordered=db.sites.slice().sort((a,b)=>a.city.localeCompare(b.city)||a.name.localeCompare(b.name)||a.row-b.row);
+$("edition").textContent=location.pathname.endsWith("/current/terrain.html")?"Current · research":"Snapshot · research";
+$("find").oninput=filter;
+$("find").onkeydown=e=>{if(e.key==="Enter"&&$("sites").options.length)location.hash=$("sites").querySelector("option:enabled").value};
+$("sites").onchange=()=>{location.hash=$("sites").value};
+window.addEventListener("hashchange",route);
+filter();route();
+</script></html>

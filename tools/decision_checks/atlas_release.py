@@ -1,4 +1,4 @@
-"""Publish a matched pair of private offline atlases or verify the current edition."""
+"""Publish private offline atlases with an optional terrain study or verify the current edition."""
 import argparse
 from collections import Counter
 from datetime import datetime
@@ -13,6 +13,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import us_assets as assets
+import landfill
 from us_assets import canonical, payload, require
 
 FORMAT = "fwaste-atlas-release-v1"
@@ -52,6 +53,13 @@ def describe(name, data, pin):
 
 def landing(views):
     national, state = views["national"], views["massachusetts"]
+    terrain = ""
+    if "terrain" in views:
+        t = views["terrain"]
+        terrain = f"""<a href="terrain.html"><small>FrankenThreeD · FrankenSim</small><h2>3D terrain ↗</h2>
+<b>{t['polygons']:,} mapped disposal areas</b><p>Explore Massachusetts relief and compare storm scenarios.
+{t['scaled']:,} areas support volume scaling. The scenarios are uncalibrated.</p>
+<code>{t['known_from']} · {t['pin'][:12]}</code></a>"""
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
@@ -76,12 +84,12 @@ Use Landfill receipts for reported H132 quantities.</p>
 <a href="massachusetts.html"><small>Separate state register</small><h2>Massachusetts ↗</h2>
 <b>{state['records']:,} local records</b><p>Inspect master accounts, historical disposal areas and recycling reports.
 The state view stays separate from the national totals.</p>
-<code>{state['known_from']} · {state['pin'][:12]}</code></a></section>
+<code>{state['known_from']} · {state['pin'][:12]}</code></a>{terrain}</section>
 <footer>Each view shows its capture cutoff and index digest prefix. Bookmark data/atlas/current/index.html.
 Site records can overlap. Coverage is incomplete. Keep the files local.</footer></html>""".encode()
 
 
-def package(inputs, cut):
+def package(inputs, cut, renderer=None):
     files, views = {}, {}
     base = None
     for name in VIEWS:
@@ -93,7 +101,16 @@ def package(inputs, cut):
         require(data["base_pin"] == base, "different base inventories")
         files[name + ".json"] = canonical(data)
         require(compare_digest(digest(files[name + ".json"]), pin), "noncanonical inventory bytes")
-        files[name + ".html"] = assets.render(data, pin, released=True)
+        terrain = name == "massachusetts" and "terrain" in inputs
+        if terrain:
+            path_3d, pin_3d = inputs["terrain"]
+            raw = payload.verified(path_3d, pin_3d, assets.LIMIT)
+            study = assets.src.debris.decode_json(raw, "terrain")
+            require(canonical(study) == raw, "noncanonical terrain study")
+            views["terrain"] = landfill.metadata(study, data, pin, pin_3d, cut)
+            files["terrain.json"] = raw
+            files["terrain.html"] = landfill.render(study, pin_3d, renderer)
+        files[name + ".html"] = assets.render(dict(data, terrain=terrain), pin, released=True)
     files["index.html"] = landing(views)
     manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,
                     template=digest(Path(__file__).with_name("atlas.html").read_bytes()),
@@ -105,12 +122,19 @@ def inspect(root, release):
     folder = root / "releases" / release
     require(re.fullmatch(HEX, release) and not folder.parent.is_symlink() and not folder.is_symlink()
             and folder.is_dir(), "invalid release directory")
-    names = {"index.html"} | {name + ext for name in VIEWS for ext in (".json", ".html")}
+    manifest = folder / "manifest.json"
+    require(manifest.is_file() and not manifest.is_symlink(), "missing or linked release manifest")
+    raw = payload.verified(manifest, release, 16384)
+    m = assets.src.debris.decode_json(raw, "atlas manifest")
+    views = set(m["views"])
+    require(views in (set(VIEWS), set(VIEWS) | {"terrain"}), "unknown atlas views")
+    if "terrain" in views:
+        require(m["views"]["terrain"]["state_pin"] == m["views"]["massachusetts"]["pin"],
+                "mismatched terrain boundaries")
+    names = {"index.html"} | {name + ext for name in views for ext in (".json", ".html")}
     require({p.name for p in folder.iterdir()} == names | {"manifest.json"}
             and all(p.is_file() and not p.is_symlink() for p in folder.iterdir()), "incomplete or linked release")
-    raw = payload.verified(folder / "manifest.json", release, 16384)
-    m = assets.src.debris.decode_json(raw, "atlas manifest")
-    require(m["format"] == FORMAT and m["export_authorized"] is False and set(m["views"]) == VIEWS.keys()
+    require(m["format"] == FORMAT and m["export_authorized"] is False
             and set(m["files"]) == names and canonical(m) == raw, "unexpected atlas manifest")
     for name in names:
         payload.verified(folder / name, m["files"][name], assets.LIMIT * 2)
@@ -136,12 +160,16 @@ def verify(root, expected=None):
     m = inspect(root, release)
     require(compare_digest(m["template"], digest(Path(__file__).with_name("atlas.html").read_bytes())),
             "atlas template changed since publication")
+    if "terrain" in m["views"]:
+        t = m["views"]["terrain"]
+        require(compare_digest(t["template"], digest(Path(__file__).with_name("terrain.html").read_bytes()))
+                and t["runtime"] == landfill.RUNTIME and t["solver"] == landfill.SIM, "terrain software changed")
     require(current(root) == release, "edition changed during verification")
     return dict(release=release, views=m["views"], entry=str(root / "current/index.html"), export_authorized=False)
 
 
-def publish(root, inputs, cut):
-    files, manifest = package(inputs, cut)
+def publish(root, inputs, cut, renderer=None):
+    files, manifest = package(inputs, cut, renderer)
     target = digest(manifest)
     releases = root / "releases"
     require(not root.is_symlink() and not releases.is_symlink(), "linked release store")
@@ -156,6 +184,7 @@ def publish(root, inputs, cut):
             if compare_digest(old, target):
                 return verify(root, target)
             new = assets.src.debris.decode_json(manifest, "atlas manifest")
+            require(previous["views"].keys() <= new["views"].keys(), "cannot drop a published view")
             for name, before in previous["views"].items():
                 after = new["views"][name]
                 require(after["known_from"] > before["known_from"] or
@@ -187,12 +216,18 @@ def main():
         build.add_argument("--" + name, type=Path, required=True)
         build.add_argument("--" + name + "-pin", required=True)
     build.add_argument("--as-of", required=True)
+    build.add_argument("--terrain", type=Path)
+    build.add_argument("--terrain-pin")
+    build.add_argument("--renderer", type=Path, default=Path.home() / "projects/franken_threed")
     check.add_argument("--expect", help="trusted release SHA-256 from the promotion receipt")
     opts = parser.parse_args()
     if opts.action == "verify":
         return verify(opts.root, opts.expect)
     inputs = {k: (getattr(opts, k), getattr(opts, k + "_pin")) for k in VIEWS}
-    return publish(opts.root, inputs, opts.as_of)
+    require(bool(opts.terrain) == bool(opts.terrain_pin), "terrain study needs its pin")
+    if opts.terrain:
+        inputs["terrain"] = opts.terrain, opts.terrain_pin
+    return publish(opts.root, inputs, opts.as_of, opts.renderer)
 
 
 if __name__ == "__main__":
