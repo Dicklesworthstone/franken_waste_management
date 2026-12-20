@@ -532,6 +532,14 @@ stays visible. Without a band the command reports the source inputs and their co
 This historical, single-method screen excludes state data. It grants no export rights
 and cannot establish remaining physical capacity or service life.
 
+Run `python3 -I -B tests/e2e/bd-043/federal.py --index "$index"` with the CLI on
+`PATH`, or pass `--binary PATH`. The replay checks the full population, individual
+filings and the recovery command returned by `--point`. To compare Grand Prairie
+and Badlands with the [local state evidence](#check-whether-state-evidence-changes-the-answer),
+add `--compare-states` from the repository root. This needs the retained TX and CA
+archives, including restricted SWIS. It checks the second before capture and the
+first eligible second. Keep the JSON log local.
+
 ### Look up a landfill nationwide
 
 Use the local BD-000 EPA rows and LMOP archives. With no selector, the
