@@ -39,7 +39,8 @@ article,aside{min-width:0}
 [hidden]{display:none!important}
 #probe{font-weight:560;color:var(--ink)}
 aside{border-left:1px solid var(--stroke);padding-left:clamp(18px,2vw,30px)}
-#choices{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:14px}
+#choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:14px}
+#forcing select,#stormDate{width:100%;padding:7px;display:block;margin:6px 0}
 #choices select{display:block;width:100%;margin:5px 0 12px}
 #warning{color:#704109;background:#fff1d4;padding:10px;border-radius:6px}
 #rain{font:normal 36px/1.17 Georgia,serif;letter-spacing:-.03em}
@@ -55,7 +56,7 @@ footer{padding-bottom:36px}
 code,pre{font:11px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:855px){.layout{grid-template-columns:minmax(0,1fr)}aside{border-left:0;border-top:1px solid var(--stroke);padding:20px 0 0}#space{height:clamp(320px,79vw,500px)}#search{grid-template-columns:1fr}#views label{margin-left:0}#stats strong{font-size:20px}header{font-size:10px}#key{font-size:10px}input,select{font-size:16px}#chart{max-width:530px;margin-inline:auto}}
 </style>
-<header><nav><a href="index.html">FrankenWaste</a> / <a id="state" href="massachusetts.html">Massachusetts</a> / Terrain</nav><span id="edition">Snapshot</span></header>
+<header><nav><a href="index.html">FrankenWaste</a> / <a id="state" href="massachusetts.html">Massachusetts</a> / Terrain <a id="weather" hidden> · Precipitation ↗</a></nav><span id="edition">Snapshot</span></header>
 <main>
 <div id="error" role="alert" hidden></div>
 <div id="search"><input id="find" type="search" placeholder="Filter by town, site, ID or GIS row" aria-label="Filter areas"><select id="sites" aria-label="Mapped disposal area"></select></div>
@@ -84,7 +85,9 @@ code,pre{font:11px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap
 <aside>
 <div class="label">FrankenSim &nbsp; / &nbsp; Scenario</div>
 <h2>Where does rain go?</h2>
-<p>Six hours of steady rain, then 42 hours of drainage. Both stores start empty.</p>
+<div id="forcing" hidden><label>Rain input<select id="gauge"><option value="">Six-hour test storm</option></select></label>
+<label id="calendar" hidden>Gauge day<input type="date" id="stormDate" required></label></div>
+<p id="forcingText"></p>
 <div id="choices"><label>Storm depth<select id="depth"><option value="25">25 mm</option><option value="50" selected>50 mm</option><option value="100">100 mm</option></select></label>
 <label>Fast share<select id="share"><option value="20">20%</option><option value="55" selected>55%</option><option value="85">85%</option></select></label></div>
 <p id="warning" hidden></p>
@@ -337,10 +340,35 @@ function routing(runoff){
 }
 const parts=["Fast storage","Slow storage","Runoff released","Slow drainage"];
 const palette=["#66b9bf","#236e76","#c1cc83","#617e4b"];
-function scenario(){return db.scenarios.find(c=>c.mm===+$("depth").value&&c.surface_pct===+$("share").value)}
+function scenario(){
+ const tag=$("gauge").value;
+ if(!tag)return db.scenarios.find(c=>c.mm===+$("depth").value&&c.surface_pct===+$("share").value);
+ const series=db.weather.series[tag],date=$("stormDate").value;
+ const i=(Date.parse(date)-Date.parse($("stormDate").min))/86400000;
+ const amount=new DataView(bytes(series.daily).buffer).getInt16(2*i,true);
+ const mm=Math.max(0,amount)/10;
+ return {mm,trace:amount===-2,rows:db.weather.response[$("share").value].map(row=>row.map(x=>x*mm))};
+}
+function setDay(day){
+ const tag=$("gauge").value,year=tag.slice(0,4);
+ $("calendar").hidden=!tag;$("depth").disabled=!!tag;
+ if(tag){
+  $("stormDate").min=year+"-01-01";$("stormDate").max=year+"-12-31";
+  $("stormDate").value=day||new Date(Date.UTC(+year,0,db.weather.series[tag].wet+1)).toISOString().slice(0,10);
+  if(!$("stormDate").validity.valid)throw Error("Invalid precipitation date");
+ }
+ $("time").value=tag?48:12;
+}
+$("gauge").onchange=()=>{stop();setDay();chart()};
+$("stormDate").onchange=()=>{stop();setDay($("stormDate").validity.valid?$("stormDate").value:null);chart()};
 function chart(){
  const c=scenario(),i=+$("time").value;
- const x=k=>5+k*320/96,y=v=>126-v*115/c.mm;
+ const tag=$("gauge").value, end=tag?48:12;
+ $("forcingText").textContent=tag?(c.trace?"Trace, counted as zero":fmt(c.mm)+" mm")+
+  " at a nearby station. Spread over 24 hours, then 24 dry hours. Empty start. No earlier rain carried over.":
+  "Six hours of steady rain, then 42 hours of drainage. Both stores start empty.";
+ $("depth").parentElement.hidden=!!tag;
+ const x=k=>5+k*320/96,y=v=>126-v*115/(c.mm||1);
  const sum=(r,n)=>r.slice(0,n).reduce((a,b)=>a+b,0);
  let svg='<rect x="5" y="11" width="320" height="115" rx="2" fill="#edf1ea"/>';
  for(let j=0;j<4;j++){
@@ -351,13 +379,13 @@ function chart(){
   const pos=x(h*2);
   svg+='<text x="'+pos+'" y="144" fill="#365752" text-anchor="'+(h===0?'start':h===48?'end':'middle')+'" font-size="11">'+h+'h</text>';
  }
- svg+='<path d="M45 6V129" stroke="#456" stroke-dasharray="3 3"/><path d="M'+x(i)+' 5V130" stroke="#133e39" stroke-width="2"/>';
+ svg+='<path d="M'+x(end)+' 6V129" stroke="#456" stroke-dasharray="3 3"/><path d="M'+x(i)+' 5V130" stroke="#133e39" stroke-width="2"/>';
  $("chart").innerHTML=svg;
  const scaled=!site.flags.length, factor=scaled?site.polygon_m2/1000:1, units=scaled?" m³":" mm";
- const total=c.mm*Math.min(1,i/12),row=c.rows[i];
+ const total=c.mm*Math.min(1,i/end),row=c.rows[i];
  const show=v=>fmt(v*factor,scaled?1:2)+units;
  $("rain").textContent=show(total);
- $("phase").textContent="Cumulative input · "+(i<12?"Raining at "+fmt(c.mm/6,2)+" mm/h":"Rain stopped");
+ $("phase").textContent="Cumulative input · "+(i<end?"Input at "+fmt(c.mm*2/end,2)+" mm/h":"Input ended");
  $("basis").textContent=scaled?"Mapped area":"Per unit area";
  $("clock").textContent=fmt(i/2)+" h / 48 h";
  $("time").setAttribute("aria-valuetext",fmt(i/2)+" hours");
@@ -366,8 +394,9 @@ function chart(){
  routing(row[2]);
  $("modelbasis").textContent=(scaled?"Depth × "+fmt(site.polygon_m2,2)+" m² of projected polygon. ":"Depth only. ")+
   "Uniform split into independent linear reservoirs. These scenarios use the mapped extent only. Terrain does not determine the split.";
- $("provenance").textContent="Study "+db.pin+"\nState "+db.state_pin+"\nFrankenSim "+db.solver+"\nScene "+c.scene+
-  "\nMaximum storage difference from analytic solution "+c.max_error_mm.toPrecision(4)+" mm\n3DEP receipt "+db.capture_pin+
+ const forcing=tag?"\nHourly model with half-hour samples · "+tag+" · "+$("stormDate").value+"\nWeather "+db.weather.pin:
+  "\nScene "+c.scene+"\nMaximum storage difference from analytic solution "+c.max_error_mm.toPrecision(4)+" mm";
+ $("provenance").textContent="Study "+db.pin+"\nState "+db.state_pin+"\nFrankenSim "+db.solver+forcing+"\n3DEP receipt "+db.capture_pin+
   "\n"+site.tiles.map(key=>JSON.stringify(db.sources[key])).join("\n");
 }
 function stop(){clearInterval(playing);playing=null;$("play").textContent="▶ Play"}
@@ -377,16 +406,25 @@ $("play").onclick=()=>{
  $("play").textContent="Ⅱ Pause";
  playing=setInterval(()=>{$("time").stepUp();chart();if(+$("time").value===96)stop()},190);
 };
-$("peak").onclick=()=>{stop();$("time").value=12;chart()};
+$("peak").onclick=()=>{stop();$("time").value=$("gauge").value?48:12;chart()};
 $("chart").onclick=e=>{
  stop();const rect=$("chart").getBoundingClientRect();
  $("time").value=Math.round(((e.clientX-rect.left)/rect.width*330-5)*96/320);chart();
 };
 for(const k of ["depth","share","time"])$(k).oninput=()=>{stop();chart()};
-function select(s){
+function select(s,tag,day){
  stop();site=s;
  $("sites").value=s.row;
  $("state").href="massachusetts.html#"+encodeURIComponent(s.id);
+ if(db.weather){
+  $("weather").hidden=false;$("weather").href="weather.html#"+encodeURIComponent("terrain/"+s.row);
+  const links=db.weather.links[s.row];
+  $("forcing").hidden=!links.length;
+  $("gauge").replaceChildren(new Option("Six-hour test storm",""),...links.map(l=>
+   new Option(l.key.replace("/"," · ")+" · "+fmt(l.meters/1000,2)+" km",l.key)));
+  if(tag)$("gauge").value=tag;
+  setDay(day);
+ }
  $("identity").textContent=s.city+" · "+s.id+" · GIS "+s.row;
  $("title").textContent=s.name;
  $("meta").textContent=[s.category,s.waste,"GIS status "+(s.status||"unknown")].filter(Boolean).join("  ·  ");
@@ -415,12 +453,18 @@ function filter(){
  }
 }
 function route(){
- const id=location.hash.slice(1);
+ const [id,day,key,share,...extra]=location.hash.slice(1).split("/");
  const chosen=ordered.find(s=>String(s.row)===(id||"648"));
- if(!chosen){fail(Error("Unknown GIS row. Return to the atlas"));return}
- $("error").hidden=true;
+ const tag=day&&day.slice(0,4)+"/"+key;
+ if(!chosen||extra.length||((day!==undefined||key!==undefined)&&
+  (!/^\d{4}-\d\d-\d\d$/.test(day)||!["20","55","85"].includes(share)||!db.weather?.links[id]?.some(l=>l.key===tag)||
+  !Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day))){
+  fail(Error("Unknown GIS row, date or gauge. Return to the atlas"));return
+ }
+ $("error").hidden=true;$("space").hidden=false;
  if(!Array.from($("sites").options).some(o=>o.value===String(chosen.row))){$("find").value="";filter()}
- select(chosen);
+ if(tag)$("share").value=share;
+ select(chosen,tag,day);
 }
 const ordered=db.sites.slice().sort((a,b)=>a.city.localeCompare(b.city)||a.name.localeCompare(b.name)||a.row-b.row);
 $("edition").textContent=location.pathname.endsWith("/current/terrain.html")?"Current · research":"Snapshot · research";

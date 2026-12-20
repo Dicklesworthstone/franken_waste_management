@@ -3,7 +3,16 @@
 Open **`data/atlas/current/index.html` → 3D terrain** in a local browser with WebGL 2
 and WebAssembly. The study runs offline. The state map also has an **Explore 3D terrain**
 link on each account with a disposal polygon. Click **Massachusetts** in the terrain view
-to inspect the same account, or **FrankenWaste** to return to the index.
+to inspect the same account, **Precipitation** for a full year of nearby gauge data,
+or **FrankenWaste** to return to the index.
+
+Where a complete year is available, **Rain input** lets you choose a station and year.
+It opens on that gauge's wettest day. Choose any other date or follow **Replay this day
+on 3D terrain** on the [annual chart](precipitation.md) to carry over the selected day,
+gauge, fast share and polygon. The terrain case applies that depth evenly for 24 hours
+and drains for another 24. It starts empty to isolate that day's contribution.
+The annual chart carries water between days. The same volume and routing guards apply
+to both six-hour test storms and 24-hour gauge scenarios in 3D.
 
 ## Try a site
 
@@ -148,10 +157,11 @@ Use a retained matching binary if the working build changed. The renderer needs 
 A fresh checkout alone cannot supply these builds. Review changes to either engine before
 admitting a replacement. No FrankenSim crate links to FrankenWaste.
 
-Return to [verification and publication](us-waste-twin.md#add-terrain-and-verify-inputs).
-The manifest binds both inventories, terrain, solver, runtime, templates and the private
-HTML files. Save the receipt separately. A current three-view edition cannot silently
-lose its terrain or switch to another state's boundaries. Older digest directories are
+Next [build the precipitation study](precipitation.md#build-and-audit), then return to
+[verification and publication](us-waste-twin.md#add-terrain-and-verify-inputs).
+The manifest binds both inventories, terrain, weather, solver, runtime, templates and the private
+HTML files. Save the receipt separately. The current edition cannot silently
+lose a view or switch to another state's boundaries. Older digest directories are
 historical snapshots. Reopen the canonical entry after any update.
 
 With Chrome and Playwright installed, run the full browser replay from the repository root

@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Precipitation &amp; storage · FrankenWaste</title>
+
+
+<style>
+:root{--ink:#113d38;--line:#c5d5ce;--muted:#486761;--sea:#05766d;--rust:#ae491f;--blue:#29749b;--paper:#f6f6f0}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1440px;padding:0 4vw 40px;background:var(--paper);color:var(--ink);font:15px/1.45 system-ui;font-variant-numeric:tabular-nums}
+header,.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+header{padding:20px 0;border-bottom:1px solid var(--line);font-size:14px}
+a{color:var(--sea);font-weight:600;text-underline-offset:3px}
+small,.tag,label,th{font:600 11px/1.5 ui-monospace,monospace;text-transform:uppercase;color:var(--muted);letter-spacing:.06em}
+input,button,select{font:normal 14px/1.3 system-ui;letter-spacing:normal;display:block;width:100%;max-width:100%;min-width:0;border:1px solid #b4c8bf;border-radius:6px;color:var(--ink);background:white;padding:9px;margin-top:4px}
+input[type=range]{padding:0;accent-color:var(--sea);cursor:pointer;margin:7px 0}
+select,button,summary{cursor:pointer}
+button{background:#e4f0eb;width:auto;font-weight:600}
+button:hover{background:#d1e6de}
+#lookup{display:grid;grid-template-columns:1.4fr 2fr .55fr;gap:12px;margin:20px 0}
+#lookup>*{min-width:0}
+#screen{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:-8px 0 18px}
+#screen select{font-size:13px;width:auto;max-width:100%;padding:6px}
+h1,h2,h3,p{margin:0}
+h1{font:normal clamp(30px,3.5vw,53px)/1.12 Georgia,serif;margin:6px 0;overflow-wrap:anywhere}
+h2{font:normal 24px Georgia,serif;margin-bottom:12px}
+h3{font-size:16px}
+p{color:var(--muted);font-size:14px}
+#identity{margin-bottom:20px}
+main{display:grid;grid-template-columns:minmax(280px,25%) minmax(0,1fr);gap:24px}
+aside{border-right:1px solid var(--line);padding-right:20px}
+aside p,aside label{display:block;margin:10px 0}
+aside section{border-bottom:1px solid var(--line);padding:0 0 10px;margin-bottom:18px}
+#prompt,#status{color:#863b1d}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);background:#12473e;color:white;border-radius:12px;padding:17px 0;gap:8px;margin-bottom:14px}
+.metrics div{padding:0 20px}
+.metrics div+div{border-left:1px solid #618982}
+.metrics small{color:#ceede3}
+.metrics strong{font:normal clamp(25px,2.6vw,40px)/1.3 Georgia,serif;display:block}
+.metrics span{display:block;color:#e2f6f2;font-size:13px}
+.figure{background:#fff;border-radius:10px;padding:14px 18px;border:1px solid #d6dfda}
+svg{display:block;width:100%;height:285px;cursor:crosshair}
+.legend{display:flex;flex-wrap:wrap;gap:8px 15px;font-size:13px;font-weight:600}
+.b{color:var(--blue)}.g{color:var(--sea)}.o{color:var(--rust)}
+#readout{font:13px/1.5 ui-monospace,monospace;color:var(--ink);min-height:20px}
+table{border-collapse:collapse;width:100%;margin:10px 0 14px}
+td,th{padding:8px 4px;text-align:right;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+tbody tr:nth-child(3){color:var(--rust);font-weight:650;background:#f9efe2}
+#compare{margin-top:20px}
+#counter{font-size:15px;font-weight:600;margin:8px 0}
+#message{padding:14px;margin-bottom:15px;background:#f9ebd6;color:#713811;border-radius:6px}
+#outageText,output{color:var(--rust);font-weight:650}
+details,footer{padding:16px 0;border-top:1px solid var(--line);margin-top:18px;overflow-wrap:anywhere}
+details p{margin-top:12px}
+pre{white-space:pre-wrap;font:12px/1.6 ui-monospace,monospace}
+summary{font-weight:650}
+[hidden]{display:none!important}
+@media(max-width:830px){
+main{grid-template-columns:minmax(0,1fr);gap:5px}
+aside{padding:0;border:0}aside section{margin-bottom:8px}#knobs{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+#knobs label{min-width:0;margin:4px 0}#knobs button{align-self:center}#settings p{font-size:13px}
+#lookup{grid-template-columns:1fr 90px}#lookup label:nth-child(2){grid-column:1/-1;grid-row:2}
+#identity{margin-bottom:10px}header{padding:12px 0}#lookup{margin:12px 0}
+.metrics{padding:12px 0;gap:0}.metrics div{padding:0 8px}.metrics small{letter-spacing:0;font-size:10px}
+.metrics span{font-size:11px}.metrics strong{font-size:21px}.figure{padding:12px 8px}
+td{font-size:12px}th{font-size:10px;letter-spacing:0}td,th{padding:8px 2px}#readout{min-height:42px}
+}
+
+
+</style>
+<header><nav><a href="index.html">FrankenWaste</a> &nbsp; / &nbsp; <a id="back"></a> &nbsp; / &nbsp; Water balance</nav><small id="stamp"></small></header>
+<div id="lookup">
+<label>Find a filing, city or GIS row<input id="find" type="search" placeholder="Name, town, state or source ID"></label>
+<label><span id="matches"></span><select id="sites"></select></label>
+<label>Year<select id="year"><option>2025</option><option>2024</option></select></label>
+</div>
+<div id="screen"><select aria-label="Coverage filter" id="filter">
+<option value="all">All records</option><option value="two">Two complete gauges</option>
+<option value="alt">Closer gauge has gaps</option><option value="none">Point without a complete gauge</option>
+<option value="missing">No point</option><option value="area">3D with area and full year</option></select>
+<select aria-label="Search order" id="sort"><option value="id">Source order</option>
+<option value="week">Wettest 7 days first</option></select>
+<p id="hint"></p></div>
+<small id="category"></small><h1 id="title"></h1><p id="identity"></p>
+<main>
+<aside>
+<section>
+<h2>Precipitation</h2>
+<label>NOAA gauge within 25 km<select id="station"></select></label>
+<p id="position"></p><p id="status"></p><p id="flags"></p>
+</section>
+<section id="settings">
+<h2>Storage scenario</h2>
+<div id="knobs">
+<label>Fast runoff share<select id="share"><option value="20">20%</option><option value="55" selected>55%</option><option value="85">85%</option></select></label>
+<label>Tank capacity &nbsp; <output id="size"></output><input id="cap" type="range" min="0" max="80" step="1" value="10"></label>
+<label>Pump rate &nbsp; <output id="rate"></output><input id="pump" type="range" min="0" max="15" step="0.5" value="3"></label>
+<label>Outage length<select id="length"><option value="0">No outage</option><option value="1">24 hours</option><option value="3" selected>72 hours</option><option value="7">7 days</option><option value="14">14 days</option></select></label>
+<label>Outage starts<input type="date" id="start" required></label>
+<button id="wet">Start on wettest day</button>
+</div>
+<p id="scale"></p>
+<p>Only slow drainage enters the tank. Unhandled water exceeds this hypothetical system’s capacity. Actual collection, treatment and releases are unknown.</p>
+</section>
+</aside>
+<article>
+<p id="message" role="status" hidden></p>
+<div id="data" hidden>
+<div class="metrics">
+<div><small id="totalLabel">Gauge total</small><strong id="total"></strong><span id="wetdays"></span></div>
+<div><small>Wettest day</small><strong id="peak"></strong><span id="peakDate"></span></div>
+<div><small id="metric">Unhandled</small><strong id="excess"></strong><span id="volume"></span></div>
+</div>
+<div class="figure">
+<div class="row"><div class="legend"><span class="b">▮ Daily precipitation</span><span class="g" id="storageKey">━ Tank at day end</span><span class="o" id="spillKey">▮ Unhandled</span></div><small>mm</small></div>
+<svg id="chart" role="img" aria-label="Daily precipitation, tank depth and unhandled water in millimetres"></svg>
+<input type="range" id="day" min="0" aria-label="Inspect a day">
+<p id="readout"></p>
+<a id="replay" hidden>Replay this day on 3D terrain ↗</a>
+</div>
+<section id="compare">
+<div class="row"><h2>Same total, different timing</h2><small id="outageText"></small></div>
+<p>Compare hourly water balances in mm. The first two runs keep the pump available. The third applies your outage. A fourth row, when available, uses the same outage dates with a different gauge and annual total.</p>
+<table><thead><tr><th>Input</th><th>Peak tank</th><th>Pumped</th><th>Unhandled</th><th>Needed</th></tr></thead><tbody id="cases"></tbody></table>
+<p id="counter"></p><p id="needed"></p><p id="ledger"></p>
+</section>
+</div>
+</article></main>
+<details><summary>Coverage, assumptions and source records</summary>
+<p id="scope"></p>
+<p>Daily gauge totals are spread uniformly over 24 hours, including any snow water equivalent. No hourly rain, snowmelt, evaporation, cover condition or liner efficiency was measured here. Trace contributes zero to arithmetic. Missing, flagged and unsupported days disable the annual calculation. The closest reporting station and up to two complete series are retained per year. Choices may change between years.</p>
+<p>Each year begins with empty stores. Fast and slow linear stores have 2 and 36 hour time constants. The hourly recurrence follows twelve 300 second midpoint steps. The pump can use that hour’s drainage before applying the tank limit. Remaining water carries forward through December 31. The external FrankenSim check uses the wettest seven consecutive days at the selected complete Bourne-area gauge in 2025.</p>
+<pre id="lookupKey"></pre><pre id="source"></pre>
+</details>
+<footer><p>Local research · Nearby station observations and uncalibrated scenarios only. Coverage is incomplete. Keep this edition local.</p></footer>
+<script id="db" type="application/json">__WEATHER__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), db=JSON.parse($("db").textContent);
+const fmt=(n,places=1)=>n.toLocaleString("en-US",{minimumFractionDigits:places,maximumFractionDigits:places});
+const views={national:"United States",massachusetts:"Massachusetts",terrain:"3D terrain"};
+const ids=new Map(db.records.map(r=>[r.id,r])), year=()=>$("year").value;
+let selected, choices, seq, wet, valid, result;
+const dayText=i=>new Date(Date.UTC(+year(),0,1+i)).toISOString().slice(0,10);
+const offset=s=>Math.round((Date.parse(s)-Date.UTC(+year(),0,1))/86400000);
+const full=s=>!(s.missing||s.flagged||s.unsupported);
+const series=k=>db.gauges[k].years[year()];
+const describe=r=>r.name+" · "+r.city+" "+r.state+" · "+r.id;
+const values=k=>{
+ const bytes=Uint8Array.from(atob(series(k).daily),c=>c.charCodeAt(0)),v=new DataView(bytes.buffer);
+ return Array.from({length:bytes.length/2},(_,i)=>v.getInt16(2*i,true));
+};
+const weekly=new Map();
+function wetWeek(k){
+ const tag=year()+k;
+ if(!weekly.has(tag)){
+  const v=values(k).map(n=>Math.max(0,n));
+  let sum=0,max=0;
+  for(let i=0;i<v.length;i++){
+   sum+=v[i]-(i>=7?v[i-7]:0);
+   max=Math.max(max,sum);
+  }
+  weekly.set(tag,max/10);
+ }
+ return weekly.get(tag);
+}
+function options(){
+ const words=$("find").value.toLowerCase().trim().split(/\s+/);
+ const filter=$("filter").value, rank=$("sort").value==="week",scores=new Map();
+ const hits=db.records.filter(r=>{
+  if(words[0]){
+   const text=describe(r).toLowerCase();
+   if(!words.every(w=>text.includes(w)))return false;
+  }
+  if(filter==="all"&&!rank)return true;
+  const pairs=r.links[year()]||[],ok=pairs.filter(([k])=>full(series(k)));
+  if(filter==="two"&&ok.length!==2||filter==="alt"&&(!ok.length||ok[0]===pairs[0])||
+    filter==="none"&&(!r.point||ok.length)||filter==="missing"&&r.point||filter==="area"&&(!r.area||!ok.length))return false;
+  if(rank&&ok.length)scores.set(r.id,wetWeek(ok[0][0]));
+  return true;
+ });
+ if(rank)hits.sort((a,b)=>(scores.get(b.id)??-1)-(scores.get(a.id)??-1));
+ const short=hits.slice(0,60);
+ $("matches").textContent=fmt(hits.length,0)+" matches"+(hits.length>60?" · first 60":"");
+ $("hint").textContent=rank?"Seven-day mm at the nearest complete gauge. Records can share a station.":(!hits.length?"No matches. Previous record remains below.":"");
+ $("sites").replaceChildren(...short.map(r=>new Option((rank?(scores.has(r.id)?fmt(scores.get(r.id))+" mm · ":"No full year · "):"")+describe(r),r.id)));
+ if(!words[0]&&filter==="all"&&!rank&&selected&&!short.includes(selected))$("sites").prepend(new Option(describe(selected),selected.id));
+ if(selected&&[...$("sites").options].some(o=>o.value===selected.id))$("sites").value=selected.id;
+ else $("sites").selectedIndex=-1;
+ return hits[0];
+}
+function select(){
+ let id="terrain/648";
+ try{if(location.hash)id=decodeURIComponent(location.hash.slice(1))}catch{ id="" }
+ selected=ids.get(id);seq=null;result=null;$("year").disabled=!selected;
+ options();
+ if(!selected){
+  $("title").textContent="Unknown record";$("category").textContent=$("identity").textContent="";
+  $("back").hidden=true;document.querySelector("main").hidden=true;document.querySelector("details").hidden=true;
+  return;
+ }
+ $("back").hidden=false;document.querySelector("main").hidden=false;document.querySelector("details").hidden=false;
+ const view=id.split("/")[0],key=id.slice(view.length+1);
+ $("back").href=view+".html#"+encodeURIComponent(key);$("back").textContent=views[view];
+ $("title").textContent=selected.name;
+ $("category").textContent=views[view]+"  /  "+(selected.city||"Town unavailable")+" · "+selected.state;
+ $("identity").textContent=key+"  ·  "+(selected.point?selected.point.slice().reverse().join(", "):"No mapped point")+
+  (selected.area?"  ·  "+fmt(selected.area,0)+" m² historical polygon":"  ·  Depth only");
+ chooseYear();
+}
+function chooseYear(){
+ const view=selected.id.split("/")[0],c=db.coverage[view], y=c.years[year()];
+ $("scope").textContent=views[view]+" · "+year()+" · "+fmt(c.records,0)+" records, "+fmt(c.located,0)+" points, "+
+  fmt(y.reporting,0)+" with a nearby report, "+fmt(y.eligible,0)+" with a complete year and "+fmt(y.paired,0)+" with two complete gauges. "+
+  fmt(y.alternate,0)+" use an alternate because the nearest series has gaps.";
+ choices=selected.links[year()]||[];
+ $("station").replaceChildren(...choices.map(([k,m])=>new Option(db.gauges[k].name+" · "+fmt(m/1000,2)+" km"+(full(series(k))?"":" · gaps"),k)));
+ const first=choices.find(([k])=>full(series(k)))||choices[0];
+ $("message").hidden=!!first;$("data").hidden=!first;$("settings").hidden=!first;$("station").disabled=!first;
+ $("position").textContent=$("status").textContent=$("flags").textContent="";
+ $("source").textContent="Study "+db.pin+"\nCapture "+db.capture_pin+"\nSolver "+db.solver+
+  "\nReference scene "+db.proof.scene+"\n"+Object.values(db.sources).map(s=>s.url+"\n"+s.captured_at+" · "+s.sha256).join("\n");
+ if(!first){
+  $("message").textContent=selected.point?"No reporting gauge within 25 km for this year.":"No mapped point for this record. Station selection is unavailable.";
+  $("lookupKey").textContent="";seq=null;result=null;return;
+ }
+ $("station").value=first[0];chooseGauge();
+}
+function chooseGauge(){
+ const k=$("station").value,g=db.gauges[k],s=series(k);
+ valid=full(s);seq=values(k);wet=seq.indexOf(Math.max(...seq));
+ $("position").textContent=k+" · "+g.state+" · station row "+g.row+" · "+g.point.slice().reverse().join(", ")+
+  (g.elevation_m==null?"":" · "+g.elevation_m+" m elevation");
+ $("flags").textContent=s.missing+" missing · "+s.flagged+" quality flags · "+s.unsupported+" unsupported · "+s.trace+" trace";
+ $("status").textContent=choices[0][0]!==k?"Closer gauge "+choices[0][0]+" at "+fmt(choices[0][1]/1000,2)+" km"+
+  (full(series(choices[0][0]))?" is also complete.":" has gaps."):"";
+ $("settings").hidden=$("compare").hidden=$("storageKey").hidden=$("spillKey").hidden=!valid;
+ $("message").hidden=valid;
+ $("message").textContent=valid?"":"Incomplete year. Only reported days are shown. Choose a complete gauge or another year for a storage scenario.";
+ const total=seq.reduce((s,v)=>s+Math.max(v,0),0)/10, peak=Math.max(...seq);
+ $("totalLabel").textContent=valid?"Gauge total":"Partial total";
+ $("total").textContent=peak<0&&!s.trace?"—":fmt(total)+" mm";$("wetdays").textContent=seq.filter(v=>v>0).length+" measurable days";
+ $("peak").textContent=peak<0?"—":fmt(peak/10)+" mm";$("peakDate").textContent=peak<0?"No measurable value":dayText(wet);
+ $("day").max=seq.length-1;$("day").value=wet;
+ $("start").min=dayText(0);$("start").value=dayText(wet);
+ update();
+}
+
+function calculate(raw, start, duration, smooth){
+ const [[a,b],[c,d]]=db.coefficients, cap=+$("cap").value, pump=+$("pump").value, f=+$("share").value/100;
+ const mean=raw.reduce((s,v)=>s+Math.max(0,v),0)/(raw.length*10);
+ let fast=0,slow=0,tank=0,pumped=0,excess=0,runoff=0,rain=0,peak=0,backlog=0,needed=0;
+ const rows=[];
+ for(let i=0;i<raw.length;i++){
+  const rate=(smooth?mean:Math.max(0,raw[i])/10)/24, x=rate*f, y=rate*(1-f);
+  const service=i>=start&&i<start+duration?0:pump/24, before=excess;
+  for(let hour=0;hour<24;hour++){
+   const nf=a*fast+b*x, ns=c*slow+d*y;
+   runoff+=fast+x-nf;
+   const volume=tank+(slow+y-ns), served=Math.min(volume,service);
+   backlog=Math.max(0,backlog+(slow+y-ns)-service);needed=Math.max(needed,backlog);
+   excess+=Math.max(0,volume-served-cap);
+   tank=Math.min(cap,volume-served);peak=Math.max(peak,tank);
+   pumped+=served;rain+=rate;fast=nf;slow=ns;
+   if(!(Math.abs(rain-(runoff+fast+slow+pumped+tank+excess))<1e-6&&Math.min(fast,slow,tank)>=0))
+    throw Error("Water balance failed");
+  }
+  rows.push({tank,over:excess-before});
+ }
+ return {rows,rain,runoff,held:fast+slow,end:tank,peak,pumped,excess,needed};
+}
+function update(){
+ result=null;
+ if(!seq)return;
+ if(!valid){
+  $("metric").textContent="Excluded days";$("excess").textContent=seq.filter(n=>n<0&&n!==-2).length;
+  $("volume").textContent="No simulation";draw();return;
+ }
+ const duration=+$("length").value, max=seq.length-Math.max(duration,1);
+ const start=Math.max(0,Math.min(max,offset($("start").value||dayText(wet))));
+ $("start").max=dayText(max);$("start").value=dayText(start);$("start").disabled=$("wet").disabled=!duration;
+ $("outageText").textContent=duration?dayText(start)+" – "+dayText(start+duration-1):"No outage";
+ $("size").textContent=$("cap").value+" mm";$("rate").textContent=$("pump").value+" mm/day";
+ const area=selected.area;
+ $("scale").textContent=area?"Equivalent to "+fmt(area*$("cap").value/1000,0)+" m³ of storage and "+fmt(area*$("pump").value/1000,0)+" m³/day over the entire mapped area.":"Depths only. No supported catchment area for volume scaling.";
+ const flat=calculate(seq,0,0,true), normal=calculate(seq,0,0,false);
+ result=calculate(seq,start,duration,false);
+ $("metric").textContent="Unhandled";$("excess").textContent=fmt(result.excess)+" mm";
+ $("volume").textContent=area?("≈ "+fmt(result.excess*area/1000,0)+" m³"):"Depth only";
+ $("cases").replaceChildren();
+ function add(label,s){
+  const tr=$("cases").insertRow();
+  for(const text of [label,fmt(s.peak,2),fmt(s.pumped,2),fmt(s.excess,2),fmt(s.needed,2)])tr.insertCell().textContent=text;
+ }
+ add("Even all year",flat);add("Daily totals",normal);add(duration?"With outage":"No outage",result);
+ const alt=choices.find(([k])=>k!==$("station").value&&full(series(k)));
+ if(alt)add("Same dates · "+db.gauges[alt[0]].name,calculate(values(alt[0]),start,duration,false));
+ $("counter").textContent="Change in unhandled water from daily timing "+signed(normal.excess-flat.excess)+" mm · from outage "+signed(result.excess-normal.excess)+" mm.";
+ $("needed").textContent="Needed is the peak depth with an unlimited tank and the same pump schedule. The selected case needs "+
+  fmt(result.needed,2)+" mm"+(area?" (≈ "+fmt(result.needed*area/1000,0)+" m³)":"")+" to handle all inflow through year end. This excludes freeboard and design margins.";
+ $("ledger").textContent="Selected case · "+fmt(result.rain,2)+" mm in. Fast runoff "+fmt(result.runoff,2)+
+  ", pumped "+fmt(result.pumped,2)+", unhandled "+fmt(result.excess,2)+", stored at year end "+fmt(result.held,2)+" in the two stores and "+fmt(result.end,2)+" in the tank (mm).";
+ draw();
+}
+function signed(x){return (x>=0?"+":"−")+fmt(Math.abs(x),2)}
+function draw(){
+ if(!seq)return;
+ const chart=$("chart"),W=chart.clientWidth,H=285,L=38,span=W-L-4,step=span/seq.length;
+ if(span<=0)return;
+ chart.setAttribute("viewBox","0 0 "+W+" "+H);
+ const top=result?116:252,high=Math.max(1,Math.ceil(Math.max(...seq)/100)*10);
+ const bottom=251,cap=+$("cap").value,low=result?Math.max(1,cap,Math.ceil(Math.max(...result.rows.map(r=>r.over)))):0;
+ let svg="";
+ function line(y,text,color="#d1dfda"){
+  svg+='<path stroke="'+color+'" d="M'+L+' '+y+'h'+span+'"/><text fill="#486761" x="'+(L-4)+'" y="'+(y+4)+'" text-anchor="end">'+text+'</text>';
+ }
+ function bar(i,y,h,color){
+  svg+='<rect x="'+(L+i*step)+'" y="'+(y-h)+'" width="'+Math.max(.82,step*.8)+'" height="'+h+'" fill="'+color+'"/>';
+ }
+ svg+='<g font-family="system-ui" font-size="11">';
+ for(let m=0;m<12;m++){
+  const d=new Date(Date.UTC(+year(),m,1));
+  const x=L+step*offset(d.toISOString());
+  svg+='<path stroke="#e2ebe7" d="M'+x+' 12V252"/>';
+  if(W>540||m%2===0)svg+='<text x="'+x+'" y="274" fill="#486761">'+d.toLocaleString("en-US",{month:"short",timeZone:"UTC"})+'</text>';
+ }
+ if(result){
+  const start=offset($("start").value),duration=+$("length").value;
+  svg+='<rect x="'+(L+start*step)+'" y="12" width="'+(duration*step)+'" height="239" fill="#f8e0bb"/>';
+  line(bottom,"0");line(bottom-96,low);
+  if(cap>0&&cap!==low)line(bottom-96*cap/low,"","#b8cfc1");
+  let path="M"+L+" "+bottom;
+  for(const [i,r] of result.rows.entries()){
+   path+=" L"+(L+(i+1)*step)+" "+(bottom-r.tank*96/low);
+   if(r.over>0)bar(i,bottom,r.over*96/low,"#b95626");
+  }
+  svg+='<path d="'+path+'" stroke="#05766d" stroke-width="1.7" fill="none"/>';
+ }
+ line(top,"0");line(12,high);line((top+12)/2,high/2);
+ for(const [i,v] of seq.entries()){
+  if(v>0)bar(i,top,Math.max(.7,(top-12)*v/10/high),"#29749b");
+  if(v<0&&v!==-2)bar(i,top+6,4,"#b95626");
+ }
+ chart.innerHTML=svg+'<path id="cursor" d="M0 10V254" stroke="#133d38" stroke-dasharray="3 2"/></g>';
+ inspect();
+}
+function inspect(){
+ const i=+$("day").value,v=seq[i],r=result?.rows[i];
+ $("lookupKey").textContent="Original NOAA row lookup · weather.py day --station "+$("station").value+" --date "+dayText(i);
+ $("replay").hidden=!(valid&&selected.id.startsWith("terrain/"));
+ if(!$("replay").hidden)$("replay").href="terrain.html#"+selected.id.split("/")[1]+"/"+dayText(i)+"/"+$("station").value+"/"+$("share").value;
+ const x=38+(i+.5)*($("chart").clientWidth-42)/seq.length;
+ $("cursor").setAttribute("transform","translate("+x+" 0)");
+ $("readout").textContent=dayText(i)+" · PRCP "+(v>=0?fmt(v/10)+" mm":["","missing","trace","quality flag","unsupported"][-v])+
+  (r?" · tank "+fmt(r.tank,2)+" · unhandled "+fmt(r.over,2)+" mm":" · orange marks excluded days");
+
+}
+$("stamp").textContent=(location.pathname.endsWith("/current/weather.html")?"Current":"Snapshot")+" · "+db.known_from+" · "+db.pin.slice(0,12);
+$("find").oninput=options;
+$("find").onkeydown=e=>{if(e.key==="Enter"){const first=options();if(first)location.hash=encodeURIComponent(first.id)}};
+$("sites").onchange=()=>{location.hash=encodeURIComponent($("sites").value)};
+$("filter").onchange=$("sort").onchange=options;
+$("station").onchange=chooseGauge;$("year").onchange=()=>{options();chooseYear()};
+for(const key of ["share","cap","pump","length"])$(key).oninput=update;
+$("start").onchange=update;
+$("wet").onclick=()=>{$("start").value=dayText(wet);update()};
+$("day").oninput=inspect;
+$("chart").onpointermove=e=>{
+ const x=e.clientX-$("chart").getBoundingClientRect().left-38;
+ $("day").value=Math.floor(x*seq.length/($("chart").clientWidth-42));inspect();
+};
+window.addEventListener("hashchange",select);
+new ResizeObserver(draw).observe($("chart"));
+select();
+</script>
+</html>

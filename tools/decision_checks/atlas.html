@@ -452,6 +452,7 @@ function detail(r){
  '<p class="muted">'+esc([r.address,r.city,r.county,r.state].filter(Boolean).join(" · "))+'</p><div>'+r.kinds.map(k=>'<span class="pill">'+esc(title(k))+'</span>').join("")+'</div>'+
  '<code>'+esc(r.id)+'</code><div>'+r.issues.map(k=>'<span class="pill warn">'+esc(k)+'</span>').join("")+'</div>';
  if(r.point)s+='<small>'+r.point[1].toFixed(5)+', '+r.point[0].toFixed(5)+'</small>';
+ if(db.released&&db.weather&&states.includes(r.state))s+='<p><a id="history" href="weather.html#'+encodeURIComponent((ma?'massachusetts/':'national/')+r.id)+'">Precipitation &amp; storage ↗</a></p>';
  if(r.map_county)s+='<p class="muted">Mapped to '+esc(db.counties[r.map_county].name)+' · '+esc(r.map_county)+' (generalized)</p>';
  if(r.energy)s+=energyCard(r);
  if(r.receipts)s+=receiptCard(r);
@@ -699,7 +700,7 @@ function resize(){
  if(current)draw();else refit()
 }
 new ResizeObserver(resize).observe($("plot"));resize();chooseYear();setState($("state").value);
-if(db.released&&db.terrain&&location.hash){
+if(db.released&&(db.weather||db.terrain)&&location.hash){
  const selected=ids.get(decodeURIComponent(location.hash.slice(1)));
  if(selected)detail(selected)
 }

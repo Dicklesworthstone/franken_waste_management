@@ -3,7 +3,9 @@
 **Open `data/atlas/current/index.html` in a local browser.** Use the United States map for the national
 inventory and the Massachusetts map for the state register. Open **3D terrain** from the landing
 page or from a disposal polygon on a state record. The [terrain and water guide](landfill-physics.md)
-covers the site controls, data quality, assumptions and replay. Clicking **FrankenWaste** returns to
+covers the site controls, data quality, assumptions and replay. **Precipitation** opens
+[nearby gauge records and annual storage scenarios](precipitation.md) for either inventory
+or a selected polygon. Clicking **FrankenWaste** returns to
 the same edition. These files contain embedded data. Keep them, the original archives, queries and
 logs private. A fresh clone contains the reader and tests. It needs the source captures to build the maps.
 
@@ -23,6 +25,7 @@ The [source table](../README.md#explore-the-us-waste-atlas) defines each populat
 | How much waste moves? | Reported annual disposal, Form WR receipts, EIA fuel use, and separate state reports | Each has its own unit, material definition and coverage. The same waste can appear at multiple stages. |
 | How much room remains? | HH scenario ranges from reported design capacity and contiguous disposal history | Usable airspace, density, daily cover, permit changes and engineering sign-off require additional evidence. |
 | Where could rain travel? | 672 Massachusetts terrain grids, 631 polygon volume scenarios and 607 downhill screens | Unknown current limits, cover fractions, subsurface flows and actual drainage networks. 193 of 512 comparable grids show a material resolution change. |
+| Does daily timing matter? | In 2025, 27,739 national records have a complete precipitation series within 25 km. Compare daily totals with an even annual input and a pump outage. | A nearby gauge can serve many records. Annual simulations use assumed rates. Only 619 mapped Massachusetts areas support volume scaling for 2025. |
 
 ## Read a current edition
 
@@ -170,6 +173,9 @@ Use Python 3, Bash and jq. Only acquisition uses the network and GNU Wget with W
 
 ### Acquire or reuse the four captures
 
+These four captures build the two inventories. The terrain and precipitation steps below
+add separate observations from USGS and NOAA.
+
 For a fresh acquisition use a new private directory. The [debris collector](../tools/week1_capture/debris.py)
 compares the server edit times, full ID lists and counts before and after paging the
 [EPA facility layer](https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/EPA_Disaster_Debris_Recovery_Data/FeatureServer/0).
@@ -227,8 +233,9 @@ reader reject each other's data. Each step uses the later of its input cutoffs.
 
 For the full edition, [prepare the terrain study](landfill-physics.md#build-the-terrain-study)
 now using the same Bash session and `out` directory. This adds a fifth, separately pinned
-USGS observation. Keep a two-map development preview under its own scratch root.
-The publisher refuses to remove a previously attached terrain study from the current edition.
+USGS observation. Next [build the precipitation study](precipitation.md#build-and-audit)
+with a sixth observation from NOAA. Keep partial development previews under separate
+scratch roots. The publisher refuses to drop a previously published view.
 
 The replay scripts below check the retained December observation. A later source release
 may change measured populations and must be investigated separately. Keep the raw logs local.
@@ -241,21 +248,22 @@ python3 -I -B tests/e2e/bd-140/operations.py --federal "$out/eia.json" --federal
   --state "$out/massdep.json" --state-pin "$(jq -er .pin "$out/massdep.receipt")"
 python3 -I -B tests/e2e/bd-140/flows.py --index "$out/rcra.json" --pin "$(jq -er .pin "$out/rcra.receipt")" --capture "$rcra"
 publisher=tools/decision_checks/atlas_release.py
-cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt" "$out/terrain.receipt")
+cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt" "$out/terrain.receipt" "$out/weather.receipt")
 python3 -I -B "$publisher" publish --national "$out/rcra.json" \
   --national-pin "$(jq -er .pin "$out/rcra.receipt")" --massachusetts "$out/massdep.json" \
   --massachusetts-pin "$(jq -er .pin "$out/massdep.receipt")" --as-of "$cut" \
   --terrain "$out/terrain.json" --terrain-pin "$(jq -er .pin "$out/terrain.receipt")" \
+  --weather "$out/weather.json" --weather-pin "$(jq -er .pin "$out/weather.receipt")" \
   --renderer "$HOME/projects/franken_threed" | tee "$out/edition.receipt"
 release=$(jq -er .release "$out/edition.receipt")
 python3 -I -B "$publisher" verify --expect "$release"
 ```
 
 The [publisher](../tools/decision_checks/atlas_release.py) writes only local files. It checks
-pins, dates, scopes, source coverage, shared base, terrain linkage and claim limits. A full release
-contains a landing page, both maps, both indexes, terrain JSON and HTML and a manifest. Its name is the manifest's
+pins, dates, scopes, source coverage, shared base, terrain and gauge links and claim limits. A full release
+contains a landing page, four JSON files with matching HTML views and a manifest. Its name is the manifest's
 SHA-256. After verifying every file it switches one relative `current` symlink. Repeating the
-same inputs reuses the same edition. A capture cutoff regression in either view, conflicting
+same inputs reuses the same edition. A capture cutoff regression in any view, conflicting
 indexes at one cutoff, an unmanaged pointer or a damaged current edition stops promotion.
 A template change requires republishing even when both inventories are unchanged.
 

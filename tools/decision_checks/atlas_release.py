@@ -14,6 +14,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import us_assets as assets
 import landfill
+import weather
 from us_assets import canonical, payload, require
 
 FORMAT = "fwaste-atlas-release-v1"
@@ -60,6 +61,12 @@ def landing(views):
 <b>{t['polygons']:,} mapped disposal areas</b><p>Explore Massachusetts relief and compare storm scenarios.
 {t['scaled']:,} areas support volume scaling. The scenarios are uncalibrated.</p>
 <code>{t['known_from']} · {t['pin'][:12]}</code></a>"""
+    if "weather" in views:
+        w = views["weather"]
+        terrain += f"""<a href="weather.html"><small>NOAA · 2024 and 2025</small><h2>Precipitation ↗</h2>
+<b>{w['stations']:,} nearby gauges</b><p>Replay a year of precipitation, compare a second gauge
+and test storage during a pump outage. Gaps stay visible.</p>
+<code>{w['known_from']} · {w['pin'][:12]}</code></a>"""
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
@@ -68,7 +75,7 @@ def landing(views):
 *{{box-sizing:border-box}}body{{margin:auto;padding:6vh 5vw;max-width:1120px;background:#f6f6f0;color:#133d38;font:16px/1.55 system-ui}}
 header,footer{{font-size:13px;border-bottom:1px solid #bfd1c9;padding:14px 0}}header{{font-weight:650;letter-spacing:.06em}}
 h1,h2{{font:normal clamp(38px,6vw,70px)/1.08 Georgia,serif;margin:36px 0 12px}}h2{{font-size:32px;margin:12px 0}}
-section{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin:34px 0}}
+section{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,{'390px' if 'weather' in views else '300px'}),1fr));gap:18px;margin:34px 0}}
 a{{display:flex;flex-direction:column;border-radius:12px;padding:26px;background:#12473e;color:white;text-decoration:none}}
 a:last-child{{background:#e0eae4;color:#133d38}}a:hover,a:focus{{outline:3px solid #b57d29;outline-offset:3px}}
 a p{{flex:1}}small{{opacity:.85}}code{{font-size:12px;overflow-wrap:anywhere}}footer{{border-top:1px solid #bfd1c9;border-bottom:0}}
@@ -91,10 +98,14 @@ Site records can overlap. Coverage is incomplete. Keep the files local.</footer>
 
 def package(inputs, cut, renderer=None):
     files, views = {}, {}
+    inventories = {}
+    history = "weather" in inputs
+    require(not history or "terrain" in inputs, "weather needs its terrain release")
     base = None
     for name in VIEWS:
         path, pin = inputs[name]
         data = assets.load(path, pin, cut)
+        inventories[name] = data
         views[name] = describe(name, data, pin)
         if base is None:
             base = data["base_pin"]
@@ -109,8 +120,19 @@ def package(inputs, cut, renderer=None):
             require(canonical(study) == raw, "noncanonical terrain study")
             views["terrain"] = landfill.metadata(study, data, pin, pin_3d, cut)
             files["terrain.json"] = raw
-            files["terrain.html"] = landfill.render(study, pin_3d, renderer)
-        files[name + ".html"] = assets.render(dict(data, terrain=terrain), pin, released=True)
+        files[name + ".html"] = assets.render(dict(data, terrain=terrain, weather=history), pin, released=True)
+    if history:
+        path, pin = inputs["weather"]
+        raw = payload.verified(path, pin, assets.LIMIT)
+        data = assets.src.debris.decode_json(raw, "weather")
+        require(canonical(data) == raw, "noncanonical weather study")
+        pins = {name: value["pin"] for name, value in views.items()}
+        views["weather"] = weather.metadata(data, inventories, study, pins, pin, cut)
+        files["weather.json"] = raw
+        files["weather.html"] = weather.render(data, pin, views["weather"])
+    if "terrain" in inputs:
+        series = weather.terrain_input(data, pin) if history else None
+        files["terrain.html"] = landfill.render(dict(study, weather=series), pin_3d, renderer)
     files["index.html"] = landing(views)
     manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,
                     template=digest(Path(__file__).with_name("atlas.html").read_bytes()),
@@ -127,7 +149,11 @@ def inspect(root, release):
     raw = payload.verified(manifest, release, 16384)
     m = assets.src.debris.decode_json(raw, "atlas manifest")
     views = set(m["views"])
-    require(views in (set(VIEWS), set(VIEWS) | {"terrain"}), "unknown atlas views")
+    require(views in (set(VIEWS), set(VIEWS) | {"terrain"}, set(VIEWS) | {"terrain", "weather"}),
+            "unknown atlas views")
+    if "weather" in views:
+        require(m["views"]["weather"]["pins"] == {k: m["views"][k]["pin"] for k in views - {"weather"}},
+                "mismatched weather inputs")
     if "terrain" in views:
         require(m["views"]["terrain"]["state_pin"] == m["views"]["massachusetts"]["pin"],
                 "mismatched terrain boundaries")
@@ -164,6 +190,10 @@ def verify(root, expected=None):
         t = m["views"]["terrain"]
         require(compare_digest(t["template"], digest(Path(__file__).with_name("terrain.html").read_bytes()))
                 and t["runtime"] == landfill.RUNTIME and t["solver"] == landfill.SIM, "terrain software changed")
+    if "weather" in m["views"]:
+        w = m["views"]["weather"]
+        require(compare_digest(w["template"], digest(Path(__file__).with_name("weather.html").read_bytes()))
+                and w["solver"] == landfill.SIM, "weather software changed")
     require(current(root) == release, "edition changed during verification")
     return dict(release=release, views=m["views"], entry=str(root / "current/index.html"), export_authorized=False)
 
@@ -218,6 +248,8 @@ def main():
     build.add_argument("--as-of", required=True)
     build.add_argument("--terrain", type=Path)
     build.add_argument("--terrain-pin")
+    build.add_argument("--weather", type=Path)
+    build.add_argument("--weather-pin")
     build.add_argument("--renderer", type=Path, default=Path.home() / "projects/franken_threed")
     check.add_argument("--expect", help="trusted release SHA-256 from the promotion receipt")
     opts = parser.parse_args()
@@ -227,6 +259,9 @@ def main():
     require(bool(opts.terrain) == bool(opts.terrain_pin), "terrain study needs its pin")
     if opts.terrain:
         inputs["terrain"] = opts.terrain, opts.terrain_pin
+    require(bool(opts.weather) == bool(opts.weather_pin), "weather study needs its pin")
+    if opts.weather:
+        inputs["weather"] = opts.weather, opts.weather_pin
     return publish(opts.root, inputs, opts.as_of, opts.renderer)
 
 
