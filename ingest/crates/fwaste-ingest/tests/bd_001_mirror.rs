@@ -6,7 +6,7 @@ use fwaste_core::time::{Date, TxTime};
 use fwaste_ingest::gzip::compress_gzip_stored;
 use fwaste_ingest::mirror::{MirrorStore, SnapshotInput};
 use fwaste_ingest::sources::{FetchStatus, KnownAtCut, LicenceTier};
-use fwaste_ingest::warc::build_warc_response_record;
+use fwaste_ingest::warc::{build_warc_response_record, read_warc_bytes};
 use proptest::prelude::*;
 use std::collections::BTreeMap;
 use std::fs;
@@ -64,6 +64,218 @@ fn sample_input(
         baseline_immutable,
         quarantine_detail: None,
     }
+}
+
+#[test]
+fn response_framing_must_be_complete_and_unambiguous() {
+    let record = |http: &str, extra: &str| {
+        format!(
+            "WARC/1.0\r\nWARC-Type: response\r\n{extra}Content-Length: {}\r\n\r\n{http}\r\n\r\n",
+            http.len()
+        )
+    };
+    let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let good = format!("{chunked}2;tag=a\r\nhi\r\n1\r\n!\r\n0\r\nX-End: yes\r\n\r\n");
+    let no_body = "HTTP/1.1 304 Not Modified\r\nContent-Length: 123\r\n\r\n";
+    let raw = record(&good, "") + &record(no_body, "");
+    for gz in [false, true] {
+        let read = |data: &str| {
+            if gz {
+                read_warc_bytes(&compress_gzip_stored(data.as_bytes()), true)
+            } else {
+                read_warc_bytes(data.as_bytes(), false)
+            }
+        };
+        let parsed = read(&raw).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].body, b"hi!");
+        assert_eq!(parsed[1].http_status, Some(304));
+        assert!(parsed[1].body.is_empty());
+        let reject = |data: &str| {
+            let err = read(data).expect_err(data);
+            assert_eq!(err.refusal().unwrap().code, 531, "{data:?}");
+        };
+        for http in [
+            "not HTTP\r\n\r\n",
+            "HTTP/1.1 2000 OK\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n",
+            "HTTP/1.1 200 OK\r\nBad field\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: +1\r\n\r\nx",
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nx",
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\nx",
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nCONTENT-LENGTH: 0\r\n\r\n",
+            "HTTP/1.1 204 No Content\r\n\r\nx",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: unchunked\r\n\r\n0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n0\r\n\r\n",
+        ] {
+            reject(&record(http, ""));
+        }
+        for body in [
+            "0\r\n",
+            "0\r\n\r\nx",
+            "+1\r\nx\r\n0\r\n\r\n",
+            "1\r\nx\n0\r\n\r\n",
+            "0\n\r\n",
+            "ff\r\nx",
+            "0\r\nContent-Length: 1\r\n\r\n",
+        ] {
+            reject(&record(&format!("{chunked}{body}"), ""));
+        }
+        for extra in [
+            "WARC-Truncated: length\r\n",
+            "Content-Length: 0\r\n",
+            "Warc-Type: request\r\n",
+        ] {
+            reject(&record(&good, extra));
+        }
+        reject(&raw.replacen("WARC/1.0", "WARC/2", 1));
+        reject(
+            "WARC/1.1\r\nWARC-Type: response\r\nContent-Length: 100\r\n\r\nHTTP/1.1 200 OK\r\n\r\nx",
+        );
+    }
+}
+
+#[test]
+fn archive_failure_never_publishes_a_valid_looking_prefix() {
+    let tmp = TempDir::new("bad-tail");
+    let store = MirrorStore::open(tmp.path()).unwrap();
+    let path = tmp.path().join("test.warc.gz");
+    let cut = "2026-12-01T12:00:00Z";
+    let record = build_warc_response_record(
+        "https://example.org/1",
+        cut,
+        "urn:page:1",
+        200,
+        "text/plain",
+        b"first",
+    );
+    let member = compress_gzip_stored(&record);
+    let mut truncated = compress_gzip_stored(&build_warc_response_record(
+        "https://example.org/2",
+        cut,
+        "urn:page:2",
+        500,
+        "text/plain",
+        b"failed",
+    ));
+    truncated.truncate(truncated.len() - 4);
+    let before = store.prefix_digest().unwrap();
+    for bytes in [
+        compress_gzip_stored(b""),
+        [member.clone(), truncated].concat(),
+        [member.clone(), member].concat(),
+    ] {
+        fs::write(&path, bytes).unwrap();
+        let err = store
+            .import_warc(
+                &path,
+                "epa.test",
+                LicenceTier::T1,
+                "rights:test",
+                "v1",
+                Date::parse("2026-12-01").unwrap(),
+                TxTime::parse(cut).unwrap(),
+                true,
+            )
+            .unwrap_err();
+        assert_eq!(err.refusal().unwrap().code, 531);
+        assert_eq!(store.prefix_digest().unwrap(), before);
+        assert!(
+            store
+                .quarantine_tasks_at(KnownAtCut::parse(cut).unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!tmp.path().join("snapshots.jsonl").exists());
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn linked_objects_are_never_accepted_as_staged_bytes() {
+    let tmp = TempDir::new("linked");
+    let store = MirrorStore::open(tmp.path()).unwrap();
+    let input = sample_input(
+        "epa.test",
+        "2026-12-01",
+        "2026-12-01T00:00:00Z",
+        FetchStatus::Admitted,
+        true,
+    );
+    let snap = store.put_snapshot(&input, b"original").unwrap();
+    let hex = snap.cas_digest.strip_prefix("sha256:").unwrap();
+    let obj = tmp
+        .path()
+        .join("cas/objects")
+        .join(&hex[..2])
+        .join(&hex[2..]);
+    fs::hard_link(obj, tmp.path().join("external")).unwrap();
+    assert_eq!(
+        store
+            .read_payload(&snap)
+            .unwrap_err()
+            .refusal()
+            .unwrap()
+            .code,
+        530
+    );
+    assert_eq!(
+        store
+            .put_snapshot(&input, b"original")
+            .unwrap_err()
+            .refusal()
+            .unwrap()
+            .code,
+        530
+    );
+}
+
+#[test]
+fn exact_reads_and_replays_preserve_status_rights_and_expiry() {
+    let tmp = TempDir::new("exact-reads");
+    let store = MirrorStore::open(tmp.path()).unwrap();
+    let t = "2026-12-01T12:00:00Z";
+    let cut = KnownAtCut::parse(t).unwrap();
+    let source = "epa.test";
+    for (status, code) in [
+        (FetchStatus::ParserIncompatible, 254),
+        (FetchStatus::FetchFailed, 256),
+    ] {
+        let input = sample_input(source, "2026-12-01", t, status, false);
+        let snap = store.put_snapshot(&input, b"unusable").unwrap();
+        assert_eq!(store.put_snapshot(&input, b"unusable").unwrap(), snap);
+        let err = store.read_snapshot_at(source, &snap.id, cut).unwrap_err();
+        let refusal = err.refusal().unwrap();
+        assert_eq!(refusal.code, code);
+        assert!(!refusal.next().why.is_empty());
+    }
+    assert_eq!(store.quarantine_tasks_at(cut).unwrap().len(), 2);
+    let mut input = sample_input(source, "2026-12-01", t, FetchStatus::Admitted, true);
+    let snap = store.put_snapshot(&input, b"original").unwrap();
+    let mut changed = input.clone();
+    changed.rights_ref = "rights:other".into();
+    let err = store.put_snapshot(&changed, b"original").unwrap_err();
+    assert_eq!(err.refusal().unwrap().code, 531);
+    input.known_from = TxTime::parse("2026-12-02T00:00:00Z").unwrap();
+    store.put_snapshot(&input, b"replacement").unwrap();
+    let later = KnownAtCut::parse("2026-12-02T00:00:00Z").unwrap();
+    assert_eq!(
+        store.read_latest_at(source, later).unwrap().1,
+        b"replacement"
+    );
+    assert_eq!(
+        store.read_snapshot_at(source, &snap.id, later).unwrap().1,
+        b"original"
+    );
+    store
+        .expire_payload(&snap.cas_digest, "test", "policy", input.known_from)
+        .unwrap();
+    let err = store.read_snapshot_at(source, &snap.id, cut).unwrap_err();
+    assert_eq!(err.refusal().unwrap().code, 511);
+    let count = store.cas().list().unwrap().len();
+    let err = store.put_snapshot(&input, b"original").unwrap_err();
+    assert_eq!(err.refusal().unwrap().code, 511);
+    assert_eq!(store.cas().list().unwrap().len(), count);
 }
 
 #[test]

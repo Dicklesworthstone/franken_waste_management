@@ -5,23 +5,23 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT" || exit 5
-RUN_ID="${FWASTE_E2E_RUN_ID:-bd-001-$(date -u +%Y%m%dT%H%M%SZ)}"
-STEPS=2
+export FWASTE_E2E_RUN_ID="${FWASTE_E2E_RUN_ID:-bd-001-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+export RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID
+CARGO=(cargo)
+if [[ -n "${FWASTE_CARGO_TOOLCHAIN:-}" ]]; then
+  [[ "$FWASTE_CARGO_TOOLCHAIN" =~ ^[+][A-Za-z0-9_.-]+$ ]] || exit 2
+  CARGO+=("$FWASTE_CARGO_TOOLCHAIN")
+fi
+CARGO+=(test --manifest-path ingest/Cargo.toml -j 1 --locked --config profile.test.debug=false)
 
-OUT="$(FWASTE_E2E_RUN_ID="$RUN_ID" RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID \
-  timeout -k 10 1800 cargo test --manifest-path ingest/Cargo.toml -j 1 --locked \
-    -p fwaste-mirror --test mirror_cli cli_end_to_end_bd_001_warc_import_read_and_fetch_failed \
-    -- --nocapture --test-threads 1 2>&1)"
+OUT="$(timeout -k 10 1800 "${CARGO[@]}" -p fwaste-mirror --test mirror_cli cli_end_to_end_bd_001_ \
+    -- --show-output --test-threads 1 --color never 2>&1)"
 rc=$?
-LINES="$(printf '%s\n' "$OUT" | grep '"log":"ADR-VER-04"' | grep '"bead":"BD-001"' || true)"
-printf '%s\n' "$LINES"
-n="$(printf '%s\n' "$LINES" | grep -c "\"run_id\":\"$RUN_ID\"" || true)"
-if [ "$rc" -ne 0 ] || [ "$n" -lt "$STEPS" ]; then
+if [ "$rc" -ne 0 ] || ! printf '%s\n' "$OUT" | python3 -I -B "$HERE/check.py"; then
   printf '%s\n' "$OUT" | tail -40 >&2
-  echo "bd-001: cargo exit $rc, $n of $STEPS steps logged under $RUN_ID" >&2
+  echo "bd-001: incomplete CLI run $FWASTE_E2E_RUN_ID (cargo exit $rc)" >&2
   exit 8
 fi
 
-timeout -k 10 1800 cargo test --manifest-path ingest/Cargo.toml -j 1 --locked \
-  -p fwaste-ingest --test bd_001_mirror || exit 8
-echo "bd-001: mirror WARC/CAS/fsqlite suite verified; $n steps logged under $RUN_ID"
+timeout -k 10 1800 "${CARGO[@]}" -p fwaste-ingest --test bd_001_mirror || exit 8
+echo "bd-001: mirror WARC/CAS/fsqlite tests passed under $FWASTE_E2E_RUN_ID"

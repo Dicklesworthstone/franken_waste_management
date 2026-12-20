@@ -363,7 +363,7 @@ directory with about 3 GiB free. The parent directory must exist.
 ```bash
 store="${BIG_SCRATCH:-data/week1}/fwaste-week1-t1"
 python3 -I -B tools/week1_capture/stage.py "$store"
-python3 -I -B tools/week1_capture/stage.py "$store" --check
+inventory=$(python3 -I -B tools/week1_capture/stage.py "$store" --check) && printf '%s\n' "$inventory"
 python3 -I -B tools/week1_capture/ghgrp.py --facility-id 1005392 |
   jq -ce '.pages[0]' | python3 -I -B tools/week1_capture/payload.py --compare-stage "$store"
 ```
@@ -377,7 +377,44 @@ extra object fails the check. The summary omits URLs, headers and payloads.
 Staging fills only the content-addressed store. After verification, `fwaste-mirror import-warc`
 can reuse those objects in the same directory. Snapshot admission still needs the release
 rights, parser version and valid and known times. Once the native mirror opens the directory,
-use its commands for reads so its fetch status and retention rules apply.
+use its commands for reads so its fetch status and retention rules apply. Keep the verified
+inventory before opening the store. The offline stage checker refuses a native database.
+
+### Read a cited page from an admitted mirror
+
+For the full T1 stage above, an authorized operator can import just the 220 GHGRP row
+responses. Set `RIGHTS_REF`, `PARSER`, `VALID_FROM` and `KNOWN_FROM` from the release
+record. The business date and knowledge cut need separate evidence. The two staging flags
+require the original compressed archive and every referenced object to match the inventory.
+
+```bash
+name=epa.ghgrp_hh_tt-rows
+pin=$(printf '%s\n' "$inventory" | jq -ce --arg name "$name" '.archives[$name]')
+fwaste-mirror import-warc --store "$store" --source epa.ghgrp_hh_tt \
+  --warc "data/week1/week1-20261201/warc/$name.warc.gz" --tier T1 \
+  --rights-ref "${RIGHTS_REF:?}" --parser "${PARSER:?}" \
+  --valid-from "${VALID_FROM:?}" --known-from "${KNOWN_FROM:?}" --baseline-immutable \
+  --staged-sha256 "$(printf '%s\n' "$pin" | jq -er .warc_sha256)" \
+  --expected-responses "$(printf '%s\n' "$pin" | jq -er .responses)"
+```
+
+Several responses share one knowledge cut. Select a single snapshot by the citation's URL,
+capture time and payload digest, then compare the exported bytes with the pinned WARC.
+
+```bash
+page=$(python3 -I -B tools/week1_capture/ghgrp.py --facility-id 1005392 | jq -ce '.pages[0]')
+id=$(fwaste-mirror snapshots --store "$store" --source epa.ghgrp_hh_tt --as-known-at "$KNOWN_FROM" |
+  jq -er --argjson page "$page" '[.result.snapshots[] |
+    select(.url == $page.url and .retrieval_time == $page.captured_at and .payload_sha256 == $page.sha256) |
+    .id] | if length == 1 then .[0] else error("expected one matching snapshot") end')
+fwaste-mirror read --store "$store" --source epa.ghgrp_hh_tt --as-known-at "$KNOWN_FROM" \
+  --snapshot-id "${id:?}" --out data/hh-mirror-page.json &&
+  printf '%s\n' "$page" | python3 -I -B tools/week1_capture/payload.py --compare data/hh-mirror-page.json
+```
+
+Omitting `--snapshot-id` requests the latest snapshot at that cut. A supplied ID never falls
+back to the latest. Both paths enforce fetch status, retention, integrity and any requested
+staleness limit. Choose a new path for each `--out`.
 
 ### Check the national identity match
 

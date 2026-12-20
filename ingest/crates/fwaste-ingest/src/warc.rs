@@ -5,7 +5,7 @@
 //! SHA-256, and hands the entity bytes to the caller without re-fetching anything from the network.
 
 use crate::gzip::MultiGzipDecoder;
-use crate::refusals::{IngestError, IngestResult};
+use crate::refusals::{IngestError, IngestRefusal, IngestResult};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -39,24 +39,51 @@ pub fn read_warc_responses(path: &Path) -> IngestResult<Vec<WarcResponse>> {
 }
 
 /// Visit every `WARC-Type: response` record in a `.warc` or `.warc.gz` file in archive order.
-pub fn visit_warc_responses<F>(path: &Path, mut on_response: F) -> IngestResult<()>
+pub fn visit_warc_responses<F>(path: &Path, on_response: F) -> IngestResult<()>
+where
+    F: FnMut(WarcResponse) -> IngestResult<()>,
+{
+    visit_hashed(path, on_response).map(|_| ())
+}
+
+// Hash the exact file bytes that reach the parser, including gzip headers and trailers.
+// Reopening the path after parsing could authenticate a different file.
+struct Capture {
+    file: File,
+    hash: Sha256,
+}
+
+impl Read for Capture {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.hash.update(&buf[..n]);
+        Ok(n)
+    }
+}
+
+pub(crate) fn visit_hashed<F>(path: &Path, mut on_response: F) -> IngestResult<String>
 where
     F: FnMut(WarcResponse) -> IngestResult<()>,
 {
     let file =
         File::open(path).map_err(|e| IngestError::Missing(format!("{}: {e}", path.display())))?;
+    let mut capture = Capture {
+        file,
+        hash: Sha256::new(),
+    };
     let is_gz = path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("gz"));
     if is_gz {
-        let dec = MultiGzipDecoder::new(BufReader::with_capacity(64 * 1024, file));
+        let dec = MultiGzipDecoder::new(BufReader::with_capacity(64 * 1024, &mut capture));
         let mut reader = BufReader::with_capacity(64 * 1024, dec);
-        parse_stream(path, &mut reader, &mut on_response)
+        parse_stream(path, &mut reader, &mut on_response)?;
     } else {
-        let mut reader = BufReader::with_capacity(64 * 1024, file);
-        parse_stream(path, &mut reader, &mut on_response)
+        let mut reader = BufReader::with_capacity(64 * 1024, &mut capture);
+        parse_stream(path, &mut reader, &mut on_response)?;
     }
+    Ok(format!("{:x}", capture.hash.finalize()))
 }
 
 /// Parse WARC response records from an in-memory byte slice (raw `.warc` or `.warc.gz`).
@@ -80,287 +107,216 @@ pub fn read_warc_bytes(bytes: &[u8], gzipped: bool) -> IngestResult<Vec<WarcResp
     Ok(out)
 }
 
-fn read_line_bytes<R: BufRead>(r: &mut R, buf: &mut Vec<u8>) -> io::Result<usize> {
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+const MAX_HEADERS: u64 = 1 << 20;
+
+fn read_line_bytes(r: &mut impl BufRead, buf: &mut Vec<u8>) -> io::Result<usize> {
     buf.clear();
-    r.read_until(b'\n', buf)
+    let n = r.take(MAX_HEADERS + 1).read_until(b'\n', buf)?;
+    if n as u64 > MAX_HEADERS || (n != 0 && !buf.ends_with(b"\n")) {
+        return Err(invalid("oversized or incomplete header line"));
+    }
+    Ok(n)
 }
 
-fn decode_latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| char::from(b)).collect()
-}
-
-fn parse_headers_from<R: BufRead>(r: &mut R) -> io::Result<BTreeMap<String, String>> {
+fn parse_headers(r: &mut impl BufRead) -> io::Result<BTreeMap<String, String>> {
     let mut headers = BTreeMap::new();
     let mut line = Vec::new();
+    let mut size = 0;
     loop {
         let n = read_line_bytes(r, &mut line)?;
-        if n == 0 || line == b"\r\n" || line == b"\n" {
+        size += n as u64;
+        if n == 0 || size > MAX_HEADERS {
+            return Err(invalid("oversized headers or missing header terminator"));
+        }
+        if line == b"\r\n" || line == b"\n" {
             return Ok(headers);
         }
-        let s = decode_latin1(&line);
-        if let Some((k, v)) = s.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        let text: String = line.iter().map(|&b| char::from(b)).collect();
+        let (key, value) = text
+            .split_once(':')
+            .ok_or_else(|| invalid("malformed header"))?;
+        let key = key.trim().to_ascii_lowercase();
+        if key.is_empty() || value.trim_end_matches(['\r', '\n']).contains('\r') {
+            return Err(invalid("malformed header"));
         }
+        if matches!(
+            key.as_str(),
+            "content-length"
+                | "transfer-encoding"
+                | "warc-type"
+                | "warc-target-uri"
+                | "warc-date"
+                | "warc-record-id"
+        ) && headers.contains_key(&key)
+        {
+            return Err(invalid("duplicate framing or WARC identity header"));
+        }
+        headers.insert(key, value.trim().to_string());
     }
 }
 
-/// Bounded reader over exactly `remaining` bytes of a WARC record block.
-struct Bounded<'a, R: BufRead> {
-    inner: &'a mut R,
-    remaining: u64,
+fn decimal(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-impl<'a, R: BufRead> Bounded<'a, R> {
-    fn new(inner: &'a mut R, len: u64) -> Self {
-        Self {
-            inner,
-            remaining: len,
-        }
-    }
+fn content_length(headers: &BTreeMap<String, String>) -> io::Result<u64> {
+    headers
+        .get("content-length")
+        .filter(|v| decimal(v))
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| invalid("missing or invalid Content-Length"))
+}
 
-    fn read_line(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
-        buf.clear();
-        while self.remaining > 0 {
-            let avail = self.inner.fill_buf()?;
-            if avail.is_empty() {
-                break;
-            }
-            let max = usize::try_from(self.remaining).unwrap_or(usize::MAX);
-            let slice = &avail[..avail.len().min(max)];
-            if let Some(pos) = slice.iter().position(|&b| b == b'\n') {
-                let take = pos + 1;
-                buf.extend_from_slice(&slice[..take]);
-                self.inner.consume(take);
-                self.remaining -= take as u64;
-                return Ok(buf.len());
-            }
-            let take = slice.len();
-            buf.extend_from_slice(slice);
-            self.inner.consume(take);
-            self.remaining -= take as u64;
-        }
-        Ok(buf.len())
+fn http_status(line: &[u8]) -> io::Result<u16> {
+    let bad = || invalid("invalid HTTP status line");
+    let text = line.strip_prefix(b"HTTP/").ok_or_else(bad)?;
+    let end = text.iter().position(|&b| b == b' ').ok_or_else(bad)?;
+    let version = std::str::from_utf8(&text[..end]).map_err(|_| bad())?;
+    let valid = match version.split_once('.') {
+        Some((major, minor)) => decimal(major) && decimal(minor),
+        None => decimal(version),
+    };
+    let rest = text[end..].trim_ascii_start();
+    let [
+        a @ b'1'..=b'5',
+        b @ b'0'..=b'9',
+        c @ b'0'..=b'9',
+        b' ' | b'\r' | b'\n',
+        ..,
+    ] = rest
+    else {
+        return Err(bad());
+    };
+    if !valid {
+        return Err(bad());
     }
+    Ok(u16::from(a - b'0') * 100 + u16::from(b - b'0') * 10 + u16::from(c - b'0'))
+}
 
-    fn drain(&mut self) -> io::Result<()> {
-        while self.remaining > 0 {
-            let avail = self.inner.fill_buf()?;
-            if avail.is_empty() {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "truncated WARC record block",
+fn decode_chunked(block: &mut io::Take<impl BufRead>, out: &mut Vec<u8>) -> io::Result<()> {
+    let mut line = Vec::new();
+    loop {
+        read_line_bytes(block, &mut line)?;
+        let raw = line
+            .strip_suffix(b"\r\n")
+            .ok_or_else(|| invalid("missing HTTP chunk size or CRLF"))?;
+        let hex = raw.split(|&b| b == b';').next().unwrap_or_default();
+        if raw.contains(&b'\r') || hex.is_empty() || !hex.iter().all(u8::is_ascii_hexdigit) {
+            return Err(invalid("malformed HTTP chunk size"));
+        }
+        let size = std::str::from_utf8(hex)
+            .ok()
+            .and_then(|s| u64::from_str_radix(s, 16).ok())
+            .ok_or_else(|| invalid("invalid HTTP chunk size"))?;
+        if size == 0 {
+            let trailers = parse_headers(block)?;
+            if trailers.contains_key("content-length")
+                || trailers.contains_key("transfer-encoding")
+                || block.limit() != 0
+            {
+                return Err(invalid(
+                    "ambiguous HTTP trailers or extra bytes after trailers",
                 ));
             }
-            let max = usize::try_from(self.remaining).unwrap_or(usize::MAX);
-            let take = avail.len().min(max);
-            self.inner.consume(take);
-            self.remaining -= take as u64;
+            return Ok(());
         }
-        Ok(())
+        if size > block.limit() || block.take(size).read_to_end(out)? as u64 != size {
+            return Err(invalid("truncated HTTP chunk"));
+        }
+        let mut delimiter = [0; 2];
+        block.read_exact(&mut delimiter)?;
+        if &delimiter != b"\r\n" {
+            return Err(invalid("missing CRLF after HTTP chunk"));
+        }
     }
+}
 
-    fn read_exact_into(
-        &mut self,
-        mut n: u64,
-        out: &mut Vec<u8>,
-        hasher: &mut Sha256,
-    ) -> io::Result<u64> {
-        let mut total = 0u64;
-        while n > 0 && self.remaining > 0 {
-            let avail = self.inner.fill_buf()?;
-            if avail.is_empty() {
-                break;
+fn next_response(r: &mut impl BufRead) -> io::Result<Option<WarcResponse>> {
+    let mut line = Vec::new();
+    loop {
+        if read_line_bytes(r, &mut line)? == 0 {
+            return Ok(None);
+        }
+        match line.trim_ascii() {
+            b"" => continue,
+            b"WARC/1.0" | b"WARC/1.1" => {}
+            _ => return Err(invalid("expected WARC 1.0 or 1.1")),
+        }
+        let mut warc = parse_headers(r)?;
+        if warc.contains_key("warc-truncated") {
+            return Err(invalid("WARC record marked truncated"));
+        }
+        let mut block = r.take(content_length(&warc)?);
+        let kind = warc
+            .get("warc-type")
+            .ok_or_else(|| invalid("missing WARC-Type"))?;
+        if !kind.eq_ignore_ascii_case("response") {
+            io::copy(&mut block, &mut io::sink())?;
+            if block.limit() != 0 {
+                return Err(invalid("truncated WARC record block"));
             }
-            let max_rem = usize::try_from(self.remaining).unwrap_or(usize::MAX);
-            let max_n = usize::try_from(n).unwrap_or(usize::MAX);
-            let take = avail.len().min(max_rem).min(max_n);
-            let chunk = &avail[..take];
-            hasher.update(chunk);
-            out.extend_from_slice(chunk);
-            self.inner.consume(take);
-            self.remaining -= take as u64;
-            n -= take as u64;
-            total += take as u64;
+            continue;
         }
-        Ok(total)
+        read_line_bytes(&mut block, &mut line)?;
+        let status = http_status(&line)?;
+        let headers = parse_headers(&mut block)?;
+        let mut body = Vec::new();
+        if matches!(status, 100..=199 | 204 | 304) {
+            // A 304 may carry the representation length but never a body.
+            if block.limit() != 0 {
+                return Err(invalid("payload on a bodyless HTTP response"));
+            }
+        } else if let Some(encoding) = headers.get("transfer-encoding") {
+            if !encoding.eq_ignore_ascii_case("chunked") || headers.contains_key("content-length") {
+                return Err(invalid("unsupported or ambiguous transfer encoding"));
+            }
+            decode_chunked(&mut block, &mut body)?;
+        } else {
+            if headers.contains_key("content-length") && content_length(&headers)? != block.limit()
+            {
+                return Err(invalid("HTTP payload length differs from WARC block"));
+            }
+            block.read_to_end(&mut body)?;
+            if block.limit() != 0 {
+                return Err(invalid("truncated WARC response"));
+            }
+        }
+        return Ok(Some(WarcResponse {
+            warc_record_id: warc.remove("warc-record-id"),
+            target_uri: warc
+                .get("warc-target-uri")
+                .map(|s| s.trim_matches(['<', '>']).to_string())
+                .unwrap_or_default(),
+            warc_date: warc.remove("warc-date").unwrap_or_default(),
+            http_status: Some(status),
+            http_headers: headers,
+            payload_sha256: format!("{:x}", Sha256::digest(&body)),
+            byte_len: body.len() as u64,
+            body,
+        }));
     }
-
-    fn read_all_body(&mut self, out: &mut Vec<u8>, hasher: &mut Sha256) -> io::Result<u64> {
-        let rem = self.remaining;
-        self.read_exact_into(rem, out, hasher)
-    }
-}
-
-fn parse_http_headers<R: BufRead>(
-    block: &mut Bounded<'_, R>,
-) -> io::Result<BTreeMap<String, String>> {
-    let mut headers = BTreeMap::new();
-    let mut line = Vec::new();
-    loop {
-        let n = block.read_line(&mut line)?;
-        if n == 0 || line == b"\r\n" || line == b"\n" {
-            return Ok(headers);
-        }
-        let s = decode_latin1(&line);
-        if let Some((k, v)) = s.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-        }
-    }
-}
-
-fn decode_chunked<R: BufRead>(
-    block: &mut Bounded<'_, R>,
-    out: &mut Vec<u8>,
-    hasher: &mut Sha256,
-) -> io::Result<u64> {
-    let mut line = Vec::new();
-    let mut total = 0u64;
-    let mut saw_terminator = false;
-    loop {
-        let n = block.read_line(&mut line)?;
-        if n == 0 {
-            break;
-        }
-        let s = decode_latin1(&line);
-        let hex_part = s.split(';').next().unwrap_or("").trim();
-        let size = u64::from_str_radix(hex_part, 16).map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("invalid HTTP chunk size {hex_part:?}: {e}"),
-            )
-        })?;
-        if size == 0 {
-            let _ = parse_http_headers(block)?;
-            saw_terminator = true;
-            break;
-        }
-        let got = block.read_exact_into(size, out, hasher)?;
-        if got != size {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                format!("truncated HTTP chunk: expected {size} bytes, got {got}"),
-            ));
-        }
-        // Trailing CRLF after chunk payload
-        let crlf_n = block.read_line(&mut line)?;
-        if crlf_n == 0 || (line != b"\r\n" && line != b"\n") {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing CRLF delimiter after HTTP chunk payload",
-            ));
-        }
-        total += got;
-    }
-    if !saw_terminator {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "truncated HTTP chunked body: missing terminating 0-length chunk",
-        ));
-    }
-    Ok(total)
 }
 
 fn parse_stream<R: BufRead, F>(path: &Path, r: &mut R, on_response: &mut F) -> IngestResult<()>
 where
     F: FnMut(WarcResponse) -> IngestResult<()>,
 {
-    let mut line = Vec::new();
-    loop {
-        let n = read_line_bytes(r, &mut line)
-            .map_err(|e| IngestError::Io(format!("{}: {e}", path.display())))?;
-        if n == 0 {
-            return Ok(());
-        }
-        if line.iter().all(|b| b.is_ascii_whitespace()) {
-            continue;
-        }
-        if !line.starts_with(b"WARC/") {
-            let preview = decode_latin1(&line[..line.len().min(40)]);
-            return Err(IngestError::Io(format!(
-                "{}: expected WARC/ header, got {preview:?}",
+    while let Some(response) = next_response(r).map_err(|e| {
+        IngestRefusal::new(
+            531,
+            format!(
+                "{}: {e}. Restore the pinned capture and retry.",
                 path.display()
-            )));
-        }
-        let warc_headers = parse_headers_from(r)
-            .map_err(|e| IngestError::Io(format!("{}: {e}", path.display())))?;
-        let content_length: u64 = warc_headers
-            .get("content-length")
-            .ok_or_else(|| {
-                IngestError::Io(format!(
-                    "{}: WARC record missing Content-Length",
-                    path.display()
-                ))
-            })?
-            .parse()
-            .map_err(|e| {
-                IngestError::Io(format!("{}: invalid Content-Length: {e}", path.display()))
-            })?;
-
-        let is_response = warc_headers
-            .get("warc-type")
-            .is_some_and(|v| v.eq_ignore_ascii_case("response"));
-        let is_http_response = is_response
-            && warc_headers
-                .get("content-type")
-                .is_none_or(|ct| ct.to_ascii_lowercase().starts_with("application/http"));
-        let mut block = Bounded::new(r, content_length);
-        if is_http_response {
-            let mut status_line = Vec::new();
-            let _ = block
-                .read_line(&mut status_line)
-                .map_err(|e| IngestError::Io(format!("{}: {e}", path.display())))?;
-            let status_text = decode_latin1(&status_line);
-            if !status_text.starts_with("HTTP/") {
-                block
-                    .drain()
-                    .map_err(|e| IngestError::Io(format!("{}: {e}", path.display())))?;
-                continue;
-            }
-            let http_status = status_text
-                .split_whitespace()
-                .nth(1)
-                .and_then(|s| s.parse::<u16>().ok());
-            let http_headers = parse_http_headers(&mut block)
-                .map_err(|e| IngestError::Io(format!("{}: {e}", path.display())))?;
-            let chunked = http_headers
-                .get("transfer-encoding")
-                .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
-            let mut body = Vec::new();
-            let mut hasher = Sha256::new();
-            let byte_len = if chunked {
-                decode_chunked(&mut block, &mut body, &mut hasher)
-            } else {
-                block.read_all_body(&mut body, &mut hasher)
-            }
-            .map_err(|e| IngestError::Io(format!("{}: {e}", path.display())))?;
-            block
-                .drain()
-                .map_err(|e| IngestError::Io(format!("{}: {e}", path.display())))?;
-
-            let digest = format!("{:x}", hasher.finalize());
-            let target_uri = warc_headers
-                .get("warc-target-uri")
-                .map(|s| s.trim_matches(|c| c == '<' || c == '>').to_string())
-                .unwrap_or_default();
-            let warc_date = warc_headers.get("warc-date").cloned().unwrap_or_default();
-            let warc_record_id = warc_headers.get("warc-record-id").cloned();
-
-            on_response(WarcResponse {
-                warc_record_id,
-                target_uri,
-                warc_date,
-                http_status,
-                http_headers,
-                payload_sha256: digest,
-                byte_len,
-                body,
-            })?;
-        } else {
-            block
-                .drain()
-                .map_err(|e| IngestError::Io(format!("{}: {e}", path.display())))?;
-        }
+            ),
+        )
+    })? {
+        on_response(response)?;
     }
+    Ok(())
 }
 
 /// Build a valid WARC/1.1 `response` record in memory (useful for deterministic fixtures and tests).

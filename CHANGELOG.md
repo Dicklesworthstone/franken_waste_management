@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-19 | BD-001 · [Native mirror](ingest/crates/fwaste-mirror/src/lib.rs) | Check staged T1 archives by SHA-256 and response count before publishing snapshots. Reject incomplete HTTP bodies and damaged replays. Read one cited page by snapshot ID at a knowledge cut and protect existing output files. |
 | Unreleased | 2026-12-19 | BD-001 · [Public capture staging](tools/week1_capture/stage.py) | Stage T1 entities at mirror CAS addresses, verify repeat runs against the complete inventory and compare a facility citation with its reopened object. |
 | Unreleased | 2026-12-19 | BD-023 · [Ticket trace verification](tests/e2e/bd-027/check_trace.py) | Match the card replayed from the bundle to the independent calculation. Verify each command and recovery reason, and reject escaped extra steps and durations outside the Rust wire format. |
 | Unreleased | 2026-12-19 | BD-001 · [EPA page recovery](tools/week1_capture/payload.py) | Reopen a cited public response and compare its exact bytes with a mirror read. GHGRP and LMOP use the anchored CDX index to skip unrelated downloads. |

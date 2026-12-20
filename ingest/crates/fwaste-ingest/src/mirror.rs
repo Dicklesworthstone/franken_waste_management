@@ -15,7 +15,7 @@ use crate::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use crate::sources::{
     FetchStatus, KnownAtCut, LicenceTier, PayloadExpiry, QuarantineTask, SourceSnapshot,
 };
-use crate::warc::{WarcResponse, visit_warc_responses};
+use crate::warc::{WarcResponse, visit_hashed};
 use fsqlite::blocking::{Connection, OptionalExtension, params};
 use fwaste_core::time::{Date, TxTime};
 use fwaste_ledger::cas::{Cas, CasRef};
@@ -24,7 +24,7 @@ use fwaste_ledger::retention::Retention;
 use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -158,11 +158,37 @@ pub struct RestoreDrillReport {
     pub prefix_matches: bool,
 }
 
+/// One archive in the verified week-one T1 staging inventory.
+#[derive(Debug, Clone, Copy)]
+pub struct StagedArchive<'a> {
+    pub warc_sha256: &'a str,
+    pub responses: usize,
+}
+
+/// Release metadata shared by every response in a capture.
+pub struct WarcImport<'a> {
+    pub source: &'a str,
+    pub tier: LicenceTier,
+    pub rights_ref: &'a str,
+    pub parser_version: &'a str,
+    pub valid_from: Date,
+    pub known_from: TxTime,
+    pub baseline_immutable: bool,
+    pub staged: Option<StagedArchive<'a>>,
+}
+
+struct PreparedSnapshot {
+    snap: SourceSnapshot,
+    existing: bool,
+    quarantine_detail: Option<String>,
+}
+
 /// Summary returned by importing a WARC archive into the mirror.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WarcImportReport {
     pub source: String,
     pub warc_path: String,
+    pub warc_sha256: String,
     pub snapshots_imported: u64,
     pub total_bytes: u64,
     pub snapshot_ids: Vec<String>,
@@ -289,29 +315,19 @@ impl MirrorStore {
         input: &SnapshotInput,
         payload: &[u8],
     ) -> IngestResult<SourceSnapshot> {
-        // Validate input metadata BEFORE writing to CAS so rejected inputs never leave orphan CAS objects.
-        if input.source.trim().is_empty() {
-            return Err(IngestError::Usage("source id must not be empty".into()));
-        }
-        if input.url.trim().is_empty() {
-            return Err(IngestError::Usage("snapshot url must not be empty".into()));
-        }
-        if input.rights_ref.trim().is_empty() {
-            return Err(IngestError::Usage("rights_ref must not be empty".into()));
-        }
-        if input.parser_version.trim().is_empty() {
-            return Err(IngestError::Usage(
-                "parser_version must not be empty".into(),
-            ));
-        }
-        TxTime::parse(&input.retrieval_time).map_err(|e| {
-            IngestError::Usage(format!(
-                "invalid retrieval_time {:?}: {e}",
-                input.retrieval_time
-            ))
-        })?;
+        let prepared = self.prepare_snapshot(input, payload, raw_sha256_hex(payload), false)?;
+        self.publish_snapshot(prepared)
+    }
 
-        let payload_sha256 = raw_sha256_hex(payload);
+    // Keep only the metadata between WARC responses. CAS objects may be staged
+    // independently, but publication waits for the entire capture to validate.
+    fn prepare_snapshot(
+        &self,
+        input: &SnapshotInput,
+        payload: &[u8],
+        payload_sha256: String,
+        require_staged: bool,
+    ) -> IngestResult<PreparedSnapshot> {
         let valid_from = input.valid_from.to_string();
         let known_from = input
             .known_from
@@ -329,52 +345,7 @@ impl MirrorStore {
             input.status,
         );
 
-        // Check if this snapshot id already exists in fsqlite before touching CAS.
-        if let Some(existing_snap) =
-            self.snapshot_by_id(&id, KnownAtCut::from_unix_seconds(i64::MAX))?
-        {
-            if existing_snap.payload_sha256 == payload_sha256 {
-                return Ok(existing_snap);
-            }
-            return Err(IngestRefusal::new(
-                codes::REF_CAS_MISMATCH,
-                format!(
-                    "snapshot {id} already exists with payload_sha256 {}, cannot replace with {payload_sha256}",
-                    existing_snap.payload_sha256
-                ),
-            )
-            .into());
-        }
-
-        // INV-P13: Reject backdated knowledge for the same source BEFORE writing to CAS.
-        let max_known: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT MAX(known_from_secs) FROM snapshots WHERE source = ?1",
-                params![input.source.as_str()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| db_err("check monotonic known_from", e))?
-            .flatten();
-        if let Some(prev_max) = max_known
-            && known_from_secs < prev_max
-        {
-            return Err(IngestRefusal::new(
-                codes::REF_BACKDATED_KNOWLEDGE,
-                format!(
-                    "backdated knowledge rejected for source {:?}: known_from_secs {known_from_secs} < latest committed {prev_max} (INV-P13)",
-                    input.source
-                ),
-            )
-            .into());
-        }
-
-        let cas_ref = self
-            .cas
-            .put(CAS_KIND, payload)
-            .map_err(IngestError::from_ledger)?;
-
+        let cas_ref = Cas::address(CAS_KIND, payload);
         let snap = SourceSnapshot {
             id,
             source: input.source.clone(),
@@ -396,13 +367,60 @@ impl MirrorStore {
             baseline_immutable: input.baseline_immutable,
         };
         snap.validate()?;
+        let prior = self.snapshot_by_id(&snap.id, KnownAtCut::from_unix_seconds(i64::MAX))?;
+        if let Some(previous) = &prior {
+            // The stable id omits rights, headers and provenance.
+            if previous != &snap {
+                return Err(IngestRefusal::new(
+                    531,
+                    format!("snapshot {} replay changed immutable metadata", snap.id),
+                )
+                .into());
+            }
+        } else {
+            self.check_monotonic(&input.source, known_from_secs)?;
+        }
 
+        // A new id must not recreate bytes expired under a different id.
+        self.check_retention(&snap)?;
+        // Failed fetches also retain evidence. Verify it without serving it as data.
+        let verify = require_staged || prior.is_some() || self.object_present(&cas_ref)?;
+        if verify && self.verified_payload(&snap)? != payload {
+            return Err(IngestRefusal::new(
+                codes::REF_CAS_MISMATCH,
+                format!("snapshot {} differs from the captured payload", snap.id),
+            )
+            .into());
+        }
+        if !require_staged && prior.is_none() {
+            // Cas::put also re-syncs a pre-existing object left by an interrupted writer.
+            self.cas
+                .put(CAS_KIND, payload)
+                .map_err(IngestError::from_ledger)?;
+        }
+
+        Ok(PreparedSnapshot {
+            snap,
+            existing: prior.is_some(),
+            quarantine_detail: input.quarantine_detail.clone(),
+        })
+    }
+
+    fn publish_snapshot(&self, prepared: PreparedSnapshot) -> IngestResult<SourceSnapshot> {
+        let PreparedSnapshot {
+            snap,
+            existing,
+            quarantine_detail,
+        } = prepared;
+        if existing {
+            return Ok(snap);
+        }
         self.insert_snapshot_row(&snap)?;
         append_jsonl(&self.root.join(SNAPSHOTS_LOG), &snap)?;
 
         // ADR-DATA-04: every non-Admitted fetch opens a typed task.
         if snap.status != FetchStatus::Admitted {
-            let detail = input.quarantine_detail.clone().unwrap_or_else(|| {
+            let detail = quarantine_detail.unwrap_or_else(|| {
                 format!(
                     "snapshot {} for source {:?} ended with status {}",
                     snap.id, snap.source, snap.status
@@ -422,6 +440,32 @@ impl MirrorStore {
         }
 
         Ok(snap)
+    }
+
+    /// INV-P13: reject backdated knowledge before writing any payload.
+    fn check_monotonic(&self, source: &str, known_from_secs: i64) -> IngestResult<()> {
+        let max_known: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT MAX(known_from_secs) FROM snapshots WHERE source = ?1",
+                params![source],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| db_err("check monotonic known_from", e))?
+            .flatten();
+        if let Some(prev_max) = max_known
+            && known_from_secs < prev_max
+        {
+            return Err(IngestRefusal::new(
+                codes::REF_BACKDATED_KNOWLEDGE,
+                format!(
+                    "backdated knowledge rejected for source {source:?}: known_from_secs {known_from_secs} < latest committed {prev_max} (INV-P13)"
+                ),
+            )
+            .into());
+        }
+        Ok(())
     }
 
     fn insert_snapshot_row(&self, snap: &SourceSnapshot) -> IngestResult<()> {
@@ -521,25 +565,83 @@ impl MirrorStore {
         known_from: TxTime,
         baseline_immutable: bool,
     ) -> IngestResult<WarcImportReport> {
-        let mut snapshot_ids = Vec::new();
+        self.import_warc_checked(
+            warc_path,
+            WarcImport {
+                source,
+                tier,
+                rights_ref,
+                parser_version,
+                valid_from,
+                known_from,
+                baseline_immutable,
+                staged: None,
+            },
+        )
+    }
+
+    /// With a staged inventory, require every object to be present and intact.
+    /// A bad final gzip member, missing response or changed pin publishes no snapshots.
+    pub fn import_warc_checked(
+        &self,
+        warc_path: &Path,
+        release: WarcImport<'_>,
+    ) -> IngestResult<WarcImportReport> {
+        let WarcImport {
+            source,
+            tier,
+            rights_ref,
+            parser_version,
+            valid_from,
+            known_from,
+            baseline_immutable,
+            staged,
+        } = release;
+        if let Some(pin) = staged
+            && (tier != LicenceTier::T1
+                || pin.responses == 0
+                || pin.warc_sha256.len() != 64
+                || !pin
+                    .warc_sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+        {
+            return Err(IngestError::Usage(
+                "staged import needs T1, a lowercase SHA-256 hex digest and a positive response count".into()
+            ));
+        }
+        let mut pending = Vec::new();
+        let mut seen = BTreeSet::new();
         let mut total_bytes = 0u64;
         let warc_name = warc_path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| warc_path.display().to_string());
 
-        visit_warc_responses(warc_path, |resp: WarcResponse| {
+        let mismatch = |what: &str| {
+            IngestRefusal::new(
+                531,
+                format!(
+                    "source {source:?}: {what}. Restore the pinned WARC and check the staging inventory."
+                ),
+            )
+        };
+        let warc_sha256 = visit_hashed(warc_path, |resp: WarcResponse| {
             let status = match resp.http_status {
                 Some(200..=299) => FetchStatus::Admitted,
                 _ => FetchStatus::FetchFailed,
             };
-            let retrieval_time = if resp.warc_date.is_empty() {
-                known_from
-                    .to_rfc3339()
-                    .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
-            } else {
-                resp.warc_date.clone()
-            };
+            if resp.target_uri.trim().is_empty() || TxTime::parse(&resp.warc_date).is_err() {
+                return Err(mismatch("missing target URI or invalid capture time").into());
+            }
+            if staged.is_some()
+                && resp
+                    .warc_record_id
+                    .as_ref()
+                    .is_none_or(|id| id.trim().is_empty())
+            {
+                return Err(mismatch("missing staged response record id").into());
+            }
             let prov = match &resp.warc_record_id {
                 Some(rid) => format!("warc:{warc_name}#{rid}"),
                 None => format!("warc:{warc_name}"),
@@ -547,7 +649,7 @@ impl MirrorStore {
             let input = SnapshotInput {
                 source: source.to_string(),
                 url: resp.target_uri,
-                retrieval_time,
+                retrieval_time: resp.warc_date,
                 http_status: resp.http_status,
                 headers: resp.http_headers,
                 tier,
@@ -567,15 +669,58 @@ impl MirrorStore {
                     None
                 },
             };
-            let snap = self.put_snapshot(&input, &resp.body)?;
-            total_bytes += snap.byte_len;
-            snapshot_ids.push(snap.id);
+            let prepared =
+                self.prepare_snapshot(&input, &resp.body, resp.payload_sha256, staged.is_some())?;
+            if !seen.insert(prepared.snap.id.clone()) {
+                return Err(mismatch("duplicate snapshot within one archive").into());
+            }
+            total_bytes += prepared.snap.byte_len;
+            pending.push(prepared);
             Ok(())
+        })
+        .map_err(|err| match err {
+            IngestError::Refused(mut refusal) => {
+                refusal
+                    .evidence
+                    .push(format!("source {source:?}, archive {warc_name}"));
+                IngestError::Refused(refusal)
+            }
+            IngestError::Missing(_) => IngestRefusal::new(
+                codes::REF_NO_SNAPSHOT,
+                format!("restore missing archive {warc_name} for source {source:?}"),
+            )
+            .with_arg("<src>", source)
+            .into(),
+            other => other,
         })?;
+        if pending.is_empty() {
+            return Err(mismatch("no responses in archive").into());
+        }
+        if let Some(pin) = staged {
+            if pin.responses != pending.len() {
+                return Err(mismatch(&format!(
+                    "expected {} responses, found {}",
+                    pin.responses,
+                    pending.len()
+                ))
+                .into());
+            }
+            if pin.warc_sha256 != warc_sha256 {
+                return Err(IngestRefusal::new(
+                    codes::REF_CAS_MISMATCH,
+                    format!("source {source:?}: archive digest differs from the pinned SHA-256. Restore the pinned WARC."),
+                ).into());
+            }
+        }
+        let mut snapshot_ids = Vec::with_capacity(pending.len());
+        for prepared in pending {
+            snapshot_ids.push(self.publish_snapshot(prepared)?.id);
+        }
 
         Ok(WarcImportReport {
             source: source.to_string(),
             warc_path: warc_path.display().to_string(),
+            warc_sha256,
             snapshots_imported: snapshot_ids.len() as u64,
             total_bytes,
             snapshot_ids,
@@ -682,6 +827,11 @@ impl MirrorStore {
         if let Some(refusal) = snap.status.refusal_on_read(&snap.source) {
             return Err(refusal.into());
         }
+        self.check_retention(snap)?;
+        self.verified_payload(snap)
+    }
+
+    fn check_retention(&self, snap: &SourceSnapshot) -> IngestResult<()> {
         if let Some(exp) = self.expiry_for(&snap.cas_digest)? {
             return Err(IngestRefusal::new(
                 codes::REF_EXPIRED,
@@ -692,6 +842,47 @@ impl MirrorStore {
             )
             .into());
         }
+        Ok(())
+    }
+
+    // Match the offline stage's file checks before following a path or reading
+    // an unexpectedly large object into memory.
+    fn object_present(&self, reference: &CasRef) -> IngestResult<bool> {
+        let path = self.cas.object_path(&reference.digest);
+        let invalid = || {
+            IngestRefusal::new(
+                codes::REF_CAS_MISMATCH,
+                format!(
+                    "missing, linked or invalid object {}. Restore the verified capture.",
+                    reference.digest
+                ),
+            )
+        };
+        let mut parent = self.root.clone();
+        for component in ["cas", "objects", &reference.digest.hex()[..2]] {
+            parent.push(component);
+            match parent.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+                _ => return Err(invalid().into()),
+            }
+        }
+        let meta = match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() && meta.len() == reference.len => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            _ => return Err(invalid().into()),
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if meta.nlink() != 1 {
+                return Err(invalid().into());
+            }
+        }
+        Ok(true)
+    }
+
+    fn verified_payload(&self, snap: &SourceSnapshot) -> IngestResult<Vec<u8>> {
         let digest = Digest::parse(&snap.cas_digest)
             .map_err(|e| IngestError::Io(format!("bad cas_digest {:?}: {e}", snap.cas_digest)))?;
         let cas_ref = CasRef {
@@ -699,6 +890,16 @@ impl MirrorStore {
             kind: CAS_KIND.to_string(),
             len: snap.byte_len,
         };
+        if !self.object_present(&cas_ref)? {
+            return Err(IngestRefusal::new(
+                codes::REF_CAS_MISMATCH,
+                format!(
+                    "missing object {}. Restore the verified capture.",
+                    snap.cas_digest
+                ),
+            )
+            .into());
+        }
         let bytes = self
             .cas
             .get(&cas_ref, &Retention::default())
@@ -715,6 +916,31 @@ impl MirrorStore {
             .into());
         }
         Ok(bytes)
+    }
+
+    /// Read a particular response, even when several pages share a source and cut.
+    /// A foreign or future id is indistinguishable from an absent one.
+    pub fn read_snapshot_at(
+        &self,
+        source: &str,
+        id: &str,
+        cut: KnownAtCut,
+    ) -> IngestResult<(SourceSnapshot, Vec<u8>)> {
+        let snap = self
+            .snapshot_by_id(id, cut)?
+            .filter(|snap| snap.source == source)
+            .ok_or_else(|| {
+                IngestRefusal::new(
+                    codes::REF_NO_SNAPSHOT,
+                    format!(
+                        "snapshot {id:?} unavailable for {source:?} at {}",
+                        cut.to_rfc3339()
+                    ),
+                )
+                .with_arg("<src>", source)
+            })?;
+        let bytes = self.read_payload(&snap)?;
+        Ok((snap, bytes))
     }
 
     /// Read the latest snapshot + verified raw bytes for `source` at `cut` (`INV-TWIN-6` + `INV-TWIN-8`).

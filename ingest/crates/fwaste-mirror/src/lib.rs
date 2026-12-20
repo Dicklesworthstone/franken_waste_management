@@ -47,7 +47,7 @@ use fwaste_ingest::field::join_report::{
     parse_consented_sample_json, request_per_account_point_mass,
 };
 use fwaste_ingest::licence::{IntendedUse, RightsRegistry, evaluate_use, lint_store};
-use fwaste_ingest::mirror::{ExportLease, MirrorStore, SnapshotInput};
+use fwaste_ingest::mirror::{ExportLease, MirrorStore, SnapshotInput, StagedArchive, WarcImport};
 use fwaste_ingest::refusals::{IngestError, IngestResult};
 use fwaste_ingest::sentinel::{
     SubmissionProvenance, check_independent_validation, evaluate_sentinel, gate_data_04_fixtures,
@@ -59,6 +59,7 @@ use fwaste_wire::noclaim::NoClaimFlags;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 const DEFAULT_AS_OF: &str = "2026-12-02";
@@ -75,6 +76,8 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
             json!({
                 "binary": "fwaste-mirror",
                 "role": "non-agent operator mirror (ADR-DATA-01)",
+                "read": "read --store DIR --source SOURCE --as-known-at UTC [--snapshot-id ID] [--max-age-days DAYS --as-of DATE] [--out FILE]",
+                "staged_import": "import-warc accepts --staged-sha256 HEX --expected-responses N together to verify existing T1 objects before admission",
                 "subcommands": [
                     "put",
                     "import-warc",
@@ -423,6 +426,8 @@ fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
             "store",
             "source",
             "warc",
+            "staged-sha256",
+            "expected-responses",
             "tier",
             "rights-ref",
             "parser",
@@ -431,7 +436,6 @@ fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
         ],
         &["baseline-immutable"],
     )?;
-    let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let source = f.req("source")?;
     let warc_path = Path::new(f.req("warc")?);
     let tier = LicenceTier::parse(f.req("tier")?)?;
@@ -441,15 +445,33 @@ fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
         .map_err(|e| IngestError::Usage(format!("invalid --valid-from: {e}")))?;
     let known_from = TxTime::parse(f.req("known-from")?)
         .map_err(|e| IngestError::Usage(format!("invalid --known-from: {e}")))?;
-    let report = store.import_warc(
+    let staged = match (f.opt("staged-sha256"), f.opt("expected-responses")) {
+        (None, None) => None,
+        (Some(warc_sha256), Some(value)) => Some(StagedArchive {
+            warc_sha256,
+            responses: value
+                .parse()
+                .map_err(|_| IngestError::Usage("invalid --expected-responses".into()))?,
+        }),
+        _ => {
+            return Err(IngestError::Usage(
+                "supply --staged-sha256 and --expected-responses together".into(),
+            ));
+        }
+    };
+    let store = MirrorStore::open(Path::new(f.req("store")?))?;
+    let report = store.import_warc_checked(
         warc_path,
-        source,
-        tier,
-        rights_ref,
-        parser_version,
-        valid_from,
-        known_from,
-        f.has("baseline-immutable"),
+        WarcImport {
+            source,
+            tier,
+            rights_ref,
+            parser_version,
+            valid_from,
+            known_from,
+            baseline_immutable: f.has("baseline-immutable"),
+            staged,
+        },
     )?;
     let prefix = store.prefix_digest()?;
     Ok((
@@ -469,6 +491,7 @@ fn cmd_read(args: &[String]) -> IngestResult<(String, Value)> {
             "store",
             "source",
             "as-known-at",
+            "snapshot-id",
             "max-age-days",
             "as-of",
             "out",
@@ -478,7 +501,10 @@ fn cmd_read(args: &[String]) -> IngestResult<(String, Value)> {
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let source = f.req("source")?;
     let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
-    let (snap, bytes) = store.read_latest_at(source, cut)?;
+    let (snap, bytes) = match f.opt("snapshot-id") {
+        Some(id) => store.read_snapshot_at(source, id, cut)?,
+        None => store.read_latest_at(source, cut)?,
+    };
 
     if let Some(max_age_s) = f.opt("max-age-days") {
         let max_age: u32 = max_age_s.parse().map_err(|e| {
@@ -496,7 +522,23 @@ fn cmd_read(args: &[String]) -> IngestResult<(String, Value)> {
         {
             fs::create_dir_all(parent).map_err(|e| IngestError::Io(e.to_string()))?;
         }
-        fs::write(p, &bytes).map_err(|e| IngestError::Io(e.to_string()))?;
+        // A read must never truncate its own mirror, a previous export or a link target.
+        let mut options = fs::File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut out = options.open(p).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                IngestError::Usage("choose a new file for --out".into())
+            } else {
+                IngestError::Io(e.to_string())
+            }
+        })?;
+        out.write_all(&bytes)
+            .map_err(|e| IngestError::Io(e.to_string()))?;
     }
 
     Ok((

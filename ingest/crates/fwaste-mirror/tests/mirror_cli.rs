@@ -110,6 +110,218 @@ fn hex_lower(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn cli_end_to_end_bd_001_exact_page_and_replay() {
+    let tmp = TempDir::new("bd001-pages");
+    let dir = tmp.path().join("store");
+    let store = dir.to_str().unwrap();
+    let warc = tmp.path().join("pages.warc.gz");
+    let out = tmp.path().join("page.csv");
+    let cut = "2026-12-01T10:00:00Z";
+    let source = "epa.ghgrp_hh_tt";
+    let run = |step: &str, args: &[&str]| run_mirror("BD-001", "BD-001", step, args);
+    let first = b"id,tonnes\n1,20\n";
+    let second = b"id,tonnes\n2,30\n";
+    let mut archive = Vec::new();
+    for (page, payload) in [(1, first), (2, second)] {
+        archive.extend(compress_gzip_stored(&build_warc_response_record(
+            &format!("https://example.org/page/{page}"),
+            cut,
+            &format!("urn:page:{page}"),
+            200,
+            "text/csv",
+            payload,
+        )));
+    }
+    let hash = format!("{:x}", Sha256::digest(&archive));
+    fs::write(&warc, archive).unwrap();
+
+    // Independently reproduce the address used by tools/week1_capture/stage.py.
+    let address = |payload: &[u8]| {
+        let mut hasher = Sha256::new();
+        hasher.update(b"fwaste\0mirror_snapshot\0v1\0");
+        hasher.update(payload);
+        let hex = hex_lower(&hasher.finalize());
+        let object = dir.join("cas/objects").join(&hex[..2]).join(&hex[2..]);
+        fs::create_dir_all(object.parent().unwrap()).unwrap();
+        (hex, object)
+    };
+    let (hex, object) = address(first);
+    let (_, other) = address(second);
+    fs::write(&object, first).unwrap();
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    #[cfg(unix)]
+    let inode = object.metadata().unwrap().ino();
+
+    let import = [
+        "import-warc",
+        "--store",
+        store,
+        "--source",
+        source,
+        "--warc",
+        warc.to_str().unwrap(),
+        "--tier",
+        "T1",
+        "--rights-ref",
+        "rights:epa.ghgrp_hh_tt@ry2023",
+        "--parser",
+        "warc-v1",
+        "--valid-from",
+        "2026-12-01",
+        "--known-from",
+        cut,
+        "--baseline-immutable",
+        "--staged-sha256",
+        &hash,
+        "--expected-responses",
+        "2",
+    ];
+    let (code, missing) = run("missing_staged_page", &import);
+    assert_eq!(code, 8, "{missing}");
+    assert_eq!(missing["refusals"][0]["code"], "FWASTE-REF-530");
+    assert!(!other.exists());
+    assert!(!dir.join("snapshots.jsonl").exists());
+    fs::write(&other, second).unwrap();
+    let wrong_hash = "0".repeat(64);
+    for (step, flag, value, refusal) in [
+        (
+            "wrong_pin",
+            "--staged-sha256",
+            wrong_hash.as_str(),
+            "FWASTE-REF-530",
+        ),
+        (
+            "short_inventory",
+            "--expected-responses",
+            "3",
+            "FWASTE-REF-531",
+        ),
+    ] {
+        let mut bad = import;
+        let i = bad.iter().position(|&x| x == flag).unwrap();
+        bad[i + 1] = value;
+        let (code, err) = run(step, &bad);
+        assert_eq!(code, 8, "{err}");
+        assert_eq!(err["refusals"][0]["code"], refusal);
+        assert!(
+            err["refusals"][0]["cause"]
+                .as_str()
+                .unwrap()
+                .contains(source)
+        );
+        assert!(!err["next_actions"].as_array().unwrap().is_empty());
+    }
+    let (code, empty) = run(
+        "unpublished_pages",
+        &[
+            "snapshots",
+            "--store",
+            store,
+            "--source",
+            source,
+            "--as-known-at",
+            cut,
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(empty["result"]["count"], 0);
+    let (code, env) = run("import_pages", &import);
+    assert_eq!(code, 0, "{env}");
+    assert_eq!(env["result"]["report"]["warc_sha256"], hash);
+    let ids = env["result"]["report"]["snapshot_ids"].as_array().unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    let id = ids[0].as_str().unwrap();
+    let (code, replay) = run("replay_pages", &import);
+    assert_eq!(code, 0, "{replay}");
+    assert_eq!(replay["result"], env["result"]);
+    #[cfg(unix)]
+    assert_eq!(object.metadata().unwrap().ino(), inode);
+    let (code, latest) = run(
+        "latest_page",
+        &[
+            "read",
+            "--store",
+            store,
+            "--source",
+            source,
+            "--as-known-at",
+            cut,
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(latest["result"]["snapshot"]["id"], ids[1]);
+    let read = |step: &str, src: &str, at: &str, selected: &str, extra: &[&str]| {
+        let mut args = vec![
+            "read",
+            "--store",
+            store,
+            "--source",
+            src,
+            "--as-known-at",
+            at,
+            "--snapshot-id",
+            selected,
+            "--out",
+            out.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        run(step, &args)
+    };
+    for (step, src, at, selected) in [
+        ("foreign_page", "epa.other", cut, id),
+        ("future_page", source, "2026-12-01T09:59:59Z", id),
+        ("unknown_page", source, cut, "snap:missing"),
+    ] {
+        let (code, env) = read(step, src, at, selected, &[]);
+        assert_eq!(code, 5, "{env}");
+        assert_eq!(env["refusals"][0]["code"], "FWASTE-REF-253");
+        assert_eq!(env["next_actions"][0]["argv"][3], src);
+        assert!(!out.exists());
+    }
+    let (code, stale) = read(
+        "stale_page",
+        source,
+        cut,
+        id,
+        &["--max-age-days", "1", "--as-of", "2026-12-03"],
+    );
+    assert_eq!(code, 4);
+    assert_eq!(stale["refusals"][0]["code"], "FWASTE-REF-231");
+    assert!(!out.exists());
+    let (code, page) = read("exact_page", source, cut, id, &[]);
+    assert_eq!(code, 0, "{page}");
+    assert_eq!(page["result"]["snapshot"]["id"], id);
+    assert_eq!(
+        page["result"]["snapshot"]["cas_digest"],
+        format!("sha256:{hex}")
+    );
+    assert_eq!(fs::read(&out).unwrap(), first);
+
+    let (code, _) = read(
+        "existing_output",
+        source,
+        cut,
+        ids[1].as_str().unwrap(),
+        &[],
+    );
+    assert_eq!(code, 2);
+    assert_eq!(fs::read(&out).unwrap(), first);
+
+    fs::write(&object, b"truncated").unwrap();
+    for (code, env) in [
+        read("damaged_page", source, cut, id, &[]),
+        run("damaged_replay", &import),
+    ] {
+        assert_eq!(code, 8, "{env}");
+        assert_eq!(env["refusals"][0]["code"], "FWASTE-REF-530");
+    }
+    assert_eq!(fs::read(&out).unwrap(), first);
+    assert_eq!(fs::read(object).unwrap(), b"truncated");
+}
+
+#[test]
 fn cli_end_to_end_bd_001_warc_import_read_and_fetch_failed() {
     let tmp = TempDir::new("bd001");
     let store = tmp.path().join("store");
