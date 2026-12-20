@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # e2e:bd-037. Separate workspaces must agree on the exact two files.
 set -euo pipefail
-cd "$(dirname "$0")/../../.."
+cd "$(dirname "$0")/../../.." || exit 5
 export FWASTE_E2E_RUN_ID="${FWASTE_E2E_RUN_ID:-bd-037-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 export RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID
 cargo_command=(cargo)

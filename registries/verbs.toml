@@ -1419,6 +1419,7 @@ milestone = "M0"
 section = "36.5"
 args = ["src"]
 flags = ["--catalog <dir>", "--pin <digest>", "--valid-at <date>", "--max-age-days <days>"]
+required = ["--catalog", "--pin"]
 
 [[verb]]
 id = "source.rights"
@@ -1427,6 +1428,7 @@ milestone = "M0"
 section = "36.5"
 args = ["src"]
 flags = ["--use <u>", "--catalog <dir>", "--pin <digest>", "--valid-at <date>", "--max-age-days <days>"]
+required = ["--catalog", "--pin"]
 
 [[verb]]
 id = "source.sentinel"
@@ -1434,6 +1436,7 @@ words = ["source", "sentinel"]
 milestone = "M0"
 section = "48.3"
 flags = ["--catalog <dir>", "--pin <digest>", "--valid-at <date>", "--max-age-days <days>"]
+required = ["--catalog", "--pin"]
 
 [[verb]]
 id = "source.snapshots"
@@ -1442,6 +1445,7 @@ milestone = "M0"
 section = "36.5"
 args = ["src"]
 flags = ["--catalog <dir>", "--pin <digest>", "--valid-at <date>", "--max-age-days <days>"]
+required = ["--catalog", "--pin"]
 
 [[verb]]
 id = "source.status"
@@ -1450,6 +1454,7 @@ milestone = "M0"
 section = "36.5"
 args = ["src"]
 flags = ["--catalog <dir>", "--pin <digest>", "--valid-at <date>", "--max-age-days <days>"]
+required = ["--catalog", "--pin"]
 
 [[verb]]
 id = "stream.profile.show"

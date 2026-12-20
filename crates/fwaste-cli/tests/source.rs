@@ -50,7 +50,12 @@ impl Files {
 
 impl Drop for Files {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!(
+                "could not remove test catalog {}: {error}",
+                self.0.display()
+            );
+        }
     }
 }
 

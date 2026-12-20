@@ -33,7 +33,6 @@ STEPS = {
 
 
 def check(lane, transcript, run_id):
-    expected = STEPS[lane]
     lines = [line.strip() for line in transcript.splitlines()]
     events = [line for line in lines if line.startswith("test ") or re.match(r"running \d+ tests?\b", line)]
     if (len(events) != 3 or events[:2] != ["running 1 test", "test source_catalog_handoff ... ok"]
@@ -41,8 +40,15 @@ def check(lane, transcript, run_id):
                                 r"\d+ filtered out; finished in [0-9]+(?:\.[0-9]+)?s", events[2])):
         raise ValueError(f"{lane} must run exactly the handoff test")
     steps = [line for line in lines if step_candidate(line)]
+    check_steps(lane, steps, run_id)
+    return steps
+
+
+def check_steps(lane, steps, run_id):
+    expected = STEPS[lane]
     if not run_id.strip() or len(steps) != len(expected):
         raise ValueError(f"{lane} expected {len(expected)} steps under one run, found {len(steps)}")
+    catalog = local_digest = None
     for line, (name, verb, code, refusal) in zip(steps, expected):
         row = parse_step(line, name)
         actions = row.pop("next_actions", None)
@@ -58,10 +64,26 @@ def check(lane, transcript, run_id):
         if lane == "mirror":
             if argv[:2] != ["fwaste-mirror", verb]:
                 raise ValueError(f"wrong mirror operation at {name}")
-        elif (argv[:4] != ["fwaste", "--world", "replay", "--as-of"]
-              or argv[5:7] != ["source", verb] or argv[-4:-3] != ["--catalog"]
-              or argv[-2:-1] != ["--pin"] or not re.fullmatch("sha256:[0-9a-f]{64}", argv[-1])):
-            raise ValueError(f"wrong agent operation at {name}")
+        else:
+            cut = {"before": "02T11:59:59", "at": "02T12:00:00", "after": "02T12:00:01",
+                   "outage": "03T12:00:00", "quarantine": "04T12:00:00",
+                   "recovered": "05T12:00:00"}.get(name, "08T12:00:00")
+            args = ["fwaste", "--world", "replay", "--as-of", f"2026-01-{cut}Z", "source", verb]
+            if verb != "sentinel":
+                args.append("eip.ghgrp_ry2024" if verb == "rights" else "epa.ghgrp_hh_tt")
+            if name in ("isolated", "redistribution"):
+                args.extend(["--use", "internal_t1_lane" if name == "isolated" else "redistribute_derived_database"])
+            if catalog is None:
+                if (argv[-4:-3] != ["--catalog"] or argv[-2:-1] != ["--pin"]
+                        or not re.fullmatch("sha256:[0-9a-f]{64}", argv[-1])):
+                    raise ValueError("missing agent catalog or pin")
+                catalog = argv[-4:]
+            if argv != args + catalog:
+                raise ValueError(f"wrong agent operation, cut or catalog at {name}")
+            if name == "local":
+                local_digest = digest
+            if name == "reopened" and digest != local_digest:
+                raise ValueError("restoring the rights file changed the local response")
         for action in actions:
             if (not isinstance(action, dict) or set(action) != {"kind", "argv", "why"}
                     or not isinstance(action["why"], str) or not action["why"].strip()
@@ -69,7 +91,6 @@ def check(lane, transcript, run_id):
                     or not all(isinstance(s, str) and s.strip() for s in action["argv"])
                     or action["kind"] != ("cmd" if action["argv"] else "human")):
                 raise ValueError(f"invalid next action at {name}")
-    return steps
 
 
 if __name__ == "__main__":

@@ -88,10 +88,17 @@ fn write_new(path: &Path, bytes: &[u8]) -> IngestResult<()> {
 
 pub(super) fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     let verb = "mirror.export-catalog";
-    match export(args) {
-        Ok((cut, result)) => ok_envelope(verb, &cut, result),
+    let mut as_of = format!("{}T00:00:00Z", super::DEFAULT_AS_OF);
+    let result =
+        Flags::parse(args, &["store", "source", "as-known-at", "out"], &[]).and_then(|f| {
+            let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
+            as_of = cut.to_rfc3339();
+            export(&f, cut)
+        });
+    match result {
+        Ok(result) => ok_envelope(verb, &as_of, result),
         Err(error) => {
-            let (code, mut env) = err_envelope(verb, "2026-12-02T00:00:00Z", error);
+            let (code, mut env) = err_envelope(verb, &as_of, error);
             if let Some(result) = &mut env.result {
                 result["kind"] = json!("report");
                 env.next_actions = vec![NextAction::human(
@@ -103,11 +110,9 @@ pub(super) fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     }
 }
 
-fn export(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &["store", "source", "as-known-at", "out"], &[])?;
+fn export(f: &Flags, cut: KnownAtCut) -> IngestResult<Value> {
     let root = Path::new(f.req("store")?);
     let dest = Path::new(f.req("out")?);
-    let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
     if !root.join(DB_FILE).is_file() {
         return Err(IngestError::Missing(
             "open an existing mirror with --store".into(),
@@ -181,12 +186,9 @@ fn export(args: &[String]) -> IngestResult<(String, Value)> {
         .map_err(|e| IngestError::Usage(format!("choose a new --out directory: {e}")))?;
     write_new(&dest.join("rights.json"), &rights_bytes)?;
     write_new(&dest.join("catalog.json"), &bytes)?;
-    Ok((
-        as_known_at.clone(),
-        json!({
-            "kind": "report", "format": FORMAT, "as_known_at": as_known_at,
-            "catalog_digest": format!("sha256:{:x}", Sha256::digest(&bytes)),
-            "rights_digest": catalog.rights_digest,
-        }),
-    ))
+    Ok(json!({
+        "kind": "report", "format": FORMAT, "as_known_at": as_known_at,
+        "catalog_digest": format!("sha256:{:x}", Sha256::digest(&bytes)),
+        "rights_digest": catalog.rights_digest,
+    }))
 }

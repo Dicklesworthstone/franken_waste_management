@@ -150,12 +150,14 @@ data, and let agents operate the company in a gym. The runtime uses
 >   world's truth is sealed in the store under a digest and read back only under it.
 > - **BD-030** (CLI) is closed on its bootstrap bundle. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
->   later milestone is refused with FWASTE-REF-535. The [dispatcher](crates/fwaste-cli/src/run.rs) lists 34 of
+>   later milestone is refused with FWASTE-REF-535. The [dispatcher](crates/fwaste-cli/src/run.rs) lists 39 of
 >   59 M0 verbs as built. The following groups describe the implemented surface, including the special-waste
 >   quote above.
 >   - `fwaste robot-docs`, the index: the worlds (only `sim` runs here), the grammar, the verb groups and the
 >     topics, each saying whether this build has it. The tour, nouns and study topics are available too.
 >   - `fwaste robot-docs verb list`;
+>   - [Five offline source operations](#inspect-a-mirror-publication-offline) for status, snapshot history,
+>     release rights, sentinel outcomes and changes since the previous publication.
 >   - `fwaste robot-docs refusals`, which lists every refusal code and whether this build runs its next action;
 >   - `fwaste robot-docs schema [--verb <id>]`, the JSON Schema of `FMT-ENV-1` and of every verb's input, with an
 >     example call. With `--json`, every one of the 252 verbs prints exactly one envelope that fits that schema;
@@ -428,6 +430,39 @@ fwaste-mirror read --store "$store" --source epa.ghgrp_hh_tt --as-known-at "$KNO
 Omitting `--snapshot-id` requests the latest snapshot at that cut. A supplied ID never falls
 back to the latest. Both paths enforce fetch status, retention, integrity and any requested
 staleness limit. Choose a new path for each `--out`.
+
+### Inspect a mirror publication offline
+
+The operator can hand the agent a metadata catalog without giving it the mirror database.
+Choose a new directory. The exporter checks the source, release and tier against the M0
+rights registry and rehashes every readable, unexpired payload. It excludes response bodies,
+headers, URLs and provenance notes. It refuses unknown rights, private tenant data and T4.
+Keep the catalog in the permitted local lane and retain the receipt digest separately.
+
+```bash
+catalog=data/hh-catalog
+pin=$(fwaste-mirror export-catalog --store "$store" --source epa.ghgrp_hh_tt \
+  --as-known-at "$KNOWN_FROM" --out "$catalog" | jq -er .result.catalog_digest)
+fwaste source status epa.ghgrp_hh_tt --catalog "$catalog" --pin "${pin:?}" --as-of "$KNOWN_FROM" --valid-at "$VALID_FROM"
+fwaste source snapshots epa.ghgrp_hh_tt --catalog "$catalog" --pin "${pin:?}" --as-of "$KNOWN_FROM" --valid-at "$VALID_FROM"
+fwaste source rights epa.ghgrp_hh_tt --use commercial_internal --catalog "$catalog" --pin "${pin:?}" --as-of "$KNOWN_FROM" --valid-at "$VALID_FROM"
+fwaste source drift epa.ghgrp_hh_tt --catalog "$catalog" --pin "${pin:?}" --as-of "$KNOWN_FROM" --valid-at "$VALID_FROM"
+fwaste source sentinel --catalog "$catalog" --pin "${pin:?}" --as-of "$KNOWN_FROM" --valid-at "$VALID_FROM"
+```
+
+Each read checks `catalog.json` against the trusted pin and `rights.json` against the catalog.
+A changed rights file requires a new export and pin. Omit `--use` to see the permitted local
+route and required notices. A matching digest binds these files to the operator's receipt.
+It cannot establish that a newer policy has been supplied.
+
+`--as-of` includes publications and retrievals through that UTC second, capped at the export
+cut. `--valid-at` selects business dates up to and including that day and defaults to the UTC
+date of `--as-of`. Add `--max-age-days N` to refuse a release older than N days at that
+business date. An outage or a quarantined page returns a nonzero exit and preserves
+`last_successful_known_from`. Drift compares successive publication batches, including earlier
+pages. Sentinel reports the recorded outcomes for the sources in this catalog without fetching.
+
+Run `bash tests/e2e/bd-037/run.sh` to check the two binaries against the same synthetic files.
 
 ### Back up the mirror and reopen the same citation
 

@@ -87,8 +87,98 @@ fn source_catalog_handoff() {
     assert_eq!(fs::read(out.join("catalog.json")).unwrap(), bytes);
     let (code, error) = run("refuse-overwrite", &export);
     assert_eq!(code, 2);
+    assert_eq!(error["as_of"], CUT);
     fwaste_wire::envelope::Envelope::<Value>::decode(&serde_json::to_vec(&error).unwrap()).unwrap();
     assert_eq!(fs::read(out.join("catalog.json")).unwrap(), bytes);
+}
+
+#[test]
+fn catalog_refuses_borrowed_rights_and_damaged_content_before_writing() {
+    use fixture::{CUT, PUBLIC, PUBLIC_REF, URL};
+    let run = |step: &str, args: &[&str]| run_mirror("GATE-SURF-01", "BD-037", step, args);
+    let dir = TempDir::new("refuse-catalog");
+    let file = dir.path().join("page");
+    fs::write(&file, "fixture").unwrap();
+    let dest = dir.path().join("unpublished");
+    for (name, source, tier, rights_ref, expected) in [
+        ("wrong-source", "epa.lmop", "T1", PUBLIC_REF, 250),
+        ("wrong-tier", PUBLIC, "T3", PUBLIC_REF, 250),
+        (
+            "unknown",
+            PUBLIC,
+            "T1",
+            "rights:epa.ghgrp_hh_tt@unknown",
+            250,
+        ),
+        (
+            "private",
+            "tenant.private_rates",
+            "T4",
+            "rights:tenant.private_rates@v1",
+            250,
+        ),
+        ("damaged", PUBLIC, "T1", PUBLIC_REF, 530),
+    ] {
+        let store = dir.path().join(name);
+        let root = store.to_str().unwrap();
+        let (code, receipt) = run(
+            &format!("put-{name}"),
+            &[
+                "put",
+                "--store",
+                root,
+                "--source",
+                source,
+                "--url",
+                URL,
+                "--file",
+                file.to_str().unwrap(),
+                "--tier",
+                tier,
+                "--rights-ref",
+                rights_ref,
+                "--parser",
+                "v1",
+                "--valid-from",
+                "2026-01-01",
+                "--known-from",
+                CUT,
+            ],
+        );
+        assert_eq!(code, 0, "{receipt}");
+        if name == "damaged" {
+            let hex = receipt["result"]["snapshot"]["cas_digest"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("sha256:")
+                .unwrap();
+            let path = store.join("cas/objects").join(&hex[..2]).join(&hex[2..]);
+            assert_eq!(fs::read(&path).unwrap(), b"fixture");
+            fs::write(&path, "damaged").unwrap();
+        }
+        let (code, error) = run(
+            name,
+            &[
+                "export-catalog",
+                "--store",
+                root,
+                "--source",
+                source,
+                "--as-known-at",
+                CUT,
+                "--out",
+                dest.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(code, if expected == 250 { 7 } else { 8 }, "{error}");
+        assert_eq!(
+            error["refusals"][0]["code"],
+            format!("FWASTE-REF-{expected}")
+        );
+        assert_eq!(error["as_of"], CUT);
+        assert!(error["result"].is_null());
+        assert!(!dest.exists());
+    }
 }
 
 struct TempDir(PathBuf);

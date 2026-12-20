@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-20 | BD-001 and BD-037 · [Offline source inspection](README.md#inspect-a-mirror-publication-offline) | Export release metadata and reuse obligations from the mirror. Inspect status, snapshots, rights, drift and sentinel outcomes offline. Keep the last successful date visible after an outage and refuse changed rights files. |
 | Unreleased | 2026-12-20 | BD-001 and BD-200 · [Archive citations](tools/week1_capture/payload.py) | Match a cited WARC record ID to its URL, capture time and body. Require an ID for repeated addresses. Staging keeps each response in order, including redirects and responses with identical bytes. |
 | Unreleased | 2026-12-20 | BD-001 and BD-006 · [Mirror recovery](ingest/crates/fwaste-ingest/src/mirror.rs) | Back up only committed, unexpired objects. Check the saved manifest and prefix before restoring, preserve failed fetches and lease history, and read the restored citation by ID. The [drill](tests/e2e/gate-data-05/bd-006.sh) checks the complete CLI sequence, including a refused export at lease expiry. |
 | Unreleased | 2026-12-20 | BD-023 and BD-027 · [Step runner](tests/e2e/harness.py) | Keep string and structured recovery actions intact. Reject malformed evidence, missing refusal details and expired steps even when the exit code matches. The trace replay now checks for the specific refusal and rerun command on each damaged input. |
