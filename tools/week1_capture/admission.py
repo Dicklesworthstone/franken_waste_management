@@ -14,6 +14,9 @@ import stage
 COUNTS = "epa.ghgrp_hh_tt-counts"
 PARSER = "fwaste-mirror/warc-v1"
 LAST_CAPTURE = "2026-12-01T05:48:39Z"
+FLAGS = {"execution_authorized", "regulatory_compliance_claim", "engineering_signoff",
+         "capacity_disclosure_claim", "emissions_report_claim", "waste_acceptance_determination",
+         "competition_law_clearance_claim", "billing_entitlement_determination"}
 
 
 def canonical(value):
@@ -26,9 +29,13 @@ def require(condition, message):
         raise payload.Refusal(531, 8, message, "Recheck the original capture and rebuild in a fresh store.")
 
 
+def public_sources():
+    return {name: family["id"] for name, (_, family) in payload.inventory().items()
+            if family["tier"] == "T1" and not family["isolated"]}
+
+
 def archives(counts_only):
-    public = {name: family["id"] for name, (_, family) in payload.inventory().items()
-              if family["tier"] == "T1" and not family["isolated"]}
+    public = public_sources()
     # Replay in capture order so each source's knowledge cut is monotone.
     names = [COUNTS] if counts_only else sorted(public, key=lambda name: (last_stamp(name), name))
     return {name: public[name] for name in names}
@@ -81,7 +88,8 @@ def prefix(rows):
 
 
 def verify(result, rows, cut=LAST_CAPTURE):
-    require(isinstance(result, dict) and result.get("as_known_at") == cut, "wrong snapshot cut")
+    require(isinstance(result, dict) and set(result) == {"as_known_at", "count", "snapshots"}
+            and result["as_known_at"] == cut, "wrong snapshot result or cut")
     actual = result.get("snapshots")
     require(isinstance(actual, list) and type(result.get("count")) is int
             and result["count"] == len(actual) == len(rows), "wrong snapshot count")
@@ -94,7 +102,37 @@ def verify(result, rows, cut=LAST_CAPTURE):
                 prefix_digest=prefix(rows), as_known_at=cut, export_authorized=False)
 
 
-def check(stream, counts_only):
+def locate(rows, page):
+    """Resolve a page citation from a reconciled inventory, never from its URL alone."""
+    candidates = [r for r in rows if r["url"] == page["url"]]
+    if "record_id" in page:
+        candidates = [r for r in candidates if r["provenance"].partition("#")[2] == page["record_id"]]
+    if not candidates:
+        raise payload.Refusal(253, 5, "no matching page in this inventory",
+                              "Check the citation and select the complete capture.")
+    if len(candidates) != 1:
+        raise payload.Refusal(531, 8, "ambiguous page", "Include the WARC record_id in the citation.")
+    row, = candidates
+    require(row["status"] == "admitted" and row["http_status"] == 200 and row["byte_len"]
+            and row["retrieval_time"] == page["captured_at"], "failed response or wrong capture time")
+    if row["payload_sha256"] != page["sha256"]:
+        raise payload.Refusal(530, 8, "page digest mismatch", "Check the original page SHA-256.")
+    return row
+
+
+def check_context(env):
+    fields = {"fmt", "ok", "exit", "verb", "world", "mandate", "principal", "plan_digest", "as_of",
+              "determinism", "result", "refusals", "next_actions", "receipts", "no_claim"}
+    flags = env.get("no_claim")
+    require(set(env) == fields and env["fmt"] == "FMT-ENV-1" and env["world"] == "sim"
+            and isinstance(env["as_of"], str) and env["as_of"].strip()
+            and env.get("determinism") == "bitwise" and env.get("receipts") == []
+            and all(env[k] is None for k in ("mandate", "principal", "plan_digest"))
+            and isinstance(flags, dict) and set(flags) == FLAGS and all(v is False for v in flags.values()),
+            "expected a simulation with all eight no-claim flags false")
+
+
+def check(stream, counts_only, page=None):
     raw = stream.read((8 << 20) + 1)
     require(len(raw) <= 8 << 20, "oversized mirror envelope")
     try:
@@ -103,15 +141,31 @@ def check(stream, counts_only):
     except (ValueError, RecursionError) as error:
         raise payload.Refusal(531, 8, "invalid mirror envelope",
                               "Pipe the unmodified snapshots output into this check.") from error
-    require(env.get("fmt") == "FMT-ENV-1" and env.get("verb") == "mirror snapshots"
+    check_context(env)
+    # The mirror's legacy top-level as_of is a date. The actual cut is result.as_known_at.
+    require(env.get("verb") == "mirror snapshots" and env.get("next_actions") == []
             and env.get("ok") is True and type(env.get("exit")) is int and env["exit"] == 0
             and env.get("refusals") == [], "expected a successful mirror snapshots read")
     rows = [row for name, source in archives(counts_only).items() for row in release(name, source)]
-    return verify(env.get("result"), rows)
+    report = verify(env.get("result"), rows)
+    if page is not None:
+        row = locate(rows, page)
+        report["citation"] = dict(snapshot_id=row["id"], source=row["source"], known_from=row["known_from"],
+                                  cas_digest=row["cas_digest"], bytes=row["byte_len"])
+    return report
+
+
+def run(args):
+    page = None
+    if args.page:
+        with args.page.open("rb") as stream:
+            page = payload.read_page(stream)
+    return check(sys.stdin.buffer, args.counts_only, page)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--counts-only", action="store_true", help="expect only the GHGRP count archive")
+    parser.add_argument("--page", type=Path, help="also resolve this JSON page citation to a snapshot ID")
     args = parser.parse_args()
-    sys.exit(payload.run(lambda: check(sys.stdin.buffer, args.counts_only)))
+    sys.exit(payload.run(lambda: run(args)))

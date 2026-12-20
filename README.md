@@ -396,6 +396,52 @@ rights, parser version and valid and known times. Once the native mirror opens t
 use its commands for reads so its fetch status and retention rules apply. Keep the verified
 inventory before opening the store. The offline stage checker refuses a native database.
 
+### Reconcile a native mirror with the public capture
+
+Run the [BD-001 replay](tests/e2e/bd-001/admission.py) offline from the repository
+root with `fwaste-mirror` on `PATH` or pass `--binary PATH`. Choose a new private
+directory with at least 3 GiB free. The replay creates its own stage. For a small
+trial, add `--counts-only` to both Python commands and use a separate directory.
+
+```bash
+set -o pipefail
+work=data/bd001-public
+python3 -I -B tests/e2e/bd-001/admission.py "$work" &&
+  fwaste-mirror snapshots --store "$work/store" --as-known-at 2026-12-01T05:48:39Z |
+  python3 -I -B tools/week1_capture/admission.py
+```
+
+The replay imports each T1 archive twice in capture order. It checks the committed
+digest and every snapshot field against the pinned WARC and CDX files, tests reads
+one second early, and restores the 21 GHGRP count responses into a separate store.
+It also checks that truncation, an omitted response and a changed pin publish no
+snapshots. The full run reopens Grand Prairie's original capacity filing at row 447.
+Keep the step log, store and `receipt.json` local.
+
+These snapshots describe HTTP observations. The valid date is the day observed.
+Each archive becomes visible at its last captured response. The BD-000 report
+identifies the source's tier. It supplies no licence grant for a particular release,
+so the replay requires catalog export to fail. The three restricted archives remain
+outside this store. Use the release-specific workflow below for business dates and
+rights.
+
+To resolve a filing in the full store, pass `--page PATH` to the second Python
+command. Use the [page reference](tools/week1_capture/payload.py) JSON with
+`url`, `captured_at` and `sha256`, plus `record_id` for a repeated URL. The verifier
+returns `citation.source`, `citation.snapshot_id` and `citation.known_from` for
+`fwaste-mirror read` only after matching the whole inventory. This checks metadata.
+Compare the actual bytes with `payload.py --compare` as shown below.
+
+For the small offline recovery drill, run
+`FWASTE_BD200_WORK=data/bd200-drill bash tests/e2e/bd-200/run.sh` with a new
+directory. Set `FWASTE_MIRROR` to select an executable. The drill plants a 503
+and a renamed column in a restored copy, checks the export lease at expiry and
+recovers the original count from the last complete backup. The faults and lease
+are test inputs. The count and its citation come from the retained WARC.
+
+The standard `tests/e2e/bd-001/run.sh` also runs the full local replay after
+the Rust tests when `FWASTE_BD001_WORK` names a new directory.
+
 ### Read a cited page from an admitted mirror
 
 For the full T1 stage above, an authorized operator can import just the 220 GHGRP row
@@ -502,6 +548,15 @@ An operator with the two local BD-000 EPA archives can prepare a small read-only
 The [exporter](tools/decision_checks/site_index.py) verifies the archives, reconciles the
 full releases and refuses to overwrite a file. Keep the index under `data/` and retain the
 receipt separately. The agent needs only the file, the operator's pin and the desired cut.
+
+With the [reconciled mirror](#reconcile-a-native-mirror-with-the-public-capture)
+on disk, add `--check-mirror data/bd001-public/store --as-known-at 2026-12-01T05:46:24Z`
+to `site_index.py` below. Use `--mirror-binary PATH` if needed. Before writing the
+index the operator tool asks the mirror to read and verify each of the 97 GHGRP
+pages and the LMOP workbook. The receipt keeps two clocks. The last individual
+input was captured at 05:46:21 UTC (`known_from`). The complete LMOP archive
+became visible at 05:46:24 UTC (`mirror.known_from`). Use the later cutoff for
+any claim that depends on the mirror. The pinned index itself is unchanged.
 
 ```bash
 index=data/federal-v1.json

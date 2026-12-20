@@ -25,3 +25,8 @@ fi
 
 timeout -k 10 1800 "${CARGO[@]}" -p fwaste-ingest --test bd_001_mirror || exit 8
 echo "bd-001: mirror WARC/CAS/fsqlite tests passed under $FWASTE_E2E_RUN_ID"
+if [[ -n "${FWASTE_BD001_WORK:-}" ]]; then
+  exec timeout -k 10 1800 python3 -I -B "$HERE/admission.py" "$FWASTE_BD001_WORK" \
+    --binary "${FWASTE_MIRROR:-fwaste-mirror}"
+fi
+echo "bd-001: local capture replay not requested. Set FWASTE_BD001_WORK to a new private directory." >&2

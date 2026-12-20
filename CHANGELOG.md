@@ -23,6 +23,8 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-20 | BD-001 · [Federal index inputs](README.md#search-a-pinned-federal-index) | Optionally require a native mirror read for every input page before writing a site index. Record the archive cutoff separately from the last page capture. |
+| Unreleased | 2026-12-20 | BD-001 and BD-200 · [Public mirror reconciliation](README.md#reconcile-a-native-mirror-with-the-public-capture) | Replay the nine public capture archives through the native mirror. Check identities, citations and repeat imports. Recover the count archive across planted outages and schema drift. Keep export blocked without release rights. |
 | Unreleased | 2026-12-20 | BD-043 and BD-204 · [Federal site replay](tests/e2e/bd-043/federal.py) | Check the installed CLI against the full federal index and run the recovery command from a point refusal. Optionally reconcile Grand Prairie and Badlands with the local state comparison at the capture boundary. |
 | Unreleased | 2026-12-20 | BD-001, BD-040 and BD-043 · [Federal site lookup](README.md#search-a-pinned-federal-index) | Search pinned HH and LMOP records offline, inspect ambiguous links and source roles, and test a design-capacity assumption against deduplicated disposal. Keep incomplete histories and negative balances visible. |
 | Unreleased | 2026-12-20 | BD-001 and BD-037 · [Offline source inspection](README.md#inspect-a-mirror-publication-offline) | Export release metadata and reuse obligations from the mirror. Inspect status, snapshots, rights, drift and sentinel outcomes offline. Keep the last successful date visible after an outage and refuse changed rights files. |

@@ -69,3 +69,33 @@ class Handoff(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             index.publish(make(*sample()), FIXTURE)
         self.assertEqual(hashlib.sha256(FIXTURE.read_bytes()).digest(), before)
+
+    def test_mirror_read_binds_page_status_and_cut(self):
+        cut = "2026-12-01T05:46:24Z"
+        row = dict(id="snap:example", source="epa.lmop", byte_len=9, known_from=cut,
+                   status="admitted", http_status=200)
+        result = dict(snapshot=row, byte_len=9, as_known_at=cut, written_to=None)
+        env = dict(fmt="FMT-ENV-1", world="sim", verb="mirror read", as_of="2026-12-01", ok=True, exit=0,
+                   mandate=None, principal=None, plan_digest=None, determinism="bitwise", receipts=[],
+                   no_claim=dict.fromkeys(index.admission.FLAGS, False), refusals=[], next_actions=[], result=result)
+
+        def read(value, code=0, at=cut):
+            index.check_read(index.admission.canonical(value) + b"\n", code, row, at)
+
+        read(env)
+        early = "2026-12-01T05:46:23Z"
+        for diff in (dict(byte_len=9.0), dict(snapshot=row | {"id": "snap:wrong"}), dict(written_to="out"),
+                     dict(snapshot=row | {"status": "fetch_failed"}), dict(as_known_at=early)):
+            with self.assertRaises(index.ghgrp.Refusal):
+                read(env | {"result": result | diff})
+        with self.assertRaises(index.ghgrp.Refusal):
+            read(env | {"result": result | {"as_known_at": early}}, at=early)
+        with self.assertRaises(index.ghgrp.Refusal):
+            read(env, code=5)
+        action = dict(kind="cmd", argv=["fwaste", "source", "status", row["source"]], why="status <src>")
+        refusal = dict(code="FWASTE-REF-253", exit=5, next=action)
+        with self.assertRaises(index.ghgrp.Refusal) as caught:
+            read(env | dict(ok=False, exit=5, refusals=[refusal], next_actions=[action], result=None), 5, early)
+        self.assertEqual((caught.exception.code, caught.exception.status), (253, 5))
+        self.assertIn(cut, caught.exception.remedy)
+        self.assertIn(row["source"], caught.exception.remedy)

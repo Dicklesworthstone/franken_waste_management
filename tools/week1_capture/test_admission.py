@@ -72,13 +72,40 @@ class Admission(unittest.TestCase):
                 self.snapshot(date=date)
 
     def test_public_inventory_excludes_every_restricted_family(self):
-        all_files = admission.archives(False)
+        all_files = admission.public_sources()
         self.assertEqual(len(all_files), 9)
-        self.assertEqual(next(iter(all_files)), admission.COUNTS)
         self.assertEqual(admission.archives(True), {admission.COUNTS: "epa.ghgrp_hh_tt"})
         self.assertTrue(all(name.startswith("epa.") for name in all_files))
-        self.assertEqual([admission.last_stamp(name) for name in all_files],
-                         sorted(map(admission.last_stamp, all_files)))
+        self.assertEqual(set(payload.inventory()) - set(all_files),
+                         {name for name, (_, item) in payload.inventory().items() if item["tier"] == "T3"})
+
+    def test_citation_checks_identity_time_digest_and_response(self):
+        page = dict(url=self.one["url"], captured_at=self.one["retrieval_time"], sha256=self.one["payload_sha256"])
+        self.assertEqual(admission.locate([self.one], page), self.one)
+        self.assertEqual(admission.locate(self.rows, page | {"record_id": "<urn:uuid:1>"}), self.one)
+        for changes, code in (({}, 531), ({"record_id": "<wrong>"}, 253),
+                              ({"record_id": "<urn:uuid:1>", "captured_at": self.cut}, 531),
+                              ({"record_id": "<urn:uuid:1>", "sha256": "0" * 64}, 530),
+                              ({"record_id": "<urn:uuid:2>", "captured_at": self.cut,
+                                "sha256": self.two["payload_sha256"]}, 531)):
+            with self.subTest(changes=changes), self.assertRaises(payload.Refusal) as caught:
+                admission.locate(self.rows, page | changes)
+            self.assertEqual(caught.exception.code, code)
+            self.assertTrue(caught.exception.remedy)
+
+    def test_rejects_elevated_claims_and_numeric_false(self):
+        flags = dict.fromkeys(admission.FLAGS, False)
+        context = dict(fmt="FMT-ENV-1", world="sim", determinism="bitwise", receipts=[],
+                       verb="mirror snapshots", ok=True, exit=0, as_of="2026-12-02", result={},
+                       next_actions=[], refusals=[],
+                       mandate=None, principal=None, plan_digest=None, no_claim=flags)
+        admission.check_context(context)
+        for changes in (dict(world="live"), dict(mandate="yes"), dict(receipts=["ok"]), dict(no_claim={}),
+                        dict(as_of=""), dict(export_authorized=True),
+                        dict(no_claim=flags | {"capacity_disclosure_claim": True}),
+                        dict(no_claim=flags | {"execution_authorized": 0})):
+            with self.assertRaises(payload.Refusal):
+                admission.check_context(context | changes)
 
     def test_malformed_or_failed_envelopes_refuse_before_opening_a_capture(self):
         for data in (b"", b"{}", b"null\n", b"[]\n", b'{"ok":false}\n', b'{"ok":false,"ok":true}\n',
