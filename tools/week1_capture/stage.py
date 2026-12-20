@@ -26,11 +26,11 @@ def responses(name, paths):
         with warc.open("rb") as stream:
             # The ECHO capture exceeds a GiB. Retain just one of its seven compressed
             # spans at a time and authenticate the full input before each decode.
-            batches = ([{url} for url in index] if os.fstat(stream.fileno()).st_size > 512 << 20
+            batches = ([{record} for record in index] if os.fstat(stream.fileno()).st_size > 512 << 20
                        else [index])
             for wanted in batches:
                 stream.seek(0)
-                yield from payload.members(stream, index, wanted, digest, name)
+                yield from payload.record_members(stream, index, wanted, digest, name)
     except FileNotFoundError as exc:
         raise payload.Refusal(253, 5, f"missing archive or index for {name}",
                               "Restore both files from the BD-000 backup.") from exc

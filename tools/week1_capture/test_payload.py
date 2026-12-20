@@ -12,9 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import payload
 
 
-def response(index):
+def response(index, *, url=None):
     data = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n%d\r\n0\r\n\r\n" % index
-    record = (f"WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: <https://example.org/{index}>\r\n"
+    url = url or f"https://example.org/{index}"
+    record = (f"WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: <{url}>\r\n"
               f"WARC-Date: 2026-12-01T01:02:03Z\r\nWARC-Record-ID: <urn:uuid:{index}>\r\n"
               f"WARC-Payload-Digest: sha1:abc{index}\r\nContent-Length: {len(data)}\r\n\r\n")
     return gzip.compress(record.encode() + data + b"\r\n\r\n")
@@ -54,6 +55,27 @@ class Indexed(unittest.TestCase):
                 next(self.select(warc=raw))
             self.assertEqual((exc.exception.status, exc.exception.code), (8, 530))
 
+    def test_two_records_at_one_uri_and_time_require_an_exact_id(self):
+        url = self.keys[1]
+        cdx = self.cdx + (f"{url} 20261201010203 {url} text/plain 200 abc3 - - {len(self.warc)} "
+                          "source.warc.gz <urn:uuid:3>\n").encode()
+        warc = self.warc + response(3, url=url)
+        digest = hashlib.sha256(warc).hexdigest()
+        index = payload.entries(cdx, "source")
+        for i in (1, 3):
+            record_id = f"<urn:uuid:{i}>"
+            row, = payload.members(io.BytesIO(warc), index, {url}, digest, "source", record_id=record_id)
+            self.assertEqual((row["record_id"], row["url"], row["body"]), (record_id, url, str(i).encode()))
+        for wrong in (None, "<urn:uuid:0>", "<urn:uuid:4>"):
+            with self.subTest(record=wrong), self.assertRaises(payload.Refusal) as exc:
+                next(payload.members(io.BytesIO(warc), index, {url}, digest, "source", record_id=wrong))
+            self.assertEqual((exc.exception.status, exc.exception.code), (8, 531))
+        with self.assertRaises(ValueError):
+            payload.entries(cdx.replace(b"uuid:3", b"uuid:1"), "source")
+        with self.assertRaises(payload.Refusal) as exc:
+            next(payload.members(io.BytesIO(warc[:-1]), index, {url}, digest, "source", record_id="<urn:uuid:1>"))
+        self.assertEqual(exc.exception.code, 530)
+
     def test_every_record_key_matters(self):
         for old, new in ((b"010203", b"010204"), (b"200", b"302"), (b"abc1", b"abc2"),
                          (b"<urn:uuid:1>", b"<urn:uuid:0>"), (b"source.warc.gz", b"other.warc.gz"),
@@ -61,7 +83,7 @@ class Indexed(unittest.TestCase):
             with self.subTest(field=old), self.assertRaises(ValueError):
                 next(self.select(cdx=self.cdx.replace(old, new)))
         index = payload.entries(self.cdx, "source")
-        offset = str(index[self.keys[1]][0]).encode()
+        offset = str(index["<urn:uuid:1>"].offset).encode()
         with self.assertRaises(ValueError):
             next(self.select(cdx=self.cdx.replace(b" - " + offset + b" ", b" - 0 ")))
         with self.assertRaises(payload.Refusal) as exc:
@@ -86,6 +108,10 @@ class Indexed(unittest.TestCase):
             self.assertNotIn(here.name, str(caught.exception))
 
     def test_reference_is_one_bounded_unambiguous_object(self):
+        for record in (None, [], 5, "", "   "):
+            raw = json.dumps(dict(url="u", captured_at="t", sha256="s", record_id=record)).encode()
+            with self.assertRaises(ValueError):
+                payload.read_page(io.BytesIO(raw))
         for raw in (b'{"url":"a","u\\u0072l":"b"}', b"{} {}", b"{}" + b" " * 16383,
                     b"[" * 1500 + b"]" * 1500, b"\xff"):
             with self.assertRaises(ValueError):

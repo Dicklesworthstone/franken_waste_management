@@ -8,6 +8,8 @@ archive=epa.ghgrp_hh_tt-counts
 reader=payload
 sha=4bc80120391bd21dba45e684c33888a1ebf3f585b822b1d1bc6ec768f77cd6a5
 page='{"url":"https://data.epa.gov/efservice/hh_landfill_info/COUNT/JSON","captured_at":"2026-12-01T05:29:39Z","sha256":"'"$sha"'"}'
+record='<urn:uuid:9503C2E0-A76B-4DCF-BF86-5123CA33DD88>'
+cited=$(jq -c --arg id "$record" '. + {record_id:$id}' <<< "$page")
 
 step() {
     local name="$1" expected="$2" code="$3" line
@@ -43,6 +45,8 @@ step short-object 8 530 --compare-stage "$work/damaged" <<< "$page"
 step missing 5 253 <<< "${page/hh_landfill_info/absent}"
 step digest 8 530 <<< "${page/4bc80/0bc80}"
 step time 8 531 <<< "${page/05:29:39/05:29:38}"
+step wrong-record 8 531 <<< "${cited/9503C2E0/0503C2E0}"
+step exact-record 0 "" --compare "$work/entity" <<< "$cited"
 archive=ca.swis-fetch step restricted 7 252 <<< "$page"
 step recovered 0 "" --compare "$work/entity" <<< "$page" | tee "$work/last.jsonl"
 # Independent expected result for the 36-byte count, including its domain-separated CAS address.

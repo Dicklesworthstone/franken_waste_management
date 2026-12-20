@@ -23,22 +23,46 @@ class Stage(unittest.TestCase):
         self.work = Path(tempfile.mkdtemp(prefix="fwaste-stage-"))
         self.root = self.work / "mirror"
         self.objects = self.root / "cas" / "objects"
+        self.archives = self.write_archive("sample", [0, 1, 2])
+        self.sample = self.objects / "7f" / "780c475e693f0eb7054e687347774126d629fa2effff5daea05a663d636c1b"
+        self.empty = self.objects / "10" / "ea162f1d5a65619cffedef3012b84076c498eb4d49d3dbac9c3dbbce450de2"
+
+    def write_archive(self, name, pages, bodies=(b"sample", b"sample", b"")):
         warc = bytearray()
         cdx = bytearray(b" CDX a b a m s k r M V g u\n")
         for i, status in enumerate([200, 200, 302]):
-            url = f"https://example.org/{i}"
+            url = f"https://example.org/{pages[i]}"
             cdx.extend(f"{url} 20261201010203 {url} text/plain {status} key{i} - - {len(warc)} "
-                       f"sample.warc.gz <urn:uuid:{i}>\n".encode())
-            body = b"sample" if status == 200 else b""
+                       f"{name}.warc.gz <urn:uuid:{i}>\n".encode())
+            body = bodies[i]
             block = (f"HTTP/1.1 {status} Test\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
             headers = (f"WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: <{url}>\r\n"
                        f"WARC-Date: 2026-12-01T01:02:03Z\r\nWARC-Record-ID: <urn:uuid:{i}>\r\n"
                        f"WARC-Payload-Digest: sha1:key{i}\r\nContent-Length: {len(block)}\r\n\r\n")
             warc.extend(gzip.compress(headers.encode() + block + b"\r\n\r\n"))
-        self.archives = {"sample": (*put(self.work / "sample.warc.gz", warc),
-                                    *put(self.work / "sample.cdx", cdx))}
-        self.sample = self.objects / "7f" / "780c475e693f0eb7054e687347774126d629fa2effff5daea05a663d636c1b"
-        self.empty = self.objects / "10" / "ea162f1d5a65619cffedef3012b84076c498eb4d49d3dbac9c3dbbce450de2"
+        return {name: (*put(self.work / f"{name}.warc.gz", warc), *put(self.work / f"{name}.cdx", cdx))}
+
+    def test_repeated_uri_preserves_all_records_and_deduplicates_only_the_bytes(self):
+        archives = self.write_archive("repeated", [1, 1, 1])
+        rows = list(stage.responses("repeated", archives["repeated"]))
+        self.assertEqual([r["record_id"] for r in rows], [f"<urn:uuid:{i}>" for i in range(3)])
+        self.assertEqual([r["status"] for r in rows], [200, 200, 302])
+        receipt = stage.materialize(self.root, archives)
+        self.assertEqual((receipt["responses"], receipt["objects"]), (3, 2))
+        self.assertEqual(stage.materialize(self.root, archives, check=True), receipt)
+        distinct = stage.materialize(self.root, self.archives, check=True)
+        self.assertNotEqual(receipt["archives"]["repeated"]["inventory_sha256"],
+                            distinct["archives"]["sample"]["inventory_sha256"])
+
+    def test_equal_counts_and_object_sets_cannot_hide_swapped_record_bodies(self):
+        left = self.write_archive("left", [1, 1, 1], (b"one", b"two", b""))
+        right = self.write_archive("right", [1, 1, 1], (b"two", b"one", b""))
+        first = stage.materialize(self.root, left)
+        swapped = stage.materialize(self.root, right, check=True)
+        for key in ("responses", "objects", "object_bytes"):
+            self.assertEqual(first[key], swapped[key])
+        self.assertNotEqual(first["archives"]["left"]["inventory_sha256"],
+                            swapped["archives"]["right"]["inventory_sha256"])
 
     def test_reopened_store_is_exact_and_immutable(self):
         receipt = stage.materialize(self.root, self.archives)

@@ -354,6 +354,19 @@ The reader checks the full archive and its CDX index against BD-000 before decod
 records. It defaults to `epa.ghgrp_hh_tt-rows`. Use `--archive` with another T1 archive name
 without the `.warc.gz` suffix. It refuses all three T3 families before opening their files.
 
+If an address appears more than once, include `record_id` in the page reference. Copy the
+full WARC record ID from the last CDX column, including the angle brackets. The reader checks
+that the ID belongs to the URL, then verifies the capture time and body digest. A unique URL
+still works without an ID. This example selects the archived EPA count response.
+
+```bash
+printf '%s\n' '{"url":"https://data.epa.gov/efservice/hh_landfill_info/COUNT/JSON",
+  "record_id":"<urn:uuid:9503C2E0-A76B-4DCF-BF86-5123CA33DD88>",
+  "captured_at":"2026-12-01T05:29:39Z",
+  "sha256":"4bc80120391bd21dba45e684c33888a1ebf3f585b822b1d1bc6ec768f77cd6a5"}' |
+  python3 -I -B tools/week1_capture/payload.py --archive epa.ghgrp_hh_tt-counts
+```
+
 ### Stage the public capture for the mirror
 
 With the nine public archives and indexes on disk, [stage.py](tools/week1_capture/stage.py)

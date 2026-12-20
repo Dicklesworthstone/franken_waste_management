@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import warcread
@@ -60,7 +61,16 @@ def archive(name):
     return ROOT / path, pins[path], ROOT / index, pins[index]
 
 
+class Entry(NamedTuple):
+    offset: int
+    url: str
+    stamp: str
+    status: int
+    payload_digest: str
+
+
 def entries(raw, name):
+    """Index by WARC record ID in capture order. A URL may have several responses."""
     # Wget records an absolute path from the capture host. Never open it.
     lines = raw.decode().splitlines()
     if len(lines) < 2 or lines[0].split() != "CDX a b a m s k r M V g u".split():
@@ -69,25 +79,44 @@ def entries(raw, name):
     previous = -1
     for line in lines[1:]:
         url, stamp, target, _, status, digest, _, _, offset, path, record = line.split()
-        if (url != target or url in result or Path(path).name != name + ".warc.gz"
+        if (url != target or record in result or not re.fullmatch(r"<[^<>\s]+>", record)
+                or Path(path).name != name + ".warc.gz"
                 or not re.fullmatch("[0-9]{14}", stamp) or not re.fullmatch("[1-5][0-9]{2}", status)
                 or not re.fullmatch("[0-9]+", offset) or int(offset) <= previous):
             raise ValueError("repeated or invalid CDX entry")
         previous = int(offset)
-        result[url] = (previous, stamp, int(status), record, "sha1:" + digest)
+        result[record] = Entry(previous, url, stamp, int(status), "sha1:" + digest)
     return result
 
 
-def members(stream, index, wanted, digest, name):
-    """Hash even skipped members. Keep only selected compressed spans, then decode those exact bytes."""
-    if not wanted or not set(wanted) <= index.keys():
+def members(stream, index, wanted, digest, name, *, record_id=None):
+    """Resolve each requested URL once, refusing ambiguity before reading any bodies."""
+    wanted = set(wanted)
+    matches = {record: entry.url for record, entry in index.items() if entry.url in wanted}
+    if not wanted or set(matches.values()) != wanted:
         raise Refusal(253, 5, f"missing response in {name}", "Check the archive and the page reference.")
+    if record_id is not None:
+        if len(wanted) != 1 or record_id not in matches:
+            raise Refusal(531, 8, f"wrong record ID in {name}", "Check the URL and WARC record ID together.")
+        records = {record_id}
+    elif len(matches) != len(wanted):
+        raise Refusal(531, 8, f"ambiguous response in {name}", "Supply the WARC record_id from the CDX index.")
+    else:
+        records = matches.keys()
+    yield from record_members(stream, index, records, digest, name)
+
+
+def record_members(stream, index, records, digest, name):
+    """Hash even skipped members. Keep only selected compressed spans, then decode those exact bytes."""
+    records = set(records)
+    if not records or not records <= index.keys():
+        raise Refusal(253, 5, f"missing record in {name}", "Check the record IDs in the CDX index.")
     checksum = hashlib.sha256()
     spans = {}
     kept = 0
     sink = None
-    for url in [*index, None]:
-        stop = index[url][0] if url is not None else None
+    for record in [*index, None]:
+        stop = index[record].offset if record is not None else None
         while stop is None or stream.tell() < stop:
             size = warcread.CHUNK if stop is None else min(warcread.CHUNK, stop - stream.tell())
             piece = stream.read(size)
@@ -100,15 +129,15 @@ def members(stream, index, wanted, digest, name):
                     raise Refusal(530, 8, f"oversized response span in {name}", "Restore the pinned WARC.")
                 sink.write(piece)
         sink = None
-        if url in wanted:
-            sink = spans[url] = io.BytesIO()
+        if record in records:
+            sink = spans[record] = io.BytesIO()
     if checksum.hexdigest() != digest:
         raise Refusal(530, 8, f"archive digest mismatch for {name}", "Restore the pinned WARC.")
-    for url, span in spans.items():
+    for record, span in spans.items():
         span.seek(0)
         with span, gzip.GzipFile(fileobj=span) as source:
             row, = warcread.responses(source, keep_limit=512 << 20)
-        _, stamp, status, record, payload_digest = index[url]
+        _, url, stamp, status, payload_digest = index[record]
         date = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}T{stamp[8:10]}:{stamp[10:12]}:{stamp[12:]}Z"
         if (row["url"], row["date"], row["status"], row["record_id"], row["warc_payload_digest"]) != (
                 url, date, status, record, payload_digest):
@@ -116,28 +145,28 @@ def members(stream, index, wanted, digest, name):
         yield row
 
 
-def _selected(name, wanted, paths, path, standalone_limit):
+def _selected(name, wanted, paths, path, standalone_limit, record_id):
     pinned, digest, cdx, index_digest = paths
     try:
         # ghgrp.py and lmop.py also accept a standalone copy without the local CDX.
         # Never fall back on an invalid index.
-        if standalone_limit and not cdx.exists():
+        if standalone_limit and record_id is None and not cdx.exists():
             raw = verified(path or pinned, digest, standalone_limit)
             with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
                 yield from (r for r in warcread.responses(stream) if r["url"] in wanted)
             return
         index = entries(verified(cdx, index_digest, 128 << 10), name)
         with (path or pinned).open("rb") as stream:
-            yield from members(stream, index, wanted, digest, name)
+            yield from members(stream, index, wanted, digest, name, record_id=record_id)
     except FileNotFoundError as exc:
         raise Refusal(253, 5, f"missing input for {name}", "Restore the pinned WARC and CDX.") from exc
 
 
-def selected(name, wanted, *, path=None, standalone_limit=None, stage=None):
+def selected(name, wanted, *, path=None, standalone_limit=None, stage=None, record_id=None):
     """Check each requested entity against the standalone stage before parsing it."""
     paths = archive(name)  # Check tier before touching a supplied path.
     objects = staged_objects(stage) if stage is not None else None
-    for row in _selected(name, wanted, paths, path, standalone_limit):
+    for row in _selected(name, wanted, paths, path, standalone_limit, record_id):
         if objects is not None:
             body = row["body"]
             if body is None:
@@ -213,11 +242,13 @@ def read_page(stream):
     if not isinstance(page, dict) or not all(isinstance(page.get(k), str)
                                             for k in ("url", "captured_at", "sha256")):
         raise ValueError("expected a page reference with url, captured_at and sha256")
+    if "record_id" in page and (not isinstance(page["record_id"], str) or not page["record_id"].strip()):
+        raise ValueError("expected a nonempty WARC record_id")
     return page
 
 
 def recover(name, page, *, out=None, against=None, stage=None):
-    row, = selected(name, {page["url"]})
+    row, = selected(name, {page["url"]}, record_id=page.get("record_id"))
     if row["status"] != 200 or not row["body"] or page["captured_at"] != row["date"]:
         raise Refusal(531, 8, f"wrong response or capture time in {name}",
                       "Check the page against the original source release.")
