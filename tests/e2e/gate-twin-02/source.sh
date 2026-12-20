@@ -10,5 +10,11 @@ step() {
         --run-id "$run" --step "$name" --timeout 35 -- \
         python3 -I -B tools/week1_capture/lmop.py "$@"
 }
-step program-ids
+if [[ -n "${FWASTE_BD040_WORK:-}" ]]; then
+    FWASTE_E2E_RUN_ID="$run" timeout -k 10 300 python3 -I -B tests/e2e/gate-twin-02/native.py \
+        "$FWASTE_BD040_WORK" --store "${FWASTE_BD040_STORE:?choose a reconciled private mirror}" \
+        --binary "${FWASTE_MIRROR:-fwaste-mirror}"
+else
+    step program-ids
+fi
 step unique-target --check-target

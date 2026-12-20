@@ -751,6 +751,20 @@ no matching program ID. The workbook supplies no FRS key for a second exact join
 matches. On these bytes it exits 8 with `FWASTE-REF-531`. The generated Rust cohort is a separate
 algorithm test. Neither comparison establishes the accuracy of a physical site match.
 
+To check the native crosswalk first, use the [reconciled store](#reconcile-a-native-mirror-with-the-public-capture)
+and a new private output directory. Set `FWASTE_MIRROR` if the binary is outside `PATH`.
+
+```bash
+FWASTE_BD040_STORE=data/bd001-public/store FWASTE_BD040_WORK=data/bd040-identity \
+  bash tests/e2e/gate-twin-02/source.sh
+```
+
+This checks all 98 source inputs, compares the exact Grade A pairs, rejects a duplicate
+reporter and reverses both arrays. Moving Fairless onto the GROWS coordinates must
+leave both candidates at Grade C. Of the five reporters without matching program IDs,
+two have Grade B site matches and three remain unmatched. Neither Grade B match counts
+toward the target. The last step still fails on this release.
+
 ### Rebuild the Texas comparison
 
 With the same archive, join 98 Texas facilities to the retained [FRS and AS-187 extracts](.mor/run-20261130T2200Z/repro/P02-SB-landfill-identification/).
