@@ -1,6 +1,8 @@
 """Small synthetic exports for the cross-release E-GGRT comparison."""
+import hashlib
 import io
 import sys
+import tempfile
 from pathlib import Path
 import unittest
 import zipfile
@@ -8,6 +10,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import registry_changes as changes
 from registry_changes import frs
+from refresh import INVENTORY, admission
 
 
 def export(links, facilities):
@@ -26,6 +29,31 @@ class Registry(unittest.TestCase):
         self.sites = {"1000001": dict(state="TX", latitude="30", longitude="-100", frs_id=self.a)}
         self.links = [["E-GGRT", "1000001", self.b], ["OTHER", "1000001", self.a]]
         self.points = [[""] * 5 + [key] for key in (self.a, self.b, self.c)]
+
+    def test_later_swis_cut_and_pin_are_checked_before_reading_either_archive(self):
+        def manifest(scope, source, second):
+            root = Path(tempfile.mkdtemp(prefix="fwaste-registry-"))
+            files = {}
+            for suffix in (".cdx", ".warc.gz"):
+                leaf = source + "-fetch" + suffix
+                with (root / leaf).open("xb") as out:
+                    out.write(b"invalid archive")
+                files[leaf] = hashlib.sha256(b"invalid archive").hexdigest()
+            raw = admission.canonical(dict(format="fwaste-refresh-v1", scope=scope, files=files,
+                                           inventory_sha256=INVENTORY, received_at=second))
+            with (root / "observation.json").open("xb") as out:
+                out.write(raw)
+            return root, hashlib.sha256(raw).hexdigest()
+
+        first, later = "2026-12-02T10:00:00Z", "2026-12-02T10:00:01Z"
+        echo = manifest("echo", "epa.echo", first)
+        swis = manifest("swis-isolated", "ca.swis", later)
+        for cut, obs, code in ((first, swis, 253), (later, (swis[0], "0" * 64), 530)):
+            with self.assertRaises(frs.ghgrp.Refusal) as caught:
+                changes.compare(*echo, cut, True, obs)
+            self.assertEqual(caught.exception.code, code)
+        with self.assertRaisesRegex(ValueError, "requires local state review"):
+            changes.compare(*echo, later, False, swis)
 
     def test_reordering_changes_citations_but_not_identity(self):
         first, totals = changes.registry(self.sites, export(self.links, self.points))

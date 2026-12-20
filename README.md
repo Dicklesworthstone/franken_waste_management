@@ -1018,6 +1018,15 @@ An ID can change even when neither ID agrees with the filing. The report
 compares the two IDs directly and keeps record numbers as citations. An E-GGRT
 link is a candidate match and cannot resolve the ambiguous LMOP link by itself.
 
+For California reporters whose ECHO ID changed, add
+`--swis-observation "$swis_input" "$swis_pin"` to `--state-review`. Use a
+cut at or after both receipts and include `.swis_review` in the output.
+It checks the prior and later registry keys against **each** SWIS release.
+The comparison counts distinct sites with active, inactive or closing disposal
+activities. Multiple activities at one site count once. No exact match means
+that the key needs review. It says nothing about permit validity. The TX/CA
+`local_review` still uses the original state evidence.
+
 ### Find the source records behind the contradiction queue
 
 ```bash

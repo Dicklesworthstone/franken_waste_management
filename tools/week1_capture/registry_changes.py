@@ -81,12 +81,20 @@ def state_review(sites, records, cut):
     return {k: v["reason"] for k, v in site_card.registry_review(cards).items()}
 
 
-def compare(root, pin, cut, states):
+def compare(root, pin, cut, states, swis_observation=None):
     if datetime.strptime(cut, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != cut:
         raise ValueError("expected a UTC timestamp to the second")
     received, _ = refresh.inputs(root, "echo", pin)
     if cut < received:
         raise payload.Refusal(253, 5, "ECHO observation not yet available", f"Retry at {received} or later.")
+    if swis_observation:
+        import swis_refresh
+        if not states:
+            raise ValueError("a SWIS observation requires local state review")
+        directory, swis_pin = swis_observation
+        swis_cut, _ = refresh.pinned_files(directory, swis_refresh.SCOPE, swis_pin, [swis_refresh.NAME])
+        if cut < swis_cut:
+            raise payload.Refusal(253, 5, "SWIS observation not yet available", f"Retry at {swis_cut} or later.")
     paths, batches, _ = refresh.checked(root, "echo", pin)
     name = "epa.echo-fetch"
     warc, digest, cdx, cdx_pin = paths[name]
@@ -109,6 +117,17 @@ def compare(root, pin, cut, states):
         new = state_review(sites, after, cut)
         result["local_review"] = dict(before=old, after=new, newly_flagged=sorted(new.keys() - old.keys()),
                                       no_longer_flagged=sorted(old.keys() - new.keys()))
+    if swis_observation:
+        pairs = {k: (row["before"]["frs_id"], row["after"]["frs_id"])
+                 for k, row in result["changed_ids"].items() if row["state"] == "CA"}
+        # Cross both ECHO keys with both SWIS releases. Changing the registry
+        # key and the activity population at once would confound the two effects.
+        releases = swis_refresh.series([swis_observation], pairs=pairs)
+        result.update(known_from=max(swis_cut, received), echo_known_from=received)
+        result["swis_review"] = [
+            dict(known_from=r["known_from"], warc_sha256=files[swis_refresh.NAME][1],
+                 exact_support=r["exact_support"], export_authorized=False)
+            for files, _, r in releases]
     return result
 
 
@@ -118,5 +137,10 @@ if __name__ == "__main__":
     parser.add_argument("--pin", required=True)
     parser.add_argument("--as-known-at", required=True)
     parser.add_argument("--state-review", action="store_true", help="also check retained TX and restricted CA inputs")
+    parser.add_argument("--swis-observation", nargs=2, metavar=("DIR", "SHA256"),
+                        help="also check both ECHO IDs against a later isolated SWIS capture")
     args = parser.parse_args()
-    sys.exit(payload.run(lambda: compare(args.capture, args.pin, args.as_known_at, args.state_review)))
+    if args.swis_observation and not args.state_review:
+        parser.error("--swis-observation requires --state-review")
+    swis = (Path(args.swis_observation[0]), args.swis_observation[1]) if args.swis_observation else None
+    sys.exit(payload.run(lambda: compare(args.capture, args.pin, args.as_known_at, args.state_review, swis)))

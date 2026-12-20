@@ -45,3 +45,19 @@ class Isolated(unittest.TestCase):
             with self.assertRaises(payload.Refusal) as caught:
                 swis.exports([dict(url=swis.california.URL, body=body)], {"SiteActivityExports": "0" * 64})
             self.assertEqual((caught.exception.code, caught.exception.status), (254, 4))
+
+    def test_exact_support_counts_sites_and_preserves_ambiguity(self):
+        a = dict(swis="private-site", frs_id="old", activity="one", act_status="Active")
+        rows = [a, a | dict(activity="two"), a | dict(swis="private-b", act_status="Closing"),
+                a | dict(swis="private-c", frs_id="new", act_status="Inactive"),
+                a | dict(swis="private-d", frs_id="new", act_status="Closed")]
+        pairs = {"reporter": ("old", "new"), "other": ("", "unknown")}
+        expected = {"reporter": dict(prior_id="multiple_sites", later_id="one_site"),
+                    "other": dict(prior_id="missing_id", later_id="no_exact_match")}
+        self.assertEqual(swis.exact_support(rows, pairs), expected)
+        self.assertEqual(swis.exact_support(reversed(rows), pairs), expected)
+        self.assertEqual(swis.exact_support(rows[:2], pairs)["reporter"],
+                         dict(prior_id="one_site", later_id="no_exact_match"))
+        with self.assertRaises(payload.Refusal) as caught:
+            swis.exact_support([a, a | dict(activity="two", frs_id="new")], pairs)
+        self.assertEqual(caught.exception.code, 254)

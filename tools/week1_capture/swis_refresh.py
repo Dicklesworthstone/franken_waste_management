@@ -66,10 +66,32 @@ def differences(before, after):
                 changed_fields={f: sum(before[k][f] != after[k][f] for k in changed) for f in MEASURES})
 
 
+def exact_support(records, pairs):
+    """Count distinct eligible SWIS sites internally. Return only federal IDs and support classes."""
+    sites, registry = {}, {}
+    for row in records:
+        if row["act_status"] not in ("Active", "Inactive", "Closing"):
+            continue
+        site, frs = row["swis"], row["frs_id"]
+        if not site or sites.setdefault(site, frs) != frs:
+            refresh.drift("inconsistent registry IDs for one SWIS site")
+        if frs:
+            registry.setdefault(frs, set()).add(site)
+
+    def support(key):
+        if not key:
+            return "missing_id"
+        count = len(registry.get(key, ()))
+        return ("no_exact_match", "one_site", "multiple_sites")[min(count, 2)]
+
+    return {key: dict(prior_id=support(before), later_id=support(after))
+            for key, (before, after) in pairs.items()}
+
+
 def exports(rows, headers):
     counts, shapes = {}, {}
     landing = urls()[0]
-    disposal = None
+    activities = None
     for row in rows:
         if row["url"] == landing:
             refresh.check_download(row)
@@ -84,8 +106,7 @@ def exports(rows, headers):
                 refresh.drift(f"{kind} header changed")
             counts[kind] = len(lines) - 1
             if row["url"] == california.URL:
-                records, _ = california.parse_activity(row["body"])
-                disposal = dispositions(records)
+                activities, _ = california.parse_activity(row["body"])
             elif kind in ("SiteOperatorsExports", "SiteOwnersExports"):
                 role = "owner" if kind == "SiteOwnersExports" else "operator"
                 california_owners.read_roles(row["body"], role, set())
@@ -98,12 +119,12 @@ def exports(rows, headers):
             raise
         except (KeyError, ValueError, ArithmeticError):
             refresh.drift(f"unrecognized SWIS {kind} export")
-    if not disposal:
+    if not activities:
         refresh.incomplete("missing SWIS activity export")
-    return shapes, counts, disposal
+    return shapes, counts, activities
 
 
-def inspect(paths, previous, received, pin, headers):
+def inspect(paths, previous, received, pin, headers, pairs):
     warc, digest, cdx, cdx_pin = paths
     raw = payload.verified(warc, digest, 16 << 20)
     index = payload.entries(payload.verified(cdx, cdx_pin, 128 << 10), NAME)
@@ -117,23 +138,26 @@ def inspect(paths, previous, received, pin, headers):
         raise payload.Refusal(208, 3, "overlapping SWIS observations", "Supply disjoint captures in order.")
     cut = received or times[-1]
     snapshots = [admission.snapshot(NAME, SOURCE, row, cut, refresh_pin=pin) for row in rows]
-    shapes, counts, activities = exports(rows, headers)
+    shapes, counts, records = exports(rows, headers)
+    activities = dispositions(records)
     summary = dict(tier="T3", known_from=cut, responses=len(rows), records=counts,
                    disposal_activities=len(activities), attribution="CalRecycle SWIS public facility registry",
                    export_authorized=False)
+    if pairs is not None:
+        summary["exact_support"] = exact_support(records, pairs)
     return summary, snapshots, shapes, activities
 
 
-def series(observations):
+def series(observations, *, pairs=None):
     if not observations:
         refresh.incomplete("missing SWIS observation")
     base = baseline()
-    report, rows, headers, prior = inspect(base, "", None, None, None)
+    report, rows, headers, prior = inspect(base, "", None, None, None, pairs)
     report["report_sha256"] = payload.REPORT
     releases = [({NAME: base}, {NAME: rows}, report)]
     for root, pin in observations:
         received, paths = refresh.pinned_files(root, SCOPE, pin, [NAME])
-        summary, batch, _, current = inspect(paths[NAME], report["known_from"], received, pin, headers)
+        summary, batch, _, current = inspect(paths[NAME], report["known_from"], received, pin, headers, pairs)
         summary.update(capture_sha256=pin, body_changes={NAME: refresh.compare(rows, batch)},
                        disposal_changes=differences(prior, current))
         releases.append((paths, {NAME: batch}, summary))

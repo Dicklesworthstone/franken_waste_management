@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-20 | BD-040 · [California registry check](tools/week1_capture/registry_changes.py) | Check each changed California ECHO key against both SWIS dates, preserving multiple matches and the later knowledge cutoff. Keep state identifiers and records local. |
 | Unreleased | 2026-12-20 | BD-004 · [Failed page replay](README.md#inspect-a-failed-ghgrp-page) | Record one pinned failure in a private diagnostic store. Verify task timing, repeated writes and refused reads for HTTP errors, empty bodies and incompatible count schemas. |
 | Unreleased | 2026-12-20 | BD-002 and BD-004 · [Later observations](README.md#capture-a-later-release-and-reopen-both-dates) | Collect GHGRP, LMOP, ECHO and isolated SWIS releases. Check complete responses, preserve the baseline, verify native reads across cutoffs and refuse unauthorized catalog export. |
 | Unreleased | 2026-12-20 | BD-040 · [Registry changes](tools/week1_capture/registry_changes.py) | Compare the original HH reporters across two ECHO releases and identify changes in the local TX and CA review queue. |
