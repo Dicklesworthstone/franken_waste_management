@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-20 | BD-001 and BD-006 · [Mirror recovery](ingest/crates/fwaste-ingest/src/mirror.rs) | Back up only committed, unexpired objects. Check the saved manifest and prefix before restoring, preserve failed fetches and lease history, and read the restored citation by ID. The [drill](tests/e2e/gate-data-05/bd-006.sh) checks the complete CLI sequence, including a refused export at lease expiry. |
 | Unreleased | 2026-12-20 | BD-023 and BD-027 · [Step runner](tests/e2e/harness.py) | Keep string and structured recovery actions intact. Reject malformed evidence, missing refusal details and expired steps even when the exit code matches. The trace replay now checks for the specific refusal and rerun command on each damaged input. |
 | Unreleased | 2026-12-20 | BD-001 and BD-041 · [Annual disposal history](tools/decision_checks/national.py) | Trace each total, repeated method, empty table and capacity to the archived EPA page and row with `national --history`. Show when the cumulative series exceeds the 2023 design figure. Withhold running totals for incomplete or conflicting filings. |
 | Unreleased | 2026-12-20 | BD-001 and BD-204 · [State comparisons from national search](tools/decision_checks/national.py) | Check selected TX and CA reporters at one capture cut, show the exact short-ton thresholds where the sources disagree, and retain shared permit assignments and separate registry evidence. |

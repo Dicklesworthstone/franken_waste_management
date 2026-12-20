@@ -416,6 +416,37 @@ Omitting `--snapshot-id` requests the latest snapshot at that cut. A supplied ID
 back to the latest. Both paths enforce fetch status, retention, integrity and any requested
 staleness limit. Choose a new path for each `--out`.
 
+### Back up the mirror and reopen the same citation
+
+Use two new directories and keep the backup receipt separately. The prefix identifies the
+committed snapshots and expiries. The manifest digest also covers quarantine details and
+export leases. Two backups can have the same prefix and different leases.
+
+```bash
+backup=data/hh-backup
+target=data/hh-restored
+receipt=$(fwaste-mirror backup --store "$store" --dest "$backup" | jq -ce '.result') &&
+  printf '%s\n' "$receipt"
+```
+
+Supply both digests from that saved receipt when restoring. The drill checks the files
+before opening the target. Use the snapshot ID and page from the preceding example to
+compare the restored bytes with the archive.
+
+```bash
+fwaste-mirror restore-drill --backup "$backup" --target "$target" \
+  --expected-prefix "$(printf '%s\n' "$receipt" | jq -er .prefix_digest)" \
+  --expected-manifest "$(printf '%s\n' "$receipt" | jq -er .manifest_digest)" &&
+  fwaste-mirror read --store "$target" --source epa.ghgrp_hh_tt --as-known-at "$KNOWN_FROM" \
+    --snapshot-id "${id:?}" --out data/hh-restored-page.json &&
+  printf '%s\n' "$page" | python3 -I -B tools/week1_capture/payload.py --compare data/hh-restored-page.json
+```
+
+Only committed snapshots contribute objects. A shared payload is copied once. Failed
+fetches retain their evidence and still refuse reads. Expired payloads stay expired even
+if the bytes were staged again. Keep the original WARCs for anything still awaiting import.
+For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual export time.
+
 ### Look up a landfill nationwide
 
 Use the local BD-000 EPA rows and LMOP archives. With no selector, the

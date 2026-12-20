@@ -15,6 +15,33 @@ E2E = ROOT / "tests" / "e2e"
 
 
 class Replay(unittest.TestCase):
+    def test_restore_transcript_requires_the_complete_ordered_cli_run(self):
+        suite = runpy.run_path(str(E2E / "bd-001" / "check.py"))
+        check = suite["check"]
+        lines = []
+        for name, verb, code, refusal in suite["RESTORE"]:
+            gate, bead = [("03", "BD-005"), ("04", "BD-006b"), ("05", "BD-006")][min(len(lines), 2)]
+            action = (dict(kind="human", argv=[], why="expired") if refusal == 511 else
+                      dict(kind="cmd", argv=["fwaste-verify", "bundle"], why="verify"))
+            lines.append(json.dumps(dict(
+                log="ADR-VER-04", bead=bead, gate="GATE-DATA-" + gate, step=name, run_id="drill",
+                command="fwaste-mirror " + verb, envelope_digest="sha256:" + "a" * 64, duration_ms=7,
+                exit_code=code, refusal_codes=[f"FWASTE-REF-{refusal}"] if refusal else [],
+                next_actions=[action] if code else [])))
+        transcript = "\n".join(lines)
+        self.assertEqual(len(lines), 15)
+        self.assertEqual(check(transcript, "drill", restore=True), lines[2:])
+        for altered in (lines[1:], lines[:-1], lines + [lines[-1]], lines[:3] + [lines[2]] + lines[4:],
+                        lines + ['{"bead":"BD-006","command":']):
+            with self.assertRaises(ValueError):
+                check("\n".join(altered), "drill", restore=True)
+        for old, new in (("drill", "stale"), ("fwaste-mirror restore-drill", "fwaste-mirror put"),
+                         ("FWASTE-REF-530", "FWASTE-REF-511"), ("human", "cmd"),
+                         ("GATE-DATA-05", "GATE-DATA-04"), ("BD-006b", "BD-006"),
+                         ("backup_at_lease_expiry", "check_expired_lease")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check(transcript.replace(old, new, 1), "drill", restore=True)
+
     def event(self, proc):
         self.assertEqual(len(proc.stdout.splitlines()), 1, proc.stderr)
         try:
