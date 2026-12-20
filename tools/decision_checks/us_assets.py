@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter, defaultdict
 from datetime import datetime
+from decimal import Decimal
 from fractions import Fraction
 import hashlib
 import itertools
@@ -21,6 +22,7 @@ from admission import canonical
 import massdep
 import operations
 import power
+import rcra
 
 FORMAT = "fwaste-us-assets-v1"
 LIMIT = 96 << 20
@@ -193,6 +195,9 @@ def reporting(events):
 
 def citations(r):
     refs = {r["doc"]}
+    if "receipts" in r:
+        refs.add("rcra-frs")
+        refs.update(e["doc"] for e in r.get("receipt_history", [r]))
     if r.get("geometry") or r.get("earlier"):
         refs.add("ma-shapes")
     if "energy" in r:
@@ -256,8 +261,11 @@ def build(directory, pin, output):
 
 def extend(base, opts):
     """Attach federal operations or start a separate state view using only the Census basemap."""
-    require("scope" not in base, "use the original national inventory as the base")
     scope = opts.source
+    if scope == "rcra":
+        require(base.get("scope") == "eia", "attach RCRA to the national EIA inventory")
+    else:
+        require("scope" not in base, "use the original national inventory as the base")
     cut, pages = operations.read(scope, opts.capture, opts.receipt)
     known = max(cut, base["known_from"])
     if opts.as_of < known:
@@ -272,12 +280,19 @@ def extend(base, opts):
         extra = dict(massdep=stats)
     else:
         docs = base["sources"]
-        additions, annual = power.collect(pages, docs)
+        if scope == "rcra":
+            additions, annual = rcra.collect(pages, docs)
+            extra = {k: base["summary"][k] for k in ("power", "power_trends", "reporting")}
+            extra["receiving"] = annual
+            history = "receipt_history"
+        else:
+            additions, annual = power.collect(pages, docs)
+            extra = dict(power=annual, power_trends=power.trends(additions), reporting=base["summary"]["reporting"])
+            history = "power_history"
         rows = base["records"] + additions
         areas = src.STATES
         shapes, counties = base["shapes"], base["counties"]
-        check_points((e for r in additions for e in r["power_history"]), shapes, counties, count=False)
-        extra = dict(power=annual, power_trends=power.trends(additions), reporting=base["summary"]["reporting"])
+        check_points((e for r in additions for e in r[history]), shapes, counties, count=False)
     rows.sort(key=lambda r: r["id"])
     require(len({r["id"] for r in rows}) == len(rows) and all(citations(r) <= docs.keys() for r in rows),
             "duplicate or unbound operating record")
@@ -298,6 +313,8 @@ def extend(base, opts):
                    counties=counties, records=rows, **CLAIMS)
     if not isolated:
         dataset["debris_pin"] = base["debris_pin"]
+    if scope == "rcra":
+        dataset.update(base_pin=base["base_pin"], eia_pin=opts.pin, eia_capture_pin=base["capture_pin"])
     raw = canonical(dataset)
     require(len(raw) <= LIMIT, "extended inventory exceeds the offline limit")
     private(opts.out, raw)
@@ -357,6 +374,11 @@ def search(rows, opts):
                                                                     k, "")) for k in ("Reported owner",
                                                                     "Reported operator", "Alias", "Source ID")])):
             continue
+        receipt = None
+        if getattr(opts, "receipt_year", None):
+            receipt = rcra.select(r, opts.origin, opts.method, opts.kind)
+            if receipt is None:
+                continue
         total += 1
         distance = None
         if opts.near:
@@ -372,10 +394,31 @@ def search(rows, opts):
             hit.update(status=r["status"], waste_category=r["details"].get("Waste category"))
         if "energy" in r:
             hit.update(year=r["year"], fuel=r["fuel"])
+        if receipt:
+            hit.update(receipt)
+        elif "receipts" in r:
+            hit.update(year=r["year"], receipt_rows=r["receipt_rows"])
         hits.append(hit)
     hits.sort(key=lambda r: (r["meters"], r["id"]))
+    if getattr(opts, "receipt_year", None):
+        if not opts.near:
+            hits.sort(key=lambda r: -Decimal(r["received_tons"]))
+        return dict(in_scope=total, skipped_missing_points=missing, matches=len(hits),
+                    origin=opts.origin, method=opts.method, kind=opts.kind,
+                    receipt_rows=sum(h["receipt_rows"] for h in hits),
+                    received_tons=rcra.total(Decimal(h["received_tons"]) for h in hits) if hits else None,
+                    wastewater_tons=rcra.total(Decimal(h["wastewater_tons"]) for h in hits) if hits else None,
+                    hits=hits[opts.offset:opts.offset + opts.limit])
     return dict(in_scope=total, skipped_missing_points=missing, matches=len(hits),
                 hits=hits[opts.offset:opts.offset + opts.limit])
+
+
+def render(data, pin, *, released=False):
+    template = Path(__file__).with_name("atlas.html").read_bytes()
+    require(template.count(b"__INVENTORY__") == 1, "invalid map template")
+    review = county_gaps(data["records"], data["counties"], "MA" if data.get("isolated") else None, "landfill")
+    raw = canonical(dict(data, pin=pin, landfill_review=review, released=released)).replace(b"<", b"\\u003c")
+    return template.replace(b"__INVENTORY__", raw)
 
 
 def run(opts):
@@ -388,17 +431,15 @@ def run(opts):
     if "scope" in data:
         base.update(scope=data["scope"], isolated=data["isolated"], capture_pin=data["capture_pin"])
     if opts.command == "atlas":
-        template = Path(__file__).with_name("atlas.html").read_bytes()
-        require(template.count(b"__INVENTORY__") == 1, "invalid map template")
-        review = county_gaps(data["records"], data["counties"], "MA" if data.get("isolated") else None, "landfill")
-        raw = canonical(dict(data, pin=opts.pin, landfill_review=review)).replace(b"<", b"\\u003c")
-        private(opts.out, template.replace(b"__INVENTORY__", raw))
+        private(opts.out, render(data, opts.pin))
         return dict(base, records=len(data["records"]), offline=True)
     rows = data["records"]
     if opts.command == "search" and opts.source:
         programs = data["summary"]["us"]["sources"]
         if opts.energy_year:
-            programs = {"eia"} if data.get("scope") == "eia" else set()
+            programs = {"eia"} if "power" in data["summary"] else set()
+        elif opts.receipt_year:
+            programs = {"rcra"} if "receiving" in data["summary"] else set()
         elif opts.year:
             programs = {"hh", "tt"} if not data.get("isolated") else set()
         if opts.source not in programs:
@@ -407,8 +448,25 @@ def run(opts):
         raise payload.Refusal(253, 5, "state register missing", "Use the separate Massachusetts index.")
     if data.get("isolated") and (opts.year or getattr(opts, "state", None) not in (None, "MA")):
         raise payload.Refusal(253, 5, "outside Massachusetts register", "Use the federal index for other areas or years.")
+    if (getattr(opts, "origin", None) or getattr(opts, "method", None)) and not opts.receipt_year:
+        raise payload.Refusal(253, 5, "missing receipt cycle", "Select --receipt-year 2023 or 2025.")
+    if getattr(opts, "receipt_year", None):
+        if data.get("scope") != "rcra":
+            raise payload.Refusal(253, 5, "RCRA release missing", "Use the national index with RCRA receipts.")
+        if getattr(opts, "kind", None) not in rcra.KINDS | {None, "landfill"}:
+            raise payload.Refusal(253, 5, "activity outside RCRA", "Select an RCRA activity or use --method.")
+        base["receipt_year"] = opts.receipt_year
+        stats = data["summary"]["receiving"][str(opts.receipt_year)]
+        if opts.command == "summary":
+            return dict(base, **stats)
+        rows = [e for r in rows for e in r.get("receipt_history", []) if e["year"] == opts.receipt_year]
+        if opts.command == "search":
+            if opts.method and opts.method not in stats["methods"]:
+                raise payload.Refusal(253, 5, "unobserved method", "Check summary for the selected cycle.")
+            if opts.origin and not any(g["origin"] == opts.origin for r in rows for g in r["receipts"]):
+                raise payload.Refusal(253, 5, "unobserved shipper code", "Use an observed origin for this cycle.")
     if getattr(opts, "energy_year", None):
-        if data.get("scope") != "eia":
+        if "power" not in data["summary"]:
             raise payload.Refusal(253, 5, "EIA release missing", "Supply an index extended with EIA filings.")
         if getattr(opts, "kind", None) and opts.kind not in power.FUELS.values():
             raise payload.Refusal(253, 5, "activity outside EIA", "Use a power plant activity or omit --energy-year.")
@@ -436,6 +494,15 @@ def run(opts):
     refs = citations(row)
     if row["map_county"]:
         refs.add("counties")
+    if opts.command == "show" and (opts.origin or opts.method or opts.capture):
+        if not all((opts.receipt_year, opts.origin, opts.method, opts.capture)):
+            raise payload.Refusal(253, 5, "incomplete trace",
+                                  "Supply --receipt-year, --origin, --method and --capture together.")
+        cut, pages = operations.read("rcra", opts.capture, data["capture_pin"])
+        page = pages[row["doc"]]
+        require(cut <= data["known_from"] and src.citation(page) == data["sources"][row["doc"]],
+                "inconsistent BR source")
+        base["trace"] = rcra.trace(row, page, opts.origin, opts.method)
     return dict(base, record=row, citations={k: data["sources"][k] for k in sorted(refs)})
 
 
@@ -462,17 +529,22 @@ def main():
             view = p.add_mutually_exclusive_group()
             view.add_argument("--year", type=int, choices=range(2010, 2024), help="only that year's HH and TT filings")
             view.add_argument("--energy-year", type=int, choices=operations.YEARS, help="EIA reporting year")
+            view.add_argument("--receipt-year", type=int, choices=operations.BR_YEARS, help="RCRA receipt cycle")
         if command == "show":
             p.add_argument("id")
+            p.add_argument("--capture", type=Path, help="original RCRA WARC directory to trace one receipt group")
         if command in ("search", "gaps"):
             areas = src.STATES if command == "gaps" else src.STATES | src.OTHER | {"??"}
             p.add_argument("--state", type=str.upper, choices=sorted(areas))
-            p.add_argument("--kind", choices=sorted(set(src.RIMOM) | set(src.debris.KINDS.values()) | set(power.FUELS.values()) |
+            p.add_argument("--kind", choices=sorted(set(src.RIMOM) | set(src.debris.KINDS.values()) | set(power.FUELS.values()) | rcra.KINDS |
                            {"state_landfill", "dumping_ground", "handling", "combustion", "recycling", "conversion"} |
                            {"landfill", "industrial_landfill", "digester", "organics_service", "gas_energy", "unclassified"}))
+        if command in ("show", "search"):
+            p.add_argument("--origin", type=str.upper, help="BR shipper state code for --receipt-year")
+            p.add_argument("--method", type=str.upper, help="BR management method for --receipt-year")
         if command == "search":
             p.add_argument("--county", help="mapped Census county GEOID (5 digits)")
-            p.add_argument("--source", choices=["ddrt", "hh", "tt", "lmop", "efom", "rimom", "eia", "ma", "magis", "mrf"])
+            p.add_argument("--source", choices=["ddrt", "hh", "tt", "lmop", "efom", "rimom", "eia", "rcra", "ma", "magis", "mrf"])
             p.add_argument("--flagged", action="store_true")
             p.add_argument("--status", choices=["Active", "Inactive", "Closed"], help="MassDEP master status")
             p.add_argument("--waste-category", choices=["MSW", "ASH", "SLUDGE", "C&D WASTE", "WOODWASTE", "TIRES"],

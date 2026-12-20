@@ -1,4 +1,4 @@
-"""Acquire one EIA or isolated MassDEP release. All subsequent use is offline."""
+"""Acquire one EIA, RCRAInfo or isolated MassDEP release. All subsequent use is offline."""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -17,9 +17,11 @@ import refresh
 import stage
 from lmop import NS
 
-# Only process these audited workbook and shapefile layouts. Retain changed
+# Only process these audited workbook, CSV and shapefile layouts. Retain changed
 # downloads for review, without interpreting a new release as the pinned one.
 SHA = {
+    "br-2025": "e9480ac07c37d86a450b433c86abd4d932059923bb5214e867926e3b3eec7b66",
+    "br-2023": "c6111f348c621a04c6cc97bacae0505926762cc3dd85b784e6034d2c16a58866",
     "eia860-2025": "2b27929d26cc1da9ad6a530da1cac6718cd8496098ee560c4d47cfffd96d08ba",
     "eia923-2025": "1bff7092a86f6678c069c986829da5a23104048fc1aafb65b0776e3c904284de",
     "eia860-2024": "0aaae04812cd4ab87a3e346bdf93848a3cc15053fd4dc2a4cf82d2aeac95f12b",
@@ -63,7 +65,10 @@ def sheet(content, number):
                     yield n, fields
 
 YEARS = (2025, 2024, 2023)
+BR_YEARS = (2025, 2023)
+BR_ROOT = "https://s3.amazonaws.com/rcrainfo-ftp/Production/CSV-2026-12-13T03-00-04-0500/BR/"
 FEEDS = {
+    "rcra": {f"br-{y}": BR_ROOT + f"BR_REPORTING_{y}/BR_REPORTING_{y}.zip" for y in BR_YEARS},
     "eia": {f"eia{form}-{year}": f"https://www.eia.gov/electricity/data/eia{form}/"
             + ("archive/" if year < 2025 else "") + "xls/"
             + ("eia860" if form == 860 else "f923_") + f"{year}.zip"
@@ -120,6 +125,11 @@ def capture(scope, directory):
     directory.mkdir(mode=0o700)
     for key, url in FEEDS[scope].items():
         refresh.fetch(directory, key, [url])
+    return seal(scope, directory)
+
+
+def seal(scope, directory):
+    """Bind the complete WARC/CDX pairs and check the release before returning a receipt."""
     files = {name: refresh.sha(directory / name) for name in inventory(scope)}
     raw = receipt(scope, files, now())
     with (directory / "observation.json").open("xb") as out:
