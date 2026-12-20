@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>US Waste Atlas · FrankenWaste</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#153936;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header,footer,.line,.controls,.legend,.toolbar,.identity{display:flex;align-items:center;gap:12px}header,footer,.between{justify-content:space-between}
+header{height:72px;padding:0 28px;background:#113d39;color:#fff}.identity svg{width:34px;height:34px}.identity b{font-size:17px;letter-spacing:-.4px}.identity span{opacity:.72;border-left:1px solid #8cb2a9;padding-left:15px}
+button,input,select{font:inherit;color:inherit;background:white;border:1px solid #cdd7ce;border-radius:6px;padding:9px 12px;min-width:0}button,select{cursor:pointer}button:hover,.item:hover{background:#e6efe9;border-color:#397668}button:disabled{opacity:.42;cursor:default}
+:focus-visible{outline:3px solid #c88131;outline-offset:2px}h1,h2,h3,p{margin:0}h1,h2{font-family:Georgia,serif;font-weight:normal;letter-spacing:-.7px;line-height:1.12}h1{font-size:clamp(29px,3.2vw,48px)}h2{font-size:25px;overflow-wrap:anywhere}h3{font-size:15px}small,.muted{color:#536d66;font-size:12px}.kicker,.tag,dt{font-size:10px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase}
+.kicker{color:#4b6c60}.num{font-variant-numeric:tabular-nums}.status{color:#c8e6cc;font-size:12px}.status:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#a5d9a2;margin-right:8px}
+main{padding:22px 28px 10px;max-width:2000px;margin:auto}.stats{display:flex;align-items:center;gap:26px;justify-content:space-between;margin-bottom:18px}.stats section{display:flex;gap:28px}.metric{padding-left:18px;border-left:1px solid #cdd5c9}.metric strong{display:block;font:normal 27px Georgia,serif}
+.controls{margin-bottom:14px;gap:8px;flex-wrap:wrap}.controls input{flex:2;min-width:205px}.controls select{max-width:215px;flex:1}.controls button{white-space:nowrap}.active,button.active:hover{background:#164d43;color:white}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(355px,30%);border:1px solid #becdc4;border-radius:10px;overflow:hidden;background:#fff;height:clamp(520px,calc(100dvh - 290px),1040px)}
+.map{display:flex;flex-direction:column;min-width:0;background:#e4eeed}.plot{position:relative;flex:1;min-height:0;overflow:hidden}canvas{width:100%;height:100%;position:absolute;inset:0;cursor:grab;touch-action:none}canvas:active{cursor:grabbing}
+.legend,.toolbar{flex-wrap:wrap;font-size:12px;padding:12px 16px;background:#f9faf7}.legend{border-bottom:1px solid #d0dbd5;gap:13px}.legend span,.badge{display:inline-flex;align-items:center;gap:6px}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;flex-shrink:0}.zoom{position:absolute;right:13px;top:14px;display:grid;gap:4px}.zoom button{font-size:18px;padding:5px;width:35px;box-shadow:0 1px 4px #15393615}.toolbar{border-top:1px solid #c9d6d1;justify-content:space-between}.toolbar button{font-size:12px;padding:6px 10px}
+#hover{position:absolute;pointer-events:none;background:#103f37;color:white;max-width:260px;padding:9px 12px;border-radius:6px;font-size:12px;box-shadow:0 4px 20px #15393620}.info{max-width:360px;position:absolute;bottom:10px;left:13px;background:#fcfdf9e8;padding:6px 10px;border-radius:4px;font-size:11px}
+aside{border-left:1px solid #c5d2cc;overflow:auto;scrollbar-width:thin}.sidehead{background:#f8faf6;border-bottom:1px solid #d3ddd6;padding:14px 17px;position:sticky;top:0;z-index:1}.item{display:block;text-align:left;border:0;border-bottom:1px solid #e1e7e2;border-radius:0;width:100%;padding:14px 18px;line-height:1.35}.item b{display:block;margin:5px 0;overflow-wrap:anywhere;font-size:14px}.tag{color:#396558;font-size:10px}.warn{color:#9b4d23}.pad{padding:18px}.block{padding:16px 0;border-top:1px solid #dae3db;margin-top:16px}.pill{display:inline-block;border-radius:4px;background:#e8f1e8;padding:4px 7px;font-size:12px;margin:5px 4px 0 0}.pill.warn{background:#fcf0dc}.stack>*+*{margin-top:9px}.tight{gap:6px;flex-wrap:wrap}.tight button{font-size:12px;padding:6px 9px}.foot{padding:12px 2px;color:#50665f;font-size:11px}code{font:11px/1.45 ui-monospace,monospace;overflow-wrap:anywhere}summary{cursor:pointer;font-weight:600}details{margin-top:12px}dl{margin:0}dt{color:#526962;margin-top:11px}dd{margin:3px 0;overflow-wrap:anywhere}table{width:100%;border-collapse:collapse;font-size:12px;text-align:right}td,th{padding:6px 4px;border-bottom:1px solid #e4e9e4}th:first-child,td:first-child{text-align:left}.spark{display:flex;gap:2px;align-items:end;height:85px;margin:10px 0 3px}.spark span{flex:1;background:#287a69;min-height:1px}.spark .missing{background:#c86c41}.note{background:#f4f4ed;border-radius:6px;padding:12px;margin-top:10px;font-size:12px}.note input{display:block;width:100%;padding:0;accent-color:#246c5e}.note output{display:block;font-weight:600;margin:8px 0}
+dialog{max-width:min(860px,94vw);max-height:86dvh;border:1px solid #b7c9bd;border-radius:12px;color:inherit;padding:22px}dialog::backdrop{background:#0d332c65}dialog .line{margin-bottom:10px}dialog button{padding:3px 8px}#matrix tr:hover{background:#edf5ed}
+@media(max-width:1020px){.stats section{gap:12px}.metric{padding-left:10px}.metric strong{font-size:22px}main{padding:16px}.controls select{max-width:185px}.identity span{display:none}.layout{grid-template-columns:minmax(0,1fr) 330px}.foot{flex-wrap:wrap}.legend{gap:9px}}
+@media(max-width:780px){header{height:52px;padding:0 12px}.status{font-size:10px}.identity b{font-size:15px}.identity svg{width:24px}.stats{display:block}.stats section{justify-content:space-between;margin-top:13px;flex-wrap:wrap;gap:5px}.metric{padding-left:6px}.metric strong{font-size:19px}.metric small{font-size:10px}.controls input{flex:1 1 100%}.controls select,.controls button{flex:1 1 28%;max-width:unset;font-size:12px;padding:9px 6px}.layout{display:block;height:auto}.map{height:55dvh;min-height:370px}aside{height:68dvh;border-left:0;border-top:1px solid #ccd9d2}.toolbar{padding:8px}.legend{font-size:11px;padding:9px}.info{max-width:83%;font-size:10px}main{padding:12px}.line{flex-wrap:wrap}dialog{padding:12px}.foot{font-size:10px}.identity{gap:6px}}
+</style>
+<header><div class="identity"><svg viewBox="0 0 36 36" fill="none" stroke="#c1e6b4" stroke-width="2.3"><path d="M3 22 18 30 33 22 M3 16 18 24 33 16 M3 10 18 2 33 10 18 18Z"/></svg><b>FrankenWaste</b><span>National inventory</span></div><div class="status" id="stamp"></div></header>
+<main>
+<div class="stats"><div><p class="kicker">United States · Internal research</p><h1>Waste asset atlas</h1></div><section id="metrics" class="num" aria-live="polite"></section></div>
+<div class="controls">
+<input id="q" type="search" aria-label="Search records" placeholder="Find a name, city, address, owner or ID">
+<select id="year" aria-label="Filing year"><option value="">Full inventory</option></select>
+<select id="state" aria-label="Jurisdiction"><option value="">US + territories</option></select>
+<select id="county" aria-label="Mapped county" hidden></select>
+<select id="kind" aria-label="Activity"><option value="">All activities</option><option value="landfill">All landfills</option></select>
+<select id="source" aria-label="Program"><option value="">All sources</option></select>
+<select id="operation" aria-label="Filing status" hidden><option value="">Any filing status</option><option value="Y">Reported open</option><option value="N">Reported closed</option><option value="unknown">Status unknown</option><option value="gas">Gas collection</option></select>
+<button id="flag" aria-pressed="false">Review flags</button><button id="clear">Reset</button>
+</div>
+<div class="layout">
+<div class="map">
+<div class="legend" id="legend"></div>
+<div class="plot" id="plot"><canvas id="map" aria-label="Facility locations. Drag to pan, scroll to zoom or use the searchable list."></canvas>
+<div class="zoom"><button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit results" title="Fit results">⤢</button></div>
+<div class="info" id="view"></div><div id="hover" hidden></div></div>
+<div class="toolbar"><div class="line tight"><button id="lower">Lower 48</button><button data-go="AK">Alaska</button><button data-go="HI">Hawaii</button><button id="islands">Territories</button><button id="gaps" aria-pressed="false">County gaps</button></div><button id="coverage">Coverage table ↗</button></div>
+</div>
+<aside id="side" aria-label="Records"></aside>
+</div>
+<footer class="foot"><span>Counts refer to source records. Locations may overlap. No verified operating, ownership, permit or acceptance claim.</span><span>EPA releases · Census 2024 outlines · Local use only</span></footer>
+</main>
+<dialog id="dialog"><div class="line between"><h2 id="dialog-title">Coverage by jurisdiction</h2><button id="close">Close</button></div>
+<div class="line"><button id="jurisdictions">Jurisdictions</button><button id="review">Landfill gaps</button></div>
+<p class="muted" id="method"></p><div id="matrix"></div></dialog>
+<script id="inventory" type="application/json">__INVENTORY__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), db=JSON.parse($("inventory").textContent), all=db.records;
+const num=x=>x.toLocaleString("en-US"), fmt=v=>v===null||v===undefined||v===""?"—":String(v);
+const esc=s=>fmt(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
+const nice=s=>s.replaceAll("_"," ").replace(/^./,v=>v.toUpperCase());
+const labels={msw_landfill:"Municipal solid waste landfill",cd_landfill:"C&D landfill",cd_recycling:"C&D recycling",hazardous_landfill:"Hazardous landfill",industrial_landfill:"Industrial landfill",mrf:"Materials recovery (MRF)",gas_energy:"Landfill gas energy",transfer:"Transfer station",household_hazardous:"Household hazardous waste",digester:"Anaerobic digestion"};
+const names={ddrt:"EPA debris recovery",hh:"GHGRP · HH",tt:"GHGRP · TT",rimom:"Recycling infrastructure",efom:"Excess food map",lmop:"Landfill methane outreach"};
+const legend=["Landfill","Transfer","Organics","Recovery","Other services"], colors=["#b44727","#2266ad","#1a7851","#73529a","#806634"];
+let palette=colors;
+const land=r=>r.kinds.some(k=>k.endsWith("_landfill")), title=k=>labels[k]||nice(k);
+function group(r){return land(r)?0:r.kinds.includes("transfer")?1:r.kinds.some(k=>k==="compost"||k==="digester")?2:r.kinds.some(k=>k==="demolition_contractor"||k==="organics_service")?4:3}
+function norm(s){return s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g," ").trim()}
+function project(x,y){
+ const rad=Math.PI/180, n=.602902769, theta=n*((x+636)%360-180)*rad, rho=Math.sqrt(1.349182-n*2*Math.sin(y*rad))/n;
+ return [rho*Math.sin(theta),rho*Math.cos(theta)]
+}
+const shapes=Object.entries(db.shapes).map(([s,rings])=>[s,rings.map(ring=>ring.map(p=>project(...p)))]);
+const counties=Object.entries(db.counties).map(([k,c])=>{
+ const rings=c.rings.map(ring=>ring.map(p=>project(...p)));
+ const path=new Path2D();
+ for(const ring of rings){path.moveTo(...ring[0]);for(const p of ring.slice(1))path.lineTo(...p);path.closePath()}
+ return {k,state:c.state,name:c.name,records:c.records,rings,path}
+}).sort((a,b)=>a.name.localeCompare(b.name));
+function km(a,b){
+ const rad=Math.PI/180;
+ const h=Math.sin(rad*(a[1]-b[1])/2)**2+Math.cos(a[1]*rad)*Math.cos(b[1]*rad)*Math.sin(rad*(a[0]-b[0])/2)**2;
+ return 12742.0176*Math.asin(Math.sqrt(Math.min(1,h)))
+}
+const states=Object.keys(db.summary.jurisdictions),events=all.flatMap(r=>r.history||[]);
+let active=all,ids=new Map(all.map(r=>[r.id,r]));
+for(const r of [...all,...events]){
+ r.pos=r.point&&project(...r.point);r.group=group(r);
+ r.words=norm([r.id,r.name,r.address,r.county,r.city,r.reporter,r.frs,r.details["Reported owner"],r.details["Reported operator"],r.details.Alias,r.details["Source ID"]].join(" "))
+}
+for(const s of states)$("state").add(new Option(s,s));
+for(const y of Object.keys(db.summary.reporting).reverse())$("year").add(new Option("GHGRP "+y,y));
+$("state").add(new Option("Unresolved state","??"));
+for(const k of Object.keys(db.summary.us.kinds).sort((a,b)=>title(a).localeCompare(title(b))))$("kind").add(new Option(title(k),k));
+for(const k of Object.keys(names))$("source").add(new Option(names[k],k));
+$("stamp").textContent="Offline  /  "+db.known_from.slice(0,10);
+function showLegend(items){
+ $("legend").innerHTML=items.map((l,i)=>'<span><i class="dot" style="background:'+palette[i]+'"></i>'+l+'</span>').join("")
+}
+showLegend(legend);
+const canvas=$("map"),ctx=canvas.getContext("2d"),side=$("side");
+let W=1,H=1,cx=0,cy=0,z=1,rows=[],page=0,flags=false,current=null,visible=[],mode="Lower 48",drag=null;
+let nearby=[],gaps=false,mapped=new Set();
+const lower=shapes.filter(([s])=>!["AK","HI","PR"].includes(s)).flatMap(([s,r])=>r.flat());
+function frame(points,label){
+ let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity;
+ for(const [x,y] of points){l=Math.min(x,l);r=Math.max(x,r);t=Math.min(t,y);b=Math.max(b,y)}
+ if(!points.length)return frame(lower,"Lower 48");
+ cx=(l+r)/2;cy=(t+b)/2;z=Math.min((W-38)/Math.max(.0011,r-l),(H-53)/Math.max(.0011,b-t));mode=label;draw()
+}
+function refit(){
+ const s=$("state").value;
+ const county=counties.find(c=>c.k===$("county").value);
+ if(county)return frame(county.rings.flat(),county.name);
+ if(!s&&!$("q").value.trim())return frame(lower,"Lower 48");
+ const boundary=shapes.find(([state])=>state===s);
+ if(boundary&&!$("q").value.trim())return frame(boundary[1].flat(),s);
+ frame(rows.filter(r=>r.pos).map(r=>r.pos),"Results")
+}
+function screen([x,y]){return [(x-cx)*z+W/2,(y-cy)*z+H/2-7]}
+function drawCounties(){
+ ctx.save();ctx.translate(W/2,H/2-7);ctx.scale(z,z);ctx.translate(-cx,-cy);
+ ctx.lineWidth=.7/z;ctx.strokeStyle="#8ba49988";
+ for(const c of counties){
+  if($("state").value&&c.state!==$("state").value)continue;
+  if(c.k===$("county").value||gaps&&!mapped.has(c.k)){
+   ctx.fillStyle=gaps&&!mapped.has(c.k)?"#f3c599":"#d5ead7";ctx.fill(c.path,"evenodd")
+  }
+  ctx.stroke(c.path)
+ }
+ ctx.restore()
+}
+function label(x,y,t){
+ ctx.font="12px system-ui";ctx.lineWidth=4;ctx.strokeStyle="#fffdf6";ctx.strokeText(t,x,y);
+ ctx.fillStyle="#204c46";ctx.fillText(t,x,y)
+}
+function ringsAround(r){
+ const [lon,lat]=r.point;
+ for(const km of [1,3,5,10]){
+  const radius=km/111.195;
+  ctx.lineWidth=1;ctx.strokeStyle="#7e9d96";ctx.beginPath();ctx.setLineDash([4,4]);
+  for(let j=0;j<=120;j++){
+   const a=j*Math.PI/60;
+   const p=screen(project(lon+radius*Math.cos(a)/Math.cos(lat*Math.PI/180),lat+radius*Math.sin(a)));
+   if(j===0)ctx.moveTo(...p);else ctx.lineTo(...p)
+  }
+  ctx.stroke();ctx.setLineDash([]);
+  const [x,y]=screen(project(lon,lat+radius));
+  label(x-15,y+4,"~"+km+" km")
+ }
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);ctx.lineWidth=.9;ctx.strokeStyle="#afc4b8";
+ for(const [state,rings] of shapes){
+  ctx.fillStyle=$("state").value===state?"#fff9df":"#f9f9f0";
+  ctx.beginPath();
+  for(const ring of rings){
+   for(let i=0;i<ring.length;i++){const [x,y]=screen(ring[i]);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)}
+   ctx.closePath()
+  }
+  ctx.fill("evenodd");ctx.stroke()
+ }
+ if(!current&&(gaps||$("state").value||z>3000))drawCounties();
+ const local=current&&current.pos;
+ if(local)ringsAround(current);
+ visible=[];for(const r of local?nearby:rows){if(!r.pos)continue;const [x,y]=screen(r.pos);if(x>=0&&y>=0&&x<W&&y<H)visible.push([r,x,y])}
+ const size=visible.length>12000?1.35:visible.length>3000?1.9:visible.length>400?2.7:4;
+ ctx.globalAlpha=visible.length>3000?.55:.83;
+ for(const [r,x,y] of visible){ctx.fillStyle=palette[r.group];ctx.beginPath();ctx.arc(x,y,size,0,Math.PI*2);ctx.fill()}
+ ctx.globalAlpha=1;
+ if(local){
+  const [x,y]=screen(current.pos);
+  let placed=[[x,y]];
+  for(const [r,u,v] of visible){
+   if(placed.length>9||u>W-170||placed.some(([i,j])=>Math.abs(u-i)<180&&Math.abs(v-j)<38))continue;
+   label(u+8,v+4,(r.name||r.id).slice(0,25));placed.push([u,v])
+  }
+  for(const link of current.links){
+   const other=ids.get(link.to);if(!other.pos)continue;
+   const [u,v]=screen(other.pos);ctx.beginPath();ctx.setLineDash([4,4]);ctx.strokeStyle="#183d38";ctx.lineWidth=1.5;ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();ctx.setLineDash([]);
+   ctx.beginPath();ctx.arc(u,v,6,0,Math.PI*2);ctx.fillStyle="#fff";ctx.fill();ctx.stroke()
+  }
+  ctx.beginPath();ctx.arc(x,y,8,0,Math.PI*2);ctx.fillStyle="#123d38";ctx.fill();ctx.lineWidth=2;ctx.strokeStyle="white";ctx.stroke();
+  label(x+12,y-10,current.city||current.id)
+ }
+ const yr=$("year").value;
+ $("view").textContent=local?(yr?"Within 10 km · GHGRP "+yr:"Nearby records within 10 km + candidates · All sources"):(gaps?"Orange = no matching points · ":"")+mode+" · "+num(visible.length)+" in view · "+num(rows.filter(r=>!r.pos).length)+" without points"
+}
+function zoom(f,x=W/2,y=H/2-7){const next=Math.min(3500000,Math.max(90,z*f));cx+=(x-W/2)*(1/z-1/next);cy+=(y-H/2+7)*(1/z-1/next);z=next;mode="Custom";draw()}
+function pickCounty(x,y){
+ if(!gaps||current)return;
+ ctx.save();ctx.resetTransform();
+ const found=counties.find(c=>(!$("state").value||c.state===$("state").value)&&
+  ctx.isPointInPath(c.path,cx+(x-W/2)/z,cy+(y-H/2+7)/z,"evenodd"));
+ ctx.restore();return found
+}
+function pick(x,y){
+ let found=null,best=81;
+ for(const [r,u,v] of visible){const d=(x-u)**2+(y-v)**2;if(d<best){found=r;best=d}}
+ return found
+}
+canvas.onpointerdown=e=>{drag=[e.offsetX,e.offsetY,cx,cy];canvas.setPointerCapture(e.pointerId);$("hover").hidden=true};
+canvas.onpointermove=e=>{
+ if(drag){cx=drag[2]-(e.offsetX-drag[0])/z;cy=drag[3]-(e.offsetY-drag[1])/z;mode="Custom";draw();return}
+ const p=pick(e.offsetX,e.offsetY)||pickCounty(e.offsetX,e.offsetY),tip=$("hover");tip.hidden=!p;
+ if(p){tip.textContent=(p.name||p.id)+" · "+p.state+(p.year?" · RY "+p.year:"");tip.style.left=Math.max(6,Math.min(e.offsetX+12,W-265))+"px";tip.style.top=Math.max(3,e.offsetY-65)+"px"}
+};
+canvas.onpointerup=e=>{
+ if(drag&&Math.hypot(e.offsetX-drag[0],e.offsetY-drag[1])<5){
+  const p=pick(e.offsetX,e.offsetY)||pickCounty(e.offsetX,e.offsetY);
+  if(p&&p.k)setState(p.state,p.k);else if(p)detail(p)
+ }
+ drag=null
+};
+canvas.onpointercancel=()=>drag=null;canvas.onpointerleave=()=>$("hover").hidden=true;
+canvas.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY<0?1.4:1/1.4,e.offsetX,e.offsetY)},{passive:false});
+$("plus").onclick=()=>zoom(1.7);$("minus").onclick=()=>zoom(1/1.7);
+$("fit").onclick=()=>current&&current.pos?frame([current.pos,...current.links.map(l=>ids.get(l.to).pos).filter(Boolean)],"Candidate links"):frame(rows.filter(r=>r.pos).map(r=>r.pos),"All points");
+
+function badge(r){return '<span class="badge tag"><i class="dot" style="background:'+palette[r.group]+'"></i>'+esc(r.source.toUpperCase())+' · '+esc(r.state)+'</span>'}
+function item(r,extra){
+ return '<button class="item" data-id="'+esc(r.id)+'">'+badge(r)+'<b>'+esc(r.name||r.id)+'</b><small>'+esc([r.city,...r.kinds.map(title)].filter(Boolean).join(" · "))+'</small>'+(extra?'<div class="muted">'+esc(extra)+'</div>':"")+'</button>'
+}
+function list(){
+ current=null;
+ const start=page*40;
+ const yr=$("year").value;
+ const extra=r=>yr?({Y:"Reported open",N:"Reported closed"}[r.open]||"Status unknown")+(r.source==="hh"?" · "+(r.annual_t===null?"No total":r.annual_t+" t"):""):r.issues[0];
+ side.innerHTML='<div class="sidehead line between"><h3>'+(yr?"Filings · "+yr:"Source records")+'</h3><small>'+num(rows.length?start+1:0)+'–'+num(Math.min(start+40,rows.length))+' of '+num(rows.length)+'</small></div>'+
+ (rows.length?rows.slice(start,start+40).map(r=>item(r,extra(r))).join(""):'<p class="pad">No matching records in this release. Try a broader search.</p>')+
+ '<div class="line pad between"><button id="prev" '+(page?"":"disabled")+'>Previous</button><button id="next" '+(start+40>=rows.length?"disabled":"")+'>Next</button></div>';
+ $("prev").onclick=()=>{page--;list()};$("next").onclick=()=>{page++;list()};side.scrollTop=0;draw()
+}
+function facts(obj){
+ return '<dl>'+Object.entries(obj).map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(Array.isArray(v)?v.join(" · "):v)+'</dd>').join("")+'</dl>'
+}
+function detail(r){
+ current=r;$("hover").hidden=true;
+ let s='<div class="sidehead line between"><button id="back">← Results</button>'+badge(r)+'</div><div class="pad stack"><h2>'+esc(r.name||r.id)+'</h2>'+
+ '<p class="muted">'+esc([r.address,r.city,r.county,r.state].filter(Boolean).join(" · "))+'</p><div>'+r.kinds.map(k=>'<span class="pill">'+esc(title(k))+'</span>').join("")+'</div>'+
+ '<code>'+esc(r.id)+'</code><div>'+r.issues.map(k=>'<span class="pill warn">'+esc(k)+'</span>').join("")+'</div>';
+ if(r.point)s+='<small>'+r.point[1].toFixed(5)+', '+r.point[0].toFixed(5)+'</small>';
+ if(r.map_county)s+='<p class="muted">Mapped to '+esc(db.counties[r.map_county].name)+' · '+esc(r.map_county)+' (generalized)</p>';
+ if(r.links.length)s+='<section class="block"><h3>Candidate links · '+r.links.length+'</h3><small>Shared evidence only. Dashed lines connect reported points.</small>'+r.links.map(c=>item(ids.get(c.to),c.via.map(x=>x==="address"?"Street & city":x.toUpperCase()).join(" + ")+" · "+(c.meters===null?"Distance unknown":num(c.meters)+" m"))).join("")+'</section>';
+ if(r.disposal_ry2023){
+  const hist=r.disposal_ry2023,high=Math.max(1,...hist.map(x=>Number(x.t)));
+  s+='<div class="block"><h3>Disposal history · metric tons</h3><small>As filed for 2023 · gaps remain unknown</small><div class="spark">'+hist.map(x=>'<span title="'+x.year+' · '+esc(x.t)+'" class="'+(x.t===null?"missing":"")+'" style="height:'+(x.t===null?12:100*x.t/high)+'%"></span>').join("")+'</div><div class="line between"><small>'+hist[0].year+'</small><small>'+hist.at(-1).year+'</small></div><details><summary>Annual values and source rows</summary><table><tr><th>Year</th><th>Metric tons</th><th>Page / row</th></tr>'+
+  hist.map(x=>'<tr><td>'+x.year+'</td><td>'+esc(x.t)+'</td><td><code>'+esc(x.citations.map(c=>c.join(" / ")).join(", "))+'</code></td></tr>').join("")+'</table></details></div>'
+ }
+ if(r.source==="hh"&&r.details["Cumulative through 2023 (t)"]!==undefined&&r.details["Design capacity (t)"]!==undefined){
+  s+='<div class="note"><h3>2023 design sensitivity</h3><label>Design capacity ±<span id="band"></span>%<input type="range" id="sensitivity" min="0" max="50" step="1" value="10"></label><output id="scenario"></output>Assumed design range minus reported cumulative disposal. This cannot establish physical or permitted capacity.</div>'
+ }
+ if(r.history){
+  s+='<details><summary>Filing history · '+r.history.length+' years</summary><small>'+(r.source==="tt"?"TT design field as supplied, unit unverified":"Design capacity in metric tons")+'</small><table><tr><th>Year</th><th>Open</th><th>Design</th><th>Gas</th><th>Rows</th></tr>'+r.history.map(x=>'<tr><td>'+x.year+'</td><td>'+esc(x.open)+'</td><td>'+esc(x.design)+'</td><td>'+esc(x.gas)+'</td><td>'+x.citations.length+'</td></tr>').join("")+'</table></details>';
+  if(r.source==="hh"){
+   const later=new Map((r.disposal_ry2023||[]).map(x=>[x.year,x.t]));
+   s+='<details><summary>Compare reported disposal</summary><small>Metric tons in the same year’s filing and in the 2023 submission. Highlighted differences include rounding. Dashes mean unknown.</small><table><tr><th>Year</th><th>Same year</th><th>RY 2023</th></tr>'+
+    r.history.map(e=>'<tr class="'+(e.annual_t!=null&&later.get(e.year)!=null&&e.annual_t!==later.get(e.year)?"warn":"")+'"><td>'+e.year+'</td><td>'+esc(e.annual_t)+'</td><td>'+esc(later.get(e.year))+'</td></tr>').join("")+'</table></details>'
+  }
+ }
+ if(r.projects)s+='<details><summary>LMOP project listings · '+r.projects.length+'</summary><small>September 2024 · Includes potential and shutdown entries. A listing can have several hosts.</small>'+r.projects.map(p=>'<div class="note"><b>'+esc(p.name||p.id)+'</b><br>'+esc(p.status)+' · '+esc(p.technology)+'<br>Rated MW '+esc(p.rated_mw)+' · Actual MW '+esc(p.actual_mw)+'<br><small>Project '+esc(p.id)+' · row '+p.row+'</small></div>').join("")+'</details>';
+ if(r.point){
+  const linked=new Set(r.links.map(l=>l.to));
+  const around=active.filter(p=>p.point&&states.includes(p.state)&&p!==r&&!linked.has(p.id))
+   .map(p=>[p,km(r.point,p.point)]).filter(([p,d])=>d<=10).sort((a,b)=>a[1]-b[1]);
+  nearby=[r,...r.links.map(l=>ids.get(l.to)),...around.map(([p])=>p)];
+  s+='<details><summary>Other records within 10 km · '+around.length+'</summary><small>All US records in this time view. Straight-line distance does not establish a link or a route.</small>'+around.map(([p,d])=>item(p,num(Math.round(d*1000))+" m")).join("")+'</details>'
+ }
+ s+='<div class="block"><h3>Source details</h3>'+facts({"Federal registry ID":r.frs||null,"GHGRP ID":r.reporter||null,...r.details})+'</div>';
+ const refs=new Set([r.doc]);
+ if(r.projects)refs.add("projects");
+ if(r.map_county)refs.add("counties");
+ for(const e of r.history||[r]){
+  if(!e.citations)continue;
+  const dim=e.details["Dimension citation"];refs.add(dim[0]);
+  const citations=[...e.citations,...(e.annual_citations||[])];
+  for(const [doc] of citations)refs.add(doc);
+  s+='<details><summary>'+e.year+' · filing and annual rows</summary><code>'+esc([dim,...citations].map(c=>c.join(" / ")).join(", "))+'</code></details>'
+ }
+ for(const e of r.disposal_ry2023||[])for(const [doc] of e.citations)refs.add(doc);
+ s+='<details><summary>Evidence · '+esc(r.doc)+' / '+r.row+'</summary>'+[...refs].map(k=>'<h3>'+esc(k)+'</h3>'+facts(db.sources[k])).join("")+'</details></div>';
+ side.innerHTML=s;side.scrollTop=0;
+ $("back").onclick=()=>{list();refit()};
+ if($("sensitivity")){
+  const scenario=()=>{
+   const pct=Number($("sensitivity").value),design=Number(r.details["Design capacity (t)"]),used=Number(r.details["Cumulative through 2023 (t)"]);
+   $("band").textContent=pct;
+   $("scenario").textContent="≈ "+num(Math.round(design*(1-pct/100)-used))+" to "+num(Math.round(design*(1+pct/100)-used))+" t"
+  };
+  $("sensitivity").oninput=scenario;scenario()
+ }
+ if(r.pos)frame([r.pos],"Selected record");
+ else refit()
+}
+side.onclick=e=>{const b=e.target.closest("[data-id]");if(b)detail(ids.get(b.dataset.id))};
+function filter(){
+ const q=norm($("q").value),state=$("state").value,kind=$("kind").value,source=$("source").value;
+ const county=$("county").value,numeric=/^(\d{7}|\d{12})$/.test(q);
+ const yr=$("year").value,op=$("operation").value;
+ rows=active.filter(r=>(state?r.state===state:states.includes(r.state))&&(numeric?r.reporter===q||r.frs===q:!q||r.words.includes(q))&&(!kind||(kind==="landfill"?land(r):r.kinds.includes(kind)))&&(!source||r.source===source)&&(!flags||r.issues.length)&&(!op||(op==="gas"?r.gas==="Y":(r.open||"unknown")===op)));
+ mapped=new Set(rows.map(r=>r.map_county).filter(Boolean));
+ if(county)rows=rows.filter(r=>r.map_county===county);
+ $("gaps").classList.toggle("active",gaps);$("gaps").setAttribute("aria-pressed",gaps);
+ $("hover").hidden=true;
+ page=0;
+ const metrics=yr?[["Filings",rows.length],["Reported open",rows.filter(r=>r.open==="Y").length],["Reported closed",rows.filter(r=>r.open==="N").length],["Gas collection",rows.filter(r=>r.gas==="Y").length]]:[["Source records",rows.length],["Landfill records",rows.filter(land).length],["With points",rows.filter(r=>r.pos).length],["To review",rows.filter(r=>r.issues.length).length]];
+ $("metrics").innerHTML=metrics.map(([k,v])=>'<div class="metric"><strong>'+num(v)+'</strong><small>'+k+'</small></div>').join("");
+ $("flag").classList.toggle("active",flags);$("flag").setAttribute("aria-pressed",flags);
+ list();refit()
+}
+function setState(s,county=""){
+ $("state").value=s;
+ $("county").replaceChildren(new Option("All counties",""));
+ for(const c of counties)if(c.state===s)$("county").add(new Option(c.name+" · "+c.k,c.k));
+ $("county").hidden=$("county").length===1;$("county").value=county;
+ filter()
+}
+function chooseYear(){
+ const yr=Number($("year").value);
+ active=yr?events.filter(e=>e.year===yr):all;ids=new Map(active.map(r=>[r.id,r]));
+ palette=yr?["#176c52","#ad4829","#705687"]:colors;
+ if(yr)for(const r of active)r.group=r.open==="Y"?0:r.open==="N"?1:2;
+ showLegend(yr?["Reported open","Reported closed","Status unknown"]:legend);
+ $("operation").hidden=!yr;$("kind").hidden=!!yr;$("kind").value="";
+ if(!yr)$("operation").value="";
+ for(const opt of $("source").options)opt.disabled=!!yr&&!["","hh","tt"].includes(opt.value);
+ if($("source").selectedOptions[0].disabled)$("source").value="";
+}
+$("year").onchange=()=>{chooseYear();filter()};
+$("clear").onclick=()=>{flags=false;gaps=false;for(const id of ["kind","source","q","year"])$(id).value="";chooseYear();setState("")};
+$("gaps").onclick=()=>{gaps=!gaps;filter()};
+$("lower").onclick=()=>{setState("");frame(lower,"Lower 48")};
+$("flag").onclick=()=>{flags=!flags;filter()};
+for(const b of document.querySelectorAll("[data-go]"))b.onclick=()=>setState(b.dataset.go);
+$("state").onchange=()=>setState($("state").value);
+for(const id of ["county","kind","source","operation"])$(id).onchange=filter;
+let timer;$("q").oninput=()=>{clearTimeout(timer);timer=setTimeout(filter,120)};
+function coverage(only){
+ $("dialog-title").textContent=only?"Territory coverage":"Coverage by jurisdiction";
+ $("method").textContent="Full release • "+num(db.summary.us.records)+" US records across 56 jurisdictions. Each source keeps its own IDs. Categories overlap. Unlisted activities remain unknown. "+db.summary.excluded["??"]+" unassigned records and "+num(db.summary.all_records-db.summary.us.records-db.summary.excluded["??"])+" records in freely associated states are excluded. Select a jurisdiction to reset filters and explore.";
+ const c=db.summary.county_coverage;
+ $("method").textContent+=" Generalized Census map · "+num(c.with_records)+" of "+num(c.boundaries)+" counties have points, "+num(c.with_landfill_records)+" have landfill points. Gaps mean missing map evidence. No outlines for "+c.no_outline.join(", ")+".";
+ $("matrix").innerHTML='<table><tr><th>Area</th><th>Records</th><th>Landfills</th><th>Transfers</th><th>MRFs</th><th>Missing points</th><th>Flagged</th></tr>'+
+ Object.entries(db.summary.jurisdictions).filter(([k])=>!only||["GU","VI","AS","MP","PR"].includes(k)).map(([k,c])=>'<tr><td><button data-zone="'+k+'">'+k+'</button></td>'+[c.records,c.landfill_records,c.kinds.transfer||0,c.kinds.mrf||0,c.records-c.located,c.flagged].map(n=>'<td>'+num(n)+'</td>').join("")+'</tr>').join("")+'</table><p class="note">Knowledge cut '+esc(db.known_from)+'<br>Inventory SHA-256 <code>'+esc(db.pin)+'</code></p>';
+ if(!$("dialog").open)$("dialog").showModal();
+ $("dialog").scrollTop=0
+}
+$("jurisdictions").onclick=()=>coverage(false);
+$("review").onclick=()=>{
+ const data=db.landfill_review;
+ $("dialog-title").textContent="County landfill review";
+ $("method").textContent="Full inventory · "+num(data.without_matching_points)+" county outlines have no landfill point. "+num(data.gaps_with_name_leads)+" have a county name match. These are leads only. Transfers can cross county lines. Select a county to see its other mapped records or a name match to inspect the original listing.";
+ $("matrix").innerHTML='<div class="line tight"><button id="priority">Transfer records, no name lead</button><button id="named">Name leads</button><button id="every">All gaps</button></div><div id="gapRows"></div>';
+ function show(mode){
+  const subset=data.gaps.filter(c=>mode==="every"||(mode==="named"?c.reported_county_leads.length:c.transfer_records&&!c.reported_county_leads.length));
+  for(const id of ["priority","named","every"])$(id).classList.toggle("active",id===mode);
+  $("gapRows").innerHTML='<h3>'+num(subset.length)+' counties</h3><table><tr><th>County</th><th>State</th><th>Transfers</th><th>All mapped</th><th>Reported name only</th></tr>'+
+   subset.map(c=>'<tr><td><button data-area="'+esc(c.geoid)+'">'+esc(c.name)+'</button></td><td>'+esc(c.state)+'</td><td>'+num(c.transfer_records)+'</td><td>'+num(c.other_records)+'</td><td>'+
+    c.reported_county_leads.map(l=>'<button data-lead="'+esc(l.id)+'">'+esc(l.id)+'</button>').join(" ")+'</td></tr>').join("")+'</table>'
+ }
+ for(const id of ["priority","named","every"])$(id).onclick=()=>show(id);
+ show("priority")
+};
+$("matrix").onclick=e=>{
+ const {zone,area,lead}=e.target.dataset;
+ if(!zone&&!area&&!lead)return;
+ $("dialog").close();$("clear").click();
+ if(lead)detail(ids.get(lead));
+ else if(area)setState(db.counties[area].state,area);
+ else setState(zone)
+};
+$("coverage").onclick=()=>coverage(false);$("islands").onclick=()=>coverage(true);$("close").onclick=()=>$("dialog").close();
+function resize(){
+ W=canvas.clientWidth;H=canvas.clientHeight;
+ const dpr=Math.min(2,devicePixelRatio||1);canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+ if(current)draw();else refit()
+}
+new ResizeObserver(resize).observe($("plot"));resize();chooseYear();setState($("state").value);
+</script>
+</html>

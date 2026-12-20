@@ -6,6 +6,10 @@ data, and let agents operate the company in a gym. The runtime uses
 [franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and submitting waste materials to
 [FrankenSim](https://github.com/Dicklesworthstone/frankensim) are future milestones.
 
+The [offline US Waste Atlas](#explore-the-us-waste-atlas) maps six EPA datasets,
+shows landfill filings year by year and lists counties where the sources leave gaps.
+It runs from local archives with Python and a browser.
+
 > **M0 is in progress.** The [December reality check](planning/reviews/REALITY_CHECK_2026-12-18.md) covers the
 > executable examples, failed checks and missing evidence. The ticket trace is a fixture. The commercial season,
 > agent-readable TX/CA pilot and independently qualified milestone are still ahead.
@@ -621,6 +625,96 @@ Only committed snapshots contribute objects. A shared payload is copied once. Fa
 fetches retain their evidence and still refuse reads. Expired payloads stay expired even
 if the bytes were staged again. Keep the original WARCs for anything still awaiting import.
 For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual export time.
+
+### Explore the US Waste Atlas
+
+The [inventory reader](tools/decision_checks/us_assets.py) builds a private JSON
+index and a self-contained HTML map. It preserves a separate row for each program
+record. One site can have several rows, one row can describe multiple activities,
+and service listings can appear alongside physical facilities.
+
+The December 20 observation covers all 50 states, DC, American Samoa, Guam, the
+Northern Mariana Islands, Puerto Rico and the US Virgin Islands.
+
+| Source | US records | What the record represents |
+|---|---:|---|
+| [EPA disaster debris recovery](https://www.epa.gov/disaster-debris/disaster-debris-recovery-tool) | 20,316 | Landfills, transfers, recovery activities and services |
+| [Excess Food Opportunities Map](https://www.epa.gov/sustainable-management-food/excess-food-opportunities-map) | 7,002 | Digesters, composting and organics services |
+| [Landfill Methane Outreach Program](https://www.epa.gov/lmop/lmop-landfill-and-project-database) | 2,641 | September 2024 landfill listings, with 3,399 project relationships across multiple statuses |
+| [Recycling infrastructure](https://www.epa.gov/circulareconomy/recycling-infrastructure-and-market-opportunities-map) | 1,748 | Nine layers including 420 materials recovery records with a resolved state |
+| GHGRP Subpart HH | 1,335 | Municipal landfill reporters across 2010–2023 |
+| GHGRP Subpart TT | 193 | Industrial landfill reporters across 2011–2023 |
+
+Of 33,235 US records, 7,564 carry a landfill subtype and 5,225 include transfer
+activity. Seven debris records have a general landfill flag without a matching
+subtype. They remain flagged for review. The US totals exclude two records with
+unresolved state and six in freely associated states. The index retains all eight.
+
+#### Build from retained releases
+
+Start at the repository root with the original BD-000 T1 WARCs and CDX files for
+GHGRP, LMOP, RIMOM and EFOM. The first command that uses `--fetch` needs GNU Wget
+with WARC support and network access. It [captures](tools/week1_capture/debris.py)
+the [EPA facility layer](https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/EPA_Disaster_Debris_Recovery_Data/FeatureServer/0)
+and [2024 Census map outlines](https://www.census.gov/geographies/mapping-files/2024/geo/carto-boundary-file.html).
+It compares the server's edit times, count and full ID list on both sides of the
+ordered pages. A later capture may differ. Use a new directory for each one.
+
+```bash
+set -euo pipefail
+umask 077
+work=$(mktemp -d data/atlas.XXXXXXXX)
+python3 -I -B tools/week1_capture/debris.py --fetch "$work/release" | tee "$work/release.pin"
+tool=tools/decision_checks/us_assets.py
+index="$work/inventory.json"
+python3 -I -B "$tool" build --capture "$work/release" --pin "$(jq -er .pin "$work/release.pin")" \
+  --out "$index" | tee "$work/inventory.receipt"
+pin=$(jq -er .pin "$work/inventory.receipt")
+cut=$(jq -er .known_from "$work/inventory.receipt")
+common=(--index "$index" --pin "$pin" --as-of "$cut")
+python3 -I -B "$tool" atlas "${common[@]}" --out "$work/US-Waste-Atlas.html"
+python3 -I -B "$tool" summary "${common[@]}" --year 2023
+python3 -I -B "$tool" search "${common[@]}" --kind landfill --near 32.771292,-96.96002,10
+python3 -I -B "$tool" search "${common[@]}" --county 48113 --kind transfer
+python3 -I -B "$tool" show hh:1000090 "${common[@]}" --year 2010
+python3 -I -B "$tool" gaps "${common[@]}" --kind landfill --state ME
+python3 -I -B tests/e2e/bd-040/national.py --index "$index" --pin "$pin"
+```
+
+Keep the receipts with your backup. Everything after acquisition runs offline.
+Open `US-Waste-Atlas.html` in a browser. Keep the HTML, index, logs and source
+files local. The HTML embeds the data. This research tool is separate from the
+Rust CLI and confers no export rights.
+
+#### Read the evidence
+
+- Select **Full inventory** for the latest filing per reporter and the other
+  program releases. Search `1000090` for Grand Prairie. The map shows nearby
+  records within 10 km and direct candidate links. Only shared program keys,
+  registry keys or normalized street, city and state produce a candidate.
+  Distance alone never joins records. Dashed lines do not represent waste flows.
+- Choose a **GHGRP year** to use only the reporters, addresses, locations and
+  operating fields filed for that year. `--as-of` governs when the combined
+  release was available. `--year` selects filings within it. The map does not
+  reconstruct what an observer could have known in the filing year.
+- For HH, compare the original year's total with the 2023 submission. Repeated
+  method rows count once on agreement. Blank, missing and conflicting totals
+  remain unknown. Across 12,802 comparable annual observations, 4,939 differ,
+  including rounding changes. The sensitivity slider varies reported design
+  capacity against contiguous cumulative disposal in metric tons. It preserves
+  negative balances. It cannot establish remaining permitted space or useful life.
+- **County gaps** shades counties without matching points for the current
+  filters. **Coverage table → Landfill gaps** shows the full release, with
+  transfer listings and county-name leads for follow-up. Of 32,360 US records
+  with coordinates, 32,220 map to a single same-state county outline. These
+  generalized boundaries cover 3,222 counties and equivalents, including Puerto
+  Rico. The files omit AS, GU, MP and VI. Missing points and mismatches stay
+  visible in the inventory. No mapped record does not imply no facility.
+
+The inventory cannot certify a count of distinct physical assets, current
+control, permit status, accepted materials, utilization or actual hauling
+routes. The [identity check](#check-the-national-identity-match) still requires
+1,120 unique HH–LMOP links. The observed 1,119 remain below that threshold.
 
 ### Search a pinned federal index
 
