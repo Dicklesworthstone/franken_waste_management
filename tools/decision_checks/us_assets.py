@@ -417,7 +417,12 @@ def render(data, pin, *, released=False):
     template = Path(__file__).with_name("atlas.html").read_bytes()
     require(template.count(b"__INVENTORY__") == 1, "invalid map template")
     review = county_gaps(data["records"], data["counties"], "MA" if data.get("isolated") else None, "landfill")
-    raw = canonical(dict(data, pin=pin, landfill_review=review, released=released)).replace(b"<", b"\\u003c")
+    view = dict(data, pin=pin, landfill_review=review, released=released)
+    if data.get("scope") == "rcra":
+        methods = sorted({m for s in data["summary"]["receiving"].values() for m in s["methods"]})
+        receivers = [r for r in data["records"] if r["source"] == "rcra"]
+        view["changes"] = {k: rcra.compare(receivers, method=k or None) for k in ["", *methods]}
+    raw = canonical(view).replace(b"<", b"\\u003c")
     return template.replace(b"__INVENTORY__", raw)
 
 
@@ -434,6 +439,13 @@ def run(opts):
         private(opts.out, render(data, opts.pin))
         return dict(base, records=len(data["records"]), offline=True)
     rows = data["records"]
+    if opts.command == "compare":
+        if data.get("scope") != "rcra":
+            raise payload.Refusal(253, 5, "RCRA cycles missing", "Use the combined national inventory.")
+        trend = rcra.compare(rows, origin=opts.origin, method=opts.method, state=opts.state)
+        if not trend["observations"]:
+            raise payload.Refusal(253, 5, "no matching receipts in either cycle", "Broaden the receipt selection.")
+        return dict(base, **trend)
     if opts.command == "search" and opts.source:
         programs = data["summary"]["us"]["sources"]
         if opts.energy_year:
@@ -513,7 +525,7 @@ def main():
     builder.add_argument("--capture", type=Path, required=True)
     builder.add_argument("--pin", required=True, help="DDRT capture receipt SHA-256")
     builder.add_argument("--out", type=Path, required=True)
-    for command in ("atlas", "summary", "search", "show", "gaps", "extend"):
+    for command in ("atlas", "summary", "search", "show", "gaps", "extend", "compare"):
         p = commands.add_parser(command)
         p.add_argument("--index", type=Path, required=True)
         p.add_argument("--pin", required=True, help="inventory SHA-256")
@@ -525,6 +537,8 @@ def main():
             p.add_argument("--out", type=Path, required=True)
         elif command == "atlas":
             p.add_argument("--out", type=Path, required=True)
+        elif command == "compare":
+            p.add_argument("--state", type=str.upper, choices=sorted(src.STATES), help="BR receiver state")
         else:
             view = p.add_mutually_exclusive_group()
             view.add_argument("--year", type=int, choices=range(2010, 2024), help="only that year's HH and TT filings")
@@ -539,7 +553,7 @@ def main():
             p.add_argument("--kind", choices=sorted(set(src.RIMOM) | set(src.debris.KINDS.values()) | set(power.FUELS.values()) | rcra.KINDS |
                            {"state_landfill", "dumping_ground", "handling", "combustion", "recycling", "conversion"} |
                            {"landfill", "industrial_landfill", "digester", "organics_service", "gas_energy", "unclassified"}))
-        if command in ("show", "search"):
+        if command in ("show", "search", "compare"):
             p.add_argument("--origin", type=str.upper, help="BR shipper state code for --receipt-year")
             p.add_argument("--method", type=str.upper, help="BR management method for --receipt-year")
         if command == "search":

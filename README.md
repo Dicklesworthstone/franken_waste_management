@@ -6,11 +6,11 @@ data, and let agents operate the company in a gym. The runtime uses
 [franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and submitting waste materials to
 [FrankenSim](https://github.com/Dicklesworthstone/frankensim) are future milestones.
 
-The [offline US Waste Atlas](#explore-the-us-waste-atlas) maps six EPA datasets,
-shows landfill filings year by year and lists counties where the sources leave gaps.
-[Add EIA and Massachusetts records](#inspect-fuel-use-and-state-facility-records)
-to compare waste fuel consumption, inspect disposal polygons and trace reported
-recycling destinations. The maps run from local archives with Python and a browser.
+Open `data/atlas/current/index.html` for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
+Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
+The separate Massachusetts register adds disposal polygons and recycling reports.
+The [national twin guide](docs/us-waste-twin.md) explains the evidence, remaining
+gaps and how to build and verify the current edition.
 
 > **M0 is in progress.** The [December reality check](planning/reviews/REALITY_CHECK_2026-12-18.md) covers the
 > executable examples, failed checks and missing evidence. The ticket trace is a fixture. The commercial season,
@@ -630,10 +630,11 @@ For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual ex
 
 ### Explore the US Waste Atlas
 
-The [inventory reader](tools/decision_checks/us_assets.py) builds a private JSON
-index and a self-contained HTML map. It preserves a separate row for each program
-record. One site can have several rows, one row can describe multiple activities,
-and service listings can appear alongside physical facilities.
+Use **`data/atlas/current/index.html`** for both local views. In a fresh checkout,
+[build from the retained releases](docs/us-waste-twin.md#reproduce-the-edition) first.
+The [inventory reader](tools/decision_checks/us_assets.py) keeps a separate row
+for each program record. One site can have several rows, one row can describe
+multiple activities, and service listings can appear alongside physical facilities.
 
 The December 20 observation covers all 50 states, DC, American Samoa, Guam, the
 Northern Mariana Islands, Puerto Rico and the US Virgin Islands.
@@ -646,47 +647,38 @@ Northern Mariana Islands, Puerto Rico and the US Virgin Islands.
 | [Recycling infrastructure](https://www.epa.gov/circulareconomy/recycling-infrastructure-and-market-opportunities-map) | 1,748 | Nine layers including 420 materials recovery records with a resolved state |
 | GHGRP Subpart HH | 1,335 | Municipal landfill reporters across 2010–2023 |
 | GHGRP Subpart TT | 193 | Industrial landfill reporters across 2011–2023 |
+| [EIA-923 and EIA-860](https://www.eia.gov/electricity/data/eia923/) | 545 | Plant codes with selected fuel rows during 2023–2025 |
+| [EPA RCRAInfo](https://rcrapublic.epa.gov/rcra-hwip/data-access/csv-downloads) | 487 | Receiver IDs with included Form WR receipts in 2023 or 2025 |
 
-Of 33,235 US records, 7,564 carry a landfill subtype and 5,225 include transfer
-activity. Seven debris records have a general landfill flag without a matching
+Of **34,267 US records**, 7,595 carry a landfill subtype and 5,225 include debris
+transfer activity. Seven debris records have a general landfill flag without a matching
 subtype. They remain flagged for review. The US totals exclude two records with
 unresolved state and six in freely associated states. The index retains all eight.
 
 #### Build from retained releases
 
-Start at the repository root with the original BD-000 T1 WARCs and CDX files for
-GHGRP, LMOP, RIMOM and EFOM. The first command that uses `--fetch` needs GNU Wget
-with WARC support and network access. It [captures](tools/week1_capture/debris.py)
-the [EPA facility layer](https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/EPA_Disaster_Debris_Recovery_Data/FeatureServer/0)
-and [2024 Census map outlines](https://www.census.gov/geographies/mapping-files/2024/geo/carto-boundary-file.html).
-It compares the server's edit times, count and full ID list on both sides of the
-ordered pages. A later capture may differ. Use a new directory for each one.
+Follow the [capture, build and publication sequence](docs/us-waste-twin.md#reproduce-the-edition).
+It preserves the original archives and pins each reporting cycle. Keep the HTML,
+indexes, evidence logs and capture receipts local. The maps embed data. This
+Python research tool runs separately from the Rust CLI and confers no export rights.
+
+To verify an installed edition and query it offline, run this example in Bash
+from the repository root. Compare the returned release ID with your saved
+publication receipt, or pass it to `verify --expect`.
 
 ```bash
 set -euo pipefail
-umask 077
-work=$(mktemp -d data/atlas.XXXXXXXX)
-python3 -I -B tools/week1_capture/debris.py --fetch "$work/release" | tee "$work/release.pin"
 tool=tools/decision_checks/us_assets.py
-index="$work/inventory.json"
-python3 -I -B "$tool" build --capture "$work/release" --pin "$(jq -er .pin "$work/release.pin")" \
-  --out "$index" | tee "$work/inventory.receipt"
-pin=$(jq -er .pin "$work/inventory.receipt")
-cut=$(jq -er .known_from "$work/inventory.receipt")
-common=(--index "$index" --pin "$pin" --as-of "$cut")
-python3 -I -B "$tool" atlas "${common[@]}" --out "$work/US-Waste-Atlas.html"
-python3 -I -B "$tool" summary "${common[@]}" --year 2023
-python3 -I -B "$tool" search "${common[@]}" --kind landfill --near 32.771292,-96.96002,10
-python3 -I -B "$tool" search "${common[@]}" --county 48113 --kind transfer
-python3 -I -B "$tool" show hh:1000090 "${common[@]}" --year 2010
-python3 -I -B "$tool" gaps "${common[@]}" --kind landfill --state ME
-python3 -I -B tests/e2e/bd-040/national.py --index "$index" --pin "$pin"
+edition=$(python3 -I -B tools/decision_checks/atlas_release.py verify)
+echo "$edition" | jq .release
+us=(--index data/atlas/current/national.json --pin "$(echo "$edition" | jq -er .views.national.pin)"
+    --as-of "$(echo "$edition" | jq -er .views.national.known_from)")
+ma=(--index data/atlas/current/massachusetts.json --pin "$(echo "$edition" | jq -er .views.massachusetts.pin)"
+    --as-of "$(echo "$edition" | jq -er .views.massachusetts.known_from)")
+python3 -I -B "$tool" search "${us[@]}" --receipt-year 2025 --origin PA --state OK --method H132
+python3 -I -B "$tool" compare "${us[@]}" --method H132
+python3 -I -B "$tool" search "${ma[@]}" --kind landfill --status Active --waste-category MSW
 ```
-
-Keep the receipts with your backup. Everything after acquisition runs offline.
-Open `US-Waste-Atlas.html` in a browser. Keep the HTML, index, logs and source
-files local. The HTML embeds the data. This research tool is separate from the
-Rust CLI and confers no export rights.
 
 #### Read the evidence
 
@@ -707,8 +699,8 @@ Rust CLI and confers no export rights.
   negative balances. It cannot establish remaining permitted space or useful life.
 - **County gaps** shades counties without matching points for the current
   filters. **Coverage table → Landfill gaps** shows the full release, with
-  transfer listings and county-name leads for follow-up. Of 32,360 US records
-  with coordinates, 32,220 map to a single same-state county outline. These
+  transfer listings and county-name leads for follow-up. Of 33,387 US records
+  with coordinates, 33,241 map to a single same-state county outline. These
   generalized boundaries cover 3,222 counties and equivalents, including Puerto
   Rico. The files omit AS, GU, MP and VI. Missing points and mismatches stay
   visible in the inventory. No mapped record does not imply no facility.
@@ -718,41 +710,23 @@ control, permit status, accepted materials, utilization or actual hauling
 routes. The [identity check](#check-the-national-identity-match) still requires
 1,120 unique HH–LMOP links. The observed 1,119 remain below that threshold.
 
+#### Trace reported receipts
+
+Select **Landfill receipts**, then **From PA** and **OK**. The 58 Form WR rows
+total 66,576.9975 reported tons, including 119.579 wastewater tons. Select
+**Compare national cycles** to see changes across the country for the method.
+The comparison resets geographic filters and separates IDs present in both
+years from those reporting in one cycle only.
+
+[Management code H132](https://rcrainfo.epa.gov/rcrainfo-help/application/ded/NationallyDefinedValues/BiennialReportModule/NDV-BiennialReportManagementMethod.htm)
+identifies a landfill operation. S132 identifies storage and transfer for
+subsequent landfilling. The [receipt guide](docs/us-waste-twin.md#follow-a-receipt)
+shows how to recover the original rows. Gross receipts can count waste at
+successive facilities. Shipper codes alone cannot establish actual routes.
+
 #### Inspect fuel use and state facility records
 
-The December 20 release adds 545 plant codes to the national view, bringing it to
-33,780 US records. A separate Massachusetts map uses the same Census outlines.
-It keeps state records local and separate from the federal inventory.
-
-Run from the repository root after [building the base inventory](#build-from-retained-releases).
-Keep `work`, `tool`, `index` and `pin` from that example. Each `--fetch` needs
-the network and a fresh directory. The [capture tool](tools/week1_capture/operations.py)
-checks the exact workbook and GIS releases before interpreting them. A changed
-release needs a new review. For an offline rebuild reuse the capture directories
-and receipts, skip the two fetches and choose fresh output paths.
-
-```bash
-for scope in eia massdep; do
-  python3 -I -B tools/week1_capture/operations.py "$scope" --fetch "$work/$scope" | tee "$work/$scope.pin"
-  python3 -I -B "$tool" extend --source "$scope" --index "$index" --pin "$pin" \
-    --capture "$work/$scope" --receipt "$(jq -er .pin "$work/$scope.pin")" \
-    --as-of "$(jq -er .known_from "$work/$scope.pin")" --out "$work/$scope.json" | tee "$work/$scope.receipt"
-  python3 -I -B "$tool" atlas --index "$work/$scope.json" --pin "$(jq -er .pin "$work/$scope.receipt")" \
-    --as-of "$(jq -er .known_from "$work/$scope.receipt")" --out "$work/$scope.html"
-done
-uspin=$(jq -er .pin "$work/eia.receipt")
-mapin=$(jq -er .pin "$work/massdep.receipt")
-us=(--index "$work/eia.json" --pin "$uspin" --as-of "$(jq -er .known_from "$work/eia.receipt")")
-ma=(--index "$work/massdep.json" --pin "$mapin" --as-of "$(jq -er .known_from "$work/massdep.receipt")")
-python3 -I -B "$tool" summary "${us[@]}" | jq .power_trends.MSW
-python3 -I -B "$tool" show eia:50290 "${us[@]}" --energy-year 2025
-python3 -I -B "$tool" search "${ma[@]}" --kind landfill --status Active --waste-category MSW
-python3 -I -B "$tool" show ma:172356 "${ma[@]}"
-python3 -I -B tests/e2e/bd-140/operations.py --federal "$work/eia.json" --federal-pin "$uspin" \
-  --state "$work/massdep.json" --state-pin "$mapin"
-```
-
-In **eia.html**, choose **Energy** and a year. [EIA-923](https://www.eia.gov/electricity/data/eia923/)
+In **United States**, choose **Energy** and a year. [EIA-923](https://www.eia.gov/electricity/data/eia923/)
 supplies monthly fuel and net generation. [EIA-860](https://www.eia.gov/electricity/data/eia860/)
 locates a plant only when the same year and plant code match. The 1,546 plant-years
 contain 1,854 selected fuel rows. Another 47 state-level rows remain separate.
@@ -767,7 +741,7 @@ Three codes with no 2025 municipal fuel row accounted for the remaining 648,762
 tons in 2023. Select one to inspect its earlier filing. A missing row cannot
 establish a closure. Fuel consumption also differs from gate receipts.
 
-In **massdep.html**, select **Register totals** to inspect every county. The
+In **Massachusetts**, select **Register totals** to inspect every county. The
 [MassDEP master list and recycling reports](https://www.mass.gov/lists/massachusetts-landfills-transfer-stations-compost-sites-recycling-facilities)
 cover 1,410 August 2026 accounts and nine separate 2025 material recovery reports.
 The 666 landfill accounts include 16 marked active, split across eight municipal

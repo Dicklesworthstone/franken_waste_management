@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-20 | BD-001, BD-040b and BD-140 · [US waste twin](docs/us-waste-twin.md) | Compare 2,315,827 included EPA receipts across two cycles, distinguish transfers from landfilling, and trace subtotals to source records. Publish one verified local edition with separate national and Massachusetts views. |
 | Unreleased | 2026-12-20 | BD-001 and BD-140 · [Waste fuel and state operations](README.md#inspect-fuel-use-and-state-facility-records) | Compare 2023–2025 fuel use at 545 EIA plant codes. Keep reporting changes separate from operating changes. Inspect Massachusetts landfill classes, historical disposal polygons, status changes and unsplit recycling destinations in a separate local map. |
 | Unreleased | 2026-12-20 | BD-001, BD-040 and BD-040b · [US Waste Atlas](README.md#explore-the-us-waste-atlas) | Map 33,235 US records across six EPA datasets, replay 14 filing years, compare annual disposal reports and inspect county gaps. Preserve source identities, unresolved locations and competing links. |
 | Unreleased | 2026-12-20 | BD-002 · [Full GHGRP replay](tests/e2e/bd-002/refresh.py) | Verified two complete dates after two refused downloads. The native mirror retained 482 independently dated snapshots sharing 241 unchanged response bodies. Weekly cadence remains unverified. |

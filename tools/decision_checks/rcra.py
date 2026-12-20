@@ -181,6 +181,46 @@ def select(row, origin=None, method=None, kind=None):
                 receipt_rows=sum(g["rows"] for g in cells))
 
 
+def compare(rows, *, origin=None, method=None, state=None):
+    """Separate changes for continuing IDs from changes in who reported the selected activity."""
+    first, last = sorted(operations.BR_YEARS)
+    observations = []
+    for row in rows:
+        if "receipt_history" not in row:
+            continue
+        years = {}
+        for event in row["receipt_history"]:
+            if state and event["state"] != state:
+                continue
+            hit = select(event, origin, method)
+            if hit:
+                years[event["year"]] = event, Decimal(hit["received_tons"])
+        if not years:
+            continue
+        earlier, a = years.get(first, (None, None))
+        later, b = years.get(last, (None, None))
+        same = earlier is not None and later is not None
+        def value(q):
+            return format(q, "f") if q is not None else None
+        observations.append(dict(id=row["id"], earlier=value(a), later=value(b),
+                                 change=value(b - a) if same else None,
+                                 address_changed=any(earlier[k] != later[k] for k in ("address", "city", "state"))
+                                 if same else None))
+    earlier = [Decimal(e["earlier"]) for e in observations if e["earlier"] is not None]
+    later = [Decimal(e["later"]) for e in observations if e["later"] is not None]
+    changes = [Decimal(e["change"]) for e in observations if e["change"] is not None]
+    lost = [Decimal(e["earlier"]) for e in observations if e["later"] is None]
+    added = [Decimal(e["later"]) for e in observations if e["earlier"] is None]
+    delta = sum(later) - sum(earlier)
+    require(delta == sum(changes) + sum(added) - sum(lost), "WR change did not reconcile")
+    return dict(first=first, last=last, method=method, origin=origin, state=state, unit="reported_tons",
+                earlier=total(earlier) if earlier else None, later=total(later) if later else None,
+                change=format(delta, "f") if earlier and later else None,
+                matched=len(changes), matched_change=total(changes) if changes else None,
+                first_only=len(lost), first_only_tons=total(lost), last_only=len(added), last_only_tons=total(added),
+                observations=observations)
+
+
 def trace(row, page, origin, method):
     """Return the actual WR records behind one subtotal, without free text or shipment inference."""
     expected = next((g for g in row["receipts"] if g["origin"] == origin and g["method"] == method), None)

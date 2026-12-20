@@ -1,0 +1,199 @@
+"""Publish a matched pair of private offline atlases or verify the current edition."""
+import argparse
+from collections import Counter
+from datetime import datetime
+import fcntl
+import hashlib
+from hmac import compare_digest
+import os
+from pathlib import Path
+import re
+import sys
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import us_assets as assets
+from us_assets import canonical, payload, require
+
+FORMAT = "fwaste-atlas-release-v1"
+VIEWS = {"national": "rcra", "massachusetts": "massdep"}
+SOURCES = {"national": {"hh", "tt", "ddrt", "efom", "lmop", "rimom", "eia", "rcra"},
+           "massachusetts": {"ma", "magis", "mrf"}}
+HEX = r"[a-f0-9]{64}"
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def describe(name, data, pin):
+    isolated = name == "massachusetts"
+    stats = data["summary"]["us"]
+    domestic = [r for r in data["records"] if r["state"] in assets.src.STATES]
+    require(data.get("scope") == VIEWS[name] and data["isolated"] is isolated
+            and {r["source"] for r in data["records"]} == SOURCES[name]
+            and Counter(r["source"] for r in domestic) == stats["sources"]
+            and sum(bool(r["point"]) for r in domestic) == stats["located"]
+            and len(domestic) == stats["records"] and len({r["id"] for r in data["records"]}) == len(data["records"])
+            and re.fullmatch(HEX, data["base_pin"]) and re.fullmatch(HEX, data["capture_pin"])
+            and all(s["captured_at"] <= data["known_from"] for s in data["sources"].values())
+            and all(assets.citations(r) <= data["sources"].keys() for r in data["records"]),
+            "incomplete or mixed atlas view")
+    if isolated:
+        require(all(r["state"] == "MA" for r in data["records"]) and set(data["sources"]) == {
+            "states", "counties", "ma-master", "ma-shapes", "ma-mrf"}, "state sources not isolated")
+    else:
+        require(set(data["summary"]["receiving"]) == set(map(str, assets.operations.BR_YEARS))
+                and set(data["summary"]["power"]) == set(map(str, assets.operations.YEARS))
+                and not any(k.startswith("ma-") for k in data["sources"]), "missing or mixed national sources")
+    return dict(pin=pin, known_from=data["known_from"], records=stats["records"], located=stats["located"],
+                capture_pin=data["capture_pin"], sources=stats["sources"])
+
+
+def landing(views):
+    national, state = views["national"], views["massachusetts"]
+    return f"""<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Waste asset atlas · FrankenWaste</title>
+<style>
+*{{box-sizing:border-box}}body{{margin:auto;padding:6vh 5vw;max-width:1120px;background:#f6f6f0;color:#133d38;font:16px/1.55 system-ui}}
+header,footer{{font-size:13px;border-bottom:1px solid #bfd1c9;padding:14px 0}}header{{font-weight:650;letter-spacing:.06em}}
+h1,h2{{font:normal clamp(38px,6vw,70px)/1.08 Georgia,serif;margin:36px 0 12px}}h2{{font-size:32px;margin:12px 0}}
+section{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin:34px 0}}
+a{{display:flex;flex-direction:column;border-radius:12px;padding:26px;background:#12473e;color:white;text-decoration:none}}
+a:last-child{{background:#e0eae4;color:#133d38}}a:hover,a:focus{{outline:3px solid #b57d29;outline-offset:3px}}
+a p{{flex:1}}small{{opacity:.85}}code{{font-size:12px;overflow-wrap:anywhere}}footer{{border-top:1px solid #bfd1c9;border-bottom:0}}
+</style>
+<header>FRANKENWASTE &nbsp; / &nbsp; OFFLINE RESEARCH &nbsp; / &nbsp; <span id="edition">SNAPSHOT</span></header>
+<script>if(location.pathname.endsWith("/current/index.html"))document.getElementById("edition").textContent="CURRENT"</script>
+<h1>Waste asset atlas</h1>
+<p>Inspect a filing, follow a receipt back to the source, or review gaps in the map.</p>
+<section><a href="national.html"><small>50 states · DC · 5 territories</small><h2>United States ↗</h2>
+<b>{national['records']:,} program records</b><p>Landfills, recycling, organics, power plants and hazardous waste receivers.
+Use Landfill receipts for reported H132 quantities.</p>
+<code>{national['known_from']} · {national['pin'][:12]}</code></a>
+<a href="massachusetts.html"><small>Separate state register</small><h2>Massachusetts ↗</h2>
+<b>{state['records']:,} local records</b><p>Inspect master accounts, historical disposal areas and recycling reports.
+The state view stays separate from the national totals.</p>
+<code>{state['known_from']} · {state['pin'][:12]}</code></a></section>
+<footer>Each view shows its capture cutoff and index digest prefix. Bookmark data/atlas/current/index.html.
+Site records can overlap. Coverage is incomplete. Keep the files local.</footer></html>""".encode()
+
+
+def package(inputs, cut):
+    files, views = {}, {}
+    base = None
+    for name in VIEWS:
+        path, pin = inputs[name]
+        data = assets.load(path, pin, cut)
+        views[name] = describe(name, data, pin)
+        if base is None:
+            base = data["base_pin"]
+        require(data["base_pin"] == base, "different base inventories")
+        files[name + ".json"] = canonical(data)
+        require(compare_digest(digest(files[name + ".json"]), pin), "noncanonical inventory bytes")
+        files[name + ".html"] = assets.render(data, pin, released=True)
+    files["index.html"] = landing(views)
+    manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,
+                    template=digest(Path(__file__).with_name("atlas.html").read_bytes()),
+                    files={k: digest(v) for k, v in files.items()})
+    return files, canonical(manifest)
+
+
+def inspect(root, release):
+    folder = root / "releases" / release
+    require(re.fullmatch(HEX, release) and not folder.parent.is_symlink() and not folder.is_symlink()
+            and folder.is_dir(), "invalid release directory")
+    names = {"index.html"} | {name + ext for name in VIEWS for ext in (".json", ".html")}
+    require({p.name for p in folder.iterdir()} == names | {"manifest.json"}
+            and all(p.is_file() and not p.is_symlink() for p in folder.iterdir()), "incomplete or linked release")
+    raw = payload.verified(folder / "manifest.json", release, 16384)
+    m = assets.src.debris.decode_json(raw, "atlas manifest")
+    require(m["format"] == FORMAT and m["export_authorized"] is False and set(m["views"]) == VIEWS.keys()
+            and set(m["files"]) == names and canonical(m) == raw, "unexpected atlas manifest")
+    for name in names:
+        payload.verified(folder / name, m["files"][name], assets.LIMIT * 2)
+    for name, view in m["views"].items():
+        require(view["pin"] == m["files"][name + ".json"] and
+                datetime.strptime(view["known_from"], "%Y-%m-%dT%H:%M:%SZ").isoformat()+"Z" == view["known_from"],
+                "wrong index digest or date in manifest")
+    return m
+
+
+def current(root):
+    link = root / "current"
+    require(not root.is_symlink() and link.is_symlink(), "missing or unexpected current pointer")
+    path = os.readlink(link)
+    require(re.fullmatch("releases/" + HEX, path), "unexpected current pointer")
+    return path.split("/")[1]
+
+
+def verify(root, expected=None):
+    release = current(root)
+    if expected is not None and release != expected:
+        raise payload.Refusal(530, 8, "unexpected release", "Compare the release with the saved promotion receipt.")
+    m = inspect(root, release)
+    require(compare_digest(m["template"], digest(Path(__file__).with_name("atlas.html").read_bytes())),
+            "atlas template changed since publication")
+    require(current(root) == release, "edition changed during verification")
+    return dict(release=release, views=m["views"], entry=str(root / "current/index.html"), export_authorized=False)
+
+
+def publish(root, inputs, cut):
+    files, manifest = package(inputs, cut)
+    target = digest(manifest)
+    releases = root / "releases"
+    require(not root.is_symlink() and not releases.is_symlink(), "linked release store")
+    releases.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Serialize the comparison and switch. A failed preparation never moves current.
+    with (root / ".publish.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pointer = root / "current"
+        if pointer.is_symlink() or pointer.exists():
+            old = current(root)
+            previous = inspect(root, old)
+            if compare_digest(old, target):
+                return verify(root, target)
+            new = assets.src.debris.decode_json(manifest, "atlas manifest")
+            for name, before in previous["views"].items():
+                after = new["views"][name]
+                require(after["known_from"] > before["known_from"] or
+                        (after["known_from"] == before["known_from"] and after["pin"] == before["pin"]),
+                        "older or conflicting " + name + " inventory")
+        folder = releases / target
+        if not folder.exists():
+            stage = root / (".preparing-" + uuid.uuid4().hex)
+            stage.mkdir(mode=0o700)
+            for name, content in files.items():
+                assets.private(stage / name, content)
+            assets.private(stage / "manifest.json", manifest)
+            stage.rename(folder)
+        inspect(root, target)
+        pending = root / (".current-" + uuid.uuid4().hex)
+        pending.symlink_to(Path("releases") / target)
+        os.replace(pending, pointer)
+        return verify(root, target)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    build = sub.add_parser("publish")
+    check = sub.add_parser("verify")
+    for command in (build, check):
+        command.add_argument("--root", type=Path, default=Path("data/atlas"))
+    for name in VIEWS:
+        build.add_argument("--" + name, type=Path, required=True)
+        build.add_argument("--" + name + "-pin", required=True)
+    build.add_argument("--as-of", required=True)
+    check.add_argument("--expect", help="trusted release SHA-256 from the promotion receipt")
+    opts = parser.parse_args()
+    if opts.action == "verify":
+        return verify(opts.root, opts.expect)
+    inputs = {k: (getattr(opts, k), getattr(opts, k + "_pin")) for k in VIEWS}
+    return publish(opts.root, inputs, opts.as_of)
+
+
+if __name__ == "__main__":
+    sys.exit(payload.run(lambda: assets.src.debris.checked(main)))
