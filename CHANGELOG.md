@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-20 | BD-002 · [Repeat-vintage regression](tests/e2e/bd-002/run.sh) | Record measured steps for the bootstrap manifest and the synthetic revision test. Reject a successful Cargo exit that ran zero matching tests. |
 | Unreleased | 2026-12-20 | BD-040 · [Native identity replay](tests/e2e/gate-twin-02/native.py) | Reconcile every Grade A pair against the pinned program IDs. Test duplicate reporters, reversed input order and coincident candidates before applying the unchanged 1,120 target. |
 | Unreleased | 2026-12-20 | BD-001 · [Federal index inputs](README.md#search-a-pinned-federal-index) | Optionally require a native mirror read for every input page before writing a site index. Record the archive cutoff separately from the last page capture. |
 | Unreleased | 2026-12-20 | BD-001 and BD-200 · [Public mirror reconciliation](README.md#reconcile-a-native-mirror-with-the-public-capture) | Replay the nine public capture archives through the native mirror. Check identities, citations and repeat imports. Recover the count archive across planted outages and schema drift. Keep export blocked without release rights. |

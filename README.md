@@ -440,7 +440,9 @@ recovers the original count from the last complete backup. The faults and lease
 are test inputs. The count and its citation come from the retained WARC.
 
 The standard `tests/e2e/bd-001/run.sh` also runs the full local replay after
-the Rust tests when `FWASTE_BD001_WORK` names a new directory.
+the Rust tests when `FWASTE_BD001_WORK` names a new directory. The separate
+`tests/e2e/bd-002/run.sh` checks the bootstrap manifest and a synthetic revision
+test. It provides no evidence of a weekly collection.
 
 ### Read a cited page from an admitted mirror
 
