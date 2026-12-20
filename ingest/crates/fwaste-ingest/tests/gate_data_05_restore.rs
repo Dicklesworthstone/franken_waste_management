@@ -4,7 +4,7 @@
 //! validation refusal (FWASTE-REF-251, exit 3).
 
 use fwaste_core::time::{Date, TxTime};
-use fwaste_ingest::mirror::{ExportLease, MirrorStore, SnapshotInput};
+use fwaste_ingest::mirror::{CAS_KIND, ExportLease, MirrorStore, SnapshotInput};
 use fwaste_ingest::sentinel::{SubmissionProvenance, check_independent_validation};
 use fwaste_ingest::sources::{FetchStatus, KnownAtCut, LicenceTier};
 use std::collections::BTreeMap;
@@ -59,6 +59,192 @@ fn input(source: &str, known: &str, status: FetchStatus) -> SnapshotInput {
             Some("test quarantine reason".into())
         },
     }
+}
+
+#[test]
+fn backup_follows_committed_references_instead_of_copying_the_stage() {
+    let tmp = TempDir::new("partial-import");
+    let store = MirrorStore::open(&tmp.path().join("source")).unwrap();
+    let staged = store
+        .cas()
+        .put(CAS_KIND, b"staged, never published")
+        .unwrap();
+    let at = "2026-12-01T08:00:00Z";
+    for source in ["first", "second"] {
+        store
+            .put_snapshot(&input(source, at, FetchStatus::Admitted), b"shared")
+            .unwrap();
+    }
+    store
+        .put_snapshot(&input("failed", at, FetchStatus::FetchFailed), b"503")
+        .unwrap();
+    let backup = tmp.path().join("backup");
+    let now = TxTime::parse(at).unwrap();
+    let prefix = store.backup(&backup, None, now).unwrap();
+    let orphan = store.cas().object_path(&staged.digest);
+    assert!(
+        !backup
+            .join(orphan.strip_prefix(store.root()).unwrap())
+            .exists()
+    );
+    assert_eq!(fs::read(&orphan).unwrap(), b"staged, never published");
+    let manifest = fs::read_to_string(backup.join("MANIFEST.sha256")).unwrap();
+    assert_eq!(manifest.matches("  cas/objects/").count(), 2);
+    let target = tmp.path().join("restored");
+    let (restored, report) = MirrorStore::restore_drill(&backup, &target, Some(&prefix)).unwrap();
+    assert_eq!(report.payloads_verified, 3);
+    let cut = KnownAtCut::parse(at).unwrap();
+    assert_eq!(restored.read_latest_at("second", cut).unwrap().1, b"shared");
+    assert_eq!(
+        restored.quarantine_tasks_at(cut).unwrap(),
+        store.quarantine_tasks_at(cut).unwrap()
+    );
+    assert!(store.backup(&backup, None, now).is_err());
+    assert!(MirrorStore::restore_drill(&backup, &target, Some(&prefix)).is_err());
+    assert_eq!(restored.read_latest_at("first", cut).unwrap().1, b"shared");
+}
+
+#[test]
+fn backup_refuses_damaged_objects_and_divergent_logs_before_sealing() {
+    let tmp = TempDir::new("damaged");
+    let store = MirrorStore::open(&tmp.path().join("source")).unwrap();
+    let at = "2026-12-01T08:00:00Z";
+    let now = TxTime::parse(at).unwrap();
+    let file = store.cas().put(CAS_KIND, b"original").unwrap();
+    store
+        .put_snapshot(&input("epa.lmop", at, FetchStatus::Admitted), b"original")
+        .unwrap();
+    let reject = |name: &str| {
+        let dest = tmp.path().join(name);
+        let err = store.backup(&dest, None, now).unwrap_err();
+        assert_eq!(err.refusal().unwrap().code_str(), "FWASTE-REF-530");
+        assert!(!dest.join("MANIFEST.sha256").exists());
+    };
+    let object = store.cas().object_path(&file.digest);
+    fs::write(&object, b"modified").unwrap();
+    reject("corrupt");
+    let saved = tmp.path().join("aside");
+    fs::rename(&object, &saved).unwrap();
+    reject("missing");
+    fs::write(&object, b"original").unwrap();
+    fs::write(store.root().join("snapshots.jsonl"), b"").unwrap();
+    reject("truncated");
+}
+
+#[test]
+fn restore_requires_unique_manifest_coverage_and_the_expected_prefix_before_replay() {
+    let tmp = TempDir::new("inventory");
+    let store = MirrorStore::open(&tmp.path().join("source")).unwrap();
+    let at = "2026-12-01T08:00:00Z";
+    store
+        .put_snapshot(&input("offline", at, FetchStatus::FetchFailed), b"outage")
+        .unwrap();
+    let backup = tmp.path().join("backup");
+    let prefix = store
+        .backup(&backup, None, TxTime::parse(at).unwrap())
+        .unwrap();
+    let manifest = backup.join("MANIFEST.sha256");
+    let original = fs::read_to_string(&manifest).unwrap();
+    let target = tmp.path().join("target");
+    let reject = |expected: &str| {
+        let err = MirrorStore::restore_drill(&backup, &target, Some(expected)).unwrap_err();
+        assert_eq!(err.refusal().unwrap().code_str(), "FWASTE-REF-530");
+        assert!(!target.exists());
+    };
+    reject("sha256:wrong");
+    for line in original.lines() {
+        fs::write(&manifest, original.replace(&format!("{line}\n"), "")).unwrap();
+        reject(&prefix);
+        fs::write(&manifest, format!("{original}{line}\n")).unwrap();
+        reject(&prefix);
+    }
+    let quarantine = backup.join("quarantine.jsonl");
+    let aside = tmp.path().join("quarantine");
+    fs::rename(&quarantine, &aside).unwrap();
+    let task_entry = original
+        .lines()
+        .find(|s| s.ends_with("  quarantine.jsonl"))
+        .unwrap();
+    fs::write(&manifest, original.replace(&format!("{task_entry}\n"), "")).unwrap();
+    reject(&prefix);
+    fs::rename(&aside, &quarantine).unwrap();
+    fs::write(&manifest, original).unwrap();
+    let leases = backup.join("leases.jsonl");
+    fs::write(&leases, b"").unwrap();
+    reject(&prefix);
+    fs::rename(&leases, tmp.path().join("unlisted")).unwrap();
+    let (restored, _) = MirrorStore::restore_drill(&backup, &target, Some(&prefix)).unwrap();
+    assert_eq!(restored.prefix_digest().unwrap(), prefix);
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_refuses_a_linked_object_directory_even_with_matching_bytes() {
+    let tmp = TempDir::new("linked");
+    let store = MirrorStore::open(&tmp.path().join("source")).unwrap();
+    let at = "2026-12-01T08:00:00Z";
+    store
+        .put_snapshot(&input("epa.lmop", at, FetchStatus::Admitted), b"original")
+        .unwrap();
+    let backup = tmp.path().join("backup");
+    let prefix = store
+        .backup(&backup, None, TxTime::parse(at).unwrap())
+        .unwrap();
+    let objects = backup.join("cas/objects");
+    let outside = tmp.path().join("elsewhere");
+    fs::rename(&objects, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &objects).unwrap();
+    let target = tmp.path().join("target");
+    let err = MirrorStore::restore_drill(&backup, &target, Some(&prefix)).unwrap_err();
+    assert_eq!(err.refusal().unwrap().code_str(), "FWASTE-REF-530");
+    assert!(!target.exists());
+}
+
+#[test]
+fn saved_manifest_detects_substitution_between_equal_prefixes() {
+    let tmp = TempDir::new("lease-history");
+    let store = MirrorStore::open(&tmp.path().join("source")).unwrap();
+    let at = "2026-12-01T08:00:00Z";
+    let now = TxTime::parse(at).unwrap();
+    store
+        .put_snapshot(&input("epa.lmop", at, FetchStatus::Admitted), b"original")
+        .unwrap();
+    let old = tmp.path().join("old");
+    let first = store.backup_with_receipt(&old, None, now).unwrap();
+    let lease = ExportLease::new("export", "tenant:beta", now, "operator");
+    store.register_export_lease(&lease).unwrap();
+    let new = tmp.path().join("new");
+    let latest = store.backup_with_receipt(&new, None, now).unwrap();
+    assert_eq!(first.prefix_digest, latest.prefix_digest);
+    assert_ne!(first.manifest_digest, latest.manifest_digest);
+    let target = tmp.path().join("target");
+    let restore = |dir: &Path| {
+        MirrorStore::restore_drill_with_manifest(
+            dir,
+            &target,
+            Some(&latest.prefix_digest),
+            Some(&latest.manifest_digest),
+        )
+    };
+    let err = restore(&old).unwrap_err();
+    assert_eq!(err.refusal().unwrap().code_str(), "FWASTE-REF-530");
+    assert!(!target.exists());
+    let (restored, _) = restore(&new).unwrap();
+    assert_eq!(
+        restored
+            .verify_export_lease("export", TxTime::from_unix_seconds(now.unix_seconds() - 1))
+            .unwrap(),
+        lease
+    );
+    assert_eq!(
+        restored
+            .verify_export_lease("export", now)
+            .unwrap_err()
+            .refusal()
+            .unwrap()
+            .code_str(),
+        "FWASTE-REF-511"
+    );
 }
 
 #[test]
@@ -195,9 +381,16 @@ fn gate_data_05_authorized_payload_expiry_is_explicit_expired_never_cache_hit() 
     assert_eq!(r.exit().code(), 5);
 
     // Backup & restore drill after expiry MUST preserve Expired state and match committed prefix!
+    // Even if a later staging run places those bytes back in the CAS.
+    let restaged = store
+        .cas()
+        .put(CAS_KIND, b"ticket_id,tons\nT1,22.4\n")
+        .unwrap();
+    assert_eq!(restaged.digest.to_string(), s1.cas_digest);
     let prefix = store
         .backup(&backup_dir, None, TxTime::from_unix_seconds(0))
         .unwrap();
+    assert!(!backup_dir.join("cas/objects").exists());
     let (restored, report) =
         MirrorStore::restore_drill(&backup_dir, &restored_dir, Some(&prefix)).unwrap();
     assert!(report.prefix_matches);

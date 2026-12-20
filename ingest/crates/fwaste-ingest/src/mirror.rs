@@ -146,6 +146,14 @@ impl ExportLease {
     }
 }
 
+/// Keep both digests separately from the backup. The prefix covers snapshots
+/// and expiries, while the manifest also binds lease history and task details.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupReceipt {
+    pub prefix_digest: String,
+    pub manifest_digest: String,
+}
+
 /// Summary returned by a restore drill (GATE-DATA-05).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestoreDrillReport {
@@ -238,8 +246,15 @@ fn read_jsonl<T: for<'de> Deserialize<'de>>(path: &Path) -> IngestResult<Vec<T>>
         return Ok(Vec::new());
     }
     let f = File::open(path).map_err(|e| io_err(path, e))?;
+    decode_jsonl(path, BufReader::new(f))
+}
+
+fn decode_jsonl<T: for<'de> Deserialize<'de>>(
+    path: &Path,
+    input: impl BufRead,
+) -> IngestResult<Vec<T>> {
     let mut out = Vec::new();
-    for (idx, line) in BufReader::new(f).lines().enumerate() {
+    for (idx, line) in input.lines().enumerate() {
         let line = line.map_err(|e| io_err(path, e))?;
         if line.trim().is_empty() {
             continue;
@@ -384,8 +399,9 @@ impl MirrorStore {
         // A new id must not recreate bytes expired under a different id.
         self.check_retention(&snap)?;
         // Failed fetches also retain evidence. Verify it without serving it as data.
-        let verify = require_staged || prior.is_some() || self.object_present(&cas_ref)?;
-        if verify && self.verified_payload(&snap)? != payload {
+        let verify =
+            require_staged || prior.is_some() || Self::object_present(&self.root, &cas_ref)?;
+        if verify && Self::verified_payload(&self.root, &snap)? != payload {
             return Err(IngestRefusal::new(
                 codes::REF_CAS_MISMATCH,
                 format!("snapshot {} differs from the captured payload", snap.id),
@@ -828,7 +844,7 @@ impl MirrorStore {
             return Err(refusal.into());
         }
         self.check_retention(snap)?;
-        self.verified_payload(snap)
+        Self::verified_payload(&self.root, snap)
     }
 
     fn check_retention(&self, snap: &SourceSnapshot) -> IngestResult<()> {
@@ -847,8 +863,8 @@ impl MirrorStore {
 
     // Match the offline stage's file checks before following a path or reading
     // an unexpectedly large object into memory.
-    fn object_present(&self, reference: &CasRef) -> IngestResult<bool> {
-        let path = self.cas.object_path(&reference.digest);
+    fn object_present(root: &Path, reference: &CasRef) -> IngestResult<bool> {
+        let path = Cas::at(root).object_path(&reference.digest);
         let invalid = || {
             IngestRefusal::new(
                 codes::REF_CAS_MISMATCH,
@@ -858,7 +874,7 @@ impl MirrorStore {
                 ),
             )
         };
-        let mut parent = self.root.clone();
+        let mut parent = root.to_path_buf();
         for component in ["cas", "objects", &reference.digest.hex()[..2]] {
             parent.push(component);
             match parent.symlink_metadata() {
@@ -882,7 +898,7 @@ impl MirrorStore {
         Ok(true)
     }
 
-    fn verified_payload(&self, snap: &SourceSnapshot) -> IngestResult<Vec<u8>> {
+    fn verified_payload(root: &Path, snap: &SourceSnapshot) -> IngestResult<Vec<u8>> {
         let digest = Digest::parse(&snap.cas_digest)
             .map_err(|e| IngestError::Io(format!("bad cas_digest {:?}: {e}", snap.cas_digest)))?;
         let cas_ref = CasRef {
@@ -890,7 +906,7 @@ impl MirrorStore {
             kind: CAS_KIND.to_string(),
             len: snap.byte_len,
         };
-        if !self.object_present(&cas_ref)? {
+        if !Self::object_present(root, &cas_ref)? {
             return Err(IngestRefusal::new(
                 codes::REF_CAS_MISMATCH,
                 format!(
@@ -900,8 +916,7 @@ impl MirrorStore {
             )
             .into());
         }
-        let bytes = self
-            .cas
+        let bytes = Cas::at(root)
             .get(&cas_ref, &Retention::default())
             .map_err(IngestError::from_ledger)?;
         let actual_sha = raw_sha256_hex(&bytes);
@@ -1129,16 +1144,20 @@ impl MirrorStore {
         let cut = KnownAtCut::from_unix_seconds(i64::MAX);
         let snaps = self.all_snapshots_at(cut)?;
         let expiries = self.all_expiries()?;
+        Self::prefix_of(&snaps, &expiries)
+    }
+
+    fn prefix_of(snaps: &[SourceSnapshot], expiries: &[PayloadExpiry]) -> IngestResult<String> {
         let mut h = Sha256::new();
         h.update(b"fwaste\0mirror_prefix\0v1\0");
-        for s in &snaps {
+        for s in snaps {
             let bytes = to_canonical_bytes(s)
                 .map_err(|e| IngestError::Io(format!("canonical snapshot: {e}")))?;
             h.update(&bytes);
             h.update(*b"\n");
         }
         h.update(b"--expiries--\n");
-        for e in &expiries {
+        for e in expiries {
             let bytes = to_canonical_bytes(e)
                 .map_err(|err| IngestError::Io(format!("canonical expiry: {err}")))?;
             h.update(&bytes);
@@ -1156,40 +1175,51 @@ impl MirrorStore {
         lease: Option<&ExportLease>,
         now: TxTime,
     ) -> IngestResult<String> {
+        Ok(self.backup_with_receipt(dest, lease, now)?.prefix_digest)
+    }
+
+    /// Write the backup and return commitments to both the index and the exact files.
+    pub fn backup_with_receipt(
+        &self,
+        dest: &Path,
+        lease: Option<&ExportLease>,
+        now: TxTime,
+    ) -> IngestResult<BackupReceipt> {
         if let Some(l) = lease {
             l.check_valid_at(now)?;
         }
-        fs::create_dir_all(dest).map_err(|e| io_err(dest, e))?;
+        // The CAS may already contain the rest of a staged archive, or bytes
+        // from a failed import. Only committed rows authorize a backup copy.
+        let logs = backup_logs(&self.root, None)?;
+        let records = BackupRecords::decode(&logs)?;
+        let prefix = Self::prefix_of(&records.snapshots, &records.expiries)?;
+        let cut = KnownAtCut::from_unix_seconds(i64::MAX);
+        if prefix != self.prefix_digest()? || records.tasks != self.quarantine_tasks_at(cut)? {
+            return Err(backup_mismatch("mirror logs differ from committed rows"));
+        }
+        let objects = records.live_objects()?;
+        fresh_directory(dest)?;
 
         let mut manifest_lines: Vec<String> = Vec::new();
 
-        // Copy append-only logs.
-        for name in [SNAPSHOTS_LOG, EXPIRIES_LOG, QUARANTINE_LOG, LEASES_LOG] {
-            let src = self.root.join(name);
-            if src.is_file() {
-                let dst = dest.join(name);
-                let bytes = fs::read(&src).map_err(|e| io_err(&src, e))?;
-                fs::write(&dst, &bytes).map_err(|e| io_err(&dst, e))?;
-                manifest_lines.push(format!("{}  {name}", raw_sha256_hex(&bytes)));
-            }
+        for (name, bytes) in &logs {
+            write_new(&dest.join(name), bytes)?;
+            manifest_lines.push(format!("{}  {name}", raw_sha256_hex(bytes)));
         }
 
-        // Copy all non-expired CAS objects (explicitly skipping any digest recorded in payload_expiries).
-        let objects = self.cas.list().map_err(IngestError::from_ledger)?;
-        for d in objects {
-            if self.expiry_for(&d.to_string())?.is_some() {
-                continue;
-            }
-            let h = d.hex();
-            let rel = format!("cas/objects/{}/{}", &h[..2], &h[2..]);
-            let src = self.root.join(&rel);
+        for (rel, snap) in objects {
+            // A failed fetch is still committed evidence, never a successful data read.
+            self.check_retention(snap)?;
+            let bytes = Self::verified_payload(&self.root, snap)?;
             let dst = dest.join(&rel);
             if let Some(parent) = dst.parent() {
                 fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
             }
-            let bytes = fs::read(&src).map_err(|e| io_err(&src, e))?;
-            fs::write(&dst, &bytes).map_err(|e| io_err(&dst, e))?;
-            manifest_lines.push(format!("{}  {rel}", raw_sha256_hex(&bytes)));
+            write_new(&dst, &bytes)?;
+            manifest_lines.push(format!("{}  {rel}", snap.payload_sha256));
+        }
+        if prefix != self.prefix_digest()? || logs != backup_logs(&self.root, None)? {
+            return Err(backup_mismatch("mirror changed while copying the backup"));
         }
 
         manifest_lines.sort();
@@ -1199,9 +1229,11 @@ impl MirrorStore {
         } else {
             format!("{}\n", manifest_lines.join("\n"))
         };
-        fs::write(&manifest_path, manifest_text.as_bytes())
-            .map_err(|e| io_err(&manifest_path, e))?;
-        self.prefix_digest()
+        write_new(&manifest_path, manifest_text.as_bytes())?;
+        Ok(BackupReceipt {
+            prefix_digest: prefix,
+            manifest_digest: format!("sha256:{}", raw_sha256_hex(manifest_text.as_bytes())),
+        })
     }
 
     /// Rebuild a brand-new mirror store at `target` strictly from `backup_dir` (never reading the original
@@ -1213,96 +1245,57 @@ impl MirrorStore {
         target_dir: &Path,
         expected_prefix: Option<&str>,
     ) -> IngestResult<(MirrorStore, RestoreDrillReport)> {
-        // 1. Verify MANIFEST.sha256 in backup_dir.
-        let manifest_path = backup_dir.join("MANIFEST.sha256");
-        let manifest_str = fs::read_to_string(&manifest_path)
-            .map_err(|e| IngestError::Missing(format!("{}: {e}", manifest_path.display())))?;
-        for (idx, line) in manifest_str.lines().enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let Some((want_hex, rel)) = line.split_once("  ") else {
-                return Err(IngestRefusal::new(
-                    codes::REF_CAS_MISMATCH,
-                    format!("malformed MANIFEST.sha256 line {}", idx + 1),
-                )
-                .into());
-            };
-            let rel_path = validate_manifest_rel_path(rel)?;
-            let file_path = backup_dir.join(rel_path);
-            let meta = fs::symlink_metadata(&file_path).map_err(|_| {
-                IngestRefusal::new(
-                    codes::REF_CAS_MISMATCH,
-                    format!("backup file missing from manifest: {rel}"),
-                )
-            })?;
-            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-                return Err(IngestRefusal::new(
-                    codes::REF_CAS_MISMATCH,
-                    format!("backup manifest entry {rel:?} must be a regular file, not a symlink or directory"),
-                )
-                .into());
-            }
-            let bytes = fs::read(&file_path).map_err(|_| {
-                IngestRefusal::new(
-                    codes::REF_CAS_MISMATCH,
-                    format!("backup file unreadable from manifest: {rel}"),
-                )
-            })?;
-            let got_hex = raw_sha256_hex(&bytes);
-            if got_hex != want_hex {
-                return Err(IngestRefusal::new(
-                    codes::REF_CAS_MISMATCH,
-                    format!(
-                        "backup file {rel} digest mismatch: expected {want_hex}, got {got_hex}"
-                    ),
-                )
-                .into());
-            }
+        Self::restore_drill_with_manifest(backup_dir, target_dir, expected_prefix, None)
+    }
+
+    /// Check the saved manifest digest against the same bytes used to verify the replay.
+    pub fn restore_drill_with_manifest(
+        backup_dir: &Path,
+        target_dir: &Path,
+        expected_prefix: Option<&str>,
+        expected_manifest: Option<&str>,
+    ) -> IngestResult<(MirrorStore, RestoreDrillReport)> {
+        // Validate the input, including the caller's commitment, before opening a target.
+        let records = BackupRecords::verify(backup_dir, expected_manifest)?;
+        let backup_prefix = Self::prefix_of(&records.snapshots, &records.expiries)?;
+        if let Some(expected) = expected_prefix
+            && expected != backup_prefix
+        {
+            return Err(backup_mismatch(format!(
+                "backup prefix mismatch: expected {expected}, got {backup_prefix}"
+            )));
         }
 
-        // 2. Open fresh target MirrorStore (brand-new fsqlite mirror.db + CAS).
+        // Open a fresh target only after the complete preflight.
+        fresh_directory(target_dir)?;
         let restored = MirrorStore::open(target_dir)?;
 
-        // 3. Replay expiries first so expired payloads are known.
-        let expiries: Vec<PayloadExpiry> = read_jsonl(&backup_dir.join(EXPIRIES_LOG))?;
-        for exp in &expiries {
+        // Replay expiries first so expired payloads are known.
+        for exp in &records.expiries {
             restored.insert_expiry_row(exp)?;
             append_jsonl(&target_dir.join(EXPIRIES_LOG), exp)?;
         }
 
-        // 4. Replay snapshots and restore CAS payloads (skipping explicitly expired payloads).
-        let snapshots: Vec<SourceSnapshot> = read_jsonl(&backup_dir.join(SNAPSHOTS_LOG))?;
+        // Verify again at copy time, once per shared object. Counts are per snapshot.
+        let mut copied = BTreeSet::new();
         let mut payloads_verified = 0u64;
         let mut payloads_expired = 0u64;
-        for snap in &snapshots {
-            snap.validate()?;
+        for snap in &records.snapshots {
             if restored.expiry_for(&snap.cas_digest)?.is_some() {
                 payloads_expired += 1;
             } else {
-                let d = Digest::parse(&snap.cas_digest).map_err(|e| {
-                    IngestError::Io(format!("invalid cas_digest {}: {e}", snap.cas_digest))
-                })?;
-                let h = d.hex();
-                let src_obj = backup_dir.join("cas/objects").join(&h[..2]).join(&h[2..]);
-                let bytes = fs::read(&src_obj).map_err(|_| {
-                    IngestRefusal::new(
-                        codes::REF_CAS_MISMATCH,
-                        format!("backup missing non-expired CAS object {}", snap.cas_digest),
-                    )
-                })?;
-                let stored = restored
-                    .cas
-                    .put(CAS_KIND, &bytes)
-                    .map_err(IngestError::from_ledger)?;
-                if stored.digest.to_string() != snap.cas_digest
-                    || raw_sha256_hex(&bytes) != snap.payload_sha256
-                {
-                    return Err(IngestRefusal::new(
-                        codes::REF_CAS_MISMATCH,
-                        format!("restored CAS digest mismatch for snapshot {}", snap.id),
-                    )
-                    .into());
+                if copied.insert(&snap.cas_digest) {
+                    let bytes = Self::verified_payload(backup_dir, snap)?;
+                    let stored = restored
+                        .cas
+                        .put(CAS_KIND, &bytes)
+                        .map_err(IngestError::from_ledger)?;
+                    if stored.digest.to_string() != snap.cas_digest {
+                        return Err(backup_mismatch(format!(
+                            "restored CAS digest mismatch for {}",
+                            snap.id
+                        )));
+                    }
                 }
                 payloads_verified += 1;
             }
@@ -1310,21 +1303,16 @@ impl MirrorStore {
             append_jsonl(&target_dir.join(SNAPSHOTS_LOG), snap)?;
         }
 
-        // 5. Replay quarantine tasks and export retention leases.
-        let tasks: Vec<QuarantineTask> = read_jsonl(&backup_dir.join(QUARANTINE_LOG))?;
-        for task in &tasks {
+        // Replay quarantine tasks and export retention leases.
+        for task in &records.tasks {
             restored.insert_quarantine_row(task)?;
             append_jsonl(&target_dir.join(QUARANTINE_LOG), task)?;
         }
-        let leases: Vec<ExportLease> = read_jsonl(&backup_dir.join(LEASES_LOG))?;
-        for lease in &leases {
+        for lease in &records.leases {
             append_jsonl(&target_dir.join(LEASES_LOG), lease)?;
         }
 
         let restored_prefix = restored.prefix_digest()?;
-        let backup_prefix = expected_prefix
-            .map(str::to_string)
-            .unwrap_or_else(|| restored_prefix.clone());
         let prefix_matches = restored_prefix == backup_prefix;
 
         if !prefix_matches {
@@ -1340,43 +1328,261 @@ impl MirrorStore {
         let report = RestoreDrillReport {
             backup_prefix_digest: backup_prefix,
             restored_prefix_digest: restored_prefix,
-            snapshots_replayed: snapshots.len() as u64,
+            snapshots_replayed: records.snapshots.len() as u64,
             payloads_verified,
             payloads_expired,
-            quarantine_tasks_replayed: tasks.len() as u64,
+            quarantine_tasks_replayed: records.tasks.len() as u64,
             prefix_matches,
         };
         Ok((restored, report))
     }
 }
 
-fn validate_manifest_rel_path(rel: &str) -> IngestResult<&Path> {
-    use std::path::Component;
-    if rel.is_empty() {
-        return Err(IngestRefusal::new(
-            codes::REF_CAS_MISMATCH,
-            "empty relative path in MANIFEST.sha256",
-        )
-        .into());
+fn backup_mismatch(message: impl Into<String>) -> IngestError {
+    IngestRefusal::new(codes::REF_CAS_MISMATCH, message).into()
+}
+
+fn fresh_directory(path: &Path) -> IngestResult<()> {
+    fs::create_dir_all(path).map_err(|e| io_err(path, e))?;
+    if !path
+        .symlink_metadata()
+        .map_err(|e| io_err(path, e))?
+        .is_dir()
+        || fs::read_dir(path)
+            .map_err(|e| io_err(path, e))?
+            .next()
+            .is_some()
+    {
+        return Err(IngestError::Usage(
+            "choose a fresh empty directory for the backup or restore".into(),
+        ));
     }
-    let p = Path::new(rel);
-    if p.is_absolute() {
-        return Err(IngestRefusal::new(
-            codes::REF_CAS_MISMATCH,
-            format!("absolute path {rel:?} forbidden in MANIFEST.sha256"),
-        )
-        .into());
+    Ok(())
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> IngestResult<()> {
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    for comp in p.components() {
-        if !matches!(comp, Component::Normal(_)) {
-            return Err(IngestRefusal::new(
-                codes::REF_CAS_MISMATCH,
-                format!("unsafe path component in MANIFEST.sha256 entry {rel:?}"),
-            )
-            .into());
+    let mut file = options.open(path).map_err(|e| io_err(path, e))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| io_err(path, e))
+}
+
+fn object_name(snap: &SourceSnapshot) -> IngestResult<String> {
+    let digest = Digest::parse(&snap.cas_digest)
+        .map_err(|_| backup_mismatch(format!("invalid object address for {}", snap.id)))?;
+    let h = digest.hex();
+    Ok(format!("cas/objects/{}/{}", &h[..2], &h[2..]))
+}
+
+// Only fixed names at the backup root. Manifest strings are comparison keys,
+// never filesystem paths.
+fn read_member(root: &Path, name: &str) -> IngestResult<Vec<u8>> {
+    let invalid = || backup_mismatch(format!("missing, linked or invalid backup member {name}"));
+    if !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(invalid());
+    }
+    let path = root.join(name);
+    let meta = path.symlink_metadata().map_err(|_| invalid())?;
+    if !meta.is_file() {
+        return Err(invalid());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(invalid());
         }
     }
-    Ok(p)
+    fs::read(path).map_err(|_| invalid())
+}
+
+type BackupLogs = BTreeMap<&'static str, Vec<u8>>;
+
+fn backup_logs(
+    root: &Path,
+    mut manifest: Option<&mut BTreeMap<&str, &str>>,
+) -> IngestResult<BackupLogs> {
+    let mut logs = BTreeMap::new();
+    for name in [SNAPSHOTS_LOG, EXPIRIES_LOG, QUARANTINE_LOG, LEASES_LOG] {
+        match root.join(name).symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_err(&root.join(name), e)),
+            Ok(_) => {}
+        }
+        let bytes = read_member(root, name)?;
+        if let Some(entries) = &mut manifest
+            && entries.remove(name) != Some(raw_sha256_hex(&bytes).as_str())
+        {
+            return Err(backup_mismatch(format!("unlisted or changed log {name}")));
+        }
+        logs.insert(name, bytes);
+    }
+    Ok(logs)
+}
+
+struct BackupRecords {
+    snapshots: Vec<SourceSnapshot>,
+    expiries: Vec<PayloadExpiry>,
+    tasks: Vec<QuarantineTask>,
+    leases: Vec<ExportLease>,
+}
+
+impl BackupRecords {
+    // Decode the same bytes we verified. Expiry and task queries have a
+    // deterministic order independent of the order of their append logs.
+    fn decode(logs: &BackupLogs) -> IngestResult<Self> {
+        fn rows<T: for<'de> Deserialize<'de>>(
+            logs: &BackupLogs,
+            name: &str,
+        ) -> IngestResult<Vec<T>> {
+            decode_jsonl(
+                Path::new(name),
+                logs.get(name).map_or(&[][..], Vec::as_slice),
+            )
+            .map_err(|_| backup_mismatch(format!("malformed backup log {name}")))
+        }
+        let mut records = Self {
+            snapshots: rows(logs, SNAPSHOTS_LOG)?,
+            expiries: rows(logs, EXPIRIES_LOG)?,
+            tasks: rows(logs, QUARANTINE_LOG)?,
+            leases: rows(logs, LEASES_LOG)?,
+        };
+        records
+            .expiries
+            .sort_by(|a, b| a.cas_digest.cmp(&b.cas_digest));
+        records.tasks.sort_by(|a, b| {
+            a.opened_at_secs
+                .cmp(&b.opened_at_secs)
+                .then(a.task_id.cmp(&b.task_id))
+        });
+        for lease in &records.leases {
+            if !TxTime::parse(&lease.expires_at)
+                .is_ok_and(|t| t.unix_seconds() == lease.expires_at_secs)
+            {
+                return Err(backup_mismatch("inconsistent export lease expiry"));
+            }
+        }
+        Ok(records)
+    }
+
+    fn live_objects(&self) -> IngestResult<BTreeMap<String, &SourceSnapshot>> {
+        let mut expired = BTreeSet::new();
+        for e in &self.expiries {
+            if !expired.insert(&e.cas_digest)
+                || Digest::parse(&e.cas_digest).is_err()
+                || e.authority.trim().is_empty()
+                || e.reason.trim().is_empty()
+                || !TxTime::parse(&e.expired_at)
+                    .is_ok_and(|t| t.unix_seconds() == e.expired_at_secs)
+            {
+                return Err(backup_mismatch("invalid or repeated payload expiry"));
+            }
+        }
+        let mut objects = BTreeMap::new();
+        let mut snapshots = BTreeMap::new();
+        for snap in &self.snapshots {
+            snap.validate()
+                .map_err(|_| backup_mismatch("invalid snapshot in backup"))?;
+            if snap.id
+                != compute_snapshot_id(
+                    &snap.source,
+                    &snap.url,
+                    &snap.payload_sha256,
+                    &snap.valid_from,
+                    &snap.known_from,
+                    &snap.parser_version,
+                    snap.status,
+                )
+                || snapshots.insert(&snap.id, snap).is_some()
+            {
+                return Err(backup_mismatch("invalid or repeated snapshot id in backup"));
+            }
+            if !expired.contains(&snap.cas_digest)
+                && let Some(prior) = objects.insert(object_name(snap)?, snap)
+                && (prior.payload_sha256 != snap.payload_sha256 || prior.byte_len != snap.byte_len)
+            {
+                return Err(backup_mismatch(
+                    "inconsistent references to a shared object",
+                ));
+            }
+        }
+        // A missing quarantine log must not make failed fetches disappear
+        // from the operator's queue, even if the manifest also lost its entry.
+        snapshots.retain(|_, snap| snap.status != FetchStatus::Admitted);
+        for task in &self.tasks {
+            let Some(snap) = snapshots.remove(&task.snapshot_id) else {
+                return Err(backup_mismatch("unexpected or repeated quarantine task"));
+            };
+            if task.task_id != snap.id.replacen("snap:", "qtask:", 1)
+                || task.status != snap.status
+                || task.source != snap.source
+                || task.opened_at_secs != snap.known_from_secs
+                || task.opened_at != snap.known_from
+            {
+                return Err(backup_mismatch("quarantine task differs from its snapshot"));
+            }
+        }
+        if !snapshots.is_empty() {
+            return Err(backup_mismatch("missing quarantine task"));
+        }
+        Ok(objects)
+    }
+
+    fn verify(root: &Path, expected_manifest: Option<&str>) -> IngestResult<Self> {
+        let manifest_path = root.join("MANIFEST.sha256");
+        if let Err(e) = manifest_path.symlink_metadata()
+            && e.kind() == io::ErrorKind::NotFound
+        {
+            return Err(IngestError::Missing(format!(
+                "{}: {e}",
+                manifest_path.display()
+            )));
+        }
+        let manifest = read_member(root, "MANIFEST.sha256")?;
+        if let Some(expected) = expected_manifest
+            && expected != format!("sha256:{}", raw_sha256_hex(&manifest))
+        {
+            return Err(backup_mismatch(
+                "backup manifest differs from the saved digest",
+            ));
+        }
+        let text = std::str::from_utf8(&manifest)
+            .map_err(|_| backup_mismatch("invalid MANIFEST.sha256 encoding"))?;
+        let mut entries = BTreeMap::new();
+        for line in text.lines() {
+            let (hash, name) = line
+                .split_once("  ")
+                .ok_or_else(|| backup_mismatch("malformed MANIFEST.sha256 entry"))?;
+            if entries.insert(name, hash).is_some() {
+                return Err(backup_mismatch("repeated MANIFEST.sha256 entry"));
+            }
+        }
+        let logs = backup_logs(root, Some(&mut entries))?;
+        let records = Self::decode(&logs)?;
+        let objects = records.live_objects()?;
+        for (name, snap) in objects {
+            if entries.remove(name.as_str()) != Some(snap.payload_sha256.as_str()) {
+                return Err(backup_mismatch(format!(
+                    "missing or changed object entry for {}",
+                    snap.id
+                )));
+            }
+            MirrorStore::verified_payload(root, snap)?;
+        }
+        if !entries.is_empty() {
+            return Err(backup_mismatch(
+                "unexpected or missing file in MANIFEST.sha256",
+            ));
+        }
+        Ok(records)
+    }
 }
 
 fn row_to_snapshot(

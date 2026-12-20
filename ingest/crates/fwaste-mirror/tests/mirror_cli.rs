@@ -645,6 +645,49 @@ fn cli_end_to_end_gate_data_03_04_05_and_capture_report() {
     );
     assert_eq!(cb, 0);
     let prefix = eb["result"]["prefix_digest"].as_str().unwrap();
+    assert_eq!(ep["result"]["prefix_digest"], prefix);
+    let manifest = eb["result"]["manifest_digest"].as_str().unwrap();
+    let content = fs::read(backup.join("MANIFEST.sha256")).unwrap();
+    assert_eq!(manifest, format!("sha256:{:x}", Sha256::digest(content)));
+
+    let (wrong, refusal) = run_mirror(
+        "GATE-DATA-05",
+        "BD-006",
+        "wrong_prefix_leaves_target_absent",
+        &[
+            "restore-drill",
+            "--backup",
+            backup.to_str().unwrap(),
+            "--target",
+            restored.to_str().unwrap(),
+            "--expected-prefix",
+            &format!("sha256:{}", "0".repeat(64)),
+        ],
+    );
+    assert_eq!(wrong, 8);
+    assert_eq!(refusal["refusals"][0]["code"], "FWASTE-REF-530");
+    assert!(!refusal["next_actions"].as_array().unwrap().is_empty());
+    assert!(!restored.exists());
+
+    let (changed, refusal) = run_mirror(
+        "GATE-DATA-05",
+        "BD-006",
+        "wrong_manifest_leaves_target_absent",
+        &[
+            "restore-drill",
+            "--backup",
+            backup.to_str().unwrap(),
+            "--target",
+            restored.to_str().unwrap(),
+            "--expected-prefix",
+            prefix,
+            "--expected-manifest",
+            &format!("sha256:{}", "0".repeat(64)),
+        ],
+    );
+    assert_eq!(changed, 8);
+    assert_eq!(refusal["refusals"][0]["code"], "FWASTE-REF-530");
+    assert!(!restored.exists());
 
     let (cr, er) = run_mirror(
         "GATE-DATA-05",
@@ -658,10 +701,34 @@ fn cli_end_to_end_gate_data_03_04_05_and_capture_report() {
             restored.to_str().unwrap(),
             "--expected-prefix",
             prefix,
+            "--expected-manifest",
+            manifest,
         ],
     );
     assert_eq!(cr, 0);
     assert_eq!(er["result"]["prefix_matches"], true);
+    assert_eq!(er["result"]["restored_prefix_digest"], prefix);
+    let out = tmp.path().join("restored.csv");
+    let (read, _) = run_mirror(
+        "GATE-DATA-05",
+        "BD-006",
+        "read_restored_snapshot",
+        &[
+            "read",
+            "--store",
+            restored.to_str().unwrap(),
+            "--source",
+            "epa.lmop",
+            "--as-known-at",
+            "2026-12-01T10:00:00Z",
+            "--snapshot-id",
+            ep["result"]["snapshot"]["id"].as_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(read, 0);
+    assert_eq!(fs::read(out).unwrap(), fs::read(&payload_file).unwrap());
 
     // Expire payload and verify explicit FWASTE-REF-511 on read
     let (ce, _) = run_mirror(
@@ -738,6 +805,27 @@ fn cli_end_to_end_gate_data_03_04_05_and_capture_report() {
     );
     assert_eq!(cl2, 5);
     assert_eq!(el2["refusals"][0]["code"], "FWASTE-REF-511");
+
+    let refused = tmp.path().join("expired-export");
+    let (code, env) = run_mirror(
+        "GATE-DATA-05",
+        "BD-006",
+        "backup_at_lease_expiry",
+        &[
+            "backup",
+            "--store",
+            store.to_str().unwrap(),
+            "--dest",
+            refused.to_str().unwrap(),
+            "--lease-id",
+            "lease-1",
+            "--at",
+            "2026-12-01T12:00:00Z",
+        ],
+    );
+    assert_eq!(code, 5);
+    assert_eq!(env["refusals"][0]["code"], "FWASTE-REF-511");
+    assert!(!refused.exists());
 
     // Circular validation -> REF-251 exit 3
     let (cc, ec) = run_mirror(
@@ -830,6 +918,28 @@ fn fresh_eyes_mirror_cli_rejects_unknown_flags_duplicates_and_unclocked_lease_ba
         ],
     );
     assert_eq!(c_lease_no_at, 2);
+    assert!(!store.exists());
+    for name in ["missing", "stage-only"] {
+        if name == "stage-only" {
+            fs::create_dir_all(store.join("cas/objects")).unwrap();
+        }
+        let (code, _) = run_mirror(
+            "GATE-DATA-05",
+            "BD-006",
+            name,
+            &[
+                "backup",
+                "--store",
+                store.to_str().unwrap(),
+                "--dest",
+                backup.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(code, 5);
+        assert_eq!(store.exists(), name == "stage-only");
+        assert!(!store.join("mirror.db").exists());
+        assert!(!backup.exists());
+    }
 }
 
 #[test]

@@ -47,7 +47,9 @@ use fwaste_ingest::field::join_report::{
     parse_consented_sample_json, request_per_account_point_mass,
 };
 use fwaste_ingest::licence::{IntendedUse, RightsRegistry, evaluate_use, lint_store};
-use fwaste_ingest::mirror::{ExportLease, MirrorStore, SnapshotInput, StagedArchive, WarcImport};
+use fwaste_ingest::mirror::{
+    DB_FILE, ExportLease, MirrorStore, SnapshotInput, StagedArchive, WarcImport,
+};
 use fwaste_ingest::refusals::{IngestError, IngestResult};
 use fwaste_ingest::sentinel::{
     SubmissionProvenance, check_independent_validation, evaluate_sentinel, gate_data_04_fixtures,
@@ -77,6 +79,8 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                 "binary": "fwaste-mirror",
                 "role": "non-agent operator mirror (ADR-DATA-01)",
                 "read": "read --store DIR --source SOURCE --as-known-at UTC [--snapshot-id ID] [--max-age-days DAYS --as-of DATE] [--out FILE]",
+                "backup": "backup --store DIR --dest EMPTY_DIR [--lease-id ID --at UTC]",
+                "restore": "restore-drill --backup DIR --target EMPTY_DIR [--expected-prefix DIGEST] [--expected-manifest DIGEST]",
                 "staged_import": "import-warc accepts --staged-sha256 HEX --expected-responses N together to verify existing T1 objects before admission",
                 "subcommands": [
                     "put",
@@ -605,7 +609,7 @@ fn cmd_quarantine(args: &[String]) -> IngestResult<(String, Value)> {
 
 fn cmd_backup(args: &[String]) -> IngestResult<(String, Value)> {
     let f = Flags::parse(args, &["store", "dest", "at", "lease-id"], &[])?;
-    let store = MirrorStore::open(Path::new(f.req("store")?))?;
+    let root = Path::new(f.req("store")?);
     let dest = Path::new(f.req("dest")?);
     let now = match f.opt("at") {
         Some(s) => {
@@ -619,26 +623,49 @@ fn cmd_backup(args: &[String]) -> IngestResult<(String, Value)> {
         }
         None => TxTime::from_unix_seconds(0),
     };
+    // Opening a misspelled path or a stage-only directory would initialize
+    // a new database and report a successful backup of an empty mirror.
+    if !root.symlink_metadata().is_ok_and(|m| m.is_dir())
+        || !root
+            .join(DB_FILE)
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 0)
+    {
+        return Err(IngestError::Missing(
+            "backup needs an initialized mirror. Check --store and import the capture first".into(),
+        ));
+    }
+    let store = MirrorStore::open(root)?;
     let lease = match f.opt("lease-id") {
         Some(id) => Some(store.verify_export_lease(id, now)?),
         None => None,
     };
-    let prefix = store.backup(dest, lease.as_ref(), now)?;
+    let receipt = store.backup_with_receipt(dest, lease.as_ref(), now)?;
     Ok((
         DEFAULT_AS_OF.to_string(),
         json!({
             "backup_dir": dest.display().to_string(),
-            "prefix_digest": prefix,
+            "prefix_digest": receipt.prefix_digest,
+            "manifest_digest": receipt.manifest_digest,
         }),
     ))
 }
 
 fn cmd_restore_drill(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &["backup", "target", "expected-prefix"], &[])?;
+    let f = Flags::parse(
+        args,
+        &["backup", "target", "expected-prefix", "expected-manifest"],
+        &[],
+    )?;
     let backup = Path::new(f.req("backup")?);
     let target = Path::new(f.req("target")?);
     let expected = f.opt("expected-prefix");
-    let (_restored, report) = MirrorStore::restore_drill(backup, target, expected)?;
+    let (_restored, report) = MirrorStore::restore_drill_with_manifest(
+        backup,
+        target,
+        expected,
+        f.opt("expected-manifest"),
+    )?;
     Ok((
         DEFAULT_AS_OF.to_string(),
         serde_json::to_value(report).map_err(|e| IngestError::Io(e.to_string()))?,
