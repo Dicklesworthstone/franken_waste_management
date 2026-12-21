@@ -364,8 +364,11 @@ def available(data, cut):
         require(re.fullmatch(r"[a-f0-9]{64}", f["sha256"]) and 0 < f["size"] <= opr.LIMIT, "invalid OPR citation")
 
 
-def study(inv, national_pin, catalog, history, airspace_pin, directory, receipt_pin, cut, keys=None):
+def study(national, catalog, placements, capture, cut, keys=None):
     """Recreate the complete cohort from the inputs, including every file-level exclusion."""
+    inv, national_pin = national
+    history, airspace_pin = placements
+    directory, receipt_pin = capture
     airspace.available(history, cut)
     relief.check_time(catalog["captured_at"], cut)
     require(compare_digest(history["national_pin"], national_pin)
@@ -384,11 +387,11 @@ def study(inv, national_pin, catalog, history, airspace_pin, directory, receipt_
     return data
 
 
-def metadata(data, inv, national_pin, history, airspace_pin, pin, cut, directory, receipt_pin):
+def metadata(data, pin, national, placements, capture, cut):
     """A new JSON digest alone cannot authorize a moved window, altered mask or invented observation."""
     available(data, cut)
-    require(compare_digest(data["receipt"], receipt_pin), "wrong OPR capture receipt")
-    rebuilt = study(inv, national_pin, data["catalog"], history, airspace_pin, directory, receipt_pin, cut)
+    require(compare_digest(data["receipt"], capture[1]), "wrong OPR capture receipt")
+    rebuilt = study(national, data["catalog"], placements, capture, cut)
     require(canonical(rebuilt) == canonical(data), "lidar study differs from archived elevation replay")
     return dict(summary(data, pin), template=digest(Path(__file__).with_name("lidar.html").read_bytes()))
 
@@ -397,8 +400,8 @@ def replay(args, catalog, inv):
     raw = payload.verified(args.airspace, args.airspace_pin, assets.LIMIT)
     history = src.debris.decode_json(raw, "airspace")
     require(canonical(history) == raw, "noncanonical airspace study")
-    data = study(inv, args.national_pin, catalog, history, args.airspace_pin, args.archive,
-                 args.receipt, args.as_of, args.id)
+    data = study((inv, args.national_pin), catalog, (history, args.airspace_pin),
+                 (args.archive, args.receipt), args.as_of, args.id)
     body = canonical(data)
     require(len(body) <= assets.LIMIT, "oversized lidar study")
     private(args.out, body)

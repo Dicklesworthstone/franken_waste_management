@@ -224,8 +224,9 @@ review of the expected counts.
 ## Inspect an installed edition
 
 Use the promotion receipt from the build, held outside the release store.
-The current edition first qualifies at `2026-12-21T02:13:17Z` for this
-observation. The inspection command returns the work-unit metadata and
+The lidar input first qualifies at `2026-12-21T02:13:17Z`. The combined
+edition also needs the later [EMIT capture](landfill-plumes.md#build-the-comparison).
+The inspection command returns the work-unit metadata and
 source URLs, capture times, digital fingerprints, the 41 raw totals and
 the scenario for the chosen width when available.
 

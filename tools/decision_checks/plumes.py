@@ -207,15 +207,52 @@ def comparison(sample, scenes, plumes, radius):
                 shared_scenes=shared, shared_orbits=len({plumes[k]["orbit"] for k in shared}))
 
 
+def links(rows, inventory):
+    """Keep direct program candidates, including address-only links, without transitive merging."""
+    for source in inventory["records"]:
+        if source["id"] in rows:
+            rows[source["id"]]["links"] = [link for link in source["links"] if link["to"] in rows]
+    for key, row in rows.items():
+        others = [link["to"] for link in row["links"]]
+        require(key not in others and len(set(others)) == len(others), "self or duplicate program link")
+        for link in row["links"]:
+            require(dict(link, to=key) in rows[link["to"]]["links"], "asymmetric program link")
+
+
+def location_tests(rows, matches):
+    """Compare sets, not just counts. Losing all nearby outlines differs from a changed selection."""
+    fields = ("pairs", "located", "differ", "switch", "ghgrp", "ghgrp_differ", "ghgrp_switch")
+    totals = dict.fromkeys(fields, 0)
+    for key, row in rows.items():
+        for link in row["links"]:
+            other = link["to"]
+            if key >= other:
+                continue
+            totals["pairs"] += 1
+            if key not in matches or other not in matches:
+                continue
+            a, b = matches[key], matches[other]
+            totals["located"] += 1
+            totals["differ"] += a != b
+            totals["switch"] += bool(a) != bool(b)
+            if "ghgrp" in link["via"]:
+                totals["ghgrp"] += 1
+                totals["ghgrp_differ"] += a != b
+                totals["ghgrp_switch"] += bool(a) != bool(b)
+    return totals
+
+
 def sensitivity(rows, samples, plumes):
     totals = {}
     for radius in RADII:
         counts = Counter()
-        for row in rows.values():
+        matches = {}
+        for key, row in rows.items():
             if row["grid"] is None:
                 continue
             sample = samples[row["grid"]]
             near = [k for k, distance in sample["near"].items() if distance <= radius*1000]
+            matches[key] = set(near)
             if near:
                 counts["records"] += 1
                 counts["links"] += len(near)
@@ -227,15 +264,29 @@ def sensitivity(rows, samples, plumes):
         counts["multiple"] = sum(n>1 for n in candidates)
         require(sum(candidates) == counts["links"], "plume links do not reconcile")
         totals[str(radius)] = {k: counts[k] for k in ("records", "points", "complexes", "links", "multiple", "repeat", "shared")}
+        totals[str(radius)]["locations"] = location_tests(rows, matches)
     return totals
 
 
-def study(archive, receipt, inventory, national_pin, gas, methane_pin, cut):
+def check_capture_times(catalog, files, known):
+    pages = [emit.utc(entry["received"]) for entry in catalog["pages"]]
+    require(pages and pages == sorted(pages) and pages[-1] <= known, "invalid EMIT catalog time")
+    require(all(pages[-1] <= emit.utc(r["received"]) <= known for r in files.values()),
+            "EMIT preview outside the catalog and release interval")
+
+
+def study(national, filings, capture, cut):
+    """Each input travels with its own pin, both at build time and on publication."""
+    inventory, national_pin = national
+    gas, methane_pin = filings
+    archive, receipt = capture
     previews = emit.browse_manifest(archive/"browse", receipt, cut)
     catalog = emit.manifest(archive/"cmr", previews["cmr_pin"], cut)
+    check_capture_times(catalog, previews["files"], emit.utc(cut))
     methane.available(gas, cut)
     require(compare_digest(gas["national_pin"], national_pin), "gas data use a different national inventory")
     rows, points = relief.records(inventory)
+    links(rows, inventory)
     samples, scenes, plumes, counts, flags = collect(archive, catalog, previews, points)
     for key, row in rows.items():
         if row["grid"] is not None:
@@ -264,8 +315,8 @@ def summary(data, pin):
                 receipt=data["receipt"], cmr_pin=data["cmr_pin"], template=digest(template), **data["summary"], **CLAIMS)
 
 
-def metadata(data, inventory, national_pin, gas, methane_pin, pin, cut, archive, receipt):
-    rebuilt = study(archive, receipt, inventory, national_pin, gas, methane_pin, cut)
+def metadata(data, pin, national, filings, capture, cut):
+    rebuilt = study(national, filings, capture, cut)
     require(canonical(data) == canonical(rebuilt), "EMIT results differ from the original searches and previews")
     return summary(data, pin)
 
@@ -299,13 +350,12 @@ def available(data, cut):
         raise payload.Refusal(253, 5, "EMIT study unavailable at cutoff", "Retry at "+data["known_from"]+" or later.")
     require(data["format"] == FORMAT and all(data[k] is False for k in CLAIMS)
             and data["annual_interval"] is None and data["rate_kg_h"] is None
-            and compare_digest(digest(canonical(data["catalog"])), data["cmr_pin"])
-            and all(emit.utc(page["received"]) <= known for page in data["catalog"]["pages"]),
+            and compare_digest(digest(canonical(data["catalog"])), data["cmr_pin"]),
             "wrong EMIT metadata, date or claim")
     files = {p["name"]: p["preview"] for p in data["plumes"].values()}
     manifest = dict(format="fwaste-emit-preview-v1", cmr_pin=data["cmr_pin"], files=files)
-    require(compare_digest(digest(canonical(manifest)), data["receipt"])
-            and all(emit.utc(f["received"]) <= known for f in files.values()), "invalid preview manifest")
+    require(compare_digest(digest(canonical(manifest)), data["receipt"]), "invalid preview manifest")
+    check_capture_times(data["catalog"], files, known)
 
 
 def original_rows(directory, info, wanted):
@@ -400,7 +450,8 @@ def main():
     inventory = assets.load(args.national, args.national_pin, args.as_of)
     gas = src.debris.decode_json(payload.verified(args.methane, args.methane_pin, assets.LIMIT), "methane")
     methane.metadata(gas, inventory, args.national_pin, args.methane_pin, args.as_of)
-    data = study(args.archive, args.receipt, inventory, args.national_pin, gas, args.methane_pin, args.as_of)
+    data = study((inventory, args.national_pin), (gas, args.methane_pin),
+                 (args.archive, args.receipt), args.as_of)
     available(data, args.as_of)
     raw = canonical(data)
     require(len(raw) <= assets.LIMIT, "EMIT study exceeds offline read limit")

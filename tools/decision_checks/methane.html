@@ -59,7 +59,7 @@ header{gap:4px}main{padding-top:14px}strong{font-size:22px}.metric b{font-size:1
 <aside><span class="label" id="rank"></span><div id="results"></div></aside>
 <article id="card">
 <section>
-<div class="row"><small id="identity"></small><a id="map">National record ↗</a></div>
+<div class="row"><small id="identity"></small><a id="map">National record ↗</a><a id="plumes" hidden>Methane from orbit ↗</a></div>
 <h2 id="name"></h2>
 <div class="row"><div class="legend" id="key"></div><label>Inspect filing<select id="filing"></select></label></div>
 <figure><div id="timeline"></div><figcaption>Metric tonnes of CH₄ per year. Separate quantities, never add them. A break means a missing value or filing.</figcaption></figure>
@@ -238,6 +238,8 @@ function choose(item){
  selected=key;current=r;
  label("name",r.name);label("identity",[key,r.city,r.state].filter(Boolean).join("  ·  "));
  $("map").href="national.html#"+encodeURIComponent(key);
+ $("plumes").hidden=!db.plumes;
+ if(db.plumes)$("plumes").href="plumes.html#"+encodeURIComponent(key);
  $("filing").replaceChildren();options("filing",r.reports.map(v=>v.year).reverse());$("filing").value=f.year;
  $("layers").open=false;$("system").open=false;
  filing();historical();model()

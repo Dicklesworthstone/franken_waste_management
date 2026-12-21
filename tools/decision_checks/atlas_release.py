@@ -17,6 +17,7 @@ import airspace
 import landfill
 import lidar
 import methane
+import plumes
 import relief
 import weather
 from us_assets import canonical, payload, require
@@ -95,6 +96,13 @@ and see how density, cover and settlement change a volume scenario.</p>
 <b>{changes['cohorts']['all']['repeat']:,} records with repeat coverage</b><p>Compare {changes['compared']} paired terrain
 windows. See where the choice of location or boundary reverses the result.</p>
 <code>{changes['known_from']} · {changes['pin'][:12]}</code></a>"""
+    if "plumes" in views:
+        p = views["plumes"]
+        nearby = p["sensitivity"]["1000"]
+        terrain += f"""<a href="plumes.html"><small>NASA EMIT · V002</small><h2>Methane from orbit ↗</h2>
+<b>{nearby['complexes']:,} plume outlines within 1 km</b><p>Inspect overpasses, scene conditions and competing
+locations for {p['records']:,} landfill records. Compare the snapshots with EPA filings.</p>
+<code>{p['known_from']} · {p['pin'][:12]}</code></a>"""
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
@@ -131,6 +139,7 @@ def package(inputs, cut, renderer=None):
     require(not history or "terrain" in inputs, "weather needs its terrain release")
     require("relief" not in inputs or "terrain" in inputs, "relief needs pinned storm traces")
     require("lidar" not in inputs or "airspace" in inputs, "lidar needs pinned settlement traces")
+    require("plumes" not in inputs or "methane" in inputs, "plumes need the pinned gas history")
     base = None
     for name in VIEWS:
         path, pin = inputs[name]
@@ -153,6 +162,7 @@ def package(inputs, cut, renderer=None):
         layers = dict(data, terrain=terrain, weather=history, methane=name == "national" and "methane" in inputs,
                       relief=name == "national" and "relief" in inputs,
                       airspace=name == "national" and "airspace" in inputs,
+                      plumes=name == "national" and "plumes" in inputs,
                       lidar=name == "national" and "lidar" in inputs)
         files[name + ".html"] = assets.render(layers, pin, released=True)
     if history:
@@ -174,7 +184,7 @@ def package(inputs, cut, renderer=None):
         require(canonical(gas) == raw, "noncanonical methane study")
         views["methane"] = methane.metadata(gas, inventories["national"], views["national"]["pin"], pin, cut)
         files["methane.json"] = raw
-        files["methane.html"] = methane.render(gas, pin)
+        files["methane.html"] = methane.render(gas, pin, plumes="plumes" in inputs)
     if "relief" in inputs:
         path, pin = inputs["relief"]
         raw = payload.verified(path, pin, assets.LIMIT)
@@ -199,10 +209,21 @@ def package(inputs, cut, renderer=None):
         raw = payload.verified(path, pin, assets.LIMIT)
         terrain_data = assets.src.debris.decode_json(raw, "lidar")
         require(canonical(terrain_data) == raw, "noncanonical lidar study")
-        views["lidar"] = lidar.metadata(terrain_data, inventories["national"], views["national"]["pin"],
-                                        history_data, views["airspace"]["pin"], pin, cut, directory, receipt)
+        views["lidar"] = lidar.metadata(terrain_data, pin, (inventories["national"], views["national"]["pin"]),
+                                        (history_data, views["airspace"]["pin"]), (directory, receipt), cut)
         files["lidar.json"] = raw
         files["lidar.html"] = lidar.render(terrain_data, pin, renderer, views)
+    if "plumes" in inputs:
+        path, pin, directory, receipt = inputs["plumes"]
+        raw = payload.verified(path, pin, assets.LIMIT)
+        observed = assets.src.debris.decode_json(raw, "EMIT study")
+        require(canonical(observed) == raw, "noncanonical EMIT study")
+        info = plumes.metadata(observed, pin, (inventories["national"], views["national"]["pin"]),
+                               (gas, views["methane"]["pin"]), (directory, receipt), cut)
+        info["relief_pin"] = views.get("relief", {}).get("pin")
+        views["plumes"] = info
+        files["plumes.json"] = raw
+        files["plumes.html"] = plumes.render(observed, pin, views, grid if "relief" in inputs else None)
     files["index.html"] = landing(views)
     manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,
                     template=digest(Path(__file__).with_name("atlas.html").read_bytes()),
@@ -219,7 +240,7 @@ def inspect(root, release):
     raw = payload.verified(manifest, release, 16384)
     m = assets.src.debris.decode_json(raw, "atlas manifest")
     views = set(m["views"])
-    require(views - {"methane", "relief", "airspace", "lidar"} in
+    require(views - {"methane", "relief", "airspace", "lidar", "plumes"} in
             (set(VIEWS), set(VIEWS) | {"terrain"}, set(VIEWS) | {"terrain", "weather"}),
             "unknown atlas views")
     if "relief" in views:
@@ -230,12 +251,17 @@ def inspect(root, release):
         r = m["views"]["lidar"]
         require("airspace" in views and compare_digest(r["airspace_pin"], m["views"]["airspace"]["pin"])
                 and all(r[k] is False for k in lidar.CLAIMS), "mismatched lidar inputs or claims")
-    for name in views & {"methane", "airspace", "lidar"}:
+    if "plumes" in views:
+        r = m["views"]["plumes"]
+        require("methane" in views and compare_digest(r["methane_pin"], m["views"]["methane"]["pin"])
+                and r["relief_pin"] == m["views"].get("relief", {}).get("pin")
+                and all(r[k] is False for k in plumes.CLAIMS), "mismatched plume sources or claims")
+    for name in views & {"methane", "airspace", "lidar", "plumes"}:
         require(m["views"][name]["national_pin"] == m["views"]["national"]["pin"],
                 "mismatched " + name + " inventory")
     if "weather" in views:
         require(m["views"]["weather"]["pins"] ==
-                {k: m["views"][k]["pin"] for k in views - {"weather", "methane", "relief", "airspace", "lidar"}},
+                {k: m["views"][k]["pin"] for k in views - {"weather", "methane", "relief", "airspace", "lidar", "plumes"}},
                 "mismatched weather inputs")
     if "terrain" in views:
         require(m["views"]["terrain"]["state_pin"] == m["views"]["massachusetts"]["pin"],
@@ -286,6 +312,9 @@ def verify(root, expected=None):
         g = m["views"]["methane"]
         require(compare_digest(g["template"], digest(Path(__file__).with_name("methane.html").read_bytes()))
                 and g["solver"] == landfill.SIM, "methane software changed")
+    if "plumes" in m["views"]:
+        require(compare_digest(m["views"]["plumes"]["template"], digest(Path(__file__).with_name("plumes.html").read_bytes())),
+                "EMIT software changed")
     require(current(root) == release, "edition changed during verification")
     return dict(release=release, views=m["views"], entry=str(root / "current/index.html"), export_authorized=False)
 
@@ -352,6 +381,10 @@ def main():
     build.add_argument("--lidar-pin")
     build.add_argument("--lidar-archive", type=Path)
     build.add_argument("--lidar-receipt")
+    build.add_argument("--plumes", type=Path)
+    build.add_argument("--plumes-pin")
+    build.add_argument("--plumes-archive", type=Path)
+    build.add_argument("--plumes-receipt")
     build.add_argument("--renderer", type=Path, default=Path.home() / "projects/franken_threed")
     check.add_argument("--expect", help="trusted release SHA-256 from the promotion receipt")
     opts = parser.parse_args()
@@ -377,6 +410,10 @@ def main():
     require(not any(pair_inputs) or all(pair_inputs), "lidar requires study and archive with both pins")
     if opts.lidar:
         inputs["lidar"] = pair_inputs
+    space_inputs = opts.plumes, opts.plumes_pin, opts.plumes_archive, opts.plumes_receipt
+    require(not any(space_inputs) or all(space_inputs), "plumes require study and archive with both pins")
+    if opts.plumes:
+        inputs["plumes"] = space_inputs
     return publish(opts.root, inputs, opts.as_of, opts.renderer)
 
 

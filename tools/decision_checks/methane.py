@@ -413,10 +413,11 @@ def metadata(data, inventory, national_pin, pin, cut):
     return summary(data, pin)
 
 
-def render(data, pin):
+def render(data, pin, *, plumes=False):
     template = Path(__file__).with_name("methane.html").read_bytes()
     require(template.count(b"__METHANE__") == 1, "invalid gas template")
-    return template.replace(b"__METHANE__", canonical(dict(data, pin=pin)).replace(b"<", b"\\u003c"))
+    view = dict(data, pin=pin, plumes=plumes)
+    return template.replace(b"__METHANE__", canonical(view).replace(b"<", b"\\u003c"))
 
 
 def originals(key, year, refs, docs):

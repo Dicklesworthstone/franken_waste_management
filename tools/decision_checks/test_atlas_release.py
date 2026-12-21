@@ -83,6 +83,12 @@ class Editions(unittest.TestCase):
                 release.publish(self.root, dict(self.inputs, massachusetts=bad), LATER)
             self.assertEqual(release.verify(self.root), first)
 
+    def test_plumes_need_a_pinned_gas_history_to_compare(self):
+        previous = release.publish(self.root, self.inputs, CUT)
+        with self.assertRaisesRegex(payload.Refusal, "plumes need the pinned gas history"):
+            release.publish(self.root, dict(self.inputs, plumes=self.inputs["national"]), CUT)
+        self.assertEqual(release.verify(self.root, previous["release"]), previous)
+
     def test_lidar_without_pinned_airspace_cannot_replace_current(self):
         before = release.publish(self.root, self.inputs, CUT)
         with self.assertRaisesRegex(payload.Refusal, "lidar needs pinned settlement traces"):

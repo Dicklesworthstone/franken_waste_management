@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'">
+<title>Methane from orbit · FrankenWaste</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#f6f5ef;--white:#fffefa;--ink:#122e2d;--pine:#12534a;--mute:#506762;--line:#cfdad2;--glow:#f4b74c;--night:#0d272c;--aqua:#90dfc6}
+body{margin:0;background:var(--paper);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+a{color:var(--pine);text-underline-offset:4px}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{font:normal clamp(32px,4vw,58px)/1.06 Georgia,serif;letter-spacing:-.035em}
+h2{font-size:clamp(28px,3.1vw,42px)}h3{font-size:25px;line-height:1.18}
+small,.muted{color:var(--mute);font-size:13px}
+label{display:grid;gap:5px;font-size:13px;font-weight:600}
+code,.tag,header{font:12px/1.5 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.tag,header{text-transform:uppercase;letter-spacing:.09em}
+button,select,input{font:inherit;color:inherit;background:var(--white);border:1px solid #a3b7ac;border-radius:7px;padding:8px 11px;min-width:0;max-width:100%;min-height:40px}
+button,select,summary,input[type=checkbox]{cursor:pointer}
+button:hover,button[aria-pressed=true],button[aria-current=true]{background:var(--pine);color:white;border-color:var(--pine)}
+button:hover small,button[aria-current=true] small{color:#dbeae6}
+:focus-visible{outline:3px solid #dc8126;outline-offset:2px}
+input[type=search]{width:100%}
+input[type=checkbox]{accent-color:var(--pine);min-height:auto;margin:0;width:16px;height:16px}
+header,main{max-width:1540px;margin:auto;padding:0 clamp(14px,3vw,50px)}
+header{padding-block:18px;border-bottom:1px solid var(--line)}
+header a{text-decoration:none;font-weight:700}
+main{padding-block:24px 65px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:9px 18px;justify-content:space-between}
+.row>*{min-width:0}
+.intro{display:flex;gap:20px;align-items:center;justify-content:space-between;margin:0 0 23px}
+.intro p{max-width:550px;font-size:16px;color:var(--mute)}
+.layout{display:grid;grid-template-columns:minmax(232px,.8fr) minmax(0,3.3fr);gap:clamp(16px,2vw,32px)}
+#filters{align-self:start;position:sticky;top:10px;min-width:0;border-top:2px solid var(--ink)}
+summary{font-weight:600;padding:12px 0}
+.filters{display:grid;gap:11px}
+.twin{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#filters select{width:100%}
+#results,.scroll{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#results{max-height:clamp(190px,39vh,590px);border-bottom:1px solid var(--line)}
+.list{display:grid;grid-auto-rows:max-content;align-content:start;gap:5px}
+#identity{text-transform:none}
+#alternates{margin:14px 0 0}#alternates button strong{display:block}
+#alternates button[aria-current=true]{background:#f4e6c8;color:#4d3917;border-color:#c09753}
+#alternates button[aria-current=true] small{color:#4d3917}
+#alternates button[aria-current=true]:hover{background:#f8eed7}
+#pairStats{margin-top:14px}#examples{justify-content:flex-start;margin-top:10px}
+.list button{width:100%;text-align:left;overflow-wrap:anywhere;display:block;padding:11px;border-color:var(--line);font-weight:550;line-height:1.3}
+.list small{display:block;font-weight:400;margin-top:4px;font-size:12px}
+#card,article,section,.stack,.stack>*{min-width:0;overflow-wrap:anywhere}
+#title{margin:5px 0 8px}
+#identity{color:var(--mute)}
+#navigate{gap:8px 20px;margin:6px 0;font-size:14px;justify-content:flex-start}
+#metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:18px 0;gap:12px}
+.metric{border-top:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:10px 0 0;line-height:1.18}
+.metric strong{font:normal clamp(27px,3vw,40px)/1 Georgia,serif;letter-spacing:-.03em}
+.metric small{max-width:115px}
+.body{display:grid;gap:16px;grid-template-columns:minmax(0,1.74fr) minmax(252px,1fr);align-items:start}
+.stack{display:grid;gap:16px}
+.sheet,.night,aside{border-radius:13px}
+.sheet{padding:18px;background:var(--white);border:1px solid var(--line)}
+.sheet h3,.sheet .tag{margin-bottom:9px}
+.night{background:var(--night);color:#edfff8;overflow:hidden}
+.mapbar,.mapfoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;font-size:13px}
+.mapbar{border-bottom:1px solid #355155}
+.mapfoot{border-top:1px solid #355155;justify-content:flex-start;gap:6px 17px;color:#d4e4e1}
+.mapfoot span{display:inline-flex;align-items:center;gap:6px}
+.mapbar button{padding:6px 9px;min-width:36px;border-color:#45656a;background:#17393b;color:#edfff8}
+.mapbar button:hover,.mapbar button[aria-pressed=true]{background:#d1ecde;color:var(--ink)}
+.mapbar .row{gap:5px}
+.mapbar label{display:flex;align-items:center;font-weight:400}
+#map{width:100%;height:clamp(325px,31vw,485px);display:block;touch-action:pan-y;cursor:crosshair}
+#map:focus-visible{outline-offset:-4px}
+.dot{display:inline-block;width:10px;height:10px;background:var(--glow);border-radius:2px}
+.dot.program{border-radius:50%;background:#95e8d0}
+.dot.other{background:#fff;border-radius:50%}
+.dot.scene{border:1px dashed #9de4f0;background:none}
+#pointer{font-size:12px;color:var(--aqua)}
+#strip{display:grid;grid-template-columns:42px minmax(0,1fr) 42px;gap:6px;align-items:center}
+#strip select{width:100%;font-size:13px;padding-inline:5px}
+#label{margin-bottom:7px}
+#preview{background:#080e22;border-radius:8px;height:136px;position:relative;overflow:hidden;margin-top:12px}
+#preview img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+#preview span{position:absolute;top:8px;left:10px;color:white;background:#111b2ce6;padding:2px 5px;border-radius:4px;font-size:11px}
+#previewText{display:block;margin:6px 0 11px}
+#explain{font-size:14px;color:var(--mute);margin-top:8px}
+#other{max-height:265px;margin-top:10px}
+#other button{font-size:14px}
+.insight{margin-top:15px;border-left:3px solid #b47421;background:#fff0d2;color:#573809;padding:11px 14px;font-size:14px}
+.caption{font-size:13px;color:var(--mute);margin-top:9px}
+dl{margin:6px 0;display:grid;grid-template-columns:minmax(90px,1fr) minmax(0,1.3fr);gap:7px;font-size:14px}dd{margin:0;text-align:right;font-weight:600}dt{color:var(--mute)}
+#timeline{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0}
+.season{flex:1 1 150px;min-width:0}
+.pass{display:inline-flex;width:29px;height:37px;min-height:37px;align-items:center;justify-content:center;margin:4px 4px 0 0;padding:0;border:0;background:#d4e3dd;color:#254b45;font-size:12px}
+.pass.plume{background:#f6bf61;color:#4f3410;font-weight:700}
+.pass[aria-pressed=true]{outline:2px solid var(--pine);outline-offset:1px}
+.pass:hover{background:var(--pine);color:white}
+#passInfo{font-size:14px}
+#passInfo>div{padding:9px 0;border-top:1px solid var(--line)}
+#passInfo button{margin:7px 4px 0 0;font-size:13px}
+#sceneNote{margin-top:9px}
+.scroll{max-width:100%}
+table{width:100%;font-size:14px;border-collapse:collapse;white-space:nowrap}
+th,td{text-align:right;border-bottom:1px solid var(--line);padding:8px 9px}
+th{font-size:12px;color:var(--mute);font-weight:500}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+tr.selected{background:#e4f1eb}
+#receipts{border-block:1px solid var(--line);margin-top:18px}
+#receipts code{display:block;padding:6px 0;color:var(--mute);user-select:all}
+#refs>div{border-top:1px solid var(--line);padding-block:11px}
+#refs{padding-bottom:10px}
+#national{margin-top:26px}
+#national>p{max-width:940px}
+.bars{display:flex;flex-wrap:wrap;gap:9px 22px;margin:17px 0 10px}
+.bars button{padding:8px 5px;display:grid;flex:1 1 125px;gap:7px;text-align:left;background:none;border:0;border-radius:0;border-bottom:2px solid var(--line);color:var(--ink)}
+.bars small{font-size:13px}
+.bars button:hover,.bars button[aria-pressed=true]{border-color:var(--pine);color:var(--pine)}
+.bars button:hover small{color:var(--pine)}
+.bar{height:9px;display:block;background:#dbe8e2;border-radius:2px;overflow:hidden}
+.bar i{display:block;background:var(--pine);height:100%}
+.bar i b{background:#d89c46;display:block;height:100%}
+.text{background:none;text-decoration:underline;text-underline-offset:3px;padding:2px 3px;min-height:32px;border:0;color:var(--pine)}
+#message{padding:28px 0;font-size:18px}
+#message button{margin:12px 0}
+footer{margin-top:20px;line-height:1.7;font-size:13px;color:var(--mute)}
+@media(max-width:1180px){
+ .layout{grid-template-columns:minmax(215px,.86fr) minmax(0,3.3fr)}.intro p{font-size:14px;max-width:44%}
+ .body{grid-template-columns:minmax(0,1.52fr) minmax(226px,1fr)}.sheet{padding:14px}
+ .mapbar{padding:10px}.metric{gap:7px}.metric small{font-size:12px}
+}
+@media(max-width:960px){
+ #filters{position:static}.layout{grid-template-columns:100%}
+ .filters{grid-template-columns:1.3fr 1fr 1.2fr}.filterfoot,#results,#showMore{grid-column:1/-1}
+ #results{max-height:180px;grid-template-columns:1fr 1fr}.intro{align-items:flex-start}
+}
+@media(max-width:700px){
+ .intro{display:grid;gap:10px;margin-bottom:16px}.intro p{max-width:none}
+ .body,.filters,#results{grid-template-columns:100%}.layout{gap:12px}header{font-size:10px}
+ #metrics{grid-template-columns:1fr 1fr;gap:10px;margin-block:13px}.metric small{max-width:125px;font-size:13px}.metric{gap:10px}
+ #map{height:350px}.mapbar,.mapfoot{font-size:12px}
+ #observations{grid-row:2}.body>.stack{display:contents}
+ #timelinePanel{grid-row:3}#related{grid-row:4}#epa{grid-row:5}
+ #strip button,#strip select,.pass,input,select{min-height:44px}
+ .pass{width:39px;height:44px}
+ h1{font-size:37px}#title{font-size:29px}
+ main{padding-top:17px}.sheet{padding:14px}
+}
+</style>
+</head>
+<body>
+<header class="row"><a href="index.html">↖ FrankenWaste &nbsp; / &nbsp; Atlas</a><span id="edition"></span></header>
+<main>
+<div class="intro"><h1>Methane from orbit</h1><p>Compare NASA plume outlines with reported landfill locations. A nearby plume can have several possible sources. Proximity alone cannot identify an emitter.</p></div>
+<div class="layout">
+<details open id="filters"><summary>Explore the records</summary>
+<div class="filters">
+<label>Find a name, city or ID<input id="query" type="search" placeholder="Search program records"></label>
+<label>Show<select id="cohort"><option value="all">All landfill records</option><option value="near">Nearby plume</option><option value="repeat">On multiple orbits</option><option value="disagree">Coordinates change result</option><option value="clear">Coverage only</option><option value="outside">No scene footprint</option><option value="missing">Missing location</option><option value="gallery">All NASA complexes</option></select></label>
+<div class="twin"><label>State<select id="state"><option value="">All</option></select></label><label>Source<select id="source"><option value="">All</option></select></label></div>
+<div class="row filterfoot"><small id="total"></small><button class="text" id="reset">Reset</button></div>
+<div id="results" class="list" aria-label="Search results"></div><button id="showMore">Show more</button>
+</div>
+</details>
+<article>
+<div id="message" hidden><p id="reason"></p><button id="restore">Open Forward Landfill</button></div>
+<div id="card">
+<div class="row">
+<div id="identity" class="tag"></div>
+<label style="display:flex;align-items:center">Search radius <select id="radius" aria-label="Search radius"></select></label>
+</div>
+<h2 id="title"></h2>
+<nav id="navigate" class="row"><a id="record">National record ↗</a><a id="gas">Landfill gas ↗</a><a id="relief">US terrain ↗</a><a id="lidar">Surface change ↗</a></nav>
+<div id="metrics" aria-live="polite"></div>
+<div class="body">
+<div class="stack">
+<section id="mapArea" class="night">
+<div class="mapbar">
+<div class="row"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button><button id="fit">Fit outline</button><button id="local">Local</button></div>
+<label><input type="checkbox" checked id="overlay">All nearby</label>
+<label><input type="checkbox" checked id="terrain">Relief</label>
+</div>
+<canvas id="map" role="img" aria-label="North-up map of a reported point, screening radius and nearby plume outlines"></canvas>
+<div class="mapfoot">
+<span><i class="dot"></i>Plume</span><span><i class="dot program"></i>Record</span><span><i class="dot other"></i>Other records</span><span><i class="dot scene"></i>Scene edge</span>
+<span id="pointer"></span></div>
+</section>
+<section class="sheet" id="timelinePanel">
+<div class="row"><h3>Overpass history</h3><small>By UTC year</small></div>
+<p class="caption">One tile per orbit covering the point. Amber numbers count nearby outlines whose source scenes cover it. A dash means no such link. Visibility at the point is unknown.</p>
+<div id="timeline"></div><div id="passInfo"></div>
+</section>
+<section class="sheet" id="epa">
+<h3>Annual EPA filing</h3>
+<p class="muted">Reported metric tonnes of CH₄ for this program ID. No satellite quantity enters these totals.</p>
+<div class="scroll"><table><thead><tr><th>Year</th><th>Modeled generation</th><th>Recovered</th><th>Emitted</th></tr></thead><tbody id="reports"></tbody></table></div>
+<p class="caption" id="filingNote"></p>
+</section>
+</div>
+<div class="stack">
+<section class="sheet" id="observations">
+<div class="tag" id="label">Nearby complexes</div>
+<div id="strip"><button id="previous" aria-label="Previous plume">←</button><select id="observation" aria-label="Plume observation"></select><button id="next" aria-label="Next plume">→</button></div>
+<div id="preview"><img id="quicklook" alt=""><span>NASA preview</span></div>
+<small id="previewText">Original image with its own crop. Colors have no quantitative scale here.</small>
+<dl id="facts"></dl><p id="explain"></p>
+<aside class="insight" id="sceneNote"></aside>
+</section>
+<section class="sheet" id="related"><h3>Other locations</h3><p id="candidateText" class="caption"></p><div id="other" class="list scroll"></div></section>
+<section class="sheet" id="pairs"><h3>Change the location</h3>
+<p class="caption">The national register links these records by address or program ID. They may represent different facilities. Gold marks a different set of nearby outlines.</p>
+<div class="list" id="alternates"></div></section>
+</div>
+</div>
+<details id="receipts"><summary>Sources, coordinates and checksums</summary><div id="refs"></div></details>
+</div>
+<section class="sheet" id="national">
+<div class="tag">National comparison</div><h3>How much does the radius matter?</h3>
+<p class="caption" id="coverage"></p><div class="bars" id="bars"></div>
+<p class="caption" id="sensitivity"></p>
+<div class="scroll"><table><thead><tr><th>Radius</th><th>Points</th><th>Program records</th><th>Repeat orbits¹</th><th>Complexes</th><th>Multiple records²</th><th>Links</th><th>Shared scenes³</th></tr></thead><tbody id="sensitivityRows"></tbody></table></div>
+<p class="caption">¹ Records near complexes on more than one orbit. ² Complexes near more than one record. ³ Links where a cited source scene also covers the point. Coincident records share a point.</p>
+<p class="insight" id="pairStats"></p>
+<div class="row" id="examples">Inspect linked coordinates
+<button class="text" id="newton">Newton County, IN ↗</button><button class="text" id="apex">Apex Regional, NV ↗</button></div>
+</section>
+<footer id="foot"></footer>
+</article>
+</div>
+</main>
+<script id="data" type="application/json">__PLUMES__</script>
+<script>
+"use strict";
+const db=JSON.parse(document.getElementById("data").textContent), $=id=>document.getElementById(id);
+const {records,scenes,plumes,summary}=db, home="hh:1004010";
+const number=new Intl.NumberFormat("en-US",{maximumFractionDigits:3}), fmt=n=>n==null?"—":number.format(n);
+const txt=(id,value)=>{$(id).textContent=value}, radiusLabel=r=>r>=1000?r/1000+" km":r+" m";
+const distance=x=>x===0?"Inside outline":x<1000?"<1 m":fmt(Math.round(x/1000))+" m";
+const tag=(type,value,cls)=>{const e=document.createElement(type);e.textContent=value;if(cls)e.className=cls;return e};
+const option=(text,value)=>new Option(text,value);
+const date=p=>p.start.slice(0,10), clock=p=>p.start.slice(11,19)+" UTC";
+const items=Object.entries(records), all=Object.keys(plumes).sort((a,b)=>plumes[a].start.localeCompare(plumes[b].start)||(+a)-(+b));
+const sample=r=>r.grid==null?null:db.samples[r.grid];
+const smallScreen=window.matchMedia("(max-width:960px)");
+let key="",row=null,point=null,near=[],selected="",orb="",radius=1000,limit=70,filtered=[],mapsize=null;
+let scale=1,pan=[0,0],mapTarget=null,terrainCache=null;
+const initialYear=p=>p.start.slice(0,4);
+const master=items.map(([k,r])=>({k,r,fields:[k,r.name,r.city,r.state].join(" ").toLowerCase()}));
+const gallery=all.map(k=>({k:"plume/"+k,r:plumes[k],fields:[k,plumes[k].start,plumes[k].orbit,plumes[k].name].join(" ").toLowerCase()})).reverse();
+const names={hh:"EPA HH",tt:"EPA TT",ddrt:"EPA DDRT",lmop:"EPA LMOP",rcra:"RCRA"};
+function button(text,action,cls){
+ const b=tag("button",text,cls);b.type="button";b.onclick=action;return b
+}
+function selection(p,metres){
+ return p?Object.keys(p.near).filter(k=>p.near[k]<=metres*1000).sort((a,b)=>plumes[a].start.localeCompare(plumes[b].start)||(+a)-(+b)):[]
+}
+function order(){
+ for(const x of master){
+  const p=sample(x.r),ids=selection(p,radius);
+  x.count=ids.length;x.passes=p?.orbits.length??null;
+  x.repeat=new Set(ids.map(i=>plumes[i].orbit)).size;
+  x.disagree=p&&x.r.links.some(l=>{
+   const alt=sample(records[l.to]);return alt&&ids.join()!==selection(alt,radius).join()
+  });
+ }
+ master.sort((a,b)=>b.repeat-a.repeat||b.count-a.count||a.r.name.localeCompare(b.r.name)||a.k.localeCompare(b.k))
+}
+function matches(x){
+ const flag=$("cohort").value;
+ return (! $("state").value||x.r.state===$("state").value)&&(!$("source").value||x.r.source===$("source").value)&&
+ (flag==="all"||(flag==="near"&&x.count)||(flag==="repeat"&&x.repeat>1)||(flag==="disagree"&&x.disagree)||
+ (flag==="clear"&&x.passes&&!x.count)||(flag==="outside"&&x.passes===0)||(flag==="missing"&&x.passes===null))
+}
+function list(){
+ const g=$("cohort").value==="gallery",holder=$("results");holder.replaceChildren();
+ txt("total",fmt(filtered.length)+(g?" complexes":" records"));
+ $("showMore").hidden=limit>=filtered.length;
+ const page=filtered.slice(0,limit);
+ if(!page.some(i=>i.k===key)){
+  const focus=filtered.find(i=>i.k===key);if(focus)page.unshift(focus)
+ }
+ for(const item of page){
+  const {k,r}=item;
+  const b=button(g?"Complex "+r.plume+" · "+date(r):r.name,()=>{choose(k);if(smallScreen.matches)$("filters").open=false});
+  const line=g?"Orbit "+r.orbit+" · "+Object.values(r.candidates).filter(d=>d<=radius*1000).length+" records":
+    r.state+" · "+(names[r.source]||r.source)+" · "+(item.passes==null?"Missing point":item.count?item.count+" nearby":item.passes===0?"No scene":item.passes+" orbits");
+  b.append(tag("small",line));b.dataset.key=k;b.setAttribute("aria-current",String(k===key));holder.append(b)
+ }
+}
+function filter(prefer){
+ const g=$("cohort").value==="gallery",query=$("query").value.toLowerCase().trim();
+ $("state").disabled=$("source").disabled=g;$("query").placeholder=g?"Search plume ID, date or orbit":"Search program records";
+ filtered=(g?gallery:master).filter(x=>(g||matches(x))&&x.fields.includes(query));
+ const exact=filtered.find(x=>x.k.toLowerCase()===query||g&&x.r.plume===query);
+ const next=prefer&&filtered.some(x=>x.k===prefer)?prefer:(exact||filtered[0])?.k;
+ limit=70;
+ if(next)choose(next);else empty("No results match this search.");
+ list();$("results").scrollTop=0
+}
+function empty(reason){
+ key="";row=point=null;selected=orb="";near=[];mapTarget=null;
+ $("card").hidden=true;$("message").hidden=false;txt("reason",reason);
+ $("quicklook").removeAttribute("src");$("metrics").replaceChildren();$("metrics").removeAttribute("data-counts");
+ for(const id of ["record","gas","relief","lidar"])$(id).removeAttribute("href")
+}
+function follow(k,id){
+ for(const field of ["query","state","source"])$(field).value="";
+ $("cohort").value=k.startsWith("plume/")?"gallery":"all";
+ filter(k);if(id&&near.includes(id))pick(id);
+ if(smallScreen.matches)$("filters").open=false
+}
+function route(){
+ let id;
+ try{id=decodeURIComponent(location.hash.slice(1))||home}catch{return empty("Malformed record link.")}
+ if(Object.hasOwn(records,id)||gallery.some(x=>x.k===id))follow(id);
+ else empty("This edition has no such record.")
+}
+function link(id,path,enabled){
+ $(id).hidden=!enabled;
+ if(enabled)$(id).href=path+".html#"+encodeURIComponent(key);else $(id).removeAttribute("href")
+}
+function metrics(values){
+ const box=$("metrics");box.replaceChildren();
+ for(const [amount,label] of values){
+  const n=tag("div","","metric");n.append(tag("strong",fmt(amount)),tag("small",label));box.append(n)
+ }
+ box.dataset.counts=JSON.stringify(values.map(v=>v[0]))
+}
+function candidates(p){
+ return Object.entries(p.candidates).filter(([,d])=>d<=radius*1000).sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0]))
+}
+function choose(id){
+ key=id;row=records[key]||null;point=row?sample(row):null;
+ near=row?selection(point,radius):[key.slice(6)];
+ const p=row?null:plumes[near[0]];
+ $("card").hidden=false;$("card").dataset.key=key;$("message").hidden=true;
+ $("receipts").open=false;
+ for(const b of $("results").children)b.setAttribute("aria-current",String(b.dataset.key===key));
+ txt("identity",row?[key,row.city,row.state].filter(Boolean).join("  ·  "):"NASA EMIT  /  PLM  /  "+p.plume);
+ txt("title",row?row.name:"Complex "+p.plume+" · "+date(p));
+ link("record","national",!!row);link("gas","methane",!!row?.reports);
+ link("relief","relief",!!row&&db.views.includes("relief"));link("lidar","lidar",!!row&&db.views.includes("lidar"));
+ if(row){
+  metrics([[point?.scenes.length??null,"Scene footprints"],[point?.orbits.length??null,"Distinct overpasses"],
+    [point?near.length:null,"Complexes in range"],[point?new Set(near.map(k=>plumes[k].orbit)).size:null,"Orbits with nearby plumes"]])
+ }else{
+  metrics([[p.scenes.length,"Source scenes"],[candidates(p).length,"Records in range"],[p.cloud,"Cloud field · %"],[p.ring.length-1,"Outline vertices"]])
+ }
+ $("observation").replaceChildren(...near.map(k=>option("#"+k+" · "+date(plumes[k]).slice(0,7),k)));
+ $("strip").hidden=!near.length;$("previous").disabled=$("next").disabled=near.length<2;
+ $("overlay").disabled=near.length<=1;$("terrain").disabled=!row||!db.backdrops[row.grid];
+ $("timelinePanel").hidden=!row;$("epa").hidden=!row?.reports;
+ $("pairs").hidden=!row?.links.length;$("alternates").replaceChildren();
+ for(const link of row?.links||[]){
+  const alt=records[link.to],loc=sample(alt),pl=selection(loc,radius);
+  const changed=point&&loc&&pl.join()!==near.join();
+  const b=button(alt.name,()=>{follow(link.to);$("title").scrollIntoView({block:"start"})});
+  b.dataset.key=link.to;b.setAttribute("aria-current",String(!!changed));
+  b.append(tag("small",link.to+" · "+link.via.map(x=>x==="address"?x:x.toUpperCase()).join(" + ")));
+  b.append(tag("small",!point||!loc?"Missing coordinates":fmt(link.meters)+" m apart · "+loc.orbits.length+" orbits · "+pl.length+" nearby"));
+  $("alternates").append(b)
+ }
+ $("mapArea").hidden=!!row&&!point;
+ terrainCache=null;
+ if(row?.reports){$("reports").replaceChildren();for(const f of [...row.reports].reverse()){
+   const tr=tag("tr","");tr.dataset.year=f.year;
+   for(const v of [f.year,...[f.model,f.recovered,f.emitted].map(x=>x==null?"—":x)])tr.append(tag("td",v));
+   $("reports").append(tr)
+  }}
+ pick(near.at(-1)||"")
+}
+function facts(entries){
+ $("facts").replaceChildren();
+ for(const [name,value] of entries)$("facts").append(tag("dt",name),tag("dd",value))
+}
+function pick(id,pass=""){
+ selected=id;const p=plumes[id];
+ orb=pass||(p?p.orbit:point?.orbits.at(-1)||"");
+ $("observation").value=selected;$("observations").dataset.plume=selected;
+ $("related").hidden=$("preview").hidden=$("previewText").hidden=!p;
+ $("quicklook").removeAttribute("src");$("other").replaceChildren();$("sceneNote").hidden=true;
+ txt("label",!row?"NASA complex":p?"Nearby complexes":"Coverage");
+ if(p){
+  $("quicklook").alt="NASA EMIT public preview for plume "+id+" on "+date(p);
+  $("quicklook").src="data:image/png;base64,"+p.png;
+  const tied=candidates(p),inside=point?.scenes.some(s=>p.scenes.includes(s));
+  const entries=[["Time",date(p)+" · "+clock(p)],["Orbit",p.orbit],["Plume cloud field",p.cloud+"%"],
+   ["Solar zenith",p.solar_zenith+"°"],["Source scenes",p.scenes.length]];
+  if(row)entries.unshift(["Point to plume",distance(point.near[id])]);facts(entries);
+  txt("explain",row?(inside?"At least one source scene also covers this point.":"Outside the cited scene footprints. The outline is nearby only."):"Location context uses the center of the outline bounds.");
+  const cloud=p.scenes.map(k=>scenes[k].cloud);
+  $("sceneNote").hidden=false;
+  txt("sceneNote","Scene cloud field"+(cloud.length>1?"s":"")+" "+cloud.map(n=>n+"%").join(" and ")+". "+
+   (cloud.some(v=>v!==p.cloud)?"Plume and scene fields disagree. ":"")+"Local visibility is unknown.");
+  txt("candidateText",fmt(tied.length)+" program record"+(tied.length===1?"":"s")+" within "+radiusLabel(radius)+" of this outline. Names and coordinates can overlap.");
+  for(const [other,dist] of tied){
+   const v=records[other],b=button(v.name,()=>follow(other,selected));
+   b.dataset.key=other;b.setAttribute("aria-current",String(key===other));
+   b.append(tag("small",other+" · "+distance(dist)));$("other").append(b)
+  }
+  if(row)$("other").append(button("Inspect this NASA complex ↗",()=>follow("plume/"+id),"text"));
+ }else{
+  facts([]);txt("explain",pass?"No nearby complex cites a scene covering this point on orbit "+pass+". Other orbits remain available.":!point?"No reported coordinates. Proximity and overpass counts are unavailable.":
+    !point.orbits.length?"No retained scene footprint contains this point. There is no nearby catalog outline at this radius.":
+    "No catalog plume outline within "+radiusLabel(radius)+". A scene footprint cannot tell us that an emitter was absent.");
+ }
+ if(row?.reports){
+  const yr=p?+initialYear(p):null;
+  for(const tr of $("reports").children)tr.classList.toggle("selected",+tr.dataset.year===yr);
+  txt("filingNote",!yr?"A dash marks a missing quantity.":row.reports.some(f=>f.year===yr)?
+    "The highlighted filing shares the calendar year only.":"No matching filing year for this overpass. Earlier reports remain visible.")
+ }
+ timeline();sources();fit(false)
+}
+function passInfo(){
+ const box=$("passInfo");box.replaceChildren();
+ if(!point||!orb)return;
+ const matching=point.scenes.filter(k=>scenes[k].orbit===orb);
+ if(!matching.length){box.append(tag("p","The selected orbit does not cover this point."));return}
+ for(const name of matching){
+  const s=scenes[name],el=tag("div","");
+  el.append(tag("strong",date(s)+" · "+clock(s)+" · "+s.orbit),tag("p","Scene "+name.slice(-3)+" · Cloud "+s.cloud+"% · Solar zenith "+s.solar_zenith+"° · Azimuth "+s.solar_azimuth+"°","muted"));
+  for(const k of near.filter(n=>plumes[n].scenes.includes(name)))el.append(button("Inspect #"+k,()=>pick(k)));
+  box.append(el)
+ }
+}
+function timeline(){
+ const holder=$("timeline");holder.replaceChildren();$("passInfo").replaceChildren();
+ if(!point||!point.orbits.length){holder.append(tag("small",point?"No covering scene in this search.":"Coordinates needed."));return}
+ const groups={};
+ for(const name of point.scenes){
+  const s=scenes[name];(groups[s.orbit]??=[]).push(name)
+ }
+ const years={};
+ for(const o of point.orbits){
+  const names=groups[o],s=scenes[names[0]],y=initialYear(s);
+  const ids=near.filter(k=>plumes[k].scenes.some(n=>names.includes(n)));
+  if(!years[y]){years[y]=tag("div","","season");years[y].append(tag("small",y),tag("br",""));holder.append(years[y])}
+  const b=button(ids.length?String(ids.length):"–",()=>{
+   if(ids.length)pick(ids[0]);
+   else pick("",o)
+  },ids.length?"pass plume":"pass");
+  b.dataset.orbit=o;b.setAttribute("aria-pressed",String(o===orb));
+  b.title=date(s)+" · "+o+" · "+ids.length+" linked";b.setAttribute("aria-label",b.title);
+  years[y].append(b)
+ }
+ passInfo()
+}
+function sources(){
+ const root=$("refs");root.replaceChildren();
+ function add(name,...lines){
+  const part=tag("div","");part.append(tag("strong",name));
+  for(const line of lines)part.append(tag("code",line));root.append(part)
+ }
+ function cite(v){
+  const k=v.plume?"PLM":"ENH",idx=Math.floor((v.row-1)/1000);
+  const page=db.catalog.pages.filter(f=>f.kind===k)[idx];
+  add(v.name,v.concept+" · revision "+v.revision+" · "+v.revised,
+    k+"-"+String(idx).padStart(3,"0")+".json · row "+((v.row-1)%1000+1)+" · captured "+page.received,
+    "Page SHA-256 "+page.sha256,"Solar zenith "+v.solar_zenith+"° · azimuth "+v.solar_azimuth+"° · cloud "+v.cloud+"%")
+ }
+ if(row)add(row.name,key+" · "+(row.point?row.point.join(", ")+" · longitude, latitude":"no point"),"National SHA-256 "+db.national_pin);
+ const p=plumes[selected];
+ if(p){cite(p);add("NASA public preview",p.preview.url,"SHA-512 "+p.preview.sha512)}
+ const src=new Set(p?.scenes||[]);
+ if(point)for(const k of point.scenes)if(scenes[k].orbit===orb)src.add(k);
+ for(const k of src)cite(scenes[k]);
+ if(row?.reports)add("EPA filings","Methane study SHA-256 "+db.methane_pin,...row.reports.map(f=>f.year+" · "+f.refs.map(x=>x.join(" / ")).join(", ")));
+ if(row&&db.backdrops[row.grid])add("USGS local terrain","25 m lattice · 1.6 km across · "+db.backdrops[row.grid].tiles.join(", "),"Terrain study SHA-256 "+db.relief_pin);
+ add("EMIT V002","CMR manifest SHA-256 "+db.cmr_pin,"Preview manifest SHA-256 "+db.receipt,"Study SHA-256 "+db.pin);
+}
+function project(origin){
+ const rad=Math.PI/180,lat=origin[1]*rad,f=1/298.257223563,e2=f*(2-f),den=1-e2*Math.sin(lat)**2;
+ const dx=6378137*Math.cos(lat)/Math.sqrt(den)*rad,dy=6378137*(1-e2)/den**1.5*rad;
+ return ([x,y])=>[((x-origin[0]+540)%360-180)*dx,(y-origin[1])*dy]
+}
+function shade(g){
+ if(terrainCache)return terrainCache;
+ if(!g||g.valid!==4225)return null;
+ const bytes=Uint8Array.from(atob(g.heights),c=>c.charCodeAt(0)),raw=new DataView(bytes.buffer);
+ const z=Array.from({length:4225},(_,i)=>raw.getInt16(i*2,true)/10);
+ const tile=document.createElement("canvas");tile.width=tile.height=256;
+ const ctx=tile.getContext("2d"),pixels=ctx.createImageData(256,256);
+ const max=Math.max(1,(g.high_dm-g.low_dm)/10);
+ for(let y=0;y<256;y++)for(let x=0;x<256;x++){
+  const i=Math.floor(y/4)*65+Math.floor(x/4),a=z[i],b=z[i+1],c=z[i+65],d=z[i+66];
+  const tx=(x%4+.5)/4,ty=(y%4+.5)/4,h=(a*(1-tx)+b*tx)*(1-ty)+(c*(1-tx)+d*tx)*ty;
+  const slopeX=((b-a)*(1-ty)+(d-c)*ty)/25,slopeY=((c-a)*(1-tx)+(d-b)*tx)/25;
+  const light=(.66+.55*(slopeX+slopeY))/Math.hypot(1,slopeX,slopeY);
+  const r=h/max,glow=42*(light-.6),j=(y*256+x)*4;
+  pixels.data[j]=18+45*r+glow;pixels.data[j+1]=54+74*r+glow;pixels.data[j+2]=57+67*r+glow;pixels.data[j+3]=255
+ }
+ ctx.putImageData(pixels,0,0);terrainCache=tile;return tile
+}
+function fit(local){
+ const p=plumes[selected];
+ if(!point&&!p){mapTarget=null;return}
+ const xs=p?.ring.map(q=>q[0]),ys=p?.ring.map(q=>q[1]);
+ const origin=row?row.point:[(Math.min(...xs)+Math.max(...xs))/2,(Math.min(...ys)+Math.max(...ys))/2],xy=project(origin);
+ const ring=p?p.ring.map(xy):[];
+ const extent=[...ring,[0,0]];
+ if(p)for(const [id] of candidates(p))extent.push(xy(records[id].point));
+ if(row)extent.push([radius,radius],[-radius,-radius]);
+ const x=extent.map(q=>q[0]),y=extent.map(q=>q[1]);
+ const left=Math.min(...x),bottom=Math.min(...y),right=Math.max(...x),top=Math.max(...y);
+ mapTarget={xy,ring,p,width:local?1600:Math.max(370,right-left),height:local?1600:Math.max(370,top-bottom)};
+ pan=local?[0,0]:[(left+right)/2,(top+bottom)/2];scale=1;draw()
+}
+function draw(){
+ if(!mapTarget||$("card").hidden)return;
+ const canvas=$("map"),w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(devicePixelRatio||1,2);
+ if(!w||!h)return;
+ canvas.width=w*dpr;canvas.height=h*dpr;
+ const ctx=canvas.getContext("2d");ctx.scale(dpr,dpr);
+ const {xy,p,width,height}=mapTarget;
+ const u=scale*Math.min((w-52)/width,(h-64)/height),cx=w/2-pan[0]*u,cy=h/2+pan[1]*u;
+ const screen=([x,y])=>[cx+x*u,cy-y*u];
+ const path=points=>{
+  ctx.beginPath();for(let i=0;i<points.length;i++){
+   const [x,y]=screen(points[i]);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)
+  }ctx.closePath()
+ };
+ const text=(str,x,y,align="left",color="#defff3")=>{
+  ctx.font="12px ui-monospace,monospace";ctx.textAlign=align;
+  ctx.lineWidth=3;ctx.strokeStyle="#09232c";ctx.strokeText(str,x,y);ctx.fillStyle=color;ctx.fillText(str,x,y)
+ };
+ ctx.fillStyle="#102e36";ctx.fillRect(0,0,w,h);
+ const relief=row&&$("terrain").checked?shade(db.backdrops[row.grid]):null;
+ if(relief)ctx.drawImage(relief,cx-800*u,cy-800*u,1600*u,1600*u);
+ const step=[5,10,20,50,100,200,500,1000,2000,5000,10000,20000,50000,100000].find(d=>d*u>=48)||200000;
+ ctx.strokeStyle="rgba(161,211,205,.12)";ctx.lineWidth=1;ctx.beginPath();
+ for(let x=cx%(step*u);x<w;x+=step*u){ctx.moveTo(x,0);ctx.lineTo(x,h)}
+ for(let y=cy%(step*u);y<h;y+=step*u){ctx.moveTo(0,y);ctx.lineTo(w,y)}
+ ctx.stroke();
+ const src=new Set(p?.scenes||[]);
+ if(point)for(const k of point.scenes)if(scenes[k].orbit===orb)src.add(k);
+ ctx.setLineDash([8,6]);ctx.strokeStyle="#9de4f0";ctx.lineWidth=1.3;
+ for(const k of src){path(scenes[k].ring.map(xy));ctx.stroke()}
+ ctx.setLineDash([]);
+ if($("overlay").checked)for(const k of near)if(k!==selected){
+  path(plumes[k].ring.map(xy));ctx.fillStyle="rgba(255,202,111,.025)";ctx.fill();
+  ctx.lineWidth=.95;ctx.strokeStyle="#e8bd79ab";ctx.stroke()
+ }
+ const dots=[];
+ if(p){
+  path(mapTarget.ring);ctx.fillStyle="rgba(255,181,49,.29)";ctx.fill();
+  ctx.strokeStyle="#ffc259";ctx.lineWidth=1.85;ctx.stroke();
+  for(const [id] of candidates(p))if(id!==key){
+   const pt=screen(xy(records[id].point));dots.push([id,pt]);
+   ctx.beginPath();ctx.arc(...pt,4,0,Math.PI*2);ctx.strokeStyle="#0d272c";ctx.lineWidth=2;ctx.stroke();ctx.fillStyle="#fff";ctx.fill()
+  }
+ }
+ if(row){
+  ctx.setLineDash([4,4]);ctx.beginPath();ctx.arc(cx,cy,u*radius,0,Math.PI*2);
+  ctx.strokeStyle="#98ebd2";ctx.lineWidth=1.5;ctx.stroke();ctx.setLineDash([]);
+  if(cy-radius*u>18)text(radiusLabel(radius),cx,cy-radius*u-5,"center","#9bead1");
+  ctx.beginPath();ctx.arc(cx,cy,6,0,Math.PI*2);ctx.strokeStyle="#052722";ctx.lineWidth=3;ctx.stroke();ctx.fillStyle="#92f7d8";ctx.fill();
+  ctx.strokeStyle="#92f7d8";ctx.lineWidth=1.6;ctx.beginPath();ctx.arc(cx,cy,10,0,Math.PI*2);ctx.stroke();
+  text(row.source.toUpperCase(),cx+14,cy+4)
+ }
+ ctx.strokeStyle="#dbfff6";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(17,h-24);ctx.lineTo(17,h-18);ctx.lineTo(17+step*u,h-18);ctx.lineTo(17+step*u,h-24);ctx.stroke();
+ text(radiusLabel(step),17,h-29);text("N ↑",w-16,23,"right");text(p?"#"+selected+"  /  "+date(p):orb?"ORBIT "+orb:"NO SCENE",16,23);
+ text(relief?"USGS  /  25 m":"LOCAL GRID",w-16,h-17,"right");
+ mapsize={cx,cy,u,dots};canvas.dataset.relief=String(!!relief);canvas.dataset.vertices=String(mapTarget.ring.length);
+ canvas.setAttribute("aria-label",p?"North-up map of plume "+selected+" with "+candidates(p).length+" nearby records.":"North-up coverage near the program point.");
+ txt("pointer",row?"Range from reported point":"Range from outline center")
+}
+function probe(event){
+ if(!mapsize)return;
+ const box=$("map").getBoundingClientRect(),x=event.clientX-box.left,y=event.clientY-box.top,{cx,cy,u,dots}=mapsize;
+ const hit=dots.find(([,q])=>Math.hypot(x-q[0],y-q[1])<12);
+ txt("pointer",hit?records[hit[0]].name:fmt(Math.round(Math.hypot(x-cx,y-cy)/u))+" m from "+(row?"point":"center"))
+}
+function national(){
+ const a=summary.sensitivity,peak=Math.max(1,...Object.values(a).map(x=>x.complexes));
+ txt("coverage",fmt(summary.records)+" landfill records · "+fmt(summary.covered)+" with scene coverage · "+
+    fmt(summary.located-summary.covered)+" with a point outside the scene footprints · "+fmt(summary.records-summary.located)+" missing a point. Counts include overlapping programs.");
+ $("bars").replaceChildren();$("sensitivityRows").replaceChildren();
+ for(const [metres,v] of Object.entries(a)){
+  const b=button(radiusLabel(+metres),()=>changeRadius(+metres));
+  b.setAttribute("aria-pressed",String(+metres===radius));
+  const bar=tag("span","","bar"),i=tag("i",""),over=tag("b","");
+  i.style.width=100*v.complexes/peak+"%";over.style.width=100*v.multiple/Math.max(1,v.complexes)+"%";
+  i.append(over);bar.append(i);b.append(bar,tag("small",v.complexes+" complexes"));$("bars").append(b);
+  const tr=tag("tr","",+metres===radius?"selected":"");tr.dataset.radius=metres;
+  for(const n of [radiusLabel(+metres),v.points,v.records,v.repeat,v.complexes,v.multiple,v.links,v.shared])tr.append(tag("td",n));
+  $("sensitivityRows").append(tr)
+ }
+ const v=a[radius];txt("sensitivity","Amber shows the "+v.multiple+" of "+v.complexes+" complexes with multiple records at "+radiusLabel(radius)+". "+
+  (v.links===v.shared?"Every proximity link shares a source scene.":(v.links-v.shared)+" proximity links fall outside the cited scenes.")+" Each column counts its own population.");
+ const l=v.locations;
+ txt("pairStats","Of "+fmt(l.located)+" linked pairs with both points, "+l.differ+" yield different sets of outlines. In "+l.switch+
+   " pairs, only one point has any nearby complex. Among "+fmt(l.ghgrp)+" pairs linked by a GHGRP identifier, "+l.ghgrp_switch+" make that switch.");
+}
+function changeRadius(m){
+ const id=selected;radius=m;$("radius").value=String(radius);order();national();filter(key);if(id&&near.includes(id))pick(id)
+}
+function reset(){changeRadius(1000);follow(home)}
+for(const [elm,id] of [["newton","hh:1003691"],["apex","hh:1004352"]]){
+ $(elm).hidden=!records[id];$(elm).onclick=()=>{follow(id);$("title").scrollIntoView({block:"start"})}
+}
+for(const value of Object.keys(summary.sensitivity))$("radius").add(option(radiusLabel(+value),value));
+$("radius").value=String(radius);
+for(const value of [...new Set(items.map(([,v])=>v.state))].sort())$("state").add(option(value,value));
+for(const value of [...new Set(items.map(([,v])=>v.source))].sort())$("source").add(option(names[value]||value,value));
+$("query").oninput=()=>filter();for(const f of ["state","source","cohort"])$(f).onchange=()=>filter();
+$("reset").onclick=$("restore").onclick=reset;$("showMore").onclick=()=>{limit+=150;list()};
+$("radius").onchange=e=>changeRadius(+e.target.value);
+$("observation").onchange=e=>pick(e.target.value);
+$("next").onclick=()=>pick(near[(near.indexOf(selected)+1)%near.length]);
+$("previous").onclick=()=>pick(near[selected?(near.indexOf(selected)+near.length-1)%near.length:near.length-1]);
+$("zoomIn").onclick=()=>{scale=Math.min(32,scale*1.45);draw()};
+$("zoomOut").onclick=()=>{scale=Math.max(.1,scale/1.45);draw()};
+$("fit").onclick=()=>fit(false);$("local").onclick=()=>fit(true);
+$("overlay").onchange=$("terrain").onchange=draw;
+$("map").onpointermove=probe;$("map").onpointerdown=probe;
+new ResizeObserver(draw).observe($("map"));
+txt("edition",(location.pathname.endsWith("/current/plumes.html")?"CURRENT":"SNAPSHOT")+" / EMIT V002 / "+db.pin.slice(0,12));
+txt("foot","Search window July 2022 through November 2026 UTC. The retained NASA catalog contains "+fmt(summary.counts.PLM)+
+ " plume complexes and "+fmt(summary.counts.ENH)+" enhancement scenes across three search boxes. The latest granule can precede the cutoff. "+
+ "Coverage is geometric. Neither the scene footprint nor its cloud field proves that a location could be observed. "+
+ "Map distances are approximate. The proximity test uses WGS84 geodesics and the deposited outline. No source attribution, emission rate or annual estimate is inferred. "+
+ "Captured by "+db.known_from+" · Private research · Reload from the atlas after an update.");
+order();national();route();window.addEventListener("hashchange",route)
+</script>
+</body>
+</html>

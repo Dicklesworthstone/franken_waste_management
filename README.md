@@ -9,6 +9,10 @@ data, and let agents operate the company in a gym. The runtime uses
 Open `data/atlas/current/index.html` for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
 Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
 The separate Massachusetts register adds disposal polygons and recycling reports.
+Open **Methane from orbit** to inspect NASA EMIT imagery, trace each plume complex
+back to the satellite passes and compare the EPA filing for that year. At 1 km,
+90 of 99 nearby complexes have multiple candidate records. [The field guide](docs/landfill-plumes.md)
+shows how a change of coordinates or search radius can change the result.
 Open **Surface change** to compare two USGS lidar surveys, orbit the measured terrain
 and move a section through it. [Repeat lidar](docs/landfill-lidar.md) explains why
 4,184 records have repeat project coverage but only 26 support paired measurements
@@ -655,7 +659,8 @@ For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual ex
 ### Explore the US Waste Atlas
 
 Use **`data/atlas/current/index.html`** for the national and state maps, US terrain,
-Massachusetts 3D terrain, precipitation, landfill gas, airspace history and repeat lidar. In a fresh checkout,
+Massachusetts 3D terrain, precipitation, landfill gas, airspace history, repeat lidar
+and NASA methane observations. In a fresh checkout,
 [build from the retained releases](docs/us-waste-twin.md#reproduce-the-edition) first.
 The [inventory reader](tools/decision_checks/us_assets.py) keeps a separate row
 for each program record. One site can have several rows, one row can describe

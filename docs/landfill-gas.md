@@ -7,6 +7,10 @@ share a pinned inventory. Keep the study, source rows, queries and logs local. U
 current edition. A file under `releases/` is a historical snapshot unless its digest matches
 that receipt and the verified current pointer.
 
+Choose **Methane from orbit** to compare this record with [NASA EMIT overpasses](landfill-plumes.md).
+The two studies share a program ID. A plume may have other nearby sources, and
+one satellite pass cannot establish an annual emissions rate.
+
 ## Start with a filing
 
 Try Grand Prairie, Texas (`hh:1000090`). For 2023 the filing shows 7,308.25 t of modeled

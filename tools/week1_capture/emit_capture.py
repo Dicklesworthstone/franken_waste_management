@@ -40,7 +40,7 @@ def utc(value):
     return parsed
 
 
-def page_key(kind, item):
+def page_key(kind, item, received):
     """CMR's default ordering is provider, start time, numeric concept ID."""
     meta, granule = item["meta"], item["umm"]
     match = re.fullmatch(r"G([1-9]\d*)-LPCLOUD", meta["concept-id"])
@@ -52,7 +52,15 @@ def page_key(kind, item):
     extent = granule["TemporalExtent"]
     start = extent["SingleDateTime"] if kind == "PLM" else extent["RangeDateTime"]["BeginningDateTime"]
     require(START <= start <= END, "observation outside the fixed search period")
-    return ["lpcloud", int(utc(start).timestamp())*1000, int(match[1])]
+    end = start if kind == "PLM" else extent["RangeDateTime"]["EndingDateTime"]
+    revision = meta["revision-date"]
+    require(isinstance(revision, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z", revision),
+            "expected UTC CMR revision time")
+    # Receipts have whole-second precision. Preserve the original fractional timestamp in the catalog.
+    observed = utc(start)
+    revised = datetime.fromisoformat(revision).replace(microsecond=0)
+    require(observed <= utc(end) <= revised <= received, "observation, CMR revision and capture out of order")
+    return ["lpcloud", int(observed.timestamp())*1000, int(match[1])]
 
 
 def read_page(kind, path, cursor):
@@ -102,8 +110,9 @@ def pages(kind, source):
         if not items:
             require(receipt["next"] is None and len(ids) == total, "CMR pagination did not terminate")
             return
+        received = utc(receipt["received"])
         for row in items:
-            key = page_key(kind, row)
+            key = page_key(kind, row, received)
             name = row["umm"]["GranuleUR"]
             require((previous is None or key > previous) and key[2] not in ids and name not in names,
                     "repeated or reordered CMR granule")
