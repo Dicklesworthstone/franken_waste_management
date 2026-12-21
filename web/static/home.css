@@ -1120,7 +1120,6 @@
 }
 /* Rows of ticks, of dots, and a register shrinking as it is questioned. */
 .tickrows,
-.dotrows,
 .funnel {
   display: grid;
   font-size: 0.86rem;
@@ -1142,39 +1141,10 @@
   background: repeating-linear-gradient(90deg, var(--chapter) 0 2px, transparent 2px calc(100% / var(--n)));
 }
 .tickrows b,
-.dotrows b,
 .funnel b {
   font: 500 0.82rem/1 var(--mono);
   text-align: right;
   color: #fff;
-}
-.dotrows {
-  gap: 0.95rem;
-}
-.dotrows li {
-  display: grid;
-  grid-template-columns: 1.8rem minmax(0, 1fr) 1.9rem;
-  align-items: center;
-  gap: 0.7rem;
-}
-.dotrows span {
-  font: 600 0.8rem/1 var(--mono);
-  color: color-mix(in srgb, var(--chapter) 72%, #fff);
-}
-.dotrows p {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.dotrows i {
-  width: 9.5px;
-  height: 9.5px;
-  border-radius: 2.5px;
-  background: rgb(255 255 255 / 0.14);
-}
-.dotrows .on {
-  background: var(--chapter);
-  box-shadow: 0 0 9px color-mix(in srgb, var(--chapter) 55%, transparent);
 }
 .funnel {
   gap: 0.72rem;
@@ -3044,15 +3014,6 @@ button.tag[aria-pressed="true"] {
   border-radius: 0.2rem;
   vertical-align: -0.08rem;
 }
-.takeaway {
-  font-size: clamp(1.1rem, 1.6vw, 1.35rem);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--soft);
-}
-.takeaway b {
-  color: var(--chapter);
-}
 @media (min-width: 800px) {
   .bars li {
     grid-template-columns: 13rem minmax(0, 1fr) 8.6rem;
@@ -3492,76 +3453,16 @@ button.load[aria-pressed="true"] {
     height: 9.5rem;
   }
 }
-.twopins dl {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin-top: 1rem;
-}
-.twopins dl > div {
-  text-align: center;
-}
-.twopins dt {
-  font-size: 0.86rem;
-  color: var(--muted);
-}
-.twopins dd {
-  font-size: 0.9rem;
-  color: var(--soft);
-}
-.twopins dd b {
-  display: block;
-  font-size: clamp(1.4rem, 3vw, 2.2rem);
-  font-weight: 750;
-  letter-spacing: -0.04em;
-  line-height: 1.15;
-  color: #fff;
-}
 
 /* ---------- The records that survive ---------- */
 .found {
   display: grid;
   gap: 1.3rem 2.6rem;
 }
-.field2d {
-  position: relative;
-  height: 15rem;
-}
-.field2d canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.bignum {
-  font-size: clamp(2.8rem, 5vw, 4.4rem);
-  font-weight: 800;
-  letter-spacing: -0.055em;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: var(--chapter);
-}
-.bignum small {
-  font-size: 0.42em;
-  font-weight: 650;
-  letter-spacing: -0.03em;
-  color: var(--soft);
-}
-.found-copy p + p {
-  margin-top: 0.8rem;
-  line-height: 1.55;
-  color: var(--soft);
-  text-wrap: pretty;
-}
-.found-copy {
-  min-height: 13.5rem;
-}
 @media (min-width: 900px) {
   .found {
     grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
     align-items: center;
-  }
-  .field2d {
-    height: 21rem;
   }
 }
 
@@ -3710,48 +3611,58 @@ button.load[aria-pressed="true"] {
 }
 
 /* ---------- Status ---------- */
-.cmds {
+.jobs {
+  display: grid;
+  gap: 0.7rem;
+}
+@media (min-width: 600px) {
+  .jobs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1000px) {
+  .jobs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.jobs li {
   display: flex;
-  flex-wrap: wrap;
-  gap: 1rem 2rem;
-}
-.cmds p {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px;
-}
-.cmds span {
-  flex-basis: 100%;
-  margin-bottom: 1px;
-  font: 500 0.78rem/1.3 var(--mono);
-  color: var(--faint);
-}
-.cmds .lit span {
-  color: color-mix(in srgb, var(--chapter) 55%, #fff);
-}
-.cmds i {
-  width: 1.15rem;
-  height: 1.15rem;
-  border-radius: 4px;
-  background: rgb(255 255 255 / 0.11);
-}
-.cmds .on {
-  background: var(--chapter);
-  box-shadow: 0 0 14px -2px color-mix(in srgb, var(--chapter) 60%, transparent);
-}
-.cmds .here {
-  outline: 2px solid #fff;
-  outline-offset: 1px;
-}
-.named {
-  min-height: 1.6em;
+  flex-direction: column;
+  padding: 1.05rem 1.1rem 1.15rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: rgb(255 255 255 / 0.02);
+  font-size: 0.9rem;
   color: var(--muted);
 }
-.named code {
-  margin-right: 0.6rem;
-  font-size: 0.95rem;
+.job {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 0.2rem;
+}
+.job b {
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   color: #fff;
+}
+.job i {
+  font: 500 0.82rem/1 var(--mono);
+  color: var(--chapter);
+}
+.does {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+  margin-top: 0.85rem;
+}
+.does code {
+  padding: 0.28rem 0.5rem;
+  border-radius: 0.45rem;
+  background: color-mix(in srgb, var(--chapter) 11%, transparent);
+  font-size: 0.76rem;
+  color: color-mix(in srgb, var(--chapter) 72%, #fff);
 }
 .start {
   display: grid;
@@ -3845,20 +3756,6 @@ button.load[aria-pressed="true"] {
 .chain .on .when {
   color: var(--life-2);
 }
-.gives {
-  position: absolute;
-  left: 50%;
-  bottom: -2.05rem;
-  z-index: 1;
-  padding: 0.2rem 0.7rem;
-  border: 1px solid var(--line-2);
-  border-radius: 1rem;
-  background: var(--ink);
-  font: 500 0.76rem/1.35 var(--mono);
-  white-space: nowrap;
-  color: color-mix(in srgb, var(--chapter) 60%, #fff);
-  translate: -50% 0;
-}
 .chain li::after {
   content: "";
   position: absolute;
@@ -3905,9 +3802,6 @@ button.load[aria-pressed="true"] {
     height: 1.4rem;
     border-left-style: solid;
     border-color: var(--line-2);
-  }
-  .gives {
-    bottom: -3.35rem;
   }
 }
 
@@ -3965,90 +3859,6 @@ button.load[aria-pressed="true"] {
 @media (min-width: 900px) {
   .gym {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-}
-
-/* A stack of checks on each date. */
-.road {
-  display: grid;
-  gap: 1.6rem;
-}
-.road li {
-  position: relative;
-}
-.stackup {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, 0.85rem);
-  gap: 3px;
-  padding-bottom: 0.7rem;
-  border-bottom: 2px solid var(--line-2);
-}
-.stackup i {
-  aspect-ratio: 1;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--chapter) 34%, transparent);
-}
-/* Under way: outlined, since none of these has been independently passed. */
-.road .now .stackup i {
-  background: color-mix(in srgb, var(--life) 14%, transparent);
-  box-shadow: inset 0 0 0 1.5px var(--life);
-}
-.road .when span {
-  margin-left: 0.5rem;
-  padding: 0.12rem 0.5rem;
-  border-radius: 1rem;
-  background: color-mix(in srgb, var(--life) 14%, transparent);
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: var(--life);
-  white-space: nowrap;
-}
-.road .now .stackup {
-  border-color: var(--life);
-}
-.road .when {
-  margin-top: 0.8rem;
-  font-size: 0.88rem;
-  color: var(--muted);
-}
-.road .when b {
-  margin-right: 0.35rem;
-  color: var(--chapter);
-}
-.road .now .when b {
-  color: var(--life);
-}
-.road h4 {
-  margin-top: 0.1rem;
-  font-size: 1.1rem;
-  letter-spacing: -0.022em;
-  color: #fff;
-}
-.road h4 + p {
-  margin-top: 0.2rem;
-  font-size: 0.92rem;
-  line-height: 1.48;
-  color: var(--soft);
-}
-.road .tally {
-  margin-top: 0.5rem;
-  font: 500 0.8rem/1.4 var(--mono);
-  color: var(--muted);
-}
-@media (min-width: 1000px) {
-  .road {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 1.3rem;
-  }
-  .stackup {
-    grid-template-columns: repeat(7, 1.12rem);
-    gap: 5px;
-    align-content: end;
-    height: 10.6rem;
-    max-width: none;
-  }
-  .stackup i {
-    max-width: 1.1rem;
   }
 }
 
@@ -4180,11 +3990,39 @@ button.load[aria-pressed="true"] {
   .signed i,
   .lv-track,
   .tickrows i,
-  .dotrows i,
   .funnel i,
-  .cmds i,
-  .stackup i,
   .wall button {
     forced-color-adjust: none;
+  }
+}
+
+/* ---------- What a program gets back ---------- */
+.json {
+  display: grid;
+  gap: 0.18rem;
+  padding: 0.3rem 0.2rem;
+  font: 500 0.84rem/1.55 var(--mono);
+  color: var(--muted);
+}
+.json span {
+  padding-left: calc(var(--in, 0) * 1.25rem);
+  overflow-wrap: anywhere;
+}
+.json i {
+  font-style: normal;
+  color: var(--chapter);
+}
+.json b {
+  font-weight: 500;
+}
+.json .s {
+  color: #cdeccb;
+}
+.json .n {
+  color: var(--life-2);
+}
+@media (max-width: 479px) {
+  .json {
+    font-size: 0.74rem;
   }
 }

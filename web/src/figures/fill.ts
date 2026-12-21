@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, follow, picker } from "../client/sites";
 import type { Place } from "../twin";
-import { $, amount, clamp, fit, fmt, range, reduced } from "./lib";
+import { $, amount, clamp, fit, fmt, range, reduced, took } from "./lib";
 import { DOWN, halfAt, metres, MIDDLE, mound, UP, type Fill, type Packing } from "./mound";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -202,7 +202,7 @@ export default async function (root: HTMLElement) {
     scrub.max = String(reach());
     if (jump) at = end();
     at = Math.min(at, end());
-    $(root, "[data-ms]").textContent = `${fmt(f.tons.length)} years of filling and settling in ${ms < 9.95 ? ms.toFixed(1) : fmt(ms)} ms`;
+    $(root, "[data-ms]").textContent = `${fmt(f.tons.length)} years of filling and settling in ${took(ms)}`;
     tell();
     stale = true;
     if (!m || !m.st.running) moment();

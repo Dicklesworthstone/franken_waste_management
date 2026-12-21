@@ -597,7 +597,7 @@
 .first .scene {
   aspect-ratio: 1 / 0.8;
 }
-.one h3 {
+.one h2 {
   margin-top: 0.1rem;
   font-size: 1.2rem;
   font-weight: 750;
@@ -972,37 +972,6 @@
 }
 .gas.g5 {
   fill: #ffcf6b;
-}
-
-/* ---------- What a program gets back ---------- */
-.json {
-  display: grid;
-  gap: 0.18rem;
-  padding: 0.3rem 0.2rem;
-  font: 500 0.84rem/1.55 var(--mono);
-  color: var(--muted);
-}
-.json span {
-  padding-left: calc(var(--in, 0) * 1.25rem);
-  overflow-wrap: anywhere;
-}
-.json i {
-  font-style: normal;
-  color: var(--chapter);
-}
-.json b {
-  font-weight: 500;
-}
-.json .s {
-  color: #cdeccb;
-}
-.json .n {
-  color: var(--life-2);
-}
-@media (max-width: 479px) {
-  .json {
-    font-size: 0.74rem;
-  }
 }
 
 /* The west coast's columns rise behind the first screen's text, so the text carries its own shade. */

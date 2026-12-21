@@ -7,7 +7,7 @@ import { load } from "../client/engine";
 import { choose, follow, GAS, picker } from "../client/sites";
 import type { Place } from "../twin";
 import { PLAN } from "./fill";
-import { $, amount, clamp, fit, fmt, mix, range, reduced } from "./lib";
+import { $, amount, clamp, fit, fmt, mix, range, reduced, took } from "./lib";
 import { halfAt, MIDDLE, mound, type Fill } from "./mound";
 
 /** Dark to bright, for how hard a layer is working. */
@@ -163,7 +163,7 @@ export default async function (root: HTMLElement) {
     put("filed", `${fmt(p.gas!.model)} t`);
     put("ours", `${fmt(f.gas.at_filing)} t`);
     put("fuel", `${amount((more > 0.5 ? more : f.gas.collected) * MMBTU)} MMBtu`);
-    $(root, "[data-ms]").textContent = `${fmt(f.tons.length)} years of waste decayed over ${years()} years in ${ms < 9.95 ? ms.toFixed(1) : fmt(ms)} ms`;
+    $(root, "[data-ms]").textContent = `${fmt(f.tons.length)} years of waste decayed over ${years()} years in ${took(ms)}`;
     stale = true;
     if (!m || !m.st.running) moment();
     m?.st.poke();

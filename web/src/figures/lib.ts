@@ -187,3 +187,6 @@ export function seg(root: ParentNode, name: string, onPick: (v: string) => void)
   });
   return state;
 }
+
+/** How long the engine took. Some browsers round their clocks to a whole millisecond, so a short run can read as none. */
+export const took = (ms: number) => (ms < 0.05 ? "under 1 ms" : `${ms < 9.95 ? ms.toFixed(1) : Math.round(ms).toLocaleString("en-US")} ms`);

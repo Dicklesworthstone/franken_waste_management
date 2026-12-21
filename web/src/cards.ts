@@ -80,7 +80,7 @@ export const planCard = () =>
     cls: "oc-plan",
     colour: LIFE,
     path: "/plan/",
-    body: `<div class="oc-side">${skyline()}</div><div class="oc-copy">${eyebrow("The plan")}<h1>${title("The whole design, *open to read*.")}</h1><p class="oc-lede">What FrankenWaste is meant to become, and how you’d know if it worked.</p></div>${figure(`${Math.round(words / 1000)}K words`, `in ${entries.length - 2} linked sections | and appendices`)}`,
+    body: `<div class="oc-side">${skyline()}</div><div class="oc-copy">${eyebrow("The plan")}<h1>${title("The whole design, *open to read*.")}</h1><p class="oc-lede">Every rule, equation and refusal, cross-linked and searchable.</p></div>${figure(`${Math.round(words / 1000)}K words`, `in ${entries.length - 2} linked sections | and appendices`)}`,
   });
 const plain = (s: string) => s.replace(/[*`]/g, "");
 /** A long title gets smaller type. */
@@ -145,9 +145,9 @@ body{width:1200px;height:${h}px;margin:0;overflow:hidden;background:#090b06}body
 .oc-shot .oc-lede{width:450px;text-shadow:0 1px 16px rgb(0 0 0/.7)}
 .oc-shot .oc-copy{width:610px}
 .oc-home .oc-copy{top:${h > 610 ? 130 : 114}px;width:1000px}
-.oc-home h1{font-size:100px;line-height:.94;letter-spacing:-.064em}
+.oc-home h1{font-size:96px;line-height:.94;letter-spacing:-.064em}
 .oc-home h1 em{padding:0 .06em .12em 0;color:transparent;background:linear-gradient(96deg,#e6ff6a 0,#d4f53c 42%,#ffb454 100%);-webkit-background-clip:text;background-clip:text;text-shadow:none}
-.oc-home .oc-shade{background:linear-gradient(180deg,rgb(9 11 6/.86) 0,rgb(9 11 6/.62) 40%,transparent 66%),linear-gradient(0deg,rgb(9 11 6/.94) 0,rgb(9 11 6/.7) 13%,transparent 30%)}
+.oc-home .oc-shade{background:linear-gradient(90deg,rgb(9 11 6/.95) 0,rgb(9 11 6/.9) 40%,rgb(9 11 6/.45) 56%,transparent 70%),linear-gradient(0deg,rgb(9 11 6/.96) 0,rgb(9 11 6/.8) 15%,transparent 30%)}
 .oc-row{position:absolute;left:56px;right:56px;bottom:38px;display:flex;justify-content:space-between;margin:0;padding:0;list-style:none;font-size:22px;letter-spacing:-.015em;color:rgb(255 255 255/.8)}
 .oc-row b{margin-right:11px;font-size:38px;font-weight:800;letter-spacing:-.05em;color:var(--chapter)}
 /* The plan */

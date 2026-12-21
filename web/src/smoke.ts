@@ -66,7 +66,7 @@ const JOBS: Record<string, () => Promise<void>> = {
     // Whichever landfill is picked here is the one the other twins run.
     await page.locator("#pick-atlas").fill("lanchester");
     await page.locator('#atlas [role="option"]').first().click();
-    await until(page, "#atlas h3", /Lanchester/);
+    await until(page, "#atlas .one h2", /Lanchester/);
     await stage(page, "space");
     await page.waitForFunction(() => /Lanchester/.test((document.getElementById("pick-fill") as HTMLInputElement).value));
   },
@@ -78,6 +78,16 @@ const JOBS: Record<string, () => Promise<void>> = {
     const runon = '#storm [data-n="runon"]';
     await changes(page, runon, () => slide(page, '#storm [data-range="divert"] input', 0));
     await changes(page, runon, () => page.locator('#storm [data-by="0,1"]').click());
+    // The cell's label is a handle for it.
+    const tag = (await page.locator("#storm .pin.offer span").boundingBox())!;
+    const [x, y] = [tag.x + tag.width / 2, tag.y + tag.height / 2];
+    await changes(page, '#storm [data-n="uphill"]', async () => {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x - 60, y + 14, { steps: 4 });
+      await page.mouse.move(x - 130, y + 30, { steps: 4 });
+      await page.mouse.up();
+    });
     await page.locator('#storm [data-v="6"]').click();
     await page.locator("#storm [data-sweep]").click();
     await until(page, "#storm [data-swept]", /^625 years simulated in [\d.]+ s$/);
@@ -121,7 +131,7 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "every figure mounts and its controls work"() {
     const page = await open("/");
     const ids = await page.locator("[data-fig]").evaluateAll((all) => all.map((e) => e.id));
-    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "tickets", "units", "wall", "evidence", "session", "commands"]);
+    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "tickets", "units", "wall", "evidence", "session"]);
     for (const id of ids) await show(page, id);
 
     await slide(page, '#fig-density [data-range="cover"] input, #fig-density input[name="cover"]', 0);
@@ -151,8 +161,7 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.keyboard.press("End");
     await until(page, '#fig-wall [data-r="code"]', /FWASTE-REF-9\d\d/);
 
-    await page.locator("#fig-commands [data-c].on").first().hover();
-    await until(page, "#fig-commands [data-named]", /runs today/);
+    assert.equal(await page.locator("#commands .does code").count(), Number(/\d+/.exec(await text(page, "#commands .kicker"))![0]));
 
     await page.locator('#fig-tickets [data-v^="2027-04-02"]').click();
     await until(page, '#fig-tickets [data-read="gap"]', /0\.00 tons/);

@@ -529,33 +529,18 @@ kbd {
   transform: scaleX(0);
   background: linear-gradient(90deg, var(--lime), var(--life) 50%, var(--teal));
 }
-@media (max-width: 1180px) {
+/* The ten chapter links sit centred between the brand and the tools. Below 1240px there is no room for them, so the
+   menu takes their place. */
+@media (max-width: 1360px) {
   .chapters a {
-    padding-inline: 0.55rem;
-  }
-}
-/* The eight chapter links sit centred between the brand and the tools: below 1100px the search keeps to its icon and
-   the links draw closer, and below 1000px there is no room for them at all, so the menu takes their place. */
-@media (max-width: 1100px) {
-  .chapters a {
-    gap: 0.36rem;
-    padding-inline: 0.36rem;
-  }
-  .find span,
-  .find kbd {
-    display: none;
-  }
-  .find {
-    padding: 0 0.8rem;
-  }
-  .tools > .btn {
-    padding-inline: 0.85rem;
+    gap: 0.4rem;
+    padding-inline: 0.5rem;
   }
 }
 .menu {
   display: none;
 }
-@media (max-width: 999px) {
+@media (max-width: 1239px) {
   .chapters {
     display: none;
   }
@@ -597,6 +582,8 @@ kbd {
     position: absolute;
     inset: 100% 0 auto;
     display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    column-gap: 2rem;
     max-height: calc(100svh - 4rem);
     padding: 0.4rem var(--gutter) 1.2rem;
     overflow: auto;

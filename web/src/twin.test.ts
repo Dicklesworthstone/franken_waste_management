@@ -9,7 +9,7 @@ import { atlas, byId, fleet, flown, ground, place } from "./data";
 import { Engine } from "./engine";
 import { OPENING, PLAN as FILL } from "./figures/fill";
 import { heightOf, layers, MIDDLE, type Fill } from "./figures/mound";
-import { PLAN as STORM, type Storm } from "./figures/storm";
+import { OPENING as WET, PLAN as STORM, type Storm } from "./figures/storm";
 import { counts, matched } from "./stages";
 import { CELL, GRID, pack, predict, restore, START, unpack, wettest, type Site } from "./twin";
 
@@ -28,7 +28,7 @@ interface Case {
 const known: {
   storm: Case[];
   sweep: { id: string; spots: [east: number, north: number, m2: number, short: number][] };
-  landfill: { id: string; occupied_m3: number; settlement_m3: number; rebuilt: number; path: number[] | null }[];
+  landfill: { id: string; occupied_m3: number; settlement_m3: number; tons: number[]; rebuilt: number; path: number[] | null }[];
 } = JSON.parse(readFileSync(join(import.meta.dir, "twin.reference.json"), "utf8"));
 
 /** Within a billionth, or a billionth of a unit near zero. */
@@ -75,19 +75,26 @@ describe("the landfill twin gives the studies' answers", () => {
   for (const c of known.landfill)
     test(byId(c.id).name, () => {
       const s = byId(c.id);
-      const r = engine.twin<Fill & { volume_now: number }>("landfill", { site: site(s, true), plan: { ...FILL, keeps_filling: false } });
-      same(r.volume_now, c.occupied_m3, 1e-6);
+      // The study's own tonnes: the extract rounds them to whole ones.
+      const r = engine.twin<Fill & { volume_now: number }>("landfill", { site: { ...site(s, true), tons: c.tons }, plan: { ...FILL, keeps_filling: false } });
+      expect(s.tons).toEqual(c.tons.map(Math.round));
+      same(r.volume_now, c.occupied_m3, 1e-7);
       if (!c.rebuilt) return;
-      same(r.gas!.at_filing, c.rebuilt, 1e-6);
-      // The page rounds to a kilogram of methane.
-      c.path?.forEach((v, n) => expect(Math.abs(r.gas!.made[r.known + n]! - v)).toBeLessThan(0.001));
+      same(r.gas!.at_filing, c.rebuilt);
+      // The engine rounds a year's methane to the kilogram.
+      c.path?.forEach((v, n) => expect(Math.abs(r.gas!.made[r.known + n]! - v)).toBeLessThan(0.00051));
     });
   test("the engine rebuilds every filed gas figure to within a hundredth", () => expect(matched(engine)).toBe(counts.gas));
   test("a landfill packed as usual fills on its filed date", () => {
-    for (const s of fleet.sites.filter((x) => x.open).slice(0, 60)) {
-      const r = engine.twin<Fill>("landfill", { site: site(s), plan: FILL });
-      if (r.closes && r.filed_closes) expect(Math.abs(r.closes - r.filed_closes)).toBeLessThan(0.02);
+    let dated = 0;
+    for (const s of fleet.sites.filter((x) => x.open)) {
+      const r = engine.twin<Fill & { filed_takes: number }>("landfill", { site: site(s), plan: FILL });
+      if (!r.filed_closes) continue;
+      dated++;
+      same(r.closes, r.filed_closes, 1e-6);
+      same(r.takes, r.filed_takes, 1e-6);
     }
+    expect(dated).toBeGreaterThan(700);
   });
   test("the layers drawn add up to the volume the engine gives", () => {
     const s = byId(START);
@@ -128,7 +135,7 @@ test("a bad request is refused, not answered", () => {
 test("the opening scenes have something to show", () => {
   const g = ground(place(byId(START)));
   const at = wettest(g.z, engine.twin("terrain", { z: g.z }).below);
-  const r = engine.twin<Storm>("storm", { ...g, plan: { ...STORM, ...at }, drain: null });
+  const r = engine.twin<Storm>("storm", { ...g, plan: { ...WET, ...at }, drain: null });
   expect(r.short).toBeGreaterThan(0);
   // Some number of tankers holds it.
   expect(r.by_trucks.some((v) => v < 0.5)).toBe(true);

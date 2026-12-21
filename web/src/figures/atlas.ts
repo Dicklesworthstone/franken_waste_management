@@ -6,7 +6,6 @@
 import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, chosen, elsewhere, national, picker, STATES } from "../client/sites";
-import { escape } from "../html";
 import { project } from "../geo";
 import type { Row } from "../twin";
 import { $, clamp, fit, mix, range, reduced, smooth } from "./lib";
@@ -134,7 +133,7 @@ export default async function (root: HTMLElement) {
     const [, name, city, state, , , start, open, design, has] = s.row;
     const now = s.sum.at(-1)!;
     const when = s.closes ? `${Math.floor(s.closes)}` : open ? `after ${TO + 30}` : "closed";
-    $(card, "h3").textContent = name;
+    $(card, "h2").textContent = name;
     $(card, "[data-where]").textContent = `${city}, ${STATES[state] ?? state} · since ${start}`;
     $(card, "[data-in]").textContent = big(now);
     $(card, "[data-of]").textContent = big(design);

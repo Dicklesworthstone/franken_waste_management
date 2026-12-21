@@ -4,7 +4,7 @@ import type { Engine } from "./engine";
 import { month, money, OPENING, PLAN as FILL, pounds, span } from "./figures/fill";
 import { amount } from "./figures/lib";
 import type { Fill } from "./figures/mound";
-import { date, PLAN as STORM, type Storm } from "./figures/storm";
+import { date, OPENING as STORM, type Storm } from "./figures/storm";
 import { escape } from "./html";
 import { copy, icon, range, seg, title, type Chapter } from "./parts";
 import { START, wettest } from "./twin";
@@ -51,7 +51,7 @@ export function atlasStage(o: { pill: string; h1: string; lede: string; cta: str
 <div class="wrap stage-in">
 <div class="stage-copy"><p class="pill">${o.pill}</p><h1 class="d1" id="hero-title">${o.h1}</h1><p class="lede">${escape(o.lede)}</p><div class="cta">${o.cta}</div></div>
 <div class="glass stage-panel" data-card>${picker("atlas", "Find your landfill")}
-<div class="one"><h3>${escape(site.name)}</h3><p data-where>${escape(site.city)}, ${site.state}</p><div class="gauge" data-gauge style="--p:${((total / site.design) * 100).toFixed(1)}%"><i></i></div>
+<div class="one"><h2>${escape(site.name)}</h2><p data-where>${escape(site.city)}, ${site.state}</p><div class="gauge" data-gauge style="--p:${((total / site.design) * 100).toFixed(1)}%"><i></i></div>
 <dl class="facts"><div><dt>In place</dt><dd><span data-in>${(total / 1e6).toFixed(1)}M</span> t</dd></div><div><dt>Designed for</dt><dd><span data-of>${(site.design / 1e6).toFixed(1)}M</span> t</dd></div><div><dt>Full</dt><dd data-full>${Math.floor(site.start + site.tons.length + (site.design - total) / site.tons.at(-1)!)}</dd></div></dl>
 <div class="twins"><a class="tag" href="#storm" data-to="storm">Run its storm year</a><a class="tag" href="#space">Fill it up</a><a class="tag" href="#gas" data-to="gas">See its gas</a></div></div></div>
 <div class="glass stage-strip"><div class="when">${playButton("the years")}<p class="bigyear"><b data-year>1984</b><span data-when>from EPA filings</span></p><dl class="facts"><div><dt>Tonnes buried</dt><dd data-mass>2.1B</dd></div><div><dt>Taking waste</dt><dd data-room>800</dd></div></dl></div>${strip("Year", 1960, 2070, 0.1, 1984)}<div class="tune">${range("growth", "Waste after 2023", -3, 5, 0.5, 0, "level")}</div></div>

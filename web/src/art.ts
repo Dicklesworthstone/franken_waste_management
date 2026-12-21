@@ -3,9 +3,10 @@
  * scale and the small charts. They are plain SVG and HTML, drawn by the build from the engine, the registries and the
  * worked answers, and the share cards reuse them.
  */
+import type { Card, Envelope } from "./engine";
 import type { Attempt } from "./evidence";
 import type { Balance } from "./month";
-import { areas, refusals, verbs } from "./facts";
+import { areas } from "./facts";
 import { escape } from "./html";
 
 const f = (n: number) => (Math.round(n * 10) / 10).toString();
@@ -143,19 +144,17 @@ export const chainPanel = (a: Attempt): Panel => ({
   body: `<div class="chainart"><ol class="links">${a.links}</ol><p class="stamp"><b>${escape(a.code ?? "")}</b><span>The ticket no longer fits its hash.</span></p></div>`,
 });
 
-/** All the commands the registry plans, by milestone, with the ones that run today lit. */
-export function verbPanel(): Panel {
-  const order = ["M0", "M1", "M2", "M3", "M4"];
+/** What a program gets back: the engine's own envelope, cut to the fields a caller reads first. */
+export function replyPanel(e: Envelope<Card>, built: number): Panel {
+  const c = e.result!;
+  const val = (v: unknown) => `<b class="${typeof v === "string" ? "s" : "n"}">${escape(JSON.stringify(v))}</b>`;
+  const row = (deep: number, key: string, v: string, end = ",") => `<span style="--in:${deep}"><i>"${key}"</i>: ${v}${end}</span>`;
+  const next = e.next_actions.find((n) => n.why.startsWith("counter"))!.why.split(":")[0]!;
   return {
-    name: "Commands by milestone",
-    source: "verbs.toml",
-    body: `<ul class="dotrows">${order
-      .map((m) => {
-        const list = verbs.filter((v) => v.milestone === m).sort((a, b) => Number(b.built) - Number(a.built));
-        return `<li><span>${m}</span><p>${list.map((v) => (v.built ? '<i class="on"></i>' : "<i></i>")).join("")}</p><b>${list.length}</b></li>`;
-      })
-      .join("")}</ul>`,
-    key: `${k("on", "run today", String(verbs.filter((v) => v.built).length))}${k("off", "still to come", String(verbs.filter((v) => !v.built).length))}`,
+    name: "$ fwaste quote special",
+    source: "exit 0",
+    body: `<div class="json"><span>{</span>${row(1, "ok", val(e.ok))}${row(1, "exit", val(e.exit))}${row(1, "verb", val(e.verb))}${row(1, "result", "{", "")}${row(2, "verdict", val(c.verdict))}${row(2, "net_pv_worst", val(c.net_pv.worst.lo))}${row(2, "net_pv_best", val(c.net_pv.best.hi))}${row(2, "robust_accept_price_per_st", val(c.robust_accept_price_per_st), "")}<span style="--in:1">},</span>${row(1, "next_actions", `[${val(next)}]`)}${row(1, "refusals", "[]", "")}<span>}</span></div>`,
+    key: k("on", "commands answer in this shape", String(built)),
   };
 }
 
@@ -242,6 +241,22 @@ export const lifeArt = (rows: [name: string, years: number][]) =>
       })
       .join(""),
   );
+/** Methane stacked by the decade its waste was buried in: each one jumps, then fades. Drawn to show the shape. */
+export const gasArt = () => {
+  const n = 60;
+  let under = Array.from({ length: n }, () => 0);
+  let s = "";
+  for (let d = 0; d < 6; d++) {
+    const over = under.map((v, y) => {
+      const age = y - d * 7;
+      return v + (age <= 0 ? 0 : (5 + d * 1.7) * Math.min(1, age / 9) * Math.exp(-0.034 * Math.max(0, age - 9)));
+    });
+    const at = (v: number, y: number) => `${f(30 + (y / (n - 1)) * 340)} ${f(158 - v * 3.4)}`;
+    s += `<path class="gas g${d}" d="M${over.map(at).join("L")}L${under.map(at).reverse().join("L")}Z"/>`;
+    under = over;
+  }
+  return svg(400, 190, `${s}${t(30, 178, "First loads")}${t(370, 178, "Decades after closing", "", "end")}`);
+};
 /** Relief lines and two reported locations. Drawn, and not a survey of anywhere. */
 export function pinsArt() {
   let s = "";

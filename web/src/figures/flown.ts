@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { load } from "../client/engine";
 import type { Flown } from "../twin";
-import { $, clamp, fit, fmt, mix, reduced, smooth } from "./lib";
+import { $, clamp, fit, fmt, mix, reduced, smooth, took } from "./lib";
 import { block, daylight, finer, sample, stage } from "./stage";
 
 const SPAN = 100;
@@ -86,7 +86,7 @@ export default async function (root: HTMLElement) {
     put("rise", `${fmt(r.rise_m3)} m³`);
     put("fall", `${fmt(r.fall_m3)} m³`);
     put("top", `${fmt(r.top_mm / 1000, 1)} m`);
-    $(root, "[data-ms]").textContent = `${fmt(r.cells)} cells compared in ${ms < 9.95 ? ms.toFixed(1) : fmt(ms)} ms`;
+    $(root, "[data-ms]").textContent = `${fmt(r.cells)} cells compared in ${took(ms)}`;
     section();
     st?.poke();
   };

@@ -18,7 +18,6 @@ mountAll({
   units: () => import("../figures/units"),
   wall: () => import("../figures/wall"),
   evidence: () => import("../figures/evidence"),
-  commands: () => import("../figures/chips"),
 });
 
 // A chapter's own address: the system's share sheet on a phone, the clipboard elsewhere.

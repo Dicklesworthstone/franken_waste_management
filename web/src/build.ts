@@ -14,7 +14,6 @@ import { quotePage } from "./quotepage";
 import { library, missing, reader, readerDock, search } from "./reader";
 
 const root = resolve(import.meta.dir, "..");
-const repo = join(root, "..");
 const out = join(root, "out");
 // Pagefind needs a clean directory. out/ holds nothing but this script's output.
 if (existsSync(out)) rmSync(out, { recursive: true, force: true });
@@ -146,7 +145,7 @@ for (const entry of entries) {
     solid: true,
   });
 }
-page({ path: "/plan/", share: plan, title: "The plan", description: `Everything FrankenWaste is meant to become, in ${entries.length - 2} cross-linked sections and appendices.`, body: library(skyline()), head: js, solid: true });
+page({ path: "/plan/", share: plan, title: "The plan", description: `Every rule, equation and refusal behind FrankenWaste, in ${entries.length - 2} cross-linked sections and appendices.`, body: library(skyline()), head: js, solid: true });
 page({ path: "/search/", share: plan, title: "Search the plan", body: search, head: js, solid: true });
 emit("404.html", shell({ path: "/404/", share: share("home", HOME_ALT), title: "Page not found", body: missing, head: js, solid: true, version: asset }));
 

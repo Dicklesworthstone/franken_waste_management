@@ -1,7 +1,7 @@
 import { blurbs } from "./blurbs";
 import { escape } from "./layout";
 import { icon, title as heading } from "./parts";
-import { entries, groups, groupSlug, ref, version, words, type Entry } from "./plan";
+import { entries, groups, groupSlug, ref, version, type Entry } from "./plan";
 
 const n = (v: number) => v.toLocaleString("en-US");
 const short = (g: string) => g.split(" · ")[0]!;
@@ -103,7 +103,7 @@ const shelves = [...groups].sort((a, b) => Number(a === "Overview") - Number(b =
 
 /** `art` is the plan drawn as blocks. The cards below lead to the same places, so it stays out of the tab order. */
 export function library(art: string) {
-  return `<section class="lib-head"><div class="lattice" aria-hidden="true"></div><span class="glow" style="width:40rem;height:40rem;left:-12rem;top:-14rem;background:#4c5a12" aria-hidden="true"></span><div class="wrap"><div><p class="kick"><span class="joint on" aria-hidden="true"></span>The plan, version ${version}</p><h1 class="d2">${heading("The *full design*.")}</h1><p class="lede">Everything FrankenWaste is meant to become, in ${entries.length - 2} sections and appendices. Statements are labeled FACT, DESIGN, HYPOTHESIS, TARGET or OPEN, so you can tell what’s known from what’s intended.</p><div class="cta"><a class="btn go" href="/search/" data-palette>${icon("search")}Search the text</a><a class="btn" href="/plan.md" download>Download Markdown${icon("down")}</a></div></div><div class="lib-art" aria-hidden="true">${art.replace(/<a /g, '<a tabindex="-1" ')}</div></div></section>
+  return `<section class="lib-head"><div class="lattice" aria-hidden="true"></div><span class="glow" style="width:40rem;height:40rem;left:-12rem;top:-14rem;background:#4c5a12" aria-hidden="true"></span><div class="wrap"><div><p class="kick"><span class="joint on" aria-hidden="true"></span>The plan, version ${version}</p><h1 class="d2">${heading("The *full design*.")}</h1><p class="lede">Every rule, equation and refusal in ${entries.length - 2} sections and appendices. Each statement carries a label, from FACT and DESIGN to TARGET, so you can see what it rests on.</p><div class="cta"><a class="btn go" href="/search/" data-palette>${icon("search")}Search the text</a><a class="btn" href="/plan.md" download>Download Markdown${icon("down")}</a></div></div><div class="lib-art" aria-hidden="true">${art.replace(/<a /g, '<a tabindex="-1" ')}</div></div></section>
 <div class="wrap"><h2 class="sr">Where to start</h2><div class="paths three">${paths
     .map(
       ([name, text, steps]) =>

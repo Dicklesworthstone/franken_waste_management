@@ -1,7 +1,7 @@
 /** Replays the agent's session: each command is typed out, then answered by the engine. */
 import { load } from "../client/engine";
 import { TURNS } from "../session";
-import { $, $$, reduced } from "./lib";
+import { $, $$, reduced, took } from "./lib";
 
 export default async function (root: HTMLElement) {
   const engine = await load();
@@ -36,7 +36,7 @@ export default async function (root: HTMLElement) {
       await wait(160);
       if (playing !== mine) return;
       reply.innerHTML = t.show(answer);
-      spent.textContent = `${i + 1} ${i ? "commands" : "command"} in ${total.toFixed(1)} ms`;
+      spent.textContent = `${i + 1} ${i ? "commands" : "command"} in ${took(total)}`;
       await wait(520);
       if (playing !== mine) return;
     }

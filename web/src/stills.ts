@@ -125,7 +125,7 @@ async function touchIcon() {
 /* ---------- Share cards ---------- */
 /** The scenes on the cards: where the camera stands, and the moment it catches. */
 const SCENES: Record<string, [id: string, shot: Omit<Shot, "size">]> = {
-  home: ["atlas", { camera: "-6 24 132 0 0 2 0 -0.215", at: "2024", live: 900 }],
+  home: ["atlas", { camera: "-9 33 138 0 0 2 -0.19 -0.03", at: "2024", live: 900 }],
   storm: ["storm", { camera: "36 26 160 4 0 0 -0.19 -0.02", at: "storm", live: 1800 }],
   space: ["space", { camera: "41 20 128 0 5 0 -0.2 -0.01" }],
   gas: ["gas", { camera: "41 18 122 0 5 0 -0.2 -0.01", at: "46", live: 1500 }],

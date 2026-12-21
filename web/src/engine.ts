@@ -71,8 +71,9 @@ export class Engine {
   tickets = (input: string, cut: string) => this.json<Envelope>(["tickets", cut], input);
   /** Runs one of the digital twins: see crates/fwaste-verify/examples/site_engine/twin.rs. */
   twin = <T = any>(name: string, request: unknown): T => {
-    const answer = this.json<T & { error?: string }>(["twin", name], JSON.stringify(request));
-    if (answer.error) throw Error(`twin ${name}: ${answer.error}`);
+    const answer = this.json<T & { error?: unknown }>(["twin", name], JSON.stringify(request));
+    // A refusal says why. The storm twin's own "error" is a number: the water its books leave unexplained.
+    if (typeof answer.error === "string") throw Error(`twin ${name}: ${answer.error}`);
     return answer;
   };
   verify = (files: Files) => this.json<Envelope>(["verify", "bundle", "/data", "--as-of", "2027-04-02T00:00:00Z"], "", files);

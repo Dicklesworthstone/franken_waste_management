@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, follow, GROUND, picker } from "../client/sites";
 import { bytes, CELL, GRID, restore, unpack, wettest, type Place } from "../twin";
-import { $, $$, clamp, fit, fmt, mix, range, reduced, rng, seg, smooth } from "./lib";
+import { $, $$, clamp, fit, fmt, mix, range, reduced, rng, seg, smooth, took } from "./lib";
 import { block, daylight, finer, sample, stage, type Pin } from "./stage";
 
 const FINE = 3;
@@ -25,6 +25,8 @@ export const PLAN = {
   half: 4, east: 0, north: 0, divert: 75, open: 50, capped: 20, pump: 180, sump: 150, tank: 450, outlet: 80, trucks: 2,
   trigger: 60, outage: "outlet", start: -1, days: 4, concentration: 175, load: 8, moisture: 4,
 };
+/** What the page opens on: a small tank, and a treatment line that stays down for a week in the wettest spell. */
+export const OPENING = { ...PLAN, tank: 300, days: 7 };
 export interface Storm {
   hours: number;
   uphill_m2: number;
@@ -53,7 +55,7 @@ export const date = (day: number) => {
 
 export default async function (root: HTMLElement) {
   const engine = await load();
-  const plan = { ...PLAN };
+  const plan = { ...OPENING };
   let place: Place;
   let z: number[] = [];
   let rain: number[] = [];
@@ -160,7 +162,7 @@ export default async function (root: HTMLElement) {
     put("runon", `${fmt(out.runon)} m³`);
     put("trips", fmt(out.trips));
     put("treated", `${fmt(out.treated)} m³`);
-    $(root, "[data-ms]").textContent = `${fmt(out.hours)} hours in ${ms < 9.95 ? ms.toFixed(1) : fmt(ms)} ms`;
+    $(root, "[data-ms]").textContent = `${fmt(out.hours)} hours in ${took(ms)}`;
     for (const [i, b] of $$(root, "[data-slots] i").entries()) {
       b.style.setProperty("--h", `${clamp((out.by_trucks[i]! / Math.max(1, out.by_trucks[0]!)) * 100, 0, 100)}%`);
       b.classList.toggle("on", i === plan.trucks);
@@ -456,12 +458,31 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
 
     /* Drag the cell; anywhere else, the ground turns. */
     let grab = false;
-    const under = (event: PointerEvent) => st.ray(event).intersectObject(top, false)[0]?.point;
+    /** From the cell's centre to where it was picked up, in pixels, so that it doesn't jump to the pointer. */
+    const grip = { x: 0, y: 0 };
+    const middle = new THREE.Vector3();
+    const centre = () => {
+      const box = st.canvas.getBoundingClientRect();
+      middle.copy(pins.cell.at).setY(pins.cell.at.y - 3.2).project(st.camera);
+      return { x: box.left + ((middle.x + 1) / 2) * box.width, y: box.top + ((1 - middle.y) / 2) * box.height };
+    };
+    const under = (x: number, y: number) => st.ray({ clientX: x, clientY: y }).intersectObject(top, false)[0]?.point;
+    /** The cell, its label, or anywhere a fingertip would cover the cell. */
+    const holds = (event: PointerEvent) => {
+      if (st.ray(event).intersectObject(cell, false).length) return true;
+      const at = centre();
+      if (event.pointerType !== "mouse" && Math.hypot(event.clientX - at.x, event.clientY - at.y) < 26) return true;
+      if (!pins.cell.show) return false;
+      const tag = $(pins.cell.el, "span").getBoundingClientRect();
+      return event.clientX > tag.left && event.clientX < tag.right && event.clientY > tag.top && event.clientY < tag.bottom;
+    };
     st.canvas.addEventListener(
       "pointerdown",
       (event) => {
-        if (event.button || !st.ray(event).intersectObject(cell, false).length) return;
+        if (event.button || !holds(event)) return;
         grab = st.hold = true;
+        const at = centre();
+        [grip.x, grip.y] = [event.clientX - at.x, event.clientY - at.y];
         st.canvas.setPointerCapture(event.pointerId);
         root.dataset.grab = "";
         clear();
@@ -472,10 +493,10 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
     st.canvas.addEventListener("touchmove", (event) => grab && event.preventDefault(), { passive: false });
     st.canvas.addEventListener("pointermove", (event) => {
       if (!grab) {
-        if (event.pointerType === "mouse" && !event.buttons) st.canvas.style.cursor = st.ray(event).intersectObject(cell, false).length ? "grab" : "";
+        if (event.pointerType === "mouse" && !event.buttons) st.canvas.style.cursor = holds(event) ? "grab" : "";
         return;
       }
-      const p = under(event);
+      const p = under(event.clientX - grip.x, event.clientY - grip.y);
       if (!p) return;
       const lim = 31 - plan.half;
       move(clamp(Math.round((p.x * METRES) / CELL), -Math.min(24, lim), Math.min(24, lim)), clamp(Math.round((-p.z * METRES) / CELL), -Math.min(24, lim), Math.min(24, lim)));
