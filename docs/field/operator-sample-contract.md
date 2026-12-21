@@ -744,3 +744,8 @@ tons and 165 USD, including the signed credit. The graph deliberately includes
 missing and ambiguous links. See its [fixture notes](../../tools/operator_sample/fixtures/synthetic-month/README.md)
 and the CLI/analysis tests. Passing those tests demonstrates the specified
 software behavior on test inputs; it does not complete either field checkpoint.
+
+The [two-reader comparison](reader-comparison.md) replays the inspection and
+checks native controls, links, shared-load intervals and billing evidence against
+a Rust projection of the same mapped rows. Keep the comparison and its input
+fingerprints in the same authorized compartment.

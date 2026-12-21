@@ -1806,6 +1806,47 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
     assert_eq!(c_jr_445, 3);
     assert_eq!(e_jr_445["refusals"][0]["code"], "FWASTE-REF-445");
 
+    let (missing, reply) = run_mirror(
+        "GATE-FIELD-02",
+        "BD-136",
+        "cli_field_join_report_cluster_label_ref_444",
+        &[
+            "field-join-report",
+            "--sample",
+            sample_path.to_str().unwrap(),
+            "--claim-kind",
+            "causal_lift",
+            "--design-kind",
+            "cluster",
+        ],
+    );
+    assert_eq!(missing, 3);
+    assert_eq!(reply["refusals"][0]["code"], "FWASTE-REF-444");
+    assert!(reply["result"].is_null());
+
+    let (changed, reply) = run_mirror(
+        "GATE-FIELD-02",
+        "BD-136",
+        "cli_field_join_report_changed_deadline",
+        &[
+            "field-join-report",
+            "--no-sample-m1",
+            "--checkpoint-date",
+            "2027-01-15",
+            "--m1-deadline",
+            "2027-01-15",
+        ],
+    );
+    assert_eq!(changed, 2);
+    assert_eq!(reply["as_of"], "2027-01-15");
+    assert!(reply["result"].get("outcome").is_none());
+    assert!(
+        reply["result"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("2027-05-31")
+    );
+
     let (pending, reply) = run_mirror(
         "GATE-FIELD-02",
         "BD-136",

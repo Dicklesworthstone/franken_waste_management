@@ -34,7 +34,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod mapped;
 pub mod ticket_month;
+
+/// The dated M1 decision in plan §56.1. The evaluation date may vary, the milestone cannot.
+pub const M1_DEADLINE: &str = "2027-05-31";
 
 fn sha256_prefixed(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
@@ -1297,6 +1301,11 @@ pub fn evaluate_gate_field_02_m1(
     checkpoint_date: Date,
     m1_deadline: Date,
 ) -> IngestResult<GateField02Outcome> {
+    if m1_deadline.to_string() != M1_DEADLINE {
+        return Err(IngestError::Usage(format!(
+            "M1 is fixed at {M1_DEADLINE}; use the checkpoint date to evaluate another day"
+        )));
+    }
     match sample {
         Some(bundle) => {
             if bundle.sample_received_date > checkpoint_date.min(m1_deadline) {

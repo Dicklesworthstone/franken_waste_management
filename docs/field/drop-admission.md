@@ -82,6 +82,10 @@ join, native controls, invoices, credits and disputes. The library does not
 obtain a DPA, verify an external signature, provision tenant storage or perform
 the operator’s retention workflow.
 
+Use the [two-reader comparison](reader-comparison.md) to check those mapped
+populations. It follows the supplied evidence links without inferring a match
+from a route day or an account’s invoice period.
+
 ## Check a sample at a date
 
 The separate `fwaste-mirror field-join-report` simulation accepts the compact
@@ -112,6 +116,12 @@ A request made before receipt gives `FWASTE-REF-253` with the requested date.
 No run signs a checkpoint. Successful responses carry
 `checkpoint_recorded=false` and `owner_consent_verified=false`.
 
+The optional `--m1-deadline` checks the planned date. Moving it earlier or
+later returns exit 2. Use `--checkpoint-date` for a different evaluation day.
+The CLI has no registry of approved studies. Naming `--design-kind cluster`
+alone gives `FWASTE-REF-444`. A contrast-only study cannot establish causal
+lift and gives `FWASTE-REF-445` on that request.
+
 The library fixture has one correction and four effective tickets totaling
 28.25 short tons. Placement records explain 28, leaving 0.25 unplaced.
 Seven observed lifts and six billed lifts leave one lift for review. The
@@ -138,18 +148,21 @@ and [reported and synthetic reads](../../ingest/crates/fwaste-ingest/tests/gate_
 export RCH_REQUIRE_REMOTE=1
 cargo test -j 1 --locked --manifest-path ingest/Cargo.toml -p fwaste-ingest \
   --test gate_stream_04 --test gate_field_01_bd135 --test field_admission \
-  --test gate_field_02_bd136 --test field_timing -- --test-threads 1
+  --test gate_field_02_bd136 --test field_timing --test mapped_sample -- --test-threads 1
 ```
 
-To check the eleven synthetic steps together, run the following in Bash with
+To check the thirteen synthetic steps together, run the following in Bash with
 the repository’s Cargo shim. Keep the output in a new private directory.
-The [checker](../../tests/e2e/gate-field-02-m1-checkpoint/check.py) compares
-the two fallback digests and checks the underlying reports, flags, dates
-and refusal actions. The second command tries corruptions of the fresh log.
+The [checker](../../tests/e2e/gate-field-02-m1-checkpoint/check.py) derives
+join multiplicities from the fixture keys. It checks the residuals, shared
+mass bounds, decision scope, refusal actions and the claims withdrawn by both
+fallbacks. The second command changes the fresh log and recomputes its digests
+to check that an altered decision still fails.
 
 ```bash
 umask 077
 export RCH_REQUIRE_REMOTE=1 FWASTE_E2E_RUN_ID="bd-136-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+mkdir -p data
 out=$(mktemp -d data/checkpoint.XXXXXXXX) || exit 5
 gate=tests/e2e/gate-field-02-m1-checkpoint
 bash "$gate/bd-136.sh" >> "$out/steps.jsonl" &&

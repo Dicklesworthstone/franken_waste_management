@@ -237,9 +237,10 @@ gaps and how to build and verify the current edition.
 >   directions and disputes; an explicit v4 window includes later invoices and credits without changing native
 >   posting-month controls. Saved inspections carry source and evaluator fingerprints; `replay` recomputes their
 >   complete results under current authorization, loading evaluator source directly instead of bytecode caches.
->   Run the synthetic
->   example in [`docs/field/operator-sample-contract.md`](docs/field/operator-sample-contract.md). This owner
->   tool prepares the April sample work; production ingestion and the real-operator checkpoints remain open.
+>   Run the [synthetic example](docs/field/operator-sample-contract.md) and
+>   [compare the Python and Rust readers](docs/field/reader-comparison.md). Swapping two
+>   links changes account bounds even when both degree distributions and the 35-ton total
+>   stay the same. Production ingestion and the real-operator checkpoints remain open.
 >
 > Agents start from [`AGENTS.md`](AGENTS.md) and `br ready`.
 

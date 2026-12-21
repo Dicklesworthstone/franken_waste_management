@@ -62,6 +62,20 @@ fn no_sample_is_pending_until_m1_and_a_late_check_keeps_its_date() {
 }
 
 #[test]
+fn changing_the_deadline_cannot_accelerate_the_miss_or_admit_a_late_delivery() {
+    let mut late = sample(vec![ticket("late", None)]);
+    late.sample_received_date = day("2027-06-01");
+    for (input, today, changed) in [
+        (None, "2027-01-15", "2027-01-15"),
+        (Some(&late), "2027-06-02", "2027-06-02"),
+    ] {
+        let error = evaluate_gate_field_02_m1(input, day(today), day(changed)).unwrap_err();
+        assert_eq!(error.exit().code(), 2);
+        assert!(error.to_string().contains("2027-05-31"));
+    }
+}
+
+#[test]
 fn an_empty_sample_cannot_establish_a_contract() {
     assert!(
         evaluate_gate_field_02_m1(Some(&sample(vec![])), day("2027-04-11"), day("2027-05-31"))

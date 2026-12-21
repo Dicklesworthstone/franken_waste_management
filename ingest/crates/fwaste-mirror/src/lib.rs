@@ -43,7 +43,7 @@ use fwaste_ingest::field::connector::{
     parse_connector_grant_json,
 };
 use fwaste_ingest::field::join_report::{
-    GateField02Outcome, MAX_SAMPLE_JSON_BYTES, evaluate_gate_field_02_m1,
+    GateField02Outcome, M1_DEADLINE, MAX_SAMPLE_JSON_BYTES, evaluate_gate_field_02_m1,
     evaluate_shadow_leakage_claim, parse_consented_sample_json, request_per_account_point_mass,
 };
 use fwaste_ingest::licence::{IntendedUse, RightsRegistry, evaluate_use, lint_store};
@@ -1581,7 +1581,7 @@ fn cmd_field_join_report(verb: &str, args: &[String]) -> (ExitCode, Envelope) {
 
 fn field_join_report(f: &Flags, checkpoint_date: Date) -> IngestResult<Value> {
     use std::io::Read as _;
-    let deadline_s = f.opt("m1-deadline").unwrap_or("2027-05-31");
+    let deadline_s = f.opt("m1-deadline").unwrap_or(M1_DEADLINE);
     let m1_deadline = Date::parse(deadline_s)
         .map_err(|e| IngestError::Usage(format!("invalid --m1-deadline: {e}")))?;
 
@@ -1643,15 +1643,11 @@ fn field_join_report(f: &Flags, checkpoint_date: Date) -> IngestResult<Value> {
                 }
             };
             let design = match f.opt("design-kind").unwrap_or("none") {
-                "none" => None,
+                // A name supplies neither a preregistration nor an exposure graph.
+                // Only the library boundary accepts an actual registered design.
+                "none" | "cluster" => None,
                 "contrast_only" => Some(ShadowStudyDesign::ContrastOnly {
                     design_id: "design:cli-contrast".into(),
-                }),
-                "cluster" => Some(ShadowStudyDesign::PreregisteredCluster {
-                    design_id: "design:cli-cluster".into(),
-                    prereg_forecast_id: "fc:cli-prereg-1".into(),
-                    exposure_graph_ref: "exp:shared-truck-v1".into(),
-                    assignment_unit: "depot_cluster".into(),
                 }),
                 other => {
                     return Err(IngestError::Usage(format!(
