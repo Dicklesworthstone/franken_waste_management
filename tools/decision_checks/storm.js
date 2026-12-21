@@ -446,7 +446,7 @@ function showDay(d) {
 function dayTable() {
   const s=cases[index];
   if (!s) return;
-  el("days").replaceChildren(table(["Date","mm","To sump","Sump","Tank","Treated","Hauled","Shortfall","kg treated","Service out"],
+  el("dayRows").replaceChildren(table(["Date","mm","To sump","Sump","Tank","Treated","Hauled","Shortfall","kg treated","Service out"],
     s.run.rows.map(v=>[dateString(v.day),fmt(v.rain,1),...[v.inlet,v.sump,v.tank,v.treated,v.hauled,v.deficit].map(n=>fmt(n,2)),fmt(v.load,3),v.outage]),
     s.key+" · "+year()+" · water volumes in m³"));
 }
@@ -496,7 +496,7 @@ for (const id of ["thermal","outage","start","cover"]) el(id).onchange=()=>{
 el("compare").onclick=()=>{dual=!dual;index=0;render();};
 el("alt").onchange=()=>{dual=true;index=0;render();};
 window.addEventListener("hashchange",navigation);
-el("outcome").nextElementSibling.setAttribute("role","status");
+el("fallback").setAttribute("role","status");
 document.querySelector('a[href="#policy"]').onclick=e=>{e.preventDefault();el("policy").scrollIntoView();};
 document.querySelector(".skip").onclick=e=>{e.preventDefault();finder(true);};
 navigation();

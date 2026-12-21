@@ -68,7 +68,7 @@ __CSS__
 #cases .tableframe,#costs .tableframe {max-height:none}
 #cases :is(td,th):nth-child(n+2), #ledger :is(td,th):nth-child(n+2), #relocation :is(td,th):nth-child(n+2) {white-space:nowrap;text-align:right}
 #markers .tableframe {background:#fffef9;color:var(--ink);margin-block:8px}
-#days td,#costs td {white-space:nowrap}
+#dayRows td,#costs td {white-space:nowrap}
 #calendar {width:100%;display:block;touch-action:pan-y;cursor:crosshair}
 #date {font-size:19px}
 #day {margin:0}
@@ -239,7 +239,7 @@ __CSS__
 <button id="peak">Peak tank</button><button id="first">First shortfall</button></div></div>
 <input id="day" type="range" min="0" max="364" value="0" aria-label="Day to inspect">
 <div class="stack" id="daily"></div>
-<details id="allDays"><summary>Every day in the selected run</summary><div id="days"></div></details>
+<details id="allDays"><summary>Every day in the selected run</summary><div id="dayRows"></div></details>
 </section>
 <section class="box stack" id="policy">
 <h2>Truck slots &amp; service cost</h2><p class="note" id="service"></p><div id="costs"></div>
