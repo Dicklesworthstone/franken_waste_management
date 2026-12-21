@@ -1476,20 +1476,25 @@ and the live check. Earlier writes may already have succeeded.
 ### Build the website
 
 [franken-waste.com](https://franken-waste.com) is generated from `web/` with Bun. Its calculators, ticket month, unit
-conversions and ledger checks run [`site_engine.rs`](crates/fwaste-verify/examples/site_engine.rs), an example target
-that calls the CLI's and the verifier's own source, compiled to WebAssembly. The build runs the same engine for the
-answers a page shows before any script loads, and it counts verbs and refusals from the registries.
+conversions, price map and ledger checks run [`site_engine.rs`](crates/fwaste-verify/examples/site_engine.rs), an
+example target that calls the CLI's and the verifier's own source, compiled to WebAssembly. The build runs the same
+engine for the answers a page shows before any script loads. Verbs, gates and refusals are counted from the registries,
+and the tests compare the ranked decisions and worked answers on the page with the plan and `registries/ka.toml`.
 
 ```bash
 cd web
 bun install
 bun run wasm      # compile the engine on a remote worker; needed once, and after any change to the Rust it calls
 bun run build     # write out/, index the plan for search and check every link and share card
-bun run test      # types, the engine's known answers, and the research counts quoted from the docs
+bun run test      # types, the engine's known answers, and the figures quoted from the plan, registries and docs
 bun run smoke     # drive the built site in Chrome; add a URL to check a deployment
-bun run stills    # redraw the hero's first frame and the share cards after changing the scene
-bun run deploy    # build, test and publish with wrangler
+bun run stills    # redraw the hero's first frame and every share card from the built site
+bun run deploy    # build, draw the section cards, test and publish with wrangler
 ```
+
+The home page has eight chapters. Each has an address to share, such as `/money/`, with its own card. `bun run stills`
+takes names to redraw some of them: `hero`, `home`, a chapter, `plan`, or `sections` for the plan's 74 sections.
+Section cards aren't in git, and a build without them uses the plan's card.
 
 The site describes the US Waste Atlas and quotes figures already in these docs. It must never carry the atlas files,
 their indexes or captured records.

@@ -1,0 +1,73 @@
+/** FrankenWaste's Rust, called from the build, the tests and the page. See crates/fwaste-verify/examples/site_engine.rs. */
+import { run, type Files } from "./wasi";
+
+export interface Next {
+  kind: "cmd" | "human";
+  argv: string[];
+  why: string;
+}
+export interface Refusal {
+  code: string;
+  exit: number;
+  cause: string;
+  evidence: string[];
+  next: Next;
+}
+/** FMT-ENV-1, the one shape every answer has. */
+export interface Envelope<R = any> {
+  ok: boolean;
+  exit: number;
+  verb: string;
+  as_of: string;
+  result: R | null;
+  refusals: Refusal[];
+  next_actions: Next[];
+  no_claim: Record<string, boolean>;
+}
+export interface Span {
+  lo: string;
+  hi: string;
+}
+/** The answer to `fwaste quote special`. Money is an outward interval to the cent. */
+export interface Card {
+  verdict: "robust_accept" | "robust_reject" | "indeterminate";
+  airspace_cy: Span;
+  offer_pv: Span;
+  displaced_value: Span;
+  net_pv: { worst: Span; best: Span };
+  flips: { t_star_years: string | null; inside_life_set: boolean; auf_st_per_cy: string }[];
+  robust_accept_price_per_st: string;
+  never_accept_at_or_below_per_st: string;
+}
+export interface Profile {
+  format: "fwaste.special_waste_profile.v1";
+  id: string;
+  determination?: string;
+  tons_per_year: string;
+  years: string;
+  price_per_st: string;
+  variable_cost_per_st: string;
+  auf_st_per_cy: Span;
+  displaced_contribution_per_cy: string;
+  displaced_basis: "contribution";
+  rate: string;
+  life_years: Span;
+}
+export interface Finding {
+  [key: string]: any;
+}
+
+export class Engine {
+  constructor(private readonly module: WebAssembly.Module) {}
+  private json<T>(args: string[], stdin?: string, files?: Files): T {
+    const r = run(this.module, args, stdin, files);
+    if (!r.out) throw Error(r.err || `the engine printed nothing (exit ${r.code})`);
+    return JSON.parse(r.out);
+  }
+  quote = (p: Profile) => this.json<Envelope<Card>>(["quote"], JSON.stringify(p));
+  quotes = (ps: Profile[]) => this.json<Envelope<Card>[]>(["quotes"], JSON.stringify(ps));
+  units = (from: string, to: string) => this.json<Envelope>(["units", from, to]);
+  month = () => this.json<Record<string, any>[]>(["month"]);
+  tickets = (input: string, cut: string) => this.json<Envelope>(["tickets", cut], input);
+  verify = (files: Files) => this.json<Envelope>(["verify", "bundle", "/data", "--as-of", "2027-04-02T00:00:00Z"], "", files);
+}

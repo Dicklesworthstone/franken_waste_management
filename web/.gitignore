@@ -1,0 +1,7 @@
+node_modules/
+out/
+engine/
+.wrangler/
+.preview/
+# Drawn from the plan by `bun run stills sections`; a build without them shows the plan's own card.
+media/share/plan/

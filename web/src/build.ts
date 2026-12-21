@@ -1,0 +1,180 @@
+/** Builds the whole site into out/: `bun run build`. Needs engine/engine.wasm, which `bun run wasm` makes. */
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { blurbs } from "./blurbs";
+import { chapterAlt, sectionAlt } from "./cards";
+import { Engine } from "./engine";
+import { areas, counts, EXITS, refusals } from "./facts";
+import { CHAPTERS, home, homeNav, skyline } from "./home";
+import { keep } from "./html";
+import { origin, shell, type Shell } from "./layout";
+import { bytes, definitions, entries, ref, render, version, words as planWords } from "./plan";
+import { quotePage } from "./quotepage";
+import { library, missing, reader, readerDock, search } from "./reader";
+
+const root = resolve(import.meta.dir, "..");
+const repo = join(root, "..");
+const out = join(root, "out");
+// Pagefind needs a clean directory. out/ holds nothing but this script's output.
+if (existsSync(out)) rmSync(out, { recursive: true, force: true });
+
+function emit(path: string, data: string | Uint8Array) {
+  const dest = join(out, path);
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, data);
+}
+const hash = (data: string | Uint8Array) => Bun.hash(data).toString(16).padStart(16, "0").slice(0, 10);
+const versions = new Map<string, string>();
+/** A static file's address, with its content hash so that a deploy never mixes two versions. */
+function asset(file: string) {
+  if (!versions.has(file)) versions.set(file, `${file}?v=${hash(readFileSync(join(root, "static", file)))}`);
+  return versions.get(file)!;
+}
+
+/* ---------- The engine ---------- */
+const wasmFile = join(root, "engine/engine.wasm");
+if (!existsSync(wasmFile)) throw Error("The engine is not built: run `bun run wasm` first.");
+const wasm = readFileSync(wasmFile);
+const engineUrl = `/assets/engine-${hash(wasm)}.wasm`;
+// Every number the pages start with comes from the same Rust the visitor will run.
+const engine = new Engine(new WebAssembly.Module(wasm));
+
+/* ---------- Scripts ---------- */
+const bundle = await Bun.build({
+  entrypoints: ["home", "quote"].map((entry) => join(root, `src/client/${entry}.ts`)),
+  target: "browser",
+  format: "esm",
+  splitting: true,
+  minify: true,
+  naming: { entry: "[name]-[hash].[ext]", chunk: "[name]-[hash].[ext]" },
+});
+if (!bundle.success) throw new AggregateError(bundle.logs, "The scripts did not bundle");
+const scripts: Record<string, string> = {};
+for (const file of bundle.outputs) {
+  const path = `/assets/${file.path.replace(/^\.?\//, "")}`;
+  if (file.kind === "entry-point") scripts[path.match(/\/(home|quote)-/)![1]!] = path;
+  emit(path, new Uint8Array(await file.arrayBuffer()));
+}
+
+/* ---------- The catalog of refusals, which its figure fetches when a reader gets near it ---------- */
+const catalog = JSON.stringify({ areas: areas.map((a) => a.name), exits: EXITS, rows: refusals });
+const catalogUrl = `/assets/refusals-${hash(catalog)}.json`;
+emit(catalogUrl, catalog);
+
+/* ---------- Pages ---------- */
+const HOME_ALT =
+  "A landfill cut open to show its buried layers, with one offer’s space glowing in the room that is left. Headline: Price every load by the space it uses.";
+/** A page's share card, drawn by `bun run stills`. A page whose own card hasn't been drawn shows `instead`. */
+function share(id: string, alt: string, instead?: Shell["share"]): Shell["share"] {
+  const file = (name: string) => {
+    const disk = join(root, `media/share/${name}.jpg`);
+    return existsSync(disk) ? `/media/share/${name}.jpg?v=${hash(readFileSync(disk))}` : undefined;
+  };
+  const src = file(id);
+  if (src) return { src, wide: file(`${id}-wide`), alt };
+  if (instead) return instead;
+  return { src: file("home") ?? "/media/share/home.jpg", wide: file("home-wide"), alt: HOME_ALT };
+}
+const page = (o: Omit<Shell, "version">) => emit(`${o.path}index.html`, shell({ ...o, version: asset }));
+// The class is set before the first paint, so that content waits for its entrance only where scripts run.
+const js = `<script>document.documentElement.classList.add("js")</script>`;
+const live = (name: string) =>
+  `${js}<meta name="fwaste-engine" content="${engineUrl}"><link rel="stylesheet" href="${asset("/home.css")}"><link rel="modulepreload" href="${scripts[name]}"><script type="module" src="${scripts[name]}" onerror="document.documentElement.classList.remove('js')"></script>`;
+const still = (name: string) => {
+  const disk = join(root, "media", name);
+  return existsSync(disk) ? `/media/${name}?v=${hash(readFileSync(disk))}` : `/media/${name}`;
+};
+const homeBody = keep(await home(engine, ref, catalogUrl))
+  .replace("/media/hero-tall.webp", still("hero-tall.webp"))
+  .replace("/media/hero.webp", still("hero.webp"));
+page({ path: "/", share: share("home", HOME_ALT), title: "FrankenWaste · Price every load by the space it uses", body: homeBody, nav: homeNav, head: live("home") });
+// Each chapter has an address of its own, /<id>/, so that a shared link previews the chapter. It is the home page with
+// the chapter's title and card in its head. The first script turns the address into /#<id> before anything is drawn,
+// and the last line of the body asks for that fragment, so the browser lands where a link to /#<id> would.
+const words = (s: string) => s.replace(/[*`]/g, "");
+for (const c of CHAPTERS.filter((c) => c.share === `/${c.id}/`))
+  page({
+    path: c.share,
+    canonical: "/",
+    share: share(c.id, chapterAlt(c.id)),
+    title: words(c.title).replace(/\.$/, ""),
+    description: words(c.thesis),
+    body: homeBody,
+    nav: homeNav,
+    head: `<script>history.replaceState(history.state,"","/"+location.search+"#${c.id}")</script>${live("home")}`,
+    tail: `<script>location.replace("#${c.id}")</script>`,
+  });
+page({
+  path: "/quote/",
+  share: share("quote", chapterAlt("quote")),
+  title: "Price a special-waste offer",
+  description:
+    "Enter the tons, the gate price, how the waste packs and how long the site has left. Get accept, decline or a counter price, worked out in your browser.",
+  body: keep(quotePage(engine, ref)),
+  head: live("quote"),
+});
+const plan = share("plan", `The whole FrankenWaste design, open to read: ${Math.round(planWords / 1000)}K words in ${entries.length - 2} linked sections and appendices, drawn as a skyline.`);
+for (const entry of entries) {
+  const { html, used } = render(entry);
+  const cards: Record<string, [string, string]> = {};
+  for (const id of used) {
+    const d = definitions.get(id)!;
+    cards[id] = [d.entry.label, d.text];
+  }
+  emit(`${entry.url}definitions.json`, JSON.stringify(cards));
+  page({
+    path: entry.url,
+    share: share(`plan/${entry.id}`, sectionAlt(entry), plan),
+    title: `${entry.label} · ${entry.title}`,
+    description: blurbs[entry.id] ?? (entry.summary || undefined),
+    body: reader(entry, html),
+    dock: readerDock(entry),
+    head: js,
+    solid: true,
+  });
+}
+page({ path: "/plan/", share: plan, title: "The plan", description: `Everything FrankenWaste is meant to become, in ${entries.length - 2} cross-linked sections and appendices.`, body: library(skyline()), head: js, solid: true });
+page({ path: "/search/", share: plan, title: "Search the plan", body: search, head: js, solid: true });
+emit("404.html", shell({ path: "/404/", share: share("home", HOME_ALT), title: "Page not found", body: missing, head: js, solid: true, version: asset }));
+
+/* ---------- Files ---------- */
+emit("plan.md", bytes);
+// What the search palette can jump to without reading the index.
+const NUMBERED = /^(\d+(?:\.\d+)+|[A-O]\.\d+(?:\.\d+)*)\.?\s+(.+)$/;
+const jumps = entries.flatMap((e) => [
+  [e.label, e.title, e.url],
+  ...e.sub.flatMap((s) => {
+    const m = s.title.match(NUMBERED);
+    return m ? [[/^\d/.test(m[1]!) ? `§${m[1]}` : m[1]!, m[2]!, `${e.url}#${s.id}`]] : [];
+  }),
+]);
+emit("jump.json", JSON.stringify({ sections: jumps, ids: Object.fromEntries([...definitions].map(([id, d]) => [id, d.href])) }));
+cpSync(join(root, "static"), out, { recursive: true, filter: (from) => !from.endsWith("/fig") });
+emit(engineUrl, wasm);
+if (existsSync(join(root, "media"))) cpSync(join(root, "media"), join(out, "media"), { recursive: true });
+for (const [font, pkg, file] of [
+  ["inter-latin", "inter", "inter-latin-opsz-normal"],
+  ["inter-greek", "inter", "inter-greek-opsz-normal"],
+  ["mono-latin", "jetbrains-mono", "jetbrains-mono-latin-wght-normal"],
+  ["mono-greek", "jetbrains-mono", "jetbrains-mono-greek-wght-normal"],
+] as const) {
+  const dir = join(root, "node_modules/@fontsource-variable", pkg);
+  emit(`fonts/${font}.woff2`, readFileSync(join(dir, "files", `${file}.woff2`)));
+  if (!existsSync(join(out, `fonts/${pkg}-license.txt`))) emit(`fonts/${pkg}-license.txt`, readFileSync(join(dir, "LICENSE")));
+}
+const urls = ["/", "/quote/", "/plan/", "/search/", ...entries.map((e) => e.url)].map((p) => `<url><loc>${origin}${p}</loc></url>`);
+emit("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`);
+emit("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
+emit(
+  "_headers",
+  `/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+`,
+);
+console.log(`Built plan ${version}: ${entries.length} entries, ${planWords.toLocaleString("en-US")} words, ${definitions.size} linked identifiers; ${counts.built} of ${counts.verbs} verbs, ${counts.refusals} refusals.`);
+if (process.argv.includes("--index")) await Bun.$`bunx pagefind --site ${out} --quiet`;

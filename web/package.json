@@ -1,0 +1,29 @@
+{
+  "name": "franken-waste-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wasm": "bun src/wasm.ts",
+    "build": "bun src/build.ts --index && bun src/check.ts",
+    "test": "tsc && bun test src",
+    "dev": "bun run build && bun src/serve.ts",
+    "serve": "bun src/serve.ts",
+    "stills": "bun src/stills.ts",
+    "smoke": "bun src/smoke.ts",
+    "deploy": "bun run build && bun run stills sections && bun run build && bun run test && wrangler deploy"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.2.8",
+    "@fontsource-variable/jetbrains-mono": "5.2.8",
+    "markdown-it": "15.0.3",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@types/three": "0.180.0",
+    "pagefind": "1.6.0",
+    "playwright-core": "1.65.1",
+    "typescript": "5.9.3",
+    "wrangler": "4.166.0"
+  }
+}

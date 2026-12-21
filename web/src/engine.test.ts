@@ -1,0 +1,60 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { bundle, chain, type Ticket } from "./bundle";
+import { Engine, type Profile } from "./engine";
+
+const root = resolve(import.meta.dir, "..");
+const engine = new Engine(new WebAssembly.Module(readFileSync(join(root, "engine/engine.wasm"))));
+const e124: Profile = JSON.parse(readFileSync(join(root, "../tests/e2e/gate-decide-01-m0-arm/e124.json"), "utf8"));
+
+test("the special-waste card gives E124's known answers (KA-WST-60, 61, 62)", () => {
+  const { result: r, exit } = engine.quote(e124);
+  expect(exit).toBe(0);
+  expect(r!.verdict).toBe("indeterminate");
+  expect(r!.robust_accept_price_per_st).toBe("61.78");
+  expect(r!.flips[0]!.t_star_years).toBe("13.18");
+  expect(r!.airspace_cy.lo).toBe("1250000.00");
+  expect(Number(r!.offer_pv.lo)).toBeCloseTo(16_400_789.74, 2);
+  const at = (auf: string) => engine.quote({ ...e124, auf_st_per_cy: { lo: auf, hi: auf } }).result!.robust_accept_price_per_st;
+  expect(at("0.35")).toBe("69.89");
+  expect(at("0.45")).toBe("55.47");
+});
+test("a load with no determination is refused with REF-808", () => {
+  const { determination: _, ...rest } = e124;
+  const e = engine.quote(rest as Profile);
+  expect(e.exit).not.toBe(0);
+  expect(e.refusals[0]!.code).toBe("FWASTE-REF-808");
+});
+test("a batch answers each profile as a single quote would", () => {
+  const one = { ...e124, life_years: { lo: "10", hi: "10" } };
+  const [a, b] = engine.quotes([one, e124]);
+  expect(a!.result).toEqual(engine.quote(one).result);
+  expect(b!.result!.verdict).toBe("indeterminate");
+});
+test("units convert exactly, and a bare ton or a stateless yard is refused", () => {
+  expect(engine.units("12.5 st", "t").result.representation.value.amount).toBe("11.33980925");
+  expect(engine.units("12.5 ton", "t").refusals[0]!.code).toBe("FWASTE-REF-100");
+  expect(engine.units("40 cy", "m3").refusals[0]!.code).toBe("FWASTE-REF-101");
+});
+
+const loads: Ticket[] = [
+  { id: "T-0071", vehicle: "VEH-01", net_lb: 18000 },
+  { id: "T-0072", vehicle: "VEH-02", net_lb: 18500 },
+  { id: "T-0073", vehicle: "VEH-03", net_lb: 19000 },
+  { id: "T-0074", vehicle: "VEH-04", net_lb: 19500 },
+];
+test("the offline verifier accepts an honest bundle and catches each partial cover-up", async () => {
+  const was = await chain(loads);
+  const now = await chain(loads.map((l, i) => (i === 1 ? { ...l, net_lb: 14500 } : l)));
+  const verify = async (n: typeof was, manifest: boolean, journal: boolean, receipts: boolean) =>
+    engine.verify(await bundle(was, n, { manifest, journal, receipts }));
+  const honest = await verify(was, false, false, false);
+  expect(honest.ok).toBe(true);
+  expect(honest.result).toMatchObject({ journal_entries: 4, payloads_verified: 4, receipts: 4, unattested: [] });
+  expect((await verify(now, false, false, false)).refusals[0]!.code).toBe("FWASTE-REF-530");
+  expect((await verify(now, true, false, false)).refusals[0]!.code).toBe("FWASTE-REF-530");
+  // Everything rewritten except the copy the hauler holds.
+  expect((await verify(now, true, true, false)).refusals[0]!.code).toBe("FWASTE-REF-531");
+  expect((await verify(now, true, true, true)).ok).toBe(true);
+});
