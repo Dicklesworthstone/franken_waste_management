@@ -5,7 +5,8 @@ inventory and the Massachusetts map for the state register. Open **3D terrain** 
 page or from a disposal polygon on a state record. The [terrain and water guide](landfill-physics.md)
 covers the site controls, data quality, assumptions and replay. **Precipitation** opens
 [nearby gauge records and annual storage scenarios](precipitation.md) for either inventory
-or a selected polygon. Clicking **FrankenWaste** returns to
+or a selected polygon. **Landfill gas** opens [the methane history and decay study](landfill-gas.md)
+from the landing page or a municipal or industrial landfill filing. Clicking **FrankenWaste** returns to
 the same edition. These files contain embedded data. Keep them, the original archives, queries and
 logs private. A fresh clone contains the reader and tests. It needs the source captures to build the maps.
 
@@ -26,6 +27,7 @@ The [source table](../README.md#explore-the-us-waste-atlas) defines each populat
 | How much room remains? | HH scenario ranges from reported design capacity and contiguous disposal history | Usable airspace, density, daily cover, permit changes and engineering sign-off require additional evidence. |
 | Where could rain travel? | 672 Massachusetts terrain grids, 631 polygon volume scenarios and 607 downhill screens | Unknown current limits, cover fractions, subsurface flows and actual drainage networks. 193 of 512 comparable grids show a material resolution change. |
 | Does daily timing matter? | In 2025, 27,739 national records have a complete precipitation series within 25 km. Compare daily totals with an even annual input and a pump outage. | A nearby gauge can serve many records. Annual simulations use assumed rates. Only 619 mapped Massachusetts areas support volume scaling for 2025. |
+| How much methane does the waste generate? | 18,670 EPA filings. Replay 838 municipal models, change collection assumptions at 744 records and check the 2020 assumptions against three later filings at 86 closed landfills. | Generation, metered recovery and emissions have different meanings. Later filings provide a check on reported models. They cannot validate physical gas production. |
 
 ## Read a current edition
 
@@ -234,7 +236,9 @@ reader reject each other's data. Each step uses the later of its input cutoffs.
 For the full edition, [prepare the terrain study](landfill-physics.md#build-the-terrain-study)
 now using the same Bash session and `out` directory. This adds a fifth, separately pinned
 USGS observation. Next [build the precipitation study](precipitation.md#build-and-audit)
-with a sixth observation from NOAA. Keep partial development previews under separate
+with a sixth observation from NOAA. Finally [build the gas study](landfill-gas.md#build-and-inspect)
+from the national index and the existing municipal and industrial EPA archive. Use the
+same pinned external solver for all three studies. Keep partial development previews under separate
 scratch roots. The publisher refuses to drop a previously published view.
 
 The replay scripts below check the retained December observation. A later source release
@@ -248,20 +252,23 @@ python3 -I -B tests/e2e/bd-140/operations.py --federal "$out/eia.json" --federal
   --state "$out/massdep.json" --state-pin "$(jq -er .pin "$out/massdep.receipt")"
 python3 -I -B tests/e2e/bd-140/flows.py --index "$out/rcra.json" --pin "$(jq -er .pin "$out/rcra.receipt")" --capture "$rcra"
 publisher=tools/decision_checks/atlas_release.py
-cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt" "$out/terrain.receipt" "$out/weather.receipt")
+cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt" "$out/terrain.receipt" "$out/weather.receipt" "$out/methane.receipt")
 python3 -I -B "$publisher" publish --national "$out/rcra.json" \
   --national-pin "$(jq -er .pin "$out/rcra.receipt")" --massachusetts "$out/massdep.json" \
   --massachusetts-pin "$(jq -er .pin "$out/massdep.receipt")" --as-of "$cut" \
   --terrain "$out/terrain.json" --terrain-pin "$(jq -er .pin "$out/terrain.receipt")" \
   --weather "$out/weather.json" --weather-pin "$(jq -er .pin "$out/weather.receipt")" \
+  --methane "$out/methane.json" --methane-pin "$(jq -er .pin "$out/methane.receipt")" \
   --renderer "$HOME/projects/franken_threed" | tee "$out/edition.receipt"
 release=$(jq -er .release "$out/edition.receipt")
 python3 -I -B "$publisher" verify --expect "$release"
 ```
 
 The [publisher](../tools/decision_checks/atlas_release.py) writes only local files. It checks
-pins, dates, scopes, source coverage, shared base, terrain and gauge links and claim limits. A full release
-contains a landing page, four JSON files with matching HTML views and a manifest. Its name is the manifest's
+pins, dates, scopes, source coverage, shared base, terrain and gauge links and claim limits.
+It reconstructs the methane study from the national inventory and archived EPA data and
+checks the solver traces before publishing. A full release contains a landing page, five JSON
+files with matching HTML views and a manifest. Its name is the manifest's
 SHA-256. After verifying every file it switches one relative `current` symlink. Repeating the
 same inputs reuses the same edition. A capture cutoff regression in any view, conflicting
 indexes at one cutoff, an unmanaged pointer or a damaged current edition stops promotion.

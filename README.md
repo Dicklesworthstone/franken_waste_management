@@ -9,6 +9,10 @@ data, and let agents operate the company in a gym. The runtime uses
 Open `data/atlas/current/index.html` for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
 Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
 The separate Massachusetts register adds disposal polygons and recycling reports.
+Open **Landfill gas** to compare methane generation, recovery and emissions across
+18,670 filings. [Landfill gas and methane](docs/landfill-gas.md) shows how to trace
+the waste behind each estimate, compare later filings at closed landfills and test
+collection changes. A separate FrankenSim experiment shows how a gas header loses suction.
 Open **Precipitation** to search two years of nearby NOAA gauge data, compare storm timing
 and test a storage or pump outage scenario. [Precipitation and storage](docs/precipitation.md)
 shows how to check the original observation and identify coverage gaps.
@@ -638,7 +642,7 @@ For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual ex
 
 ### Explore the US Waste Atlas
 
-Use **`data/atlas/current/index.html`** for the national, state, terrain and precipitation views. In a fresh checkout,
+Use **`data/atlas/current/index.html`** for the national, state, terrain, precipitation and landfill gas views. In a fresh checkout,
 [build from the retained releases](docs/us-waste-twin.md#reproduce-the-edition) first.
 The [inventory reader](tools/decision_checks/us_assets.py) keeps a separate row
 for each program record. One site can have several rows, one row can describe

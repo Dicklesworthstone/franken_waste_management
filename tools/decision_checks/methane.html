@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Landfill gas · FrankenWaste</title>
+
+
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5ee;color:#173f38;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+main{margin:auto;max-width:1400px;padding:22px 4vw 52px}header,.row,.controls,.legend,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}header{border-bottom:1px solid #bccbc3;padding-bottom:15px}
+header a,.label,label,small{font-size:12px;letter-spacing:.055em;font-weight:650}a{color:#13594e;text-underline-offset:3px}
+h1,h2,h3{font:normal 36px/1.14 Georgia,serif;margin:8px 0 12px;overflow-wrap:anywhere}h1{font-size:clamp(40px,5vw,64px);letter-spacing:-.04em}
+h2{font-size:clamp(25px,3vw,36px)}h3{font-size:25px}p{margin:8px 0}nav{padding:22px 0 16px}
+nav p{color:#45625d;margin-left:auto;max-width:50ch;font-size:14px}small,.muted,figcaption,footer{color:#486861}
+.controls{gap:9px;align-items:end}label{display:grid;gap:5px;min-width:0}label:first-child{flex:1 1 240px}
+select,input,button{background:white;color:inherit;font:normal 15px system-ui;letter-spacing:normal;border:1px solid #aabfb5;border-radius:6px;padding:9px;min-width:0;max-width:100%}
+select,button,input[type=range],summary{cursor:pointer}input[type=range]{accent-color:#006b5e;width:180px}
+:focus-visible{outline:3px solid #bb7626;outline-offset:2px}button:hover,summary:hover{background:#eaf3ed}
+#overview{background:#143f38;color:#fff;border-radius:10px;padding:17px 23px;margin:18px 0;display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+#overview small{color:#c4ded5}strong{display:block;font:normal 26px/1.35 Georgia,serif}
+.layout{display:grid;grid-template-columns:clamp(250px,24vw,352px) minmax(0,1fr);gap:19px}
+article,aside,section{min-width:0}aside,section{background:#fff;border:1px solid #d2ddd5;border-radius:12px;overflow:hidden}
+aside{align-self:start;position:sticky;top:10px}#results{overflow:auto;max-height:72vh;scrollbar-width:thin}
+#results button{display:block;text-align:left;width:100%;border:none;border-top:1px solid #dce4dc;border-radius:0;padding:13px 16px;font-size:14px;overflow-wrap:anywhere}
+#results button[aria-current=true]{box-shadow:inset 4px 0 #08715f;background:#dfefe6}
+#results span{display:block;color:#496360;font-size:12px;margin-top:4px}
+aside .label{padding:14px 16px;display:block}section{padding:clamp(14px,2vw,28px);margin-bottom:16px}
+.legend,figcaption,.muted,footer,details,table{font-size:13px}figure{margin:16px 0 10px}svg{width:100%;display:block;overflow:visible}
+.legend{gap:15px}.legend span:before{content:"";display:inline-block;border-top:3px solid var(--ink);width:15px;vertical-align:middle;margin-right:5px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px;margin:14px 0}
+.metric{background:#f2f5f0;border-radius:6px;padding:12px;overflow-wrap:anywhere}.metric b{display:block;font-weight:600;font-size:18px}
+.warn{background:#fff3db;color:#723e0c;padding:12px 16px;border-left:4px solid #cb812d;margin:14px 0}
+summary{font-weight:650;padding:11px 0;border-top:1px solid #cfdad1}details{margin-top:10px;overflow-wrap:anywhere}
+.scroll{overflow:auto;max-height:360px}table{border-collapse:collapse;width:100%;text-align:right}
+td,th{padding:7px 9px;border-bottom:1px solid #dce4dc}th{position:sticky;top:0;background:#eff3ef}td:first-child,th:first-child{text-align:left}
+#experiment{background:#f4f8f5}#identity{word-break:break-word}code,footer{overflow-wrap:anywhere}footer{border-top:1px solid #b7ccc1;padding-top:18px}
+@media(max-width:800px){.layout{grid-template-columns:100%}aside{position:static}#results{max-height:163px}#overview{grid-template-columns:1fr 1fr;padding:14px}
+nav p{margin:0}nav{gap:0}.controls label{flex:1 1 40%}.controls label:first-child{flex-basis:100%}.grid{grid-template-columns:1fr 1fr}
+header{gap:4px}main{padding-top:14px}strong{font-size:22px}.metric b{font-size:16px}}
+</style></head>
+<body><main>
+<header><a href="index.html">FRANKENWASTE &nbsp; / &nbsp; ATLAS</a><small id="edition"></small></header>
+<nav><h1>Landfill gas</h1><p>Follow a landfill’s methane record from the waste received to the gas reported. EPA filings cover 2010–2023. These programs cover part of the US waste system.</p></nav>
+<div class="controls">
+<label>Find a record<input id="query" placeholder="Reporter ID, city or landfill name" type="search"></label>
+<label>Area<select id="state"><option value="">All areas</option></select></label>
+<label>Program<select id="program"><option value="">HH + TT</option><option value="hh">HH municipal</option><option value="tt">TT industrial</option></select></label>
+<label>Filing year<select id="year"><option value="">Latest per record</option></select></label>
+<label>Review<select id="review"><option value="">All records</option><option value="over">Recovery above model</option><option value="missing">Recovery absent</option><option value="generation_discrepancy">Replay differs &gt;1%</option><option value="component_weights">Weights differ</option><option value="negative_remainder">Negative balance</option><option value="sensitivity">Scenario available</option><option value="held">HH scenario held</option></select></label>
+<button id="clear">Reset</button></div>
+<details id="benchmark"><summary id="validation"></summary>
+<p>Across closed municipal filings, compare two estimates of 2021–2023 modeled generation. One holds the 2020 value constant. The other replays only waste and coefficients in the 2020 submission, assuming no new receipts. The target comes from later submissions, with no independent field measurement.</p>
+<p id="cohort"></p>
+<div class="row"><button id="closed">All closed in 2020</button><button id="scored">All scored records</button><button id="losses">Where decay did worse</button><button id="excluded">Unscored records</button></div>
+</details>
+<div id="overview" aria-live="polite"></div>
+<div class="layout">
+<aside><span class="label" id="rank"></span><div id="results"></div></aside>
+<article id="card">
+<section>
+<div class="row"><small id="identity"></small><a id="map">National record ↗</a></div>
+<h2 id="name"></h2>
+<div class="row"><div class="legend" id="key"></div><label>Inspect filing<select id="filing"></select></label></div>
+<figure><div id="timeline"></div><figcaption>Metric tonnes of CH₄ per year. Separate quantities, never add them. A break means a missing value or filing.</figcaption></figure>
+<div id="readings" class="grid"></div>
+<div id="anomaly"></div>
+<details id="system"><summary>Collection equipment, gas quality and cover</summary><div id="hardware"></div></details>
+<details><summary>Equation outputs and monthly inputs</summary><div id="equations"></div></details>
+<details><summary>Filing evidence</summary><div id="evidence"></div></details>
+</section>
+<section id="historical">
+<small>2020 SUBMISSION &nbsp; / &nbsp; CLOSED LANDFILL CHECK</small>
+<h3>How close were the next three filings?</h3>
+<div id="outcomes"></div>
+<details><summary>Inputs and sources from 2020</summary><div id="earlier"></div></details>
+</section>
+<section><small>2023 SUBMISSION &nbsp; / &nbsp; FIRST-ORDER DECAY</small>
+<h3>Can we reproduce modeled generation?</h3>
+<div id="comparison"></div>
+<details id="layers"><summary>Waste by disposal year and material</summary>
+<p>Each row gives a material’s share of that year’s total mass. DOC is the degradable organic carbon fraction. DOCf is the share that decomposes. The rate k is per year.</p>
+<div id="inputs"></div><div id="sourceRows"></div></details>
+<div id="projection">
+<h3>What if receipts stopped after 2023?</h3>
+<p>Vary decay rates across the whole history. The sensitivity curves can cross as older material runs out. These are uncalibrated scenarios.</p>
+<div class="legend" id="pathKey"></div><figure><div id="paths"></div><figcaption>Annual methane generation in tonnes, 2024–2053. No new waste.</figcaption></figure>
+<div class="row"><label>Scenario year<select id="horizon"></select></label><label>Assumed collection <output id="fraction"></output><input id="capture" type="range" min="0" max="100" value="65"></label></div>
+<div id="partition" class="grid"></div><p class="muted">Partition of the filed-rate scenario. Uncollected gas has no oxidation or migration adjustment. It cannot establish atmospheric emissions.</p>
+<h3>Which waste is still producing gas?</h3>
+<div id="origins"></div><p class="muted">Contributions to that year’s generation at the filed rate. Each bar gives a disposal decade’s share. Material labels follow the submission.</p>
+<details><summary>Contribution by material and disposal decade</summary><div id="materials"></div></details>
+<h3>What changes if collection improves?</h3>
+<div class="row"><label>Change starts<select id="change"></select></label><label>New collection <output id="newRate"></output><input id="upgrade" type="range" min="0" max="100" value="80"></label></div>
+<p id="changeSummary"></p><p class="muted">This assumes an immediate step in collection and no change in decay. The difference is gas collected over 30 years. It gives no destruction, offset or revenue credit.</p>
+</div></section>
+</article></div>
+<section id="experiment"><small>FRANKENSIM &nbsp; / &nbsp; SEPARATE BENCH EXPERIMENT</small>
+<div class="row"><h3>How quickly does suction fade?</h3><label>Leak conductance, g/s/MPa<select id="leak"></select></label></div>
+<p>A 1 m³ gas header starts 2,000 Pa below a sealed 20 m³ reservoir. After suction stops, a restriction admits reservoir gas. Both volumes start at 293.15 K and exchange no heat with their surroundings.</p>
+<div class="legend" id="pressureKey"></div>
+<figure><div id="pressure"></div><figcaption>Pressure difference in pascals over 120 seconds. The tracer measures incoming gas by mass. Neither pressure nor composition is a measurement at the selected landfill.</figcaption></figure>
+<label>Elapsed seconds<input type="range" min="0" max="120" value="60" id="second"></label>
+<div class="grid" id="bench"></div><details><summary>Solver and conservation checks</summary><div id="proof"></div></details>
+</section>
+<footer id="origin"></footer></main>
+<script type="application/json" id="dataset">__METHANE__</script>
+<script>
+"use strict";
+const db=JSON.parse(document.getElementById("dataset").textContent), $=id=>document.getElementById(id);
+const all=Object.entries(db.records), years=Array.from({length:14},(_,i)=>2010+i), future=Array.from({length:30},(_,i)=>2024+i);
+const ink=["#007563","#be6423","#4e59a1"], fmt=(v,n=2)=>v==null?"—":Number(v).toLocaleString("en-US",{maximumFractionDigits:n});
+const label=(id,v)=>$(id).textContent=v;
+function node(tag,text,cls){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
+function options(id,items){for(const v of items)$(id).add(new Option(v,v))}
+function metrics(id,items){
+ $(id).replaceChildren(...items.map(([k,v])=>{const n=node("div",null,"metric");n.append(node("small",k),node("b",v??"—"));return n}))
+}
+function table(id,columns,rows){
+ const wrap=node("div",null,"scroll"),t=node("table"),head=t.createTHead().insertRow(),body=t.createTBody();
+ for(const k of columns)head.append(node("th",k));
+ for(const row of rows){const tr=body.insertRow();for(const v of row)tr.insertCell().textContent=v??"—"}
+ wrap.append(t);$(id).append(wrap)
+}
+function legend(id,items){
+ $(id).replaceChildren(...items.map((v,i)=>{const n=node("span",v);n.style.setProperty("--ink",ink[i]);return n}))
+}
+
+
+function plot(id,ticks,lines,focus,caption){
+ const container=$(id), width=Math.max(260,container.clientWidth), h=205, left=62, right=19, bottom=h-28;
+ const max=Math.max(1,...lines.flat().filter(v=>v!=null).map(Number))*1.05;
+ const x=i=>left+i*(width-left-right)/(ticks.length-1), y=v=>bottom-Number(v)*(bottom-9)/max;
+ const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+ svg.setAttribute("viewBox","0 0 "+width+" "+h);svg.setAttribute("role","img");svg.setAttribute("aria-label",caption);
+ function add(tag,attrs,txt){
+  const el=document.createElementNS(svg.namespaceURI,tag);for(const k in attrs)el.setAttribute(k,attrs[k]);if(txt!=null)el.textContent=txt;svg.append(el);return el
+ }
+ for(let i=0;i<=4;i++){
+  const v=i*max/4;
+  add("line",{x1:left,x2:width-right,y1:y(v),y2:y(v),stroke:"#dce5de"});
+  add("text",{x:left-8,y:y(v)+4,"text-anchor":"end",fill:"#486861","font-size":11},fmt(v,max<40?1:0))
+ }
+ let prev=-100;
+ ticks.forEach((t,i)=>{
+  if(i===ticks.length-1||(x(i)-prev>49&&x(ticks.length-1)-x(i)>49)){
+   add("text",{x:x(i),y:h-6,"text-anchor":"middle",fill:"#486861","font-size":11},t);prev=x(i)
+  }
+ });
+ const at=ticks.indexOf(focus);
+ if(at>=0)add("line",{x1:x(at),x2:x(at),y1:4,y2:bottom,stroke:"#758785","stroke-dasharray":"3 3"});
+ lines.forEach((data,j)=>{
+  let d="";
+  data.forEach((v,i)=>{
+   if(v==null)return;
+   d+=(i&&data[i-1]!=null?"L":"M")+x(i)+" "+y(v);
+   if(i===at||ticks.length<20){
+    const pt=add("circle",{cx:x(i),cy:y(v),r:i===at?4:2.6,fill:ink[j],stroke:"white"});
+    const title=document.createElementNS(svg.namespaceURI,"title");title.textContent=ticks[i]+" · "+fmt(v,6);pt.append(title)
+   }
+  });
+  if(d)add("path",{d,stroke:ink[j],fill:"none","stroke-width":2.2,"stroke-linejoin":"round"})
+ });
+ container.replaceChildren(svg)
+}
+const reason={
+ industrial:"Industrial TT filing. Its waste streams require a separate model.",
+ no_2023_filing:"No municipal 2023 submission in this release.",
+ missing_annual:"An annual disposal quantity is missing or conflicting.",
+ missing_2023_annual:"The 2023 disposal quantity is missing.",
+ gap:"The disposal history has a gap.",
+ component_weights:"Component shares do not sum to one. The reported decimals are preserved.",
+ negative_remainder:"Reported disposal exceeds reported design capacity.",
+ generation_discrepancy:"Rebuilt generation differs from the filing by more than 1%."
+};
+const checks={closed:"Closed in 2020",scored:"Scored 2021–23",losses:"Decay did worse",excluded:"Unscored closures"};
+const val=db.validation;
+label("validation","2020 closed landfills · decay improved on a flat baseline for "+val.improved+" of "+val.scored+" scored records");
+label("cohort",val.eligible+" reported closed in 2020. "+val.outcomes.held_out+" passed the input checks and "+val.scored+
+ " had all three later results. Mean absolute error was "+fmt(val.mean_absolute_t[0])+" t CH₄ per year for decay and "+
+ fmt(val.mean_absolute_t[1])+" t for a constant 2020 value. These results apply only to the scored subset.");
+for(const [code,name] of Object.entries(checks)){
+ $("review").add(new Option(name,code));
+ $(code).onclick=()=>{for(const id of ["query","state","program","year"])$(id).value="";$("review").value=code;filter("")}
+}
+function citation([page,row]){
+ const d=db.sources[page];return page+" · row "+row+" · "+d.captured_at+" · "+d.url+" · SHA-256 "+d.sha256
+}
+function sources(id,refs){
+ const box=$(id);box.replaceChildren();
+ for(const ref of refs)box.append(node("p",citation(ref)))
+}
+function above(f){return f.recovered!=null&&f.model!=null&&Number(f.recovered)>Number(f.model)}
+let selected="", current, list=[];
+function filter(preferred){
+ const q=$("query").value.trim().toLowerCase(), year=Number($("year").value), review=$("review").value;
+ list=[];
+ for(const [key,r] of all){
+  if(!key.startsWith($("program").value)||($("state").value&&r.state!==$("state").value))continue;
+  if(!(key+" "+r.name+" "+r.city+" "+r.state).toLowerCase().includes(q))continue;
+  const f=year?r.reports.find(f=>f.year===year):r.reports.at(-1);if(!f)continue;
+  const status=r.replay.status;
+  if(review){
+   const mae=r.trial?.mae;
+   const matches={closed:!!r.trial,scored:!!mae,losses:mae&&mae[0]>mae[1],excluded:r.trial&&!mae,
+    over:above(f),missing:f.recovered==null,held:!["industrial","sensitivity"].includes(status),
+    negative_remainder:r.history==="negative_remainder"};
+   if(!(Object.hasOwn(matches,review)?matches[review]:review===status))continue
+  }
+  list.push({key,r,f})
+ }
+ list.sort((a,b)=>Number(b.f.emitted)-Number(a.f.emitted)||a.key.localeCompare(b.key));
+ const reporters=new Set(list.map(v=>v.key.split(":")[1])), recovered=list.filter(v=>v.f.recovered!=null);
+ const vals=list.filter(v=>v.f.emitted!=null);
+ $("overview").replaceChildren(...[["Subpart records",fmt(list.length)],["Reporter IDs",fmt(reporters.size)],
+    ["Recovery reported",fmt(recovered.length)],year?["Reported CH₄ · t · "+year,vals.length?fmt(vals.reduce((s,v)=>s+Number(v.f.emitted),0)):"—"]:
+    ["Recovery above model",fmt(list.filter(v=>above(v.f)).length)]].map(([k,v])=>{
+     const n=node("div");n.append(node("small",k),node("strong",v));return n
+    }));
+ label("rank","By reported emissions · "+(year||"mixed years"));
+ const results=$("results");results.replaceChildren();$("card").hidden=!list.length;
+ if(!list.length){results.append(node("p","No records match. Reset to start again.","label"));selected="";current=null;return}
+ for(const item of list){
+  const b=node("button",item.r.name);b.dataset.key=item.key;
+  b.append(node("span",item.key+" · "+item.r.state+" · "+item.f.year+" · "+fmt(item.f.emitted)+" t"));
+  b.onclick=()=>choose(item);results.append(b)
+ }
+ const item=list.find(v=>v.key===preferred)||list[0];choose(item);
+ scrollResult()
+}
+function scrollResult(){
+ const el=$("results").querySelector('[aria-current="true"]');
+ if(el)$("results").scrollTop=el.offsetTop-$("results").offsetTop
+}
+function choose(item){
+ const {key,r,f}=item;
+ for(const b of $("results").children)b.setAttribute("aria-current",String(b.dataset.key===key));
+ selected=key;current=r;
+ label("name",r.name);label("identity",[key,r.city,r.state].filter(Boolean).join("  ·  "));
+ $("map").href="national.html#"+encodeURIComponent(key);
+ $("filing").replaceChildren();options("filing",r.reports.map(v=>v.year).reverse());$("filing").value=f.year;
+ $("layers").open=false;$("system").open=false;
+ filing();historical();model()
+}
+function timePlot(){
+ const rows=years.map(y=>current.reports.find(f=>f.year===y));
+ plot("timeline",years,["model","recovered","emitted"].map(k=>rows.map(f=>f?.[k])),Number($("filing").value),"Annual methane generation, recovery and reported emissions")
+}
+function filing(){
+ const f=current.reports.find(v=>v.year===Number($("filing").value));
+ timePlot();
+ metrics("readings",[["Modeled · t",fmt(f.model,6)],["Recovered · t",fmt(f.recovered,6)],["Emitted · t",fmt(f.emitted,6)],["Collection system",f.gas]]);
+ const box=$("anomaly");box.replaceChildren();
+ if(above(f))box.append(node("p","Recovered methane exceeds modeled generation. The two estimates disagree. A recovery fraction from this ratio would be misleading.","warn"));
+ if(f.recovered==null)box.append(node("p","Recovery quantity absent. A dash means unreported, even where the system flag is N.","muted"));
+ if(Number(f.recovered)>0)box.append(node("p","The same recovery could correspond to "+fmt(f.recovered/.5)+" t generated at 50% collection or "+fmt(f.recovered/.8)+" t at 80%, assuming full uptime and no losses before metering. These examples do not estimate site efficiency.","muted"));
+ $("hardware").replaceChildren();
+ table("hardware",["Reported field","Value"],[["Wells",f.wells],["System hours",f.hours],["Gas flow · ft³/year",fmt(f.flow,6)],["CH₄ by volume · %",f.concentration],
+ ["Collection efficiency · fraction",f.efficiency],["Wet basis · flow / CH₄",(f.wetFlow??"—")+" / "+(f.wetCH4??"—")],["Destruction",f.destruction],["Leachate recirculation",f.recirculation],["Passive vents or flares",f.passive],["Methane correction factor",f.mcf],["Gas methane fraction",f.fraction]]);
+ if(f.cover.length)table("hardware",["Cover type","Area as filed","Row"],f.cover.map(v=>[v.kind,v.area,v.ref[1]]));
+ $("equations").replaceChildren(node("p","Alternative calculations from the submission. Keep each result separate from the subpart emissions total."));
+ table("equations",["Equation","t CH₄"],["hh5","hh6","hh7","hh8"].map(k=>["HH-"+k.slice(-1),f[k]]));
+ if(f.monthly.length)table("equations",["Month","Moisture","Pressure","Temperature","Row"],f.monthly.map(v=>[v.month,v.water,v.pressure,v.temperature,v.ref[1]]));
+ else $("equations").append(node("p","No separate monthly rows in this capture."));
+ sources("evidence",[...f.refs,...f.cover.map(c=>c.ref),...f.monthly.map(c=>c.ref)].filter((v,i,a)=>a.findIndex(x=>x[0]===v[0]&&x[1]===v[1])===i))
+}
+
+
+function historical(){
+ const trial=current.trial, box=$("outcomes"), inputs=$("earlier");
+ $("historical").hidden=!trial;box.replaceChildren();inputs.replaceChildren();
+ if(!trial)return;
+ const f=current.reports.find(r=>r.year===2020);
+ box.append(node("p","Reported receiving years "+f.first+"–"+f.last+" · modeled generation in 2020 was "+fmt(f.model)+" t CH₄."));
+ if(trial.predicted){
+  table("outcomes",["Year","Decay · t","Flat · t","Filed · t","Decay − filed · t"],trial.predicted.map((v,i)=>{
+   const y=2021+i,actual=current.reports.find(r=>r.year===y)?.model;
+   return [y,fmt(v),fmt(trial.baseline),fmt(actual),actual==null?"—":fmt(v-actual)]
+  }));
+  const err=trial.mae;
+  box.append(err?node("p","Three-year mean absolute error · decay "+fmt(err[0],4)+" t, flat "+fmt(err[1],4)+" t.",err[0]>err[1]?"warn":""):
+   node("p","Score withheld. At least one later modeled value is missing.","warn"))
+ }else{
+  const why={...reason,capacity_check:"Design capacity is absent or below cumulative disposal.",
+   inconsistent_operating_years:"Disposal and operating years disagree."};
+  box.append(node("p","No comparison. "+(why[trial.status]||trial.status.replaceAll("_"," ")),"warn"))
+ }
+ const refs=[...f.refs,...trial.blank_rows];
+ inputs.append(node("p","Design capacity "+fmt(f.capacity)+" t · MCF "+f.mcf+" · methane fraction "+f.fraction+
+  " · "+trial.blank_rows.length+" undated blank rows excluded. Original quantities and component weights follow."));
+ const rows=[];
+ for(const c of trial.cohorts){
+  refs.push(...c.citations);
+  if(!c.parts.length)rows.push([c.year,c.t]);
+  c.parts.forEach((p,i)=>{refs.push(p.ref);rows.push([i?"":c.year,i?"":c.t,p.material,p.share,p.doc,p.docf,p.k])})
+ }
+ table("earlier",["Year","Total t","Material","Share","DOC","DOCf","k"],rows);
+ for(const ref of refs)inputs.append(node("p",citation(ref)))
+}
+function model(){
+ const m=current.replay, report=current.reports.find(f=>f.year===2023), box=$("comparison");
+ box.replaceChildren();
+ if(m.rebuilt!=null)box.append(node("p","Rebuilt "+fmt(m.rebuilt,6)+" t CH₄ against "+fmt(report.model,6)+" t in the filing. Difference "+fmt(m.delta,6)+" t."));
+ if(m.status!=="sensitivity")box.append(node("p","Scenario withheld. "+(reason[m.status]||m.status.replaceAll("_"," ")),"warn"));
+ if(m.discrepancies)box.append(node("p","Weight sums by year · "+m.discrepancies.map(d=>d.year+" → "+d.share).join(" • ")));
+ if(current.cohorts.length){
+  box.append(node("p","Design minus cumulative disposal · "+fmt(current.balance_t,6)+" t. "+current.revisions.length+" comparable annual totals differ from this submission.","muted"));
+  const inputs=$("inputs");inputs.replaceChildren(node("p","MCF "+(report.mcf??"—")+" · methane fraction "+(report.fraction??"—")+" · reported disposal in metric tonnes."));
+  const rows=[],refs=[];
+  for(const c of current.cohorts.slice().reverse()){
+   refs.push(...c.citations);
+   if(!c.parts.length)rows.push([c.year,c.t]);
+   c.parts.forEach((p,i)=>{
+    refs.push(p.ref);rows.push([i?"":c.year,i?"":c.t,p.material,p.share,p.doc,p.docf,p.k,p.ref[1]])
+   })
+  }
+  table("inputs",["Year","Total t","Material","Share","DOC","DOCf","k","Row"],rows);
+  sources("sourceRows",refs)
+ }else{$("inputs").replaceChildren();$("sourceRows").replaceChildren()}
+ $("layers").hidden=!current.cohorts.length;
+ $("projection").hidden=!m.paths;
+ if(m.paths)scenario();else{$("paths").replaceChildren();$("partition").replaceChildren()}
+}
+function scenario(){
+ const t=Number($("horizon").value), m=current.replay, fraction=Number($("capture").value)/100;
+ const generation=m.paths[1][t-2024];
+ label("fraction",$("capture").value+"%");
+ plot("paths",future,m.paths,t,"Annual generation for lower, reported and higher decay rates");
+ metrics("partition",[["Generated · t",fmt(generation)],["Collected · t",fmt(generation*fraction)],["Uncollected · t",fmt(generation*(1-fraction))]])
+ const byAge=new Map(),rows=contributions(current,t);
+ for(const [age,,v] of rows)byAge.set(age,(byAge.get(age)||0)+v);
+ const bars=$("origins");bars.replaceChildren();
+ for(const [age,total] of byAge){
+  const bar=node("div",null,"row"),meter=node("meter");
+  meter.max=1;meter.value=generation?total/generation:0;meter.style.flex="1";meter.style.minWidth="0";
+  meter.setAttribute("aria-label",age+"s share");
+  bar.append(node("span",age+"s"),meter,node("span",fmt(total)+" t · "+fmt(meter.value*100,1)+"%"));bars.append(bar)
+ }
+ $("materials").replaceChildren();table("materials",["Decade","Material","t CH₄"],rows.map(([d,k,v])=>[d+"s",k,fmt(v,5)]));
+ change()
+}
+function contributions(record,t){
+ const report=record.reports.find(v=>v.year===2023), groups=new Map();
+ for(const c of record.cohorts){
+  if(!Number(c.t))continue;
+  const decade=Math.floor(c.year/10)*10;
+  if(!groups.has(decade))groups.set(decade,new Map());
+  const totals=groups.get(decade);
+  for(const p of c.parts){
+   const mass=c.t*p.share*p.doc*p.docf*report.mcf*report.fraction*16/12;
+   const value=mass*Math.exp(-p.k*(t-c.year-1))*(-Math.expm1(-p.k));
+   totals.set(p.material,(totals.get(p.material)||0)+value)
+  }
+ }
+ return [...groups].flatMap(([d,totals])=>[...totals].map(([k,v])=>[d,k,v]))
+}
+function change(){
+ const start=Number($("change").value),a=Number($("capture").value)/100,b=Number($("upgrade").value)/100;
+ const path=current.replay.paths[1],base=path.reduce((s,v)=>s+v*a,0);
+ const changed=path.reduce((s,v,i)=>s+v*(future[i]<start?a:b),0);
+ label("newRate",$("upgrade").value+"%");
+ label("changeSummary","From 2024 through 2053, collection totals "+fmt(base)+" t CH₄ at the initial rate and "+fmt(changed)+" t with the change in "+start+". Difference "+fmt(changed-base)+" t.")
+}
+const traces=db.experiments.map(e=>e.result.samples.map(s=>s.values["outside.pressure_pa"]-s.values["header.pressure_pa"]));
+function bench(){
+ const i=$("leak").selectedIndex, t=Number($("second").value), run=db.experiments[i], data=run.result;
+ const v=data.samples[t].values, w=data.samples[0].values;
+ plot("pressure",data.samples.map(s=>s.time_s),traces,t,"Reservoir to header pressure difference for three leak conductances");
+ metrics("bench",[["Time",t+" s"],["Pressure gap",fmt(traces[i][t])+" Pa"],["Mass admitted",fmt(1000*(v["header.mass_kg"]-w["header.mass_kg"]),3)+" g"],
+ ["Tracer",fmt(100*v["header.carried0"],4)+"%"],["Header",fmt(v["header.temperature_k"],3)+" K"]]);
+ label("proof","FrankenSim · "+db.solver+" · input SHA-256 "+run.input_sha256+" · scene "+data.scene_digest+" · "+
+ data.steps+" integration steps · residuals in kg for mass "+data.totals.mass_residual_kg+" and tracer "+data.totals.carried_residual_kg[0]+", in J for energy "+data.totals.energy_residual_j+".")
+}
+options("year",years.slice().reverse());options("state",[...new Set(all.map(([,r])=>r.state))].sort());options("horizon",future);
+options("leak",db.experiments.map(e=>e.conductance));$("leak").value=200;
+options("change",future);$("change").value=2030;$("change").onchange=change;$("upgrade").oninput=change;
+legend("key",["Modeled","Recovered","Emitted"]);legend("pathKey",["0.75 × k","Filed k","1.25 × k"]);
+legend("pressureKey",db.experiments.map(e=>e.conductance+" g/s/MPa"));
+label("edition",(location.pathname.endsWith("/current/methane.html")?"CURRENT":"SNAPSHOT")+"  /  EPA GHGRP  /  "+db.pin.slice(0,12));
+label("origin","Local research only · no export · "+db.known_from+" · release SHA-256 "+db.pin+" · EPA archive "+db.ghgrp_warc_sha256+
+ ". Each subpart contributes once per reported year. Filings can cover the same site. Areas and names use the national record’s latest identity. Annual totals cover only matching filings. The replay uses 2023 submissions regardless of the inspected year.");
+for(const id of ["query","state","program","year","review"])$(id).oninput=()=>filter(selected);
+$("filing").onchange=filing;$("capture").oninput=scenario;$("horizon").onchange=scenario;$("leak").onchange=bench;$("second").oninput=bench;
+function start(key){
+ for(const id of ["query","state","program","year","review"])$(id).value="";
+ if(key&&!Object.hasOwn(db.records,key)){$("query").value=key}
+ filter(key||"hh:1000090")
+}
+$("clear").onclick=()=>start("");function route(){start(decodeURIComponent(location.hash.slice(1)))}
+window.addEventListener("hashchange",route);
+window.addEventListener("resize",()=>{if(current){scrollResult();timePlot();if(current.replay.paths)scenario()}bench()});
+route();bench();
+</script></body></html>
