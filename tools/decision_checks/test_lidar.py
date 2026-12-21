@@ -174,9 +174,15 @@ class Surface(unittest.TestCase):
                 lidar.available(bad, CUT)
         for cut, key, code in (("2026-01-01T00:00:00Z", "hh:2", 253), (CUT, "unknown", 253), (CUT, "hh:2", 909)):
             with self.assertRaises(payload.Refusal) as err:
-                lidar.inspect(d, Namespace(as_of=cut, id=key, remaining_capacity=True))
+                lidar.inspect(d, Namespace(as_of=cut, id=key, remaining_capacity=True, pin=cp, study="study.json",
+                                           tau=8, width=480, bias_cm=5, settlement_cm=8))
             self.assertEqual(err.exception.code, code)
             self.assertTrue(err.exception.remedy)
+            if code == 909:
+                self.assertEqual(err.exception.status, 3)
+                self.assertEqual(err.exception.argv, ("python3", "-I", "-B", "tools/decision_checks/lidar.py",
+                                 "inspect", "--study", "study.json", "--pin", cp, "--as-of", cut, "--id", key,
+                                 "--width", "480", "--tau", "8", "--bias-cm", "5", "--settlement-cm", "8"))
 
 
 if __name__ == "__main__":

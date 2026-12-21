@@ -418,8 +418,11 @@ def inspect(data, args):
     if key not in data["records"]:
         raise payload.Refusal(253, 5, "unknown landfill record", "Choose a landfill ID in the national inventory.")
     if args.remaining_capacity:
+        retry = ["python3", "-I", "-B", "tools/decision_checks/lidar.py", "inspect", "--study", str(args.study),
+                 "--pin", args.pin, "--as-of", args.as_of, "--id", key, "--width", str(args.width),
+                 "--tau", str(args.tau), "--bias-cm", str(args.bias_cm), "--settlement-cm", str(args.settlement_cm)]
         raise payload.Refusal(909, 3, "terrain change cannot establish remaining capacity",
-                              "Remove --remaining-capacity to see the observed surface change and its mask.")
+                              "Inspect the observed surface change and its mask.", argv=retry)
     row, sample = data["records"][key], data["samples"].get(key)
     result = dict(id=key, record=row, units={k: data["catalog"]["units"][k] for k in row["units"]},
                   known_from=data["known_from"], pin=args.pin, difference=None, receipt=data["receipt"],

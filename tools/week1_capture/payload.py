@@ -21,9 +21,10 @@ REPORT = "6192f115d168c09df14803feba39637720ca2697d9030df4b6164b2e46ecaafe"
 
 
 class Refusal(ValueError):
-    def __init__(self, code, status, why, remedy):
+    def __init__(self, code, status, why, remedy, *, argv=()):
         super().__init__(why)
         self.code, self.status, self.remedy = code, status, remedy
+        self.argv = tuple(argv)
 
 
 def verified(path, digest, limit):
@@ -292,7 +293,7 @@ def run(action):
         print(json.dumps(result, sort_keys=True, allow_nan=False))
         return 0
     print(json.dumps(dict(refusals=[dict(code=f"FWASTE-REF-{error.code}", why=str(error))],
-                          next_actions=[dict(kind="human", argv=[], why=error.remedy)])))
+                          next_actions=[dict(kind="cmd" if error.argv else "human", argv=error.argv, why=error.remedy)])))
     return error.status
 
 
