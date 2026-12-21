@@ -1,7 +1,7 @@
 /**
- * Draws the pictures that have to exist before a browser can draw anything: the hero's first frame, the share cards
- * and the touch icon. The landfill and the instruments in them are the site's own, photographed in Chrome from a local
- * build. Names after the command draw only those pictures: `bun src/stills.ts home quote sections`.
+ * Draws the pictures that have to exist before a browser can draw anything: each scene's first frame, the share cards
+ * and the touch icon. The twins and the instruments in them are the site's own, photographed in Chrome from a local
+ * build. Names after the command draw only those pictures: `bun src/stills.ts posters home storm sections`.
  *
  *   bun src/build.ts && bun run stills && bun run build
  */
@@ -9,9 +9,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium, type Page } from "playwright-core";
 import { cardCss, chapterCard, homeCard, planCard, sectionCard, type Props } from "./cards";
-import { Engine } from "./engine";
 import { CHAPTERS } from "./home";
-import { E124, profile } from "./model";
 import { entries } from "./plan";
 import { serve } from "./serve";
 
@@ -31,20 +29,51 @@ const save = (path: string, data: Buffer, say = true) => {
   writeFileSync(path, data);
   if (say) console.log(path.slice(root.length + 1), `${(statSync(path).size / 1024).toFixed(0)} KB`);
 };
+/** Runs jobs a few at a time: each one is a page with a 3D scene in it. */
+async function each<T>(jobs: T[], run: (job: T) => Promise<void>, lanes = 3) {
+  const queue = [...jobs];
+  await Promise.all(
+    Array.from({ length: lanes }, async () => {
+      for (let job = queue.shift(); job; job = queue.shift()) await run(job);
+    }),
+  );
+}
 
-/* ---------- The landfill, cut out ---------- */
-const ALONE = `html,body,main,.hero{background:none!important}body::before,body::after,.site3d::after{display:none!important}
-body *{visibility:hidden}.site3d{position:fixed!important;inset:0!important;margin:0!important;aspect-ratio:auto!important}.site3d canvas{visibility:visible!important;opacity:1!important}`;
-/** The scene on a transparent ground, stopped on the frame it opens with. `shot` places the camera; src/figures/hero.ts reads it. */
-async function landfill(width: number, height: number, scale: number, shot = "") {
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, reducedMotion: "reduce" });
-  page.on("pageerror", (e) => console.log("pageerror:", e.message));
-  if (shot) await page.addInitScript((s) => Object.assign(window, { fwasteShot: s }), shot);
+/* ---------- The scenes, cut out ---------- */
+/** Leaves one stage's canvas on the page, over the whole window, on nothing. */
+const alone = (id: string) => `html,body,main,.stage,.hero{background:none!important}
+body::before,body::after,.scene::after,.site3d::after{display:none!important}
+.stage,.hero{overflow:visible!important}
+body *{visibility:hidden!important}
+#${id} :is(.scene,.site3d){position:fixed!important;inset:0!important;margin:0!important;aspect-ratio:auto!important;z-index:99}
+#${id} :is(.scene,.site3d) canvas{visibility:visible!important;opacity:1!important;transition:none!important}`;
+interface Shot {
+  size: [width: number, height: number, scale: number];
+  /** Places the camera: src/figures/stage.ts and hero.ts read it. */
+  camera?: string;
+  /** Where to put the timeline first. "storm" is the first day of the outage the storm twin runs through. */
+  at?: string;
+  /** Milliseconds to let the scene run, for rain, drops and gas. */
+  live?: number;
+}
+async function scene(id: string, o: Shot) {
+  const [width, height, deviceScaleFactor] = o.size;
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor, reducedMotion: o.live ? "no-preference" : "reduce" });
+  page.on("pageerror", (e) => console.log("pageerror:", id, e.message));
+  if (o.camera) await page.addInitScript((s) => Object.assign(window, { fwasteShot: s }), o.camera);
   await page.goto(base, { waitUntil: "load" });
-  await page.addStyleTag({ content: ALONE });
-  await page.locator("#fig-hero[data-live]").waitFor({ state: "attached", timeout: 8_000 });
+  // A scene starts when its section comes near the window.
+  await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
+  await page.locator(`#${id}[data-live]`).waitFor({ state: "attached", timeout: 15_000 });
+  await page.addStyleTag({ content: alone(id) });
+  if (o.at)
+    await page.locator(`#${id} [data-strip] input`).evaluate((el: HTMLInputElement, at) => {
+      // The storm twin opens nine days before the outage.
+      el.value = at === "storm" ? String(Number(el.value) + 10) : at;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }, o.at);
   // The canvas takes its new size on the next frame, then draws once.
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(900 + (o.live ?? 0));
   return { page, png: await page.screenshot({ type: "png", omitBackground: true }) };
 }
 const webp = async (page: Page, png: Buffer, quality: number) =>
@@ -64,18 +93,46 @@ const webp = async (page: Page, png: Buffer, quality: number) =>
     ),
     "base64",
   );
-async function hero() {
-  const [desk, phone] = await Promise.all([landfill(1920, 1080, 1), landfill(540, 466, 2)]);
-  save(join(media, "hero.webp"), await webp(desk.page, desk.png, 0.82));
-  save(join(media, "hero-tall.webp"), await webp(phone.page, phone.png, 0.82));
+
+/** The first frame of every scene on the home page, wide and tall: what shows until it runs, or where it can't. */
+const POSTERS: [file: string, id: string, tall: number][] = [
+  ["atlas", "atlas", 432],
+  ["storm", "storm", 529],
+  ["fill", "space", 529],
+  ["gas", "gas", 529],
+  ["flown", "lidar", 529],
+  ["hero", "fig-hero", 466],
+];
+async function posters() {
+  const jobs = POSTERS.flatMap(([file, id, tall]): [string, string, Shot["size"]][] => [
+    [file, id, [1920, 1080, 1]],
+    [`${file}-tall`, id, [540, tall, 2]],
+  ]);
+  await each(jobs, async ([file, id, size]) => {
+    const { page, png } = await scene(id, { size });
+    save(join(media, `${file}.webp`), await webp(page, png, 0.8));
+    await page.close();
+  });
+}
+async function touchIcon() {
   const page = await browser.newPage({ viewport: { width: 180, height: 180 } });
   const icon = readFileSync(join(root, "static/icon.svg"), "utf8").replace(' rx="10"', "");
   await page.setContent(`<style>body{margin:0}svg{display:block;width:180px;height:180px}</style>${icon}`);
   save(join(media, "icon-180.png"), await page.screenshot({ type: "png" }));
+  await page.close();
 }
 
 /* ---------- Share cards ---------- */
-/** Each chapter's instrument as the built page draws it. The refusals card shows the whole wall instead. */
+/** The scenes on the cards: where the camera stands, and the moment it catches. */
+const SCENES: Record<string, [id: string, shot: Omit<Shot, "size">]> = {
+  home: ["atlas", { camera: "-6 24 132 0 0 2 0 -0.215", at: "2024", live: 900 }],
+  storm: ["storm", { camera: "36 26 160 4 0 0 -0.19 -0.02", at: "storm", live: 1800 }],
+  space: ["space", { camera: "41 20 128 0 5 0 -0.2 -0.01" }],
+  gas: ["gas", { camera: "41 18 122 0 5 0 -0.2 -0.01", at: "46", live: 1500 }],
+  lidar: ["lidar", { camera: "28 31 156 0 0 0 -0.2 -0.02" }],
+  quote: ["fig-hero", { camera: "40 13 1.16 14 1 0 -0.19 0.03" }],
+};
+/** Every other chapter's instrument as the built page draws it. The refusals card shows the whole wall instead. */
 async function instruments() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   await page.goto(base, { waitUntil: "load" });
@@ -86,7 +143,7 @@ async function instruments() {
       out.refusals = `<div class="op-vis"><p class="op-head"><span>Every way it can say no</span></p><div class="op-art">${document.querySelector(".wall")!.outerHTML}</div></div>`;
       return out;
     },
-    CHAPTERS.map((c) => c.id),
+    CHAPTERS.map((c) => c.id).filter((id) => !SCENES[id]),
   );
   await page.close();
   return found;
@@ -115,7 +172,7 @@ async function shoot(jobs: Job[]) {
             if (art && used > room) art.style.zoom = String(room / used);
             // The copy has to stay clear of the figure under it.
             const copy = document.querySelector(".oc-copy")!.getBoundingClientRect();
-            const foot = document.querySelector(".oc-fig,.oc-foot,.oc-dial")!.getBoundingClientRect();
+            const foot = document.querySelector(".oc-fig,.oc-foot,.oc-row")!.getBoundingClientRect();
             return Math.round(copy.bottom + 12 - foot.top);
           },
           [cardCss(height), html] as const,
@@ -131,20 +188,16 @@ async function shoot(jobs: Job[]) {
 }
 
 try {
-  const engine = new Engine(new WebAssembly.Module(readFileSync(join(root, "engine/engine.wasm"))));
-  const c = engine.quote(profile(E124)).result!;
-  const [scene, panels] = await Promise.all([
-    // Azimuth and elevation, share of the width, target x y z, shift x y.
-    wanted("home") ? landfill(1200, 630, 2, process.env.SHOT ?? "40 13 1.16 14 1 0 -0.19 0.03") : undefined,
-    instruments(),
-    wanted("hero") ? hero() : undefined,
-  ]);
-  const props: Props = {
-    scene: scene ? `data:image/png;base64,${scene.png.toString("base64")}` : "",
-    panels,
-    no: Number(c.never_accept_at_or_below_per_st),
-    yes: Number(c.robust_accept_price_per_st),
-  };
+  if (wanted("posters")) await Promise.all([posters(), touchIcon()]);
+  const props: Props = { scenes: {}, panels: await instruments() };
+  await each(
+    Object.entries(SCENES).filter(([name]) => wanted(name)),
+    async ([name, [id, shot]]) => {
+      const { page, png } = await scene(id, { size: [1200, 630, 2], ...shot });
+      props.scenes[name] = `data:image/png;base64,${png.toString("base64")}`;
+      await page.close();
+    },
+  );
   const cards: [name: string, draw: () => string][] = [["home", () => homeCard(props)], ...CHAPTERS.map((x): [string, () => string] => [x.id, () => chapterCard(x.id, props)]), ["plan", planCard]];
   await shoot([
     ...cards.filter(([name]) => wanted(name)).flatMap(([name, draw]): Job[] => [[name, 630, draw()], [`${name}-wide`, 600, draw()]]),

@@ -24,6 +24,13 @@ export const fmt = (v: number, digits = 0) =>
     .replace("-", "−");
 
 /** mulberry32: the figures that draw lots are repeatable from their seed. */
+/** A large quantity as a person would say it: 940, 12,400, 76K, 1.07M, 8.4B. */
+export const amount = (v: number) => {
+  const a = Math.abs(v);
+  if (a >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${(v / 1e6).toFixed(a < 1e7 ? 2 : 1)}M`;
+  return a >= 2e4 ? `${fmt(v / 1000)}K` : fmt(v);
+};
 export function rng(seed: number) {
   let a = seed >>> 0;
   return () => {

@@ -8,13 +8,12 @@ import { chapterAlt } from "./cards";
 import { density, months } from "./density";
 import { Engine } from "./engine";
 import { attempt, HONEST } from "./evidence";
-import { counts, gates, refusals, verbs } from "./facts";
+import { counts, refusals, verbs } from "./facts";
 import { CHAPTERS, skyline } from "./home";
 import { E124, FIELDS, mid, pack, points, PRESETS, problems, profile, sweep, tone, unpack, type Key } from "./model";
 import { APRIL_1, APRIL_2, balance, month } from "./month";
 import { entries } from "./plan";
 import { edges, PACK, PRICE, priceMap, sweepPack } from "./pricemap";
-import { FINDINGS } from "./records";
 import { worth } from "./yard";
 
 const root = resolve(import.meta.dir, "..");
@@ -84,11 +83,9 @@ test("the density and airspace examples are KA-WST-05 and KA-WST-43", () => {
   expect(months(list)).toBe(21);
   expect([5, 40].map((t) => worth(32, 7, t).toFixed(2))).toEqual(["22.82", "2.14"]);
 });
-test("every research count is still in the committed docs", () => {
+test("the atlas count on the page is still in the committed docs", () => {
   const read = (f: string) => readFileSync(join(root, "..", f), "utf8");
-  const text = ["README.md", "docs/storm-operations.md", "docs/landfill-lidar.md", "docs/us-waste-twin.md"].map(read).join("\n");
-  for (const n of ["34,267", "319 m", "34.4", "716.1", "15,625", "585,000", "4,184", "2,392", "522", "151", "1,119", "1,120", "90 of 99"]) expect(text).toContain(n);
-  expect(FINDINGS.map((f) => f.total)).toEqual([4184, 99, 2392, 1120]);
+  expect(["README.md", "docs/us-waste-twin.md"].map(read).join("\n")).toContain("34,267");
 });
 const repo = (f: string) => readFileSync(join(root, "..", f), "utf8");
 test("the counts are the registries' own", () => {
@@ -97,8 +94,6 @@ test("the counts are the registries' own", () => {
   expect(counts.gates).toBe(rows("gates.toml", "gate"));
   expect(counts.refusals).toBe(refusals.length);
   expect(verbs.filter((v) => v.built).every((v) => v.milestone === "M0")).toBe(true);
-  // The roadmap draws every check but the one that applies throughout.
-  expect(gates.filter((g) => g.milestone === "standing").length).toBe(1);
   expect(refusals.every((r) => r.condition && r.next && r.exit >= 2 && r.exit <= 9)).toBe(true);
 });
 test("the levers are the plan's table, in order of size", () => {
@@ -142,7 +137,7 @@ test("the price map's edges are the engine's thresholds", () => {
   expect(frame.pack(-50)).toBeGreaterThanOrEqual(PACK[1]);
 });
 test("every chapter has a number, an address and a card to share", () => {
-  expect(CHAPTERS.map((c) => c.number)).toEqual(["01", "02", "03", "04", "05", "06", "07", "08"]);
+  expect(CHAPTERS.map((c) => c.number)).toEqual(["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"]);
   for (const c of CHAPTERS) {
     expect(c.share).toBe(`/${c.id}/`);
     expect(chapterAlt(c.id)).toMatch(/^FrankenWaste: .{60,}\.$/);

@@ -34,14 +34,78 @@ const slide = (page: Page, selector: string, value: number) =>
   }, value);
 const until = (page: Page, selector: string, pattern: RegExp) =>
   page.waitForFunction(([s, p, f]) => new RegExp(p!, f).test(document.querySelector(s!)?.textContent ?? ""), [selector, pattern.source, pattern.flags] as const);
+/** The text of a node once it stops being what it was. */
+const changes = async (page: Page, selector: string, act: () => Promise<unknown>) => {
+  const was = await page.locator(selector).first().textContent();
+  await act();
+  await page.waitForFunction(([s, w]) => document.querySelector(s!)?.textContent !== w, [selector, was] as const);
+  return (await page.locator(selector).first().textContent()) ?? "";
+};
+/** Brings a twin into view and waits until its scene is drawn and its engine has answered. */
+const stage = async (page: Page, id: string) => {
+  await page.evaluate((x) => document.getElementById(x)!.scrollIntoView({ block: "start", behavior: "instant" }), id);
+  await page.locator(`#${id}[data-ready][data-live]`).waitFor({ timeout: 20_000 });
+};
 const show = async (page: Page, id: string) => {
   await page.evaluate((x) => document.getElementById(x)!.scrollIntoView({ block: "center", behavior: "instant" }), id);
   await page.locator(`#${id}[data-ready]`).waitFor();
 };
 
 const JOBS: Record<string, () => Promise<void>> = {
-  async "the hero's console prices the offer"() {
+  async "the map runs through the years and finds a landfill"() {
     const page = await open("/");
+    await stage(page, "atlas");
+    await slide(page, "#atlas [data-strip] input", 1980);
+    await until(page, "#atlas [data-year]", /^1980$/);
+    const early = await text(page, "#atlas [data-room]");
+    await slide(page, "#atlas [data-strip] input", 2020);
+    await until(page, "#atlas [data-year]", /^2020$/);
+    assert(Number(await text(page, "#atlas [data-room]")) > Number(early));
+    await slide(page, '#atlas [data-range="growth"] input', 4);
+    await until(page, '#atlas [data-range="growth"] output', /\+4% a year/);
+    // Whichever landfill is picked here is the one the other twins run.
+    await page.locator("#pick-atlas").fill("lanchester");
+    await page.locator('#atlas [role="option"]').first().click();
+    await until(page, "#atlas h3", /Lanchester/);
+    await stage(page, "space");
+    await page.waitForFunction(() => /Lanchester/.test((document.getElementById("pick-fill") as HTMLInputElement).value));
+  },
+  async "the storm twin runs a year for every change"() {
+    const page = await open("/");
+    await stage(page, "storm");
+    await until(page, "#storm [data-ms]", /8,760 hours in [\d.]+ ms/);
+    await until(page, "#storm [data-word]", /m³ short/);
+    const runon = '#storm [data-n="runon"]';
+    await changes(page, runon, () => slide(page, '#storm [data-range="divert"] input', 0));
+    await changes(page, runon, () => page.locator('#storm [data-by="0,1"]').click());
+    await page.locator('#storm [data-v="6"]').click();
+    await page.locator("#storm [data-sweep]").click();
+    await until(page, "#storm [data-swept]", /^625 years simulated in [\d.]+ s$/);
+    await until(page, "#storm [data-word]", /Holds all year/);
+  },
+  async "the space and gas twins answer their controls"() {
+    const page = await open("/");
+    await stage(page, "space");
+    await until(page, "#space [data-word]", /^\+/);
+    await slide(page, '#space [data-range="density"] input', 1);
+    await until(page, '#space [data-n="worth"]', /^\+\$[\d.]+M$/);
+    await slide(page, '#space [data-range="density"] input', 0.65);
+    await until(page, "#space [data-word]", /^−/);
+    await stage(page, "gas");
+    // The engine's figure for the filing year is the operator's own.
+    assert.equal(await text(page, '#gas [data-n="ours"]'), await text(page, '#gas [data-n="filed"]'));
+    await changes(page, "#gas [data-word]", () => slide(page, '#gas [data-range="from"] input', 2026));
+  },
+  async "the lidar twin measures what's in the box"() {
+    const page = await open("/");
+    await stage(page, "lidar");
+    await page.locator('#lidar [data-box="0,0,1,1"]').click();
+    await until(page, "#lidar [data-word]", /^\+1,276,47\d m³$/);
+    await changes(page, "#lidar [data-word]", () => page.locator('#lidar [data-box="0.3,0.3,0.6,0.6"]').click());
+  },
+  async "the offer's console prices it"() {
+    const page = await open("/");
+    await page.evaluate(() => document.getElementById("fig-hero")!.scrollIntoView({ behavior: "instant" }));
     await page.locator("#fig-hero[data-live]").waitFor({ timeout: 20_000 });
     assert.equal(await text(page, ".console [data-word]"), "It depends");
     await slide(page, ".console .dial input", 70);
@@ -57,9 +121,8 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "every figure mounts and its controls work"() {
     const page = await open("/");
     const ids = await page.locator("[data-fig]").evaluateAll((all) => all.map((e) => e.id));
-    assert.deepEqual(ids.map((id) => id.slice(4)), ["hero", "balance", "density", "yard", "quote", "pricemap", "levers", "tickets", "units", "wall", "bethlehem", "records", "evidence", "commands"]);
-    // The drawing of the two locations has nothing to run.
-    for (const id of ids.filter((i) => i !== "fig-bethlehem")) await show(page, id);
+    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "tickets", "units", "wall", "evidence", "session", "commands"]);
+    for (const id of ids) await show(page, id);
 
     await slide(page, '#fig-density [data-range="cover"] input, #fig-density input[name="cover"]', 0);
     await until(page, "#fig-density [data-takeaway]", /\d+ months?/);
@@ -68,14 +131,6 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.locator("#fig-yard svg.yard").focus();
     await page.keyboard.press("End");
     await until(page, "#fig-yard svg.yard", /with 50 years left/);
-
-    await page.locator('#fig-quote [data-preset="3"]').click();
-    await until(page, "#fig-quote [data-word]", /^Decline$/);
-    await page.locator("#fig-quote [data-approved]").click();
-    await until(page, "#fig-quote [data-refused]", /FWASTE-REF-808/);
-    await page.locator("#fig-quote [data-approved]").click();
-    await page.locator('#fig-quote input[name="tons"]').fill("lots");
-    await until(page, "#fig-quote #err-tons", /plain number/);
 
     const map = page.locator("#fig-pricemap [data-map]");
     await map.click({ position: { x: (await map.boundingBox())!.width - 40, y: 40 } });
@@ -109,9 +164,6 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.locator("#fig-units form button").click();
     await until(page, "#fig-units [data-output]", /Exact.*20,?000/s);
 
-    await page.locator('#fig-records [data-v="match"]').click();
-    await until(page, "#fig-records [data-big]", /1,119/);
-
     await slide(page, "#fig-evidence input", 14500);
     await until(page, "#fig-evidence [data-ruling]", /Caught/);
     for (const step of ["manifest", "journal"]) {
@@ -127,6 +179,17 @@ const JOBS: Record<string, () => Promise<void>> = {
     );
     assert.equal(unnamed, 0, "Unnamed controls");
   },
+  async "the calculator answers, refuses and names a bad field"() {
+    const page = await open("/quote/");
+    await page.locator("#fig-quote[data-ready]").waitFor();
+    await page.locator('#fig-quote [data-preset="3"]').click();
+    await until(page, "#fig-quote [data-word]", /^Decline$/);
+    await page.locator("#fig-quote [data-approved]").click();
+    await until(page, "#fig-quote [data-refused]", /FWASTE-REF-808/);
+    await page.locator("#fig-quote [data-approved]").click();
+    await page.locator('#fig-quote input[name="tons"]').fill("lots");
+    await until(page, "#fig-quote #err-tons", /plain number/);
+  },
   async "an offer survives in the address"() {
     const page = await open("/quote/");
     await page.locator("#fig-quote[data-ready]").waitFor();
@@ -138,13 +201,19 @@ const JOBS: Record<string, () => Promise<void>> = {
     assert.equal(await next.locator('input[name="price"]').inputValue(), "62");
   },
   async "a chapter's address opens the page at the chapter"() {
-    for (const id of ["airspace", "records", "status"]) {
+    for (const id of ["storm", "gas", "agents"]) {
       const page = await open(`/${id}/`);
       await page.waitForFunction((x) => location.pathname === "/" && location.hash === `#${x}` && Math.abs(document.getElementById(x)!.getBoundingClientRect().top) < 400, id);
       const html = await (await fetch(`${base}/${id}/`)).text();
       assert.match(html, new RegExp(`og:image" content="[^"]+/media/share/${id}\\.jpg`));
       assert.match(html, /rel="canonical" href="https:\/\/franken-waste\.com\/"/);
     }
+    if (!given || given.includes("franken-waste.com"))
+      for (const [old, now] of [["airspace", "space"], ["records", "lidar"], ["status", "agents"]]) {
+        const r = await fetch(`${base}/${old}/`, { redirect: "manual" });
+        assert([301, 302, 308].includes(r.status), `/${old}/ answers ${r.status}`);
+        assert.match(r.headers.get("location")!, new RegExp(`/${now}/$`));
+      }
     const page = await open("/", { permissions: ["clipboard-read", "clipboard-write"] });
     await page.locator("#money [data-share]").click();
     await until(page, "#money [data-share]", /copied/);
@@ -176,7 +245,10 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "it reads without scripts"() {
     const page = await open("/", { javaScriptEnabled: false });
     assert.equal(await text(page, ".console [data-word]"), "It depends");
-    assert(await page.locator(".hero picture img").isVisible());
+    for (const id of ["atlas", "storm", "space", "gas", "lidar"]) assert(await page.locator(`#${id} .scene img`).isVisible(), id);
+    // What the build wrote is the engine's answer already.
+    assert.match(await text(page, "#storm [data-word]"), /m³ short/);
+    assert.match(await text(page, "#space [data-word]"), /^\+/);
     const hidden = await page.locator("main h2, main h3, main .kicker, main .fig").evaluateAll((all) => all.filter((e) => getComputedStyle(e).opacity !== "1").length);
     assert.equal(hidden, 0, "Something waits for a script to show it");
   },
@@ -210,7 +282,7 @@ const JOBS: Record<string, () => Promise<void>> = {
     }),
 };
 
-/** The hero in a browser that can't draw it well: the picture stays, the console answers, and nothing waits on the 3D. */
+/** A browser that can't draw the scenes well: the pictures stay, the engine answers, and nothing waits on the 3D. */
 async function still(what: string, args: string[], before?: () => void) {
   const plain = await chromium.launch({ channel: "chrome", args });
   try {
@@ -218,10 +290,20 @@ async function still(what: string, args: string[], before?: () => void) {
     page.on("pageerror", (e) => errors.push(`${what}: ${e.message}`));
     if (before) await page.addInitScript(before);
     await page.goto(base);
+    for (const id of ["atlas", "storm", "space", "gas", "lidar"]) {
+      await page.evaluate((x) => document.getElementById(x)!.scrollIntoView({ behavior: "instant" }), id);
+      await page.locator(`#${id}[data-ready][data-flat]`).waitFor({ timeout: 20_000 });
+      assert.equal(await page.locator(`#${id}[data-live]`).count(), 0, `the ${id} scene started`);
+      assert.equal(await page.locator(`#${id} .scene img`).evaluate((e) => getComputedStyle(e).opacity), "1");
+    }
+    await changes(page, '#storm [data-n="runon"]', () => slide(page, '#storm [data-range="divert"] input', 0));
+    await slide(page, "#atlas [data-strip] input", 2050);
+    await until(page, "#atlas [data-year]", /^2050$/);
+    await page.evaluate(() => document.getElementById("fig-hero")!.scrollIntoView({ behavior: "instant" }));
     await page.locator("#fig-hero[data-ready]").waitFor({ timeout: 20_000 });
     await slide(page, ".console .dial input", 70);
     await until(page, ".console [data-word]", /^Accept$/);
-    assert.equal(await page.locator("#fig-hero[data-live]").count(), 0, "the 3D scene started");
+    assert.equal(await page.locator("#fig-hero[data-live]").count(), 0, "the offer's scene started");
     assert.equal(await page.locator(".site3d img").evaluate((e) => getComputedStyle(e).opacity), "1");
   } finally {
     await plain.close();
@@ -230,10 +312,10 @@ async function still(what: string, args: string[], before?: () => void) {
 
 let failed = 0;
 try {
-  // Each job has its own pages, so they run side by side, three at a time.
+  // Each job has its own pages, so they run side by side, four at a time.
   const queue = Object.entries(JOBS);
   await Promise.all(
-    Array.from({ length: 3 }, async () => {
+    Array.from({ length: 4 }, async () => {
       for (let job = queue.shift(); job; job = queue.shift()) {
         const [name, run] = job;
         try {

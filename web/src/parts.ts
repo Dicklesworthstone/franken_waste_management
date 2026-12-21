@@ -9,7 +9,7 @@ const KIND: Record<Kind, string> = {
   engine: "Runs FrankenWaste’s Rust in your browser",
   example: "Worked example",
   record: "From public records",
-  model: "Rough model, assumed inputs",
+  model: "From the plan’s model",
   registry: "Read from the repository",
 };
 

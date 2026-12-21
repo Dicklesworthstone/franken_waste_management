@@ -1,25 +1,21 @@
 /**
- * The pictures a shared link shows. Every page has its own: a chapter's card carries that chapter's instrument, taken from
- * the built page, and a plan section's card lights its block in the plan. src/stills.ts photographs them in Chrome.
+ * The pictures a shared link shows. Every page has its own: a twin's card is a photograph of the twin running, any other
+ * chapter's carries that chapter's instrument from the built page, and a plan section's lights its block in the plan. src/stills.ts photographs them in Chrome.
  */
 import { blurbs } from "./blurbs";
 import { counts as n } from "./facts";
 import { CHAPTERS, skyline } from "./home";
 import { escape } from "./html";
 import { mark } from "./layout";
-import { usd } from "./model";
 import { icon, title } from "./parts";
 import { entries, words, type Entry } from "./plan";
 
 /** What the cards borrow from the running site. */
 export interface Props {
-  /** The landfill, photographed on a transparent ground. */
-  scene: string;
-  /** Each chapter's instrument panel, and the wall of refusals. */
+  /** The twins, photographed on a transparent ground: "home" for the map, then by chapter. */
+  scenes: Record<string, string>;
+  /** Every other chapter's instrument panel, and the wall of refusals. */
   panels: Record<string, string>;
-  /** The gate prices, per ton, at which the worked offer turns from decline to depends and from depends to accept. */
-  no: number;
-  yes: number;
 }
 
 const LIFE = "#d4f53c";
@@ -31,38 +27,42 @@ const eyebrow = (label: string, number = "") => `<p class="oc-eye"><span class="
 const figure = (value: string, text: string) => `<p class="oc-fig"><b>${escape(value)}</b><span>${escape(text).replace(" | ", "<br>")}</span></p>`;
 
 /* ---------- Home ---------- */
-export const homeCard = (p: Props) => {
-  const dial = `<div class="oc-dial"><p><b class="no">Decline</b><span>to ${usd(p.no)}</span></p><p class="now"><b>It depends</b><span>at $45 a ton</span></p><p><b class="yes">Accept</b><span>from ${usd(p.yes)}</span></p><div class="oc-bar"><i class="no"></i><i class="maybe"></i><i class="yes"></i><u></u></div></div>`;
-  return frame({
-    cls: "oc-home",
+export const homeCard = (p: Props) =>
+  frame({
+    cls: "oc-shot oc-home",
     colour: LIFE,
     path: "/",
-    body: `<div class="oc-sky"></div><img class="oc-scene" src="${p.scene}" alt=""><div class="oc-shade"></div>
-<div class="oc-copy">${eyebrow("Open source landfill economics")}<h1>Price every<br>load by the<br><em class="g">space it uses</em>.</h1></div>
-<p class="oc-tag" style="left:842px;top:196px"><b>This offer</b>1,250,000 yd³ of space</p>${dial}`,
+    body: `<div class="oc-sky"></div><img class="oc-scene" src="${p.scenes.home}" alt=""><div class="oc-shade"></div>
+<div class="oc-copy">${eyebrow("Digital twins of real landfills")}<h1>Run your landfill<br><em class="g">before you fill it</em>.</h1></div>
+<ul class="oc-row"><li><b>894</b>landfills on the map</li><li><b>8,760</b>hours in a storm run</li><li><b>Live</b>in your browser, in Rust</li></ul>`,
   });
-};
 
 /* ---------- Chapters ---------- */
 const FIGURES: Record<string, [lede: string, value: string, text: string]> = {
-  airspace: ["Waste, cover soil and settlement decide how fast a permitted landfill fills.", "21 months", "between closing dates, from | three readings of one density"],
+  storm: ["A year of real rain on real ground. Drag the cell and all of it runs again.", "8,760 hours", "in every run, | in your browser"],
+  space: ["Decades of filed tonnage, stacked and settling. Pack tighter and win years.", "894 landfills", "ready to fill, | from EPA filings"],
+  gas: ["Every buried year makes methane on its own clock, for decades after closing.", "743 landfills", "with their gas | modeled year by year"],
+  lidar: ["Two laser surveys, one landfill. Drag the box to measure what changed.", "+1.28M m³", "between two flights | over one landfill"],
   quote: ["Accept, decline or a counter price, for every density and closing date you think is possible.", "$61.78", "a ton is where the $45 offer | pays in every case"],
-  money: ["Pricing, trucks, space and gas, ranked by what each decision could add in a year.", "20 levers", "in one model, with its | assumptions written down"],
+  money: ["Pricing, trucks, space and gas, ranked by what each decision could add in a year.", "20 decisions", "ranked by what each | could add in a year"],
   tickets: ["What crosses the scale in a month should match what goes into the cell.", "2.00 tons", "out of balance, traced to | one ticket on March 14"],
-  refusals: ["A bare “ton”, loose yards, wet weight. It stops, names the trap and says what to type next.", String(n.refusals), "reasons to stop, each with | a code and a next step"],
-  records: ["Federal files on American landfills often disagree. The research atlas keeps every conflict.", "26 of 4,184", "resurveyed landfill records | support a measurement"],
+  refusals: ["A bare “ton”, loose yards, wet weight. It stops, names the trap and says what to type next.", `${n.refusals} traps`, "it knows, each with | a code and a next step"],
   evidence: ["Every ledger entry carries a hash of the one before. A separate program checks them offline.", "1M entries", "replay to the | same bytes"],
-  status: ["First milestone, no packaged release yet. The code and the whole plan are open.", `${n.built} of ${n.verbs}`, "commands run today, | built from source"],
+  agents: ["Typed commands, exact answers and one JSON envelope for all of them.", `${n.built} commands`, "run today, | built from source"],
 };
 export const chapterCard = (id: string, p: Props) => {
   const c = CHAPTERS.find((x) => x.id === id)!;
   const [lede, value, text] = FIGURES[id]!;
+  const copy = `<div class="oc-copy">${eyebrow(c.label, c.number)}<h1>${title(c.title)}</h1><p class="oc-lede">${escape(lede)}</p></div>${figure(value, text)}`;
+  const scene = p.scenes[id];
   return frame({
-    cls: `oc-chapter oc-${id}`,
+    cls: `${scene ? "oc-shot" : "oc-chapter"} oc-${id}`,
     colour: c.colour,
     path: c.share,
     lit: id,
-    body: `<div class="oc-side"><span class="oc-num">${c.number}</span>${p.panels[id]}</div><div class="oc-copy">${eyebrow(c.label, c.number)}<h1>${title(c.title)}</h1><p class="oc-lede">${escape(lede)}</p></div>${figure(value, text)}`,
+    body: scene
+      ? `<div class="oc-sky"></div><img class="oc-scene" src="${scene}" alt=""><div class="oc-shade"></div>${copy}`
+      : `<div class="oc-side"><span class="oc-num">${c.number}</span>${p.panels[id]}</div>${copy}`,
   });
 };
 
@@ -134,24 +134,22 @@ body{width:1200px;height:${h}px;margin:0;overflow:hidden;background:#090b06}body
 .oc-side .lv-track{height:18px}.oc-side .levers.mini .lv{padding-block:5px}
 .oc-side .wall{grid-template-columns:repeat(19,1fr);gap:4px}.oc-side .wall [aria-pressed=true]{background:color-mix(in srgb,var(--e,var(--coral)) 58%,#0e100a);box-shadow:none}
 .oc-side .funnel{font-size:19px}.oc-side .links{font-size:19px}
-/* Home */
-.oc-home{background:linear-gradient(180deg,#0c1009 0,#141a0d 46%,#0b0e07 100%)}
-.oc-home::before{display:none}
-.oc-sky{position:absolute;inset:0;background:radial-gradient(620px 300px at 70% 30%,rgb(255 190 92/.34),transparent 72%),radial-gradient(900px 480px at 72% 40%,rgb(212 245 60/.24),transparent 74%)}
+/* The twins: a photograph edge to edge, with the copy in the dark on its left. */
+.oc-shot{background:linear-gradient(180deg,color-mix(in srgb,var(--chapter) 9%,#0b0e09) 0,color-mix(in srgb,var(--chapter) 15%,#0c0f09) 48%,#0a0c07 100%)}
+.oc-shot::before{display:none}
+.oc-sky{position:absolute;inset:0;background:radial-gradient(760px 420px at 74% 40%,color-mix(in srgb,var(--chapter) 34%,transparent),transparent 74%)}
 .oc-scene{position:absolute;inset:0;width:1200px;height:630px;object-fit:cover}
-.oc-shade{position:absolute;inset:0;background:linear-gradient(90deg,rgb(9 11 6/.94) 0,rgb(9 11 6/.8) 30%,transparent 56%),linear-gradient(0deg,rgb(9 11 6/.97) 0,rgb(9 11 6/.88) 19%,transparent 40%)}
-.oc-home .oc-copy{top:${h > 610 ? 134 : 118}px;width:640px}
-.oc-home h1{font-size:98px;line-height:.93;letter-spacing:-.062em}
-.oc-home h1 em{padding:0 .06em .12em 0;color:transparent;background:linear-gradient(96deg,#e6ff6a 0,#d4f53c 42%,#ffb454 100%);-webkit-background-clip:text;background-clip:text}
-.oc-tag{position:absolute;margin:0;padding:11px 16px;border:1px solid rgb(255 255 255/.2);border-radius:14px;background:rgb(9 11 6/.84);font-size:18px;line-height:1.3;color:rgb(255 255 255/.76)}
-.oc-tag b{display:block;font-size:20px;color:#fff}
-.oc-dial{position:absolute;left:56px;right:56px;bottom:42px;display:grid;grid-template-columns:1fr auto 1fr;gap:12px 24px;font-size:21px;letter-spacing:-.015em;color:rgb(255 255 255/.78)}
-.oc-dial p{margin:0}.oc-dial p:nth-child(2){text-align:center}.oc-dial p:nth-child(3){text-align:right}
-.oc-dial b{margin-right:9px;font-size:28px;font-weight:750;letter-spacing:-.035em}
-.oc-dial .no{color:var(--no-ink)}.oc-dial .now b{color:var(--maybe)}.oc-dial .yes{color:var(--yes-ink)}
-.oc-bar{position:relative;grid-column:1/-1;display:flex;gap:5px;height:16px}
-.oc-bar i{height:100%;border-radius:5px}.oc-bar i.no{flex:30.21;border-radius:9px 5px 5px 9px;background:var(--no)}.oc-bar i.maybe{flex:31.57;background:var(--maybe)}.oc-bar i.yes{flex:28;border-radius:5px 9px 9px 5px;background:var(--yes)}
-.oc-bar u{position:absolute;left:50.1%;top:50%;width:40px;height:40px;border:6px solid #0a0c07;border-radius:50%;background:#fff;box-shadow:0 0 0 2px #fff,0 0 34px rgb(212 245 60/.7);translate:-50% -50%}
+.oc-shade{position:absolute;inset:0;background:linear-gradient(90deg,rgb(9 11 6/.95) 0,rgb(9 11 6/.84) 27%,rgb(9 11 6/.36) 45%,transparent 58%),linear-gradient(0deg,rgb(9 11 6/.92) 0,rgb(9 11 6/.5) 14%,transparent 30%)}
+.oc-shot h1{text-shadow:0 2px 30px rgb(0 0 0/.55)}
+.oc-shot h1 em{color:var(--chapter)}
+.oc-shot .oc-lede{width:450px;text-shadow:0 1px 16px rgb(0 0 0/.7)}
+.oc-shot .oc-copy{width:610px}
+.oc-home .oc-copy{top:${h > 610 ? 130 : 114}px;width:1000px}
+.oc-home h1{font-size:100px;line-height:.94;letter-spacing:-.064em}
+.oc-home h1 em{padding:0 .06em .12em 0;color:transparent;background:linear-gradient(96deg,#e6ff6a 0,#d4f53c 42%,#ffb454 100%);-webkit-background-clip:text;background-clip:text;text-shadow:none}
+.oc-home .oc-shade{background:linear-gradient(180deg,rgb(9 11 6/.86) 0,rgb(9 11 6/.62) 40%,transparent 66%),linear-gradient(0deg,rgb(9 11 6/.94) 0,rgb(9 11 6/.7) 13%,transparent 30%)}
+.oc-row{position:absolute;left:56px;right:56px;bottom:38px;display:flex;justify-content:space-between;margin:0;padding:0;list-style:none;font-size:22px;letter-spacing:-.015em;color:rgb(255 255 255/.8)}
+.oc-row b{margin-right:11px;font-size:38px;font-weight:800;letter-spacing:-.05em;color:var(--chapter)}
 /* The plan */
 .oc-plan .skyline{gap:7px;padding:22px;border:1.5px solid color-mix(in srgb,var(--chapter) 45%,transparent);border-radius:26px;background:rgb(12 15 8/.9);box-shadow:0 50px 90px -30px rgb(0 0 0/.85),0 0 90px -14px color-mix(in srgb,var(--chapter) 42%,transparent)}
 .oc-plan .skyrow{display:block}.oc-plan .skyrow p{display:none}.oc-plan .skyrow>div{flex-wrap:nowrap;gap:4px}

@@ -2,17 +2,21 @@
 import { mountAll } from "./reveal";
 
 mountAll({
+  atlas: () => import("../figures/atlas"),
+  storm: () => import("../figures/storm"),
+  fill: () => import("../figures/fill"),
+  gas: () => import("../figures/gas"),
+  flown: () => import("../figures/flown"),
+  session: () => import("../figures/session"),
   hero: () => import("../figures/hero"),
   balance: () => import("../figures/balance"),
   density: () => import("../figures/density"),
   yard: () => import("../figures/yard"),
-  quote: () => import("./bench"),
   pricemap: () => import("../figures/pricemap"),
   levers: () => import("../figures/chips"),
   tickets: () => import("../figures/tickets"),
   units: () => import("../figures/units"),
   wall: () => import("../figures/wall"),
-  records: () => import("../figures/records"),
   evidence: () => import("../figures/evidence"),
   commands: () => import("../figures/chips"),
 });

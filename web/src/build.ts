@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join, resolve } from "node:path";
 import { blurbs } from "./blurbs";
 import { chapterAlt, sectionAlt } from "./cards";
+import { atlas, fleet, flown, place } from "./data";
 import { Engine } from "./engine";
 import { areas, counts, EXITS, refusals } from "./facts";
 import { CHAPTERS, home, homeNav, skyline } from "./home";
@@ -61,9 +62,21 @@ const catalog = JSON.stringify({ areas: areas.map((a) => a.name), exits: EXITS, 
 const catalogUrl = `/assets/refusals-${hash(catalog)}.json`;
 emit(catalogUrl, catalog);
 
+/* ---------- The federal data behind the twins ---------- */
+const national = JSON.stringify(atlas());
+const atlasUrl = `/assets/atlas-${hash(national)}.json`;
+emit(atlasUrl, national);
+const surveys = JSON.stringify(flown);
+const flownUrl = `/assets/lidar-${hash(surveys)}.json`;
+emit(flownUrl, surveys);
+// One small file for each landfill, fetched when someone picks it.
+const each = fleet.sites.map((s): [string, string] => [s.id, JSON.stringify(place(s))]);
+const placesUrl = `/assets/twin-${hash(each.map(([, s]) => s).join(""))}/`;
+for (const [id, data] of each) emit(`${placesUrl}${id}.json`, data);
+
 /* ---------- Pages ---------- */
 const HOME_ALT =
-  "A landfill cut open to show its buried layers, with one offer’s space glowing in the room that is left. Headline: Price every load by the space it uses.";
+  "A 3D map of the United States with a glowing column at each of 894 landfills, as tall as the waste in it. Headline: Run your landfill before you fill it.";
 /** A page's share card, drawn by `bun run stills`. A page whose own card hasn't been drawn shows `instead`. */
 function share(id: string, alt: string, instead?: Shell["share"]): Shell["share"] {
   const file = (name: string) => {
@@ -84,15 +97,15 @@ const still = (name: string) => {
   const disk = join(root, "media", name);
   return existsSync(disk) ? `/media/${name}?v=${hash(readFileSync(disk))}` : `/media/${name}`;
 };
-const homeBody = keep(await home(engine, ref, catalogUrl))
-  .replace("/media/hero-tall.webp", still("hero-tall.webp"))
-  .replace("/media/hero.webp", still("hero.webp"));
-page({ path: "/", share: share("home", HOME_ALT), title: "FrankenWaste · Price every load by the space it uses", body: homeBody, nav: homeNav, head: live("home") });
+const homeBody = keep(await home(engine, ref, catalogUrl)).replace(/\/media\/([\w-]+\.webp)/g, (_, name) => still(name));
+const homeHead = `<meta name="fwaste-atlas" content="${atlasUrl}"><meta name="fwaste-places" content="${placesUrl}"><meta name="fwaste-flown" content="${flownUrl}">${live("home")}<link rel="stylesheet" href="${asset("/stage.css")}">`;
+page({ path: "/", share: share("home", HOME_ALT), title: "FrankenWaste · Run your landfill before you fill it", body: homeBody, nav: homeNav, head: homeHead });
 // Each chapter has an address of its own, /<id>/, so that a shared link previews the chapter. It is the home page with
 // the chapter's title and card in its head. The first script turns the address into /#<id> before anything is drawn,
 // and the last line of the body asks for that fragment, so the browser lands where a link to /#<id> would.
 const words = (s: string) => s.replace(/[*`]/g, "");
-for (const c of CHAPTERS.filter((c) => c.share === `/${c.id}/`))
+// The quote chapter's address is the calculator's own page.
+for (const c of CHAPTERS.filter((c) => c.id !== "quote"))
   page({
     path: c.share,
     canonical: "/",
@@ -101,7 +114,7 @@ for (const c of CHAPTERS.filter((c) => c.share === `/${c.id}/`))
     description: words(c.thesis),
     body: homeBody,
     nav: homeNav,
-    head: `<script>history.replaceState(history.state,"","/"+location.search+"#${c.id}")</script>${live("home")}`,
+    head: `<script>history.replaceState(history.state,"","/"+location.search+"#${c.id}")</script>${homeHead}`,
     tail: `<script>location.replace("#${c.id}")</script>`,
   });
 page({
@@ -165,6 +178,8 @@ for (const [font, pkg, file] of [
 const urls = ["/", "/quote/", "/plan/", "/search/", ...entries.map((e) => e.url)].map((p) => `<url><loc>${origin}${p}</loc></url>`);
 emit("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`);
 emit("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
+// Addresses that chapters had before.
+emit("_redirects", "/airspace/ /space/ 301\n/records/ /lidar/ 301\n/status/ /agents/ 301\n");
 emit(
   "_headers",
   `/*

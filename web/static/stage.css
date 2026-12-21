@@ -1004,3 +1004,21 @@
     font-size: 0.74rem;
   }
 }
+
+/* The west coast's columns rise behind the first screen's text, so the text carries its own shade. */
+@media (min-width: 1000px) {
+  .first .stage-copy {
+    position: relative;
+  }
+  .first .stage-copy::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 38% -4rem -3.5rem -8rem;
+    pointer-events: none;
+    background: radial-gradient(closest-side, rgb(10 12 8 / 0.94) 0%, rgb(10 12 8 / 0.86) 55%, transparent 100%);
+  }
+  .first .cta .btn:not(.go) {
+    background: rgb(16 19 12 / 0.9);
+  }
+}
