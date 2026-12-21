@@ -27,7 +27,7 @@ button,.button {display:inline-flex;justify-content:center;align-items:center;te
   line-height:1.3;gap:6px;padding:10px 14px;border:1px solid #a8beb4;border-radius:8px;background:var(--card);text-align:center}
 button:hover,.button:hover,button[aria-pressed=true] {background:#d9ede1;border-color:#568d78}
 button:disabled {opacity:.55;cursor:default}
-.primary,.primary:visited {background:var(--dark);border-color:var(--dark);color:white}
+.primary,.primary:visited,button.primary[aria-pressed=true] {background:var(--dark);border-color:var(--dark);color:white}
 .primary:hover {background:#105c50;color:white}
 input:not([type=range]):not([type=checkbox]),select {font-size:15px;display:block;width:100%;min-width:0;max-width:100%;
   border:1px solid #9db7ab;border-radius:8px;padding:8px;background:#fff}

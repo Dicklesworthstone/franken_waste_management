@@ -1,7 +1,6 @@
 """Exercise real local sites, history tables, water ledgers and refusal paths in offline Chrome."""
 import argparse
 import hashlib
-import json
 from pathlib import Path
 import sys
 
@@ -129,7 +128,7 @@ def compare(page, water, base, key=EXAMPLE, year="2025", second=False, pair=Fals
         panel = page.locator("details:has(#recipe)")
         if not panel.evaluate("node=>node.open"):
             panel.locator("summary").click()
-        recipe = json.loads(page.inner_text("#recipe"))
+        recipe = assets.src.debris.decode_json(page.inner_text("#recipe").encode(), "scenario recipe")
         require(recipe["station"] == station and recipe["year"] == year and recipe["id"] == point
                 and recipe["settings"] == params, "scenario recipe drift")
         panel.locator("summary").click()
@@ -142,6 +141,65 @@ def compare(page, water, base, key=EXAMPLE, year="2025", second=False, pair=Fals
                         "incorrect annual stock or mass "+str(label))
     if pair:
         page.locator("#inspect button").first.click()
+
+
+def paired(page, water, base):
+    page.click("#pairOpen")
+    contains(page, "#pairStats", "3,455 / 4,378")
+    contains(page, "#pairStats", "522 / 2,392")
+    page.select_option("#pairScope", "reversal")
+    contains(page, "#pairCount", "1–12 of 15")
+    page.click("#pairNext")
+    contains(page, "#pairCount", "13–15")
+    page.click("#pairPrev")
+    page.select_option("#pairYear", "2024")
+    contains(page, "#pairCount", "1–12 of 33")
+    page.select_option("#linkFilter", "direct")
+    contains(page, "#pairCount", "1–12 of 21")
+    page.click("#pairReset")
+    for why, count in (("terrain", 3), ("rain", 722), ("disjoint", 55)):
+        page.select_option("#pairScope", why)
+        contains(page, "#pairCount", "of "+str(count))
+        contains(page, "#pairDetail", "FWASTE-REF-253")
+        require(page.locator("#pairDetail button, #pairDetail table").count() == 0, "fabricated comparison")
+    page.select_option("#pairYear", "2025")
+    page.select_option("#pairScope", "both")
+    contains(page, "#pairCount", "of 131")
+    page.fill("#pairFind", "unavailable-row-without-matches")
+    require(page.is_hidden("#pairDetail"), "stale comparison after empty search")
+    page.fill("#pairFind", EXAMPLE+" "+REPORT)
+    page.select_option("#pairState", "PA")
+    contains(page, "#pairCount", "1–1 of 1")
+    contains(page, "#pairDetail", "May 13 through May 16")
+    contains(page, "#pairDetail", "Within storage")
+    contains(page, "#pairDetail", "-324.4")
+    page.click('#pairDetail button[data-station="US1NJWR0001"]')
+    compare(page, water, base, second=True, pair=True, start=132)
+    contains(page, "#headlines", "357.3 m³")
+    anchor = page.url
+    page.reload()
+    compare(page, water, base, second=True, pair=True, start=132)
+    page.click("#linkEvidence a")
+    ready(page)
+    contains(page, "#label0", REPORT)
+    require(page.input_value("#gauge") == "US1NJWR0001", "coordinate swap changed a common series")
+    page.click("#linkEvidence a")
+    ready(page)
+    require(page.url == anchor, "unable to restore fixed-date pair after two swaps")
+    page.fill("#trucksValue", "9")
+    page.locator("#trucksValue").press("Tab")
+    require(page.locator("#trucksValue:invalid").count() == 1 and page.input_value("#trucks") == "2",
+            "invalid slot count was silently accepted")
+    page.fill("#trucksValue", "4")
+    page.locator("#trucksValue").press("Enter")
+    ready(page)
+    require(page.url != anchor and page.input_value("#trucks") == "4", "stale comparison link after edit")
+    page.goto(anchor[:-1]+("0" if anchor[-1] != "0" else "1"))
+    page.locator("#status").wait_for(state="visible")
+    contains(page, "#status", "Unknown or older comparison")
+    require(page.is_hidden("#simulation"), "unexpected restoration from a different comparison pin")
+    page.click("#demo")
+    compare(page, water, base, pair=True)
 
 
 def exercise(page, water, base):
@@ -173,6 +231,7 @@ def exercise(page, water, base):
     require(picture(0) != before[0], "unchanged vertical scale and overlays")
     page.click("#flat")
     require(page.is_visible("#flat0") and page.is_visible("#flat1"), "plan unavailable")
+    require(page.is_hidden("#north0") and page.is_hidden("#north1"), "orbit compass in north-up plan")
     page.locator("#flat0").click(position=dict(x=80, y=50))
     require(page.inner_text("#probe0").split("·")[1] == page.inner_text("#probe1").split("·")[1]
             and "E 0 m, N 0 m" not in page.inner_text("#probe1"), "probe not synchronized")
@@ -250,6 +309,7 @@ def exercise(page, water, base):
     require(page.is_hidden("#results"), "manufactured temperature")
     page.click("#demo")
     compare(page, water, base, pair=True)
+    paired(page, water, base)
     return vertices
 
 
@@ -272,6 +332,13 @@ def phone(page, entry, webgl):
     page.tap("#demo")
     ready(page)
     contains(page, "#headlines", "716.1 m³")
+    page.tap("#pairOpen")
+    page.fill("#pairFind", EXAMPLE+" "+REPORT)
+    page.tap("#pairList button")
+    ready(page)
+    page.tap('#pairDetail button[data-station="US1NJWR0001"]')
+    ready(page)
+    contains(page, "#headlines", "357.3 m³")
     page.tap("#recordLinks a")
     ready(page)
     page.tap("#toggleSearch")
@@ -331,7 +398,7 @@ def run(args):
                         require(page.inner_text("#edition") == "SNAPSHOT" and page.is_visible("#archived"),
                                 "historical storm page looks current")
                         page.close()
-                    for width in ([768, 390] if gpu else [375]):
+                    for width in ([768, 390] if gpu else [375, 320]):
                         small = new_page(browser, width, 854)
                         phone(small, entry, gpu)
                         small.close()
@@ -339,7 +406,7 @@ def run(args):
         raise ValueError("Chrome failed an atlas interaction "+str(exc)[:380]) from exc
     require(not errors, "offline page failure "+str(errors[:1]))
     require(release.verify(args.root, args.expect) == receipt, "edition changed during replay")
-    return dict(release=args.expect, vertices=vertices, widths=[1440, 768, 390, 375], fallback=True,
+    return dict(release=args.expect, vertices=vertices, widths=[1440, 768, 390, 375, 320], fallback=True,
                 days=[365, 366], page_errors=0, external_requests=0, export_authorized=False, calibrated=False)
 
 

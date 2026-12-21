@@ -9,6 +9,18 @@ __CSS__
 #catalog .results {margin:0;max-height:240px}
 #searchGrid {display:grid;grid-template-columns:minmax(240px,32%) minmax(0,1fr);gap:20px}
 #catalog .pager {max-width:320px}
+#pairPanel {margin-bottom:20px;scroll-margin-top:10px}
+#pairPanel .matrix {display:grid;grid-template-columns:minmax(260px,31%) minmax(0,1fr);gap:24px}
+#pairPanel .filters {display:grid;align-items:end;grid-template-columns:1.3fr .55fr .8fr 1.15fr 1.25fr auto;gap:10px}
+#pairList {margin:10px 0 0;max-height:440px}
+#pairDetail {overflow-wrap:anywhere}
+#pairDetail .facts {grid-template-columns:1fr 1fr}
+#pairDetail :is(th,td):not(:first-child) {text-align:right;white-space:nowrap}
+#pairDetail td {font-size:14px}
+#pairDetail h3 {font-size:20px}
+#pairStats {grid-template-columns:repeat(4,minmax(0,1fr))}
+#pairPanel details p {max-width:94ch;font-size:14px}
+#pairPanel .stats strong {font:600 clamp(18px,1.6vw,26px)/1.4 system-ui;letter-spacing:-.04em}
 #identity {padding-bottom:14px}
 #identity a {text-decoration-thickness:1px;font-size:14px}
 #record {margin:0 0 7px;font:normal clamp(22px,2vw,30px)/1.2 Georgia,serif;overflow-wrap:anywhere}
@@ -23,7 +35,8 @@ __CSS__
 #controls {padding:17px}
 #inputs {display:block}
 #change {display:none}
-#controls input[type=number] {width:74px;padding:4px 6px;margin:0;text-align:right}
+#controls .knob input[type=number] {width:80px;padding:4px 6px;margin:0;text-align:right}
+#controls input[type=number]:invalid {background:#fff0d4;border-color:#963f1d}
 #controls input[type=range] {min-height:30px;margin:0}
 #controls output {font-weight:650;color:var(--accent)}
 #controls summary {font-size:14px}
@@ -87,6 +100,7 @@ __CSS__
 #costs .band div {height:100%;background:#a94422}
 #service {overflow-wrap:anywhere}
 @media(max-width:1100px) {
+  #pairPanel .filters {grid-template-columns:2fr 1fr 1fr}
   #panes.compare {grid-template-columns:1fr}
   #dashboard {gap:12px}
   .compare .space {height:clamp(250px,38vw,380px)}
@@ -94,6 +108,9 @@ __CSS__
   #outcome .stats {grid-template-columns:1fr 1fr}
 }
 @media(max-width:850px) {
+  #pairStats {grid-template-columns:1fr 1fr}
+  #pairPanel .matrix {grid-template-columns:minmax(0,1fr);gap:12px}
+  #pairList {max-height:194px}
   #dashboard,#searchGrid {grid-template-columns:minmax(0,1fr)}
   #change {display:inline-flex}
   #inputs:not(.open) {display:none}
@@ -108,6 +125,11 @@ __CSS__
   #altPanel {width:100%}
   #altPanel select {min-width:0}
   .banner {padding-block:15px}
+}
+@media(max-width:630px) {
+  #pairPanel .filters {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #pairPanel .filters label:is(:first-child,:nth-child(4),:nth-child(5)),#pairReset {grid-column:1/-1}
+  #pairDetail .actions button {flex:1}
 }
 @media(max-width:395px){.space,.compare .space {height:198px}.stats>div {padding:9px}}
 </style></head><body>
@@ -125,8 +147,49 @@ __CSS__
 <div id="studyBody">
 <div class="banner titleline"><div><h1>Storm operations</h1>
 <p>Test a hypothetical cell and service limits on observed terrain. Shortfalls are simulated.</p></div>
-<div class="wrap"><button id="demo">Bethlehem pair</button><button id="browse" class="primary" aria-controls="catalog" aria-expanded="false">Find another point</button></div></div>
+<div class="wrap"><button id="demo">Bethlehem pair</button><button id="pairOpen" aria-expanded="false" aria-controls="pairPanel">Compare nationwide</button>
+<button id="browse" class="primary" aria-controls="catalog" aria-expanded="false">Find another point</button></div></div>
 <main>
+<section class="box stack" id="pairPanel" hidden>
+<div class="titleline">
+<div><h2>Which changes the result, the point or the gauge?</h2><p class="note" id="pairDenominator"></p></div>
+<button id="pairClose">Close comparison</button></div>
+<p>These pairs link two records directly by an identifier or address. A place can appear more than once.
+An outcome changes when one run fits the assumed storage and the other leaves a shortfall.</p>
+<div class="filters">
+<label>IDs, place or gauge<input type="search" id="pairFind" autocomplete="off" placeholder="e.g. Bethlehem PA"></label>
+<label>Year<select id="pairYear"><option>2025</option><option>2024</option></select></label>
+<label>ECHO state<select id="pairState"></select></label>
+<label>Link or distance<select id="linkFilter">
+<option value="all">All links</option><option value="conflict">Conflicting FRS IDs</option>
+<option value="address">Address only</option><option value="direct">ID without FRS conflict</option>
+<option value="same">Identical points</option><option value="close">At most 1 km</option><option value="far">Over 10 km</option></select></label>
+<label>Show in list<select id="pairScope">
+<option value="available">Comparable pairs</option><option value="point">Point changes outcome</option>
+<option value="weather">Gauge changes outcome</option><option value="both">Both change outcome</option>
+<option value="two">Two common gauges</option><option value="reversal">Ordering reverses</option>
+<option value="missing">All exclusions</option><option value="terrain">Incomplete terrain</option>
+<option value="rain">Missing local year</option><option value="disjoint">No common gauge</option>
+<option value="all">All direct links</option></select></label>
+<button id="pairReset">Clear filters</button></div>
+<div id="pairStats" class="stats"></div>
+<p class="note" id="pairGaps"></p>
+<div class="matrix">
+<div><div class="line pager">
+<button aria-label="Previous 12 pairs" id="pairPrev">‹</button><span id="pairCount" aria-live="polite"></span>
+<button aria-label="Next 12 pairs" id="pairNext">›</button></div>
+<div class="results" id="pairList" aria-label="Paired records by largest absolute difference"></div></div>
+<div id="pairDetail" class="stack"></div>
+</div>
+<details><summary>How to read these comparisons</summary>
+<p>This table always uses the default operating assumptions, independently of changes below. Each point supplies its own terrain.
+Of the two nearest complete rain series per point within 25 km, use only gauges present on both lists.
+Gauge 1 has the smallest maximum distance to either report, then the smallest total distance, then the first station code.</p>
+<p>Hold the interruption at the start of gauge 1’s wettest three days, even when reading gauge 2.
+Average B minus A across available gauges for the coordinate effect. Average gauge 2 minus gauge 1 at the two points for the gauge effect.
+Interaction is B minus A under gauge 2 less B minus A under gauge 1. Ordering reverses when the two differences have opposite signs.</p>
+<p>These are controlled changes in a model. No match or shortfall here confirms a site identity or a real incident.</p></details>
+</section>
 <section id="catalog" class="box" hidden>
 <div id="searchGrid">
 <div class="stack">

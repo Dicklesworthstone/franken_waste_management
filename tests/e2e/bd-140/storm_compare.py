@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/decision_checks"))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
 import atlas_release as atlas
+import storm_contrasts
 from storm_cohort import METRICS, case, payload, require, src
 
 COUNTS = {"trips", "limited_hours", "blocked_hours", "first"}
@@ -35,9 +36,12 @@ def audit(page, pin, study, thermal):
             for field, value in zip(METRICS, row[4], strict=True):
                 got = observations[field]
                 if field in COUNTS:
-                    require(got == value and type(got) == type(value), f"{key} {year} {field} {got} != {value}")
+                    pair = (got, value)
+                    exact = all(isinstance(v, int) and not isinstance(v, bool) for v in pair)
+                    absent = field == "first" and got is None and value is None
+                    require(absent or (exact and got == value), f"{key} {year} {field} {got} != {value}")
                     continue
-                require(isinstance(got, (float, int)) and math.isfinite(got)
+                require(isinstance(got, (float, int)) and not isinstance(got, bool) and math.isfinite(got)
                         and math.isclose(got, value, abs_tol=1e-8, rel_tol=1e-11),
                         f"{key} {year} {field} {got} != {value}")
                 worst[field] = max(worst[field], abs(got-value))
@@ -75,11 +79,13 @@ def run(args):
                 page.on("request", lambda r: errors.append(r) if not r.url.startswith(("file:", "blob:")) else None)
                 page.goto((args.root.absolute() / "current/storm.html").as_uri(), timeout=60000)
                 scores = compare(page, pin, [(args.liquid, args.liquid_pin), (args.thermal, args.thermal_pin)])
+                contrasts = storm_contrasts.audit(page, args.root / "current", receipt)
                 require(page.locator("#error").is_hidden() and not errors, "network request or browser error")
     except Error as exc:
         raise ValueError("offline storm comparison failed "+str(exc)[:260]) from exc
     require(receipt == atlas.verify(args.root, args.expect), "edition changed during cohort replay")
     return dict(release=args.expect, study=pin, python=[args.liquid_pin, args.thermal_pin], cohorts=scores,
+                contrasts=contrasts,
                 calibrated=False, export_authorized=False)
 
 

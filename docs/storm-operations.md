@@ -54,6 +54,87 @@ daily mass limit restricts another 76. Charges are a worked arithmetic example.
 They exclude storage, capital, energy, remediation and the value of unmet service.
 Comparing cost alone would reward some infeasible schedules.
 
+## Compare locations and gauges nationwide
+
+Open **Compare nationwide**. Filter to `echo:2202787 hh:1003937`. The two rows
+in the shortfall table use the same May 13–16, 2025 interruption.
+
+| Daily precipitation | ECHO point A | HH point B | B minus A |
+|---|---:|---:|---:|
+| USW00014737 | 34.4 m³ | 716.1 m³ | 681.7 m³ |
+| US1NJWR0001 | 0 | 357.3 m³ | 357.3 m³ |
+
+Switching gauges changes the answer to **would storage suffice?** at A. At B
+the shortfall drops by almost half and storage is still insufficient. Averaged
+over the gauges, moving from A to B adds 519.5 m³. Averaged over the points,
+switching gauges removes 196.6 m³. The interaction is −324.4 m³, the second
+row's difference less the first. It quantifies how much the effect of changing
+the point depends on the gauge. All three numbers use unrounded volumes.
+
+**Run gauge 2 in 3D** applies these controls and opens both terrain windows.
+Check the outage start in the scenario panel. Changing the gauge in this run
+retains that date. Selecting **Wettest three days** instead allows the start
+to move with the weather. A link to the fixed comparison includes the two
+records, year, station, zero-based day and digest of the paired calculations.
+If those no longer agree with the installed comparison the reader refuses the
+link. For other scenarios use **Reproduce the scenario**. A point link alone
+does not save arbitrary operating changes.
+
+### Denominators and omissions
+
+The [paired calculation](../tools/decision_checks/storm_pairs.py) starts with
+all direct links from an ECHO landfill code to a record with a landfill subtype
+in the original inventory. It retains 4,378 links between 2,040 ECHO records and
+3,756 original records. Of these links, 725 have a registry conflict, 520 have
+only address evidence with no registry conflict, and 3,133 have an identifier
+link with no registry conflict. Select **ID without FRS conflict** to isolate
+that last group. An address-only search can overlap the conflict group.
+
+The exclusion counts are mutually exclusive, in the order below. The geography
+filter refers to the ECHO state. The **Show in list** filter narrows the list
+after the counts at the top are calculated.
+
+| Link support | 2024 | 2025 |
+|---|---:|---:|
+| All direct links | 4,378 | 4,378 |
+| At least one incomplete terrain window | 3 | 3 |
+| Of those remaining, missing complete local rain at one or both points | 722 | 873 |
+| Both have rain but no common station in the retained lists | 55 | 47 |
+| At least one common station | 3,598 | 3,455 |
+| Of those, two common stations | 2,615 | 2,392 |
+| Different ECHO rows in comparisons | 1,692 | 1,627 |
+| Different original records in comparisons | 3,108 | 2,967 |
+| Different gauges in comparisons | 1,760 | 1,627 |
+
+Rank common stations by their larger distance to either point, then by the
+sum of distances, then by station code. This rule gives the same order if the
+points are exchanged. Use the first gauge's wettest three days to set the
+start for **all** runs of that pair and year. The four-day treatment outage
+stops at year end if necessary. The 225 m square, liquid input and two daily
+truck slots stay fixed. A change means zero shortfall in one case and a
+positive shortfall in the other. The list is sorted by the largest absolute
+volume difference between points under any one shared gauge.
+
+| Model outcome | 2024 | 2025 |
+|---|---:|---:|
+| Point changes outcome at the first gauge | 122 / 3,598 | 119 / 3,455 |
+| Point changes outcome at any supported gauge | 190 / 3,598 | 196 / 3,455 |
+| Point changes outcome among pairs with two gauges | 163 / 2,615 | 151 / 2,392 |
+| Gauge changes outcome at either point | 422 / 2,615 | 522 / 2,392 |
+| Both changes matter | 136 / 2,615 | 131 / 2,392 |
+| Strict reversal in which point has the larger shortfall | 33 / 2,615 | 15 / 2,392 |
+
+Use the two-gauge subset to compare sensitivity to location and weather on
+equal footing. The rows overlap. Multiple links share coordinates, weather,
+outage dates or entire results. The fractions describe these model runs.
+They do not estimate incident rates or independent probabilities.
+
+For a reversal with no change in storage sufficiency, select 2025 and search
+`echo:2351964 lmop:1976`. The two reports are 724 m apart. With USW00093205,
+A has 132.3 m³ above storage and B has 123.5 m³. With US1CAYB0003 they have
+187.1 and 197.2 m³ respectively. The larger value moves from A to B. All four
+cases exceed the assumed limit.
+
 ## The observation window
 
 The [US terrain study](national-terrain.md) still has its original 7,595 records.
@@ -204,3 +285,60 @@ Add `--require-feasible` to refuse the first excess under the assumed limits
 station-years and incomplete windows give `FWASTE-REF-253`. Keep inputs, reports and
 release artifacts private. These exercises are research cases for BD-086 and BD-086b.
 Field checks need independently measured boundaries, weather, water, service and quality data.
+
+## Verify the browser
+
+After [staging the edition](us-waste-twin.md#stage-test-and-install), keep `candidate` and
+`release` in the same Bash session. To retest an installed copy, use `candidate=data/atlas`
+and read `release` from its saved receipt. These checks expect Chrome. Each full
+population traversal can take several minutes. Use fresh, private paths for the results.
+
+```bash
+root="$candidate/current"
+audit=$(mktemp -d "$out/storm-audit.XXXXXXXX")
+meta=$(python3 -I -B tools/decision_checks/atlas_release.py verify --root "$candidate" --expect "$release")
+study=(--study "$root/storm.json" --pin "$(jq -er .views.storm.pin <<< "$meta")"
+       --as-of "$(jq -er .views.storm.known_from <<< "$meta")" --relief "$root/relief.json")
+python3 -I -B tools/decision_checks/storm_pairs.py "${study[@]}" \
+  --expect "$(jq -er .views.storm.pairs <<< "$meta")" --out "$audit/pairs.json" | tee "$audit/pairs.receipt"
+jq '.years."2025"[] | select(.a == "echo:2202787" and .b == "hh:1003937")' "$audit/pairs.json"
+for mode in liquid thermal; do
+  flag=()
+  if [[ $mode == thermal ]]; then flag=(--thermal); fi
+  python3 -I -B tests/e2e/bd-140/storm_cohort.py "${study[@]}" "${flag[@]}" \
+    --out "$audit/$mode.json" | tee "$audit/$mode.receipt"
+done
+check=(--root "$candidate" --expect "$release")
+pw=(uv run --no-project --python 3.11 --with playwright python -I -B)
+export FWASTE_E2E_RUN_ID="storm-$(uuidgen)"
+step=(python3 -I -B tests/e2e/harness.py step --gate GATE-LEACH-02 --bead BD-086b)
+"${step[@]}" --step storm-browser --timeout 900 -- "${pw[@]}" tests/e2e/bd-140/storm_browser.py \
+  "${check[@]}" | tee "$audit/steps.jsonl"
+"${step[@]}" --step storm-cohort --timeout 1800 -- "${pw[@]}" tests/e2e/bd-140/storm_compare.py \
+  "${check[@]}" --liquid "$audit/liquid.json" --liquid-pin "$(jq -er .sha256 "$audit/liquid.receipt")" \
+  --thermal "$audit/thermal.json" --thermal-pin "$(jq -er .sha256 "$audit/thermal.receipt")" \
+  | tee -a "$audit/steps.jsonl"
+```
+
+The [Python cohort](../tests/e2e/bd-140/storm_cohort.py) computes 17,813 liquid and
+13,103 temperature cases. The [browser comparison](../tests/e2e/bd-140/storm_compare.py)
+checks the complete set before checking individual values. The 772,900 comparisons
+include exact event hours and counts. Floating values use absolute tolerance
+10⁻⁸ or relative tolerance 10⁻¹¹. Another 154,580 area comparisons cover
+the five placements at every point and year. The two cohorts overlap. A paired
+temperature run represents an alternative interpretation of that year's weather.
+
+The [paired replay](../tests/e2e/bd-140/storm_contrasts.py) checks the embedded
+table digest and reconstructs the expected link list from the source studies.
+It rechecks exclusions, common stations and dates before comparing 24,120
+volumes and 17,067 differences. A reused point, year, station and start rule
+needs only one integration. The 16,296 unique integrations include both
+automatically chosen and manually fixed dates.
+
+The [interaction check](../tests/e2e/bd-140/storm_browser.py) follows the US map,
+compares candidate IDs, reopens features and inspections, orbits and probes the
+paired terrain and checks daily and annual values against the Python calculation.
+It exercises missing and partial data, a leap year, an interrupted service and
+zero capacity, plus touch emulation and the WebGL-disabled plan view.
+These checks verify implementation consistency. They cannot substitute for
+independent site observations or a verified closure record.

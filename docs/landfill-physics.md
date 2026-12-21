@@ -158,6 +158,26 @@ Use a retained matching binary if the working build changed. The renderer needs 
 A fresh checkout alone cannot supply these builds. Review changes to either engine before
 admitting a replacement. No FrankenSim crate links to FrankenWaste.
 
+### Reuse the verified renderer
+
+If the sibling checkout has moved, use a prior atlas built with those pins.
+Set `prior_receipt` to the previous private promotion receipt, outside the digest
+directory. Use a fresh `out` directory for the new build. Keep the verified
+executable separately. The atlas stores the solver response and digest only.
+
+```bash
+publisher=tools/decision_checks/atlas_release.py
+previous=$(jq -er .release "$prior_receipt")
+renderer="$out/renderer"
+python3 -I -B "$publisher" recover-renderer --expect "$previous" --out "$renderer"
+```
+
+The command checks the whole archived manifest against the saved digest, checks
+every release file and accepts exactly the six compiled-in runtime hashes. It
+writes the WebAssembly module, JavaScript, two Three.js modules, orbit controls
+and license under the same relative names in a new private directory. It never
+runs script code from the snapshot. Pass `--renderer "$renderer"` to the publisher.
+
 Next [build the precipitation study](precipitation.md#build-and-audit), then return to
 [verification and publication](us-waste-twin.md#add-terrain-and-verify-inputs).
 The manifest binds both inventories, terrain, weather, solver, runtime, templates and the private

@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import storm_case as model
+import storm_pairs
 import storm_weather as w
 from storm import payload, relief
 
@@ -48,6 +49,53 @@ class Terrain(unittest.TestCase):
                 model.forcing(data, "x", year, station, thermal)
             self.assertEqual((e.exception.code, e.exception.status), (253, 5))
         self.assertEqual(model.forcing(data, "x", "2025", None, False)[1], [0]*365)
+
+
+class CoordinateContrasts(unittest.TestCase):
+    def test_perfectly_shared_calendar_is_ranked_without_point_order(self):
+        a = dict(full=True, rain={"2024": [["Y", 3], ["X", 8]]})
+        b = dict(full=True, rain={"2024": [["X", 4], ["Y", 10]]})
+        for l, r in ((a, b), (b, a)):
+            self.assertEqual(storm_pairs.joint(l, r, "2024"), ("ready", ["X", "Y"]))
+        b["rain"]["2024"] = [["X", 3], ["Y", 8]]
+        self.assertEqual(storm_pairs.joint(b, a, "2024"), ("ready", ["X", "Y"]))
+        b["rain"]["2024"] = [["A", 3]]
+        self.assertEqual(storm_pairs.joint(b, a, "2024"), ("disjoint", []))
+        self.assertEqual(storm_pairs.joint(b, a, "2025"), ("rain", []))
+        self.assertEqual(storm_pairs.joint(dict(b, full=False), a, "2025"), ("terrain", []))
+
+    def test_both_switches_and_their_interaction_remain_visible(self):
+        only = storm_pairs.contrast([[0, 3]])
+        self.assertEqual(only, dict(delta=3, point_flip=True, gauge_flip=None, gauge=None, interaction=None))
+        pair = storm_pairs.contrast([[0, 6], [12, 0]])
+        self.assertEqual(pair, dict(delta=-3, point_flip=True, gauge_flip=True, gauge=3, interaction=-18))
+        self.assertEqual(storm_pairs.contrast([[1, 4], [8, 11]]),
+                         dict(delta=3, point_flip=False, gauge_flip=False, gauge=7, interaction=0))
+        with self.assertRaises(payload.Refusal):
+            storm_pairs.contrast([[0, 3], [1]])
+
+    def test_controlled_gauge_change_does_not_move_an_interruption(self):
+        def series(start):
+            return w.weather.pack([900 if start <= day < start+3 else 0 for day in range(365)])
+        r = dict(grid=0, full=True, rain={"2025": [["G1", 10], ["G2", 11]]}, point=[-83, 37])
+        records = {"echo:1": dict(r, links=["tt:2"], source="echo"),
+                   "tt:2": dict(r, links=["echo:1"], source="tt")}
+        gauges = {key: dict(years={"2025": dict(rain=series(day))}) for key, day in [("G1", 5), ("G2", 100)]}
+        patch = dict(heights=storm_pairs.base64.b64encode(bytes(8450)).decode())
+        data = dict(records=records, patches=[patch], stations=gauges, response=dict(coefficients=COEFF))
+        actual = storm_pairs.build(data, data, "1"*64)
+        self.assertEqual(actual["counts"]["2024"]["reasons"], {"rain": 1})
+        row, = actual["years"]["2025"]
+        self.assertEqual(row["start"], 5)
+        _, rain, _ = model.forcing(data, "tt:2", "2025", "G2", False)
+        site = dict(cell_m2=50625, upslope_m2=0)
+        seen = run(rain, site=site, start=5)["deficit"]
+        self.assertEqual(row["values"][1], [seen, seen])
+        self.assertNotEqual(seen, run(rain, site=site)["deficit"])
+        self.assertFalse(row["point_flip"])
+        records["tt:2"]["links"] = []
+        with self.assertRaises(payload.Refusal):
+            storm_pairs.build(data, data, "1"*64)
 
 
 class Archive(unittest.TestCase):

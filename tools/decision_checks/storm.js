@@ -85,14 +85,19 @@ function describeGauge() {
   el("station").textContent=g ? g.name+" · "+id+" · "+fmt(pair[1]/1000,1)+" km · "+g.years[year()].trace+" trace days counted at zero." :
     "No complete precipitation series within 25 km.";
 }
-function selectKey(id,second="",save=true) {
+function refuseLocator(message) {
+  serial++;
+  key="";
+  cases=[];
+  el("simulation").hidden=el("identity").hidden=el("controls").hidden=el("linkEvidence").hidden=true;
+  el("status").hidden=false;
+  el("status").textContent="FWASTE-REF-253 · "+message;
+  el("proof").textContent="";
+  document.body.dataset.ready="true";
+}
+function selectKey(id,second="",save=true,station="") {
   if (!own(records,id)) {
-    serial++;
-    key="";
-    el("simulation").hidden=el("identity").hidden=el("controls").hidden=el("linkEvidence").hidden=true;
-    el("status").hidden=false;
-    el("status").textContent="FWASTE-REF-253 · Unknown locator. Choose a retained point in the catalog.";
-    document.body.dataset.ready="true";
+    refuseLocator("Unknown locator. Choose a retained point in the catalog.");
     return;
   }
   key=id;
@@ -118,12 +123,41 @@ function selectKey(id,second="",save=true) {
   day=null;
   index=0;
   gauges();
+  if (station) {
+    el("gauge").value=station;
+    if (el("gauge").value!==station) {
+      refuseLocator("Gauge unavailable. Reopen a supported comparison.");
+      return;
+    }
+  }
   matches.mark(key);
   render(save);
 }
+function pairedRun(a,b,y,station,start) {
+  params={...db.defaults,start};
+  refreshControls();
+  el("year").value=y;
+  finder(false);
+  selectKey(a,b,true,station);
+}
+const inspector=Pairs.makeInspector(db,pairedRun,()=>finder(false));
+function exactRun(keys,station) {
+  if (keys.length!==2||params.start<0||!Object.entries(db.defaults).every(([k,v])=>k==="start"||params[k]===v))
+    return null;
+  const [a,b]=keys;
+  return db.pairs.years[year()].find(r=>r.a===a&&r.b===b&&r.start===params.start&&r.stations.includes(station));
+}
 function navigation() {
   const parts=Atlas.locationKey().split("|");
-  selectKey(parts[0]||"echo:2202787",parts.slice(1).join("|"),false);
+  if (parts.length>2) {
+    const [a,b,y,station,start,pin]=parts;
+    const r=own(db.pairs.years,y)&&db.pairs.years[y].find(x=>x.a===a&&x.b===b);
+    if (parts.length===6&&pin===db.pair_pin&&r&&r.stations.includes(station)&&String(r.start)===start) {
+      pairedRun(a,b,y,station,r.start);
+    } else refuseLocator("Unknown or older comparison. Use Compare nationwide for this edition.");
+    return;
+  }
+  selectKey(parts[0]||"echo:2202787",parts[1],false);
 }
 
 const controls=[
@@ -151,13 +185,16 @@ function knob([where,id,text,display]) {
   const value=make(display?"output":"input");
   value.id=id+"Value";
   if (!display) {
-    Object.assign(value,{type:"number",min:lo,max:hi,step:1,value:params[id]});
+    Object.assign(value,{type:"number",min:lo,max:hi,step:1,required:true,value:params[id]});
     value.setAttribute("aria-label",text+" exact value");
+    value.oninput=()=>value.setCustomValidity("");
     value.onchange=()=>{
       const n=value.valueAsNumber;
       if (!Number.isInteger(n)||n<lo||n>hi) {
-        value.value=params[id];value.reportValidity();return;
+        value.setCustomValidity("Enter a whole number from "+lo+" to "+hi+". The model still uses "+params[id]+".");
+        value.reportValidity();return;
       }
+      value.setCustomValidity("");
       slider.value=String(n);
       slider.dispatchEvent(new Event("input"));
     };
@@ -165,6 +202,7 @@ function knob([where,id,text,display]) {
   el(where).append(row("div","knob",row("div","line",label,value),slider));
   slider.oninput=()=>{
     params[id]=+slider.value;
+    if (!display) value.setCustomValidity("");
     value.value=display?display(params[id]):params[id];
     slider.setAttribute("aria-valuetext",String(value.value));
     render();
@@ -172,6 +210,7 @@ function knob([where,id,text,display]) {
 }
 function refreshControls() {
   for (const [,id,,display] of controls) {
+    if (!display) el(id+"Value").setCustomValidity("");
     el(id).value=params[id];
     el(id+"Value").value=display?display(params[id]):params[id];
     el(id).setAttribute("aria-valuetext",String(el(id+"Value").value));
@@ -215,10 +254,17 @@ function describePair() {
   const k=el("alt").value, item=records[k], l=linkEvidence(key,k);
   const note=el("linkEvidence");
   note.className=l.registry_conflict?"notice":"callout";
+  const swap=link("storm.html#"+encodeURIComponent(k+"|"+key),"Make B the primary coordinate ↗");
+  swap.onclick=e=>{
+    e.preventDefault();
+    const gauge=el("gauge").value;
+    const shared=item.rain[year()]?.some(([id])=>id===gauge);
+    selectKey(k,key,true,shared?gauge:"");
+  };
   note.replaceChildren(make("b","B · "+(item.name||k)+" · "+distance(l.meters)),
     make("p",k+" · "+coordinates(item.point)+" · "+l.via.join(" + ")+(l.registry_conflict?" · Conflicting registry IDs.":".")+
       " Direct lead only. The comparison uses identical weather and assumptions."),
-    link("storm.html#"+encodeURIComponent(k+"|"+key),"Make B the primary coordinate ↗"));
+    swap);
 }
 async function render(save=true) {
   if (!key) return;
@@ -226,10 +272,14 @@ async function render(save=true) {
   document.body.dataset.ready="false";
   const keys=[key];
   if (dual) keys.push(el("alt").value);
-  if (save) Atlas.setKey(keys.join("|"));
+  const match=exactRun(keys,el("gauge").value);
+  if (save) Atlas.setKey((match?[...keys,year(),el("gauge").value,params.start,db.pair_pin]:keys).join("|"));
   describePair();
   describeGauge();
   const gauge=el("gauge").value, y=year(), base=records[key];
+  if (match) el("linkEvidence").append(make("p","National comparison · "+
+    y+" · gauge "+(match.stations.indexOf(gauge)+1)+" · "+gauge+" · outage fixed at "+dateString(params.start)+
+    ". The URL restores this comparison. Changing a control returns to a point link."));
   el("status").hidden=true;
   el("supportNote").hidden=true;
   el("stressDate").textContent="";
@@ -239,6 +289,7 @@ async function render(save=true) {
     el("status").hidden=false;
     el("status").textContent="FWASTE-REF-253 · "+error;
     el("simulation").hidden=true;
+    el("proof").textContent=JSON.stringify({study:db.pin,record:key,full:false,point:base.point},null,2);
     cases=[];
     document.body.dataset.ready="true";
     return;
@@ -262,7 +313,7 @@ async function render(save=true) {
     for (const [k,issues] of Object.entries(s.record.withheld)) markers.append(make("p",k+" withheld · "+issues.join(", "),"note"));
   }
   const proof={study:db.pin,known_from:db.known_from,parents:db.pins,terrain_receipt:db.receipt,
-    weather:db.noaa,model:db.model_pin,stations:{},response:db.response,terrain:{}};
+    weather:db.noaa,model:db.model_pin,pairs:db.pair_pin,stations:{},response:db.response,terrain:{}};
   for (const s of current) {
     const sources=s.record.source==="echo" ? db.sources:db.base_sources;
     proof.terrain[s.key]={point:s.record.point,grid:s.record.grid,valid:s.grid.valid,root:s.record.source==="echo"?"storm":"relief",
@@ -474,8 +525,9 @@ select(el("outage"),db.outages.map(k=>[k,{none:"None",all:"All services",outlet:
 controls.forEach(knob);
 refreshControls();
 el("reset").onclick=reset;
-el("browse").onclick=()=>finder(el("catalog").hidden);
+el("browse").onclick=()=>{inspector.toggle(false);finder(el("catalog").hidden);};
 el("demo").onclick=()=>{
+  inspector.toggle(false);
   params={...db.defaults};refreshControls();el("year").value="2025";
   finder(false);selectKey("echo:2202787","hh:1003937");
 };
@@ -498,5 +550,5 @@ el("alt").onchange=()=>{dual=true;index=0;render();};
 window.addEventListener("hashchange",navigation);
 el("fallback").setAttribute("role","status");
 document.querySelector('a[href="#policy"]').onclick=e=>{e.preventDefault();el("policy").scrollIntoView();};
-document.querySelector(".skip").onclick=e=>{e.preventDefault();finder(true);};
+document.querySelector(".skip").onclick=e=>{e.preventDefault();inspector.toggle(false);finder(true);};
 navigation();

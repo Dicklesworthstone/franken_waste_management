@@ -1,7 +1,21 @@
 # US waste twin field guide
 
-**Open `data/atlas/current/index.html` in a local browser.** Use the United States map for the national
-inventory and the Massachusetts map for the state register. **US terrain** opens
+**Bookmark `data/atlas/current/index.html` in a local browser.** Confirm the header says **CURRENT**.
+All eleven views belong to the same installation. Reopen the entry after a switch.
+A digest path is for historical inspection. Research previews and earlier receipts
+cannot establish which revision is current.
+
+**Storm operations** starts at a [worked example in Pennsylvania](storm-operations.md).
+Use **Bethlehem pair** to see how a 319 m change in the reported coordinate affects
+the same hypothetical cell. Try six tanker slots and check the first day above
+storage. **Compare nationwide** opens [4,378 paired records](storm-operations.md#compare-locations-and-gauges-nationwide).
+Choose a year, inspect why a pair has no common weather observation or replay
+both coordinates using the same outage dates. Use **EPA facility & water history** to see the [two identifiers, competing
+locations and water features](epa-facilities.md). Use **EPA facilities → Explore coverage**
+for the 173 county outlines that gain a landfill indication.
+
+Use the United States map for the national inventory and the Massachusetts map
+for the state register. **US terrain** opens
 [national elevation profiles and storm routing](national-terrain.md) for the areas around
 reported landfill coordinates. Open **3D terrain** from the landing
 page or from a disposal polygon on a state record. The [terrain and water guide](landfill-physics.md)
@@ -18,15 +32,21 @@ logs private. A fresh clone contains the reader and tests. It needs the source c
 
 ## What the inventory can establish
 
-The December 20, 2026 observation has **34,267 US program records** across 50 states, DC and five
+The December 20, 2026 national inventory has **34,267 US program records** across 50 states, DC and five
 territories. They include **7,595 records with a landfill subtype**. Both numbers count records.
 The same physical site can have several identifiers, and a service listing may have no disposal site.
 The [source table](../README.md#explore-the-us-waste-atlas) defines each population.
+The December 21 terrain study preserves that denominator and compares a second population.
+The historical ECHO and ICIS files were captured December 1. A later terrain capture
+cannot establish that a historical registry entry is current.
 
 | Question | Available evidence | What remains uncertain |
 |---|---|---|
 | Where is the site? | 33,387 single points, 33,241 assigned to one same-state generalized county | 880 missing points, 146 points without one such county, exact property boundaries |
 | Where are the blind spots? | 2,792 of 3,222 county outlines contain a point, 1,986 a landfill point | 430 lack a point, 1,236 lack a landfill point. Four territories also lack outlines. Absence from a layer cannot prove absence of service. |
+| Does another inventory add leads? | 19,535 ECHO records, 10,436 links to the original inventory and 233 landfill-coded rows in 173 additional county outlines | 1,063 outlines still lack both indications. A code can reflect an earlier activity. Registry IDs disagree in 1,115 pairs. |
+| What is reported about water? | 8,898 NPDES keys, 19,072 dated versions, 12,412 feature rows and 45,308 inspection rows | 26 keys require identity review. A feature does not establish a connection, flow, measurement or permit authority. |
+| Would a service interruption change storage? | 11,688 program records, 11,362 complete terrain windows and 9,582 records with a complete window and at least one rain year. Compare daily weather and matched outage scenarios. | The square, runoff, cover, pump, tracer and service assumptions require field measurements. No actual overflow or contract can be inferred. |
 | Which records might describe one site? | 6,479 direct candidate pairs, keyed by program ID, FRS ID or normalized address, city and state | 428 records have multiple candidates within a source. 391 have a candidate over 10 km away. No transitive or distance-only joins. |
 | Is a site operating? | Dated filings and separately attributed state account statuses | A receipt, power row or registry point cannot prove present operations, legal authority, control or acceptance. |
 | How much waste moves? | Reported annual disposal, Form WR receipts, EIA fuel use, and separate state reports | Each has its own unit, material definition and coverage. The same waste can appear at multiple stages. |
@@ -184,8 +204,8 @@ Use Python 3, Bash and jq. Only acquisition uses the network and GNU Wget with W
 
 ### Acquire or reuse the four captures
 
-These four captures build the two inventories. The studies below add two USGS observations
-and a NOAA observation.
+These four captures build the two inventories. Later steps use archived ECHO and ICIS
+records, USGS terrain and lidar, NOAA weather and NASA EMIT scenes.
 
 For a fresh acquisition use a new private directory. The [debris collector](../tools/week1_capture/debris.py)
 compares the server edit times, full ID lists and counts before and after paging the
@@ -252,10 +272,28 @@ national inventory. It adds a seventh observation and reuses the nine verified s
 from the state study. [Build airspace history](landfill-airspace.md#build-and-inspect)
 from the same national inventory and retained EPA inputs. Then [replay the lidar archive](landfill-lidar.md#build-and-replay)
 in the same session. This sets the geospatial Python command, the archive directory and the source receipt used below.
-Finally, [build the EMIT comparison](landfill-plumes.md#build-the-comparison) to set `emit_archive` and
-`emit_pin` and create the ninth study from the same inventory and gas history.
-Use the same pinned external solver throughout. Keep partial previews under separate
-scratch roots. The publisher refuses to drop a previously published view.
+[Build the EMIT comparison](landfill-plumes.md#build-the-comparison) to set `emit_archive` and
+`emit_pin`. Next [replay the EPA facility records](epa-facilities.md#rebuild-and-audit)
+against the same national inventory. [Build the storm study](storm-operations.md#reproduce-from-archives)
+with the retained NOAA observations, the matching solver and scene and the second national
+USGS archive. This sets `basin`, `scene`, `solver` and `noaa`. Keep `geo` from the lidar guide,
+including rasterio, pyproj and shapely.
+
+### Reuse an installed observation
+
+For an interface update on a machine with a complete release, keep the old receipt
+and use its **digest directory** as input. The `current` pointer can move while a
+build is running. Reuse only the reviewed study pins. For a changed study, pass
+the rebuilt files and new pins. The publisher reconstructs the ECHO and ICIS
+comparison and the transient observation from the original archives even on an
+interface update. Retain the same private source directories and receipts.
+
+If a sibling renderer build moved, [restore all six pinned files](landfill-physics.md#reuse-the-verified-renderer)
+with the old receipt. The archive command checks the snapshot without trusting
+the current template. This is useful precisely when a new template makes an old
+installation fail `verify`. Never replace the pins to accept a different build.
+
+### Stage, test and install
 
 The replay scripts below check the retained December observation. A later source release
 may change measured populations and must be investigated separately. Keep the raw logs local.
@@ -267,22 +305,60 @@ python3 -I -B tests/e2e/bd-040/national.py --index "$out/base.json" --pin "$(jq 
 python3 -I -B tests/e2e/bd-140/operations.py --federal "$out/eia.json" --federal-pin "$(jq -er .pin "$out/eia.receipt")" \
   --state "$out/massdep.json" --state-pin "$(jq -er .pin "$out/massdep.receipt")"
 python3 -I -B tests/e2e/bd-140/flows.py --index "$out/rcra.json" --pin "$(jq -er .pin "$out/rcra.receipt")" --capture "$rcra"
+```
+
+The commands below use the eleven study files built above. For an upgrade that
+retains some inputs, set `prior_receipt` to the saved promotion receipt. Set
+`reuse` to the names of unchanged views separated by spaces before continuing.
+For example, to add the two new views to the last complete installation use
+`reuse="national massachusetts terrain weather methane relief airspace lidar plumes"`.
+You still need the inputs named in [Storm operations](storm-operations.md#reproduce-from-archives)
+to build the new views. A clean build leaves both variables unset.
+
+```bash
 publisher=tools/decision_checks/atlas_release.py
-cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt" "$out/terrain.receipt" "$out/weather.receipt" "$out/methane.receipt" "$out/relief.receipt" "$out/airspace.receipt" "$out/lidar.receipt" "$out/plumes.receipt")
-"${geo[@]}" "$publisher" publish --national "$out/rcra.json" \
-  --national-pin "$(jq -er .pin "$out/rcra.receipt")" --massachusetts "$out/massdep.json" \
-  --massachusetts-pin "$(jq -er .pin "$out/massdep.receipt")" --as-of "$cut" \
-  --terrain "$out/terrain.json" --terrain-pin "$(jq -er .pin "$out/terrain.receipt")" \
-  --weather "$out/weather.json" --weather-pin "$(jq -er .pin "$out/weather.receipt")" \
-  --methane "$out/methane.json" --methane-pin "$(jq -er .pin "$out/methane.receipt")" \
-  --relief "$out/relief.json" --relief-pin "$(jq -er .pin "$out/relief.receipt")" \
-  --airspace "$out/airspace.json" --airspace-pin "$(jq -er .pin "$out/airspace.receipt")" \
-  --lidar "$out/lidar.json" --lidar-pin "$(jq -er .pin "$out/lidar.receipt")" \
-  --lidar-archive "$opr" --lidar-receipt "$opr_pin" \
-  --plumes "$out/plumes.json" --plumes-pin "$(jq -er .pin "$out/plumes.receipt")" \
-  --plumes-archive "$emit_archive" --plumes-receipt "$emit_pin" \
-  --renderer "$HOME/projects/franken_threed" | tee "$out/edition.receipt"
-release=$(jq -er .release "$out/edition.receipt")
+renderer=${renderer:-"$HOME/projects/franken_threed"}
+guard=()
+if [[ -L data/atlas/current ]]; then
+  prior=$(jq -er .release "${prior_receipt:?Set prior_receipt to the saved promotion receipt}")
+  guard=(--expect-current "$prior")
+fi
+args=()
+for view in national massachusetts terrain weather methane relief airspace lidar plumes facilities storm; do
+  file=$view
+  case "$view" in
+    national) file=rcra ;;
+    massachusetts) file=massdep ;;
+  esac
+  if [[ " ${reuse:-} " == *" $view "* ]]; then
+    input="data/atlas/releases/$prior/$view.json"
+    pin=$(jq -er --arg v "$view" '.views[$v].pin' "$prior_receipt")
+  else
+    input="$out/$file.json"
+    pin=$(jq -er .pin "$out/$file.receipt")
+  fi
+  args+=("--$view" "$input" "--$view-pin" "$pin")
+done
+args+=(--as-of "$(date -u +%FT%TZ)" --renderer "$renderer"
+       --lidar-archive "$opr" --lidar-receipt "$opr_pin"
+       --plumes-archive "$emit_archive" --plumes-receipt "$emit_pin"
+       --storm-tiles "$basin/tiles" --storm-receipt "$(jq -er .receipt "$basin/terrain.pin")"
+       --storm-noaa "$noaa" --storm-binary "$solver" --storm-scene "$scene")
+candidate="$out/checked"
+"${geo[@]}" "$publisher" publish --root "$candidate" "${args[@]}" | tee "$out/candidate.receipt"
+release=$(jq -er .release "$out/candidate.receipt")
+python3 -I -B "$publisher" verify --root "$candidate" --expect "$release"
+```
+
+Run the [offline browser and numerical checks](storm-operations.md#verify-the-browser)
+with that `candidate` and `release`. Check the original views with their browser
+scripts, also passing `--root "$candidate" --expect "$release"`. A candidate's
+`current` link is private to the test root. Only `data/atlas/current/index.html` is
+the installed atlas. When the candidate passes, reuse exactly the same arguments.
+
+```bash
+"${geo[@]}" "$publisher" publish "${args[@]}" "${guard[@]}" --expect-release "$release" \
+  | tee "$out/edition.receipt"
 python3 -I -B "$publisher" verify --expect "$release"
 ```
 
@@ -292,13 +368,20 @@ It reconstructs the methane and airspace studies from the national inventory and
 checks the solver traces before publishing. The US terrain receipt binds the national
 inventory and the storm study. For lidar, the publisher checks the separate archive receipt,
 derives the windows again and reopens the source tiles. For EMIT it replays the CMR searches,
-verifies each NASA preview and reconstructs the spatial comparisons.
-A full release contains a landing page, nine JSON
+verifies each NASA preview and reconstructs the spatial comparisons. For EPA facilities
+it rereads both WARC members. For storm operations it verifies 675 additional tiles,
+recomputes the gauge and temperature assignments and repeats the external solver run.
+A full release contains a landing page, eleven JSON
 files with matching HTML views and a manifest. Its name is the manifest's
 SHA-256. After verifying every file it switches one relative `current` symlink. Repeating the
 same inputs reuses the same edition. A capture cutoff regression in any view, conflicting
 indexes at one cutoff, an unmanaged pointer or a damaged current edition stops promotion.
+The optional `--expect-current` guard refuses an unexpected installed digest under
+the publish lock. `--expect-release` refuses any candidate other than the one tested.
 A template change requires republishing even when both inventories are unchanged.
+For the two linked views the template digest includes the script and style sources.
+The storm view also pins the control ranges, model assumptions, Python implementation
+and both years of paired results. A link to a saved comparison checks that last digest.
 
 Save the promotion receipt outside the release directory. Verification detects damaged files
 and template drift. A stored external pin also guards against a pointer to another intact
@@ -330,21 +413,25 @@ annualization interval remain unresolved.
 
 ### Where to check state records first
 
-These six states have the most county outlines without a landfill point in this edition.
-Together they account for 497 of the 1,236 such outlines. The ranking depends on the number
-of county equivalents in each state. It measures a map gap, not a shortage of disposal capacity.
-The last three columns count records across each whole state.
+With both point layers visible, the six largest gaps account for 450 of the
+1,063 outlines with neither indication. Missouri gains 22 outlines and Nebraska
+enters the first six. Illinois is shown to explain the change. The ranking depends
+on the number of county equivalents in each state. The final three columns are
+statewide record counts from the original national inventory alone.
 
-| State | Outlines without a landfill point | All outlines | Landfill records | Debris transfers | Records missing points, all types |
-|---|---:|---:|---:|---:|---:|
-| TX | 152 | 254 | 387 | 105 | 11 |
-| GA | 85 | 159 | 229 | 350 | 93 |
-| MO | 77 | 115 | 161 | 71 | 63 |
-| KY | 66 | 120 | 164 | 138 | 6 |
-| VA | 64 | 133 | 186 | 59 | 3 |
-| IL | 53 | 102 | 223 | 32 | 10 |
+| State | Original gaps | ECHO additions | Neither | All outlines | Landfill records | Debris transfers | Unlocated, all types |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| TX | 152 | 5 | 147 | 254 | 387 | 105 | 11 |
+| GA | 85 | 5 | 80 | 159 | 229 | 350 | 93 |
+| KY | 66 | 2 | 64 | 120 | 164 | 138 | 6 |
+| MO | 77 | 22 | 55 | 115 | 161 | 71 | 63 |
+| VA | 64 | 11 | 53 | 133 | 186 | 59 | 3 |
+| NE | 52 | 1 | 51 | 93 | 98 | 40 | 2 |
+| IL | 53 | 11 | 42 | 102 | 223 | 32 | 10 |
 
-Use **Coverage table → Landfill gaps** to inspect the evidence before acquiring more data.
+Use **United States → Coverage table → Landfill gaps** for the original denominator.
+In **EPA facilities → Explore coverage**, choose the state and **Neither indication**.
+Counties without a point still need research before inferring anything about disposal capacity.
 Check reported county names on unlocated records, then look for transfer records in the same
 county. An outbound transfer may lead to a facility in another county or state. For territories
 without outlines, start with the source records directly. The inventory includes three in

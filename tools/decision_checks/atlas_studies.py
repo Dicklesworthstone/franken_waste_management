@@ -21,7 +21,7 @@ def template(name):
     require(name in {"facilities", "storm"}, "unknown atlas study")
     page = Path(__file__).with_name(name + ".html").read_bytes()
     scripts = ["study.js", "facilities.js"] if name == "facilities" else [
-        "study.js", "storm_model.js", "storm_scene.js", "storm.js"]
+        "study.js", "storm_model.js", "storm_scene.js", "storm_pairs.js", "storm.js"]
     for tag, files in [(b"__CSS__", ["study.css"]), (b"__JS__", scripts)]:
         require(page.count(tag) == 1, "invalid study template")
         page = page.replace(tag, b"\n".join(Path(__file__).with_name(k).read_bytes() for k in files))
@@ -60,7 +60,9 @@ def model():
 
 
 def model_pin():
-    return hashlib.sha256(canonical(model())).hexdigest()
+    code = {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
+            for name in ("storm_case.py", "storm_pairs.py")}
+    return hashlib.sha256(canonical(dict(parameters=model(), implementation=code))).hexdigest()
 
 
 def landscape(study):
@@ -102,7 +104,7 @@ def landscape(study):
 </svg><figcaption>{place} · USGS profiles every 25 m · height exaggerated</figcaption></figure>"""
 
 
-def storm_data(data, grid, fac, pin, renderer):
+def storm_data(data, grid, fac, pin, renderer, pairs, pair_pin):
     # Keep both terrain namespaces and every source link. Never select a single canonical coordinate.
     parameters = model()
     physics = dict(coefficients=data["response"]["coefficients"], cover=parameters.pop("cover"),
@@ -111,7 +113,7 @@ def storm_data(data, grid, fac, pin, renderer):
              if r["source"] == "echo"}
     return dict(data, pin=pin, **parameters, physics=physics, links=links, runtime=landfill.runtime_bytes(renderer),
                 base=list(compressed(grid["patches"])), patches=list(compressed(data["patches"])),
-                base_sources=grid["sources"], model_pin=model_pin())
+                base_sources=grid["sources"], model_pin=model_pin(), pairs=pairs, pair_pin=pair_pin)
 
 
 def check_inputs(views):

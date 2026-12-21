@@ -93,7 +93,9 @@ const Atlas = (() => {
   window.addEventListener("error",e=>fail(e.error));
   window.addEventListener("unhandledrejection",e=>fail(e.reason));
   function open() {
-    const db=JSON.parse(el("study").textContent);
+    let db;
+    try { db=JSON.parse(el("study").textContent); }
+    catch { throw new Error("Cannot read the embedded study"); }
     el("study").remove();
     const live=location.pathname.split("/").at(-2)==="current";
     const status=el("edition");

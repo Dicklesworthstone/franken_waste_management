@@ -6,9 +6,23 @@ data, and let agents operate the company in a gym. The runtime uses
 [franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and submitting waste materials to
 [FrankenSim](https://github.com/Dicklesworthstone/frankensim) are future milestones.
 
-Open `data/atlas/current/index.html` for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
+Bookmark **`data/atlas/current/index.html`** for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
+The atlas has one current edition. Paths under `releases/` are preserved snapshots.
+Check the [saved release digest](docs/us-waste-twin.md#read-a-current-edition) before relying on a copy.
 Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
 The separate Massachusetts register adds disposal polygons and recycling reports.
+Start with **Storm operations → Bethlehem pair**. Two program records 319 m apart
+give very different uphill areas. With identical rainfall, a hypothetical cell and
+two daily truck slots, modeled shortfalls are 34.4 and 716.1 m³. Rotate the two surfaces
+together, move the cell, trace a downhill path and inspect every day of the
+[water and tracer calculation](docs/storm-operations.md). These are scenarios.
+Select **Compare nationwide** for [4,378 direct links](docs/storm-operations.md#compare-locations-and-gauges-nationwide).
+In 2025, 2,392 links have two common gauges. Holding the outage dates fixed,
+changing gauges switches the storage outcome in 522 cases. Changing coordinates
+switches it in 151 of the same 2,392 cases. Several links can refer to one site.
+Open **EPA facilities** to [check the two identifiers](docs/epa-facilities.md)
+behind this lead. Compare 19,535 selected ECHO rows with the national records, review
+8,898 reported water keys and distinguish feature locations from actual drainage.
 Open **Methane from orbit** to inspect NASA EMIT imagery, trace each plume complex
 back to the satellite passes and compare the EPA filing for that year. At 1 km,
 90 of 99 nearby complexes have multiple candidate records. [The field guide](docs/landfill-plumes.md)
@@ -689,15 +703,16 @@ For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual ex
 
 ### Explore the US Waste Atlas
 
-Use **`data/atlas/current/index.html`** for the national and state maps, US terrain,
-Massachusetts 3D terrain, precipitation, landfill gas, airspace history, repeat lidar
-and NASA methane observations. In a fresh checkout,
+Use **`data/atlas/current/index.html`** for the eleven views. They include the national and
+state maps, [EPA facilities](docs/epa-facilities.md), [storm operations](docs/storm-operations.md),
+US terrain, Massachusetts 3D terrain, precipitation, landfill gas, airspace history, repeat
+lidar and NASA methane observations. In a fresh checkout,
 [build from the retained releases](docs/us-waste-twin.md#reproduce-the-edition) first.
 The [inventory reader](tools/decision_checks/us_assets.py) keeps a separate row
 for each program record. One site can have several rows, one row can describe
 multiple activities, and service listings can appear alongside physical facilities.
 
-The December 20 observation covers all 50 states, DC, American Samoa, Guam, the
+The December 20 national inventory covers all 50 states, DC, American Samoa, Guam, the
 Northern Mariana Islands, Puerto Rico and the US Virgin Islands.
 
 | Source | US records | What the record represents |
@@ -715,6 +730,13 @@ Of **34,267 US records**, 7,595 carry a landfill subtype and 5,225 include debri
 transfer activity. Seven debris records have a general landfill flag without a matching
 subtype. They remain flagged for review. The US totals exclude two records with
 unresolved state and six in freely associated states. The index retains all eight.
+
+The December 21 terrain comparison preserves the original counts. It adds
+4,093 domestic landfill-coded ECHO records as a separate population. Their locations
+put an indication in 173 more county outlines. The combined storm view covers
+11,688 program records, including 11,362 complete elevation windows. Repeated
+coordinates can share terrain. Full-year rain and terrain support 9,092 cases in
+2024 and 8,721 in 2025. Records overlap and cannot support a unique site count.
 
 #### Build from retained releases
 

@@ -1,6 +1,5 @@
 """Exercise the local edition switch with synthetic, source-separated inventories."""
 import base64
-import json
 from hmac import compare_digest
 from pathlib import Path
 import sys
@@ -160,7 +159,7 @@ class Editions(unittest.TestCase):
             html = release.studies.render(name, data)
             self.assertNotIn(b"<script id=uninvited>", html)
             encoded = html.split(b'id="study">', 1)[1].split(b"</script>", 1)[0]
-            self.assertEqual(json.loads(encoded), data)
+            self.assertEqual(assets.src.debris.decode_json(encoded, "embedded fixture"), data)
             self.assertTrue(compare_digest(release.studies.fingerprint(name),
                                            release.digest(release.studies.template(name))))
             with self.assertRaises(payload.Refusal):

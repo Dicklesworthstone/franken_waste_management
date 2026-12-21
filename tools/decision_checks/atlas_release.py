@@ -23,6 +23,7 @@ import methane
 import plumes
 import relief
 import storm
+import storm_pairs
 import weather
 from us_assets import canonical, payload, require
 
@@ -284,9 +285,13 @@ def package(inputs, cut, renderer=None):
         parents = dict(facilities=epa, relief=grid, weather=weather_data)
         pins = {k: views[k]["pin"] for k in storm.PARENTS}
         info = storm.metadata(water, pin, parents, pins, sources, cut)
-        views["storm"] = dict(info, template=studies.fingerprint("storm"), model=studies.model_pin())
+        pairs = storm_pairs.build(water, grid, pin)
+        pair_pin = digest(canonical(pairs))
+        views["storm"] = dict(info, template=studies.fingerprint("storm"), model=studies.model_pin(),
+                              pairs=pair_pin)
         files["storm.json"] = canonical(water)
-        files["storm.html"] = studies.render("storm", studies.storm_data(water, grid, epa, pin, renderer))
+        files["storm.html"] = studies.render(
+            "storm", studies.storm_data(water, grid, epa, pin, renderer, pairs, pair_pin))
     studies.check_inputs(views)
     files["index.html"] = landing(views, water if "storm" in views else None)
     manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,

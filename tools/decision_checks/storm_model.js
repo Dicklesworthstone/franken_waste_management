@@ -214,10 +214,10 @@ const Storm = (() => {
     }
     async function replay(pairs,thermal) {
       const settings={...db.defaults, thermal}, result=[];
-      for (const [key,year] of pairs) {
+      for (const [key,year,station,start] of pairs) {
         const {field}=await terrain(key);
-        const site=catchment(field,settings), series=weather(key,year,thermal);
-        const r=solve(series,site,settings,db.physics);
+        const site=catchment(field,settings), series=weather(key,year,thermal,station);
+        const r=solve(series,site,start==null?settings:{...settings,start},db.physics);
         result.push([key,year,series.station,site.offsets_m2,r]);
       }
       return result;

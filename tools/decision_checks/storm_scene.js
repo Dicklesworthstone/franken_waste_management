@@ -227,7 +227,8 @@ const StormScene = (() => {
       const w=holder.clientWidth,h=holder.clientHeight;
       if (!w || !h) return;
       const aspect=w/h;
-      const side=controls.getPolarAngle()>1.22;
+      // Both cameras must keep the same scale when an orbit crosses the low-view angle.
+      const side=el("side").getAttribute("aria-pressed")==="true";
       const bound=Math.max(1165/aspect,(side?320:695)+extent*scale*(side ? .55 : .39));
       camera.left=-bound*aspect;
       camera.right=bound*aspect;
@@ -371,7 +372,7 @@ const StormScene = (() => {
         const flatMode=!live||plan;
         el("map"+i).hidden=flatMode;
         el("flat"+i).hidden=!flatMode;
-        el("north"+i).hidden=flatMode;
+        el("north"+i).toggleAttribute("hidden",flatMode);
         if (flatMode) flatViews[i](study,probe,opts);
         else views[i].show(study,probe,opts,extent);
       }
