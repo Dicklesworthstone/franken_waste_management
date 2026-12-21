@@ -17,6 +17,7 @@ import us_assets as assets
 import airspace
 import atlas_studies as studies
 import facilities
+import georgia
 import landfill
 import lidar
 import methane
@@ -32,7 +33,7 @@ VIEWS = {"national": "rcra", "massachusetts": "massdep"}
 SOURCES = {"national": {"hh", "tt", "ddrt", "efom", "lmop", "rimom", "eia", "rcra"},
            "massachusetts": {"ma", "magis", "mrf"}}
 HEX = r"[a-f0-9]{64}"
-STUDIES = {"facilities", "storm"}
+STUDIES = {"facilities", "georgia", "storm"}
 MANIFEST_LIMIT = 16384
 
 
@@ -74,6 +75,12 @@ def landing(views, water=None):
 <b>{f['records']:,} selected records · {f['permits']:,} water keys</b>
 <p>Check which identifiers agree, locate water features and read dated permit versions and inspections separately.</p>
 <code>{f['known_from']} · {f['pin'][:12]}</code></a>"""
+    if "georgia" in views:
+        ga = views["georgia"]
+        field += f"""<a href="georgia.html"><small>Georgia EPD · isolated state records</small><h2>Georgia ↗</h2>
+<b>{ga['records']:,} register and report rows</b>
+<p>Compare county coverage, follow a permit through time and see how a sheet can balance while its rows disagree.</p>
+<code>{ga['known_from']} · {ga['pin'][:12]}</code></a>"""
     if "storm" in views:
         w = views["storm"]
         focus = f"""<a href="storm.html"><div><small>USGS &nbsp; / &nbsp; NOAA &nbsp; / &nbsp; FrankenThreeD &amp; FrankenSim</small>
@@ -180,6 +187,7 @@ def package(inputs, cut, renderer=None):
     require("plumes" not in inputs or "methane" in inputs, "plumes need the pinned gas history")
     require("storm" not in inputs or set(storm.PARENTS) <= inputs.keys(),
             "storm operations needs facilities, relief and weather")
+    require("georgia" not in inputs or "facilities" in inputs, "Georgia needs the EPA comparison")
     base = None
     for name in VIEWS:
         path, pin = inputs[name]
@@ -279,6 +287,14 @@ def package(inputs, cut, renderer=None):
         files["facilities.json"] = canonical(epa)
         files["facilities.html"] = studies.render("facilities", studies.facility_data(
             epa, inventories["national"], pin, "storm" in inputs))
+    if "georgia" in inputs:
+        path, pin, archive, receipt = inputs["georgia"]
+        ga = georgia.load(path, pin, cut)
+        georgia.replay(ga, inventories["national"], views["national"]["pin"], epa, views["facilities"]["pin"],
+                       archive, receipt, cut)
+        views["georgia"] = studies.georgia_view(ga, pin)
+        files["georgia.json"] = canonical(ga)
+        files["georgia.html"] = studies.render("georgia", dict(ga, pin=pin))
     if "storm" in inputs:
         path, pin, *sources = inputs["storm"]
         water = storm.load(path, pin, cut)
@@ -363,6 +379,13 @@ def current(root):
 
 def verify_software(m, folder):
     studies.check_software(m["views"])
+    if "georgia" in m["views"]:
+        view = m["views"]["georgia"]
+        ga = georgia.load(folder / "georgia.json", view["pin"], view["known_from"])
+        require(ga["national_pin"] == m["views"]["national"]["pin"]
+                and view == studies.georgia_view(ga, view["pin"])
+                and digest(studies.render("georgia", dict(ga, pin=view["pin"]))) == m["files"]["georgia.html"],
+                "Georgia page does not match the published study")
     water = None
     if "storm" in m["views"]:
         raw = payload.verified(folder / "storm.json", m["views"]["storm"]["pin"], assets.LIMIT)
@@ -510,6 +533,10 @@ def main():
     build.add_argument("--plumes-receipt")
     build.add_argument("--facilities", type=Path)
     build.add_argument("--facilities-pin")
+    build.add_argument("--georgia", type=Path)
+    build.add_argument("--georgia-pin")
+    build.add_argument("--georgia-archive", type=Path)
+    build.add_argument("--georgia-receipt")
     build.add_argument("--echo-warc", type=Path)
     build.add_argument("--storm", type=Path)
     build.add_argument("--storm-pin")
@@ -555,6 +582,10 @@ def main():
             "facility comparison needs its pin")
     if opts.facilities:
         inputs["facilities"] = opts.facilities, opts.facilities_pin, opts.echo_warc or facilities.epa.frs.WARC
+    ga = opts.georgia, opts.georgia_pin, opts.georgia_archive, opts.georgia_receipt
+    require(not any(ga) or all(ga), "Georgia requires an isolated study and archive with both pins")
+    if opts.georgia:
+        inputs["georgia"] = ga
     water = (opts.storm, opts.storm_pin, opts.storm_tiles, opts.storm_receipt, opts.storm_noaa,
              opts.storm_binary, opts.storm_scene)
     require(not any(water) or all(water), "storm needs its pin, terrain archive and receipt, NOAA, solver and scene")

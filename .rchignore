@@ -21,5 +21,12 @@ target/check-agents-md/
 *.zip
 *.xlsx
 *.pdf
+# The website's packages and build output; only its engine is Rust, and that lives in crates/.
+web/node_modules/
+web/out/
+web/engine/
+web/media/
+web/.wrangler/
+web/.preview/
 .env
 .env.*

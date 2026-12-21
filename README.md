@@ -6,6 +6,9 @@ data, and let agents operate the company in a gym. The runtime uses
 [franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and submitting waste materials to
 [FrankenSim](https://github.com/Dicklesworthstone/frankensim) are future milestones.
 
+[franken-waste.com](https://franken-waste.com) prices a special-waste offer in the browser with this repository's
+Rust. [Build it](#build-the-website) from `web/`.
+
 Bookmark **`data/atlas/current/index.html`** for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
 The atlas has one current edition. Paths under `releases/` are preserved snapshots.
 Check the [saved release digest](docs/us-waste-twin.md#read-a-current-edition) before relying on a copy.
@@ -330,6 +333,7 @@ registries/ka.toml, ka.lock                          every known answer and revi
 tests/e2e/                                           end-to-end scripts; bootstrap.sh writes evidence/bootstrap/BD-xxx/
 evidence/bootstrap/                                  bootstrap closure bundles (ADR-VER-05)
 tools/week1_capture/                                 the BD-000 day-1 capture: inventory, wget --warc, WARC-only report, anchoring
+web/                                                 franken-waste.com: a static site whose calculators run this workspace's Rust as WebAssembly
 docs/upstream/, docs/field/                          upstream ask filings; owner drafts for field-data requests
 COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md   the plan (assembled from planning/plan_parts; do not hand-edit)
 MOR_CASE.md                                          neutral evidence case file (E### rows; Appendix J)
@@ -1456,6 +1460,27 @@ Sync checks every managed field against the plan and its last synced value befor
 `br update --if-unchanged` and keeps existing blockers until it verifies their replacements in `br`.
 If a write fails, inspect the reported issue and reconcile changes with the plan before rerunning sync
 and the live check. Earlier writes may already have succeeded.
+
+### Build the website
+
+[franken-waste.com](https://franken-waste.com) is generated from `web/` with Bun. Its calculators, ticket month, unit
+conversions and ledger checks run [`site_engine.rs`](crates/fwaste-verify/examples/site_engine.rs), an example target
+that calls the CLI's and the verifier's own source, compiled to WebAssembly. The build runs the same engine for the
+answers a page shows before any script loads, and it counts verbs and refusals from the registries.
+
+```bash
+cd web
+bun install
+bun run wasm      # compile the engine on a remote worker; needed once, and after any change to the Rust it calls
+bun run build     # write out/, index the plan for search and check every link and share card
+bun run test      # types, the engine's known answers, and the research counts quoted from the docs
+bun run smoke     # drive the built site in Chrome; add a URL to check a deployment
+bun run stills    # redraw the hero's first frame and the share cards after changing the scene
+bun run deploy    # build, test and publish with wrangler
+```
+
+The site describes the US Waste Atlas and quotes figures already in these docs. It must never carry the atlas files,
+their indexes or captured records.
 
 ## How the plan was made
 

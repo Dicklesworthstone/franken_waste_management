@@ -1,4 +1,4 @@
-"""Build self-contained EPA and storm pages from replayed atlas inputs."""
+"""Build self-contained study pages from replayed atlas inputs."""
 import base64
 import hashlib
 from html import escape
@@ -19,9 +19,9 @@ from us_assets import canonical, require, src
 
 def template(name):
     """Hash exactly the assembled page shell, including browser code and the style sheet."""
-    require(name in {"facilities", "storm"}, "unknown atlas study")
+    require(name in {"facilities", "georgia", "storm"}, "unknown atlas study")
     page = Path(__file__).with_name(name + ".html").read_bytes()
-    scripts = ["study.js", "facilities.js"] if name == "facilities" else [
+    scripts = ["study.js", name + ".js"] if name != "storm" else [
         "study.js", "storm_model.js", "storm_scene.js", "storm_pairs.js", "storm_drainage.js",
         "storm_section.js", "storm_layer.js", "storm.js"]
     for tag, files in [(b"__CSS__", ["study.css"]), (b"__JS__", scripts)]:
@@ -46,6 +46,13 @@ def facility_data(data, inventory, pin, simulation):
     require(original.keys() == linked, "missing program record")
     return dict(data, pin=pin, original=original, codes=facilities.CODES, states=sorted(src.STATES),
                 shapes=inventory["shapes"], counties=inventory["counties"], storm=simulation)
+
+
+def georgia_view(data, pin):
+    # The EPA parent already binds the national pin. Verify both against the study at replay.
+    keys = ("known_from", "receipt", "facilities_pin", "isolated", "export_authorized", "decision_grade")
+    return dict(pin=pin, template=fingerprint("georgia"), records=data["summary"]["total"],
+                **{k: data[k] for k in keys})
 
 
 def compressed(grids):
@@ -124,6 +131,12 @@ def check_inputs(views):
         require(compare_digest(f["national_pin"], views["national"]["pin"])
                 and f["known_from"] >= views["national"]["known_from"]
                 and all(f[k] is v for k, v in facilities.CLAIMS.items()), "mismatched facility sources or claims")
+    if "georgia" in views:
+        g = views["georgia"]
+        require("facilities" in views and g["facilities_pin"] == views["facilities"]["pin"]
+                and g["known_from"] >= views["facilities"]["known_from"]
+                and g["isolated"] is True and g["export_authorized"] is False and g["decision_grade"] is False,
+                "mismatched Georgia sources or claims")
     if "storm" in views:
         w = views["storm"]
         require(set(storm.PARENTS) <= views.keys() and "terrain" in views
@@ -134,7 +147,7 @@ def check_inputs(views):
 
 
 def check_software(views):
-    for name in {"facilities", "storm"} & views.keys():
+    for name in {"facilities", "georgia", "storm"} & views.keys():
         require(compare_digest(views[name]["template"], fingerprint(name)), name + " software changed")
     if "storm" in views:
         require(compare_digest(views["storm"]["model"], model_pin()), "storm assumptions changed")

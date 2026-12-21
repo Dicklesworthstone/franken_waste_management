@@ -133,6 +133,7 @@ br sync --flush-only                    # before committing .beads/
 | `ingest/` | The separate `fwaste-ingest` and `fwaste-mirror` workspace |
 | `registries/` | Scope, boundary, gate, KA, refusal and verb registries. The CLI grammar comes from `verbs.toml`. |
 | `tests/e2e/` | End-to-end scripts per gate |
+| `web/` | franken-waste.com: a Bun static site that runs `crates/fwaste-verify/examples/site_engine.rs` as WebAssembly. Rebuild the engine with `bun run wasm` after changing the Rust it calls. Never publish atlas files or captured records there. |
 | `tools/week1_capture/` | The BD-000 day-1 public-data capture (`wget --warc`), its report and its anchoring |
 | `evidence/bootstrap/` | Bootstrap closure bundles (ADR-VER-05) |
 | `data/` | Local captures and mirrors (git-ignored and rch-ignored; back the WARCs up) |
