@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Storm operations · Waste asset atlas</title>
+<style>
+__CSS__
+#catalog {margin-bottom:16px}
+#catalog .results {margin:0;max-height:240px}
+#searchGrid {display:grid;grid-template-columns:minmax(240px,32%) minmax(0,1fr);gap:20px}
+#catalog .pager {max-width:320px}
+#identity {padding-bottom:14px}
+#identity a {text-decoration-thickness:1px;font-size:14px}
+#record {margin:0 0 7px;font:normal clamp(22px,2vw,30px)/1.2 Georgia,serif;overflow-wrap:anywhere}
+#where {font-size:13px;color:var(--muted)}
+#altPanel {display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
+#altPanel label {min-width:0;flex:1;max-width:min(85vw,330px)}
+#altPanel select {min-width:min(220px,70vw)}
+#linkEvidence {margin:6px 0 12px}
+#year {min-width:90px}
+#dashboard {display:grid;grid-template-columns:minmax(260px,23%) minmax(0,1fr);align-items:start;gap:18px}
+#dashboard>div {min-width:0}
+#controls {padding:17px}
+#inputs {display:block}
+#change {display:none}
+#controls input[type=number] {width:74px;padding:4px 6px;margin:0;text-align:right}
+#controls input[type=range] {min-height:30px;margin:0}
+#controls output {font-weight:650;color:var(--accent)}
+#controls summary {font-size:14px}
+#controls .line {justify-content:space-between}
+#controls .knob {margin:8px 0}
+#controls .knob label {flex:1}
+#controls #manual {margin-top:8px}
+#controls #start {width:100%}
+#controls details+details {margin-top:2px}
+#terrain {background:radial-gradient(ellipse at 50% 32%,#28544c,#082f2c 84%);color:#fff;padding:16px;border-radius:14px}
+#terrain button,#terrain select {font-size:13px;background:#143f3a;border:1px solid #63877b;border-radius:7px;
+  color:#edf9ed;padding:8px 12px;width:auto;min-width:44px}
+#terrain button[aria-pressed=true],#terrain button:hover {background:#d7ebd9;color:#143f3a}
+#terrain label {color:#c4dfd5}
+#terrain .check {font-weight:500}
+#terrain input {accent-color:#24b09e}
+#terrain select {margin-top:0}
+#terrain :focus-visible {outline-color:#ffd77e}
+#terrain .legend {margin:10px 0 4px;color:#e8f1e8}
+#terrain details {margin-top:6px;border-color:#52766c}
+#terrain .note {color:#b9d6cd}
+#terrain summary {font-size:13px;color:#c3e5d9}
+#panes.compare {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.pane {min-width:0;font-size:12.5px;color:#c7ded5;line-height:1.55}
+.pane b {color:#fff}
+.pane .line {height:auto;flex-wrap:wrap;gap:3px 10px}
+.pane span {color:#badacc}
+.pane p {margin:0}
+.space {position:relative;width:100%;height:clamp(305px,31vw,485px);margin:5px 0;overflow:hidden}
+.compare .space {height:clamp(220px,23vw,348px)}
+.space canvas {display:block;cursor:crosshair}
+.model {width:100%;height:100%;touch-action:none}
+.flat {width:auto;height:100%;max-width:100%;aspect-ratio:1;margin:auto}
+.compass {position:absolute;top:4px;right:8px;width:29px;pointer-events:none}
+#terrain .steps {gap:6px}
+#terrainToolbar {margin-bottom:12px}
+#outcome .stats {grid-template-columns:repeat(4,minmax(0,1fr))}
+#outcome .stats strong {font:650 clamp(18px,1.8vw,28px)/1.4 system-ui;letter-spacing:-.04em}
+#outcome .stats>div {padding:12px}
+#outcome .stats .cost {font-size:13px}
+#conditions {padding-top:10px;font-weight:580}
+#cases .tableframe,#costs .tableframe {max-height:none}
+#cases :is(td,th):nth-child(n+2), #ledger :is(td,th):nth-child(n+2), #relocation :is(td,th):nth-child(n+2) {white-space:nowrap;text-align:right}
+#markers .tableframe {background:#fffef9;color:var(--ink);margin-block:8px}
+#days td,#costs td {white-space:nowrap}
+#calendar {width:100%;display:block;touch-action:pan-y;cursor:crosshair}
+#date {font-size:19px}
+#day {margin:0}
+#calendarHead {align-items:baseline}
+#daily {background:#edf4ee;border-radius:10px;padding:12px}
+#daily .flows {display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:10px}
+#daily .facts {font-size:13px;grid-template-columns:minmax(80px,1fr) minmax(90px,1fr);gap:4px}
+#daily .facts dd {text-align:right}
+.vessel {background:#cadad0;overflow:hidden;height:12px;border-radius:4px;margin:6px 0 12px}
+.vessel div {background:#0a7561;height:100%}
+#actions {margin-top:12px}
+#status {padding:12px}
+#costs button {min-height:44px;min-width:44px}
+#costs td {vertical-align:middle;padding-block:5px}
+#costs .band {width:84px;background:#f1dfce;height:7px;margin-top:6px}
+#costs .band div {height:100%;background:#a94422}
+#service {overflow-wrap:anywhere}
+@media(max-width:1100px) {
+  #panes.compare {grid-template-columns:1fr}
+  #dashboard {gap:12px}
+  .compare .space {height:clamp(250px,38vw,380px)}
+  #daily .flows {grid-template-columns:1fr}
+  #outcome .stats {grid-template-columns:1fr 1fr}
+}
+@media(max-width:850px) {
+  #dashboard,#searchGrid {grid-template-columns:minmax(0,1fr)}
+  #change {display:inline-flex}
+  #inputs:not(.open) {display:none}
+  #controls {padding:10px 14px}
+  #controls .pair {grid-template-columns:1fr 1fr}
+  .space {height:clamp(225px,64vw,375px)}
+  #terrain {padding:12px}
+  #terrainToolbar {gap:5px}
+  #terrain .steps button,#terrain .steps select {padding:7px}
+  #terrain label,#terrain button {font-size:12px}
+  #terrain .check {gap:4px}
+  #altPanel {width:100%}
+  #altPanel select {min-width:0}
+  .banner {padding-block:15px}
+}
+@media(max-width:395px){.space,.compare .space {height:198px}.stats>div {padding:9px}}
+</style></head><body>
+<a href="#find" class="skip">Jump to record search</a>
+<header><nav class="nav" aria-label="Study">
+<a href="index.html" id="home" title="Waste asset atlas"><svg viewBox="0 0 38 36" aria-hidden="true">
+<path fill="#a9e8bf" d="M19 1 37 10 19 19 1 10Z"/><path fill="none" stroke="#a9e8bf" stroke-width="3" d="M1 17 19 26 37 17M1 24 19 33 37 24"/></svg>
+<span class="eyebrow">Atlas<span class="word"> &nbsp; / &nbsp; FrankenWaste</span></span></a>
+<span class="eyebrow">/ &nbsp; Storm operations</span>
+<span class="eyebrow" id="edition">SNAPSHOT</span><code id="pin"></code>
+</nav></header>
+<div id="archived" hidden>Saved snapshot. Reopen <code>data/atlas/current/index.html</code> for the current edition.</div>
+<div id="error" role="alert" hidden></div>
+<noscript>Enable JavaScript in a local browser to read this study.</noscript>
+<div id="studyBody">
+<div class="banner titleline"><div><h1>Storm operations</h1>
+<p>Test a hypothetical cell and service limits on observed terrain. Shortfalls are simulated.</p></div>
+<div class="wrap"><button id="demo">Bethlehem pair</button><button id="browse" class="primary" aria-controls="catalog" aria-expanded="false">Find another point</button></div></div>
+<main>
+<section id="catalog" class="box" hidden>
+<div id="searchGrid">
+<div class="stack">
+<label>Program ID, place or name<input type="search" id="find" autocomplete="off" placeholder="e.g. hh:1003937"></label>
+<div class="pair"><label>State<select id="state"></select></label><label>Program<select id="program"></select></label></div>
+<label>Support in the selected year<select id="support">
+<option value="">All records</option><option value="full">Complete terrain</option><option value="ready">Rain and terrain</option>
+<option value="thermal">Rain, temperature and terrain</option><option value="gauges">Two gauges and terrain</option><option value="pair">Direct coordinate lead</option>
+<option value="markers">Water feature in range</option><option value="missing">Missing coordinate</option>
+<option value="grey">Terrain has gaps</option><option value="gap">No complete rain nearby</option>
+</select></label>
+<p class="note" id="available"></p>
+<button id="clear">Clear search</button>
+</div>
+<div class="stack">
+<div class="line pager">
+<button id="prev" aria-label="Previous 24 results">‹</button><span class="note" id="count" aria-live="polite"></span>
+<button id="next" aria-label="Next 24 results">›</button></div>
+<div id="list" class="results" aria-label="Matches"></div>
+</div></div></section>
+<div id="identity" class="titleline">
+<div><h2 id="record"></h2><p id="where"></p><div id="recordLinks" class="wrap"></div></div>
+<div id="altPanel"><label>Direct coordinate lead<select id="alt"></select></label>
+<button id="compare" aria-pressed="false" class="primary">Compare points</button></div>
+</div>
+<div id="linkEvidence" class="callout" hidden></div>
+<div id="dashboard">
+<aside id="controls" class="box sticky">
+<div class="line"><h3>Scenario</h3><button id="change" aria-expanded="false" aria-controls="inputs">Edit inputs</button><button id="reset">Reset</button></div>
+<div id="inputs" class="stack">
+<div class="pair" style="margin-top:12px;grid-template-columns:92px minmax(0,1fr)">
+<label>Year<select id="year"><option>2025</option><option>2024</option></select></label>
+<label>Precipitation<select id="gauge"></select></label></div>
+<p class="note" id="station"></p>
+<label class="check"><input type="checkbox" id="thermal">Snow storage and melt</label>
+<p class="note" id="thermometer"></p>
+<details open><summary>Cell &amp; run-on</summary>
+<label>Cover<select id="cover"></select></label>
+<div id="geometry"></div></details>
+<details open><summary>Service interruption</summary>
+<label>Unavailable service<select id="outage"></select></label>
+<div id="duration"></div>
+<label id="manual">Outage begins<select id="start"></select></label>
+<p id="stressDate" class="note"></p></details>
+<details open><summary>Service rates</summary><div id="serviceControls"></div></details>
+<details><summary>Storage &amp; quality</summary><div id="capacity"></div></details>
+<p class="note">All controls below the weather records are assumptions. The year starts with empty stores.</p>
+</div></aside>
+<div class="stack">
+<div id="status" class="callout" role="status">Loading terrain and checking weather support…</div>
+<div class="stack" id="simulation" hidden>
+<div id="outcome"><div class="stats" id="headlines"></div><p id="conditions" role="status"></p></div>
+<div class="notice" id="fallback" hidden>WebGL 2 is unavailable. The north-up elevation map, routing calculations and annual ledgers remain available. Enable WebGL 2 for 3D.</div>
+<section id="terrain" aria-label="Terrain and drainage">
+<div class="titleline" id="terrainToolbar">
+<div class="steps">
+<button id="oblique" aria-pressed="true">3D reset</button><button id="side" aria-pressed="false">Low view</button><button id="flat" aria-pressed="false">Plan</button>
+<button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button></div>
+<label class="line">Height<select id="height"><option value="1">1× true</option><option value="2" selected>2×</option><option value="4">4×</option></select></label>
+</div>
+<div id="panes">
+<section class="pane" id="view0">
+<div class="line between"><b id="label0"></b><span class="mono" id="range0"></span></div>
+<div class="space" id="space0">
+<canvas class="model" id="map0" aria-label="Interactive terrain at point A. Use the probe controls below for exact sample values."></canvas>
+<canvas class="flat" id="flat0" aria-label="North-up terrain samples for point A" hidden></canvas>
+<svg class="compass" id="north0" viewBox="0 0 30 50" aria-hidden="true"><text x="15" y="11" text-anchor="middle" fill="#e5f2e9" font-size="12">N</text><path d="M15 16L26 45L15 38L4 45Z" fill="#b8dacf"/><path d="M15 16V38L4 45Z" fill="#fff"/></svg>
+</div>
+<p id="probe0"></p><span id="features0"></span>
+</section>
+<section class="pane" id="view1" hidden>
+<div class="line between"><b id="label1"></b><span class="mono" id="range1"></span></div>
+<div class="space" id="space1">
+<canvas class="model" id="map1" aria-label="Interactive terrain at point B. Use the probe controls below for exact sample values."></canvas>
+<canvas class="flat" id="flat1" aria-label="North-up terrain samples for point B" hidden></canvas>
+<svg class="compass" id="north1" viewBox="0 0 30 50" aria-hidden="true"><text x="15" y="11" text-anchor="middle" fill="#e5f2e9" font-size="12">N</text><path d="M15 16L26 45L15 38L4 45Z" fill="#b8dacf"/><path d="M15 16V38L4 45Z" fill="#fff"/></svg>
+</div>
+<p id="probe1"></p><span id="features1"></span>
+</section>
+</div>
+<div class="legend"><span><i style="--c:#ffaf39"></i>Assumed cell</span>
+<span><i style="--c:#30ccde"></i>Uphill contributors</span>
+<span><i style="--c:#fff"></i>Report</span><span><i style="--c:#ff788d"></i>Probe</span><span><i style="--c:#efbaff"></i>ICIS feature</span></div>
+<div class="wrap"><label class="check"><input type="checkbox" id="mask" checked>Catchment</label>
+<label class="check"><input type="checkbox" id="paths" checked>Flow paths</label>
+<label class="check"><input type="checkbox" id="contours" checked>Contours</label>
+<label class="check"><input type="checkbox" id="features" checked>Features</label></div>
+<p class="note">Drag to rotate · pinch or scroll to zoom · tap to probe · 1.6 km per side, 25 m spacing. The outer walls just bound the grid.</p>
+<details><summary>Probe offsets and feature locations</summary>
+<div class="pair"><label>West to east<input id="probeX" type="range" min="0" max="64" value="32"></label>
+<label>North to south<input id="probeZ" type="range" min="0" max="64" value="32"></label></div>
+<button id="centerProbe">Center probe</button><div id="markers"></div></details>
+</section>
+<div id="supportNote" class="notice" hidden></div>
+<div id="results" class="stack">
+<section class="box stack">
+<div class="titleline"><h2>What changes the shortfall?</h2><a href="#policy">Test truck slots ↓</a></div>
+<p class="note">Use the selected gauge and daily timing for every point. The even case spreads the same annual precipitation over every day. Each case starts empty.</p>
+<div id="cases"></div>
+<details><summary>Shift the cell 100 metres</summary><div id="relocation"></div><p class="note">Each offset starts from the chosen center. Outside runoff reaching the square depends on grid spacing, flats and missing terrain beyond the edges.</p></details>
+</section>
+<section class="box stack">
+<div id="calendarHead" class="titleline"><h2>Weather &amp; storage</h2><div class="steps" id="inspect"></div></div>
+<p id="yearNote" class="note"></p>
+<div class="legend"><span><i style="--c:#3273a3"></i>Water equivalent</span>
+<span><i style="--c:#097363"></i>Tank high</span><span><i style="--c:#b96b22"></i>Sump high</span>
+<span><i style="--c:#b23b25"></i>Shortfall</span><span><i style="--c:#ffe0a4"></i>Interruption</span></div>
+<svg id="calendar" role="img" aria-label="Daily precipitation, tank and sump high water volumes and service shortfalls"></svg>
+<div class="titleline"><strong id="date"></strong><div class="actions"><button id="wet">Wettest 3 days</button>
+<button id="peak">Peak tank</button><button id="first">First shortfall</button></div></div>
+<input id="day" type="range" min="0" max="364" value="0" aria-label="Day to inspect">
+<div class="stack" id="daily"></div>
+<details id="allDays"><summary>Every day in the selected run</summary><div id="days"></div></details>
+</section>
+<section class="box stack" id="policy">
+<h2>Truck slots &amp; service cost</h2><p class="note" id="service"></p><div id="costs"></div>
+<p class="callout" id="conclusion"></p><p class="note">A cheaper schedule can leave a shortfall. Costs omit storage, energy, capital, remediation and unmet service. No actual contract or operator input.</p>
+</section>
+<section class="box stack">
+<h2>Annual balance</h2>
+<p class="note">All water crossing the modeled boundary is accounted for. The tracer is hypothetical. Pumping is internal. Water above storage is recorded once with no downstream fate assigned.</p>
+<div id="ledger"></div><div id="balance"></div>
+<details><summary>Reproduce the scenario</summary><p class="note">Run the case command in the guide for the listed ID, year, gauge and settings.</p><pre id="recipe"></pre></details>
+</section></div></div></div></div>
+</main>
+<footer>
+<details><summary>How the calculation works</summary>
+<div class="stack">
+<p>USGS 3DEP provides 65 × 65 samples. FrankenThreeD extracts the surface. An assumed square moves over the grid. Each exterior sample contributes if its steepest downhill path enters that square. Paths stop at flats and edges. Flat terrain, berms, roads, culverts, off-window flows and actual cover remain unresolved.</p>
+<p>Water-equivalent depth comes from a complete nearby NOAA series. The liquid case treats every day as rain. Snow mode uses the mean of daily extrema, a snow fraction falling from 100% at −1°C to zero at 2°C, and up to 3 mm melt per positive degree-day. Within-day input is uniform.</p>
+<p>The model applies a 25% exterior runoff fraction before diversion. A mixed cell is 50% active, 30% covered and 20% capped. Two linear stores use 2 h and 36 h residence times. The browser applies hourly coefficients measured from a checked external FrankenSim run. The same coefficients apply throughout the year.</p>
+<p>The slow branch and assumed moisture feed a mixed sump. The pump uses available tank space before service. Only treatment faces the concentration and daily mass limits. Inflow tracer concentrations are 20 mg/L in the slow branch and 350 mg/L in the moisture. The daily load limit resets at midnight. Truck slots begin at 07:00 every two hours.</p>
+<p>Uncalibrated scenarios. No measured discharge, design boundary, chemical analysis, permit interpretation or claim about service at any site. Keep the data local.</p>
+</div></details>
+<details><summary>Terrain, weather, response and source pins</summary><pre id="proof"></pre></details>
+<details><summary>Renderer license</summary><pre id="license"></pre></details>
+</footer>
+</div>
+<script type="application/json" id="study">__DATA__</script>
+<script type="module">
+__JS__
+</script>
+</body></html>
