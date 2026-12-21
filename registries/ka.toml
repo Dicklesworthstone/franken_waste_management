@@ -991,6 +991,9 @@ ruling = []
 text = [
   "**KA-WST-63** (B4). C 10.0 Mt; hist Σ 6.0 Mt; annual Σ 2.8 Mt; A3 0.2 Mt/yr → R 1.2 Mt; life 6.0 yr",
 ]
+inputs = { capacity_mt = "10.0", historic_mt = "6.0", annual_total_mt = "2.8", annual_mt = "0.2" }
+expected = { remaining_mt = "1.2", life_yr = "6.0" }
+runner = "fwaste-gaterun ka run KA-WST-63"
 
 [[ka]]
 id = "KA-WST-64"
@@ -1003,6 +1006,9 @@ ruling = []
 text = [
   "**KA-WST-64** (B4). State 2.0 Mcy × [0.50, 0.90]; C 20 Mt ±10%; W 18.6 Mt; A3 0.2 → ∩ [1.0, 1.8] Mt; life [5.0, 9.0] yr",
 ]
+inputs = { capacity_mt = "20", plus_minus = "0.1", disposed_mt = "18.6", annual_mt = "0.2", low_t_cy = "0.50", high_t_cy = "0.90", state_mcy = "2.0" }
+expected = { low_mt = "1.0", high_mt = "1.8", low_yr = "5.0", high_yr = "9.0" }
+runner = "fwaste-gaterun ka run KA-WST-64"
 
 [[ka]]
 id = "KA-WST-64b"
@@ -1015,6 +1021,9 @@ ruling = []
 text = [
   "**KA-WST-64b** (B4). As 64, state 6.0 Mcy → [0, 3.4] ∩ [3.0, 5.4] = [3.0, 3.4] Mt",
 ]
+inputs = { capacity_mt = "20", plus_minus = "0.1", disposed_mt = "18.6", annual_mt = "0.2", low_t_cy = "0.50", high_t_cy = "0.90", state_mcy = "6.0" }
+expected = { low_mt = "3.0", high_mt = "3.4", low_yr = "15.0", high_yr = "17.0" }
+runner = "fwaste-gaterun ka run KA-WST-64b"
 
 [[ka]]
 id = "KA-WST-64c"
@@ -1027,6 +1036,9 @@ ruling = []
 text = [
   "**KA-WST-64c** (B4). As 64, state 9.0 Mcy → [0, 3.4] ∩ [4.5, 8.1] = ∅ → REF-904, exit 4",
 ]
+inputs = { capacity_mt = "20", plus_minus = "0.1", disposed_mt = "18.6", annual_mt = "0.2", low_t_cy = "0.50", high_t_cy = "0.90", state_mcy = "9.0" }
+expected = { federal_low_mt = "0", federal_high_mt = "3.4", state_low_mt = "4.5", state_high_mt = "8.1", refusal = "FWASTE-REF-904", exit = "4" }
+runner = "fwaste-gaterun ka run KA-WST-64c"
 
 [[ka]]
 id = "KA-WST-65"
@@ -1039,6 +1051,9 @@ ruling = []
 text = [
   "**KA-WST-65** (B4). Life [5, 9] vs [10, 14]; [5, 9] vs [8, 12] → Robust order; `Indeterminate`",
 ]
+inputs = { base_low_yr = "5", base_high_yr = "9", far_low_yr = "10", far_high_yr = "14", near_low_yr = "8", near_high_yr = "12" }
+expected = { far = "StrictlyLess", near = "Indeterminate" }
+runner = "fwaste-gaterun ka run KA-WST-65"
 
 [[ka]]
 id = "KA-WST-66"
@@ -1188,6 +1203,9 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+inputs = { basis = "st/cy", release = "2026-11-30", source = "B4", capacity_band = "0.25", low_st_cy = "0.50", high_st_cy = "0.90", min_a3_t = "50000", comparison_sha256 = "e52df3c4c1aca34e773577a839a3d24db528e3c55927111f77feb4324f852618" }
+expected = { sites = "21", unit = "st/cy", p50 = "0.78", eligible = "20", empty = "3", survivors = "17", robust = "95", pairs = "136" }
+runner = "fwaste-gaterun ka run KA-WST-76"
 
 [[ka]]
 id = "KA-WST-77"
@@ -1354,3 +1372,6 @@ ruling = []
 text = [
   "**KA-WST-92** (C014). The TX joined bench (n = 54) reproduces median GHGRP/state ratio 1.015 (95% 0.89–1.14), IQR 0.71–1.29, with 2 negatives typed as contradictions.",
 ]
+inputs = { source = "P02", through = "2024-08-31", seed = "20261130", draws = "2000", cohort_sha256 = "e2875d7aa023d42741c05b7d6d2434bb1d0f830a5c80693cd88b6e2670acfb72" }
+expected = { sites = "54", negatives = "2", p50 = "1.015", low = "0.89", high = "1.14", p25 = "0.71", p75 = "1.29" }
+runner = "fwaste-gaterun ka run KA-WST-92"

@@ -36,6 +36,16 @@ pub const REGISTER: &str = "registries/ka.toml";
 pub const LOCK: &str = "registries/ka.lock";
 /// The digest kind of a locked part.
 pub const PART_KIND: &str = "ka_part";
+/// The §57.12 cohort is fixed independently of which rows happen to have runners.
+pub const TWIN_IDS: [&str; 7] = [
+    "KA-WST-63",
+    "KA-WST-64",
+    "KA-WST-64b",
+    "KA-WST-64c",
+    "KA-WST-65",
+    "KA-WST-76",
+    "KA-WST-92",
+];
 pub const MILESTONES: [&str; 5] = ["M0", "M1", "M1.5", "M2", "M3"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -88,7 +98,7 @@ impl Row {
 }
 
 /// An executable fixture at one revision of one row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Fixture<'a> {
     pub id: &'a str,
     pub revision: u32,
@@ -97,17 +107,23 @@ pub struct Fixture<'a> {
 }
 
 impl<'a> Fixture<'a> {
-    /// An input value; a missing name is a defect in the test, not in the register.
-    pub fn input(&self, name: &str) -> &'a str {
-        self.inputs
-            .get(name)
-            .unwrap_or_else(|| panic!("{} rev {} has no input {name:?}", self.id, self.revision))
+    /// A missing input at the process boundary is an inconsistent register.
+    pub fn try_input(&self, name: &str) -> Result<&'a str, Refusal> {
+        self.inputs.get(name).map(String::as_str).ok_or_else(|| {
+            inconsistent(format!(
+                "{} rev {} has no input {name:?}",
+                self.id, self.revision
+            ))
+        })
     }
 
-    pub fn expected(&self, name: &str) -> &'a str {
-        self.expected
-            .get(name)
-            .unwrap_or_else(|| panic!("{} rev {} expects no {name:?}", self.id, self.revision))
+    pub fn try_expected(&self, name: &str) -> Result<&'a str, Refusal> {
+        self.expected.get(name).map(String::as_str).ok_or_else(|| {
+            inconsistent(format!(
+                "{} rev {} expects no {name:?}",
+                self.id, self.revision
+            ))
+        })
     }
 }
 
@@ -376,6 +392,39 @@ impl Register {
 
     pub fn row(&self, id: &str) -> Option<&Row> {
         self.rows.iter().find(|r| r.id == id)
+    }
+
+    /// Select before crossing into the isolated ingest closure. The matrix asks
+    /// for all seven rows even if a fixture or assignment has gone missing.
+    pub fn twin_fixtures(
+        &self,
+        requested: Option<(&str, Option<u32>)>,
+    ) -> Result<Vec<Fixture<'_>>, Refusal> {
+        let select = |id: &str, rev: Option<u32>| {
+            let row = self
+                .row(id)
+                .ok_or_else(|| inconsistent(format!("missing {id}")))?;
+            if !TWIN_IDS.contains(&id)
+                || row.module.as_deref() != Some("fwaste-ingest::compile")
+                || row.milestone.as_deref() != Some("M1")
+            {
+                return Err(inconsistent(format!(
+                    "{id} is outside the §57.12 twin matrix"
+                )));
+            }
+            let fixture = self.fixture(id, rev.unwrap_or(row.active().revision))?;
+            if (id, fixture.revision) == ("KA-WST-76", 2)
+                && (fixture.try_input("basis")? != "st/cy"
+                    || fixture.try_expected("unit")? != "st/cy")
+            {
+                return Err(inconsistent("KA-WST-76 rev 2 must use short tons"));
+            }
+            Ok(fixture)
+        };
+        match requested {
+            Some((id, rev)) => Ok(vec![select(id, rev)?]),
+            None => TWIN_IDS.iter().map(|id| select(id, None)).collect(),
+        }
     }
 
     /// The fixture of `id` at `revision`, which must be the active revision (ADR-VER-06: the executable selector

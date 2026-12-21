@@ -679,7 +679,9 @@ pub struct CaBenchKa76Summary {
     pub empty_site_ids: Vec<String>,
 }
 
-/// Evaluate the `KA-WST-76` California benchmark (`BD-043`, Units Restatement rev 2).
+/// Evaluate a supplied California interval fixture (`BD-043`, Units Restatement rev 2).
+/// These decimal inputs do not establish the provenance or units of the B4 archive.
+/// See [`super::known_answers`] for the independent signed reconstruction from disposal rows.
 ///
 /// Enforces:
 /// - Active revision must be [`KaWst76Revision::Rev2ShortTonRestated`] (stale rev 1 is refused even when numbers match!);

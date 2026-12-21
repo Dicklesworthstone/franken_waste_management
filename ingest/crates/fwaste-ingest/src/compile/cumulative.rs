@@ -949,18 +949,19 @@ pub struct TxBenchSite {
     pub state_remaining_tons: Decimal,
 }
 
-/// Summary of the TX joined-bench evaluation (`GATE-TWIN-07`, `KA-WST-92`).
+/// Positive-balance diagnostic. The signed KA-WST-92 denominator includes
+/// contradictions and is evaluated separately in [`super::known_answers`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TxBenchSummary {
     pub site_count: u64,
     pub positive_ratio_count: u64,
     pub negative_contradiction_count: u64,
-    /// True hist ∪ annual median GHGRP/state ratio (`C014` target: `1.015 ± 0.005`).
+    /// Hist ∪ annual median GHGRP/state ratio among positive balances.
     pub union_median_ratio: Decimal,
-    /// Exact p25 of positive GHGRP/state ratios (`KA-WST-92` IQR lower ~ `0.71`).
+    /// Display p25 of positive GHGRP/state ratios.
     pub union_iqr_p25: Decimal,
-    /// Exact p75 of positive GHGRP/state ratios (`KA-WST-92` IQR upper ~ `1.29`).
+    /// Display p75 of positive GHGRP/state ratios.
     pub union_iqr_p75: Decimal,
     /// Diagnostic-only median ratio if `annual` were omitted (demonstrates `C013` ~1.26 bias; refused by `REF-260`).
     pub diagnostic_hist_only_median_ratio: Decimal,
@@ -970,7 +971,11 @@ pub struct TxBenchSummary {
 }
 
 /// Exact linear-interpolated quantile over a non-empty sorted slice of [`Ratio`]s (`p = num / den`).
-fn exact_sorted_quantile(sorted: &[Ratio], p_num: i128, p_den: i128) -> IngestResult<Ratio> {
+pub(super) fn exact_sorted_quantile(
+    sorted: &[Ratio],
+    p_num: i128,
+    p_den: i128,
+) -> IngestResult<Ratio> {
     if sorted.is_empty() {
         return Err(IngestError::Usage(
             "cannot compute quantile of empty slice".into(),
@@ -1004,7 +1009,7 @@ fn exact_sorted_quantile(sorted: &[Ratio], p_num: i128, p_den: i128) -> IngestRe
     }
 }
 
-/// Evaluate the TX joined benchmark (`GATE-TWIN-07`, `KA-WST-92`, `C013`/`C014`):
+/// Evaluate the TX positive-balance control (`GATE-TWIN-07`, `C013`/`C014`):
 /// - Verifies that every site's hist-only cumulative call is refused with `FWASTE-REF-260`;
 /// - Compiles `W(t) = hist ∪ annual` with exact deduplication and duplicate quarantine;
 /// - Flags negative `C − W` sites as typed `NegativeRemaining` contradictions (never dropped or plugged);

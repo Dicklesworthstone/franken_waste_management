@@ -66,3 +66,10 @@ class California(unittest.TestCase):
 
     def test_touching_intervals_do_not_order(self):
         self.assertEqual(bench.disjoint([(1, 2), (2, 3), (4, 8)]), 2)
+
+    def test_swapped_joins_preserve_counts_but_not_site_results(self):
+        cases = [(Q(v), date(2023, 1, 1), (Q(600000), Q(400000), Q(100000))) for v in (700000, 900000)]
+        a = bench.ca_control(cases, bench.T_PER_ST, keys=["A", "B"])
+        b = bench.ca_control(cases, bench.T_PER_ST, keys=["B", "A"])
+        self.assertNotEqual(a.pop("site_results_sha256"), b.pop("site_results_sha256"))
+        self.assertEqual(a, b)

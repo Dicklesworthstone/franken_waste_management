@@ -7,6 +7,9 @@
 //!   units (K.5: `fwaste-core::units`), and KA-WST-60, 61, 61b, 61c and 62 through the E124 card of
 //!   `fwaste quote special` (BD-084a). Each selects the revision it was written for, so a correction stops it.
 //!
+//! - The ingest fixtures cross the process boundary through the same selector as
+//!   the §57.12 matrix. Their execution belongs to tests/e2e/bd-024.
+//!
 //! Each test prints one ADR-VER-04 step line.
 
 use fwaste_cli::special;
@@ -29,6 +32,22 @@ use xtask::ka::{
 };
 
 const AS_OF: &str = "2026-12-02T00:00:00Z";
+
+// A typo in an assertion must fail that test immediately. A caller of the
+// production selector instead gets a typed, actionable inconsistency.
+trait RequiredFields<'a> {
+    fn input(&self, name: &str) -> &'a str;
+    fn expected(&self, name: &str) -> &'a str;
+}
+
+impl<'a> RequiredFields<'a> for Fixture<'a> {
+    fn input(&self, name: &str) -> &'a str {
+        self.try_input(name).expect("required fixture input")
+    }
+    fn expected(&self, name: &str) -> &'a str {
+        self.try_expected(name).expect("required fixture answer")
+    }
+}
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -170,7 +189,35 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         revisions += row.revision.len();
         fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
     }
-    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 9));
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 16));
+    let mut executable = reg
+        .rows()
+        .iter()
+        .filter(|r| r.active().runner.is_some())
+        .map(|r| r.id.as_str())
+        .collect::<Vec<_>>();
+    executable.sort_unstable();
+    assert_eq!(
+        executable,
+        [
+            "KA-WST-01",
+            "KA-WST-02",
+            "KA-WST-03",
+            "KA-WST-60",
+            "KA-WST-61",
+            "KA-WST-61b",
+            "KA-WST-61c",
+            "KA-WST-62",
+            "KA-WST-63",
+            "KA-WST-64",
+            "KA-WST-64b",
+            "KA-WST-64c",
+            "KA-WST-65",
+            "KA-WST-66",
+            "KA-WST-76",
+            "KA-WST-92",
+        ]
+    );
     // KA-05 is read at rev 4, KA-04 at rev 3 (the bead's polishing note and K.2).
     assert_eq!(reg.row("KA-WST-05").unwrap().active().revision, 4);
     assert_eq!(reg.row("KA-WST-04").unwrap().active().revision, 3);
@@ -179,6 +226,77 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         started,
         texts().0.as_bytes(),
         &[],
+    );
+}
+
+#[test]
+fn twin_matrix_selects_once_and_rejects_a_stale_or_missing_binding() {
+    let started = Instant::now();
+    let register = register();
+    let matrix = register.twin_fixtures(None).unwrap();
+    let selected: Vec<_> = matrix.iter().map(|f| (f.id, f.revision)).collect();
+    assert_eq!(
+        selected,
+        [
+            ("KA-WST-63", 1),
+            ("KA-WST-64", 1),
+            ("KA-WST-64b", 1),
+            ("KA-WST-64c", 1),
+            ("KA-WST-65", 1),
+            ("KA-WST-76", 2),
+            ("KA-WST-92", 1),
+        ]
+    );
+    for f in &matrix {
+        assert_eq!(
+            register
+                .twin_fixtures(Some((f.id, Some(f.revision))))
+                .unwrap(),
+            [*f]
+        );
+    }
+    let ca = register.fixture("KA-WST-76", 2).unwrap();
+    assert_eq!((ca.expected("p50"), ca.expected("unit")), ("0.78", "st/cy"));
+    for err in [ca.try_input("unknown"), ca.try_expected("unknown")] {
+        assert_eq!(err.unwrap_err().code, RefCode::Ref541);
+    }
+    for request in [
+        ("KA-WST-76", Some(1)),
+        ("KA-WST-99", None),
+        ("KA-WST-66", None),
+    ] {
+        let error = register.twin_fixtures(Some(request)).unwrap_err();
+        assert_eq!(error.code, RefCode::Ref541);
+        assert_eq!(envelope(&error)["exit"], 8);
+    }
+    let (reg, lock) = texts();
+    let pos = reg.find("id = \"KA-WST-64c\"").unwrap();
+    let moved = format!(
+        "{}{}",
+        &reg[..pos],
+        reg[pos..].replacen(
+            "module = \"fwaste-ingest::compile\"",
+            "module = \"fwaste-core::units\"",
+            1
+        )
+    );
+    let rejected = Register::parse(&moved, &lock)
+        .unwrap()
+        .twin_fixtures(None)
+        .unwrap_err();
+    assert_eq!(rejected.code, RefCode::Ref541);
+    let key = "KA-WST-92 r1.fixture sha256:";
+    let at = lock.find(key).unwrap() + key.len();
+    let mut changed = lock.clone();
+    changed.replace_range(at..at + 1, if &lock[at..at + 1] == "0" { "1" } else { "0" });
+    let error = Register::parse(&reg, &changed).unwrap_err();
+    assert_eq!(error.code, RefCode::Ref538);
+    assert_eq!(envelope(&error)["exit"], 8);
+    step(
+        "twin_matrix_selects_once_and_rejects_a_stale_or_missing_binding",
+        started,
+        &serde_json::to_vec(&matrix).unwrap(),
+        &["FWASTE-REF-541", "FWASTE-REF-538"],
     );
 }
 

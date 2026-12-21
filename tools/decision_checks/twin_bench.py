@@ -44,6 +44,7 @@ def texas(sites):
     result, balances = tx.reconstruct(sites, links)
     saved = tx.read_csv(tx.texas.SOURCE)
     tx.compare_saved(result, balances, saved)
+    historic_control = result["history_only_diagnostic"]
     # P02 samples in CSV order with replacement. The script rounded quantities
     # before calculating ratios. Use unrounded, signed ratios for the KA.
     keys = [r["facility_id"] for r in saved if r["facility_id"] in balances]
@@ -56,11 +57,20 @@ def texas(sites):
     data = dict(sites=sample, resamples=draws, sources={
         WARC.name: DIGEST, **{k.name: v for k, v in tx.DIGESTS.items()}})
     values = [balances[k][1] / balances[k][0] for k in keys]
+    trace = []
+    for key, value in zip(keys, values, strict=True):
+        union = tx.union(key, sites[key])
+        trace.append([key, str(union["observed"][0]), str(union["extrapolation"][0]),
+                      str(balances[key][1] * T_PER_ST), str(value)])
     boot = sorted(median([values[i] for i in draw]) for draw in draws)
     result = dict(p25=quantile(values, Fraction(1, 4)), p50=median(values),
                   p75=quantile(values, Fraction(3, 4)), low=boot[49], high=boot[1949],
-                  negatives=sum(v < 0 for v in values), sites=len(keys))
-    return data, {k: str(v) for k, v in result.items()}
+                  negatives=sum(v < 0 for v in values), sites=len(keys), hist_only_refusals=len(keys),
+                  site_results_sha256=digest(trace))
+    positive = [v for v in values if v > 0]
+    return data, {k: str(v) for k, v in result.items()}, dict(
+        historical_only_diagnostic=historic_control, positive_count=len(positive),
+        positive_only_p50=str(median(positive)) if positive else None)
 
 
 def dated_landfills(sites, activities):
@@ -101,16 +111,21 @@ def disjoint(intervals):
     return sum(b < c or d < a for (a, b), (c, d) in combinations(intervals, 2))
 
 
-def ca_control(inputs, tonnes_per_unit, gap_multiple=0):
+def ca_control(inputs, tonnes_per_unit, gap_multiple=0, keys=None):
     """One change at a time. The active unit is st. Metric results are a historical control."""
     densities, federal, state, both = [], [], [], []
-    for volume, day, (capacity, remaining, rate) in inputs:
+    trace = []
+    for i, (volume, day, (capacity, remaining, rate)) in enumerate(inputs):
         densities.append(remaining / volume / tonnes_per_unit)
+        if keys is not None:
+            trace.append([keys[i], str(remaining), str(rate), str(densities[-1])])
         if remaining <= 0 or rate <= 50000:
             continue
         remaining -= gap_multiple * rate * max(0, day.year - 2024)
         f = max(Fraction(0), remaining - capacity / 4) / rate, (remaining + capacity / 4) / rate
         s = (volume * tonnes_per_unit / 2 / rate, volume * tonnes_per_unit * 9 / 10 / rate)
+        if keys is not None:
+            trace[-1].extend(map(str, f + s))
         lo, hi = max(f[0], s[0]), min(f[1], s[1])
         federal.append(f)
         state.append(s)
@@ -119,6 +134,8 @@ def ca_control(inputs, tonnes_per_unit, gap_multiple=0):
     result = dict(sites=len(inputs), p50=median(densities), eligible=len(federal),
                   empty=len(federal) - len(both), survivors=len(both), pairs=len(both) * (len(both)-1) // 2,
                   robust=disjoint(both), federal_robust=disjoint(federal), state_robust=disjoint(state))
+    if keys is not None:
+        result["site_results_sha256"] = digest(trace)
     return {k: str(v) for k, v in result.items()}
 
 
@@ -132,7 +149,7 @@ def california(sites):
     # on Dec 1 is not the original Nov 30 B4 tab file.
     data = dict(sites=sample, captured_at=captured, sources={
         WARC.name: DIGEST, ca.SWIS.name: ca.SWIS_SHA, ca.DISPOSAL.name: ca.DISPOSAL_SHA})
-    return data, ca_control(inputs, T_PER_ST), dict(
+    return data, ca_control(inputs, T_PER_ST, keys=[r["site_id"] for r in sample]), dict(
         metric_control=ca_control(inputs, Fraction(1)),
         plus_one_rate=ca_control(inputs, Fraction(1), 1),
         plus_two_rates=ca_control(inputs, Fraction(1), 2),
@@ -147,6 +164,5 @@ def cases(requested):
         if "KA-WST-76" in requested:
             result["KA-WST-76"] = california(sites)
         if "KA-WST-92" in requested:
-            data, control = texas(sites)
-            result["KA-WST-92"] = data, control, {}
+            result["KA-WST-92"] = texas(sites)
     return result

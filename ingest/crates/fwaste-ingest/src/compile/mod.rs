@@ -17,6 +17,7 @@ pub mod forecast_tape;
 pub mod holdout;
 pub mod identity;
 pub mod identity_relations;
+pub mod known_answers;
 pub mod owners;
 pub mod quantity_set;
 pub mod work_queue;
