@@ -367,6 +367,36 @@ include exact event hours and counts. Floating values use absolute tolerance
 the five placements at every point and year. The two cohorts overlap. A paired
 temperature run represents an alternative interpretation of that year's weather.
 
+### Select the right retained comparison
+
+The terrain receipt can stay constant while a new study changes the calculation.
+Select the private comparison directory by **both** digests. In the retained
+installation the terrain directory is `data/atlas/archive/storm-<terrain receipt>`.
+Its study subdirectory contains `pairs.json`, `liquid.json`, `thermal.json`, their
+receipts and the annual circuit results. Earlier files directly beside the
+terrain receipt belong to older calculations. Keep them with their snapshots.
+Never select a comparison by filename or modification time alone.
+
+For the installed atlas, run the following checks against the saved installation
+digest. If there is no matching directory, generate the cohorts above in a fresh
+directory. Store the verified result under the new study pin.
+
+```bash
+meta=$(python3 -I -B tools/decision_checks/atlas_release.py verify --expect "$release")
+storm_pin=$(jq -er .views.storm.pin <<< "$meta")
+terrain_pin=$(jq -er .views.storm.receipt <<< "$meta")
+retained="data/atlas/archive/storm-$terrain_pin/$storm_pin"
+test "$(jq -er .pin "$retained/pairs.receipt")" = "$(jq -er .views.storm.pairs <<< "$meta")"
+for file in pairs liquid thermal; do
+  test "$(jq -er .study "$retained/$file.json")" = "$storm_pin"
+  test "$(shasum -a 256 "$retained/$file.json" | cut -d' ' -f1)" = \
+       "$(jq -er '.sha256 // .pin' "$retained/$file.receipt")"
+done
+test "$(jq -er .study "$retained/annual.receipt")" = "$storm_pin"
+```
+
+### Paired comparisons
+
 The [paired replay](../tests/e2e/bd-140/storm_contrasts.py) checks the embedded
 table digest and reconstructs the expected link list from the source studies.
 It rechecks exclusions, common stations and dates before comparing 24,120

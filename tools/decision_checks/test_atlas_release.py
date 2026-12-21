@@ -153,8 +153,24 @@ class Editions(unittest.TestCase):
             with self.subTest(scope=scope, changes=changes), self.assertRaises(payload.Refusal):
                 release.studies.check_inputs({**original, scope: {**original[scope], **changes}})
 
+    def test_georgia_comparison_requires_parent_and_isolation(self):
+        before = release.publish(self.root, self.inputs, CUT)
+        with self.assertRaisesRegex(payload.Refusal, "Georgia needs the EPA"):
+            release.publish(self.root, dict(self.inputs, georgia=()), CUT)
+        self.assertEqual(release.verify(self.root), before)
+        parents = dict(national=dict(pin="a"*64, known_from=CUT),
+                       facilities=dict(pin="b"*64, national_pin="a"*64, known_from=LATER, **release.facilities.CLAIMS))
+        view = dict(facilities_pin="b"*64, known_from=LATER, isolated=True, export_authorized=False, decision_grade=False)
+        release.studies.check_inputs(dict(parents, georgia=view))
+        for altered in (dict(facilities_pin="c"*64), dict(known_from=CUT), dict(isolated=False),
+                        dict(isolated=1), dict(export_authorized=0), dict(decision_grade=True)):
+            with self.subTest(altered=altered), self.assertRaises(payload.Refusal):
+                release.studies.check_inputs(dict(parents, georgia=dict(view, **altered)))
+        with self.assertRaises(payload.Refusal):
+            release.studies.check_inputs(dict(national=parents["national"], georgia=view))
+
     def test_embedded_input_cannot_close_its_script_or_shift_a_template_slot(self):
-        for name in ("facilities", "storm"):
+        for name in ("facilities", "storm", "georgia"):
             data = dict(text="</script><script id=uninvited>__DATA__")
             html = release.studies.render(name, data)
             self.assertNotIn(b"<script id=uninvited>", html)

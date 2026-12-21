@@ -29,7 +29,7 @@
     national:data.national_pin,facilities:data.facilities_pin,rights:data.rights,isolated:data.isolated,
     export_authorized:data.export_authorized,capture:data.received_at,listing:data.sources["ga-index"],
     redirect:data.sources["ga-facilities"],workbooks:Object.keys(data.workbooks).length,
-    register:stats.register,coverage:stats.coverage,permit_keys:stats.permit_keys,all_three_sources:stats.all_three,
+    register:stats.register,coverage:stats.coverage,positions:stats.positions,permit_keys:stats.permit_keys,all_three_sources:stats.all_three,
     unkeyed:stats.unkeyed,tonnage:stats.tonnage.checks,capacity:stats.capacity.checks},null,2);
 
   // A common projection and fixed legend for each coverage test.
@@ -77,6 +77,7 @@
     else controls.append(note("No state row under this definition. The county may still have facilities."));
     if (field!=="named" && c.named.length) controls.append(action("By name · "+fmt(c.named.length),
       ()=>browse({subset:c.named,title:c.name+" · county label only"})));
+    if (c.landfill.length) controls.append(action("Plot all statuses ↓",()=>plot(id),"plot"));
     panel.replaceChildren(make("p",summary,"mono"),controls);
     if (base(c)) {
       const links=make("details");
@@ -118,6 +119,78 @@
   el("agree").onchange=map;
   el("county").onchange=countyDetail;
   map();
+
+  // A permit key and a common point answer different questions. Preserve every interest at a point.
+  const counts=stats.positions;
+  el("pointSummary").textContent=" · "+fmt(counts.shared)+" shared locations · "+
+    fmt(counts.several_permits)+" with different permits · "+fmt(counts.several_statuses)+" with different statuses";
+  select(el("pointCounty"),[["","All counties"],...counties.map(([k,c])=>[k,c.name])],"");
+  const places=Object.entries(data.positions).sort(([k,a],[l,b])=>
+    data.counties[a.county].name.localeCompare(data.counties[b.county].name) ||
+    b.rows.length-a.rows.length || k.localeCompare(l));
+  let visible=[];
+  function drawLocation() {
+    const at=el("position").value, spot=data.positions[at], plot=el("localMap");
+    plot.replaceChildren();
+    el("pointRows").replaceChildren();
+    el("pointCaption").textContent="";
+    el("pointPanel").hidden=!spot;
+    if (!spot) {
+      el("pointCounts").textContent="No locations match. Change the comparison or choose all counties.";
+      return;
+    }
+    const c=data.counties[spot.county];
+    const local=visible.filter(([,p])=>p.county===spot.county);
+    const points=c.rings.flat().map(projected);
+    const range=d=>[Math.min(...points.map(p=>p[d])),Math.max(...points.map(p=>p[d]))];
+    const [w,e]=range(0), [n,s]=range(1);
+    const zoom=Math.min(398/(e-w),268/(s-n));
+    function place(p) {
+      const [x,y]=projected(p);
+      return [(215+zoom*(x-(w+e)/2)).toFixed(2),(150+zoom*(y-(n+s)/2)).toFixed(2)];
+    }
+    const d=c.rings.map(r=>"M"+r.map(p=>place(p).join(",")).join("L")+"Z").join("");
+    plot.append(mapNode("path",{d,"fill-rule":"evenodd"}));
+    for (const [key,p] of [...local.filter(([k])=>k!==at),[at,spot]]) {
+      const [cx,cy]=place(p.point);
+      const dot=mapNode("circle",{cx,cy,r:key===at?8:5,"data-at":key,class:key===at?"picked":""});
+      dot.append(mapNode("title",{},coordinates(p.point)+" · "+fmt(p.rows.length)+" rows"));
+      dot.addEventListener("click",()=>{el("position").value=key;drawLocation();});
+      plot.append(dot);
+    }
+    el("pointCounts").textContent=fmt(visible.length)+" locations in this selection · "+fmt(local.length)+
+      " in "+c.name+" · "+coordinates(spot.point);
+    el("pointCaption").textContent=c.name+" · Orange marks the selected point. Nearby dots may overlap. "+
+      "Choose a location from the menu to see every row.";
+    const rows=spot.rows.map(k=>{
+      const r=records[k], b=jump(k,"Row "+r.row);
+      b.dataset.key=k;
+      return [b,r.permit,r.status,r.type,r.name];
+    });
+    el("pointRows").append(table(["Register","Permit","Status","Type","Name"],rows,
+      "Rows · "+fmt(rows.length)+"   /   Permit keys · "+spot.keys+"   /   Statuses · "+spot.statuses+
+      "   /   Types · "+spot.types));
+  }
+  function chooseLocations(at=el("position").value) {
+    const county=el("pointCounty").value, mode=el("pointMode").value;
+    visible=places.filter(([,p])=>(!county || p.county===county) &&
+      (mode==="all" || (mode==="shared"?p.rows.length:p[mode])>1));
+    const options=visible.map(([k,p])=>[k,data.counties[p.county].name+" · "+coordinates(p.point)+" · "+p.rows.length]);
+    select(el("position"),options,visible.some(([k])=>k===at)?at:visible[0]?.[0]);
+    el("position").disabled=!visible.length;
+    drawLocation();
+  }
+  function plot(county,at="") {
+    el("positions").open=true;
+    el("pointMode").value="all";
+    el("pointCounty").value=county;
+    chooseLocations(at);
+    el("position").focus({preventScroll:true});
+    el("positions").scrollIntoView({block:"start"});
+  }
+  el("pointMode").onchange=el("pointCounty").onchange=()=>chooseLocations();
+  el("position").onchange=drawLocation;
+  chooseLocations();
 
   // The two columns use physical row order. One-to-one amount matches are evidence, never corrections.
   let pairs=[],cursor=0;
@@ -251,6 +324,11 @@
     if (r.location==="shifted")
       reason.append(make("p","This row has shifted fields. They are withheld pending a source correction.","notice"));
     else if (!r.point) reason.append(note("Missing, placeholder and out-of-range coordinates stay off the map. No county centroid substitutes for a location."));
+    if (r.at) {
+      const n=data.positions[r.at].rows.length;
+      reason.append(action(n>1?"Compare "+n+" rows at this point ↑":"Plot this point ↑",
+        ()=>plot(r.map_county,r.at),"plot"));
+    }
     if (r.map_county || r.named_county) {
       const key=r.map_county||r.named_county;
       reason.append(action("Locate "+county(key)+" ↑",()=>{
@@ -275,13 +353,20 @@
     return table(["Cell","Source column","Reported value"],values,"Sheet "+r.sheet+" · row "+r.row);
   }
   function tonnage(r,figures,reason) {
+    const strip=row("div","stats");
+    for (const [caption,v] of [["Annual tons",r.values.total],["Four quarters",r.quarters_sum],["Difference",r.difference]]) {
+      strip.append(row("div","",make("small",caption),make("strong",num(v))));
+    }
+    const precise=make("details");
+    precise.append(make("summary","Full decimal values"),facts([["Source annual",r.values.total],
+      ["Four-quarter sum",r.quarters_sum],["Quarters − annual",r.difference],["Agreement tolerance","±0.01 ton"]]));
+    el("difference").append(strip,precise);
     figures.append(fieldTable(r,["q1","q2","q3","q4","total","recycled"]));
     const agrees=r.check==="agrees";
     reason.append(make("p",agrees?"All four quarters agree with the annual entry to 0.01 ton.":
       r.check==="incomplete"?"No reconciliation. At least one cell is missing or nonnumeric.":
       "The quarters and annual entry disagree. Reconciled tons are withheld.",agrees?"callout":"notice"));
     reason.append(facts([["Q1 + Q2 + Q3",num(r.first_three)],["Annual − Q4",num(r.annual_less_q4)],
-      ["Four quarters",num(r.quarters_sum)],["Quarters − annual",num(r.difference)],
       ["Reconciled tons",num(r.reconciled)]]));
     if (r.matches_to || r.matches_from) {
       reason.append(note("One-to-one matches within 0.01 ton are clues. Preserve the reported values on their original rows."));
@@ -315,7 +400,11 @@
     const r=records[id];
     el("empty").hidden=!!r;
     el("record").hidden=!r;
-    if (!r) return;
+    if (!r) {
+      for (const k of ["ref","grade","name","labels","figures","reason","difference","timeline","source"])
+        el(k).replaceChildren();
+      return;
+    }
     el("ref").textContent=label(r)+" · "+id;
     el("grade").textContent=check(r);
     el("grade").className=flagged(r)?"badge warn":"badge";
@@ -323,6 +412,8 @@
     el("labels").textContent=[r.permit||"No permit",r.type,r.county,r.status,
       r.year_check==="source file"?"Year from file":null].filter(Boolean).join(" · ");
     const figures=el("figures"), reason=el("reason");
+    el("difference").replaceChildren();
+    el("difference").hidden=r.kind!=="tonnage";
     figures.replaceChildren();
     reason.replaceChildren();
     ({register,tonnage,capacity})[r.kind](r,figures,reason);
@@ -335,6 +426,7 @@
     return [k,[k,r.name,r.permit,r.key,r.county,r.type,r.status,r.map_county].join(" ").toLowerCase()];
   }));
   let selected="", subset=null, context="", invalid=false;
+  const save=k=>Atlas.setKey(k?k+"|"+data.pin:"");
   const pager=Atlas.pager(k=>{
     const r=records[k];
     return [make("b",r.name||"Shifted row"), make("small",label(r)+" · "+(r.permit||"No permit")),
@@ -342,7 +434,7 @@
   },k=>{
     selected=k;
     pager.mark(k);
-    Atlas.setKey(k);
+    save(k);
     show(k);
     Atlas.scrollToResult("detail");
   });
@@ -365,14 +457,16 @@
     selected=keys.includes(selected)?selected:keys[0]||"";
     pager.show(keys,selected);
     el("status").hidden=!(invalid||context);
-    el("status").textContent=invalid?"FWASTE-REF-253 · Unknown row. Choose All records and search again.":context;
+    el("status").textContent=invalid==="pin"?
+      "FWASTE-REF-530 · Missing or different study digest. Reopen the saved edition or choose All records to search this edition.":
+      invalid?"FWASTE-REF-253 · Unknown row. Choose All records and search again.":context;
     show(selected);
-    if (!invalid && useHash) Atlas.setKey(selected);
+    if (!invalid && useHash) save(selected);
   }
   function reset(options={}) {
     selected=options.id||"";
     subset=options.subset?new Set(options.subset):null;
-    invalid=!!selected && !Object.hasOwn(records,selected);
+    invalid=options.pinMismatch?"pin":!!selected && !Object.hasOwn(records,selected);
     context=options.title||"";
     el("kind").value=options.kind||"";
     el("query").value="";
@@ -394,10 +488,30 @@
   el("reset").onclick=()=>browse();
   el("toRows").onclick=()=>{browse();el("query").focus({preventScroll:true});};
   el("toCapacity").onclick=()=>browse({kind:"capacity",year:reportYears[0]});
+  const series=reportYears.map(year=>{
+    const t=amounts[year], c=stats.capacity.years[year];
+    function count(n,kind,check) {
+      if (n==null || n===0) return n===null?"—":"0";
+      const b=action(fmt(n),()=>browse({kind,year,check}),check==="conflict"?"nudge warn":"nudge");
+      b.setAttribute("aria-label",year+" · "+kind+" · "+(check||"all rows")+" · "+n);
+      return b;
+    }
+    return [action(year,()=>{
+      el("year").value=year;
+      yearCheck();
+      el("yearCheck").scrollIntoView({block:"start"});
+    },"nudge"),count(t.rows,"tonnage"),count(t.checks.agrees,"tonnage","agrees"),
+      count(t.checks.conflict,"tonnage","conflict"),count(t.checks.incomplete,"tonnage","incomplete"),
+      t.amounts.agrees?"Within 0.01":"Disagree",count(c?c.rows:null,"capacity"),
+      count(c?c.checks.repeated:null,"capacity","repeated"),count(c?c.checks.conflict:null,"capacity","conflict")];
+  });
+  el("yearRows").append(table(["Year","Tons rows","Agree","Disagree","Incomplete","Available cell sums",
+    "Capacity rows","Matching repeats","Conflicting sets · rows"],series,"Disposal arithmetic and capacity groups"));
   function restore() {
-    const id=Atlas.locationKey();
-    reset({id,hash:false});
-    if (id) el(invalid?"find":"detail").scrollIntoView({block:"start"});
+    const key=Atlas.locationKey();
+    const id=key.split("|",1)[0]||key;
+    reset({id,hash:false,pinMismatch:Object.hasOwn(records,id) && key!==id+"|"+data.pin});
+    if (key) el(invalid?"find":"detail").scrollIntoView({block:"start"});
   }
   window.addEventListener("hashchange",restore);
   restore();

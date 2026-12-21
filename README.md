@@ -14,6 +14,9 @@ The atlas has one current edition. Paths under `releases/` are preserved snapsho
 Check the [saved release digest](docs/us-waste-twin.md#read-a-current-edition) before relying on a copy.
 Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
 The separate Massachusetts register adds disposal polygons and recycling reports.
+Open [**Georgia**](docs/georgia-reports.md) to see how 2019's available cells can balance
+while 85 of 87 complete rows disagree. Trace a permit through the reports and see
+how county coverage changes when you restrict the map to operating municipal entries.
 Start with **Storm operations → Bethlehem pair**. Two program records 319 m apart
 give very different uphill areas. With identical rainfall, a hypothetical cell and
 two daily truck slots, modeled shortfalls are 34.4 and 716.1 m³. Rotate the two surfaces
@@ -709,8 +712,9 @@ For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual ex
 
 ### Explore the US Waste Atlas
 
-Use **`data/atlas/current/index.html`** for the eleven views. They include the national and
-state maps, [EPA facilities](docs/epa-facilities.md), [storm operations](docs/storm-operations.md),
+Use **`data/atlas/current/index.html`** for the twelve views. They include the national and
+Massachusetts maps, [Georgia reports](docs/georgia-reports.md),
+[EPA facilities](docs/epa-facilities.md), [storm operations](docs/storm-operations.md),
 US terrain, Massachusetts 3D terrain, precipitation, landfill gas, airspace history, repeat
 lidar and NASA methane observations. In a fresh checkout,
 [build from the retained releases](docs/us-waste-twin.md#reproduce-the-edition) first.
@@ -743,6 +747,14 @@ put an indication in 173 more county outlines. The combined storm view covers
 11,688 program records, including 11,362 complete elevation windows. Repeated
 coordinates can share terrain. Full-year rain and terrain support 9,092 cases in
 2024 and 8,721 in 2025. Records overlap and cannot support a unique site count.
+
+The isolated Georgia study checks 7,265 register entries, 2,275 tonnage rows and
+1,250 capacity rows. Of 80 Georgia county outlines missing a landfill point in the
+combined national and ECHO layers, 78 gain a state point. Require **Operating** and
+the number falls to 33. Also require municipal solid waste and it falls to zero.
+The [Georgia guide](docs/georgia-reports.md#county-coverage) explains the effect
+of repeated coordinates, placeholder positions and mismatched county names.
+These rows stay outside national totals and the storm model.
 
 #### Build from retained releases
 

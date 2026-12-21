@@ -1,7 +1,7 @@
 # US waste twin field guide
 
 **Bookmark `data/atlas/current/index.html` in a local browser.** Confirm the header says **CURRENT**.
-All eleven views belong to the same installation. Reopen the entry after a switch.
+All twelve views belong to the same installation. Reopen the entry after a switch.
 A digest path is for historical inspection. Research previews and earlier receipts
 cannot establish which revision is current.
 
@@ -20,7 +20,9 @@ Switch between the section and 3D, move to peak thickness, then see whether
 restoring the pump changes when the water reaches the 30 cm comparison.
 
 Use the United States map for the national inventory and the Massachusetts map
-for the state register. **US terrain** opens
+for the MassDEP register. **Georgia** compares [state records with gaps in those
+national sources](georgia-reports.md#county-coverage). Check the 2019 tonnage sheet
+and follow the evidence across the state's 37 workbooks. **US terrain** opens
 [national elevation profiles and storm routing](national-terrain.md) for the areas around
 reported landfill coordinates. Open **3D terrain** from the landing
 page or from a disposal polygon on a state record. The [terrain and water guide](landfill-physics.md)
@@ -281,8 +283,14 @@ in the same session. This sets the geospatial Python command, the archive direct
 `emit_pin`. Next [replay the EPA facility records](epa-facilities.md#rebuild-and-audit)
 against the same national inventory. [Build the storm study](storm-operations.md#reproduce-from-archives)
 with the retained NOAA observations, the matching solver and scene and the second national
-USGS archive. This sets `basin`, `scene`, `solver` and `noaa`. Keep `geo` from the lidar guide,
-including rasterio, pyproj and shapely.
+USGS archive. This sets `basin`, `scene`, `solver` and `noaa`. Then [replay the isolated
+Georgia reports](georgia-reports.md#replay-the-workbooks) to set `ga_archive` and `ga_receipt`.
+Include xlrd for the ten older spreadsheets when staging or installing.
+
+```bash
+geo=(uv run --no-project --python 3.11 --with rasterio==1.4.3 --with pyproj==3.7.2
+     --with shapely==2.1.2 --with xlrd==2.0.2 python -I -B)
+```
 
 ### Reuse an installed observation
 
@@ -312,13 +320,14 @@ python3 -I -B tests/e2e/bd-140/operations.py --federal "$out/eia.json" --federal
 python3 -I -B tests/e2e/bd-140/flows.py --index "$out/rcra.json" --pin "$(jq -er .pin "$out/rcra.receipt")" --capture "$rcra"
 ```
 
-The commands below use the eleven study files built above. For an upgrade that
+The commands below use the twelve study files built above. For an upgrade that
 retains some inputs, set `prior_receipt` to the saved promotion receipt. Set
 `reuse` to the names of unchanged views separated by spaces before continuing.
-For example, to add the two new views to the last complete installation use
+For example, to add EPA, storm operations and Georgia to a nine-view installation use
 `reuse="national massachusetts terrain weather methane relief airspace lidar plumes"`.
 You still need the inputs named in [Storm operations](storm-operations.md#reproduce-from-archives)
-to build the new views. A clean build leaves both variables unset.
+and the [Georgia archive](georgia-reports.md#replay-the-workbooks) to build the new views.
+A clean build leaves both variables unset.
 
 ```bash
 publisher=tools/decision_checks/atlas_release.py
@@ -329,7 +338,7 @@ if [[ -L data/atlas/current ]]; then
   guard=(--expect-current "$prior")
 fi
 args=()
-for view in national massachusetts terrain weather methane relief airspace lidar plumes facilities storm; do
+for view in national massachusetts terrain weather methane relief airspace lidar plumes facilities storm georgia; do
   file=$view
   case "$view" in
     national) file=rcra ;;
@@ -347,6 +356,7 @@ done
 args+=(--as-of "$(date -u +%FT%TZ)" --renderer "$renderer"
        --lidar-archive "$opr" --lidar-receipt "$opr_pin"
        --plumes-archive "$emit_archive" --plumes-receipt "$emit_pin"
+       --georgia-archive "$ga_archive" --georgia-receipt "$ga_receipt"
        --storm-tiles "$basin/tiles" --storm-receipt "$(jq -er .receipt "$basin/terrain.pin")"
        --storm-noaa "$noaa" --storm-binary "$solver" --storm-scene "$scene")
 candidate="$out/checked"
@@ -356,7 +366,8 @@ python3 -I -B "$publisher" verify --root "$candidate" --expect "$release"
 ```
 
 Run the [offline browser and numerical checks](storm-operations.md#verify-the-browser)
-with that `candidate` and `release`. Check the original views with their browser
+with that `candidate` and `release`. Run the [Georgia browser checks](georgia-reports.md#verify-the-browser).
+Check the original views with their browser
 scripts, also passing `--root "$candidate" --expect "$release"`. A candidate's
 `current` link is private to the test root. Only `data/atlas/current/index.html` is
 the installed atlas. When the candidate passes, reuse exactly the same arguments.
@@ -376,7 +387,9 @@ derives the windows again and reopens the source tiles. For EMIT it replays the 
 verifies each NASA preview and reconstructs the spatial comparisons. For EPA facilities
 it rereads both WARC members. For storm operations it verifies 675 additional tiles,
 recomputes the gauge and temperature assignments and repeats the external solver run.
-A full release contains a landing page, eleven JSON
+For Georgia it reopens all 39 captured responses, reconstructs the register, report
+checks and county groups, and compares the full result with the submitted index.
+A full release contains a landing page, twelve JSON
 files with matching HTML views and a manifest. Its name is the manifest's
 SHA-256. After verifying every file it switches one relative `current` symlink. Repeating the
 same inputs reuses the same edition. A capture cutoff regression in any view, conflicting
@@ -384,7 +397,7 @@ indexes at one cutoff, an unmanaged pointer or a damaged current edition stops p
 The optional `--expect-current` guard refuses an unexpected installed digest under
 the publish lock. `--expect-release` refuses any candidate other than the one tested.
 A template change requires republishing even when both inventories are unchanged.
-For the two linked views the template digest includes the script and style sources.
+For the EPA, Georgia and storm views the template digest includes the script and style sources.
 The storm view also pins the control ranges, model assumptions, Python implementation
 and both years of paired results. A link to a saved comparison checks that last digest.
 
@@ -433,6 +446,12 @@ statewide record counts from the original national inventory alone.
 | VA | 64 | 11 | 53 | 133 | 186 | 59 | 3 |
 | NE | 52 | 1 | 51 | 93 | 98 | 40 | 2 |
 | IL | 53 | 11 | 42 | 102 | 223 | 32 | 10 |
+
+The Georgia row above stays on the same federal basis as the others. A separate
+[Georgia EPD comparison](georgia-reports.md) finds 78 additional outlines with a
+state landfill point, 33 with an entry marked operating and 31 with an operating
+entry whose named county agrees. None gains a state point marked both operating
+and municipal solid waste. The register includes closed and inert facilities.
 
 Use **United States → Coverage table → Landfill gaps** for the original denominator.
 In **EPA facilities → Explore coverage**, choose the state and **Neither indication**.

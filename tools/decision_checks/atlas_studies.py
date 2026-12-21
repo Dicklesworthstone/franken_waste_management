@@ -133,7 +133,7 @@ def check_inputs(views):
                 and all(f[k] is v for k, v in facilities.CLAIMS.items()), "mismatched facility sources or claims")
     if "georgia" in views:
         g = views["georgia"]
-        require("facilities" in views and g["facilities_pin"] == views["facilities"]["pin"]
+        require("facilities" in views and compare_digest(g["facilities_pin"], views["facilities"]["pin"])
                 and g["known_from"] >= views["facilities"]["known_from"]
                 and g["isolated"] is True and g["export_authorized"] is False and g["decision_grade"] is False,
                 "mismatched Georgia sources or claims")

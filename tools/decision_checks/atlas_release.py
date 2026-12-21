@@ -382,9 +382,10 @@ def verify_software(m, folder):
     if "georgia" in m["views"]:
         view = m["views"]["georgia"]
         ga = georgia.load(folder / "georgia.json", view["pin"], view["known_from"])
-        require(ga["national_pin"] == m["views"]["national"]["pin"]
+        require(compare_digest(ga["national_pin"], m["views"]["national"]["pin"])
                 and view == studies.georgia_view(ga, view["pin"])
-                and digest(studies.render("georgia", dict(ga, pin=view["pin"]))) == m["files"]["georgia.html"],
+                and compare_digest(digest(studies.render("georgia", dict(ga, pin=view["pin"]))),
+                                   m["files"]["georgia.html"]),
                 "Georgia page does not match the published study")
     water = None
     if "storm" in m["views"]:

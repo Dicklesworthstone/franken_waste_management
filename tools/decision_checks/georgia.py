@@ -117,6 +117,47 @@ def histories(records):
     return dict(groups)
 
 
+def positions(records):
+    """Group only mapped landfill rows at the same displayed coordinate, across all statuses."""
+    members = defaultdict(list)
+    for code, r in records.items():
+        if r["kind"] == "register" and r["landfill"] and r["map_county"]:
+            lon, lat = r["point"]
+            r["at"] = f"{lon:.6f},{lat:.6f}"
+            members[r["at"]].append(code)
+    result = {}
+    for where, ids in members.items():
+        ids.sort(key=lambda k: records[k]["row"])
+        group = [records[k] for k in ids]
+        county, = {r["map_county"] for r in group}
+        result[where] = dict(point=group[0]["point"], county=county, rows=ids,
+                             keys=len({r["key"] for r in group if r["key"]}),
+                             statuses=len({r["status"] for r in group if r["status"]}),
+                             types=len({r["type"] for r in group if r["type"]}))
+    return result
+
+
+def position_counts(spots):
+    shared = [p for p in spots.values() if len(p["rows"]) > 1]
+    return dict(distinct=len(spots), shared=len(shared), rows_at_shared=sum(len(p["rows"]) for p in shared),
+                several_permits=sum(p["keys"] > 1 for p in shared),
+                several_statuses=sum(p["statuses"] > 1 for p in shared),
+                several_types=sum(p["types"] > 1 for p in shared))
+
+
+def check_links(data):
+    records = data["records"]
+    require(histories(records) == data["groups"], "invalid Georgia permit history")
+    register = {k: r.copy() for k, r in records.items() if r["kind"] == "register"}
+    for r in register.values():
+        r.pop("at", None)
+    expected = positions(register)
+    require(all(r.get("at") == register.get(k, {}).get("at") for k, r in records.items())
+            and canonical(expected) == canonical(data.get("positions"))
+            and canonical(position_counts(expected)) == canonical(data["summary"].get("positions")),
+            "invalid Georgia coordinate groups")
+
+
 def describe(records, groups, areas):
     by_kind = {kind: [r for r in records.values() if r["kind"] == kind] for kind in KINDS}
     register = by_kind["register"]
@@ -157,9 +198,14 @@ def study(inventory, national_pin, epa, facilities_pin, archive, receipt, cut):
     counties, areas = coverage(records, inventory, epa)
     require(len(counties) == 159, "incomplete Georgia county outlines")
     groups = histories(records)
+    spots = positions(records)
+    stats = describe(records, groups, areas)
+    stats["positions"] = position_counts(spots)
+    require(stats["positions"]["distinct"] == areas["landfill"]["coordinates"],
+            "different Georgia coordinate denominators")
     return dict(format=FORMAT, known_from=known, received_at=received, receipt=receipt, sources=sources,
                 national_pin=national_pin, facilities_pin=facilities_pin, workbooks=workbooks, counties=counties,
-                records=records, groups=groups, summary=describe(records, groups, areas), **CLAIMS)
+                records=records, groups=groups, positions=spots, summary=stats, **CLAIMS)
 
 
 def load(path, pin, cut, max_age_days=None):
@@ -174,6 +220,7 @@ def load(path, pin, cut, max_age_days=None):
             and data["workbooks"].keys() == set(epd.FILES) | {tables.REGISTER}, "incomplete Georgia sources")
     available(data["known_from"], cut)
     available(data["received_at"], cut, max_age_days)
+    check_links(data)
     return data
 
 
@@ -203,20 +250,31 @@ def card(data, code, point=False):
                     ("kind", "year", "row", "sheet", "status", "check", "location", "unit", "reconciled", "values")}
                 for k in related}
     return dict(id=code, record=row, source=source, citation=data["sources"][source], history=timeline,
-                table=data["workbooks"][source], same_key=related,
+                table=data["workbooks"][source], same_key=related, same_point=data["positions"].get(row.get("at")),
                 checks={k: row[k] for k in ("matches_to", "matches_from", "group") if k in row})
 
 
 def search(data, opts):
     matches = []
     words = assets.normal(opts.text).split()
+    permit = tables.key(opts.permit) if opts.permit is not None else None
+    county = county_name(opts.county) if opts.county is not None else None
+    if (opts.permit is not None and not permit or opts.county is not None and not county
+            or opts.text and not words):
+        raise payload.Refusal(253, 5, "missing Georgia search value",
+                              "Use a printed identifier or county, or inspect an unkeyed row by ID.")
     for code, r in data["records"].items():
         check = r.get("check", r.get("location"))
-        if (opts.kind and r["kind"] != opts.kind or opts.year and r.get("year") != opts.year
-                or opts.permit and r["key"] != tables.key(opts.permit) or opts.check and check != opts.check
-                or opts.county and county_name(opts.county) != county_name(r["county"])
-                or opts.mapped and opts.mapped != r.get("map_county") or opts.cross_row and "matches_to" not in r):
+        if (opts.kind and r["kind"] != opts.kind or opts.year is not None and r.get("year") != opts.year
+                or permit is not None and r["key"] != permit or opts.check is not None and check != opts.check
+                or county is not None and county != county_name(r["county"])
+                or opts.mapped is not None and opts.mapped != r.get("map_county")
+                or opts.cross_row and "matches_to" not in r):
             continue
+        if opts.position:
+            group = data["positions"].get(r.get("at"))
+            if not group or (len(group["rows"]) if opts.position == "shared" else group[opts.position]) < 2:
+                continue
         label = assets.normal(" ".join([code, *(r[k] or "" for k in ("name", "permit", "type", "county", "status"))]))
         if all(word in label for word in words):
             matches.append(dict(id=code, kind=r["kind"], name=r["name"], permit=r["permit"], check=check))
@@ -226,6 +284,7 @@ def search(data, opts):
 def summary(data):
     s = data["summary"]
     return dict(receipt=data["receipt"], total=s["total"], coverage=s["coverage"], register=s["register"],
+                positions=s["positions"],
                 permit_keys=s["permit_keys"], all_three=s["all_three"], unkeyed=s["unkeyed"],
                 **{k: {field: s[k][field] for field in ("rows", "checks")} for k in ("tonnage", "capacity")})
 
@@ -259,6 +318,8 @@ def main():
             command.add_argument("--permit")
             command.add_argument("--county", help="source label only")
             command.add_argument("--mapped", help="county FIPS containing the register point")
+            command.add_argument("--position", choices=("shared", "keys", "statuses", "types"),
+                                 help="mapped landfill rows sharing a position or having multiple distinct fields there")
             command.add_argument("--cross-row", action="store_true")
             command.add_argument("--limit", type=int, default=12, choices=range(1, 101), metavar="1..100")
     args = parser.parse_args()
