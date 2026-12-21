@@ -63,23 +63,25 @@ LAG = (0.75, 1., 1.25)
 CONDUCTANCES = (50, 200, 600)
 
 
-def rows(docs):
+def rows(docs, tables=TABLES):
+    """Read selected complete tables with their retained page and one-based row."""
+    expected = {name: TABLES[name] for name in tables}
     totals = Counter()
     for page in src.archive(ARCHIVE):
         url = page["url"].split("/")
         name = url[4]
-        if name not in TABLES:
+        if name not in expected:
             continue
         ref = name+"-"+url[6]
         start, end = map(int, url[6].split(":"))
         batch = src.debris.decode_json(page["body"], name, parse_float=str, parse_int=str)
         require(start == totals[name] and end == start+9999 and ref not in docs
-                and len(batch) == min(10000, TABLES[name]-start), "incomplete gas table "+name)
+                and len(batch) == min(10000, expected[name]-start), "incomplete GHGRP table "+name)
         docs[ref] = src.citation(page)
         totals[name] += len(batch)
         for n, item in enumerate(batch, 1):
             yield name, item, [ref, n]
-    require(totals == TABLES, "incomplete gas archive")
+    require(totals == expected, "incomplete GHGRP archive")
 
 
 def project(item, fields, second):

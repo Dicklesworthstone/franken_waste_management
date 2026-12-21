@@ -160,7 +160,10 @@ Massachusetts GeoTIFF archives from the [terrain build](landfill-physics.md#buil
 All 110 overlapping responses matched those independent files byte for byte
 (131,520,768 bytes). A later USGS revision may legitimately differ.
 
-Return to [publication](us-waste-twin.md#add-terrain-and-verify-inputs).
+Next [build airspace history](landfill-airspace.md#build-and-inspect) before
+[publication](us-waste-twin.md#add-terrain-and-verify-inputs). The placement layers
+are an equal-area schematic. They have no elevation datum and cannot be laid over
+this USGS window as a surveyed waste body.
 Use only `data/atlas/current/index.html` as the entry point. Verify with the
 promotion receipt from the same build. Older digest directories are snapshots.
 Reopen existing tabs after switching editions.

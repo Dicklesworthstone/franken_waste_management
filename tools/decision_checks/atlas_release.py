@@ -13,6 +13,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import us_assets as assets
+import airspace
 import landfill
 import methane
 import relief
@@ -81,6 +82,12 @@ Replay {g['reconstructed']:,} models and test gas collection assumptions.</p>
 <b>{r['complete']:,} records with complete terrain</b><p>Explore the ground around a reported point.
 Trace downhill paths, inspect a cross section and test storm routing.</p>
 <code>{r['known_from']} · {r['pin'][:12]}</code></a>"""
+    if "airspace" in views:
+        a = views["airspace"]
+        terrain += f"""<a href="airspace.html"><small>EPA · FrankenThreeD · FrankenSim</small><h2>Airspace history ↗</h2>
+<b>{a['filings']:,} municipal filings</b><p>Separate new waste from revised history. Explore annual layers
+and see how density, cover and settlement change a volume scenario.</p>
+<code>{a['known_from']} · {a['pin'][:12]}</code></a>"""
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
@@ -136,7 +143,8 @@ def package(inputs, cut, renderer=None):
             views["terrain"] = landfill.metadata(study, data, pin, pin_3d, cut)
             files["terrain.json"] = raw
         layers = dict(data, terrain=terrain, weather=history, methane=name == "national" and "methane" in inputs,
-                      relief=name == "national" and "relief" in inputs)
+                      relief=name == "national" and "relief" in inputs,
+                      airspace=name == "national" and "airspace" in inputs)
         files[name + ".html"] = assets.render(layers, pin, released=True)
     if history:
         path, pin = inputs["weather"]
@@ -169,6 +177,14 @@ def package(inputs, cut, renderer=None):
         views["relief"] = info
         files["relief.json"] = raw
         files["relief.html"] = relief.render(grid, info, study["scenarios"], renderer, history, "methane" in inputs)
+    if "airspace" in inputs:
+        path, pin = inputs["airspace"]
+        raw = payload.verified(path, pin, assets.LIMIT)
+        history_data = assets.src.debris.decode_json(raw, "airspace")
+        require(canonical(history_data) == raw, "noncanonical airspace study")
+        views["airspace"] = airspace.metadata(history_data, inventories["national"], views["national"]["pin"], pin, cut)
+        files["airspace.json"] = raw
+        files["airspace.html"] = airspace.render(history_data, pin, renderer, views)
     files["index.html"] = landing(views)
     manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,
                     template=digest(Path(__file__).with_name("atlas.html").read_bytes()),
@@ -185,18 +201,19 @@ def inspect(root, release):
     raw = payload.verified(manifest, release, 16384)
     m = assets.src.debris.decode_json(raw, "atlas manifest")
     views = set(m["views"])
-    require(views - {"methane", "relief"} in (set(VIEWS), set(VIEWS) | {"terrain"}, set(VIEWS) | {"terrain", "weather"}),
+    require(views - {"methane", "relief", "airspace"} in
+            (set(VIEWS), set(VIEWS) | {"terrain"}, set(VIEWS) | {"terrain", "weather"}),
             "unknown atlas views")
     if "relief" in views:
         r = m["views"]["relief"]
         require("terrain" in views and r["national_pin"] == m["views"]["national"]["pin"]
                 and r["terrain_pin"] == m["views"]["terrain"]["pin"], "mismatched relief inputs")
-    if "methane" in views:
-        require(m["views"]["methane"]["national_pin"] == m["views"]["national"]["pin"],
-                "mismatched methane inventory")
+    for name in views & {"methane", "airspace"}:
+        require(m["views"][name]["national_pin"] == m["views"]["national"]["pin"],
+                "mismatched " + name + " inventory")
     if "weather" in views:
         require(m["views"]["weather"]["pins"] ==
-                {k: m["views"][k]["pin"] for k in views - {"weather", "methane", "relief"}},
+                {k: m["views"][k]["pin"] for k in views - {"weather", "methane", "relief", "airspace"}},
                 "mismatched weather inputs")
     if "terrain" in views:
         require(m["views"]["terrain"]["state_pin"] == m["views"]["massachusetts"]["pin"],
@@ -230,10 +247,11 @@ def verify(root, expected=None):
     m = inspect(root, release)
     require(compare_digest(m["template"], digest(Path(__file__).with_name("atlas.html").read_bytes())),
             "atlas template changed since publication")
-    if "relief" in m["views"]:
-        r = m["views"]["relief"]
-        require(compare_digest(r["template"], digest(Path(__file__).with_name("relief.html").read_bytes()))
-                and r["runtime"] == landfill.RUNTIME and r["solver"] == landfill.SIM, "relief software changed")
+    for name in ("airspace", "relief"):
+        if name in m["views"]:
+            r = m["views"][name]
+            require(compare_digest(r["template"], digest(Path(__file__).with_name(name+".html").read_bytes()))
+                    and r["runtime"] == landfill.RUNTIME and r["solver"] == landfill.SIM, name+" software changed")
     if "terrain" in m["views"]:
         t = m["views"]["terrain"]
         require(compare_digest(t["template"], digest(Path(__file__).with_name("terrain.html").read_bytes()))
@@ -306,6 +324,8 @@ def main():
     build.add_argument("--methane-pin")
     build.add_argument("--relief", type=Path)
     build.add_argument("--relief-pin")
+    build.add_argument("--airspace", type=Path)
+    build.add_argument("--airspace-pin")
     build.add_argument("--renderer", type=Path, default=Path.home() / "projects/franken_threed")
     check.add_argument("--expect", help="trusted release SHA-256 from the promotion receipt")
     opts = parser.parse_args()
@@ -324,6 +344,9 @@ def main():
     require(bool(opts.relief) == bool(opts.relief_pin), "relief study needs its pin")
     if opts.relief:
         inputs["relief"] = opts.relief, opts.relief_pin
+    require(bool(opts.airspace) == bool(opts.airspace_pin), "airspace study needs its pin")
+    if opts.airspace:
+        inputs["airspace"] = opts.airspace, opts.airspace_pin
     return publish(opts.root, inputs, opts.as_of, opts.renderer)
 
 

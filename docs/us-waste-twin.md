@@ -8,8 +8,10 @@ page or from a disposal polygon on a state record. The [terrain and water guide]
 covers the site controls, data quality, assumptions and replay. **Precipitation** opens
 [nearby gauge records and annual storage scenarios](precipitation.md) for either inventory
 or a selected polygon. **Landfill gas** opens [the methane history and decay study](landfill-gas.md)
-from the landing page or a municipal or industrial landfill filing. Clicking **FrankenWaste** returns to
-the same edition. These files contain embedded data. Keep them, the original archives, queries and
+from the landing page or a municipal or industrial landfill filing. **Airspace history**
+opens [disposal revisions and illustrative 3D layers](landfill-airspace.md) for municipal
+reporters. Use the atlas link to return to the same edition.
+These files contain embedded data. Keep them, the original archives, queries and
 logs private. A fresh clone contains the reader and tests. It needs the source captures to build the maps.
 
 ## What the inventory can establish
@@ -243,7 +245,9 @@ with a sixth observation from NOAA. Then [build the gas study](landfill-gas.md#b
 from the national index and the existing municipal and industrial EPA archive.
 [Capture and sample the national terrain](national-terrain.md#build-and-replay) using the
 national inventory. It adds a seventh observation and reuses the nine verified storm runs
-from the state study. Use the same pinned external solver throughout. Keep partial previews under separate
+from the state study. [Build airspace history](landfill-airspace.md#build-and-inspect)
+from the same national inventory and retained EPA inputs.
+Use the same pinned external solver throughout. Keep partial previews under separate
 scratch roots. The publisher refuses to drop a previously published view.
 
 The replay scripts below check the retained December observation. A later source release
@@ -257,7 +261,7 @@ python3 -I -B tests/e2e/bd-140/operations.py --federal "$out/eia.json" --federal
   --state "$out/massdep.json" --state-pin "$(jq -er .pin "$out/massdep.receipt")"
 python3 -I -B tests/e2e/bd-140/flows.py --index "$out/rcra.json" --pin "$(jq -er .pin "$out/rcra.receipt")" --capture "$rcra"
 publisher=tools/decision_checks/atlas_release.py
-cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt" "$out/terrain.receipt" "$out/weather.receipt" "$out/methane.receipt" "$out/relief.receipt")
+cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt" "$out/terrain.receipt" "$out/weather.receipt" "$out/methane.receipt" "$out/relief.receipt" "$out/airspace.receipt")
 python3 -I -B "$publisher" publish --national "$out/rcra.json" \
   --national-pin "$(jq -er .pin "$out/rcra.receipt")" --massachusetts "$out/massdep.json" \
   --massachusetts-pin "$(jq -er .pin "$out/massdep.receipt")" --as-of "$cut" \
@@ -265,6 +269,7 @@ python3 -I -B "$publisher" publish --national "$out/rcra.json" \
   --weather "$out/weather.json" --weather-pin "$(jq -er .pin "$out/weather.receipt")" \
   --methane "$out/methane.json" --methane-pin "$(jq -er .pin "$out/methane.receipt")" \
   --relief "$out/relief.json" --relief-pin "$(jq -er .pin "$out/relief.receipt")" \
+  --airspace "$out/airspace.json" --airspace-pin "$(jq -er .pin "$out/airspace.receipt")" \
   --renderer "$HOME/projects/franken_threed" | tee "$out/edition.receipt"
 release=$(jq -er .release "$out/edition.receipt")
 python3 -I -B "$publisher" verify --expect "$release"
@@ -272,9 +277,9 @@ python3 -I -B "$publisher" verify --expect "$release"
 
 The [publisher](../tools/decision_checks/atlas_release.py) writes only local files. It checks
 pins, dates, scopes, source coverage, shared base, terrain and gauge links and claim limits.
-It reconstructs the methane study from the national inventory and archived EPA data and
+It reconstructs the methane and airspace studies from the national inventory and archived EPA data and
 checks the solver traces before publishing. The US terrain receipt binds the national
-inventory and the storm study. A full release contains a landing page, six JSON
+inventory and the storm study. A full release contains a landing page, seven JSON
 files with matching HTML views and a manifest. Its name is the manifest's
 SHA-256. After verifying every file it switches one relative `current` symlink. Repeating the
 same inputs reuses the same edition. A capture cutoff regression in any view, conflicting

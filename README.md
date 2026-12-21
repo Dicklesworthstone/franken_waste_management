@@ -9,6 +9,10 @@ data, and let agents operate the company in a gym. The runtime uses
 Open `data/atlas/current/index.html` for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
 Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
 The separate Massachusetts register adds disposal polygons and recycling reports.
+Open **Airspace history** to explore 16,444 municipal filings across 1,335 EPA reporters.
+See which disposal years changed, compare the dated landfill listing and vary density,
+cover and settlement in a 3D stack. [Airspace history](docs/landfill-airspace.md)
+explains the 12,738 illustrative models and why other filings have no geometry.
 Open **US terrain** to inspect 3D relief around 7,270 landfill program records,
 move a probe along an elevation profile and compare the same storm at two grid spacings.
 [National terrain and runoff](docs/national-terrain.md) explains the 322 missing points,
@@ -647,7 +651,7 @@ For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual ex
 ### Explore the US Waste Atlas
 
 Use **`data/atlas/current/index.html`** for the national and state maps, US terrain,
-Massachusetts 3D terrain, precipitation and landfill gas. In a fresh checkout,
+Massachusetts 3D terrain, precipitation, landfill gas and airspace history. In a fresh checkout,
 [build from the retained releases](docs/us-waste-twin.md#reproduce-the-edition) first.
 The [inventory reader](tools/decision_checks/us_assets.py) keeps a separate row
 for each program record. One site can have several rows, one row can describe

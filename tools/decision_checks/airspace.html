@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'">
+<title>Airspace history · FrankenWaste</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#113f39;--dark:#0b3934;--green:#137568;--clay:#a14b2a;--line:#c8d6cc;--fog:#e5eee8}
+body{margin:auto;padding:0 3vw 40px;max-width:1500px;color:var(--ink);background:#f7f7f1;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+nav,.row,header{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+header,.row{justify-content:space-between}
+header{padding:16px 0;border-bottom:1px solid var(--line);font-size:13px}
+h1,h2,h3{font:normal 30px/1.13 Georgia,serif;margin:8px 0 12px;overflow-wrap:anywhere}
+h1{font-size:clamp(36px,4vw,62px);margin:22px 0 12px}
+h3{font-size:22px}p{margin:6px 0 12px}a{color:var(--green);font-weight:600}
+section,article,aside,.find,.stats{display:grid;gap:16px;min-width:0}
+.find{grid-template-columns:120px 1fr 2fr 170px;gap:10px}
+section{grid-template-columns:minmax(0,1.55fr) minmax(315px,1fr);align-items:start}
+article,aside,details{display:block;background:white;border:1px solid var(--line);border-radius:13px;padding:20px;margin-top:16px}
+small,.tag,label,th{font-size:12px;font-weight:650}
+.tag{text-transform:uppercase;letter-spacing:.09em}
+input,select,button{color:inherit;border:1px solid #a8c2b4;background:white;border-radius:7px;font:inherit;min-height:36px;padding:5px 9px}
+select,input{display:block;width:100%;min-width:0;font:normal 15px system-ui}
+input[type=range]{accent-color:#21897a;padding:0;margin:0;min-height:26px}
+button,summary{cursor:pointer}button:hover,button[aria-pressed=true]{background:var(--fog)}
+:focus-visible{outline:3px solid #e1ae43;outline-offset:2px}
+label{min-width:0}output{float:right;font-size:14px}
+.stats{grid-template-columns:repeat(4,1fr);gap:0;background:var(--dark);color:#e6f5ef;border-radius:12px;margin-top:14px}
+.stats div{padding:13px 16px;min-width:0}.stats b{display:block;font-size:clamp(20px,2vw,29px);overflow-wrap:anywhere;font-weight:550}
+#stage{position:relative;background:radial-gradient(ellipse at 50% 40%,#edf7ef,#d9e6dd);border-radius:10px;overflow:hidden}
+canvas{display:block;width:100%;height:clamp(300px,36vh,470px);touch-action:none}
+#hint,#scale{position:absolute;left:13px;bottom:10px;font-size:12px;pointer-events:none;background:#f7faf2d9;padding:3px 7px;border-radius:6px}
+#scale{top:10px;bottom:auto}#hint{max-width:94%}
+.tools,.params,.legend{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.params label{flex:1 1 140px}.tools label{display:flex;gap:4px;align-items:center}.tools input{width:auto;min-height:16px}
+.legend{font-size:12px}.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px}
+.list{overflow:auto;max-height:355px;margin:8px 0}
+table{width:100%;font-size:13px;text-align:right;border-collapse:collapse;white-space:nowrap}
+td,th{padding:6px 9px;border-bottom:1px solid #dce4dd}
+th{background:var(--fog);position:sticky;top:0}th:first-child,td:first-child{text-align:left}
+td button{min-height:26px;font-size:13px;padding:2px 7px}tr.chosen{background:#f9eccc}
+.note{font-size:13px;color:#426258}.warning{color:#913b20}.well{padding:12px;background:#f1f5ed;border-radius:8px;margin-top:12px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;font-size:14px}dd{margin:0;text-align:right;font-weight:630;overflow-wrap:anywhere}
+summary{font-weight:650}code,pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}pre{max-height:230px;overflow:auto}
+[hidden]{display:none!important}#fatal{padding:20px;background:#ffe3ce}
+#histogram{display:flex;align-items:end;gap:1px;height:93px;border-bottom:1px solid var(--line)}
+#histogram button{flex:1;min-width:0;min-height:3px;padding:0;border:0;border-radius:2px;background:var(--green)}
+#histogram button.revised{background:#c06731}#histogram button.selected{outline:2px solid var(--dark);outline-offset:1px}
+@media(max-width:900px){section{grid-template-columns:100%}.find{grid-template-columns:1fr 2fr}.stats{grid-template-columns:1fr 1fr}aside,article,details{padding:14px}section{gap:0}}
+@media(max-width:550px){header{font-size:12px}.find{grid-template-columns:110px minmax(0,1fr)}.find label:nth-child(3){grid-column:1/-1}.stats div{padding:10px}.row h2{font-size:24px}.params label{flex-basis:120px}}
+</style>
+<header><strong>FRANKENWASTE &nbsp; / &nbsp; <span id="edition">SNAPSHOT</span></strong>
+<nav><a href="index.html">Atlas</a><a id="national">Record</a><a id="relief">US terrain</a><a id="methane">Landfill gas</a><a id="weather">Rain</a></nav></header>
+<div class="row"><h1>Airspace history</h1><span id="scope" class="note"></span></div>
+<p id="fatal" role="alert">Loading verified inputs…</p>
+<main id="main" hidden>
+<div class="find">
+<label>Latest state<select id="state"><option value="">All states</option></select></label>
+<label>Name or HH ID<input type="search" id="q" placeholder="Find a landfill"></label>
+<label>Program record <span id="count"></span><select id="site"></select></label>
+<label>Reporting year<select id="year"></select></label>
+</div>
+<div id="empty" hidden role="status"><p>No matching municipal filing. Clear the filters or check the program ID.</p><button id="reset">Show all</button></div>
+<div id="selection">
+<div class="row" style="margin-top:16px"><h2 id="name"></h2><span id="tags" class="tag"></span></div>
+<div class="stats" id="stats" aria-live="polite"></div>
+<p id="quality" class="note"></p>
+<section>
+<article><div class="row"><h3>Placement layers</h3><span class="tag">Scenario · equivalent square</span></div>
+<div id="stage"><canvas id="model" aria-label="Orbit the equal-area schematic of annual waste and cover layers"></canvas><span id="scale"></span><span id="hint"></span></div>
+<div class="legend"><span><i style="background:#195c59"></i>Older waste</span><span><i style="background:#69b6a5"></i>Newer</span><span><i style="background:#d7aa60"></i>Cover</span><span><i style="background:#d05229"></i>Selected year</span></div>
+<div class="tools"><button id="resetView">Oblique</button><button id="side">Section</button>
+<label><input id="split" type="checkbox">Separate layers</label><label><input id="trueScale" type="checkbox">True proportions</label></div>
+<p id="dimensions" class="note"></p>
+<div class="params">
+<label>Density · t/m³ <output id="d"></output><input type="range" id="density" min=".3" max="1.5" step=".01" value=".8"></label>
+<label>Cover · % <output id="c"></output><input type="range" id="cover" min="0" max="50" value="12"></label>
+<label>Final strain · % <output id="s"></output><input type="range" id="strain" min="0" max="50" value="15"></label>
+<label>Relaxation time<select id="tau"><option value="2">2 years</option><option value="8" selected>8 years</option><option value="30">30 years</option></select></label>
+</div>
+<div class="well"><strong>Volume account · m³</strong><dl id="volumes"></dl><p id="physics" class="note"></p></div>
+<div id="annualDelta" class="well" hidden><strong>Change since last filing · m³</strong>
+<dl id="changes"></dl><p class="note">Both periods use the controls above. Earlier waste settles for one more year. Revisions use the updated age of each placement. The new layer includes its first half year of settlement.</p></div>
+<p class="note">The model spreads each year across the same square using the filing’s waste surface area. The outline, density, cover volume and settlement are assumptions. No survey, remaining airspace or settlement credit is inferred.</p>
+</article>
+<aside><h3>What changed since last year?</h3>
+<p id="bridgeNote"></p><dl id="bridge"></dl><p id="benchmark" class="note"></p>
+<h3>Annual disposal · t</h3><div id="histogram"></div><div class="row note"><span id="start"></span><span>Orange marks a revision</span><span id="end"></span></div>
+<label>Inspect a placement year<select id="placement"></select></label>
+<p id="delta" class="well"></p><div class="note" id="source"></div>
+<h3 style="margin-top:20px">Reported conditions</h3><dl id="conditions"></dl><p class="note" id="covers"></p>
+</aside>
+</section>
+<article><div class="row"><h3>Reporting history</h3><small>Choose a year to load its submission</small></div>
+<div class="list"><table><thead><tr><th>Filing</th><th>First year</th><th>Design t</th><th>Submitted t</th><th>Balance t</th><th>New t</th><th>Prior revisions t</th><th>Surface m²</th></tr></thead><tbody id="reports"></tbody></table></div>
+<p class="note">One retained release contains multiple reporting years. Its historical values can include corrections. This view cannot reconstruct what an operator knew at the time.</p></article>
+<article><h3>Cross-check with the EPA landfill listing</h3>
+<p id="program"></p>
+<div class="list"><table><thead><tr><th>LMOP record</th><th>Measure</th><th>Year</th><th>Short tons</th><th>Metric t</th><th>HH t</th><th>Gap t</th><th>Rounding pattern</th></tr></thead><tbody id="pairs"></tbody></table></div>
+<div id="footprints" class="note"></div>
+<p class="note">Each row uses the listing’s own year. Select a year to inspect the matching filing. Gap equals LMOP × 0.90718474 minus HH, in metric tons. Waste in place is compared with the submitted sum, intake with that year's reported disposal. A shared program ID cannot resolve different boundaries or prove independent measurement.</p>
+<p class="well" id="pattern"></p></article>
+<article><h3>Why a survey alone cannot explain settlement</h3>
+<p>Two fictional cells receive the same waste over 2,000 m² in five periods. Case A adds 10% cover and loses 4% to settlement. Case B adds 14% and loses 8%. Both changes are relative to the waste placed in each period. Compare three survey epochs, then test both predictions against two later monument readings.</p>
+<div class="list"><table><thead><tr><th>Period</th><th>Waste m³</th><th>Cover A / B m³</th><th>Settlement A / B m³</th><th>Net A / B m³</th><th>Drop A / B cm</th><th>Observed cm</th></tr></thead><tbody id="worlds"></tbody></table></div>
+<label>Held-out drops during each interval, assuming uniform settlement<select id="reading"><option value="">No monument</option><option value="18,22">18 and 22 cm ± 2</option><option value="36,44">36 and 44 cm ± 2</option><option value="18,44">18 and 44 cm ± 2</option></select></label>
+<p id="identified" role="status"></p></article>
+<details><summary>National evidence and one-year comparison</summary><p id="summary"></p>
+<p>For each adjacent pair with comparable spans, subtract the earlier filing’s latest annual disposal from its balance. Compare that estimate and a flat balance with the next filing. Errors include changed designs and revised history. This is a retrospective test of a simple rule.</p>
+<div class="list"><table><thead><tr><th>Year</th><th>Pairs</th><th>Carry MAE t</th><th>Flat MAE t</th><th>Carry median |error| t</th><th>Flat median |error| t</th><th>Carry closer</th></tr></thead><tbody id="scores"></tbody></table></div>
+<h3>Largest absolute revisions to prior disposal</h3><div class="list"><table><thead><tr><th>Record</th><th>Year</th><th>Earlier years revised</th><th>Net t</th></tr></thead><tbody id="rank"></tbody></table></div></details>
+<details><summary>Sources and model checks</summary><pre id="receipt"></pre><pre id="license"></pre></details>
+</div></main>
+<script type="application/json" id="study">__AIRSPACE__</script>
+<script type="module">
+
+
+const $=id=>document.getElementById(id);
+function fail(message){
+ $("main").hidden=true;$("fatal").hidden=false;
+ $("fatal").textContent="Could not display the study. Check the release and WebGL support. "+message;
+}
+
+
+window.addEventListener("error",e=>fail(e.message));
+window.addEventListener("unhandledrejection",e=>fail(e.reason));
+const db=JSON.parse($("study").textContent);
+$("study").remove();
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const text=k=>new TextDecoder().decode(bytes(db.runtime[k]));
+const moduleUrl=s=>URL.createObjectURL(new Blob([s],{type:"text/javascript"}));
+const core=moduleUrl(text("three.core.js")),three=moduleUrl(text("three.module.js").replaceAll("./three.core.js",core));
+const T=await import(three);
+const {OrbitControls}=await import(moduleUrl(text("OrbitControls.js").replaceAll("'three'","'"+three+"'")));
+const {initSync,F3dTransformHierarchy}=await import(moduleUrl(text("f3d_runtime.js")));
+initSync({module:bytes(db.runtime["f3d_runtime_bg.wasm"])});
+$("license").textContent=text("LICENSE");delete db.runtime;
+const renderer=new T.WebGLRenderer({canvas:$("model"),antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,30);
+const orbit=new OrbitControls(camera,$("model"));
+orbit.enablePan=false;orbit.maxPolarAngle=Math.PI/2;orbit.minZoom=.5;orbit.maxZoom=10;
+const sun=new T.DirectionalLight(0xfff1db,2.1);
+sun.position.set(-1,.95,1.2);scene.add(sun,new T.HemisphereLight(0xffffff,0x96bcac,1.82));
+const box=new T.BoxGeometry(1,1,1),mat=new T.MeshStandardMaterial({roughness:.9});
+let blocks=null,extent=1,active,prior,key;
+function paint(){renderer.render(scene,camera)}
+function resize(){
+ const w=$("model").clientWidth,h=$("model").clientHeight;
+ if(!w||!h)return;
+ renderer.setSize(w,h,false);
+ const v=extent*Math.max(1,h/w);
+ Object.assign(camera,{left:-v*w/h,right:v*w/h,top:v,bottom:-v});
+ camera.updateProjectionMatrix();paint();
+}
+function perspective(side){
+ camera.position.set(side?0:3,side?0:2.2,side?5:4);camera.zoom=1;
+ camera.updateProjectionMatrix();orbit.update();paint();
+}
+orbit.addEventListener("change",paint);
+new ResizeObserver(resize).observe($("model"));
+$("resetView").onclick=()=>perspective(false);
+$("side").onclick=()=>perspective(true);
+perspective(false);
+const num=(v,d=0)=>v==null?"—":Number(v).toLocaleString("en-US",{maximumFractionDigits:d});
+const put=(id,v)=>$(id).textContent=v;
+function node(tag,v){const e=document.createElement(tag);e.textContent=v;return e}
+function action(label,fn){const b=node("button",label);b.onclick=fn;return b}
+function row(parent,values){
+ const tr=document.createElement("tr");
+ for(const v of values){const cell=document.createElement("td");cell.append(v);tr.append(cell)}
+ $(parent).append(tr);return tr;
+}
+function details(id,pairs){
+ $(id).replaceChildren();
+ for(const [k,v] of pairs)$(id).append(node("dt",k),node("dd",v??"—"));
+}
+function mesh(layers,area,occupied,selected){
+ if(blocks){scene.remove(blocks);blocks.dispose();blocks=null}
+ $("model").dataset.layers="0";
+ if(!area||!occupied){
+  put("hint",!area?"Missing positive surface area":"No supported positive volume");
+  put("scale","Geometry unavailable");paint();return;
+ }
+ const width=Math.sqrt(area),relative=occupied/area/width;
+ const exaggeration=$("trueScale").checked?1:Math.max(1,Math.min(60,.44/relative));
+ const gap=$("split").checked?.009:0;
+ const items=layers.filter(l=>l.volume>0),total=relative*exaggeration+gap*(items.length-1);
+ const fit=1/Math.max(1,total);
+ const parents=new Int32Array(items.length+1),locals=new Float64Array(16*parents.length);
+ parents[0]=-1;
+ new T.Matrix4().makeScale(fit,fit,fit).setPosition(0,-.5*total*fit,0).toArray(locals,0);
+ let bottom=0;
+ for(const [i,item] of items.entries()){
+  const height=item.volume/area/width*exaggeration;
+  new T.Matrix4().makeScale(1,height,1).setPosition(0,bottom+.5*height,0).toArray(locals,16*(i+1));
+  bottom+=height+gap;
+ }
+ const tree=new F3dTransformHierarchy(parents,locals,new Float64Array(),new Uint8Array());
+ const worlds=tree.worldMatrices(tree.solve());tree.free();
+ blocks=new T.InstancedMesh(box,mat,items.length);
+ const matrix=new T.Matrix4(),older=new T.Color(0x195c59),newer=new T.Color(0x73c2aa);
+ let represented=0;
+ for(const [i,layer] of items.entries()){
+  matrix.fromArray(worlds,16*(i+1));
+  represented+=matrix.determinant()*width**3/fit**3/exaggeration;
+  blocks.setMatrixAt(i,matrix);
+  blocks.setColorAt(i,layer.cover?new T.Color(0xd7aa60):layer.year===selected?new T.Color(0xd05229):
+    older.clone().lerp(newer,layer.fraction).multiplyScalar(layer.year%2?.84:1));
+ }
+ if(Math.abs(represented-occupied)>1e-7*occupied)throw Error("Layer volumes do not close");
+ scene.add(blocks);extent=.79;
+ $("model").dataset.layers=items.length;
+ $("model").dataset.volume=represented;
+ put("scale","Vertical ×"+num(exaggeration,2)+(gap?" · spaced for inspection":""));
+ put("hint","Drag to orbit · scroll to zoom · "+items.length+" layers");
+ resize();
+}
+function change(tr,rho,c,s,occupied){
+ const panel=$("annualDelta");
+ panel.hidden=active.bridge.status!=="comparable";
+ panel.removeAttribute("data-change");
+ if(panel.hidden)return;
+ let before=0,loss=0,revised=0;
+ for(const [i,[year,t]] of prior.cohorts.entries()){
+  const age=2*(prior.year-year)+1, old=tr.response[age],next=tr.response[age+2];
+  before+=t/rho*(1+c-s*old);
+  loss+=t/rho*s*(next-old);
+  revised+=(active.cohorts[i][1]-t)/rho*(1+c-s*next);
+ }
+ const incoming=active.annual_t/rho*(1+c-s*tr.response[1]),net=incoming+revised-loss;
+ if(Math.abs(before+net-occupied)>1e-8*Math.max(1,before,occupied))throw Error("Annual volumes do not close");
+ panel.dataset.change=JSON.stringify([before,incoming,revised,loss,net]);
+ details("changes",[["Prior occupied volume",num(before,1)],["New layer",num(incoming,1)],
+   ["Revised history",num(revised,1)],["Less settlement of older waste",num(loss,1)],["Net change",num(net,1)]]);
+}
+function simulate(){
+ const rho=+$("density").value,c=+$("cover").value/100,s=+$("strain").value/100;
+ const tr=db.traces.find(t=>t.tau===+$("tau").value);
+ put("d",rho.toFixed(2));put("s",num(100*s));put("c",num(100*c));
+ const selected=+$("placement").value,area=+active.area;
+ const layers=[];
+ let waste=0,loss=0;
+ const complete=active.submitted_t!==null;
+ if(complete)for(const [y,t] of active.cohorts){
+  const v=t/rho,settled=v*s*tr.response[2*(active.year-y)+1];
+  waste+=v;loss+=settled;
+  layers.push({volume:v-settled,year:y,fraction:(y-active.start)/Math.max(1,active.year-active.start)},
+              {volume:v*c,year:y,cover:true});
+ }
+ const occupied=waste*(1+c)-loss;
+ change(tr,rho,c,s,occupied);
+ $("model").removeAttribute("data-volume");
+ mesh(layers,area,occupied,selected);
+ const extreme=complete&&area&&occupied/area>Math.sqrt(area);
+ $("dimensions").classList.toggle("warning",!!extreme);
+ put("dimensions",complete&&area?"Square side "+num(Math.sqrt(area),1)+" m · equivalent occupied depth "+num(occupied/area,2)+" m"+
+     (extreme?". Depth exceeds the square width. Check source units and reporting boundaries.":""):
+     "Depth unavailable. Check the submitted years and reported area.");
+ details("volumes",complete?[["Compacted waste",num(waste,1)],["Plus retained cover",num(waste*c,1)],
+  ["Less modeled settlement",num(loss,1)],["Modeled occupied volume",num(occupied,1)]]:[["Model withheld","Incomplete disposal"]]);
+ put("physics","FrankenSim · "+tr.tau+" year response · max analytical error "+tr.max_error.toExponential(2)+
+     ". Each annual mass enters at midyear. The retained cover ratio applies to the placement volume.");
+}
+function source(id){
+ const base=Math.floor((Math.abs(id)-1)/10000)*10000;
+ return [(id<0?"hh_hist_yr_waste_qty":"hh_ann_waste_disposal_qty")+"-"+base+":"+(base+9999),(Math.abs(id)-1)%10000+1];
+}
+function cite([ref,n]){return ref+" · row "+n+" · "+db.sources[ref].sha256.slice(0,12)}
+function previous(y){return prior?.cohorts.find(c=>c[0]===y)?.[1]}
+function inspectYear(){
+ const y=+$("placement").value,[,t,refs]=active.cohorts.find(c=>c[0]===y),old=previous(y);
+ const delta=t!=null&&old!=null?" · prior filing "+num(old,4)+" t · change "+num(t-old,4)+" t":" · no comparable earlier value";
+ put("delta",y+" · "+(t==null?"unresolved":num(t,4)+" t")+delta);
+ put("source",refs.length?refs.map(i=>cite(source(i))).join(" / "):"No source row");
+ for(const b of $("histogram").children)b.classList.toggle("selected",+b.value===y);
+ simulate();
+}
+function bridge(){
+ const b=active.bridge,ok=b.status==="comparable";
+ put("bridgeNote",ok?b.revised_years+" prior years revised"+(b.crossed_zero?" · signed balance crossed zero":""):"Bridge withheld · "+b.status);
+ details("bridge",ok?[["Previous balance",num(b.prior_t,3)],["Plus design change",num(b.design_delta_t,3)],
+ ["Less current disposal",num(b.placed_t,3)],["Less historical revisions",num(b.revision_t,3)],
+ ["Signed balance · t",num(active.balance_t,3)]]:[]);
+ put("benchmark",ok?"Carrying last year’s disposal forward gave "+num(b.carry_t,2)+" t. Estimate minus filed balance was "+num(b.error_t,2)+" t.":"");
+ const top=Math.max(1,...active.cohorts.map(c=>+c[1]));
+ $("placement").replaceChildren();$("histogram").replaceChildren();
+ for(const [y,t] of active.cohorts){
+  const old=previous(y),label=y+" · "+(t==null?"unresolved":num(t,3)+" t");
+  $("placement").add(new Option(label,y));
+  const btn=action("",()=>{$("placement").value=y;inspectYear()});
+  btn.value=y;btn.title=label;btn.setAttribute("aria-label",label);
+  btn.style.height=100*t/top+"%";
+  if(t!=null&&old!=null&&+t!==+old)btn.className="revised";
+  if(t==null)btn.style.background="repeating-linear-gradient(45deg,#eee,#444 2px)";
+  $("histogram").append(btn);
+ }
+ put("start",active.cohorts[0][0]);put("end",active.cohorts.at(-1)[0]);
+ $("placement").value=active.year;
+ inspectYear();
+}
+function listing(){
+ const links=db.records[key].listings;
+ put("program",links.length===0?"No matched program ID.":links.length===1?"One program link.":"Ambiguous program ID. All candidates remain separate.");
+ $("pairs").replaceChildren();$("footprints").replaceChildren();
+ for(const l of links){
+  for(const [x,label] of [[l.stock,"In place"],[l.intake,"Intake"]]){
+   const year=Array.from($("year").options).some(o=>o.value===x.year)?
+     action(x.year,()=>{$("year").value=x.year;show();$("name").scrollIntoView()}):(x.year||"—");
+   const a=node("a",l.id);a.href="national.html#"+encodeURIComponent(l.id);
+   row("pairs",[a,label,year,num(x.short_tons,2),num(x.metric_t,3),num(x.hh_t,3),num(x.gap_t,3),
+    x.rounded_pattern==null?"—":x.rounded_pattern?"Matches":"Differs"]);
+  }
+  $("footprints").append(node("p",l.id+" · "+l.name+" · workbook row "+l.row+" · "+num(l.area_ac,2)+
+    " acres · "+num(l.depth_ft,2)+" ft reported depth (maximum or average). The listing does not date these dimensions."));
+ }
+}
+function show(){
+ const reports=db.records[key].reports;
+ active=reports.find(f=>f.year===+$("year").value);
+ prior=reports.find(f=>f.year===active.year-1);
+ const f=active;
+ put("name",f.name);put("tags",key+" · "+f.state+" · "+f.year+" · "+(f.open==="Y"?"Open":f.open==="N"?"Closed":"Unknown"));
+ for(const id of ["national","relief","methane","weather"]){
+  $(id).hidden=!db.views.includes(id);$(id).href=id+".html#"+encodeURIComponent((id==="weather"?"national/":"")+key);
+ }
+ $("stats").replaceChildren();
+ for(const [k,v] of [["Design · t",f.design],["Submitted · t",f.submitted_t],["Signed balance · t",f.balance_t],["Waste surface · m²",f.area]]){
+  const cell=node("div","");cell.append(node("small",k),node("b",num(v,2)));$("stats").append(cell);
+ }
+ const issue=Object.entries(f.issues).map(([k,ys])=>k.replace("_"," ")+" "+ys.join(", ")).join(" · ");
+ const span=f.first_accepted===f.start?"Begins at reported opening.":"First acceptance "+(f.first_accepted??"unknown")+". The submitted span differs or is uncertain.";
+ $("quality").classList.toggle("warning",!!issue||+f.balance_t<0);
+ put("quality","Submitted span "+f.start+"–"+f.year+". "+span+" "+(issue?"Balance withheld · "+issue:
+     f.design===null?"Balance withheld · missing design capacity.":
+     +f.balance_t<0?"Reported mass exceeds design. Check the design basis and revisions.":"Design minus submitted disposal measures a mass difference only."));
+ details("conditions",[["First accepted",f.first_accepted],["Estimated closure",f.closure_estimate],["Scales",f.scales],
+  ["Gas collection",f.gas],["Leachate recirculation",f.recirculation]]);
+ put("covers","Reported cover · "+(f.covers.map(([name,a])=>(name||"unspecified").trim()+" ("+(a==null?"area unknown":num(a,2)+" m²")+")").join(", ")||"no rows"));
+ $("reports").replaceChildren();
+ for(const r of [...reports].reverse()){
+  const b=r.bridge;
+  const tr=row("reports",[action(r.year,()=>{$("year").value=r.year;show()}),r.start,
+    ...[r.design,r.submitted_t,r.balance_t,r.cohorts.find(c=>c[0]===r.year)?.[1],b.revision_t,r.area].map(v=>num(v,2))]);
+  if(r===active)tr.className="chosen";
+ }
+ put("receipt",["Study "+db.pin,"National "+db.national_pin,"EPA WARC "+db.ghgrp_warc_sha256,"Known from "+db.known_from,
+  "FrankenSim "+db.solver,...db.traces.map(t=>t.tau+" yr · scene SHA-256 "+t.scene_sha256+" · residual "+t.energy_residual_j+" J"),
+  "LMOP workbook "+db.sources.lmop.sha256,"Filing "+cite(f.ref),...f.covers.map(c=>"Cover "+cite(c[2])),"Undated empty rows "+f.undated.length,
+  "Inspect the selected placement year above for its disposal citations. Keep source material local."].join("\n"));
+ bridge();listing();
+}
+function choose(y){
+ key=$("site").value;
+ const reports=db.records[key].reports;
+ $("year").replaceChildren(...reports.map(f=>new Option(f.year,f.year)));
+ $("year").value=y??reports.at(-1).year;
+ show();
+}
+const sites=Object.entries(db.records).sort((a,b)=>a[1].name.localeCompare(b[1].name));
+function filter(target,y){
+ const q=$("q").value.toLowerCase().trim(),st=$("state").value;
+ const list=sites.filter(([id,r])=>(!st||r.state===st)&&(!q||id.includes(q)||r.reports.some(f=>f.name?.toLowerCase().includes(q))));
+ $("site").replaceChildren(...list.map(([id,r])=>new Option(r.state+" · "+r.name+" · "+id,id)));
+ const valid=list.length&&(!target||list.some(([k])=>k===target));
+ put("count","("+num(list.length)+")");$("selection").hidden=!valid;$("empty").hidden=!!valid;
+ $("year").replaceChildren();
+ if(valid){if(target)$("site").value=target;choose(y)}
+ else{
+  $("site").selectedIndex=-1;
+  for(const id of ["national","relief","methane","weather"])$(id).hidden=true;
+ }
+}
+function go(id,y){$("q").value="";$("state").value="";filter(id,y)}
+function route(){
+ let id;
+ try{id=decodeURIComponent(location.hash.slice(1))}catch{id="invalid"}
+ go(id||"hh:1000090");
+}
+function monument(){
+ const cm=$("reading").value?$("reading").value.split(",").map(Number):[];
+ $("worlds").replaceChildren();
+ const predict=(waste,cover,loss)=>({cover:waste*cover/100,loss:waste*loss/100,
+    net:waste*(100+cover-loss)/100,drop:waste*loss/2000});
+ let choices=["A","B"];
+ for(const [i,v] of [8000,12000,10000,9000,11000].entries()){
+  const a=predict(v,10,4),b=predict(v,14,8),obs=cm[i-3];
+  if(obs!==undefined)choices=choices.filter(k=>Math.abs(obs-(k==="A"?a:b).drop)<=2);
+  const pair=k=>num(a[k])+" / "+num(b[k]);
+  row("worlds",[(i<3?"Survey ":"Test ")+(i+1),num(v),pair("cover"),pair("loss"),pair("net"),pair("drop"),obs??"—"]);
+ }
+ put("identified",choices.length===2?"Both cases fit every survey. Rank 1 of 2. Cover and settlement remain unresolved.":
+   choices.length?"Only case "+choices[0]+" fits both drops among these two candidates. Rank 2 of 2 in this example.":
+   "Neither case fits both drops. Recheck the model and measurements.");
+}
+put("scope",num(sites.length)+" municipal records · "+num(db.stats.filings)+" filings · 2010–2023");
+if(location.pathname.endsWith("/current/airspace.html"))put("edition","CURRENT");
+for(const st of [...new Set(sites.map(([,r])=>r.state))].sort())$("state").add(new Option(st,st));
+$("state").onchange=$("q").oninput=()=>filter();
+$("site").onchange=()=>{$("empty").hidden=true;$("selection").hidden=false;choose()};
+$("year").onchange=show;$("placement").onchange=inspectYear;
+$("reset").onclick=()=>go("hh:1000090");
+for(const id of ["density","strain","cover","tau","split","trueScale"])$(id).oninput=simulate;
+$("reading").onchange=monument;monument();
+const stats=db.stats;
+put("summary",num(stats.supported)+" contiguous submissions · "+num(stats.negative)+" negative balances · "+
+ num(stats.pairs)+" comparable pairs · "+num(stats.revised)+" pairs revising prior years · "+num(stats.crossed)+" crossed zero. MAE means mean absolute error.");
+const {stock,intake}=stats.listings;
+put("pattern","Across unique program links, "+stock.rounded+" of "+stock.tested+" positive HH stock comparisons and "+
+ intake.rounded+" of "+intake.tested+" positive intake comparisons reproduce the listing within half a short ton using HH × 1.1025. "+
+ "This pattern was found after inspecting the data. It warns of possible reuse. It does not change the conversion above.");
+for(const [year,b] of Object.entries(stats.by_year))row("scores",[year,num(b.pairs),num(b.carry_mae_t,1),num(b.unchanged_mae_t,1),
+ num(b.carry_median_t,1),num(b.unchanged_median_t,1),num(b.carry_wins)]);
+const ranked=sites.flatMap(([id,r])=>r.reports.filter(f=>f.bridge.revised_years).map(f=>[id,f]));
+ranked.sort((a,b)=>Math.abs(b[1].bridge.revision_t)-Math.abs(a[1].bridge.revision_t));
+for(const [id,f] of ranked.slice(0,20))row("rank",[action(id,()=>{go(id,f.year);$("name").scrollIntoView()}),f.year,f.bridge.revised_years,num(f.bridge.revision_t,2)]);
+$("main").hidden=false;$("fatal").hidden=true;
+window.addEventListener("hashchange",route);route();
+</script></html>
