@@ -106,6 +106,77 @@ def verify_mass(points, loads, records, mass):
           mass["within_one_percent"] == within and F(mass["median_gap"]) == mid(deltas), "schedule totals")
 
 
+def check_followup(reports, records):
+    """Start at the source rows. Take the union of pairs reached in either direction."""
+    values, conflicts = {}, set()
+    for r in records.values():
+        if r["kind"] != "capacity" or not r["key"] or r["year_check"] == "conflict":
+            continue
+        loc = (r["year"], r["key"])
+        if r["check"] == "conflict":
+            conflicts.add(loc)
+        else:
+            values[loc] = number(r["values"]["years"])
+    short = {loc for loc, v in values.items() if v is not None and v <= 5}
+
+    def label(loc):
+        if loc in conflicts:
+            return "conflict"
+        if loc not in values:
+            return "absent"
+        if values[loc] is None:
+            return "missing"
+        return "short" if loc in short else "long"
+
+    total = 0
+    check(set(reports) == set(map(str, range(1, 13))), "follow-up distances")
+    for distance, result in reports.items():
+        d = int(distance)
+        starts = {(y, k) for y, k in short if y+d <= 2025}
+        ends = {(y-d, k) for y, k in short if y-d >= 2013}
+        repeated = len(starts & ends)
+        cases = {(r["start"], r["key"]): r for r in result["items"]}
+        check(cases.keys() == starts | ends and len(cases) == len(result["items"]), "follow-up union")
+        check((result["starts"], result["ends"], result["start_keys"], result["end_keys"]) ==
+              (len(starts), len(ends), len({k for _, k in starts}), len({k for _, k in ends})), "key counts")
+        check(result["at_end"] == Counter(label((y+d, k)) for y, k in starts)
+              and result["at_start"] == Counter(label(loc) for loc in ends), "two directions")
+        left, right, gaps = [], [], Counter()
+        ties = 0
+        for (y, k), item in cases.items():
+            z = y+d
+            check(item["before"] == label((y, k)) and item["after"] == label((z, k)) and item["end"] == z,
+                  "follow-up row association")
+            old, new = values.get((y, k)), values.get((z, k))
+            if (y, k) not in starts or new is not None:
+                check("gap" not in item and "return_year" not in item, "spurious recovery")
+                if (y, k) in starts:
+                    left.append(abs(max(old-d, 0)-new))
+                    right.append(abs(old-new))
+                continue
+            ties += old == 0
+            seen = sorted(t for (t, key), v in values.items() if key == k and z < t <= z+2 and v is not None)
+            gap = "censored" if z >= 2024 else "returned" if seen else "unresolved"
+            check(item["gap"] == gap and item.get("return_year") == (seen[0] if gap == "returned" else None),
+                  "two equal opportunities")
+            gaps[gap] += 1
+        n = sum(gaps.values())
+        delta = sum((a < b)-(a > b) for a, b in zip(left, right, strict=True))
+        check(gaps == result["gaps"] and n == result["unknown"] and ties == result["fixed_ties"]
+              and result["repeated_bounds"] == [repeated, repeated+n] and result["margin"] == delta
+              and result["margin_bounds"] == [delta-n+ties, delta+n-ties], "bounds on counts")
+        for errors, field in [(left, "countdown_bounds"), (right, "unchanged_bounds")]:
+            # A sentinel strictly above every known error. A median that moves with it has no finite upper bound.
+            high = max(errors, default=0)+1
+            best = mid(errors+[F(0)]*n)
+            worst = mid(errors+[high]*n)
+            if worst != mid(errors+[high+1]*n):
+                worst = None
+            check(list(map(number, result[field])) == [best, worst], "median error bounds")
+        total += len(cases)
+    return dict(year_gaps=len(reports), rows=total)
+
+
 def check_history(db):
     comparison = db["comparisons"]
     series = comparison["series"]

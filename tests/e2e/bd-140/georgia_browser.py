@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/decision_checks"))
 import atlas_release as atlas
-from georgia import load, payload, require, src
+from georgia import load, payload, require, src, trends
 
 
 def ready(page):
@@ -204,6 +204,91 @@ def all_windows(page, data):
     return count, points
 
 
+def watchlist(page, data, full):
+    """Check each direction, including keys outside the initial list and the two-file return rule."""
+    review = data["comparisons"]
+    series = review["series"]
+    page.select_option("#cohort", "continuous")
+    page.click("#shortReports > summary")
+    total = 0
+    for t in (range(12, 0, -1) if full else [12, 5, 1]):
+        page.select_option("#elapsed", str(t))
+        report = trends.followup(review, t)
+        items = report["items"]
+        groups = {"all": items}
+        for flag in ("returned", "unresolved", "censored"):
+            groups[flag] = [r for r in items if r.get("gap") == flag]
+        for side, other, counts in [("before", "after", "at_start"), ("after", "before", "at_end")]:
+            for state in report[counts]:
+                groups[side+"-"+state] = [r for r in items if r[side] == state and r[other] == "short"]
+        counts = page.locator("#shortReports button[data-group]").evaluate_all(
+            "bs=>bs.map(b=>[b.dataset.group,Number(b.dataset.count),b.disabled])")
+        require(sorted(counts) == sorted([[k, len(v), not v] for k, v in groups.items()]), "watchlist filters")
+        for bar, side, denom in [("shortForward", "at_end", "starts"), ("shortReverse", "at_start", "ends")]:
+            drawn = page.locator("#"+bar+" .shortBar").evaluate("""plot=>[plot.getBoundingClientRect().width,
+                [...plot.children].map(b=>[+b.dataset.count,b.getBoundingClientRect().width])]""")
+            total_width, marks = drawn
+            sizes = [report[side][k] for k in ("short", "long", "absent", "conflict", "missing") if k in report[side]]
+            require(total_width > 0 and [n for n, width in marks] == sizes and
+                    all(abs(width-total_width*n/report[denom]) < .1 for n, width in marks),
+                    "disagreement between watchlist counts and plotted share")
+        require(page.locator("#shortReports").evaluate("e=>e.scrollWidth<=e.clientWidth"), "clipped watchlist")
+        require(page.input_value("#unknownCount") == "0"
+                and int(page.get_attribute("#unknownCount", "max")) == report["unknown"], "stale sensitivity")
+        page.locator("#unknownCount").press("End")
+        require(str(report["repeated_bounds"][1])+" of "+str(report["starts"])+" would repeat"
+                in page.inner_text("#scenario"), "missing extremes")
+        page.locator("#unknownCount").press("Home")
+        require(str(report["repeated_bounds"][0])+" of "+str(report["starts"])+" would repeat"
+                in page.inner_text("#scenario"), "repeated count changed")
+        page.click("#shortReports details > summary")
+        expected = report["margin_bounds"]
+
+        def signed(v):
+            return ("+" if v > 0 else "")+str(v)
+
+        require(signed(expected[0])+" to "+signed(expected[1]) in page.inner_text("#margin")
+                and page.inner_text("#errorLimits").count("no finite upper bound") ==
+                sum(report[k][1] is None for k in ["countdown_bounds", "unchanged_bounds"]), "error bounds")
+        fits(page)
+        page.click("#shortReports details > summary")
+        for key, cases in groups.items():
+            if not cases or not full and key != "all":
+                continue
+            page.click(f'#shortReports button[data-group="{key}"]')
+            actual = page.locator("#shortRows tbody tr").evaluate_all("""rs=>rs.map(r=>[
+                +r.dataset.start,+r.dataset.end,r.dataset.key,
+                [...r.querySelectorAll('button[data-key]')].map(b=>b.dataset.key),
+                !!r.querySelector('button:not([data-key])')])""")
+            wanted = []
+            for item in cases:
+                permit = item["key"]
+                years = [item[k] for k in ("start", "end", "return_year") if k in item]
+                ids = [code for y in years for code in series[str(y)].get(permit, {}).get("rows", [])]
+                wanted.append([*years[:2], permit, ids, item["before"] != "absent"])
+            require(actual == wanted, f"wrong short-report references {t} {key}")
+        total += len(items)
+    require("90 of 99" in page.inner_text("#shortSummary") and "61 of 151" in page.inner_text("#shortSummary")
+            and "60.0% to 94.0%" in page.inner_text("#uncertain"), "starting and ending counts mixed")
+    page.click('#shortReports button[data-group="returned"]')
+    example = page.locator('#shortRows tr:has(button[data-key="c:2018:98"])')
+    require(example.count() == 1 and "36.39 yr" in example.inner_text(), "return value or choice")
+    example.locator('button[data-key="c:2021:76"]').click()
+    require(page.inner_text("#ref").endswith("c:2021:76"), "wrong return row")
+    example.locator('button:not([data-key])').click()
+    require(page.input_value("#anchor") == "2018" and page.input_value("#cohort") == "near"
+            and page.input_value("#permit") == data["records"]["c:2018:98"]["key"]
+            and "No qualifying entry" in page.inner_text("#endpoints"), "future value filled a missing estimate")
+    page.click('#shortReports button[data-group="before-absent"]')
+    require(page.locator("#shortRows tbody tr").count() == 33 and
+            page.locator("#shortRows tbody button:not([data-key])").count() == 0, "new key acquired an earlier row")
+    page.click('#shortReports button[data-group="all"]')
+    page.click("#backCounts")
+    require(page.locator("#shortReports > summary").evaluate("n=>n===document.activeElement"), "count focus lost")
+    page.click("#shortReports > summary")
+    return total
+
+
 def interval_checks(page, data, pin):
     page.click("#example")
     k = data["records"]["c:2023:70"]["key"]
@@ -353,6 +438,9 @@ def run(args):
                     page.click("#review .primary")
                     require("withheld" in page.inner_text("#reason"), "narrow dispute drilldown")
                 positions = position_checks(page, data)
+                checked = watchlist(page, data, width == widths[0])
+                if width == widths[0]:
+                    short_rows = checked
                 interval_checks(page, data, view["pin"])
                 cards(page, data, view["pin"])
                 snapshot = (args.root.absolute() / "releases" / args.expect / "georgia.html").as_uri()
@@ -370,6 +458,7 @@ def run(args):
     require(not errors and receipt == atlas.verify(args.root, args.expect), "browser error, external request or release drift")
     return dict(release=args.expect, pin=view["pin"], widths=widths, county_checks=bins, amount_lines=lines,
                 position_choices_per_width=positions, interval_cohorts=windows, interval_points=marks,
+                watchlist_rows=short_rows,
                 years=len(data["summary"]["tonnage"]["years"]), external_requests=0, page_errors=0, export_authorized=False)
 
 

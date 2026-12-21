@@ -297,7 +297,7 @@ def package(inputs, cut, renderer=None):
                        archive, receipt, cut)
         views["georgia"] = studies.georgia_view(ga, pin)
         files["georgia.json"] = canonical(ga)
-        files["georgia.html"] = studies.render("georgia", dict(ga, pin=pin))
+        files["georgia.html"] = studies.render("georgia", georgia.display(ga, pin))
     if "storm" in inputs:
         path, pin, *sources = inputs["storm"]
         water = storm.load(path, pin, cut)
@@ -387,7 +387,7 @@ def verify_software(m, folder):
         ga = georgia.load(folder / "georgia.json", view["pin"], view["known_from"])
         require(compare_digest(ga["national_pin"], m["views"]["national"]["pin"])
                 and view == studies.georgia_view(ga, view["pin"])
-                and compare_digest(digest(studies.render("georgia", dict(ga, pin=view["pin"]))),
+                and compare_digest(digest(studies.render("georgia", georgia.display(ga, view["pin"]))),
                                    m["files"]["georgia.html"]),
                 "Georgia page does not match the published study")
     water = None
@@ -437,6 +437,40 @@ def verify(root, expected=None):
     require(current(root) == release, "edition changed during verification")
     entry = root / "current/index.html"
     return dict(release=release, views=m["views"], entry=str(entry), edition=edition_label(entry), export_authorized=False)
+
+
+def bookmark(workspace, receipt):
+    """Return only the installed URL for this checkout, never a staging path or a digest directory."""
+    root = workspace.resolve() / "data/atlas"
+    remedy = "Use the separately saved CURRENT receipt from publishing this checkout."
+    if not receipt.exists():
+        raise payload.Refusal(253, 5, "missing atlas promotion receipt", remedy)
+    if receipt.is_symlink() or not receipt.is_file() or receipt.resolve().is_relative_to(root.resolve() / "releases"):
+        raise payload.Refusal(531, 8, "expected a separate atlas receipt file", remedy)
+    limit = 64 << 10
+    with receipt.open("rb") as stream:
+        raw = stream.read(limit+1)
+    if len(raw) > limit:
+        raise payload.Refusal(531, 8, "oversized atlas receipt", remedy)
+    try:
+        saved = assets.src.debris.decode_json(raw, "atlas receipt")
+    except ValueError as exc:
+        raise payload.Refusal(531, 8, "malformed or ambiguous atlas receipt", remedy) from exc
+    if (not isinstance(saved, dict) or not isinstance(saved.get("release"), str)
+            or not re.fullmatch(HEX, saved["release"])):
+        raise payload.Refusal(531, 8, "missing or invalid release digest", remedy)
+    selected = verify(root, saved["release"])
+    entry = Path(selected["entry"])
+    # Preserve the current link in the bookmark. Resolving it would pin the browser to a snapshot.
+    recorded = Path(saved["entry"]) if isinstance(saved.get("entry"), str) else None
+    relative = Path("data/atlas/current/index.html")
+    same_project = (recorded and recorded.is_absolute() and recorded.parts[-4:] == relative.parts
+                    and recorded.parents[3].resolve() == workspace.resolve())
+    if ((recorded != relative and not same_project)
+            or canonical(dict(saved, entry=str(entry))) != canonical(selected)):
+        raise payload.Refusal(531, 8, "receipt does not describe this installation", remedy)
+    return dict(entry=str(relative), url=entry.as_uri(), release=selected["release"],
+                edition=selected["edition"], views=sorted(selected["views"]), export_authorized=False)
 
 
 def editions(root, expected=None):
@@ -539,6 +573,8 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     build = sub.add_parser("publish")
     check = sub.add_parser("verify")
+    locate = sub.add_parser("bookmark", help="verify this checkout against its saved receipt and return one local URL")
+    locate.add_argument("--receipt", type=Path, required=True, help="separately saved installation receipt")
     inventory = sub.add_parser("editions", help="verify the selected edition and check all retained snapshots")
     recover = sub.add_parser("recover-renderer", help="restore the pinned renderer from an intact snapshot")
     recover.add_argument("--expect", required=True, help="SHA-256 from the saved promotion receipt")
@@ -587,6 +623,8 @@ def main():
     check.add_argument("--expect", help="trusted release SHA-256 from the promotion receipt")
     inventory.add_argument("--expect", required=True, help="trusted release SHA-256 from the promotion receipt")
     opts = parser.parse_args()
+    if opts.action == "bookmark":
+        return bookmark(Path(__file__).resolve().parents[2], opts.receipt)
     if opts.action == "verify":
         return verify(opts.root, opts.expect)
     if opts.action == "editions":

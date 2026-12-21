@@ -28,9 +28,11 @@ function georgiaHistory(data,openRow) {
   const elapsed=()=>Number(el("elapsed").value);
   const pooled=t=>horizons[t][cohort()];
   const within=(p,k)=>k==="all"||p[k];
+  const followup=georgiaFollowup(data,inspect,openRow);
   let span, choices=[], active=false;
   function loss() {
     const h=elapsed(), score=pooled(h), plot=el("loss");
+    followup(h);
     const top=Math.max(1,...lengths.flatMap(t=>[pooled(t).median_error,pooled(t).median_unchanged_error].map(Number)));
     const maximum=Math.ceil(top/2)*2;
     const x=t=>40+(t-0.5)*32;

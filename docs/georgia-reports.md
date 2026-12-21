@@ -262,6 +262,82 @@ and continuous filters all use later information and cannot serve as an
 advance selection rule. At twelve years only 23 of 49 comparable endpoints
 also have a comparable observation every intervening year.
 
+### What would a five-year watchlist miss?
+
+Set **Years between files** to **1 year** and expand **What would a five-year
+watchlist miss?**. A short estimate means five years or less, including zero.
+Each pair of files contributes one observation per qualifying permit key. The
+watchlist pools the starting files at the selected distance. Changing the
+starting file, scatterplot filter or case selection leaves this check alone.
+
+Suppose an analyst wants to follow every report that gives a landfill five
+years or less. Checking only the keys already on last year's list produces two
+very different numbers.
+
+* **90 of 99** usable pairs stayed short, or 90.9%. The earlier lists had 150
+  short estimates on 51 distinct keys. Nine later estimates went above five,
+  49 keys were absent and two had conflicting rows.
+* **90 of 151** short estimates in the later files were on the earlier lists,
+  or 59.6%. The 151 estimates cover 56 distinct keys. Of the 61 observations
+  missed, 27 previously reported more than five years, 33 had no earlier key
+  and one had conflicting rows. Use **No key** on the right to find the 33.
+  The later file can still be inspected when no earlier comparison is possible.
+
+Looking only at complete pairs discards new keys and hides gaps. For each
+interval the viewer takes the union of keys with a usable short estimate at
+either endpoint. A shared short estimate appears once in that table. Over all
+78 pairs it contains 1,648 comparisons. The same key can enter several pairs.
+
+| Years apart | Earlier short | Both short | Later above five | Unresolved later | Later short | Outside earlier list |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 150 | 90 | 9 | 51 | 151 | 61 |
+| 3 | 123 | 44 | 13 | 66 | 122 | 78 |
+| 5 | 101 | 25 | 10 | 66 | 97 | 72 |
+| 12 | 12 | 2 | 0 | 10 | 13 | 11 |
+
+#### Revisit a gap
+
+Choose **Usable again** at one year. In 2018, row 98 reports one year remaining.
+That key has no qualifying record in 2019 or 2020. Open 2021 row 76 to see
+36.39 years. Select **Compare** to inspect 2018 and 2019 alongside the full
+history. The 2022 report gives about 2.45 years. Neither a
+closure nor an expansion can be established from that sequence.
+
+Of the 51 unresolved outcomes, 42 have two further files available after
+the gap. Thirteen have a usable estimate on the same key in at least one
+of those two files. The table links the first such estimate. The other 29
+have none in those files. Nine gaps have fewer than two later files, so
+the comparison excludes all nine even if a value appeared after just one
+year. That rule gives every tested gap the same follow-up period. A return
+never fills an earlier gap or changes an earlier score.
+
+#### Bound the effect of missing reports
+
+Use **Assume this many gaps were short** to move just the hypothetical
+count. With one year between files, the proportion of initial estimates
+that would stay short spans 90/150 to 141/150, or 60% to 94%. The lower
+endpoint counts the 90 confirmed repeats. The upper endpoint adds every
+unresolved case. Conflicts stay unresolved even if some printed values
+would give the same classification. This exercise leaves the rows intact.
+It makes no assumption that missing outcomes resemble observed outcomes.
+
+Open **Could the better rule change?**. The countdown wins 38 comparisons
+and loses 45 in the observed subset, a margin of −7. Of 51 unknown outcomes,
+ten began at zero, where the rules agree whatever happens. Assigning the
+other 41 unknowns first to one rule and then to the other gives limits of
+−48 and +34. Thus the apparent advantage of keeping the earlier value could
+reverse. Neither endpoint is a prediction.
+
+For a single rule, the best possible median absolute error sets every
+unobserved error to zero. For the worst case, put every unknown above the
+largest known error. If either middle rank then falls among those unknowns,
+the data supply no finite upper bound. This happens at five years, where
+only 35 of 101 short starts have usable follow-up. At one year the ranges
+are 0–1 year for the countdown and 0–1.06 years for the unchanged estimate.
+They are calculated separately. The missing values that minimize one error
+can differ from those that minimize the other. These limits have no assigned
+probability and say nothing about an actual closure.
+
 ### Check volume and tons separately
 
 Only 2021–2024 name cubic yards in **both** net headings. That leaves 387
@@ -329,6 +405,8 @@ python3 -I -B "$ga_tool" search "${ga_args[@]}" --position statuses
 python3 -I -B "$ga_tool" inspect "${ga_args[@]}" --id r:541
 python3 -I -B "$ga_tool" compare "${ga_args[@]}" --from-year 2023 --to-year 2024 --cohort near
 python3 -I -B "$ga_tool" compare "${ga_args[@]}" --from-year 2013 --to-year 2025 --cohort continuous
+python3 -I -B "$ga_tool" followup "${ga_args[@]}" --years 1 | jq 'del(.items)'
+python3 -I -B "$ga_tool" followup "${ga_args[@]}" --years 5 | jq '{starts, ends, gaps, countdown_bounds}'
 ```
 
 The [reader](../tools/decision_checks/georgia_tables.py) uses xlrd for the ten
@@ -353,6 +431,16 @@ the requested cases. A missing starting key or reversed interval returns
 The current `fwaste-ga-reports-v2` reader checks the permit history, location
 sets and all comparison results when opening the file.
 
+`followup --years N` derives both directions from that same study. Use an
+integer from 1 to 12. `at_end` describes the later outcomes for short starts.
+`at_start` describes the earlier observations for short ends. An omitted
+category has count zero. Each `items` entry supplies both years, the key,
+both classifications and any two-file result. Inspect the key with `search
+--permit` to find the rows, including a key present only in the later file.
+A null upper error bound means no finite limit. If the entire range is null
+there are no short starts. A distance outside the series returns
+`FWASTE-REF-253`.
+
 An early cut, missing locator or blank permit filter returns `FWASTE-REF-253`.
 Use an explicit row ID for an entry with no permit. An optional
 `--max-age-days` compares the query cutoff with receipt time in 24-hour
@@ -373,11 +461,11 @@ export FWASTE_E2E_RUN_ID="georgia-$(uuidgen)"
 "${ga_py[@]}" tests/e2e/bd-140/georgia_cards.py "${ga_sources[@]}" "${ga_files[@]}" "${ga_args[@]}" \
   --output "$out/georgia-checked" | tee "$out/georgia-steps.jsonl"
 uv run --no-project --python 3.11 --with python-calamine==0.11.0 python -I -B \
-  tests/e2e/bd-140/georgia_sources.py "${ga_files[@]}" "${ga_args[@]}"
+  tests/e2e/bd-140/georgia_sources.py "${ga_files[@]}" "${ga_args[@]}" --guide docs/georgia-reports.md
 ```
 
 The [card replay](../tests/e2e/bd-140/georgia_cards.py) rebuilds to a separate
-path, compares the bytes and exercises 29 steps including 11 expected refusals.
+path, compares the bytes and exercises 33 steps including 12 expected refusals.
 One test changes a computed median and supplies a matching new digest. The
 reader still refuses the altered result. The transcript contains output digests
 in place of source rows. The
@@ -388,7 +476,12 @@ It compares Excel numbers at binary double precision and repeats the arithmetic
 from the projected decimals. It tests map containment with vertical rays. The
 separate [rational calculation](../tests/e2e/bd-140/georgia_intervals.py)
 checks 7,195 comparisons and 450 sets of scores, every schedule and the 387
-stock and rate decompositions. It uses the same source-checked rows. The
+stock and rate decompositions. It also rebuilds all 1,648 watchlist comparisons
+from source rows. To check for an unbounded median, it raises the unknown
+errors above every observed error twice and tests whether the median moves.
+It uses the same source-checked rows. The optional `--guide` check compares
+135 entries across the seven tables in this guide with the verified release.
+It reports a differing row without rewriting the document. The
 capture verifier and inputs are shared. This is a cross-check, with independent
 gate acceptance still outstanding.
 
@@ -406,10 +499,13 @@ FWASTE_E2E_RUN_ID="ga-browser-$(uuidgen)" python3 -I -B tests/e2e/harness.py ste
 ```
 
 The [browser replay](../tests/e2e/bd-140/georgia_browser.py) exercises 1,113
-county classifications, 2,194 amount links across 23 years and 2,143 location
-choices across five filters at each of four widths. At desktop width it checks
+county classifications and 2,194 amount links across 23 years at desktop
+width. It exercises 2,143 location choices across five filters at each of four
+widths. At desktop width it checks
 all 390 window and cohort combinations, including 14,716 plotted points with
-overlap between the filters. It also checks permit navigation, all four ratio
+overlap between the filters. The watchlist tests compare both directions and
+every listed row, including the year of return and the two extremes for
+missing estimates. It also checks permit navigation, all four ratio
 substitutions, precision, empty results, stale links and the snapshot warning.
 Go back to the [installation steps](us-waste-twin.md#stage-test-and-install)
 only after checking the entire candidate. The stable entry remains

@@ -288,6 +288,12 @@ def search(data, opts):
     return dict(total=len(matches), rows=matches[:opts.limit])
 
 
+def display(data, pin):
+    """Derive report screens from the same checked observations used by the CLI."""
+    review = data["comparisons"]
+    return dict(data, pin=pin, followup={t: trends.followup(review, int(t)) for t in review["horizons"]})
+
+
 def summary(data):
     s = data["summary"]
     return dict(receipt=data["receipt"], total=s["total"], coverage=s["coverage"], register=s["register"],
@@ -300,7 +306,7 @@ def summary(data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("build", "audit", "inspect", "search", "compare"):
+    for name in ("build", "audit", "inspect", "search", "compare", "followup"):
         command = sub.add_parser(name)
         command.add_argument("--as-of", required=True)
         if name in ("build", "audit"):
@@ -318,6 +324,8 @@ def main():
         if name == "inspect":
             command.add_argument("--id", required=True)
             command.add_argument("--point", action="store_true", help="request a single site quantity (refused)")
+        if name == "followup":
+            command.add_argument("--years", required=True, type=int, help="distance between files, in years")
         if name == "compare":
             command.add_argument("--from-year", type=int, required=True)
             command.add_argument("--to-year", type=int, required=True)
@@ -353,6 +361,8 @@ def main():
             replay(data, *inputs)
     if args.action == "inspect":
         result = card(data, args.id, args.point)
+    elif args.action == "followup":
+        result = trends.followup(data["comparisons"], args.years)
     elif args.action == "compare":
         result = trends.compare(data, args.from_year, args.to_year, args.permit, args.cohort, args.limit)
     elif args.action == "search":

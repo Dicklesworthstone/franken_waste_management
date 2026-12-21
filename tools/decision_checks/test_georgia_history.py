@@ -159,6 +159,62 @@ class PermitComparisons(unittest.TestCase):
             self.assertEqual((err.exception.code, err.exception.status), (253, 5))
         self.assertEqual(trends.compare(data, 2021, 2022, "07-l")["items"][0]["end"]["rows"], ["b"])
 
+    def test_short_screen_uses_both_populations_and_exact_threshold(self):
+        rows = dict(a=capacity(2021, 2, years="5"), b=capacity(2022, 2, years="5"),
+                    c=capacity(2021, 3, permit="C", years="5.0000000000000001"),
+                    d=capacity(2022, 3, permit="C", years="1"),
+                    e=capacity(2022, 4, permit="E", years="4"),
+                    f=capacity(2021, 4, permit="F", years="1"),
+                    g=capacity(2022, 5, permit="F", years="5.0000000000000001"),
+                    h=capacity(2021, 5, permit="H", years="30"), i=capacity(2022, 6, permit="H", years="28"))
+        result = trends.followup(build(rows), 1)
+        self.assertEqual(result["at_start"], {"long": 1, "short": 1, "absent": 1})
+        self.assertEqual(result["at_end"], {"long": 1, "short": 1})
+        self.assertEqual(result["repeated_bounds"], [1, 1])
+        self.assertEqual(result["margin_bounds"], [-2, -2])
+        self.assertEqual((result["start_keys"], result["end_keys"], len(result["items"])), (2, 3, 4))
+        self.assertEqual(result["gaps"], {})
+        with self.assertRaises(payload.Refusal):
+            trends.followup(build(rows), 2)
+
+    def test_recovery_requires_two_complete_follow_up_years(self):
+        rows = dict(a=capacity(2019, 2), b=capacity(2020, 2, permit="B", years="6"),
+                    c=capacity(2021, 2, years="5"), d=capacity(2022, 2, permit="D", years="6"),
+                    e=capacity(2023, 2, years="6"))
+        h = build(rows)
+        gap = trends.followup(h, 1)
+        self.assertEqual(gap["gaps"], {"returned": 1, "censored": 1})
+        self.assertEqual((gap["starts"], gap["start_keys"]), (2, 1))
+        self.assertEqual(gap["items"][0]["return_year"], 2021)
+        self.assertNotIn("return_year", gap["items"][-1])
+        self.assertEqual(gap["at_end"], {"absent": 2})
+        self.assertEqual(gap["repeated_bounds"], [0, 2])
+        self.assertEqual(gap["margin_bounds"], [-2, 2])
+        self.assertEqual(gap["countdown_bounds"], ["0", None])
+        rows["c"]["values"]["years"] = None
+        self.assertEqual(trends.followup(build(rows), 1)["gaps"], {"unresolved": 1})
+
+    def test_gaps_do_not_get_imputed_or_break_mandatory_ties(self):
+        rows = dict(a=capacity(2021, 2, years="0"), b=capacity(2022, 2, years="2"),
+                    c=capacity(2022, 3, years="2", daily="13"), d=capacity(2021, 3, permit="X", years="2"),
+                    e=capacity(2022, 4, permit="X", years=None))
+        result = trends.followup(build(rows), 1)
+        self.assertEqual(result["at_end"], {"conflict": 1, "missing": 1})
+        self.assertEqual(result["fixed_ties"], 1)
+        self.assertEqual((result["margin"], result["margin_bounds"]), (0, [-1, 1]))
+        self.assertEqual((result["unknown"], result["ends"]), (2, 0))
+        rows = dict(a=capacity(2021, 2, years="8"), b=capacity(2022, 2, years="0"))
+        result = trends.followup(build(rows), 1)
+        self.assertEqual((result["starts"], result["ends"]), (0, 1))
+        self.assertIsNone(result["unchanged_bounds"])
+
+    def test_median_extrema_for_even_and_odd_denominators(self):
+        samples = list(map(D, ("-2", "5", "4")))
+        for missing, expected in enumerate([["4", "4"], ["3", "4.5"], ["2", "5"], ["1", None], ["0", None]]):
+            self.assertEqual(trends.median_bounds(samples, missing), expected)
+        self.assertEqual(trends.median_bounds([D(0)], 1), ["0", None])
+        self.assertIsNone(trends.median_bounds([], 0))
+
 
 if __name__ == "__main__":
     unittest.main()

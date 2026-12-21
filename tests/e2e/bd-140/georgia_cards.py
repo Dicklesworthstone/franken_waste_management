@@ -130,6 +130,19 @@ def replay(opts):
     check("backwards", "compare", "--from-year", 2025, "--to-year", 2017, expected=5, refusal=253)
     check("absent-start", "compare", "--from-year", 2020, "--to-year", 2021,
           "--permit", " ", expected=5, refusal=253)
+    soon = check("short-follow-up", "followup", "--years", 1)
+    require(soon["at_end"] == {"short": 90, "long": 9, "absent": 49, "conflict": 2}
+            and soon["at_start"] == {"short": 90, "long": 27, "absent": 33, "conflict": 1}
+            and soon["gaps"] == {"returned": 13, "unresolved": 29, "censored": 9}
+            and soon["margin_bounds"] == [-48, 34] and len(soon["items"]) == 211,
+            "short estimates or two-file opportunities lost")
+    five = check("missing-majority", "followup", "--years", 5)
+    require(five["repeated_bounds"] == [25, 91] and five["countdown_bounds"] == ["0", None]
+            and five["unchanged_bounds"] == ["0", None], "invented upper error limit")
+    final = check("last-file", "followup", "--years", 12)
+    require(final["gaps"] == {"censored": 10} and final["starts"] == 12 and final["ends"] == 13,
+            "last file classified as no recovery")
+    check("bad-interval", "followup", "--years", 13, expected=5, refusal=253)
     altered = opts.output / "wrong-score.json"
     original["comparisons"]["horizons"]["1"]["all"]["median_error"] = "0"
     raw = ga.canonical(original)

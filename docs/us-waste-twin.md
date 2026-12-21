@@ -29,7 +29,9 @@ national sources](georgia-reports.md#county-coverage). Check the 2019 tonnage sh
 and follow the evidence across the state's 37 workbooks. In [**Test earlier
 estimates**](georgia-reports.md#how-well-did-earlier-estimates-hold-up), compare
 years remaining with later reports. Test the effect of keeping stock or annual
-volume constant and inspect all the reports on a shared permit key. **US terrain** opens
+volume constant and inspect all the reports on a shared permit key. Open the
+[five-year watchlist](georgia-reports.md#what-would-a-five-year-watchlist-miss)
+to find the 61 later short reports an earlier list would have missed. **US terrain** opens
 [national elevation profiles and storm routing](national-terrain.md) for the areas around
 reported landfill coordinates. Open **3D terrain** from the landing
 page or from a disposal polygon on a state record. The [terrain and water guide](landfill-physics.md)
@@ -72,11 +74,86 @@ cannot establish that a historical registry entry is current.
 | How much methane does the waste generate? | 18,670 EPA filings. Replay 838 municipal models, change collection assumptions at 744 records and check the 2020 assumptions against three later filings at 86 closed landfills. | Generation, metered recovery and emissions have different meanings. Later filings provide a check on reported models. They cannot validate physical gas production. |
 | What did EMIT see nearby? | 7,031 landfill records have a satellite scene footprint. At 1 km, 99 plume complexes are near 200 records. Compare the image, overpass timing, cloud fields, solar angles and alternative coordinates. | Multiple records lie near 90 of those complexes. A footprint cannot establish visibility, a source, a flux or an annual total. |
 
+## How the twelve views fit together
+
+A release is a set of compatible observations. Each arrow below identifies
+an input checked during assembly. The reader can compare two records without
+deciding whether they represent the same physical site. A state study
+can use a federal map to locate gaps without adding its rows to that map.
+
+```mermaid
+flowchart LR
+    base[Shared base inventory] --> ma[Massachusetts]
+    base --> us[United States]
+    ma --> terrain[3D terrain]
+    ma --> rain[Precipitation]
+    us --> rain
+    terrain --> rain
+    terrain --> relief[US terrain]
+    us --> relief
+    us ---> epa[EPA facilities]
+    us --> ga[Georgia]
+    epa --> ga
+    epa --> storm[Storm operations]
+    rain --> storm
+    relief --> storm
+    us --> gas[Landfill gas]
+    gas --> plumes[Methane from orbit]
+    us --> plumes
+    relief -.-> plumes
+    us --> space[Airspace history]
+    space --> lidar[Surface change]
+    us --> lidar
+```
+
+The dashed link lets a reader inspect the terrain near an overpass in a full
+edition. The gas comparison still requires its own EPA source. The terrain
+study supplies solver traces to the US terrain view, while the airspace
+study supplies settlement scenarios to the repeat lidar comparison. Neither
+connection transfers a Massachusetts boundary or an assumed material
+property to another facility as a measured fact.
+
+| To follow a result | Start here | What to check |
+|---|---|---|
+| Observation time and source bytes | [Capture tools](../tools/week1_capture/) and [inventory reader](../tools/decision_checks/us_assets.py) | Use the saved digest and capture time. The annual label selects a reporting period. It cannot move knowledge into the past. |
+| Report or coordinate behind a marker | [EPA links](../tools/decision_checks/facilities.py), [Georgia tables](../tools/decision_checks/georgia_tables.py) and [comparisons](../tools/decision_checks/georgia_history.py) | Keep each identifier, point, source row and reporting year. The same text can cover multiple entries. |
+| Model result | [Storm inputs](../tools/decision_checks/storm.py), [daily calculation](../tools/decision_checks/storm_case.py) and [hourly drainage](../tools/decision_checks/storm_drainage.py) | Follow the measured terrain and gauge inputs separately from assumed geometry, material parameters and service. Reproduce the external solver comparison before interpreting a change. |
+| Exact page | [Publisher](../tools/decision_checks/atlas_release.py) and [page assembly](../tools/decision_checks/atlas_studies.py) | A study pin identifies its JSON. The release digest also covers rendered files through the manifest. A revised display can therefore have the same study pin and a new release digest. |
+| A saved result that no longer opens | [Edition checks](../tests/e2e/bd-140/atlas_editions.py) and [Georgia browser checks](../tests/e2e/bd-140/georgia_browser.py) | Start with the receipt for the intended edition. Keep the original comparison link intact. Use the historical release by digest if its inputs have changed. |
+
+The Python readers build private, self-contained pages. Chrome can open
+them from disk with the network disabled. The separate Rust
+[ingest workspace](../ingest/Cargo.toml) manages capture imports and the
+native mirror. Replaying a page does not establish a native import or a
+verified decision. The [main Rust workspace](../Cargo.toml) owns the CLI,
+typed calculations, ledger, runtime, sealing and verification. The
+[public website](../README.md#build-the-website) has a separate build.
+Do not copy local study payloads or receipts into that build.
+
 ## Read a current edition
 
-Run the examples in Bash from the repository root. The unqualified verification checks internal
-consistency. To check a specific edition, also pass `--expect` with a trusted SHA-256 from the
-publication receipt stored separately. The header on each map displays its own index digest prefix.
+Run the examples in Bash from the repository root. Set `promotion` to the separate
+receipt saved when installing the atlas. To get a single verified local address,
+run the following command and open its `url` in the browser. The command
+does not launch a browser or change any file.
+
+```bash
+python3 -I -B tools/decision_checks/atlas_release.py bookmark \
+  --receipt "${promotion:?Set promotion to the saved installation receipt}"
+```
+
+`bookmark` checks the installed files, software, release digest, view metadata,
+path and edition against the saved receipt. It preserves `current` in the URL.
+It refuses a candidate receipt even when the bytes are identical. A missing
+receipt returns `FWASTE-REF-253`. A different selected digest returns
+`FWASTE-REF-530`. A malformed receipt, wrong entry or conflicting view
+metadata returns `FWASTE-REF-531`. Use a regular file kept outside the
+release directories. A trusted receipt is essential. The command cannot
+authenticate a receipt created from a suspect installation.
+
+For the full study metadata, `verify` alone checks internal consistency.
+To check a specific edition also pass `--expect` with the trusted SHA-256.
+The header on each map displays its own index digest prefix.
 
 ```bash
 set -euo pipefail
@@ -420,11 +497,12 @@ When every candidate check passes, reuse exactly the same inputs and guards.
   | tee "$out/edition.receipt"
 python3 -I -B "$publisher" verify --expect "$release"
 promotion="$out/edition.receipt"
+python3 -I -B "$publisher" bookmark --receipt "$promotion"
 python3 -I -B "$publisher" editions --expect "$(jq -er .release "$promotion")"
 FWASTE_E2E_RUN_ID="installed-$(uuidgen)" python3 -I -B tests/e2e/harness.py step \
   --gate GATE-DATA-02 --bead BD-140 --step installed-labels --timeout 600 -- \
   uv run --no-project --python 3.11 --with playwright python -I -B \
-  "$edition_check" --expect "$release" --role CURRENT
+  "$edition_check" --expect "$release" --role CURRENT --history
 ```
 
 The [publisher](../tools/decision_checks/atlas_release.py) writes only local files. It checks
@@ -449,6 +527,14 @@ A template change requires republishing even when both inventories are unchanged
 For the EPA, Georgia and storm views the template digest includes the script and style sources.
 The storm view also pins the control ranges, model assumptions, Python implementation
 and both years of paired results. A link to a saved comparison checks that last digest.
+
+Use the additional `--history` option on the edition browser check to open
+every retained release by digest. The test checks the landing page, all the
+study links, the snapshot labels and the return paths. The earliest editions
+identify themselves with **SNAPSHOT** alone. They predate the additional
+archive warning. A directory of source captures or retired preview files is
+outside this release list. Any `current` value in a historical preview log
+refers to the date of that log.
 
 Save the promotion receipt outside the release directory. Verification detects damaged files
 and template drift. A stored external pin also guards against a pointer to another intact

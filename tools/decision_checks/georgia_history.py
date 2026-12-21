@@ -211,3 +211,90 @@ def compare(data, start, end, permit=None, cohort="all", limit=12):
     return dict(start_year=start, end_year=end, cohort=cohort, cohort_score=window["scores"][cohort],
                 all_starts=len(window["cases"]), additions=len(window["added"]), total=len(items),
                 items=items[:limit], basis="retrospective report comparison by permit text only")
+
+
+def report_state(obs):
+    if not obs:
+        return "absent"
+    if obs["check"] == "conflict":
+        return "conflict"
+    if "years" not in obs:
+        return "missing"
+    return "short" if D(obs["years"]) <= 5 else "long"
+
+
+def median_bounds(errors, unknown):
+    """Marginal best and worst median absolute error. A missing upper bound is unbounded."""
+    ordered = sorted(v.copy_abs() for v in errors)
+    n = len(errors)+unknown
+    if not n:
+        return None
+    with localcontext() as ctx:
+        ctx.prec = 96
+        lower = middle([D(0)]*unknown + ordered)
+        upper = None
+        if n//2 < len(ordered):
+            upper = text((ordered[(n-1)//2]+ordered[n//2])/2)
+        return [lower, upper]
+
+
+def followup(review, years):
+    """Check short estimates in both directions, keeping the original scoring population fixed."""
+    if str(years) not in review["horizons"]:
+        raise payload.Refusal(253, 5, "unknown Georgia follow-up interval",
+                              "Use a positive number of years covered by the capacity files.")
+    series = {int(y): observations for y, observations in review["series"].items()}
+    earlier, later, gaps = Counter(), Counter(), Counter()
+    items, countdown, unchanged = [], [], []
+    fixed_ties = 0
+    start_keys, end_keys = set(), set()
+    for start in sorted(series):
+        end = start+years
+        if end not in series:
+            continue
+        first, last = series[start], series[end]
+        window = review["spans"][f"{start}-{end}"]
+        for key in sorted(first.keys() | last.keys()):
+            a, b = report_state(first.get(key)), report_state(last.get(key))
+            if "short" not in (a, b):
+                continue
+            item = dict(start=start, end=end, key=key, before=a, after=b)
+            items.append(item)
+            if b == "short":
+                later[a] += 1
+                end_keys.add(key)
+            if a != "short":
+                continue
+            earlier[b] += 1
+            start_keys.add(key)
+            pair = window["cases"][key]
+            if b in ("short", "long"):
+                countdown.append(D(pair["error"]))
+                unchanged.append(D(pair["change"]))
+                continue
+            # Unknown end reports never acquire a value from a later recovery.
+            # Compare only gaps with two more files, even if the first one already has a report.
+            if D(first[key]["years"]) == 0:
+                fixed_ties += 1
+            if end+2 not in series:
+                item["gap"] = "censored"
+            else:
+                found = next((y for y in (end+1, end+2) if "years" in series[y].get(key, {})), None)
+                item["gap"] = "returned" if found else "unresolved"
+                if found:
+                    item["return_year"] = found
+            gaps[item["gap"]] += 1
+    score = review["horizons"][str(years)]["near"]
+    starts, ends, unknown = sum(earlier.values()), sum(later.values()), sum(gaps.values())
+    shared = earlier["short"]
+    require((starts, len(countdown), shared) == (score["total"], score["n"], score["at_most_five"])
+            and shared == later["short"] and unknown+len(countdown) == starts
+            and len(items) == starts+ends-shared, "inconsistent Georgia follow-up counts")
+    wins = score["wins"]
+    margin = wins.get("countdown", 0)-wins.get("unchanged", 0)
+    swing = unknown-fixed_ties
+    return dict(years=years, starts=starts, ends=ends, start_keys=len(start_keys), end_keys=len(end_keys),
+                at_end=dict(earlier), at_start=dict(later), unknown=unknown, gaps=dict(gaps),
+                repeated_bounds=[shared, shared+unknown], fixed_ties=fixed_ties, margin=margin,
+                margin_bounds=[margin-swing, margin+swing], countdown_bounds=median_bounds(countdown, unknown),
+                unchanged_bounds=median_bounds(unchanged, unknown), items=items)

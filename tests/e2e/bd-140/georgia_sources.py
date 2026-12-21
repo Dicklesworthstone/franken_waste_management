@@ -2,16 +2,17 @@
 import argparse
 from collections import Counter, defaultdict
 from datetime import date, timedelta
-from decimal import Decimal, localcontext
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 import io
+from itertools import groupby
 from pathlib import Path
 import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/decision_checks"))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
-from georgia_intervals import check_history
-from georgia import epd, load, payload, require, src
+from georgia_intervals import check_followup, check_history
+from georgia import display, epd, load, payload, require, src
 
 CENT = Decimal("0.01")
 REGISTER = "ga-facilities-next1"
@@ -345,6 +346,67 @@ def check_map(db):
     return dict(counties=len(areas), gaps=len(gaps), mapped=mapped, positions=len(locations))
 
 
+def check_guide(markdown, data, reports):
+    """Match numeric columns in the worked tables to the release, never rewriting the guide."""
+    tables = {}
+    for is_table, lines in groupby(markdown.splitlines(), key=lambda line: line.startswith("|")):
+        if is_table:
+            headings, _, *rows = [[s.strip() for s in line.strip("|").split("|")] for line in lines]
+            key = headings[1]
+            require(key not in tables, "duplicate Georgia guide table")
+            tables[key] = rows
+    counts = Counter()
+
+    def verify(title, expected, first=1, end=None):
+        require(title in tables and len(tables[title]) == len(expected), "incomplete guide table "+title)
+        for i, (row, values) in enumerate(zip(tables[title], expected, strict=True)):
+            cells = row[first:end]
+            require(cells == list(values), f"Georgia guide differs at {title}, data row {i+1}")
+            counts["cells"] += len(cells)
+            counts["rows"] += 1
+        counts["tables"] += 1
+
+    def show(q):
+        return format(Decimal(q).quantize(Decimal(".01"), rounding=ROUND_HALF_UP), ",.2f")
+
+    summary = data["summary"]
+    coverage = summary["coverage"]
+    choices = [c for k in ("landfill", "operating", "municipal") for c in (coverage[k], coverage[k]["agreed"])]
+    choices.append(coverage["named"])
+    verify("Rows in scope", [[format(row[k], ",") if k in row else "—" for k in
+                              ("rows", "coordinates", "counties", "additional", "remaining")] for row in choices])
+    positions = []
+    for field in ("keys", "statuses", "types"):
+        groups = [g for g in data["positions"].values() if g[field] > 1]
+        positions.append([str(len(groups)), str(sum(len(g["rows"]) for g in groups)),
+                          str(len({g["county"] for g in groups}))])
+    verify("Locations", positions)
+    verify("Primary rows", [[format(summary["capacity"]["checks"][k], ",")] for k in
+                            ("single", "repeated", "conflict", "no permit", "wrong year")], end=2)
+    sample = []
+    for k in ("years", "gross", "cover", "net", "annual", "daily", "days"):
+        raw = [data["records"][code]["values"][k] for code in ("c:2023:70", "c:2024:63")]
+        sample.append([q+"%" if k == "cover" else q if k == "days" else show(q) for q in raw])
+    verify("2023 row 70", sample)
+    scores = data["comparisons"]["horizons"]
+
+    def errors(s):
+        return [format(s["total"], ","), str(s["n"]), show(s["median_error"]), show(s["median_unchanged_error"])]
+
+    steps = ["1", "3", "5", "12"]
+    verify("Starts", [[t, *errors(scores[t]["all"]), str(scores[t]["all"]["moved_over_year"])]
+                      for t in steps], first=0)
+    verify("Selected starts", [errors(scores["1"][k]) for k in ("all", "near", "bounded", "labels", "continuous")])
+    screen = []
+    for t in steps:
+        r = reports[t]
+        shared = r["at_end"]["short"]
+        screen.append([t, str(r["starts"]), str(shared), str(r["at_end"].get("long", 0)), str(r["unknown"]),
+                       str(r["ends"]), str(r["ends"]-shared)])
+    verify("Earlier short", screen, first=0)
+    return dict(counts)
+
+
 def run(args):
     try:
         from python_calamine import CalamineWorkbook
@@ -357,8 +419,11 @@ def run(args):
             "capture citation changed")
     with localcontext() as ctx:
         ctx.prec = 64
+        reports = display(data, args.pin)["followup"]
         return dict(pin=args.pin, receipt=args.receipt, cells=read_tables(data, pages, CalamineWorkbook),
                     reports=check_reports(data), geography=check_map(data), intervals=check_history(data),
+                    followup=check_followup(reports, data["records"]),
+                    guide=check_guide(args.guide.read_text(encoding="utf-8"), data, reports) if args.guide else None,
                     decision_grade=False, export_authorized=False)
 
 
@@ -369,4 +434,5 @@ if __name__ == "__main__":
     parser.add_argument("--study", required=True, type=Path)
     parser.add_argument("--pin", required=True)
     parser.add_argument("--as-of", required=True)
+    parser.add_argument("--guide", type=Path, help="also check the data columns of docs/georgia-reports.md")
     sys.exit(payload.run(lambda: src.debris.checked(lambda: run(parser.parse_args()))))

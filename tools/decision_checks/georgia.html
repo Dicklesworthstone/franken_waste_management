@@ -89,6 +89,30 @@ main {display:grid;gap:22px}
 #windowTable .tableframe {max-height:325px}
 #windowTable td {vertical-align:middle}
 #windowTable button {min-width:64px}
+#shortReports {padding:5px clamp(12px,1.5vw,25px) 12px;border-top:4px solid #c25e31}
+#shortReports>summary {font-size:18px}
+#shortReports summary::marker {color:#a9471c}
+#shortReports>summary {scroll-margin-top:12px}
+#shortSummary {display:block;font-size:14px;font-weight:450;line-height:1.5;padding-top:7px}
+#shortReports .pair>div {padding:15px;border-radius:10px;background:#f1f4ec}
+#shortReports .actions {gap:6px}
+#shortReports button {font-size:13px;background:#fffef8;padding:7px 10px}
+#shortReports button:hover {border-color:var(--sea)}
+#shortReports button[aria-pressed=true] {border-color:var(--sea);box-shadow:inset 0 -3px var(--sea);background:#e1efe0}
+#shortReports button i {width:10px;height:10px;flex:none;margin-right:6px;border-radius:2px}
+.shortBar {display:flex;overflow:hidden;border-radius:4px;height:15px;margin-bottom:10px}
+.shortBar i {flex-basis:0}
+#shortRows .tableframe {max-height:340px}
+#shortRows caption {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#shortRows td {vertical-align:middle;white-space:nowrap}
+#shortRows .actions {flex-wrap:nowrap}
+#shortRows button {min-width:76px}
+#shortCount {font-weight:600;font-size:14px;scroll-margin-top:16px}
+#shortReports .titleline .actions {margin-left:auto}
+#assigned {float:right;font-variant-numeric:tabular-nums}
+#shortReports .facts {font-size:14px}
+#shortReports .facts dd {white-space:normal}
+@media(max-width:840px){#shortReports .pair {grid-template-columns:minmax(0,1fr)}}
 #chosenCase {border-top:4px solid var(--sea)}
 #chosenCase .line label {flex:1}
 #chosenCase .line button {min-width:44px;align-self:end}
@@ -243,6 +267,41 @@ on a log(1 + years) scale. Points can overlap. A gray dot falls outside the resu
 Selecting one clears that filter.</figcaption></figure>
 <p id="windowResult" class="callout"></p><p class="note chartNote" id="windowStock"></p>
 </div></div>
+<details class="sheet" id="shortReports">
+<summary>What would a five-year watchlist miss?<span id="shortSummary"></span></summary>
+<div class="stack">
+<p>A short estimate means a report of five years or less remaining. This check uses <b>Years between files</b> above
+and pools all starting files, regardless of the other filters. One permit key may contribute in several years.
+Select any count to inspect its rows.</p>
+<div class="pair">
+<div class="stack"><div class="eyebrow">Start from the earlier list</div><h3>What did the later file say?</h3>
+<p id="startTotals"></p><div id="shortForward"></div><p class="note" id="shortFraction"></p></div>
+<div class="stack"><div class="eyebrow">Start from the later list</div><h3>Was there an earlier warning?</h3>
+<p id="endTotals"></p><div id="shortReverse"></div><p class="note" id="caughtFraction"></p></div>
+</div>
+<div class="pair">
+<div class="stack"><h3>How much could the gaps change?</h3>
+<p id="uncertain"></p>
+<div id="allocation"><label>Assume this many gaps were short <output id="assigned" for="unknownCount"></output>
+<input type="range" min="0" max="1" step="1" value="0" id="unknownCount"></label>
+<p class="note" id="scenario"></p></div>
+<details><summary>Could the better rule change?</summary>
+<p class="note" id="margin"></p><div id="errorLimits"></div>
+<p class="note">Median absolute errors if missing estimates could take any nonnegative value. The range for each
+rule is calculated separately. These limits describe hypothetical outcomes. They have no assigned probability.</p></details>
+</div>
+<div class="stack"><h3>Did a usable estimate return?</h3><p id="recheck"></p>
+<div id="gapChoices" class="actions"></div>
+<p class="note">Look two files past the gap. Exclude recent gaps without both files, even when a value appears
+in the first one. A return cannot fill the missing report or prove continuous operation.</p></div>
+</div>
+<div class="titleline"><span role="status" id="shortCount"></span>
+<div class="actions"><span id="allShort"></span><button id="backCounts">Back to counts ↑</button></div></div>
+<div id="shortRows"></div>
+<p class="note">Compare opens the two selected files below. A later-only key has no earlier report to compare.
+Use the row buttons to inspect original values. A key short at both ends appears once in this list.</p>
+</div>
+</details>
 <div class="box" id="chosenCase">
 <div class="pair">
 <label>Inspect a result<select id="caseFilter">

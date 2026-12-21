@@ -11,7 +11,8 @@ Rust. [Build it](#build-the-website) from `web/`.
 
 Bookmark **`data/atlas/current/index.html`** for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
 The atlas has one current edition. Test roots show **CANDIDATE**. Paths under `releases/` are preserved snapshots.
-Check the [saved release digest](docs/us-waste-twin.md#read-a-current-edition) before relying on a copy.
+Use [`bookmark` with the installation receipt](docs/us-waste-twin.md#read-a-current-edition)
+to check the exact local address before relying on a copy.
 Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
 The separate Massachusetts register adds disposal polygons and recycling reports.
 Open [**Georgia**](docs/georgia-reports.md) to see how 2019's available cells can balance
@@ -20,7 +21,11 @@ how county coverage changes when you restrict the map to operating municipal ent
 Use [**Test earlier estimates**](docs/georgia-reports.md#how-well-did-earlier-estimates-hold-up)
 to compare all 78 pairs of capacity files from 2013 through 2025. One key
 goes from 3.56 to 1,288.27 years. Hold net volume or fill rate fixed to
-understand the change. A later filing cannot establish when a landfill closed.
+understand the change. Try the [five-year watchlist](docs/georgia-reports.md#what-would-a-five-year-watchlist-miss).
+Of 150 initial estimates at five years or less, only 99 had a usable report
+the next year. Of those, 90 were short again. Watching the earlier list alone
+would miss 61 of the 151 later short estimates.
+A later filing cannot establish when a landfill closed.
 Start with **Storm operations → Bethlehem pair**. Two program records 319 m apart
 give very different uphill areas. With identical rainfall, a hypothetical cell and
 two daily truck slots, modeled shortfalls are 34.4 and 716.1 m³. Rotate the two surfaces
@@ -340,6 +345,8 @@ registries/ka.toml, ka.lock                          every known answer and revi
 tests/e2e/                                           end-to-end scripts; bootstrap.sh writes evidence/bootstrap/BD-xxx/
 evidence/bootstrap/                                  bootstrap closure bundles (ADR-VER-05)
 tools/week1_capture/                                 the BD-000 day-1 capture: inventory, wget --warc, WARC-only report, anchoring
+tools/decision_checks/                               offline inventory readers, process models, report comparisons and the local atlas publisher
+docs/us-waste-twin.md                                the twelve atlas views, their inputs, worked examples, replay and installation
 web/                                                 franken-waste.com: a static site whose calculators run this workspace's Rust as WebAssembly
 docs/upstream/, docs/field/                          upstream ask filings; owner drafts for field-data requests
 COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md   the plan (assembled from planning/plan_parts; do not hand-edit)
@@ -722,6 +729,8 @@ Massachusetts maps, [Georgia reports](docs/georgia-reports.md),
 US terrain, Massachusetts 3D terrain, precipitation, landfill gas, airspace history, repeat
 lidar and NASA methane observations. In a fresh checkout,
 [build from the retained releases](docs/us-waste-twin.md#reproduce-the-edition) first.
+See [how the twelve views fit together](docs/us-waste-twin.md#how-the-twelve-views-fit-together)
+to tell which observations and simulations a result depends on.
 The [inventory reader](tools/decision_checks/us_assets.py) keeps a separate row
 for each program record. One site can have several rows, one row can describe
 multiple activities, and service listings can appear alongside physical facilities.

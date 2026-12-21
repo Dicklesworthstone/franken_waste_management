@@ -87,6 +87,55 @@ class Editions(unittest.TestCase):
             release.editions(self.root, active["release"])
         self.assertEqual(release.verify(self.root), active)
 
+    def test_bookmark_binds_the_receipt_to_the_installed_path_and_all_views(self):
+        workspace = self.path / "test project"
+        root = workspace / "data/atlas"
+        installed = release.publish(root, self.inputs, CUT)
+        stage = release.publish(self.root, self.inputs, CUT)
+        self.assertEqual(stage["release"], installed["release"])
+        self.assertEqual(stage["edition"], "CANDIDATE")
+        entry = "data/atlas/current/index.html"
+        expected = dict(entry=entry, url=(workspace.resolve() / entry).as_uri(), release=installed["release"],
+                        edition="CURRENT", views=["massachusetts", "national"], export_authorized=False)
+        alias = self.path / "alias"
+        alias.symlink_to(workspace)
+        for i, address in enumerate([installed["entry"], entry, str(alias / entry)]):
+            saved = self.path / str(i)
+            assets.private(saved, canonical(dict(installed, entry=address)))
+            self.assertEqual(release.bookmark(workspace, saved), expected)
+        for i, problem in enumerate([stage, dict(stage, entry=entry), dict(installed, entry=str((workspace / entry).resolve())),
+                                     dict(installed, entry=str(self.path / "other" / entry)),
+                                     dict(installed, views={}), dict(installed, export_authorized=0),
+                                     dict(installed, edited=False), dict(installed, release="unknown")]):
+            saved = self.path / f"wrong{i}"
+            assets.private(saved, canonical(problem))
+            with self.assertRaises(payload.Refusal) as err:
+                release.bookmark(workspace, saved)
+            self.assertEqual((err.exception.code, err.exception.status), (531, 8))
+        self.assertEqual(release.verify(root), installed)
+
+    def test_bookmark_rejects_missing_ambiguous_and_retired_receipts(self):
+        root = self.path / "data/atlas"
+        first = release.publish(root, self.inputs, CUT)
+        saved = self.path / "saved"
+        assets.private(saved, canonical(first))
+        link = self.path / "link"
+        link.symlink_to(saved)
+        broken, large = self.path / "broken", self.path / "large"
+        assets.private(broken, b'{"release":"wrong",' + canonical(first)[1:])
+        assets.private(large, canonical(first) + b" "*65536)
+        for receipt, code in [(self.path / "missing", 253), (link, 531), (broken, 531), (large, 531),
+                              (self.path, 531), (root / "current/manifest.json", 531)]:
+            with self.assertRaises(payload.Refusal) as err:
+                release.bookmark(self.path, receipt)
+            self.assertEqual(err.exception.code, code)
+        later = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        selected = release.publish(root, later, LATER)
+        with self.assertRaises(payload.Refusal) as old:
+            release.bookmark(self.path, saved)
+        self.assertEqual((old.exception.code, old.exception.status), (530, 8))
+        self.assertEqual(release.verify(root), selected)
+
     def test_rejects_regression_per_scope_and_preserves_both_snapshots(self):
         old = release.publish(self.root, self.inputs, CUT)
         later = dict(self.inputs, national=self.save(fixture("national", LATER)))

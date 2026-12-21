@@ -11,12 +11,16 @@ READY = {"terrain": "#model[data-vertices]", "relief": "#model[data-vertices]", 
          "lidar": "#model[data-count]", "methane": "#timeline svg", "plumes": "#card[data-key]"}
 
 
-def route(page, entry, views, label):
+def route(page, entry, views, label, *, historical=False):
     page.set_default_timeout(30000)
     page.set_default_navigation_timeout(90000)
     page.goto(entry.as_uri())
-    require(page.inner_text("#edition") == label and page.is_visible("#archive") == (label != "CURRENT"),
-            "wrong landing label or warning")
+    require(page.inner_text("#edition") == label, "wrong landing label")
+    # The first editions had a snapshot label and no separate archive banner.
+    if historical:
+        require(label == "SNAPSHOT", "retained version presented as current")
+    if not historical or page.locator("#archive").count():
+        require(page.is_visible("#archive") == (label != "CURRENT"), "wrong landing warning")
     if label == "CANDIDATE":
         require("Staged copy" in page.inner_text("#archive"), "unmarked rehearsal")
     links = page.locator("article a, aside a, section a").evaluate_all("nodes=>nodes.map(a=>a.getAttribute('href'))")
@@ -48,11 +52,23 @@ def route(page, entry, views, label):
     return 1+len(views)
 
 
+def retained(page, root, releases):
+    """Check each older release by digest, without requiring the older software to equal today's."""
+    checked = {}
+    for digest in releases:
+        manifest = atlas.inspect(root, digest)
+        entry = root.absolute() / "releases" / digest / "index.html"
+        checked[digest] = route(page, entry, manifest["views"], "SNAPSHOT", historical=True)
+        require(manifest == atlas.inspect(root, digest), "snapshot changed while open")
+    return checked
+
+
 def run(opts):
     from playwright.sync_api import Error, sync_playwright
     receipt = atlas.verify(opts.root, opts.expect)
     require(receipt["edition"] == opts.role, "unexpected selected edition role")
-    checked, errors = {}, []
+    checked, errors, older = {}, [], {}
+    snapshots = atlas.editions(opts.root, opts.expect)["snapshots"] if opts.history else []
     try:
         with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True, args=[
                 "--disable-background-networking", "--enable-unsafe-swiftshader"]) as browser:
@@ -62,12 +78,17 @@ def run(opts):
                 page.on("request", lambda r: None if r.url.startswith(("file:", "blob:")) else errors.append("external"))
                 page.on("console", lambda m: errors.append(m.type) if m.type == "error" else None)
                 checked[label] = route(page, directory.absolute()/"index.html", receipt["views"], label)
+                if label == "SNAPSHOT" and snapshots:
+                    older = retained(page, opts.root, [m["release"] for m in snapshots])
                 page.close()
     except Error as exc:
         raise ValueError("Chrome failed an edition check "+str(exc)[:360]) from exc
     require(not errors and receipt == atlas.verify(opts.root, opts.expect),
             "browser errors, external requests or changed edition")
-    return dict(release=opts.expect, checked=checked, page_errors=0, external_requests=0, export_authorized=False)
+    if opts.history:
+        require(snapshots == atlas.editions(opts.root, opts.expect)["snapshots"], "retained editions changed")
+    return dict(release=opts.expect, checked=checked, older=older, page_errors=0, external_requests=0,
+                export_authorized=False)
 
 
 if __name__ == "__main__":
@@ -75,4 +96,5 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, default=Path("data/atlas"))
     parser.add_argument("--expect", required=True)
     parser.add_argument("--role", choices=("CURRENT", "CANDIDATE"), required=True)
+    parser.add_argument("--history", action="store_true", help="also open all older snapshots by digest")
     sys.exit(payload.run(lambda: run(parser.parse_args())))
