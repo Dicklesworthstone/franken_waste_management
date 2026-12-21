@@ -1,5 +1,6 @@
 """Publish the private offline atlas with its optional studies or verify the current edition."""
 import argparse
+import base64
 from collections import Counter
 from datetime import datetime
 import fcntl
@@ -14,11 +15,14 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import us_assets as assets
 import airspace
+import atlas_studies as studies
+import facilities
 import landfill
 import lidar
 import methane
 import plumes
 import relief
+import storm
 import weather
 from us_assets import canonical, payload, require
 
@@ -27,6 +31,8 @@ VIEWS = {"national": "rcra", "massachusetts": "massdep"}
 SOURCES = {"national": {"hh", "tt", "ddrt", "efom", "lmop", "rimom", "eia", "rcra"},
            "massachusetts": {"ma", "magis", "mrf"}}
 HEX = r"[a-f0-9]{64}"
+STUDIES = {"facilities", "storm"}
+MANIFEST_LIMIT = 16384
 
 
 def digest(raw):
@@ -57,8 +63,24 @@ def describe(name, data, pin):
                 capture_pin=data["capture_pin"], sources=stats["sources"])
 
 
-def landing(views):
+def landing(views, water=None):
     national, state = views["national"], views["massachusetts"]
+    field = ""
+    focus = ""
+    if "facilities" in views:
+        f = views["facilities"]
+        field = f"""<a href="facilities.html"><small>EPA · ECHO and ICIS</small><h2>EPA facilities ↗</h2>
+<b>{f['records']:,} selected records · {f['permits']:,} water keys</b>
+<p>Check which identifiers agree, locate water features and read dated permit versions and inspections separately.</p>
+<code>{f['known_from']} · {f['pin'][:12]}</code></a>"""
+    if "storm" in views:
+        w = views["storm"]
+        focus = f"""<a href="storm.html"><div><small>USGS &nbsp; / &nbsp; NOAA &nbsp; / &nbsp; FrankenThreeD &amp; FrankenSim</small>
+<h2>Storm operations ↗</h2>
+<b>{w['all']['records']:,} program records · {w['all']['full']:,} complete terrain windows</b>
+<p>Move a hypothetical cell over a 3D landscape. Hold the weather fixed and see how two reported points
+change drainage, tank levels and truck demand.</p>
+<code>{w['known_from']} · {w['pin'][:12]}</code></div>{studies.landscape(water)}</a>"""
     terrain = ""
     if "terrain" in views:
         t = views["terrain"]
@@ -108,26 +130,41 @@ locations for {p['records']:,} landfill records. Compare the snapshots with EPA 
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
 <title>Waste asset atlas · FrankenWaste</title>
 <style>
-*{{box-sizing:border-box}}body{{margin:auto;padding:6vh 5vw;max-width:1120px;background:#f6f6f0;color:#133d38;font:16px/1.55 system-ui}}
-header,footer{{font-size:13px;border-bottom:1px solid #bfd1c9;padding:14px 0}}header{{font-weight:650;letter-spacing:.06em}}
-h1,h2{{font:normal clamp(38px,6vw,70px)/1.08 Georgia,serif;margin:36px 0 12px}}h2{{font-size:32px;margin:12px 0}}
-section{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,{'390px' if 'weather' in views else '300px'}),1fr));gap:18px;margin:34px 0}}
-a{{display:flex;flex-direction:column;border-radius:12px;padding:26px;background:#12473e;color:white;text-decoration:none}}
-a:last-child{{background:#e0eae4;color:#133d38}}a:hover,a:focus{{outline:3px solid #b57d29;outline-offset:3px}}
-a p{{flex:1}}small{{opacity:.85}}code{{font-size:12px;overflow-wrap:anywhere}}footer{{border-top:1px solid #bfd1c9;border-bottom:0}}
+*{{box-sizing:border-box}}body{{margin:auto;padding:1.6vh 4vw 4vh;max-width:1390px;background:#f6f5ed;color:#0b3836;font:16px/1.5 system-ui}}
+header,footer{{font-size:13px;border-bottom:1px solid #b4c8bf;padding:14px 0}}header{{display:flex;align-items:center;gap:10px;font:600 12px/1.5 ui-monospace,monospace;letter-spacing:.08em}}
+header svg{{width:34px}}#edition{{margin-left:auto;color:#8a4107}}#edition.live{{color:#036c57}}
+h1,h2{{font:normal clamp(42px,5.3vw,72px)/1.08 Georgia,serif;letter-spacing:-.035em;margin:30px 0 10px}}h2{{font-size:clamp(27px,2.3vw,33px);margin:11px 0}}
+article,section{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px;margin:16px 0}}
+section{{grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr))}}
+a{{display:flex;flex-direction:column;min-width:0;border-radius:14px;padding:25px;background:#fffef9;border:1px solid #cedad1;color:inherit;text-decoration:none}}
+article a{{background:#e2eee4;border-color:#bdcfbe}}article a:first-child{{background:#dceceb}}
+aside a{{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);align-items:center;background:#093f3a;color:white;padding:20px 3%;border:0;gap:15px}}
+aside h2{{font-size:clamp(33px,3.6vw,52px);margin-bottom:16px}}aside small,aside code{{color:#a5dcbd}}aside b{{color:#ffda8f}}
+figure{{margin:0}}figure svg{{display:block;width:100%}}figcaption{{text-align:center;font-size:12px;color:#c8eade}}
+a:hover,a:focus-visible{{outline:3px solid #ae5808;outline-offset:2px}}a p{{flex:1;font-size:15px}}
+small,code{{font:12px/1.55 ui-monospace,monospace;color:#376256;overflow-wrap:anywhere}}small{{text-transform:uppercase;letter-spacing:.05em}}
+footer{{border-top:1px solid #bfd1c9;border-bottom:0}}.intro{{display:flex;gap:20px;align-items:baseline;justify-content:space-between;flex-wrap:wrap;margin-bottom:18px}}
+.intro p{{margin:0}}#archive{{background:#ffebbd;padding:16px}}#archive a{{display:inline;padding:0;background:none;border:0;text-decoration:underline}}
+@media(max-width:760px){{aside a{{grid-template-columns:1fr;padding:23px}}.intro{{gap:5px}}header{{font-size:11px}}header span:nth-child(2){{display:none}}a{{padding:20px}}}}
 </style>
-<header>FRANKENWASTE &nbsp; / &nbsp; OFFLINE RESEARCH &nbsp; / &nbsp; <span id="edition">SNAPSHOT</span></header>
-<script>if(location.pathname.endsWith("/current/index.html"))document.getElementById("edition").textContent="CURRENT"</script>
+<header><svg viewBox="0 0 38 36" aria-hidden="true"><path fill="#11685c" d="M19 1 37 10 19 19 1 10Z"/>
+<path fill="none" stroke="#11685c" stroke-width="3" d="M1 17 19 26 37 17M1 24 19 33 37 24"/></svg>
+FRANKENWASTE <span>/ &nbsp; OFFLINE RESEARCH</span><span id="edition">SNAPSHOT</span></header>
+<div id="archive">Saved snapshot. For the latest edition, reopen <code>data/atlas/current/index.html</code>.</div>
+<script>if(location.pathname.endsWith("/current/index.html")){{
+const e=document.getElementById("edition");e.textContent="CURRENT";e.className="live";document.getElementById("archive").hidden=true;
+}}</script>
 <h1>Waste asset atlas</h1>
-<p>Inspect a filing, follow a receipt back to the source, or review gaps in the map.</p>
-<section><a href="national.html"><small>50 states · DC · 5 territories</small><h2>United States ↗</h2>
+<div class="intro"><p>Trace a reported site, check the evidence and test what changes with location.</p>
+<small>{len(views)} views · latest input {max(v['known_from'] for v in views.values())[:10]}</small></div>
+<aside>{focus}</aside><article><a href="national.html"><small>50 states · DC · 5 territories</small><h2>United States ↗</h2>
 <b>{national['records']:,} program records</b><p>Landfills, recycling, organics, power plants and hazardous waste receivers.
 Use Landfill receipts for reported H132 quantities.</p>
-<code>{national['known_from']} · {national['pin'][:12]}</code></a>
+<code>{national['known_from']} · {national['pin'][:12]}</code></a>{field}
 <a href="massachusetts.html"><small>Separate state register</small><h2>Massachusetts ↗</h2>
 <b>{state['records']:,} local records</b><p>Inspect master accounts, historical disposal areas and recycling reports.
 The state view stays separate from the national totals.</p>
-<code>{state['known_from']} · {state['pin'][:12]}</code></a>{terrain}</section>
+<code>{state['known_from']} · {state['pin'][:12]}</code></a></article><section>{terrain}</section>
 <footer>Each view shows its capture cutoff and index digest prefix. Bookmark data/atlas/current/index.html.
 Site records can overlap. Coverage is incomplete. Keep the files local.</footer></html>""".encode()
 
@@ -140,6 +177,8 @@ def package(inputs, cut, renderer=None):
     require("relief" not in inputs or "terrain" in inputs, "relief needs pinned storm traces")
     require("lidar" not in inputs or "airspace" in inputs, "lidar needs pinned settlement traces")
     require("plumes" not in inputs or "methane" in inputs, "plumes need the pinned gas history")
+    require("storm" not in inputs or set(storm.PARENTS) <= inputs.keys(),
+            "storm operations needs facilities, relief and weather")
     base = None
     for name in VIEWS:
         path, pin = inputs[name]
@@ -160,6 +199,8 @@ def package(inputs, cut, renderer=None):
             views["terrain"] = landfill.metadata(study, data, pin, pin_3d, cut)
             files["terrain.json"] = raw
         layers = dict(data, terrain=terrain, weather=history, methane=name == "national" and "methane" in inputs,
+                      facilities=name == "national" and "facilities" in inputs,
+                      storm=name == "national" and "storm" in inputs,
                       relief=name == "national" and "relief" in inputs,
                       airspace=name == "national" and "airspace" in inputs,
                       plumes=name == "national" and "plumes" in inputs,
@@ -172,6 +213,7 @@ def package(inputs, cut, renderer=None):
         require(canonical(data) == raw, "noncanonical weather study")
         pins = {name: value["pin"] for name, value in views.items()}
         views["weather"] = weather.metadata(data, inventories, study, pins, pin, cut)
+        weather_data = data
         files["weather.json"] = raw
         files["weather.html"] = weather.render(data, pin, views["weather"])
     if "terrain" in inputs:
@@ -224,11 +266,36 @@ def package(inputs, cut, renderer=None):
         views["plumes"] = info
         files["plumes.json"] = raw
         files["plumes.html"] = plumes.render(observed, pin, views, grid if "relief" in inputs else None)
-    files["index.html"] = landing(views)
+    if "facilities" in inputs:
+        path, pin, archive = inputs["facilities"]
+        epa = facilities.load(path, pin, cut)
+        facilities.replay(epa, inventories["national"], views["national"]["pin"], archive, cut)
+        summary = facilities.summary(epa, pin)
+        keys = ("pin", "national_pin", "known_from", "records", "landfill", "permits", "features",
+                "inspections", "new_counties", "candidates")
+        views["facilities"] = dict({k: summary[k] for k in keys}, **facilities.CLAIMS,
+                                   template=studies.fingerprint("facilities"))
+        files["facilities.json"] = canonical(epa)
+        files["facilities.html"] = studies.render("facilities", studies.facility_data(
+            epa, inventories["national"], pin, "storm" in inputs))
+    if "storm" in inputs:
+        path, pin, *sources = inputs["storm"]
+        water = storm.load(path, pin, cut)
+        parents = dict(facilities=epa, relief=grid, weather=weather_data)
+        pins = {k: views[k]["pin"] for k in storm.PARENTS}
+        info = storm.metadata(water, pin, parents, pins, sources, cut)
+        views["storm"] = dict(info, template=studies.fingerprint("storm"), model=studies.model_pin())
+        files["storm.json"] = canonical(water)
+        files["storm.html"] = studies.render("storm", studies.storm_data(water, grid, epa, pin, renderer))
+    studies.check_inputs(views)
+    files["index.html"] = landing(views, water if "storm" in views else None)
     manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,
                     template=digest(Path(__file__).with_name("atlas.html").read_bytes()),
                     files={k: digest(v) for k, v in files.items()})
-    return files, canonical(manifest)
+    raw = canonical(manifest)
+    require(len(raw) <= MANIFEST_LIMIT and all(len(v) <= 2 * assets.LIMIT for v in files.values()),
+            "edition exceeds the offline read limit")
+    return files, raw
 
 
 def inspect(root, release):
@@ -237,12 +304,13 @@ def inspect(root, release):
             and folder.is_dir(), "invalid release directory")
     manifest = folder / "manifest.json"
     require(manifest.is_file() and not manifest.is_symlink(), "missing or linked release manifest")
-    raw = payload.verified(manifest, release, 16384)
+    raw = payload.verified(manifest, release, MANIFEST_LIMIT)
     m = assets.src.debris.decode_json(raw, "atlas manifest")
     views = set(m["views"])
-    require(views - {"methane", "relief", "airspace", "lidar", "plumes"} in
+    require(views - STUDIES - {"methane", "relief", "airspace", "lidar", "plumes"} in
             (set(VIEWS), set(VIEWS) | {"terrain"}, set(VIEWS) | {"terrain", "weather"}),
             "unknown atlas views")
+    studies.check_inputs(m["views"])
     if "relief" in views:
         r = m["views"]["relief"]
         require("terrain" in views and r["national_pin"] == m["views"]["national"]["pin"]
@@ -261,7 +329,7 @@ def inspect(root, release):
                 "mismatched " + name + " inventory")
     if "weather" in views:
         require(m["views"]["weather"]["pins"] ==
-                {k: m["views"][k]["pin"] for k in views - {"weather", "methane", "relief", "airspace", "lidar", "plumes"}},
+                {k: m["views"][k]["pin"] for k in (*VIEWS, "terrain")},
                 "mismatched weather inputs")
     if "terrain" in views:
         require(m["views"]["terrain"]["state_pin"] == m["views"]["massachusetts"]["pin"],
@@ -288,11 +356,14 @@ def current(root):
     return path.split("/")[1]
 
 
-def verify(root, expected=None):
-    release = current(root)
-    if expected is not None and release != expected:
-        raise payload.Refusal(530, 8, "unexpected release", "Compare the release with the saved promotion receipt.")
-    m = inspect(root, release)
+def verify_software(m, folder):
+    studies.check_software(m["views"])
+    water = None
+    if "storm" in m["views"]:
+        raw = payload.verified(folder / "storm.json", m["views"]["storm"]["pin"], assets.LIMIT)
+        water = assets.src.debris.decode_json(raw, "storm study")
+    require(compare_digest(m["files"]["index.html"], digest(landing(m["views"], water))),
+            "atlas landing page changed since publication")
     require(compare_digest(m["template"], digest(Path(__file__).with_name("atlas.html").read_bytes())),
             "atlas template changed since publication")
     for name in ("airspace", "relief", "lidar"):
@@ -315,13 +386,22 @@ def verify(root, expected=None):
     if "plumes" in m["views"]:
         require(compare_digest(m["views"]["plumes"]["template"], digest(Path(__file__).with_name("plumes.html").read_bytes())),
                 "EMIT software changed")
+
+
+def verify(root, expected=None):
+    release = current(root)
+    if expected is not None and release != expected:
+        raise payload.Refusal(530, 8, "unexpected release", "Compare the release with the saved promotion receipt.")
+    m = inspect(root, release)
+    verify_software(m, root / "releases" / release)
     require(current(root) == release, "edition changed during verification")
     return dict(release=release, views=m["views"], entry=str(root / "current/index.html"), export_authorized=False)
 
 
-def publish(root, inputs, cut, renderer=None):
+def publish(root, inputs, cut, renderer=None, *, expect_current=None, expect_release=None):
     files, manifest = package(inputs, cut, renderer)
     target = digest(manifest)
+    require(expect_release is None or compare_digest(expect_release, target), "different candidate edition")
     releases = root / "releases"
     require(not root.is_symlink() and not releases.is_symlink(), "linked release store")
     releases.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -329,6 +409,8 @@ def publish(root, inputs, cut, renderer=None):
     with (root / ".publish.lock").open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         pointer = root / "current"
+        if expect_current is not None:
+            require(compare_digest(current(root), expect_current), "current edition changed before promotion")
         if pointer.is_symlink() or pointer.exists():
             old = current(root)
             previous = inspect(root, old)
@@ -349,11 +431,44 @@ def publish(root, inputs, cut, renderer=None):
                 assets.private(stage / name, content)
             assets.private(stage / "manifest.json", manifest)
             stage.rename(folder)
-        inspect(root, target)
+        verify_software(inspect(root, target), folder)
         pending = root / (".current-" + uuid.uuid4().hex)
         pending.symlink_to(Path("releases") / target)
         os.replace(pending, pointer)
         return verify(root, target)
+
+
+def renderer_files(page):
+    """Read only the six allowlisted runtime files. Never execute an archived script."""
+    tag = b'<script type="application/json" id="study">'
+    require(page.count(tag) == 1, "missing terrain payload")
+    raw, end, _ = page.split(tag, 1)[1].partition(b"</script>")
+    require(end and raw, "truncated terrain payload")
+    runtime = assets.src.debris.decode_json(raw, "terrain payload")["runtime"]
+    require(runtime.keys() == {Path(k).name for k in landfill.RUNTIME}, "unexpected renderer files")
+    data = {}
+    for path, expected in landfill.RUNTIME.items():
+        item = base64.b64decode(runtime[Path(path).name], validate=True)
+        require(len(item) <= 8 << 20 and compare_digest(digest(item), expected), "changed renderer bytes")
+        data[path] = item
+    return data
+
+
+def recover_renderer(root, release, output):
+    require(not root.is_symlink() and not output.exists() and not output.is_symlink()
+            and not output.resolve().is_relative_to(root.resolve()), "choose a fresh directory outside the atlas")
+    manifest = inspect(root, release)
+    require(manifest["views"].get("terrain", {}).get("runtime") == landfill.RUNTIME,
+            "that release does not contain this renderer")
+    page = root / "releases" / release / "terrain.html"
+    data = renderer_files(payload.verified(page, manifest["files"]["terrain.html"], 2 * assets.LIMIT))
+    output.mkdir(mode=0o700)
+    for name, content in data.items():
+        path = output / name
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        assets.private(path, content)
+    landfill.runtime_bytes(output)
+    return dict(release=release, runtime=landfill.RUNTIME, export_authorized=False)
 
 
 def main():
@@ -361,7 +476,10 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     build = sub.add_parser("publish")
     check = sub.add_parser("verify")
-    for command in (build, check):
+    recover = sub.add_parser("recover-renderer", help="restore the pinned renderer from an intact snapshot")
+    recover.add_argument("--expect", required=True, help="SHA-256 from the saved promotion receipt")
+    recover.add_argument("--out", type=Path, required=True, help="new directory outside the release store")
+    for command in (build, check, recover):
         command.add_argument("--root", type=Path, default=Path("data/atlas"))
     for name in VIEWS:
         build.add_argument("--" + name, type=Path, required=True)
@@ -385,11 +503,25 @@ def main():
     build.add_argument("--plumes-pin")
     build.add_argument("--plumes-archive", type=Path)
     build.add_argument("--plumes-receipt")
+    build.add_argument("--facilities", type=Path)
+    build.add_argument("--facilities-pin")
+    build.add_argument("--echo-warc", type=Path)
+    build.add_argument("--storm", type=Path)
+    build.add_argument("--storm-pin")
+    build.add_argument("--storm-tiles", type=Path)
+    build.add_argument("--storm-receipt")
+    build.add_argument("--storm-noaa", type=Path)
+    build.add_argument("--storm-binary", type=Path)
+    build.add_argument("--storm-scene", type=Path)
+    build.add_argument("--expect-current", help="only promote over this installed release")
+    build.add_argument("--expect-release", help="only promote this tested candidate")
     build.add_argument("--renderer", type=Path, default=Path.home() / "projects/franken_threed")
     check.add_argument("--expect", help="trusted release SHA-256 from the promotion receipt")
     opts = parser.parse_args()
     if opts.action == "verify":
         return verify(opts.root, opts.expect)
+    if opts.action == "recover-renderer":
+        return recover_renderer(opts.root, opts.expect, opts.out)
     inputs = {k: (getattr(opts, k), getattr(opts, k + "_pin")) for k in VIEWS}
     require(bool(opts.terrain) == bool(opts.terrain_pin), "terrain study needs its pin")
     if opts.terrain:
@@ -414,7 +546,17 @@ def main():
     require(not any(space_inputs) or all(space_inputs), "plumes require study and archive with both pins")
     if opts.plumes:
         inputs["plumes"] = space_inputs
-    return publish(opts.root, inputs, opts.as_of, opts.renderer)
+    require(bool(opts.facilities) == bool(opts.facilities_pin) and (not opts.echo_warc or opts.facilities),
+            "facility comparison needs its pin")
+    if opts.facilities:
+        inputs["facilities"] = opts.facilities, opts.facilities_pin, opts.echo_warc or facilities.epa.frs.WARC
+    water = (opts.storm, opts.storm_pin, opts.storm_tiles, opts.storm_receipt, opts.storm_noaa,
+             opts.storm_binary, opts.storm_scene)
+    require(not any(water) or all(water), "storm needs its pin, terrain archive and receipt, NOAA, solver and scene")
+    if opts.storm:
+        inputs["storm"] = water
+    return publish(opts.root, inputs, opts.as_of, opts.renderer,
+                   expect_current=opts.expect_current, expect_release=opts.expect_release)
 
 
 if __name__ == "__main__":

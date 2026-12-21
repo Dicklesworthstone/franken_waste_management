@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>EPA facilities · Waste asset atlas</title>
+<style>
+__CSS__
+#coverage {margin-bottom:18px}
+#chart {width:100%;background:#edf2e9;border-radius:9px;display:block}
+#location {position:relative;padding:0;background:#eef3ed}
+#location>div {padding:15px}
+#location svg {width:100%;display:block;background:#0e403c}
+#location figcaption {padding:0 15px 15px}
+#chart path {cursor:pointer;stroke:#fffef9;stroke-width:.52}
+#chart path:hover,#chart path[data-active] {stroke:#271805;stroke-width:1.45;fill:#f6aa3b}
+#crosswalk {display:grid;gap:10px}
+.match {border:1px solid var(--line);padding:13px;border-radius:10px;display:grid;gap:8px}
+.match.conflict {border-color:#d69b50}
+header+div+div,.span {overflow-wrap:anywhere}
+#water table td {white-space:nowrap}
+#water td[data-wrap] {white-space:normal}
+#water figure {overflow:auto}
+#history svg {display:block;min-width:460px;width:100%;max-height:400px}
+#toggleSearch {display:none}
+.well {border-left:4px solid var(--accent);padding:4px 15px;margin:15px 0}
+.evidence {font-size:13px;color:var(--muted)}
+#profile {gap:16px;grid-template-columns:minmax(0,1.07fr) minmax(290px,1fr)}
+#coverageIntro {align-items:flex-start}
+#featureTable tr.active {background:#fff0c8}
+.centered {text-align:center}
+#queryStatus {overflow-wrap:anywhere}
+#leadName {text-transform:none}
+@media(max-width:1150px){#profile {grid-template-columns:1fr}#location svg {max-height:320px}}
+@media(max-width:850px){#toggleSearch {display:inline-flex}#selectors:not(.expanded) #filters {display:none}#selectors:not(.expanded) #searchLabel {display:none}}
+</style></head><body>
+<a href="#find" class="skip">Jump to record search</a>
+<header><nav class="nav" aria-label="Study">
+<a href="index.html" id="home" title="Waste asset atlas"><svg viewBox="0 0 38 36" aria-hidden="true">
+<path fill="#a9e8bf" d="M19 1 37 10 19 19 1 10Z"/><path fill="none" stroke="#a9e8bf" stroke-width="3" d="M1 17 19 26 37 17M1 24 19 33 37 24"/></svg>
+<span class="eyebrow">Atlas<span class="word"> &nbsp; / &nbsp; FrankenWaste</span></span></a>
+<span class="eyebrow">/ &nbsp; EPA facilities</span>
+<span class="eyebrow" id="edition">SNAPSHOT</span><code id="pin"></code>
+</nav></header>
+<div id="archived" hidden>Saved snapshot. Reopen <code>data/atlas/current/index.html</code> for the current edition.</div>
+<div id="error" role="alert" hidden></div>
+<noscript>Enable JavaScript in a local browser to read this study.</noscript>
+<div id="studyBody">
+<div class="banner titleline">
+<div><h1>EPA facilities</h1>
+<p>Compare reported places and trace water records without merging them.</p></div>
+<div class="actions"><button id="demo">Bethlehem example</button>
+<button class="primary" id="mapButton" aria-expanded="false" aria-controls="coverage">Explore coverage</button></div>
+</div>
+<main>
+<section id="coverage" class="box stack" hidden>
+<div id="coverageIntro" class="titleline"><div><h2>Where does ECHO add a signal?</h2>
+<p class="note">Count same-state county outlines with at least one reported landfill point. A point supplies no evidence of service area.</p></div>
+<label>Map region<select id="mapRegion"></select></label></div>
+<div class="split">
+<figure class="stack"><svg id="chart" role="img" aria-label="County outlines with original and additional landfill points"></svg>
+<div class="legend"><span><i style="--c:#0c6556"></i>Original program</span>
+<span><i style="--c:#dc8725"></i>New 562212 indication</span><span><i style="--c:#cbd9cf"></i>Neither</span></div>
+<figcaption id="hover">Choose a county or use the list to inspect its EPA records.</figcaption></figure>
+<div class="stack"><div class="stats" id="outlineCounts"></div>
+<p class="note">The original atlas and this comparison can describe the same places. Counts refer to observations. Four territories have no county geometry here.</p>
+<label>County coverage<select id="mapGroup"><option value="new">New 562212 indication</option><option value="old">Original program</option>
+<option value="gap">Neither indication</option><option value="all">All outlines</option></select></label>
+<label>Outlines in region<select id="outline"></select></label>
+<div class="actions"><button id="readCounty" class="primary">See EPA rows</button>
+<button id="newOnly">All additional counties</button></div>
+<p class="note">“Neither” means no qualifying point inside this outline. A record can be missing a point or be located elsewhere.</p>
+</div></div></section>
+<div class="panel">
+<aside id="selectors" class="box selections stack sticky">
+<div class="line between"><h3>Find a record</h3><button id="toggleSearch" aria-expanded="false" aria-controls="filters">Search</button>
+<button id="reset">Clear</button></div>
+<label id="searchLabel">Name, city, code, ID or row<input id="find" type="search" autocomplete="off" placeholder="e.g. PAR502205"></label>
+<div id="filters" class="stack">
+<div class="quartet" style="grid-template-columns:minmax(0,2fr) minmax(0,3fr)">
+<label>State<select id="state"></select></label><label>Industry<select id="code"></select></label></div>
+<label>Evidence<select id="evidence">
+<option value="">All selected rows</option><option value="link">Direct candidate</option>
+<option value="unmatched">No direct candidate</option><option value="id">Conflicting FRS IDs</option>
+<option value="far">Candidate over 10 km</option><option value="many">Multiple candidates</option>
+<option value="address">Address only pair</option><option value="noFrs">No registry ID</option>
+<option value="point">Missing point</option><option value="new">562212 in added counties</option>
+<option value="water">NPDES key</option><option value="feature">Located water feature</option>
+<option value="review">ICIS identity review</option><option value="zero">ICIS zero pair</option>
+<option value="missing">ICIS missing coordinate</option><option value="outside">Outside US scope</option>
+</select></label>
+<div class="callout" id="queryStatus" hidden></div>
+<div class="line pager">
+<button id="prev" aria-label="Previous 24 results">‹</button><span class="note" id="count" aria-live="polite"></span>
+<button id="next" aria-label="Next 24 results">›</button></div>
+<div id="list" class="results" aria-label="Matches"></div>
+</div>
+</aside>
+<div class="stack" id="record">
+<div class="notice" id="empty" hidden></div>
+<article class="stack" id="details">
+<section class="box stack">
+<div class="titleline"><div class="eyebrow" id="identity"></div><div id="jump" class="actions"></div></div>
+<h2 id="leadName"></h2>
+<div class="wrap" id="industries"></div>
+<div id="issues" class="notice" hidden></div>
+<div class="split" id="profile"><div class="stack">
+<div id="profileFacts"></div><div class="evidence">Coordinates are shown as reported. Accuracy can be unknown or a placeholder. An active flag or code cannot establish present operation.</div>
+<details><summary>Industry fields, programs and geography</summary><div id="codes"></div></details>
+</div>
+<figure id="location" class="sheet"><svg id="positions" role="img" aria-label="Local positions, north up"></svg>
+<div class="legend">
+<span><i style="--c:#cf8b1d"></i>ECHO</span><span><i style="--c:#497567"></i>Program</span>
+<span><i style="--c:#167f91"></i>Feature</span><span><i style="--c:#8a5796"></i>ICIS interest</span></div>
+<figcaption id="positionNote"></figcaption></figure></div>
+</section>
+<section class="box stack"><div class="titleline"><h2>Program leads</h2><a href="national.html">US inventory ↗</a></div>
+<p class="note">An identifier or an address gives a direct lead. The same place can carry different IDs. No automatic merging or chain of inferred matches.</p>
+<div id="crosswalk"></div></section>
+<section class="box stack" id="water">
+<div class="titleline"><h2>Water history</h2><label id="permitLabel">NPDES key<select id="permit"></select></label></div>
+<p class="note">Histories share the reported key. Inspections and features have no assignment to individual versions in this view. Missing dates stay blank.</p>
+<div id="review" class="notice" hidden></div>
+<p id="noWater" class="callout" hidden>No NPDES key on this export row. Check the underlying program before drawing a conclusion.</p>
+<div class="stack" id="waterFacts">
+<div class="stats" id="waterStats"></div><div id="interests"></div>
+<figure id="history"><svg role="img" id="timeline" aria-label="Reported permit periods and inspection dates"></svg>
+<figcaption>Each line connects a reported effective and expiration date. The dots mark inspection dates. This plot cannot determine authorization, compliance or discharge.</figcaption></figure>
+<div id="versions"></div>
+<div id="components"></div>
+<div id="featureTable"></div><div id="inspections"></div></div>
+</section>
+</article>
+</div>
+</div>
+</main>
+<footer>
+<details id="scope"><summary>Selection, exclusions and code counts</summary>
+<div class="stack"><div id="census"></div>
+<p>Broader service codes can represent unrelated or historic activities. Only specific collection, treatment, disposal and recovery tokens enter the industry selection.
+An exact registry, GHG or RCRA ID can admit another row. The normalized street comparison applies only to industry rows. Matching never uses a distance alone.</p>
+<div class="split"><div id="sectorCodes"></div><div id="sectorStates"></div></div></div></details>
+<details><summary>Evidence and source locations</summary>
+<p>The export row refers to ECHO_EXPORTER.csv. CSV locators include the header. Combine the member, row and response digest to identify the source. Preserve the original archive. Keep this study local.</p>
+<pre id="proof"></pre></details>
+</footer></div>
+<script type="application/json" id="study">__DATA__</script>
+<script type="module">
+__JS__
+</script>
+</body></html>

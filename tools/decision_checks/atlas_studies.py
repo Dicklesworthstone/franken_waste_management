@@ -1,0 +1,136 @@
+"""Build self-contained EPA and storm pages from replayed atlas inputs."""
+import base64
+import hashlib
+from html import escape
+from hmac import compare_digest
+from pathlib import Path
+import struct
+import sys
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import facilities
+import landfill
+import storm
+import storm_case
+from us_assets import canonical, require, src
+
+
+def template(name):
+    """Hash exactly the assembled page shell, including browser code and the style sheet."""
+    require(name in {"facilities", "storm"}, "unknown atlas study")
+    page = Path(__file__).with_name(name + ".html").read_bytes()
+    scripts = ["study.js", "facilities.js"] if name == "facilities" else [
+        "study.js", "storm_model.js", "storm_scene.js", "storm.js"]
+    for tag, files in [(b"__CSS__", ["study.css"]), (b"__JS__", scripts)]:
+        require(page.count(tag) == 1, "invalid study template")
+        page = page.replace(tag, b"\n".join(Path(__file__).with_name(k).read_bytes() for k in files))
+    require(page.count(b"__DATA__") == 1, "missing or ambiguous study data slot")
+    return page
+
+
+def fingerprint(name):
+    return hashlib.sha256(template(name)).hexdigest()
+
+
+def render(name, data):
+    return template(name).replace(b"__DATA__", canonical(data).replace(b"<", b"\\u003c"))
+
+
+def facility_data(data, inventory, pin, simulation):
+    linked = {c["to"] for r in data["records"].values() for c in r["links"]}
+    fields = ("name", "state", "city", "source", "point", "frs", "reporter", "kinds")
+    original = {r["id"]: {k: r.get(k) for k in fields} for r in inventory["records"] if r["id"] in linked}
+    require(original.keys() == linked, "missing program record")
+    return dict(data, pin=pin, original=original, codes=facilities.CODES, states=sorted(src.STATES),
+                shapes=inventory["shapes"], counties=inventory["counties"], storm=simulation)
+
+
+def compressed(grids):
+    for grid in grids:
+        plot = grid.copy()
+        raw = base64.b64decode(plot.pop("heights"), validate=True)
+        require(len(raw) == 2 * storm.relief.N**2, "wrong terrain size")
+        yield dict(plot, z=base64.b64encode(zlib.compress(raw, 1)).decode())
+
+
+def model():
+    return dict(defaults=storm_case.DEFAULT, limits=storm_case.LIMITS, outages=storm_case.OUTAGES,
+                cover=storm_case.COVER, assumptions=storm_case.ASSUME)
+
+
+def model_pin():
+    return hashlib.sha256(canonical(model())).hexdigest()
+
+
+def landscape(study):
+    """Oblique engraved profiles of the actual opening window, drawn from north to south."""
+    if study is None:
+        return ""
+    key = "echo:2202787"
+    record = study["records"].get(key)
+    if not record or not record["full"]:
+        return ""
+    grid = study["patches"][record["grid"]]
+    heights = struct.unpack("<4225h", base64.b64decode(grid["heights"], validate=True))
+    require(0 <= min(heights) <= max(heights), "missing lead terrain")
+    scale = 108 / max(1, max(heights))
+
+    def xy(i, j):
+        return 291 + (i - j)*4.35, 106 + (i + j)*1.34 - scale*heights[65*j+i]
+
+    def point(i, j):
+        x, y = xy(i, j)
+        return f"{x:.1f},{y:.1f}"
+
+    ribbon = []
+    for j in range(64):
+        top = " ".join(point(i, j) for i in range(65))
+        bottom = " ".join(point(i, j+1) for i in reversed(range(65)))
+        ribbon.append(f'<path fill="url(#slope)" d="M{top} L{bottom}Z"/><path d="M{top}" '
+                      f'stroke="#a4ddc1" stroke-width="{1 if j%4 == 0 else .45}" fill="none"/>')
+    x, y = xy(32, 32)
+    place = escape(", ".join(v.title() if len(v) > 2 else v for v in [record["city"], record["state"]]))
+    return f"""<figure>
+<svg viewBox="0 0 582 285" role="img" aria-label="USGS terrain around the reported point in {place}">
+<defs><linearGradient id="slope" gradientUnits="userSpaceOnUse" x1="0" y1="55" x2="0" y2="240">
+<stop stop-color="#398f76"/><stop offset=".48" stop-color="#125c51"/><stop offset="1" stop-color="#083a35"/>
+</linearGradient></defs>
+{''.join(ribbon)}
+<g stroke="#ffca65" stroke-width="1.8" fill="none" transform="translate({x:.1f},{y:.1f})">
+<path d="M0,0 v-51"/><circle r="7"/><circle r="5.5" cy="-51" fill="#ffca65"/></g>
+</svg><figcaption>{place} · USGS profiles every 25 m · height exaggerated</figcaption></figure>"""
+
+
+def storm_data(data, grid, fac, pin, renderer):
+    # Keep both terrain namespaces and every source link. Never select a single canonical coordinate.
+    parameters = model()
+    physics = dict(coefficients=data["response"]["coefficients"], cover=parameters.pop("cover"),
+                   assumptions=parameters.pop("assumptions"))
+    links = {k: {p["to"]: p for p in fac["records"][k]["links"]} for k, r in data["records"].items()
+             if r["source"] == "echo"}
+    return dict(data, pin=pin, **parameters, physics=physics, links=links, runtime=landfill.runtime_bytes(renderer),
+                base=list(compressed(grid["patches"])), patches=list(compressed(data["patches"])),
+                base_sources=grid["sources"], model_pin=model_pin())
+
+
+def check_inputs(views):
+    if "facilities" in views:
+        f = views["facilities"]
+        require(compare_digest(f["national_pin"], views["national"]["pin"])
+                and f["known_from"] >= views["national"]["known_from"]
+                and all(f[k] is v for k, v in facilities.CLAIMS.items()), "mismatched facility sources or claims")
+    if "storm" in views:
+        w = views["storm"]
+        require(set(storm.PARENTS) <= views.keys() and "terrain" in views
+                and w["pins"] == {k: views[k]["pin"] for k in storm.PARENTS}
+                and w["known_from"] >= max(views[k]["known_from"] for k in storm.PARENTS)
+                and w["solver"] == views["terrain"]["solver"] == views["weather"]["solver"]
+                and all(w[k] is v for k, v in storm.CLAIMS.items()), "mismatched storm sources or claims")
+
+
+def check_software(views):
+    for name in {"facilities", "storm"} & views.keys():
+        require(compare_digest(views[name]["template"], fingerprint(name)), name + " software changed")
+    if "storm" in views:
+        require(compare_digest(views["storm"]["model"], model_pin()), "storm assumptions changed")
