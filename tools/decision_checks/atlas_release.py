@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import us_assets as assets
 import landfill
 import methane
+import relief
 import weather
 from us_assets import canonical, payload, require
 
@@ -74,6 +75,12 @@ and test storage during a pump outage. Gaps stay visible.</p>
 <b>{g['filings']:,} municipal and industrial filings</b><p>Trace methane generation, recovery and emissions.
 Replay {g['reconstructed']:,} models and test gas collection assumptions.</p>
 <code>{g['known_from']} · {g['pin'][:12]}</code></a>"""
+    if "relief" in views:
+        r = views["relief"]
+        terrain += f"""<a href="relief.html"><small>USGS · FrankenThreeD · FrankenSim</small><h2>US terrain ↗</h2>
+<b>{r['complete']:,} records with complete terrain</b><p>Explore the ground around a reported point.
+Trace downhill paths, inspect a cross section and test storm routing.</p>
+<code>{r['known_from']} · {r['pin'][:12]}</code></a>"""
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
@@ -108,6 +115,7 @@ def package(inputs, cut, renderer=None):
     inventories = {}
     history = "weather" in inputs
     require(not history or "terrain" in inputs, "weather needs its terrain release")
+    require("relief" not in inputs or "terrain" in inputs, "relief needs pinned storm traces")
     base = None
     for name in VIEWS:
         path, pin = inputs[name]
@@ -127,7 +135,8 @@ def package(inputs, cut, renderer=None):
             require(canonical(study) == raw, "noncanonical terrain study")
             views["terrain"] = landfill.metadata(study, data, pin, pin_3d, cut)
             files["terrain.json"] = raw
-        layers = dict(data, terrain=terrain, weather=history, methane=name == "national" and "methane" in inputs)
+        layers = dict(data, terrain=terrain, weather=history, methane=name == "national" and "methane" in inputs,
+                      relief=name == "national" and "relief" in inputs)
         files[name + ".html"] = assets.render(layers, pin, released=True)
     if history:
         path, pin = inputs["weather"]
@@ -149,6 +158,17 @@ def package(inputs, cut, renderer=None):
         views["methane"] = methane.metadata(gas, inventories["national"], views["national"]["pin"], pin, cut)
         files["methane.json"] = raw
         files["methane.html"] = methane.render(gas, pin)
+    if "relief" in inputs:
+        path, pin = inputs["relief"]
+        raw = payload.verified(path, pin, assets.LIMIT)
+        grid = assets.src.debris.decode_json(raw, "US terrain")
+        require(canonical(grid) == raw, "noncanonical relief study")
+        info = relief.metadata(grid, inventories["national"], views["national"]["pin"], pin, cut)
+        info.update(terrain_pin=pin_3d, runtime=landfill.RUNTIME, solver=landfill.SIM,
+                    template=digest(Path(__file__).with_name("relief.html").read_bytes()))
+        views["relief"] = info
+        files["relief.json"] = raw
+        files["relief.html"] = relief.render(grid, info, study["scenarios"], renderer, history, "methane" in inputs)
     files["index.html"] = landing(views)
     manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,
                     template=digest(Path(__file__).with_name("atlas.html").read_bytes()),
@@ -165,13 +185,18 @@ def inspect(root, release):
     raw = payload.verified(manifest, release, 16384)
     m = assets.src.debris.decode_json(raw, "atlas manifest")
     views = set(m["views"])
-    require(views - {"methane"} in (set(VIEWS), set(VIEWS) | {"terrain"}, set(VIEWS) | {"terrain", "weather"}),
+    require(views - {"methane", "relief"} in (set(VIEWS), set(VIEWS) | {"terrain"}, set(VIEWS) | {"terrain", "weather"}),
             "unknown atlas views")
+    if "relief" in views:
+        r = m["views"]["relief"]
+        require("terrain" in views and r["national_pin"] == m["views"]["national"]["pin"]
+                and r["terrain_pin"] == m["views"]["terrain"]["pin"], "mismatched relief inputs")
     if "methane" in views:
         require(m["views"]["methane"]["national_pin"] == m["views"]["national"]["pin"],
                 "mismatched methane inventory")
     if "weather" in views:
-        require(m["views"]["weather"]["pins"] == {k: m["views"][k]["pin"] for k in views - {"weather", "methane"}},
+        require(m["views"]["weather"]["pins"] ==
+                {k: m["views"][k]["pin"] for k in views - {"weather", "methane", "relief"}},
                 "mismatched weather inputs")
     if "terrain" in views:
         require(m["views"]["terrain"]["state_pin"] == m["views"]["massachusetts"]["pin"],
@@ -205,6 +230,10 @@ def verify(root, expected=None):
     m = inspect(root, release)
     require(compare_digest(m["template"], digest(Path(__file__).with_name("atlas.html").read_bytes())),
             "atlas template changed since publication")
+    if "relief" in m["views"]:
+        r = m["views"]["relief"]
+        require(compare_digest(r["template"], digest(Path(__file__).with_name("relief.html").read_bytes()))
+                and r["runtime"] == landfill.RUNTIME and r["solver"] == landfill.SIM, "relief software changed")
     if "terrain" in m["views"]:
         t = m["views"]["terrain"]
         require(compare_digest(t["template"], digest(Path(__file__).with_name("terrain.html").read_bytes()))
@@ -275,6 +304,8 @@ def main():
     build.add_argument("--weather-pin")
     build.add_argument("--methane", type=Path)
     build.add_argument("--methane-pin")
+    build.add_argument("--relief", type=Path)
+    build.add_argument("--relief-pin")
     build.add_argument("--renderer", type=Path, default=Path.home() / "projects/franken_threed")
     check.add_argument("--expect", help="trusted release SHA-256 from the promotion receipt")
     opts = parser.parse_args()
@@ -290,6 +321,9 @@ def main():
     require(bool(opts.methane) == bool(opts.methane_pin), "methane study needs its pin")
     if opts.methane:
         inputs["methane"] = opts.methane, opts.methane_pin
+    require(bool(opts.relief) == bool(opts.relief_pin), "relief study needs its pin")
+    if opts.relief:
+        inputs["relief"] = opts.relief, opts.relief_pin
     return publish(opts.root, inputs, opts.as_of, opts.renderer)
 
 

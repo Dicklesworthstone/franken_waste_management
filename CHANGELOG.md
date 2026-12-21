@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-20 | BD-001 and BD-040b · [US terrain](docs/national-terrain.md) | Add USGS relief at 7,273 reported points and interactive FrankenThreeD sections for 7,270 complete program records. Route nine external FrankenSim storm traces at two spacings, rank changes, replay captured ranges and retain missing locations and holes. |
 | Unreleased | 2026-12-20 | BD-001, BD-085 and BD-085b · [Landfill gas](docs/landfill-gas.md) | Connect 18,670 EPA filings to the national map. Reconstruct methane generation, compare closed landfills with later filings and trace 30-year collection scenarios by material and disposal decade. Check pressure and tracer conservation in a separate FrankenSim experiment. |
 | Unreleased | 2026-12-20 | BD-001 and BD-086b · [Precipitation and storage](docs/precipitation.md) | Attach two years of NOAA daily observations to the US and Massachusetts maps. Audit original gauge days, compare storage under daily timing and pump outages, and replay selected days on FrankenThreeD terrain. Check the hourly response against an external FrankenSim run. |
 | Unreleased | 2026-12-20 | BD-001, BD-140 and BD-086 · [Landfill terrain and water](docs/landfill-physics.md) | Add a pinned 3D view for 672 Massachusetts disposal areas. Replay external FrankenSim storms, inspect elevation and downhill paths, and flag grid-sensitive results. Keep state and terrain identities together during promotion. |

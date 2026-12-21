@@ -213,8 +213,9 @@ def inside_nodes(rings, n, span):
     for ring in rings:
         require(ring and ring[0] == ring[-1], "open disposal boundary")
         for (x, y), (u, v) in zip(ring, ring[1:]):
-            for i in range(max(0, math.floor((min(y, v)+span/2)/step)),
-                           min(n, 1+math.ceil((max(y, v)+span/2)/step))):
+            first = math.floor((min(y, v)+span/2)/step)
+            last = math.ceil((max(y, v)+span/2)/step)
+            for i in range(max(0, first), min(n, last+1)):
                 if (y > coords[i]) != (v > coords[i]):
                     crossings[i].append(x+(u-x)*(coords[i]-y)/(v-y))
     nodes = set()
@@ -374,11 +375,16 @@ def metadata(study, inventory, state_pin, pin, cut):
                 template=digest(Path(__file__).with_name("terrain.html").read_bytes()))
 
 
-def render(study, pin, root):
+def runtime_bytes(root):
     runtime = {}
     for name, sha in RUNTIME.items():
         raw = payload.verified(root / name, sha, 8 << 20)
         runtime[Path(name).name] = base64.b64encode(raw).decode()
+    return runtime
+
+
+def render(study, pin, root):
+    runtime = runtime_bytes(root)
     template = Path(__file__).with_name("terrain.html").read_bytes()
     require(template.count(b"__STUDY__") == 1, "invalid terrain template")
     content = canonical(dict(study, pin=pin, runtime=runtime)).replace(b"<", b"\\u003c")

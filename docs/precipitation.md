@@ -170,8 +170,8 @@ example matches decompressed line 14,757,967, a value of 1,176 tenths at 0600,
 source flag 7, blank measurement and quality flags. The returned row hash includes
 its line ending. An absent observation returns a missing status with no invented row.
 
-Return to [publication](us-waste-twin.md#add-terrain-and-verify-inputs). Publish all
-four views together and keep the trusted promotion receipt outside the release.
+Return to [the remaining studies and publication](us-waste-twin.md#add-terrain-and-verify-inputs).
+Publish the full edition together and keep the trusted promotion receipt outside the release.
 Then run the [offline browser test](../tests/e2e/bd-140/weather.py) with Chrome,
 Playwright and the release digest. It exercises the maps, storage controls, original
 day selection, 3D replay, missing inputs and both screen widths.

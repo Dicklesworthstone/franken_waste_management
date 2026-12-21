@@ -172,7 +172,8 @@ python3 -I -B "$gas" build --national "$out/rcra.json" \
   | tee "$out/methane.receipt"
 ```
 
-Return to [publish all five views](us-waste-twin.md#add-terrain-and-verify-inputs).
+Next [build the national terrain study](national-terrain.md#build-and-replay), then
+[publish the full edition](us-waste-twin.md#add-terrain-and-verify-inputs).
 The following examples use that publication receipt, a Chrome installation and Playwright
 for Python. The inspection command itself needs only Python and the local study.
 Adding `--original-rows` also requires the retained WARC. It resolves citations against

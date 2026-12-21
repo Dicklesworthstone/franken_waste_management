@@ -56,8 +56,9 @@ would overstate coverage.
 
 The 2%, 5%, 25-sample and 10-point rules are explicit research choices. They supply no
 statistical confidence or engineering tolerance. The US inventory's 7,595 landfill-related
-records cannot serve as a denominator for physical sites. This 3D edition covers the mapped
-Massachusetts polygons only. A point alone cannot define a disposal boundary.
+records cannot serve as a denominator for physical sites. This polygon study covers mapped
+Massachusetts disposal areas. [US terrain](national-terrain.md) separately models the
+surroundings of reported points. A point alone cannot define a disposal boundary.
 
 ## Geometry and hydrology
 
