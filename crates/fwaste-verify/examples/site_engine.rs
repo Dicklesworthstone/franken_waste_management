@@ -1,0 +1,173 @@
+//! The engine behind franken-waste.com: `web/` builds this example for `wasm32-wasip1` and runs it in the visitor's
+//! browser, over arguments, stdin and one in-memory directory. It only dispatches. Every answer comes from the
+//! shipped code: the CLI's special-waste card and unit conversion are its own source files, included unchanged,
+//! and the ticket month, the refusal registry and the offline verifier are the library crates.
+//!
+//! - `quote` reads one profile on stdin, as `fwaste quote special --profile` does. `quotes` reads a JSON array of
+//!   profiles and prints an array of envelopes, so a page can draw a curve from one call.
+//! - `units <from> <to>` is `fwaste units convert --from <from> --to <to>`.
+//! - `month` prints KA-WST-91's 200 synthetic ticket rows. `tickets <as-of>` reads `{"scope", "csv"}` on stdin and
+//!   replays that month at a cut.
+//! - `refusal <code>` prints one row of the refusal registry.
+//! - `verify <args>` is `fwaste-verify <args>`.
+//!
+//! It is an example target so that the site adds no crate, dependency or export: `unsafe_code` stays forbidden.
+
+#[allow(dead_code)]
+#[path = "../../fwaste-cli/src/special.rs"]
+mod special;
+#[allow(dead_code)]
+#[path = "../../fwaste-cli/src/units.rs"]
+mod units;
+#[allow(dead_code)]
+#[path = "../../fwaste-cli/src/wastedb_cmd.rs"]
+mod wastedb_cmd;
+
+use fwaste_core::CoreError;
+use fwaste_core::registry::{self, NextDef};
+use fwaste_core::stream::quickstart::{
+    TicketMonthScope, canonical_ka_wst_91_200_ticket_fixture, read_ticket_month_at,
+};
+use fwaste_core::time::TxTime;
+use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World};
+use fwaste_wire::noclaim::NoClaimFlags;
+use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::process::ExitCode as Status;
+
+const QUOTE: &str = "quote.special";
+const UNITS: &str = "units.convert";
+const TICKETS: &str = "sim.ticket-month";
+const USAGE: &str = "usage: site_engine quote | quotes | units <from> <to> | month | tickets <as-of> | \
+                     refusal <code> | verify <fwaste-verify args>";
+
+fn envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> Envelope {
+    Envelope {
+        fmt: FmtEnv1,
+        ok: exit == ExitCode::Ok,
+        exit,
+        verb: verb.to_string(),
+        world: World::Sim,
+        mandate: None,
+        principal: None,
+        plan_digest: None,
+        as_of: as_of.to_string(),
+        determinism: Determinism::Bitwise,
+        result,
+        refusals: Vec::new(),
+        next_actions: Vec::new(),
+        receipts: Vec::new(),
+        no_claim: NoClaimFlags::NONE,
+    }
+}
+
+fn usage(verb: &str, as_of: &str, why: &str) -> Envelope {
+    let mut env = envelope(verb, as_of, ExitCode::Usage, None);
+    env.next_actions.push(NextAction::human(why));
+    env
+}
+
+fn quote(profile: &[u8], as_of: &str) -> Envelope {
+    match special::parse_profile(profile).and_then(|p| special::card(&p)) {
+        Ok((result, next)) => {
+            let mut env = envelope(QUOTE, as_of, ExitCode::Ok, Some(result));
+            env.next_actions = next;
+            env
+        }
+        Err(special::CardError::Refused(r)) => r.envelope(QUOTE, as_of),
+        Err(special::CardError::Usage(why)) => usage(QUOTE, as_of, &why),
+    }
+}
+
+fn convert(from: &str, to: &str, as_of: &str) -> Envelope {
+    let out = units::parse_quantity(from)
+        .and_then(|q| units::parse_basis(to).and_then(|b| units::convert(&q, b, None)));
+    match out {
+        Ok(claim) => envelope(UNITS, as_of, ExitCode::Ok, Some(claim)),
+        Err(CoreError::Refused(r)) => r.envelope(UNITS, as_of),
+        Err(e) => usage(UNITS, as_of, &e.to_string()),
+    }
+}
+
+fn tickets(input: &[u8], as_of: &str) -> Envelope {
+    let read = || -> Result<Value, CoreError> {
+        let bad = |why: String| CoreError::Invalid(why);
+        let mut v: Value = serde_json::from_slice(input).map_err(|e| bad(e.to_string()))?;
+        let scope: TicketMonthScope =
+            serde_json::from_value(v["scope"].take()).map_err(|e| bad(e.to_string()))?;
+        let csv = v["csv"].as_str().unwrap_or_default();
+        let at = TxTime::parse(as_of)?;
+        let month = read_ticket_month_at(csv, scope, at)?;
+        // FMT-ENV-1 wants a kind on every result; this is the shape `sim.ticket-month` already prints.
+        Ok(json!({"kind": "report", "preflight": month}))
+    };
+    match read() {
+        Ok(month) => envelope(TICKETS, as_of, ExitCode::Ok, Some(month)),
+        Err(CoreError::Refused(r)) => r.envelope(TICKETS, as_of),
+        Err(e) => usage(TICKETS, as_of, &e.to_string()),
+    }
+}
+
+fn refusal(code: &str) -> Option<Value> {
+    let def = registry::lookup(code.parse().ok()?)?;
+    let next = match def.next {
+        NextDef::Cmd { argv, text } => json!({"kind": "cmd", "argv": argv, "text": text}),
+        NextDef::Human { text } => json!({"kind": "human", "text": text}),
+    };
+    Some(json!({"code": def.code, "exit": def.exit, "condition": def.condition, "next": next}))
+}
+
+fn stdin() -> Vec<u8> {
+    let mut raw = Vec::new();
+    // A failed read leaves an input that no parser accepts.
+    let _ = std::io::stdin().lock().read_to_end(&mut raw);
+    raw
+}
+
+fn run(args: &[String], as_of: &str) -> Option<(Vec<u8>, i32)> {
+    let one = |env: Envelope| {
+        let code = i32::from(env.exit.code());
+        Some((env.to_canonical_bytes().ok()?, code))
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["quote"] => one(quote(&stdin(), as_of)),
+        ["quotes"] => {
+            let profiles: Vec<Value> = serde_json::from_slice(&stdin()).ok()?;
+            let mut out = b"[".to_vec();
+            for (i, p) in profiles.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                out.extend(one(quote(p.to_string().as_bytes(), as_of))?.0);
+            }
+            out.push(b']');
+            Some((out, 0))
+        }
+        ["units", from, to] => one(convert(from, to, as_of)),
+        ["month"] => {
+            let rows = canonical_ka_wst_91_200_ticket_fixture().ok()?;
+            Some((serde_json::to_vec(&rows).ok()?, 0))
+        }
+        ["tickets", cut] => one(tickets(&stdin(), cut)),
+        ["refusal", code] => Some((refusal(code)?.to_string().into_bytes(), 0)),
+        ["verify", rest @ ..] => {
+            let rest: Vec<String> = rest.iter().map(ToString::to_string).collect();
+            let (env, code) = fwaste_verify::cli(&rest);
+            Some((env.to_canonical_bytes().ok()?, code))
+        }
+        _ => None,
+    }
+}
+
+fn main() -> Status {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some((bytes, code)) = run(&args, &fwaste_verify::utc_now()) else {
+        eprintln!("{USAGE}");
+        return Status::from(ExitCode::Usage.code());
+    };
+    if std::io::stdout().lock().write_all(&bytes).is_err() {
+        return Status::from(ExitCode::VerificationFailure.code());
+    }
+    Status::from(u8::try_from(code).unwrap_or(1))
+}
