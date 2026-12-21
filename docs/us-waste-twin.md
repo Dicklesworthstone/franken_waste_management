@@ -2,6 +2,10 @@
 
 **Bookmark `data/atlas/current/index.html` in a local browser.** Confirm the header says **CURRENT**.
 All twelve views belong to the same installation. Reopen the entry after a switch.
+A tab already open in a browser still contains its old data. A new test root
+shows **CANDIDATE** and a saved release by digest shows **SNAPSHOT**. Older
+builds could show **CURRENT** inside any folder named `current`, so use the
+exact bookmark and the separate receipt, even when the label looks right.
 A digest path is for historical inspection. Research previews and earlier receipts
 cannot establish which revision is current.
 
@@ -22,7 +26,10 @@ restoring the pump changes when the water reaches the 30 cm comparison.
 Use the United States map for the national inventory and the Massachusetts map
 for the MassDEP register. **Georgia** compares [state records with gaps in those
 national sources](georgia-reports.md#county-coverage). Check the 2019 tonnage sheet
-and follow the evidence across the state's 37 workbooks. **US terrain** opens
+and follow the evidence across the state's 37 workbooks. In [**Test earlier
+estimates**](georgia-reports.md#how-well-did-earlier-estimates-hold-up), compare
+years remaining with later reports. Test the effect of keeping stock or annual
+volume constant and inspect all the reports on a shared permit key. **US terrain** opens
 [national elevation profiles and storm routing](national-terrain.md) for the areas around
 reported landfill coordinates. Open **3D terrain** from the landing
 page or from a disposal polygon on a state record. The [terrain and water guide](landfill-physics.md)
@@ -88,6 +95,29 @@ select observations within that index. They are mutually exclusive. A report for
 later does not recreate knowledge available in 2023. **Full inventory** uses the latest included
 observation per source ID. It is a mixed-vintage catalogue. Choose a specific reporting year
 for a population or quantity comparison.
+
+### Distinguish the installed edition from an older copy
+
+Use the separate receipt from the successful installation as `promotion`.
+The first check verifies the selected files and installed software. The second
+also hashes every older edition against its own manifest. It identifies added
+and changed study inputs and gives only one entry path. An intact older
+manifest attests to those archived bytes. Its reader may have changed since
+that publication. Neither command deletes or promotes anything.
+
+```bash
+trusted=$(jq -er .release "${promotion:?Set promotion to the saved installation receipt}")
+python3 -I -B tools/decision_checks/atlas_release.py verify --expect "$trusted" |
+  jq -e 'select(.edition == "CURRENT") | {entry, release, edition}'
+python3 -I -B tools/decision_checks/atlas_release.py editions --expect "$trusted" |
+  jq -e '{entry, release, edition, views, snapshots}'
+```
+
+The header describes the file path. Verification binds the selected release to
+the expected digest. A mismatched digest returns `FWASTE-REF-530`. Do not take
+the expected value from the pointer under investigation. Keep the receipt,
+reopen the installed path, and compare the observed digest with the recorded
+one. If a snapshot fails its check, keep the original bytes for diagnosis.
 
 ### Follow a receipt
 
@@ -370,12 +400,31 @@ with that `candidate` and `release`. Run the [Georgia browser checks](georgia-re
 Check the original views with their browser
 scripts, also passing `--root "$candidate" --expect "$release"`. A candidate's
 `current` link is private to the test root. Only `data/atlas/current/index.html` is
-the installed atlas. When the candidate passes, reuse exactly the same arguments.
+the installed atlas. The [edition browser replay](../tests/e2e/bd-140/atlas_editions.py)
+visits the index and every view by both the selected and digest paths. Use
+an ordinary staging path outside any `data/atlas` subtree so the candidate and
+installed addresses remain distinct.
+
+```bash
+edition_check=tests/e2e/bd-140/atlas_editions.py
+FWASTE_E2E_RUN_ID="stage-$(uuidgen)" python3 -I -B tests/e2e/harness.py step \
+  --gate GATE-DATA-02 --bead BD-140 --step candidate-labels --timeout 600 -- \
+  uv run --no-project --python 3.11 --with playwright python -I -B \
+  "$edition_check" --root "$candidate" --expect "$release" --role CANDIDATE
+```
+
+When every candidate check passes, reuse exactly the same inputs and guards.
 
 ```bash
 "${geo[@]}" "$publisher" publish "${args[@]}" "${guard[@]}" --expect-release "$release" \
   | tee "$out/edition.receipt"
 python3 -I -B "$publisher" verify --expect "$release"
+promotion="$out/edition.receipt"
+python3 -I -B "$publisher" editions --expect "$(jq -er .release "$promotion")"
+FWASTE_E2E_RUN_ID="installed-$(uuidgen)" python3 -I -B tests/e2e/harness.py step \
+  --gate GATE-DATA-02 --bead BD-140 --step installed-labels --timeout 600 -- \
+  uv run --no-project --python 3.11 --with playwright python -I -B \
+  "$edition_check" --expect "$release" --role CURRENT
 ```
 
 The [publisher](../tools/decision_checks/atlas_release.py) writes only local files. It checks

@@ -72,6 +72,54 @@ main {display:grid;gap:22px}
 #pointCaption {padding-top:7px}
 #pointCounts {font-size:14px}
 #positions summary span {font-weight:450}
+#testing {display:grid;gap:17px;min-width:0}
+#testing .box {display:flex;flex-direction:column;gap:12px}
+#testing h3 {font:normal 23px/1.25 Georgia,serif}
+#testing .trio {grid-template-columns:minmax(135px,1fr) minmax(135px,1fr) minmax(0,2fr)}
+#testing .stats strong {font-size:clamp(21px,1.9vw,32px)}
+#testing svg {display:block;width:100%;max-height:290px;touch-action:pan-y}
+#testing svg text {font:13px ui-monospace,monospace;fill:var(--muted)}
+#testing svg .axis {stroke:var(--line);stroke-width:1}
+#testing svg .reference {stroke:var(--sea);stroke-dasharray:5 4;stroke-width:1.6}
+#testing svg .selectable {cursor:pointer}
+#testing svg .selectable:hover {stroke:var(--rust);stroke-width:2}
+#testing .keys i {display:inline-block;vertical-align:middle;width:11px;height:11px;margin-right:5px}
+#spanGrid {grid-template-columns:minmax(0,.96fr) minmax(0,1.04fr)}
+#spanGrid figcaption {margin-top:5px}
+#windowTable .tableframe {max-height:325px}
+#windowTable td {vertical-align:middle}
+#windowTable button {min-width:64px}
+#chosenCase {border-top:4px solid var(--sea)}
+#chosenCase .line label {flex:1}
+#chosenCase .line button {min-width:44px;align-self:end}
+#caseHeader h3 {overflow-wrap:anywhere}
+#caseHeader .note {display:block}
+#caseMetrics p {margin-top:9px}
+#caseHistory td {vertical-align:middle}
+#caseHistory button,#endpoints button {min-width:72px}
+#caseHistory td:first-child {position:sticky;left:0;background:var(--card)}
+#caseHistory th:first-child {left:0;z-index:2}
+#caseHistory tr[data-selected] td:first-child {background:#fff0d1}
+#endpoints {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#endpoints>div {padding:13px;border:1px solid var(--line);border-radius:10px;min-width:0;overflow-wrap:anywhere}
+#endpoints .actions {gap:6px}
+#endpoints .eyebrow {display:block;margin-bottom:5px}
+#decomposition {padding:14px;background:var(--pale);border-radius:10px}
+#mix {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#mix button {display:block;min-width:0;font-size:13px;text-align:left}
+#mix strong {display:block;font:normal 24px/1.5 Georgia,serif;overflow-wrap:anywhere}
+#mix button[aria-pressed=true] {background:var(--dark);color:var(--card)}
+#ledger figure {background:#f3f6ee;border-radius:10px;padding:12px}
+#ledger svg {max-height:205px}
+#caseHistory .tableframe {max-height:365px}
+#caseHistory .actions {gap:4px;flex-wrap:nowrap}
+#caseHistory td:nth-child(n+3) {white-space:nowrap}
+#caseStatus {font-size:14px}
+#testing .chartNote {margin-top:auto}
+@media(max-width:950px){#spanGrid {grid-template-columns:minmax(0,1fr)}}
+@media(max-width:750px){#testing .trio,#endpoints {grid-template-columns:minmax(0,1fr)}}
+@media(max-width:540px){#testing svg text {font-size:16px}#mix {grid-template-columns:minmax(0,1fr)}
+#ledger figure {padding:4px}#testing .pair {grid-template-columns:minmax(0,1fr)}#chosenCase .line {gap:5px}}
 #series .tableframe {max-height:390px}
 #series tbody td {vertical-align:middle}
 #series tr td:first-child {position:sticky;left:0;background:var(--card)}
@@ -98,7 +146,7 @@ main {display:grid;gap:22px}
 <div class="stack"><h1>Georgia <span>· Disposal reports</span></h1>
 <p id="byline"></p></div>
 <div class="actions"><button id="toRows" class="primary">Find a record ↓</button>
-<button id="toCapacity">Review capacity ↓</button></div>
+<button id="toTesting">Test earlier estimates ↓</button><button id="toCapacity">Review capacity ↓</button></div>
 </div>
 <main>
 <div id="intro">
@@ -160,8 +208,78 @@ Two entries at one point can describe different interests or different stages of
 <p class="note">Select a year for its arithmetic, or a count for its source rows. Capacity starts in 2013.
 The file year determines placement here. Entries with a different printed year are flagged. Counts include each primary row once.</p>
 <div id="yearRows"></div></details>
+<section id="testing">
+<div class="titleline"><div><div class="eyebrow">03 &nbsp; / &nbsp; Capacity reports</div>
+<h2>How well did the estimates hold up?</h2></div><button id="example" class="primary">Inspect a large change</button></div>
+<p>Compare the years remaining on two reports with the same permit text. The countdown subtracts the time between
+files and stops at zero. The alternative keeps the first estimate unchanged. Both are tested against the later
+report. Neither tells us when a landfill closed.</p>
+<div class="trio">
+<label>Years between files<select id="elapsed"></select></label>
+<label>Starting file<select id="anchor"></select></label>
+<label>Include permit keys with<select id="cohort">
+<option value="all">Any starting observation</option><option value="near">Five years or less at the start</option>
+<option value="bounded">Both implied end years through 2200</option><option value="labels">Identical names and types</option>
+<option value="continuous">Comparable reports every year</option></select></label>
+</div>
+<div class="pair" id="spanGrid">
+<div class="box">
+<div class="eyebrow">All possible starting files</div><h3>Which rule came closer?</h3>
+<p class="note" id="scoresIntro"></p>
+<figure><svg viewBox="0 0 430 235" role="img" id="loss" aria-label="Median absolute errors by elapsed years. Use Years between files or the table to select a horizon."></svg>
+<figcaption class="keys"><i style="background:#166b60"></i>Countdown &nbsp; <i style="background:#c25d31"></i>Unchanged · median absolute error in years</figcaption></figure>
+<p id="pooled" class="callout" aria-live="polite"></p>
+<p id="followup" class="note"></p>
+<details><summary>All twelve intervals and exclusions</summary><div id="windowTable"></div></details>
+<p class="note chartNote">One vote per starting key and pair of files. The same key can enter several windows.
+Missing follow-up can bias the result. The last three filters use later information.</p>
+</div>
+<div class="box">
+<div class="eyebrow">Two selected files</div><h3 id="windowTitle"></h3>
+<p class="note" id="windowIntro"></p>
+<figure><svg viewBox="0 0 430 280" role="img" id="spanMap" aria-label="Countdown on the horizontal axis, later reported years on the vertical. Choose a permit below."></svg>
+<figcaption>Points above the diagonal report more time than the countdown suggests. Both axes show years
+on a log(1 + years) scale. Points can overlap. A gray dot falls outside the result filter below.
+Selecting one clears that filter.</figcaption></figure>
+<p id="windowResult" class="callout"></p><p class="note chartNote" id="windowStock"></p>
+</div></div>
+<div class="box" id="chosenCase">
+<div class="pair">
+<label>Inspect a result<select id="caseFilter">
+<option value="all">All outcomes</option><option value="compared">Compared</option>
+<option value="absent">No later key</option><option value="conflict">Conflicting rows</option>
+<option value="longer">More years than countdown</option><option value="shorter">Fewer years than countdown</option>
+<option value="elapsed">Countdown at zero, later report positive</option>
+<option value="increase">Reported net stock increased</option>
+</select></label>
+<div class="line"><button id="prevCase" aria-label="Previous permit">←</button>
+<label>Starting permit<select id="permit"></select></label><button id="nextCase" aria-label="Next permit">→</button></div>
+</div>
+<div class="titleline"><p id="caseStatus" role="status"></p><a id="caseLink">Link to this comparison</a></div>
+<div id="caseDetail" class="stack">
+<div id="caseHeader"></div><div id="caseMetrics"></div><div id="endpoints"></div>
+<div id="decomposition" class="stack" hidden>
+<h3>What changed in the volume calculation?</h3>
+<p class="note">Divide net volume remaining by net volume per year. Hold either input fixed to see the effect of
+the other. These are printed values. A revision might reflect boundaries, methods or operations.</p>
+<div class="pair"><div id="mix"></div><div class="stack"><p id="quotient" aria-live="polite"></p><div id="effects"></div></div></div>
+<p class="note">The two contributions average the two possible orders of changing the inputs.
+The residual preserves any difference between the reported years and the ratio calculation.</p>
+</div>
+<div class="stack" id="ledger">
+<h3>Every reporting year for this key</h3>
+<figure><svg id="trajectory" viewBox="0 0 560 159" role="img" aria-label="Reported years remaining, with gaps and conflicting estimates"></svg>
+<figcaption>Years remaining on a log(1 + years) scale. Shading marks the two selected reports.
+Orange shows alternatives on conflicting rows. A gap indicates no usable estimate.</figcaption></figure>
+<p class="note">Select a row number for the original report. Scroll across the table for the disposal comparison.</p>
+<div id="caseHistory"></div>
+<details><summary>How to read the schedule comparison</summary><p id="massNote" class="note"></p></details>
+</div>
+</div>
+</div>
+</section>
 <section id="find">
-<div class="titleline" id="heading"><div><div class="eyebrow">03 &nbsp; / &nbsp; Source records</div>
+<div class="titleline" id="heading"><div><div class="eyebrow">04 &nbsp; / &nbsp; Source records</div>
 <h2>Follow a permit through the files</h2></div><button id="reset">All records</button></div>
 <div class="panel">
 <aside class="sheet selections sticky">

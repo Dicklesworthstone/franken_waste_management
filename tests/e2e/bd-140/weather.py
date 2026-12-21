@@ -36,7 +36,8 @@ def exercise(page, receipt, exhaustive):
     page.goto(url)
     page.click('a[href="weather.html"]')
     page.locator("#title").filter(has_text="BOURNE LANDFILL").wait_for()
-    require("CURRENT" in page.inner_text("#stamp") and "US1MABA0111" in page.inner_text("#status")
+    require(page.inner_text("#stamp").upper().startswith(receipt["edition"]+" ·")
+            and "US1MABA0111" in page.inner_text("#status")
             and "1.94 km" in page.inner_text("#status") and "117.6 mm" in page.inner_text("#peak")
             and page.inner_text("#peakDate") == "2025-05-23", "wrong release, gauge fallback or peak")
 

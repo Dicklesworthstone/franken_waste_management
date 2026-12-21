@@ -394,7 +394,8 @@ function monument(){
    "Neither case fits both drops. Recheck the model and measurements.");
 }
 put("scope",num(sites.length)+" municipal records · "+num(db.stats.filings)+" filings · 2010–2023");
-if(location.pathname.endsWith("/current/airspace.html"))put("edition","CURRENT");
+if(location.pathname.endsWith("/current/airspace.html"))
+  put("edition",location.pathname.endsWith("/data/atlas/current/airspace.html")?"CURRENT":"CANDIDATE");
 for(const st of [...new Set(sites.map(([,r])=>r.state))].sort())$("state").add(new Option(st,st));
 $("state").onchange=$("q").oninput=()=>filter();
 $("site").onchange=()=>{$("empty").hidden=true;$("selection").hidden=false;choose()};

@@ -379,7 +379,9 @@ def run(args):
                     if gpu:
                         page = new_page(browser, 1440, 970)
                         page.goto(entry.as_uri())
-                        require(page.inner_text("#edition") == "CURRENT" and page.locator('article a, aside a, section a').count()
+                        require(page.inner_text("#edition") == receipt["edition"]
+                                and page.is_hidden("#archive") == (receipt["edition"] == "CURRENT")
+                                and page.locator('article a, aside a, section a').count()
                                 == len(receipt["views"]), "incomplete atlas landing")
                         page.click('a[href="facilities.html"]')
                         check_history(page, epa)

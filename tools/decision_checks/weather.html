@@ -358,7 +358,8 @@ function inspect(){
   (r?" · tank "+fmt(r.tank,2)+" · unhandled "+fmt(r.over,2)+" mm":" · orange marks excluded days");
 
 }
-$("stamp").textContent=(location.pathname.endsWith("/current/weather.html")?"Current":"Snapshot")+" · "+db.known_from+" · "+db.pin.slice(0,12);
+$("stamp").textContent=(location.pathname.endsWith("/data/atlas/current/weather.html")?"Current":
+  location.pathname.endsWith("/current/weather.html")?"Candidate":"Snapshot")+" · "+db.known_from+" · "+db.pin.slice(0,12);
 $("find").oninput=options;
 $("find").onkeydown=e=>{if(e.key==="Enter"){const first=options();if(first)location.hash=encodeURIComponent(first.id)}};
 $("sites").onchange=()=>{location.hash=encodeURIComponent($("sites").value)};

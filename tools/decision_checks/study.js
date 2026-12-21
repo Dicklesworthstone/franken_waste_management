@@ -97,9 +97,12 @@ const Atlas = (() => {
     try { db=JSON.parse(el("study").textContent); }
     catch { throw new Error("Cannot read the embedded study"); }
     el("study").remove();
-    const live=location.pathname.split("/").at(-2)==="current";
+    const parent=location.pathname.split("/").slice(0,-1);
+    const live=parent.slice(-3).join("/")==="data/atlas/current";
+    const staged=!live && parent.at(-1)==="current";
     const status=el("edition");
-    status.textContent=live ? "CURRENT" : "SNAPSHOT";
+    status.textContent=live ? "CURRENT" : staged ? "CANDIDATE" : "SNAPSHOT";
+    if (staged) el("archived").textContent="Staged copy. Use data/atlas/current/index.html for the installed edition.";
     if (!live) el("archived").hidden=false;
     el("pin").textContent=db.known_from.slice(0,10)+" · "+db.pin.slice(0,12);
     el("proof").textContent=JSON.stringify({study:db.pin,known_from:db.known_from},null,2);

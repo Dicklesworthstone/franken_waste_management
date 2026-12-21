@@ -3,7 +3,8 @@
   "use strict";
   const {el,make,mapNode,link,action,row,select,table,facts,fmt,coordinates}=Atlas;
   const data=Atlas.open(), records=data.records, stats=data.summary;
-  if (!data.isolated || data.tier!=="T3" || data.export_authorized!==false || data.decision_grade!==false)
+  if (!data.isolated || data.tier!=="T3" || data.export_authorized!==false || data.decision_grade!==false ||
+      !data.retrospective_only || data.site_forecast!==false || data.closure_determined!==false)
     throw new Error("Wrong Georgia evidence lane");
   const counties=Object.entries(data.counties).sort(([,a],[,b])=>a.name.localeCompare(b.name));
   const codes=Object.keys(records).sort((a,b)=>{
@@ -30,7 +31,9 @@
     export_authorized:data.export_authorized,capture:data.received_at,listing:data.sources["ga-index"],
     redirect:data.sources["ga-facilities"],workbooks:Object.keys(data.workbooks).length,
     register:stats.register,coverage:stats.coverage,positions:stats.positions,permit_keys:stats.permit_keys,all_three_sources:stats.all_three,
-    unkeyed:stats.unkeyed,tonnage:stats.tonnage.checks,capacity:stats.capacity.checks},null,2);
+    unkeyed:stats.unkeyed,tonnage:stats.tonnage.checks,capacity:stats.capacity.checks,
+    schedules:data.comparisons.mass,omitted_capacity:data.comparisons.omitted,
+    retrospective_only:data.retrospective_only,closure_determined:data.closure_determined},null,2);
 
   // A common projection and fixed legend for each coverage test.
   const projected=([lon,lat])=>[lon*Math.cos(33*Math.PI/180),-lat];
@@ -388,6 +391,7 @@
     };
     reason.append(make("p",notes[r.check],r.check==="single"?"callout":"notice"));
     if (r.group?.length>1) reason.append(row("div","actions",...r.group.map(k=>jump(k,"Row "+records[k].row))));
+    addComparison(r,reason);
     if (r.unit==="unstated") reason.append(note("This column omits the remaining capacity unit. A rate printed in yd³/day does not supply that missing unit."));
     if (r.cover_difference!=null) reason.append(facts([["Gross after cover − net",num(r.cover_difference)]]),
       note("This compares gross × (1 − reported cover percent / 100) with the printed net amount, in source units."));
@@ -456,10 +460,11 @@
     });
     selected=keys.includes(selected)?selected:keys[0]||"";
     pager.show(keys,selected);
+    el("testing").hidden=el("toTesting").disabled=!!invalid;
     el("status").hidden=!(invalid||context);
     el("status").textContent=invalid==="pin"?
       "FWASTE-REF-530 · Missing or different study digest. Reopen the saved edition or choose All records to search this edition.":
-      invalid?"FWASTE-REF-253 · Unknown row. Choose All records and search again.":context;
+      invalid?"FWASTE-REF-253 · Unknown row or comparison. Choose All records and search again.":context;
     show(selected);
     if (!invalid && useHash) save(selected);
   }
@@ -510,10 +515,18 @@
   function restore() {
     const key=Atlas.locationKey();
     const id=key.split("|",1)[0]||key;
-    reset({id,hash:false,pinMismatch:Object.hasOwn(records,id) && key!==id+"|"+data.pin});
+    const comparison=id.startsWith("compare:");
+    const pinMismatch=(comparison || Object.hasOwn(records,id)) && key!==id+"|"+data.pin;
+    const reference=comparison && !pinMismatch && restoreComparison(id);
+    if (reference) {
+      reset({id:reference,hash:false});
+      return;
+    }
+    reset({id,hash:false,pinMismatch});
     if (key) el(invalid?"find":"detail").scrollIntoView({block:"start"});
   }
   window.addEventListener("hashchange",restore);
+  const {addComparison,restoreComparison}=georgiaHistory(data,openRow);
   restore();
   document.body.dataset.ready="true";
 })();

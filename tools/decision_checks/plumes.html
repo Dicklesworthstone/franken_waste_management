@@ -617,7 +617,8 @@ $("fit").onclick=()=>fit(false);$("local").onclick=()=>fit(true);
 $("overlay").onchange=$("terrain").onchange=draw;
 $("map").onpointermove=probe;$("map").onpointerdown=probe;
 new ResizeObserver(draw).observe($("map"));
-txt("edition",(location.pathname.endsWith("/current/plumes.html")?"CURRENT":"SNAPSHOT")+" / EMIT V002 / "+db.pin.slice(0,12));
+txt("edition",(location.pathname.endsWith("/data/atlas/current/plumes.html")?"CURRENT":
+  location.pathname.endsWith("/current/plumes.html")?"CANDIDATE":"SNAPSHOT")+" / EMIT V002 / "+db.pin.slice(0,12));
 txt("foot","Search window July 2022 through November 2026 UTC. The retained NASA catalog contains "+fmt(summary.counts.PLM)+
  " plume complexes and "+fmt(summary.counts.ENH)+" enhancement scenes across three search boxes. The latest granule can precede the cutoff. "+
  "Coverage is geometric. Neither the scene footprint nor its cloud field proves that a location could be observed. "+

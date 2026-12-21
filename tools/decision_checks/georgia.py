@@ -13,11 +13,12 @@ from us_assets import canonical, payload, require, src
 import facilities
 import georgia_epd as epd
 import georgia_tables as tables
+import georgia_history as trends
 
-FORMAT = "fwaste-ga-reports-v1"
+FORMAT = "fwaste-ga-reports-v2"
 CLAIMS = dict(assets.CLAIMS, **epd.FLAGS,
               identity_resolved=False, current_capacity=False, operating_status=False, permit_authority=False,
-              corrected_tonnage=False, site_forecast=False)
+              corrected_tonnage=False, site_forecast=False, closure_determined=False, retrospective_only=True)
 TIME = "%Y-%m-%dT%H:%M:%SZ"
 KINDS = ("register", "tonnage", "capacity")
 
@@ -205,7 +206,8 @@ def study(inventory, national_pin, epa, facilities_pin, archive, receipt, cut):
             "different Georgia coordinate denominators")
     return dict(format=FORMAT, known_from=known, received_at=received, receipt=receipt, sources=sources,
                 national_pin=national_pin, facilities_pin=facilities_pin, workbooks=workbooks, counties=counties,
-                records=records, groups=groups, positions=spots, summary=stats, **CLAIMS)
+                records=records, groups=groups, positions=spots, summary=stats,
+                comparisons=trends.history(records, workbooks), **CLAIMS)
 
 
 def load(path, pin, cut, max_age_days=None):
@@ -221,6 +223,8 @@ def load(path, pin, cut, max_age_days=None):
     available(data["known_from"], cut)
     available(data["received_at"], cut, max_age_days)
     check_links(data)
+    require(canonical(trends.history(data["records"], data["workbooks"])) == canonical(data.get("comparisons")),
+            "Georgia comparisons disagree with report rows")
     return data
 
 
@@ -249,7 +253,10 @@ def card(data, code, point=False):
     timeline = {k: {f: data["records"][k].get(f) for f in
                     ("kind", "year", "row", "sheet", "status", "check", "location", "unit", "reconciled", "values")}
                 for k in related}
+    observations = {year: pairs[row["key"]] for year, pairs in data["comparisons"]["series"].items()
+                    if row["key"] in pairs}
     return dict(id=code, record=row, source=source, citation=data["sources"][source], history=timeline,
+                annual_observations=observations,
                 table=data["workbooks"][source], same_key=related, same_point=data["positions"].get(row.get("at")),
                 checks={k: row[k] for k in ("matches_to", "matches_from", "group") if k in row})
 
@@ -284,7 +291,8 @@ def search(data, opts):
 def summary(data):
     s = data["summary"]
     return dict(receipt=data["receipt"], total=s["total"], coverage=s["coverage"], register=s["register"],
-                positions=s["positions"],
+                positions=s["positions"], intervals=len(data["comparisons"]["spans"]),
+                adjacent=data["comparisons"]["horizons"]["1"], schedules=data["comparisons"]["mass"],
                 permit_keys=s["permit_keys"], all_three=s["all_three"], unkeyed=s["unkeyed"],
                 **{k: {field: s[k][field] for field in ("rows", "checks")} for k in ("tonnage", "capacity")})
 
@@ -292,7 +300,7 @@ def summary(data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("build", "audit", "inspect", "search"):
+    for name in ("build", "audit", "inspect", "search", "compare"):
         command = sub.add_parser(name)
         command.add_argument("--as-of", required=True)
         if name in ("build", "audit"):
@@ -310,18 +318,23 @@ def main():
         if name == "inspect":
             command.add_argument("--id", required=True)
             command.add_argument("--point", action="store_true", help="request a single site quantity (refused)")
+        if name == "compare":
+            command.add_argument("--from-year", type=int, required=True)
+            command.add_argument("--to-year", type=int, required=True)
+            command.add_argument("--cohort", choices=trends.COHORTS, default="all")
+        if name in ("search", "compare"):
+            command.add_argument("--permit")
+            command.add_argument("--limit", type=int, default=12, choices=range(1, 101), metavar="1..100")
         if name == "search":
             command.add_argument("--text", default="")
             command.add_argument("--kind", choices=KINDS)
             command.add_argument("--year", type=int)
             command.add_argument("--check")
-            command.add_argument("--permit")
             command.add_argument("--county", help="source label only")
             command.add_argument("--mapped", help="county FIPS containing the register point")
             command.add_argument("--position", choices=("shared", "keys", "statuses", "types"),
                                  help="mapped landfill rows sharing a position or having multiple distinct fields there")
             command.add_argument("--cross-row", action="store_true")
-            command.add_argument("--limit", type=int, default=12, choices=range(1, 101), metavar="1..100")
     args = parser.parse_args()
     if args.action in ("build", "audit"):
         inventory = assets.load(args.national, args.national_pin, args.as_of)
@@ -340,6 +353,8 @@ def main():
             replay(data, *inputs)
     if args.action == "inspect":
         result = card(data, args.id, args.point)
+    elif args.action == "compare":
+        result = trends.compare(data, args.from_year, args.to_year, args.permit, args.cohort, args.limit)
     elif args.action == "search":
         result = search(data, args)
     else:

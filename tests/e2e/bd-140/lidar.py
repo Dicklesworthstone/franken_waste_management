@@ -115,7 +115,7 @@ def exercise(page, entry, data, groups, exhaustive):
     page.goto(entry.as_uri())
     page.click("a[href='lidar.html']")
     page.wait_for_selector("#model[data-count]")
-    require(page.inner_text("#edition") == "CURRENT" and page.input_value("#site") == "lmop:11240"
+    require(page.inner_text("#edition") == atlas_release.edition_label(entry) and page.input_value("#site") == "lmop:11240"
             and "opposite" in page.inner_text("#contrast") and "2,334" in page.inner_text("#alternatives"),
             "lost linked program comparison")
     page.click("#earlier")

@@ -61,6 +61,32 @@ class Editions(unittest.TestCase):
         with self.assertRaises(payload.Refusal):
             release.verify(self.root, "0"*64)
 
+    def test_visible_edition_requires_the_supported_path_and_not_a_parent_named_current(self):
+        self.assertEqual(release.edition_label("data/atlas/current/index.html"), "CURRENT")
+        self.assertEqual(release.edition_label(self.root / "current/index.html"), "CANDIDATE")
+        self.assertEqual(release.edition_label("data/atlas/archive/current/index.html"), "CANDIDATE")
+        self.assertEqual(release.edition_label("current/releases/old/national.html"), "SNAPSHOT")
+        self.assertEqual(release.edition_label("data/atlas/releases/old/index.html"), "SNAPSHOT")
+
+    def test_editions_names_one_entry_and_checks_old_bytes_without_promoting_them(self):
+        earlier = release.publish(self.root, self.inputs, CUT)
+        image = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        active = release.publish(self.root, image, LATER)
+        self.assertEqual(active["edition"], "CANDIDATE")
+        result = release.editions(self.root, active["release"])
+        self.assertEqual(result, dict(entry=active["entry"], release=active["release"], edition="CANDIDATE",
+                                     views=["massachusetts", "national"], export_authorized=False,
+                                     snapshots=[dict(edition="SNAPSHOT", release=earlier["release"], files=5,
+                                                     views=2, only_in_selected=[], only_in_snapshot=[],
+                                                     changed_inputs=["national"])]))
+        with self.assertRaises(payload.Refusal):
+            release.editions(self.root, earlier["release"])
+        old = self.root / "releases" / earlier["release"] / "national.html"
+        old.write_bytes(old.read_bytes()+b" ")
+        with self.assertRaises(payload.Refusal):
+            release.editions(self.root, active["release"])
+        self.assertEqual(release.verify(self.root), active)
+
     def test_rejects_regression_per_scope_and_preserves_both_snapshots(self):
         old = release.publish(self.root, self.inputs, CUT)
         later = dict(self.inputs, national=self.save(fixture("national", LATER)))

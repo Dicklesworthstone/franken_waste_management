@@ -1,0 +1,195 @@
+"""Recount the retrospective endpoints from source-checked records using rational arithmetic."""
+from collections import Counter, defaultdict
+from fractions import Fraction as F
+from itertools import combinations, product
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError("Georgia comparison mismatch in "+message)
+
+
+def mid(items):
+    if not items:
+        return None
+    values = sorted(items)
+    return (values[len(values)//2]+values[(len(values)-1)//2])/2
+
+
+def number(raw):
+    return F(raw) if raw is not None else None
+
+
+def confirm_volume(pair, first, last, elapsed):
+    v = pair["volume"]
+    if first["year"] < 2021 or last["year"] > 2024:
+        check(v is None, "units")
+        return
+    n, a = (F(first["values"][k]) for k in ("net", "annual"))
+    m, b = (F(last["values"][k]) for k in ("net", "annual"))
+    expected = n-elapsed*a if n >= elapsed*a else F(0)
+    check([F(v[k]) for k in ("earlier", "annual", "expected", "later", "later_annual", "delta", "change")] ==
+          [n, a, expected, m, b, m-expected, m-n], "annual net volume")
+    stock = (m-n)*(a+b)/(2*a*b)
+    rate = (a-b)*(n+m)/(2*a*b)
+    check(stock+rate == m/b-n/a, "rational decomposition")
+    rem = F(last["values"]["years"])-F(first["values"]["years"])-stock-rate
+    for k, ref in zip(("earlier", "later", "held_rate", "held_stock", "stock", "rate", "remainder"),
+                      (n/a, m/b, m/a, n/b, stock, rate, rem), strict=True):
+        check(abs(F(v["split"][k])-ref) <= F(1, 2*10**12), "ratio rounding "+k)
+
+
+def verify_score(score, members):
+    eligible = [r for r in members if r["check"] == "compared"]
+    counts = Counter(r["check"] for r in members)
+    check(score["n"] == len(eligible) and score["total"] == len(members) and score["checks"] == counts,
+          "score accounting")
+    miss = [abs(F(t["error"])) for t in eligible]
+    stay = [abs(F(t["change"])) for t in eligible]
+    shifts = [F(t["shift"]) for t in eligible]
+    check([number(score[k]) for k in ("median_error", "median_unchanged_error", "median_shift")] ==
+          [mid(miss), mid(stay), mid(shifts)], "medians")
+    check(score["moved_over_year"] == sum(v < -1 or v > 1 for v in shifts)
+          and score["wins"] == Counter(t["winner"] for t in eligible), "winner counts")
+    ended = [p for p in eligible if F(p["expected"]) == 0]
+    check(score["elapsed"] == len(ended) and score["positive_after_elapsed"] == sum(bool(F(p["later"])) for p in ended)
+          and score["at_most_five"] == sum(F(p["later"]) <= 5 for p in eligible)
+          and score["later_than_five"] == sum(F(p["earlier"]) <= 5 < F(p["later"]) for p in eligible), "thresholds")
+    stocks = [p["volume"] for p in eligible if p["volume"] is not None]
+    v = score["volume"]
+    check(v["n"] == v["split"] == len(stocks) and v["increases"] == sum(F(p["change"]) > 0 for p in stocks)
+          and number(v["median_error"]) == mid([abs(F(p["delta"])) for p in stocks])
+          and number(v["median_unchanged_error"]) == mid([abs(F(p["change"])) for p in stocks]), "volume score")
+
+
+def check_scores(scores, pairs):
+    check(set(scores) == {"all", "labels", "bounded", "near", "continuous"}, "cohorts")
+    for name, summary in scores.items():
+        verify_score(summary, [r for r in pairs if name == "all" or r.get(name)])
+
+
+def verify_mass(points, loads, records, mass):
+    reasons, deltas = Counter(), []
+    tested = within = 0
+    for (year, key), codes in points.items():
+        obs = records[codes[0]]
+        v = obs["values"]
+        schedule = loads[year][key]["schedule"]
+        matches = {k: r["reconciled"] for k, r in records.items()
+                   if r["kind"] == "tonnage" and r["key"] == key and str(r["year"]) == year}
+        check(schedule["tons"] == matches, "mass row set")
+        if obs["check"] == "conflict":
+            reason = "capacity conflict"
+        elif v["days"] is None or v["daily"] is None:
+            reason = "missing schedule"
+        else:
+            amount = F(v["days"])*F(v["daily"])
+            check(F(schedule["product"]) == amount, "schedule arithmetic")
+            check(len(matches) <= 1, "duplicate tons reports")
+            if not matches:
+                reason = "missing report"
+            elif None in matches.values():
+                reason = "unreconciled"
+            else:
+                reason = "compared"
+                total = F(next(iter(matches.values())))
+                gap = amount-total
+                deltas.append(abs(gap))
+                in_band = abs(gap/total) <= F(1, 100) if total else None
+                check(F(schedule["delta"]) == gap and schedule["within_one_percent"] is in_band, "mass difference")
+                tested += in_band is not None
+                within += in_band is True
+        check(schedule["check"] == reason and ("delta" in schedule) == (reason == "compared")
+              and ("product" in schedule) == (reason not in ("capacity conflict", "missing schedule")), "schedule rule")
+        reasons[reason] += 1
+    check(mass["n"] == len(points) and mass["counts"] == reasons and mass["tested"] == tested and
+          mass["within_one_percent"] == within and F(mass["median_gap"]) == mid(deltas), "schedule totals")
+
+
+def check_history(db):
+    comparison = db["comparisons"]
+    series = comparison["series"]
+    years = sorted(series)
+    records = db["records"]
+    check(years == list(map(str, range(2013, 2026))), "missing file year")
+    points = defaultdict(list)
+    missing = Counter()
+    for code, r in records.items():
+        if r["kind"] == "capacity":
+            if r["year_check"] == "conflict":
+                missing["wrong year"] += 1
+            elif r["key"]:
+                points[str(r["year"]), r["key"]].append(code)
+            else:
+                missing["no permit"] += 1
+    check(comparison["omitted"] == missing and set(points) == {(y, k) for y in years for k in series[y]}, "cohort")
+    for (year, key), ids in points.items():
+        p = series[year][key]
+        check(p["rows"] == sorted(ids, key=lambda i: records[i]["row"])
+              and p["yd3"] is (2021 <= int(year) <= 2024)
+              and all(records[k]["check"] == p["check"] for k in ids), "annual group")
+        source = [number(records[k]["values"]["years"]) for k in ids]
+        if None in source:
+            check("range" not in p and "years" not in p, "missing estimate")
+        else:
+            check(list(map(F, p["range"])) == [min(source), max(source)], "annual range")
+            if p["check"] != "conflict":
+                check(F(p["years"]) == source[0], "annual estimate")
+            else:
+                check("years" not in p, "conflict upgraded")
+    verify_mass(points, series, records, comparison["mass"])
+    spans, pooled = comparison["spans"], defaultdict(list)
+    check(set(spans) == {a+"-"+b for a, b in combinations(years, 2)}, "windows")
+    for a, b in combinations(years, 2):
+        interval = spans[a+"-"+b]
+        step = int(b)-int(a)
+        cases = interval["cases"]
+        check((interval["start"], interval["end"]) == (int(a), int(b))
+              and interval["added"] == sorted(series[b].keys()-series[a].keys())
+              and series[a].keys() == cases.keys(), "window bounds")
+        for k, result in cases.items():
+            left, right = points[(a, k)], points.get((b, k), [])
+            source = records[left[0]]
+            x = number(source["values"]["years"])
+            check(result["near"] is (x is not None and x <= 5 and source["check"] != "conflict"), "near")
+            if right:
+                same = all(records[i][f] == source[f] and source[f] for i in left+right for f in ("name", "type"))
+                check(result["labels"] is same, "name and type")
+            complete = all(records[r]["values"]["years"] is not None for r in left+right)
+            if not right:
+                reason = "absent"
+            elif any(records[r]["check"] == "conflict" for r in left+right):
+                reason = "conflict"
+            else:
+                reason = "compared" if complete else "no years"
+            check(result["check"] == reason, "pair check")
+            if right and complete:
+                shifts = [F(records[j]["values"]["years"])+int(b)-F(records[i]["values"]["years"])-int(a)
+                          for i, j in product(left, right)]
+                check(list(map(F, result["shift_range"])) == [min(shifts), max(shifts)], "pair envelope")
+            else:
+                check("shift_range" not in result, "incomplete range")
+            if reason != "compared":
+                check(not {"expected", "shift", "error", "winner", "volume"} & result.keys(), "withheld result")
+                continue
+            arrival = records[right[0]]
+            y = F(arrival["values"]["years"])
+            predicted = x-step if x > step else F(0)
+            check([F(result[f]) for f in ("earlier", "later", "expected", "error", "change", "shift")] ==
+                  [x, y, predicted, y-predicted, y-x, (y+int(b))-(x+int(a))], "countdown")
+            diff = (predicted-y)**2-(x-y)**2
+            check(result["winner"] == ("tie" if diff == 0 else "countdown" if diff < 0 else "unchanged"),
+                  "closer rule")
+            present = sum("years" in series[z].get(k, {}) for z in years if a <= z <= b)
+            check(result["continuous"] is (present == step+1)
+                  and result["bounded"] is (max(x+int(a), y+int(b)) <= 2200), "sensitivity")
+            confirm_volume(result, source, arrival, step)
+        check_scores(interval["scores"], cases.values())
+        pooled[str(step)].extend(cases.values())
+    check(pooled.keys() == comparison["horizons"].keys(), "horizons")
+    for step, items in pooled.items():
+        check_scores(comparison["horizons"][step], items)
+    all_cases = [r for seq in pooled.values() for r in seq]
+    return dict(years=len(years), windows=len(spans), score_sets=5*(len(spans)+len(pooled)),
+                cases=Counter(r["check"] for r in all_cases), volumes=sum(bool(r.get("volume")) for r in all_cases),
+                permit_years=len(points), keys=len({key for _, key in points}))

@@ -14,7 +14,8 @@ def setup(page, entry, data):
     page.goto(entry.as_uri())
     page.click("a[href='plumes.html']")
     page.wait_for_selector("#card[data-key='hh:1004010']")
-    require("CURRENT" in page.text_content("#edition") and data["known_from"] in page.text_content("#foot"),
+    require(page.text_content("#edition").startswith(atlas_release.edition_label(entry)+" /")
+            and data["known_from"] in page.text_content("#foot"),
             "stale or undated EMIT edition")
     require(page.evaluate("document.documentElement.scrollWidth<=innerWidth"), "page wider than viewport")
     require(page.evaluate("""[...document.querySelectorAll('#results button')].every(b=>b.scrollHeight<=b.clientHeight+1)"""),

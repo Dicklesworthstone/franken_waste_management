@@ -378,7 +378,8 @@ options("leak",db.experiments.map(e=>e.conductance));$("leak").value=200;
 options("change",future);$("change").value=2030;$("change").onchange=change;$("upgrade").oninput=change;
 legend("key",["Modeled","Recovered","Emitted"]);legend("pathKey",["0.75 × k","Filed k","1.25 × k"]);
 legend("pressureKey",db.experiments.map(e=>e.conductance+" g/s/MPa"));
-label("edition",(location.pathname.endsWith("/current/methane.html")?"CURRENT":"SNAPSHOT")+"  /  EPA GHGRP  /  "+db.pin.slice(0,12));
+label("edition",(location.pathname.endsWith("/data/atlas/current/methane.html")?"CURRENT":
+  location.pathname.endsWith("/current/methane.html")?"CANDIDATE":"SNAPSHOT")+"  /  EPA GHGRP  /  "+db.pin.slice(0,12));
 label("origin","Local research only · no export · "+db.known_from+" · release SHA-256 "+db.pin+" · EPA archive "+db.ghgrp_warc_sha256+
  ". Each subpart contributes once per reported year. Filings can cover the same site. Areas and names use the national record’s latest identity. Annual totals cover only matching filings. The replay uses 2023 submissions regardless of the inspected year.");
 for(const id of ["query","state","program","year","review"])$(id).oninput=()=>filter(selected);

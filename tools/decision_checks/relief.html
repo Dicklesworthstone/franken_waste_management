@@ -355,7 +355,8 @@ $("peak").onclick=()=>{$("time").value=12;storm()};
 $("end").onclick=()=>{$("time").value=96;storm()};
 const entries=Object.entries(db.records).sort(([a,r],[b,s])=>r.name.localeCompare(s.name,"en")||a.localeCompare(b,"en"));
 const info=db.info;
-if(location.pathname.endsWith("/current/relief.html"))$("edition").textContent="Current";
+if(location.pathname.endsWith("/current/relief.html"))
+  $("edition").textContent=location.pathname.endsWith("/data/atlas/current/relief.html")?"Current":"Candidate";
 $("overview").textContent=fmt(info.complete,0)+" complete · "+fmt(info.located-info.complete,0)+" partial · "+fmt(info.records-info.located,0)+" without points";
 for(const k of [...new Set(entries.map(([,r])=>r.state))].sort())$("state").add(new Option(k,k));
 function show(id){

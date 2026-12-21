@@ -109,6 +109,33 @@ def replay(opts):
     later = check("later-cut", "search", "--kind", "tonnage", "--year", 2025, "--check", "agrees",
                   "--max-age-days", 1, stamp=(instant+timedelta(days=1)).strftime(ga.TIME))
     require(later["total"] == 87, "wrong year or capture-age boundary")
+    require(rebuilt["intervals"] == 78 and rebuilt["adjacent"]["all"]["checks"] ==
+            {"compared": 804, "absent": 162, "conflict": 94}, "calendar comparison denominator")
+    recent = check("adjacent", "compare", "--from-year", 2023, "--to-year", 2024, "--limit", 100)
+    require(len(recent["items"]) == recent["all_starts"] == 79 and recent["cohort_score"]["volume"]["n"] == 60,
+            "incomplete volume review")
+    case, = [p for p in recent["items"] if "c:2023:70" in p["start"]["rows"]]
+    group = check("near", "compare", "--from-year", 2023, "--to-year", 2024, "--cohort", "near",
+                  "--permit", case["permit_key"])
+    require(group["items"] == [case] and case["end"]["rows"] == ["c:2024:63"]
+            and case["comparison"]["volume"]["delta"] == "135168.7" and not case["comparison"]["bounded"]
+            and case["comparison"]["volume"]["split"]["held_rate"] == "10.280365714286",
+            "changed rate or stock comparison")
+    cold = check("long", "compare", "--from-year", 2013, "--to-year", 2025, "--cohort", "continuous")
+    require(cold["total"] == 23 and cold["cohort_score"]["volume"]["n"] == 0,
+            "nonconsecutive keys or inferred volume")
+    latest = check("unit", "compare", "--from-year", 2024, "--to-year", 2025, "--limit", 100)
+    require(latest["cohort_score"]["n"] == 48 and all(not r["comparison"].get("volume") for r in latest["items"]),
+            "unstated unit inherited from daily rate")
+    check("backwards", "compare", "--from-year", 2025, "--to-year", 2017, expected=5, refusal=253)
+    check("absent-start", "compare", "--from-year", 2020, "--to-year", 2021,
+          "--permit", " ", expected=5, refusal=253)
+    altered = opts.output / "wrong-score.json"
+    original["comparisons"]["horizons"]["1"]["all"]["median_error"] = "0"
+    raw = ga.canonical(original)
+    ga.assets.private(altered, raw)
+    check("score", "compare", "--from-year", 2021, "--to-year", 2024,
+          study=altered, pin=hashlib.sha256(raw).hexdigest(), expected=8, refusal=531)
 
 
 if __name__ == "__main__":

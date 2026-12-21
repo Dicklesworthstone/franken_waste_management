@@ -10,13 +10,17 @@ data, and let agents operate the company in a gym. The runtime uses
 Rust. [Build it](#build-the-website) from `web/`.
 
 Bookmark **`data/atlas/current/index.html`** for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
-The atlas has one current edition. Paths under `releases/` are preserved snapshots.
+The atlas has one current edition. Test roots show **CANDIDATE**. Paths under `releases/` are preserved snapshots.
 Check the [saved release digest](docs/us-waste-twin.md#read-a-current-edition) before relying on a copy.
 Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
 The separate Massachusetts register adds disposal polygons and recycling reports.
 Open [**Georgia**](docs/georgia-reports.md) to see how 2019's available cells can balance
 while 85 of 87 complete rows disagree. Trace a permit through the reports and see
 how county coverage changes when you restrict the map to operating municipal entries.
+Use [**Test earlier estimates**](docs/georgia-reports.md#how-well-did-earlier-estimates-hold-up)
+to compare all 78 pairs of capacity files from 2013 through 2025. One key
+goes from 3.56 to 1,288.27 years. Hold net volume or fill rate fixed to
+understand the change. A later filing cannot establish when a landfill closed.
 Start with **Storm operations → Bethlehem pair**. Two program records 319 m apart
 give very different uphill areas. With identical rainfall, a hypothetical cell and
 two daily truck slots, modeled shortfalls are 34.4 and 716.1 m³. Rotate the two surfaces

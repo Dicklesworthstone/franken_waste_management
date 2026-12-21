@@ -167,6 +167,106 @@ def year_checks(page, data):
     return lines
 
 
+def all_windows(page, data):
+    """Drive each real select and compare its entire population, displayed errors and plotted points."""
+    review = data["comparisons"]
+    count = points = 0
+    for cohort in ("all", "near", "labels", "bounded", "continuous"):
+        page.select_option("#cohort", cohort)
+        actual = page.locator("#loss rect[data-value]").evaluate_all(
+            "bars=>bars.map(b=>[b.dataset.horizon,b.dataset.rule,b.dataset.value])")
+        expected = [[t, k, r[cohort][k]] for t, r in review["horizons"].items() if r[cohort]["n"]
+                    for k in ("median_error", "median_unchanged_error")]
+        require(sorted(actual) == sorted(expected), "wrong median bars "+cohort)
+        for length in range(1, 13):
+            page.select_option("#elapsed", str(length))
+            for start in range(2013, 2026-length):
+                page.select_option("#anchor", str(start))
+                end = start+length
+                span = review["spans"][f"{start}-{end}"]
+                members = {k: p for k, p in span["cases"].items() if cohort == "all" or p.get(cohort)}
+                expected = {k: [p["expected"], p["later"]] for k, p in members.items() if p["check"] == "compared"}
+                screen = page.evaluate("""() => ({
+                  keys:Array.from(document.querySelector('#permit').options).map(o=>o.value),
+                  marks:[...document.querySelectorAll('#spanMap circle')].map(o=>[o.dataset.key,[o.dataset.x,o.dataset.y]]),
+                  title:document.querySelector('#windowTitle').textContent,
+                  hidden:document.querySelector('#caseDetail').hidden,
+                  fits:document.documentElement.scrollWidth<=innerWidth
+                })""")
+                require(set(screen["keys"]) == members.keys() and len(screen["keys"]) == len(members)
+                        and len(screen["marks"]) == len(expected) and dict(screen["marks"]) == expected
+                        and screen["title"] == f"{start} → {end} · {len(expected)} paired estimates"
+                        and screen["hidden"] == (not members) and screen["fits"],
+                        f"wrong permit set, evidence or marks {start} to {end} {cohort}")
+                count += 1
+                points += len(expected)
+    page.select_option("#cohort", "all")
+    return count, points
+
+
+def interval_checks(page, data, pin):
+    page.click("#example")
+    k = data["records"]["c:2023:70"]["key"]
+    require(page.input_value("#permit") == k and page.locator("#caseHistory tbody tr").count() == 13
+            and page.locator("#endpoints button").evaluate_all("bs=>bs.map(b=>b.dataset.key)") ==
+            ["c:2023:70", "c:2024:63"], "example lost its two sources")
+    require(page.locator("#caseMetrics strong").all_text_contents() ==
+            ["3.56 yr", "2.56 yr", "1,288.27 yr", "1,285.71 yr"] and
+            "135,168.70" in page.inner_text("#caseMetrics"), "wrong forecast or units")
+    for mode, answer in (("earlier", "3.5564"), ("held_stock", "445.6692"), ("held_rate", "10.2804"),
+                         ("later", "1,288.2664")):
+        page.click(f'#mix button[data-mode="{mode}"]')
+        require(page.locator('#mix button[aria-pressed="true"]').count() == 1 and
+                answer in page.inner_text("#quotient"), "substitution drift "+mode)
+    fits(page)
+    page.click("#nextCase")
+    require(page.input_value("#permit") != k, "permit step did not move")
+    page.click("#prevCase")
+    require(page.input_value("#permit") == k, "permit step lost selection")
+    page.locator("#endpoints button").first.click()
+    require(page.inner_text("#ref").endswith("c:2023:70"), "wrong source for interval")
+    page.click("#reason .historyLink")
+    require(page.input_value("#permit") == k and page.input_value("#anchor") == "2023", "lost permit on return")
+    page.select_option("#cohort", "near")
+    page.select_option("#caseFilter", "increase")
+    require(page.input_value("#permit") == k, "stock increase filter lost example")
+    page.click("#caseLink")
+    key = quote("compare:2023:2024:70:near:increase|"+pin)
+    page.wait_for_url(page.url.split("#")[0]+"#"+key)
+    page.reload()
+    ready(page)
+    require(page.input_value("#permit") == k and page.input_value("#caseFilter") == "increase"
+            and page.input_value("#cohort") == "near" and page.inner_text("#ref").endswith("c:2023:70"),
+            "comparison bookmark drift")
+    for altered, code in ((key[:-64]+"0"*64, "530"), (key.replace("increase", "absent"), "253"),
+                          (key.replace("2024", "2070", 1), "253")):
+        page.goto(page.url.split("#")[0]+"#"+altered)
+        page.locator("#status", has_text="FWASTE-REF-"+code).wait_for()
+        require(page.is_hidden("#testing") and page.is_hidden("#record"), "bad comparison showed another case")
+        page.click("#reset")
+    page.click("#example")
+    page.select_option("#caseFilter", "absent")
+    require(page.is_visible("#caseDetail") and "No qualifying" in page.inner_text("#endpoints") and
+            page.is_hidden("#decomposition") and page.locator("#caseMetrics strong").count() == 0, "absent key scored")
+    page.select_option("#caseFilter", "conflict")
+    require("No pair is preferred" in page.inner_text("#caseMetrics")
+            and page.locator("#endpoints button").count() >= 3, "conflict selected a winner")
+    page.locator("#spanMap circle").first.dispatch_event("click")
+    require(page.input_value("#caseFilter") == "all" and page.locator("#caseMetrics strong").count() == 4,
+            "plot selection mixed filter states")
+    page.select_option("#anchor", "2024")
+    page.select_option("#caseFilter", "increase")
+    require(page.is_disabled("#permit") and page.is_hidden("#caseDetail") and page.is_hidden("#caseLink")
+            and page.locator("#mix button").count() == 0, "empty comparison kept stale point or controls")
+    page.select_option("#caseFilter", "all")
+    page.select_option("#cohort", "continuous")
+    page.select_option("#elapsed", "12")
+    require(page.input_value("#anchor") == "2013" and page.locator("#permit option").count() == 23,
+            "missing 12-year observations")
+    fits(page)
+    page.click("#example")
+
+
 def cards(page, data, pin):
     page.click("#toRows")
     require(page.inner_text("#count") == "1–24 of 10,790", "incomplete state index")
@@ -183,7 +283,7 @@ def cards(page, data, pin):
     require(page.input_value("#period") == "2025" and page.inner_text("#count").endswith("of 81")
             and "omits" in page.inner_text("#reason"), "missing unit or latest capacity count")
     page.select_option("#check", "repeated")
-    require(page.inner_text("#count").endswith("of 8") and page.locator("#reason button").count() == 2,
+    require(page.inner_text("#count").endswith("of 8") and page.locator("#reason button.nudge").count() == 2,
             "capacity repeats collapsed")
     page.select_option("#period", "2023")
     page.select_option("#check", "wrong year")
@@ -237,12 +337,14 @@ def run(args):
                         page.locator("article a, aside a, section a").count() == len(receipt["views"]), "landing links")
                 page.click('a[href="georgia.html"]')
                 ready(page)
-                require(page.inner_text("#edition") == "CURRENT" and page.is_hidden("#archived")
+                require(page.inner_text("#edition") == receipt["edition"]
+                        and page.is_hidden("#archived") == (receipt["edition"] == "CURRENT")
                         and view["pin"] in page.text_content("#proof"), "study pin or edition mismatch")
                 fits(page)
                 if width == widths[0]:
                     bins = county_checks(page, data)
                     lines = year_checks(page, data)
+                    windows, marks = all_windows(page, data)
                 else:
                     page.check("#agree")
                     page.select_option("#definition", "operating")
@@ -251,6 +353,7 @@ def run(args):
                     page.click("#review .primary")
                     require("withheld" in page.inner_text("#reason"), "narrow dispute drilldown")
                 positions = position_checks(page, data)
+                interval_checks(page, data, view["pin"])
                 cards(page, data, view["pin"])
                 snapshot = (args.root.absolute() / "releases" / args.expect / "georgia.html").as_uri()
                 page.goto(snapshot+"#"+quote("unknown:row"))
@@ -266,7 +369,7 @@ def run(args):
         raise ValueError("Georgia browser replay failed "+str(e)[:240]) from e
     require(not errors and receipt == atlas.verify(args.root, args.expect), "browser error, external request or release drift")
     return dict(release=args.expect, pin=view["pin"], widths=widths, county_checks=bins, amount_lines=lines,
-                position_choices_per_width=positions,
+                position_choices_per_width=positions, interval_cohorts=windows, interval_points=marks,
                 years=len(data["summary"]["tonnage"]["years"]), external_requests=0, page_errors=0, export_authorized=False)
 
 

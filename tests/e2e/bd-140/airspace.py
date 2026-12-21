@@ -68,7 +68,7 @@ def exercise(page, entry, data, exhaustive):
     page.goto(entry.as_uri())
     page.click("a[href='airspace.html']")
     page.wait_for_selector("#selection")
-    require(page.inner_text("#edition") == "CURRENT" and page.input_value("#site") == "hh:1000090"
+    require(page.inner_text("#edition") == atlas_release.edition_label(entry) and page.input_value("#site") == "hh:1000090"
             and "5,508,637" in page.inner_text("#stats") and "862.074" in page.inner_text("#pairs"),
             "wrong starting filing or unit conversion")
     page.click("#pairs button")

@@ -1,0 +1,78 @@
+"""Check both paths to every installed or staged atlas page in real offline Chrome."""
+import argparse
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/decision_checks"))
+import atlas_release as atlas
+from atlas_release import payload, require
+
+READY = {"terrain": "#model[data-vertices]", "relief": "#model[data-vertices]", "airspace": "#selection",
+         "lidar": "#model[data-count]", "methane": "#timeline svg", "plumes": "#card[data-key]"}
+
+
+def route(page, entry, views, label):
+    page.set_default_timeout(30000)
+    page.set_default_navigation_timeout(90000)
+    page.goto(entry.as_uri())
+    require(page.inner_text("#edition") == label and page.is_visible("#archive") == (label != "CURRENT"),
+            "wrong landing label or warning")
+    if label == "CANDIDATE":
+        require("Staged copy" in page.inner_text("#archive"), "unmarked rehearsal")
+    links = page.locator("article a, aside a, section a").evaluate_all("nodes=>nodes.map(a=>a.getAttribute('href'))")
+    require(sorted(links) == sorted(name+".html" for name in views), "wrong study links")
+    for name in sorted(views):
+        page.click(f'a[href="{name}.html"]')
+        expected = entry.with_name(name+".html").as_uri()
+        page.wait_for_url(lambda url: url.partition("#")[0] == expected)
+        # A static snapshot placeholder is visible while the embedded 3D modules load.
+        if name in READY:
+            page.wait_for_selector(READY[name], timeout=55000)
+        if name in {"facilities", "storm", "georgia"}:
+            page.locator('body[data-ready="true"]').wait_for(state="attached", timeout=55000)
+        token = "#stamp" if name in {"weather", "national", "massachusetts"} else "#edition"
+        page.wait_for_function("s=>document.querySelector(s)?.textContent.trim().length>0", arg=token)
+        actual = page.text_content(token).strip().split()[0].upper()
+        require(actual == label, name+" shows "+actual+" instead of "+label)
+        if name in {"national", "massachusetts", "weather", "plumes", "methane"}:
+            require(views[name]["pin"][:8] in page.text_content(token), name+" stamp lost its input")
+        if name in {"facilities", "storm", "georgia"}:
+            require(page.is_visible("#archived") == (label != "CURRENT")
+                    and views[name]["pin"][:12] in page.text_content("#pin"), name+" warning or digest")
+            if label == "CANDIDATE":
+                require("Staged copy" in page.inner_text("#archived"), "study shows snapshot warning for rehearsal")
+        require(page.is_hidden("#error"), "study error in "+name)
+        page.locator('a[href="index.html"]').first.click()
+        page.wait_for_url(entry.as_uri())
+        require(page.inner_text("#edition") == label, name+" returned to another edition")
+    return 1+len(views)
+
+
+def run(opts):
+    from playwright.sync_api import Error, sync_playwright
+    receipt = atlas.verify(opts.root, opts.expect)
+    require(receipt["edition"] == opts.role, "unexpected selected edition role")
+    checked, errors = {}, []
+    try:
+        with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True, args=[
+                "--disable-background-networking", "--enable-unsafe-swiftshader"]) as browser:
+            for label, directory in [(opts.role, opts.root/"current"), ("SNAPSHOT", opts.root/"releases"/opts.expect)]:
+                page = browser.new_page(offline=True, reduced_motion="reduce", viewport=dict(width=1440, height=1000))
+                page.on("pageerror", lambda e: errors.append(str(e)[:120]))
+                page.on("request", lambda r: None if r.url.startswith(("file:", "blob:")) else errors.append("external"))
+                page.on("console", lambda m: errors.append(m.type) if m.type == "error" else None)
+                checked[label] = route(page, directory.absolute()/"index.html", receipt["views"], label)
+                page.close()
+    except Error as exc:
+        raise ValueError("Chrome failed an edition check "+str(exc)[:360]) from exc
+    require(not errors and receipt == atlas.verify(opts.root, opts.expect),
+            "browser errors, external requests or changed edition")
+    return dict(release=opts.expect, checked=checked, page_errors=0, external_requests=0, export_authorized=False)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path("data/atlas"))
+    parser.add_argument("--expect", required=True)
+    parser.add_argument("--role", choices=("CURRENT", "CANDIDATE"), required=True)
+    sys.exit(payload.run(lambda: run(parser.parse_args())))

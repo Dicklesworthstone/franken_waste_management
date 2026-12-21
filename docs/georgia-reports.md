@@ -150,6 +150,141 @@ increasing any total. The 2024 file carries a tab named for 2023. The year
 column governs the check. The 2018 files lack that column, so the viewer
 identifies the year as coming from the file.
 
+## How well did earlier estimates hold up?
+
+Open **Test earlier estimates**. The question is whether the next report on the
+same permit key bears out a simple countdown. There is no observed closure
+event in this comparison. Every result is retrospective. All 13 annual capacity
+files became available to this study at the December 2026 capture.
+
+### One permit, two strikingly different estimates
+
+Select **3.56 → 1,288.27 years**. Open row 70 of 2023 and row 63 of 2024. The
+permit text, reported name and type agree. Compare the quantities printed in
+the files before trying to infer any physical change.
+
+| Quantity | 2023 row 70 | 2024 row 63 |
+|---|---:|---:|
+| Reported years remaining | 3.56 | 1,288.27 |
+| Gross volume, yd³ | 69,153.00 | 199,896.00 |
+| Estimated cover | 10% | 10% |
+| Net remaining, yd³ | 62,237.70 | 179,906.40 |
+| Net volume per year, yd³ | 17,500.00 | 139.65 |
+| Average daily tons | 25.00 | 0.21 |
+| Operating days | 266 | 266 |
+
+The stock rose by 117,668.70 yd³ while the stated annual volume fell by more
+than 99%. Taking the earlier annual volume out of the earlier stock leaves
+44,737.70 yd³. The next report exceeds that simple projection by **135,168.70 yd³**.
+The file alone cannot establish whether the explanation is a different
+boundary, an expansion, a reporting change or actual operating conditions.
+
+Select each of the four combinations under **What changed in the volume
+calculation?**. Keeping the earlier rate and replacing only the stock gives
+10.2804 years. Keeping the earlier stock and replacing only the rate gives
+445.6692 years. Replacing both gives 1,288.2664 years. The interaction is
+large, so the order of substitution matters.
+
+With stocks `N₀, N₁` and positive annual volumes `A₀, A₁`, the display averages
+the two possible replacement orders. The stock contribution is
+`(N₁ − N₀) × (1/A₀ + 1/A₁) / 2`. The rate contribution is
+`(N₀ + N₁) × (1/A₁ − 1/A₀) / 2`. Here they are +424.66 and +860.05 years.
+The remaining −0.00356 year is the difference between the reported change
+and the change in the two ratios. This arithmetic assigns no cause. The
+calculation keeps the printed decimal stocks and rates, with each ratio and
+component rounded to 12 decimal places before shorter display rounding.
+Missing units, missing stocks or nonpositive rates preclude that breakdown.
+
+Choose **Link to this comparison** to restore the earlier source row, both
+file years, cohort and result filter. The study digest travels with the link.
+Switch to **Both implied end years through 2200** to see the example drop out.
+This limit is a sensitivity test. The source values remain accessible.
+
+### What happens across the full series
+
+The [comparison code](../tools/decision_checks/georgia_history.py) indexes
+1,137 observations on 168 permit keys. It accounts for all 1,250 primary
+rows by excluding ten with no key and one with a contradictory year, grouping
+matching repeats and keeping conflicts together. Each of the 78 increasing
+file pairs starts with every key from its earlier file. A key present only
+in the later file counts as an addition. It cannot enter an earlier cohort.
+
+Of 7,195 starting observations across windows, 4,614 have a usable later
+estimate, 1,934 have no later key and 647 involve conflicting quantities.
+Only 117 keys contribute a usable pair. A matching key may still span units,
+and one key may enter many windows. These counts describe comparisons.
+They cannot be interpreted as a count of independent businesses or sites.
+
+For elapsed years `d` and printed years remaining `Y₀, Y₁`, the countdown
+rule computes `max(0, Y₀ − d)`. The unchanged rule retains `Y₀`. Both use
+the earlier report alone. The absolute errors compare each result with
+`Y₁` on the same eligible pairs. The separate **implied end year** shift
+is `d + Y₁ − Y₀`, without the floor at zero. This can differ from the
+countdown error once the earlier estimate has elapsed. Conflicting rows
+show the minimum and maximum shift across every possible pair when all
+year values are present. They contribute no preferred estimate or score.
+
+| Years apart | Starts | Compared | Median absolute error, countdown | Median absolute error, unchanged | End year shifted by more than a year |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1,060 | 804 | 3.00 | 3.07 | 558 |
+| 3 | 905 | 606 | 6.00 | 8.00 | 541 |
+| 5 | 734 | 447 | 9.00 | 11.00 | 410 |
+| 12 | 100 | 49 | 16.23 | 21.57 | 48 |
+
+For adjacent years, the countdown came closer 461 times, keeping the estimate
+unchanged came closer 327 times and 16 tied. The median signed shift was zero.
+The absolute movement tells a different story. Of 31 countdowns that reached
+zero, 16 had a positive later report. Revisions, operating pauses or new
+permitted space could all affect a report. Those 16 do not prove continued
+operation. The 162 absent keys and 94 conflicts also preclude any estimate
+of a closure rate.
+
+The filter changes the population on **both** charts. The left chart pools
+each interval across all available starting years. The right chart shows one
+pair of files, with countdown on the horizontal axis and reported years on the
+vertical. Both axes use `log(1 + years)` to keep zero and very large values on
+one plot. Pick a dot or use **Starting permit** to reach overlapping points.
+**Inspect a result** changes the case list without changing the scores.
+
+| One-year comparison | Selected starts | Compared | Countdown error, years | Unchanged error, years |
+|---|---:|---:|---:|---:|
+| Every starting key | 1,060 | 804 | 3.00 | 3.07 |
+| At most five years at the start | 150 | 99 | 0.75 | 0.58 |
+| Both implied end years through 2200 | 724 | 724 | 2.56 | 3.00 |
+| Same nonblank name and type on all endpoint rows | 691 | 650 | 2.95 | 3.00 |
+| Comparable estimates every year including endpoints | 804 | 804 | 3.00 | 3.07 |
+
+Among the 150 short initial estimates, 49 keys were absent in the next file
+and two had conflicts. Nine of the 99 comparable cases later reported more
+than five years. Five years out only 35 of 101 such starts have a usable
+follow-up. Missing reports can change the conclusion. The bounded, label
+and continuous filters all use later information and cannot serve as an
+advance selection rule. At twelve years only 23 of 49 comparable endpoints
+also have a comparable observation every intervening year.
+
+### Check volume and tons separately
+
+Only 2021–2024 name cubic yards in **both** net headings. That leaves 387
+comparisons over six windows. With explicit units, the fixed-rate stock
+rule is `max(0, N₀ − d × A₀)`. The 202 later reports one year apart show
+15 increases. The median absolute discrepancy from the fixed-rate calculation
+is 36,420.975 yd³, against 137,419.1155 yd³ for keeping the stock unchanged.
+The comparison is between filings. It cannot measure occupied airspace.
+
+The table below the selected case shows all 13 file years. Each gap stays
+visible. Its schedule column multiplies daily tons by operating days and
+compares that product with the separately reconciled annual disposal tons
+under the same key. Of 1,137 observations, 89 have conflicting capacity rows,
+94 lack a usable schedule, 108 lack a matching disposal report and 59 have an
+unreconciled one. The 787 comparable products differ by a median absolute
+5,819.01 tons. Four have zero annual tons, so the relative test excludes them.
+Only 47 of the other 783 agree within 1% of annual tons. That band is a
+diagnostic choice. Differences can reflect reporting periods or the averaging
+convention. The study never derives a density or a remaining volume from this
+product. For the worked example, the 2023 product is 6,650 tons and the
+reconciled amount on row 68 is 4,176.38 tons. The 2024 key has no matched
+tonnage report.
+
 ## Replay the workbooks
 
 Start in the private Bash session in the [atlas guide](us-waste-twin.md#build-the-indexes)
@@ -192,6 +327,8 @@ python3 -I -B "$ga_tool" inspect "${ga_args[@]}" --id t:2019:3
 python3 -I -B "$ga_tool" inspect "${ga_args[@]}" --id c:2023:36
 python3 -I -B "$ga_tool" search "${ga_args[@]}" --position statuses
 python3 -I -B "$ga_tool" inspect "${ga_args[@]}" --id r:541
+python3 -I -B "$ga_tool" compare "${ga_args[@]}" --from-year 2023 --to-year 2024 --cohort near
+python3 -I -B "$ga_tool" compare "${ga_args[@]}" --from-year 2013 --to-year 2025 --cohort continuous
 ```
 
 The [reader](../tools/decision_checks/georgia_tables.py) uses xlrd for the ten
@@ -207,6 +344,14 @@ pin with any saved ID. The browser stores both in the row link. If a link
 refers to a known ID but the pin is missing or different, the page clears the
 selection and reports `FWASTE-REF-530`. Choose **All records** to start a
 fresh search or reopen the corresponding saved edition for the old evidence.
+
+For `compare`, choose `all`, `near`, `bounded`, `labels` or `continuous`. Each
+`cohort_score` describes the selected cohort before the optional `--permit`
+lookup and `--limit`. The `items` contain endpoint row IDs and arithmetic for
+the requested cases. A missing starting key or reversed interval returns
+`FWASTE-REF-253`. Rebuild older Georgia studies from their retained capture.
+The current `fwaste-ga-reports-v2` reader checks the permit history, location
+sets and all comparison results when opening the file.
 
 An early cut, missing locator or blank permit filter returns `FWASTE-REF-253`.
 Use an explicit row ID for an entry with no permit. An optional
@@ -232,13 +377,18 @@ uv run --no-project --python 3.11 --with python-calamine==0.11.0 python -I -B \
 ```
 
 The [card replay](../tests/e2e/bd-140/georgia_cards.py) rebuilds to a separate
-path, compares the bytes, checks location and history lookups and inspects eight expected
-refusals. The transcript contains output digests in place of source rows. The
+path, compares the bytes and exercises 29 steps including 11 expected refusals.
+One test changes a computed median and supplies a matching new digest. The
+reader still refuses the altered result. The transcript contains output digests
+in place of source rows. The
 [second reader](../tests/e2e/bd-140/georgia_sources.py) uses Calamine and named
 headings. It checks 41 data sheets, a blank tab, a correction note, 25,766
 numeric cells, 639 missing markers, 51,956 text fields and every copy citation.
 It compares Excel numbers at binary double precision and repeats the arithmetic
 from the projected decimals. It tests map containment with vertical rays. The
+separate [rational calculation](../tests/e2e/bd-140/georgia_intervals.py)
+checks 7,195 comparisons and 450 sets of scores, every schedule and the 387
+stock and rate decompositions. It uses the same source-checked rows. The
 capture verifier and inputs are shared. This is a cross-check, with independent
 gate acceptance still outstanding.
 
@@ -257,8 +407,10 @@ FWASTE_E2E_RUN_ID="ga-browser-$(uuidgen)" python3 -I -B tests/e2e/harness.py ste
 
 The [browser replay](../tests/e2e/bd-140/georgia_browser.py) exercises 1,113
 county classifications, 2,194 amount links across 23 years and 2,143 location
-choices across five filters at each of four widths. It also checks permit
-navigation, precision, empty results, stale row links and the snapshot warning.
+choices across five filters at each of four widths. At desktop width it checks
+all 390 window and cohort combinations, including 14,716 plotted points with
+overlap between the filters. It also checks permit navigation, all four ratio
+substitutions, precision, empty results, stale links and the snapshot warning.
 Go back to the [installation steps](us-waste-twin.md#stage-test-and-install)
 only after checking the entire candidate. The stable entry remains
 `data/atlas/current/index.html`.

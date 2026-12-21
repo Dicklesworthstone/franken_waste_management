@@ -178,7 +178,9 @@ if(ma){
  $("coverage").textContent="Register totals ↗";
  $("q").placeholder="Find a name, town, address or account"
 }
-const edition=!db.released?"Preview":location.pathname.includes("/current/")?"Current":"Snapshot";
+const folder=location.pathname.split("/").slice(0,-1);
+const edition=!db.released?"Preview":folder.slice(-3).join("/")==="data/atlas/current"?"Current":
+  folder.at(-1)==="current"?"Candidate":"Snapshot";
 $("stamp").textContent=edition+"  /  "+db.known_from.slice(0,10)+"  ·  "+db.pin.slice(0,8);
 if(db.released){
  const home=document.createElement("a");home.href="index.html";home.style.color="inherit";home.textContent="FrankenWaste";

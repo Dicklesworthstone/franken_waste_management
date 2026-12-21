@@ -124,7 +124,7 @@ def exercise(page, receipt, data, scores, exhaustive):
     page.click('a[href="relief.html"]')
     page.wait_for_selector("#model[data-vertices]")
     require(page.locator("#sites option").count() == 7595 and page.locator("#state option").count() == 57
-            and "CURRENT" in page.inner_text("#edition").upper()
+            and page.inner_text("#edition").upper() == receipt["edition"]
             and receipt["views"]["relief"]["pin"] in page.text_content("#proof"), "wrong terrain edition")
     require("736.4 m" in page.inner_text("#probe") and page.inner_text("#rain") == "128,000.0 m³"
             and "55.6%" in page.inner_text("#sensitivity") and "37.9%" in page.inner_text("#sensitivity"),

@@ -79,7 +79,7 @@ def landing(views, water=None):
         ga = views["georgia"]
         field += f"""<a href="georgia.html"><small>Georgia EPD · isolated state records</small><h2>Georgia ↗</h2>
 <b>{ga['records']:,} register and report rows</b>
-<p>Compare county coverage, follow a permit through time and see how a sheet can balance while its rows disagree.</p>
+<p>Test years remaining against later reports. Compare shared points and see how a sheet can balance while its rows disagree.</p>
 <code>{ga['known_from']} · {ga['pin'][:12]}</code></a>"""
     if "storm" in views:
         w = views["storm"]
@@ -159,8 +159,11 @@ footer{{border-top:1px solid #bfd1c9;border-bottom:0}}.intro{{display:flex;gap:2
 <path fill="none" stroke="#11685c" stroke-width="3" d="M1 17 19 26 37 17M1 24 19 33 37 24"/></svg>
 FRANKENWASTE <span>/ &nbsp; OFFLINE RESEARCH</span><span id="edition">SNAPSHOT</span></header>
 <div id="archive">Saved snapshot. For the latest edition, reopen <code>data/atlas/current/index.html</code>.</div>
-<script>if(location.pathname.endsWith("/current/index.html")){{
+<script>if(location.pathname.endsWith("/data/atlas/current/index.html")){{
 const e=document.getElementById("edition");e.textContent="CURRENT";e.className="live";document.getElementById("archive").hidden=true;
+}}else if(location.pathname.endsWith("/current/index.html")){{
+document.getElementById("edition").textContent="CANDIDATE";
+document.getElementById("archive").textContent="Staged copy. Use data/atlas/current/index.html for the installed edition.";
 }}</script>
 <h1>Waste asset atlas</h1>
 <div class="intro"><p>Trace a reported site, check the evidence and test what changes with location.</p>
@@ -417,6 +420,14 @@ def verify_software(m, folder):
                 "EMIT software changed")
 
 
+def edition_label(entry):
+    """Match the visible URL, before following the pointer to an immutable digest directory."""
+    folder = Path(entry).absolute().parent
+    if folder.parts[-3:] == ("data", "atlas", "current"):
+        return "CURRENT"
+    return "CANDIDATE" if folder.name == "current" else "SNAPSHOT"
+
+
 def verify(root, expected=None):
     release = current(root)
     if expected is not None and release != expected:
@@ -424,7 +435,30 @@ def verify(root, expected=None):
     m = inspect(root, release)
     verify_software(m, root / "releases" / release)
     require(current(root) == release, "edition changed during verification")
-    return dict(release=release, views=m["views"], entry=str(root / "current/index.html"), export_authorized=False)
+    entry = root / "current/index.html"
+    return dict(release=release, views=m["views"], entry=str(entry), edition=edition_label(entry), export_authorized=False)
+
+
+def editions(root, expected=None):
+    """Hash every retained release. Only the selected entry must match today's software."""
+    chosen = verify(root, expected)
+    views = chosen["views"]
+    snapshots = []
+    for folder in sorted((root / "releases").iterdir()):
+        require(re.fullmatch(HEX, folder.name) and folder.is_dir() and not folder.is_symlink(),
+                "unexpected entry in atlas releases")
+        if folder.name == chosen["release"]:
+            continue
+        m = inspect(root, folder.name)
+        prior = m["views"]
+        snapshots.append(dict(edition="SNAPSHOT", release=folder.name, views=len(prior), files=len(m["files"]),
+                              only_in_selected=sorted(views.keys()-prior.keys()),
+                              only_in_snapshot=sorted(prior.keys()-views.keys()),
+                              changed_inputs=sorted(k for k in views.keys() & prior.keys()
+                                                    if not compare_digest(views[k]["pin"], prior[k]["pin"]))))
+    require(current(root) == chosen["release"], "edition changed during archive inspection")
+    return dict(entry=chosen["entry"], edition=chosen["edition"], release=chosen["release"],
+                views=sorted(views), snapshots=snapshots, export_authorized=False)
 
 
 def publish(root, inputs, cut, renderer=None, *, expect_current=None, expect_release=None):
@@ -505,10 +539,11 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     build = sub.add_parser("publish")
     check = sub.add_parser("verify")
+    inventory = sub.add_parser("editions", help="verify the selected edition and check all retained snapshots")
     recover = sub.add_parser("recover-renderer", help="restore the pinned renderer from an intact snapshot")
     recover.add_argument("--expect", required=True, help="SHA-256 from the saved promotion receipt")
     recover.add_argument("--out", type=Path, required=True, help="new directory outside the release store")
-    for command in (build, check, recover):
+    for command in (build, check, inventory, recover):
         command.add_argument("--root", type=Path, default=Path("data/atlas"))
     for name in VIEWS:
         build.add_argument("--" + name, type=Path, required=True)
@@ -550,9 +585,12 @@ def main():
     build.add_argument("--expect-release", help="only promote this tested candidate")
     build.add_argument("--renderer", type=Path, default=Path.home() / "projects/franken_threed")
     check.add_argument("--expect", help="trusted release SHA-256 from the promotion receipt")
+    inventory.add_argument("--expect", required=True, help="trusted release SHA-256 from the promotion receipt")
     opts = parser.parse_args()
     if opts.action == "verify":
         return verify(opts.root, opts.expect)
+    if opts.action == "editions":
+        return editions(opts.root, opts.expect)
     if opts.action == "recover-renderer":
         return recover_renderer(opts.root, opts.expect, opts.out)
     inputs = {k: (getattr(opts, k), getattr(opts, k + "_pin")) for k in VIEWS}

@@ -196,7 +196,8 @@ function fail(message){
 window.addEventListener("error",e=>fail(e.message));
 window.addEventListener("unhandledrejection",e=>fail(e.reason));
 put("license",text("LICENSE"));
-if(location.pathname.endsWith("/current/lidar.html"))put("edition","CURRENT");
+if(location.pathname.endsWith("/current/lidar.html"))
+  put("edition",location.pathname.endsWith("/data/atlas/current/lidar.html")?"CURRENT":"CANDIDATE");
 put("provenance","Local edition · known from "+db.known_from+" · study "+db.pin);
 function addRow(id,values){
  const tr=document.createElement("tr");

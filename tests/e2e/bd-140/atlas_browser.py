@@ -11,7 +11,8 @@ from atlas_release import payload, require
 def exercise(page, receipt):
     page.set_default_timeout(6000)
     page.goto(Path(receipt["entry"]).absolute().as_uri(), timeout=30000)
-    require(page.locator("#edition").inner_text() == "CURRENT", "snapshot opened in place of current")
+    require(page.locator("#edition").inner_text() == receipt["edition"]
+            and page.is_hidden("#archive") == (receipt["edition"] == "CURRENT"), "wrong edition or warning")
     page.click("a[href='national.html']")
 
     def count(n):

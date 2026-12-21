@@ -24,6 +24,8 @@ def template(name):
     scripts = ["study.js", name + ".js"] if name != "storm" else [
         "study.js", "storm_model.js", "storm_scene.js", "storm_pairs.js", "storm_drainage.js",
         "storm_section.js", "storm_layer.js", "storm.js"]
+    if name == "georgia":
+        scripts.insert(1, "georgia_history.js")
     for tag, files in [(b"__CSS__", ["study.css"]), (b"__JS__", scripts)]:
         require(page.count(tag) == 1, "invalid study template")
         page = page.replace(tag, b"\n".join(Path(__file__).with_name(k).read_bytes() for k in files))

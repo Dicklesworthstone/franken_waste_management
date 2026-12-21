@@ -9,6 +9,8 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/decision_checks"))
+sys.path.insert(1, str(Path(__file__).resolve().parent))
+from georgia_intervals import check_history
 from georgia import epd, load, payload, require, src
 
 CENT = Decimal("0.01")
@@ -356,7 +358,8 @@ def run(args):
     with localcontext() as ctx:
         ctx.prec = 64
         return dict(pin=args.pin, receipt=args.receipt, cells=read_tables(data, pages, CalamineWorkbook),
-                    reports=check_reports(data), geography=check_map(data), decision_grade=False, export_authorized=False)
+                    reports=check_reports(data), geography=check_map(data), intervals=check_history(data),
+                    decision_grade=False, export_authorized=False)
 
 
 if __name__ == "__main__":

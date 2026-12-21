@@ -18,7 +18,8 @@ def exercise(page, receipt, exhaustive):
     page.click("a[href='terrain.html#648']")
     page.wait_for_selector("#model[data-vertices]")
     page.get_by_text("Source identifiers & software", exact=True).click()
-    require(page.locator("#sites option").count() == 672 and "CURRENT" in page.inner_text("#edition").upper()
+    require(page.locator("#sites option").count() == 672 and
+            page.inner_text("#edition").upper().startswith(receipt["edition"]+" ·")
             and receipt["views"]["terrain"]["pin"] in page.inner_text("#provenance"),
             "wrong edition or missing boundaries")
     require(page.inner_text("#title") == "BOURNE LANDFILL" and page.inner_text("#height") == "14.1–57.7 m"

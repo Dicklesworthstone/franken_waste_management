@@ -467,7 +467,8 @@ function route(){
  select(chosen,tag,day);
 }
 const ordered=db.sites.slice().sort((a,b)=>a.city.localeCompare(b.city)||a.name.localeCompare(b.name)||a.row-b.row);
-$("edition").textContent=location.pathname.endsWith("/current/terrain.html")?"Current · research":"Snapshot · research";
+$("edition").textContent=(location.pathname.endsWith("/data/atlas/current/terrain.html")?"Current":
+  location.pathname.endsWith("/current/terrain.html")?"Candidate":"Snapshot")+" · research";
 $("find").oninput=filter;
 $("find").onkeydown=e=>{if(e.key==="Enter"&&$("sites").options.length)location.hash=$("sites").querySelector("option:enabled").value};
 $("sites").onchange=()=>{location.hash=$("sites").value};
