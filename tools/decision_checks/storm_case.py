@@ -27,8 +27,10 @@ ASSUME = dict(runoff=.25, melt=3, fresh=20, resident=350, tanker=20, trip_usd=35
 def options(changes):
     require(isinstance(changes, dict) and changes.keys() <= DEFAULT.keys(), "unknown scenario option")
     p = dict(DEFAULT, **changes)
-    require(type(p["thermal"]) is bool and p["cover"] in COVER and p["outage"] in OUTAGES
-            and all(type(p[k]) is int and a <= p[k] <= b for k, (a, b) in LIMITS.items()),
+    require(isinstance(p["thermal"], bool) and isinstance(p["cover"], str)
+            and p["cover"] in COVER and p["outage"] in OUTAGES
+            and all(isinstance(p[k], int) and not isinstance(p[k], bool) and a <= p[k] <= b
+                    for k, (a, b) in LIMITS.items()),
             "scenario control outside its range")
     return p
 

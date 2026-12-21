@@ -1,8 +1,8 @@
 """Build or inspect the US storm scenarios from independently pinned observations."""
 import argparse
 import base64
-from datetime import datetime
 import hashlib
+from hmac import compare_digest
 import math
 from pathlib import Path
 import subprocess
@@ -50,10 +50,12 @@ def profiles(fac, folder, receipt, cut):
     records = {}
     for key, r in rows.items():
         n = index[tuple(r["point"])] if r["point"] else None
-        markers = [dict(f, permit=name) for name in r["ids"]["NPDES"] for f in fac["water"][name]["features"]]
+        markers = [dict(f, permit=name) for name in r["ids"]["NPDES"] if name not in r["water_review"]
+                   for f in fac["water"][name]["features"]]
         records[key] = dict(source="echo", grid=n, name=r["name"], city=r["city"], state=r["state"],
                             point=r["point"], accuracy_m=r["accuracy_m"], method=r["method"],
-                            reference=r["reference"], markers=markers, links=[c["to"] for c in r["links"]])
+                            reference=r["reference"], markers=markers, withheld=r["water_review"],
+                            links=[c["to"] for c in r["links"]])
     return records, grids, meta
 
 
@@ -61,7 +63,7 @@ def hydraulic_response(binary, path):
     """Measure the two hourly transition coefficients from the pinned external solver's step response."""
     binary = binary.resolve()
     with binary.open("rb") as f:
-        require(hashlib.file_digest(f, "sha256").hexdigest() == landfill.SIM, "unexpected external solver")
+        require(compare_digest(hashlib.file_digest(f, "sha256").hexdigest(), landfill.SIM), "unexpected external solver")
     # Solve the same two stores used in the original terrain study. The first hour starts empty.
     scene = canonical(landfill.scene(50, 55))
     require(not path.is_symlink() and payload.verified(path, rt.digest(scene), len(scene)) == scene,

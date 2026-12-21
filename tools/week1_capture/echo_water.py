@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import csv
 import gzip
 import hashlib
+from hmac import compare_digest
 import io
 from pathlib import Path
 import sys
@@ -46,7 +47,7 @@ def archive(path):
     require(not path.is_symlink(), "linked ECHO archive")
     with path.open("rb") as stream:
         if (stream.seek(0, 2) != frs.SIZE or stream.seek(0) != 0
-                or hashlib.file_digest(stream, "sha256").hexdigest() != frs.DIGEST):
+                or not compare_digest(hashlib.file_digest(stream, "sha256").hexdigest(), frs.DIGEST)):
             raise payload.Refusal(530, 8, "different ECHO archive", "Restore the pinned BD-000 ECHO WARC.")
         try:
             yield stream
@@ -62,8 +63,8 @@ def package(stream, key):
     stream.seek(offset)
     with gzip.GzipFile(fileobj=stream) as source:
         page = next(warcread.responses(source, keep_limit=size), None)
-    require(page and (page["url"], page["date"], page["status"], page["bytes"], page["sha256"])
-            == (url, stamp, 200, size, pin), "different ECHO response")
+    require(page and (page["url"], page["date"], page["status"], page["bytes"]) == (url, stamp, 200, size)
+            and compare_digest(page["sha256"], pin), "different ECHO response")
     receipt = dict(url=url, captured_at=stamp, sha256=pin, bytes=size, record=page["record_id"])
     with ZipFile(io.BytesIO(page["body"])) as bundle:
         yield bundle, receipt
@@ -73,7 +74,7 @@ def records(raw, name, spec):
     """Record numbers include the header, independently of quoted newlines."""
     _, rows, columns, digest = spec
     header = raw.readline(8192)
-    require(hashlib.sha256(header).hexdigest() == digest, "different export header in " + name)
+    require(compare_digest(hashlib.sha256(header).hexdigest(), digest), "different export header in " + name)
     # Preserve every input byte. Decode only the display fields used by the reader.
     with io.TextIOWrapper(raw, encoding="latin-1", newline="") as text:
         count = 0

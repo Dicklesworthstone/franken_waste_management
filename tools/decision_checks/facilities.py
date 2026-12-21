@@ -150,13 +150,22 @@ def select(source, inventory):
     return records, dict(**counts, sector_codes=by_code, sector_states=dict(by_state))
 
 
+def position(x, y):
+    point = src.location(x, y)
+    if point:
+        return dict(point=point, location="reported")
+    if not x or not y:
+        return dict(point=None, location="missing")
+    return dict(point=None, location="zero pair" if float(x) == float(y) == 0 else "invalid")
+
+
 def water(keys, reader):
     """Store each reported feature once per permit, never once per version or inspection."""
     data = {k: dict(interests=[], versions=[], features=[], inspections=[], components=[]) for k in sorted(keys)}
     for i, r in reader(epa.INTEREST):
         if r[1] in data:
             data[r[1]]["interests"].append(dict(row=i, interest=r[0], uin=r[2], state=r[9],
-                                               point=src.location(r[12], r[11])))
+                                               **position(r[12], r[11])))
     pairs = set()
     for i, r in reader(epa.PERMIT):
         if r[1] not in data:
@@ -176,15 +185,39 @@ def water(keys, reader):
         if r[0] in data:
             require(r[2] and r[2] not in seen, "missing or repeated permit feature identifier")
             seen.add(r[2])
-            data[r[0]]["features"].append(dict(row=i, number=r[1], id=r[2], point=src.location(r[4], r[3])))
+            data[r[0]]["features"].append(dict(row=i, number=r[1], id=r[2], **position(r[4], r[3])))
     for i, r in reader(epa.INSPECTION):
         if r[1] in data:
-            data[r[1]]["inspections"].append(dict(row=i, activity=r[2], code=r[4], description=text(r[5]),
+            data[r[1]]["inspections"].append(dict(row=i, frs=r[0], activity=r[2], code=r[4], description=text(r[5]),
                                                   begin=iso(r[7]), end=iso(r[8])))
     for item in data.values():
         item["versions"].sort(key=lambda v: (v["effective"] or "", v["issued"] or "", v["row"]))
         item["inspections"].sort(key=lambda v: (v["end"] or v["begin"] or "", v["row"]))
     return data
+
+
+def review_water(rows, histories):
+    """A direct permit key can still point to a contradictory or incomplete registry record."""
+    for r in rows.values():
+        review = {}
+        for key in r["ids"]["NPDES"]:
+            h = histories[key]
+            reasons = []
+            if len(h["interests"]) != 1:
+                reasons.append("Unresolved ICIS interest")
+            else:
+                interest, = h["interests"]
+                if not interest["uin"] or not r["frs"]:
+                    reasons.append("Incomplete ICIS registry")
+                elif interest["uin"] != r["frs"]:
+                    reasons.append("ICIS registry conflict")
+                if not r["state"] or not interest["state"] or r["state"] != interest["state"]:
+                    reasons.append("ICIS jurisdiction mismatch")
+            if any(v["frs"] and r["frs"] and v["frs"] != r["frs"] for v in h["inspections"]):
+                reasons.append("Inspection registry conflict")
+            if reasons:
+                review[key] = reasons
+        r["water_review"] = review
 
 
 def describe(records, water_rows, inventory):
@@ -199,7 +232,10 @@ def describe(records, water_rows, inventory):
     all_features = [f for v in water_rows.values() for f in v["features"]]
     def located(r):
         return any(f["point"] for name in r["ids"]["NPDES"] for f in water_rows[name]["features"])
+    review = [reason for r in records.values() for flags in r["water_review"].values() for reason in flags]
     return dict(records=len(records), domestic=len(domestic), focus=sum(bool(r["focus"]) for r in domestic.values()),
+                reviewed_keys=sum(len(r["water_review"]) for r in records.values()), review_reasons=Counter(review),
+                interest_positions=Counter(i["location"] for v in water_rows.values() for i in v["interests"]),
                 landfill=len(land), points=sum(bool(r["point"]) for r in land),
                 coordinates=len({tuple(r["point"]) for r in land if r["point"]}),
                 unmatched_landfill=sum(not r["links"] for r in land),
@@ -228,6 +264,7 @@ def study(inventory, national_pin, warc, cut):
         numbers = {n for r in rows.values() for n in r["ids"]["NPDES"]}
         with epa.package(stream, epa.WATER) as (archive, permits):
             histories = water(numbers, lambda key: epa.table(archive, key))
+    review_water(rows, histories)
     return dict(format=FORMAT, national_pin=national_pin, known_from=known, records=rows, water=histories,
                 selection=selection, summary=describe(rows, histories, inventory), warc=epa.frs.DIGEST,
                 sources=dict(exporter=exporter, permits=permits),

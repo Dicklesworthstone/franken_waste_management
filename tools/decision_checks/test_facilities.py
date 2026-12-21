@@ -64,6 +64,7 @@ class Matches(unittest.TestCase):
         self.assertEqual([e["via"] for e in rows["echo:3"]["links"]], [["FRS"]])
         self.assertEqual(rows["echo:4"]["links"], [])
         self.assertNotEqual(rows["echo:4"]["row"], rows["echo:5"]["row"])
+        f.review_water(rows, {})
         self.assertEqual(f.describe(rows, {}, inventory())["coordinates"], 1)
 
     def test_identifiers_are_exact_tokens_and_the_cut_is_enforced(self):
@@ -87,6 +88,18 @@ class Matches(unittest.TestCase):
 
 
 class Histories(unittest.TestCase):
+    def test_missing_and_zero_pair_are_different_and_a_key_does_not_override_a_registry_conflict(self):
+        self.assertEqual(f.position("0", "0"), dict(point=None, location="zero pair"))
+        self.assertEqual(f.position("", ""), dict(point=None, location="missing"))
+        self.assertEqual(f.position("0", "46"), dict(point=[0, 46], location="reported"))
+        self.assertEqual(f.position("-70", "145"), dict(point=None, location="invalid"))
+        row = dict(frs="110000000001", state="NY", ids={"NPDES": ["p", "q", "r"]})
+        data = {k: dict(interests=[dict(uin=uin, state=st)], inspections=[]) for k, uin, st in (
+            ("p", "110000000002", "NY"), ("q", "110000000001", "OH"), ("r", "", "NY"))}
+        f.review_water({"example": row}, data)
+        self.assertEqual(row["water_review"], dict(p=["ICIS registry conflict"], q=["ICIS jurisdiction mismatch"],
+                                                  r=["Incomplete ICIS registry"]))
+
     def setUp(self):
         versions = []
         for i in (2, 1, 0):
