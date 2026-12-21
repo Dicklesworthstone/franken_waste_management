@@ -99,6 +99,36 @@ __CSS__
 #costs .band {width:84px;background:#f1dfce;height:7px;margin-top:6px}
 #costs .band div {height:100%;background:#a94422}
 #service {overflow-wrap:anywhere}
+#below {padding-block:7px}
+#below>summary {font:normal clamp(23px,2vw,31px)/1.2 Georgia,serif;letter-spacing:-.02em}
+#below>summary small {display:block;margin:6px 0 0 23px;font-family:system-ui;letter-spacing:0}
+#below .tableframe {max-height:none}
+#below :is(th,td) {text-align:right;white-space:nowrap;vertical-align:middle}
+#below :is(th,td):first-child {text-align:left}
+#below output {color:var(--accent);font-weight:650;white-space:nowrap}
+#below #layerFields .line {gap:3px;flex-wrap:wrap}
+#below .layerControls {display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
+#layerYear {cursor:crosshair;display:block;width:100%;touch-action:pan-y}
+#sliceGraphic {border-radius:12px;position:relative;overflow:hidden;background:#edf3e7;min-width:0}
+#sliceCanvas,#sliceMap {display:block;width:100%;height:clamp(195px,20vw,320px)}
+#sliceCanvas {touch-action:none;background:radial-gradient(ellipse,#32594e,#0b3936);cursor:grab}
+#sliceGraphic .legend {padding:7px 12px;font-size:12px}
+#sliceSummary {font-size:16px}
+#layerStamp {font-size:18px}
+#layerReadout .facts {grid-template-columns:1fr 1fr}
+#layerHour {margin:0}
+#layerFields input {min-height:31px}
+.sectionPair {display:grid;grid-template-columns:minmax(0,1.9fr) minmax(225px,1fr);gap:18px;align-items:center}
+@media(max-width:1040px) {
+  .sectionPair {grid-template-columns:minmax(0,1fr)}
+  #layerReadout .facts {grid-template-columns:1fr 1fr 1fr 1fr}
+}
+@media(max-width:615px) {
+  #below .layerControls {grid-template-columns:minmax(0,1fr)}
+  #layerReadout .facts {grid-template-columns:1fr 1fr}
+  #layerFields {gap:8px}
+  #sliceMap {height:auto;min-height:155px}
+}
 @media(max-width:1100px) {
   #pairPanel .filters {grid-template-columns:2fr 1fr 1fr}
   #panes.compare {grid-template-columns:1fr}
@@ -304,6 +334,57 @@ Interaction is B minus A under gauge 2 less B minus A under gauge 1. Ordering re
 <div class="stack" id="daily"></div>
 <details id="allDays"><summary>Every day in the selected run</summary><div id="dayRows"></div></details>
 </section>
+<details id="below" class="box">
+<summary>What if drainage slows below the cell?
+<small>Inspect an hourly cutaway and compare four assumed conductivities.</small></summary>
+<div class="stack">
+<p>In this separate experiment the slow water and moisture pass through a porous layer before reaching the sump.
+A full sump can slow drainage. The original scenario, dispatch table and annual ledger stay unchanged.</p>
+<p class="callout" id="layerContext"></p>
+<div class="layerControls">
+<label>Conductivity k<select id="layerK"></select></label>
+<label>Weather and service<select id="layerMode"></select></label>
+<button id="layerReset" type="button">Reset layer</button></div>
+<div id="layerFields" class="quartet"></div>
+<div class="titleline">
+<strong id="layerStamp"></strong>
+<div class="steps"><button type="button" id="layerPeak">Peak thickness</button>
+<button type="button" id="layerFirst">First 30 cm</button><button type="button" id="layerExcess">First excess</button></div></div>
+<div class="sectionPair">
+<div class="stack">
+<div id="sliceGraphic">
+<canvas id="sliceCanvas" hidden aria-label="Orbitable hypothetical liquid layer"></canvas>
+<svg role="img" id="sliceMap" viewBox="0 0 644 308" aria-label="Hypothetical drainage cross section"></svg>
+<div class="legend"><span><i style="--c:#29b4cf"></i>Water</span><span><i style="--c:#e88136"></i>30 cm</span>
+<span><i style="--c:#365751"></i>Base</span><span id="sliceScale"></span></div>
+</div>
+<div class="titleline"><div class="steps"><button type="button" id="sliceSection" aria-pressed="true">Section</button>
+<button type="button" id="sliceOrbit" aria-pressed="false">Orbit in 3D</button></div>
+<span class="note">Drainage geometry is assumed.</span></div>
+<p class="note" id="sliceNote" hidden>WebGL 2 unavailable. The section uses the same hourly calculation.</p>
+</div>
+<div class="stack">
+<strong id="sliceSummary"></strong><div id="layerReadout"></div></div>
+</div>
+<label>Hour of the year<input type="range" min="0" max="8759" value="0" id="layerHour"></label>
+<svg id="layerYear" role="img" aria-label="Maximum daily thickness and selected date"></svg>
+<p class="note">Daily maximum in green. Select a day to see its peak hour, or step by hour with the slider.
+The annual peak button selects the first hour tied to the nearest nanometre, a numerical tie rule.
+The orange line marks 30 cm. The shaded band marks a service interruption.</p>
+<p id="layerStatus" role="status"></p>
+<div id="layerTable"></div>
+<p class="note">Steady uses the mean incoming flux and assumes free drainage. Peak uses hourly stocks.
+Limited hours count a downstream restriction. Dec 31 is the water left in the drainage layer.
+Excess is the volume beyond the assumed pore space with no modeled destination.</p>
+<div id="layerAlternates"></div>
+<details><summary>Inspect the drainage balance and inputs</summary>
+<div class="stack"><div id="layerStocks"></div>
+<p class="note">Each layer uses a triangular equivalent water profile over the same square. The display scales height.
+The shape illustrates volume. It cannot locate water in a real cell. The outlet responds to a uniform hourly source and
+releases at most what the sump and pump can accept. The 30 cm line is a comparison value for this experiment.
+A site calculation needs measured conductivity, geometry and monitoring.</p>
+<pre id="layerRecipe"></pre></div></details>
+</div></details>
 <section class="box stack" id="policy">
 <h2>Truck slots &amp; service cost</h2><p class="note" id="service"></p><div id="costs"></div>
 <p class="callout" id="conclusion"></p><p class="note">A cheaper schedule can leave a shortfall. Costs omit storage, energy, capital, remediation and unmet service. No actual contract or operator input.</p>

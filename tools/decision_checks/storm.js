@@ -3,6 +3,7 @@ const {el,make,mapNode,link,action,row,select,table,facts,fmt,coordinates}=Atlas
 const db=Atlas.open(), records=db.records, reference=Storm.reference(db);
 window.StormStudy=reference;
 const scene=await StormScene.mount(db.runtime);
+const layer=DrainPanel.mount(db.physics,scene.displayEngine,showDay);
 delete db.runtime;
 const own=(obj,key)=>Object.hasOwn(obj,key);
 const place=r=>[r.city,r.state].filter(Boolean).join(", ");
@@ -428,6 +429,8 @@ function display() {
     " mm across "+r.days+" days. Tank and sump volumes are daily highs. Tap a day or use the slider for closing stocks.";
   annual(s);
   chart(s);
+  layer.update({key:s.key,site:s.site,series:s.series,params:{...params},year:year(),date:dateString,
+    pin:db.pin,model:db.model_pin});
   if (day==null) day=r.first==null ? s.series.wet : Math.floor(r.first/24);
   showDay(Math.min(day,r.days-1));
   el("first").disabled=r.first==null;
@@ -474,6 +477,7 @@ function chart(s) {
 function showDay(d) {
   const s=cases[index], v=s.run.rows[d];
   day=d;
+  layer.day(d);
   el("day").value=d;
   el("cursor").setAttribute("transform","translate("+chartX(d)+" 0)");
   el("date").textContent=dateString(d,true);

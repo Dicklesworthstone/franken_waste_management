@@ -59,6 +59,12 @@ def profiles(fac, folder, receipt, cut):
     return records, grids, meta
 
 
+def portable_result(result, path):
+    """Check the local launch path, then bind every result field other than that path."""
+    require(result["scene"] == str(path.resolve()), "solver echoed a different scene path")
+    return rt.digest(canonical({k: v for k, v in result.items() if k != "scene"}))
+
+
 def hydraulic_response(binary, path):
     """Measure the two hourly transition coefficients from the pinned external solver's step response."""
     binary = binary.resolve()
@@ -84,7 +90,8 @@ def hydraulic_response(binary, path):
     require(validation["schema"] == "frankensim.system.validation.v1" and validation["valid"] is True
             and result["schema"] == "frankensim.system.result.v1"
             and validation["scene_schema"] == result["scene_schema"] == "frankensim.system.v1"
-            and validation["scene_digest"] == result["scene_digest"], "wrong hydraulic scene")
+            and validation["scene_digest"] == result["scene_digest"]
+            and validation["scene"] == str(path.resolve()), "wrong hydraulic scene")
     trace = landfill.verify_trace(result, 50, 55)
     coeff = []
     for name, fraction, (a, b) in zip(landfill.TAU, (.55, .45), weather.COEFF, strict=True):
@@ -95,7 +102,8 @@ def hydraulic_response(binary, path):
             abs(decay*x + (gain*rate if i < landfill.STORM else 0) - y) < 1e-8
             for i, (x, y) in enumerate(zip(hourly[:-1], hourly[1:], strict=True))), "inconsistent hourly response")
         coeff.append([decay, gain])
-    return dict(solver=landfill.SIM, scene=trace["scene"], input=rt.digest(scene), output=rt.digest(raw),
+    return dict(solver=landfill.SIM, scene=trace["scene"], input=rt.digest(scene),
+                output_without_path=portable_result(result, path),
                 steps=result["steps"], residual_j=result["totals"]["energy_residual_j"],
                 worst_mm=trace["max_error_mm"], coefficients=coeff)
 

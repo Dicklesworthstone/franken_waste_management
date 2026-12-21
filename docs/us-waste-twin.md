@@ -14,6 +14,11 @@ both coordinates using the same outage dates. Use **EPA facility & water history
 locations and water features](epa-facilities.md). Use **EPA facilities → Explore coverage**
 for the 173 county outlines that gain a landfill indication.
 
+In the storm view, open **What if drainage slows below the cell?** to inspect
+the [hourly 3D cutaway](drainage.md). Its pore space and grade are assumptions.
+Switch between the section and 3D, move to peak thickness, then see whether
+restoring the pump changes when the water reaches the 30 cm comparison.
+
 Use the United States map for the national inventory and the Massachusetts map
 for the state register. **US terrain** opens
 [national elevation profiles and storm routing](national-terrain.md) for the areas around

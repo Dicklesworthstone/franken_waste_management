@@ -21,6 +21,17 @@ def run(rain, *, site=FLAT, temperatures=None, smooth=False, **opts):
 
 
 class Terrain(unittest.TestCase):
+    def test_solver_result_hash_survives_a_move_but_binds_every_observation(self):
+        storm = model.storm
+        a, b = (Path(p).resolve() for p in ("first/source.json", "second/renamed.json"))
+        result = dict(scene=str(a), scene_digest="a"*64, samples=[0, 1], no_claim=True)
+        digest = storm.portable_result(result, a)
+        self.assertEqual(digest, storm.portable_result(dict(result, scene=str(b)), b))
+        for update in (dict(samples=[0, 0]), dict(no_claim=False), dict(scene_digest="b"*64)):
+            self.assertNotEqual(digest, storm.portable_result(dict(result, **update), a))
+        with self.assertRaises(payload.Refusal):
+            storm.portable_result(result, b)
+
     def test_step_down_to_east_matches_exact_area_and_centered_offsets(self):
         grid = [64 - x for _ in range(65) for x in range(65)]
         catch = model.drainage(grid, PLAN)

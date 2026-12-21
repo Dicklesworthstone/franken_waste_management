@@ -243,6 +243,14 @@ Above-limit volumes leave the modeled storage account once. They have no assumed
 downstream fate. No model here supports recirculation, measured liner head, a
 chemical risk determination, independent verification or a claim about site operation.
 
+### What if drainage slows below the cell?
+
+The [hourly drainage experiment](drainage.md) routes slow release and moisture
+through a separate store. It tests a free response, a limited collector and a
+full layer upstream of the service system. Compare the three timings at one
+conductivity, then hold timing fixed to compare the four conductivities. The
+experiment leaves the reference ledger and the national paired results intact.
+
 ## Reproduce from archives
 
 Use the private Bash session from [the atlas guide](us-waste-twin.md#reproduce-the-edition).
@@ -286,6 +294,35 @@ station-years and incomplete windows give `FWASTE-REF-253`. Keep inputs, reports
 release artifacts private. These exercises are research cases for BD-086 and BD-086b.
 Field checks need independently measured boundaries, weather, water, service and quality data.
 
+### Check the reduction against full weather years
+
+Use the same `case_args`, pinned `solver` and a new private output path. The
+[full circuit check](../tests/e2e/bd-140/storm_solver.py) constructs 16 input
+tables from the two Bethlehem points, the two gauges at each point, the two
+calendar years and the two treatments of snow. Each table specifies the daily
+input as a constant rate on a square metre. Each passes external validation
+and is solved twice. The program compares the raw responses within each pair.
+It also requires the emitted absolute scene path to match the actual file.
+Only that path is omitted from the portable result hash. Moving an archived
+input cannot by itself change the study.
+
+```bash
+python3 -I -B tests/e2e/bd-140/storm_solver.py "${case_args[@]}" \
+  --binary "$solver" --out "$out/annual-circuits" | tee "$out/annual-circuits.receipt"
+jq '{steps, hours, repetitions, cases:(.cases|length),
+     reduced_mm:([.cases[].stores[].max_reduced_error_mm]|max),
+     continuous_mm:([.cases[].stores[].max_continuous_error_mm]|max)}' "$out/annual-circuits.receipt"
+```
+
+Each pass covers **1,684,224 five-minute steps** and **140,352 hours per
+store**. In the retained cases the largest difference between the reduced
+stock and the solver was 6.44 × 10⁻¹² mm. Against a continuous exponential
+response the five-minute solver differed by up to 0.000554 mm. At year end
+the program reconciles both stocks and releases to the service ledger in m³.
+This checks the linear reservoir calculation. The downstream treatment,
+trucking and optional drainage layer have their own checks. None of these
+numerical comparisons establishes the behavior of the actual site.
+
 ## Verify the browser
 
 After [staging the edition](us-waste-twin.md#stage-test-and-install), keep `candidate` and
@@ -314,6 +351,8 @@ export FWASTE_E2E_RUN_ID="storm-$(uuidgen)"
 step=(python3 -I -B tests/e2e/harness.py step --gate GATE-LEACH-02 --bead BD-086b)
 "${step[@]}" --step storm-browser --timeout 900 -- "${pw[@]}" tests/e2e/bd-140/storm_browser.py \
   "${check[@]}" | tee "$audit/steps.jsonl"
+"${step[@]}" --step storm-sections --timeout 2400 -- "${pw[@]}" tests/e2e/bd-140/storm_sections.py \
+  "${check[@]}" | tee -a "$audit/steps.jsonl"
 "${step[@]}" --step storm-cohort --timeout 1800 -- "${pw[@]}" tests/e2e/bd-140/storm_compare.py \
   "${check[@]}" --liquid "$audit/liquid.json" --liquid-pin "$(jq -er .sha256 "$audit/liquid.receipt")" \
   --thermal "$audit/thermal.json" --thermal-pin "$(jq -er .sha256 "$audit/thermal.receipt")" \

@@ -25,6 +25,9 @@ ASSUME = dict(runoff=.25, melt=3, fresh=20, resident=350, tanker=20, trip_usd=35
 
 
 def options(changes):
+    if isinstance(changes, dict) and "recirculation" in changes:
+        raise payload.Refusal(804, 3, "recirculation is outside the water model",
+                              "Use the basic flow case or obtain a coupled biodegradation study.")
     require(isinstance(changes, dict) and changes.keys() <= DEFAULT.keys(), "unknown scenario option")
     p = dict(DEFAULT, **changes)
     require(isinstance(p["thermal"], bool) and isinstance(p["cover"], str)
@@ -99,7 +102,7 @@ def forcing(data, key, year, station, thermal):
     return station, [max(0, amount)/10 for amount in rainfall], temperature
 
 
-def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False):
+def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False, drain=None):
     """Daily forcing, hourly dispatch, independent of presentation and browser clocks."""
     p = options(p)
     require(len(daily) >= 3 and all(math.isfinite(x) and x >= 0 for x in daily)
@@ -111,11 +114,12 @@ def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False):
         start = max(range(len(daily)-2), key=lambda i: sum(round(d*10) for d in daily[i:i+3]))
     (a, b), (c, d) = coefficients
     area, contributing = terrain["cell_m2"], terrain["upslope_m2"]
+    require(drain is None or (drain.area == area and drain.hours == 0), "different or previously filled layer")
     catchment = (area+contributing)/1000
     penetration = COVER[p["cover"]]
     exposure = ASSUME["runoff"]*(1-p["divert"]/100)
     fast = slow = snow = sump = tank = sump_kg = tank_kg = 0.
-    excluded = surface = treated = hauled = lost_sump = 0.
+    excluded = surface = treated = hauled = outside = 0.
     pumped = runon = input_water = input_kg = treated_kg = hauled_kg = lost_kg = 0.
     peak_sump = peak_tank = max_error = max_mass_error = 0.
     first = peak_day = None
@@ -138,7 +142,7 @@ def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False):
         q_fast, q_slow = inflow*(1-penetration), inflow*penetration
         incoming = daily_tracer = 0.
         down = p["outage"] if start <= day < start+p["days"] else "none"
-        before = lost_sump
+        before = outside
         before_haul, before_treated = hauled, treated
         high = sump_high = 0.
         for hour in range(24):
@@ -147,18 +151,29 @@ def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False):
             drainage_water = slow+q_slow-new_slow
             fast, slow = new_fast, new_slow
             moisture = p["moisture"]/24
-            incoming += drainage_water + moisture
-            sump += drainage_water+moisture
-            sump_kg += (drainage_water*ASSUME["fresh"]+moisture*ASSUME["resident"])/1000
+            water = drainage_water+moisture
+            solute = (drainage_water*ASSUME["fresh"]+moisture*ASSUME["resident"])/1000
+            pump_space = min(p["pump"]/24, max(0., p["tank"]-tank)) if down not in ("pump", "all") else 0.
+            overflow = escaped = 0.
+            if drain is not None:
+                room = max(0., p["sump"]-sump)+pump_space
+                water, solute, overflow, escaped = drain.dispatch(water, solute, room)
+            incoming += water
+            sump += water
+            sump_kg += solute
             input_kg += (q_slow*ASSUME["fresh"]+moisture*ASSUME["resident"])/1000
             # The pump can only use headroom available at this dispatch instant.
             density = sump_kg/sump if sump > 0 else 0.
-            draw = min(sump, p["pump"]/24, max(0., p["tank"]-tank)) if down not in ("pump", "all") else 0.
+            draw = min(sump, pump_space)
             spill = max(0., sump-draw-p["sump"])
+            if drain is not None:
+                require(spill <= 1e-9, "drain sent more than the available space")
+                # The constrained transfer can only exceed the cap by floating point roundoff.
+                spill = 0.
             sump = max(0., sump-draw-spill)
             sump_kg = density*sump
-            lost_sump += spill
-            lost_kg += density*spill
+            outside += spill+overflow
+            lost_kg += density*spill+escaped
             tank += draw
             tank_kg += density*draw
             pumped += draw
@@ -184,7 +199,7 @@ def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False):
                 hauled_kg += density*truck
                 trips += 1
             tank_kg = density*tank
-            if spill > 1e-9 and first is None:
+            if spill+overflow > 1e-9 and first is None:
                 first = day*24+hour
             require(min(tank, sump, fast, slow, tank_kg, sump_kg) >= -1e-9 and tank <= p["tank"]+1e-9
                     and sump <= p["sump"]+1e-9 and daily_tracer <= p["load"]+1e-9, "invalid hourly stocks")
@@ -194,7 +209,10 @@ def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False):
         input_water += precip*catchment+p["moisture"]
         stocks = snow*catchment+fast+slow+sump+tank
         mass = slow*ASSUME["fresh"]/1000+sump_kg+tank_kg
-        error = input_water - (excluded+surface+treated+hauled+lost_sump+stocks)
+        if drain is not None:
+            stocks += drain.held
+            mass += drain.mass
+        error = input_water - (excluded+surface+treated+hauled+outside+stocks)
         mass_error = input_kg - (treated_kg+hauled_kg+lost_kg+mass)
         max_error = max(max_error, abs(error))
         max_mass_error = max(max_mass_error, abs(mass_error))
@@ -203,35 +221,50 @@ def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False):
         if detail:
             rows.append(dict(day=day, rain=precip, snow=snow, melt=melt, contact=contact, inlet=incoming,
                              tank=tank, sump=sump, peak=high, peak_sump=sump_high, treated=treated-before_treated,
-                             hauled=hauled-before_haul, deficit=lost_sump-before, outage=down,
+                             hauled=hauled-before_haul, deficit=outside-before, outage=down,
                              concentration=tank_kg*1000/tank if tank > 1e-9 else None, load=daily_tracer))
     return dict(days=len(daily), start=start, rain=total_mm, runon=runon, input=input_water, excluded=excluded,
                 surface=surface, held=stocks, fast=fast, slow=slow, snow_m3=snow*catchment,
                 peak=peak_tank, peak_day=peak_day, peak_sump=peak_sump, sump=sump, tank=tank,
-                pumped=pumped, treated=treated, hauled=hauled, deficit=lost_sump, first=first,
+                pumped=pumped, treated=treated, hauled=hauled, deficit=outside, first=first,
                 blocked_hours=blocked, limited_hours=constrained, trips=trips,
                 service_usd=ASSUME["treatment_usd_m3"]*treated+trips*ASSUME["trip_usd"],
                 input_kg=input_kg, treated_kg=treated_kg, hauled_kg=hauled_kg, residual_kg=mass,
                 uncontained_kg=lost_kg, error_m3=max_error, error_kg=max_mass_error, rows=rows)
 
 
-def run(data, base, key, year, p, station=None, *, detail=False):
-    station, rain, temp = forcing(data, key, year, station, p["thermal"])
+def base_for(data, key, relief_path):
+    if data["records"].get(key, {}).get("source") in ("echo", None):
+        return None
+    if not relief_path:
+        raise payload.Refusal(253, 5, "missing original terrain", "Pass --relief from this same atlas.")
+    raw = payload.verified(relief_path, data["pins"]["relief"], assets.LIMIT)
+    return src.debris.decode_json(raw, "US relief")
+
+
+def terrain(data, base, key, p):
     row = data["records"][key]
     source = data if row["source"] == "echo" else base
     require(source is not None, "the original point needs its pinned relief study")
     patch = source["patches"][row["grid"]]
     heights = struct.unpack("<"+"h"*relief.N**2, base64.b64decode(patch["heights"], validate=True))
-    terrain = drainage(heights, p)
-    terrain["center_dm"] += patch["low_dm"]
+    site = drainage(heights, p)
+    site["center_dm"] += patch["low_dm"]
+    return site
+
+
+def run(data, base, key, year, p, station=None, *, detail=False):
+    station, rain, temp = forcing(data, key, year, station, p["thermal"])
+    site = terrain(data, base, key, p)
     coeff = data["response"]["coefficients"]
-    result = solve(rain, temp, terrain, coeff, p, detail=detail)
-    normal = solve(rain, temp, terrain, coeff, dict(p, outage="none"))
-    even = solve(rain, temp, terrain, coeff, p, even=True)
-    trials = [solve(rain, temp, terrain, coeff, dict(p, trucks=k))["deficit"] for k in range(7)]
+    result = solve(rain, temp, site, coeff, p, detail=detail)
+    normal = solve(rain, temp, site, coeff, dict(p, outage="none"))
+    even = solve(rain, temp, site, coeff, p, even=True)
+    trials = [solve(rain, temp, site, coeff, dict(p, trucks=k))["deficit"] for k in range(7)]
     first = result["first"]
-    return dict(record=key, year=year, gauge=station, thermal=row["temp"].get(year) if p["thermal"] else None,
-                cell=terrain, settings=p, assumptions=ASSUME, response=data["response"], operation=result,
+    return dict(record=key, year=year, gauge=station,
+                thermal=data["records"][key]["temp"].get(year) if p["thermal"] else None,
+                cell=site, settings=p, assumptions=ASSUME, response=data["response"], operation=result,
                 first_shortfall=(date(int(year), 1, 1)+timedelta(days=first//24)).isoformat() if first is not None else None,
                 even=even, uninterrupted=normal, deficits_by_daily_slots=trials, **storm.CLAIMS)
 
@@ -250,12 +283,7 @@ def main():
     args = parser.parse_args()
     p = options(src.debris.decode_json(args.settings.encode(), "cell settings"))
     data = storm.load(args.study, args.pin, args.as_of)
-    base = None
-    if data["records"].get(args.id, {}).get("source") not in ("echo", None):
-        if not args.relief:
-            raise payload.Refusal(253, 5, "missing original terrain", "Pass --relief from this same atlas.")
-        raw = payload.verified(args.relief, data["pins"]["relief"], assets.LIMIT)
-        base = src.debris.decode_json(raw, "US relief")
+    base = base_for(data, args.id, args.relief)
     result = run(data, base, args.id, args.year, p, args.station, detail=args.days)
     if args.require_feasible and result["first_shortfall"]:
         raise payload.Refusal(818, 6, "scenario exceeds storage on "+result["first_shortfall"],

@@ -92,7 +92,7 @@ const Storm = (() => {
       center_dm:field.z[cy*size+cx], offsets_m2, interior_stops:region.cell.filter(i=>field.below[i]<0).length};
   }
 
-  function solve(climate, site, p, physics, even=false, detail=false) {
+  function solve(climate, site, p, physics, even=false, detail=false, drain=null) {
     const {rain, temperature, wet, total} = climate;
     const start = p.start < 0 ? wet : p.start;
     const {coefficients:[[a,b],[c,d]], assumptions:A} = physics;
@@ -127,17 +127,29 @@ const Storm = (() => {
         const arriving = r.slow+infiltrating-column, resident = p.moisture/24;
         r.fast = rapid;
         r.slow = column;
-        inlet += arriving+resident;
-        r.sump += arriving+resident;
-        kgSump += (arriving*A.fresh + resident*A.resident)/1000;
+        let water=arriving+resident, kg=(arriving*A.fresh + resident*A.resident)/1000;
+        const pumpSpace=cut("pump")?0:Math.min(p.pump/24,Math.max(0,p.tank-r.tank));
+        let overflow=0, excessKg=0;
+        if (drain) {
+          const room=Math.max(0,p.sump-r.sump)+pumpSpace;
+          const transfer=drain.dispatch(water,kg,room);
+          water=transfer.delivery;
+          kg=transfer.leaving;
+          overflow=transfer.outside;
+          excessKg=transfer.excess;
+        }
+        inlet += water;
+        r.sump += water;
+        kgSump += kg;
         r.input_kg += (infiltrating*A.fresh + resident*A.resident)/1000;
 
         const mix = r.sump > 0 ? kgSump/r.sump : 0;
-        const pump = cut("pump") ? 0 : Math.min(r.sump,p.pump/24,Math.max(0,p.tank-r.tank));
-        const excess = Math.max(0,r.sump-pump-p.sump);
-        if (excess > 1e-9 && r.first === null) r.first = 24*day+hour;
-        r.deficit += excess;
-        r.uncontained_kg += excess*mix;
+        const pump = Math.min(r.sump,pumpSpace);
+        if (drain) ensure(r.sump-pump-p.sump<=1e-9,"Inconsistent sump headroom");
+        const excess = drain?0:Math.max(0,r.sump-pump-p.sump);
+        if (excess+overflow > 1e-9 && r.first === null) r.first = 24*day+hour;
+        r.deficit += excess+overflow;
+        r.uncontained_kg += excess*mix+excessKg;
         r.sump = Math.max(0, r.sump-pump-excess);
         kgSump = r.sump*mix;
         r.tank += pump;
@@ -177,6 +189,10 @@ const Storm = (() => {
       r.snow_m3 = snow*(area+upstream);
       r.held = r.snow_m3+r.fast+r.slow+r.sump+r.tank;
       r.residual_kg = r.slow*A.fresh/1000 + kgTank + kgSump;
+      if (drain) {
+        r.held+=drain.stats.held;
+        r.residual_kg+=drain.stats.kg;
+      }
       r.error_m3 = Math.max(r.error_m3, Math.abs(r.input-r.held-r.excluded-r.surface-r.treated-r.hauled-r.deficit));
       r.error_kg = Math.max(r.error_kg, Math.abs(r.input_kg-r.residual_kg-r.treated_kg-r.hauled_kg-r.uncontained_kg));
       ensure(r.error_m3 < 1e-6+r.input*1e-10 && r.error_kg < 1e-8+r.input_kg*1e-10,
@@ -222,7 +238,12 @@ const Storm = (() => {
       }
       return result;
     }
-    return Object.freeze({pin:db.pin,terrain,weather,supported,replay});
+    async function drainage(key,year,station,p,geometry,k,detail) {
+      const {field}=await terrain(key);
+      const site=catchment(field,p), series=weather(key,year,p.thermal,station);
+      return Drainage.family(series,site,p,db.physics,geometry,k,detail);
+    }
+    return Object.freeze({pin:db.pin,terrain,weather,supported,replay,drainage});
   }
   return {heights, climate, slopes, catchment, solve, reference, size, spacing};
 })();

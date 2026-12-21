@@ -13,6 +13,7 @@ import facilities
 import landfill
 import storm
 import storm_case
+import storm_drainage
 from us_assets import canonical, require, src
 
 
@@ -21,7 +22,8 @@ def template(name):
     require(name in {"facilities", "storm"}, "unknown atlas study")
     page = Path(__file__).with_name(name + ".html").read_bytes()
     scripts = ["study.js", "facilities.js"] if name == "facilities" else [
-        "study.js", "storm_model.js", "storm_scene.js", "storm_pairs.js", "storm.js"]
+        "study.js", "storm_model.js", "storm_scene.js", "storm_pairs.js", "storm_drainage.js",
+        "storm_section.js", "storm_layer.js", "storm.js"]
     for tag, files in [(b"__CSS__", ["study.css"]), (b"__JS__", scripts)]:
         require(page.count(tag) == 1, "invalid study template")
         page = page.replace(tag, b"\n".join(Path(__file__).with_name(k).read_bytes() for k in files))
@@ -56,12 +58,12 @@ def compressed(grids):
 
 def model():
     return dict(defaults=storm_case.DEFAULT, limits=storm_case.LIMITS, outages=storm_case.OUTAGES,
-                cover=storm_case.COVER, assumptions=storm_case.ASSUME)
+                cover=storm_case.COVER, assumptions=storm_case.ASSUME, drainage=storm_drainage.controls())
 
 
 def model_pin():
     code = {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
-            for name in ("storm_case.py", "storm_pairs.py")}
+            for name in ("storm_case.py", "storm_pairs.py", "storm_drainage.py")}
     return hashlib.sha256(canonical(dict(parameters=model(), implementation=code))).hexdigest()
 
 
@@ -108,7 +110,7 @@ def storm_data(data, grid, fac, pin, renderer, pairs, pair_pin):
     # Keep both terrain namespaces and every source link. Never select a single canonical coordinate.
     parameters = model()
     physics = dict(coefficients=data["response"]["coefficients"], cover=parameters.pop("cover"),
-                   assumptions=parameters.pop("assumptions"))
+                   assumptions=parameters.pop("assumptions"), drainage=parameters.pop("drainage"))
     links = {k: {p["to"]: p for p in fac["records"][k]["links"]} for k, r in data["records"].items()
              if r["source"] == "echo"}
     return dict(data, pin=pin, **parameters, physics=physics, links=links, runtime=landfill.runtime_bytes(renderer),

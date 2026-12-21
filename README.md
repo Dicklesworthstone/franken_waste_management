@@ -16,6 +16,8 @@ give very different uphill areas. With identical rainfall, a hypothetical cell a
 two daily truck slots, modeled shortfalls are 34.4 and 716.1 m³. Rotate the two surfaces
 together, move the cell, trace a downhill path and inspect every day of the
 [water and tracer calculation](docs/storm-operations.md). These are scenarios.
+Open [the hourly drainage cutaway](docs/drainage.md) below the calendar to test
+how much water would stay upstream of the sump under four conductivity assumptions.
 Select **Compare nationwide** for [4,378 direct links](docs/storm-operations.md#compare-locations-and-gauges-nationwide).
 In 2025, 2,392 links have two common gauges. Holding the outage dates fixed,
 changing gauges switches the storage outcome in 522 cases. Changing coordinates

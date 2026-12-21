@@ -417,6 +417,7 @@ const StormScene = (() => {
     }
     change(live?"oblique":"flat");
     return {
+      displayEngine:live?engine:null,
       show(cases) {
         if (states.length>cases.length && live) views[1].reset();
         const fresh=states[0]?.key!==cases[0].key;
