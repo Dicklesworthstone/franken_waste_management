@@ -1,0 +1,57 @@
+/** Replays the agent's session: each command is typed out, then answered by the engine. */
+import { load } from "../client/engine";
+import { TURNS } from "../session";
+import { $, $$, reduced } from "./lib";
+
+export default async function (root: HTMLElement) {
+  const engine = await load();
+  const items = $$(root, "[data-turn]");
+  const button = $<HTMLButtonElement>(root, "[data-replay]");
+  const spent = $(root, "[data-ms]");
+  let playing = 0;
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, reduced ? 0 : ms));
+  const play = async () => {
+    const mine = ++playing;
+    button.setAttribute("aria-busy", "true");
+    for (const li of items) li.classList.add("todo");
+    let total = 0;
+    for (const [i, li] of items.entries()) {
+      const t = TURNS[i]!;
+      const cmd = $(li, ".cmd");
+      const reply = $(li, ".reply");
+      reply.innerHTML = "";
+      li.classList.remove("todo");
+      cmd.innerHTML = "<b>$</b> ";
+      const typed = document.createTextNode("");
+      cmd.append(typed);
+      for (let n = 0; n <= t.command.length; n += 2) {
+        typed.data = t.command.slice(0, n);
+        await wait(11);
+        if (playing !== mine) return;
+      }
+      typed.data = t.command;
+      const from = performance.now();
+      const answer = await t.run(engine);
+      total += performance.now() - from;
+      await wait(160);
+      if (playing !== mine) return;
+      reply.innerHTML = t.show(answer);
+      spent.textContent = `${i + 1} ${i ? "commands" : "command"} in ${total.toFixed(1)} ms`;
+      await wait(520);
+      if (playing !== mine) return;
+    }
+    button.removeAttribute("aria-busy");
+  };
+  button.addEventListener("click", () => void play());
+  if (reduced) return;
+  // Plays once by itself when it is first in view.
+  const seen = new IntersectionObserver(
+    ([entry]) => {
+      if (!entry!.isIntersecting) return;
+      seen.disconnect();
+      void play();
+    },
+    { threshold: 0.35 },
+  );
+  seen.observe(root);
+}

@@ -1,0 +1,385 @@
+/**
+ * What every 3D stage shares: a renderer that gives up gracefully where there is no real GPU, a camera that turns
+ * slowly by itself and follows a drag, labels pinned to points in the scene, and a pace that drops on slow machines.
+ */
+import * as THREE from "three";
+import { clamp, fit, loop, reduced } from "./lib";
+
+/** Whether the processor would draw the scene. Browsers don't always count that as the major caveat they're asked about. */
+export function drawnInSoftware(gl: WebGLRenderingContext | WebGL2RenderingContext) {
+  let name = String(gl.getParameter(gl.RENDERER));
+  // Firefox names the renderer here. The others give a placeholder and keep the name in an extension.
+  const more = name === "WebKit WebGL" && gl.getExtension("WEBGL_debug_renderer_info");
+  if (more) name = String(gl.getParameter(more.UNMASKED_RENDERER_WEBGL));
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+}
+
+export interface View {
+  /** Degrees around and above, and how far back in scene units. */
+  az: number;
+  el: number;
+  back: number;
+  target: [number, number, number];
+  /** Moves the picture on the canvas, as shares of its width and height. */
+  shift?: [number, number];
+}
+export interface Options {
+  /** Where the camera stands for a canvas of this shape. Called on every resize. */
+  view: (aspect: number, width: number) => View;
+  fov?: number;
+  shadows?: boolean;
+  /** Degrees the camera drifts to each side when nobody is steering. */
+  sway?: number;
+  exposure?: number;
+  tick: (dt: number, clock: number) => void;
+}
+export interface Pin {
+  el: HTMLElement;
+  at: THREE.Vector3;
+  show: boolean;
+}
+export interface Stage {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  renderer: THREE.WebGLRenderer;
+  canvas: HTMLCanvasElement;
+  first: Promise<void>;
+  running: boolean;
+  poke(): void;
+  pin(cls: string, html: string, at?: THREE.Vector3): Pin;
+  /** Turns a pointer event into a ray through the scene. */
+  ray(event: { clientX: number; clientY: number }): THREE.Raycaster;
+  /** Keeps the camera from following a drag while a figure uses it for something else. */
+  hold: boolean;
+  /** Settles the camera somewhere else, over about a second. */
+  look(v: Partial<View>): void;
+  size: [number, number];
+}
+
+/** The share cards are photographed from positions of their own: "az el back x y z shiftx shifty". */
+const shot = () => (globalThis as { fwasteShot?: string }).fwasteShot?.split(" ").map(Number);
+
+export function stage(root: HTMLElement, o: Options): Stage | undefined {
+  const box = root.querySelector<HTMLElement>("[data-scene]")!;
+  const canvas = box.querySelector("canvas")!;
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance", failIfMajorPerformanceCaveat: true });
+    if (drawnInSoftware(renderer.getContext())) {
+      renderer.dispose();
+      throw Error("WebGL is drawn in software");
+    }
+  } catch {
+    // The still picture under the canvas stays, and the instruments work without the scene.
+    root.dataset.flat = "";
+    return undefined;
+  }
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = o.exposure ?? 1.1;
+  renderer.shadowMap.enabled = !!o.shadows;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setClearAlpha(0);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(o.fov ?? 28, 1, 0.5, 4000);
+  const layer = document.createElement("div");
+  layer.className = "pins";
+  layer.setAttribute("aria-hidden", "true");
+  box.append(layer);
+
+  const pins: Pin[] = [];
+  const size: [number, number] = [1, 1];
+  let home = o.view(1.6, 1440);
+  const now = { az: home.az, el: home.el, back: home.back, x: home.target[0], y: home.target[1], z: home.target[2] };
+  const goal = { ...now };
+  const turn = { az: 0, el: 0, toAz: 0, toEl: 0, idle: 0 };
+  const target = new THREE.Vector3();
+  const spot = new THREE.Vector3();
+  const caster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  let clock = 0;
+  const RAD = Math.PI / 180;
+
+  const place = (dt: number) => {
+    const ease = 1 - Math.exp(-dt * 3.2);
+    for (const k of ["az", "el", "back", "x", "y", "z"] as const) now[k] += (goal[k] - now[k]) * ease;
+    const quick = 1 - Math.exp(-dt * 9);
+    turn.az += (turn.toAz - turn.az) * quick;
+    turn.el += (turn.toEl - turn.el) * quick;
+    turn.idle += dt;
+    const sway = reduced ? 0 : (o.sway ?? 6) * Math.sin(clock * 0.09);
+    let [az, el, back, x, y, z] = [now.az + sway + turn.az, clamp(now.el + turn.el, 6, 86), now.back, now.x, now.y, now.z];
+    let [sx, sy] = home.shift ?? [0, 0];
+    const s = shot();
+    if (s) [az, el, back, x, y, z, sx, sy] = s as [number, number, number, number, number, number, number, number];
+    target.set(x, y, z);
+    camera.position.set(x + Math.sin(az * RAD) * Math.cos(el * RAD) * back, y + Math.sin(el * RAD) * back, z + Math.cos(az * RAD) * Math.cos(el * RAD) * back);
+    camera.lookAt(target);
+    const [w, h] = size;
+    camera.aspect = w / h;
+    camera.setViewOffset(w, h, w * sx, h * sy, w, h);
+    camera.updateProjectionMatrix();
+  };
+  const frame = (dt: number) => {
+    clock += dt;
+    place(dt);
+    o.tick(dt, clock);
+    renderer.render(scene, camera);
+    const [w, h] = size;
+    for (const p of pins) {
+      p.el.hidden = !p.show;
+      if (!p.show) continue;
+      spot.copy(p.at).project(camera);
+      const px = ((spot.x + 1) / 2) * w;
+      p.el.style.transform = `translate(${px.toFixed(1)}px, ${(((1 - spot.y) / 2) * h).toFixed(1)}px)`;
+      // A label that would run off an edge slides back along its point.
+      const chip = p.el.firstElementChild as HTMLElement;
+      const left = px + chip.offsetLeft;
+      chip.style.translate = `${(Math.min(0, w - 12 - left - chip.offsetWidth) + Math.max(0, 12 - left)).toFixed(1)}px 0`;
+    }
+  };
+
+  let drawn: () => void;
+  const first = new Promise<void>((done) => (drawn = done));
+  let started = false;
+  let ratio = 1;
+  let cap = 2;
+  let last = 0;
+  let times: number[] = [];
+  const resize = () => {
+    renderer.setPixelRatio(Math.min(ratio, cap));
+    renderer.setSize(size[0], size[1], false);
+  };
+  /** Times 40 frames at a go, or three seconds of them. Under 30 a second it draws fewer pixels, then stops moving. */
+  const pace = () => {
+    const t = performance.now();
+    if (last && t - last < 400) times.push(t - last);
+    last = t;
+    if (times.length < 40 && (times.length < 5 || times.reduce((a, b) => a + b) < 3000)) return;
+    const middle = times.sort((a, b) => a - b)[times.length >> 1]!;
+    times = [];
+    if (middle < 34) return;
+    if (cap > 1) {
+      cap = 1;
+      renderer.shadowMap.autoUpdate = false;
+      resize();
+    } else api.running = false;
+  };
+  const turning = loop(box, (dt) => {
+    frame(dt);
+    if (turning.running) pace();
+    if (!started) {
+      started = true;
+      root.dataset.live = "";
+      drawn();
+    }
+  });
+  fit(
+    canvas,
+    (w, h, r) => {
+      size[0] = w;
+      size[1] = h;
+      ratio = r;
+      home = o.view(w / h, w);
+      Object.assign(goal, { az: home.az, el: home.el, back: home.back, x: home.target[0], y: home.target[1], z: home.target[2] });
+      if (!started) Object.assign(now, goal);
+      resize();
+      turning.poke();
+    },
+    matchMedia("(min-width: 1000px)").matches ? 1.75 : 2,
+  );
+
+  /* ---------- Steering ---------- */
+  let from: { x: number; y: number; az: number; el: number } | undefined;
+  canvas.addEventListener("pointerdown", (event) => {
+    root.dataset.used = "";
+    if (event.button || api.hold) return;
+    from = { x: event.clientX, y: event.clientY, az: turn.toAz, el: turn.toEl };
+  });
+  window.addEventListener(
+    "pointermove",
+    (event) => {
+      if (!from || api.hold) return;
+      const dx = event.clientX - from.x;
+      const dy = event.clientY - from.y;
+      if (Math.abs(dx) + Math.abs(dy) > 4) box.dataset.turning = "";
+      turn.toAz = from.az - dx * 0.28;
+      // A finger scrolls the page up and down, so only a mouse tilts.
+      if (event.pointerType === "mouse") turn.toEl = clamp(from.el + dy * 0.16, -30, 45);
+      turn.idle = 0;
+      if (!turning.running) ease();
+    },
+    { passive: true },
+  );
+  for (const over of ["pointerup", "pointercancel"])
+    window.addEventListener(over, () => {
+      from = undefined;
+      delete box.dataset.turning;
+    });
+  let easing = 0;
+  /** With the scene paused, a change still plays out for a moment. */
+  const ease = (ms = 1100) => {
+    easing = Math.max(easing, performance.now() + (reduced ? 60 : ms));
+    const step = () => {
+      const before = clock;
+      turning.poke();
+      if (!turning.running) clock = before;
+      if (performance.now() < easing) requestAnimationFrame(step);
+    };
+    if (!turning.running) requestAnimationFrame(step);
+  };
+  canvas.addEventListener("webglcontextlost", () => delete root.dataset.live);
+  canvas.addEventListener("webglcontextrestored", () => (root.dataset.live = ""));
+
+  const api: Stage = {
+    scene,
+    camera,
+    renderer,
+    canvas,
+    first,
+    size,
+    hold: false,
+    get running() {
+      return turning.running;
+    },
+    set running(on) {
+      turning.running = on;
+      root.toggleAttribute("data-paused", !on);
+      turning.poke();
+    },
+    poke: () => (turning.running ? undefined : ease()),
+    pin(cls, html, at = new THREE.Vector3()) {
+      const el = document.createElement("p");
+      el.className = `pin ${cls}`;
+      el.innerHTML = `<span>${html}</span>`;
+      layer.append(el);
+      const p: Pin = { el, at, show: true };
+      pins.push(p);
+      return p;
+    },
+    ray(event) {
+      const r = canvas.getBoundingClientRect();
+      pointer.set(((event.clientX - r.left) / r.width) * 2 - 1, 1 - ((event.clientY - r.top) / r.height) * 2);
+      caster.setFromCamera(pointer, camera);
+      return caster;
+    },
+    look(v) {
+      if (v.az !== undefined) {
+        goal.az = v.az;
+        turn.toAz = 0;
+      }
+      if (v.el !== undefined) goal.el = v.el;
+      if (v.back !== undefined) goal.back = v.back;
+      if (v.target) [goal.x, goal.y, goal.z] = v.target;
+      api.poke();
+    },
+  };
+  return api;
+}
+/** A click, as against the end of a drag. */
+export function tap(canvas: HTMLCanvasElement, fn: (event: PointerEvent) => void) {
+  let at: [number, number, number] | undefined;
+  canvas.addEventListener("pointerdown", (e) => (at = [e.clientX, e.clientY, e.timeStamp]));
+  canvas.addEventListener("pointerup", (e) => {
+    if (at && Math.hypot(e.clientX - at[0], e.clientY - at[1]) < 7 && e.timeStamp - at[2] < 600) fn(e);
+    at = undefined;
+  });
+}
+
+/* ---------- Ground ---------- */
+/** Smooths a square of samples onto a finer one (Catmull-Rom), so that 25 m ground doesn't look like facets. */
+export function finer(z: ArrayLike<number>, side: number, times: number) {
+  const n = (side - 1) * times + 1;
+  const out = new Float32Array(n * n);
+  const at = (x: number, y: number) => z[clamp(y, 0, side - 1) * side + clamp(x, 0, side - 1)]!;
+  const w = (t: number) => [((2 - t) * t - 1) * t * 0.5, ((3 * t - 5) * t * t + 2) * 0.5, ((4 - 3 * t) * t + 1) * t * 0.5, (t - 1) * t * t * 0.5] as const;
+  for (let j = 0; j < n; j++) {
+    const y = Math.min(side - 2, Math.floor(j / times));
+    const wy = w(j / times - y);
+    for (let i = 0; i < n; i++) {
+      const x = Math.min(side - 2, Math.floor(i / times));
+      const wx = w(i / times - x);
+      let v = 0;
+      for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) v += wy[b]! * wx[a]! * at(x - 1 + a, y - 1 + b);
+      out[j * n + i] = v;
+    }
+  }
+  return { z: out, side: n };
+}
+/** A block of ground: the surface as a grid of vertices, and four cut sides down to `floor`. */
+export function block(side: number, span: number) {
+  const top = new THREE.BufferGeometry();
+  const pos = new Float32Array(side * side * 3);
+  const uv = new Float32Array(side * side * 2);
+  const index: number[] = [];
+  for (let j = 0; j < side; j++)
+    for (let i = 0; i < side; i++) {
+      const at = j * side + i;
+      pos.set([(i / (side - 1) - 0.5) * span, 0, (j / (side - 1) - 0.5) * span], at * 3);
+      uv.set([i / (side - 1), j / (side - 1)], at * 2);
+      if (i < side - 1 && j < side - 1) index.push(at, at + side, at + 1, at + 1, at + side, at + side + 1);
+    }
+  top.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  top.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  top.setIndex(index);
+
+  // The rim, walked once around, twice over: a vertex at the ground and one at the floor.
+  const rim: number[] = [];
+  for (let i = 0; i < side - 1; i++) rim.push(i);
+  for (let j = 0; j < side - 1; j++) rim.push(j * side + side - 1);
+  for (let i = side - 1; i > 0; i--) rim.push((side - 1) * side + i);
+  for (let j = side - 1; j > 0; j--) rim.push(j * side);
+  const wall = new THREE.BufferGeometry();
+  const wpos = new Float32Array(rim.length * 12);
+  const windex: number[] = [];
+  for (let i = 0; i < rim.length; i++) windex.push(i * 4, i * 4 + 2, i * 4 + 1, i * 4 + 1, i * 4 + 2, i * 4 + 3);
+  wall.setAttribute("position", new THREE.BufferAttribute(wpos, 3));
+  wall.setIndex(windex);
+  return {
+    top,
+    wall,
+    /** Sets the surface, in scene units, and how far down the sides go. */
+    set(heights: ArrayLike<number>, floor: number) {
+      for (let i = 0; i < side * side; i++) pos[i * 3 + 1] = heights[i]!;
+      rim.forEach((a, i) => {
+        const b = rim[(i + 1) % rim.length]!;
+        for (const [k, v] of [a, b].entries()) {
+          wpos.set([pos[v * 3]!, pos[v * 3 + 1]!, pos[v * 3 + 2]!], (i * 4 + k * 2) * 3);
+          wpos.set([pos[v * 3]!, floor, pos[v * 3 + 2]!], (i * 4 + k * 2 + 1) * 3);
+        }
+      });
+      top.attributes.position!.needsUpdate = true;
+      wall.attributes.position!.needsUpdate = true;
+      top.computeVertexNormals();
+      wall.computeVertexNormals();
+      top.computeBoundingSphere();
+      wall.computeBoundingSphere();
+    },
+  };
+}
+/** The height of a grid at a point between its samples. */
+export function sample(z: ArrayLike<number>, side: number, x: number, y: number) {
+  const cx = clamp(x, 0, side - 1.001);
+  const cy = clamp(y, 0, side - 1.001);
+  const [i, j] = [Math.floor(cx), Math.floor(cy)];
+  const [u, v] = [cx - i, cy - j];
+  const at = j * side + i;
+  return (z[at]! * (1 - u) + z[at + 1]! * u) * (1 - v) + (z[at + side]! * (1 - u) + z[at + side + 1]! * u) * v;
+}
+export function daylight(scene: THREE.Scene, o: { sun?: [number, number, number]; colour?: string; power?: number; sky?: string; earth?: string; fill?: number; reach?: number } = {}) {
+  const sun = new THREE.DirectionalLight(o.colour ?? "#fff1d6", o.power ?? 2.6);
+  sun.position.set(...(o.sun ?? [-60, 70, 40]));
+  const sky = new THREE.HemisphereLight(o.sky ?? "#bcd3e8", o.earth ?? "#241f14", o.fill ?? 0.9);
+  scene.add(sun, sky, sun.target);
+  if (o.reach) {
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const c = sun.shadow.camera;
+    c.left = c.bottom = -o.reach;
+    c.right = c.top = o.reach;
+    c.near = 1;
+    c.far = 400;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.05;
+  }
+  return { sun, sky };
+}

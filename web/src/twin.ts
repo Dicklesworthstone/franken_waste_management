@@ -1,0 +1,147 @@
+/** The federal data behind the digital twins: what each landfill's extract holds, and how the grids are packed. */
+
+export interface Gas {
+  /** Each kind of waste, as [methane potential per tonne, decay rate] pairs. */
+  kinds: [potential: number, k: number][][];
+  /** Which kind each year's waste is. */
+  of: number[];
+  /** Tonnes of methane in 2023, as filed. */
+  model: number;
+  recovered: number | null;
+  emitted: number | null;
+  wells: number | null;
+}
+export interface Site {
+  /** EPA's facility number. */
+  id: string;
+  name: string;
+  city: string;
+  state: string;
+  at: [lon: number, lat: number];
+  /** The last filing's year. */
+  year: number;
+  open: boolean;
+  /** First year of waste, then the tonnes placed in each year from there. */
+  start: number;
+  tons: number[];
+  /** Square metres holding waste, and tonnes the site is designed for. */
+  area: number;
+  design: number;
+  gas?: Gas;
+  /** Terrain: which grid, and the elevation its lowest sample stands at, in decimetres. */
+  grid?: number;
+  low?: number;
+  /** The nearest gauge with a whole 2025, and how many kilometres off it is. */
+  gauge?: [index: number, km: number];
+}
+export interface Fleet {
+  sites: Site[];
+  gauges: { id: string; name: string; at: [number, number] }[];
+  /** State outlines: rings of hundredths of a degree. */
+  states: Record<string, number[][]>;
+  /** Every other mapped place in the national inventory, in twentieths of a degree. */
+  dots: number[];
+}
+/** One landfill's own file: its filings, and the ground and weather around it where there is a whole window of each. */
+export interface Place extends Omit<Site, "grid" | "low" | "gauge"> {
+  ground?: {
+    /** Decimetres above sea level of the lowest sample, then 65 by 65 heights above it, packed. */
+    low: number;
+    z: string;
+    gauge: string;
+    km: number;
+    /** Daily rain through 2025 in tenths of a millimetre, packed. */
+    rain: string;
+  };
+}
+export type Row = [id: string, name: string, city: string, state: string, lon: number, lat: number, start: number, open: 0 | 1, design: number, has: number, tons: number[]];
+export interface Atlas {
+  sites: Row[];
+  states: Record<string, number[][]>;
+  dots: string;
+}
+/** One landfill measured by two USGS lidar surveys, on 10 m cells. */
+export interface Flown {
+  id: string;
+  name: string;
+  state: string;
+  spans: [from: string, to: string][];
+  surveys: string[];
+  size: number;
+  step: number;
+  net_m3: number;
+  rise_m3: number;
+  fall_m3: number;
+  low_mm: number;
+  /** Millimetres above the lowest cell, before and after. -1 where a survey has no value. */
+  mm: [number[], number[]];
+}
+
+/** The landfill the twins open on: a county's own, on hilly ground, with room left and gas still to collect. */
+export const START = "1005488";
+export const GRID = 65;
+export const CELL = 25;
+
+/** Whole numbers as zigzag varints. */
+export function pack(values: number[]): Uint8Array {
+  const out: number[] = [];
+  for (const v of values) {
+    let n = v < 0 ? -v * 2 - 1 : v * 2;
+    while (n > 127) {
+      out.push((n & 127) | 128);
+      n = Math.floor(n / 128);
+    }
+    out.push(n);
+  }
+  return Uint8Array.from(out);
+}
+export function unpack(raw: Uint8Array): number[] {
+  const out: number[] = [];
+  let n = 0;
+  let unit = 1;
+  for (const byte of raw) {
+    n += (byte & 127) * unit;
+    if (byte & 128) unit *= 128;
+    else {
+      out.push(n % 2 ? -(n + 1) / 2 : n / 2);
+      n = 0;
+      unit = 1;
+    }
+  }
+  return out;
+}
+
+/** Each height less what its left, upper and upper-left neighbours suggest. Smooth ground becomes small numbers. */
+export const predict = (z: number[], width: number) =>
+  z.map((v, i) => {
+    const x = i % width;
+    if (i < width) return x ? v - z[i - 1]! : v;
+    if (!x) return v - z[i - width]!;
+    return v - (z[i - 1]! + z[i - width]! - z[i - width - 1]!);
+  });
+export function restore(d: number[], width: number) {
+  const z: number[] = [];
+  for (let i = 0; i < d.length; i++) {
+    const x = i % width;
+    const guess = i < width ? (x ? z[i - 1]! : 0) : x ? z[i - 1]! + z[i - width]! - z[i - width - 1]! : z[i - width]!;
+    z.push(guess + d[i]!);
+  }
+  return z;
+}
+/**
+ * Where the storm twin's cell opens, in samples east and north of the middle: on the busiest drainage path within
+ * reach, so that there is something to fix. Paths carrying more than 40 hectares are streams, and no cell goes there.
+ */
+export function wettest(z: number[], below: number[], reach = 16): { east: number; north: number } {
+  const through = z.map(() => 1);
+  for (const i of z.map((_, n) => n).sort((a, b) => z[b]! - z[a]!)) if (below[i]! >= 0) through[below[i]!]! += through[i]!;
+  const middle = (GRID - 1) / 2;
+  let [best, at] = [0, { east: 0, north: 0 }];
+  for (let north = -reach; north <= reach; north++)
+    for (let east = -reach; east <= reach; east++) {
+      const n = through[(middle - north) * GRID + middle + east]!;
+      if (n > best && (n * CELL * CELL) / 10_000 <= 40) [best, at] = [n, { east, north }];
+    }
+  return at;
+}
+export const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));

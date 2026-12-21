@@ -1,0 +1,213 @@
+/**
+ * Cuts the small federal extract the digital twins run on, from the research studies this repository builds locally.
+ *
+ *   bun src/extract.ts <folder with national.json, airspace.json, methane.json, relief.json, lidar.json> <storm.json>
+ *
+ * It keeps works of the US government and nothing else: EPA's landfill filings (GHGRP subpart HH), USGS elevation and
+ * lidar, NOAA daily rain, and Census outlines. The studies themselves stay private, as do state records, documents
+ * released under FOIA and anything licensed. Rerun it when a study changes, then `bun test src` to compare the engine
+ * with the numbers EPA published.
+ */
+import { join, resolve } from "node:path";
+import { brotliCompressSync, constants, inflateSync } from "node:zlib";
+import { pack, predict, type Fleet, type Site } from "./twin";
+
+const [dir, stormPath] = process.argv.slice(2);
+if (!dir || !stormPath) throw Error("usage: bun src/extract.ts <studies folder> <storm.json>");
+const out = resolve(import.meta.dir, "..", "data");
+const read = async (name: string) => (await Bun.file(join(dir, name)).json()) as any;
+const squeeze = (raw: Uint8Array) =>
+  brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 24, [constants.BROTLI_PARAM_SIZE_HINT]: raw.length } });
+const int16 = (text: string) => {
+  const raw = Buffer.from(text, "base64");
+  return Array.from({ length: raw.length / 2 }, (_, i) => raw.readInt16LE(i * 2));
+};
+
+const [national, airspace, methane, relief, lidar] = await Promise.all(["national.json", "airspace.json", "methane.json", "relief.json", "lidar.json"].map(read));
+const storm = (await Bun.file(stormPath).json()) as any;
+const records = new Map<string, any>(national.records.filter((r: any) => r.source === "hh").map((r: any) => [r.id, r]));
+
+/** "CITY OF GRAND PRAIRIE LANDFILL" as a person would write it. */
+const SMALL = new Set(["of", "and", "the", "at", "for", "in", "on"]);
+const KEEP = new Set(["LLC", "LP", "II", "III", "IV", "USA", "MSW", "WM", "BFI", "DFW", "TX", "NC", "SC", "PA", "NY", "ND", "SD", "NW", "NE", "SW", "SE", "RDF", "MSWLF", "SWMA", "C&D", "LF", "SLF", "CWMI", "GROWS", "EQ", "ESG", "DEP", "DPW", "US"]);
+const nice = (s: string) => {
+  const flat = s.replace(/\s+/g, " ").trim();
+  if (/[a-z]/.test(flat)) return flat;
+  return flat
+    .split(" ")
+    .map((w, i) => {
+      const bare = w.replace(/[^A-Z&]/g, "");
+      if (KEEP.has(bare)) return w;
+      const low = w.toLowerCase();
+      if (i && SMALL.has(low)) return low;
+      return low.replace(/(^|[-/(.&'])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase()).replace(/'S\b/, "'s");
+    })
+    .join(" ");
+};
+
+const sites: Site[] = [];
+const grids: Uint8Array[] = [];
+const gauges = new Map<string, number>();
+const rain: { id: string; name: string; at: [number, number]; mm: number[] }[] = [];
+const skipped: Record<string, number> = {};
+const skip = (why: string) => void (skipped[why] = (skipped[why] ?? 0) + 1);
+
+for (const [id, r] of Object.entries<any>(airspace.records)) {
+  const f = r.reports.at(-1);
+  const g = methane.records[id];
+  // A filing whose years don't add up, or add up to more than its design, has no column to draw.
+  if (f.submitted_t === null || f.design === null || f.area === null) { skip("incomplete ledger"); continue; }
+  if (Number(f.balance_t) < 0) { skip("more disposed than designed"); continue; }
+  const tons = f.cohorts.map((c: any) => Math.round(Number(c[1])));
+  if (tons.length < 2 || !f.cohorts.every((c: any, i: number) => c[0] === f.start + i)) { skip("years out of order"); continue; }
+  const area = Number(f.area);
+  // An area entered in acres or square feet would draw a needle or a pancake.
+  const depth = Number(f.submitted_t) / 0.8 / area;
+  if (!(depth > 1.5 && depth < 130)) { skip("area doesn’t fit the tonnage"); continue; }
+  const where = records.get(id);
+  const site: Site = {
+    id: id.slice(3),
+    name: nice(r.name),
+    city: nice(where.city ?? ""),
+    state: r.state,
+    at: where.point.map((v: number) => Math.round(v * 1e4) / 1e4),
+    year: f.year,
+    open: f.open === "Y",
+    start: f.start,
+    area: Math.round(area),
+    design: Math.round(Number(f.design)),
+    tons,
+  };
+
+  // Gas: the potential of each year's waste and how fast it decays, where EPA's own total can be rebuilt from them.
+  const gas = g?.reports?.find((x: any) => x.year === 2023);
+  if (gas && f.year === 2023 && ["sensitivity"].includes(g.replay?.status)) {
+    const kinds: string[] = [];
+    const of: number[] = [];
+    const factor = Number(gas.mcf) * Number(gas.fraction) * (16 / 12);
+    for (const c of g.cohorts) {
+      const parts = (c.parts as any[])
+        .map((p) => [Number((Number(p.share) * Number(p.doc) * Number(p.docf) * factor).toPrecision(12)), Number(p.k)] as [number, number])
+        .filter(([l]) => l > 0);
+      const key = JSON.stringify(parts);
+      if (!kinds.includes(key)) kinds.push(key);
+      of.push(kinds.indexOf(key));
+    }
+    site.gas = {
+      kinds: kinds.map((s) => JSON.parse(s)),
+      of,
+      model: Number(gas.model),
+      recovered: gas.recovered === null ? null : Number(gas.recovered),
+      emitted: gas.emitted === null ? null : Number(gas.emitted),
+      wells: gas.wells === null ? null : Number(gas.wells),
+    };
+  }
+
+  // Terrain and weather: a whole 1.6 km window and a complete 2025 at a nearby gauge.
+  const s = storm.records[id];
+  const near = s?.full && s.rain["2025"]?.[0];
+  if (near) {
+    const grid = relief.patches[s.grid];
+    const z = int16(inflate(grid.heights));
+    if (z.length !== 65 * 65) throw Error(`${id}: not a 65 by 65 grid`);
+    site.low = grid.low_dm;
+    site.grid = grids.length;
+    grids.push(pack(predict(z, 65)));
+    const [station, metres] = near;
+    if (!gauges.has(station)) {
+      const w = storm.stations[station];
+      gauges.set(station, rain.length);
+      rain.push({ id: station, name: w.name, at: w.point, mm: int16(w.years["2025"].rain).map((v) => Math.max(0, v)) });
+    }
+    site.gauge = [gauges.get(station)!, Math.round(metres / 100) / 10];
+  }
+  sites.push(site);
+}
+/** The studies deflate some grids and not others. */
+function inflate(text: string) {
+  const raw = Buffer.from(text, "base64");
+  return raw.length === 65 * 65 * 2 ? text : inflateSync(raw).toString("base64");
+}
+sites.sort((a, b) => Number(a.id) - Number(b.id));
+
+/* ---------- State outlines, thinned to what a 3D map can show ---------- */
+const thin = (line: [number, number][], tolerance: number): [number, number][] => {
+  if (line.length < 3) return line;
+  const [a, b] = [line[0]!, line.at(-1)!];
+  let far = 0;
+  let at = 0;
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const len = Math.hypot(dx, dy);
+  for (let i = 1; i < line.length - 1; i++) {
+    const p = line[i]!;
+    const d = len ? Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / len : Math.hypot(p[0] - a[0], p[1] - a[1]);
+    if (d > far) [far, at] = [d, i];
+  }
+  if (far <= tolerance) return [a, b];
+  return [...thin(line.slice(0, at + 1), tolerance).slice(0, -1), ...thin(line.slice(at), tolerance)];
+};
+const outlines: Fleet["states"] = {};
+for (const [state, rings] of Object.entries<any>(national.shapes)) {
+  const kept = (rings as [number, number][][])
+    .map((ring) => {
+      const half = ring.length >> 1;
+      const t = state === "AK" ? 0.12 : 0.035;
+      return [...thin(ring.slice(0, half + 1), t).slice(0, -1), ...thin(ring.slice(half), t)];
+    })
+    .filter((ring) => {
+      const [x, y] = [ring.map((p) => p[0]), ring.map((p) => p[1])];
+      return ring.length > 3 && (Math.max(...x) - Math.min(...x)) * (Math.max(...y) - Math.min(...y)) > (state === "AK" ? 0.6 : 0.02);
+    });
+  outlines[state] = kept.map((ring) => ring.flatMap(([x, y]) => [Math.round(x * 100), Math.round(y * 100)]));
+}
+const others = national.records
+  .filter((r: any) => ["ddrt", "lmop", "tt", "efom", "rimom", "eia", "rcra"].includes(r.source) && r.point)
+  .map((r: any) => [Math.round(r.point[0] * 20), Math.round(r.point[1] * 20)].join());
+const dots = [...new Set<string>(others)].map((s) => s.split(",").map(Number)).sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!);
+
+/* ---------- One landfill, flown twice ---------- */
+const L = "lmop:11240";
+const flown = lidar.samples[L];
+const units = flown.pair.map((k: string) => lidar.catalog.units[k]);
+const pair = {
+  id: L.slice(5),
+  name: lidar.records[L].name,
+  state: lidar.records[L].state,
+  spans: units.map((u: any) => [u.collect_start, u.collect_end]),
+  surveys: units.map((u: any) => u.project),
+  size: 100,
+  step: 10,
+  net_m3: flown.full.net_m3,
+  rise_m3: flown.full.rise_m3,
+  fall_m3: flown.full.fall_m3,
+  // Centimetres above the lowest cell. A cell only one survey reached is -1.
+  ...(() => {
+    const all = (flown.mm as (number | null)[][]).flat().filter((v) => v !== null) as number[];
+    const low = all.reduce((a, b) => Math.min(a, b));
+    return { low_mm: low, mm: (flown.mm as (number | null)[][]).map((g) => g.map((v) => (v === null ? -1 : v - low))) };
+  })(),
+};
+
+/* ---------- Write ---------- */
+const fleet: Fleet = { sites, gauges: rain.map((w) => ({ id: w.id, name: w.name, at: w.at })), states: outlines, dots: dots.flat() as number[] };
+const terrain = new Uint8Array(grids.reduce((n, g) => n + g.length + 2, 0));
+let at = 0;
+for (const g of grids) {
+  terrain.set([g.length & 255, g.length >> 8], at);
+  terrain.set(g, at + 2);
+  at += g.length + 2;
+}
+const days = rain.map((w) => pack(w.mm.map((v) => v)));
+const weather = Buffer.concat(days.flatMap((d) => [Uint8Array.of(d.length & 255, d.length >> 8), d]));
+const files: Record<string, Uint8Array> = {
+  "fleet.json.br": squeeze(Buffer.from(JSON.stringify(fleet))),
+  "terrain.bin.br": squeeze(terrain),
+  "rain.bin.br": squeeze(weather),
+  "flown.json.br": squeeze(Buffer.from(JSON.stringify(pair))),
+};
+for (const [name, raw] of Object.entries(files)) {
+  await Bun.write(join(out, name), raw);
+  console.log(name, `${(raw.length / 1024).toFixed(0)} KB`);
+}
+console.log(`${sites.length} landfills, ${sites.filter((s) => s.gas).length} with gas, ${grids.length} with terrain and rain, ${rain.length} gauges, ${dots.length} other places`);
+console.log("left out:", skipped);
