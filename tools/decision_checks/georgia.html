@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Georgia records · Waste asset atlas</title>
+<style>
+__CSS__
+:root {--peach:#fba66b;--sea:#166b60;--moss:#c1dace}
+h1 span {color:var(--muted)}
+main {display:grid;gap:22px}
+.banner>div {max-width:790px}
+#intro {display:grid;gap:18px;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
+#intro>section {display:flex;flex-direction:column;gap:13px}
+#intro select {max-width:100%}
+#intro .titleline label {min-width:min(100%,180px)}
+#coverage select {font-weight:550}
+#agreeLabel {display:flex;align-items:center;gap:7px;margin-top:-6px;font-size:14px;min-height:38px;cursor:pointer}
+#agreeLabel input {width:18px;height:18px;accent-color:var(--sea)}
+#graphic {display:grid;grid-template-columns:1.6fr 1fr;gap:12px;align-items:center}
+#state {display:block;width:100%;max-height:370px;overflow:visible}
+#state path {stroke:var(--card);stroke-width:1;stroke-linejoin:round;cursor:pointer}
+#state path:hover,#state path[data-selected] {stroke:#0d2822;stroke-width:2.5}
+#state path[data-selected] {fill:#ffe467}
+#legend {display:grid;gap:18px}
+#legend strong {display:block;font:normal clamp(30px,3vw,52px)/1 Georgia,serif}
+#legend span {display:block;border-left:5px solid var(--c);padding-left:10px;font-size:13px}
+#countyInfo {border-top:1px solid var(--line);padding-top:13px;margin-top:auto}
+#countyData {min-height:62px}
+#countyData .button,.nudge {padding:5px 8px;font-size:13px;min-height:36px}
+#origins {max-height:140px;overflow:auto}
+#finding {font-size:18px;line-height:1.4;text-wrap:pretty}
+#bridge {border-radius:10px;background:#0c3c37;padding:10px 10px 14px;color:#fff}
+#bridge svg {display:block;width:100%;max-height:265px;touch-action:pan-y}
+#bridge text {font:12px ui-monospace,monospace;fill:#daf5e7}
+#bridge path {stroke:#94cbb5;stroke-width:1.3;fill:none;opacity:.42}
+#bridge path.picked {stroke:#ffb271;stroke-width:3;opacity:1}
+#bridge rect {cursor:pointer;fill:transparent}
+#bridge circle {fill:#ffb271}
+#bridge figcaption {color:#c4ddd4;text-align:center}
+#walk {justify-content:space-between}
+#walk button {min-width:44px}
+#walkText {text-align:center;font:13px/1.45 ui-monospace,monospace;flex:1}
+#year {min-width:92px}
+#yearCheck .titleline label {min-width:90px}
+#review {margin-top:auto}
+#count,#status {font-size:13px}
+#query {margin-top:3px}
+#detail,#record {overflow-wrap:anywhere}
+#record summary {color:var(--accent)}
+#heading {margin-bottom:12px}
+#timeline td,#figures td {vertical-align:middle}
+#timeline td:nth-child(n+2) {white-space:nowrap}
+#timeline button {font-size:13px;min-width:96px}
+#timeline tr[data-selected] button {background:var(--dark);color:white}
+#timeline .spark {display:block;height:7px;margin:5px 0;background:var(--sea);border-radius:1px}
+#timeline .spark.warn {background:#b8522e}
+#controls {margin-top:12px}
+#controls label {font-size:13px}
+#papertrail {font-size:13px}
+@media(max-width:1040px){#intro {grid-template-columns:minmax(0,1fr)}#graphic{grid-template-columns:1.4fr 1fr}}
+@media(max-width:540px){#intro{gap:12px}#graphic{gap:3px}#legend{gap:10px}#legend span{font-size:12px;padding-left:7px}
+#walk button{padding-inline:5px}#walkText{font-size:12px}#walk{gap:5px}#finding{font-size:16px}h1 span{display:block;font-size:25px}
+#state path {stroke-width:1.4}#bridge {padding-inline:3px}#bridge text {font-size:15px}}
+</style></head>
+<body>
+<header><nav class="nav" aria-label="Study">
+<a href="index.html" id="home"><svg viewBox="0 0 38 36" aria-hidden="true">
+<path fill="#a9e8bf" d="M19 1 37 10 19 19 1 10Z"/><path fill="none" stroke="#a9e8bf" stroke-width="3" d="M1 17 19 26 37 17M1 24 19 33 37 24"/></svg>
+<span class="eyebrow">Atlas<span class="word"> &nbsp; / &nbsp; FrankenWaste</span></span></a>
+<span class="eyebrow">/ &nbsp; Georgia</span><span id="edition" class="eyebrow">SNAPSHOT</span><code id="pin"></code>
+</nav></header>
+<div id="archived" hidden>Saved snapshot. Reopen <code>data/atlas/current/index.html</code> for the current edition.</div>
+<div id="error" role="alert" hidden></div>
+<div id="studyBody">
+<div class="banner titleline">
+<div class="stack"><h1>Georgia <span>· Disposal reports</span></h1>
+<p id="byline"></p></div>
+<div class="actions"><button id="toRows" class="primary">Find a record ↓</button>
+<button id="toCapacity">Review capacity ↓</button></div>
+</div>
+<main>
+<div id="intro">
+<section id="coverage" class="box">
+<div class="titleline"><div><div class="eyebrow">01 &nbsp; / &nbsp; Register</div><h2>Where are the gaps?</h2></div>
+<label><span class="note">State landfill rows</span><select id="definition">
+<option value="landfill">Any status · point</option>
+<option value="operating">Operating · point</option>
+<option value="municipal">Operating MSW · point</option>
+<option value="named">Any status · county label</option>
+</select></label></div>
+<label id="agreeLabel"><input type="checkbox" id="agree">Require the point and named county to agree</label>
+<p class="note" id="mapNote"></p>
+<div id="graphic">
+<svg id="state" role="img" viewBox="0 0 385 355" aria-label="Georgia county coverage. Choose a county below to read its records."></svg>
+<div id="legend" aria-live="polite"></div></div>
+<div class="stack" id="countyInfo">
+<label><span class="eyebrow">Inspect a county</span><select id="county"></select></label>
+<div id="countyData" aria-live="polite"></div>
+</div>
+</section>
+<section id="yearCheck" class="box">
+<div class="titleline"><div><div class="eyebrow">02 &nbsp; / &nbsp; Disposed tons</div><h2>Do the quarters add up?</h2></div>
+<label><span class="note">Report year</span><select id="year"></select></label></div>
+<p id="finding" aria-live="polite"></p>
+<figure id="bridge">
+<svg id="braid" viewBox="0 0 430 240" role="img" aria-label="Each line connects rows where the sum of quarters one through three equals annual tons less quarter four."></svg>
+<figcaption id="caption"></figcaption>
+</figure>
+<div id="walk" class="line"><button id="back" aria-label="Previous amount check">←</button>
+<div id="walkText" aria-live="polite"></div>
+<button id="forward" aria-label="Next amount check">→</button></div>
+<div id="review" class="actions"></div>
+<details><summary>What the arithmetic can show</summary><p id="math" class="note"></p></details>
+</section>
+</div>
+<section id="find">
+<div class="titleline" id="heading"><div><div class="eyebrow">03 &nbsp; / &nbsp; Source records</div>
+<h2>Follow a permit through the files</h2></div><button id="reset">All records</button></div>
+<div class="panel">
+<aside class="sheet selections sticky">
+<label>Search the register and reports<input type="search" id="query" autocomplete="off" placeholder="Name, permit, county, row ID"></label>
+<div id="controls" class="stack">
+<label>File<select id="kind"><option value="">All files</option><option value="register">Register</option>
+<option value="tonnage">Disposed tons</option><option value="capacity">Remaining capacity</option></select></label>
+<label>Report year<select id="period"></select></label>
+<label>Check<select id="check"></select></label>
+</div>
+<p id="status" class="notice" hidden role="status"></p>
+<div class="line pager"><button id="prev" aria-label="Previous page">‹</button>
+<span id="count" aria-live="polite"></span><button id="next" aria-label="Next page">›</button></div>
+<div id="list" class="results" aria-label="Matching rows"></div>
+</aside>
+<section id="detail" class="box stack" tabindex="-1" aria-label="Source detail">
+<div id="empty" hidden>No rows match. Clear the filters or search for a shorter name.</div>
+<div class="stack" id="record">
+<div class="titleline"><code id="ref"></code><span id="grade" class="badge"></span></div>
+<h2 id="name"></h2><div id="labels"></div>
+<div class="split"><div id="figures" class="stack"></div><div id="reason" class="stack"></div></div>
+<div id="timeline" class="stack"></div>
+<details id="papertrail"><summary>Workbook, columns and capture</summary><div class="stack" id="source"></div></details>
+</div>
+</section>
+</div>
+</section>
+</main>
+<footer>
+<p class="disclaimer">Georgia Environmental Protection Division · Local, isolated T3 research copy. Rights unresolved.
+Keep these files local. A permit string can cover several entries. Reported status, tons and fill dates cannot establish
+current operations, permitted capacity, site identity or a closure date.</p>
+<details><summary>Study pins and scope</summary><pre id="proof"></pre></details>
+</footer>
+</div>
+<script type="application/json" id="study">__DATA__</script>
+<script>
+__JS__
+</script>
+</body></html>
