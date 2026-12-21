@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import us_assets as assets
 import airspace
 import landfill
+import lidar
 import methane
 import relief
 import weather
@@ -88,6 +89,12 @@ Trace downhill paths, inspect a cross section and test storm routing.</p>
 <b>{a['filings']:,} municipal filings</b><p>Separate new waste from revised history. Explore annual layers
 and see how density, cover and settlement change a volume scenario.</p>
 <code>{a['known_from']} · {a['pin'][:12]}</code></a>"""
+    if "lidar" in views:
+        changes = views["lidar"]
+        terrain += f"""<a href="lidar.html"><small>USGS · Repeat lidar</small><h2>Surface change ↗</h2>
+<b>{changes['cohorts']['all']['repeat']:,} records with repeat coverage</b><p>Compare {changes['compared']} paired terrain
+windows. See where the choice of location or boundary reverses the result.</p>
+<code>{changes['known_from']} · {changes['pin'][:12]}</code></a>"""
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
@@ -123,6 +130,7 @@ def package(inputs, cut, renderer=None):
     history = "weather" in inputs
     require(not history or "terrain" in inputs, "weather needs its terrain release")
     require("relief" not in inputs or "terrain" in inputs, "relief needs pinned storm traces")
+    require("lidar" not in inputs or "airspace" in inputs, "lidar needs pinned settlement traces")
     base = None
     for name in VIEWS:
         path, pin = inputs[name]
@@ -144,7 +152,8 @@ def package(inputs, cut, renderer=None):
             files["terrain.json"] = raw
         layers = dict(data, terrain=terrain, weather=history, methane=name == "national" and "methane" in inputs,
                       relief=name == "national" and "relief" in inputs,
-                      airspace=name == "national" and "airspace" in inputs)
+                      airspace=name == "national" and "airspace" in inputs,
+                      lidar=name == "national" and "lidar" in inputs)
         files[name + ".html"] = assets.render(layers, pin, released=True)
     if history:
         path, pin = inputs["weather"]
@@ -185,6 +194,15 @@ def package(inputs, cut, renderer=None):
         views["airspace"] = airspace.metadata(history_data, inventories["national"], views["national"]["pin"], pin, cut)
         files["airspace.json"] = raw
         files["airspace.html"] = airspace.render(history_data, pin, renderer, views)
+    if "lidar" in inputs:
+        path, pin, directory, receipt = inputs["lidar"]
+        raw = payload.verified(path, pin, assets.LIMIT)
+        terrain_data = assets.src.debris.decode_json(raw, "lidar")
+        require(canonical(terrain_data) == raw, "noncanonical lidar study")
+        views["lidar"] = lidar.metadata(terrain_data, inventories["national"], views["national"]["pin"],
+                                        history_data, views["airspace"]["pin"], pin, cut, directory, receipt)
+        files["lidar.json"] = raw
+        files["lidar.html"] = lidar.render(terrain_data, pin, renderer, views)
     files["index.html"] = landing(views)
     manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,
                     template=digest(Path(__file__).with_name("atlas.html").read_bytes()),
@@ -201,19 +219,23 @@ def inspect(root, release):
     raw = payload.verified(manifest, release, 16384)
     m = assets.src.debris.decode_json(raw, "atlas manifest")
     views = set(m["views"])
-    require(views - {"methane", "relief", "airspace"} in
+    require(views - {"methane", "relief", "airspace", "lidar"} in
             (set(VIEWS), set(VIEWS) | {"terrain"}, set(VIEWS) | {"terrain", "weather"}),
             "unknown atlas views")
     if "relief" in views:
         r = m["views"]["relief"]
         require("terrain" in views and r["national_pin"] == m["views"]["national"]["pin"]
                 and r["terrain_pin"] == m["views"]["terrain"]["pin"], "mismatched relief inputs")
-    for name in views & {"methane", "airspace"}:
+    if "lidar" in views:
+        r = m["views"]["lidar"]
+        require("airspace" in views and compare_digest(r["airspace_pin"], m["views"]["airspace"]["pin"])
+                and all(r[k] is False for k in lidar.CLAIMS), "mismatched lidar inputs or claims")
+    for name in views & {"methane", "airspace", "lidar"}:
         require(m["views"][name]["national_pin"] == m["views"]["national"]["pin"],
                 "mismatched " + name + " inventory")
     if "weather" in views:
         require(m["views"]["weather"]["pins"] ==
-                {k: m["views"][k]["pin"] for k in views - {"weather", "methane", "relief", "airspace"}},
+                {k: m["views"][k]["pin"] for k in views - {"weather", "methane", "relief", "airspace", "lidar"}},
                 "mismatched weather inputs")
     if "terrain" in views:
         require(m["views"]["terrain"]["state_pin"] == m["views"]["massachusetts"]["pin"],
@@ -247,7 +269,7 @@ def verify(root, expected=None):
     m = inspect(root, release)
     require(compare_digest(m["template"], digest(Path(__file__).with_name("atlas.html").read_bytes())),
             "atlas template changed since publication")
-    for name in ("airspace", "relief"):
+    for name in ("airspace", "relief", "lidar"):
         if name in m["views"]:
             r = m["views"][name]
             require(compare_digest(r["template"], digest(Path(__file__).with_name(name+".html").read_bytes()))
@@ -326,6 +348,10 @@ def main():
     build.add_argument("--relief-pin")
     build.add_argument("--airspace", type=Path)
     build.add_argument("--airspace-pin")
+    build.add_argument("--lidar", type=Path)
+    build.add_argument("--lidar-pin")
+    build.add_argument("--lidar-archive", type=Path)
+    build.add_argument("--lidar-receipt")
     build.add_argument("--renderer", type=Path, default=Path.home() / "projects/franken_threed")
     check.add_argument("--expect", help="trusted release SHA-256 from the promotion receipt")
     opts = parser.parse_args()
@@ -347,6 +373,10 @@ def main():
     require(bool(opts.airspace) == bool(opts.airspace_pin), "airspace study needs its pin")
     if opts.airspace:
         inputs["airspace"] = opts.airspace, opts.airspace_pin
+    pair_inputs = opts.lidar, opts.lidar_pin, opts.lidar_archive, opts.lidar_receipt
+    require(not any(pair_inputs) or all(pair_inputs), "lidar requires study and archive with both pins")
+    if opts.lidar:
+        inputs["lidar"] = pair_inputs
     return publish(opts.root, inputs, opts.as_of, opts.renderer)
 
 

@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'">
+<title>Surface change · FrankenWaste</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{--ink:#113d38;--muted:#49645e;--line:#c6d5cd;--fog:#e9f0eb;--paper:#fbfbf6;--blue:#165882;--rust:#ac401c}
+body{margin:0 auto;max-width:1560px;padding:0 3vw 40px;background:#f6f6ef;color:var(--ink);font:15px/1.48 system-ui;font-variant-numeric:tabular-nums}
+header,nav,.row,.tabs{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+header,.row{justify-content:space-between}
+header{font-size:13px;padding:17px 0;border-bottom:1px solid var(--line)}
+nav{gap:17px}
+a{color:#126859;font-weight:650;text-underline-offset:3px}
+h1,h2,h3{font:normal 29px/1.12 Georgia,serif;letter-spacing:-.02em;overflow-wrap:anywhere;margin:6px 0 10px}
+h1{font-size:clamp(38px,4vw,66px);margin-top:18px}
+h3{font-size:22px}
+p{margin:6px 0 12px}
+code,pre,.wrap,td{overflow-wrap:anywhere;white-space:normal}
+code{font-size:12px}
+pre{font-size:12px;white-space:pre-wrap}
+.small,figcaption{color:var(--muted);font-size:13px}
+.kicker,label,th{font-size:12px;font-weight:650}
+.kicker{text-transform:uppercase;letter-spacing:.1em}
+.grid,.tools,.metrics,.maps,.compare{display:grid;gap:14px;align-items:start}
+.grid{grid-template-columns:minmax(0,1.82fr) minmax(310px,1fr)}
+.tools{grid-template-columns:1fr .52fr 1.2fr 1.88fr auto;align-items:end;margin:20px 0}
+.metrics{grid-template-columns:repeat(4,1fr);gap:10px}
+.metrics span{font-size:12px;color:var(--muted)}
+.metrics b{display:block;color:var(--ink);font-size:clamp(17px,1.6vw,25px);line-height:1.2;letter-spacing:-.02em}
+.maps{grid-template-columns:minmax(0,1fr) minmax(190px,.6fr);gap:12px;margin:12px 0}
+.compare{grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))}
+.grid>*,.tools>*,.maps>*,.compare>*{min-width:0}
+article,aside,details,.notice{padding:18px;background:white;border:1px solid var(--line);border-radius:14px;margin-top:14px}
+summary{cursor:pointer;font-weight:650}
+summary::marker{color:#277061}
+label{display:block}
+input,select,button{border:1px solid #a0b9ad;border-radius:7px;color:inherit;background:white;min-height:40px;padding:7px 10px;max-width:100%;font:normal 14px system-ui}
+select,input{width:100%;display:block;margin-top:5px;min-width:0}
+input[type=range]{padding:0;accent-color:#177061;min-height:28px;margin:2px 0 8px}
+button{cursor:pointer;font-weight:550}
+button:hover,button:focus-visible,select:hover{background:var(--fog)}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+:focus-visible{outline:3px solid #cc7337;outline-offset:3px}
+.tabs{gap:5px}
+figure{margin:0}
+canvas{display:block;width:100%}
+#plan,.mini{aspect-ratio:1;image-rendering:pixelated}
+#plan{cursor:crosshair;touch-action:manipulation}
+#model{height:100%;position:absolute;inset:0}
+#stage{position:relative;background:radial-gradient(ellipse at center,#294b49,#102f30);border-radius:9px;overflow:hidden;height:100%;min-height:290px}
+#renderNote{color:white;padding:20px}
+#mode{position:absolute;left:12px;bottom:10px;font-size:12px;color:white;pointer-events:none}
+#planBox{position:relative}
+#planBox span{position:absolute;top:5px;right:5px;background:#103c3ad9;color:white;padding:2px 6px;border-radius:4px;font-size:11px;pointer-events:none}
+#ramp{height:9px;border-radius:3px;margin:10px 0 3px;background:linear-gradient(90deg,#165882,#f2f0ce,#b23b19)}
+.swatch{display:inline-block;background:#344440;width:9px;height:9px;margin-right:5px}
+.well{background:var(--fog);border-radius:10px;padding:14px;margin-top:12px}
+.notice{border-left:4px solid #b85d2c;background:#fff7e7}
+.fall{color:var(--blue)}.rise{color:var(--rust)}
+.number{font-size:clamp(29px,2.9vw,44px);font-weight:600;letter-spacing:-.04em;line-height:1.28}
+dl{margin:10px 0;display:grid;grid-template-columns:1fr auto;gap:6px 12px;font-size:14px}
+dd{margin:0;text-align:right;font-weight:620}
+dt{color:var(--muted)}
+.bar{height:7px;background:#cfdad3;overflow:hidden;border-radius:5px}
+.bar div{height:100%;background:#187060}
+.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{text-align:left;vertical-align:top;padding:9px;border-bottom:1px solid var(--line)}
+td:first-child,th:first-child{padding-left:0}
+th{color:var(--muted)}
+#cover table{min-width:590px}#cover td:not(:first-child),#cover th:not(:first-child){text-align:right}
+#units{min-width:720px;table-layout:fixed}
+#units th:first-child{width:29%}
+#profile{height:165px}#bands{height:104px;cursor:pointer}
+#probe{min-height:42px;line-height:1.55;margin-top:8px}
+#dates span{display:inline-block;margin-right:14px}
+.comparison{display:grid;grid-template-columns:minmax(90px,.68fr) minmax(115px,1fr);gap:14px;align-items:center;border:1px solid var(--line);border-radius:9px;padding:10px}
+.comparison b{display:block;font-size:18px}
+.comparison button{margin-top:6px}
+#linked{margin:0}
+#sources p{padding:8px 0;border-bottom:1px solid var(--line)}
+footer{margin:25px 0}
+@media(max-width:1050px){.grid{grid-template-columns:1fr}.tools{grid-template-columns:1fr .7fr 1fr}.tools label:nth-child(4){grid-column:span 2}.maps{grid-template-columns:1.3fr 1fr}}
+@media(max-width:620px){body{padding:0 12px 26px}.tools,.metrics{grid-template-columns:1fr 1fr;gap:8px}
+.tools label:nth-child(3){grid-column:span 2}.tools label:nth-child(4){grid-column:span 2}
+.tools input,.tools select,button{min-height:44px;font-size:16px}
+nav{gap:9px;line-height:2}article,aside,details,.notice{padding:13px}
+.maps{grid-template-columns:1fr}#stage{min-height:245px}.tabs button{font-size:14px;padding:5px}
+#planBox{max-width:360px;margin:auto}.maps figure{max-width:100%}#profile{height:140px}input[type=range]{min-height:38px}}
+</style>
+<header><strong>FRANKENWASTE &nbsp; / &nbsp; <span id="edition">SNAPSHOT</span></strong>
+<nav><a href="index.html">Atlas</a><a id="national" hidden>Record</a><a id="relief" hidden>US terrain</a><a id="airspace" hidden>Airspace history</a><a id="methane" hidden>Landfill gas</a></nav></header>
+<main id="main">
+<div class="row"><h1>Surface change</h1><a href="#cover" id="goCover">National coverage ↓</a></div>
+<p>Compare two lidar surveys around a reported location. Move the boundary to see how much the result depends on where you look.</p>
+<div class="metrics" id="overview"></div>
+<div class="tools">
+<label>Show records<select id="filter">
+<option value="all">All landfill records</option><option value="paired">Measured windows</option><option value="flips">Sign changes</option>
+<option value="top">Top 50 · 2023 disposal</option><option value="repeatTop">Top 50 with repeats</option>
+<option value="short">Repeat within six years</option><option value="excluded">Excluded at file check</option>
+<option value="missing">Missing point</option><option value="none">No lidar match</option></select></label>
+<label>State<select id="state"><option value="">All</option></select></label>
+<label>Search<input type="search" id="q" placeholder="Name, city or ID"></label>
+<label><span id="matches">Program record</span><select id="site"></select></label><button id="reset">Reset</button>
+</div>
+<p id="empty" role="status" class="notice" hidden>No matching record. Clear the search or reset the filters.</p>
+<div id="selection" hidden>
+<div class="row"><div><div class="kicker" id="identity"></div><h2 id="name"></h2></div>
+<div class="small" id="location"></div></div>
+<p id="rank" class="small"></p>
+<p id="withheld" class="notice" hidden></p>
+<div id="analysis" hidden>
+<div class="grid">
+<article>
+<div class="row"><div class="tabs" id="epochs"><button id="earlier" aria-pressed="false">Earlier</button><button id="later" aria-pressed="true">Later</button><button id="delta" aria-pressed="false">Difference</button></div>
+<div class="tabs"><button id="true" aria-pressed="false">True scale</button><button id="home">Reset view</button></div></div>
+<p class="small" id="dates"></p>
+<div class="maps">
+<div id="stage"><canvas id="model" aria-label="3D view of paired cells. Drag to rotate and scroll to zoom."></canvas><p id="renderNote">Loading the terrain…</p><span id="mode"></span></div>
+<figure><div id="planBox"><canvas id="plan" width="600" height="600" tabindex="0" role="img" aria-label="North-up change map. Pick a cell or use arrow keys."></canvas><span>N ↑</span></div>
+<div id="ramp"></div><div class="row small"><span id="low"></span><span>0</span><span id="high"></span></div>
+<figcaption><i class="swatch"></i>Unpaired · pick a cell for a section</figcaption></figure>
+</div>
+<p id="legend" class="small"></p>
+<div class="row"><strong>West–east section</strong><span class="small"><b class="fall">━ Earlier</b> &nbsp; <b class="rise">┄ Later</b></span></div>
+<canvas id="profile" aria-label="Earlier and later elevations along the selected row"></canvas>
+<label>Section row <output id="rowLabel"></output><input type="range" id="row" min="1" max="100" value="51"></label>
+<div class="well" id="probe" role="status"></div>
+<p class="small" id="origin"></p>
+</article>
+<aside>
+<div class="kicker">Net surface change · m³</div>
+<div class="number" id="net"></div>
+<div id="account"><dl id="stats"></dl><div class="bar"><div id="filled"></div></div></div>
+<p id="coverage" class="small"></p>
+<label>Square width &nbsp; <output id="wide"></output><input id="width" type="range" min="200" max="1000" step="20" value="1000"></label>
+<canvas id="bands" aria-label="Net surface change at 41 square widths from 200 to 1000 metres"></canvas>
+<div class="row small"><span>200 m</span><span>Net change · m³</span><span>1,000 m</span></div>
+<p class="small" id="sensitivity"></p>
+<div class="well"><h3>What could shift the result?</h3>
+<label>Uniform vertical bias ±<output id="biasText"></output> cm<input id="bias" type="range" min="0" max="100" value="5"></label>
+<label>Ultimate settling distance <output id="settleText"></output> cm<input id="settle" type="range" min="0" max="300" value="0"></label>
+<label>Relaxation time<select id="tau"><option value="2">2 years</option><option value="8" selected>8 years</option><option value="30">30 years</option></select></label>
+<p class="kicker">Scenario range · m³</p><strong id="adjustment"></strong><p id="timing" class="small"></p>
+<span class="small">A uniform scenario over paired cells using a FrankenSim response. The two controls are assumptions. This range has no assigned probability.</span></div>
+</aside>
+</div>
+<p class="notice">A square around a program point can include roads, excavation and unrelated land. Missing cells contribute no area. Surface changes cannot establish disposal, settlement, permitted boundaries or remaining capacity.</p>
+</div>
+<article id="comparison" hidden><h3>What if the program point moves?</h3>
+<p id="linked" class="small"></p><div class="compare" id="alternatives"></div><p class="small" id="contrast"></p></article>
+<details id="projects"><summary id="projectTitle">Survey dates and exclusions</summary>
+<p class="small">A repeat requires different project names and IDs and non-overlapping collection periods. The six-year screen uses the longest possible span. A project footprint does not guarantee usable pixels.</p>
+<div class="scroll"><table id="units"><thead><tr><th>Work unit</th><th>Acquisition</th><th>Method</th><th>Source grid</th><th>Reference</th></tr></thead><tbody id="work"></tbody></table></div>
+<div class="wrap" id="reasons"></div></details>
+<details><summary>Source files and checksums</summary><div id="sources" class="wrap"></div></details>
+</div>
+<details id="cover"><summary>National coverage and the two top 50 lists</summary>
+<p>Rank the 2023 municipal reports by annual disposal, breaking ties by numeric reporter ID. The first list keeps the 50 largest before testing coverage. The second ranks only those with repeat lidar. A program record may share a location with another record.</p>
+<div class="scroll"><table><thead><tr><th>Population</th><th>Records</th><th>Point</th><th>Lidar</th><th>Repeat</th><th>≤ 6 yr</th><th>DEM match</th><th>Both</th><th>Compared</th></tr></thead><tbody id="cohorts"></tbody></table></div>
+<p class="small">DEM match requires two qualifying source grids, nominal 0.5 or 1 m pixels and a common horizontal CRS, NAVD88 metre heights and geoid model. Both requires the same pair to pass this screen and the six-year test. Compared counts actual common cells in at least one window per record, regardless of span.</p>
+<div class="tabs"><button id="showTop">Explore top 50</button><button id="showRepeat">Top 50 with repeats</button><button id="showFlip">Find sign changes</button></div></details>
+<footer class="small"><div class="wrap" id="provenance"></div>
+<details><summary>Rendering software and license</summary><p>FrankenThreeD computes the transforms of each measured cell. Three.js displays the resulting mesh.</p><pre id="license"></pre></details></footer>
+</main>
+<p class="notice" role="alert" id="fatal" hidden></p>
+<script type="application/json" id="study">__LIDAR__</script>
+<script type="module">
+const $=id=>document.getElementById(id);
+const put=(id,value)=>$(id).textContent=value;
+const make=(tag,value)=>{const el=document.createElement(tag);el.textContent=value;return el};
+const number=(v,d=0)=>v==null?"—":v.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const signed=(v,d=1)=>v==null?"—":(v>0?"+":"")+number(v,d);
+const clamp=(x,n)=>Math.max(0,Math.min(n,x));
+const db=JSON.parse($("study").textContent);$("study").remove();
+const {records,samples,cohorts}=db, units=db.catalog.units;
+const keys=Object.keys(records).sort((a,b)=>(records[a].rank??Infinity)-(records[b].rank??Infinity)||
+ records[a].name.localeCompare(records[b].name,"en")||a.localeCompare(b));
+const measured=k=>!!samples[k]?.full?.valid;
+const flips=k=>measured(k)&&samples[k].widths.some(w=>w.net_m3>0)&&samples[k].widths.some(w=>w.net_m3<0);
+const filters={all:()=>true,paired:measured,flips,top:k=>records[k].rank<=50,repeatTop:k=>records[k].repeat_rank<=50,
+ short:k=>records[k].short.length,excluded:k=>!!samples[k]&&!samples[k].mm,
+ missing:k=>!records[k].point,none:k=>records[k].point&&!records[k].units.length};
+const start=Object.hasOwn(records,"lmop:11240")?"lmop:11240":keys.find(measured)??keys[0];
+let key,active,mode="later",x=50,y=50,limit,view,visible=false,loading=false,unavailable=false;
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const text=k=>new TextDecoder().decode(bytes(db.runtime[k]));
+function fail(message){
+ $("main").hidden=true;$("fatal").hidden=false;
+ put("fatal","Study unavailable. Verify the local atlas release. "+message);
+}
+window.addEventListener("error",e=>fail(e.message));
+window.addEventListener("unhandledrejection",e=>fail(e.reason));
+put("license",text("LICENSE"));
+if(location.pathname.endsWith("/current/lidar.html"))put("edition","CURRENT");
+put("provenance","Local edition · known from "+db.known_from+" · study "+db.pin);
+function addRow(id,values){
+ const tr=document.createElement("tr");
+ for(const value of values)tr.append(make("td",value));
+ $(id).append(tr);
+}
+function population(){
+ for(const [n,caption] of [[keys.length,"program records"],[cohorts.all.repeat,"with repeat lidar"],
+   [cohorts.all.aligned,"pass DEM metadata"],[keys.filter(measured).length,"with paired terrain"]]){
+  const s=make("span",caption);s.prepend(make("b",number(n)));$("overview").append(s);
+ }
+ const groups=[["All",cohorts.all,filters.all],["2023 reported",cohorts.reporters,k=>records[k].rank],
+  ["Top 50",cohorts.top,filters.top],["Top 50 with repeats",cohorts.repeat_top,filters.repeatTop],
+  ...Object.entries(cohorts.states).map(([s,c])=>[s,c,k=>records[k].state===s])];
+ for(const [label,c,filter] of groups)addRow("cohorts",[label,...["records","point","units","repeat","short","aligned","short_aligned"].map(k=>number(c[k])),
+  keys.filter(k=>filter(k)&&measured(k)).length]);
+ for(const s of [...new Set(keys.map(k=>records[k].state))].sort())$("state").add(new Option(s,s));
+}
+function projects(r){
+ put("projectTitle",r.units.length+" work units · "+r.repeat.length+" repeat pairs · "+r.short.length+" within six years");
+ $("work").replaceChildren();$("reasons").replaceChildren();$("sources").replaceChildren();
+ for(const name of r.units){
+  const u=units[name];
+  addRow("work",[name,u.collect_start+" to "+u.collect_end,u.p_method+" · "+u.ql,
+   (u.dem_gsd_meters?number(u.dem_gsd_meters,3)+" m":"Unknown")+" · "+u.sourcedem_category,
+   [u.horiz_crs,u.vert_crs,u.geoid].map(v=>v||"Unknown").join(" / ")]);
+ }
+ const note=(title,detail)=>{
+  const p=document.createElement("p");p.append(make("strong",title),make("br",""),make("code",detail));$("sources").append(p);
+ };
+ note("Work-unit inventory · "+db.catalog.captured_at,db.catalog.url+" · "+db.catalog.sha256);
+ note("Work-unit matches",db.catalog_pin);note("National inventory",db.national_pin);
+ if(r.rank)note("Annual disposal · source positions",r.annual_citations.map(([page,row])=>page+" row "+row).join(", "));
+ if(active){
+  note("Source DEM archive",db.receipt);note("Relaxation history",db.airspace_pin);
+  for(const [i,k] of active.pair.entries()){
+   const files=[...Object.keys(db.manifest.files).filter(u=>u.endsWith("/"+k+"/"+k+".vrt")),...(active.tiles?.[i]??[])];
+   for(const url of files){
+    const f=db.manifest.files[url];
+    note(k+" · "+number(f.size)+" bytes · "+f.captured_at,url+" · "+f.sha256);
+   }
+  }
+ }
+ for(const pair of r.repeat){
+  const same=p=>p[0]===pair[0]&&p[1]===pair[1];
+  const reasons=r.rejected.find(x=>same(x.pair))?.reasons;
+  const why=reasons??(active&&same(active.pair)?Object.values(active.excluded):["Another pair ranked first"]);
+  const p=document.createElement("p");
+  p.append(make("b",pair.join(" → ")),make("br",""),make("span",(r.short.some(same)?"≤ 6 years · ":"Longer span · ")+
+   (why.length?why.join(" · "):"Selected for measurement")));
+  $("reasons").append(p);
+ }
+}
+function reason(r){
+ if(!r.point)return "Missing coordinate. The record stays in the inventory.";
+ if(!r.units.length)return "No lidar work unit contains this reported point.";
+ if(!r.repeat.length)return "No distinct project with a separate acquisition period.";
+ if(!r.aligned.length)return "No repeat pair passed the common-reference screen. See survey dates and exclusions below.";
+ if(!active?.mm)return "Withheld. "+Object.entries(active.excluded).map(([k,v])=>k+" — "+v).join(". ");
+ return "No complete 10 m cells shared by the two grids.";
+}
+function color(d,max){
+ const f=Math.min(1,Math.abs(d)/max),end=d<0?[22,88,130]:[178,59,25];
+ return [242,240,206].map((v,i)=>Math.round(v+f*(end[i]-v)));
+}
+function stretch(s){
+ const diffs=s.mm[0].flatMap((v,i)=>v==null||s.mm[1][i]==null?[]:[Math.abs(s.mm[1][i]-v)]).sort((a,b)=>a-b);
+ return Math.max(100,diffs[Math.floor(.98*diffs.length)]);
+}
+function plan(canvas,s,max,selected){
+ const ctx=canvas.getContext("2d"),step=canvas.width/100;
+ const [a,b]=s.mm;
+ ctx.fillStyle="#344440";ctx.fillRect(0,0,canvas.width,canvas.height);
+ for(let i=0;i<10000;i++){
+  if(a[i]==null||b[i]==null)continue;
+  ctx.fillStyle="rgb("+color(b[i]-a[i],max).join(",")+")";
+  ctx.fillRect(i%100*step,Math.floor(i/100)*step,step,step);
+ }
+ const margin=(1000-+$("width").value)/20,offset=margin*step;
+ ctx.fillStyle="#102b3070";
+ const side=canvas.width,cut=side-2*offset;
+ for(const rect of [[0,0,side,offset],[0,side-offset,side,offset],[0,offset,offset,cut],[side-offset,offset,offset,cut]])ctx.fillRect(...rect);
+ ctx.lineWidth=step*.45;ctx.strokeStyle="#12292a";ctx.strokeRect(offset,offset,cut,cut);
+ if(!selected)return;
+ ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.setLineDash([7,5]);
+ ctx.beginPath();ctx.moveTo(0,(y+.5)*step);ctx.lineTo(side,(y+.5)*step);ctx.stroke();
+ ctx.setLineDash([]);ctx.strokeStyle="#102c30";ctx.lineWidth=4;ctx.strokeRect(x*step-5,y*step-5,step+10,step+10);
+ ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.strokeRect(x*step-5,y*step-5,step+10,step+10);
+}
+function alternatives(r){
+ const others=r.links.filter(l=>measured(l.to)&&measured(key)&&samples[l.to].pair.every((v,i)=>v===active.pair[i]));
+ $("alternatives").replaceChildren();$("comparison").hidden=!others.length;
+ if(!others.length)return;
+ put("linked","Linked records in the same two projects. The maps share a color scale and width. The identities and footprints remain separate.");
+ const list=[{to:key},...others],scale=Math.max(...list.map(l=>stretch(samples[l.to])));
+ const index=(+$("width").value-200)/20;
+ const signs=new Set();
+ for(const l of list){
+  const cell=make("div","");cell.className="comparison";
+  const c=make("canvas","");c.width=c.height=300;c.className="mini";c.setAttribute("aria-label",l.to+" change map");
+  plan(c,samples[l.to],scale,false);
+  const info=make("div",""),w=samples[l.to].widths[index];
+  if(w.net_m3)signs.add(Math.sign(w.net_m3));
+  info.append(make("code",l.to),make("b",signed(w.net_m3)+" m³"),make("span",number(w.valid)+" cells"));
+  if(l.to!==key){
+   const button=make("button",l.meters==null?"Compare":"Open · "+number(l.meters)+" m away");
+   button.onclick=()=>jump(l.to);info.append(make("br",""),button);
+  }
+  cell.append(c,info);$("alternatives").append(cell);
+ }
+ put("contrast",(signs.size===2?"The signed changes point in opposite directions. ":"")+
+  "Colors saturate at ±"+number(scale/1000,3)+" m. Different masks and centers can change the answer.");
+}
+function chart(id){
+ const canvas=$(id),w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(2,devicePixelRatio);
+ canvas.width=w*dpr;canvas.height=h*dpr;
+ const c=canvas.getContext("2d");c.scale(dpr,dpr);c.font="12px system-ui";
+ return {w,h,c};
+}
+function section(){
+ const {w,h,c}=chart("profile"),[a,b]=active.mm,base=y*100;
+ const vals=[...a.slice(base,base+100),...b.slice(base,base+100)].filter(v=>v!=null);
+ if(vals.length){
+  const low=Math.min(...vals),high=Math.max(...vals),left=54,plot=w-left-8;
+  const px=i=>left+plot*(i+.5)/100,py=z=>h-22-(h-38)*(z-low)/Math.max(1,high-low);
+  c.fillStyle="#526762";c.textAlign="right";
+  for(const z of new Set([low,high])){
+   c.fillText(number(z/1000,1),left-6,py(z)+4);c.fillRect(left,py(z),plot,.6);
+  }
+  c.textAlign="left";c.fillText("m",4,h/2);c.fillText("W",left,h-3);c.fillText("E",w-10,h-3);
+  c.fillText("1 km",(w+left)/2-15,h-3);
+  c.fillStyle="#23473c22";const margin=(1000-+$("width").value)/20;
+  c.fillRect(left,8,margin*plot/100,h-24);c.fillRect(left+(100-margin)*plot/100,8,margin*plot/100,h-24);
+  for(const [values,color,dash] of [[a,"#165882",[]],[b,"#ac401c",[5,3]]]){
+   c.beginPath();c.lineWidth=2;c.setLineDash(dash);c.strokeStyle=color;let drawing=false;
+   for(let i=0;i<100;i++){
+    const z=values[base+i];
+    if(z==null){drawing=false;continue}
+    if(drawing)c.lineTo(px(i),py(z));else c.moveTo(px(i),py(z));
+    drawing=true;
+   }
+   c.stroke();
+  }
+  c.fillStyle="#133c38";c.fillRect(px(x)-.5,5,1,h-24);
+ }else{c.fillText("Neither survey covers this row.",10,40)}
+ const i=base+x,old=a[i],now=b[i],z=v=>v==null?"missing":number(v/1000,3)+" m";
+ const inside=Math.min(x,y,99-x,99-y)>=(1000-+$("width").value)/20;
+ put("rowLabel",y+1+" / 100");
+ put("probe","Column "+(x+1)+" · E "+(active.origin[0]+10*x+5)+" m · N "+(active.origin[1]-10*y-5)+" m · "+
+    (inside?"Inside":"Outside")+" square. Earlier "+z(old)+" · later "+z(now)+" · "+
+    (old==null||now==null?"unpaired":"change "+signed((now-old)/1000,3)+" m"));
+ $("probe").dataset.index=i;
+}
+function widths(){
+ const {w,h,c}=chart("bands"),series=active.widths;
+ const max=Math.max(.1,...series.map(p=>Math.abs(p.net_m3??0))),step=w/series.length;
+ c.fillStyle="#647d70";c.fillRect(0,h/2,w,1);
+ for(const [i,p] of series.entries()){
+  if(p.net_m3!=null){
+   c.fillStyle=p.net_m3<0?"#165882":"#b23b19";
+   c.fillRect(i*step+.5,h/2,Math.max(1,step-1),-(h/2-6)*p.net_m3/max);
+  }
+  if(p.width_m===+$("width").value){c.strokeStyle="#112c2b";c.lineWidth=1.7;c.strokeRect(i*step+1,2,step-2,h-4)}
+ }
+ const values=series.map(p=>p.net_m3).filter(z=>z!=null);
+ put("sensitivity",(flips(key)?"Changing the square reverses the sign. ":"")+"Across "+values.length+
+  " supported widths the net ranges from "+signed(Math.min(...values))+" to "+signed(Math.max(...values))+" m³.");
+}
+function scenario(){
+ const bias=+$("bias").value,settle=+$("settle").value,curve=db.responses[$("tau").value];
+ put("settleText",settle);put("biasText",bias);
+ const w=active.widths[(+$("width").value-200)/20];
+ const lo=Math.floor(active.days[0]*2/365.25),hi=Math.ceil(active.days[1]*2/365.25);
+ const bounds=w.valid?[w.net_m3+w.valid*(settle*curve[lo]-bias),w.net_m3+w.valid*(settle*curve[hi]+bias)]:null;
+ $("adjustment").dataset.bounds=JSON.stringify(bounds);
+ put("adjustment",bounds?signed(bounds[0])+" to "+signed(bounds[1])+(bounds[0]<=0&&bounds[1]>=0?" · includes zero":""):"No paired cells");
+ put("timing","Acquisition dates allow "+active.days.join("–")+" days. Response sampled outward at "+lo/2+" and "+hi/2+
+  " years. Each centimetre shifts the total by "+number(w.valid)+" m³.");
+}
+function calculate(){
+ const width=+$("width").value,margin=(1000-width)/20,[a,b]=active.mm;
+ let up=0,down=0,old=0,now=0,common=0;
+ for(let r=margin;r<100-margin;r++)for(let c=margin;c<100-margin;c++){
+  const i=r*100+c;
+  old+=a[i]!=null;now+=b[i]!=null;
+  if(a[i]==null||b[i]==null)continue;
+  common++;const d=b[i]-a[i];up+=Math.max(0,d);down+=Math.max(0,-d);
+ }
+ const net=common?(up-down)/10:null,ref=active.widths[(width-200)/20];
+ if(net!==ref.net_m3||common!==ref.valid)throw Error("Window totals differ");
+ put("wide",number(width)+" m");put("net",common?signed(net):"Unavailable");
+ $("net").className="number "+(net>0?"rise":net<0?"fall":"");
+ $("account").dataset.values=JSON.stringify([common,old,now,common?up/10:null,common?down/10:null,net]);
+ const cells=(width/10)**2;
+ $("stats").replaceChildren();
+ for(const [k,v] of [["Rise · m³",common?number(up/10,1):"—"],["Fall · m³",common?number(down/10,1):"—"],
+  ["Mean difference",common?signed(net/common,2)+" cm":"—"],["Earlier / later cells",number(old)+" / "+number(now)],
+  ["Paired area",number(common/100,2)+" ha"],["Outer 100 m rim · 1 km",active.full.rim_cells?signed(active.full.rim_median_mm/10,2)+" cm":"—"]]){
+  $("stats").append(make("dt",k),make("dd",v));
+ }
+ $("filled").style.width=100*common/cells+"%";
+ put("coverage",number(common)+" / "+number(cells)+" paired cells · "+number(100*common/cells,1)+"%. The rim median is a diagnostic. No correction is applied.");
+ plan($("plan"),active,limit,true);section();widths();scenario();alternatives(records[key]);render();
+}
+function probe(col,row){
+ if(!active?.mm)return;
+ x=clamp(col,99);y=clamp(row,99);$("row").value=y+1;
+ plan($("plan"),active,limit,true);section();view?.mark();
+}
+$("row").oninput=()=>probe(x,+$("row").value-1);
+$("plan").onpointerdown=e=>{const rect=$("plan").getBoundingClientRect();
+ probe(Math.floor(100*(e.clientX-rect.left)/rect.width),Math.floor(100*(e.clientY-rect.top)/rect.height))};
+$("plan").onkeydown=e=>{
+ const move={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
+ if(move){e.preventDefault();probe(x+move[0],y+move[1])}
+};
+$("bands").onclick=e=>{
+ $("width").value=200+20*clamp(Math.floor(e.offsetX/$("bands").clientWidth*41),40);calculate();
+};
+$("width").oninput=calculate;
+for(const id of ["bias","settle","tau"])$(id).oninput=scenario;
+async function surface(){
+ const moduleUrl=s=>URL.createObjectURL(new Blob([s],{type:"text/javascript"}));
+ const core=moduleUrl(text("three.core.js")),three=moduleUrl(text("three.module.js").replaceAll("./three.core.js",core));
+ const controls=moduleUrl(text("OrbitControls.js").replaceAll("'three'","'"+three+"'"));
+ const runtime=moduleUrl(text("f3d_runtime.js"));
+ const T=await import(three),{OrbitControls}=await import(controls),{initSync,F3dTransformHierarchy}=await import(runtime);
+ initSync({module:bytes(db.runtime["f3d_runtime_bg.wasm"])});
+ for(const url of [core,three,controls,runtime])URL.revokeObjectURL(url);
+ delete db.runtime;
+ const canvas=$("model"),renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true});
+ renderer.setPixelRatio(Math.min(innerWidth<620?1.25:2,devicePixelRatio));
+ const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.1,12000);
+ const orbit=new OrbitControls(camera,canvas);
+ orbit.enablePan=false;orbit.maxPolarAngle=Math.PI*.49;orbit.minZoom=.6;orbit.maxZoom=15;
+ const sun=new T.DirectionalLight(0xfff6e5,2);sun.position.set(-3,6,4);
+ scene.add(sun,new T.HemisphereLight(0xffffff,0xb8c5c3,1.8));
+ const box=new T.BoxGeometry(),material=new T.MeshStandardMaterial({roughness:.94});
+ const marker=new T.Mesh(new T.SphereGeometry(1,12,8),new T.MeshBasicMaterial({color:0xfef381}));
+ scene.add(marker);
+ const paint=()=>renderer.render(scene,camera);
+ const ray=new T.Raycaster(),pointer=new T.Vector2();
+ let cells,indices=[],marks=new Map(),extent=800,drag;
+ function resize(){
+  const w=canvas.clientWidth,h=canvas.clientHeight;
+  if(!w||!h)return;
+  renderer.setSize(w,h,false);
+  const r=extent*Math.max(1,h/w);
+  Object.assign(camera,{left:-r*w/h,right:r*w/h,top:r,bottom:-r});
+  camera.updateProjectionMatrix();paint();
+ }
+ function home(){
+  camera.position.set(-1340,2040,1880);camera.zoom=1;camera.updateProjectionMatrix();orbit.update();paint();
+ }
+ function mark(){
+  const p=marks.get(y*100+x);
+  marker.visible=!!p;
+  if(p){marker.position.set(...p);marker.scale.setScalar(Math.max(3,extent/86))}
+  paint();
+ }
+ function clear(){
+  if(cells){scene.remove(cells);cells.dispose();cells=null}
+  indices=[];marks.clear();marker.visible=false;
+  for(const k of ["count","total","id","mode"])delete canvas.dataset[k];
+ }
+ function draw(){
+  clear();
+  const width=+$("width").value,margin=(1000-width)/20,change=mode==="delta";
+  const [a,b]=active.mm;
+  let low=Infinity,high=-Infinity,peak=0;
+  for(let row=margin;row<100-margin;row++)for(let col=margin;col<100-margin;col++){
+   const i=row*100+col;
+   if(a[i]==null||b[i]==null)continue;
+   indices.push(i);low=Math.min(low,a[i],b[i]);high=Math.max(high,a[i],b[i]);peak=Math.max(peak,Math.abs(a[i]-b[i]));
+  }
+  canvas.dataset.count=indices.length;canvas.dataset.id=key;canvas.dataset.mode=mode;
+  if(!indices.length){put("mode","No paired cells in this square");paint();return}
+  const range=change?2*peak/1000:(high-low)/1000;
+  const gain=$("true").getAttribute("aria-pressed")==="true"?1:Math.max(1,Math.min(50,.35*width/Math.max(1,range)));
+  // Lift all columns from a shared display floor. A measured zero must still have a visible top.
+  const base=change?-peak/1000-2:low/1000-2,center=(range/2+2)*gain;
+  const parents=new Int32Array(indices.length+1),locals=new Float64Array(16*parents.length);
+  parents[0]=-1;
+  const m=new T.Matrix4(),rgb=new T.Color();
+  m.makeScale(1,gain,1).setPosition(0,-center,0).toArray(locals,0);
+  const values=mode==="earlier"?a:b;
+  for(const [j,i] of indices.entries()){
+   const height=(change?(b[i]-a[i]):values[i])/1000-base;
+   const east=(i%100-49.5)*10,south=(Math.floor(i/100)-49.5)*10;
+   m.makeScale(10,height,10).setPosition(east,height/2,south).toArray(locals,16*(j+1));
+   marks.set(i,[east,height*gain-center,south]);
+  }
+  const tree=new F3dTransformHierarchy(parents,locals,new Float64Array(),new Uint8Array());
+  let worlds;
+  try{worlds=tree.worldMatrices(tree.solve())}finally{tree.free()}
+  cells=new T.InstancedMesh(box,material,indices.length);
+  let total=0;
+  for(const [j,i] of indices.entries()){
+   m.fromArray(worlds,16*(j+1));
+   const delta=b[i]-a[i];
+   const height=(m.elements[13]+m.elements[5]/2+center)/gain+base;
+   const expected=(change?delta:values[i])/1000;
+   if(!Number.isFinite(height)||Math.abs(height-expected)>1e-5)throw Error("Transformed elevation differs");
+   total+=height*m.elements[0]*m.elements[10];
+   cells.setMatrixAt(j,m);
+   const [r,g,blue]=color(delta,limit);
+   cells.setColorAt(j,rgb.setRGB(r/255,g/255,blue/255,T.SRGBColorSpace));
+  }
+  if(change){
+   const net=active.widths[(width-200)/20].net_m3;
+   if(Math.abs(total-net)>1e-4)throw Error("Transformed change differs");
+   canvas.dataset.total=total;
+  }
+  put("mode",(change?"Signed height change":mode==="earlier"?"Earlier surface":"Later surface")+" · vertical ×"+number(gain,1));
+  scene.add(cells);extent=Math.max(.76*width,.75*range*gain);
+  resize();mark();
+ }
+ canvas.onpointerdown=e=>drag=[e.clientX,e.clientY];
+ canvas.onpointerup=e=>{
+  if(!cells||!drag||Math.hypot(drag[0]-e.clientX,drag[1]-e.clientY)>4)return;
+  const rect=canvas.getBoundingClientRect();
+  pointer.set(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height);
+  ray.setFromCamera(pointer,camera);const hit=ray.intersectObject(cells)[0];
+  if(hit){const i=indices[hit.instanceId];probe(i%100,Math.floor(i/100))}
+ };
+ new ResizeObserver(resize).observe(canvas);
+ orbit.addEventListener("change",paint);home();
+ return {draw,home,mark,clear};
+}
+async function render(){
+ if(!active?.full?.valid||!visible||loading||unavailable)return;
+ if(!view){
+  if(!$("model").getContext("webgl2",{antialias:true,alpha:true})){
+   unavailable=true;put("renderNote","WebGL 2 is unavailable. Use the map and section to inspect the measurements.");
+   $("model").hidden=true;$("epochs").hidden=$("true").hidden=$("home").hidden=true;return;
+  }
+  loading=true;view=await surface();loading=false;$("renderNote").hidden=true;
+ }
+ if(active?.full?.valid&&visible)view.draw();
+}
+new IntersectionObserver(entries=>{
+ visible=entries[0].isIntersecting;
+ if(visible)render();
+},{rootMargin:"200px"}).observe($("stage"));
+for(const id of ["earlier","later","delta"])$(id).onclick=()=>{
+ mode=id;for(const b of $("epochs").children)b.setAttribute("aria-pressed",String(b.id===mode));
+ render();
+};
+$("true").onclick=()=>{
+ $("true").setAttribute("aria-pressed",String($("true").getAttribute("aria-pressed")!=="true"));render();
+};
+$("home").onclick=()=>view?.home();
+new ResizeObserver(()=>{if(active?.full?.valid){section();widths()}}).observe($("profile"));
+function choose(id){
+ const r=records[id];
+ key=id;active=samples[id];view?.clear();
+ $("selection").hidden=!r;$("empty").hidden=!!r;
+ $("comparison").hidden=$("analysis").hidden=true;
+ delete $("account").dataset.values;delete $("adjustment").dataset.bounds;
+ for(const name of ["national","relief","airspace","methane"]){
+  $(name).hidden=!r||!db.views.includes(name)||(name==="airspace"&&r.source!=="hh")||
+   (name==="methane"&&!["hh","tt"].includes(r.source));
+  if($(name).hidden)$(name).removeAttribute("href");else $(name).href=name+".html#"+encodeURIComponent(key);
+ }
+ if(!r)return;
+ put("identity",r.state+" · "+(r.city||"City unavailable")+" · "+id);
+ put("name",r.name);put("location",r.point?"Reported point · "+r.point[1]+"°, "+r.point[0]+"°":"Location unavailable");
+ put("rank",r.rank?"2023 annual disposal · "+r.annual_t+" metric tons · rank "+r.rank+
+  (r.repeat_rank?" · rank "+r.repeat_rank+" among repeat records":""):"");
+ projects(r);$("withheld").hidden=measured(id);
+ if(!measured(id)){put("withheld",reason(r));return}
+ $("analysis").hidden=false;
+ const [a,b]=active.pair.map(k=>units[k]);
+ $("dates").replaceChildren(make("span","Earlier · "+a.collect_start+" – "+a.collect_end),
+  make("span","Later · "+b.collect_start+" – "+b.collect_end));
+ put("origin","EPSG "+a.horiz_crs+" · NAVD88 metres · "+a.geoid+" · northwest corner "+active.origin.join(", ")+
+  " m. Each value averages a fully sampled 10 m cell. The section can show a single survey where the comparison is masked.");
+ limit=stretch(active);
+ put("low","−"+number(limit/1000,3)+" m");put("high","+"+number(limit/1000,3)+" m");
+ put("legend","Blue shows a fall and rust a rise. Colors clip at the 98th percentile of absolute change, with a 0.1 m minimum. Only the column tops represent measurements. Drag to rotate or pick a column.");
+ view?.home();probe(50,50);calculate();
+}
+function replace(id){
+ if(id)history.replaceState(null,"","#"+encodeURIComponent(id));
+ else history.replaceState(null,"",location.pathname);
+ choose(id);
+}
+function list(target,fromHash=false){
+ const query=$("q").value.trim().toLowerCase(),state=$("state").value,filter=filters[$("filter").value];
+ const ids=keys.filter(k=>{
+  const r=records[k];
+  return (!state||r.state===state)&&filter(k)&&[r.name,r.city,k].join(" ").toLowerCase().includes(query);
+ });
+ const options=document.createDocumentFragment();
+ for(const k of ids){
+  const r=records[k];
+  options.append(new Option((r.rank?"#"+r.rank+" · ":"")+r.state+" · "+r.name+" · "+k,k));
+ }
+ $("site").replaceChildren(options);put("matches",number(ids.length)+" records");
+ const id=ids.includes(target)?target:fromHash?null:ids[0];
+ if(id)$("site").value=id;else $("site").selectedIndex=-1;
+ if(fromHash)choose(id);else replace(id);
+}
+function clear(filter="all"){$("q").value=$("state").value="";$("filter").value=filter}
+function jump(id){clear();list(id)}
+$("site").onchange=()=>replace($("site").value);
+for(const name of ["state","filter","q"])$(name).oninput=()=>list(key);
+$("reset").onclick=()=>{
+ $("bias").value=5;$("settle").value=0;$("tau").value=8;$("width").value=1000;
+ $("true").setAttribute("aria-pressed","false");$("later").click();jump(start);
+};
+$("goCover").onclick=e=>{e.preventDefault();$("cover").open=true;$("cover").scrollIntoView()};
+for(const [button,filter] of [["showTop","top"],["showRepeat","repeatTop"],["showFlip","flips"]]){
+ $(button).onclick=()=>{clear(filter);list();$("filter").focus()};
+}
+function route(){
+ let id;
+ try{id=decodeURIComponent(location.hash.slice(1))}catch{id="invalid"}
+ clear();list(id||start,true);
+}
+population();window.addEventListener("hashchange",route);route();
+</script>
+</html>

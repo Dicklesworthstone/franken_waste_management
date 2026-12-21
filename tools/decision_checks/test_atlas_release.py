@@ -83,6 +83,12 @@ class Editions(unittest.TestCase):
                 release.publish(self.root, dict(self.inputs, massachusetts=bad), LATER)
             self.assertEqual(release.verify(self.root), first)
 
+    def test_lidar_without_pinned_airspace_cannot_replace_current(self):
+        before = release.publish(self.root, self.inputs, CUT)
+        with self.assertRaisesRegex(payload.Refusal, "lidar needs pinned settlement traces"):
+            release.publish(self.root, dict(self.inputs, lidar=self.inputs["national"]), CUT)
+        self.assertEqual(release.verify(self.root), before)
+
     def test_linked_or_unmanaged_destinations_and_tampering_fail_closed(self):
         unmanaged = self.path / "other"
         unmanaged.mkdir()

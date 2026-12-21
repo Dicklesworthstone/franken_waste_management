@@ -1,16 +1,17 @@
 """Screen national landfill records against the USGS work-unit index and replay paired terrain."""
 import argparse
 from collections import Counter, defaultdict
-import math
-from statistics import median
 from contextlib import closing
 from datetime import date
 from decimal import Decimal
 import hashlib
+from hmac import compare_digest
 from itertools import combinations
+import math
 from pathlib import Path
 import re
 import sqlite3
+from statistics import median
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,12 +27,25 @@ FIELDS = ("workunit", "workunit_id", "project", "project_id", "collect_start", "
           "dem_gsd_meters", "horiz_crs", "vert_crs", "geoid", "sourcedem_category", "sourcedem_pub_date",
           "sourcedem_link", "lpc_category", "lpc_pub_date", "metadata_link")
 STATES = ("MI", "OH", "IL", "GA", "NC", "CA")
+WIDTHS = range(200, 1001, 20)
+FORMAT = "fwaste-lidar-v1"
 CLAIMS = dict(complete_census=False, physical_capacity_claim=False, calibrated=False,
               consumption_claim=False, decision_grade=False, export_authorized=False)
 
 
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def geospatial_inputs():
+    try:
+        import pyproj
+        import rasterio
+        import shapely
+    except ImportError as exc:
+        raise payload.Refusal(253, 5, "missing geospatial dependency",
+                              "Use the Python environment with rasterio, pyproj and shapely listed in the field guide.") from exc
+    return pyproj, rasterio, shapely
 
 
 def checked_file(path, pin):
@@ -41,7 +55,7 @@ def checked_file(path, pin):
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1024**2), b""):
             h.update(block)
-    require(h.hexdigest() == pin, "work-unit archive differs from receipt")
+    require(compare_digest(h.hexdigest(), pin), "work-unit archive differs from receipt")
 
 
 def intersect(path, points):
@@ -84,17 +98,27 @@ def within_six(start, end):
     return (last.year-6, last.month, last.day) <= (first.year, first.month, first.day)
 
 
-def compatible(a, b):
-    return (all(u["sourcedem_category"] == "Meets" and u["sourcedem_link"] and u["sourcedem_pub_date"]
-                and u["dem_gsd_meters"] in (.5, 1) for u in (a, b))
-            and a["horiz_crs"] == b["horiz_crs"] and a["horiz_crs"].isdigit()
-            and a["vert_crs"] == b["vert_crs"] == "5703"
-            and a["geoid"].upper() == b["geoid"].upper() and a["geoid"].upper() in ("GEOID12A", "GEOID12B", "GEOID18"))
+def mismatches(a, b):
+    """Retain all failed criteria, even if more than one explains the exclusion."""
+    issues = []
+    if not all(u["sourcedem_category"] == "Meets" and u["sourcedem_link"] and u["sourcedem_pub_date"]
+               for u in (a, b)):
+        issues.append("Missing qualifying source DEM, link or publication date")
+    if not all(u["dem_gsd_meters"] in (.5, 1) for u in (a, b)):
+        issues.append("Spacing other than 0.5 or 1 m")
+    if not (a["horiz_crs"] == b["horiz_crs"] and a["horiz_crs"].isdigit()):
+        issues.append("Different or unknown horizontal CRS")
+    if not a["vert_crs"] == b["vert_crs"] == "5703":
+        issues.append("Missing common NAVD88 metre reference")
+    geoid = (a["geoid"] or "").upper()
+    if geoid != (b["geoid"] or "").upper() or geoid not in ("GEOID12A", "GEOID12B", "GEOID18"):
+        issues.append("Different or unsupported geoid")
+    return issues
 
 
 def classify(names, units):
     order = sorted(names, key=lambda k: (units[k]["collect_start"], k))
-    repeat, short, aligned = [], [], []
+    repeat, short, aligned, rejected = [], [], [], []
     for i, j in combinations(order, 2):
         a, b = units[i], units[j]
         if (a["collect_end"] >= b["collect_start"] or a["project"] == b["project"]
@@ -103,9 +127,12 @@ def classify(names, units):
         repeat.append([i, j])
         if within_six(a["collect_start"], b["collect_end"]):
             short.append([i, j])
-        if compatible(a, b):
+        issues = mismatches(a, b)
+        if issues:
+            rejected.append(dict(pair=[i, j], reasons=issues))
+        else:
             aligned.append([i, j])
-    return dict(units=order, repeat=repeat, short=short, aligned=aligned)
+    return dict(units=order, repeat=repeat, short=short, aligned=aligned, rejected=rejected)
 
 
 def records(inv, catalog):
@@ -128,6 +155,9 @@ def records(inv, catalog):
         r["links"] = [link for link in by_id[key]["links"] if link["to"] in rows]
         idx = r.pop("grid")
         r.update(classify(hits[idx] if idx is not None else [], units))
+    repeated = (rows[r["id"]] for r in ranked if rows[r["id"]]["repeat"])
+    for rank, r in enumerate(repeated, 1):
+        r["repeat_rank"] = rank
     return rows
 
 
@@ -146,8 +176,7 @@ def cohorts(rows):
 
 
 def inventory(args, inv):
-    import shapely
-    import pyproj
+    pyproj, _, shapely = geospatial_inputs()
     relief.check_time(args.captured_at, args.as_of)
     checked_file(args.wesm, args.sha256)
     _, points = relief.records(inv)
@@ -164,14 +193,22 @@ def inventory(args, inv):
                 cohorts=cohorts(rows), **CLAIMS)
 
 
-def choose(rows, units, keys):
+def preferred(row, units):
+    """Prefer short spans, then newest acquisitions. Never select by observed change."""
+    return max(row["aligned"], key=lambda p: (p in row["short"], units[p[1]]["collect_end"],
+                                               units[p[0]]["collect_end"], p))
+
+
+def choose(rows, units, keys=None):
+    if keys is None:
+        keys = sorted(k for k, row in rows.items() if row["aligned"])
     require(0 < len(keys) <= 200 and len(keys) == len(set(keys)), "missing or duplicate sample IDs")
+    require(all(key in rows and rows[key]["aligned"] for key in keys), "sample without a comparable pair")
+    geospatial_inputs()
     selected, windows = {}, defaultdict(set)
     for key in keys:
         row = rows[key]
-        require(row["aligned"], "no comparable pair for "+key)
-        pair = max(row["aligned"], key=lambda p: (p in row["short"], units[p[1]]["collect_end"],
-                                                   units[p[0]]["collect_end"], p))
+        pair = preferred(row, units)
         origin = opr.bounds(row["point"], units[pair[0]]["horiz_crs"])
         selected[key] = dict(pair=pair, origin=list(origin))
         for name in pair:
@@ -179,13 +216,13 @@ def choose(rows, units, keys):
     return selected, windows
 
 
-def read_catalog(args, inv):
+def read_catalog(args):
     raw = payload.verified(args.catalog, args.catalog_pin, assets.LIMIT)
     catalog = src.debris.decode_json(raw, "lidar matches")
-    require(catalog["national_pin"] == args.national_pin and catalog["url"] == WESM and canonical(catalog) == raw,
+    require(compare_digest(catalog["national_pin"], args.national_pin) and catalog["url"] == WESM and canonical(catalog) == raw,
             "wrong national inventory or WESM catalog")
     relief.check_time(catalog["captured_at"], args.as_of)
-    return catalog, records(inv, catalog)
+    return catalog
 
 
 def span(pair, units):
@@ -198,23 +235,50 @@ def span(pair, units):
 
 def account(grids, width):
     """Integrate over identical complete native supports. One mm over 100 m² is 0.1 m³."""
-    require(width in range(200, 1001, 20), "choose an even number of tens of metres from 200 to 1000")
+    require(type(width) is int and width in WIDTHS, "choose a multiple of 20 m from 200 to 1000")
+    require(len(grids) == 2 and all(len(g) == opr.SIZE**2 for g in grids), "two complete grid extents required")
     margin = (1000-width)//20
     delta, rim = [], []
+    earlier = later = 0
     for i, (old, new) in enumerate(zip(*grids, strict=True)):
+        y, x = divmod(i, opr.SIZE)
+        d = min(x, y, opr.SIZE-1-x, opr.SIZE-1-y)
+        if d >= margin:
+            earlier += old is not None
+            later += new is not None
         if old is not None and new is not None:
-            y, x = divmod(i, opr.SIZE)
-            d = min(x, y, opr.SIZE-1-x, opr.SIZE-1-y)
             if d < 10:
                 rim.append(new-old)
             if d >= margin:
                 delta.append(new-old)
-    return dict(width_m=width, valid=len(delta), cells=(width//10)**2,
+    return dict(width_m=width, valid=len(delta), cells=(width//10)**2, earlier=earlier, later=later,
+                mean_mm=sum(delta)/len(delta) if delta else None,
+                median_mm=median(delta) if delta else None,
                 rise_m3=sum(z for z in delta if z > 0)/10 if delta else None,
                 fall_m3=-sum(z for z in delta if z < 0)/10 if delta else None,
                 net_m3=sum(delta)/10 if delta else None, rim_cells=len(rim),
                 rim_median_mm=median(rim) if rim else None,
                 min_mm=min(delta, default=None), max_mm=max(delta, default=None))
+
+
+def sensitivity(grids):
+    """Grow a centered square one ring at a time, without extrapolating over gaps."""
+    bins = [[0, 0] for _ in WIDTHS]
+    for i, (old, new) in enumerate(zip(*grids, strict=True)):
+        if old is None or new is None:
+            continue
+        row, col = divmod(i, opr.SIZE)
+        edge = min(row, col, opr.SIZE-1-row, opr.SIZE-1-col)
+        ring = bins[max(0, len(bins)-1-edge)]
+        ring[0] += 1
+        ring[1] += new-old
+    count = total = 0
+    series = []
+    for width, (n, delta) in zip(WIDTHS, bins, strict=True):
+        count += n
+        total += delta
+        series.append(dict(width_m=width, valid=count, net_m3=total/10 if count else None))
+    return series
 
 
 def scenario(raw, days, responses, tau, bias_cm, settlement_cm):
@@ -225,7 +289,7 @@ def scenario(raw, days, responses, tau, bias_cm, settlement_cm):
     # Round the duration bounds outward to the half-year samples of the monotone response.
     left, right = math.floor(2*days[0]/365.25), math.ceil(2*days[1]/365.25)
     curve = responses[str(tau)]
-    require(0 <= left <= right < len(curve), "duration outside simulation")
+    require(0 < days[0] <= days[1] and 0 <= left <= right < len(curve), "duration outside simulation")
     net = raw["net_m3"]
     return dict(tau=tau, bias_cm=bias_cm, settlement_cm=settlement_cm, years=[left/2, right/2],
                 adjusted_m3=[net+raw["valid"]*(settlement_cm*curve[i]+offset)
@@ -233,21 +297,25 @@ def scenario(raw, days, responses, tau, bias_cm, settlement_cm):
 
 
 def response_curves(history):
-    require(history["solver"] == landfill.SIM, "unexpected simulation version")
+    require(compare_digest(history["solver"], landfill.SIM), "unexpected simulation version")
     return {str(tau): airspace.verify_trace(tau, trace["result"])["response"]
             for tau, trace in zip(airspace.TAUS, history["traces"], strict=True)}
 
 
-def archive(args, catalog, windows, selected):
-    raw = payload.verified(args.archive/"manifest.json", args.receipt, 8*1024**2)
+def archive(directory, pin, catalog, windows, selected, cut):
+    require(not directory.is_symlink() and not (directory/"manifest.json").is_symlink(), "linked OPR archive")
+    raw = payload.verified(directory/"manifest.json", pin, 8*1024**2)
     receipt = src.debris.decode_json(raw, "OPR manifest")
-    require(receipt["catalog_pin"] == args.catalog_pin and raw == canonical(receipt), "wrong OPR manifest")
+    require(compare_digest(receipt["catalog_pin"], digest(canonical(catalog))) and raw == canonical(receipt),
+            "wrong OPR manifest")
     files = receipt["files"]
     for url, rec in files.items():
-        relief.check_time(rec["captured_at"], args.as_of)
-        opr.read(args.archive, url, files)
+        relief.check_time(rec["captured_at"], cut)
+        require(catalog["captured_at"] <= rec["captured_at"], "OPR capture predates the work-unit catalog")
+        opr.read(directory, url, files)
     units = catalog["units"]
-    listings = opr.paths(units, windows, args.archive, files)
+    footprints = {}
+    listings = opr.paths(units, windows, directory, files, footprints)
     expected = {opr.folder(k, units[k])+k+".vrt" for k in windows}
     expected.update(url for w in listings.values() if isinstance(w, dict) for v in w.values() for url in v)
     require(set(files) == expected, "unexpected OPR inventory")
@@ -256,10 +324,11 @@ def archive(args, catalog, windows, selected):
         sample["excluded"] = {k: listings[k] for k in pair if isinstance(listings[k], str)}
         if not sample["excluded"]:
             sample["tiles"] = [listings[k][point] for k in pair]
-            sample["mm"] = [opr.sample(args.archive, files, urls, point, units[k])
-                            for k, urls in zip(pair, sample["tiles"])]
+            sample["mm"] = [opr.sample(directory, files, urls, point, units[k], footprints)
+                            for k, urls in zip(pair, sample["tiles"], strict=True)]
             sample["days"] = span(pair, units)
             sample["full"] = account(sample["mm"], 1000)
+            sample["widths"] = sensitivity(sample["mm"])
     return receipt
 
 
@@ -268,9 +337,11 @@ def summary(data, pin):
     valid = [s for s in samples if s.get("full", {}).get("valid")]
     return dict(pin=pin, national_pin=data["national_pin"], airspace_pin=data["airspace_pin"],
                 known_from=data["known_from"], receipt=data["receipt"], catalog_pin=data["catalog_pin"],
-                template=digest(Path(__file__).with_name("lidar.html").read_bytes()),
                 runtime=landfill.RUNTIME, solver=landfill.SIM, cohorts=data["cohorts"],
                 compared=len(valid), excluded=sum(bool(s["excluded"]) for s in samples),
+                unique_windows=len({(*s["pair"], *s["origin"]) for s in valid}),
+                sign_changes=sum(any((w["net_m3"] or 0) < 0 for w in s["widths"]) and
+                                 any((w["net_m3"] or 0) > 0 for w in s["widths"]) for s in valid),
                 complete=sum(s["full"]["valid"] == opr.SIZE**2 for s in valid),
                 paired_cells=sum(s["full"]["valid"] for s in valid), **CLAIMS)
 
@@ -278,11 +349,13 @@ def summary(data, pin):
 def available(data, cut):
     relief.check_time(data["known_from"], cut)
     catalog, manifest = data["catalog"], data["manifest"]
-    require(data["format"] == "fwaste-lidar-v1" and all(data[k] is False for k in CLAIMS)
-            and catalog["national_pin"] == data["national_pin"] and catalog["url"] == WESM
+    require(data["format"] == FORMAT and all(data[k] is False for k in CLAIMS)
+            and compare_digest(catalog["national_pin"], data["national_pin"]) and catalog["url"] == WESM
             and re.fullmatch(r"[a-f0-9]{64}", catalog["sha256"])
-            and digest(canonical(catalog)) == data["catalog_pin"] == manifest["catalog_pin"]
-            and digest(canonical(manifest)) == data["receipt"] and data["solver"] == landfill.SIM,
+            and compare_digest(digest(canonical(catalog)), data["catalog_pin"])
+            and compare_digest(data["catalog_pin"], manifest["catalog_pin"])
+            and compare_digest(digest(canonical(manifest)), data["receipt"])
+            and compare_digest(data["solver"], landfill.SIM),
             "wrong lidar release, source receipt or claim")
     relief.check_time(catalog["captured_at"], data["known_from"])
     for url, f in manifest["files"].items():
@@ -291,51 +364,45 @@ def available(data, cut):
         require(re.fullmatch(r"[a-f0-9]{64}", f["sha256"]) and 0 < f["size"] <= opr.LIMIT, "invalid OPR citation")
 
 
-def metadata(data, inv, national_pin, history, airspace_pin, pin, cut):
-    available(data, cut)
-    cat, files = data["catalog"], data["manifest"]["files"]
-    units = cat["units"]
-    rows = records(inv, cat)
-    require(national_pin == data["national_pin"] == history["national_pin"]
-            and airspace_pin == data["airspace_pin"] and canonical(response_curves(history)) == canonical(data["responses"])
-            and max(inv["known_from"], cat["captured_at"], history["known_from"],
-                    max(r["captured_at"] for r in files.values())) == data["known_from"]
-            and canonical(rows) == canonical(data["records"]) and canonical(cohorts(rows)) == canonical(data["cohorts"])
-            and set(data["samples"]) == {k for k, r in rows.items() if r["aligned"]}, "inconsistent lidar cohort")
-    for key, s in data["samples"].items():
-        pair = s["pair"]
-        require(pair == preferred(rows[key], units) and len(s["origin"]) == 2
-                and all(type(x) is int and x % opr.STEP == 0 for x in s["origin"])
-                and all(opr.folder(k, units[k])+k+".vrt" in files for k in pair), "incorrect work-unit pair")
-        if s["excluded"]:
-            require(set(s["excluded"]) <= set(pair) and set(s) == {"pair", "origin", "excluded"},
-                    "excluded location includes terrain")
-            continue
-        require(len(s["mm"]) == len(s["tiles"]) == 2 and s["days"] == span(pair, units)
-                and all(len(grid) == opr.SIZE**2 and all(v is None or type(v) is int and abs(v) < 10000000
-                                                           for v in grid) for grid in s["mm"])
-                and canonical(account(s["mm"], 1000)) == canonical(s["full"]), "invalid terrain comparison")
-        for k, tiles in zip(pair, s["tiles"]):
-            require(tiles and sorted(set(tiles)) == tiles and all(
-                url in files and url.startswith(opr.folder(k, units[k])+"TIFF/") for url in tiles), "misbound DEM")
-    return summary(data, pin)
-
-
-def replay(args, rows, catalog, selected, windows, inv):
-    raw = payload.verified(args.airspace, args.airspace_pin, assets.LIMIT)
-    history = src.debris.decode_json(raw, "airspace")
-    manifest = archive(args, catalog, windows, selected)
+def study(inv, national_pin, catalog, history, airspace_pin, directory, receipt_pin, cut, keys=None):
+    """Recreate the complete cohort from the inputs, including every file-level exclusion."""
+    airspace.available(history, cut)
+    relief.check_time(catalog["captured_at"], cut)
+    require(compare_digest(history["national_pin"], national_pin)
+            and compare_digest(catalog["national_pin"], national_pin), "different national inventories")
+    rows = records(inv, catalog)
+    selected, windows = choose(rows, catalog["units"], keys)
+    require(set(selected) == {k for k, r in rows.items() if r["aligned"]}, "incomplete lidar cohort")
+    manifest = archive(directory, receipt_pin, catalog, windows, selected, cut)
     known = max(inv["known_from"], catalog["captured_at"], history["known_from"],
                 max(r["captured_at"] for r in manifest["files"].values()))
-    data = dict(format="fwaste-lidar-v1", known_from=known, national_pin=args.national_pin,
-                catalog_pin=args.catalog_pin, catalog=catalog, manifest=manifest, receipt=args.receipt,
-                samples=selected, records=rows, cohorts=cohorts(rows), airspace_pin=args.airspace_pin,
+    data = dict(format=FORMAT, known_from=known, national_pin=national_pin,
+                catalog_pin=manifest["catalog_pin"], catalog=catalog, manifest=manifest, receipt=receipt_pin,
+                samples=selected, records=rows, cohorts=cohorts(rows), airspace_pin=airspace_pin,
                 solver=landfill.SIM, responses=response_curves(history), **CLAIMS)
+    available(data, cut)
+    return data
+
+
+def metadata(data, inv, national_pin, history, airspace_pin, pin, cut, directory, receipt_pin):
+    """A new JSON digest alone cannot authorize a moved window, altered mask or invented observation."""
+    available(data, cut)
+    require(compare_digest(data["receipt"], receipt_pin), "wrong OPR capture receipt")
+    rebuilt = study(inv, national_pin, data["catalog"], history, airspace_pin, directory, receipt_pin, cut)
+    require(canonical(rebuilt) == canonical(data), "lidar study differs from archived elevation replay")
+    return dict(summary(data, pin), template=digest(Path(__file__).with_name("lidar.html").read_bytes()))
+
+
+def replay(args, catalog, inv):
+    raw = payload.verified(args.airspace, args.airspace_pin, assets.LIMIT)
+    history = src.debris.decode_json(raw, "airspace")
+    require(canonical(history) == raw, "noncanonical airspace study")
+    data = study(inv, args.national_pin, catalog, history, args.airspace_pin, args.archive,
+                 args.receipt, args.as_of, args.id)
     body = canonical(data)
     require(len(body) <= assets.LIMIT, "oversized lidar study")
-    info = metadata(data, inv, args.national_pin, history, args.airspace_pin, digest(body), args.as_of)
     private(args.out, body)
-    return info
+    return summary(data, digest(body))
 
 
 def render(data, pin, renderer, views):
@@ -355,14 +422,19 @@ def inspect(data, args):
                               "Remove --remaining-capacity to see the observed surface change and its mask.")
     row, sample = data["records"][key], data["samples"].get(key)
     result = dict(id=key, record=row, units={k: data["catalog"]["units"][k] for k in row["units"]},
-                  known_from=data["known_from"], pin=args.pin, difference=None, **CLAIMS)
+                  known_from=data["known_from"], pin=args.pin, difference=None, receipt=data["receipt"],
+                  catalog_pin=data["catalog_pin"], national_pin=data["national_pin"], **CLAIMS)
     if sample:
         result.update(pair=sample["pair"], excluded=sample["excluded"])
+        urls = [opr.folder(k, result["units"][k])+k+".vrt" for k in sample["pair"]]
         if not sample["excluded"]:
             raw = account(sample["mm"], args.width)
+            urls.extend(url for tiles in sample["tiles"] for url in tiles)
             result.update(difference=raw, days=sample["days"], tiles=sample["tiles"], origin=sample["origin"],
+                          widths=sample["widths"],
                           scenario=scenario(raw, sample["days"], data["responses"], args.tau, args.bias_cm,
                                             args.settlement_cm))
+        result["sources"] = {url: data["manifest"]["files"][url] for url in urls}
     return result
 
 
@@ -378,23 +450,42 @@ def main():
     for command in (capture, build):
         command.add_argument("--catalog", type=Path, required=True)
         command.add_argument("--catalog-pin", required=True)
-        command.add_argument("--id", action="append", required=True)
+        command.add_argument("--id", action="append", help="default to all records with matching DEM metadata")
     build.add_argument("--archive", type=Path, required=True)
     build.add_argument("--receipt", required=True)
+    build.add_argument("--airspace", type=Path, required=True)
+    build.add_argument("--airspace-pin", required=True)
+    lookup = commands.add_parser("inspect")
+    lookup.add_argument("--study", type=Path, required=True)
+    lookup.add_argument("--pin", required=True)
+    lookup.add_argument("--as-of", required=True)
+    lookup.add_argument("--id", required=True)
+    lookup.add_argument("--width", type=int, choices=WIDTHS, default=1000)
+    lookup.add_argument("--tau", type=int, choices=airspace.TAUS, default=8)
+    lookup.add_argument("--bias-cm", type=int, default=5)
+    lookup.add_argument("--settlement-cm", type=int, default=0)
+    lookup.add_argument("--remaining-capacity", action="store_true")
     for command in (index, capture, build):
         command.add_argument("--national", type=Path, required=True)
         command.add_argument("--national-pin", required=True)
         command.add_argument("--as-of", required=True)
         command.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "inspect":
+        if not (0 <= args.bias_cm <= 100 and 0 <= args.settlement_cm <= 300):
+            lookup.error("choose bias from 0 to 100 cm and settlement from 0 to 300 cm")
+        raw = payload.verified(args.study, args.pin, assets.LIMIT)
+        data = src.debris.decode_json(raw, "lidar")
+        require(canonical(data) == raw, "noncanonical lidar study")
+        return inspect(data, args)
     inv = assets.load(args.national, args.national_pin, args.as_of)
     if args.command == "inventory":
         return inventory(args, inv)
-    catalog, rows = read_catalog(args, inv)
-    selected, windows = choose(rows, catalog["units"], args.id)
+    catalog = read_catalog(args)
     if args.command == "capture":
+        _, windows = choose(records(inv, catalog), catalog["units"], args.id)
         return opr.capture(args.out, catalog["units"], windows, args.catalog_pin)
-    return replay(args, rows, catalog, selected, windows, inv)
+    return replay(args, catalog, inv)
 
 
 if __name__ == "__main__":

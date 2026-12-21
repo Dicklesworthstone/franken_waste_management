@@ -10,7 +10,8 @@ covers the site controls, data quality, assumptions and replay. **Precipitation*
 or a selected polygon. **Landfill gas** opens [the methane history and decay study](landfill-gas.md)
 from the landing page or a municipal or industrial landfill filing. **Airspace history**
 opens [disposal revisions and illustrative 3D layers](landfill-airspace.md) for municipal
-reporters. Use the atlas link to return to the same edition.
+reporters. **Surface change** compares [two USGS lidar surveys](landfill-lidar.md)
+around a reported location. Use the atlas link to return to the same edition.
 These files contain embedded data. Keep them, the original archives, queries and
 logs private. A fresh clone contains the reader and tests. It needs the source captures to build the maps.
 
@@ -30,6 +31,7 @@ The [source table](../README.md#explore-the-us-waste-atlas) defines each populat
 | How much waste moves? | Reported annual disposal, Form WR receipts, EIA fuel use, and separate state reports | Each has its own unit, material definition and coverage. The same waste can appear at multiple stages. |
 | How much room remains? | HH scenario ranges from reported design capacity and contiguous disposal history | Usable airspace, density, daily cover, permit changes and engineering sign-off require additional evidence. |
 | What surrounds a reported landfill point? | 7,273 center elevations and 7,270 complete terrain windows covering 7,007 distinct coordinates. Browse the largest changes in modeled runoff when spacing doubles. | Three windows have holes and 322 records lack a point. The window cannot establish a boundary, waste thickness or water discharge. |
+| How did the surface change? | 4,184 records have repeat lidar project coverage. Inspect 26 measurements across 25 distinct windows. | Six signed totals reverse as the square grows. The surveys alone cannot identify waste, consumption or remaining capacity. |
 | Where could rain travel on mapped disposal areas? | 672 Massachusetts terrain grids, 631 polygon volume scenarios and 607 downhill screens | Unknown current limits, cover fractions, subsurface flows and actual drainage networks. 193 of 512 comparable grids show a material resolution change. |
 | Does daily timing matter? | In 2025, 27,739 national records have a complete precipitation series within 25 km. Compare daily totals with an even annual input and a pump outage. | A nearby gauge can serve many records. Annual simulations use assumed rates. Only 619 mapped Massachusetts areas support volume scaling for 2025. |
 | How much methane does the waste generate? | 18,670 EPA filings. Replay 838 municipal models, change collection assumptions at 744 records and check the 2020 assumptions against three later filings at 86 closed landfills. | Generation, metered recovery and emissions have different meanings. Later filings provide a check on reported models. They cannot validate physical gas production. |
@@ -246,7 +248,8 @@ from the national index and the existing municipal and industrial EPA archive.
 [Capture and sample the national terrain](national-terrain.md#build-and-replay) using the
 national inventory. It adds a seventh observation and reuses the nine verified storm runs
 from the state study. [Build airspace history](landfill-airspace.md#build-and-inspect)
-from the same national inventory and retained EPA inputs.
+from the same national inventory and retained EPA inputs. Then [replay the lidar archive](landfill-lidar.md#build-and-replay)
+in the same session. This sets the geospatial Python command, the archive directory and the source receipt used below.
 Use the same pinned external solver throughout. Keep partial previews under separate
 scratch roots. The publisher refuses to drop a previously published view.
 
@@ -254,15 +257,15 @@ The replay scripts below check the retained December observation. A later source
 may change measured populations and must be investigated separately. Keep the raw logs local.
 
 ```bash
-python3 -I -B -m unittest discover -s tools/week1_capture -v
-python3 -I -B -m unittest discover -s tools/decision_checks -v
+"${geo[@]}" -m unittest discover -s tools/week1_capture -v
+"${geo[@]}" -m unittest discover -s tools/decision_checks -v
 python3 -I -B tests/e2e/bd-040/national.py --index "$out/base.json" --pin "$(jq -er .pin "$out/base.receipt")"
 python3 -I -B tests/e2e/bd-140/operations.py --federal "$out/eia.json" --federal-pin "$(jq -er .pin "$out/eia.receipt")" \
   --state "$out/massdep.json" --state-pin "$(jq -er .pin "$out/massdep.receipt")"
 python3 -I -B tests/e2e/bd-140/flows.py --index "$out/rcra.json" --pin "$(jq -er .pin "$out/rcra.receipt")" --capture "$rcra"
 publisher=tools/decision_checks/atlas_release.py
-cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt" "$out/terrain.receipt" "$out/weather.receipt" "$out/methane.receipt" "$out/relief.receipt" "$out/airspace.receipt")
-python3 -I -B "$publisher" publish --national "$out/rcra.json" \
+cut=$(jq -ers 'map(.known_from) | max' "$out/rcra.receipt" "$out/massdep.receipt" "$out/terrain.receipt" "$out/weather.receipt" "$out/methane.receipt" "$out/relief.receipt" "$out/airspace.receipt" "$out/lidar.receipt")
+"${geo[@]}" "$publisher" publish --national "$out/rcra.json" \
   --national-pin "$(jq -er .pin "$out/rcra.receipt")" --massachusetts "$out/massdep.json" \
   --massachusetts-pin "$(jq -er .pin "$out/massdep.receipt")" --as-of "$cut" \
   --terrain "$out/terrain.json" --terrain-pin "$(jq -er .pin "$out/terrain.receipt")" \
@@ -270,6 +273,8 @@ python3 -I -B "$publisher" publish --national "$out/rcra.json" \
   --methane "$out/methane.json" --methane-pin "$(jq -er .pin "$out/methane.receipt")" \
   --relief "$out/relief.json" --relief-pin "$(jq -er .pin "$out/relief.receipt")" \
   --airspace "$out/airspace.json" --airspace-pin "$(jq -er .pin "$out/airspace.receipt")" \
+  --lidar "$out/lidar.json" --lidar-pin "$(jq -er .pin "$out/lidar.receipt")" \
+  --lidar-archive "$opr" --lidar-receipt "$opr_pin" \
   --renderer "$HOME/projects/franken_threed" | tee "$out/edition.receipt"
 release=$(jq -er .release "$out/edition.receipt")
 python3 -I -B "$publisher" verify --expect "$release"
@@ -279,7 +284,8 @@ The [publisher](../tools/decision_checks/atlas_release.py) writes only local fil
 pins, dates, scopes, source coverage, shared base, terrain and gauge links and claim limits.
 It reconstructs the methane and airspace studies from the national inventory and archived EPA data and
 checks the solver traces before publishing. The US terrain receipt binds the national
-inventory and the storm study. A full release contains a landing page, seven JSON
+inventory and the storm study. For lidar, the publisher checks the separate archive receipt,
+derives the windows again and reopens the source tiles. A full release contains a landing page, eight JSON
 files with matching HTML views and a manifest. Its name is the manifest's
 SHA-256. After verifying every file it switches one relative `current` symlink. Repeating the
 same inputs reuses the same edition. A capture cutoff regression in any view, conflicting
@@ -305,6 +311,10 @@ FWASTE_E2E_RUN_ID="atlas-$(date -u +%Y%m%dT%H%M%SZ)" python3 -I -B tests/e2e/har
 ```
 
 ## Remaining evidence for a national twin
+
+For repeat lidar, see [the coverage table and gate limits](landfill-lidar.md#coverage).
+The state comparison still needs matched operating periods, measured occupied volume
+and an independently checked site boundary.
 
 ### Where to check state records first
 
