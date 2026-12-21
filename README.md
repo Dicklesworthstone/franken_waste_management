@@ -6,8 +6,8 @@ data, and let agents operate the company in a gym. The runtime uses
 [franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and submitting waste materials to
 [FrankenSim](https://github.com/Dicklesworthstone/frankensim) are future milestones.
 
-[franken-waste.com](https://franken-waste.com) prices a special-waste offer in the browser with this repository's
-Rust. [Build it](#build-the-website) from `web/`.
+[franken-waste.com](https://franken-waste.com) runs digital twins of 894 US landfills in the browser, and prices a
+special-waste offer, with this repository's Rust. [Build it](#build-the-website) from `web/`.
 
 Bookmark **`data/atlas/current/index.html`** for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
 The atlas has one current edition. Test roots show **CANDIDATE**. Paths under `releases/` are preserved snapshots.
@@ -347,7 +347,7 @@ evidence/bootstrap/                                  bootstrap closure bundles (
 tools/week1_capture/                                 the BD-000 day-1 capture: inventory, wget --warc, WARC-only report, anchoring
 tools/decision_checks/                               offline inventory readers, process models, report comparisons and the local atlas publisher
 docs/us-waste-twin.md                                the twelve atlas views, their inputs, worked examples, replay and installation
-web/                                                 franken-waste.com: a static site whose calculators run this workspace's Rust as WebAssembly
+web/                                                 franken-waste.com: a static site whose twins and calculators run this workspace's Rust as WebAssembly
 docs/upstream/, docs/field/                          upstream ask filings; owner drafts for field-data requests
 COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md   the plan (assembled from planning/plan_parts; do not hand-edit)
 MOR_CASE.md                                          neutral evidence case file (E### rows; Appendix J)
@@ -1488,29 +1488,41 @@ and the live check. Earlier writes may already have succeeded.
 
 ### Build the website
 
-[franken-waste.com](https://franken-waste.com) is generated from `web/` with Bun. Its calculators, ticket month, unit
-conversions, price map and ledger checks run [`site_engine.rs`](crates/fwaste-verify/examples/site_engine.rs), an
+[franken-waste.com](https://franken-waste.com) is generated from `web/` with Bun. Its twins, calculators, ticket month,
+unit conversions, price map and ledger checks run [`site_engine.rs`](crates/fwaste-verify/examples/site_engine.rs), an
 example target that calls the CLI's and the verifier's own source, compiled to WebAssembly. The build runs the same
 engine for the answers a page shows before any script loads. Verbs, gates and refusals are counted from the registries,
 and the tests compare the ranked decisions and worked answers on the page with the plan and `registries/ka.toml`.
+
+Four digital twins run on real sites. [`twin.rs`](crates/fwaste-verify/examples/site_engine/twin.rs) puts the studies in
+`tools/decision_checks` into Rust, and [`twin.test.ts`](web/src/twin.test.ts) checks the compiled engine against numbers
+those Python calculators gave ([`twin.reference.json`](web/src/twin.reference.json)):
+
+| Twin | What it runs | Data |
+|---|---|---|
+| Storm | 8,760 hours of rain, runoff, drainage, pumping, treatment and haulage for a cell you can drag | USGS 3DEP elevation, NOAA daily rain for 2025 |
+| Space | Each year's waste as placed and as it settles, to the month the design is full | EPA GHGRP subpart HH |
+| Gas | EPA's equation HH-1 for every buried year, beside the figure the operator filed | EPA GHGRP subpart HH |
+| Lidar | The volume that changed between two flights, inside a box you draw | USGS 3DEP point clouds |
 
 ```bash
 cd web
 bun install
 bun run wasm      # compile the engine on a remote worker; needed once, and after any change to the Rust it calls
 bun run build     # write out/, index the plan for search and check every link and share card
-bun run test      # types, the engine's known answers, and the figures quoted from the plan, registries and docs
+bun run test      # types, the engine's and the twins' known answers, and the figures quoted from the plan and registries
 bun run smoke     # drive the built site in Chrome; add a URL to check a deployment
-bun run stills    # redraw the hero's first frame and every share card from the built site
+bun run stills    # redraw every scene's first frame and every share card from the built site
 bun run deploy    # build, draw the section cards, test and publish with wrangler
 ```
 
-The home page has eight chapters. Each has an address to share, such as `/money/`, with its own card. `bun run stills`
-takes names to redraw some of them: `hero`, `home`, a chapter, `plan`, or `sections` for the plan's 74 sections.
+The home page has ten chapters. Each has an address to share, such as `/storm/`, with its own card. `bun run stills`
+takes names to redraw some of them: `posters`, `home`, a chapter, `plan`, or `sections` for the plan's 74 sections.
 Section cards aren't in git, and a build without them uses the plan's card.
 
-The site describes the US Waste Atlas and quotes figures already in these docs. It must never carry the atlas files,
-their indexes or captured records.
+`web/data/` holds the extract the twins run on: EPA, USGS, NOAA and Census data, all works of the US government.
+`bun src/extract.ts` cuts it from the local studies. The site must never carry the atlas files, their indexes, state
+records, documents released under FOIA or licensed data.
 
 ## How the plan was made
 

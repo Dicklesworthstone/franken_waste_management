@@ -11,10 +11,10 @@ export default function (root: HTMLElement) {
       root.querySelector(".here")?.classList.remove("here");
       if (!el) return void (said.innerHTML = rest);
       el.classList.add("here");
-      const [words, when, section] = el.dataset.c!.split("|");
+      const [words, , section] = el.dataset.c!.split("|");
       said.innerHTML = "<code></code> <span></span>";
       $(said, "code").textContent = `fwaste ${words}`;
-      $(said, "span").textContent = el.classList.contains("on") ? `runs today · plan §${section}` : `planned for ${when} · plan §${section}`;
+      $(said, "span").textContent = el.classList.contains("on") ? `runs today · plan §${section}` : `specified in plan §${section}`;
     };
     const field = $(root, "[data-field]");
     field.addEventListener("pointerover", (event) => name(event.target as Element));
