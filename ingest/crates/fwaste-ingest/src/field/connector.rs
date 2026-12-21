@@ -31,6 +31,20 @@ fn sha256_prefixed(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
+fn is_digest(text: &str) -> bool {
+    text.strip_prefix("sha256:")
+        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+// An internally tagged unit variant ordinarily discards the rest of its object.
+// A credential or consent declaration must not silently discard extra capabilities.
+fn empty_fields<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Empty {}
+    Empty::deserialize(deserializer).map(|_| ())
+}
+
 /// Maximum connector grant JSON payload size (1 MiB).
 pub const MAX_GRANT_JSON_BYTES: usize = 1024 * 1024;
 
@@ -84,13 +98,12 @@ pub enum TransportMode {
 
 /// Credential scope requested for a field connector (`ADR-FIELD-01`, `GATE-FIELD-01`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CredentialScope {
+    #[serde(deserialize_with = "empty_fields")]
     ReadOnlyFileDrop,
     /// Planted or requested write capability — ALWAYS refused with `FWASTE-REF-303` (exit 7).
-    WriteCapability {
-        scope: String,
-    },
+    WriteCapability { scope: String },
 }
 
 impl CredentialScope {
@@ -116,8 +129,9 @@ impl CredentialScope {
 
 /// Tenant consent and DPA retention status (`OPEN-FIELD-2`: fail-closed default `NotConsented`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConsentStatus {
+    #[serde(deserialize_with = "empty_fields")]
     NotConsented,
     Consented {
         agreement_ref: String,
@@ -146,10 +160,10 @@ impl ConsentStatus {
                     "consent retention_days must be > 0".into(),
                 ));
             }
-            if !dpa_sha256.starts_with("sha256:") || dpa_sha256.len() != 71 {
-                return Err(IngestError::Usage(format!(
-                    "consent dpa_sha256 must be sha256:<64 hex>, got {dpa_sha256:?}"
-                )));
+            if !is_digest(dpa_sha256) {
+                return Err(IngestError::Usage(
+                    "consent dpa_sha256 must be sha256:<64 hex>".into(),
+                ));
             }
         }
         Ok(())
@@ -209,19 +223,12 @@ impl ConnectorGrant {
     /// Re-validate every read-only and structural invariant on this grant (guards against
     /// deserialized/tampered write-scoped credentials!).
     pub fn validate_read_only(&self) -> IngestResult<()> {
-        if let CredentialScope::WriteCapability { scope } = &self.scope {
+        if let CredentialScope::WriteCapability { .. } = &self.scope {
             return Err(IngestRefusal::new(
                 codes::REF_CONNECTOR_WRITE_CAP,
-                format!(
-                    "connector grant {:?} for tenant {:?} requested write capability {:?}; \
-                     field connectors are strictly read-only file drops (ADR-FIELD-01, INV-FIELD-1)",
-                    self.grant_id, self.tenant_id, scope
-                ),
+                "the requested scope is outside read-only file drops (ADR-FIELD-01, INV-FIELD-1)",
             )
-            .with_evidence(format!(
-                "grant_id={}, tenant_id={}, requested_scope={}",
-                self.grant_id, self.tenant_id, scope
-            ))
+            .with_evidence("scope rejected by the read-only allowlist")
             .into());
         }
         if self.grant_id.trim().is_empty() {
@@ -242,6 +249,43 @@ impl ConnectorGrant {
         }
         self.consent.validate()?;
         Ok(())
+    }
+
+    fn denied(&self, operation: &str) -> IngestError {
+        IngestRefusal::new(
+            codes::REF_RIGHTS_DENIED,
+            "no active grant covers this export",
+        )
+        .with_arg("<src>", &self.tenant_id)
+        .with_arg("<u>", operation)
+        .into()
+    }
+
+    fn covers(&self, kind: ExportKind, received: TxTime) -> bool {
+        !self.revoked && self.issued_at <= received && self.allowed_kinds.contains(&kind)
+    }
+
+    fn authorize_admission(&self, drop: &ExportDrop) -> IngestResult<()> {
+        self.validate_read_only()?;
+        if drop.tenant_id != self.tenant_id {
+            return Err(IngestRefusal::new(
+                codes::REF_SHADOW_TO_TWIN_OR_TENANT,
+                "drop and grant belong to different tenants",
+            )
+            .into());
+        }
+        if self.grant_id != drop.grant_id || !self.covers(drop.kind, drop.received) {
+            return Err(self.denied("shadow_compartment_admit"));
+        }
+        match &self.consent {
+            ConsentStatus::Consented { signed_date, .. }
+                if signed_date.days_since_epoch()
+                    <= drop.received.unix_seconds().div_euclid(86_400) =>
+            {
+                Ok(())
+            }
+            _ => Err(self.denied("shadow_compartment_admit")),
+        }
     }
 }
 
@@ -268,7 +312,7 @@ pub fn parse_connector_grant_json(bytes: &[u8]) -> IngestResult<ConnectorGrant> 
 
 /// Lifecycle state of an ingested [`ExportDrop`] (`ADR-FIELD-01`, §32.3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DropState {
     Quarantined { reason_code: u16, detail: String },
     Mapped { schema_map_ref: String },
@@ -292,7 +336,7 @@ pub struct ExportDrop {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema_map: Option<String>,
     pub state: DropState,
-    /// Canonical receipt digest binding `(drop_id, grant_id, tenant_id, kind, bytes_digest, received)`.
+    /// The v2 receipt binds the original drop, its mapping and its current admission state.
     pub receipt_digest: String,
 }
 
@@ -300,6 +344,7 @@ impl ExportDrop {
     /// Recompute the deterministic receipt digest for provenance verification (`INV-FIELD-2`).
     pub fn compute_receipt_digest(&self) -> IngestResult<String> {
         let payload = serde_json::json!({
+            "format": "fwaste.export_drop.v2",
             "drop_id": self.drop_id,
             "grant_id": self.grant_id,
             "tenant_id": self.tenant_id,
@@ -307,10 +352,50 @@ impl ExportDrop {
             "bytes_digest": self.bytes_digest,
             "byte_len": self.byte_len,
             "received_unix": self.received.unix_seconds(),
+            "schema_map": self.schema_map,
+            "state": self.state,
         });
         let bytes = to_canonical_bytes(&payload)
             .map_err(|e| IngestError::Io(format!("canonical receipt payload: {e}")))?;
         Ok(sha256_prefixed(&bytes))
+    }
+
+    /// Compute the value a reviewer binds outside the delivered files. A locally recomputed
+    /// digest alone is never evidence of consent. The collector supplies the current grant
+    /// and the approved exclusive expiry, which may shorten the retention window.
+    pub fn approval_digest(
+        &self,
+        grant: &ConnectorGrant,
+        valid_until: TxTime,
+    ) -> IngestResult<String> {
+        grant.authorize_admission(self)?;
+        self.verify_provenance()?;
+        if !matches!(self.state, DropState::Admitted { .. }) {
+            return Err(IngestRefusal::new(
+                codes::REF_QUARANTINED,
+                "approval needs an admitted drop",
+            )
+            .into());
+        }
+        let ConsentStatus::Consented { retention_days, .. } = grant.consent else {
+            return Err(grant.denied("shadow_compartment_read"));
+        };
+        let duration = valid_until
+            .unix_seconds()
+            .checked_sub(self.received.unix_seconds());
+        if !duration.is_some_and(|s| 0 < s && s <= i64::from(retention_days) * 86_400)
+            || valid_until.to_rfc3339().is_none()
+        {
+            return Err(grant.denied("shadow_compartment_read"));
+        }
+        let canonical = to_canonical_bytes(&(
+            "fwaste.drop_approval.v1",
+            grant,
+            &self.receipt_digest,
+            valid_until.unix_seconds(),
+        ))
+        .map_err(|_| grant.denied("shadow_compartment_read"))?;
+        Ok(sha256_prefixed(&canonical))
     }
 
     /// Verify internal provenance invariants (`tenant_id` present, receipt digest intact).
@@ -336,13 +421,26 @@ impl ExportDrop {
             .into());
         }
         let expected = self.compute_receipt_digest()?;
-        if expected != self.receipt_digest {
+        if expected != self.receipt_digest || !is_digest(&self.bytes_digest) {
             return Err(IngestRefusal::new(
                 codes::REF_CAS_MISMATCH,
                 format!(
                     "export drop {} receipt digest mismatch (expected {expected}, found {})",
                     self.drop_id, self.receipt_digest
                 ),
+            )
+            .into());
+        }
+        let map = self.schema_map.as_deref().filter(|s| !s.trim().is_empty());
+        let coherent = match &self.state {
+            DropState::Quarantined { .. } => self.schema_map.is_none(),
+            DropState::Mapped { schema_map_ref } => map == Some(schema_map_ref.as_str()),
+            DropState::Admitted { .. } => map.is_some(),
+        };
+        if !coherent {
+            return Err(IngestRefusal::new(
+                codes::REF_QUARANTINED,
+                "drop state and schema mapping disagree",
             )
             .into());
         }
@@ -367,26 +465,8 @@ pub fn ingest_file_drop(
     if drop_id.trim().is_empty() {
         return Err(IngestError::Usage("drop_id must not be empty".into()));
     }
-    if grant.revoked {
-        return Err(IngestRefusal::new(
-            codes::REF_RIGHTS_DENIED,
-            format!("connector grant {} is revoked", grant.grant_id),
-        )
-        .with_arg("<src>", &grant.tenant_id)
-        .with_arg("<u>", "field_drop_ingest")
-        .into());
-    }
-    if !grant.allowed_kinds.contains(&kind) {
-        return Err(IngestRefusal::new(
-            codes::REF_RIGHTS_DENIED,
-            format!(
-                "connector grant {} does not authorize export kind {kind:?}",
-                grant.grant_id
-            ),
-        )
-        .with_arg("<src>", &grant.tenant_id)
-        .with_arg("<u>", "field_drop_ingest")
-        .into());
+    if !grant.covers(kind, received) {
+        return Err(grant.denied("field_drop_ingest"));
     }
 
     let bytes_digest = sha256_prefixed(raw_bytes);
@@ -440,9 +520,25 @@ pub fn map_drop_schema(
         ))
         .into());
     }
+    match &drop.state {
+        DropState::Quarantined { .. } => {}
+        DropState::Mapped {
+            schema_map_ref: existing,
+        } if existing == &schema_map_ref => {
+            return Ok(drop.clone());
+        }
+        _ => {
+            return Err(IngestRefusal::new(
+                codes::REF_QUARANTINED,
+                "cannot replace an existing mapping or reopen an admitted drop",
+            )
+            .into());
+        }
+    }
     let mut mapped = drop.clone();
     mapped.schema_map = Some(schema_map_ref.clone());
     mapped.state = DropState::Mapped { schema_map_ref };
+    mapped.receipt_digest = mapped.compute_receipt_digest()?;
     Ok(mapped)
 }
 
@@ -457,36 +553,8 @@ pub fn admit_drop_to_compartment(
     grant: &ConnectorGrant,
     drop: &ExportDrop,
 ) -> IngestResult<ExportDrop> {
-    grant.validate_read_only()?;
+    grant.authorize_admission(drop)?;
     drop.verify_provenance()?;
-
-    if drop.tenant_id != grant.tenant_id {
-        return Err(IngestRefusal::new(
-            codes::REF_SHADOW_TO_TWIN_OR_TENANT,
-            format!(
-                "drop {} belongs to tenant {} and cannot be admitted under tenant {} (INV-FIELD-2)",
-                drop.drop_id, drop.tenant_id, grant.tenant_id
-            ),
-        )
-        .with_evidence(format!(
-            "drop_tenant={}, grant_tenant={}",
-            drop.tenant_id, grant.tenant_id
-        ))
-        .into());
-    }
-
-    if !grant.consent.is_consented() {
-        return Err(IngestRefusal::new(
-            codes::REF_RIGHTS_DENIED,
-            format!(
-                "tenant {} has no recorded consent/DPA (OPEN-FIELD-2 fail-closed: no tenant data admitted)",
-                grant.tenant_id
-            ),
-        )
-        .with_arg("<src>", &grant.tenant_id)
-        .with_arg("<u>", "shadow_compartment_admit")
-        .into());
-    }
 
     match &drop.state {
         DropState::Quarantined { detail, .. } => Err(IngestRefusal::new(
@@ -502,6 +570,7 @@ pub fn admit_drop_to_compartment(
             admitted.state = DropState::Admitted {
                 compartment: grant.tenant_id.clone(),
             };
+            admitted.receipt_digest = admitted.compute_receipt_digest()?;
             Ok(admitted)
         }
     }
@@ -514,6 +583,18 @@ pub enum CompartmentReadTarget {
     SameTenantShadow { tenant_id: String },
     PublicTwin,
     OtherTenant { tenant_id: String },
+}
+
+/// Trusted collector inputs for a single use. The current access time is independent of
+/// the historical observation cut. These do not come from the ticket file.
+#[derive(Debug, Clone, Copy)]
+pub struct DropRead<'a> {
+    pub grant: &'a ConnectorGrant,
+    pub drop_id: &'a str,
+    pub approved_digest: &'a str,
+    pub valid_until: TxTime,
+    pub checked_at: TxTime,
+    pub as_of: TxTime,
 }
 
 /// Isolated per-tenant Shadow compartment enforcing `ADR-FIELD-04` and `INV-FIELD-2`.
@@ -536,24 +617,21 @@ impl TenantCompartment {
         })
     }
 
-    /// Admit an already-verified [`ExportDrop`] into this compartment.
-    pub fn insert_admitted(&mut self, drop: ExportDrop) -> IngestResult<()> {
+    /// Check both at insertion and on reads, including reads from a restored compartment.
+    fn check_member(&self, drop: &ExportDrop) -> IngestResult<()> {
         drop.verify_provenance()?;
         if drop.tenant_id != self.tenant_id {
             return Err(IngestRefusal::new(
                 codes::REF_SHADOW_TO_TWIN_OR_TENANT,
                 format!(
-                    "cross-tenant insert refused: drop {} belongs to {} not compartment {}",
+                    "cross-tenant access refused: drop {} belongs to {} not compartment {}",
                     drop.drop_id, drop.tenant_id, self.tenant_id
                 ),
             )
             .into());
         }
         match &drop.state {
-            DropState::Admitted { compartment } if compartment == &self.tenant_id => {
-                self.drops.insert(drop.drop_id.clone(), drop);
-                Ok(())
-            }
+            DropState::Admitted { compartment } if compartment == &self.tenant_id => Ok(()),
             DropState::Quarantined { .. } | DropState::Mapped { .. } => Err(IngestRefusal::new(
                 codes::REF_QUARANTINED,
                 format!(
@@ -573,7 +651,65 @@ impl TenantCompartment {
         }
     }
 
-    /// Read a drop from this compartment. Refuses any read targeting `PublicTwin` or another
+    /// A delivery retry is idempotent only if it reproduces the full original receipt.
+    pub fn insert_admitted(&mut self, drop: ExportDrop) -> IngestResult<()> {
+        self.check_member(&drop)?;
+        if let Some(original) = self.drops.get(&drop.drop_id) {
+            self.check_member(original)?;
+            if original != &drop {
+                return Err(IngestRefusal::new(
+                    532,
+                    "drop ID reused with a different delivery or mapping",
+                )
+                .into());
+            }
+        } else {
+            self.drops.insert(drop.drop_id.clone(), drop);
+        }
+        Ok(())
+    }
+
+    /// Recheck current rights, approval, receipt, time and actual bytes before parsing.
+    /// Reading old data cannot reinstate a revoked or expired grant.
+    pub fn verify_bytes(&self, read: DropRead<'_>, bytes: &[u8]) -> IngestResult<&ExportDrop> {
+        let target = CompartmentReadTarget::SameTenantShadow {
+            tenant_id: read.grant.tenant_id.clone(),
+        };
+        read.grant.validate_read_only()?;
+        if read.grant.revoked
+            || !read.grant.consent.is_consented()
+            || read.as_of > read.checked_at
+            || read.checked_at.to_rfc3339().is_none()
+            || read.as_of.to_rfc3339().is_none()
+        {
+            return Err(read.grant.denied("shadow_compartment_read"));
+        }
+        let drop = self.read_drop(&target, read.drop_id).map_err(|e| match e {
+            IngestError::Missing(_) => unavailable(read.drop_id),
+            other => other,
+        })?;
+        if read.approved_digest != drop.approval_digest(read.grant, read.valid_until)? {
+            return Err(read.grant.denied("shadow_compartment_read"));
+        }
+        if read.checked_at >= read.valid_until {
+            return Err(
+                IngestRefusal::new(codes::REF_EXPIRED, "retention authority expired").into(),
+            );
+        }
+        if drop.received > read.as_of {
+            return Err(unavailable(read.drop_id));
+        }
+        if bytes.len() as u64 != drop.byte_len || sha256_prefixed(bytes) != drop.bytes_digest {
+            return Err(IngestRefusal::new(
+                codes::REF_CAS_MISMATCH,
+                "file differs from the approved receipt",
+            )
+            .into());
+        }
+        Ok(drop)
+    }
+
+    /// Read a drop receipt from this compartment. Refuses any read targeting `PublicTwin` or another
     /// tenant with `FWASTE-REF-705` (exit 7, human: `block and audit`).
     pub fn read_drop(
         &self,
@@ -611,13 +747,31 @@ impl TenantCompartment {
                 .into());
             }
         }
-        self.drops.get(drop_id).ok_or_else(|| {
+        let drop = self.drops.get(drop_id).ok_or_else(|| {
             IngestError::Missing(format!(
                 "drop {drop_id:?} not found in compartment {}",
                 self.tenant_id
             ))
-        })
+        })?;
+        self.check_member(drop)?;
+        if drop_id != drop.drop_id {
+            return Err(IngestRefusal::new(
+                codes::REF_CAS_MISMATCH,
+                "compartment key differs from the admitted drop ID",
+            )
+            .into());
+        }
+        Ok(drop)
     }
+}
+
+fn unavailable(drop_id: &str) -> IngestError {
+    IngestRefusal::new(
+        codes::REF_NO_SNAPSHOT,
+        "no admitted file at the requested cut",
+    )
+    .with_arg("<src>", drop_id)
+    .into()
 }
 
 // ============================================================================

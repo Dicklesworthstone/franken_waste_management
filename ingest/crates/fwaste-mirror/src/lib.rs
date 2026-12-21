@@ -43,8 +43,8 @@ use fwaste_ingest::field::connector::{
     parse_connector_grant_json,
 };
 use fwaste_ingest::field::join_report::{
-    GateField02Outcome, evaluate_gate_field_02_m1, evaluate_shadow_leakage_claim,
-    parse_consented_sample_json, request_per_account_point_mass,
+    GateField02Outcome, MAX_SAMPLE_JSON_BYTES, evaluate_gate_field_02_m1,
+    evaluate_shadow_leakage_claim, parse_consented_sample_json, request_per_account_point_mass,
 };
 use fwaste_ingest::licence::{IntendedUse, RightsRegistry, evaluate_use, lint_store};
 use fwaste_ingest::mirror::{
@@ -155,7 +155,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         "twin-identity-relations" => cmd_twin_identity_relations(rest),
         "field-ingest-drop" => cmd_field_ingest_drop(rest),
         "field-lint-readonly" => cmd_field_lint_readonly(rest),
-        "field-join-report" => cmd_field_join_report(rest),
+        "field-join-report" => return cmd_field_join_report(&verb, rest),
         other => Err(IngestError::Usage(format!(
             "unknown subcommand {other:?}; run `fwaste-mirror help`"
         ))),
@@ -1551,8 +1551,8 @@ fn cmd_field_lint_readonly(args: &[String]) -> IngestResult<(String, Value)> {
     Ok((DEFAULT_AS_OF.to_string(), val))
 }
 
-fn cmd_field_join_report(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(
+fn cmd_field_join_report(verb: &str, args: &[String]) -> (ExitCode, Envelope) {
+    let f = match Flags::parse(
         args,
         &[
             "sample",
@@ -1563,19 +1563,46 @@ fn cmd_field_join_report(args: &[String]) -> IngestResult<(String, Value)> {
             "design-kind",
         ],
         &["no-sample-m1"],
-    )?;
+    ) {
+        Ok(flags) => flags,
+        Err(err) => return err_envelope(verb, DEFAULT_AS_OF, err),
+    };
     let checkpoint_s = f.opt("checkpoint-date").unwrap_or("2027-04-11");
+    let checkpoint_date = match Date::parse(checkpoint_s) {
+        Ok(date) => date,
+        Err(err) => return usage_envelope(verb, &format!("invalid --checkpoint-date: {err}")),
+    };
+    // Refusals and successes must describe the same checkpoint.
+    match field_join_report(&f, checkpoint_date) {
+        Ok(value) => ok_envelope(verb, checkpoint_s, value),
+        Err(err) => err_envelope(verb, checkpoint_s, err),
+    }
+}
+
+fn field_join_report(f: &Flags, checkpoint_date: Date) -> IngestResult<Value> {
+    use std::io::Read as _;
     let deadline_s = f.opt("m1-deadline").unwrap_or("2027-05-31");
-    let checkpoint_date = Date::parse(checkpoint_s)
-        .map_err(|e| IngestError::Usage(format!("invalid --checkpoint-date: {e}")))?;
     let m1_deadline = Date::parse(deadline_s)
         .map_err(|e| IngestError::Usage(format!("invalid --m1-deadline: {e}")))?;
 
+    if f.has("no-sample-m1")
+        && (f.opt("claim-kind").is_some() || f.opt("point-mass-account").is_some())
+        || f.opt("design-kind").is_some() && f.opt("claim-kind").is_none()
+    {
+        return Err(IngestError::Usage(
+            "account and claim checks require a sample, and a design requires a claim".into(),
+        ));
+    }
     let sample = match (f.opt("sample"), f.has("no-sample-m1")) {
         (Some(path_s), false) => {
             let p = Path::new(path_s);
-            let raw =
-                fs::read(p).map_err(|e| IngestError::Missing(format!("{}: {e}", p.display())))?;
+            let mut raw = Vec::new();
+            fs::File::open(p)
+                .and_then(|file| {
+                    file.take(MAX_SAMPLE_JSON_BYTES as u64 + 1)
+                        .read_to_end(&mut raw)
+                })
+                .map_err(|_| IngestError::Missing("cannot read field sample".into()))?;
             Some(parse_consented_sample_json(&raw)?)
         }
         (None, true) => None,
@@ -1586,7 +1613,8 @@ fn cmd_field_join_report(args: &[String]) -> IngestResult<(String, Value)> {
         }
         (None, false) => {
             return Err(IngestError::Usage(
-                "missing --sample <path> (or pass --no-sample-m1 to record KILL-WEDGE-DATA)".into(),
+                "missing --sample <path> (or pass --no-sample-m1 to evaluate the no-sample case)"
+                    .into(),
             ));
         }
     };
@@ -1642,6 +1670,9 @@ fn cmd_field_join_report(args: &[String]) -> IngestResult<(String, Value)> {
     let mut val = serde_json::to_value(&outcome)
         .map_err(|e| IngestError::Io(format!("encode GateField02Outcome: {e}")))?;
     if let Some(obj) = val.as_object_mut() {
+        // The evaluator accepts scenario dates and has no authority to sign a checkpoint.
+        obj.insert("checkpoint_recorded".into(), json!(false));
+        obj.insert("owner_consent_verified".into(), json!(false));
         if let Some(pm) = point_mass_result {
             obj.insert("point_mass_tons".into(), json!(pm));
         }
@@ -1649,5 +1680,5 @@ fn cmd_field_join_report(args: &[String]) -> IngestResult<(String, Value)> {
             obj.insert("shadow_claim".into(), sc);
         }
     }
-    Ok((checkpoint_s.to_string(), val))
+    Ok(val)
 }

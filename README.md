@@ -153,6 +153,15 @@ gaps and how to build and verify the current edition.
 >   `fwaste-core::stream`. Each load counts once. The same ticket ID with a different payload stops
 >   the report. `bash tests/e2e/gate-stream-01/bd-060.sh` exercises a million seeded tickets and
 >   compares every day and year with an independent integer calculation. M1 qualification remains open.
+> - **BD-064** adds a [ticket-month replay](docs/ticket-month.md). Trace a 4,000 lb
+>   discrepancy through a correction, inspect three review flags and vary how incoming
+>   loads are classified. The synthetic example checks 200 rows over 20 days. The
+>   [approved export path](docs/field/drop-admission.md) checks the grant, receipt,
+>   mapping, tenant and expiry again before a reported scale reading enters Shadow.
+> - The [BD-136 checkpoint simulation](docs/field/drop-admission.md#check-a-sample-at-a-date)
+>   distinguishes a pending request from a missed deadline. Reconcile corrected tickets
+>   and split placements, keep shared loads as intervals and inspect the evidence for a
+>   refusal. Only the owner can attest to a real sample or record a missed checkpoint.
 > - **BD-016** (forecast registry) is in progress. Forecasts are registered as ledger effects before they
 >   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later

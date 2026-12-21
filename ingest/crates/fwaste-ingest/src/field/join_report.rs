@@ -34,12 +34,18 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod ticket_month;
+
 fn sha256_prefixed(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
 /// Maximum consented sample JSON size accepted by [`parse_consented_sample_json`] (16 MiB).
 pub const MAX_SAMPLE_JSON_BYTES: usize = 16 * 1024 * 1024;
+
+fn invalid_population(reason: &'static str) -> IngestError {
+    IngestRefusal::new(codes::REF_QUARANTINED, reason).into()
+}
 
 /// Scale-house ticket record from a consented operator sample (`ADR-FIELD-02`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,7 +154,14 @@ impl ConsentedSampleBundle {
             .into());
         }
 
-        let mut seen_tickets = BTreeSet::new();
+        let month = Date::parse(&format!("{}-01", self.month_label))
+            .map_err(|_| invalid_population("expected a YYYY-MM sample month"))?;
+        let in_scope = |date: Date| {
+            (date.year(), date.month()) == (month.year(), month.month())
+                && date <= self.sample_received_date
+        };
+        let mut seen_tickets = BTreeMap::new();
+        let mut replacements = BTreeMap::new();
         for t in &self.tickets {
             if t.tenant_id != self.tenant_id {
                 return Err(cross_tenant_refusal(
@@ -162,32 +175,56 @@ impl ConsentedSampleBundle {
                     "ticket_id and site_id must not be empty".into(),
                 ));
             }
-            if !seen_tickets.insert(t.ticket_id.as_str()) {
+            if seen_tickets.insert(t.ticket_id.as_str(), t).is_some() {
                 return Err(IngestError::Usage(format!(
                     "duplicate ticket_id {:?} in sample {}",
                     t.ticket_id, self.sample_id
                 )));
             }
-            if t.is_correction
-                && (t
-                    .corrects_ticket_id
-                    .as_deref()
-                    .is_none_or(|s| s.trim().is_empty())
-                    || t.corrects_ticket_id.as_deref() == Some(t.ticket_id.as_str()))
+            if !in_scope(t.ticket_date)
+                || t.is_correction != t.corrects_ticket_id.is_some()
+                || [&t.route_id, &t.vehicle_id, &t.weighed_account_id]
+                    .iter()
+                    .any(|s| s.as_deref().is_some_and(|id| id.trim().is_empty()))
             {
-                return Err(IngestError::Usage(format!(
-                    "correction ticket {} must name a distinct non-empty corrects_ticket_id",
-                    t.ticket_id
-                )));
+                return Err(invalid_population(
+                    "ticket date, correction marker or identifier outside sample scope",
+                ));
             }
-            let tons = Ratio::from_decimal(t.net_tons)
-                .map_err(|e| IngestError::Usage(format!("invalid ticket net_tons: {e}")))?;
-            if tons < Ratio::ZERO && !t.is_correction {
-                return Err(IngestError::Usage(format!(
-                    "non-correction ticket {} has negative net_tons {}",
-                    t.ticket_id, t.net_tons
-                )));
+            if let Some(parent) = t.corrects_ticket_id.as_deref()
+                && replacements.insert(parent, t.ticket_id.as_str()).is_some()
+            {
+                return Err(
+                    IngestRefusal::new(532, "two tickets replace the same observation").into(),
+                );
             }
+            if ratio_tons(t.net_tons)?.is_negative() {
+                return Err(invalid_population(
+                    "a replacement ticket is a full nonnegative mass",
+                ));
+            }
+        }
+        // A correction replaces one prior ticket. Walk forward from each original once.
+        // A missing root or a cycle leaves unvisited rows, even in a disconnected chain.
+        let mut visited = 0usize;
+        for root in self.tickets.iter().filter(|t| !t.is_correction) {
+            let mut current = root.ticket_id.as_str();
+            visited += 1;
+            while let Some(&child) = replacements.get(current) {
+                if seen_tickets
+                    .get(child)
+                    .is_none_or(|t| t.site_id != root.site_id)
+                {
+                    return Err(invalid_population("correction crosses sites"));
+                }
+                visited += 1;
+                current = child;
+            }
+        }
+        if visited != self.tickets.len() {
+            return Err(invalid_population(
+                "ticket replacement chain is incomplete or cyclic",
+            ));
         }
 
         let mut seen_stops = BTreeSet::new();
@@ -205,6 +242,11 @@ impl ConsentedSampleBundle {
             {
                 return Err(IngestError::Usage(
                     "stop_id, route_id, and account_id must not be empty".into(),
+                ));
+            }
+            if !in_scope(s.service_date) {
+                return Err(invalid_population(
+                    "service stop outside the received month",
                 ));
             }
             if !seen_stops.insert(s.stop_id.as_str()) {
@@ -259,6 +301,15 @@ impl ConsentedSampleBundle {
             {
                 return Err(IngestError::Usage(
                     "placement_id, ticket_id, site_id, and cell_id must not be empty".into(),
+                ));
+            }
+            if !in_scope(p.placement_date)
+                || seen_tickets
+                    .get(p.ticket_id.as_str())
+                    .is_some_and(|t| t.site_id != p.site_id)
+            {
+                return Err(invalid_population(
+                    "placement outside the received month or conflicting ticket site",
                 ));
             }
             if !seen_placements.insert(p.placement_id.as_str()) {
@@ -326,65 +377,46 @@ pub fn parse_scale_tickets_csv(
     if tenant_id.trim().is_empty() {
         return Err(IngestError::Usage("tenant_id must not be empty".into()));
     }
+    if csv_text.len() > MAX_SAMPLE_JSON_BYTES {
+        return Err(invalid_population(
+            "scale mapping exceeds the sample size bound",
+        ));
+    }
     let mut lines = csv_text.lines().filter(|l| !l.trim().is_empty());
     let header = lines
         .next()
         .ok_or_else(|| IngestError::Usage("scale tickets CSV is empty".into()))?;
-    let cols: Vec<&str> = header.split(',').map(str::trim).collect();
-    if cols.len() < 7
-        || cols[0] != "ticket_id"
-        || cols[1] != "site_id"
-        || cols[4] != "ticket_date"
-        || cols[5] != "net_tons"
-    {
-        return Err(IngestRefusal::new(
-            codes::REF_QUARANTINED,
-            format!("scale tickets CSV header mismatch (quarantined): {header:?}"),
-        )
-        .into());
+    if header != "ticket_id,site_id,route_id,vehicle_id,ticket_date,net_tons,weighed_account_id" {
+        return Err(invalid_population(
+            "expected the exact mapped short-ton ticket columns",
+        ));
     }
 
     let mut out = Vec::new();
-    for (idx, line) in lines.enumerate() {
-        let fields: Vec<&str> = line.split(',').map(str::trim).collect();
-        if fields.len() != cols.len() {
-            return Err(IngestRefusal::new(
-                codes::REF_QUARANTINED,
-                format!(
-                    "scale tickets CSV row {} has {} fields (expected {})",
-                    idx + 2,
-                    fields.len(),
-                    cols.len()
-                ),
-            )
-            .into());
+    let mut seen = BTreeSet::new();
+    for line in lines {
+        let fields: [&str; 7] = line
+            .splitn(8, ',')
+            .collect::<Vec<_>>()
+            .try_into()
+            .map_err(|_| invalid_population("wrong mapped ticket row width"))?;
+        if fields[0].is_empty()
+            || fields[1].is_empty()
+            || line.contains('"')
+            || line.chars().any(char::is_control)
+            || fields.iter().any(|s| s.trim() != *s)
+            || !seen.insert(fields[0])
+        {
+            return Err(invalid_population(
+                "invalid fields or repeated ticket ID in mapped export",
+            ));
         }
-        if fields[0].is_empty() || fields[1].is_empty() {
-            return Err(IngestError::Usage(format!(
-                "row {} ticket_id and site_id must not be empty",
-                idx + 2
-            )));
-        }
-        let ticket_date = Date::parse(fields[4]).map_err(|e| {
-            IngestError::Usage(format!(
-                "row {} invalid ticket_date {:?}: {e}",
-                idx + 2,
-                fields[4]
-            ))
-        })?;
-        let net_tons = Decimal::parse(fields[5]).map_err(|e| {
-            IngestError::Usage(format!(
-                "row {} invalid net_tons {:?}: {e}",
-                idx + 2,
-                fields[5]
-            ))
-        })?;
+        let ticket_date =
+            Date::parse(fields[4]).map_err(|_| invalid_population("invalid ticket date"))?;
+        let net_tons = Decimal::parse(fields[5])
+            .map_err(|_| invalid_population("invalid mapped short tons"))?;
         if ratio_tons(net_tons)? < Ratio::ZERO {
-            return Err(IngestError::Usage(format!(
-                "row {} negative net_tons {:?} not permitted in raw CSV",
-                idx + 2,
-                fields[5]
-            )));
+            return Err(invalid_population("negative mapped short tons"));
         }
         let opt = |s: &str| {
             if s.is_empty() {
@@ -405,6 +437,11 @@ pub fn parse_scale_tickets_csv(
             is_correction: false,
             corrects_ticket_id: None,
         });
+    }
+    if out.is_empty() {
+        return Err(invalid_population(
+            "mapped ticket input has no observations",
+        ));
     }
     Ok(out)
 }
@@ -440,14 +477,14 @@ pub struct JoinEdgeMetrics {
     pub right_total: u64,
     pub right_matched: u64,
     pub right_unmatched: u64,
-    /// Exact percentage `left_matched / left_total * 100` (2 d.p. decimal string).
+    /// Display percentage `left_matched / left_total * 100` (2 d.p. decimal string).
     pub coverage_pct: Decimal,
     pub multiplicity: JoinMultiplicity,
     pub max_fanout_left: u64,
     pub max_fanout_right: u64,
     /// Number of left records matching `> 1` distinct right targets (or accounts).
     pub ambiguous_left_count: u64,
-    /// Exact percentage `ambiguous_left_count / left_matched * 100` (2 d.p. decimal string).
+    /// Display percentage `ambiguous_left_count / left_matched * 100` (2 d.p. decimal string).
     pub ambiguity_pct: Decimal,
 }
 
@@ -529,6 +566,8 @@ pub struct JoinReport {
     pub sample_id: String,
     pub tenant_id: String,
     pub month_label: String,
+    /// All four keyed inputs, including replaced and unmatched rows, in identity order.
+    pub sample_digest: String,
     pub joins: Vec<JoinEdgeMetrics>,
     pub missing_claims: Vec<String>,
     pub residuals: Vec<ReconciliationResidual>,
@@ -536,6 +575,20 @@ pub struct JoinReport {
     pub supportable: Vec<DecisionClassId>,
     pub unsupported: Vec<UnsupportedDecision>,
     pub report_digest: String,
+}
+
+impl JoinReport {
+    fn digest(&self) -> IngestResult<String> {
+        let mut payload = serde_json::to_value(self)
+            .map_err(|_| invalid_population("cannot encode field join report"))?;
+        payload
+            .as_object_mut()
+            .ok_or_else(|| invalid_population("expected a field join report"))?
+            .remove("report_digest");
+        let data = to_canonical_bytes(&payload)
+            .map_err(|_| invalid_population("invalid field join report"))?;
+        Ok(sha256_prefixed(&data))
+    }
 }
 
 /// First useful result emitted alongside the [`DecisionDataContract`] (`ADR-FIELD-02`, `ADR-FIELD-05`).
@@ -597,15 +650,24 @@ pub struct KillWedgeDataRecord {
     pub disposition_digest: String,
 }
 
-/// Both valid M1 checkpoint outcomes for `GATE-FIELD-02` (`BD-136`, Review R06).
+/// Two M1 dispositions and the still-open case before the deadline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum GateField02Outcome {
+    AwaitingSample {
+        checkpoint_date: Date,
+        m1_deadline: Date,
+    },
     ContractEstablished {
         join_report: Box<JoinReport>,
         data_contract: Box<DecisionDataContract>,
     },
     KillWedgeDataFired(KillWedgeDataRecord),
+}
+
+fn meets_coverage(edge: &JoinEdgeMetrics, percent: u8) -> bool {
+    edge.left_total > 0
+        && u128::from(edge.left_matched) * 100 >= u128::from(edge.left_total) * u128::from(percent)
 }
 
 fn exact_pct(num: u64, den: u64) -> IngestResult<Decimal> {
@@ -640,7 +702,15 @@ fn ratio_tons(d: Decimal) -> IngestResult<Ratio> {
 }
 
 fn decimal_tons(r: Ratio) -> IngestResult<Decimal> {
-    ratio_to_decimal(r, 6, Rounding::HalfEven)
+    // Six places is the customary display scale. Never narrow a weighed observation
+    // or interval endpoint to make it fit that scale.
+    for scale in 6..=Decimal::MAX_SCALE {
+        let value = ratio_to_decimal(r, scale, Rounding::HalfEven)?;
+        if ratio_tons(value)? == r {
+            return Ok(value);
+        }
+    }
+    Err(invalid_population("mass cannot be represented exactly"))
 }
 
 fn add_ratio(a: Ratio, b: Ratio) -> IngestResult<Ratio> {
@@ -1012,9 +1082,9 @@ pub fn build_join_report(
         .values()
         .map(|inv| u64::from(inv.billed_lifts))
         .sum();
-    let lift_delta_i64 = i64::try_from(total_stop_lifts)
-        .unwrap_or(i64::MAX)
-        .saturating_sub(i64::try_from(total_billed_lifts).unwrap_or(i64::MAX));
+    let lift_delta_i64 =
+        i64::try_from(i128::from(total_stop_lifts) - i128::from(total_billed_lifts))
+            .map_err(|_| invalid_population("lift discrepancy outside supported range"))?;
 
     let residuals = vec![
         ReconciliationResidual {
@@ -1062,33 +1132,27 @@ pub fn build_join_report(
         });
     }
 
-    let eighty_pct = Ratio::new(80, 1).map_err(|e| IngestError::Usage(e.to_string()))?;
-    let fifty_pct = Ratio::new(50, 1).map_err(|e| IngestError::Usage(e.to_string()))?;
-    let t2c_cov = Ratio::from_decimal(edge_t2c.coverage_pct)
-        .map_err(|e| IngestError::Usage(e.to_string()))?;
-    let r2i_cov = Ratio::from_decimal(edge_r2i.coverage_pct)
-        .map_err(|e| IngestError::Usage(e.to_string()))?;
-
-    if edge_t2c.left_total > 0 && t2c_cov >= eighty_pct {
+    // Compare exact counts. A rounded 80.00% may still be below four fifths.
+    if meets_coverage(&edge_t2c, 80) {
         supportable.push(DecisionClassId::CellAirspaceBurn);
     } else {
         unsupported.push(UnsupportedDecision {
             decision: DecisionClassId::CellAirspaceBurn,
             reason: format!(
-                "TicketToCell coverage {}% is below the 80.00% contract bar",
-                edge_t2c.coverage_pct
+                "TicketToCell coverage {}/{} does not meet the 80.00% contract bar",
+                edge_t2c.left_matched, edge_t2c.left_total
             ),
         });
     }
 
-    if edge_r2i.left_total > 0 && r2i_cov >= fifty_pct {
+    if meets_coverage(&edge_r2i, 50) {
         supportable.push(DecisionClassId::RouteLevelLeakageContrast);
     } else {
         unsupported.push(UnsupportedDecision {
             decision: DecisionClassId::RouteLevelLeakageContrast,
             reason: format!(
-                "RouteToInvoice coverage {}% is below the 50.00% contrast-screen bar",
-                edge_r2i.coverage_pct
+                "RouteToInvoice coverage {}/{} does not meet the 50.00% contrast-screen bar",
+                edge_r2i.left_matched, edge_r2i.left_total
             ),
         });
     }
@@ -1103,34 +1167,33 @@ pub fn build_join_report(
     }
 
     let joins = vec![edge_t2r, edge_r2i, edge_t2c];
-    let digest_payload = serde_json::json!({
-        "sample_id": bundle.sample_id,
-        "tenant_id": bundle.tenant_id,
-        "month_label": bundle.month_label,
-        "joins": joins,
-        "missing_claims": missing_claims,
-        "residuals": residuals,
-        "account_mass_claims": account_mass_claims,
-        "supportable": supportable,
-        "unsupported": unsupported,
-    });
-    let report_digest = sha256_prefixed(
-        &to_canonical_bytes(&digest_payload)
-            .map_err(|e| IngestError::Io(format!("canonical join report: {e}")))?,
-    );
-
-    let report = JoinReport {
+    let sample_digest = fwaste_wire::canonical::canonical_digest(&(
+        "fwaste.field.join_sample.v1",
+        &bundle.sample_id,
+        &bundle.tenant_id,
+        &bundle.consent_ref,
+        bundle.sample_received_date,
+        &bundle.month_label,
+        &tickets_by_id,
+        &stops_by_id,
+        &invoices_by_id,
+        &placements_by_id,
+    ))
+    .map_err(|_| invalid_population("cannot encode sample rows"))?;
+    let mut report = JoinReport {
         sample_id: bundle.sample_id.clone(),
         tenant_id: bundle.tenant_id.clone(),
         month_label: bundle.month_label.clone(),
+        sample_digest,
         joins,
         missing_claims,
         residuals,
         account_mass_claims,
         supportable,
         unsupported,
-        report_digest,
+        report_digest: String::new(),
     };
+    report.report_digest = report.digest()?;
 
     let first_result = TicketMonthFirstResult {
         month_label: bundle.month_label.clone(),
@@ -1159,6 +1222,9 @@ pub fn request_per_account_point_mass(
     report: &JoinReport,
     account_id: &str,
 ) -> IngestResult<Decimal> {
+    if report.digest()? != report.report_digest {
+        return Err(IngestRefusal::new(codes::REF_CAS_MISMATCH, "join report changed").into());
+    }
     let claim = report
         .account_mass_claims
         .iter()
@@ -1223,7 +1289,7 @@ pub fn evaluate_shadow_leakage_claim(
 ///
 /// - When a consented sample bundle is provided: builds [`JoinReport`] + [`DecisionDataContract`]
 ///   + [`TicketMonthFirstResult`] (`validates_financial_lift = false`).
-/// - When `sample` is `None` (no consented sample by M1): emits [`KillWedgeDataRecord`] recording
+/// - Before M1, no sample is still pending. At or after M1, no sample emits [`KillWedgeDataRecord`] recording
 ///   that FL-1 Shadow defers to M3 and real-world claims narrow to synthetic + public so M2
 ///   synthetic Shadow work (`BD-138`, `GATE-FIELD-04`) is never blocked!
 pub fn evaluate_gate_field_02_m1(
@@ -1233,7 +1299,20 @@ pub fn evaluate_gate_field_02_m1(
 ) -> IngestResult<GateField02Outcome> {
     match sample {
         Some(bundle) => {
+            if bundle.sample_received_date > checkpoint_date.min(m1_deadline) {
+                return Err(IngestRefusal::new(
+                    codes::REF_NO_SNAPSHOT,
+                    "sample was unavailable at the checkpoint or M1 deadline",
+                )
+                .with_arg("<src>", &bundle.sample_id)
+                .into());
+            }
             let (join_report, first_result) = build_join_report(bundle)?;
+            if join_report.supportable.is_empty() {
+                return Err(invalid_population(
+                    "no decision has enough evidence for a data contract",
+                ));
+            }
             let prohibited_inferences = vec![
                 "no_manufactured_per_account_point_mass_from_shared_loads (INV-FIELD-4)".into(),
                 "no_causal_lift_from_unrandomized_shadow_contrast (ADR-FIELD-03, FWASTE-REF-445)"
@@ -1274,6 +1353,10 @@ pub fn evaluate_gate_field_02_m1(
                 data_contract: Box::new(data_contract),
             })
         }
+        None if checkpoint_date < m1_deadline => Ok(GateField02Outcome::AwaitingSample {
+            checkpoint_date,
+            m1_deadline,
+        }),
         None => {
             let preserved_journeys = vec![
                 "J1_sim_season".into(),

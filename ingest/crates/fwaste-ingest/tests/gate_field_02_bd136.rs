@@ -39,7 +39,6 @@ fn d(y: i32, m: u8, day: u8) -> Date {
 
 struct StepLog<'a> {
     step: &'a str,
-    command: &'a str,
     exit_code: u8,
     envelope_bytes: &'a [u8],
     elapsed_ms: u64,
@@ -56,9 +55,10 @@ fn log_step(s: StepLog<'_>) {
             "bead": "BD-136",
             "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into()),
             "step": s.step,
-            "command": s.command,
+            "command": "cargo test --manifest-path ingest/Cargo.toml -j 1 --locked -p fwaste-ingest --test gate_field_02_bd136 -- --nocapture --test-threads 1",
             "exit_code": s.exit_code,
             "envelope_digest": format!("sha256:{:x}", Sha256::digest(s.envelope_bytes)),
+            "evidence": serde_json::from_slice::<serde_json::Value>(s.envelope_bytes).expect("synthetic library evidence"),
             "duration_ms": s.elapsed_ms,
             "refusal_codes": s.refusal_codes,
             "next_actions": s.next_actions,
@@ -404,7 +404,6 @@ fn gate_field_02_consented_sample_yields_join_report_contract_and_inv_field_4_in
 
     log_step(StepLog {
         step: "gate_field_02_contract_established",
-        command: "fwaste-mirror field-join-report --sample consented_sample.json",
         exit_code: 0,
         envelope_bytes: &raw1,
         elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -435,7 +434,6 @@ fn gate_field_02_no_consented_sample_records_kill_wedge_data_disposition() {
     let raw = to_canonical_bytes(&outcome).unwrap();
     log_step(StepLog {
         step: "gate_field_02_kill_wedge_data_fallback",
-        command: "fwaste-mirror field-join-report --no-sample-m1",
         exit_code: 0,
         envelope_bytes: &raw,
         elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -487,7 +485,7 @@ fn boundary_ref_444_445_705_propagate_unchanged() {
     )
     .unwrap_err();
     let ref_445 = err_445.refusal().unwrap();
-    assert_refusal_envelope(
+    let bytes_445 = assert_refusal_envelope(
         ref_445,
         codes::REF_SHADOW_UNRANDOMIZED_CAUSAL,
         3,
@@ -501,7 +499,7 @@ fn boundary_ref_444_445_705_propagate_unchanged() {
     poisoned.stops[0].tenant_id = "tenant:other-operator".into();
     let err_705 = build_join_report(&poisoned).unwrap_err();
     let ref_705 = err_705.refusal().unwrap();
-    assert_refusal_envelope(
+    let bytes_705 = assert_refusal_envelope(
         ref_705,
         codes::REF_SHADOW_TO_TWIN_OR_TENANT,
         7,
@@ -510,15 +508,20 @@ fn boundary_ref_444_445_705_propagate_unchanged() {
     );
     assert_eq!(ref_705.next().why, "block and audit");
 
-    log_step(StepLog {
-        step: "boundary_ref_444_445_705",
-        command: "fwaste-mirror field-join-report --claim-kind causal_lift --design-kind none",
-        exit_code: 3,
-        envelope_bytes: &bytes_444,
-        elapsed_ms: t0.elapsed().as_millis() as u64,
-        refusal_codes: &["FWASTE-REF-444"],
-        next_actions: vec![serde_json::to_value(ref_444.next()).unwrap()],
-    });
+    for (step, refusal, bytes) in [
+        ("boundary_ref_444", ref_444, bytes_444),
+        ("boundary_ref_445", ref_445, bytes_445),
+        ("boundary_ref_705", ref_705, bytes_705),
+    ] {
+        log_step(StepLog {
+            step,
+            exit_code: refusal.exit().code(),
+            envelope_bytes: &bytes,
+            elapsed_ms: t0.elapsed().as_millis() as u64,
+            refusal_codes: &[&refusal.code_str()],
+            next_actions: vec![serde_json::to_value(refusal.next()).unwrap()],
+        });
+    }
 }
 
 #[test]

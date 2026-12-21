@@ -242,7 +242,7 @@ fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value)
         .map(|a| a.iter().filter_map(|r| r["code"].as_str()).collect())
         .unwrap_or_default();
     let next_actions: Vec<Value> = env["next_actions"].as_array().cloned().unwrap_or_default();
-    let line = serde_json::json!({
+    let mut line = serde_json::json!({
         "log": "ADR-VER-04",
         "gate": gate,
         "bead": bead,
@@ -255,6 +255,9 @@ fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value)
         "refusal_codes": refusal_codes,
         "next_actions": next_actions,
     });
+    if gate == "GATE-FIELD-02" && bead == "BD-136" {
+        line["evidence"] = env.clone();
+    }
     println!("{line}");
     if let Ok(log_path) = std::env::var("FWASTE_E2E_LOG")
         && let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&log_path)
@@ -1782,6 +1785,7 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
         ],
     );
     assert_eq!(c_jr_230, 3);
+    assert_eq!(e_jr_230["as_of"], "2027-04-11");
     assert_eq!(e_jr_230["refusals"][0]["code"], "FWASTE-REF-230");
 
     // Boundary REF-445: causal lift under contrast_only design must exit 3 with FWASTE-REF-445!
@@ -1802,7 +1806,39 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
     assert_eq!(c_jr_445, 3);
     assert_eq!(e_jr_445["refusals"][0]["code"], "FWASTE-REF-445");
 
-    // Second closing route: --no-sample-m1 emits KILL-WEDGE-DATA disposition cleanly (exit 0)!
+    let (pending, reply) = run_mirror(
+        "GATE-FIELD-02",
+        "BD-136",
+        "cli_field_join_report_pending",
+        &[
+            "field-join-report",
+            "--no-sample-m1",
+            "--checkpoint-date",
+            "2027-05-30",
+        ],
+    );
+    assert_eq!(pending, 0);
+    assert_eq!(reply["as_of"], "2027-05-30");
+    assert_eq!(reply["result"]["outcome"], "awaiting_sample");
+    assert_eq!(reply["result"]["checkpoint_recorded"], false);
+    assert!(reply["result"].get("kill_id").is_none());
+    let (future, reply) = run_mirror(
+        "GATE-FIELD-02",
+        "BD-136",
+        "cli_field_join_report_future_receipt",
+        &[
+            "field-join-report",
+            "--sample",
+            sample_path.to_str().unwrap(),
+            "--checkpoint-date",
+            "2027-04-07",
+        ],
+    );
+    assert_eq!(future, 5);
+    assert_eq!(reply["as_of"], "2027-04-07");
+    assert_eq!(reply["refusals"][0]["code"], "FWASTE-REF-253");
+
+    // A modeled no-sample disposition is available at the deadline.
     let (c_kill, e_kill) = run_mirror(
         "GATE-FIELD-02",
         "BD-136",
@@ -1819,5 +1855,7 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
     assert_eq!(c_kill, 0);
     assert_eq!(e_kill["result"]["outcome"], "kill_wedge_data_fired");
     assert_eq!(e_kill["result"]["kill_id"], "KILL-WEDGE-DATA");
+    assert_eq!(e_kill["result"]["checkpoint_recorded"], false);
+    assert_eq!(e_kill["result"]["owner_consent_verified"], false);
     assert_eq!(e_kill["result"]["fl1_shadow_deferred_to"], "M3");
 }
