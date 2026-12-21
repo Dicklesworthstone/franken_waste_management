@@ -1,7 +1,8 @@
 //! The engine behind franken-waste.com: `web/` builds this example for `wasm32-wasip1` and runs it in the visitor's
 //! browser, over arguments, stdin and one in-memory directory. It only dispatches. Every answer comes from the
 //! shipped code: the CLI's special-waste card and unit conversion are its own source files, included unchanged,
-//! and the ticket month, the refusal registry and the offline verifier are the library crates.
+//! and the ticket month, the refusal registry and the offline verifier are the library crates. The digital twins are
+//! the research calculators in `tools/decision_checks`, in Rust.
 //!
 //! - `quote` reads one profile on stdin, as `fwaste quote special --profile` does. `quotes` reads a JSON array of
 //!   profiles and prints an array of envelopes, so a page can draw a curve from one call.
@@ -10,12 +11,16 @@
 //!   replays that month at a cut.
 //! - `refusal <code>` prints one row of the refusal registry.
 //! - `verify <args>` is `fwaste-verify <args>`.
+//! - `twin <name>` reads one JSON request on stdin and runs a digital twin: `terrain`, `storm`, `sweep`, `landfill`,
+//!   `fleet` or `surveys` (see `site_engine/twin.rs`).
 //!
 //! It is an example target so that the site adds no crate, dependency or export: `unsafe_code` stays forbidden.
 
 #[allow(dead_code)]
 #[path = "../../fwaste-cli/src/special.rs"]
 mod special;
+#[path = "site_engine/twin.rs"]
+mod twin;
 #[allow(dead_code)]
 #[path = "../../fwaste-cli/src/units.rs"]
 mod units;
@@ -39,7 +44,7 @@ const QUOTE: &str = "quote.special";
 const UNITS: &str = "units.convert";
 const TICKETS: &str = "sim.ticket-month";
 const USAGE: &str = "usage: site_engine quote | quotes | units <from> <to> | month | tickets <as-of> | \
-                     refusal <code> | verify <fwaste-verify args>";
+                     refusal <code> | verify <fwaste-verify args> | twin <name>";
 
 fn envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> Envelope {
     Envelope {
@@ -117,6 +122,26 @@ fn refusal(code: &str) -> Option<Value> {
     Some(json!({"code": def.code, "exit": def.exit, "condition": def.condition, "next": next}))
 }
 
+/// A twin's answer, or `{"error": why}` and exit 2.
+fn twins(name: &str, input: &[u8]) -> Option<(Vec<u8>, i32)> {
+    let run = match name {
+        "terrain" => twin::terrain,
+        "storm" => twin::storm,
+        "sweep" => twin::sweep,
+        "landfill" => twin::landfill,
+        "fleet" => twin::fleet,
+        "surveys" => twin::surveys,
+        _ => return None,
+    };
+    let answer = serde_json::from_slice(input)
+        .map_err(|e| e.to_string())
+        .and_then(|v| run(&v));
+    match answer {
+        Ok(v) => Some((v.to_string().into_bytes(), 0)),
+        Err(why) => Some((json!({"error": why}).to_string().into_bytes(), 2)),
+    }
+}
+
 fn stdin() -> Vec<u8> {
     let mut raw = Vec::new();
     // A failed read leaves an input that no parser accepts.
@@ -151,6 +176,7 @@ fn run(args: &[String], as_of: &str) -> Option<(Vec<u8>, i32)> {
         }
         ["tickets", cut] => one(tickets(&stdin(), cut)),
         ["refusal", code] => Some((refusal(code)?.to_string().into_bytes(), 0)),
+        ["twin", name] => twins(name, &stdin()),
         ["verify", rest @ ..] => {
             let rest: Vec<String> = rest.iter().map(ToString::to_string).collect();
             let (env, code) = fwaste_verify::cli(&rest);
