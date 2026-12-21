@@ -120,8 +120,11 @@ gaps and how to build and verify the current edition.
 >   stays. `registries/ka.lock` is append-only, and editing or removing a locked revision, fixture or note is refused
 >   (REF-538). An executable fixture runs only at its row's active revision, so a stale one is refused even when its
 >   amounts match (REF-541). KA-WST-01, 02, 03 and 66 run from their fixtures against `fwaste-core`'s units, and
->   KA-WST-60, 61, 61b, 61c and 62 through the E124 card (`cargo test -p xtask --test ka_register`). KA-63 to 65,
->   76 and 92 still need executable register bindings to the ingest implementation.
+>   KA-WST-60, 61, 61b, 61c and 62 through the E124 card (`cargo test -p xtask --test ka_register`). The
+>   [landfill replay](docs/twin-known-answers.md) binds 63, 64, 64b, 64c, 65, 76 and 92 to the separate ingest
+>   calculator. Case 76 remains unresolved. The California metric control reproduces the historical figures,
+>   but the active short-ton calculation changes the median and the set of comparable pairs. The original
+>   November 30 B4 source bytes still need authentication.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
 >   `registries/ka.toml` must equal Appendix K.5's assignment (87 rows: 76 at M1, 11 at M2), and the test plants
 >   each kind of drift. `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one

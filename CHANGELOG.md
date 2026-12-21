@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-21 | BD-024 · [Landfill known answers](docs/twin-known-answers.md) | Bind seven landfill cases to the register and isolated ingest calculator. Reconcile Texas across all 54 sites, preserve the two negative balances and report the California unit conflict without changing its locked answer. |
 | Unreleased | 2026-12-20 | BD-060 · [Scale receipts and custody](docs/ticket-custody.md) | Count retries once, withhold exact balances for unweighed crossings and preserve earlier estimates and placement roles. Check 936 days and three annual totals across a million mixed-unit loads. Detect a misplaced kilogram even when the overall mass agrees. |
 | Unreleased | 2026-12-20 | BD-001 and BD-145 · [Methane from orbit](docs/landfill-plumes.md) | Link 663 NASA EMIT V002 plume complexes to their original images and enhancement scenes. Check 7,595 landfill records at five radii, inspect alternate coordinates and compare dated overpasses with EPA filings. Refuse annualization, addition to a gas model and remaining capacity from lidar with runnable inspection commands. |
 | Unreleased | 2026-12-20 | BD-001 and BD-145 · [Surface change](docs/landfill-lidar.md) | Screen 7,595 landfill records for repeat lidar, replay 41 USGS tile lists and 174 original elevation tiles, and compare 26 pairs in 3D. Preserve coverage gaps, file exclusions and conflicting locations. Test 41 window widths and separate measured changes from assumed bias and settlement. |

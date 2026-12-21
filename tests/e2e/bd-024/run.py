@@ -6,6 +6,7 @@ rows or bootstrap draws go into Cargo, test fixtures, logs or the registry.
 import argparse
 from fractions import Fraction
 from hashlib import sha256
+from hmac import compare_digest
 import json
 import os
 from pathlib import Path
@@ -154,6 +155,7 @@ class Replay:
         self.run_id = os.environ.get("FWASTE_E2E_RUN_ID") or "bd-024-" + uuid.uuid4().hex
         check(self.run_id.strip(), "empty run id")
         self.selector, self.ingest = selector, ingest
+        check(selector.name != ingest.name, "selector and calculator need separate names")
         self.programs = {p.name: digest(p.read_bytes()) for p in (selector, ingest)}
         self.steps = []
         print("Private evidence", self.folder, file=sys.stderr)
@@ -255,9 +257,12 @@ class Replay:
             saved.write(stream)
         code, schema = invoke(self.selector, ["--check-steps", self.run_id], request=stream)
         check(code == 0 and schema == {"steps": len(self.steps)}, "invalid ADR-VER-04 step log")
+        for program in (self.selector, self.ingest):
+            check(compare_digest(digest(program.read_bytes()), self.programs[program.name]),
+                  "executable changed during replay")
         for step in self.steps:
             body = (self.folder / step["envelope_digest"][7:]).read_bytes()
-            check(digest(body) == step["envelope_digest"] and
+            check(compare_digest(digest(body), step["envelope_digest"]) and
                   harness.evidence(decode(body)) == (step["refusal_codes"], step["next_actions"]),
                   "evidence differs from logged step")
         print(f"Schema and envelope digests checked for {len(self.steps)} steps. {digest(stream)}", file=sys.stderr)
