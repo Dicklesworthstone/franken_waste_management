@@ -223,6 +223,64 @@ def report_state(obs):
     return "short" if D(obs["years"]) <= 5 else "long"
 
 
+REVIEW_GROUPS = ("listed", "countdown", "one_gap", "older", "above", "older_above", "unusable", "unseen")
+
+
+def review_group(last, start, end):
+    """Select leads using only the last occurrence through the starting file, including conflicts."""
+    seen, observation = last
+    if "years" not in observation:
+        return "unusable"
+    estimate = D(observation["years"])
+    if seen == start and estimate <= 5:
+        return "listed"
+    if estimate > 5 + (end-seen):
+        return "above" if seen == start else "older_above"
+    if seen == start:
+        return "countdown"
+    return "one_gap" if seen == start-1 else "older"
+
+
+def review_counts(cases):
+    groups = {name: dict(total=0, short=0, long=0, absent=0, conflict=0, missing=0) for name in REVIEW_GROUPS}
+    for case in cases:
+        count = groups[case["group"]]
+        count["total"] += 1
+        count[case["outcome"]] += 1
+    return groups
+
+
+def workload(review, result):
+    """Measure the extra review effort of widening the five-year screen. Never fill a gap."""
+    years = result["years"]
+    series = {int(y): observations for y, observations in review["series"].items()}
+    history, windows, cases = {}, {}, []
+    for start in sorted(series):
+        end = start+years
+        if end not in series:
+            break
+        history.update((k, (start, row)) for k, row in series[start].items())
+        # Freeze the review list before inspecting any later file, even an intermediate one.
+        groups = {k: review_group(v, start, end) for k, v in history.items()}
+        later = series[end]
+        batch = []
+        for key in sorted(history.keys() | later.keys()):
+            seen, source = history.get(key, (None, {}))
+            target = later.get(key, {})
+            batch.append(dict(start=start, end=end, key=key, group=groups.get(key, "unseen"),
+                              seen=seen, source=source.get("rows", []), estimate=source.get("years"),
+                              outcome=report_state(target), target=target.get("rows", [])))
+        windows[str(start)] = review_counts(batch)
+        cases.extend(batch)
+    totals = review_counts(cases)
+    require(totals["listed"]["total"] == result["starts"]
+            and all(totals["listed"][k] == n for k, n in result["at_end"].items())
+            and sum(group["short"] for group in totals.values()) == result["ends"],
+            "review workload disagrees with Georgia watchlist")
+    return dict(groups=totals, windows=windows, cases=cases,
+                basis="One review per permit key and file pair. Earlier reports are leads only.")
+
+
 def median_bounds(errors, unknown):
     """Marginal best and worst median absolute error. A missing upper bound is unbounded."""
     ordered = sorted(v.copy_abs() for v in errors)

@@ -11,8 +11,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/decision_checks"))
 sys.path.insert(1, str(Path(__file__).resolve().parent))
-from georgia_intervals import check_followup, check_history
-from georgia import display, epd, load, payload, require, src
+from georgia_intervals import check_followup, check_history, check_workloads
+from georgia import display, epd, load, payload, require, src, trends
 
 CENT = Decimal("0.01")
 REGISTER = "ga-facilities-next1"
@@ -346,7 +346,7 @@ def check_map(db):
     return dict(counties=len(areas), gaps=len(gaps), mapped=mapped, positions=len(locations))
 
 
-def check_guide(markdown, data, reports):
+def check_guide(markdown, data, reports, workloads):
     """Match numeric columns in the worked tables to the release, never rewriting the guide."""
     tables = {}
     for is_table, lines in groupby(markdown.splitlines(), key=lambda line: line.startswith("|")):
@@ -404,6 +404,12 @@ def check_guide(markdown, data, reports):
         screen.append([t, str(r["starts"]), str(shared), str(r["at_end"].get("long", 0)), str(r["unknown"]),
                        str(r["ends"]), str(r["ends"]-shared)])
     verify("Earlier short", screen, first=0)
+    groups = workloads["1"]["groups"]
+    order = ("listed", "countdown", "one_gap", "older", "above", "older_above", "unusable", "unseen")
+    verify("Cases", [[format(groups[k][metric], ",") for metric in
+                      ("total", "short", "long", "absent", "conflict", "missing")] for k in order])
+    for row, name in zip(tables["Cases"], order, strict=True):
+        require(row[0].endswith("(`"+name+"`)"), "mislabelled review group "+name)
     return dict(counts)
 
 
@@ -420,10 +426,13 @@ def run(args):
     with localcontext() as ctx:
         ctx.prec = 64
         reports = display(data, args.pin)["followup"]
+        workloads = {k: trends.workload(data["comparisons"], report) for k, report in reports.items()}
         return dict(pin=args.pin, receipt=args.receipt, cells=read_tables(data, pages, CalamineWorkbook),
                     reports=check_reports(data), geography=check_map(data), intervals=check_history(data),
                     followup=check_followup(reports, data["records"]),
-                    guide=check_guide(args.guide.read_text(encoding="utf-8"), data, reports) if args.guide else None,
+                    workload=check_workloads(workloads, data["records"]),
+                    guide=check_guide(args.guide.read_text(encoding="utf-8"), data, reports, workloads)
+                    if args.guide else None,
                     decision_grade=False, export_authorized=False)
 
 

@@ -31,7 +31,10 @@ estimates**](georgia-reports.md#how-well-did-earlier-estimates-hold-up), compare
 years remaining with later reports. Test the effect of keeping stock or annual
 volume constant and inspect all the reports on a shared permit key. Open the
 [five-year watchlist](georgia-reports.md#what-would-a-five-year-watchlist-miss)
-to find the 61 later short reports an earlier list would have missed. **US terrain** opens
+to find the 61 later short reports an earlier list would have missed. The
+[review comparison](georgia-reports.md#how-many-extra-reviews-would-catch-more-short-reports)
+counts how many extra lookups it would take to find more of those reports.
+**US terrain** opens
 [national elevation profiles and storm routing](national-terrain.md) for the areas around
 reported landfill coordinates. Open **3D terrain** from the landing
 page or from a disposal polygon on a state record. The [terrain and water guide](landfill-physics.md)

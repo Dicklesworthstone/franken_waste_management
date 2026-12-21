@@ -143,6 +143,22 @@ def replay(opts):
     require(final["gaps"] == {"censored": 10} and final["starts"] == 12 and final["ends"] == 13,
             "last file classified as no recovery")
     check("bad-interval", "followup", "--years", 13, expected=5, refusal=253)
+    review = check("review-load", "followup", "--years", 1, "--workload")
+    work = review.pop("workload")
+    require(review == soon and len(work["cases"]) == 1576 and len(work["windows"]) == 12,
+            "workload changed the watchlist")
+    groups = work["groups"]
+    require([(groups[k]["total"], groups[k]["short"]) for k in
+             ("listed", "countdown", "one_gap", "older", "above", "older_above", "unusable", "unseen")]
+            == [(150, 90), (25, 10), (51, 6), (158, 9), (796, 17), (219, 1), (109, 2), (68, 16)],
+            "missing earlier evidence or later short estimates")
+    edge, = [r for r in work["cases"] if r["source"] == ["c:2024:56"]]
+    require(edge["group"] == "above" and edge["target"] == ["c:2025:56"] and edge["outcome"] == "short",
+            "review threshold rounded a source value")
+    wide = check("long-review", "followup", "--years", 12, "--workload")["workload"]
+    require(len(wide["cases"]) == 123 and wide["groups"]["unseen"]["total"] == 23
+            and all(r["seen"] in (None, 2013) for r in wide["cases"]), "looked past the 2013 file")
+    check("invalid-review", "followup", "--years", 0, "--workload", expected=5, refusal=253)
     altered = opts.output / "wrong-score.json"
     original["comparisons"]["horizons"]["1"]["all"]["median_error"] = "0"
     raw = ga.canonical(original)

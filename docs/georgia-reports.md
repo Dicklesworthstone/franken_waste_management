@@ -338,6 +338,74 @@ They are calculated separately. The missing values that minimize one error
 can differ from those that minimize the other. These limits have no assigned
 probability and say nothing about an actual closure.
 
+#### How many extra reviews would catch more short reports?
+
+Suppose a reviewer can look up one permit key at a time, starting with
+an earlier file. The standard list catches 90 of the 151 short estimates
+reported a year later. Extending the list from five to six years adds **25
+reviews for 10 more short reports**. Ten of those 25 later reports exceed
+five years. Five keys have no later entry. The extra reviews add a short
+report in seven of the twelve year pairs. In the last pair, 2024 to 2025,
+the one extra review has no later entry.
+
+The command-line option `followup --years 1 --workload` checks three ways
+to extend the list. The rows below are disjoint. Each case is one key in
+one pair of files. A key can cost another review in a different year.
+The first four groups form the wider list. The other four rows account
+for every later report it misses and for keys outside the selection.
+
+| Group | Cases | Later short | Later above five | No later key | Later conflict | Later years missing |
+|---|---:|---:|---:|---:|---:|---:|
+| Original list (`listed`) | 150 | 90 | 9 | 49 | 2 | 0 |
+| Above five through six (`countdown`) | 25 | 10 | 10 | 5 | 0 | 0 |
+| Last seen one file before the start, within range (`one_gap`) | 51 | 6 | 2 | 43 | 0 | 0 |
+| Last seen still earlier, within range (`older`) | 158 | 9 | 5 | 144 | 0 | 0 |
+| Above six in starting file (`above`) | 796 | 17 | 668 | 98 | 13 | 0 |
+| Earlier report outside range (`older_above`) | 219 | 1 | 42 | 176 | 0 | 0 |
+| Latest earlier report unusable (`unusable`) | 109 | 2 | 19 | 24 | 64 | 0 |
+| No key through the start (`unseen`) | 68 | 16 | 51 | 0 | 1 | 0 |
+
+For each key use its **last occurrence through the starting file**. Stop on
+conflict or missing years even when an older entry has a number. An estimate
+is within range when the printed years remaining are at most five plus the
+years from that occurrence to the target file. The estimate on row 56 in
+2024 is 6.0051311881188116 years. Rounding it to one decimal first would put
+it on the wider list. It stays out, even though row 56 in 2025 reports 2.69.
+
+Checking keys missing from the start adds **209 more reviews for 15 more
+short reports** after the six-year screen. For example, row 58 in 2018
+reports six years. The key is absent in 2019 and 2020. For the 2020 to 2021
+pair, the three years since the last report give a threshold of eight. The
+key qualifies for review. Row 44 in 2021 gives 4.32 years. The 2020 gap stays
+open. The earlier [two-file check](#revisit-a-gap) asks about a return after
+a missing outcome. Here the reviewer has to choose a list before that outcome.
+
+Together the four groups take 384 reviews to catch 115 of 151 later short
+estimates. For 243 of the 384 there is no usable outcome. Sixteen of the
+remaining 36 short estimates have no keyed history through the starting
+year. Even a review of **every** previously seen key would miss those 16.
+Inspect new keys when the next file arrives. A new key need not mean a new
+facility. These counts measure work in key lookups and agreement with later
+reports. They cannot estimate staff hours, avoided costs or closures.
+
+To check the result on an installed atlas, set `promotion` to the separate
+installation receipt. Run this in Bash at the repository root. The command
+checks the bookmark and then reads the exact study from that edition, even
+if another installation begins during the analysis. It needs no spreadsheets
+or network access. Use [the full replay](#replay-the-workbooks) to check
+the underlying cells.
+
+```bash
+set -euo pipefail
+edition=$(python3 -I -B tools/decision_checks/atlas_release.py bookmark \
+  --receipt "${promotion:?Set promotion to the saved installation receipt}")
+release=$(jq -er .release <<<"$edition")
+ga=$(jq -ec --arg r "$release" 'select(.release == $r) | .views.georgia' "$promotion")
+python3 -I -B tools/decision_checks/georgia.py followup --years 1 --workload \
+  --study "data/atlas/releases/$release/georgia.json" --pin "$(jq -er .pin <<<"$ga")" \
+  --as-of "$(jq -er .known_from <<<"$ga")" | jq -e '.workload.groups'
+```
+
 ### Check volume and tons separately
 
 Only 2021–2024 name cubic yards in **both** net headings. That leaves 387
@@ -407,6 +475,9 @@ python3 -I -B "$ga_tool" compare "${ga_args[@]}" --from-year 2023 --to-year 2024
 python3 -I -B "$ga_tool" compare "${ga_args[@]}" --from-year 2013 --to-year 2025 --cohort continuous
 python3 -I -B "$ga_tool" followup "${ga_args[@]}" --years 1 | jq 'del(.items)'
 python3 -I -B "$ga_tool" followup "${ga_args[@]}" --years 5 | jq '{starts, ends, gaps, countdown_bounds}'
+python3 -I -B "$ga_tool" followup "${ga_args[@]}" --years 1 --workload | jq '.workload.groups'
+python3 -I -B "$ga_tool" followup "${ga_args[@]}" --years 1 --workload |
+  jq '.workload.cases[] | select(.start == 2020 and .source == ["c:2018:58"])'
 ```
 
 The [reader](../tools/decision_checks/georgia_tables.py) uses xlrd for the ten
@@ -441,6 +512,15 @@ A null upper error bound means no finite limit. If the entire range is null
 there are no short starts. A distance outside the series returns
 `FWASTE-REF-253`.
 
+Add `--workload` for the [review comparison](#how-many-extra-reviews-would-catch-more-short-reports).
+It adds a `workload` object to the same response. `groups` pools all pairs
+at that distance. `windows` splits counts by starting year. The `cases`
+array includes every key seen through the start or present at the target.
+It gives both lists of row IDs, the last earlier year, the estimate where
+usable, the review group and the later outcome. Between the start and target,
+no intervening file can affect selection. The command reads the selected
+study and leaves the installed pages and report scores unchanged.
+
 An early cut, missing locator or blank permit filter returns `FWASTE-REF-253`.
 Use an explicit row ID for an entry with no permit. An optional
 `--max-age-days` compares the query cutoff with receipt time in 24-hour
@@ -465,7 +545,7 @@ uv run --no-project --python 3.11 --with python-calamine==0.11.0 python -I -B \
 ```
 
 The [card replay](../tests/e2e/bd-140/georgia_cards.py) rebuilds to a separate
-path, compares the bytes and exercises 33 steps including 12 expected refusals.
+path, compares the bytes and exercises 36 steps including 13 expected refusals.
 One test changes a computed median and supplies a matching new digest. The
 reader still refuses the altered result. The transcript contains output digests
 in place of source rows. The
@@ -479,8 +559,10 @@ checks 7,195 comparisons and 450 sets of scores, every schedule and the 387
 stock and rate decompositions. It also rebuilds all 1,648 watchlist comparisons
 from source rows. To check for an unbounded median, it raises the unknown
 errors above every observed error twice and tests whether the median moves.
-It uses the same source-checked rows. The optional `--guide` check compares
-135 entries across the seven tables in this guide with the verified release.
+It also searches backward through the checked workbook rows for each start
+and verifies all 9,684 workload cases and both sets of counts across 78 pairs.
+The optional `--guide` check compares 183 entries across the eight tables in
+this guide with the verified release.
 It reports a differing row without rewriting the document. The
 capture verifier and inputs are shared. This is a cross-check, with independent
 gate acceptance still outstanding.

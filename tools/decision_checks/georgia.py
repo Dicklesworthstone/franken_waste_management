@@ -326,6 +326,8 @@ def main():
             command.add_argument("--point", action="store_true", help="request a single site quantity (refused)")
         if name == "followup":
             command.add_argument("--years", required=True, type=int, help="distance between files, in years")
+            command.add_argument("--workload", action="store_true",
+                                 help="count extra reviews for wider lists and trace the last earlier report")
         if name == "compare":
             command.add_argument("--from-year", type=int, required=True)
             command.add_argument("--to-year", type=int, required=True)
@@ -363,6 +365,8 @@ def main():
         result = card(data, args.id, args.point)
     elif args.action == "followup":
         result = trends.followup(data["comparisons"], args.years)
+        if args.workload:
+            result["workload"] = trends.workload(data["comparisons"], result)
     elif args.action == "compare":
         result = trends.compare(data, args.from_year, args.to_year, args.permit, args.cohort, args.limit)
     elif args.action == "search":

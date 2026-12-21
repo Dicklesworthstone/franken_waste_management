@@ -106,6 +106,71 @@ def verify_mass(points, loads, records, mass):
           mass["within_one_percent"] == within and F(mass["median_gap"]) == mid(deltas), "schedule totals")
 
 
+def check_workloads(workloads, records):
+    """Search backward from each starting year in the workbook rows. No rolling state."""
+    index = defaultdict(lambda: defaultdict(list))
+    for code, row in records.items():
+        if row["kind"] == "capacity" and row["key"] and row["year_check"] != "conflict":
+            index[row["key"]][row["year"]].append(code)
+    for files in index.values():
+        for ids in files.values():
+            ids.sort(key=lambda i: records[i]["row"])
+
+    def state(ids):
+        if not ids:
+            return "absent", None
+        if len({tuple(sorted(records[i]["values"].items())) for i in ids}) > 1:
+            return "conflict", None
+        raw = records[ids[0]]["values"]["years"]
+        return ("missing" if raw is None else "short" if F(raw) <= 5 else "long"), raw
+
+    groups = ("listed", "countdown", "one_gap", "older", "above", "older_above", "unusable", "unseen")
+    outcomes = ("short", "long", "absent", "conflict", "missing")
+
+    def summary(cube):
+        return {g: dict(total=sum(cube[g, k] for k in outcomes), **{k: cube[g, k] for k in outcomes}) for g in groups}
+
+    total = windows = 0
+    check(set(workloads) == set(map(str, range(1, 13))), "review distances")
+    for distance, result in workloads.items():
+        d = int(distance)
+        pooled = Counter()
+        rows = {(r["start"], r["key"]): r for r in result["cases"]}
+        check(len(rows) == len(result["cases"]), "duplicate review")
+        starts = range(2013, 2026-d)
+        check(result["windows"].keys() == set(map(str, starts)), "review windows")
+        for start in starts:
+            end = start+d
+            cube = Counter()
+            for key, files in index.items():
+                seen = max((y for y in files if y <= start), default=None)
+                if seen is None and end not in files:
+                    continue
+                origin, target = files.get(seen, []), files.get(end, [])
+                outcome, _ = state(target)
+                label, raw = state(origin)
+                if seen is None:
+                    group = "unseen"
+                elif raw is None:
+                    group = "unusable"
+                elif seen == start and label == "short":
+                    group = "listed"
+                elif F(raw)+seen > end+5:
+                    group = "above" if seen == start else "older_above"
+                else:
+                    group = {0: "countdown", 1: "one_gap"}.get(start-seen, "older")
+                check(rows.pop((start, key), None) ==
+                      dict(start=start, end=end, key=key, group=group, seen=seen, source=origin,
+                           estimate=raw, outcome=outcome, target=target), "earlier evidence or later outcome")
+                cube[group, outcome] += 1
+            check(result["windows"][str(start)] == summary(cube), "review by start year")
+            pooled.update(cube)
+            windows += 1
+        check(not rows and result["groups"] == summary(pooled), "pooled review counts")
+        total += sum(pooled.values())
+    return dict(windows=windows, cases=total)
+
+
 def check_followup(reports, records):
     """Start at the source rows. Take the union of pairs reached in either direction."""
     values, conflicts = {}, set()

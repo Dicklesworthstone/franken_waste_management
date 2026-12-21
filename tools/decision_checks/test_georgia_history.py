@@ -194,6 +194,56 @@ class PermitComparisons(unittest.TestCase):
         rows["c"]["values"]["years"] = None
         self.assertEqual(trends.followup(build(rows), 1)["gaps"], {"unresolved": 1})
 
+    def test_review_thresholds_keep_exact_decimals_and_identical_pairs(self):
+        rows = dict(a=capacity(2021, 2, years="6"), b=capacity(2021, 3, years="6"),
+                    c=capacity(2021, 4, permit="C", years="6.0000000000000001"),
+                    d=capacity(2021, 5, permit="D", years="5"), e=capacity(2022, 2, years="5"),
+                    f=capacity(2022, 3, permit="F", years="5"), g=capacity(2022, 4, permit="D", years=None))
+        review = build(rows)
+        result = trends.followup(review, 1)
+        w = trends.workload(review, result)
+        groups = w["groups"]
+        self.assertEqual(groups, w["windows"]["2021"])
+        self.assertEqual(groups["listed"]["missing"], 1)
+        self.assertEqual(groups["countdown"]["short"], 1)
+        self.assertEqual(groups["above"]["absent"], 1)
+        self.assertEqual(groups["unseen"]["short"], 1)
+        self.assertEqual(len(w["cases"]), 4)
+        self.assertEqual(w["cases"][0]["source"], ["a", "b"])
+        self.assertEqual(w["cases"][-1]["source"], [])
+        self.assertIsNone(w["cases"][-1]["seen"])
+        with self.assertRaises(payload.Refusal):
+            trends.workload(review, dict(result, ends=3))
+
+    def test_last_observation_blocks_reusing_a_value_before_a_conflict(self):
+        rows = dict(a=capacity(2019, 2), b=capacity(2020, 3, years="2"), c=capacity(2020, 4, years="9"),
+                    d=capacity(2021, 2, permit="D", years=None), e=capacity(2022, 2),
+                    f=capacity(2019, 3, permit="F", years="8"), g=capacity(2020, 5, permit="G", years="7"),
+                    h=capacity(2019, 4, permit="H", years="9"))
+        review = build(rows)
+        w = trends.workload(review, trends.followup(review, 1))
+        last = {r["key"]: r for r in w["cases"] if r["start"] == 2021}
+        self.assertEqual(last["07-L"]["source"], ["b", "c"])
+        self.assertIsNone(last["07-L"]["estimate"])
+        self.assertEqual(last["07-L"]["outcome"], "short")
+        self.assertEqual({k: r["group"] for k, r in last.items()},
+                         {"07-L": "unusable", "D": "unusable", "F": "older", "G": "one_gap", "H": "older_above"})
+        self.assertEqual(w["windows"]["2021"]["unusable"]["total"], 2)
+        self.assertEqual(w["windows"]["2021"]["unusable"]["short"], 1)
+
+    def test_intermediate_and_target_reports_never_decide_prior_review(self):
+        def decisions(estimate):
+            rows = dict(a=capacity(2020, 2, years="7"), b=capacity(2021, 2, years=estimate),
+                        c=capacity(2021, 3, permit="C", years=estimate),
+                        d=capacity(2022, 2, years=estimate), e=capacity(2022, 3, permit="C", years="1"))
+            review = build(rows)
+            w = trends.workload(review, trends.followup(review, 2))
+            return [(r["group"], r["source"], r["seen"]) for r in w["cases"]]
+
+        expected = [("countdown", ["a"], 2020), ("unseen", [], None)]
+        for value in (None, "0", "1000"):
+            self.assertEqual(decisions(value), expected)
+
     def test_gaps_do_not_get_imputed_or_break_mandatory_ties(self):
         rows = dict(a=capacity(2021, 2, years="0"), b=capacity(2022, 2, years="2"),
                     c=capacity(2022, 3, years="2", daily="13"), d=capacity(2021, 3, permit="X", years="2"),
