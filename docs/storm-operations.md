@@ -3,8 +3,8 @@
 Open **`data/atlas/current/index.html` → Storm operations**. Start with Bethlehem,
 Pennsylvania. Turn on the alternate location, move the cell and compare service
 policies. The surface is observed topography. The cell, piping, water movement and
-dispatch rules are hypothetical. A shortfall in the model **does not describe an
-incident**. No screen output determines treatment suitability, actual discharge,
+dispatch rules are hypothetical. **A shortfall measures unmet storage in a scenario.**
+No screen output determines treatment suitability, actual discharge,
 drainage design or compliance.
 
 ## The decision that changes with the point
@@ -21,10 +21,12 @@ series. Hold the 225 m square, assumed hydrology, service and weather fixed.
 | Annual shortfall at two truck slots a day | 34.4 m³ | 716.1 m³ |
 | With the service interruption removed | 0 | 396.1 m³ |
 | With the same annual precipitation spread evenly | 0 | 0 |
-| With six truck slots a day during the original case | 0 | 153.0 m³ |
+| With six truck slots a day during the original case | 0 | 153.5 m³ |
 
 At the ECHO coordinate the first shortfall comes on May 16. Three daily slots
-are sufficient in this scenario. Moving the square another 100 m east changes
+are sufficient in this scenario. The HH point first exceeds the assumed limit on
+May 10, three days **before** the interruption starts. See how the uninterrupted
+case still leaves 396.1 m³ above storage there. Moving the ECHO square 100 m east changes
 the additional contributing area to 40,625 m². At the HH point even six slots
 are insufficient. Before using this analysis for a site, ask for **the cell survey,
 run-on controls, actual flow measurements and service records**. An address,

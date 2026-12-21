@@ -1,4 +1,7 @@
 """Exercise the local edition switch with synthetic, source-separated inventories."""
+import base64
+import json
+from hmac import compare_digest
 from pathlib import Path
 import sys
 import tempfile
@@ -94,6 +97,77 @@ class Editions(unittest.TestCase):
         with self.assertRaisesRegex(payload.Refusal, "lidar needs pinned settlement traces"):
             release.publish(self.root, dict(self.inputs, lidar=self.inputs["national"]), CUT)
         self.assertEqual(release.verify(self.root), before)
+
+    def test_expected_candidate_and_installed_pins_both_guard_the_switch(self):
+        first = release.publish(self.root, self.inputs, CUT)
+        inputs = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        candidate = release.publish(self.path / "checked", inputs, LATER)
+        a, b = first["release"], candidate["release"]
+        for installed, chosen in ((b, b), (a, a)):
+            with self.assertRaises(payload.Refusal):
+                release.publish(self.root, inputs, LATER, expect_current=installed, expect_release=chosen)
+            self.assertEqual(release.verify(self.root, a), first)
+        result = release.publish(self.root, inputs, LATER, expect_current=a, expect_release=b)
+        self.assertEqual(result["release"], b)
+        self.assertEqual(release.verify(self.root, b), result)
+        self.assertEqual(release.inspect(self.root, a)["views"], first["views"])
+
+    def test_recover_renderer_rejects_untrusted_and_existing_destinations(self):
+        before = release.publish(self.root, self.inputs, CUT)
+        for key in (before["release"], "0"*64):
+            with self.assertRaises(payload.Refusal):
+                release.recover_renderer(self.root, key, self.path / "new")
+            self.assertFalse((self.path / "new").exists())
+        for output in (self.root / "other", self.path):
+            with self.assertRaisesRegex(payload.Refusal, "choose a fresh directory"):
+                release.recover_renderer(self.root, before["release"], output)
+        self.assertEqual(release.verify(self.root), before)
+
+    def test_renderer_never_accepts_a_partial_or_altered_runtime(self):
+        contents = {Path(k).name: base64.b64encode(b"unrelated").decode() for k in release.landfill.RUNTIME}
+        def page(items):
+            return b'<script type="application/json" id="study">'+canonical(dict(runtime=items))+b"</script>"
+        for raw in (page({}), page(dict(contents, extra="")), page(contents), page(contents)*2):
+            with self.assertRaises(payload.Refusal):
+                release.renderer_files(raw)
+
+    def test_storm_requires_all_pinned_parents_and_rejects_substitutes(self):
+        before = release.publish(self.root, self.inputs, CUT)
+        for bad in (dict(storm=()), dict(facilities=self.inputs["national"]+(self.path,))):
+            with self.assertRaises(payload.Refusal):
+                release.publish(self.root, dict(self.inputs, **bad), CUT)
+            self.assertEqual(release.verify(self.root), before)
+        original = {
+            "national": dict(pin="a"*64, known_from=CUT),
+            "terrain": dict(solver=release.landfill.SIM),
+            "relief": dict(pin="c"*64, known_from=LATER),
+            "weather": dict(pin="d"*64, known_from=CUT, solver=release.landfill.SIM),
+            "facilities": dict(pin="b"*64, known_from=CUT, national_pin="a"*64, **release.facilities.CLAIMS)
+        }
+        original["storm"] = dict(pin="e"*64, solver=release.landfill.SIM, known_from=LATER,
+                                 pins={k: original[k]["pin"] for k in release.storm.PARENTS}, **release.storm.CLAIMS)
+        release.studies.check_inputs(original)
+        for scope, changes in (("facilities", {"identity_resolved": True}), ("facilities", {"source_only": 1}),
+                               ("facilities", {"national_pin": "f"*64}), ("storm", {"measured_flow": True}),
+                               ("storm", {"solver": "d"*64}), ("weather", {"pin": "9"*64}),
+                               ("storm", {"known_from": CUT}), ("storm", {"pins": {}})):
+            with self.subTest(scope=scope, changes=changes), self.assertRaises(payload.Refusal):
+                release.studies.check_inputs({**original, scope: {**original[scope], **changes}})
+
+    def test_embedded_input_cannot_close_its_script_or_shift_a_template_slot(self):
+        for name in ("facilities", "storm"):
+            data = dict(text="</script><script id=uninvited>__DATA__")
+            html = release.studies.render(name, data)
+            self.assertNotIn(b"<script id=uninvited>", html)
+            encoded = html.split(b'id="study">', 1)[1].split(b"</script>", 1)[0]
+            self.assertEqual(json.loads(encoded), data)
+            self.assertTrue(compare_digest(release.studies.fingerprint(name),
+                                           release.digest(release.studies.template(name))))
+            with self.assertRaises(payload.Refusal):
+                release.studies.check_software({name: dict(template="0"*64)})
+        with self.assertRaisesRegex(payload.Refusal, "assumptions changed"):
+            release.studies.check_software({"storm": dict(template=release.studies.fingerprint("storm"),
+                                                         model="a"*64)})
 
     def test_linked_or_unmanaged_destinations_and_tampering_fail_closed(self):
         unmanaged = self.path / "other"
