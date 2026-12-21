@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-21 | BD-001 · [Offline mirror](README.md#reconcile-a-native-mirror-with-the-public-capture) | Document the optimized ingest build used to replay both ECHO imports within the existing time limit. The reopened nine-archive store matched all 303 responses. |
 | Unreleased | 2026-12-21 | BD-064, BD-135 and BD-136 · [Ticket month](docs/ticket-month.md) | Reconcile 200 deliveries across 20 days, separate retries from revisions, preserve three review flags and bound waste-only volume. Bind [approved scale exports](docs/field/drop-admission.md) to their tenant, grant, schema and expiry. Replay saved inputs and envelopes. Reject circular corrections and premature M1 fallback, preserve the checkpoint date on refusals and keep per-account claims within their measured bounds. |
 | Unreleased | 2026-12-21 | BD-024 · [Landfill known answers](docs/twin-known-answers.md) | Bind seven landfill cases to the register and isolated ingest calculator. Reconcile Texas across all 54 sites, preserve the two negative balances and report the California unit conflict without changing its locked answer. |
 | Unreleased | 2026-12-20 | BD-060 · [Scale receipts and custody](docs/ticket-custody.md) | Count retries once, withhold exact balances for unweighed crossings and preserve earlier estimates and placement roles. Check 936 days and three annual totals across a million mixed-unit loads. Detect a misplaced kilogram even when the overall mass agrees. |

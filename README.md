@@ -453,6 +453,20 @@ root with `fwaste-mirror` on `PATH` or pass `--binary PATH`. Choose a new privat
 directory with at least 3 GiB free. The replay creates its own stage. For a small
 trial, add `--counts-only` to both Python commands and use a separate directory.
 
+For the full replay, use an optimized ingest build. The ECHO archive alone
+contains about 1.46 GB of response bodies. An unoptimized build can exceed
+the 900-second limit on either import. On an Apple Silicon host with a matching
+remote worker, the following builds the mirror with the same locked dependencies
+and optimizes just the ingest crate. Set `PATH` for the commands below.
+
+```bash
+export RCH_REQUIRE_REMOTE=1
+cargo build -j 1 --locked --target aarch64-apple-darwin \
+  --manifest-path ingest/Cargo.toml -p fwaste-mirror --bin fwaste-mirror \
+  --config profile.dev.package.fwaste-ingest.opt-level=2 &&
+  export PATH="$PWD/target/aarch64-apple-darwin/debug:$PATH"
+```
+
 ```bash
 set -o pipefail
 work=data/bd001-public
