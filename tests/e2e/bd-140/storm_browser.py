@@ -1,6 +1,7 @@
 """Exercise real local sites, history tables, water ledgers and refusal paths in offline Chrome."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import sys
 
@@ -13,10 +14,13 @@ EXAMPLE, REPORT = "echo:2202787", "hh:1003937"
 
 
 def ready(page):
-    page.wait_for_function("document.body.dataset.ready==='true' || !document.getElementById('error').hidden",
-                           timeout=55000)
+    page.locator('body[data-ready="true"], #error:not([hidden])').first.wait_for(state="attached", timeout=55000)
     require(page.is_hidden("#error"), "browser refused the study "+page.inner_text("#error"))
     require(page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "page exceeds viewport")
+    require(page.evaluate("""() => {
+        const ids=Array.from(document.querySelectorAll('[id]'),e=>e.id);
+        return new Set(ids).size===ids.length;
+    }"""), "duplicate IDs can redirect a control or result")
 
 
 def contains(page, selector, expected):
@@ -122,7 +126,13 @@ def compare(page, water, base, key=EXAMPLE, year="2025", second=False, pair=Fals
         close_enough_display(page, f"#relocation tbody td:nth-child({2+i})", cell["offsets_m2"])
         if i:
             page.locator("#inspect button").nth(i).click()
-        contains(page, "#recipe", station)
+        panel = page.locator("details:has(#recipe)")
+        if not panel.evaluate("node=>node.open"):
+            panel.locator("summary").click()
+        recipe = json.loads(page.inner_text("#recipe"))
+        require(recipe["station"] == station and recipe["year"] == year and recipe["id"] == point
+                and recipe["settings"] == params, "scenario recipe drift")
+        panel.locator("summary").click()
         contains(page, "#ledger caption", point)
         for column, labels in ((2, ("input", "excluded", "surface", "treated", "hauled", "deficit", "held")),
                                (3, ("input_kg", None, None, "treated_kg", "hauled_kg", "uncontained_kg", "residual_kg"))):
@@ -179,7 +189,9 @@ def exercise(page, water, base):
     page.click("#first")
     contains(page, "#date", "May 10, 2025")
     page.click("#allDays summary")
-    require(page.locator("#days tbody tr").count() == 365, "incomplete calendar")
+    page.locator("#dayRows tbody tr:nth-child(365)").wait_for(state="visible")
+    require(page.locator("#dayRows tbody tr").count() == 365, "incomplete calendar")
+    contains(page, "#dayRows tbody tr:nth-child(365)", "Dec 31")
     page.click("#allDays summary")
     page.locator("#inspect button").first.click()
     page.locator("#costs button").nth(6).click()
@@ -202,7 +214,9 @@ def exercise(page, water, base):
             outage="pump", start=365, days=3)
     contains(page, "#stressDate", "Stops at year end")
     page.click("#allDays summary")
-    require(page.locator("#days tbody tr").count() == 366, "leap day missing")
+    page.locator("#dayRows tbody tr:nth-child(366)").wait_for(state="visible")
+    require(page.locator("#dayRows tbody tr").count() == 366, "leap day missing")
+    contains(page, "#dayRows tbody tr:nth-child(60)", "Feb 29")
     page.click("#allDays summary")
     page.click("#reset")
     page.locator("#controls summary").last.click()

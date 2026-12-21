@@ -50,7 +50,7 @@ def audit(page, pin, study, thermal):
 
 
 def compare(page, pin, cohorts):
-    page.wait_for_function("window.StormStudy && document.body.dataset.ready==='true'", timeout=45000)
+    page.locator('body[data-ready="true"]').wait_for(state="attached", timeout=45000)
     scores = []
     for thermal, (path, sha) in enumerate(cohorts):
         raw = payload.verified(path, sha, 32 << 20)
