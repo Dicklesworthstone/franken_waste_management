@@ -7,7 +7,7 @@ use crate::refusal::{RefCode, Refusal};
 use crate::stream::{
     custody_mass_str, i128_str, opt_custody_mass_str, sha256_prefixed, tx_time_str,
 };
-use crate::time::{Date, TxTime};
+use crate::time::{Date, TimeInterval, TxTime};
 use crate::units::{
     CustodyMass, MassBasis, MassUnit, ScaleClass, SourceQuantity, TareSource, VolumeState,
 };
@@ -15,7 +15,7 @@ use crate::{CoreError, CoreResult};
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::exact::Decimal;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Multi-support parcel grain (`ADR-STREAM-03`). Custody sums are exact across every support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -80,9 +80,9 @@ impl Placement {
             || self.zone_id.trim().is_empty()
             || self.lift_id.trim().is_empty()
         {
-            return Err(CoreError::Invalid(
-                "Placement cell_id, zone_id, and lift_id must not be empty".into(),
-            ));
+            return Err(
+                Refusal::new(RefCode::Ref118, "placement requires a cell, zone and lift").into(),
+            );
         }
         Ok(())
     }
@@ -105,9 +105,20 @@ pub struct RoleChangeEvent {
     pub approval_ref: String,
 }
 
+/// Preserve the original interval when an estimated parcel is weighed later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParcelEstimate {
+    pub claim_id: ClaimId,
+    #[serde(with = "custody_mass_str")]
+    pub lo: CustodyMass,
+    #[serde(with = "custody_mass_str")]
+    pub hi: CustodyMass,
+}
+
 /// Public parcel measurement state (`ADR-STREAM-07`, review P01: custody exists before measurement).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ParcelMeasurement {
     /// Measured by an explicit scale observation, known only at `observed_at` (`INV-STREAM-6`).
     Recorded {
@@ -116,6 +127,8 @@ pub enum ParcelMeasurement {
         observation_ticket_id: String,
         #[serde(with = "tx_time_str")]
         observed_at: TxTime,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prior_estimate: Option<ParcelEstimate>,
     },
     /// Estimated claim interval (never sums into `CustodyMass`, `FWASTE-REF-109`).
     Estimated {
@@ -126,7 +139,17 @@ pub enum ParcelMeasurement {
         hi: CustodyMass,
     },
     /// Unweighed parcel carrying custody without mass (e.g., customer container prior to dump).
+    #[serde(deserialize_with = "no_fields")]
     Unmeasured,
+}
+
+// Internally tagged unit variants normally discard the rest of the object. Do not silently
+// accept, for instance, a mass attached to an unmeasured parcel or a tolerance on a static scale.
+fn no_fields<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<(), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Empty {}
+    Empty::deserialize(decoder).map(|_| ())
 }
 
 /// Public custody parcel (`ADR-STREAM-02`, `-03`, `-04`, `-07`).
@@ -152,143 +175,150 @@ pub struct CustodyParcel {
 }
 
 impl CustodyParcel {
-    /// Validate structural invariants on this parcel.
+    /// Validate the entire materialized parcel. Historical reads below only consult visible evidence.
     pub fn validate(&self) -> CoreResult<()> {
-        if self.id.trim().is_empty() || self.material_id.trim().is_empty() {
-            return Err(CoreError::Invalid(
-                "CustodyParcel id and material_id must not be empty".into(),
-            ));
-        }
-        if let Some(p) = &self.cohort {
-            p.validate()?;
-        }
-        match &self.measurement {
-            ParcelMeasurement::Recorded {
-                amount,
-                observation_ticket_id,
-                observed_at,
-            } => {
-                if observation_ticket_id.trim().is_empty() {
-                    return Err(CoreError::Invalid(
-                        "Recorded parcel measurement requires observation_ticket_id".into(),
-                    ));
-                }
-                if amount.ug() < 0 {
-                    return Err(CoreError::Invalid(
-                        "Recorded custody parcel mass cannot be negative".into(),
-                    ));
-                }
-                if *observed_at < self.created_at {
-                    return Err(Refusal::new(
-                        RefCode::Ref127,
-                        format!(
-                            "parcel {} observation {} precedes collection event {} (INV-STREAM-6)",
-                            self.id,
-                            observed_at.unix_seconds(),
-                            self.created_at.unix_seconds()
-                        ),
-                    )
-                    .into());
-                }
-            }
-            ParcelMeasurement::Estimated { lo, hi, .. } => {
-                if lo.ug() < 0 || lo > hi {
-                    return Err(CoreError::Invalid(format!(
-                        "Estimated parcel interval [{}, {}] is invalid",
-                        lo.ug(),
-                        hi.ug()
-                    )));
-                }
-            }
-            ParcelMeasurement::Unmeasured => {}
+        self.validate_measurement()?;
+        if self.cohort.is_some() || !self.role_events.is_empty() {
+            self.role_history(None)?;
         }
         Ok(())
     }
 
-    /// Link a later scale observation to an unweighed parcel (`ADR-STREAM-07`, `INV-STREAM-6`).
-    ///
-    /// Refuses back-dating `observed_at` prior to `created_at` with `FWASTE-REF-127` (exit 3).
+    fn validate_measurement(&self) -> CoreResult<()> {
+        if self.id.trim().is_empty() || self.material_id.trim().is_empty() {
+            return Err(
+                Refusal::new(RefCode::Ref254, "missing parcel or material identity").into(),
+            );
+        }
+        let interval = match &self.measurement {
+            ParcelMeasurement::Recorded {
+                amount,
+                observation_ticket_id,
+                observed_at,
+                prior_estimate,
+            } => {
+                if observation_ticket_id.trim().is_empty() {
+                    return Err(Refusal::new(RefCode::Ref254, "missing observation ticket").into());
+                }
+                if amount.ug() < 0 {
+                    return Err(Refusal::new(RefCode::Ref146, "negative parcel mass").into());
+                }
+                if *observed_at < self.created_at {
+                    return Err(Refusal::new(RefCode::Ref127, "observation predates parcel").into());
+                }
+                prior_estimate.as_ref().map(|e| (e.lo, e.hi))
+            }
+            ParcelMeasurement::Estimated { lo, hi, .. } => Some((*lo, *hi)),
+            ParcelMeasurement::Unmeasured => None,
+        };
+        if interval.is_some_and(|(lo, hi)| lo.ug() < 0 || lo > hi) {
+            return Err(Refusal::new(RefCode::Ref254, "invalid estimated mass interval").into());
+        }
+        Ok(())
+    }
+
+    /// Admit one observation for this parcel. A replay is inert. A corrected measurement must
+    /// be journaled as a new revision, otherwise previously issued reads would change.
     pub fn link_later_observation(
         &mut self,
         ticket_id: impl Into<String>,
         amount: CustodyMass,
         observed_at: TxTime,
     ) -> CoreResult<()> {
+        self.validate_measurement()?;
         let ticket_id = ticket_id.into();
+        if observed_at < self.created_at {
+            return Err(Refusal::new(RefCode::Ref127, "observation predates parcel").into());
+        }
+        let prior_estimate = match &self.measurement {
+            ParcelMeasurement::Recorded {
+                amount: previous,
+                observation_ticket_id,
+                observed_at: when,
+                ..
+            } => {
+                if (previous, observation_ticket_id, when) == (&amount, &ticket_id, &observed_at) {
+                    return Ok(());
+                }
+                return Err(Refusal::new(
+                    RefCode::Ref532,
+                    format!(
+                        "parcel {} already has an observation, journal a correction",
+                        self.id
+                    ),
+                )
+                .into());
+            }
+            ParcelMeasurement::Estimated { claim_id, lo, hi } => Some(ParcelEstimate {
+                claim_id: claim_id.clone(),
+                lo: *lo,
+                hi: *hi,
+            }),
+            ParcelMeasurement::Unmeasured => None,
+        };
         if ticket_id.trim().is_empty() {
-            return Err(CoreError::Invalid(
-                "observation ticket_id must not be empty".into(),
-            ));
+            return Err(Refusal::new(RefCode::Ref254, "missing observation ticket").into());
         }
         if amount.ug() < 0 {
-            return Err(CoreError::Invalid(
-                "observed parcel mass cannot be negative".into(),
-            ));
-        }
-        if observed_at < self.created_at {
-            return Err(Refusal::new(
-                RefCode::Ref127,
-                format!(
-                    "cannot back-date observation {ticket_id} ({}) to earlier parcel event {} ({}) (review P01)",
-                    observed_at.unix_seconds(),
-                    self.id,
-                    self.created_at.unix_seconds()
-                ),
-            )
-            .into());
+            return Err(Refusal::new(RefCode::Ref146, "negative parcel mass").into());
         }
         self.measurement = ParcelMeasurement::Recorded {
             amount,
             observation_ticket_id: ticket_id,
             observed_at,
+            prior_estimate,
         };
         Ok(())
     }
 
-    /// Read exact `CustodyMass` as known at `known_at` (`ADR-STREAM-07`, `INV-STREAM-1`, `INV-STREAM-6`).
-    ///
-    /// Refuses:
-    /// - `FWASTE-REF-127` (exit 3): parcel is `Unmeasured`, or `known_at < observed_at` (future leak);
-    /// - `FWASTE-REF-109` (exit 3): parcel is `Estimated` (estimated values never enter `CustodyMass`).
-    pub fn custody_mass_as_known_at(&self, known_at: TxTime) -> CoreResult<CustodyMass> {
-        self.validate()?;
-        match &self.measurement {
-            ParcelMeasurement::Unmeasured => Err(Refusal::new(
-                RefCode::Ref127,
-                format!(
-                    "mass asserted for Unmeasured parcel {} (review P01: link a later observation)",
-                    self.id
-                ),
-            )
-            .into()),
-            ParcelMeasurement::Estimated { claim_id, .. } => Err(Refusal::new(
-                RefCode::Ref109,
-                format!(
-                    "estimated parcel {} (claim {}) cannot be read as exact CustodyMass (INV-STREAM-1)",
-                    self.id, claim_id
-                ),
-            )
-            .into()),
-            ParcelMeasurement::Recorded {
-                amount,
-                observation_ticket_id,
-                observed_at,
-            } => {
-                if known_at < *observed_at {
-                    return Err(Refusal::new(
-                        RefCode::Ref127,
-                        format!(
-                            "observation {observation_ticket_id} on parcel {} was not known at {} \
-                             (observed at {}; INV-STREAM-6)",
-                            self.id,
-                            known_at.unix_seconds(),
-                            observed_at.unix_seconds()
-                        ),
-                    )
-                    .into());
+    /// The information available at the cut, without leaking a later ticket ID, weight or timestamp.
+    /// The parcel itself is absent before its creation.
+    pub fn measurement_as_known_at(
+        &self,
+        known_at: TxTime,
+    ) -> CoreResult<Option<ParcelMeasurement>> {
+        if known_at < self.created_at {
+            return Ok(None);
+        }
+        if let ParcelMeasurement::Recorded {
+            observed_at,
+            prior_estimate,
+            ..
+        } = &self.measurement
+            && known_at < *observed_at
+        {
+            return Ok(Some(match prior_estimate {
+                Some(e) if e.lo.ug() >= 0 && e.lo <= e.hi => ParcelMeasurement::Estimated {
+                    claim_id: e.claim_id.clone(),
+                    lo: e.lo,
+                    hi: e.hi,
+                },
+                Some(_) => {
+                    return Err(
+                        Refusal::new(RefCode::Ref254, "invalid estimated mass interval").into(),
+                    );
                 }
-                Ok(*amount)
-            }
+                None => ParcelMeasurement::Unmeasured,
+            }));
+        }
+        self.validate_measurement()?;
+        Ok(Some(self.measurement.clone()))
+    }
+
+    /// Exact custody mass is available only after a scale observation (INV-STREAM-1, INV-STREAM-6).
+    pub fn custody_mass_as_known_at(&self, known_at: TxTime) -> CoreResult<CustodyMass> {
+        match self.measurement_as_known_at(known_at)? {
+            Some(ParcelMeasurement::Recorded { amount, .. }) => Ok(amount),
+            Some(ParcelMeasurement::Estimated { claim_id, .. }) => Err(Refusal::new(
+                RefCode::Ref109,
+                format!("estimated claim {claim_id} cannot supply exact custody mass"),
+            )
+            .into()),
+            None | Some(ParcelMeasurement::Unmeasured) => Err(Refusal::new(
+                RefCode::Ref127,
+                "no observed parcel mass at the requested cut",
+            )
+            .into()),
         }
     }
 
@@ -297,6 +327,13 @@ impl CustodyParcel {
         match &self.cohort {
             Some(p) => {
                 p.validate()?;
+                if p.known_from < self.created_at {
+                    return Err(Refusal::new(
+                        RefCode::Ref118,
+                        "placement predates parcel knowledge",
+                    )
+                    .into());
+                }
                 Ok(p)
             }
             None => Err(Refusal::new(
@@ -310,7 +347,42 @@ impl CustodyParcel {
         }
     }
 
-    /// Record an append-only placement role reclassification (e.g., `Waste -> Adc`, review P10).
+    /// Interpret each approval against the information available at its own recording time.
+    /// An approval received late can fill an earlier interval without displacing later effective roles.
+    fn role_history(&self, cut: Option<TxTime>) -> CoreResult<BTreeMap<Date, PlacementRole>> {
+        let base = self.require_cell_placement()?;
+        if cut.is_some_and(|at| at < base.known_from) {
+            return Err(Refusal::new(RefCode::Ref118, "no placement known at this cut").into());
+        }
+        let mut roles = BTreeMap::from([(base.placed_on, base.role)]);
+        let mut last = base.known_from;
+        for ev in &self.role_events {
+            if cut.is_some_and(|at| at < ev.known_from) {
+                continue;
+            }
+            if ev.known_from < last
+                || ev.parcel_id != self.id
+                || ev.approval_ref.trim().is_empty()
+                || roles
+                    .range(..=ev.effective_on)
+                    .next_back()
+                    .map(|(_, role)| *role)
+                    != Some(ev.from_role)
+            {
+                return Err(Refusal::new(
+                    RefCode::Ref254,
+                    format!("inconsistent placement approval on parcel {}", self.id),
+                )
+                .into());
+            }
+            roles.insert(ev.effective_on, ev.to_role);
+            last = ev.known_from;
+        }
+        Ok(roles)
+    }
+
+    /// Record an approved change without changing the material, source, commercial treatment
+    /// or original placement. At equal effective and knowledge dates, later journal position wins.
     pub fn reclassify_role(
         &mut self,
         to_role: PlacementRole,
@@ -319,25 +391,41 @@ impl CustodyParcel {
         approval_ref: impl Into<String>,
     ) -> CoreResult<()> {
         let approval_ref = approval_ref.into();
-        if approval_ref.trim().is_empty() {
-            return Err(CoreError::Invalid(
-                "role reclassification requires non-empty approval_ref".into(),
-            ));
+        let roles = self.role_history(None)?;
+        if self.role_events.iter().any(|ev| {
+            ev.approval_ref == approval_ref
+                && ev.effective_on == effective_on
+                && ev.known_from == known_from
+                && ev.to_role == to_role
+        }) {
+            return Ok(());
         }
-        let current = self.require_cell_placement()?.role;
         if known_from < self.created_at {
-            return Err(Refusal::new(
-                RefCode::Ref127,
-                format!(
-                    "role change on parcel {} cannot be back-dated before creation",
-                    self.id
-                ),
-            )
-            .into());
+            return Err(Refusal::new(RefCode::Ref127, "role change predates parcel").into());
         }
+        if known_from < self.require_cell_placement()?.known_from {
+            return Err(
+                Refusal::new(RefCode::Ref118, "role change predates placement knowledge").into(),
+            );
+        }
+        if approval_ref.trim().is_empty()
+            || self
+                .role_events
+                .last()
+                .is_some_and(|e| known_from < e.known_from)
+        {
+            return Err(
+                Refusal::new(RefCode::Ref254, "missing or backdated placement approval").into(),
+            );
+        }
+        let from_role = *roles
+            .range(..=effective_on)
+            .next_back()
+            .ok_or_else(|| Refusal::new(RefCode::Ref118, "role change predates placement"))?
+            .1;
         self.role_events.push(RoleChangeEvent {
             parcel_id: self.id.clone(),
-            from_role: current,
+            from_role,
             to_role,
             effective_on,
             known_from,
@@ -346,31 +434,37 @@ impl CustodyParcel {
         Ok(())
     }
 
-    /// Effective placement role as known at `(valid_on, known_at)` (`ADR-STREAM-04`, review P10).
+    /// Effective placement role as known at `(valid_on, known_at)` (ADR-STREAM-04).
     pub fn placement_role_as_of(
         &self,
         valid_on: Date,
         known_at: TxTime,
     ) -> CoreResult<PlacementRole> {
-        let base = self.require_cell_placement()?;
-        let mut role = base.role;
-        for ev in &self.role_events {
-            if ev.known_from <= known_at && valid_on >= ev.effective_on {
-                role = ev.to_role;
-            }
-        }
-        Ok(role)
+        self.role_history(Some(known_at))?
+            .range(..=valid_on)
+            .next_back()
+            .map(|(_, role)| *role)
+            .ok_or_else(|| {
+                Refusal::new(RefCode::Ref118, "no placement on the requested date").into()
+            })
     }
 }
 
 /// Wire-serializable scale class mirror for custody movements (`ADR-CORE-02`, `OPEN-STREAM-2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TicketScaleClass {
+    #[serde(deserialize_with = "no_fields")]
     CertifiedStatic,
-    InMotion { tol_ppm: u32, state_cleared: bool },
+    InMotion {
+        tol_ppm: u32,
+        state_cleared: bool,
+    },
+    #[serde(deserialize_with = "no_fields")]
     Estimated,
+    #[serde(deserialize_with = "no_fields")]
     VolumeDerived,
+    #[serde(deserialize_with = "no_fields")]
     Unscaled,
 }
 
@@ -417,7 +511,7 @@ impl TicketTareSource {
 
 /// Basis of a [`CustodyMovement`] (`ADR-STREAM-01`, `INV-STREAM-1`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MovementBasis {
     Scaled {
         ticket_id: String,
@@ -526,16 +620,16 @@ impl CustodyMovement {
             || self.to_node.trim().is_empty()
             || self.parcel_id.trim().is_empty()
         {
-            return Err(CoreError::Invalid(
-                "CustodyMovement ids and endpoints must not be empty".into(),
-            ));
+            return Err(
+                Refusal::new(RefCode::Ref254, "movement requires IDs and endpoints").into(),
+            );
         }
         match &self.basis {
             MovementBasis::Scaled {
                 ticket_id,
                 scale,
                 lane_id,
-                ..
+                tare,
             } => {
                 if ticket_id.trim().is_empty() || lane_id.trim().is_empty() {
                     return Err(Refusal::new(
@@ -547,24 +641,27 @@ impl CustodyMovement {
                     )
                     .into());
                 }
-                if !scale.is_conservation_grade() {
+                if !scale.is_conservation_grade() || *tare == TicketTareSource::Estimated {
                     return Err(Refusal::new(
                         RefCode::Ref109,
                         format!(
-                            "movement {} scale {:?} is not conservation-grade (OPEN-STREAM-2 / INV-STREAM-1); \
-                             keep as Estimated movement",
-                            self.id, scale
+                            "movement {} requires a conservation-grade scale and measured or stored tare, got {:?} and {:?}",
+                            self.id, scale, tare
                         ),
                     )
                     .into());
                 }
                 match self.exact {
                     Some(m) if m.ug() >= 0 => Ok(()),
-                    Some(m) => Err(CoreError::Invalid(format!(
-                        "scaled movement {} has negative exact mass {} ug",
-                        self.id,
-                        m.ug()
-                    ))),
+                    Some(m) => Err(Refusal::new(
+                        RefCode::Ref146,
+                        format!(
+                            "scaled movement {} has negative exact mass {} ug",
+                            self.id,
+                            m.ug()
+                        ),
+                    )
+                    .into()),
                     None => Err(Refusal::new(
                         RefCode::Ref109,
                         format!(
@@ -596,7 +693,7 @@ impl CustodyMovement {
 /// any `Estimated` movement refuses with `FWASTE-REF-109` (exit 3) instead of entering `CustodyMass`.
 pub fn sum_scaled_custody_mass(movements: &[CustodyMovement]) -> CoreResult<CustodyMass> {
     let mut total = CustodyMass::ZERO;
-    for mov in movements {
+    for mov in distinct(movements.iter().collect(), movement_id)? {
         mov.validate()?;
         match (&mov.basis, mov.exact) {
             (MovementBasis::Scaled { .. }, Some(m)) => {
@@ -617,35 +714,92 @@ pub fn sum_scaled_custody_mass(movements: &[CustodyMovement]) -> CoreResult<Cust
     Ok(total)
 }
 
-/// Compute net external system custody mass across `movements`, excluding `internal_transfer` moves
-/// (`INV-STREAM-7`: reclassifying an internal transfer leaves whole-system balance unchanged).
+fn movement_id<'a>(movement: &&'a CustodyMovement) -> &'a str {
+    &movement.id
+}
+
+/// Exact boundary flows for the selected observations. Internal movements cancel by their
+/// endpoints, so they can be counted even when their individual masses have not been measured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalCustody {
+    pub incoming: u64,
+    pub outgoing: u64,
+    pub internal: u64,
+    #[serde(with = "i128_str")]
+    pub incoming_ug: i128,
+    #[serde(with = "i128_str")]
+    pub outgoing_ug: i128,
+    #[serde(with = "i128_str")]
+    pub net_ug: i128,
+}
+
+fn boundary(
+    movements: Vec<&CustodyMovement>,
+    system_nodes: &[&str],
+) -> CoreResult<ExternalCustody> {
+    let nodes: BTreeSet<_> = system_nodes.iter().copied().collect();
+    if nodes.is_empty() || nodes.iter().any(|n| n.trim().is_empty()) {
+        return Err(Refusal::new(RefCode::Ref254, "missing control-volume nodes").into());
+    }
+    let mut report = ExternalCustody::default();
+    for mov in distinct(movements, movement_id)? {
+        mov.validate()?;
+        let from_in = nodes.contains(mov.from_node.as_str());
+        let to_in = nodes.contains(mov.to_node.as_str());
+        if from_in == to_in {
+            report.internal += u64::from(from_in);
+            continue;
+        }
+        let mass = mov.exact.ok_or_else(|| {
+            Refusal::new(
+                RefCode::Ref109,
+                format!(
+                    "estimated movement {} crosses the boundary without an exact mass",
+                    mov.id
+                ),
+            )
+        })?;
+        let total = if to_in {
+            report.incoming += 1;
+            &mut report.incoming_ug
+        } else {
+            report.outgoing += 1;
+            &mut report.outgoing_ug
+        };
+        *total = total
+            .checked_add(mass.ug())
+            .ok_or(crate::ArithError::Overflow)?;
+    }
+    // Both gross totals are nonnegative and representable, so their difference fits as well.
+    report.net_ug = report.incoming_ug - report.outgoing_ug;
+    Ok(report)
+}
+
+/// Compute net external custody for an already selected set of movements (INV-STREAM-7).
 pub fn net_external_system_custody_ug(
     movements: &[CustodyMovement],
     system_nodes: &[&str],
 ) -> CoreResult<i128> {
-    let mut net_ug: i128 = 0;
-    for mov in movements {
-        mov.validate()?;
-        let Some(m) = mov.exact else {
-            continue;
-        };
-        let from_in = system_nodes.contains(&mov.from_node.as_str());
-        let to_in = system_nodes.contains(&mov.to_node.as_str());
-        // Both endpoints inside the system boundary cancel out automatically whether flagged
-        // `internal_transfer` or not (`INV-STREAM-7`).
-        if !from_in && to_in {
-            net_ug = net_ug
-                .checked_add(m.ug())
-                .ok_or(crate::ratio::ArithError::Overflow)?;
-        } else if from_in && !to_in {
-            net_ug = net_ug
-                .checked_sub(m.ug())
-                .ok_or(crate::ratio::ArithError::Overflow)?;
-        }
-    }
-    Ok(net_ug)
+    Ok(boundary(movements.iter().collect(), system_nodes)?.net_ug)
 }
 
+/// Select the half-open service interval and inclusive transaction cut before checking retries.
+/// No visible movement touching these nodes gives `None`. Internal transfers alone give a
+/// measured net contribution of zero. This account cannot establish completeness of the journal.
+pub fn external_custody_at(
+    movements: &[CustodyMovement],
+    system_nodes: &[&str],
+    window: TimeInterval,
+    known_at: TxTime,
+) -> CoreResult<Option<ExternalCustody>> {
+    let selected = movements
+        .iter()
+        .filter(|m| m.known_from <= known_at && window.contains(m.at))
+        .collect();
+    let report = boundary(selected, system_nodes)?;
+    Ok((report.incoming != 0 || report.outgoing != 0 || report.internal != 0).then_some(report))
+}
 /// Scale-house ticket (`ADR-STREAM-01`, `G-TICKET-1`, `ADR-STREAM-06`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -685,10 +839,11 @@ impl ScaleTicket {
             || self.vehicle_id.trim().is_empty()
             || self.material_id.trim().is_empty()
         {
-            return Err(CoreError::Invalid(
-                "ScaleTicket id, account_token, vehicle_id, and material_id must not be empty"
-                    .into(),
-            ));
+            return Err(Refusal::new(
+                RefCode::Ref254,
+                "incomplete ticket identity, account, vehicle or material",
+            )
+            .into());
         }
         // G-TICKET-1: missing scale class, tare source, or lane is quarantined (FWASTE-REF-254).
         if self.lane_id.trim().is_empty()
@@ -852,9 +1007,11 @@ pub fn verify_scaled_balance(
 // GATE-STREAM-01: 10^6 seeded lb/kg tickets through Load -> LiftDay -> CohortYear (0 ug residual)
 // ============================================================================
 
-/// Lightweight ticket record for streaming large-scale `GATE-STREAM-01` rollups.
+/// An individual source observation for the mixed-unit `GATE-STREAM-01` rollup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SeededTicket {
+    /// Stable before delivery. The generator encodes (seed, original sequence), never the mass or arrival order.
+    pub occurrence: u128,
     /// Zero-based Gregorian day of the declared year. January 1 has index 0.
     pub day_index: u32,
     pub year: i32,
@@ -875,6 +1032,7 @@ pub struct SupportMass<K> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MultiSupportRollupReport {
+    /// Distinct loads. Source unit counts cover explicit pound and kilogram literals only.
     pub total_tickets: u64,
     pub lb_tickets: u64,
     pub kg_tickets: u64,
@@ -897,52 +1055,150 @@ pub struct MultiSupportRollupReport {
 
 /// Roll up an arbitrary iterator of `lb` and `kg` tickets through `Load -> LiftDay -> CohortYear`
 /// in exact integer micrograms (`CustodyMass`, `ADR-STREAM-03`, `GATE-STREAM-01`).
+/// Retransmissions of a load have no effect. A changed observation needs a separate correction.
 pub fn rollup_loads_to_lift_day_and_cohort_year<I>(
     tickets: I,
 ) -> CoreResult<MultiSupportRollupReport>
 where
     I: IntoIterator<Item = SeededTicket>,
 {
+    rollup_unique(
+        tickets.into_iter().collect(),
+        |t| t.occurrence,
+        |t| {
+            let year = t.year;
+            let index = t.day_index;
+            let date = Date::new(year, 1, 1)
+                .ok()
+                .and_then(|start| {
+                    Date::from_days_since_epoch(start.days_since_epoch() + i64::from(index))
+                })
+                .filter(|d| d.year() == year)
+                .ok_or_else(|| {
+                    Refusal::new(
+                        RefCode::Ref254,
+                        format!("unmapped ticket day index {index} in year {year}"),
+                    )
+                })?;
+            let mass = SourceQuantity::new(t.literal, t.unit).custody()?;
+            Ok((date, mass, Some(t.unit)))
+        },
+    )
+}
+
+/// Reconcile a site's scale-house receipts as known at the cut. The ticket ID identifies a load
+/// within this site. Pass the effective tickets after resolving corrections. A future observation
+/// cannot affect an earlier report, even by introducing a conflict. No visible tickets gives `None`.
+/// A receipt date groups receipts only. Cell placement still requires a separate [`Placement`].
+pub fn rollup_scale_tickets_at(
+    tickets: &[ScaleTicket],
+    site: &SiteId,
+    known_at: TxTime,
+) -> CoreResult<Option<MultiSupportRollupReport>> {
+    let visible: Vec<_> = tickets
+        .iter()
+        .filter(|t| &t.site_id == site && t.known_from <= known_at)
+        .collect();
+    if visible.is_empty() {
+        return Ok(None);
+    }
+    rollup_unique(
+        visible,
+        |&t| t.id.as_str(),
+        |&t| {
+            t.validate()?;
+            if t.basis != MassBasis::AsReceived {
+                return Err(Refusal::new(
+                    RefCode::Ref103,
+                    format!(
+                        "ticket {} requires as-received mass, got {}",
+                        t.id,
+                        t.basis.as_str()
+                    ),
+                )
+                .into());
+            }
+            if !t
+                .scale_class
+                .is_some_and(TicketScaleClass::is_conservation_grade)
+                || t.tare_source == Some(TicketTareSource::Estimated)
+            {
+                return Err(Refusal::new(
+                    RefCode::Ref109,
+                    format!(
+                        "ticket {} lacks a conservation-grade scale or has estimated tare",
+                        t.id
+                    ),
+                )
+                .into());
+            }
+            Ok((t.at, t.net, None))
+        },
+    )
+    .map(Some)
+}
+
+/// Compare the entire source payload before any conversion. Each payload's equality includes
+/// its occurrence ID. After identical retries collapse, adjacent equal IDs imply a conflict.
+fn distinct<T: Eq, K: Ord + std::fmt::Display>(
+    mut items: Vec<T>,
+    occurrence: impl Fn(&T) -> K,
+) -> CoreResult<Vec<T>> {
+    items.sort_unstable_by_key(&occurrence);
+    items.dedup();
+    if let Some(pair) = items
+        .windows(2)
+        .find(|p| occurrence(&p[0]) == occurrence(&p[1]))
+    {
+        return Err(Refusal::new(
+            RefCode::Ref532,
+            format!(
+                "conflicting payloads for occurrence {}",
+                occurrence(&pair[0])
+            ),
+        )
+        .into());
+    }
+    Ok(items)
+}
+
+fn rollup_unique<T: Eq, K: Ord + std::fmt::Display>(
+    tickets: Vec<T>,
+    occurrence: impl Fn(&T) -> K,
+    measure: impl Fn(&T) -> CoreResult<(Date, CustodyMass, Option<MassUnit>)>,
+) -> CoreResult<MultiSupportRollupReport> {
+    let tickets = distinct(tickets, &occurrence)?;
     let mut total_tickets: u64 = 0;
     let mut lb_tickets: u64 = 0;
     let mut kg_tickets: u64 = 0;
     let mut load_total = CustodyMass::ZERO;
-    // Keyed by (year, day_index) so LiftDay rolls up cleanly into CohortYear.
-    let mut lift_days: BTreeMap<(i32, u32), CustodyMass> = BTreeMap::new();
-
-    for t in tickets {
-        let sq = SourceQuantity::new(t.literal, t.unit);
-        let mass = sq.custody()?;
+    let mut lift_days: BTreeMap<Date, CustodyMass> = BTreeMap::new();
+    for first in &tickets {
+        let (date, mass, unit) = measure(first)?;
+        if mass.ug() < 0 {
+            return Err(Refusal::new(
+                RefCode::Ref146,
+                format!("negative ticket mass for occurrence {}", occurrence(first)),
+            )
+            .into());
+        }
         load_total = load_total.checked_add(mass)?;
-        let day_entry = lift_days
-            .entry((t.year, t.day_index))
-            .or_insert(CustodyMass::ZERO);
+        let day_entry = lift_days.entry(date).or_insert(CustodyMass::ZERO);
         *day_entry = day_entry.checked_add(mass)?;
 
         total_tickets += 1;
-        match t.unit {
-            MassUnit::Lb => lb_tickets += 1,
-            MassUnit::Kg => kg_tickets += 1,
-            MassUnit::St | MassUnit::T => {}
+        match unit {
+            Some(MassUnit::Lb) => lb_tickets += 1,
+            Some(MassUnit::Kg) => kg_tickets += 1,
+            Some(MassUnit::St | MassUnit::T) | None => {}
         }
     }
 
     let mut lift_day_total = CustodyMass::ZERO;
     let mut cohort_years: BTreeMap<i32, CustodyMass> = BTreeMap::new();
     let mut days = Vec::with_capacity(lift_days.len());
-    for (&(year, index), &day_mass) in &lift_days {
-        let date = Date::new(year, 1, 1)
-            .ok()
-            .and_then(|start| {
-                Date::from_days_since_epoch(start.days_since_epoch() + i64::from(index))
-            })
-            .filter(|d| d.year() == year)
-            .ok_or_else(|| {
-                Refusal::new(
-                    RefCode::Ref254,
-                    format!("unmapped ticket day index {index} in year {year}"),
-                )
-            })?;
+    for (&date, &day_mass) in &lift_days {
+        let year = date.year();
         days.push(SupportMass {
             support: date,
             mass_ug: day_mass.ug(),
@@ -1012,6 +1268,7 @@ pub fn seeded_gate_stream_01_tickets(seed: u64, count: u64) -> impl Iterator<Ite
         seed
     };
     (0..count).map(move |i| {
+        let occurrence = (u128::from(seed) << 64) | u128::from(i);
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;
@@ -1022,6 +1279,7 @@ pub fn seeded_gate_stream_01_tickets(seed: u64, count: u64) -> impl Iterator<Ite
             // 1,000.0 lb .. 48,000.9 lb in 0.1 lb admitted quanta
             let tenths = 10_000 + ((state >> 20) % 470_010) as i128;
             SeededTicket {
+                occurrence,
                 day_index,
                 year,
                 literal: Decimal::new(tenths, 1).expect("scale 1"),
@@ -1031,6 +1289,7 @@ pub fn seeded_gate_stream_01_tickets(seed: u64, count: u64) -> impl Iterator<Ite
             // 500 kg .. 22,000 kg in 1 kg admitted quanta
             let kgs = 500 + ((state >> 20) % 21_501) as i128;
             SeededTicket {
+                occurrence,
                 day_index,
                 year,
                 literal: Decimal::new(kgs, 0).expect("scale 0"),
@@ -1044,6 +1303,17 @@ pub fn seeded_gate_stream_01_tickets(seed: u64, count: u64) -> impl Iterator<Ite
 mod rollup_tests {
     use super::rollup_loads_to_lift_day_and_cohort_year as rollup;
     use super::*;
+
+    #[test]
+    fn retransmission_does_not_double_the_load_or_change_a_support() {
+        let mut tickets = seeded_gate_stream_01_tickets(60, 2);
+        let first = tickets.next().unwrap();
+        let second = tickets.next().unwrap();
+        let once = rollup([first, second]).unwrap();
+        let retried = rollup([second, first, second]).unwrap();
+        assert_eq!(retried.total_tickets, 2);
+        assert_eq!(retried, once);
+    }
 
     #[test]
     fn million_mixed_tickets_reconcile_at_every_support() {
@@ -1098,8 +1368,9 @@ mod rollup_tests {
         assert!(days.is_empty() && years.is_empty());
     }
 
-    fn kg(year: i32, day_index: u32, n: i128) -> SeededTicket {
+    fn kg(occurrence: u128, year: i32, day_index: u32, n: i128) -> SeededTicket {
         SeededTicket {
+            occurrence,
             year,
             day_index,
             literal: Decimal::new(n, 0).unwrap(),
@@ -1109,7 +1380,7 @@ mod rollup_tests {
 
     #[test]
     fn digest_commits_to_each_day_even_when_totals_and_counts_are_equal() {
-        let mut rows = [kg(2024, 59, 1), kg(2024, 365, 3), kg(2025, 0, 2)];
+        let mut rows = [kg(1, 2024, 59, 1), kg(2, 2024, 365, 3), kg(3, 2025, 0, 2)];
         let report = rollup(rows).unwrap();
         assert_eq!(report.lift_days[0].support, Date::new(2024, 2, 29).unwrap());
         assert_eq!(
@@ -1119,7 +1390,7 @@ mod rollup_tests {
         assert_eq!(report.lift_days[2].support, Date::new(2025, 1, 1).unwrap());
         rows.reverse();
         assert_eq!(report, rollup(rows).unwrap());
-        let moved = rollup([kg(2024, 59, 2), kg(2024, 365, 2), kg(2025, 0, 2)]).unwrap();
+        let moved = rollup([kg(1, 2024, 59, 2), kg(2, 2024, 365, 2), kg(3, 2025, 0, 2)]).unwrap();
         assert_eq!(report.cohort_years, moved.cohort_years);
         assert_ne!(report.lift_days, moved.lift_days);
         assert_ne!(report.report_digest, moved.report_digest);
@@ -1128,14 +1399,14 @@ mod rollup_tests {
     #[test]
     fn unknown_day_or_overflow_cannot_produce_a_report() {
         for ticket in [
-            kg(2025, 365, 1),
-            kg(2024, 366, 1),
-            kg(0, 0, 1),
-            kg(9999, u32::MAX, 1),
+            kg(1, 2025, 365, 1),
+            kg(2, 2024, 366, 1),
+            kg(3, 0, 0, 1),
+            kg(4, 9999, u32::MAX, 1),
         ] {
             let error = rollup([ticket]).unwrap_err();
             assert_eq!(error.refusal().unwrap().code, RefCode::Ref254);
         }
-        assert!(rollup([kg(2025, 0, i128::MAX)]).is_err());
+        assert!(rollup([kg(1, 2025, 0, i128::MAX)]).is_err());
     }
 }

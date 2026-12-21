@@ -146,6 +146,10 @@ gaps and how to build and verify the current edition.
 >   without a density (REF-170). The bundle replays byte for byte. A node implementation recomputes the card
 >   independently (`bash tests/e2e/bd-027/run.sh`). The script checks the nine-step transcript, including a
 >   typed next action for each of four refusals. The M1 airspace modules replace the fixture.
+> - **BD-060** now [reconciles scale tickets](docs/ticket-custody.md) by site, day and year in
+>   `fwaste-core::stream`. Each load counts once. The same ticket ID with a different payload stops
+>   the report. `bash tests/e2e/gate-stream-01/bd-060.sh` exercises a million seeded tickets and
+>   compares every day and year with an independent integer calculation. M1 qualification remains open.
 > - **BD-016** (forecast registry) is in progress. Forecasts are registered as ledger effects before they
 >   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later
