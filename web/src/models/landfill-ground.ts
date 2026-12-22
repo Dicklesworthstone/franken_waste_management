@@ -17,6 +17,10 @@ import { cutMaterial, WASTE_GLSL } from "./waste";
 /** Rise between benches, and how wide a bench is. */
 const RISE = 9;
 const BENCH = 5;
+/** Against the slope behind it a bench has a grassed swale, this far in from its lip. A track runs along the rest. */
+const SWALE = { at: 3.8, half: 1.2, deep: 0.5 };
+/** Rock channels take the swales' water down the side to the ditch: how far apart, where the first is, half their floor, and to their edge. */
+const CHUTE = { every: 74, at: 28, floor: 0.9, edge: 2.1, deep: 0.6 };
 const CROWN = 0.045;
 /** The floor of the pit drains outward at this grade. Decks start out parallel to it and end parallel to the crown. */
 const DECK = 0.02;
@@ -49,6 +53,10 @@ export interface Shape {
   slope: number;
   /** From the toe to the edge of the crown. */
   run: number;
+  /** Metres in from the toe, as if the haul road took up none of them. */
+  terrace(x: number, z: number): number;
+  /** In those metres: from one bench to the next, from a bench's foot to its lip, and how many there are. */
+  benches: { every: number; lip: number; count: number };
   /** The volume inside the design, which matches the site's. */
   volume: number;
   /** The block: metres across, metres deep. */
@@ -113,11 +121,22 @@ export function shapeOf(site: Site): Shape {
   let run = 0;
   let zTop = 0;
   const runTo = (h: number) => slope * h + BENCH * Math.floor(Math.max(0, h - 1e-6) / RISE);
-  const profile = (d: number) => {
+  const stepped = (d: number) => {
     if (d >= run) return crest + CROWN * (d - run);
     const period = slope * RISE + BENCH;
     const n = Math.floor(d / period);
     return Math.min(crest, n * RISE + Math.min(RISE, (d - n * period) / slope));
+  };
+  const swale = (d: number) => {
+    const u = Math.abs((d % (slope * RISE + BENCH)) - slope * RISE - SWALE.at) / SWALE.half;
+    return d < run && u < 1 ? SWALE.deep * (1 - u * u) ** 2 : 0;
+  };
+  /** How deep the rock channels down the front are cut. */
+  const chute = (x: number, z: number, d: number) => {
+    if (d >= run || x + half < Math.abs(z) || Math.abs(z) > half - corner) return 0;
+    const off = Math.abs(z - CHUTE.at - CHUTE.every * Math.round((z - CHUTE.at) / CHUTE.every));
+    // At the toe it runs out onto a nearly level apron, and from there into the ditch.
+    return Math.min(CHUTE.deep, 0.32 * d) * clamp01((CHUTE.edge - off) / (CHUTE.edge - CHUTE.floor)) * (1 - smoothstep(run - 6, run, d));
   };
   /*
    * The haul road leaves the crown near the front and winds down round the landfill at one steady grade. Each side has
@@ -181,11 +200,11 @@ export function shapeOf(site: Site): Shape {
   const finished = (x: number, z: number, d: number) => {
     if (d <= 0) return ground(x, z, -d);
     const [h, w] = road(x, z, d);
-    if (w > 0.01) {
-      const at = edge(h);
-      if (d > at) return stretch * (d < at + w ? h : profile(d - w));
-    }
-    return stretch * profile(d);
+    const at = edge(h);
+    if (w > 0.01 && d > at && d < at + w) return stretch * h;
+    const t = w > 0.01 && d > at ? d - w : d;
+    // Where a swale meets a channel the deeper of the two is what there is.
+    return stretch * stepped(t) - Math.max(swale(t), chute(x, z, t));
   };
   const bottom = (x: number, z: number, d: number) => {
     if (d <= 0) return ground(x, z, -d);
@@ -360,6 +379,12 @@ export function shapeOf(site: Site): Shape {
     crest: crest * stretch,
     slope: slope / stretch,
     run,
+    terrace(x, z) {
+      const d = inward(x, z);
+      const [h, w] = road(x, z, d);
+      return w > 0.01 && d > edge(h) ? Math.max(edge(h), d - w) : d;
+    },
+    benches: { every: slope * RISE + BENCH, lip: slope * RISE, count: Math.floor(Math.max(0, crest - 1e-6) / RISE) },
     volume,
     across,
     deep,
@@ -448,7 +473,15 @@ export function onSurface<M extends THREE.Material>(m: M, u: Levels, more?: { ve
 
 /** Gradient noise, each octave turned so that no grid shows, and fading out before its grain is finer than a pixel. */
 export const GROUND_GLSL = `
-vec2 gHash(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453) * 2.0 - 1.0; }
+vec2 gHash(vec2 p) {
+  // Jarzynski and Olano's pcg2d (JCGT 2020). In whole numbers, since phones round a sine differently from one another.
+  uvec2 v = uvec2(ivec2(p)) * 1664525u + 1013904223u;
+  v.x += v.y * 1664525u; v.y += v.x * 1664525u;
+  v ^= v >> 16u;
+  v.x += v.y * 1664525u; v.y += v.x * 1664525u;
+  v ^= v >> 16u;
+  return vec2(v) * (2.0 / 4294967295.0) - 1.0;
+}
 float gNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
@@ -461,8 +494,41 @@ float gGrain(vec2 p, float often) {
   if (fine > 1.0) return 0.5;
   return mix(gNoise(gTurn * p * often) * 0.62 + gNoise(p * often * 2.1 + 9.0) * 0.38, 0.5, smoothstep(0.35, 1.0, fine));
 }
-float gSoft(vec2 p) { return gNoise(p) * 0.5 + gNoise(gTurn * p * 2.3 + 5.0) * 0.3 + gNoise(gTurn * gTurn * p * 5.1 + 17.0) * 0.2; }
+float gSoft(vec2 p) {
+  // Turned off the axes and bent, or its widest octave shows as a chessboard.
+  p = mat2(0.88, 0.47, -0.47, 0.88) * p;
+  p += vec2(0.8, -0.6) * (gNoise(p * 0.61 + 41.0) - 0.5);
+  return gNoise(p) * 0.44 + gNoise(gTurn * p * 2.3 + 5.0) * 0.33 + gNoise(gTurn * gTurn * p * 5.1 + 17.0) * 0.23;
+}
+/** Tumbled rock, one stone to a cell or so: how far inside its stone a spot is, and that stone's own two numbers. */
+vec3 gStones(vec2 p) {
+  vec2 i = floor(p), f = fract(p), who = vec2(0.0);
+  float a = 8.0, b = 8.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 o = vec2(x, y), h = gHash(i + o) * 0.5 + 0.5;
+    vec2 r = o + 0.1 + 0.8 * h - f;
+    float d = dot(r, r);
+    if (d < a) { b = a; a = d; who = h; } else if (d < b) b = d;
+  }
+  return vec3(sqrt(b) - sqrt(a), who);
+}
 float gBand(float v, float at, float half_) { return smoothstep(half_ + 0.35, half_ - 0.35, abs(v - at)); }`;
+
+/**
+ * A road of crushed stone. `gWay(at, c, lane, stone, soil, small, mid)`: `c` is metres from its middle and `lane` how far
+ * out the middle of each lane is, 0 where there is one. Wheels press the stone in and carry soil onto it; loose stone
+ * gathers between them and at the edges, and water stands in the low spots.
+ */
+const WAY_GLSL = `
+vec3 gWay(vec2 at, float c, float lane, vec3 stone, vec3 soil, float small, float mid) {
+  float off = abs(abs(c + 0.5 * (gSoft(at * 0.05 + 71.0) - 0.5)) - lane);
+  float wheel = smoothstep(0.55, 0.15, abs(off - 0.98) + 0.22 * (small - 0.5));
+  float patchy = gSoft(at * 0.11 + 37.0);
+  vec3 loose = stone * vec3(0.92, 0.89, 0.83) * (0.72 + 0.56 * small);
+  vec3 packed = mix(stone * 0.80, soil * 1.25, 0.25 + 0.55 * smoothstep(0.35, 0.65, patchy)) * (0.86 + 0.28 * small);
+  vec3 way = mix(mix(loose, packed, 0.35 + 0.4 * smoothstep(0.4, 0.6, mid)), packed, wheel);
+  return way * (1.0 - 0.20 * smoothstep(0.42, 0.72, patchy) - 0.16 * wheel * smoothstep(0.35, 0.6, gSoft(at * 0.19 + 3.0)));
+}`;
 
 function surfaceMaterial(shape: Shape, uniforms: Record<string, THREE.IUniform>) {
   const m = new THREE.MeshStandardMaterial({ roughness: 1 });
@@ -472,39 +538,52 @@ function surfaceMaterial(shape: Shape, uniforms: Record<string, THREE.IUniform>)
 vec2 at = vAt.xz;
 float lid = uLevel * (1.0 + uLean * max(0.0, vIn)) + vLevel.y + vLevel.z * uWork;
 float shown = min(vLevel.x, lid);
-bool outside = vIn <= 0.0;
+bool outside = vIn <= 0.12;
 bool lined = !outside && vLevel.w > shown - 0.02;
 bool finished = !outside && !lined && vLevel.x <= lid + 0.04;
 float big = gSoft(at * 0.021), mid = gSoft(at * 0.13 + 3.0), small = gGrain(at, 0.9), fine_ = gGrain(at, 3.7);
 vec3 soil = mix(vec3(0.235, 0.165, 0.098), vec3(0.36, 0.27, 0.17), mid * 0.7 + small * 0.3) * (0.82 + 0.36 * fine_);
 vec3 stone = mix(vec3(0.33, 0.30, 0.26), vec3(0.50, 0.46, 0.40), gGrain(at, 2.6)) * (0.8 + 0.4 * fine_);
+// How dry a spot is. On the finished side the lips of the benches shed their water, and the swales and the foot of each
+// slope below them take it.
+float onBench = mod(vRun, ${f1(shape.benches.every)}) - ${f1(shape.benches.lip)};
+float side = step(0.0, vIn) * step(vRun, ${f1(shape.run - 0.5)});
+float shelf = side * step(0.0, onBench);
+float swale = shelf * smoothstep(${f1(SWALE.half + 0.4)}, 0.3, abs(onBench - ${f1(SWALE.at)}));
+float dry = 0.5 + (mid - 0.5) * 1.5 + (big - 0.5) * 1.5 + side * (1.0 - shelf) * 0.34 * (smoothstep(${f1(-shape.benches.lip)}, 0.0, onBench) - 0.55) - 0.7 * swale;
 // Fescue and clover, greener where it is wetter, with seed heads in the drier patches.
-vec3 grass = mix(vec3(0.085, 0.125, 0.036), vec3(0.20, 0.215, 0.075), clamp((mid - 0.5) * 1.7 + (big - 0.5) * 1.6 + 0.5, 0.0, 1.0));
-grass = mix(grass, vec3(0.30, 0.265, 0.13), smoothstep(0.52, 0.72, gSoft(at * 0.055 + 11.0)) * 0.6);
-grass *= 0.74 + 0.34 * small + 0.18 * fine_;
-// The way the trucks take across the deck.
-vec2 leg = uFace + vec2(${f1(FACE.x + FACE.high * FACE.run + 20)}, 4.0) - uGate;
-vec2 to = at - uGate;
-float off = length(to - leg * clamp(dot(to, leg) / max(1.0, dot(leg, leg)), 0.0, 1.0)) + 5.0 * (gSoft(at * 0.035 + 7.0) - 0.5);
-// Where they turn and back up to the face, on ground packed as hard as the road.
-float turning = length((at - uGate - leg - vec2(6.0, -1.0)) / vec2(20.0, 18.0)) + 0.5 * (mid - 0.5);
-float wayRuts = max(smoothstep(1.5, 0.2, abs(off - 2.4)) * smoothstep(0.7, 1.1, turning), smoothstep(0.26, 0.0, abs(turning - 0.70)) * 0.7) * (0.45 + 0.8 * gSoft(at * 0.09 + 80.0));
-float wayOn = max(smoothstep(7.5, 4.0, off + 1.6 * (small - 0.5)), smoothstep(1.12, 0.86, turning + 0.2 * (small - 0.5)));
-// Crushed stone with the soil the wheels carry onto it.
-vec3 wayStone = mix(stone * vec3(0.80, 0.76, 0.70), soil * 1.15, 0.28 + 0.5 * smoothstep(0.4, 0.7, gSoft(at * 0.07 + 30.0)) + 0.3 * smoothstep(1.2, 0.7, turning)) * mix(1.0, 0.78, wayRuts);
+vec3 grass = mix(vec3(0.060, 0.098, 0.026), vec3(0.128, 0.160, 0.050), smoothstep(0.0, 0.5, dry));
+grass = mix(grass, vec3(0.225, 0.220, 0.088), smoothstep(0.45, 1.1, dry));
+grass = mix(grass, vec3(0.31, 0.262, 0.135), smoothstep(0.50, 0.74, gSoft(at * 0.055 + 11.0)) * 0.55 * smoothstep(0.1, 0.6, dry));
+// It grows in tussocks, each lit on one side.
+float tussock = gGrain(at, 0.42);
+grass *= max(0.35, 0.04 + 0.46 * tussock + 0.86 * small + 0.60 * fine_);
+float wayRuts = 0.0, wayOn = 0.0;
+vec3 wayStone = stone;
+if (!outside && !lined && (!finished || (uRest < 1.0 && vRun > ${f1(shape.run - 3)}))) {
+  // The way the trucks take across the deck.
+  vec2 leg = uFace + vec2(${f1(FACE.x + FACE.high * FACE.run + 20)}, 4.0) - uGate;
+  vec2 to = at - uGate;
+  float off = length(to - leg * clamp(dot(to, leg) / max(1.0, dot(leg, leg)), 0.0, 1.0)) + 5.0 * (gSoft(at * 0.035 + 7.0) - 0.5);
+  // Where they turn and back up to the face, on ground packed as hard as the road.
+  float turning = length((at - uGate - leg - vec2(6.0, -1.0)) / vec2(20.0, 18.0)) + 0.5 * (mid - 0.5);
+  wayRuts = max(smoothstep(1.5, 0.2, abs(off - 2.4)) * smoothstep(0.7, 1.1, turning), smoothstep(0.26, 0.0, abs(turning - 0.70)) * 0.7) * (0.45 + 0.8 * gSoft(at * 0.09 + 80.0));
+  wayOn = max(smoothstep(7.5, 4.0, off + 1.6 * (small - 0.5)), smoothstep(1.12, 0.86, turning + 0.2 * (small - 0.5)));
+  // Crushed stone with the soil the wheels carry onto it.
+  wayStone = mix(stone * vec3(0.80, 0.76, 0.70), soil * 1.15, 0.28 + 0.5 * smoothstep(0.4, 0.7, gSoft(at * 0.07 + 30.0)) + 0.3 * smoothstep(1.2, 0.7, turning)) * mix(1.0, 0.78, wayRuts);
+}
 vec3 colour;
 float rough = 0.95;
 vec3 up = vNf;
 float bumpy = 0.16;
+float check_ = 0.0;
 if (outside) {
   float e = -vIn;
   colour = grass;
   // The drainage ditch: longer, wetter grass, and rock along its bottom.
   colour = mix(colour, vec3(0.055, 0.088, 0.03) * (0.7 + 0.6 * small), gBand(e, 6.5, 3.4) * 0.8);
-  colour = mix(colour, stone * vec3(0.72, 0.72, 0.70), gBand(e, 6.5, 0.9 + 0.5 * mid) * smoothstep(0.42, 0.62, small * 0.6 + mid * 0.5));
-  float along = abs(abs(e - 16.0) - 1.9);
-  vec3 way = stone * mix(0.86, 1.12, smoothstep(1.1, 0.3, along));
-  colour = mix(colour, way, gBand(e + (mid - 0.5) * 0.9, 16.0, 4.2));
+  check_ = gBand(e, 6.5, 0.9 + 0.5 * mid) * smoothstep(0.40, 0.55, small * 0.6 + mid * 0.5);
+  colour = mix(colour, gWay(at, e - 16.0, 2.05, stone, soil, small, mid), gBand(e + (mid - 0.5) * 0.9 + 0.7 * (small - 0.5), 16.0, 4.2));
   float pad = smoothstep(21.0, 22.5, vAt.x + mid) * smoothstep(55.0, 53.5, vAt.x + mid) * smoothstep(3.5, 5.0, vAt.z + mid) * smoothstep(88.0, 86.5, vAt.z + mid);
   // Crushed stone packed by the trucks that turn on it, paler where they run and darker where it holds water.
   float turned = smoothstep(1.5, 0.4, abs(abs(length((at - vec2(35.0, 70.0)) * vec2(0.62, 1.0)) - 10.0) - 1.1));
@@ -527,21 +606,30 @@ if (outside) {
   bumpy = mix(0.05, 0.2, floor_);
 } else if (finished) {
   // Mown along the slope; sown last at the top, where soil and straw still show.
-  float stripe = sin((vIn + 0.5 * mid) * 2.2) * 0.5 + 0.5;
-  colour = grass * (0.93 + 0.13 * stripe);
+  // A batwing mower cuts 4.6 m at a pass, back and forth, so each pass lies over the other way from the last, and a thin
+  // ridge of grass is missed between some of them.
+  float pass = vRun / 4.6 + 0.20 * (gSoft(at * 0.018 + 90.0) - 0.5) + 0.05 * (mid - 0.5);
+  float px_ = fwidth(vRun) / 4.6;
+  float over = mod(floor(pass), 2.0);
+  float missed = smoothstep(0.045 + px_, 0.02, min(fract(pass), 1.0 - fract(pass))) * smoothstep(0.42, 0.62, gSoft(vec2(at.y * 0.05, floor(pass) * 3.7)));
+  colour = grass * mix(0.93, 1.09, over);
+  colour = mix(colour, grass * vec3(0.72, 0.78, 0.70), missed * 0.8 * (1.0 - shelf));
   float fresh = smoothstep(12.0, 1.0, lid - shown + 16.0 * (mid - 0.5) + 7.0 * (small - 0.5)) * (1.0 - uRest);
   vec3 straw = mix(soil, vec3(0.44, 0.36, 0.19), smoothstep(0.4, 0.7, small) * 0.5);
   colour = mix(colour, mix(straw, colour, 0.22), fresh);
   colour = mix(colour, wayStone, wayOn * 0.85 * (1.0 - uRest) * smoothstep(${f1(shape.run - 2)}, ${f1(shape.run + 3)}, vIn));
-  // Thin places where water has run.
-  colour = mix(colour, soil * 0.9, smoothstep(0.6, 0.72, gSoft(vec2(vAt.z * 0.35, vIn * 0.05) + 2.0)) * 0.55 * step(vNf.y, 0.985));
-  float ruts_ = smoothstep(0.16, 0.05, abs(abs(vRoad - 0.42) - 0.16));
-  float flat_ = smoothstep(0.975, 0.995, vNf.y) * step(vIn, ${f1(shape.run - 1)});
-  colour = mix(colour, mix(grass * 1.12, stone, 0.35), flat_ * 0.55);
-  // Rock let-downs carry the benches' water to the ditch.
-  float chute = gBand(mod(vAt.z + 9.0, 74.0) + 1.6 * (mid - 0.5), 37.0, 1.3 + 0.5 * small) * step(vIn, ${f1(shape.run + 2)});
-  colour = mix(colour, mix(stone * vec3(0.92, 0.88, 0.80), soil, 0.55 * mid) * (0.22 + 0.72 * gGrain(at + 3.0, 1.5)), chute * smoothstep(0.9, 1.3, vRoad) * (0.70 + 0.25 * small));
-  colour = mix(colour, stone * (0.86 + 0.12 * mid) * (1.0 - 0.14 * ruts_), smoothstep(1.02, 0.88, vRoad + 0.16 * (small - 0.5)));
+  // Rills: water that found a way down the slope before the grass closed over it, from partway down to the bench below.
+  float foot = -onBench / ${f1(shape.benches.lip)};
+  float rill = 1.0 - abs(2.0 * gNoise(vec2(at.y * 0.21 + 0.9 * (gSoft(at * 0.045 + 23.0) - 0.5), vRun * 0.018 + 6.0)) - 1.0);
+  float worn = side * (1.0 - shelf) * smoothstep(0.55, 0.66, gSoft(at * vec2(0.016, 0.03) + 33.0)) * smoothstep(1.0, 0.55, foot + 0.4 * (mid - 0.5));
+  colour = mix(colour, soil * 0.82, smoothstep(0.955, 0.99, rill + 0.03 * (small - 0.5)) * worn * 0.8);
+  // The track along each bench: two worn wheel lines with grass between them.
+  float wheel = smoothstep(0.42, 0.12, abs(abs(onBench - 1.45) - 0.9) + 0.25 * (small - 0.5));
+  colour = mix(colour, mix(soil, stone, 0.45) * 0.95, shelf * wheel * (0.45 + 0.5 * smoothstep(0.3, 0.6, mid)));
+  // Silt lies along the bottom of the swale, and every so often a check of rock slows the water.
+  colour = mix(colour, soil * 0.55, shelf * smoothstep(0.42, 0.1, abs(onBench - ${f1(SWALE.at)}) + 0.3 * (small - 0.5)) * smoothstep(0.45, 0.6, mid) * 0.6);
+  check_ = shelf * smoothstep(1.35, 1.0, abs(onBench - ${f1(SWALE.at)}) + 0.5 * (small - 0.5)) * smoothstep(0.95, 0.65, abs(mod(at.y + 5.0 * big, 18.5) - 9.25) + 0.5 * (small - 0.5));
+  colour = mix(colour, gWay(at, vRoad * ${f1(ROAD / 2)}, 2.9, stone, soil, small, mid), smoothstep(1.02, 0.88, vRoad + 0.16 * (small - 0.5)));
 } else {
   up = vNl;
   // The face crosses the deck in lanes as wide as itself, one day's cell after another, and each evening the day's cell is
@@ -565,12 +653,18 @@ if (outside) {
   // Dug damp and dark, it dries pale within a week, and stays darker where water stands after rain.
   float days = since * 1.4;
   colour *= mix(0.62, 1.04, smoothstep(0.0, 7.0, days));
-  colour *= 1.0 - 0.26 * smoothstep(0.56, 0.72, gSoft(at * vec2(0.03, 0.06) + 21.0));
+  colour *= 1.0 - 0.20 * smoothstep(0.54, 0.70, gSoft(at * 0.045 + 21.0));
+  // The dozer that spreads it works along the lane, a blade's width at a time, and leaves a ridge at the edge of each pass.
+  float blade = at.y / 3.9 + 2.2 * (gSoft(at * 0.013 + 15.0) - 0.5) + 0.5 * (gSoft(at * 0.05 + 25.0) - 0.5) + 0.08 * (small - 0.5);
+  float px_ = fwidth(blade);
+  float spill = min(fract(blade), 1.0 - fract(blade));
+  colour *= 0.94 + 0.13 * gNoise(vec2(floor(blade) * 5.3, at.x * 0.021 + floor(blade) * 1.7));
+  colour *= 1.0 + (0.15 * smoothstep(0.10 + px_, 0.03, spill) - 0.12 * smoothstep(0.05, 0.0, abs(fract(blade) - 0.13) - px_)) * smoothstep(0.40, 0.68, gSoft(at * 0.036 + 55.0));
   // Along the joint between two lanes the surface dips, and stays damp.
   colour *= 1.0 - 0.13 * smoothstep(2.6, 0.2, (0.5 - abs(lanes - lane)) * ${f1(FACE.z * 2)} + 1.2 * (small - 0.5));
   // Weeds take hold in a season, in clumps that spread until they meet, and never on what packed hardest.
   float grown = smoothstep(60.0, 480.0, days) * 0.60 - 0.12 * load;
-  float clump = gSoft(at * 0.16 + 40.0) * 0.45 + small * 0.3 + gSoft(at * 0.031 + 9.0) * 0.25;
+  float clump = gSoft(at * 0.21 + 40.0) * 0.36 + small * 0.26 + fine_ * 0.16 + gSoft(at * 0.031 + 9.0) * 0.22;
   float weeds = smoothstep(-0.09, 0.10, grown - clump);
   // They are stripped with the old cover, for use again, a few days ahead of the face.
   weeds *= 1.0 - below * smoothstep(9.0, 6.0, -ahead + 2.0 * (small - 0.5)) * smoothstep(0.75, 0.55, abs(lanes));
@@ -579,8 +673,23 @@ if (outside) {
   colour = mix(colour, wayStone, wayOn * 0.88);
   bumpy = 0.24;
 }
+// Rock channels carry the swales' water down the side, over an apron at the toe and into the ditch.
+float across_ = abs(mod(at.y + ${f1(CHUTE.every / 2 - CHUTE.at)}, ${f1(CHUTE.every)}) - ${f1(CHUTE.every / 2)}) + 1.3 * (small - 0.5) + 0.5 * (mid - 0.5);
+float down = finished ? side * smoothstep(${f1(shape.run - 3)}, ${f1(shape.run - 5)}, vRun + 2.0 * mid) : outside ? smoothstep(-6.8, -6.2, vIn + small - 0.5) * ${shape.benches.count ? "1.0" : "0.0"} : 0.0;
+float rock = max(smoothstep(${f1(CHUTE.edge + 0.35)}, ${f1(CHUTE.edge - 0.1)}, across_) * down, check_) * smoothstep(1.0, 1.15, outside ? 9.0 : vRoad);
+if (rock > 0.01) {
+  vec2 q = at * 2.7 + 0.5 * vec2(small, fine_);
+  vec3 s = gStones(q);
+  float near_ = smoothstep(1.0, 0.4, max(length(dFdx(at)), length(dFdy(at))) * 2.7);
+  vec3 riprap = mix(vec3(0.155, 0.15, 0.142), vec3(0.36, 0.345, 0.32), s.y * s.y) * mix(vec3(0.94, 0.98, 1.04), vec3(1.10, 0.98, 0.82), s.z) * (0.75 + 0.5 * fine_);
+  // Dark between the stones, with silt and weeds caught in the quieter places.
+  riprap *= mix(0.80, 0.22 + 0.85 * smoothstep(0.0, 0.34, s.x), near_);
+  riprap = mix(riprap, mix(soil * 0.7, grass, smoothstep(0.45, 0.6, small)), smoothstep(0.50, 0.70, mid + 0.4 * (small - 0.5)) * 0.65);
+  colour = mix(colour, riprap, rock);
+  up = normalize(up + vec3(s.y - 0.5, 0.0, s.z - 0.5) * 1.3 * rock * near_);
+}
 vec2 e_ = vec2(0.35, 0.0);
-vec2 lean = vec2(gGrain(at + e_.xy, 0.9) - gGrain(at - e_.xy, 0.9), gGrain(at + e_.yx, 0.9) - gGrain(at - e_.yx, 0.9));
+vec2 lean = 2.0 * vec2(gGrain(at + e_.xy, 0.9) - small, gGrain(at + e_.yx, 0.9) - small);
 gUp = normalize(normalize(up) - vec3(lean.x, 0.0, lean.y) * bumpy * 2.0);
 gRough = rough;
 diffuseColor.rgb *= colour;`;
@@ -609,6 +718,19 @@ export interface Block {
   wells(xs: number[], spacing: number): void;
   dispose(): void;
 }
+/** `n + 1` even steps from a to b, with the nearest one moved onto each place in `on`. */
+function lines(a: number, b: number, n: number, on: number[]): number[] {
+  const step = (b - a) / n;
+  const out = Array.from({ length: n + 1 }, (_, i) => (i === n ? b : a + step * i));
+  let last = 0;
+  for (const v of [...on].sort((p, q) => p - q)) {
+    const i = Math.max(last + 1, Math.round((v - a) / step));
+    if (v <= a || i >= n || Math.abs(out[i]! - v) > 0.8 * step) continue;
+    out[i] = v;
+    last = i;
+  }
+  return out;
+}
 export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   const group = new THREE.Group();
   group.name = "landfill";
@@ -631,32 +753,35 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   const [x0, x1, z0, z1] = [OUTSIDE - shape.across, OUTSIDE, 0, shape.deep];
   const nx = Math.min(o.grid ?? 250, Math.ceil(shape.across / 1.1));
   const nz = Math.max(20, Math.round((nx * shape.deep) / shape.across));
-  const X = (i: number) => x0 + ((x1 - x0) * i) / nx;
-  const Z = (j: number) => z0 + ((z1 - z0) * j) / nz;
+  // An even grid, with its nearest lines moved onto the edges of the benches, swales and rock channels.
+  const { every, lip, count: steps } = shape.benches;
+  const folds = Array.from({ length: steps }, (_, n) => [0, SWALE.at - SWALE.half, SWALE.at, BENCH].map((u) => -(n * every + lip + u))).flat();
+  const xs = lines(x0, x1, nx, [...folds, ...folds.map((x) => x - ROAD), 0, -shape.run, -shape.run - ROAD]);
+  const zs = lines(z0, z1, nz, Array.from({ length: 1 + Math.floor(z1 / CHUTE.every) }, (_, k) => [-CHUTE.edge, -CHUTE.floor, CHUTE.floor, CHUTE.edge].map((u) => CHUTE.at + CHUTE.every * k + u)).flat());
 
   /* The surface. */
   const count = (nx + 1) * (nz + 1);
-  const [pos, nf, nl, nb, lev, ins, way] = [new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 4), new Float32Array(count), new Float32Array(count)];
+  const [pos, nf, nl, nb, lev, ins, way] = [new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 4), new Float32Array(count), new Float32Array(count * 2)];
   const lidOf = (x: number, z: number) => shape.deck(x, z) + shape.bump(x, z);
-  const [hx, hz] = [(x1 - x0) / nx, (z1 - z0) / nz];
   const F = new Float32Array(count);
   const L = new Float32Array(count);
   const B = new Float32Array(count);
   const at = (i: number, j: number) => Math.min(nz, Math.max(0, j)) * (nx + 1) + Math.min(nx, Math.max(0, i));
   for (let j = 0; j <= nz; j++)
     for (let i = 0; i <= nx; i++) {
-      const [x, z, k] = [X(i), Z(j), at(i, j)];
+      const [x, z, k] = [xs[i]!, zs[j]!, at(i, j)];
       const [f, deck, bump, base, inward] = levels(shape, x, z);
       [F[k], L[k], B[k]] = [f, lidOf(x, z), base];
       pos.set([x, 0, z], k * 3);
       lev.set([f, deck, bump, base], k * 4);
       ins[k] = inward;
-      way[k] = shape.haul(x, z);
+      way.set([shape.haul(x, z), shape.terrace(x, z)], k * 2);
     }
   const slope = (h: Float32Array, out: Float32Array, i: number, j: number) => {
     const k = at(i, j);
-    const dx = (h[at(i + 1, j)]! - h[at(i - 1, j)]!) / (hx * (i && i < nx ? 2 : 1));
-    const dz = (h[at(i, j + 1)]! - h[at(i, j - 1)]!) / (hz * (j && j < nz ? 2 : 1));
+    const [a, b, c, d] = [Math.max(0, i - 1), Math.min(nx, i + 1), Math.max(0, j - 1), Math.min(nz, j + 1)];
+    const dx = (h[at(b, j)]! - h[at(a, j)]!) / (xs[b]! - xs[a]!);
+    const dz = (h[at(i, d)]! - h[at(i, c)]!) / (zs[d]! - zs[c]!);
     const m = Math.hypot(dx, 1, dz);
     out.set([-dx / m, 1 / m, -dz / m], k * 3);
   };
@@ -675,7 +800,7 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   g.setAttribute("aNb", new THREE.BufferAttribute(nb, 3));
   g.setAttribute("aLevel", new THREE.BufferAttribute(lev, 4));
   g.setAttribute("aIn", new THREE.BufferAttribute(ins, 1));
-  g.setAttribute("aRoad", new THREE.BufferAttribute(way, 1));
+  g.setAttribute("aWay", new THREE.BufferAttribute(way, 2));
   g.setIndex(index);
   const { m, code } = surfaceMaterial(shape, uniforms);
   const face = { value: new THREE.Vector2(shape.face.x, shape.face.z) };
@@ -683,16 +808,17 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
     // Every site's own dimensions are written into its shader.
     key: code,
     uniforms: { uRest: uniforms.uRest, uPace: uniforms.uPace, uLane: uniforms.uLane, uFace: face, uGate: uniforms.uGate },
-    varying: "attribute vec3 aNl; attribute vec3 aNb; attribute float aRoad;\nvarying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad;",
-    vertex: "vNf = normal; vNl = aNl; vNb = aNb; vAt = transformed; vRoad = aRoad;",
+    varying: "attribute vec3 aNl; attribute vec3 aNb; attribute vec2 aWay;\nvarying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad; varying float vRun;",
+    vertex: "vNf = normal; vNl = aNl; vNb = aNb; vAt = transformed; vRoad = aWay.x; vRun = aWay.y;",
     fragment: (s) =>
       s
         .replace(
           "#include <common>",
           `#include <common>
 uniform float uLevel; uniform float uWork; uniform float uLean; uniform float uRest; uniform float uPace; uniform float uLane; uniform vec2 uFace; uniform vec2 uGate; uniform mat3 normalMatrix;
-varying vec4 vLevel; varying float vIn; varying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad;
+varying vec4 vLevel; varying float vIn; varying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad; varying float vRun;
 ${GROUND_GLSL}
+${WAY_GLSL}
 vec3 gUp; float gRough;`,
         )
         .replace("#include <color_fragment>", `#include <color_fragment>\n${code}`)
@@ -785,7 +911,7 @@ if (under > 0.0) {
   float far_ = dot(texture2D(cMap, cUv * vec2(0.17, 0.24) + 0.11).rgb, vec3(0.33));
   float tone = clamp(dot(cut, vec3(0.33)) / 0.085, 0.35, 2.4) * (0.5 + 0.55 * load_ + 0.45 * clamp(far_ / 0.09, 0.3, 2.4));
   // The year's color lies on the waste as a wash: its shreds, sheets and shadows stay.
-  cut = mix(tint * (0.16 + 0.70 * tone), cut * (0.7 + 0.8 * load_) * 1.7, 0.26);
+  cut = mix(tint * (0.10 + 0.76 * tone), cut * (0.7 + 0.8 * load_) * 2.0, 0.36);
   float seam = smoothstep(0.75, 0.35, lay.a) * (0.35 + 0.65 * smoothstep(0.3, 0.55, wasteNoise(at.xy * vec2(0.11, 0.7) + 31.0)));
   cut = mix(cut, dirt * (0.5 + 0.5 * dot(tint, vec3(0.5))), seam);
   float below_ = shown - at.y;
@@ -798,17 +924,19 @@ if (under > 0.0) {
   ${gasCode}
 }`,
   });
-  const side = (n: number, along: (k: number) => [x: number, z: number], span: number, place: (m: THREE.Mesh) => void, start: number) => {
+  /** `spots` runs along the side as the block's own x and z, and `u` is where each is drawn in the side's plane. */
+  const side = (spots: { x: number; z: number; u: number }[], place: (m: THREE.Mesh) => void) => {
+    const n = spots.length - 1;
     const p = new Float32Array((n + 1) * 6);
     const l = new Float32Array((n + 1) * 8);
     const d = new Float32Array((n + 1) * 2);
     const ix: number[] = [];
     for (let k = 0; k <= n; k++) {
-      const [x, z] = along(k / n);
+      const { x, z, u } = spots[k]!;
       const [f, deck, bump, base, inward] = levels(shape, x, z);
       for (const h of [0, 1]) {
         const v = k * 2 + h;
-        p.set([start + (span * k) / n, h, 0], v * 3);
+        p.set([u, h, 0], v * 3);
         l.set([f, deck, bump, base], v * 4);
         d[v] = inward;
       }
@@ -828,10 +956,11 @@ if (under > 0.0) {
     place(mesh);
     group.add(mesh);
   };
-  side(nx, (t) => [x0 + (x1 - x0) * t, z1], x1 - x0, (w) => w.position.set(0, 0, z1), x0);
-  side(nz, (t) => [x1, z1 + (z0 - z1) * t], z1 - z0, (w) => (w.position.set(x1, 0, 0), (w.rotation.y = Math.PI / 2)), -z1);
-  side(nx, (t) => [x1 + (x0 - x1) * t, z0], x1 - x0, (w) => (w.position.set(0, 0, z0), (w.rotation.y = Math.PI)), -x1);
-  side(nz, (t) => [x0, z0 + (z1 - z0) * t], z1 - z0, (w) => (w.position.set(x0, 0, 0), (w.rotation.y = -Math.PI / 2)), z0);
+  const [xr, zr] = [[...xs].reverse(), [...zs].reverse()];
+  side(xs.map((x) => ({ x, z: z1, u: x })), (w) => w.position.set(0, 0, z1));
+  side(zr.map((z) => ({ x: x1, z, u: -z })), (w) => (w.position.set(x1, 0, 0), (w.rotation.y = Math.PI / 2)));
+  side(xr.map((x) => ({ x, z: z0, u: -x })), (w) => (w.position.set(0, 0, z0), (w.rotation.y = Math.PI)));
+  side(zs.map((z) => ({ x: x0, z, u: z })), (w) => (w.position.set(x0, 0, 0), (w.rotation.y = -Math.PI / 2)));
 
   return {
     group,

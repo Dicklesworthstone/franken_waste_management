@@ -69,14 +69,40 @@ test("the sides run 3 to 1 between benches, and the crown sheds water", () => {
   const z = 0;
   const grade = (d: number) => s.final(-d - 0.5, z) - s.final(-d + 0.5, z);
   expect(1 / grade(12)).toBeCloseTo(3, 1);
-  // Nine metres up there is a level bench five metres wide, and then the slope goes on.
-  expect(s.final(-27.5, z)).toBeCloseTo(s.final(-31.5, z), 3);
+  // Nine metres up there is a bench five metres wide, and then the slope goes on. A level track runs along its lip,
+  // and against the slope behind it a swale half a metre deep.
+  expect(s.final(-27.1, z)).toBeCloseTo(s.final(-29.5, z), 3);
   expect(s.final(-28, z)).toBeCloseTo(9, 0);
+  expect(s.final(-28, z) - s.final(-30.8, z)).toBeCloseTo(0.5, 2);
+  expect(s.final(-31.99, z)).toBeCloseTo(s.final(-28, z), 1);
   expect(1 / grade(40)).toBeCloseTo(3, 1);
   expect(grade(s.run + 20)).toBeCloseTo(0.045, 3);
   // No waste lies past the toe, and the ditch does.
   expect(s.inward(1, z)).toBeLessThan(0);
   expect(s.final(6.5, z)).toBeLessThan(-0.8);
+});
+
+test("water from the swales falls all the way to the ditch in the rock channels", () => {
+  // The shallow design rises half a metre and has no side to drain.
+  const sided = shapes.filter(({ shape }) => shape.crest > 9);
+  expect(sided.map((s) => s.name)).toEqual(["opening", "deep", "small", "large"]);
+  for (const { shape: s } of sided) {
+    // Down the middle of a channel, from below the haul road to the toe. It takes in every swale it crosses.
+    const clear = (z: number) => Math.min(s.run - 6, ...s.climb.filter((c) => Math.abs(c[2] - z) < 12).map((c) => -c[0] - 9));
+    const z = [28, 102, 176].filter((z) => z < s.half - s.corner).sort((a, b) => clear(b) - clear(a))[0]!;
+    const from = clear(z);
+    expect(from).toBeGreaterThan(8);
+    let last = Infinity;
+    for (let d = from; d > -6; d -= 0.5) {
+      const y = s.final(-d, z);
+      expect(y).toBeLessThanOrEqual(last + 1e-9);
+      expect(y).toBeLessThanOrEqual(s.final(-d, z + 6) + 1e-9);
+      if (d > 0) expect(y).toBeGreaterThanOrEqual(s.base(-d, z));
+      last = y;
+    }
+    expect(last).toBeLessThan(-1);
+    expect(s.final(-6, z + 6) - s.final(-6, z)).toBeCloseTo(0.6, 2);
+  }
 });
 
 test("the haul road reaches the deck at a grade a loaded truck can climb", () => {
