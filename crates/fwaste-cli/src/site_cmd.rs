@@ -2,6 +2,7 @@
 use crate::grammar::Call;
 use crate::run::{envelope, usage};
 use crate::source_cmd::{hex, pinned};
+use crate::twin_cmd::{self, Study};
 use fwaste_core::{RefCode, Refusal};
 use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
 use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, NextAction, check_as_of};
@@ -141,7 +142,7 @@ fn near(text: &str) -> Option<(Point, u32)> {
 }
 
 // Match the public release reader's inclusive radius and nearest-even metre.
-fn meters(a: &Point, b: &Point) -> u32 {
+pub(crate) fn meters(a: &Point, b: &Point) -> u32 {
     let rad = |n| (f64::from(n) / 1e6).to_radians();
     let (x, y) = (rad(a.lat_e6), rad(b.lat_e6));
     let h = ((y - x) / 2.0).sin().powi(2)
@@ -243,7 +244,11 @@ fn search(index: &Index, call: &Call) -> Result<Value, &'static str> {
     )
 }
 
-fn qualified(s: &str) -> String {
+pub(crate) fn valid_digest(s: &str) -> bool {
+    hex(s, 64)
+}
+
+pub(crate) fn qualified(s: &str) -> String {
     if hh_id(s) {
         format!("hh:{s}")
     } else {
@@ -381,6 +386,37 @@ pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
             );
         }
     };
+    let cards = match (call.flag("--cards"), call.flag("--cards-pin")) {
+        (None, None) => None,
+        (Some(file), Some(digest)) => {
+            let loaded = pinned(Path::new(file), digest)
+                .ok_or(RefCode::Ref530)
+                .and_then(|bytes| twin_cmd::load(&bytes, &index));
+            match loaded {
+                Ok(c) => Some((c, file, digest)),
+                Err(RefCode::Ref250) => {
+                    return refuse(
+                        RefCode::Ref250,
+                        "The state records allow internal use with their notices attached. Rebuild the file with state_cards.py.",
+                    );
+                }
+                Err(_) => {
+                    return refuse(
+                        RefCode::Ref530,
+                        "Rebuild the state file from the same federal release as the index and check both pins.",
+                    );
+                }
+            }
+        }
+        _ => return bad("Supply --cards FILE and its --cards-pin sha256:… together."),
+    };
+    let max_age = match call.flag("--max-age-days") {
+        None => None,
+        Some(s) => match s.parse::<u32>() {
+            Ok(n) if digits(s) && cards.is_some() => Some(i64::from(n)),
+            _ => return bad("Use --max-age-days with a whole number of days and a state file."),
+        },
+    };
     let cut = (&index.hh_at).max(&index.lmop_at);
     if cut.as_str() > as_of {
         return refuse(
@@ -401,6 +437,34 @@ pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
             "captured_at":index.lmop_at},
         "permitted_use":index.permitted_use,"export_authorized":false,"current_control_claim":false,
         "capacity_disclosure_claim":false,"decision_grade":false});
+    let mut rerun: Vec<String> = ["--index", path, "--pin", pin].map(str::to_owned).to_vec();
+    if let Some((c, file, digest)) = &cards {
+        rerun.extend(["--cards", file, "--cards-pin", digest].map(str::to_owned));
+        report["state_file"] = json!({"digest":digest,"tier":c.tier,"permitted_use":c.permitted_use,
+            "states":c.states});
+    }
+    rerun.extend(["--as-of".to_owned(), as_of.to_owned()]);
+    if let Some(bps) = band {
+        rerun.extend(["--capacity-band-bps".to_owned(), bps.to_string()]);
+    }
+    if verb.starts_with("twin.link.") {
+        let state = cards.as_ref().map(|(c, _, _)| c);
+        return crate::link_cmd::read(call, as_of, &index, state, &rerun, report);
+    }
+    let study = cards.as_ref().map(|(cards, _, _)| Study {
+        index: &index,
+        cards,
+        as_of,
+        band: band.unwrap_or(0),
+        max_age,
+        rerun: &rerun,
+    });
+    if !matches!(verb, "site.search" | "site.show") {
+        return match study {
+            Some(s) => s.read(call, report),
+            None => bad("Supply --cards FILE and its --cards-pin sha256:… from state_cards.py."),
+        };
+    }
     if verb == "site.search" {
         let hits = match search(&index, call) {
             Ok(v) => v,
@@ -421,8 +485,30 @@ pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
         let Some(card) = show(&index, &id, call, band) else {
             return missing();
         };
+        let key = card["reporter"]["id"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("hh:"))
+            .map(str::to_owned);
         report["site"] = card;
-        if call.has("--point") {
+        let sets = ["--members", "--set", "--point", "--max-age-days"];
+        let mut refused = None;
+        if let (Some(s), Some(key), true) = (&study, key, sets.iter().any(|f| call.has(f))) {
+            match s.show(&key, call.has("--point")) {
+                Ok((v, r)) => {
+                    report["site"]["remaining"]["state_evidence"] = v;
+                    refused = r;
+                }
+                Err(_) => {
+                    return refuse(
+                        RefCode::Ref530,
+                        "A state figure is outside the exact range. Rebuild the state file.",
+                    );
+                }
+            }
+        }
+        if let Some(r) = refused {
+            env = r;
+        } else if call.has("--point") {
             env = Refusal::new(
                 RefCode::Ref230,
                 "Remaining capacity is not identified as a point.",
@@ -430,18 +516,7 @@ pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
             .with_arg("<id>", id)
             .envelope(verb, as_of);
             let next = &mut env.refusals[0].next;
-            next.argv.extend([
-                "--index".to_owned(),
-                path.to_owned(),
-                "--pin".to_owned(),
-                pin.to_owned(),
-                "--as-of".to_owned(),
-                as_of.to_owned(),
-            ]);
-            if let Some(bps) = band {
-                next.argv
-                    .extend(["--capacity-band-bps".into(), bps.to_string()]);
-            }
+            next.argv.extend(rerun);
             env.next_actions[0] = next.clone();
         }
     }

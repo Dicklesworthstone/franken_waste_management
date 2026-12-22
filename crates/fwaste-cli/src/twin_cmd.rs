@@ -1,0 +1,958 @@
+//! A state's remaining-capacity figure beside the federal filing for the same landfill, who is on record for it, and
+//! where the two sources disagree (BD-043, BD-038). Everything is read at one cut from two pinned files, offline.
+//!
+//! Each side is a range in short tons on the state's measurement date. Federal: filed design capacity, give or take
+//! the caller's band, less disposal to that date. State: filed tons (Texas), or filed cubic yards times the density
+//! range (California). They combine as a [`QuantitySet`], so a point is refused and an empty intersection is a
+//! contradiction. It shows that the stated assumptions cannot all hold. It does not say which source is wrong.
+use crate::grammar::Call;
+use crate::run::usage;
+use crate::site_cmd::{qualified, valid_digest};
+use fwaste_core::claim::{
+    Availability, Combined, Consistency, CoverageTier, Estimation, EvidenceClass, Freshness,
+    FusionRule, KnowledgeStatus, MethodFlag, PointRefused, QuantitySet, SetInterpretation,
+    SetMember, SetSemantics, Visibility,
+};
+use fwaste_core::ids::{ClaimId, MeasurandId, MethodId, RefId, SourceId};
+use fwaste_core::ratio::{Ratio, Rounding};
+use fwaste_core::time::{Date, YearBasis};
+use fwaste_core::units::{BasisVector, MassBasis, UG_PER_ST, UG_PER_T};
+use fwaste_core::{CoreError, CoreResult, RefCode, Refusal};
+use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
+use fwaste_wire::envelope::{Envelope, ExitCode, NextAction, check_as_of};
+use fwaste_wire::exact::{Decimal, Exact};
+use fwaste_wire::site::{Card, Cards, Index, Listing, Place, Reporter, StateRecord};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// Both sources are annual filings. A figure older than one reporting year is marked stale. Only `--max-age-days`
+/// turns that mark into a refusal.
+const REPORTING_YEAR_DAYS: i64 = 366;
+/// The end of the last federal reporting year in the index.
+const FEDERAL_YEAR_END: &str = "2023-12-31";
+/// Errors in the filed design capacity, in basis points, at which the disagreements are counted again. Two exact
+/// filings almost never agree to the ton, so the count at zero says little without these.
+const DESIGN_ERRORS_BPS: [i128; 5] = [500, 1_000, 2_000, 3_000, 5_000];
+
+/// Check the state file against the federal index it was joined to.
+pub(crate) fn load(bytes: &[u8], index: &Index) -> Result<Cards, RefCode> {
+    let bad = RefCode::Ref530;
+    let cards: Cards = from_canonical_json(bytes).map_err(|_| bad)?;
+    if cards.tier != "T3"
+        || cards.permitted_use != "internal_state_facts"
+        || cards.sources.is_empty()
+        || cards
+            .sources
+            .values()
+            .any(|s| s.attribution.trim().is_empty())
+    {
+        return Err(RefCode::Ref250);
+    }
+    let [low, high] = cards.auf_st_per_cy.map(Ratio::from_decimal);
+    let (low, high) = (low.map_err(|_| bad)?, high.map_err(|_| bad)?);
+    if cards.format != "fwaste-cards-v1"
+        || cards.scope != index.scope
+        || cards.hh_sha256 != index.hh_sha256
+        || cards.states.is_empty()
+        || low <= Ratio::ZERO
+        || high < low
+        || cards
+            .sources
+            .values()
+            .any(|s| !valid_digest(&s.sha256) || check_as_of(&s.captured_at).is_err())
+        // A field left out must not turn into an unknown without a word.
+        || to_canonical_bytes(&cards).map_err(|_| bad)? != bytes
+    {
+        return Err(bad);
+    }
+    // A covered reporter with no card is a broken file. An unmatched site says so on its own card.
+    let covered = |r: &Reporter| cards.states.contains(&r.place.state);
+    if index
+        .hh
+        .iter()
+        .any(|(k, r)| covered(r) != cards.sites.contains_key(k))
+        || cards.sites.keys().any(|k| !index.hh.contains_key(k))
+    {
+        return Err(bad);
+    }
+    for versions in cards.sites.values() {
+        if versions.is_empty()
+            || versions
+                .windows(2)
+                .any(|w| w[0].known_from >= w[1].known_from)
+            || !versions.iter().all(|c| valid_card(c, &cards, index))
+        {
+            return Err(bad);
+        }
+    }
+    Ok(cards)
+}
+
+fn counted(card: &Card) -> impl Iterator<Item = &StateRecord> {
+    card.records.iter().filter(|r| r.excluded_for.is_none())
+}
+
+fn valid_card(card: &Card, cards: &Cards, index: &Index) -> bool {
+    let known = |source: &str| {
+        cards
+            .sources
+            .get(source)
+            .is_some_and(|s| s.captured_at <= card.known_from)
+    };
+    let date = |d: &str| Date::parse(d).is_ok_and(|_| d <= &card.known_from[..10]);
+    if check_as_of(&card.known_from).is_err()
+        || card.known_from < index.hh_at
+        || card.records.iter().any(|r| {
+            !known(&r.source)
+                || r.row == 0
+                || r.amount.is_some_and(|a| a.mantissa() < 0)
+                || r.measured_on.as_deref().is_some_and(|d| !date(d))
+        })
+        || card.roles.iter().any(|r| {
+            !known(&r.source)
+                || !matches!(r.role.as_str(), "owner" | "operator")
+                || r.name.trim().is_empty()
+                || r.started_on
+                    .as_deref()
+                    .is_some_and(|d| Date::parse(d).is_err())
+        })
+    {
+        return false;
+    }
+    let Some(waste) = &card.disposed else {
+        return !card.excluded_for.is_empty();
+    };
+    let unit = counted(card).next().and_then(|r| r.unit.as_deref());
+    card.excluded_for.is_empty()
+        && waste.lo_t.mantissa() >= 0
+        && Ratio::from_decimal(waste.lo_t).ok() <= Ratio::from_decimal(waste.hi_t).ok()
+        && matches!(unit, Some("st" | "cy"))
+        && counted(card).all(|r| {
+            r.unit.as_deref() == unit
+                && r.amount.is_some()
+                && r.measured_on.as_ref() == Some(&waste.on)
+        })
+}
+
+/// One reading of the two files: the cut, the caller's assumptions and the flags that repeat it.
+pub(crate) struct Study<'a> {
+    pub index: &'a Index,
+    pub cards: &'a Cards,
+    pub as_of: &'a str,
+    pub band: u16,
+    pub max_age: Option<i64>,
+    pub rerun: &'a [String],
+}
+
+struct Comparison {
+    set: QuantitySet,
+    combined: Combined,
+    on: Date,
+    federal: [i128; 2],
+    state: [i128; 2],
+    source: String,
+    /// The error in the filed design capacity, in basis points, at which the two ranges would just touch.
+    design_error: Option<i128>,
+}
+
+impl Comparison {
+    fn kind(&self) -> Option<&'static str> {
+        matches!(self.combined, Combined::Empty { .. }).then_some(if self.federal[1] < 0 {
+            "capacity_below_cumulative"
+        } else {
+            "empty_intersection"
+        })
+    }
+
+    fn gap(&self) -> i128 {
+        (self.federal[0] - self.state[1])
+            .max(self.state[0] - self.federal[1])
+            .max(0)
+    }
+
+    fn brief(&self) -> Value {
+        let text = |r: [i128; 2]| r.map(|n| n.to_string());
+        json!({"measured_on":self.on, "federal_st":text(self.federal), "state_st":text(self.state),
+            "contradiction":self.kind(), "gap_st":self.gap().to_string(),
+            "higher":match (self.kind(), self.federal[0] > self.state[1]) {
+                (None, _) => None, (_, true) => Some("federal"), (_, false) => Some("state")},
+            "design_error_to_reconcile_bps":self.design_error.map(|n| n.to_string())})
+    }
+}
+
+fn whole_st(lo: Ratio, hi: Ratio) -> [i128; 2] {
+    [lo.round(Rounding::Floor), hi.round(Rounding::Ceiling)]
+}
+
+fn short_tons(n: i128) -> CoreResult<Exact> {
+    Ok(Exact::from_quanta(
+        n,
+        Decimal::new(1, 0)?,
+        "st",
+        "as_received",
+    )?)
+}
+
+fn source_amount(d: Decimal, unit: &str, basis: &str) -> Value {
+    let quantum = Decimal::new(1, d.scale()).expect("scale from a validated decimal");
+    json!(Exact::new(d, quantum, unit, basis).expect("one decimal quantum"))
+}
+
+fn knowledge(stale: bool, conflict: Option<&RefId>) -> CoreResult<KnowledgeStatus> {
+    Ok(KnowledgeStatus {
+        availability: Availability::Observed,
+        freshness: if stale {
+            Freshness::Stale {
+                clock: RefId::new("one-reporting-year")?,
+            }
+        } else {
+            Freshness::Current
+        },
+        consistency: match conflict {
+            Some(set) => Consistency::Conflicted {
+                contradiction: set.clone(),
+            },
+            None => Consistency::Consistent,
+        },
+        visibility: Visibility::Visible,
+        estimation: Estimation::Estimated,
+    })
+}
+
+impl Study<'_> {
+    fn today(&self) -> Date {
+        Date::parse(&self.as_of[..10]).expect("checked cut")
+    }
+
+    fn age(&self, on: Date) -> i64 {
+        self.today().days_since_epoch() - on.days_since_epoch()
+    }
+
+    /// Cards already known at the cut, oldest first. The last one stands.
+    fn known(&self, key: &str) -> &[Card] {
+        let all = self.cards.sites.get(key).map_or(&[][..], Vec::as_slice);
+        &all[..all.partition_point(|c| c.known_from.as_str() <= self.as_of)]
+    }
+
+    fn compare(&self, key: &str, reporter: &Reporter, card: &Card) -> CoreResult<Comparison> {
+        let dec = Ratio::from_decimal;
+        let missing = || CoreError::Invalid("no comparable state figure".into());
+        let waste = card.disposed.as_ref().ok_or_else(missing)?;
+        let first = counted(card).next().ok_or_else(missing)?;
+        let per_t = Ratio::new(UG_PER_T, UG_PER_ST)?;
+        let design = dec(reporter.capacity_t)?;
+        let slack = design.checked_mul(Ratio::new(i128::from(self.band), 10_000)?)?;
+        let filed = [
+            design.checked_sub(dec(waste.hi_t)?)?.checked_mul(per_t)?,
+            design.checked_sub(dec(waste.lo_t)?)?.checked_mul(per_t)?,
+        ];
+        let slack = slack.checked_mul(per_t)?;
+        let federal = whole_st(filed[0].checked_sub(slack)?, filed[1].checked_add(slack)?);
+        let mut total = Ratio::ZERO;
+        for r in counted(card) {
+            total = total.checked_add(dec(r.amount.ok_or_else(missing)?)?)?;
+        }
+        let volume = first.unit.as_deref() == Some("cy");
+        let state = if volume {
+            let [lo, hi] = self.cards.auf_st_per_cy;
+            [total.checked_mul(dec(lo)?)?, total.checked_mul(dec(hi)?)?]
+        } else {
+            [total, total]
+        };
+        let short = if filed[0] > state[1] {
+            filed[0].checked_sub(state[1])?
+        } else if filed[1] < state[0] {
+            state[0].checked_sub(filed[1])?
+        } else {
+            Ratio::ZERO
+        };
+        let design_error = if design.is_zero() {
+            None
+        } else {
+            let error = short.checked_div(design.checked_mul(per_t)?)?;
+            Some(
+                error
+                    .checked_mul(Ratio::int(10_000)?)?
+                    .round(Rounding::Ceiling),
+            )
+        };
+        let state = whole_st(state[0], state[1]);
+
+        let id = RefId::new(&format!("remaining:hh:{key}"))?;
+        let on = Date::parse(&waste.on)?;
+        let conflict = (federal[0] > state[1] || state[0] > federal[1]).then_some(&id);
+        let stale = self.age(on) > REPORTING_YEAR_DAYS;
+        let basis = BasisVector {
+            mass: Some(MassBasis::AsReceived),
+            year: Some(YearBasis::Reporting),
+            ..BasisVector::default()
+        };
+        // Both members are bounds under one list of assumptions, so they may be intersected (ADR-CLAIM-05).
+        let mut assumptions = if self.band == 0 {
+            "design-as-filed".to_owned()
+        } else {
+            format!("design-within-{}bps", self.band)
+        };
+        if volume {
+            let [lo, hi] = self.cards.auf_st_per_cy;
+            assumptions += &format!(".density-{lo}-{hi}-st-cy");
+        }
+        assumptions += ".state-as-filed.last-annual-rate-held";
+        let member = |method: &str, evidence, range: [i128; 2]| -> CoreResult<SetMember> {
+            Ok(SetMember {
+                method: MethodId::new(method)?,
+                claim: ClaimId::new(&format!("{id}:{method}"))?,
+                evidence,
+                basis,
+                knowledge: knowledge(stale, conflict)?,
+                semantics: SetSemantics {
+                    target: MeasurandId::new("landfill.remaining_mass")?,
+                    interp: SetInterpretation::PartialIdentification,
+                    nominal_coverage: None,
+                    population: RefId::new(&format!("hh:{key}"))?,
+                    conditioning: RefId::new(&format!("on-{on}"))?,
+                    assumptions: RefId::new(&assumptions)?,
+                    dependence: RefId::new("separate-filings")?,
+                },
+                lo: short_tons(range[0])?,
+                hi: short_tons(range[1])?,
+            })
+        };
+        let state_evidence = if volume {
+            EvidenceClass::Derived {
+                derivation: RefId::new("swis-volume-times-density")?,
+            }
+        } else {
+            EvidenceClass::Reported {
+                reporter: SourceId::new("tx.tceq")?,
+                method: MethodFlag::Calculated,
+            }
+        };
+        let set = QuantitySet::new(
+            id.clone(),
+            RefId::new(&format!("hh:{key}"))?,
+            MeasurandId::new("landfill.remaining_mass")?,
+            basis,
+            vec![
+                member(
+                    "federal-design-minus-disposed",
+                    EvidenceClass::Derived {
+                        derivation: RefId::new("design-minus-disposed")?,
+                    },
+                    federal,
+                )?,
+                member(
+                    if volume {
+                        "state-volume-times-density"
+                    } else {
+                        "state-reported-tons"
+                    },
+                    state_evidence,
+                    state,
+                )?,
+            ],
+            FusionRule::Intersect,
+            // Two lineages. A decision-grade set needs a third (ADR-TWIN-02).
+            CoverageTier::QuantifiedOneMethod,
+        )?;
+        Ok(Comparison {
+            combined: set.combine()?,
+            set,
+            on,
+            federal,
+            state,
+            source: self.cards.sources[&first.source].source.clone(),
+            design_error,
+        })
+    }
+
+    /// Each filed amount behind the set, with the release, row, unit, date and notice it came with.
+    fn inputs(&self, reporter: &Reporter, card: &Card) -> CoreResult<Vec<Value>> {
+        let state = |on: &str| -> CoreResult<Value> {
+            Ok(json!(knowledge(
+                self.age(Date::parse(on)?) > REPORTING_YEAR_DAYS,
+                None
+            )?))
+        };
+        let filed = FEDERAL_YEAR_END;
+        let mut out = vec![
+            json!({"measurand":"hh.design_capacity","basis":{"mass":"as_received"},
+            "evidence":{"class":"reported","reporter":"epa.ghgrp_hh_tt"},"knowledge":state(&filed)?,
+            "value":source_amount(reporter.capacity_t, "t", "as_received"),"valid_on":filed,
+            "source":{"release":self.index.hh_sha256,"citation":reporter.capacity_source}}),
+        ];
+        if let Some(w) = &card.disposed {
+            out.push(
+                json!({"measurand":"hh.disposed_to_date","basis":{"mass":"as_received"},
+                "evidence":{"class":"derived","derivation":"hh-hist-union-annual-carried-to-date"},
+                "knowledge":state(&w.on)?,"lo":source_amount(w.lo_t, "t", "as_received"),
+                "hi":source_amount(w.hi_t, "t", "as_received"),"valid_on":w.on,
+                "after_last_report":source_amount(w.extrapolated_t, "t", "as_received"),
+                "source":{"release":self.index.hh_sha256}}),
+            );
+        }
+        for r in counted(card) {
+            let (Some(amount), Some(unit), Some(on)) = (r.amount, &r.unit, &r.measured_on) else {
+                continue;
+            };
+            let volume = unit == "cy";
+            out.push(json!({"measurand":if volume {"swis.remaining_capacity"} else {"as187.remaining_tons"},
+                "basis":if volume {json!({"volume":"permitted"})} else {json!({"mass":"as_received"})},
+                "evidence":{"class":"reported","reporter":self.cards.sources[&r.source].source},
+                "knowledge":state(on)?,
+                "value":source_amount(amount, unit, if volume {"airspace"} else {"as_received"}),
+                "permitted_limit":r.limit.map(|l| source_amount(l, unit, if volume {"airspace"} else {"as_received"})),
+                "valid_on":on,
+                "source":{"id":r.source,"record":r.record,"row":r.row,"release":self.cards.sources[&r.source]}}));
+        }
+        Ok(out)
+    }
+
+    /// The state evidence for one federal reporter at the cut, and the comparison if there is one.
+    fn site(&self, key: &str, detail: bool) -> CoreResult<(Value, Option<Comparison>)> {
+        let id = format!("remaining:hh:{key}");
+        let reporter = &self.index.hh[key];
+        if !self.cards.states.contains(&reporter.place.state) {
+            let v = json!({"set_id":null,"status":"state_not_covered","states":self.cards.states});
+            return Ok((v, None));
+        }
+        let Some((card, earlier)) = self.known(key).split_last() else {
+            let first = &self.cards.sites[key][0].known_from;
+            let v = json!({"set_id":id,"status":"not_yet_known","first_known_from":first});
+            return Ok((v, None));
+        };
+        let mut v = json!({"set_id":id,"known_from":card.known_from,"grade":card.grade,
+            "sources":self.cited(card)});
+        if !card.excluded_for.is_empty() {
+            v["status"] = json!(if card.grade.is_none() {
+                "unmatched"
+            } else {
+                "not_comparable"
+            });
+            v["excluded_for"] = json!(card.excluded_for);
+            v["records"] = json!(card.records);
+            return Ok((v, None));
+        }
+        let c = self.compare(key, reporter, card)?;
+        v["status"] = json!(if c.kind().is_some() {
+            "conflict"
+        } else {
+            "overlap"
+        });
+        v["comparison"] = c.brief();
+        v["state_age_days"] = json!(self.age(c.on));
+        v["set"] = serde_json::to_value(&c.set).map_err(|e| CoreError::Invalid(e.to_string()))?;
+        v["combined"] =
+            serde_json::to_value(&c.combined).map_err(|e| CoreError::Invalid(e.to_string()))?;
+        if detail {
+            v["inputs"] = json!(self.inputs(reporter, card)?);
+            let mut before = Vec::new();
+            for old in earlier.iter().filter(|o| o.excluded_for.is_empty()) {
+                let then = self.compare(key, reporter, old)?;
+                before.push(json!({"known_from":old.known_from,"comparison":then.brief()}));
+            }
+            v["earlier"] = json!(before);
+        }
+        Ok((v, Some(c)))
+    }
+
+    /// The notices and digests of just the releases a card cites. Their obligations travel with every output.
+    fn cited(&self, card: &Card) -> Value {
+        let ids = card.records.iter().map(|r| &r.source);
+        let ids = ids.chain(card.roles.iter().map(|r| &r.source));
+        json!(
+            ids.map(|id| (id, &self.cards.sources[id]))
+                .collect::<BTreeMap<_, _>>()
+        )
+    }
+
+    fn again(&self, words: &[&str], why: &str) -> NextAction {
+        let mut argv = vec!["fwaste"];
+        argv.extend_from_slice(words);
+        argv.extend(self.rerun.iter().map(String::as_str));
+        NextAction::cmd(&argv, why)
+    }
+
+    /// The refusal a reading earns, or none. The caller keeps the evidence either way.
+    fn refusal(&self, verb: &str, words: &[&str], c: &Comparison, point: bool) -> Option<Envelope> {
+        if point {
+            let refused: Box<PointRefused> = c.set.point().err()?;
+            let mut env = refused.refusal.envelope(verb, self.as_of);
+            let next = &mut env.refusals[0].next;
+            next.argv.extend(self.rerun.iter().cloned());
+            env.next_actions[0] = next.clone();
+            return Some(env);
+        }
+        let limit = self.max_age.filter(|days| self.age(c.on) > *days)?;
+        let mut env = Refusal::new(
+            RefCode::Ref231,
+            format!(
+                "The state figure was measured on {}, {} days before the cut. The limit is {limit}.",
+                c.on,
+                self.age(c.on)
+            ),
+        )
+        .with_arg("<src>", &c.source)
+        .envelope(verb, self.as_of);
+        env.next_actions
+            .push(self.again(words, "read the dated evidence without the age limit"));
+        Some(env)
+    }
+
+    /// `site show` with a state file: the state evidence for the card, and any refusal it earns.
+    pub(crate) fn show(
+        &self,
+        key: &str,
+        point: bool,
+    ) -> Result<(Value, Option<Envelope>), CoreError> {
+        let (v, c) = self.site(key, false)?;
+        let id = format!("hh:{key}");
+        let words = ["site", "show", id.as_str(), "--set"];
+        let refused = c.and_then(|c| self.refusal("site.show", &words, &c, point));
+        Ok((v, refused))
+    }
+
+    /// Every site whose two ranges do not meet: disposal past the design capacity first, then the widest gap.
+    fn conflicts(&self, state: Option<&str>) -> CoreResult<(Value, Vec<(String, Comparison)>)> {
+        let mut found = Vec::new();
+        let mut compared = 0;
+        let mut apart = DESIGN_ERRORS_BPS.map(|bps| (bps.to_string(), 0u32));
+        let mut left_out = BTreeMap::<&str, u32>::new();
+        for (key, reporter) in &self.index.hh {
+            if !self.cards.states.contains(&reporter.place.state)
+                || state.is_some_and(|s| s != reporter.place.state)
+            {
+                continue;
+            }
+            match self.known(key).last() {
+                None => *left_out.entry("not_yet_known").or_default() += 1,
+                Some(card) if !card.excluded_for.is_empty() => {
+                    for why in &card.excluded_for {
+                        *left_out.entry(why).or_default() += 1;
+                    }
+                }
+                Some(card) => {
+                    compared += 1;
+                    let c = self.compare(key, reporter, card)?;
+                    for (bps, (_, count)) in DESIGN_ERRORS_BPS.iter().zip(&mut apart) {
+                        *count += u32::from(c.design_error.is_none_or(|needed| needed > *bps));
+                    }
+                    if c.kind().is_some() {
+                        found.push((key.clone(), c));
+                    }
+                }
+            }
+        }
+        found.sort_by_key(|(key, c)| {
+            (
+                c.kind() != Some("capacity_below_cumulative"),
+                -c.gap(),
+                key.clone(),
+            )
+        });
+        let counts = json!({"compared":compared,"conflicts":found.len(),"left_out":left_out,
+            "apart_if_design_is_off_by_bps":BTreeMap::from(apart),
+            "design_band_bps":self.band.to_string(),
+            "order":"disposal above design capacity first, then the gap in short tons"});
+        Ok((counts, found))
+    }
+
+    /// What would settle one contradiction. It is unpriced: no cost or value is known for any of these.
+    fn task(&self, key: &str, c: &Comparison) -> Value {
+        let (resolver, why) = if c.kind() == Some("capacity_below_cumulative") {
+            (
+                "current_design_capacity",
+                "Disposal to date is above the design capacity filed with EPA. Get the current permit or expansion approval.",
+            )
+        } else if c.on.to_string().as_str() < FEDERAL_YEAR_END {
+            (
+                "newer_state_measurement",
+                "The state figure predates the last federal report. Get a newer measurement from the state registry.",
+            )
+        } else if c.federal[0] > c.state[1] {
+            (
+                "permitted_limit",
+                "EPA's design capacity leaves more room than the state reports. Check it against the permitted limit.",
+            )
+        } else {
+            (
+                "expansion_record",
+                "The state reports more room than the federal filing leaves. Look for an expansion after that filing.",
+            )
+        };
+        let set = format!("remaining:hh:{key}");
+        json!({"id":format!("task:{set}"),"set_id":set,"site":self.name(key),"kind":c.kind(),"gap_st":c.gap().to_string(),
+            "resolver":resolver,"why":why,"state_measured_on":c.on,"priced":false,
+            "next":self.again(&["twin","conflict","show",&set], "see both sides and the filings behind them")})
+    }
+
+    fn name(&self, key: &str) -> Value {
+        let p = &self.index.hh[key].place;
+        json!({"id":format!("hh:{key}"),"name":p.name,"state":p.state,"county":p.county})
+    }
+
+    // ------------------------------------------------------------------------------------------------- owners
+
+    /// Every name on record for one site at the cut. A name is what a source printed, not proof of control.
+    fn statements(&self, hh: Option<&str>, lmop: &[(&String, &Listing)]) -> Vec<Statement> {
+        let mut out = Vec::new();
+        if let Some(r) = hh.and_then(|k| self.index.hh.get(k)) {
+            for part in r.reported_parent.iter().flat_map(|p| p.split(';')) {
+                let (name, share) = split_share(part);
+                out.push(Statement::new(
+                    "parent", name, "epa.ghgrp_hh_tt",
+                    json!({"share":share,"reporting_year":"2023","known_from":r.dimension.captured_at,
+                        "citation":r.dimension}),
+                ));
+            }
+        }
+        for (id, l) in lmop {
+            for (role, name) in [
+                ("owner", &l.reported_owner),
+                ("operator", &l.reported_operator),
+            ] {
+                if let Some(name) = name {
+                    out.push(Statement::new(
+                        role, name, "epa.lmop",
+                        json!({"release":"2024-09","known_from":self.index.lmop_at,"record":format!("lmop:{id}"),
+                            "workbook_row":l.workbook_row}),
+                    ));
+                }
+            }
+        }
+        if let Some(card) = hh.and_then(|k| self.known(k).last()) {
+            let today = self.today();
+            for r in &card.roles {
+                let start = r.started_on.as_deref().and_then(|d| Date::parse(d).ok());
+                let timing = match start {
+                    None => "start_unknown",
+                    Some(d) if d.days_since_epoch() > today.days_since_epoch() => "starts_later",
+                    Some(_) => "started",
+                };
+                let release = &self.cards.sources[&r.source];
+                out.push(Statement::new(
+                    &r.role,
+                    &r.name,
+                    &release.source,
+                    json!({"started_on":r.started_on,"timing":timing,"known_from":card.known_from,
+                        "release":r.source,"row":r.row,"attribution":release.attribution}),
+                ));
+            }
+        }
+        out.retain(|s| !s.key.is_empty());
+        out
+    }
+
+    fn owner(&self, asked: &str) -> Result<Value, Vec<String>> {
+        let mut listings = BTreeMap::<&str, Vec<(&String, &Listing)>>::new();
+        for (id, l) in &self.index.lmop {
+            if let Some(h) = l.ghgrp_id.as_deref() {
+                listings.entry(h).or_default().push((id, l));
+            }
+        }
+        let linked = |k: &str| listings.get(k).map_or(&[][..], Vec::as_slice);
+        // A site: everyone on record for it.
+        let id = qualified(asked);
+        if let Some((source @ ("hh" | "lmop"), key)) = id.split_once(':') {
+            let (hh, place, rows) = if source == "hh" {
+                let r = self.index.hh.get(key).ok_or_else(Vec::new)?;
+                (Some(key), &r.place, linked(key).to_vec())
+            } else {
+                let (row_id, l) = self.index.lmop.get_key_value(key).ok_or_else(Vec::new)?;
+                let hh = l
+                    .ghgrp_id
+                    .as_deref()
+                    .filter(|k| self.index.hh.contains_key(*k));
+                (hh, &l.place, vec![(row_id, l)])
+            };
+            let said = self.statements(hh, &rows);
+            let mut names = BTreeMap::<&str, Vec<&str>>::new();
+            for s in &said {
+                names
+                    .entry(&s.key)
+                    .or_default()
+                    .push(s.body["source"].as_str().unwrap_or(""));
+            }
+            for sources in names.values_mut() {
+                sources.sort_unstable();
+                sources.dedup();
+            }
+            return Ok(json!({"site":site_line(&id, place),"distinct_names":names,
+                "statements":said.iter().map(|s| &s.body).collect::<Vec<_>>()}));
+        }
+        // A name: every site where a source printed exactly that organization.
+        let wanted = organization(asked);
+        let mut sites = Vec::new();
+        let mut spelled = BTreeMap::<String, u32>::new();
+        let mut similar = BTreeMap::<String, u32>::new();
+        let mut visit = |id: String, place: &Place, said: Vec<Statement>| {
+            let mut hits = Vec::new();
+            for s in said {
+                if s.key == wanted {
+                    *spelled.entry(s.name).or_default() += 1;
+                    hits.push(s.body);
+                } else if format!(" {} ", s.key).contains(&format!(" {wanted} ")) {
+                    *similar.entry(s.key).or_default() += 1;
+                }
+            }
+            if !hits.is_empty() {
+                sites.push(json!({"site":site_line(&id, place),"statements":hits}));
+            }
+        };
+        for (key, r) in &self.index.hh {
+            visit(
+                format!("hh:{key}"),
+                &r.place,
+                self.statements(Some(key), linked(key)),
+            );
+        }
+        for (key, l) in &self.index.lmop {
+            let joined = l
+                .ghgrp_id
+                .as_ref()
+                .is_some_and(|h| self.index.hh.contains_key(h));
+            if !joined {
+                visit(
+                    format!("lmop:{key}"),
+                    &l.place,
+                    self.statements(None, &[(key, l)]),
+                );
+            }
+        }
+        if wanted.is_empty() || sites.is_empty() {
+            let mut near: Vec<(u32, String)> = similar.into_iter().map(|(n, c)| (c, n)).collect();
+            near.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            return Err(if wanted.is_empty() {
+                Vec::new()
+            } else {
+                near.into_iter().map(|(_, n)| n).take(3).collect()
+            });
+        }
+        Ok(
+            json!({"name":wanted,"spelled":spelled,"site_count":sites.len(),"sites":sites,
+            "similar_names_not_merged":similar}),
+        )
+    }
+
+    pub(crate) fn read(&self, call: &Call, mut report: Value) -> Envelope {
+        let verb = call.verb.id;
+        let bad = |why: &str| usage(verb, self.as_of, why.to_owned(), Vec::new());
+        let done = |report: Value| {
+            let mut env = crate::run::envelope(verb, self.as_of, ExitCode::Ok, None);
+            env.result = Some(report);
+            env
+        };
+        let absent = |why: &str, names: Vec<String>| {
+            let mut env = Refusal::new(RefCode::Ref253, why)
+                .with_arg("<src>", "epa.ghgrp_hh_tt")
+                .envelope(verb, self.as_of);
+            for name in &names {
+                env.next_actions.push(self.again(
+                    &["owner", "show", name],
+                    "this recorded name contains yours",
+                ));
+            }
+            env.next_actions.push(NextAction::human(why));
+            env
+        };
+        let beyond = |_: CoreError| {
+            let why = "A figure is outside the exact range. Rebuild the state file.";
+            let mut env = Refusal::new(RefCode::Ref530, why).envelope(verb, self.as_of);
+            env.next_actions.push(NextAction::human(why));
+            env
+        };
+        match verb {
+            "owner.show" => match self.owner(&call.args[0]) {
+                Ok(v) => {
+                    report["owner"] = v;
+                    done(report)
+                }
+                Err(names) => absent(
+                    "No source printed that exact name at this cut. Names are never merged by likeness. Use a site ID or the full recorded name.",
+                    names,
+                ),
+            },
+            "set.show" | "twin.conflict.show" => {
+                let id = &call.args[0];
+                let Some(key) = id
+                    .strip_prefix("remaining:hh:")
+                    .filter(|k| self.index.hh.contains_key(*k))
+                else {
+                    return absent(
+                        "Use a set ID such as remaining:hh:1000046, printed as set_id by fwaste site show.",
+                        Vec::new(),
+                    );
+                };
+                let detail = verb == "twin.conflict.show" || call.has("--members");
+                let (v, c) = match self.site(key, detail) {
+                    Ok(x) => x,
+                    Err(e) => return beyond(e),
+                };
+                report["site"] = self.name(key);
+                if let Some(c) = c.as_ref().filter(|c| c.kind().is_some()) {
+                    report["task"] = self.task(key, c);
+                }
+                report["state_evidence"] = v;
+                let mut words: Vec<&str> = call.verb.words.to_vec();
+                words.push(id);
+                if call.has("--members") {
+                    words.push("--members");
+                }
+                let mut env = c
+                    .and_then(|c| self.refusal(verb, &words, &c, call.has("--point")))
+                    .unwrap_or_else(|| done(Value::Null));
+                env.result = Some(report);
+                env
+            }
+            _ => {
+                if call.has("--market") {
+                    return bad("No market is defined in these files. Select sites with --state.");
+                }
+                let state = call.flag("--state").map(str::to_ascii_uppercase);
+                if state
+                    .as_ref()
+                    .is_some_and(|s| !self.cards.states.contains(s))
+                {
+                    return bad(&format!(
+                        "--state takes one of {}.",
+                        self.cards.states.join(", ")
+                    ));
+                }
+                let (counts, found) = match self.conflicts(state.as_deref()) {
+                    Ok(x) => x,
+                    Err(e) => return beyond(e),
+                };
+                report["population"] = counts;
+                let rows = found.iter().map(|(key, c)| {
+                    if verb == "twin.tasks" {
+                        self.task(key, c)
+                    } else {
+                        json!({"set_id":format!("remaining:hh:{key}"),"site":self.name(key),"comparison":c.brief()})
+                    }
+                });
+                let field = if verb == "twin.tasks" {
+                    "tasks"
+                } else {
+                    "contradictions"
+                };
+                report[field] = json!(rows.collect::<Vec<_>>());
+                report["sources"] = json!(self.cards.sources);
+                done(report)
+            }
+        }
+    }
+}
+
+fn site_line(id: &str, p: &Place) -> Value {
+    json!({"id":id,"name":p.name,"state":p.state,"county":p.county})
+}
+
+struct Statement {
+    key: String,
+    name: String,
+    body: Value,
+}
+
+impl Statement {
+    fn new(role: &str, name: &str, source: &str, mut body: Value) -> Statement {
+        body["role"] = json!(role);
+        body["name"] = json!(name);
+        body["source"] = json!(source);
+        Statement {
+            key: organization(name),
+            name: name.to_owned(),
+            body,
+        }
+    }
+}
+
+/// `EXAMPLE INC (66.7%)` is a name and a share. A share left blank in the filing stays unknown.
+fn split_share(part: &str) -> (&str, Option<&str>) {
+    let part = part.trim();
+    match part.strip_suffix("%)").and_then(|p| p.rsplit_once('(')) {
+        Some((name, share)) if share.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {
+            (name.trim(), (!share.is_empty()).then_some(share))
+        }
+        _ => (part, None),
+    }
+}
+
+/// The whole organization name with its legal suffix. Only case, periods, commas and spacing are set aside, and a
+/// final CO is COMPANY. A brand is never enough to call two names one.
+fn organization(name: &str) -> String {
+    let text = split_share(name).0.to_uppercase().replace(['.', ','], " ");
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    if words.last() == Some(&"CO") {
+        *words.last_mut().expect("just read") = "COMPANY";
+    }
+    words.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_keeps_its_suffix_and_gives_up_only_its_share() {
+        assert_eq!(split_share(" A B INC (66.7%) "), ("A B INC", Some("66.7")));
+        assert_eq!(split_share("US GOVERNMENT (%)"), ("US GOVERNMENT", None));
+        assert_eq!(split_share("ACME (USA) INC"), ("ACME (USA) INC", None));
+        assert_eq!(organization("Acme  Waste, Co."), "ACME WASTE COMPANY");
+        assert_ne!(organization("Acme Waste Inc"), organization("Acme Waste"));
+        assert_ne!(organization("WM"), organization("Waste Management"));
+    }
+
+    /// Every comparison agrees with whole-number arithmetic done another way, and the reported design error is a
+    /// band at which the two sides meet.
+    #[test]
+    fn comparisons_match_integer_arithmetic_over_a_grid() {
+        let read = |f: &str| {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/e2e/bd-043/");
+            std::fs::read(format!("{dir}{f}")).unwrap()
+        };
+        let mut index: Index = from_canonical_json(&read("pilot-index.json")).unwrap();
+        let mut cards = load(&read("pilot-cards.json"), &index).unwrap();
+        // 1 t is 50000000/45359237 st.
+        let (up, down) = (50_000_000i128, 45_359_237i128 * 10_000);
+        let (mut met, mut apart) = (0, 0);
+        for capacity in (1..1_500i128).step_by(61) {
+            for filed in (0..1_400i128).step_by(97) {
+                index.hh.get_mut("2000001").unwrap().capacity_t =
+                    Decimal::new(capacity, 0).unwrap();
+                let card = &mut cards.sites.get_mut("2000001").unwrap()[0];
+                card.records[0].amount = Some(Decimal::new(filed, 0).unwrap());
+                let at = |band: u16| {
+                    let study = Study {
+                        index: &index,
+                        cards: &cards,
+                        as_of: "2026-12-20T20:36:25Z",
+                        band,
+                        max_age: None,
+                        rerun: &[],
+                    };
+                    let card = &cards.sites["2000001"][0];
+                    study
+                        .compare("2000001", &index.hh["2000001"], card)
+                        .unwrap()
+                };
+                for band in [0, 1, 500, 3_000, 10_000] {
+                    let c = at(band);
+                    let b = i128::from(band);
+                    let low = (capacity * (10_000 - b) - 4_000_000) * up;
+                    let high = (capacity * (10_000 + b) - 4_000_000) * up;
+                    let want = [low.div_euclid(down), -(-high).div_euclid(down)];
+                    assert_eq!((c.federal, c.state), (want, [filed, filed]));
+                    let disjoint = want[0] > filed || want[1] < filed;
+                    assert_eq!(c.kind().is_some(), disjoint, "{capacity} {filed} {band}");
+                    assert_eq!(c.gap() > 0, disjoint);
+                    if disjoint { apart += 1 } else { met += 1 }
+                }
+                let error = at(0).design_error.unwrap();
+                if let Ok(band @ 0..=10_000) = u16::try_from(error) {
+                    assert!(at(band).kind().is_none(), "{capacity} {filed} {error}");
+                }
+            }
+        }
+        assert!(met > 100 && apart > 100, "{met} met, {apart} apart");
+    }
+}
