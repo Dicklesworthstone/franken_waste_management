@@ -1341,13 +1341,19 @@ export interface TurfOptions {
   seed?: number;
   /** Blades in a tuft: 18 up close, 7 from a distance. */
   blades?: number;
+  /** Draws each blade this many times as wide, to stand for the ones around it when a tuft is a few pixels tall. */
+  wide?: number;
+  /** The color of the turf at a place, in linear light, instead of a landfill cap's own. Nothing where no turf grows. */
+  tint?(x: number, z: number): THREE.Color | undefined;
   /** Ground height, for turf on a slope. */
   ground?(x: number, z: number): number;
   /** Leaves out tufts where this is false. */
   where?(x: number, z: number): boolean;
 }
 /** Tufted grass over a rectangle: tall fescue and bermuda as they stand on a landfill cap, green at the heart and straw at the tips. */
-export function makeTurf(area: [x0: number, z0: number, x1: number, z1: number], o: TurfOptions = {}): Turf {
+export const makeTurf = (area: [x0: number, z0: number, x1: number, z1: number], o: TurfOptions = {}): Turf => atOnce(turfing(area, o));
+/** The same, a few thousand tufts at a time. */
+export function* turfing(area: [x0: number, z0: number, x1: number, z1: number], o: TurfOptions = {}): Generator<void, Turf> {
   const r = rng(o.seed ?? 5);
   const tall = o.height ?? 0.24;
   const blades = o.blades ?? 18;
@@ -1360,17 +1366,19 @@ export function makeTurf(area: [x0: number, z0: number, x1: number, z1: number],
   const straw = new THREE.Color("#c2ad72");
   const root = new THREE.Color("#4a4a2a");
   const c = new THREE.Color();
+  // With a color of its own to carry, a tuft keeps only how its blades differ from each other.
+  const own = o.tint ? tones.reduce((sum, t) => sum.add(t), new THREE.Color(0, 0, 0)).multiplyScalar(1 / tones.length) : new THREE.Color(1, 1, 1);
   for (let i = 0; i < blades; i++) {
     const a = r() * TAU;
     const from = 0.05 * Math.sqrt(r());
     const len = tall * lerp(0.55, 1.2, r());
     const lean = lerp(0.12, 0.75, r() ** 1.4);
     const face = a + (r() - 0.5) * 1.2;
-    const w = lerp(0.0028, 0.0052, r()) * (blades < 10 ? 2.2 : 1);
+    const w = lerp(0.0028, 0.0052, r()) * (blades < 10 ? 2.2 : 1) * (o.wide ?? 1);
     const base = tones[Math.floor(r() ** 1.5 * tones.length)]!;
     const dry = r() < 0.18 ? 0.8 : 0.25 * r();
     const start = pos.length / 3;
-    const steps = 3;
+    const steps = blades < 10 ? 2 : 3;
     for (let k = 0; k <= steps; k++) {
       const t = k / steps;
       // Each blade arches: its slope grows toward the tip.
@@ -1383,7 +1391,7 @@ export function makeTurf(area: [x0: number, z0: number, x1: number, z1: number],
         pos.push(Math.cos(a) * out + sx * q, y, Math.sin(a) * out + sz * q);
         const n = v3(Math.cos(a) * -0.35 + sx * q * 40, 1, Math.sin(a) * -0.35 + sz * q * 40).normalize();
         nrm.push(n.x, n.y, n.z);
-        col.push(c.r, c.g, c.b);
+        col.push(c.r / own.r, c.g / own.g, c.b / own.b);
         bend.push(t * (len / 0.3));
       }
     }
@@ -1421,8 +1429,11 @@ transformed.y -= dot(bd, bd) / (2.0 * max(transformed.y, 0.05));`,
   const [m4, q4, p3, s3] = [new THREE.Matrix4(), new THREE.Quaternion(), v3(), v3()];
   let n = 0;
   for (let i = 0; i < count; i++) {
+    if (i % 2048 === 2047) yield;
     const [x, z] = [lerp(x0, x1, r()), lerp(z0, z1, r())];
     if (o.where && !o.where(x, z)) continue;
+    const tint = o.tint?.(x, z);
+    if (o.tint && !tint) continue;
     // Turf grows in patches: thick and green here, thin and dry there.
     const rich = clamp01(0.5 + 0.8 * patchy.fbm(x * 0.12, 0, z * 0.12, 3));
     if (r() > 0.45 + rich) continue;
@@ -1430,6 +1441,7 @@ transformed.y -= dot(bd, bd) / (2.0 * max(transformed.y, 0.05));`,
     m4.compose(p3.set(x, (o.ground?.(x, z) ?? 0) - 0.01, z), q4.setFromAxisAngle(UP, r() * TAU), s3.set(k * lerp(0.9, 1.4, r()), k, k * lerp(0.9, 1.4, r())));
     mesh.setMatrixAt(n, m4);
     c.setRGB(lerp(1.28, 0.86, rich), lerp(1.08, 1, rich), lerp(0.86, 0.82, rich)).multiplyScalar(lerp(0.85, 1.12, r()));
+    if (tint) c.multiply(tint);
     mesh.setColorAt(n++, c);
   }
   mesh.count = n;

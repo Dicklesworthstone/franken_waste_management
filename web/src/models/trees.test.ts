@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
-import { type Lod, type Placement, SPECIES, type Species, makeForest, makeTree, swayMode, treePhysics } from "./trees";
+import { type Lod, type Placement, SPECIES, type Species, makeForest, makeTree, makeTurf, swayMode, treePhysics } from "./trees";
 
 const all = Object.keys(SPECIES) as Species[];
 const triangles = (o: THREE.Object3D) => {
@@ -110,4 +110,20 @@ test("a taller tree of the same girth sways more slowly", () => {
     console.log(species, f(s.height).toFixed(3), "Hz");
     expect(f(s.height * 1.3)).toBeLessThan(f(s.height));
   }
+});
+
+test("tinted turf takes the color of the ground under it, and stays off bare ground", () => {
+  const field = new THREE.Color(0.09, 0.15, 0.05);
+  const { mesh } = makeTurf([-20, -20, 20, 20], { density: 4, blades: 7, wide: 3.4, height: 0.4, ground: (x) => x / 10, tint: (x) => (x > 0 ? field : undefined) });
+  expect(mesh.count).toBeGreaterThan(1500);
+  const [at, tuft, mean] = [new THREE.Matrix4(), new THREE.Color(), new THREE.Color(0, 0, 0)];
+  for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, at);
+    const [x, y] = [at.elements[12]!, at.elements[13]!];
+    expect(x).toBeGreaterThan(0);
+    expect(y).toBeCloseTo(x / 10 - 0.01, 4);
+    mesh.getColorAt(i, tuft);
+    mean.add(tuft.multiplyScalar(1 / mesh.count));
+  }
+  for (const k of ["r", "g", "b"] as const) expect(Math.abs(mean[k] / field[k] - 1), k).toBeLessThan(0.2);
 });

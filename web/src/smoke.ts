@@ -244,8 +244,13 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.locator('.console [data-v="long"]').click();
     await slide(page, ".console .dial input", 45);
     await until(page, ".console [data-word]", /^Accept$/);
-    await page.locator(".console-pause").click();
-    assert.equal(await page.locator(".console-pause").getAttribute("aria-pressed"), "true");
+    // A scene the machine can't keep up with has paused by itself, so each click is held to where the button stood.
+    const pause = page.locator(".console-pause");
+    for (let i = 0; i < 2; i++) {
+      const was = await pause.getAttribute("aria-pressed");
+      await pause.click();
+      assert.equal(await pause.getAttribute("aria-pressed"), was === "true" ? "false" : "true");
+    }
   },
   async "every figure mounts and its controls work"() {
     const page = await open("/");

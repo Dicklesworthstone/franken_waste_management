@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { clamp01, rng, smoothstep } from "./kit";
 import { slowly } from "./slowly";
 import { DISTANT, distant } from "./distant";
-import { type Forest, type Placement, prepareTrees, SPECIES, type Species } from "./trees";
+import { type Forest, type Placement, prepareTrees, SPECIES, type Species, type Turf, turfing } from "./trees";
 import { type Kind, kinds, needles } from "./woods";
 
 export interface Land {
@@ -538,6 +538,45 @@ const LAND = `
 uniform highp sampler2D uLandA; uniform highp sampler2D uLandB; uniform float uMorph; uniform float uSide; uniform float uAcross;
 float gLand(ivec2 p){ p = clamp(p, ivec2(0), ivec2(int(uSide) - 1)); return mix(texelFetch(uLandA, p, 0).r, texelFetch(uLandB, p, 0).r, uMorph); }`;
 
+/** What the photograph shows, drawn finer than it was taken. */
+const CLOSE = `
+uniform float uAcross;
+vec3 gSeen(vec2 m, float level){ return clamp((textureLod(uPhoto, m, level).rgb - uBlack) / (uWhite - uBlack), 0., 1.15); }
+/* The nearest of some scattered mounds: how high it stands here, and a number of its own. */
+vec2 gMound(vec2 p){
+  vec2 i = floor(p), f = fract(p);
+  float best = 9., own = 0.;
+  for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) {
+    vec2 g = vec2(x, y), k = i + g;
+    vec2 d = g + vec2(gHash(k), gHash(k + 57.)) - f;
+    float away = dot(d, d) / (.45 + .75 * gHash(k + 11.));
+    if (away < best) { best = away; own = gHash(k + 23.); }
+  }
+  return vec2(max(0., 1. - best * 1.5), own);
+}
+/* The photograph at a place, with its borders sharp again. The grass comes out as 1 where it is turf and 0 where it is earth or stone. */
+vec3 gClose(vec2 m, vec2 at, out float grass){
+  /* What the photograph blurs over three metres is really ragged: grass creeps in here, stones spill out there. */
+  vec2 stray = vec2(gNoise(at * .5), gNoise(at * .5 + 19.)) * 2.2 + vec2(gNoise(at * 1.6 + 3.), gNoise(at * 1.6 + 41.)) * 1.2
+    + vec2(gNoise(at * 4.7), gNoise(at * 4.7 + 13.)) * .5 - 1.95;
+  vec2 to = m + stray / uAcross;
+  vec3 here = gSeen(to, 0.);
+  vec3 sharp = clamp(here + (here - gSeen(m, 2.2)) * .7, 0., 1.15);
+  float l = dot(sharp, vec3(.333));
+  /* How green it is, as a share of its brightness: turf is well above bare earth, stone and concrete. */
+  float green = (sharp.g - .5 * (sharp.r + sharp.b)) / (3. * l + .05);
+  grass = smoothstep(.012, .034, green + (gNoise(at * 2.6) - .5) * .02 - .05 * smoothstep(.5, .8, l));
+  /* A pixel half on each is the hue of neither. Each side keeps its own. */
+  vec3 stone = mix(sharp, vec3(1.05, 1., .92) * l, .6);
+  vec3 turf = vec3(sharp.rg, min(sharp.b, .72 * sharp.g));
+  turf *= min(1., .5 / max(.01, dot(turf, vec3(.333))));
+  /* A shadow in the photograph fell from something that casts its own here, so what lies in it is lit again. */
+  float dark = 1. - smoothstep(.05, .15, l);
+  grass = max(grass, dark);
+  turf = mix(turf, vec3(.18, .27, .1), dark);
+  return mix(stone, turf, grass);
+}`;
+
 /** What lies under the soil, by state: three colours of bed, and how far it is rock rather than sand and clay. */
 function beds(state: string): { rock: [string, string, string]; hard: number } {
   if (state === "FL") return { rock: ["#c9bfa6", "#b3a78c", "#d8d1bd"], hard: 0.8 };
@@ -567,6 +606,8 @@ export interface GroundOptions {
   overlay?: Overlay;
   /** Grows the trees nearest the place that `near` names, at most so many of them, and says so once they stand. */
   grow?: { most: number; trees: (spots: Placement[]) => Promise<Forest>; done: () => void };
+  /** Stands grass where the photograph shows turf, within `reach` metres of that place and wherever `where` allows it. */
+  turf?: { reach: number; density: number; where: (x: number, z: number) => boolean };
 }
 /** Level ground for something to stand on, in metres. */
 export interface Pad {
@@ -691,6 +732,7 @@ varying vec3 vAt; varying vec3 vUpward; varying vec2 vMap;
 uniform sampler2D uPhoto; uniform sampler2D uCover; uniform float uShown; uniform float uWet; uniform vec3 uBlack; uniform vec3 uWhite; uniform float uGain; uniform float uRelief; uniform float uUnit;
 float gBump; float gPool;
 ${NOISE}
+${CLOSE}
 ${over.glsl}`,
       )
       .replace(
@@ -705,6 +747,10 @@ ${over.glsl}`,
   c = mix(c, vec3(.27,.23,.165), smoothstep(.03, .2, steep)) * (.78 + n * .42);
   /* What the camera saw, with its haze taken out and its brightest surfaces set to those of pale concrete. */
   vec3 seen = clamp((texture2D(uPhoto, vMap).rgb - uBlack) / (uWhite - uBlack), 0., 1.15);
+  /* From close by, a pixel of the photograph is many pixels wide. */
+  float near = (1. - smoothstep(.2, .62, px)) * uShown;
+  float grass = 0.;
+  if (near > 0.) seen = mix(seen, gClose(vMap, vAt.xz, grass), near);
   seen *= uGain * (.62 - .16 * dot(seen, vec3(.333))) * vec3(1.05, 1., .93);
   /* Shadows in the photograph are lit by the sky alone and come out blue. The light here is the scene's own. */
   float shadow = 1. - smoothstep(.06, .24, dot(seen, vec3(.333)));
@@ -727,6 +773,19 @@ ${over.glsl}`,
   float grain = (a - .5) * .46 * fa + (b - .5) * .62 * fb + (d - .5) * .5 * fd;
   c *= 1. + grain * tufts * (1. - gPool);
   gBump = ((a - .5) * .5 * fa + (b - .5) * .28 * fb + (d - .5) * .1 * fd) * (1. - gPool) * uUnit;
+  float bare = near * (1. - woods) * (1. - gPool);
+  if (bare > .02) {
+    vec2 bit = gMound(turn * vAt.xz * 3.1 + 9.);
+    float fine = 1. - smoothstep(.07, .2, px);
+    /* Turf is darkest at its roots, which show between the tufts, and runs from deep green to straw a few steps apart. */
+    float tuft = gNoise(turn * vAt.xz * 2.3 + 5.) * .55 + gNoise(vAt.xz * 5.9) * .45 * fine + .22 * (1. - fine);
+    vec3 sward = c * (.42 + 1.02 * tuft) * mix(vec3(.88, .96, .8), vec3(1.2, 1.06, .95), smoothstep(.35, .75, gNoise(vAt.xz * .33 + 60.)));
+    /* Stones, with finer dirt between them. */
+    float stone = bit.x * bit.y;
+    vec3 dirt = c * (.86 + .3 * mix(.4, stone * 1.6, fine));
+    c = mix(c, mix(dirt, sward, grass), bare);
+    gBump += bare * uUnit * mix(stone * .05 * fine, tuft * .16, grass);
+  }
   /* Rain fills the gaps between grains, so the ground takes in light it would have scattered. */
   c = mix(c, c * c * 1.15 + c * .36, uWet * (1. - gPool));
   diffuseColor.rgb = gOver(c, vMap, vAt);
@@ -849,8 +908,70 @@ ${NOISE}`,
     sort();
     o.grow!.done();
   };
+  /** The photograph's own pixels, for what is too fine for `cover`. */
+  let shot: { size: number; data: Uint8ClampedArray } | undefined;
+  /** The color of the turf at a place, by the same rules as the shader's `gClose`. Nothing where the ground is bare. */
+  const turfAt = (x: number, z: number): THREE.Color | undefined => {
+    if (!shot || !ground.cover) return;
+    const { across } = ground.land;
+    const [s, t] = [x / across + 0.5, z / across + 0.5];
+    if (s < 0 || t < 0 || s >= 1 || t >= 1) return;
+    const { side, trees, water } = ground.cover;
+    const at = Math.floor(t * side) * side + Math.floor(s * side);
+    if (trees[at]! > 100 || water[at]! > 60) return;
+    const p = (Math.floor(t * shot.size) * shot.size + Math.floor(s * shot.size)) * 4;
+    const [black, white] = [u.uBlack.value, u.uWhite.value];
+    const of = (k: 0 | 1 | 2) => Math.min(1.15, Math.max(0, (linear(shot!.data[p + k]! / 255) - black.getComponent(k)) / (white.getComponent(k) - black.getComponent(k))));
+    const [r, g] = [of(0), of(1)];
+    const raw = of(2);
+    const l = (r + g + raw) / 3;
+    const dark = 1 - smoothstep(0.05, 0.15, l);
+    if (dark < 0.5 && (g - 0.5 * (r + raw)) / (3 * l + 0.05) - 0.05 * smoothstep(0.5, 0.8, l) < 0.03) return;
+    const b = Math.min(raw, 0.72 * g);
+    const cut = Math.min(1, 0.5 / Math.max(0.01, (r + g + b) / 3));
+    const c = new THREE.Color(r * cut, g * cut, b * cut).lerp(new THREE.Color(0.18, 0.27, 0.1), dark);
+    // Tufts stand up into the light. The ground's own shading is of the gaps between them.
+    const tone = 1.2 * u.uGain.value * (0.62 - (0.16 * (c.r + c.g + c.b)) / 3);
+    return c.setRGB(c.r * tone * 1.05, c.g * tone, c.b * tone * 0.93);
+  };
+  let sward: Turf | undefined;
+  let mown = "";
+  const sow = async () => {
+    if (sward) sward.mesh.visible = spot[2] > 0;
+    if (!o.turf || !(spot[2] > 0) || !shot) return;
+    const [x, z] = spot;
+    const key = [turn, x.toFixed(1), z.toFixed(1)].join();
+    if (key === mown) return;
+    mown = key;
+    sward?.mesh.removeFromParent();
+    sward?.dispose();
+    sward = undefined;
+    const { reach, density, where } = o.turf;
+    const roll = rng(23);
+    const job = turfing([x - reach, z - reach, x + reach, z + reach], {
+      density,
+      height: 0.42,
+      blades: 7,
+      wide: 3.4,
+      seed: 8,
+      ground: (a, b) => heightAt(ground.land, a, b),
+      // Thinner toward the edge, where a tuft is smaller on the screen than the shading that stands for it.
+      where(a, b) {
+        const far = Math.hypot(a - x, b - z) / reach;
+        return far < 1 && roll() > smoothstep(0.55, 1, far) && where(a, b);
+      },
+      tint: turfAt,
+    });
+    const fresh = await slowly(job);
+    // Another place, or other ground, was asked for meanwhile.
+    if (key !== mown || !shot) return fresh.dispose();
+    sward = fresh;
+    sward.mesh.visible = spot[2] > 0;
+    metres.add(sward.mesh);
+  };
   /** Which trees stand, and which of them are drawn as they were grown. */
   const sort = () => {
+    void sow();
     // What was grown stays ready for when the camera comes back.
     if (o.grow && spot[2] > 0) void raise(ground.trees.filter((t) => away(t) < spot[2] ** 2 && up(t)).sort((a, b) => away(a) - away(b)).slice(0, o.grow.most));
     if (grown) grown.forest.group.visible = spot[2] > 0;
@@ -907,7 +1028,9 @@ ${NOISE}`,
         const [lr, lg, lb] = s.conifer ? [0.044, 0.08, 0.034] : [0.098, 0.172, 0.043];
         const lift = (lr + lg * 1.6 + lb) / Math.max(1e-4, x + y * 1.6 + z);
         const far = autumn ? 0.8 : 0.35;
-        const toward = (v: number, own: number) => 1 + (Math.min(2.4, Math.max(0.5, (v * lift) / own)) - 1) * far;
+        // In leaf no crown is grey or brown: one that looks so stands over bare ground that the photograph shows beside it.
+        const most = autumn ? 2.4 : 1.4;
+        const toward = (v: number, own: number) => 1 + (Math.min(most, Math.max(0.5, (v * lift) / own)) - 1) * far;
         const deep = 0.84 + roll() * 0.3;
         const warm = (roll() - 0.5) * 0.16;
         im.setColorAt(i, c.setRGB(toward(x, lr) * deep * (1 + warm), toward(y, lg) * deep, toward(z, lb) * deep * (1 - warm)));
@@ -943,7 +1066,7 @@ ${NOISE}`,
       after = later;
       if (later) ground.land = { ...land, z: land.z.slice() };
       u.uMorph.value = 0;
-      ground.cover = undefined;
+      ground.cover = shot = undefined;
       ground.trees = [];
       plant([]);
       u.uShown.value = 0;
@@ -1076,6 +1199,7 @@ ${NOISE}`,
       }
       u.uGain.value = Math.min(1, 0.25 / (mean / n));
       ground.cover = seen;
+      shot = { size: image.width, data };
       ground.trees = trees;
       plant(trees, autumn);
       image.close();

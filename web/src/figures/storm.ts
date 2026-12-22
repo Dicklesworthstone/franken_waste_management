@@ -286,16 +286,30 @@ export default async function (root: HTMLElement) {
         },
         done: () => st.poke(),
       },
+      turf: {
+        reach: narrow ? 55 : 95,
+        density: narrow ? 1.2 : 2.6,
+        // Clear of the cell and its berm, the loop and the rack beside it, the tanks' wall and the haul road.
+        where(x, z) {
+          const [dx, dz] = [x - yard.x, z - yard.z];
+          const { x: px, y: pz, z: half } = pit.value;
+          if (Math.max(Math.abs(x - px), Math.abs(z - pz)) < half + 16 || Math.abs(Math.hypot(dx, dz) - yard.loop) < 4.6) return false;
+          if (Math.abs(dx) < yard.wide + 0.8 && Math.abs(dz) < yard.deep + 0.8) return false;
+          return verge.every(([a, b]) => (a - x) ** 2 + (b - z) ** 2 > 5.6 ** 2);
+        },
+      },
       overlay: {
         uniforms: { uReach: { value: reach }, uHeat: { value: heat }, uHot: hot, uPit: pit, uSoft: soft },
         glsl: `uniform sampler2D uReach; uniform sampler2D uHeat; uniform float uHot; uniform float uSoft; uniform vec3 uPit;
 vec3 gOver(vec3 c, vec2 map, vec3 at){
+#ifndef LEAF
   /* Earth the machines have been over, round the edge of the cell. */
   vec2 q = abs(at.xz - uPit.xy) - uPit.z;
   float off = length(max(q, 0.)) + min(max(q.x, q.y), 0.);
   float bare = 1. - smoothstep(3., 15., off + (gNoise(at.xz * .12) - .5) * 14.);
   c = mix(c, vec3(.235,.175,.115) * (.66 + .5 * gNoise(at.xz * .5) + .2 * gNoise(at.xz * 2.3)), bare);
-  float r = texture2D(uReach, (map * ${GRID - 1}. + .5) / ${GRID}.).r;
+#endif
+  float r= texture2D(uReach, (map * ${GRID - 1}. + .5) / ${GRID}.).r;
   float on = smoothstep(.44, .56, r);
   c = mix(c, c * vec3(.42,.78,1.22) + vec3(.0,.022,.062), on * uSoft);
 #ifndef LEAF
@@ -341,7 +355,10 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
   /* Cover soil, with the tracks of what spread it. */
   float track = smoothstep(.55, .95, sin(vAt.z * 1.35 + gNoise(vAt.xz * .05) * 9.)) * fb;
   vec3 soil = mix(vec3(.24,.175,.11), vec3(.40,.31,.205), grain) * (1. - .16 * track);
-  vec3 grass = mix(vec3(.06,.10,.03), vec3(.16,.205,.07), grain);
+  /* Turf is darkest at its roots, which show between the tufts, and runs from deep green to straw a few steps apart. */
+  float fc = 1. - smoothstep(.16, .5, px);
+  float tuft = mix(.5, gNoise(mat2(.8, .6, -.6, .8) * vAt.xz * 2.3 + 5.) * .55 + mix(.5, gNoise(vAt.xz * 5.9), fd) * .45, fc);
+  vec3 grass = mix(vec3(.075,.115,.035), vec3(.17,.2,.075), smoothstep(.2, .8, a * .6 + b * .4)) * (.42 + 1.1 * tuft);
   /* Welded sheets of black plastic, seven metres wide, wrinkled by the sun. */
   float seam = 1. - smoothstep(.0, .035, abs(fract((vAt.x + vAt.z) / 9.7) - .5) - .47);
   vec3 plastic = vec3(.016,.017,.019) * (1. + .8 * b) + .012 * seam;
@@ -351,7 +368,7 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
   c = mix(c, gravel, smoothstep(.4, .6, vKind.z + (b - .5) * .2));
   c = mix(c, plastic, plasticky);
   diffuseColor.rgb = mix(c, c * c * 1.15 + c * .36, uWet * (1. - plasticky));
-  gBump = ((b - .5) * .22 * fb + (d - .5) * .07 * fd - track * .05) * ${(1 / METRES).toFixed(5)};
+  gBump = ((b - .5) * .22 * fb + (d - .5) * .07 * fd - track * .05 + tuft * .14 * fc * smoothstep(.4, .6, vKind.x)) *${(1 / METRES).toFixed(5)};
   gBump *= mix(1., 1.4, plasticky);
   gKept = plasticky;
 }`,
@@ -575,8 +592,8 @@ void main() {
     };
 
     /* ---- Where things go ---- */
-    /** Centre of the tanks and the radius of the loop round them, metres. */
-    const yard = { x: 0, z: 0, loop: 22, h: 0 };
+    /** Centre of the tanks, the radius of the loop round them, and half the width and depth of the walls they stand in. Metres. */
+    const yard = { x: 0, z: 0, loop: 22, h: 0, wide: 0, deep: 0 };
     interface Way {
       x: Float32Array;
       z: Float32Array;
@@ -768,6 +785,7 @@ void main() {
       const across = Math.ceil(Math.sqrt(count));
       const down = Math.ceil(count / across);
       yard.loop = Math.max(20, (Math.hypot(across, down) * pitch) / 2 + 7.5);
+      [yard.wide, yard.deep] = [(across * pitch) / 2, (down * pitch) / 2];
       const [sx, sz] = [cx > 288 ? -1 : 1, cz > 288 ? -1 : 1];
       const most = ACROSS / 2 - yard.loop - 14;
       yard.x = clamp(cx + sx * (w / 2 + yard.loop + 20), -most, most);
