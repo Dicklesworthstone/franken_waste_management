@@ -11,26 +11,32 @@ export const $ = <T extends Element = HTMLElement>(root: ParentNode, selector: s
 export const $$ = <T extends Element = HTMLElement>(root: ParentNode, selector: string): T[] => [
   ...root.querySelectorAll<T>(selector),
 ];
+/** The last year a landfill filed any waste, given its first year and its yearly tonnages. Some go on filing none. */
+export const lastWaste = (start: number, tons: number[]) => start + tons.findLastIndex((t) => t > 0);
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 export const smooth = (t: number) => {
   const c = clamp(t, 0, 1);
   return c * c * (3 - 2 * c);
 };
-/** Minus signs and grouping the way the text around the figures sets them. */
+/** How far to move towards a goal in one frame: smoothly, or at once for someone who has asked for less motion. */
+export const glide = (dt: number, rate: number) => (reduced ? 1 : 1 - Math.exp(-dt * rate));
+/** Minus signs and grouping the way the text around the figures sets them. What rounds to nothing has no sign. */
 export const fmt = (v: number, digits = 0) =>
   v
     .toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })
+    .replace(/^-(?=[0.]*$)/, "")
     .replace("-", "−");
 
-/** mulberry32: the figures that draw lots are repeatable from their seed. */
-/** A large quantity as a person would say it: 940, 12,400, 76K, 1.07M, 8.4B. */
+/** A large quantity as a person would say it: 940, 12,400, 76K, 1.07M, 8.40B. Each unit starts where the last would round up into it. */
 export const amount = (v: number) => {
   const a = Math.abs(v);
-  if (a >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
-  if (a >= 1e6) return `${(v / 1e6).toFixed(a < 1e7 ? 2 : 1)}M`;
-  return a >= 2e4 ? `${fmt(v / 1000)}K` : fmt(v);
+  if (a < 19_999.5) return fmt(v);
+  if (a < 999_500) return `${fmt(v / 1e3)}K`;
+  if (a < 9_995_000) return `${fmt(v / 1e6, 2)}M`;
+  return a < 999_950_000 ? `${fmt(v / 1e6, 1)}M` : `${fmt(v / 1e9, 2)}B`;
 };
+/** mulberry32: the figures that draw lots are repeatable from their seed. */
 export function rng(seed: number) {
   let a = seed >>> 0;
   return () => {
@@ -67,8 +73,9 @@ export function loop(root: Element, draw: (dt: number, now: number) => void, run
     raf = requestAnimationFrame(tick);
   };
   new IntersectionObserver(
-    ([entry]) => {
-      shown = entry!.isIntersecting;
+    (entries) => {
+      // Several changes can arrive together, oldest first.
+      shown = entries.at(-1)!.isIntersecting;
       if (!shown && raf) {
         cancelAnimationFrame(raf);
         raf = 0;
@@ -90,6 +97,34 @@ export function loop(root: Element, draw: (dt: number, now: number) => void, run
       once = true;
       wake();
     },
+  };
+}
+
+/**
+ * A play button and what it runs. `step` moves the timeline on. A scene calls it from its own frames; where there is no
+ * scene, the player keeps time by itself.
+ */
+export function player(root: HTMLElement, what: string, o: { step: (dt: number) => void; rewind?: () => void; scene?: { play(on: boolean): void } }) {
+  const button = $<HTMLButtonElement>(root, "[data-play]");
+  const clock = o.scene ? undefined : loop(root, o.step, false);
+  let on = false;
+  const play = (v: boolean) => {
+    on = v;
+    button.setAttribute("aria-pressed", String(!v));
+    button.setAttribute("aria-label", `${v ? "Pause" : "Play"} ${what}`);
+    if (clock) clock.running = v;
+    else o.scene!.play(v);
+  };
+  button.addEventListener("click", () => {
+    if (!on) o.rewind?.();
+    play(!on);
+  });
+  return {
+    get on() {
+      return on;
+    },
+    play,
+    step: o.step,
   };
 }
 
@@ -166,6 +201,8 @@ export function range(
     onInput(slider.value);
   });
   paint();
+  // It may have been moved before its script arrived. The figure hears of it once it has finished starting.
+  if (slider.value !== Number(input.defaultValue)) queueMicrotask(() => onInput(slider.value));
   return slider;
 }
 

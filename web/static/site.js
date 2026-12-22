@@ -302,7 +302,9 @@ if (query) {
         offset += docs.length;
         status.textContent = list.length
           ? `${offset} of ${list.length} matching sections`
-          : "No matching sections. Try a shorter phrase, or browse the library.";
+          : quick.length
+            ? `${quick.length} ${quick.length === 1 ? "match" : "matches"}`
+            : "No matching sections. Try a shorter phrase, or browse the library.";
         if (offset < list.length) {
           const button = el("button", { type: "button", class: "btn" }, "Show more");
           button.addEventListener("click", () => {

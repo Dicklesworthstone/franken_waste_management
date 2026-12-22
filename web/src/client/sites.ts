@@ -37,24 +37,32 @@ export function place(id: string) {
 type Listener = (p: Place) => void;
 const listeners = new Set<Listener>();
 let current = START;
+let picks = 0;
 export const chosen = () => current;
-/** Calls back now, and whenever another landfill is picked. */
+/** Calls back whenever another landfill is picked. */
+export const listen = (fn: Listener) => void listeners.add(fn);
+/** The same, and once at the start with the one in hand. */
 export async function follow(fn: Listener) {
-  listeners.add(fn);
-  fn(await place(current));
-}
-export async function choose(id: string) {
+  listen(fn);
+  const id = current;
   const p = await place(id);
-  if (id === current) return p;
+  // One picked while this was loading has been handed over already.
+  if (id === current) fn(p);
+}
+/** Hands a landfill to every twin. Of several picked in a hurry, the last one counts, however slowly it loads. */
+export async function choose(id: string) {
+  const mine = ++picks;
+  const p = await place(id);
+  if (mine !== picks || id === current) return;
   current = id;
   for (const fn of listeners) fn(p);
-  return p;
 }
 
 /* ---------- The search box ---------- */
 export const GAS = 1;
 export const GROUND = 2;
-const flat = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]/g, "");
+/** Letters and figures only, with each part of a hyphenated name a word of its own: "salem" finds Winston-Salem. */
+const flat = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\p{M}.'’]/gu, "").replace(/[^a-z0-9]+/g, " ");
 /** Finds landfills by name, city or state, largest first. `needs` leaves out the ones a twin has no data for. */
 export function find(rows: Row[], text: string, needs = 0) {
   const words = flat(text).split(/\s+/).filter(Boolean);
@@ -68,7 +76,7 @@ export function find(rows: Row[], text: string, needs = 0) {
     .sort((a, b) => total(b) - total(a))
     .slice(0, 7);
 }
-export function picker(root: HTMLElement, needs: number, pick: (id: string) => void) {
+export function picker(root: HTMLElement, needs: number, pick: (id: string) => Promise<void>) {
   const input = root.querySelector("input")!;
   const list = root.querySelector<HTMLElement>("[role=listbox]")!;
   let hits: Row[] = [];
@@ -81,30 +89,44 @@ export function picker(root: HTMLElement, needs: number, pick: (id: string) => v
   };
   const mark = () => {
     [...list.children].forEach((el, i) => el.setAttribute("aria-selected", String(i === on)));
-    if (on >= 0) input.setAttribute("aria-activedescendant", `${list.id}-${on}`);
+    input.setAttribute("aria-activedescendant", `${list.id}-${on}`);
+    list.children[on]?.scrollIntoView({ block: "nearest" });
   };
   const draw = async () => {
     const { sites } = await national();
+    // The list took a moment to come, and by now they may be somewhere else.
+    if (document.activeElement !== input) return;
     hits = find(sites, input.value === input.dataset.name ? "" : input.value, needs);
     list.innerHTML = hits.length
       ? hits.map((r, i) => `<li role="option" id="${list.id}-${i}" aria-selected="false" data-id="${r[0]}"><b>${escape(r[1])}</b><span>${escape(r[2])}, ${r[3]}</span></li>`).join("")
       : `<li class="none" role="option" aria-disabled="true" aria-selected="false">No landfill by that name here. Try a city or a state.</li>`;
     list.hidden = false;
+    list.scrollTop = 0;
     on = -1;
+    input.removeAttribute("aria-activedescendant");
     input.setAttribute("aria-expanded", "true");
   };
+  /** A dropped connection. The box says so once it has been left alone, and picking again asks again. */
+  const lost = () =>
+    setTimeout(() => {
+      if (document.activeElement === input) return;
+      input.value = "";
+      input.placeholder = "That didn’t load. Pick again.";
+    }, 150);
   const take = (id: string) => {
     close();
     input.blur();
-    pick(id);
+    pick(id).catch(lost);
   };
+  const open = () => void draw().catch(() => input.blur());
   input.addEventListener("focus", () => {
     input.select();
-    void draw();
+    open();
   });
-  input.addEventListener("input", () => void draw());
+  input.addEventListener("input", open);
   input.addEventListener("blur", () =>
     setTimeout(() => {
+      if (document.activeElement === input) return;
       close();
       if (input.dataset.name) input.value = input.dataset.name;
     }, 120),
@@ -123,12 +145,11 @@ export function picker(root: HTMLElement, needs: number, pick: (id: string) => v
     on = (on + step + hits.length) % hits.length;
     mark();
   });
-  // Before the input loses focus and the list closes.
-  list.addEventListener("pointerdown", (event) => {
+  // Pressing on the list leaves the focus in the box, so that the list stays open for the click, and a finger can scroll it.
+  list.addEventListener("mousedown", (event) => event.preventDefault());
+  list.addEventListener("click", (event) => {
     const id = (event.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id;
-    if (!id) return;
-    event.preventDefault();
-    take(id);
+    if (id) take(id);
   });
   return {
     show(p: { name: string }) {
@@ -138,7 +159,7 @@ export function picker(root: HTMLElement, needs: number, pick: (id: string) => v
 }
 
 export const STATES: Record<string, string> = Object.fromEntries(
-  "AK Alaska,AL Alabama,AR Arkansas,AZ Arizona,CA California,CO Colorado,CT Connecticut,DC District of Columbia,DE Delaware,FL Florida,GA Georgia,HI Hawaii,IA Iowa,ID Idaho,IL Illinois,IN Indiana,KS Kansas,KY Kentucky,LA Louisiana,MA Massachusetts,MD Maryland,ME Maine,MI Michigan,MN Minnesota,MO Missouri,MS Mississippi,MT Montana,NC North Carolina,ND North Dakota,NE Nebraska,NH New Hampshire,NJ New Jersey,NM New Mexico,NV Nevada,NY New York,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,PR Puerto Rico,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VA Virginia,VT Vermont,WA Washington,WI Wisconsin,WV West Virginia,WY Wyoming"
+  "AK Alaska,AL Alabama,AR Arkansas,AZ Arizona,CA California,CO Colorado,CT Connecticut,DC District of Columbia,DE Delaware,FL Florida,GA Georgia,GU Guam,HI Hawaii,IA Iowa,ID Idaho,IL Illinois,IN Indiana,KS Kansas,KY Kentucky,LA Louisiana,MA Massachusetts,MD Maryland,ME Maine,MI Michigan,MN Minnesota,MO Missouri,MS Mississippi,MT Montana,NC North Carolina,ND North Dakota,NE Nebraska,NH New Hampshire,NJ New Jersey,NM New Mexico,NV Nevada,NY New York,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,PR Puerto Rico,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VA Virginia,VT Vermont,WA Washington,WI Wisconsin,WV West Virginia,WY Wyoming"
     .split(",")
     .map((s) => [s.slice(0, 2), s.slice(3)]),
 );

@@ -5,11 +5,16 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { elsewhere, find } from "./client/sites";
 import { atlas, byId, fleet, flown, ground, place } from "./data";
 import { Engine } from "./engine";
-import { OPENING, PLAN as FILL } from "./figures/fill";
+import { closing, columns, LATEST, standing } from "./figures/atlas";
+import { months, OPENING, PLAN as FILL, verdict } from "./figures/fill";
+import { capture } from "./figures/gas";
+import { amount, fmt } from "./figures/lib";
 import { heightOf, layers, MIDDLE, type Fill } from "./figures/mound";
 import { OPENING as WET, PLAN as STORM, type Storm } from "./figures/storm";
+import { mapped } from "./geo";
 import { counts, matched } from "./stages";
 import { CELL, GRID, pack, predict, restore, START, unpack, wettest, type Site } from "./twin";
 
@@ -113,12 +118,99 @@ describe("the landfill twin gives the studies' answers", () => {
 });
 
 test("the fleet closes on the same dates as the landfill twin", () => {
-  const open = fleet.sites.filter((s) => s.open).slice(0, 40);
+  const open = fleet.sites.filter((s) => s.open);
   const r = engine.twin("fleet", { growth: 0, to: 2140, sites: open.map((s) => [s.start + s.tons.length - 1, s.design, s.tons.reduce((a, b) => a + b, 0), s.tons.at(-1)]) });
+  let dated = 0;
   open.forEach((s, i) => {
     const f = engine.twin<Fill>("landfill", { site: site(s), plan: FILL });
-    if (f.filed_closes && r.closes[i]) expect(Math.abs(r.closes[i] - f.filed_closes)).toBeLessThan(0.01);
+    if (!f.filed_closes || !r.closes[i]) return;
+    dated++;
+    expect(Math.abs(r.closes[i] - f.filed_closes)).toBeLessThan(0.01);
   });
+  expect(dated).toBeGreaterThan(700);
+});
+describe("the map", () => {
+  const sites = columns(atlas().sites);
+  closing(engine, sites, 0);
+  const between = (s: Site, from: number, to: number) => s.tons.reduce((sum, t, i) => sum + (s.start + i >= from && s.start + i < to ? t : 0), 0);
+  test("counts the tonnes that were filed, and the landfills filing them", () => {
+    for (const year of [1965, 1984, 2003]) {
+      const now = standing(sites, year + 1, 0);
+      const filed = fleet.sites.reduce((sum, s) => sum + between(s, 0, year + 1), 0);
+      expect(Math.abs(now.mass / filed - 1)).toBeLessThan(1e-9);
+      // Through the whole of its last year, a landfill still takes waste.
+      const filing = fleet.sites.filter((s) => between(s, 0, year + 1) > 0 && between(s, year, 9999) > 0).length;
+      expect(standing(sites, year + 0.5, 0).taking).toBeGreaterThanOrEqual(filing);
+      expect(standing(sites, year + 0.999, 0).taking).toBe(standing(sites, year + 0.5, 0).taking);
+    }
+    expect(Math.floor(LATEST)).toBe(Math.max(...fleet.sites.map((s) => s.year)));
+    // Those that go on filing no waste aren't taking any, and never fill.
+    const idle = sites.filter((s) => s.row[7] && !s.row[10].at(-1));
+    expect(idle.length).toBe(6);
+    expect(standing(idle, LATEST, 0).taking).toBe(0);
+    expect(idle.filter((s) => s.closes !== null)).toEqual([]);
+  });
+  test("has a place for every landfill and every dot it draws", () => {
+    expect(fleet.sites.filter((s) => !mapped(...s.at))).toEqual([]);
+    const a = atlas();
+    const drawn = elsewhere(a);
+    expect(drawn.filter(([lon, lat]) => !mapped(lon, lat))).toEqual([]);
+    expect(drawn.length).toBeGreaterThan(fleet.dots.length / 2 - 20);
+    for (const s of fleet.sites) expect(a.states[s.state] ?? s.state).toBeArray();
+  });
+});
+test("the months gained are the months between the two dates named", () => {
+  const names = "January February March April May June July August September October November December".split(" ");
+  const nth = (text: string) => names.indexOf(text.split(" ")[0]!) + 12 * Number(text.split(" ")[1]);
+  let named = 0;
+  for (const s of fleet.sites.filter((x) => x.open)) {
+    const f = engine.twin<Fill>("landfill", { site: site(s), plan: OPENING });
+    const { word, why } = verdict(f, s, OPENING);
+    const [, late, early] = /^Full in (\w+ \d+) instead of (\w+ \d+)\.$/.exec(why) ?? [];
+    if (!late) continue;
+    named++;
+    const n = nth(late) - nth(early!);
+    expect(n).toBe(months(f.filed_closes!, f.closes!));
+    expect(word).toBe(`+${n < 24 ? `${n} month${n === 1 ? "" : "s"}` : `${(n / 12).toFixed(1)} years`}`);
+  }
+  expect(named).toBeGreaterThan(600);
+});
+test("each way a landfill's closing date can go has its own words", () => {
+  const s = { open: true, start: 2000, tons: [1, 1] };
+  const run = (closes: number | null, filed_closes: number | null) => ({ closes, filed_closes, takes: 10, filed_takes: 10, worth: 0 }) as Fill;
+  const say = (a: number | null, b: number | null, plan = OPENING) => { const v = verdict(run(a, b), s, plan); return [v.tone, v.word, v.why]; };
+  expect(say(2041.5, 2040.5)).toEqual(["yes", "+12 months", "Full in July 2041 instead of July 2040."]);
+  expect(say(2040.5, 2041.5)).toEqual(["no", "−12 months", "Full in July 2040 instead of July 2041."]);
+  expect(say(2040.5, 2040.51)).toEqual(["maybe", "Full July 2040", "The same month as packed and covered as usual."]);
+  expect(say(2040.5, 2040.5, FILL)).toEqual(["maybe", "Full July 2040", "At the last filed rate, packed and covered as usual."]);
+  expect(say(2140.5, null)).toEqual(["no", "Full July 2140", "Packed and covered as usual, it has room for over a century."]);
+  expect(say(null, 2140.5)).toEqual(["yes", "Room for over a century", "Instead of full in July 2140."]);
+  expect(verdict(run(null, null), { ...s, open: false }, FILL).word).toBe("Closed in 2001");
+  expect(verdict(run(null, null), { ...s, open: false, tons: [1, 1, 0] }, FILL).word).toBe("Closed in 2001");
+  expect(verdict(run(null, null), { ...s, tons: [1, 1, 0] }, FILL).word).toBe("Idle since 2001");
+});
+test("a filing that says nothing was recovered starts at nothing", () => {
+  const g = byId(START).gas!;
+  expect(capture({ ...g, recovered: 0 })).toEqual({ collect: 0, better: 90 });
+  expect(capture({ ...g, recovered: null })).toEqual({ collect: 60, better: 90 });
+  expect(capture({ ...g, model: 100, recovered: 94 })).toEqual({ collect: 94, better: 94 });
+  expect(capture({ ...g, model: 100, recovered: 130 })).toEqual({ collect: 95, better: 95 });
+});
+test("a search finds each part of a name, however it is punctuated", () => {
+  const { sites } = atlas();
+  const names = (text: string) => find(sites, text).map((r) => r[1]);
+  for (const text of ["salem", "Winston-Salem", "winston salem", "hanes mill rd".replace(" rd", "")]) expect(names(text)).toContain("Hanes Mill Road Landfill");
+  expect(names("jed solid waste")).toEqual(names("J.E.D. Solid Waste"));
+  expect(names("jed solid waste").length).toBe(1);
+  expect(names("guam").length).toBe(1);
+  expect(names("no such landfill")).toEqual([]);
+  // Typing any landfill's own name finds it, unless more than a list's worth share it.
+  for (const s of sites) if (find(sites, s[1]).length < 7) expect(find(sites, s[1]).map((r) => r[0])).toContain(s[0]);
+});
+test("large quantities change units without passing through a thousand of the last", () => {
+  expect([940, 19_999, 20_000, 999_499, 999_500, 9_994_999, 9_995_000, 999_949_999, 999_950_000, 8_396_000_000].map(amount)).toEqual(["940", "19,999", "20K", "999K", "1.00M", "9.99M", "10.0M", "999.9M", "1.00B", "8.40B"]);
+  expect([-5e6, -0.3, -0.04].map((v) => amount(v))).toEqual(["−5.00M", "0", "0"]);
+  expect([fmt(-0.04, 1), fmt(-0.05, 1), fmt(-1234.5, 1), fmt(-20), fmt(0)]).toEqual(["0.0", "−0.1", "−1,234.5", "−20", "0"]);
 });
 test("the two flights differ by what the lidar study measured", () => {
   const r = engine.twin("surveys", { size: flown.size, before: flown.mm[0], after: flown.mm[1], x0: 0, y0: 0, x1: flown.size - 1, y1: flown.size - 1 });
@@ -140,7 +232,7 @@ test("the opening scenes have something to show", () => {
   // Some number of tankers holds it.
   expect(r.by_trucks.some((v) => v < 0.5)).toBe(true);
   const f = engine.twin<Fill>("landfill", { site: site(byId(START)), plan: OPENING });
-  expect(f.closes! - f.filed_closes!).toBeGreaterThan(1);
+  expect(verdict(f, byId(START), OPENING).word).toBe("+19 months");
 });
 
 test("the extract unpacks to what went into it", () => {

@@ -46,8 +46,8 @@ export default async function (root: HTMLElement) {
   if (reduced) return;
   // Plays once by itself when it is first in view.
   const seen = new IntersectionObserver(
-    ([entry]) => {
-      if (!entry!.isIntersecting) return;
+    (entries) => {
+      if (!entries.at(-1)!.isIntersecting) return;
       seen.disconnect();
       void play();
     },

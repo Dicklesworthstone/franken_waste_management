@@ -592,7 +592,7 @@ pub fn sweep(v: &Value) -> Answer {
 /* ---------- A landfill, year by year ---------- */
 
 /// What the filings don't say, set to the research study's middle case: tonnes per m³ as placed, soil as a share of
-/// waste, and the share of its volume that waste finally loses, half of it within about seven years.
+/// waste, and the share of its volume that waste finally loses, half of it within six years.
 const PLACED: f64 = 0.80;
 const SOIL: f64 = 0.12;
 const STRAIN: f64 = 0.15;

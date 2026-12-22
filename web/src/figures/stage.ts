@@ -3,7 +3,7 @@
  * slowly by itself and follows a drag, labels pinned to points in the scene, and a pace that drops on slow machines.
  */
 import * as THREE from "three";
-import { clamp, fit, loop, reduced } from "./lib";
+import { clamp, fit, glide, loop, reduced } from "./lib";
 
 /** Whether the processor would draw the scene. Browsers don't always count that as the major caveat they're asked about. */
 export function drawnInSoftware(gl: WebGLRenderingContext | WebGL2RenderingContext) {
@@ -32,6 +32,8 @@ export interface Options {
   sway?: number;
   exposure?: number;
   tick: (dt: number, clock: number) => void;
+  /** The machine can't keep up, so the scene is about to rest: stop whatever was playing by itself. */
+  tired?: () => void;
 }
 export interface Pin {
   el: HTMLElement;
@@ -44,7 +46,11 @@ export interface Stage {
   renderer: THREE.WebGLRenderer;
   canvas: HTMLCanvasElement;
   first: Promise<void>;
-  running: boolean;
+  /** Whether frames are being drawn one after another. */
+  readonly running: boolean;
+  /** Keeps the frames coming while a timeline plays, even where the scene would otherwise rest. */
+  play(on: boolean): void;
+  /** Shows a change. With the scene at rest it still plays out for a moment. */
   poke(): void;
   pin(cls: string, html: string, at?: THREE.Vector3): Pin;
   /** Turns a pointer event into a ray through the scene. */
@@ -91,7 +97,7 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
   let home = o.view(1.6, 1440);
   const now = { az: home.az, el: home.el, back: home.back, x: home.target[0], y: home.target[1], z: home.target[2] };
   const goal = { ...now };
-  const turn = { az: 0, el: 0, toAz: 0, toEl: 0, idle: 0 };
+  const turn = { az: 0, el: 0, toAz: 0, toEl: 0 };
   const target = new THREE.Vector3();
   const spot = new THREE.Vector3();
   const caster = new THREE.Raycaster();
@@ -100,12 +106,11 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
   const RAD = Math.PI / 180;
 
   const place = (dt: number) => {
-    const ease = 1 - Math.exp(-dt * 3.2);
+    const ease = glide(dt, 3.2);
     for (const k of ["az", "el", "back", "x", "y", "z"] as const) now[k] += (goal[k] - now[k]) * ease;
-    const quick = 1 - Math.exp(-dt * 9);
+    const quick = glide(dt, 9);
     turn.az += (turn.toAz - turn.az) * quick;
     turn.el += (turn.toEl - turn.el) * quick;
-    turn.idle += dt;
     const sway = reduced ? 0 : (o.sway ?? 6) * Math.sin(clock * 0.09);
     let [az, el, back, x, y, z] = [now.az + sway + turn.az, clamp(now.el + turn.el, 6, 86), now.back, now.x, now.y, now.z];
     let [sx, sy] = home.shift ?? [0, 0];
@@ -119,10 +124,14 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     camera.setViewOffset(w, h, w * sx, h * sy, w, h);
     camera.updateProjectionMatrix();
   };
+  let drawnFrames = 0;
   const frame = (dt: number) => {
-    clock += dt;
+    // At rest, a change plays out while the camera's own drift stands still.
+    if (turning.running) clock += dt;
     place(dt);
     o.tick(dt, clock);
+    // Where shadows aren't drawn every frame, they still have to catch up with what moves.
+    if (!renderer.shadowMap.autoUpdate) renderer.shadowMap.needsUpdate = !turning.running || drawnFrames++ % 6 === 0;
     renderer.render(scene, camera);
     const [w, h] = size;
     for (const p of pins) {
@@ -149,8 +158,13 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     renderer.setPixelRatio(Math.min(ratio, cap));
     renderer.setSize(size[0], size[1], false);
   };
+  /** Whether the scene moves by itself. A slow machine's comes to rest, and then moves only while something plays. */
+  let drifting = !reduced;
+  let asked = false;
+  const settle = () => (turning.running = drifting || asked);
   /** Times 40 frames at a go, or three seconds of them. Under 30 a second it draws fewer pixels, then stops moving. */
   const pace = () => {
+    if (!drifting) return;
     const t = performance.now();
     if (last && t - last < 400) times.push(t - last);
     last = t;
@@ -162,7 +176,11 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
       cap = 1;
       renderer.shadowMap.autoUpdate = false;
       resize();
-    } else api.running = false;
+    } else {
+      drifting = false;
+      o.tired?.();
+      settle();
+    }
   };
   const turning = loop(box, (dt) => {
     frame(dt);
@@ -181,7 +199,7 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
       ratio = r;
       home = o.view(w / h, w);
       Object.assign(goal, { az: home.az, el: home.el, back: home.back, x: home.target[0], y: home.target[1], z: home.target[2] });
-      if (!started) Object.assign(now, goal);
+      if (!started || !turning.running) Object.assign(now, goal);
       resize();
       turning.poke();
     },
@@ -192,43 +210,42 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
   let from: { x: number; y: number; az: number; el: number } | undefined;
   canvas.addEventListener("pointerdown", (event) => {
     root.dataset.used = "";
-    if (event.button || api.hold) return;
+    if (event.button || !event.isPrimary || api.hold) return;
     from = { x: event.clientX, y: event.clientY, az: turn.toAz, el: turn.toEl };
   });
   window.addEventListener(
     "pointermove",
     (event) => {
-      if (!from || api.hold) return;
+      if (!from || !event.isPrimary || api.hold) return;
       const dx = event.clientX - from.x;
       const dy = event.clientY - from.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) box.dataset.turning = "";
       turn.toAz = from.az - dx * 0.28;
       // A finger scrolls the page up and down, so only a mouse tilts.
       if (event.pointerType === "mouse") turn.toEl = clamp(from.el + dy * 0.16, -30, 45);
-      turn.idle = 0;
-      if (!turning.running) ease();
+      api.poke();
     },
     { passive: true },
   );
   for (const over of ["pointerup", "pointercancel"])
-    window.addEventListener(over, () => {
+    window.addEventListener(over, (event) => {
+      if (!(event as PointerEvent).isPrimary) return;
       from = undefined;
       delete box.dataset.turning;
     });
+  let until = 0;
   let easing = 0;
-  /** With the scene paused, a change still plays out for a moment. */
-  const ease = (ms = 1100) => {
-    easing = Math.max(easing, performance.now() + (reduced ? 60 : ms));
-    const step = () => {
-      const before = clock;
-      turning.poke();
-      if (!turning.running) clock = before;
-      if (performance.now() < easing) requestAnimationFrame(step);
-    };
-    if (!turning.running) requestAnimationFrame(step);
+  const ease = () => {
+    easing = 0;
+    if (turning.running) return;
+    turning.poke();
+    if (performance.now() < until) easing = requestAnimationFrame(ease);
   };
   canvas.addEventListener("webglcontextlost", () => delete root.dataset.live);
-  canvas.addEventListener("webglcontextrestored", () => (root.dataset.live = ""));
+  canvas.addEventListener("webglcontextrestored", () => {
+    root.dataset.live = "";
+    turning.poke();
+  });
 
   const api: Stage = {
     scene,
@@ -241,12 +258,16 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     get running() {
       return turning.running;
     },
-    set running(on) {
-      turning.running = on;
-      root.toggleAttribute("data-paused", !on);
-      turning.poke();
+    play(on) {
+      asked = on;
+      settle();
+      api.poke();
     },
-    poke: () => (turning.running ? undefined : ease()),
+    poke() {
+      if (turning.running) return;
+      until = performance.now() + (reduced ? 60 : 1100);
+      easing ||= requestAnimationFrame(ease);
+    },
     pin(cls, html, at = new THREE.Vector3()) {
       const el = document.createElement("p");
       el.className = `pin ${cls}`;
@@ -278,7 +299,7 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
 /** A click, as against the end of a drag. */
 export function tap(canvas: HTMLCanvasElement, fn: (event: PointerEvent) => void) {
   let at: [number, number, number] | undefined;
-  canvas.addEventListener("pointerdown", (e) => (at = [e.clientX, e.clientY, e.timeStamp]));
+  canvas.addEventListener("pointerdown", (e) => (at = e.isPrimary && !e.button ? [e.clientX, e.clientY, e.timeStamp] : undefined));
   canvas.addEventListener("pointerup", (e) => {
     if (at && Math.hypot(e.clientX - at[0], e.clientY - at[1]) < 7 && e.timeStamp - at[2] < 600) fn(e);
     at = undefined;

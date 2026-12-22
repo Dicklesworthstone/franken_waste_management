@@ -7,6 +7,7 @@ import { count, E124, profile, tone, usd, WORD, type Offer } from "../model";
 import type { Card } from "../engine";
 import { landfill } from "./landfill";
 import { $, clamp, fit, loop, mix, range, reduced, seg } from "./lib";
+import { drawnInSoftware } from "./stage";
 
 /** Cubic yards of room in the drawing. The offer is drawn at its true share of it. */
 const ROOM = 2_500_000;
@@ -78,15 +79,6 @@ export default async function hero(root: HTMLElement) {
   if (reduced) run(false);
   await scene.first;
   root.dataset.live = "";
-}
-
-/** Whether the processor would draw the scene. Browsers don't always count that as the major caveat they're asked about. */
-function drawnInSoftware(gl: WebGLRenderingContext | WebGL2RenderingContext) {
-  let name = String(gl.getParameter(gl.RENDERER));
-  // Firefox names the renderer here. The others give a placeholder and keep the name in an extension.
-  const more = name === "WebKit WebGL" && gl.getExtension("WEBGL_debug_renderer_info");
-  if (more) name = String(gl.getParameter(more.UNMASKED_RENDERER_WEBGL));
-  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
 }
 
 function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
@@ -175,13 +167,16 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
   let cap = 2;
   let last = 0;
   let times: number[] = [];
-  let giveUp = () => {};
+  /** Called once. After that, the scene moves for as long as someone asks it to. */
+  let giveUp: (() => void) | undefined;
+  let drawnFrames = 0;
   const resize = () => {
     renderer.setPixelRatio(Math.min(ratio, cap));
     renderer.setSize(...size, false);
   };
   /** Times 40 frames at a go, or three seconds of them. Under 30 a second it draws fewer pixels, and if that doesn't help it stops moving. */
   const pace = () => {
+    if (!giveUp) return;
     const now = performance.now();
     if (last) times.push(now - last);
     last = now;
@@ -194,9 +189,14 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
       cap = 1;
       renderer.shadowMap.autoUpdate = false;
       resize();
-    } else giveUp();
+    } else {
+      const stop = giveUp;
+      giveUp = undefined;
+      stop();
+    }
   };
   const turning = loop(box, (dt) => {
+    if (!renderer.shadowMap.autoUpdate) renderer.shadowMap.needsUpdate = drawnFrames++ % 6 === 0;
     frame(dt);
     if (turning.running) pace();
     if (!started) {
@@ -225,7 +225,10 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     );
   // A lost context leaves a blank canvas; the still picture is behind it.
   canvas.addEventListener("webglcontextlost", () => delete (box.parentElement as HTMLElement).dataset.live);
-  canvas.addEventListener("webglcontextrestored", () => ((box.parentElement as HTMLElement).dataset.live = ""));
+  canvas.addEventListener("webglcontextrestored", () => {
+    (box.parentElement as HTMLElement).dataset.live = "";
+    turning.poke();
+  });
 
   let settle = 0;
   return {

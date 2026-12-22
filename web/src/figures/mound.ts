@@ -88,11 +88,10 @@ export interface Mound {
   /** Where the wells reach the surface, and how hard they draw. */
   wells(n: number): void;
   top: number;
-  tick?: (dt: number, clock: number) => void;
 }
 
-export function mound(root: HTMLElement, o: { gas?: boolean; view: Options["view"]; tick: (dt: number, clock: number) => void }): Mound | undefined {
-  const st = stage(root, { fov: 27, sway: 6, shadows: true, exposure: o.gas ? 1.05 : 1.16, view: o.view, tick: (dt, clock) => tick(dt, clock) });
+export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "view" | "tick" | "tired">): Mound | undefined {
+  const st = stage(root, { fov: 27, sway: 6, shadows: true, exposure: o.gas ? 1.05 : 1.16, view: o.view, tick: (dt, clock) => tick(dt, clock), tired: o.tired });
   if (!st) return undefined;
   const { scene, renderer } = st;
   renderer.localClippingEnabled = true;

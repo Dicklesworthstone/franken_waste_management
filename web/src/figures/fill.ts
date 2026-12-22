@@ -5,34 +5,66 @@
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
-import { choose, follow, picker } from "../client/sites";
+import { choose, chosen, follow, picker, place } from "../client/sites";
 import type { Place } from "../twin";
-import { $, amount, clamp, fit, fmt, range, reduced, took } from "./lib";
+import { $, amount, clamp, fit, fmt, lastWaste, player, range, reduced, took } from "./lib";
 import { DOWN, halfAt, metres, MIDDLE, mound, UP, type Fill, type Packing } from "./mound";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /** Tonnes per cubic metre, said the way American landfills say it. */
 export const pounds = (t: number) => `${fmt(Math.round((t * 1685.555) / 10) * 10)} lb/yd³`;
-export const span = (years: number) => {
-  const months = Math.round(Math.abs(years) * 12);
-  if (months < 24) return `${months} ${months === 1 ? "month" : "months"}`;
-  return `${(months / 12).toFixed(1)} years`;
-};
-export const month = (t: number) => `${MONTHS[Math.min(11, Math.floor((t % 1) * 12))]} ${Math.floor(t)}`;
-export const money = (v: number) => (Math.abs(v) >= 1e6 ? `$${(Math.abs(v) / 1e6).toFixed(1)}M` : `$${fmt(Math.abs(v) / 1000)}K`);
+/** The calendar month a decimal year falls in, counted from year 0. */
+const nth = (t: number) => Math.floor(t) * 12 + Math.min(11, Math.floor((t % 1) * 12));
+export const month = (t: number) => `${MONTHS[nth(t) % 12]} ${Math.floor(t)}`;
+/** Calendar months from one date to another, so that the count agrees with the months named beside it. */
+export const months = (from: number, to: number) => nth(to) - nth(from);
+const span = (n: number) => (n < 24 ? `${n} ${n === 1 ? "month" : "months"}` : `${fmt(n / 12, 1)} years`);
+const money = (v: number) => (Math.abs(v) >= 999_500 ? `$${fmt(Math.abs(v) / 1e6, 1)}M` : `$${fmt(Math.abs(v) / 1e3)}K`);
 export const PLAN = { ...MIDDLE, growth: 0, margin: 25, discount: 7, horizon: 120, keeps_filling: true, after: 30, collect: 75, better: 75, better_from: 2030 };
 /** What the page opens on: the next loads packed 10% tighter than the middle case. */
 export const OPENING = { ...PLAN, density: 0.88 };
 
+/** What a run means, in the words beside it. */
+export function verdict(f: Fill, p: Pick<Place, "open" | "start" | "tons">, plan: Packing) {
+  const { closes, filed_closes: usual } = f;
+  const extra = f.takes - f.filed_takes;
+  const figures = {
+    more: `${extra < -500 ? "−" : extra > 500 ? "+" : ""}${amount(Math.abs(extra))} t`,
+    worth: Math.abs(f.worth) < 1000 ? "$0" : `${f.worth < 0 ? "−" : "+"}${money(f.worth)}`,
+  };
+  const say = (tone: "yes" | "no" | "maybe", word: string, why: string) => ({ tone, word, why, ...figures });
+  if (!p.open || !p.tons.at(-1)) return say("maybe", `${p.open ? "Idle since" : "Closed in"} ${lastWaste(p.start, p.tons)}`, "No new waste, and still settling.");
+  if (!closes)
+    return usual
+      ? say("yes", "Room for over a century", `Instead of full in ${month(usual)}.`)
+      : say("maybe", "Room for over a century", "At the last filed rate, the design outlasts the simulation.");
+  if (!usual) return say("no", `Full ${month(closes)}`, "Packed and covered as usual, it has room for over a century.");
+  const gained = months(usual, closes);
+  if (gained) return say(gained > 0 ? "yes" : "no", `${gained > 0 ? "+" : "−"}${span(Math.abs(gained))}`, `Full in ${month(closes)} instead of ${month(usual)}.`);
+  const asUsual = plan.density === PLAN.density && plan.soil === PLAN.soil && plan.strain === PLAN.strain;
+  return say("maybe", `Full ${month(closes)}`, asUsual ? "At the last filed rate, packed and covered as usual." : "The same month as packed and covered as usual.");
+}
+/** Room won back by settlement so far: what the buried waste took up when it was placed, less what it takes up now. */
+export function wonBack(f: Fill, plan: Packing, at: number) {
+  const now = Math.min(at, f.tons.length);
+  let gain = 0;
+  f.tons.forEach((t, n) => {
+    const age = now - n - 1;
+    if (age <= 0) return;
+    gain += (t / (n < f.known ? MIDDLE.density : plan.density)) * (plan.strain / 100) * f.settled[Math.min(f.settled.length - 1, Math.floor(age))]!;
+  });
+  return `${amount(gain)} m³`;
+}
+
 export default async function (root: HTMLElement) {
-  const engine = await load();
+  // With the landfill's file in hand first, nothing can be moved before there is something to run.
+  const [engine] = await Promise.all([load(), place(chosen())]);
   const plan = { ...OPENING };
   let p: Place;
   let f: Fill;
   let base: Fill;
   /** Years since the first of January of the first year of waste. */
   let at = 0;
-  let playing = !reduced;
   const end = () => f.tons.length + (f.closes ? 0 : 0.999);
   const packing = (): Packing => ({ density: plan.density, soil: plan.soil, strain: plan.strain });
 
@@ -103,33 +135,12 @@ export default async function (root: HTMLElement) {
   const put = (name: string, text: string) => ($(root, `[data-n="${name}"]`).textContent = text);
   const answer = $(root, "[data-outcome]");
   const tell = () => {
-    const open = p.open && p.tons.at(-1)! > 0;
-    const gained = f.closes && f.filed_closes ? f.closes - f.filed_closes : 0;
-    const same = Math.abs(gained) < 0.04;
-    answer.dataset.tone = !open ? "maybe" : same ? "maybe" : gained > 0 ? "yes" : "no";
-    $(answer, "[data-word]").textContent = !open ? `Closed in ${p.start + p.tons.length - 1}` : !f.closes ? "Room for over a century" : same ? `Full ${month(f.closes)}` : `${gained > 0 ? "+" : "−"}${span(gained)}`;
-    $(answer, "[data-why]").textContent = !open
-      ? "No new waste, and still settling."
-      : !f.closes
-        ? "At the last filed rate, the design outlasts the simulation."
-        : same
-          ? "At the last filed rate, packed and covered as usual."
-          : `Full in ${month(f.closes)} instead of ${month(f.filed_closes!)}.`;
-    const more = f.takes - f.filed_takes;
-    put("more", `${more < -500 ? "−" : more > 500 ? "+" : ""}${amount(Math.abs(more))} t`);
-    put("worth", Math.abs(f.worth) < 1000 ? "$0" : `${f.worth < 0 ? "−" : "+"}${money(f.worth)}`);
-    put("settled", `${amount(settledSoFar())} m³`);
-  };
-  /** Room won back by settlement so far: what the buried waste took up when it was placed, less what it takes up now. */
-  const settledSoFar = () => {
-    const now = Math.min(at, f.tons.length);
-    let gain = 0;
-    f.tons.forEach((t, n) => {
-      const age = now - n - 1;
-      if (age <= 0) return;
-      gain += (t / (n < f.known ? MIDDLE.density : plan.density)) * (plan.strain / 100) * f.settled[Math.min(f.settled.length - 1, Math.floor(age))]!;
-    });
-    return gain;
+    const v = verdict(f, p, plan);
+    answer.dataset.tone = v.tone;
+    $(answer, "[data-word]").textContent = v.word;
+    $(answer, "[data-why]").textContent = v.why;
+    put("more", v.more);
+    put("worth", v.worth);
   };
 
   /* ---------- The scene ---------- */
@@ -152,6 +163,7 @@ export default async function (root: HTMLElement) {
         ? { az: 41, el: 21, back: 196 / clamp(aspect / 1.6, 0.8, 1.2), target: [0, 5, 0], shift: [0.015, -0.055] }
         : { az: 41, el: 27, back: 206 / clamp(aspect, 0.72, 1.4), target: [0, 3, 0] },
     tick: (dt) => tick(dt),
+    tired: () => years.play(false),
   });
   const now = m?.st.pin("offer", "<b></b><i></i>");
   const full = m?.st.pin("land", "<b></b><i>permitted height</i>");
@@ -178,23 +190,30 @@ export default async function (root: HTMLElement) {
     $(root, "[data-when]").textContent = at < f.known ? "EPA filing" : "simulated";
     let mass = 0;
     f.tons.forEach((t, n) => (mass += t * clamp(at - n, 0, 1)));
-    $(root, "[data-mass]").textContent = `${(mass / 1e6).toFixed(1)}M t`;
-    put("settled", `${amount(settledSoFar())} m³`);
+    $(root, "[data-mass]").textContent = `${amount(mass)} t`;
+    put("settled", wonBack(f, plan, at));
     scrub.value = String(at);
-    scrub.setAttribute("aria-valuetext", `${Math.floor(y)}: ${(mass / 1e6).toFixed(1)} million tonnes in place`);
+    scrub.setAttribute("aria-valuetext", `${Math.floor(y)}: ${amount(mass)} tonnes in place`);
     stale = false;
     paint();
   };
   const tick = (dt: number) => {
     if (!f) return;
-    if (playing) {
+    if (years.on) {
       // Quickly through the filings, slower once the engine is deciding.
       at = Math.min(end(), at + dt * (at < f.known - 2 ? Math.max(5, f.known / 6) : 2.2));
       stale = true;
-      if (at >= end()) play(false);
+      if (at >= end()) years.play(false);
     }
     if (stale) moment();
   };
+  const years = player(root, "the years", {
+    step: tick,
+    rewind() {
+      if (at >= end()) at = 0;
+    },
+    scene: m?.st,
+  });
   const run = (jump = false) => {
     const from = performance.now();
     f = engine.twin<Fill>("landfill", { site: { start: p.start, tons: p.tons, design: p.design, open: p.open }, plan });
@@ -210,7 +229,7 @@ export default async function (root: HTMLElement) {
   };
   let queued = 0;
   const soon = () => {
-    play(false);
+    years.play(false);
     queued ||= requestAnimationFrame(() => {
       queued = 0;
       run(true);
@@ -218,46 +237,25 @@ export default async function (root: HTMLElement) {
   };
 
   /* ---------- Controls ---------- */
-  const pause = $<HTMLButtonElement>(root, "[data-play]");
-  const play = (on: boolean) => {
-    playing = on;
-    pause.setAttribute("aria-pressed", String(!on));
-    pause.setAttribute("aria-label", on ? "Pause the years" : "Play the years");
-  };
-  play(playing);
-  const solo = () => {
-    if (!playing) return;
-    tick(1 / 60);
-    requestAnimationFrame(solo);
-  };
-  pause.addEventListener("click", () => {
-    if (!playing && at >= end()) at = 0;
-    play(!playing);
-    if (!m || !m.st.running) solo();
-  });
   scrub.addEventListener("input", () => {
-    play(false);
+    years.play(false);
     at = Math.min(end(), Number(scrub.value));
     moment();
     m?.st.poke();
   });
   range(root, "density", pounds, (v) => ((plan.density = v), soon()));
   range(root, "soil", (v) => `${v}%`, (v) => ((plan.soil = v), soon()));
-  range(root, "strain", (v) => `${v}%`, (v) => {
-    plan.strain = v;
-    soon();
-  });
+  range(root, "strain", (v) => `${v}%`, (v) => ((plan.strain = v), soon()));
   range(root, "margin", (v) => `$${v}`, (v) => ((plan.margin = v), soon()));
-  const box = picker($(root, "[data-picker]"), 0, (id) => void choose(id));
-  await follow((place) => {
-    p = place;
+  const box = picker($(root, "[data-picker]"), 0, choose);
+  years.play(!reduced);
+  await follow((next) => {
+    p = next;
     box.show(p);
     base = engine.twin<Fill>("landfill", { site: { start: p.start, tons: p.tons, design: p.design, open: p.open }, plan: PLAN });
     // Opens with half of it already in the ground.
-    at = playing ? p.tons.length * 0.5 : 1e9;
+    at = years.on ? p.tons.length * 0.5 : 1e9;
     run();
-    if (!m || !m.st.running) moment();
   });
-  if (m) await m.st.first;
-  else if (playing) solo();
+  await m?.st.first;
 }

@@ -5,9 +5,9 @@
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
-import { choose, follow, GROUND, picker } from "../client/sites";
-import { bytes, CELL, GRID, restore, unpack, wettest, type Place } from "../twin";
-import { $, $$, clamp, fit, fmt, mix, range, reduced, rng, seg, smooth, took } from "./lib";
+import { choose, chosen, follow, GROUND, picker, place } from "../client/sites";
+import { bytes, CELL, GRID, restore, unpack, wettest } from "../twin";
+import { $, $$, clamp, fit, fmt, glide, mix, player, range, reduced, rng, seg, smooth, took } from "./lib";
 import { block, daylight, finer, sample, stage, type Pin } from "./stage";
 
 const FINE = 3;
@@ -52,17 +52,40 @@ export const date = (day: number) => {
   }
   return "Dec 31";
 };
+/** The day the page opens a storm year on: a few before the one that matters. */
+export const eve = (out: Storm) => Math.max(0, out.start - 9);
+const hectares = (m2: number) => fmt(m2 / 10_000, m2 < 100_000 ? 1 : 0);
+/** What a run means, in the words beside it. */
+export function verdict(out: Storm, tank: number) {
+  const dry = out.short < 0.5;
+  const need = out.by_trucks.findIndex((v) => v < 0.5);
+  return {
+    tone: dry ? "yes" : "no",
+    word: dry ? "Holds all year" : `${fmt(out.short)} m³ short`,
+    why: dry
+      ? out.peak > 0.5
+        ? `The tank peaks at ${fmt((out.peak / Math.max(1, tank)) * 100)}% and nothing goes over.`
+        : "The tank barely fills."
+      : `Fills on ${date(Math.floor(out.first! / 24))}. ${need > 0 ? `${need} tanker ${need === 1 ? "slot" : "slots"} a day would hold it.` : "Trucks alone won’t hold it: move the cell, cover it or build a bigger tank."}`,
+    uphill: `${hectares(out.uphill_m2)} ha`,
+    runon: `${fmt(out.runon)} m³`,
+    treated: `${fmt(out.treated)} m³`,
+    trips: fmt(out.trips),
+  } as const;
+}
+/** A spot the search tried: samples east and north, samples uphill, cubic metres short, and the tank's peak. */
+type Spot = [east: number, north: number, uphill: number, short: number, peak: number];
 
 export default async function (root: HTMLElement) {
-  const engine = await load();
+  const [engine] = await Promise.all([load(), place(chosen())]);
   const plan = { ...OPENING };
-  let place: Place;
   let z: number[] = [];
   let rain: number[] = [];
   let below: number[] = [];
   let out: Storm;
   let day = 0;
-  let playing = !reduced;
+  /** Which samples of ground drain to the cell. */
+  const inside = new Uint8Array(GRID * GRID);
 
   /* ---------- The calendar ---------- */
   const strip = $<HTMLCanvasElement>(root, "[data-strip] canvas");
@@ -80,7 +103,7 @@ export default async function (root: HTMLElement) {
     const wet = Math.max(...rain, 300);
     // The days the plant is down.
     g.fillStyle = "rgb(255 133 119 / .16)";
-    g.fillRect(x(out.start), 0, x(plan.days) + 1, foot);
+    if (plan.days) g.fillRect(x(out.start), 0, x(plan.days) + 1, foot);
     for (let d = 0; d < 365; d++) {
       g.fillStyle = d <= day ? "#6cc8f7" : "rgb(108 200 247 / .36)";
       const h = (rain[d]! / wet) * half;
@@ -147,21 +170,13 @@ export default async function (root: HTMLElement) {
     const from = performance.now();
     out = engine.twin<Storm>("storm", { z, rain, plan, drain: null });
     const ms = performance.now() - from;
-    const dry = out.short < 0.5;
-    const need = out.by_trucks.findIndex((v) => v < 0.5);
-    tone.dataset.tone = dry ? "yes" : "no";
-    $(tone, "[data-word]").textContent = dry ? "Holds all year" : `${fmt(out.short)} m³ short`;
-    $(tone, "[data-why]").textContent = dry
-      ? out.peak > 0.5
-        ? `The tank peaks at ${fmt((out.peak / Math.max(1, plan.tank)) * 100)}% and nothing goes over.`
-        : "The tank barely fills."
-      : need > 0
-        ? `Fills on ${date(Math.floor(out.first! / 24))}. ${need} tanker ${need === 1 ? "slot" : "slots"} a day would hold it.`
-        : `Fills on ${date(Math.floor(out.first! / 24))}. Trucks alone won’t hold it: move the cell, cover it or build a bigger tank.`;
-    put("uphill", `${fmt(out.uphill_m2 / 10_000, out.uphill_m2 < 100_000 ? 1 : 0)} ha`);
-    put("runon", `${fmt(out.runon)} m³`);
-    put("trips", fmt(out.trips));
-    put("treated", `${fmt(out.treated)} m³`);
+    inside.fill(0);
+    for (const i of out.uphill) inside[i] = 1;
+    const v = verdict(out, plan.tank);
+    tone.dataset.tone = v.tone;
+    $(tone, "[data-word]").textContent = v.word;
+    $(tone, "[data-why]").textContent = v.why;
+    for (const name of ["uphill", "runon", "trips", "treated"] as const) put(name, v[name]);
     $(root, "[data-ms]").textContent = `${fmt(out.hours)} hours in ${took(ms)}`;
     for (const [i, b] of $$(root, "[data-slots] i").entries()) {
       b.style.setProperty("--h", `${clamp((out.by_trucks[i]! / Math.max(1, out.by_trucks[0]!)) * 100, 0, 100)}%`);
@@ -179,32 +194,6 @@ export default async function (root: HTMLElement) {
       run();
     }));
 
-  /* ---------- Controls ---------- */
-  range(root, "open", (v) => `${v}% open`, (v) => {
-    plan.open = v;
-    plan.capped = Math.round((100 - v) * 0.4);
-    clear();
-    soon();
-  });
-  range(root, "divert", (v) => `${v}%`, (v) => ((plan.divert = v), clear(), soon()));
-  range(root, "tank", (v) => `${fmt(v)} m³`, (v) => ((plan.tank = v), clear(), soon()));
-  range(root, "days", (v) => (v ? `${v} ${v === 1 ? "day" : "days"}` : "none"), (v) => ((plan.days = v), clear(), soon()));
-  const slots = seg(root, "trucks", (v) => ((plan.trucks = Number(v)), clear(), soon()));
-  const pause = $<HTMLButtonElement>(root, "[data-play]");
-  const play = (on: boolean) => {
-    playing = on;
-    pause.setAttribute("aria-pressed", String(!on));
-    pause.setAttribute("aria-label", on ? "Pause the year" : "Play the year");
-  };
-  play(playing);
-  scrub.addEventListener("input", () => {
-    play(false);
-    day = Number(scrub.value);
-    today();
-    calendar();
-    st?.poke();
-  });
-
   /* ---------- The scene ---------- */
   const st = stage(root, {
     fov: 27,
@@ -216,23 +205,26 @@ export default async function (root: HTMLElement) {
         ? { az: 34, el: 33, back: 232 / clamp(aspect / 1.6, 0.8, 1.2), target: [0, 1, 0], shift: [width < 1300 ? 0.075 : 0.03, -0.035] }
         : { az: 30, el: 38, back: 264 / clamp(aspect, 0.72, 1.4), target: [0, 0, 0] },
     tick: (dt, clock) => tick(dt, clock),
+    tired: () => year.play(false),
   });
   let tick = (_dt: number, _clock: number) => {};
   let redraw = () => {};
   let rebuild = () => {};
-  let clear = () => {};
-  const solo = () => {
-    if (!playing || day >= 364) return;
-    day = Math.min(364, day + 0.15);
-    today();
-    calendar();
-    requestAnimationFrame(solo);
-  };
-  pause.addEventListener("click", () => {
-    if (!playing && day >= 364) day = 0;
-    play(!playing);
-    if (st) st.poke();
-    else solo();
+  /** The search, on the ground: the spots tried so far, the best of them, and none of it. */
+  let chart = (_tried: Spot[]) => {};
+  let flag = (_best: Spot) => {};
+  let wipe = () => {};
+  const year = player(root, "the year", {
+    /** Quickly through the quiet months, slower through the days that matter, and around again. */
+    step(dt) {
+      if (!out) return;
+      const near = day > out.start - 3 && day < out.start + plan.days + 4;
+      day += dt * (near ? 4 : 15);
+      if (day >= 365) day = 0;
+      today();
+      calendar();
+    },
+    scene: st,
   });
 
   if (st) {
@@ -451,7 +443,7 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
       if (n > 60) {
         [mx, mz] = [mx / n, mz / n];
         pins.land.at.set(mx, y(mx, mz) + 0.4, mz);
-        $(pins.land.el, "b").textContent = `${fmt(out.uphill_m2 / 10_000, out.uphill_m2 < 100_000 ? 1 : 0)} hectares`;
+        $(pins.land.el, "b").textContent = `${hectares(out.uphill_m2)} hectares`;
       }
       st.poke();
     };
@@ -479,7 +471,7 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
     st.canvas.addEventListener(
       "pointerdown",
       (event) => {
-        if (event.button || !holds(event)) return;
+        if (event.button || !event.isPrimary || !holds(event)) return;
         grab = st.hold = true;
         const at = centre();
         [grip.x, grip.y] = [event.clientX - at.x, event.clientY - at.y];
@@ -492,6 +484,7 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
     // A finger on the cell moves the cell. Anywhere else it scrolls the page.
     st.canvas.addEventListener("touchmove", (event) => grab && event.preventDefault(), { passive: false });
     st.canvas.addEventListener("pointermove", (event) => {
+      if (!event.isPrimary) return;
       if (!grab) {
         if (event.pointerType === "mouse" && !event.buttons) st.canvas.style.cursor = holds(event) ? "grab" : "";
         return;
@@ -502,102 +495,60 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
       move(clamp(Math.round((p.x * METRES) / CELL), -Math.min(24, lim), Math.min(24, lim)), clamp(Math.round((-p.z * METRES) / CELL), -Math.min(24, lim), Math.min(24, lim)));
     });
     for (const over of ["pointerup", "pointercancel"] as const)
-      st.canvas.addEventListener(over, () => {
+      st.canvas.addEventListener(over, (event) => {
+        if (!event.isPrimary) return;
         grab = st.hold = false;
         delete root.dataset.grab;
       });
 
-    /* Try every spot. */
-    let search = 0;
-    clear = () => {
-      search++;
+    /* What trying every spot shows. */
+    const [worst, fair, good] = ["#ff5a4d", "#ffd23f", "#2fd3a6"].map((v) => new THREE.Color(v)) as [THREE.Color, THREE.Color, THREE.Color];
+    chart = (tried) => {
+      const pic = heat.image.data as Uint8Array;
+      const c = new THREE.Color();
+      const most = Math.max(200, ...tried.map((s) => s[3]));
+      pic.fill(0);
+      for (const [e, n, , short] of tried) {
+        const f = Math.sqrt(short / most);
+        if (f < 0.5) c.lerpColors(good, fair, f * 2);
+        else c.lerpColors(fair, worst, f * 2 - 1);
+        c.convertLinearToSRGB();
+        pic.set([c.r * 255, c.g * 255, c.b * 255, 255], (((REACH - n) / EVERY) * heatSide + (e + REACH) / EVERY) * 4);
+      }
+      heat.needsUpdate = true;
+      look.hot.value = 1;
+      st.poke();
+    };
+    flag = ([east, north, , short]) => {
+      const [bx, bz] = [(east * CELL) / METRES, (-north * CELL) / METRES];
+      pins.best.at.set(bx, y(bx, bz) + 0.4, bz);
+      $(pins.best.el, "i").textContent = short < 0.5 ? "holds all year" : `${fmt(short)} m³ short`;
+      pins.best.show = true;
+      pins.cell.show = false;
+      st.poke();
+    };
+    wipe = () => {
       look.hot.value = 0;
       pins.best.show = false;
       pins.cell.show = true;
-      $(root, "[data-sweep]").removeAttribute("aria-busy");
-      $(root, "[data-swept]").textContent = "";
+      st.poke();
     };
-    $(root, "[data-sweep]").addEventListener("click", async (event) => {
-      const button = event.currentTarget as HTMLButtonElement;
-      if (button.hasAttribute("aria-busy")) return;
-      clear();
-      const mine = ++search;
-      button.setAttribute("aria-busy", "true");
-      const steps = Array.from({ length: heatSide }, (_, i) => -REACH + i * EVERY);
-      const pic = heat.image.data as Uint8Array;
-      pic.fill(0);
-      look.hot.value = 1;
-      const all: [number, number, number, number, number][] = [];
-      let spent = 0;
-      let years = 0;
-      const worst = new THREE.Color("#ff5a4d");
-      const fair = new THREE.Color("#ffd23f");
-      const good = new THREE.Color("#2fd3a6");
-      const c = new THREE.Color();
-      const paint = () => {
-        const most = Math.max(200, ...all.map((s) => s[3]));
-        for (const [e, n, , short] of all) {
-          const f = Math.sqrt(short / most);
-          if (f < 0.5) c.lerpColors(good, fair, f * 2);
-          else c.lerpColors(fair, worst, f * 2 - 1);
-          c.convertLinearToSRGB();
-          pic.set([c.r * 255, c.g * 255, c.b * 255, 255], (((REACH - n) / EVERY) * heatSide + (e + REACH) / EVERY) * 4);
-        }
-        heat.needsUpdate = true;
-        st.poke();
-      };
-      for (let k = 0; k < steps.length; k += 2) {
-        const north = steps.slice(k, k + 2).map((v) => -v);
-        const from = performance.now();
-        const r = engine.twin("sweep", { z, rain, plan, north, east: steps });
-        spent += performance.now() - from;
-        years += r.years;
-        all.push(...r.spots);
-        paint();
-        $(root, "[data-swept]").textContent = `${fmt(years)} years simulated in ${(spent / 1000).toFixed(2)} s`;
-        await new Promise((done) => setTimeout(done, 0));
-        if (search !== mine) return;
-      }
-      button.removeAttribute("aria-busy");
-      const best = all.reduce((a, b) => (b[3] < a[3] || (b[3] === a[3] && b[4] < a[4]) ? b : a));
-      const [bx, bz] = [(best[0] * CELL) / METRES, (-best[1] * CELL) / METRES];
-      pins.best.at.set(bx, y(bx, bz) + 0.4, bz);
-      $(pins.best.el, "i").textContent = best[3] < 0.5 ? "holds all year" : `${fmt(best[3])} m³ short`;
-      pins.best.show = true;
-      pins.cell.show = false;
-      const [dx, dz] = [best[0] - plan.east, best[1] - plan.north];
-      if (dx || dz) {
-        // Walk the cell there, a sample at a time, simulating the year at each step.
-        const [e0, n0] = [plan.east, plan.north];
-        for (let t = 1; t <= 24; t++) {
-          await new Promise((done) => setTimeout(done, 34));
-          if (search !== mine) return;
-          move(Math.round(e0 + dx * smooth(t / 24)), Math.round(n0 + dz * smooth(t / 24)), true);
-        }
-      }
-    });
 
     /* Every frame. */
     let trucked = 0;
     let fillShown = 0;
     tick = (dt, clock) => {
       if (!out) return;
-      if (playing) {
-        const near = day > out.start - 3 && day < out.start + plan.days + 4;
-        day = Math.min(364.99, day + dt * (near ? 4 : 15));
-        if (day >= 364.9) day = 0;
-        today();
-        calendar();
-      }
+      if (year.on) year.step(dt);
       const d = Math.min(364, Math.floor(day));
       const mm = rain[d]! / 10;
       const wet = clamp(mm / 28, 0, 1);
-      look.wet.value += (clamp(mm / 14, 0, 1) - look.wet.value) * (1 - Math.exp(-dt * 5));
+      look.wet.value += (clamp(mm / 14, 0, 1) - look.wet.value) * glide(dt, 5);
       sun.intensity = mix(3, 1.35, look.wet.value);
 
       // Rain, as thick as the day was wet.
       const m = shower.material as THREE.LineBasicMaterial;
-      m.opacity += ((mm > 0.2 ? 0.16 + wet * 0.42 : 0) - m.opacity) * (1 - Math.exp(-dt * 8));
+      m.opacity += ((mm > 0.2 ? 0.16 + wet * 0.42 : 0) - m.opacity) * glide(dt, 8);
       shower.visible = m.opacity > 0.01;
       if (shower.visible) {
         const f = falling.attributes.position as THREE.BufferAttribute;
@@ -621,7 +572,7 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
         const a = at[i]!;
         a.p += dt * 7.5;
         while (a.i < 0 || a.p >= 1) {
-          if (a.i < 0 || below[a.i]! < 0 || !up.includes(a.i) || roll() < 0.02) {
+          if (a.i < 0 || below[a.i]! < 0 || !inside[a.i] || roll() < 0.02) {
             a.i = up[Math.floor(roll() * up.length)]!;
             a.p = roll();
           } else {
@@ -629,7 +580,6 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
             a.p -= 1;
             if (!inside[a.i]) a.i = -1;
           }
-          if (a.i >= 0 && a.p < 1) break;
         }
         const [x1, z1] = spot(a.i);
         const [x2, z2] = below[a.i]! >= 0 ? spot(below[a.i]!) : [x1, z1];
@@ -642,7 +592,7 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
 
       // The tank and its tankers.
       const held = out.tank_hourly[Math.min(8759, Math.floor(day * 24))]! / Math.max(1, plan.tank);
-      fillShown += (held - fillShown) * (1 - Math.exp(-dt * 10));
+      fillShown += (held - fillShown) * glide(dt, 10);
       fillUp.scale.y = Math.max(0.001, fillShown * 4.9);
       const over = out.daily.short[d]! > 0.05;
       const paint = fillUp.material as THREE.MeshStandardMaterial;
@@ -664,7 +614,35 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
       if (look.hot.value) look.hot.value = 0.92 + 0.08 * Math.sin(clock * 2.4);
     };
   }
-  let inside: Uint8Array = new Uint8Array(GRID * GRID);
+
+  /* ---------- Controls ---------- */
+  const sweep = $<HTMLButtonElement>(root, "[data-sweep]");
+  const swept = $(root, "[data-swept]");
+  let search = 0;
+  /** Ends a search, and takes down what it showed: any other change makes it out of date. */
+  const clear = () => {
+    search++;
+    sweep.removeAttribute("aria-busy");
+    swept.textContent = "";
+    wipe();
+  };
+  range(root, "open", (v) => `${v}% open`, (v) => {
+    plan.open = v;
+    plan.capped = Math.round((100 - v) * 0.4);
+    clear();
+    soon();
+  });
+  range(root, "divert", (v) => `${v}%`, (v) => ((plan.divert = v), clear(), soon()));
+  range(root, "tank", (v) => `${fmt(v)} m³`, (v) => ((plan.tank = v), clear(), soon()));
+  range(root, "days", (v) => (v ? `${v} ${v === 1 ? "day" : "days"}` : "none"), (v) => ((plan.days = v), clear(), soon()));
+  const slots = seg(root, "trucks", (v) => ((plan.trucks = Number(v)), clear(), soon()));
+  scrub.addEventListener("input", () => {
+    year.play(false);
+    day = Number(scrub.value);
+    today();
+    calendar();
+    st?.poke();
+  });
   const move = (east: number, north: number, quiet = false) => {
     if (east === plan.east && north === plan.north) return;
     if (!quiet) clear();
@@ -678,36 +656,58 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
     const [e, n] = b.dataset.by!.split(",").map(Number) as [number, number];
     move(clamp(plan.east + e * 2, -24, 24), clamp(plan.north + n * 2, -24, 24));
   });
-  const plain = run;
-  // The drops need to know which samples are uphill.
-  const marked = redraw;
-  redraw = () => {
-    inside = new Uint8Array(GRID * GRID);
-    for (const i of out.uphill) inside[i] = 1;
-    marked();
-  };
+  sweep.addEventListener("click", async () => {
+    if (sweep.hasAttribute("aria-busy")) return;
+    clear();
+    const mine = search;
+    sweep.setAttribute("aria-busy", "true");
+    const steps = Array.from({ length: (REACH * 2) / EVERY + 1 }, (_, i) => -REACH + i * EVERY);
+    const tried: Spot[] = [];
+    let spent = 0;
+    let years = 0;
+    for (let k = 0; k < steps.length; k += 2) {
+      const north = steps.slice(k, k + 2).map((v) => -v);
+      const from = performance.now();
+      const r = engine.twin("sweep", { z, rain, plan, north, east: steps });
+      spent += performance.now() - from;
+      years += r.years;
+      tried.push(...r.spots);
+      chart(tried);
+      swept.textContent = `${fmt(years)} years simulated in ${(spent / 1000).toFixed(2)} s`;
+      await new Promise((done) => setTimeout(done, 0));
+      if (search !== mine) return;
+    }
+    sweep.removeAttribute("aria-busy");
+    const best = tried.reduce((a, b) => (b[3] < a[3] || (b[3] === a[3] && b[4] < a[4]) ? b : a));
+    flag(best);
+    // Walk the cell there, a sample at a time, simulating the year at each step.
+    const [e0, n0] = [plan.east, plan.north];
+    for (let t = reduced ? 24 : 1; t <= 24; t++) {
+      await new Promise((done) => setTimeout(done, 34));
+      if (search !== mine) return;
+      move(Math.round(e0 + (best[0] - e0) * smooth(t / 24)), Math.round(n0 + (best[1] - n0) * smooth(t / 24)), true);
+    }
+  });
 
-  const box = picker($(root, "[data-picker]"), GROUND, (id) => void choose(id));
+  const box = picker($(root, "[data-picker]"), GROUND, choose);
+  year.play(!reduced);
   await follow((p) => {
     if (!p.ground) return;
-    place = p;
     z = restore(unpack(bytes(p.ground.z)), GRID).map((v) => v + p.ground!.low);
     rain = unpack(bytes(p.ground.rain));
     below = engine.twin("terrain", { z }).below;
     Object.assign(plan, wettest(z, below));
-    box.show(place);
+    box.show(p);
     $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: NOAA gauge ${p.ground.gauge}, 2025.`;
     clear();
     rebuild();
     slots.set(String(plan.trucks));
-    plain();
-    // Open a few days before the storm that matters.
-    day = Math.max(0, out.start - 9);
+    run();
+    day = eve(out);
     today();
     calendar();
   });
-  if (st) await st.first;
-  else if (playing) solo();
+  await st?.first;
 }
 
 function dot() {

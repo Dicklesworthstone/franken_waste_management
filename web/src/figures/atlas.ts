@@ -5,24 +5,26 @@
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
-import { choose, chosen, elsewhere, national, picker, STATES } from "../client/sites";
+import { choose, chosen, elsewhere, listen, national, picker, STATES } from "../client/sites";
+import type { Engine } from "../engine";
 import { project } from "../geo";
 import type { Row } from "../twin";
-import { $, clamp, fit, mix, range, reduced, smooth } from "./lib";
+import { $, amount, clamp, fit, lastWaste, mix, player, range, reduced, smooth } from "./lib";
 import { daylight, stage, tap } from "./stage";
 
 const FROM = 1960;
 const TO = 2070;
 /** The last year any filing covers. */
 const FILED = 2023;
+/** The end of it, where the map stands for someone who has asked for less motion. */
+export const LATEST = FILED + 0.999;
 const LOW = new THREE.Color("#cdf23c");
 const MID = new THREE.Color("#ffb142");
 const FULL = new THREE.Color("#ff5a4d");
 const SHUT = new THREE.Color("#5d6b62");
 const tall = (t: number) => 0.12 + 18 * (t / 9e7) ** 0.7;
-const big = (t: number) => (t >= 1e9 ? `${(t / 1e9).toFixed(2)}B` : t >= 1e6 ? `${(t / 1e6).toFixed(t < 1e7 ? 1 : 0)}M` : `${Math.round(t / 1000)}K`);
 
-interface Site {
+interface Column {
   row: Row;
   x: number;
   z: number;
@@ -32,43 +34,59 @@ interface Site {
   last: number;
   closes: number | null;
 }
-
-export default async function (root: HTMLElement) {
-  const [engine, a] = await Promise.all([load(), national()]);
-  const sites: Site[] = a.sites.map((row) => {
+export const columns = (rows: Row[]): Column[] =>
+  rows.map((row) => {
     const [x, z] = project(row[4], row[5], row[3]);
     let t = 0;
     const sum = row[10].map((v) => (t += v));
-    return { row, x, z, sum, rate: row[7] ? row[10].at(-1)! : 0, last: row[6] + row[10].length - 1, closes: null };
+    return { row, x, z, sum, rate: row[7] ? row[10].at(-1)! : 0, last: lastWaste(row[6], row[10]), closes: null };
   });
+/** Has the engine work out when each one is full, with its last filed rate growing by so many percent a year. */
+export function closing(engine: Engine, sites: Column[], growth: number) {
+  const r = engine.twin("fleet", { growth, to: TO + 30, sites: sites.map((s) => [s.row[6] + s.sum.length - 1, s.row[8], s.sum.at(-1)!, s.rate]) });
+  sites.forEach((s, i) => (s.closes = r.closes[i]));
+}
+/** Tonnes in place at a moment, as a decimal year: 2023.5 is the middle of 2023. */
+function placed(s: Column, t: number, growth: number) {
+  const n = t - s.row[6];
+  if (n <= 0) return 0;
+  const i = Math.floor(n);
+  if (i < s.sum.length) return mix(i ? s.sum[i - 1]! : 0, s.sum[i]!, n - i);
+  const design = s.row[8];
+  if (s.closes !== null && t >= s.closes) return design;
+  const g = 1 + growth / 100;
+  const m = n - s.sum.length;
+  const more = growth ? (s.rate * g * (g ** m - 1)) / (g - 1) : s.rate * m;
+  return Math.min(design, s.sum.at(-1)! + more);
+}
+/** Whether its filed waste is over. A landfill takes waste to the end of the last year it files any. */
+const ended = (s: Column, t: number) => t >= s.last + 1;
+/** Everything in place at a moment, and how many landfills are taking more. */
+export function standing(sites: Column[], t: number, growth: number) {
+  let mass = 0;
+  let taking = 0;
+  for (const s of sites) {
+    const here = placed(s, t, growth);
+    mass += here;
+    if (here > 0 && (!ended(s, t) || (s.rate > 0 && !(s.closes !== null && t >= s.closes)))) taking++;
+  }
+  return { mass, taking };
+}
+
+export default async function (root: HTMLElement) {
+  const [engine, a] = await Promise.all([load(), national()]);
+  const sites = columns(a.sites);
   let growth = 0;
-  const years = () => {
-    const r = engine.twin("fleet", { growth, to: TO + 30, sites: sites.map((s) => [s.last, s.row[8], s.sum.at(-1)!, s.rate]) });
-    sites.forEach((s, i) => (s.closes = r.closes[i]));
-  };
-  years();
-  /** Tonnes in place at a moment, as a decimal year: 2023.5 is the middle of 2023. */
-  const placed = (s: Site, t: number) => {
-    const n = t - s.row[6];
-    if (n <= 0) return 0;
-    const i = Math.floor(n);
-    if (i < s.sum.length) return mix(i ? s.sum[i - 1]! : 0, s.sum[i]!, n - i);
-    const design = s.row[8];
-    if (s.closes !== null && t >= s.closes) return design;
-    const g = 1 + growth / 100;
-    const m = n - s.sum.length;
-    const more = growth ? (s.rate * g * (g ** m - 1)) / (g - 1) : s.rate * m;
-    return Math.min(design, s.sum.at(-1)! + more);
-  };
+  closing(engine, sites, growth);
 
   /* ---------- The timeline ---------- */
   const strip = $<HTMLCanvasElement>(root, "[data-strip] canvas");
   const scrub = $<HTMLInputElement>(root, "[data-strip] input");
-  const yearly = () => Array.from({ length: TO - FROM + 1 }, (_, i) => sites.reduce((n, s) => n + placed(s, FROM + i + 1) - placed(s, FROM + i), 0));
+  const yearly = () => Array.from({ length: TO - FROM + 1 }, (_, i) => sites.reduce((n, s) => n + placed(s, FROM + i + 1, growth) - placed(s, FROM + i, growth), 0));
   let bars = yearly();
-  const top = Math.max(...bars) * 1.12;
+  const level = Math.max(...bars);
   let [sw, sh, sr] = [0, 0, 1];
-  let at = reduced ? FILED + 1 : 1984;
+  let at = reduced ? LATEST : 1984;
   const paintStrip = () => {
     const g = strip.getContext("2d")!;
     g.setTransform(sr, 0, 0, sr, 0, 0);
@@ -76,6 +94,7 @@ export default async function (root: HTMLElement) {
     const n = bars.length;
     const w = sw / n;
     const base = sh - 18;
+    const top = Math.max(level, ...bars) * 1.12;
     for (let i = 0; i < n; i++) {
       const h = (bars[i]! / top) * (base - 6);
       const past = FROM + i <= FILED;
@@ -107,43 +126,52 @@ export default async function (root: HTMLElement) {
   const say = { year: $(root, "[data-year]"), mass: $(root, "[data-mass]"), room: $(root, "[data-room]"), kind: $(root, "[data-when]") };
   const tell = () => {
     const y = Math.min(TO, Math.floor(at));
-    let mass = 0;
-    let room = 0;
-    let begun = 0;
-    for (const s of sites) {
-      const t = placed(s, at);
-      mass += t;
-      if (at > s.row[6]) begun++;
-      if (at > s.row[6] && (at <= s.last ? true : s.rate > 0 && !(s.closes !== null && at >= s.closes))) room++;
-    }
+    const { mass, taking } = standing(sites, at, growth);
     say.year.textContent = String(y);
-    say.mass.textContent = big(mass);
-    say.room.textContent = String(room);
+    say.mass.textContent = amount(mass);
+    say.room.textContent = String(taking);
     say.kind.textContent = y <= FILED ? "from EPA filings" : "simulated";
     scrub.value = String(at);
-    scrub.setAttribute("aria-valuetext", `${y}: ${big(mass)} tonnes in place, ${room} landfills taking waste`);
-    return begun;
+    scrub.setAttribute("aria-valuetext", `${y}: ${amount(mass)} tonnes in place, ${taking} landfills taking waste`);
   };
 
   /* ---------- One landfill ---------- */
   const card = $(root, "[data-card]");
-  let held = sites.findIndex((s) => s.row[0] === chosen());
+  const index = (id: string) => sites.findIndex((s) => s.row[0] === id);
+  let held = index(chosen());
   const describe = (i: number) => {
     const s = sites[i]!;
     const [, name, city, state, , , start, open, design, has] = s.row;
     const now = s.sum.at(-1)!;
-    const when = s.closes ? `${Math.floor(s.closes)}` : open ? `after ${TO + 30}` : "closed";
+    const when = s.closes ? `${Math.floor(s.closes)}` : s.rate ? `after ${TO + 30}` : open ? "idle" : "closed";
     $(card, "h2").textContent = name;
     $(card, "[data-where]").textContent = `${city}, ${STATES[state] ?? state} · since ${start}`;
-    $(card, "[data-in]").textContent = big(now);
-    $(card, "[data-of]").textContent = big(design);
+    $(card, "[data-in]").textContent = amount(now);
+    $(card, "[data-of]").textContent = amount(design);
     $(card, "[data-full]").textContent = when;
     $(card, "[data-gauge]").style.setProperty("--p", `${Math.min(100, (now / design) * 100).toFixed(1)}%`);
     for (const [link, need] of [["storm", 2], ["gas", 1]] as const) $(card, `[data-to="${link}"]`).toggleAttribute("hidden", !(has & need));
   };
   describe(held);
-  const box = picker($(root, "[data-picker]"), 0, (id) => take(sites.findIndex((s) => s.row[0] === id)));
+  const box = picker($(root, "[data-picker]"), 0, (id) => take(index(id)));
   box.show({ name: sites[held]!.row[1] });
+  let reveal = () => {};
+  const hold = (i: number) => {
+    held = i;
+    describe(i);
+    box.show({ name: sites[i]!.row[1] });
+    reveal();
+  };
+  const take = async (i: number) => {
+    if (i < 0) return;
+    hold(i);
+    await choose(sites[i]!.row[0]);
+  };
+  // One picked in another twin is the one here too.
+  listen((p) => {
+    const i = index(p.id);
+    if (i >= 0 && i !== held) hold(i);
+  });
 
   /* ---------- The map ---------- */
   const land = new THREE.Group();
@@ -155,23 +183,10 @@ export default async function (root: HTMLElement) {
       width >= 1000
         ? { az: -7, el: 32, back: 178 / clamp(aspect / 1.6, 0.86, 1.15), target: [0, 0, 2], shift: [-0.1, -0.165] }
         : { az: -4, el: 44, back: 258 / clamp(aspect, 0.6, 1.5), target: [-1, 0, 4] },
-    tick: (dt, clock) => tick(dt, clock),
+    tick: (dt) => tick(dt),
+    tired: () => years.play(false),
   });
 
-  let playing = !reduced;
-  const pause = $<HTMLButtonElement>(root, "[data-play]");
-  const play = (on: boolean) => {
-    playing = on;
-    pause.setAttribute("aria-pressed", String(!on));
-    pause.setAttribute("aria-label", on ? "Pause the years" : "Play the years");
-  };
-  play(playing);
-  pause.addEventListener("click", () => {
-    if (!playing && at >= TO) at = FROM;
-    play(!playing);
-    st?.poke();
-    if (!st) solo();
-  });
   let shown = at;
   const moment = () => {
     shown = at;
@@ -179,43 +194,40 @@ export default async function (root: HTMLElement) {
     paintStrip();
     raise();
   };
-  /** Without a scene the strip and the counters still run. */
-  const solo = () => {
-    if (!playing) return;
-    at = Math.min(TO, at + 0.12);
-    moment();
-    if (at < TO) requestAnimationFrame(solo);
-    else play(false);
-  };
+  const years = player(root, "the years", {
+    step(dt) {
+      // A little slower through the present, where the filings end and the simulation starts.
+      at = Math.min(TO, at + dt * (at < 2015 || at >= 2030 ? 5.2 : 2.6));
+      moment();
+      if (at >= TO) years.play(false);
+    },
+    rewind() {
+      if (at >= TO) at = FROM;
+    },
+    scene: st,
+  });
   scrub.addEventListener("input", () => {
-    play(false);
+    years.play(false);
     at = Number(scrub.value);
     moment();
     st?.poke();
   });
   range(root, "growth", (v) => (v ? `${v > 0 ? "+" : "−"}${Math.abs(v)}% a year` : "level"), (v) => {
     growth = v;
-    years();
+    closing(engine, sites, growth);
     bars = yearly();
     describe(held);
     if (at < FILED + 1) at = 2050;
-    play(false);
+    years.play(false);
     moment();
     st?.poke();
   });
 
   let raise = () => {};
-  let tick = (_dt: number, _clock: number) => {};
-  let take = (i: number) => {
-    if (i < 0) return;
-    held = i;
-    describe(i);
-    box.show({ name: sites[i]!.row[1] });
-    void choose(sites[i]!.row[0]);
-  };
+  let tick = (_dt: number) => {};
   if (!st) {
     moment();
-    if (playing) solo();
+    years.play(!reduced);
     return;
   }
 
@@ -284,14 +296,14 @@ export default async function (root: HTMLElement) {
   const heights = new Float32Array(sites.length);
   raise = () => {
     sites.forEach((s, i) => {
-      const t = placed(s, at);
+      const t = placed(s, at, growth);
       const h = t > 0 ? tall(t) : 0.0001;
       heights[i] = h;
       m.makeScale(1, h, 1).setPosition(s.x, 0, s.z);
       posts.setMatrixAt(i, m);
       const f = t / s.row[8];
       const over = s.closes !== null && at >= s.closes;
-      if (!s.row[7] && at > s.last) c.copy(SHUT);
+      if (!s.rate && ended(s, at)) c.copy(SHUT);
       else if (over) c.copy(FULL);
       else if (f < 0.6) c.lerpColors(LOW, MID, smooth(f / 0.6) * 0.75);
       else c.lerpColors(MID, FULL, smooth((f - 0.6) / 0.4) * 0.7).lerp(MID, 0.25);
@@ -315,7 +327,7 @@ export default async function (root: HTMLElement) {
   const label = (p: typeof flag, i: number) => {
     const s = sites[i]!;
     $(p.el, "b").textContent = s.row[1];
-    $(p.el, "i").textContent = `${big(placed(s, at))} tonnes`;
+    $(p.el, "i").textContent = `${amount(placed(s, at, growth))} tonnes`;
     p.at.set(s.x, heights[i]! + 0.2, s.z);
   };
   const hit = (event: { clientX: number; clientY: number }) => {
@@ -349,30 +361,23 @@ export default async function (root: HTMLElement) {
       if (!st.running) st.poke();
     });
   st.canvas.addEventListener("pointerleave", () => (over = -1));
-  const settle = take;
-  take = (i) => {
-    if (i < 0) return;
-    settle(i);
+  reveal = () => {
+    const { row, x, z } = sites[held]!;
     named = true;
     // The column has to have something in it to be seen.
-    if (at < sites[i]!.row[6] + 1) {
-      at = FILED + 1;
-      play(false);
+    if (at < row[6] + 1) {
+      at = LATEST;
+      years.play(false);
       moment();
     }
-    const wide = st.size[0] >= 1000;
-    if (wide) st.look({ target: [clamp(sites[i]!.x * 0.4, -18, 20), 0, 2 + sites[i]!.z * 0.25], back: 152 });
+    if (st.size[0] >= 1000) st.look({ target: [clamp(x * 0.4, -18, 20), 0, 2 + z * 0.25], back: 152 });
     st.poke();
   };
-  tap(st.canvas, (event) => take(hit(event)));
+  // The card already shows this one. If its file doesn't come, the other twins stay where they were.
+  tap(st.canvas, (event) => void take(hit(event)).catch(() => {}));
 
   tick = (dt) => {
-    if (playing) {
-      // A little slower through the present, where the filings end and the simulation starts.
-      const pace = at < 2015 ? 5.2 : at < 2030 ? 2.6 : 5.2;
-      at = Math.min(TO, at + dt * pace);
-      if (at >= TO) play(false);
-    }
+    if (years.on) years.step(dt);
     if (at !== shown) moment();
     ring.position.set(sites[held]!.x, 0.16, sites[held]!.z);
     label(flag, held);
@@ -380,5 +385,6 @@ export default async function (root: HTMLElement) {
     hint.show = over >= 0 && over !== held;
     if (hint.show) label(hint, over);
   };
+  years.play(!reduced);
   await st.first;
 }

@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { load } from "../client/engine";
 import type { Flown } from "../twin";
-import { $, clamp, fit, fmt, mix, reduced, smooth, took } from "./lib";
+import { $, $$, clamp, fit, fmt, mix, player, reduced, smooth, took } from "./lib";
 import { block, daylight, finer, sample, stage } from "./stage";
 
 const SPAN = 100;
@@ -17,6 +17,26 @@ interface Measured {
   net_m3: number;
   top_mm: number;
 }
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+/** Measuring boxes to start from, as shares of the square: west, north, east, south. */
+export const BOXES = { "The whole square": "0,0,1,1", "The landfill": "0.18,0.2,0.82,0.82", "The middle": "0.3,0.3,0.6,0.6" };
+export const cells = (size: number, share: string): Box => {
+  const [x0, y0, x1, y1] = share.split(",").map((v) => Math.round(Number(v) * (size - 1))) as [number, number, number, number];
+  return { x0, y0, x1, y1 };
+};
+/** What a measurement says, in the words beside it. */
+export const verdict = (r: Measured, box: Box, step: number) => ({
+  word: `${r.net_m3 < -0.5 ? "−" : "+"}${fmt(Math.abs(r.net_m3))} m³`,
+  why: `Net change inside the box, ${fmt((box.x1 - box.x0 + 1) * step)} by ${fmt((box.y1 - box.y0 + 1) * step)} m.`,
+  rise: `${fmt(r.rise_m3)} m³`,
+  fall: `${fmt(r.fall_m3)} m³`,
+  top: `${fmt(r.top_mm / 1000, 1)} m`,
+});
 
 export default async function (root: HTMLElement) {
   const url = document.querySelector<HTMLMetaElement>('meta[name="fwaste-flown"]')!.content;
@@ -25,9 +45,8 @@ export default async function (root: HTMLElement) {
   const metresAcross = (size - 1) * d.step;
   // Cells one survey missed take the other's height, so that nothing there seems to move.
   const [a, b] = [0, 1].map((k) => d.mm[k as 0 | 1].map((v, i) => (v < 0 ? Math.max(0, d.mm[(1 - k) as 0 | 1][i]!) : v))) as [number[], number[]];
-  let box = { x0: Math.round(size * 0.18), y0: Math.round(size * 0.2), x1: Math.round(size * 0.82), y1: Math.round(size * 0.82) };
+  let box = cells(size, BOXES["The landfill"]);
   let mixAt = reduced ? 1 : 0;
-  let playing = !reduced;
   let hold = 0.8;
   let way = 1;
 
@@ -81,14 +100,18 @@ export default async function (root: HTMLElement) {
     const from = performance.now();
     const r = engine.twin<Measured>("surveys", { size, before: d.mm[0], after: d.mm[1], ...box });
     const ms = performance.now() - from;
-    $(root, "[data-word]").textContent = `${r.net_m3 < 0 ? "−" : "+"}${fmt(Math.abs(r.net_m3))} m³`;
-    $(root, "[data-why]").textContent = `Net change inside the box, ${fmt((box.x1 - box.x0 + 1) * d.step)} by ${fmt((box.y1 - box.y0 + 1) * d.step)} m.`;
-    put("rise", `${fmt(r.rise_m3)} m³`);
-    put("fall", `${fmt(r.fall_m3)} m³`);
-    put("top", `${fmt(r.top_mm / 1000, 1)} m`);
+    const v = verdict(r, box, d.step);
+    $(root, "[data-word]").textContent = v.word;
+    $(root, "[data-why]").textContent = v.why;
+    for (const name of ["rise", "fall", "top"] as const) put(name, v[name]);
     $(root, "[data-ms]").textContent = `${fmt(r.cells)} cells compared in ${took(ms)}`;
     section();
     st?.poke();
+  };
+
+  /** Marks the box in use. One pulled out of shape by hand is none of them. */
+  const press = (preset?: Element) => {
+    for (const b of $$(root, "[data-box]")) b.setAttribute("aria-pressed", String(b === preset));
   };
 
   const slider = $<HTMLInputElement>(root, "[data-morph]");
@@ -97,15 +120,8 @@ export default async function (root: HTMLElement) {
     slider.style.setProperty("--p", `${mixAt * 100}%`);
     slider.setAttribute("aria-valuetext", mixAt < 0.02 ? "First survey" : mixAt > 0.98 ? "Second survey" : `${fmt(mixAt * 100)}% of the way to the second survey`);
   };
-  const pause = $<HTMLButtonElement>(root, "[data-play]");
-  const play = (on: boolean) => {
-    playing = on;
-    pause.setAttribute("aria-pressed", String(!on));
-    pause.setAttribute("aria-label", on ? "Pause" : "Play");
-  };
-  play(playing);
   slider.addEventListener("input", () => {
-    play(false);
+    change.play(false);
     mixAt = Number(slider.value);
     say();
     section();
@@ -123,11 +139,11 @@ export default async function (root: HTMLElement) {
       width >= 1000
         ? { az: -32, el: 35, back: 226 / clamp(aspect / 1.6, 0.8, 1.2), target: [0, 0, 0], shift: [0.02, -0.03] }
         : { az: -30, el: 40, back: 258 / clamp(aspect, 0.72, 1.4), target: [0, 0, 0] },
-    tick: (dt) => tick(dt),
+    tick: (dt) => change.on && change.step(dt),
+    tired: () => change.play(false),
   });
   let shape = () => {};
-  const tick = (dt: number) => {
-    if (!playing) return;
+  const step = (dt: number) => {
     hold -= dt;
     if (hold > 0) return;
     mixAt = clamp(mixAt + (dt / 3.2) * way, 0, 1);
@@ -139,18 +155,14 @@ export default async function (root: HTMLElement) {
     section();
     shape();
   };
-  pause.addEventListener("click", () => {
-    play(!playing);
-    hold = 0;
-    if (!st || !st.running) {
-      const solo = () => {
-        if (!playing) return;
-        tick(1 / 60);
-        st?.poke();
-        requestAnimationFrame(solo);
-      };
-      solo();
-    }
+  const change = player(root, "the change", {
+    step,
+    rewind() {
+      // From either survey, straight on towards the other.
+      hold = 0;
+      if (mixAt === 0 || mixAt === 1) way = mixAt ? -1 : 1;
+    },
+    scene: st,
   });
 
   if (st) {
@@ -163,19 +175,19 @@ export default async function (root: HTMLElement) {
     const side = za.side;
     const ground = block(side, SPAN);
     const y = za.z.map(() => 0);
-    const change = new THREE.DataTexture(new Uint8Array(size * size * 4), size, size);
-    change.magFilter = change.minFilter = THREE.LinearFilter;
+    const moved = new THREE.DataTexture(new Uint8Array(size * size * 4), size, size);
+    moved.magFilter = moved.minFilter = THREE.LinearFilter;
     {
-      const pic = change.image.data as Uint8Array;
+      const pic = moved.image.data as Uint8Array;
       for (let i = 0; i < size * size; i++) {
         const m = (b[i]! - a[i]!) / 1000;
         // Under half a metre is within what two flights disagree by, and stays plain ground.
         const t = clamp((Math.abs(m) - 0.5) / 12, 0, 1);
         pic.set([m > 0 ? 255 : 0, Math.round(255 * Math.sqrt(t)), 0, 255], i * 4);
       }
-      change.needsUpdate = true;
+      moved.needsUpdate = true;
     }
-    const look = { uChange: { value: change }, uMix: { value: 0 }, uBox: { value: new THREE.Vector4() }, uStep: { value: 5 * scale } };
+    const look = { uChange: { value: moved }, uMix: { value: 0 }, uBox: { value: new THREE.Vector4() }, uStep: { value: 5 * scale } };
     const soil = new THREE.MeshStandardMaterial({ roughness: 0.94 });
     soil.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, look);
@@ -267,6 +279,7 @@ diffuseColor.rgb = c;`,
     st.canvas.addEventListener(
       "pointerdown",
       (event) => {
+        if (!event.isPrimary) return;
         grip = event.button ? -1 : near(event);
         if (grip < 0) return;
         st.hold = true;
@@ -277,6 +290,7 @@ diffuseColor.rgb = c;`,
     st.canvas.addEventListener("touchmove", (event) => grip >= 0 && event.preventDefault(), { passive: false });
     let queued = 0;
     st.canvas.addEventListener("pointermove", (event) => {
+      if (!event.isPrimary) return;
       if (grip < 0) {
         if (event.pointerType === "mouse" && !event.buttons) st.canvas.style.cursor = near(event) >= 0 ? "grab" : "";
         return;
@@ -292,6 +306,7 @@ diffuseColor.rgb = c;`,
         y0: upper ? Math.min(j, box.y1 - 4) : box.y0,
         y1: upper ? box.y1 : Math.max(j, box.y0 + 4),
       };
+      press();
       outline();
       queued ||= requestAnimationFrame(() => {
         queued = 0;
@@ -299,22 +314,23 @@ diffuseColor.rgb = c;`,
       });
     });
     for (const over of ["pointerup", "pointercancel"] as const)
-      st.canvas.addEventListener(over, () => {
+      st.canvas.addEventListener(over, (event) => {
+        if (!event.isPrimary) return;
         grip = -1;
         st.hold = false;
       });
   }
   // The same box from the keyboard, or without a scene.
   $(root, "[data-boxes]").addEventListener("click", (event) => {
-    const b2 = (event.target as Element).closest<HTMLElement>("[data-box]");
-    if (!b2) return;
-    const [x0, y0, x1, y1] = b2.dataset.box!.split(",").map((v) => Math.round(Number(v) * (size - 1))) as [number, number, number, number];
-    box = { x0, y0, x1, y1 };
-    for (const s of $(root, "[data-boxes]").querySelectorAll("[data-box]")) s.setAttribute("aria-pressed", String(s === b2));
+    const preset = (event.target as Element).closest<HTMLElement>("[data-box]");
+    if (!preset) return;
+    box = cells(size, preset.dataset.box!);
+    press(preset);
     shape();
     measure();
   });
   say();
   measure();
-  if (st) await st.first;
+  change.play(!reduced);
+  await st?.first;
 }

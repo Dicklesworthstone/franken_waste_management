@@ -46,57 +46,6 @@ export const panel = (p: Panel) =>
   `<div class="op-vis"><p class="op-head"><span>${escape(p.name)}</span><span class="op-src">${escape(p.source)}</span></p><div class="op-art">${p.body}</div>${p.key ? `<p class="op-cap">${p.key}</p>` : ""}</div>`;
 export const k = (cls: string, text: string, value = "") => `<span class="op-k ${cls}">${value ? `<b>${escape(value)}</b> ` : ""}${escape(text)}</span>`;
 
-/** One year of the worked example KA-WST-05 as a column cut from the cell: lifts of waste with soil between them. */
-export function yearColumn(): Panel {
-  const g = iso(122, 208, 74);
-  const waste = 769_231;
-  const soil = 120_000;
-  const back = 90_000;
-  const tall = 2.35 / (waste + soil);
-  const lifts = 4;
-  let z = 0;
-  let body = `<ellipse class="aura" cx="122" cy="274" rx="140" ry="40"/>`;
-  for (let i = 0; i < lifts; i++) {
-    const a = (waste / lifts) * tall;
-    const b = (soil / lifts) * tall;
-    body += g.box(0, 0, z, 1.5, 1.5, a, "waste") + g.box(0, 0, z + a, 1.5, 1.5, b, i === lifts - 1 ? "soil top" : "soil");
-    z += a + b;
-  }
-  const low = z - back * tall;
-  const [lx, ly] = g.at(0, 1.5, low);
-  const [mx, my] = g.at(1.5, 1.5, low);
-  const [rx, ry] = g.at(1.5, 0, low);
-  body += `<path class="cutline" d="M${f(lx)} ${f(ly)}L${f(mx)} ${f(my)}L${f(rx)} ${f(ry)}"/>`;
-  const right = (zAt: number) => g.at(1.5, 0.35, zAt);
-  const lead = (zAt: number, y: number, big: string, small: string, cls: string) => {
-    const [x0, y0] = right(zAt);
-    return `<path class="lead" d="M${f(x0)} ${f(y0)}L228 ${f(y)}H240"/><circle class="dot ${cls}" cx="${f(x0)}" cy="${f(y0)}" r="3.6"/>${t(248, y, big, "big")}${t(248, y + 20, small)}`;
-  };
-  body += lead(z - 0.04, 66, `${n0(soil)} yd³`, "cover soil", "soil") + lead(low - 0.02, 136, `−${n0(back)} yd³`, "back, as it settles", "back") + lead(0.85, 206, `${n0(waste)} yd³`, "compacted waste", "waste");
-  return {
-    name: "One year in the cell",
-    source: "KA-WST-05",
-    body: svg(410, 330, body, "column", "A column of four lifts of waste with soil between them. 769,231 cubic yards are waste, 120,000 are cover soil, and 90,000 come back as the cell settles."),
-    key: `${k("life", "tons in", "500,000")}${k("soil", "yd³ of room gone", n0(waste + soil - back))}`,
-  };
-}
-
-/** Where the cubic yards go in a national register: how many records survive each question. */
-export const FUNNEL: [name: string, n: number][] = [
-  ["Records in the atlas", 34_267],
-  ["Tagged as landfills", 7_595],
-  ["With a location", 7_273],
-  ["Inside a lidar survey", 7_051],
-  ["Surveyed more than once", 4_184],
-  ["Within six years", 1_004],
-  ["Measured both times", 26],
-];
-export const funnel = (): Panel => ({
-  name: "How many records survive",
-  source: "December 2026",
-  body: `<ol class="funnel">${FUNNEL.map(([name, n], i) => `<li${i === FUNNEL.length - 1 ? ' class="last"' : ""}><span>${escape(name)}</span><b>${n0(n)}</b><i style="--w:${((n / FUNNEL[0]![1]) * 100).toFixed(2)}%"></i></li>`).join("")}</ol>`,
-});
-
 /** March, as ten blocks a day, with the three flags and the typo picked out. */
 export function monthPanel(loads: { id: string; day: number; net: number; placed: number }[], b: Balance): Panel {
   const flagged = new Set(b.flags.map((x) => x.id));
@@ -257,24 +206,6 @@ export const gasArt = () => {
   }
   return svg(400, 190, `${s}${t(30, 178, "First loads")}${t(370, 178, "Decades after closing", "", "end")}`);
 };
-/** Relief lines and two reported locations. Drawn, and not a survey of anywhere. */
-export function pinsArt() {
-  let s = "";
-  for (let i = 0; i < 8; i++) {
-    const pts: string[] = [];
-    for (let x = 0; x <= 400; x += 20) pts.push(`${x} ${f(18 + i * 24 + Math.sin(x / 62 + i * 0.4) * 11 + Math.sin(x / 27 + i) * 3)}`);
-    s += `<path class="contour" d="M${pts.join("L")}"/>`;
-  }
-  const pin = (x: number, y: number, cls: string) => `<g transform="translate(${x} ${y})" class="mappin ${cls}"><path d="M0 0C-13-17-17-24-17-33a17 17 0 0 1 34 0C17-24 13-17 0 0z"/><circle cy="-33" r="6"/></g>`;
-  return svg(400, 190, `${s}<path class="span" d="M112 128H286"/>${pin(112, 128, "one")}${pin(286, 128, "two")}<rect class="chipbg" x="162" y="114" width="74" height="28" rx="14"/>${t(199, 133, "319 m", "big", "middle")}${t(112, 152, "Record one", "", "middle")}${t(286, 152, "Record two", "", "middle")}`);
-}
-/** KA-WST-74: half a million yards burned for a better quarter. */
-export const burnArt = () =>
-  svg(
-    400,
-    190,
-    `<path class="zero" d="M30 74H370"/><rect class="up" x="62" y="38" width="62" height="36" rx="4"/><rect class="down" x="169" y="74" width="62" height="84" rx="4"/><rect class="down net" x="276" y="74" width="62" height="48" rx="4"/>${t(93, 30, "+$3.0M", "num", "middle")}${t(200, 176, "−$7.0M", "num", "middle")}${t(307, 142, "−$4.0M", "big hot", "middle")}${t(93, 92, "This quarter", "", "middle")}${t(200, 66, "Space used up", "", "middle")}${t(307, 66, "Its score", "", "middle")}`,
-  );
 
 /* ---------- Blocks to scale ---------- */
 export interface Hole {

@@ -21,13 +21,14 @@ mountAll({
 });
 
 // A chapter's own address: the system's share sheet on a phone, the clipboard elsewhere.
-for (const a of document.querySelectorAll<HTMLAnchorElement>("[data-share]"))
+for (const a of document.querySelectorAll<HTMLAnchorElement>("[data-share]")) {
+  const said = a.querySelector("span")!;
+  const rest = said.textContent;
+  let back = 0;
   a.addEventListener("click", async (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
-    const said = a.querySelector("span")!;
-    const rest = said.textContent;
-    const title = a.closest(".opener")?.querySelector("h2")?.textContent ?? document.title;
+    const title = a.closest(".opener, .stage-copy, section")?.querySelector("h2")?.textContent ?? document.title;
     if (matchMedia("(pointer: coarse)").matches && navigator.share) {
       await navigator.share({ title, url: a.href }).catch(() => {});
       return;
@@ -39,11 +40,13 @@ for (const a of document.querySelectorAll<HTMLAnchorElement>("[data-share]"))
     if (!ok) return void (location.href = a.href);
     said.textContent = "Link copied";
     a.classList.add("done");
-    setTimeout(() => {
+    clearTimeout(back);
+    back = window.setTimeout(() => {
       said.textContent = rest;
       a.classList.remove("done");
     }, 2200);
   });
+}
 
 // A row that scrolls sideways takes the arrow keys, unless it holds links to tab through already.
 const rows = [...document.querySelectorAll<HTMLElement>(".swipe")].filter((r) => !r.querySelector("a, button"));

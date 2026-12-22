@@ -10,6 +10,7 @@
  */
 import { join, resolve } from "node:path";
 import { brotliCompressSync, constants, inflateSync } from "node:zlib";
+import { mapped } from "./geo";
 import { pack, predict, type Fleet, type Site } from "./twin";
 
 const [dir, stormPath] = process.argv.slice(2);
@@ -161,7 +162,7 @@ for (const [state, rings] of Object.entries<any>(national.shapes)) {
   outlines[state] = kept.map((ring) => ring.flatMap(([x, y]) => [Math.round(x * 100), Math.round(y * 100)]));
 }
 const others = national.records
-  .filter((r: any) => ["ddrt", "lmop", "tt", "efom", "rimom", "eia", "rcra"].includes(r.source) && r.point)
+  .filter((r: any) => ["ddrt", "lmop", "tt", "efom", "rimom", "eia", "rcra"].includes(r.source) && r.point && mapped(r.point[0], r.point[1]))
   .map((r: any) => [Math.round(r.point[0] * 20), Math.round(r.point[1] * 20)].join());
 const dots = [...new Set<string>(others)].map((s) => s.split(",").map(Number)).sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!);
 
@@ -180,7 +181,7 @@ const pair = {
   net_m3: flown.full.net_m3,
   rise_m3: flown.full.rise_m3,
   fall_m3: flown.full.fall_m3,
-  // Centimetres above the lowest cell. A cell only one survey reached is -1.
+  // Millimetres above the lowest cell. A cell only one survey reached is -1.
   ...(() => {
     const all = (flown.mm as (number | null)[][]).flat().filter((v) => v !== null) as number[];
     const low = all.reduce((a, b) => Math.min(a, b));
@@ -197,7 +198,7 @@ for (const g of grids) {
   terrain.set(g, at + 2);
   at += g.length + 2;
 }
-const days = rain.map((w) => pack(w.mm.map((v) => v)));
+const days = rain.map((w) => pack(w.mm));
 const weather = Buffer.concat(days.flatMap((d) => [Uint8Array.of(d.length & 255, d.length >> 8), d]));
 const files: Record<string, Uint8Array> = {
   "fleet.json.br": squeeze(Buffer.from(JSON.stringify(fleet))),

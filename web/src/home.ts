@@ -148,8 +148,8 @@ const HERO = {
   h1: title("Run your landfill | *before you fill it*.").replace(" | ", " <br>"),
   lede: "FrankenWaste simulates the rain, the gas, the settling and the room left, then prices the next load against all of it. The engine is Rust, and it’s running in this page.",
 };
-const atlas = () =>
-  atlasStage({
+const atlas = (engine: Engine) =>
+  atlasStage(engine, {
     pill: "<span>Open source</span><i></i><span>Rust to WebAssembly</span><i></i><span>Real federal data</span>",
     h1: HERO.h1,
     lede: HERO.lede,
@@ -630,7 +630,7 @@ export async function home(engine: Engine, ref: Refs, book: string) {
   const no = Number(c.never_accept_at_or_below_per_st);
   const yes = Number(c.robust_accept_price_per_st);
   return [
-    atlas(),
+    atlas(engine),
     stats(engine),
     ask(no, yes, ref),
     twin(chapter("storm"), stormStage(engine, chapter("storm"))),

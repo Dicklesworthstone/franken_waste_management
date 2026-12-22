@@ -51,7 +51,7 @@ interface Shot {
   size: [width: number, height: number, scale: number];
   /** Places the camera: src/figures/stage.ts and hero.ts read it. */
   camera?: string;
-  /** Where to put the timeline first. "storm" is the first day of the outage the storm twin runs through. */
+  /** Where to put the timeline first. "wettest" is the wettest day of the outage the storm twin runs through. */
   at?: string;
   /** Milliseconds to let the scene run, for rain, drops and gas. */
   live?: number;
@@ -68,9 +68,16 @@ async function scene(id: string, o: Shot) {
   await page.addStyleTag({ content: alone(id) });
   if (o.at)
     await page.locator(`#${id} [data-strip] input`).evaluate((el: HTMLInputElement, at) => {
-      // The storm twin opens nine days before the outage.
-      el.value = at === "storm" ? String(Number(el.value) + 10) : at;
-      el.dispatchEvent(new Event("input", { bubbles: true }));
+      const go = (day: string) => {
+        el.value = day;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        return parseFloat(/: ([\d.]+) mm/.exec(el.getAttribute("aria-valuetext")!)?.[1] ?? "0");
+      };
+      if (at !== "wettest") return void go(at);
+      // The storm twin opens nine days before the outage, which lasts a week.
+      const days = Array.from({ length: 7 }, (_, i) => String(Number(el.defaultValue) + 9 + i));
+      const rain = days.map(go);
+      go(days[rain.indexOf(Math.max(...rain))]!);
     }, o.at);
   // The canvas takes its new size on the next frame, then draws once.
   await page.waitForTimeout(900 + (o.live ?? 0));
@@ -95,17 +102,18 @@ const webp = async (page: Page, png: Buffer, quality: number) =>
   );
 
 /** The first frame of every scene on the home page, wide and tall: what shows until it runs, or where it can't. */
-const POSTERS: [file: string, id: string, tall: number][] = [
-  ["atlas", "atlas", 432],
-  ["storm", "storm", 529],
-  ["fill", "space", 529],
-  ["gas", "gas", 529],
-  ["flown", "lidar", 529],
-  ["hero", "fig-hero", 466],
+const POSTERS: [file: string, id: string, wide: number, tall: number][] = [
+  // The twins' cameras fit their scenes to the window's width, so a picture taller than any window lines up in all of them.
+  ["atlas", "atlas", 1380, 432],
+  ["storm", "storm", 1380, 529],
+  ["fill", "space", 1380, 529],
+  ["gas", "gas", 1380, 529],
+  ["flown", "lidar", 1380, 529],
+  ["hero", "fig-hero", 1080, 466],
 ];
 async function posters() {
-  const jobs = POSTERS.flatMap(([file, id, tall]): [string, string, Shot["size"]][] => [
-    [file, id, [1920, 1080, 1]],
+  const jobs = POSTERS.flatMap(([file, id, wide, tall]): [string, string, Shot["size"]][] => [
+    [file, id, [1920, wide, 1]],
     [`${file}-tall`, id, [540, tall, 2]],
   ]);
   await each(jobs, async ([file, id, size]) => {
@@ -126,7 +134,7 @@ async function touchIcon() {
 /** The scenes on the cards: where the camera stands, and the moment it catches. */
 const SCENES: Record<string, [id: string, shot: Omit<Shot, "size">]> = {
   home: ["atlas", { camera: "-9 33 138 0 0 2 -0.19 -0.03", at: "2024", live: 900 }],
-  storm: ["storm", { camera: "36 26 160 4 0 0 -0.19 -0.02", at: "storm", live: 1800 }],
+  storm: ["storm", { camera: "36 26 160 4 0 0 -0.19 -0.02", at: "wettest", live: 1800 }],
   space: ["space", { camera: "41 20 128 0 5 0 -0.2 -0.01" }],
   gas: ["gas", { camera: "41 18 122 0 5 0 -0.2 -0.01", at: "46", live: 1500 }],
   lidar: ["lidar", { camera: "28 31 156 0 0 0 -0.2 -0.02" }],

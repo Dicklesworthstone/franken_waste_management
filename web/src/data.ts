@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
+import { mapped } from "./geo";
 import { GRID, pack, restore, unpack, type Atlas, type Fleet, type Flown, type Place, type Site } from "./twin";
 
 const dir = resolve(import.meta.dir, "..", "data");
@@ -43,15 +44,21 @@ export const byId = (id: string) => {
   return site;
 };
 
+/** Guam, from the Census Bureau's generalized 2023 boundaries. The studies' outlines stop at the states and Puerto Rico. */
+const GUAM = [14462, 1345, 14466, 1340, 14464, 1334, 14466, 1327, 14473, 1325, 14477, 1330, 14478, 1342, 14493, 1352, 14496, 1360, 14491, 1361, 14486, 1365, 14480, 1352, 14477, 1350, 14477, 1348, 14464, 1346, 14462, 1345];
 /** What the national map loads: one row per landfill, the outlines, and the other mapped places as steps. */
 export function atlas(): Atlas {
   const steps: number[] = [];
+  let [x, y] = [0, 0];
   for (let i = 0; i < fleet.dots.length; i += 2) {
-    steps.push(fleet.dots[i]! - (fleet.dots[i - 2] ?? 0), fleet.dots[i + 1]! - (fleet.dots[i - 1] ?? 0));
+    const [a, b] = [fleet.dots[i]!, fleet.dots[i + 1]!];
+    if (!mapped(a / 20, b / 20)) continue;
+    steps.push(a - x, b - y);
+    [x, y] = [a, b];
   }
   return {
     sites: fleet.sites.map((s) => [s.id, s.name, s.city, s.state, s.at[0], s.at[1], s.start, s.open ? 1 : 0, s.design, (s.gas ? 1 : 0) + (s.grid === undefined ? 0 : 2), s.tons]),
-    states: fleet.states,
+    states: { ...fleet.states, GU: [GUAM] },
     dots: base64(pack(steps)),
   };
 }

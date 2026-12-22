@@ -6,7 +6,8 @@
  *   bun run smoke https://franken-waste.com    # a deployment
  */
 import assert from "node:assert/strict";
-import { chromium, type BrowserContextOptions, type Page } from "playwright-core";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { chromium, type BrowserContext, type BrowserContextOptions, type Page } from "playwright-core";
 import { serve } from "./serve";
 
 const given = process.argv[2];
@@ -15,9 +16,12 @@ const base = given ? new URL(given).origin : `http://127.0.0.1:${server!.port}`;
 const gpu = ["--use-gl=angle", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"];
 const browser = await chromium.launch({ channel: "chrome", args: gpu });
 const errors: string[] = [];
+/** What each job has opened. A page left open goes on drawing, and slows the others down. */
+const opened = new AsyncLocalStorage<BrowserContext[]>();
 
 async function open(path: string, options: BrowserContextOptions = {}) {
   const context = await browser.newContext({ baseURL: base, viewport: { width: 1440, height: 900 }, ...options });
+  opened.getStore()!.push(context);
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   page.on("pageerror", (e) => errors.push(`${page.url()}: ${e.message}`));
@@ -51,6 +55,44 @@ const show = async (page: Page, id: string) => {
   await page.locator(`#${id}[data-ready]`).waitFor();
 };
 
+/** What shows a twin's place in its timeline. */
+const CLOCKS: Record<string, string> = { atlas: "[data-year]", storm: "[data-date]", space: "[data-year]", gas: "[data-year]", lidar: "[data-morph]" };
+/** Presses a twin's button until it has been seen to run, stop and run again. */
+async function plays(page: Page, id: string, already: boolean) {
+  const clock = (selector: string) => {
+    const el = document.querySelector(selector)!;
+    return el instanceof HTMLInputElement ? el.value : el.textContent;
+  };
+  const where = `#${id} ${CLOCKS[id]}`;
+  const button = page.locator(`#${id} [data-play]`);
+  const moves = async () => {
+    // Three different readings, so that one last step on the way to a stop doesn't count.
+    for (let i = 0, was = await page.evaluate(clock, where); i < 3; i++) {
+      await page.waitForFunction(([s, w]) => { const el = document.querySelector(s!)!; return (el instanceof HTMLInputElement ? el.value : el.textContent) !== w; }, [where, was] as const);
+      was = await page.evaluate(clock, where);
+    }
+  };
+  const label = async () => (await button.getAttribute("aria-label"))!.split(" ")[0];
+  if (already && (await label()) === "Play") await button.click();
+  if (!already) {
+    assert.equal(await label(), "Play", `${id} starts by itself`);
+    const was = await page.evaluate(clock, where);
+    await page.waitForTimeout(250);
+    assert.equal(await page.evaluate(clock, where), was, `${id} moves by itself`);
+    await button.click();
+  }
+  assert.equal(await label(), "Pause", id);
+  await moves();
+  await button.click();
+  assert.equal(await label(), "Play", id);
+  await page.waitForTimeout(80);
+  const stopped = await page.evaluate(clock, where);
+  await page.waitForTimeout(250);
+  assert.equal(await page.evaluate(clock, where), stopped, `${id} runs on after a pause`);
+  await button.click();
+  await moves();
+}
+
 const JOBS: Record<string, () => Promise<void>> = {
   async "the map runs through the years and finds a landfill"() {
     const page = await open("/");
@@ -69,6 +111,48 @@ const JOBS: Record<string, () => Promise<void>> = {
     await until(page, "#atlas .one h2", /Lanchester/);
     await stage(page, "space");
     await page.waitForFunction(() => /Lanchester/.test((document.getElementById("pick-fill") as HTMLInputElement).value));
+  },
+  async "every twin plays, pauses and plays again"() {
+    await Promise.all(
+      (["no-preference", "reduce"] as const).map(async (reducedMotion) => {
+        const page = await open("/", { reducedMotion });
+        for (const id of Object.keys(CLOCKS)) {
+          await stage(page, id);
+          await plays(page, id, reducedMotion === "no-preference");
+        }
+      }),
+    );
+  },
+  async "a landfill picked in any twin is the one in all of them"() {
+    const page = await open("/");
+    for (const id of ["atlas", "space", "gas"]) await stage(page, id);
+    await page.locator("#pick-gas").fill("salem");
+    await page.locator('#gas [role="option"]', { hasText: "Hanes Mill Road" }).click();
+    await until(page, "#atlas .one h2", /Hanes Mill Road/);
+    for (const other of ["fill", "gas"]) await page.waitForFunction((x) => /Hanes Mill/.test((document.getElementById(`pick-${x}`) as HTMLInputElement | null)?.value ?? ""), other);
+    // The arrow keys and Enter pick one too.
+    await page.locator("#pick-gas").fill("lanchester");
+    await page.locator('#gas [role="option"]').first().waitFor();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.locator('#gas [role="option"][aria-selected="true"]').getAttribute("id"), await page.locator("#pick-gas").getAttribute("aria-activedescendant"));
+    await page.keyboard.press("Enter");
+    await until(page, "#atlas .one h2", /Lanchester/);
+  },
+  async "a landfill that doesn't load says so, and the next one still works"() {
+    const page = await open("/");
+    await stage(page, "atlas");
+    await stage(page, "space");
+    const before = errors.length;
+    await page.route("**/*.json", (route) => route.abort());
+    await page.locator("#pick-fill").fill("salem");
+    await page.locator('#space [role="option"]').first().click();
+    await page.waitForFunction(() => /didn’t load/.test((document.getElementById("pick-fill") as HTMLInputElement).placeholder));
+    // The browser reports the dropped request itself, and nothing else may.
+    assert.deepEqual(errors.splice(before).filter((e) => !/ERR_FAILED/.test(e)), []);
+    await page.unroute("**/*.json");
+    await page.locator("#pick-fill").fill("lanchester");
+    await page.locator('#space [role="option"]').first().click();
+    await until(page, "#atlas .one h2", /Lanchester/);
   },
   async "the storm twin runs a year for every change"() {
     const page = await open("/");
@@ -112,6 +196,11 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.locator('#lidar [data-box="0,0,1,1"]').click();
     await until(page, "#lidar [data-word]", /^\+1,276,47\d m³$/);
     await changes(page, "#lidar [data-word]", () => page.locator('#lidar [data-box="0.3,0.3,0.6,0.6"]').click());
+    // Going back to the box it opened with gives the answer it opened with.
+    const first = /data-fig="flown"[\s\S]*?data-word>([^<]+)</.exec(await (await fetch(base)).text())![1]!;
+    await page.locator("#lidar [data-box]", { hasText: "The landfill" }).click();
+    // The build sets a no-break space before a unit.
+    assert.equal(await text(page, "#lidar [data-word]"), first.replace(/\s/g, " "));
   },
   async "the offer's console prices it"() {
     const page = await open("/");
@@ -224,9 +313,13 @@ const JOBS: Record<string, () => Promise<void>> = {
         assert.match(r.headers.get("location")!, new RegExp(`/${now}/$`));
       }
     const page = await open("/", { permissions: ["clipboard-read", "clipboard-write"] });
+    const said = await text(page, "#money [data-share]");
     await page.locator("#money [data-share]").click();
     await until(page, "#money [data-share]", /copied/);
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /\/money\/$/);
+    // Pressed twice, it still goes back to what it said.
+    await page.locator("#money [data-share]").click();
+    await page.waitForFunction((was) => (document.querySelector("#money [data-share]") as HTMLElement).innerText === was, said);
   },
   async "search and the palette find the plan"() {
     const page = await open("/");
@@ -238,6 +331,7 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.locator("dialog.palette").waitFor({ state: "hidden" });
     await page.goto("/search/?q=airspace");
     await page.locator("main a[href^='/plan/']").first().waitFor();
+    await until(page, "#status", /^\d+ of \d+ matching sections$/);
   },
   async "nothing overflows at any width"() {
     await Promise.all(
@@ -305,7 +399,14 @@ async function still(what: string, args: string[], before?: () => void) {
       assert.equal(await page.locator(`#${id}[data-live]`).count(), 0, `the ${id} scene started`);
       assert.equal(await page.locator(`#${id} .scene img`).evaluate((e) => getComputedStyle(e).opacity), "1");
     }
+    // The timelines run and the search works without a scene to show them in.
+    for (const id of Object.keys(CLOCKS)) {
+      await page.evaluate((x) => document.getElementById(x)!.scrollIntoView({ behavior: "instant" }), id);
+      await plays(page, id, true);
+    }
     await changes(page, '#storm [data-n="runon"]', () => slide(page, '#storm [data-range="divert"] input', 0));
+    await page.locator("#storm [data-sweep]").click();
+    await until(page, "#storm [data-swept]", /^625 years simulated in [\d.]+ s$/);
     await slide(page, "#atlas [data-strip] input", 2050);
     await until(page, "#atlas [data-year]", /^2050$/);
     await page.evaluate(() => document.getElementById("fig-hero")!.scrollIntoView({ behavior: "instant" }));
@@ -327,13 +428,16 @@ try {
     Array.from({ length: 4 }, async () => {
       for (let job = queue.shift(); job; job = queue.shift()) {
         const [name, run] = job;
+        const from = performance.now();
+        const contexts: BrowserContext[] = [];
         try {
-          await run();
-          console.log("ok  ", name);
+          await opened.run(contexts, run);
+          console.log("ok  ", name, `(${((performance.now() - from) / 1000).toFixed(1)} s)`);
         } catch (e) {
           failed++;
           console.log("FAIL", name, "\n     ", String((e as Error).message).slice(0, 600));
         }
+        await Promise.all(contexts.map((c) => c.close()));
       }
     }),
   );

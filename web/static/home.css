@@ -606,7 +606,7 @@
 .art .lane {
   fill: rgb(255 255 255 / 0.07);
 }
-/* The year in the cell. */
+/* Blocks. */
 .iso .a,
 .iso .b,
 .iso .c {
@@ -614,66 +614,16 @@
   stroke-width: 0.8;
   stroke-linejoin: round;
 }
-.waste .a {
-  fill: #8a7f64;
-}
-.waste .b {
-  fill: #5c553f;
-}
-.waste .c {
-  fill: #433e2f;
-}
-.soil .a {
-  fill: #d3a45f;
-}
-.soil .b {
-  fill: #bb8b48;
-}
-.soil .c {
-  fill: #936a34;
-}
-.column .aura {
-  fill: rgb(212 245 60 / 0.12);
-  filter: blur(14px);
-}
-.column .cutline {
-  fill: none;
-  stroke: var(--life);
-  stroke-width: 2;
-  stroke-dasharray: 4 5;
-}
-.column .dot {
-  fill: #fff;
-}
-.column .dot.soil {
-  fill: #e4b169;
-}
-.column .dot.back {
-  fill: var(--life);
-}
-.column .dot.waste {
-  fill: #b3a684;
-}
 /* The month. */
 .monthart .mt-load {
   fill: rgb(108 200 247 / 0.24);
 }
-.monthart text,
-.column text {
+.monthart text {
   font-size: 16px;
-}
-.column .big {
-  font-size: 19px;
 }
 @media (min-width: 1000px) {
   .monthart text {
     font-size: 12.5px;
-  }
-  .column text {
-    font-size: 11.5px;
-  }
-  .column .big {
-    font-size: 15px;
   }
 }
 @media (max-width: 599px) {
@@ -898,39 +848,6 @@
   stroke: var(--ink);
   stroke-width: 3;
 }
-.art .contour {
-  fill: none;
-  stroke: rgb(63 208 180 / 0.2);
-  stroke-width: 1.2;
-}
-.art .span {
-  fill: none;
-  stroke: #fff;
-  stroke-width: 1.6;
-  stroke-dasharray: 3 5;
-}
-.art .chipbg {
-  fill: #0f1a16;
-  stroke: rgb(255 255 255 / 0.3);
-}
-.mappin path {
-  fill: var(--teal);
-}
-.mappin.two path {
-  fill: var(--coral);
-}
-.mappin circle {
-  fill: var(--ink);
-}
-.art .up {
-  fill: var(--yes);
-}
-.art .down {
-  fill: rgb(234 96 85 / 0.45);
-}
-.art .down.net {
-  fill: var(--no);
-}
 
 /* ---------- Chapters and sections ---------- */
 .chapter {
@@ -1085,9 +1002,6 @@
   color: #fff;
   font-variant-numeric: tabular-nums;
 }
-.op-k.soil {
-  --k: #d3a45f;
-}
 .op-k.life {
   --k: #8a7f64;
 }
@@ -1099,12 +1013,6 @@
 }
 .op-k.yes {
   --k: var(--yes);
-}
-.op-k.spot {
-  --k: #fff;
-}
-.op-k.spot::before {
-  border-radius: 50%;
 }
 .op-k.mt-typo {
   --k: var(--coral);
@@ -1118,15 +1026,12 @@
 .op-k.off {
   --k: rgb(255 255 255 / 0.16);
 }
-/* Rows of ticks, of dots, and a register shrinking as it is questioned. */
-.tickrows,
-.funnel {
+/* Rows of ticks. */
+.tickrows {
   display: grid;
   font-size: 0.86rem;
   line-height: 1.3;
   color: var(--soft);
-}
-.tickrows {
   gap: 0.56rem;
 }
 .tickrows li {
@@ -1140,32 +1045,10 @@
   width: calc(var(--n) / 76 * 100%);
   background: repeating-linear-gradient(90deg, var(--chapter) 0 2px, transparent 2px calc(100% / var(--n)));
 }
-.tickrows b,
-.funnel b {
+.tickrows b {
   font: 500 0.82rem/1 var(--mono);
   text-align: right;
   color: #fff;
-}
-.funnel {
-  gap: 0.72rem;
-}
-.funnel li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.34rem 1rem;
-}
-.funnel i {
-  grid-column: 1 / -1;
-  height: 0.62rem;
-  border-radius: 0.2rem;
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--chapter) 55%, #0a0c07), var(--chapter)) 0 0 / max(3px, var(--w)) 100% no-repeat,
-    rgb(255 255 255 / 0.055);
-}
-.funnel .last span,
-.funnel .last b {
-  font-weight: 700;
-  color: var(--chapter);
 }
 .chainart .links {
   gap: 0.5rem;
@@ -1367,14 +1250,6 @@
 }
 
 /* ---------- The weighbridge ---------- */
-.said {
-  text-align: center;
-  font-size: clamp(1.3rem, 2.5vw, 2.05rem);
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.035em;
-  color: #fff;
-}
 .scales {
   display: block;
   width: 100%;
@@ -2247,9 +2122,6 @@
   display: grid;
   gap: 0.6rem 2rem;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-}
-.controls.stack {
-  grid-template-columns: 1fr;
 }
 .range {
   display: block;
@@ -3386,86 +3258,6 @@ button.load[aria-pressed="true"] {
   }
 }
 
-/* ---------- Two locations, one landfill ---------- */
-/* The areas of the two circles are to scale with each other; the ground behind them is drawn. */
-.spots {
-  --k: 2.7;
-  position: relative;
-  height: 13rem;
-  overflow: hidden;
-  border-radius: 1rem;
-  background: radial-gradient(60% 100% at 50% 50%, rgb(63 208 180 / 0.08), transparent);
-}
-.spots svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.spots .contour path {
-  stroke: rgb(232 240 205 / 0.12);
-  vector-effect: non-scaling-stroke;
-}
-.spots::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 25%;
-  right: 25%;
-  border-top: 1px dashed var(--line-3);
-}
-.spots p {
-  position: absolute;
-  left: 0;
-  right: 14%;
-  top: calc(50% - 1.75rem);
-  text-align: center;
-  font-size: 0.95rem;
-  font-weight: 650;
-  color: var(--text);
-}
-.spots i {
-  position: absolute;
-  top: 50%;
-  left: 25%;
-  width: calc(var(--d) * var(--k));
-  aspect-ratio: 1;
-  border: 1.5px solid var(--chapter);
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--chapter) 34%, transparent);
-  translate: -50% -50%;
-}
-.spots .b {
-  left: 75%;
-  border-color: var(--no);
-  background: color-mix(in srgb, var(--no) 34%, transparent);
-}
-.spots i::after {
-  content: "";
-  position: absolute;
-  inset: calc(50% - 3px);
-  border-radius: 50%;
-  background: #fff;
-}
-@media (max-width: 639px) {
-  .spots {
-    --k: 1.85;
-    height: 9.5rem;
-  }
-}
-
-/* ---------- The records that survive ---------- */
-.found {
-  display: grid;
-  gap: 1.3rem 2.6rem;
-}
-@media (min-width: 900px) {
-  .found {
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-    align-items: center;
-  }
-}
-
 /* ---------- Tampering ---------- */
 .tamper {
   display: grid;
@@ -3669,29 +3461,6 @@ button.load[aria-pressed="true"] {
   gap: 1.8rem 3rem;
   align-items: center;
 }
-.today {
-  display: grid;
-  gap: 0.8rem;
-}
-.today li {
-  display: flex;
-  gap: 0.8rem;
-}
-.today svg {
-  flex: none;
-  width: 1.15rem;
-  height: 1.15rem;
-  margin-top: 0.22rem;
-  color: var(--yes-ink);
-}
-.today strong {
-  font-weight: 650;
-  letter-spacing: -0.015em;
-  color: #fff;
-}
-.today span {
-  color: var(--muted);
-}
 .start .code {
   min-width: 0;
 }
@@ -3707,101 +3476,6 @@ button.load[aria-pressed="true"] {
   .start {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
     margin-top: 2.2rem;
-  }
-}
-
-/* Each piece hands something to the next, named on the arrow between them. */
-.chain {
-  display: grid;
-  gap: 2.6rem;
-}
-.chain li {
-  position: relative;
-  padding: 1.25rem 1.25rem 1.3rem;
-  border: 1px solid var(--line-2);
-  border-radius: 1.2rem;
-  background: rgb(14 16 10 / 0.86);
-}
-.chain .on {
-  border-color: color-mix(in srgb, var(--life) 45%, transparent);
-  background: linear-gradient(180deg, rgb(212 245 60 / 0.09), transparent 70%), rgb(14 16 10 / 0.86);
-}
-.chain svg {
-  width: 2.7rem;
-  height: 2.7rem;
-  color: var(--muted);
-}
-.chain .on svg {
-  color: var(--life);
-}
-.chain h4 {
-  margin-top: 0.8rem;
-  font-size: 1.12rem;
-  letter-spacing: -0.026em;
-  line-height: 1.3;
-  color: #fff;
-}
-.chain p {
-  margin-top: 0.3rem;
-  font-size: 0.92rem;
-  line-height: 1.45;
-  color: var(--soft);
-}
-.chain .when {
-  display: block;
-  margin-top: 0.75rem;
-  font-size: 0.82rem;
-  color: var(--muted);
-}
-.chain .on .when {
-  color: var(--life-2);
-}
-.chain li::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  height: 2.6rem;
-  border-left: 2px dotted var(--line-3);
-}
-.chain li:last-child {
-  margin-bottom: 1.9rem;
-}
-.chain li:last-child::after {
-  height: 1rem;
-}
-@media (min-width: 1000px) {
-  .chain {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 1rem;
-    padding-bottom: 3.6rem;
-  }
-  .chain li:last-child {
-    margin-bottom: 0;
-  }
-  /* One line runs underneath and picks up what each card hands on. */
-  .chain::after {
-    content: "";
-    position: absolute;
-    left: calc((100% - 4rem) / 10);
-    right: calc((100% - 4rem) / 10);
-    bottom: 1.05rem;
-    height: 2.55rem;
-    border: 2px solid var(--line-2);
-    border-top: 0;
-    border-radius: 0 0 0.9rem 0.9rem;
-  }
-  .chain {
-    position: relative;
-  }
-  .chain li:is(:first-child, :last-child)::after {
-    display: none;
-  }
-  .chain li::after,
-  .chain li:last-child::after {
-    height: 1.4rem;
-    border-left-style: solid;
-    border-color: var(--line-2);
   }
 }
 
@@ -3990,7 +3664,6 @@ button.load[aria-pressed="true"] {
   .signed i,
   .lv-track,
   .tickrows i,
-  .funnel i,
   .wall button {
     forced-color-adjust: none;
   }

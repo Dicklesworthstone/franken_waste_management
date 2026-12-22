@@ -4,10 +4,10 @@
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
-import { choose, follow, GAS, picker } from "../client/sites";
-import type { Place } from "../twin";
+import { choose, chosen, follow, GAS, picker, place } from "../client/sites";
+import type { Gas, Place } from "../twin";
 import { PLAN } from "./fill";
-import { $, amount, clamp, fit, fmt, mix, range, reduced, took } from "./lib";
+import { $, amount, clamp, fit, fmt, mix, player, range, reduced, took } from "./lib";
 import { halfAt, MIDDLE, mound, type Fill } from "./mound";
 
 /** Dark to bright, for how hard a layer is working. */
@@ -22,13 +22,30 @@ const MMBTU = 55.5 / 1.055056;
 /** EPA's warming factor for methane over a century. */
 const GWP = 28;
 
+/** Where the capture controls start: at the share the filing says was recovered, where it says, and at an upgrade from there. */
+export function capture(g: Gas) {
+  const collect = g.recovered === null || !g.model ? 60 : Math.round(clamp((g.recovered / g.model) * 100, 0, 95));
+  return { collect, better: Math.max(90, collect) };
+}
+/** What a run means, in the words beside it. */
+export function verdict(gas: NonNullable<Fill["gas"]>) {
+  const more = gas.with_better - gas.collected;
+  const up = more > 0.5;
+  return {
+    tone: up ? "yes" : "maybe",
+    word: up ? `+${fmt(more)} t captured` : `${fmt(gas.collected)} t captured`,
+    why: up ? `Over 30 years, ${amount(more * GWP)} tonnes of CO₂ equivalent kept out of the air.` : `Over the next 30 years, out of ${fmt(gas.next_30)} t the waste will make.`,
+    ours: `${fmt(gas.at_filing)} t`,
+    fuel: `${amount((up ? more : gas.collected) * MMBTU)} MMBtu`,
+  } as const;
+}
+
 export default async function (root: HTMLElement) {
-  const engine = await load();
+  const [engine] = await Promise.all([load(), place(chosen())]);
   const plan = { ...PLAN };
   let p: Place;
   let f: Fill & { gas: NonNullable<Fill["gas"]> };
   let at = 0;
-  let playing = !reduced;
   let worst = 1;
   const years = () => f.gas.made.length;
   const rate = (y: number) => (f.start + y >= plan.better_from ? Math.max(plan.better, plan.collect) : plan.collect) / 100;
@@ -112,6 +129,7 @@ export default async function (root: HTMLElement) {
         ? { az: 41, el: 19, back: 192 / clamp(aspect / 1.6, 0.8, 1.2), target: [0, 6, 0], shift: [0.015, -0.055] }
         : { az: 41, el: 25, back: 206 / clamp(aspect, 0.72, 1.4), target: [0, 4, 0] },
     tick: (dt) => tick(dt),
+    tired: () => decades.play(false),
   });
   const now = m?.st.pin("offer", "<b></b><i>tonnes of methane a year</i>");
   const catches = m?.st.pin("tank", "<b></b><i>captured by the wells</i>");
@@ -137,13 +155,20 @@ export default async function (root: HTMLElement) {
   };
   const tick = (dt: number) => {
     if (!f) return;
-    if (playing) {
+    if (decades.on) {
       at = Math.min(years() - 1, at + dt * (years() / 16));
       stale = true;
-      if (at >= years() - 1) play(false);
+      if (at >= years() - 1) decades.play(false);
     }
     if (stale) moment();
   };
+  const decades = player(root, "the years", {
+    step: tick,
+    rewind() {
+      if (at >= years() - 1) at = 0;
+    },
+    scene: m?.st,
+  });
 
   /* ---------- The run ---------- */
   const put = (name: string, text: string) => ($(root, `[data-n="${name}"]`).textContent = text);
@@ -156,13 +181,13 @@ export default async function (root: HTMLElement) {
     worst = Math.max(...f.gas.decades.map((d, i) => Math.max(...d) / held[i]!));
     scrub.max = String(years() - 1);
     at = Math.min(at, years() - 1);
-    const more = f.gas.with_better - f.gas.collected;
-    answer.dataset.tone = more > 0.5 ? "yes" : "maybe";
-    $(answer, "[data-word]").textContent = more > 0.5 ? `+${fmt(more)} t captured` : `${fmt(f.gas.collected)} t captured`;
-    $(answer, "[data-why]").textContent = more > 0.5 ? `Over 30 years, ${amount(more * GWP)} tonnes of CO₂ equivalent kept out of the air.` : `Over the next 30 years, out of ${fmt(f.gas.next_30)} t the waste will make.`;
+    const v = verdict(f.gas);
+    answer.dataset.tone = v.tone;
+    $(answer, "[data-word]").textContent = v.word;
+    $(answer, "[data-why]").textContent = v.why;
     put("filed", `${fmt(p.gas!.model)} t`);
-    put("ours", `${fmt(f.gas.at_filing)} t`);
-    put("fuel", `${amount((more > 0.5 ? more : f.gas.collected) * MMBTU)} MMBtu`);
+    put("ours", v.ours);
+    put("fuel", v.fuel);
     $(root, "[data-ms]").textContent = `${fmt(f.tons.length)} years of waste decayed over ${years()} years in ${took(ms)}`;
     stale = true;
     if (!m || !m.st.running) moment();
@@ -176,44 +201,26 @@ export default async function (root: HTMLElement) {
     }));
 
   /* ---------- Controls ---------- */
-  const pause = $<HTMLButtonElement>(root, "[data-play]");
-  const play = (on: boolean) => {
-    playing = on;
-    pause.setAttribute("aria-pressed", String(!on));
-    pause.setAttribute("aria-label", on ? "Pause the years" : "Play the years");
-  };
-  play(playing);
-  const solo = () => {
-    if (!playing) return;
-    tick(1 / 60);
-    requestAnimationFrame(solo);
-  };
-  pause.addEventListener("click", () => {
-    if (!playing && at >= years() - 1) at = 0;
-    play(!playing);
-    if (!m || !m.st.running) solo();
-  });
   scrub.addEventListener("input", () => {
-    play(false);
+    decades.play(false);
     at = Number(scrub.value);
     moment();
     m?.st.poke();
   });
-  const now2 = range(root, "collect", (v) => `${v}%`, (v) => ((plan.collect = v), soon()));
+  const today = range(root, "collect", (v) => `${v}%`, (v) => ((plan.collect = v), soon()));
   const later = range(root, "better", (v) => `${v}%`, (v) => ((plan.better = v), soon()));
   range(root, "from", (v) => String(v), (v) => ((plan.better_from = v), soon()));
-  const box = picker($(root, "[data-picker]"), GAS, (id) => void choose(id));
-  await follow((place) => {
-    if (!place.gas) return;
-    p = place;
+  const box = picker($(root, "[data-picker]"), GAS, choose);
+  decades.play(!reduced);
+  await follow((next) => {
+    if (!next.gas) return;
+    p = next;
     box.show(p);
-    // Start from what the filing says was recovered, where it says.
-    const caught = p.gas!.recovered ? Math.round(clamp((p.gas!.recovered / p.gas!.model) * 100, 0, 95)) : 60;
-    now2.set((plan.collect = caught));
-    later.set((plan.better = Math.min(95, Math.max(90, caught))));
-    at = p.tons.length * (playing ? 0.5 : 1) - 1;
+    Object.assign(plan, capture(next.gas));
+    today.set(plan.collect);
+    later.set(plan.better);
+    at = Math.max(0, p.tons.length * (decades.on ? 0.5 : 1) - 1);
     run();
   });
-  if (m) await m.st.first;
-  else if (playing) solo();
+  await m?.st.first;
 }

@@ -128,12 +128,11 @@ body{width:1200px;height:${h}px;margin:0;overflow:hidden;background:#090b06}body
 .oc-side>.op-vis,.oc-side>.skyline{width:500px;box-sizing:border-box}
 .oc-side:has(.oc-num) .op-vis{position:relative;margin-top:58px}
 /* Words in an instrument have to be read at a third of this size. */
-.oc-side .column text{font-size:15px}.oc-side .column .big{font-size:20px}
 .oc-side .monthart text{font-size:16px}
 .oc-side .levers.mini li:nth-child(n+6){display:none}.oc-side .lv-name{font-size:21px;font-weight:600}.oc-side .lv b{font-size:20px}
 .oc-side .lv-track{height:18px}.oc-side .levers.mini .lv{padding-block:5px}
 .oc-side .wall{grid-template-columns:repeat(19,1fr);gap:4px}.oc-side .wall [aria-pressed=true]{background:color-mix(in srgb,var(--e,var(--coral)) 58%,#0e100a);box-shadow:none}
-.oc-side .funnel{font-size:19px}.oc-side .links{font-size:19px}
+.oc-side .links{font-size:19px}
 /* The twins: a photograph edge to edge, with the copy in the dark on its left. */
 .oc-shot{background:linear-gradient(180deg,color-mix(in srgb,var(--chapter) 9%,#0b0e09) 0,color-mix(in srgb,var(--chapter) 15%,#0c0f09) 48%,#0a0c07 100%)}
 .oc-shot::before{display:none}
