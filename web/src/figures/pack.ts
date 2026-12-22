@@ -317,5 +317,5 @@ export default async function (root: HTMLElement) {
   await begin(HEAD_START);
   rolling.play(!reduced);
   ask();
-  await st?.first;
+  await st?.ready();
 }

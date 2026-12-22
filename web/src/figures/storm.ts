@@ -502,6 +502,7 @@ void main() {
     const spot = (i: number): [number, number] => [((i % GRID) / (GRID - 1) - 0.5) * SPAN, (Math.floor(i / GRID) / (GRID - 1) - 0.5) * SPAN];
 
     const base = document.querySelector<HTMLMetaElement>('meta[name="fwaste-aerial"]')?.content;
+    const there = st.wait();
     let turn = 0;
     /** The ground as the engine has it, smoothed, until the finer survey and the photograph arrive. */
     rebuild = (p) => {
@@ -514,7 +515,7 @@ void main() {
       };
       // Drawn at its true height: the hills are as steep as they are.
       lay(finer(z, GRID, (FINE - 1) / (GRID - 1)).z, FINE);
-      if (!base || !p.aerial) return;
+      if (!base || !p.aerial) return there();
       void fetch(`${base}${p.id}.ground`)
         .then(async (r) => {
           if (!r.ok) return;
@@ -528,7 +529,8 @@ void main() {
           redraw();
           root.dataset.dressed = p.id;
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(there);
     };
 
     /* ---- Where things go ---- */
@@ -1271,5 +1273,5 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     today();
     calendar();
   });
-  await st?.first;
+  await st?.ready();
 }

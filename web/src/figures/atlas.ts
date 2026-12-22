@@ -386,5 +386,5 @@ export default async function (root: HTMLElement) {
     if (hint.show) label(hint, over);
   };
   years.play(!reduced);
-  await st.first;
+  await st.ready();
 }

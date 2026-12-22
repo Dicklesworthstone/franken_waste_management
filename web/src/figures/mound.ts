@@ -12,7 +12,7 @@ import { fuse, movers } from "../models/fuse";
 import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
 import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
 import { GOLDEN, type Weather } from "../models/light";
-import { makeForest, type Forest, type Placement, type Species } from "../models/trees";
+import { makeForest, prepareTrees, type Forest, type Placement, type Species } from "../models/trees";
 import { makeRig } from "../models/truck";
 import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
 import { clamp, mix, reduced } from "./lib";
@@ -163,6 +163,7 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
   const st = stage(root, { fov: 27, sway: 6, shadows: true, weather: o.gas ? DUSK : DAY, view: o.view, tick: (dt, clock) => tick(dt, clock), tired: o.tired });
   if (!st) return undefined;
   const { scene, renderer } = st;
+  const there = st.wait();
   st.light!.shadowAt(CUT - 36, 2, 0, 62);
   // Scene units are big here, and the bias is in them.
   st.light!.sun.shadow.normalBias = 0.09;
@@ -285,7 +286,9 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
 
   /* Trees where the ground is not the landfill's to use. */
   let forest: Forest | undefined;
-  const plant = () => {
+  let planting = 0;
+  const plant = async () => {
+    const mine = ++planting;
     const r = rng(77);
     const n = new Noise3(5);
     const list: Placement[] = [];
@@ -305,8 +308,13 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
         list.push({ species, x: a, z: b, y: shape.final(a, b) - 0.1, height: full * (0.62 + 0.4 * r()) * (0.72 + 0.28 * back) });
       }
     forest?.dispose();
-    forest = makeForest(list.slice(0, 150), { seed: 3, variants: 1, lod: "far" });
+    forest = undefined;
+    const like = { seed: 3, variants: 1, lod: "far" } as const;
+    await prepareTrees(mixed, like);
+    if (mine !== planting) return;
+    forest = makeForest(list.slice(0, 150), like);
     add(forest.group);
+    st.poke();
   };
 
   /* The gas field. */
@@ -541,7 +549,7 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       add(block.group);
       // The permitted shape, in outline.
       add(own(outline(shape, block.uniforms, { color: o.gas ? "#b8a7ff" : "#d4f53c", opacity: o.gas ? 0.24 : 0.5 })));
-      plant();
+      void plant().finally(there);
       yard();
       add(tanker.rig.group);
       routed = Number.NaN;

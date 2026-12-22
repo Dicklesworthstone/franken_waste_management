@@ -17,7 +17,7 @@ import {
 } from "../models/landfill-cell";
 import { flooded, makeBores, makeLand, type Flood } from "../models/landfill-cell-land";
 import { GOLDEN, outdoors, type Weather } from "../models/light";
-import { makeForest, type Placement, type Species } from "../models/trees";
+import { makeForest, prepareTrees, type Placement, type Species } from "../models/trees";
 import { heaped, LOAD, makeRig, TRACTOR, TRAILER } from "../models/truck";
 import { makeLitter, prepareWaste, wasteMaterial } from "../models/waste";
 import { clamp, mix } from "./lib";
@@ -720,7 +720,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     });
   };
 
-  const woods = () => {
+  const woods = async () => {
     const r = rng(77);
     const n = new Noise3(5);
     const list: Placement[] = [];
@@ -740,8 +740,9 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
       }
     // A few on the corners, where nothing else needs the ground.
     for (const [x, z, k] of [[88.4, -33, 0.62], [87.2, -27, 0.45], [89, -21, 0.5], [-89.2, -31, 0.7], [-88.8, -21, 0.55]] as const) plant(x, z, k);
-    const forest = makeForest(list, { seed: 3, variants: small ? 1 : 2, lod: "far" });
-    land.add(forest.group);
+    const like = { seed: 3, variants: small ? 1 : 2, lod: "far" } as const;
+    await prepareTrees(mixed, like);
+    land.add(makeForest(list, like).group);
   };
 
   const gulls = () => {
@@ -800,7 +801,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     waste();
     for (const part of [fleet, compactor, yard, woods, gulls]) {
       await pause();
-      part();
+      await part();
     }
   };
 

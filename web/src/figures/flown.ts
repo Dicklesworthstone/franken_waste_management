@@ -234,7 +234,9 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
     const [za, zb] = [a, b].map((s) => finer(s.map((v) => v / 1000), size, 3)) as [ReturnType<typeof finer>, ReturnType<typeof finer>];
     lay(za.z, zb.z, za.side);
     const base = document.querySelector<HTMLMetaElement>('meta[name="fwaste-aerial"]')?.content;
-    if (base) {
+    const there = st.wait();
+    if (!base) there();
+    else {
       const survey = async (name: string) => {
         const r = await fetch(`${base}flown-${name}.ground`);
         if (!r.ok) throw Error(`${r.status}`);
@@ -252,7 +254,8 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
           st.poke();
           root.dataset.dressed = d.id;
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(there);
     }
     settle = ground.step;
     rest = () => {
@@ -380,5 +383,5 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
   say();
   measure();
   change.play(!reduced);
-  await st?.first;
+  await st?.ready();
 }

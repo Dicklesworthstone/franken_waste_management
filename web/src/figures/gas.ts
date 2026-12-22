@@ -229,5 +229,5 @@ export default async function (root: HTMLElement) {
     at = Math.max(0, p.tons.length * (decades.on ? 0.5 : 1) - 1);
     run();
   });
-  await m?.st.first;
+  await m?.st.ready();
 }

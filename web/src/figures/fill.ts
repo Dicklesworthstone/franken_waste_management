@@ -261,5 +261,5 @@ export default async function (root: HTMLElement) {
     at = years.on ? p.tons.length * 0.5 : 1e9;
     run();
   });
-  await m?.st.first;
+  await m?.st.ready();
 }

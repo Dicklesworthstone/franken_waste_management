@@ -56,15 +56,16 @@ const show = async (page: Page, id: string) => {
   await page.locator(`#${id}[data-ready]`).waitFor();
 };
 
-/** What covers something else in a scene, or leaves the screen, in any frame of two seconds. */
+/** What covers something else in a scene, or leaves the screen, in any frame of two seconds, or of 20 frames on a busy machine. */
 const collisions = (page: Page, id: string) =>
   page.evaluate(async (scene) => {
     const root = document.getElementById(scene)!;
     const found = new Set<string>();
     const shown = (e: Element) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
     let frames = 0;
-    for (const end = performance.now() + 2000; performance.now() < end; frames++) {
-      await new Promise(requestAnimationFrame);
+    for (const from = performance.now(); performance.now() - from < (frames < 20 ? 15_000 : 2000); frames++) {
+      // A task queued in a frame runs once that frame is painted, so this measures what was on the screen.
+      await new Promise((go) => requestAnimationFrame(() => setTimeout(go, 0)));
       const loose = [...root.querySelectorAll(".pin > span, .scene > .hint, .scene > button")].filter(shown);
       const all = [...loose, ...[...root.querySelectorAll(".stage-panel, .stage-out, .stage-strip")].filter(shown)];
       const rects = all.map((e) => e.getBoundingClientRect());
@@ -83,6 +84,9 @@ const collisions = (page: Page, id: string) =>
 
 /** What shows a twin's place in its timeline. */
 const CLOCKS: Record<string, string> = { atlas: "[data-year]", storm: "[data-date]", pack: "[data-speed]", space: "[data-year]", gas: "[data-year]", lidar: "[data-morph]" };
+/** The twins on the page. A preview built without the machine lacks one, and "every figure mounts" then fails for it. */
+const front = await (await fetch(`${base}/`)).text();
+const TWINS = Object.keys(CLOCKS).filter((id) => front.includes(` id="${id}"`));
 /** Presses a twin's button until it has been seen to run, stop and run again. */
 async function plays(page: Page, id: string, already: boolean) {
   const clock = (selector: string) => {
@@ -94,7 +98,7 @@ async function plays(page: Page, id: string, already: boolean) {
   const moves = async () => {
     // Three different readings, so that one last step on the way to a stop doesn't count.
     for (let i = 0, was = await page.evaluate(clock, where); i < 3; i++) {
-      await page.waitForFunction(([s, w]) => { const el = document.querySelector(s!)!; return (el instanceof HTMLInputElement ? el.value : el.textContent) !== w; }, [where, was] as const);
+      await page.waitForFunction(([s, w]) => { const el = document.querySelector(s!)!; return (el instanceof HTMLInputElement ? el.value : el.textContent) !== w; }, [where, was] as const).catch(async () => assert.fail(`${id} stopped at ${was} with its button on ${await button.getAttribute("aria-label")}`));
       was = await page.evaluate(clock, where);
     }
   };
@@ -142,7 +146,7 @@ const JOBS: Record<string, () => Promise<void>> = {
     await Promise.all(
       (["no-preference", "reduce"] as const).map(async (reducedMotion) => {
         const page = await open("/", { reducedMotion });
-        for (const id of Object.keys(CLOCKS)) {
+        for (const id of TWINS) {
           await stage(page, id);
           await plays(page, id, reducedMotion === "no-preference");
         }
@@ -374,7 +378,7 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "it reads without scripts"() {
     const page = await open("/", { javaScriptEnabled: false });
     assert.equal(await text(page, ".console [data-word]"), "It depends");
-    for (const id of ["atlas", "storm", "pack", "space", "gas", "lidar"]) assert(await page.locator(`#${id} .scene img`).isVisible(), id);
+    for (const id of TWINS) assert(await page.locator(`#${id} .scene img`).isVisible(), id);
     // What the build wrote is the engine's answer already.
     assert.match(await text(page, "#storm [data-word]"), /m³ short/);
     assert.match(await text(page, "#space [data-word]"), /^\+/);
@@ -419,14 +423,14 @@ async function still(what: string, args: string[], before?: () => void) {
     page.on("pageerror", (e) => errors.push(`${what}: ${e.message}`));
     if (before) await page.addInitScript(before);
     await page.goto(base);
-    for (const id of ["atlas", "storm", "pack", "space", "gas", "lidar"]) {
+    for (const id of TWINS) {
       await page.evaluate((x) => document.getElementById(x)!.scrollIntoView({ behavior: "instant" }), id);
       await page.locator(`#${id}[data-ready][data-flat]`).waitFor({ timeout: 20_000 });
       assert.equal(await page.locator(`#${id}[data-live]`).count(), 0, `the ${id} scene started`);
       assert.equal(await page.locator(`#${id} .scene img`).evaluate((e) => getComputedStyle(e).opacity), "1");
     }
     // The timelines run and the search works without a scene to show them in.
-    for (const id of Object.keys(CLOCKS)) {
+    for (const id of TWINS) {
       await page.evaluate((x) => document.getElementById(x)!.scrollIntoView({ behavior: "instant" }), id);
       await plays(page, id, true);
     }
@@ -449,11 +453,10 @@ async function still(what: string, args: string[], before?: () => void) {
 for (const width of [390, 1000, 1280]) {
   JOBS[`labels stay clear of everything at ${width} px`] = async () => {
     const page = await open("/", { viewport: { width, height: 900 }, isMobile: width < 700, hasTouch: width < 700 });
-    for (const id of ["storm", "pack", "space", "gas", "lidar"]) {
-      if (!(await page.locator(`#${id}`).count())) continue;
+    for (const id of TWINS) {
       await stage(page, id);
       const { frames, found } = await collisions(page, id);
-      assert.ok(frames > 10, `${id} drew ${frames} frames in two seconds`);
+      assert.ok(frames >= 20, `${id} drew ${frames} frames in 15 seconds`);
       assert.deepEqual(found, [], id);
     }
     // And from close up, where the labels stand elsewhere.

@@ -12,6 +12,7 @@
  */
 import * as THREE from "three";
 import { clamp01, rng, smoothstep } from "./kit";
+import { slowly } from "./slowly";
 
 export interface Land {
   /** Samples along a side, metres across, and heights in metres above the lowest one, from the north-west corner. */
@@ -1434,15 +1435,4 @@ ${over.glsl}`,
     },
   };
   return ground;
-}
-/** Runs a long job a few milliseconds at a time, so the page never catches on it. */
-async function slowly<T>(job: Generator<void, T>): Promise<T> {
-  for (;;) {
-    const from = performance.now();
-    while (performance.now() - from < 9) {
-      const r = job.next();
-      if (r.done) return r.value;
-    }
-    await new Promise((go) => setTimeout(go, 0));
-  }
 }

@@ -19,6 +19,7 @@
  */
 import * as THREE from "three";
 import { Noise3, clamp01, rng, smoothstep, v3 } from "./kit";
+import { atOnce, slowly } from "./slowly";
 
 const TAU = Math.PI * 2;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -344,7 +345,7 @@ function stamp(from: Canvas, quarter: number, to: Canvas, x: number, y: number, 
 }
 
 /** The canvas as a texture. Each mip keeps the share of the picture that passes the alpha test, so distant trees keep their leaves. */
-function cutout(canvas: Canvas, soft: boolean): THREE.DataTexture {
+function* cutout(canvas: Canvas, soft: boolean): Generator<void, THREE.DataTexture> {
   const { size, c } = canvas;
   const mean = [0, 0, 0];
   let weight = 0;
@@ -370,6 +371,7 @@ function cutout(canvas: Canvas, soft: boolean): THREE.DataTexture {
         scale = (lo + hi) / 2;
         if (kept(level, scale) > target) hi = scale;
         else lo = scale;
+        yield;
       }
     }
     const data = new Uint8Array(s * s * 4);
@@ -380,6 +382,7 @@ function cutout(canvas: Canvas, soft: boolean): THREE.DataTexture {
     }
     mipmaps.push({ data, width: s, height: s });
     if (s === 1) break;
+    yield;
     const h = s >> 1;
     const next = new Float32Array(h * h * 4);
     for (let y = 0; y < h; y++)
@@ -390,6 +393,7 @@ function cutout(canvas: Canvas, soft: boolean): THREE.DataTexture {
         }
     level = next;
     s = h;
+    yield;
   }
   const t = new THREE.DataTexture(mipmaps[0]!.data, size, size, THREE.RGBAFormat);
   t.mipmaps = mipmaps as unknown as THREE.DataTexture["mipmaps"];
@@ -458,7 +462,7 @@ const LEAVES: Record<Exclude<Species, "loblolly" | "redcedar">, { long: number; 
 
 const ATLAS = 1024;
 /** Four different sprays, one in each quarter of the sheet, growing up from the middle of its lower edge. */
-function leafSheet(species: Species): { spray: THREE.DataTexture; clump: THREE.DataTexture } {
+function* leafSheet(species: Species): Generator<void, { spray: THREE.DataTexture; clump: THREE.DataTexture }> {
   const canvas = new Canvas(ATLAS);
   const tile = ATLAS / 2;
   const r = rng(species.length * 7919 + species.charCodeAt(0));
@@ -470,6 +474,7 @@ function leafSheet(species: Species): { spray: THREE.DataTexture; clump: THREE.D
     else if (species === "redcedar") cedarSpray(canvas, ox, oy, tile, clip, r);
     else if (species === "liveoak" && n === 3) mossBeard(canvas, ox, oy, tile, clip, r);
     else broadSpray(canvas, species, ox, oy, tile, clip, r);
+    yield;
   }
   // From a distance one card stands for many sprays, and shows them at their own size.
   const far = new Canvas(ATLAS);
@@ -489,10 +494,11 @@ function leafSheet(species: Species): { spray: THREE.DataTexture; clump: THREE.D
       const turn = a + (r() - 0.5) * 1.6;
       const [x, y] = [ox + tile * (0.5 + Math.sin(a) * q), oy + tile * (0.5 + Math.cos(a) * q)];
       stamp(canvas, Math.floor(r() * (species === "liveoak" ? 3 : 4)), far, x - (Math.sin(turn) * tile * scale) / 2, y - (Math.cos(turn) * tile * scale) / 2, turn, scale, lerp(0.86, 1.2, i / count) * lerp(0.94, 1.08, r()), clip);
+      yield;
     }
   }
   const soft = SPECIES[species].conifer;
-  return { spray: cutout(canvas, soft), clump: cutout(far, soft) };
+  return { spray: yield* cutout(canvas, soft), clump: yield* cutout(far, soft) };
 }
 
 function broadSpray(canvas: Canvas, species: Exclude<Species, "loblolly" | "redcedar">, ox: number, oy: number, tile: number, clip: [number, number, number, number], r: () => number) {
@@ -844,7 +850,7 @@ const BARK: Record<Species, () => Bark> = {
   },
 };
 
-function barkMaps(species: Species) {
+function* barkMaps(species: Species): Generator<void, { map: THREE.DataTexture; normalMap: THREE.DataTexture; mean: THREE.Color }> {
   const S = 512;
   const b = BARK[species]();
   const h = new Float32Array(S * S);
@@ -852,7 +858,8 @@ function barkMaps(species: Species) {
   const normal = new Uint8Array(S * S * 4);
   const [low, mid, high, accent] = b.tone.map(hex) as [Rgb, Rgb, Rgb, Rgb];
   const mean: Rgb = [0, 0, 0];
-  for (let y = 0; y < S; y++)
+  for (let y = 0; y < S; y++) {
+    if (y % 16 === 0) yield;
     for (let x = 0; x < S; x++) {
       const [z, tone, fresh] = b.relief(x / S, y / S);
       const i = y * S + x;
@@ -866,13 +873,16 @@ function barkMaps(species: Species) {
       }
       colour[i * 4 + 3] = 255;
     }
-  for (let y = 0; y < S; y++)
+  }
+  for (let y = 0; y < S; y++) {
+    if (y % 64 === 0) yield;
     for (let x = 0; x < S; x++) {
       const dx = (h[y * S + ((x + 1) % S)]! - h[y * S + ((x + S - 1) % S)]!) * b.depth;
       const dy = (h[((y + 1) % S) * S + x]! - h[((y + S - 1) % S) * S + x]!) * b.depth;
       const l = Math.hypot(dx, dy, 1);
       normal.set([(-dx / l) * 127 + 128, (-dy / l) * 127 + 128, (1 / l) * 127 + 128, 255], (y * S + x) * 4);
     }
+  }
   const make = (d: Uint8Array, srgb: boolean) => {
     const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -1666,6 +1676,13 @@ interface Look {
   leaf: Record<"spray" | "clump", { lit: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial }>;
   woodDepth: THREE.MeshDepthMaterial;
 }
+/** A species' bark and leaves, painted once for every forest. */
+const paints = new Map<Species, { bark: ReturnType<typeof barkMaps> extends Generator<void, infer T> ? T : never; sheet: ReturnType<typeof leafSheet> extends Generator<void, infer T> ? T : never }>();
+function* paint(species: Species) {
+  let p = paints.get(species);
+  if (!p) paints.set(species, (p = { bark: yield* barkMaps(species), sheet: yield* leafSheet(species) }));
+  return p;
+}
 const looks = new Map<Species, Look>();
 function look(species: Species): Look {
   let l = looks.get(species);
@@ -1673,8 +1690,7 @@ function look(species: Species): Look {
     const s = SPECIES[species];
     const mode = swayMode(treePhysics(species)).shape;
     const sway: Sway = { uTall: { value: s.height }, uMode: { value: new THREE.Vector3(...mode) } };
-    const bark = barkMaps(species);
-    const sheet = leafSheet(species);
+    const { bark, sheet } = atOnce(paint(species));
     const through = new THREE.Color(species === "redcedar" ? "#8a9a48" : species === "loblolly" ? "#a9b04a" : species === "liveoak" ? "#a3b84a" : "#d6e86a");
     const depth = (map?: THREE.Texture) => bends(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, ...(map ? { map, alphaTest: 0.5 } : {}) }), sway, undefined, undefined, map && s.conifer ? 1 : 0);
     const leaves = (map: THREE.DataTexture) => ({
@@ -1743,6 +1759,28 @@ export interface ForestOptions {
   smooth?: boolean;
 }
 const LODS: Lod[] = ["near", "mid", "far"];
+/** The seed one of a forest's different trees grows from. */
+const seedOf = (o: ForestOptions, variant: number) => variant + 1 + (o.seed ?? 1) * 10;
+
+let before: Promise<unknown> = Promise.resolve();
+/**
+ * Paints and grows the trees a forest needs, a few milliseconds at a time, so that `makeForest` with the same options
+ * finds them ready. Forests that ask together take turns, and share what they have in common.
+ */
+export function prepareTrees(species: Iterable<Species>, o: ForestOptions = {}): Promise<void> {
+  const job = function* () {
+    for (const s of new Set(species)) {
+      yield* paint(s);
+      for (let v = 0; v < (o.variants ?? 2); v++) {
+        shape(s, seedOf(o, v), o.lod ?? "far");
+        yield;
+      }
+    }
+  };
+  const mine = before.then(() => slowly(job()));
+  before = mine.catch(() => {});
+  return mine;
+}
 
 /** Many trees in few draw calls: each species, variant and level of detail is one pair of instanced meshes. */
 export function makeForest(placements: Placement[], o: ForestOptions = {}): Forest {
@@ -1775,7 +1813,7 @@ export function makeForest(placements: Placement[], o: ForestOptions = {}): Fore
     let b = batches.get(id);
     if (!b) {
       const room = trees.filter((t) => t.p.species === species && t.variant === variant).length;
-      const g = shape(species, variant + 1 + (o.seed ?? 1) * 10, lod);
+      const g = shape(species, seedOf(o, variant), lod);
       const l = look(species);
       const leaf = l.leaf[lod === "near" ? "spray" : "clump"];
       const sway = new THREE.InstancedBufferAttribute(new Float32Array(room * 2), 2).setUsage(THREE.DynamicDrawUsage);

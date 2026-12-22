@@ -56,7 +56,10 @@ export interface Stage {
   /** The sky and sun, where the scene asked for weather. */
   light: Outdoors | undefined;
   canvas: HTMLCanvasElement;
-  first: Promise<void>;
+  /** Called once a figure is set up. The scene then takes over from its still picture, in view or not, and this resolves. */
+  ready(): Promise<void>;
+  /** Leaves the still picture up until the function it returns is called, for a scene that arrives in parts. */
+  wait(): () => void;
   /** Whether frames are being drawn one after another. */
   readonly running: boolean;
   /** Keeps the frames coming while a timeline plays, even where the scene would otherwise rest. */
@@ -151,22 +154,52 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     return { x0: r.left - at.left, y0: r.top - at.top, x1: r.right - at.left, y1: r.bottom - at.top };
   };
   let free = "";
+  let stale = true;
+  /** Measuring lays the page out, so it is done when something has changed size, and before that is drawn. */
+  const resized = new ResizeObserver(() => {
+    stale = true;
+    if (shown) label(0);
+  });
+  const watched = new WeakSet<Element>();
+  const watch = (el: Element | null) => {
+    if (!el || watched.has(el)) return;
+    watched.add(el);
+    resized.observe(el);
+  };
+  let taken: Box[] = [];
+  let sizes: (readonly [left: number, top: number, wide: number, tall: number])[] = [];
   /** Everything a label keeps off. The hint and any button in the scene stand in the space the panels leave free. */
   const obstacles = (): Box[] => {
     const at = canvas.getBoundingClientRect();
-    const [copy, panel, out, strip] = [".stage-copy", ".stage-panel", ".stage-out", ".stage-strip"].map((c) => over(root.querySelector(c), at));
+    watch(canvas);
+    const [copy, panel, out, strip] = [".stage-copy", ".stage-panel", ".stage-out", ".stage-strip"].map((c) => {
+      const el = root.querySelector(c);
+      watch(el);
+      return over(el, at);
+    });
     const next = panel && out && strip ? `--mid:${Math.round((out.x1 + panel.x0) / 2)}px;--free:${Math.round(panel.x0 - out.x1)}px;--floor:${Math.round(at.height - strip.y0)}px` : "";
     if (next !== free) box.style.cssText = free = next;
-    const own = [...box.querySelectorAll(`${"used" in root.dataset ? "" : ":scope > .hint, "}:scope > button`)].map((el) => over(el, at));
+    const own = [...box.querySelectorAll(`${"used" in root.dataset ? "" : ":scope > .hint, "}:scope > button`)].map((el) => {
+      watch(el);
+      return over(el, at);
+    });
     return [copy, panel, out, ...own].filter((b) => !!b);
   };
   const label = (dt: number) => {
     const [w, h] = size;
-    // Everything is read before anything is moved, so the page is laid out once.
-    for (const p of pins) p.el.hidden = !p.show;
-    const taken = obstacles();
     const chips = pins.map((p) => p.el.firstElementChild as HTMLElement);
-    const sizes = chips.map((c) => [c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight] as const);
+    for (const p of pins) {
+      if (p.el.hidden === !p.show) continue;
+      p.el.hidden = !p.show;
+      stale = true;
+    }
+    if (stale) {
+      stale = false;
+      taken = obstacles();
+      sizes = chips.map((c) => [c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight] as const);
+      chips.forEach(watch);
+    }
+    const placed = [...taken];
     pins.forEach((p, i) => {
       if (!p.show) return void slid.delete(p);
       spot.copy(p.at).project(camera);
@@ -178,7 +211,7 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
       const x0 = px + left + edge;
       const rect: Box = { x0, y0: py + top, x1: x0 + wide, y1: py + top + tall };
       const was = slid.get(p);
-      const to = dodge(rect, taken, [12, w - 12], was);
+      const to = dodge(rect, placed, [12, w - 12], was);
       p.el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
       // Where there is no room it is out of sight but still laid out, so that its size can be read.
       p.el.style.visibility = to === undefined ? "hidden" : "";
@@ -186,18 +219,20 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
       // It glides there, unless it has only just appeared, the scene is at rest or something is in the way.
       const part = was !== undefined && turning.running ? was + (to - was) * glide(dt, 9) : to;
       const via = { ...rect, x0: rect.x0 + part, x1: rect.x1 + part };
-      const at = taken.some((b) => overlaps(via, b)) ? to : part;
+      const at = placed.some((b) => overlaps(via, b)) ? to : part;
       slid.set(p, at);
       chips[i]!.style.translate = `${(edge + at).toFixed(1)}px 0`;
-      taken.push({ ...rect, x0: rect.x0 + at, x1: rect.x1 + at });
+      placed.push({ ...rect, x0: rect.x0 + at, x1: rect.x1 + at });
     });
   };
   let drawnFrames = 0;
-  const frame = (dt: number) => {
+  const move = (dt: number) => {
     // At rest, a change plays out while the camera's own drift stands still.
     if (turning.running) clock += dt;
     place(dt);
     o.tick(dt, clock);
+  };
+  const draw = (dt: number) => {
     // Where shadows aren't drawn every frame, they still have to catch up with what moves.
     if (!renderer.shadowMap.autoUpdate) renderer.shadowMap.needsUpdate = !turning.running || drawnFrames++ % 6 === 0;
     renderer.render(scene, camera);
@@ -206,7 +241,27 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
 
   let drawn: () => void;
   const first = new Promise<void>((done) => (drawn = done));
-  let started = false;
+  /** Whether the scene has taken over from the still picture, or is about to. */
+  let shown = false;
+  let opening = false;
+  let set = false;
+  let waits = 0;
+  let late = 0;
+  let measured: () => void;
+  const sized = new Promise<void>((done) => (measured = done));
+  const open = async () => {
+    if (opening || !set) return;
+    opening = true;
+    await sized;
+    // The shaders are built off the page's own thread. Asking for the first frame without waiting would stop the page.
+    await renderer.compileAsync(scene, camera).catch(() => {});
+    shown = true;
+    move(0);
+    draw(0);
+    root.dataset.live = "";
+    drawn();
+    turning.poke();
+  };
   let ratio = 1;
   let cap = 2;
   let last = 0;
@@ -240,13 +295,13 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     }
   };
   const turning = loop(box, (dt) => {
-    frame(dt);
-    if (turning.running) pace();
-    if (!started) {
-      started = true;
-      root.dataset.live = "";
-      drawn();
+    move(dt);
+    if (shown) {
+      draw(dt);
+      if (turning.running) pace();
     }
+    // Whatever is still on its way after a few seconds in view can arrive in the scene itself.
+    else if (set) late ||= window.setTimeout(() => void open(), 7000);
   });
   fit(
     canvas,
@@ -256,8 +311,9 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
       ratio = r;
       home = o.view(w / h, w);
       Object.assign(goal, { az: home.az, el: home.el, back: home.back, x: home.target[0], y: home.target[1], z: home.target[2] });
-      if (!started || !turning.running) Object.assign(now, goal);
+      if (!shown || !turning.running) Object.assign(now, goal);
       resize();
+      measured();
       turning.poke();
     },
     matchMedia("(min-width: 1000px)").matches ? 1.75 : 2,
@@ -267,6 +323,9 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
   let from: { x: number; y: number; az: number; el: number } | undefined;
   canvas.addEventListener("pointerdown", (event) => {
     root.dataset.used = "";
+    stale = true;
+    // Someone who takes hold of the picture wants the scene.
+    void open();
     if (event.button || !event.isPrimary || api.hold) return;
     from = { x: event.clientX, y: event.clientY, az: turn.toAz, el: turn.toEl };
   });
@@ -310,11 +369,25 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     renderer,
     light,
     canvas,
-    first,
+    ready() {
+      set = true;
+      if (!waits) void open();
+      return first;
+    },
+    wait() {
+      waits++;
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        // It gets ready out of sight too, so that it is there when someone reaches it.
+        if (!--waits) void open();
+      };
+    },
     size,
     hold: false,
     get running() {
-      return turning.running;
+      return shown && turning.running;
     },
     play(on) {
       asked = on;

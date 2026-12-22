@@ -16,13 +16,34 @@ export function mountAll(figures: Record<string, () => Promise<Figure>>) {
       (el.querySelector(".fig-body") ?? el).append(note);
     }
   }
+  /** Scenes take the most work to build, so they start one at a time, whichever is nearest to being read first. */
+  const scenes = new Set<HTMLElement>();
+  let building = false;
+  const build = async () => {
+    if (building) return;
+    building = true;
+    while (scenes.size) {
+      const away = (el: HTMLElement) => {
+        const r = el.getBoundingClientRect();
+        return Math.max(0, r.top - innerHeight / 2, innerHeight / 2 - r.bottom);
+      };
+      const next = [...scenes].reduce((a, b) => (away(b) < away(a) ? b : a));
+      scenes.delete(next);
+      // One that is slow to arrive, or waits to be seen, doesn't hold up the rest.
+      await Promise.race([mount(next), new Promise((go) => setTimeout(go, 3000))]);
+    }
+    building = false;
+  };
   const near = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
         if (!e.isIntersecting) continue;
         near.unobserve(e.target);
-        void mount(e.target as HTMLElement);
+        const el = e.target as HTMLElement;
+        if (el.querySelector("[data-scene]")) scenes.add(el);
+        else void mount(el);
       }
+      void build();
     },
     { rootMargin: "900px 0px" },
   );
