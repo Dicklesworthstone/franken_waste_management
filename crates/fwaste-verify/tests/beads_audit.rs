@@ -137,17 +137,27 @@ fn public(seed: [u8; 32]) -> String {
     hex(&SigningKey::from_bytes(&seed).verifying_key().to_bytes())
 }
 
+const COMMANDS: [&str; 7] = [
+    "gate:GATE-VERIFY-01",
+    "gate:GATE-VERIFY-02",
+    "gate:GATE-SUB-QUAL-01",
+    "gate:GATE-SUB-SAFE-01",
+    "gate:GATE-DECIDE-01",
+    "ka:KA-WST-61",
+    "ka:KA-WST-62",
+];
+
 fn trust() -> Trust {
     let t = json!({
         "format": gates::TRUST_FORMAT,
         "runners": [{"runner": RUNNER, "key": public(RUNNER_SEED), "from": "2026-12-01T00:00:00Z", "until": "2027-06-01T00:00:00Z"}],
-        "commands": ["gate:GATE-VERIFY-02", "ka:KA-WST-61"],
+        "commands": COMMANDS,
     });
     Trust::parse(&serde_json::to_vec(&t).unwrap()).unwrap()
 }
 
 /// Write a record signed with `seed` into `records/<name>/`; return its id.
-/// A record for `gate`: class exit and milestone M0, with the rung the gate register gives it.
+/// A record for `gate` at M0, with the class and rung the gate register gives it.
 fn record(
     records: &Path,
     name: &str,
@@ -156,15 +166,26 @@ fn record(
     result: Value,
     seed: [u8; 32],
 ) -> String {
-    let rung = match gate {
-        "GATE-VERIFY-02" => "FI",
-        "GATE-DECIDE-01" => "KA",
-        other => panic!("no fixture rung for {other}"),
-    };
+    let when = (CHECKOUT, "2027-01-15T08:00:00Z");
+    record_at(records, name, gate, command, result, seed, when)
+}
+
+fn record_at(
+    records: &Path,
+    name: &str,
+    gate: &str,
+    command: &str,
+    result: Value,
+    seed: [u8; 32],
+    (checkout, at): (&str, &str),
+) -> String {
+    let row = fwaste_core::gates::rows(gate)
+        .find(|g| g.milestone == "M0")
+        .unwrap_or_else(|| panic!("{gate} has no M0 row"));
     let body = json!({
-        "at": "2027-01-15T08:00:00Z",
-        "checkout": CHECKOUT,
-        "class": "exit",
+        "at": at,
+        "checkout": checkout,
+        "class": row.class,
         "closure": digest("cargo_lock", b"the locked closure"),
         "command": command,
         "format": gates::RECORD_FORMAT,
@@ -173,7 +194,7 @@ fn record(
         "log": digest(LOG_KIND, LOG_BYTES),
         "milestone": "M0",
         "result": result,
-        "rung": rung,
+        "rung": row.rung,
         "runner": RUNNER,
         "toolchain": "rustc 1.95.0 (stable) x86_64-unknown-linux-gnu",
     });
@@ -403,7 +424,7 @@ fn planted() -> Planted {
             "t-908",
             "BD-908 other gate",
             "closed",
-            "GATE-OTHER-01",
+            "GATE-VERIFY-01 (verifier arm)",
             false,
             &format!("gate_record:{pass}"),
             None,
@@ -482,7 +503,7 @@ fn planted() -> Planted {
     let t = json!({
         "format": gates::TRUST_FORMAT,
         "runners": [{"runner": RUNNER, "key": public(RUNNER_SEED), "from": "2026-12-01T00:00:00Z", "until": "2027-06-01T00:00:00Z"}],
-        "commands": ["gate:GATE-VERIFY-02", "ka:KA-WST-61"],
+        "commands": COMMANDS,
     });
     std::fs::write(&trust_file, serde_json::to_vec(&t).unwrap()).unwrap();
     Planted {
@@ -539,11 +560,10 @@ fn each_planted_closure_is_judged_for_its_own_reason() {
         }
     ));
     assert!(
-        matches!(standing(&a, "t-905"), Standing::Record { gate, .. } if gate == "GATE-VERIFY-02")
+        matches!(standing(&a, "t-905"), Standing::Record { records, .. } if records[0].0 == "GATE-VERIFY-02")
     );
-    assert!(
-        matches!(standing(&a, "t-910"), Standing::Record { gate, .. } if gate == "GATE-DECIDE-01")
-    );
+    // It closes on two known answers and cites a record of one.
+    unsupported(&a, "t-910", "no passing record is cited for KA-WST-62");
     assert!(matches!(
         standing(&a, "t-906"),
         Standing::PassSelfVerified { .. }
@@ -569,8 +589,8 @@ fn each_planted_closure_is_judged_for_its_own_reason() {
     assert_eq!(
         bad,
         [
-            "t-901", "t-902", "t-903", "t-904", "t-906", "t-907", "t-908", "t-909", "t-911",
-            "t-914", "t-915", "e-1"
+            "t-901", "t-902", "t-903", "t-904", "t-906", "t-907", "t-908", "t-909", "t-910",
+            "t-911", "t-914", "t-915", "e-1"
         ]
     );
     match beads::outcome(&a) {
@@ -594,6 +614,185 @@ fn each_planted_closure_is_judged_for_its_own_reason() {
         standing(&without, "t-900"),
         Standing::Bootstrap { .. }
     ));
+}
+
+/// Audit closed beads `(plan id, closes on, bootstrap, close reason)` and return each standing.
+fn judge(
+    p: &Planted,
+    rows: &[(&str, &str, bool, String)],
+) -> std::collections::BTreeMap<String, Standing> {
+    let issues = p.root.join("complete.jsonl");
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|(bd, gates, boot, reason)| {
+            let title = format!("{bd} x");
+            bead(bd, &title, "closed", gates, *boot, reason, None).to_string()
+        })
+        .collect();
+    std::fs::write(&issues, lines.join("\n") + "\n").unwrap();
+    let (dir, t) = (&p.records, trust());
+    let a = audit(&issues, &p.root, Some(Records { dir, trust: &t })).unwrap();
+    a.closed.into_iter().map(|c| (c.id, c.standing)).collect()
+}
+
+#[test]
+fn a_closure_needs_every_check_at_one_checkout() {
+    let p = planted();
+    let pass = || json!({"kind": "pass"});
+    let other = "f".repeat(40);
+    let at = "2027-01-15T08:00:00Z";
+    let make = |name: &str, gate: &str, command: &str, checkout: &str| {
+        let when = (checkout, at);
+        let id = record_at(&p.records, name, gate, command, pass(), RUNNER_SEED, when);
+        format!("gate_record:{id}")
+    };
+    let qual = make("q", "GATE-SUB-QUAL-01", "gate:GATE-SUB-QUAL-01", CHECKOUT);
+    let safe = make("s", "GATE-SUB-SAFE-01", "gate:GATE-SUB-SAFE-01", CHECKOUT);
+    let safe_elsewhere = make("so", "GATE-SUB-SAFE-01", "gate:GATE-SUB-SAFE-01", &other);
+    let ka61 = make("k61", "GATE-DECIDE-01", "ka:KA-WST-61", CHECKOUT);
+    let ka62 = make("k62", "GATE-DECIDE-01", "ka:KA-WST-62", CHECKOUT);
+    let decide = make("d", "GATE-DECIDE-01", "gate:GATE-DECIDE-01", CHECKOUT);
+    let both = "GATE-SUB-QUAL-01, GATE-SUB-SAFE-01";
+    let rows = [
+        ("BD-1", both, false, format!("{qual} {safe}")),
+        ("BD-2", both, false, format!("{safe} {qual}")),
+        ("BD-3", both, false, qual.clone()),
+        ("BD-4", both, false, format!("{qual} {safe_elsewhere}")),
+        (
+            "BD-5",
+            both,
+            false,
+            format!("{safe_elsewhere} {qual} {safe}"),
+        ),
+        ("BD-6", "KA-61/62 exact", false, format!("{ka62} {ka61}")),
+        ("BD-7", "KA-61–62 exact", false, format!("{ka61} {ka62}")),
+        (
+            "BD-8",
+            "GATE-DECIDE-01 closed form (M0 arm)",
+            false,
+            decide.clone(),
+        ),
+        (
+            "BD-9",
+            "GATE-DECIDE-01 λ-certified (M1 arm)",
+            false,
+            decide.clone(),
+        ),
+        ("BD-10", "GATE-DECIDE-01", false, decide.clone()),
+        (
+            "BD-11",
+            "GATE-DECIDE-01 closed form (M0 arm)",
+            false,
+            ka61.clone(),
+        ),
+        (
+            "BD-12",
+            "Filed with cross-references",
+            false,
+            decide.clone(),
+        ),
+        ("BD-13", "KA-999 exact", false, ka61.clone()),
+        (
+            "BD-14",
+            "GATE-SUB-QUAL-01; KA-61",
+            false,
+            format!("{qual} {ka61}"),
+        ),
+        ("BD-15", "GATE-SUB-QUAL-01; KA-61", false, qual.clone()),
+    ];
+    let found = judge(&p, &rows);
+    let full = |id: &str| match &found[id] {
+        Standing::Record { checkout, records } => {
+            assert_eq!(checkout, CHECKOUT, "{id}");
+            records.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>()
+        }
+        other => panic!("{id}: {other:?}"),
+    };
+    assert_eq!(full("BD-1"), ["GATE-SUB-QUAL-01", "GATE-SUB-SAFE-01"]);
+    assert_eq!(
+        found["BD-1"], found["BD-2"],
+        "citation order changed the answer"
+    );
+    assert_eq!(
+        found["BD-1"], found["BD-5"],
+        "an extra checkout changed the answer"
+    );
+    assert_eq!(full("BD-6"), ["KA-WST-61", "KA-WST-62"]);
+    assert_eq!(full("BD-8"), ["GATE-DECIDE-01 (M0 arm)"]);
+    assert_eq!(full("BD-14"), ["GATE-SUB-QUAL-01", "KA-WST-61"]);
+    for (id, needle) in [
+        ("BD-3", "no passing record is cited for GATE-SUB-SAFE-01"),
+        ("BD-4", "no passing record is cited for GATE-SUB-QUAL-01"),
+        // The range takes the lettered rows between its ends.
+        (
+            "BD-7",
+            "no passing record is cited for KA-WST-61b, KA-WST-61c",
+        ),
+        ("BD-9", "not a gate or KA row this bead closes on"),
+        ("BD-10", "does not say which arm: M0 arm, M1 arm"),
+        ("BD-11", "not a gate or KA row this bead closes on"),
+        ("BD-12", "no registered gate or known answer"),
+        ("BD-13", "KA 999 is not in registries/ka.toml"),
+        ("BD-15", "no passing record is cited for KA-WST-61"),
+    ] {
+        match &found[id] {
+            Standing::Unsupported { why } => assert!(why.contains(needle), "{id}: {why}"),
+            other => panic!("{id}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_bundle_falls_when_the_runners_latest_rerun_fails() {
+    let p = planted();
+    for bd in ["BD-920", "BD-921"] {
+        bundle(&p.root, bd, &GOOD_BUNDLE, None);
+    }
+    let rerun = |name: &str, at: &str, result: Value| {
+        let (gate, command) = ("GATE-VERIFY-01", "gate:GATE-VERIFY-01");
+        let when = (CHECKOUT, at);
+        record_at(&p.records, name, gate, command, result, RUNNER_SEED, when)
+    };
+    let cites = |bd: &str| format!("evidence/bootstrap/{bd}/");
+    let rows = [
+        (
+            "BD-920",
+            "GATE-VERIFY-01 (verifier arm)",
+            true,
+            cites("BD-920"),
+        ),
+        ("BD-921", "GATE-SUB-QUAL-01", true, cites("BD-921")),
+    ];
+    let stands = |id: &str| judge(&p, &rows)[id].stands();
+    rerun("r1", "2027-01-10T00:00:00Z", json!({"kind": "pass"}));
+    assert!(stands("BD-920"));
+    let failed = json!({"kind": "fail", "detail": "1 failed"});
+    let id = rerun("r2", "2027-01-11T00:00:00Z", failed);
+    match &judge(&p, &rows)["BD-920"] {
+        Standing::Unsupported { why } => {
+            assert!(
+                why.contains(&id) && why.contains("is fail, not a pass"),
+                "{why}"
+            );
+        }
+        other => panic!("a stale bundle still stands: {other:?}"),
+    }
+    assert!(
+        stands("BD-921"),
+        "another bead's rerun took this bundle down"
+    );
+    rerun("r3", "2027-01-12T00:00:00Z", json!({"kind": "pass"}));
+    assert!(stands("BD-920"), "a later pass did not restore it");
+}
+
+#[test]
+fn an_epic_with_no_children_does_not_stand() {
+    let dir = fresh("empty-epic");
+    let issues = dir.0.join("issues.jsonl");
+    let epic = json!({"id": "e-9", "title": "WP-9", "status": "closed", "issue_type": "epic"});
+    std::fs::write(&issues, format!("{epic}\n")).unwrap();
+    let a = audit(&issues, &dir.0, None).unwrap();
+    unsupported(&a, "e-9", "no children");
 }
 
 #[test]
@@ -626,15 +825,9 @@ fn the_binary_refuses_an_unsupported_closure_and_passes_a_clean_tracker() {
     let keep: Vec<&str> = text
         .lines()
         .filter(|l| {
-            [
-                "\"t-900\"",
-                "\"t-905\"",
-                "\"t-910\"",
-                "\"e-2\"",
-                "\"t-913\"",
-            ]
-            .iter()
-            .any(|id| l.contains(id))
+            ["\"t-900\"", "\"t-905\"", "\"e-2\"", "\"t-913\""]
+                .iter()
+                .any(|id| l.contains(id))
         })
         .collect();
     let clean = p.root.join(".beads/clean.jsonl");
@@ -657,7 +850,7 @@ fn the_binary_refuses_an_unsupported_closure_and_passes_a_clean_tracker() {
     let r = env.result.unwrap();
     assert_eq!(
         (r["closed"].clone(), r["standing"].clone()),
-        (json!(4), json!(4))
+        (json!(3), json!(3))
     );
     assert_eq!(r["awaiting_gate_record"], json!(["BD-900"]));
 

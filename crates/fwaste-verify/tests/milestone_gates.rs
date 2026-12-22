@@ -256,6 +256,93 @@ fn write_trust(dir: &Path) -> String {
     p.to_str().unwrap().to_string()
 }
 
+/// A record for a register row at a chosen checkout, signed by the runner.
+fn record_for(
+    records: &Path,
+    name: &str,
+    gate: &str,
+    milestone: &str,
+    command: &str,
+    checkout: &str,
+) {
+    let g = fwaste_core::gates::rows(gate)
+        .find(|g| g.milestone == milestone)
+        .unwrap();
+    let dir = record(records, name, gate, g.class, g.rung, g.milestone, pass());
+    let mut rec: Value = serde_json::from_slice(&std::fs::read(dir.join(RECORD)).unwrap()).unwrap();
+    rec["body"]["checkout"] = json!(checkout);
+    rec["body"]["command"] = json!(command);
+    let key = SigningKey::from_bytes(&SEED);
+    let sig = key.sign(&gates::signing_message(&rec["body"]).unwrap());
+    rec["attestation"]["sig"] = json!(hex(&sig.to_bytes()));
+    std::fs::write(dir.join(RECORD), to_canonical_bytes(&rec).unwrap()).unwrap();
+}
+
+#[test]
+fn a_milestone_closes_on_one_checkout_and_never_on_an_empty_list() {
+    let d = fresh("candidates");
+    let records = d.0.join("records");
+    std::fs::create_dir_all(&records).unwrap();
+    let m3: Vec<&str> = GATES
+        .iter()
+        .filter(|g| g.milestone == "M3" && g.class == "exit")
+        .map(|g| g.id)
+        .collect();
+    assert_eq!(m3.len(), 2, "M3 owes two exit gates");
+    let mut trust = trust_json();
+    trust["commands"] = json!([
+        format!("gate:{}", m3[0]),
+        format!("gate:{}", m3[1]),
+        "ka:KA-WST-61"
+    ]);
+    let trust = Trust::parse(&serde_json::to_vec(&trust).unwrap()).unwrap();
+    let view = |m: &str| gates::gates_view(Some(m), Some((&records, &trust))).unwrap();
+
+    // Plan §55.2: M4 owes no exit gate. It closes on a decision, not on an empty directory.
+    let m4 = view("M4");
+    assert_eq!(
+        (&m4["exit_rows"], &m4["closable"]),
+        (&json!(0), &json!(false))
+    );
+    assert!(m4["needs_decision"].as_str().unwrap().contains("M4"));
+    assert_eq!(view("M3")["needs_decision"], Value::Null);
+    assert_eq!(view("M3")["closable"], false);
+
+    let (one, two) = ("a".repeat(40), "b".repeat(40));
+    let gate = |id: &str| format!("gate:{id}");
+    record_for(&records, "first", m3[0], "M3", &gate(m3[0]), &one);
+    record_for(
+        &records,
+        "second-elsewhere",
+        m3[1],
+        "M3",
+        &gate(m3[1]),
+        &two,
+    );
+    let v = view("M3");
+    assert_eq!(
+        v["exit_rows_with_record"], 2,
+        "both rows have a record somewhere"
+    );
+    assert_eq!(v["closable"], false, "two checkouts were added together");
+    assert_eq!(
+        v["candidates"],
+        json!([
+            {"checkout": one, "exit_rows_with_record": 1, "missing": [m3[1]]},
+            {"checkout": two, "exit_rows_with_record": 1, "missing": [m3[0]]},
+        ])
+    );
+    // One known answer under the gate's name is not a run of the gate.
+    record_for(&records, "ka", m3[1], "M3", "ka:KA-WST-61", &one);
+    let v = view("M3");
+    assert_eq!(v["closable"], false);
+    assert_eq!(v["not_counting"][0]["command"], "ka:KA-WST-61");
+    record_for(&records, "second", m3[1], "M3", &gate(m3[1]), &one);
+    let v = view("M3");
+    assert_eq!(v["closable"], true, "{v}");
+    assert_eq!(v["candidates"][0]["missing"], json!([]));
+}
+
 #[test]
 fn the_gates_view_shows_which_of_a_milestones_exit_gates_have_a_record_that_counts() {
     let d = fresh("view");

@@ -23,7 +23,7 @@ use fwaste_core::refusal::RefCode;
 use fwaste_wire::canonical::{from_canonical_json, from_strict_json, to_canonical_bytes};
 use fwaste_wire::envelope::check_as_of;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub const RECORD_FORMAT: &str = "fwaste.gate_record.v1";
@@ -563,8 +563,10 @@ pub const GATES_VERB: &str = "verify.gates";
 /// `fwaste-verify gates [--milestone <m>] [--records <dir> --trust <file>]`: the gate register, or one milestone's
 /// rows (`M0` includes `Week 1`, which sits inside M0's record), and with records, which rows have a record that
 /// counts. Every record under `<dir>` is checked by [`verify_registered`] at the gate and checkout it names; one that
-/// does not verify is listed with why and never counts. A milestone can close when each of its `exit` rows has a
-/// record that counts (ADR-VER-02, M0's acceptance in §55).
+/// does not verify is listed with why and never counts, and neither does a run of anything but the whole gate. A
+/// milestone can close when one checkout has a record that counts for each of its `exit` rows (ADR-VER-02, M0's
+/// acceptance in §55). `candidates` lists what each checkout still lacks. A milestone with no `exit` row (M4) closes
+/// on a decision §55.2 describes, which no record here can show, so it is never `closable`.
 pub fn gates_view(
     milestone: Option<&str>,
     records: Option<(&Path, &Trust)>,
@@ -582,9 +584,10 @@ pub fn gates_view(
         Some("M0") => m == "M0" || m == "Week 1",
         Some(want) => m == want,
     };
-    // Every record under the directory, checked against the register; by (gate, class, rung, milestone).
-    let mut counting: std::collections::BTreeMap<(String, String, String, String), Vec<String>> =
-        std::collections::BTreeMap::new();
+    // Every record under the directory, checked against the register; by (gate, class, rung, milestone), each with
+    // its checkout.
+    let mut counting: BTreeMap<(String, String, String, String), Vec<(String, String)>> =
+        BTreeMap::new();
     let mut not_counting = Vec::new();
     let mut rejected = Vec::new();
     if let Some((dir, trust)) = records {
@@ -608,19 +611,22 @@ pub fn gates_view(
                 .unwrap_or(Value::Null);
             let field = |k: &str| body[k].as_str().unwrap_or("").to_string();
             match verify_registered(&d, &field("gate"), &field("checkout"), trust) {
-                Ok(r) if r.counts => counting
-                    .entry((
-                        field("gate"),
-                        field("class"),
-                        field("rung"),
-                        field("milestone"),
-                    ))
-                    .or_default()
-                    .push(r.record),
+                Ok(r) if r.counts && field("command") == format!("gate:{}", field("gate")) => {
+                    counting
+                        .entry((
+                            field("gate"),
+                            field("class"),
+                            field("rung"),
+                            field("milestone"),
+                        ))
+                        .or_default()
+                        .push((field("checkout"), r.record))
+                }
                 Ok(r) => not_counting.push(json!({
                     "dir": name,
                     "record": r.record,
                     "gate": field("gate"),
+                    "command": field("command"),
                     "result": body["result"]["kind"],
                 })),
                 Err(VerifyError::Refused(r)) => {
@@ -630,16 +636,19 @@ pub fn gates_view(
             }
         }
     }
+    let counted = |g: &fwaste_core::gates::GateDef| {
+        let key = (
+            g.id.to_string(),
+            g.class.to_string(),
+            g.rung.to_string(),
+            g.milestone.to_string(),
+        );
+        counting.get(&key).map_or(&[][..], Vec::as_slice)
+    };
     let rows: Vec<Value> = GATES
         .iter()
         .filter(|g| in_view(g.milestone))
         .map(|g| {
-            let key = (
-                g.id.to_string(),
-                g.class.to_string(),
-                g.rung.to_string(),
-                g.milestone.to_string(),
-            );
             json!({
                 "gate": g.id,
                 "arm": g.arm,
@@ -649,7 +658,7 @@ pub fn gates_view(
                 "milestone": g.milestone,
                 "pass": g.pass,
                 "fail": g.fail,
-                "records": counting.get(&key).cloned().unwrap_or_default(),
+                "records": counted(g).iter().map(|(_, id)| id).collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -658,6 +667,24 @@ pub fn gates_view(
         .iter()
         .filter(|r| r["records"].as_array().is_some_and(|a| !a.is_empty()))
         .count();
+    // Results from different checkouts are never added together.
+    let owed: Vec<_> = GATES
+        .iter()
+        .filter(|g| milestone.is_some() && in_view(g.milestone) && g.class == "exit")
+        .collect();
+    let checkouts: BTreeSet<&str> = owed
+        .iter()
+        .flat_map(|g| counted(g))
+        .map(|(checkout, _)| checkout.as_str())
+        .collect();
+    let candidates: Vec<(&str, Vec<&str>)> = checkouts
+        .into_iter()
+        .map(|c| {
+            let lacks =
+                |g: &&&fwaste_core::gates::GateDef| !counted(g).iter().any(|(at, _)| at == c);
+            (c, owed.iter().filter(lacks).map(|g| g.id).collect())
+        })
+        .collect();
     Ok(json!({
         "kind": "report",
         "report": "gates",
@@ -666,7 +693,14 @@ pub fn gates_view(
         "exit_rows": exit_rows.len(),
         "exit_rows_with_record": exit_passed,
         "records_checked": records.is_some(),
-        "closable": milestone.is_some() && records.is_some() && exit_passed == exit_rows.len(),
+        "closable": candidates.iter().any(|(_, missing)| missing.is_empty()),
+        "candidates": candidates.iter().map(|(checkout, missing)| json!({
+            "checkout": checkout,
+            "exit_rows_with_record": owed.len() - missing.len(),
+            "missing": missing,
+        })).collect::<Vec<_>>(),
+        "needs_decision": milestone.filter(|_| owed.is_empty())
+            .map(|m| format!("no exit gate is registered for {m}. Plan §55.2 states the decision it closes on")),
         "not_counting": not_counting,
         "rejected": rejected,
         "gates": rows,
