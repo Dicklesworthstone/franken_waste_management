@@ -8,7 +8,9 @@ import atlas_studies
 import capacity_data
 import capacity_review
 import intake
+import intake_fleets
 import intake_flow
+import intake_shifts
 from us_assets import canonical, require
 
 NAMES = frozenset(capacity_data.NAMES)
@@ -21,7 +23,11 @@ IMPLEMENTATION = (
     "capacity_review",
     "contradictions",
     "intake",
+    "intake_book",
+    "intake_fleets",
     "intake_flow",
+    "intake_shifts",
+    "intake_timing",
     "texas",
     "texas_review",
     "texas_source",
@@ -34,7 +40,13 @@ def model_pin():
         name: sha256(Path(__file__).with_name(name + ".py").read_bytes()).hexdigest() for name in IMPLEMENTATION
     }
     return capacity_data.pin(
-        {"implementation": hashes, "rules": intake_flow.rules(), "defaults": intake_flow.DEFAULT}
+        {
+            "implementation": hashes,
+            "rules": intake_flow.rules(),
+            "defaults": intake_flow.DEFAULT,
+            "shift_rules": intake_shifts.rules(),
+            "fleet_variants": intake_fleets.VARIANTS,
+        }
     )
 
 
@@ -96,6 +108,8 @@ def render(data, parents):
             model=model,
             defaults=intake_flow.DEFAULT,
             rules=intake_flow.rules(),
+            shift_rules=intake_shifts.rules(),
+            fleet_variants=intake_fleets.VARIANTS,
             capacity_ids=sorted(state["sites"]),
             capacity_pin=views["capacity"]["pin"],
         ),

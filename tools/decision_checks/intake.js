@@ -6,7 +6,7 @@ FieldReview.start("intake",(db,save)=>{
   const {names}=IntakeHistory;
   const {dimensions,choices}=IntakeSurvey;
   const {validate,compare}=IntakeModel;
-  const tabs=["local","survey","history"];
+  const tabs=["local","trucks","survey","history"];
   const home=["1000046","1003918"];
   const name=k=>display(k,db.sites);
   const active=k=>Object.hasOwn(db.neighbors,k);
@@ -48,14 +48,25 @@ FieldReview.start("intake",(db,save)=>{
   function filings(k,year=2023,pct=db.defaults.surge,start="all",scroll=true){
     tab("history");history.show(k,year,pct,start);if(scroll)jump("history");
   }
-  function address(){
-    save(["local",encode(z.settings),z.origins.join(","),excluded.join(","),chosen].join("~"));
+  const base=()=>[encode(z.settings),z.origins.join(","),excluded.join(","),chosen];
+  const board=IntakeBoard.create(db,extra=>save(["trucks",...base(),extra].join("~")),jump,
+    ()=>{local(z.origins,z.settings,excluded,chosen);jump("local")},
+    (ids,key)=>{local(ids,db.defaults,[],ids[0],false);trucks(null,key,true)});
+  function trucks(params=null,key="",scroll=false){
+    if(inactive){noCase(inactive);return}
+    if(!z)local(home,db.defaults,[],home[0],false);
+    tab("trucks");
+    board.show(z,params,key);
+    if(scroll)jump("trucks");
   }
-  function inspect(k,scroll=true){
+  function address(){
+    save(["local",...base()].join("~"));
+  }
+  function inspect(k,scroll=true,persist=true){
     guard(z.origins.includes(k) || Object.hasOwn(z.receivers,k),"Site is outside this comparison");
     chosen=k;
     IntakeEvidence.detail(db,z,k,filings);
-    address();
+    if(persist)address();
     if(scroll)jump("evidence");
   }
   function toggle(k){
@@ -63,7 +74,7 @@ FieldReview.start("intake",(db,save)=>{
     local(z.origins,z.settings,next,k);
     el("toggle-"+k).focus({preventScroll:true});
   }
-  function update(){
+  function update(persist){
     const {origins,settings:cfg}=z;
     const test=z.tests[cfg.mode],amount=test.cuts_kg.demand;
     const pair=origins.length===2;
@@ -99,9 +110,9 @@ FieldReview.start("intake",(db,save)=>{
       jump("stage");
     });
     IntakeEvidence.audit(db,z,inspect,step=>{scene.seek(step);jump("stage")});
-    inspect(chosen,false);
+    inspect(chosen,false,persist);
   }
-  function local(ids,cfg=db.defaults,removed=[],focus=""){
+  function local(ids,cfg=db.defaults,removed=[],focus="",persist=true){
     const next=compare(db,ids,cfg,removed);
     z=next;
     inactive="";
@@ -110,7 +121,7 @@ FieldReview.start("intake",(db,save)=>{
     tab("local");
     el("inactive").hidden=true;
     el("scenario").hidden=false;
-    update();
+    update(persist);
   }
   function noCase(k){
     inactive=k;z=null;chosen="";cells=[];
@@ -150,6 +161,8 @@ FieldReview.start("intake",(db,save)=>{
   el("revision").onclick=()=>filings("1001568");
   el("localTab").onclick=()=>inactive?noCase(inactive):z?local(z.origins,z.settings,excluded,chosen):local(home);
   el("historyTab").onclick=()=>filings(...past,false);
+  el("trucksTab").onclick=()=>trucks();
+  el("toTrucks").onclick=()=>trucks(null,"",true);
   el("surveyTab").onclick=()=>{
     tab("survey");
     if(surveyCase)survey.show(...surveyCase,false);
@@ -163,7 +176,7 @@ FieldReview.start("intake",(db,save)=>{
       return;
     }
     const parts=key.split("~");
-    guard(parts.length===5,"Invalid saved comparison");
+    guard(parts.length===(parts[0]==="trucks"?11:5),"Invalid saved comparison");
     const [view,first,second,third,last]=parts;
     if(view==="history"){
       guard(Object.hasOwn(db.sites,first) && /^(201[0-9]|202[0-3])$/.test(second) &&
@@ -179,12 +192,16 @@ FieldReview.start("intake",(db,save)=>{
       tab("survey");survey.show(cfg,second,third,last,true,true);
       return;
     }
-    guard(view==="local" && last,"Invalid interruption");
-    local(second.split(","),cfg,third?third.split(","):[],last);
+    guard(["local","trucks"].includes(view) && last,"Invalid interruption");
+    local(second.split(","),cfg,third?third.split(","):[],last,view==="local");
+    if(view==="trucks")trucks(parts.slice(5));
   }
   proof(db,{...db.pins,capacity:db.capacity_pin,reported:db.summary,road_access_claim:false,observed_transfers:false,spare_capacity_claim:false});
   window.IntakeStudy={selected:()=>structuredClone(z),grid:()=>structuredClone(cells),
     sweep:cfg=>IntakeModel.sweep(db,cfg),calculate:(ids,cfg,removed)=>compare(db,ids,cfg,removed),
+    book:()=>document.body.dataset.tab==="trucks"?board.selected():null,fleets:board.national,
+    timing:board.timing,
+    schedule:(ids,cfg,removed,p,d,k,l,h,r)=>ShiftModel.schedule(db,compare(db,ids,cfg,removed),p,d,k,l,h,r),
     prefix:n=>IntakeScene.prefix(z,n)};
   return visit;
 });

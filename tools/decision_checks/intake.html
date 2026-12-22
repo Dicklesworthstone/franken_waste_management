@@ -105,9 +105,10 @@ body[data-tab=history] #historyNote{color:#6a3007}
 <div class="banner">
 <div class="eyebrow">02 &nbsp; / &nbsp; U.S. municipal landfills &nbsp; · &nbsp; 2010–23</div>
 <h1>What if two gates close together?</h1>
-<p>Test a loss of intake against nearby alternatives. Two sites may each appear to fit because they count the same space twice. Trace each assignment, take a receiver out and check what later filings say about those assumptions.</p>
+<p>Two sites may each appear to fit because they count the same space twice. Trace the assignments, take a receiver out or give the trucks a time limit. Then check what later filings say about those assumptions.</p>
 <div class="actions" id="tabs" aria-label="Study sections">
 <button id="localTab" aria-controls="local">Interruption</button>
+<button id="trucksTab" aria-controls="trucks">Truck shifts</button>
 <button id="surveyTab" aria-controls="survey">Across the U.S.</button>
 <button id="historyTab" aria-controls="history">Earlier filings</button>
 </div></div>
@@ -154,7 +155,8 @@ body[data-tab=history] #historyNote{color:#6a3007}
 <button id="forward" aria-label="Next assignment">→</button><button id="end">Final</button></div>
 <div id="commentary" aria-live="polite"></div>
 </div>
-<p class="note" id="notes"></p>
+<div class="titleline"><p class="note" id="notes"></p>
+<button id="toTrucks">Can the trucks finish? →</button></div>
 </article></div>
 <div class="notice">A geographic screen using annual averages. No receiver has agreed to take a load. Check access, hours, waste class, permit, available space, equipment, contracts and price before drawing an operational conclusion.</div>
 <div id="sourceNames" class="actions"></div>
@@ -189,6 +191,149 @@ body[data-tab=history] #historyNote{color:#6a3007}
 <p>The sum of kilograms times whole metres is minimized only for that split. A 30-day scenario is one aggregate period. Steps are solver decisions, independent of clock time and truck loads. Roads, transfer stations, return mileage and costs are outside the calculation.</p></details>
 </section>
 </div></section>
+<section id="trucks" class="stack" aria-label="Simulated daily trips" tabindex="-1" hidden>
+<div class="titleline">
+<div class="actions">
+<button id="changePlan">← Change interruption</button>
+<button id="colorado">Colorado · Who loses service?</button>
+<button id="texasPair">Texas · Fewer kg with fixed slots</button>
+</div>
+<button id="toFleet" class="primary">Across 1,746 cases ↓</button>
+</div>
+<div class="layout">
+<aside class="box" id="truckControls" tabindex="-1">
+<div class="full titleline"><h3>Assume a fleet</h3><button id="shiftReset">Reset</button></div>
+<label>Trucks per origin<select id="t-trucks"></select></label>
+<label>Payload per trip<select id="t-payload_t"></select></label>
+<label>Loaders per origin<select id="t-loaders"></select></label>
+<label>Bays per gate<select id="t-bays"></select></label>
+<label>Load time<select id="t-load_min"></select></label>
+<label>Unload time<select id="t-unload_min"></select></label>
+<label>One-way speed<select id="t-speed"></select></label>
+<label>Distance multiplier<select id="t-detour"></select></label>
+<label>Shift length<select id="t-hours"></select></label>
+<label>First day<select id="t-weekday"></select></label>
+<label class="wide">Receiving days<select id="t-week"></select></label>
+<label class="wide">Choose loads by<select id="t-strategy"></select></label>
+<label class="full">Keep appointments for<select id="t-hold"></select></label>
+<p class="note full" id="holdMeaning"></p>
+<label class="full">Close one gate for a day<select id="t-closed"></select></label>
+<label class="full">Closure date<select id="t-lost"></select></label>
+<label class="full">When the gate shuts<select id="t-response">
+<option value="rebook">Rebook around it</option>
+<option value="cancel">Cancel affected trips only</option></select></label>
+<button class="full" id="tryClosure">Close the busiest gate</button>
+<p class="full note" id="controlFeedback" role="status"></p>
+</aside>
+<article class="stack" id="shiftOverview" tabindex="-1">
+<div class="dark stack" id="truckHero">
+<div class="eyebrow" id="shiftAssumptions"></div><h2 id="shiftTitle"></h2>
+<div aria-live="polite"><div class="display" id="moved"></div><p id="truckHeadline"></p></div>
+<div id="shiftParts"></div>
+<div class="legend"><span><i style="--c:#61d2ba"></i>Delivered</span><span><i style="--c:#ffce73"></i>Waiting</span>
+<span><i class="hatch"></i>Never assigned</span></div>
+<div class="inset stack">
+<div class="titleline"><h3>Waiting at close of day</h3><span class="note" id="peak"></span></div>
+<figure><div id="inventory"></div><figcaption>Gold shows assigned material still waiting. Shaded days are off. Select a day or use the slider to inspect trips.</figcaption></figure>
+<div class="truckRange">
+<button id="yesterday" aria-label="Previous day">←</button>
+<label><span id="dayLabel"></span><input type="range" min="1" id="t-day" step="1"></label>
+<button id="tomorrow" aria-label="Next day">→</button><button id="toTrips">Inspect trips ↓</button>
+</div>
+<div id="dayBalance" aria-live="polite"></div>
+</div>
+<div class="actions" id="shiftLinks"><button id="seeSettings">Fleet settings</button>
+<button id="seeHolding">Holding space ↓</button><button id="seeTiming">Test every closure date ↓</button></div>
+<p class="note" id="fixedPlan"></p>
+</div>
+<section class="box stack" id="compareFleet">
+<h2>What changes with more trucks?</h2>
+<p class="note">Keep these assignments. Compare three fleets with the standard Monday start, six days a week, two loaders and two bays, with every receiving gate open on workdays. Choose a row to restore all standard settings for that fleet.</p>
+<div id="scenarioTable"></div>
+<div id="fleetFinding" class="callout"></div>
+</section>
+</article></div>
+<p class="notice">A hypothetical schedule. Trucks are dedicated to their origin. Each gate shares its bays between both fleets. Actual access, roads, shifts, storage, equipment, safety limits and agreements are unknown. No dispatch is authorized.</p>
+<section class="box stack" id="appointment" tabindex="-1">
+<div class="titleline"><div><div class="eyebrow" id="appointmentDate"></div><h2>Follow a truck through its shift</h2></div>
+<div class="actions"><button id="dayBack">← Day</button><button id="dayNext">Day →</button>
+<button id="backOverview">↑ Calendar</button></div></div>
+<div class="pair"><label>Show vehicles or receiving bays<select id="resource"></select></label>
+<label>Inspect a trip<select id="trip"></select></label></div>
+<div class="dark stack">
+<div class="titleline"><div id="runKey" class="legend"></div><div class="actions"><span class="note">Hours since opening</span>
+<button id="zoomTrips" aria-pressed="false">Widen timeline</button></div></div>
+<div id="ganttWindow" role="region" aria-label="Appointment timeline" tabindex="0"><div id="gantt"></div></div>
+<div id="journey" class="inset stack" aria-live="polite"></div>
+</div>
+<div id="loadTally"></div>
+<div id="cancellations" hidden></div>
+<details id="bookingLedger"><summary>Every booking on this day</summary><div id="tripList"></div></details>
+</section>
+<section class="box stack" id="yard" tabindex="-1">
+<div class="titleline"><h2>How much room would the waiting material need?</h2><button id="yardBack">↑ Calendar</button></div>
+<p>Assume each day's material arrives before the first truck loads. These are piles in kilograms. The calculation allows unlimited holding and records pressure. It supplies no site capacity, usable volume or permission to store waste.</p>
+<div id="yardSummary"></div>
+<div id="yardLimits"></div>
+<p class="note">The limits use one, three or seven average days of displaced material at each origin, rounded down. Only assigned material counts toward the tests. The last column of the daily record shows what changes if everything without a destination also stays at that origin.</p>
+<details id="yardLog"><summary>Daily inventory and oldest waiting load</summary><div id="yardDays"></div></details>
+</section>
+<section class="box stack" id="timing" tabindex="-1">
+<div class="titleline"><h2>If a gate shuts, which trips should change?</h2><button id="timingBack">↑ Calendar</button></div>
+<p>Test every operating day at one gate. Cancel just the affected trips and keep the rest, or start over with the closure known. Repeat with three booking rules. The comparison keeps the current assignment and equipment. Each rule starts with a fresh fleet, without protected slots or other closures.</p>
+<div class="pair"><label>Receiving gate<select id="timingGate"></select></label>
+<div class="actions" id="timingButtons"><button class="primary" id="timingRun">Compare dates</button><button id="timingStop" hidden>Stop comparison</button></div></div>
+<p class="note" id="timingStatus" role="status"></p>
+<div id="timingOut" class="stack" hidden>
+<div id="timingRules"></div>
+<div class="pair"><label>Inspect a booking rule<select id="timingRule"></select></label>
+<label>Close on<select id="timingDay"></select></label></div>
+<div class="dark stack">
+<h3>Change in delivered kg compared with the open gate</h3>
+<div class="legend"><span><i style="--c:#ffce73"></i>Cancel only</span><span><i style="--c:#69dfc4"></i>Rebook</span></div>
+<div id="timingPlot"></div>
+<p class="note">Each position is one possible closure date. Select a date or use the list. A point above zero means the new booking order found a better schedule. Those trips would have been feasible with the gate open too.</p>
+</div>
+<div class="actions"><button id="timingWorst">Largest rebooking loss</button>
+<button id="timingBest">Best rebooking total</button><button id="timingKeep">Largest gain from keeping slots</button></div>
+<div id="timingNote" class="callout" aria-live="polite"></div>
+<div id="timingChoices"></div>
+<details><summary>Compare every date</summary><div id="timingRows"></div></details>
+</div>
+</section>
+<section class="box stack">
+<div class="titleline"><h2>Could another order work?</h2><button id="openSettings">↑ Adjust resources</button></div>
+<div id="truckBounds"></div><div id="boundStory"></div>
+<div class="split"><div class="stack" id="sourceLimits"></div><div class="stack" id="gateLimits"></div></div>
+<details><summary>Why even the best case has a ceiling</summary>
+<p>Give each route as many full loads as it needs, rounding up. At each origin, pool all truck minutes, skip waiting and spend them on the fastest trips first. Also check how many loads could start in the working time. Only actual assigned kilograms can count.</p>
+<p>At each gate, grant every bay the longest feasible window, from first possible arrival through last possible return. For every night, credit everything released so far and all remaining slots, even for partial loads. Use the lowest total. Check each route separately as well, in case fewer slots fit its drive. A day-zero cutoff uses the full period. The last day uses only the assignment.</p>
+<p>Sum the gate ceilings. Separately, take the smaller of fleet and route ceilings for each origin and add them. The smaller sum bounds delivery. A shortfall above this minimum may have other causes. Adding the minimum equipment shown cannot guarantee service.</p>
+<div id="cutoffs"></div>
+</details>
+<details><summary>How loads enter the schedule</summary>
+<p>Each route releases the same share daily, including off days. Multiply its assignment by the day number, divide by days and round down. Subtract what has already moved. Assume unlimited waiting space. A truck can take a partial load, travels to one destination and returns empty before the next load.</p>
+<p>Distances come from the reported points, scaled and rounded up to metres. Drive time rounds up to a whole minute each way. Bay slots start on multiples of the unload time. The first truck and loader ready reserve a slot before departure. Equal starts favor A on odd days, B on even days. Trips must return by closing.</p>
+<p>Oldest work uses the earliest release day. Longest drive starts with the farthest scaled point. Break ties by earliest return, largest load and then receiver ID. Extra vehicles may use spare time around protected bookings only when no later booking needs the material. The current fleet recalculates from day one after a change.</p>
+</details>
+</section>
+<section class="box stack" id="fleetStudy" tabindex="-1">
+<div class="eyebrow">Fixed comparison · 2023 reporters</div>
+<div class="titleline"><h2>Does a bigger fleet help both origins?</h2>
+<button id="runFleet" class="primary">Run 5,238 schedules</button></div>
+<p>Check every single site and each pair within 50 km. Use the standard 30 days, full loss, 50 km, +25% pace and one year reserved. Divide shared supply in proportion to demand where possible. Local changes and exclusions stay out of this test.</p>
+<p class="note" id="fleetProgress" role="status"></p>
+<div id="fleetResults" class="stack" hidden>
+<div id="fleetTotals" class="stack"></div>
+<div class="trio"><label>Group<select id="fleetGroup"></select></label><label>Filter<select id="fleetFilter"></select></label>
+<label>Find site, ID or state<input type="search" id="fleetFind" autocomplete="off"></label></div>
+<div class="titleline"><h3 id="fleetCount" aria-live="polite"></h3><div class="actions">
+<button id="fleetBack">← Previous</button><button id="fleetNext">Next →</button></div></div>
+<div id="fleetRows"></div>
+<p class="note">Choose any fleet total to inspect that schedule above. Each row is a separate hypothetical interruption. The same reporter can appear in several pairs. These cases supply no event probabilities.</p>
+</div>
+</section>
+</section>
 <section id="survey" class="stack" aria-label="National comparison" tabindex="-1" hidden>
 <div class="titleline"><h2>The same test across 916 reporters</h2><button id="resetSurvey">Reset assumptions</button></div>
 <div class="box stack"><div class="quartet" id="surveyControls"></div>

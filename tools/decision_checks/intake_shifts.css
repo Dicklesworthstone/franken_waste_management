@@ -1,0 +1,105 @@
+/* Shared slots and the daily backlog use minutes and kg throughout. */
+#truckControls{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 10px}
+#truckControls .full{grid-column:1/-1}
+#truckControls select{font-size:14px;text-overflow:ellipsis;padding-inline:6px}
+#truckControls label{line-height:1.25}
+#truckControls button{padding:8px 10px}
+#truckControls .titleline{margin-bottom:2px}
+#holdMeaning,#controlFeedback{line-height:1.45}
+#controlFeedback:empty{display:none}
+#truckHero .hatch{background:repeating-linear-gradient(115deg,#a4643c 0 3px,#ffcb84 3px 6px)}
+#truckHero .display{font-size:clamp(28px,3vw,46px)}
+#truckHeadline{margin-top:7px}
+#shiftParts{padding-top:5px}
+#shiftParts .bar+.bar{margin-top:8px}
+#shiftParts .meter{height:13px}
+#shiftParts .bar span{overflow-wrap:anywhere}
+#shiftAssumptions{font-size:12px}
+#inventory{cursor:crosshair;min-height:102px}
+#inventory svg{touch-action:pan-y}
+#truckHero figcaption{margin-top:3px}
+.truckRange{display:grid;grid-template-columns:44px minmax(0,1fr) 44px max-content;align-items:end;gap:12px}
+.truckRange input{accent-color:#ffd079}
+.truckRange label{color:#ffdb94}
+#dayBalance{font-size:14px}
+#scenarioTable td,#loadTally td,#tripList td,#cutoffs td,#fleetRows td{white-space:nowrap}
+#scenarioTable button[aria-pressed=true]{background:#165e53;color:#fffcf0}
+#scenarioTable table{width:100%}
+#scenarioTable td:first-child button{width:100%}
+#compareFleet .callout:empty{display:none}
+#trucks .tableframe button{min-height:44px}
+#trucks .tableframe{max-height:440px}
+#trucks #fleetRows .tableframe{max-height:720px}
+#fleetRows td:first-child{min-width:190px;white-space:normal}
+#fleetRows td:first-child small{display:block}
+#fleetRows td button{width:100%;display:grid}
+#fleetRows td button small{font-size:12px;color:var(--muted)}
+#fleetResults div.trio{align-items:end}
+#fleetProgress:empty{display:none}
+#fleetProgress progress{height:16px;width:min(320px,98%);display:block;margin-top:8px;accent-color:var(--accent)}
+#truckBounds .stats strong,#fleetTotals .stats strong{font-size:clamp(22px,1.85vw,29px)}
+#trucks .pair select{white-space:nowrap;text-overflow:ellipsis}
+#ganttWindow{overflow:auto;max-height:525px;overscroll-behavior:contain}
+#gantt{min-width:0}
+#gantt[data-wide]{min-width:1220px}
+#zoomTrips{padding:6px 9px;font-size:13px}
+#yard .tableframe td:not(:first-child),#timing .tableframe td:not(:first-child){white-space:nowrap}
+#yardSummary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,352px),1fr));gap:12px}
+#yardSummary .datum{gap:3px 10px}
+#timingButtons{align-self:end}
+#timingPlot{cursor:crosshair}
+#timingPlot svg{touch-action:pan-y}
+#timingStatus:empty{display:none}
+#timingChoices td button{width:100%}
+#trucks #timing .pair{align-items:end}
+#gantt svg{font-weight:500}
+#gantt [role=button]{outline:0}
+#gantt [role=button] .edge{fill:transparent;stroke:#194444;stroke-width:1}
+#gantt [role=button]:hover .edge,#gantt [role=button]:focus .edge{stroke:#fffbe8;stroke-width:2}
+#gantt [role=button][aria-pressed=true] .edge{stroke:#fff;stroke-width:2.5}
+#gantt [role=button]:focus-visible .edge{stroke:var(--sun);stroke-dasharray:4 2}
+#journey .actions{gap:8px}
+#journey .actions button{padding:6px 10px}
+#journey .tripClock{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+#journey .tripClock>div{border-top:3px solid var(--phase);padding-top:7px}
+#journey .tripClock span{display:block;font:600 16px ui-monospace,monospace;color:#fff}
+#journey .tripClock small{font-size:12px}
+#truckHero .titleline,#trucks .titleline{gap:8px 14px}
+#gateLimits td:not(:first-child),#sourceLimits td:not(:first-child){white-space:nowrap}
+#truckControls,#fleetStudy,#shiftOverview{scroll-margin-top:12px}
+@media(min-width:1061px){
+ #trucks .layout{grid-template-columns:minmax(313px,25%) minmax(0,1fr)}
+ #truckControls{position:sticky;top:7px;max-height:calc(100vh - 15px);overflow:auto}
+}
+@media(min-width:701px) and (max-width:1060px){
+ #truckControls{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #truckControls label.full{grid-column:span 2}
+}
+@media(max-width:1060px){
+ #truckControls select{font-size:16px}
+ #trucks .layout{display:contents}
+ #trucks{display:flex;flex-direction:column;gap:16px}
+ #trucks>*{margin-top:0}
+ #trucks>.titleline{order:-2}
+ #shiftOverview{order:-1}
+ #shiftOverview>*+*{margin-top:15px}
+}
+@media(max-width:700px){
+ #trucks .trio,#trucks .pair,#trucks .split{grid-template-columns:minmax(0,1fr)}
+ #journey .tripClock{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #trucks .dark .inset{padding:11px}
+ #appointment .dark{padding:14px}
+ #trucks .titleline .actions{width:100%}
+ #trucks .titleline>.actions button{flex:1 1 120px}
+ #trucks>.titleline>button{width:100%}
+ .truckRange{gap:7px;grid-template-columns:44px minmax(0,1fr) 44px}
+ #toTrips{grid-column:1/-1}
+ #trucks .bar .between{gap:3px}
+ #shiftLinks button{flex-grow:1}
+}
+@media(max-width:408px){
+ #journey .tripClock{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #truckControls{grid-template-columns:minmax(0,1fr)}
+ #trucks .legend{font-size:11.5px;gap:8px}
+ #trucks .titleline>.actions button{flex-basis:104px}
+}

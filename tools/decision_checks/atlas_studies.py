@@ -46,7 +46,11 @@ def template(name):
         scripts[1:1] = ["capacity_view.js"] + (
             ["capacity_grid.js", "capacity_records.js"] if name == "capacity" else
             ["intake_model.js", "intake_scene.js", "intake_history.js", "intake_survey.js",
-             "intake_evidence.js"])
+             "intake_evidence.js", "intake_shift_model.js", "intake_fleet_model.js",
+             "intake_calendar.js", "intake_fleet_view.js", "intake_shift_limits.js",
+             "intake_timing.js", "intake_timing_view.js", "intake_board.js"])
+    if name == "intake":
+        styles.append("intake_shifts.css")
     for tag, files in [(b"__CSS__", styles), (b"__JS__", scripts)]:
         require(page.count(tag) == 1, "invalid study template")
         page = page.replace(tag, b"\n".join(Path(__file__).with_name(k).read_bytes() for k in files))
