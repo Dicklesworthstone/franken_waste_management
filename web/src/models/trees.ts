@@ -1143,7 +1143,15 @@ export interface Placement {
   height?: number;
   crown?: number;
   yaw?: number;
+  /** How light and how warm it is against its kind's own color, channel by channel. Chosen for it when left out. */
+  color?: [number, number, number];
 }
+/** How wide a tree is against its species' own, for its height and its crown's radius. */
+export const girth = (species: Species, height: number, crown: number) => {
+  const s = SPECIES[species];
+  const k = height / s.height;
+  return Math.min(1.35 * k, Math.max(0.65 * k, crown / s.crown));
+};
 export interface Forest {
   group: THREE.Group;
   readonly count: number;
@@ -1227,12 +1235,15 @@ export function makeForest(placements: Placement[], o: ForestOptions = {}): Fore
     const s = SPECIES[p.species];
     const k = (p.height ?? s.height) / s.height;
     // Girth varies a little more than height does.
-    const wide = Math.min(1.35 * k, Math.max(0.65 * k, p.crown ? p.crown / s.crown : k)) * lerp(0.92, 1.1, r());
+    const own = k * lerp(0.92, 1.1, r());
+    const wide = p.crown ? girth(p.species, k * s.height, p.crown) : own;
     const matrix = new THREE.Matrix4().compose(v3(p.x, p.y ?? 0, p.z), new THREE.Quaternion().setFromAxisAngle(UP, p.yaw ?? r() * TAU), v3(wide, k, wide));
-    // Trees differ in depth of green first and in warmth second.
-    const deep = lerp(0.84, 1.12, r());
+    // Trees differ in depth of green first and in warmth second. Neighbours' brightness varies by 0.17 (standard deviation
+    // of the natural logarithm), which is what the woods seen from the air keep of the photographs: see `KEPT` in ground.ts.
+    const roll = Math.min(0.98, Math.max(0.02, r()));
+    const deep = Math.exp(0.17 * 0.551 * Math.log(roll / (1 - roll)));
     const warm = (r() - 0.5) * 0.16;
-    const tint = new THREE.Color().setRGB(deep * (1 + warm), deep, deep * (1 - warm));
+    const tint = new THREE.Color().setRGB(...(p.color ?? [deep * (1 + warm), deep, deep * (1 - warm)]));
     return { p, matrix, tint, variant: Math.floor(r() * variants), height: p.height ?? s.height, wide, lod: o.lod ?? ("far" as Lod), at: v3(p.x, (p.y ?? 0) + (s.height * k) / 2, p.z), sway: [0, 0] as [number, number], slot: 0, set: undefined as Batch | undefined };
   });
   interface Batch {

@@ -113,6 +113,29 @@ test("a taller tree of the same girth sways more slowly", () => {
   }
 });
 
+test("a tree that was drawn from afar keeps its color, its turn and its width up close", () => {
+  const s = SPECIES.sugarmaple;
+  const forest = makeForest([{ species: "sugarmaple", x: 3, z: 4, height: s.height * 0.9, crown: s.crown * 0.8, yaw: 1.2, color: [0.7, 0.9, 0.5] }], { variants: 1, seed: 4, lod: "far" });
+  const drawn = forest.group.children.filter((m): m is THREE.InstancedMesh => m instanceof THREE.InstancedMesh && m.count > 0);
+  expect(drawn.length).toBeGreaterThan(0);
+  const [m, at, q, size] = [new THREE.Matrix4(), new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
+  for (const mesh of drawn) {
+    mesh.getMatrixAt(0, m);
+    m.decompose(at, q, size);
+    expect(size.x).toBeCloseTo(0.8, 5);
+    expect(size.y).toBeCloseTo(0.9, 5);
+    expect(2 * Math.acos(q.w)).toBeCloseTo(1.2, 5);
+  }
+  // The leaves take the color, and the bark keeps its own.
+  const c = new THREE.Color();
+  const colors = drawn.map((mesh) => {
+    mesh.getColorAt(0, c);
+    return [c.r, c.g, c.b].map((v) => Math.round(v * 1000) / 1000);
+  });
+  expect(colors).toEqual([[1, 1, 1], [0.7, 0.9, 0.5]]);
+  forest.dispose();
+});
+
 test("tinted turf takes the color of the ground under it, and stays off bare ground", () => {
   const field = new THREE.Color(0.09, 0.15, 0.05);
   const { mesh } = makeTurf([-20, -20, 20, 20], { density: 4, blades: 7, wide: 3.4, height: 0.4, ground: (x) => x / 10, tint: (x) => (x > 0 ? field : undefined) });
