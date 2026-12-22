@@ -346,20 +346,49 @@ fn show(index: &Index, id: &str, call: &Call, band: Option<u16>) -> Option<Value
     Some(card)
 }
 
+/// A refusal of a pinned input, with what to do about it.
+fn refused(verb: &str, as_of: &str, code: RefCode, why: &str) -> Envelope {
+    let mut env = Refusal::new(code, why)
+        .with_arg("<src>", "epa.ghgrp_hh_tt")
+        .with_arg("<u>", "internal_t1_lane")
+        .envelope(verb, as_of);
+    env.next_actions.push(NextAction::human(why));
+    env
+}
+
+/// The federal index a call names, checked against the operator's pin, with the file and the pin.
+pub(crate) fn opened<'a>(
+    call: &'a Call,
+    as_of: &str,
+) -> Result<(Index, &'a str, &'a str), Box<Envelope>> {
+    let verb = call.verb.id;
+    let (Some(path), Some(pin)) = (call.flag("--index"), call.flag("--pin")) else {
+        let why = "Supply --index FILE and the operator's --pin sha256:…";
+        return Err(Box::new(usage(verb, as_of, why.into(), Vec::new())));
+    };
+    let found = load(path, pin).map(|index| (index, path, pin));
+    found.map_err(|code| {
+        Box::new(match code {
+            RefCode::Ref250 => refused(
+                verb,
+                as_of,
+                code,
+                "Use the approved internal T1 publication for both sources.",
+            ),
+            _ => refused(
+                verb,
+                as_of,
+                RefCode::Ref530,
+                "Rebuild the federal site index from the anchored archives and check the operator pin.",
+            ),
+        })
+    })
+}
+
 pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
     let verb = call.verb.id;
     let bad = |why: &str| usage(verb, as_of, why.to_owned(), Vec::new());
-    let refuse = |code, why: &str| {
-        let mut env = Refusal::new(code, why)
-            .with_arg("<src>", "epa.ghgrp_hh_tt")
-            .with_arg("<u>", "internal_t1_lane")
-            .envelope(verb, as_of);
-        env.next_actions.push(NextAction::human(why));
-        env
-    };
-    let (Some(path), Some(pin)) = (call.flag("--index"), call.flag("--pin")) else {
-        return bad("Supply --index FILE and the operator's --pin sha256:…");
-    };
+    let refuse = |code, why: &str| refused(verb, as_of, code, why);
     let band = match call.flag("--capacity-band-bps") {
         Some(s) => match s.parse::<u16>() {
             Ok(n @ 1..=10_000) if digits(s) => Some(n),
@@ -377,20 +406,9 @@ pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
     {
         return bad("This federal release covers the US only. Use --country US or omit the flag.");
     }
-    let index = match load(path, pin) {
+    let (index, path, pin) = match opened(call, as_of) {
         Ok(i) => i,
-        Err(RefCode::Ref250) => {
-            return refuse(
-                RefCode::Ref250,
-                "Use the approved internal T1 publication for both sources.",
-            );
-        }
-        Err(_) => {
-            return refuse(
-                RefCode::Ref530,
-                "Rebuild the federal site index from the anchored archives and check the operator pin.",
-            );
-        }
+        Err(env) => return *env,
     };
     let cards = match (call.flag("--cards"), call.flag("--cards-pin")) {
         (None, None) => None,

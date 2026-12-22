@@ -16,6 +16,7 @@ fwaste-ledger = { path = "../fwaste-ledger" }
 fwaste-runtime = { path = "../fwaste-runtime" }
 fwaste-verify = { path = "../fwaste-verify" }
 fwaste-wire = { path = "../fwaste-wire" }
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 

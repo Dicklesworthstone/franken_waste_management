@@ -1,6 +1,7 @@
 """Recompute one offline diagnostic. Never promotes an F3 claim or an offer."""
 import argparse
 from datetime import datetime
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -15,6 +16,7 @@ import e124
 import measurement
 import national
 import portfolio
+import queue_review
 import site_card
 import texas
 import texas_review
@@ -93,7 +95,14 @@ def main():
                           help="compare registry IDs using another local copy of the pinned ECHO archive")
     parser.add_argument("--as-of", help="capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--report", type=Path, help="saved texas or mirror twin-tasks output, or - for stdin")
-    parser.add_argument("--queue", type=Path, help="original twin-tasks queue for contradictions --report")
+    task_input = parser.add_mutually_exclusive_group()
+    task_input.add_argument("--queue", type=Path, help="original twin-tasks queue for contradictions")
+    task_input.add_argument("--scenario", type=Path, help="assumptions for every P02 finding plus other tasks")
+    parser.add_argument("--rank-in", type=Path, help="run the native mirror in a new private directory")
+    parser.add_argument("--mirror-binary", help="fwaste-mirror executable for --rank-in")
+    parser.add_argument("--texas-report", type=Path, help="check saved Texas choices beside the ranked queue")
+    parser.add_argument("--review-costs", type=Path, help="optional Texas review costs in USD by facility ID")
+    parser.add_argument("--review-ms", type=int, help="lower the search limit per width to 0–100 ms")
     parser.add_argument("--reviews", type=int, choices=(1, 2, 3),
                         help="show sites and pairs for this many additional equal-cost Texas reviews")
     parser.add_argument("--stress-pct", type=int, choices=texas_review.WIDTHS,
@@ -156,15 +165,27 @@ def main():
                 raise ValueError
         except ValueError:
             parser.error("expected --as-of in UTC to the second, YYYY-MM-DDTHH:MM:SSZ")
+    review_options = (args.texas_report, args.review_costs, args.review_ms)
+    if any(x is not None for x in review_options) and (name != "contradictions" or args.reviews is None):
+        parser.error("--texas-report, --review-costs and --review-ms require contradictions --reviews")
+    if args.review_ms is not None and not 0 <= args.review_ms <= 100:
+        parser.error("--review-ms must be between 0 and 100")
+    if args.rank_in is not None:
+        if (name != "contradictions" or args.report is not None or not (args.queue or args.scenario)):
+            parser.error("--rank-in requires contradictions with --queue or --scenario and no --report")
+    elif args.scenario is not None or args.mirror_binary is not None:
+        parser.error("--scenario and --mirror-binary require --rank-in")
     if name == "contradictions":
-        if (args.report is None) != (args.queue is None):
+        if args.rank_in is None and (args.report is None) != (args.queue is None):
             parser.error("supply --queue and --report together to check a ranked mirror response")
+        if args.reviews is not None and not (args.rank_in or args.report):
+            parser.error("contradictions --reviews requires a complete queue and ranking")
     elif args.queue is not None:
         parser.error("--queue requires contradictions")
     elif (name == "texas-review") != (args.report is not None):
         parser.error("use texas-review --report FILE to verify a saved Texas comparison")
-    if args.reviews is not None and name not in ("texas-review", "texas-source"):
-        parser.error("--reviews requires texas-review --report FILE or texas-source")
+    if args.reviews is not None and name not in ("texas-review", "texas-source", "contradictions"):
+        parser.error("--reviews requires texas-review, texas-source or a ranked contradictions queue")
     if args.reviews is None and (args.method is not None or args.stress_pct is not None):
         parser.error("--method and --stress-pct require --reviews")
     if args.profile is not None and name != "measurement":
@@ -176,7 +197,8 @@ def main():
         parser.error("--measurements requires a profile without an observed reading")
     if args.quote is not None and args.profile is None:
         parser.error("--quote requires --profile FILE")
-    if (args.profile, args.quote, args.measurements, args.queue, args.report).count(Path("-")) > 1:
+    if (args.profile, args.quote, args.measurements, args.queue, args.report, args.scenario,
+            args.texas_report, args.review_costs).count(Path("-")) > 1:
         parser.error("only one input may come from stdin")
     try:
         if name == "texas-review":
@@ -184,13 +206,26 @@ def main():
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
                             method=args.method or "optimal")
         elif name == "contradictions":
+            ranking = companion = None
             try:
                 queue = read_input(args.queue, contradictions.LIMIT) if args.queue else None
                 report = read_input(args.report, contradictions.LIMIT) if args.report else None
+                if args.rank_in:
+                    scenario = read_input(args.scenario, contradictions.LIMIT) if args.scenario else None
+                    ranking = partial(queue_review.rank, directory=args.rank_in, scenario=scenario,
+                                      binary=args.mirror_binary or "fwaste-mirror")
+                if args.reviews:
+                    limit = texas_review.REPORT_LIMIT
+                    companion = partial(queue_review.annotate, reviews=args.reviews,
+                                        stress_pct=args.stress_pct or 0, method=args.method or "optimal",
+                                        milliseconds=100 if args.review_ms is None else args.review_ms,
+                                        costs=read_input(args.review_costs, limit) if args.review_costs else None,
+                                        saved=read_input(args.texas_report, limit) if args.texas_report else None)
             except OSError as exc:
-                raise texas_source.ghgrp.Refusal(253, 5, "unreadable queue or report",
-                                                 "Supply readable copies of both inputs.") from exc
-            result = contradictions.challenge(args.warc or california.EPA, queue, report)
+                raise texas_source.ghgrp.Refusal(253, 5, "unreadable queue or review input",
+                                                 "Supply readable copies of the requested inputs.") from exc
+            result = contradictions.challenge(args.warc or california.EPA, queue, report,
+                                              ranking=ranking, review=companion)
         elif name == "national":
             state_check = None
             if args.compare_states:
@@ -221,8 +256,6 @@ def main():
                 result = e124.analyze(profile, quote, reading=args.reading_years, error=args.error_years)
         else:
             result = diagnostics[name]()
-        if name == "texas" and any("unavailable" in x for x in result["cohorts"]):
-            raise TimeoutError("incomplete equal-cost search")
         output = payload(name, result, point=args.point)
         if name == "texas":
             review(output.encode())

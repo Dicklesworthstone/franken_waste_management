@@ -107,6 +107,20 @@ state's figure. Disposal is the total as filed, since carrying it to the state's
 
 An export replaces only an earlier export of the same site. If it is interrupted, the earlier file is still whole.
 
+## Register a forecast about a site
+
+```bash
+fwaste twin forecast register --index "$INDEX" --pin "$PIN" --run "$LEDGER" --record forecast.json --plan
+```
+
+The record names one site (`hh:<id>` or `lmop:<id>`), and its `cut` is the pin of the index it was made from. The plan
+prints the commit command. Pass the mandate that allows it to both. If the commit is sent twice, or the same record goes
+through `fwaste forecast register`, the ledger still holds one forecast.
+
+A forecast of a single value is refused (`FWASTE-REF-230`). So is one to be scored by EPA's landfill filings after
+reporting year 2023, which were not published (`FWASTE-REF-902`): name a state source instead. A state, a company or
+"national" is not a site.
+
 ## What it does not tell you
 
 A disagreement shows that the listed assumptions cannot all hold. It does not say which source is wrong, that a

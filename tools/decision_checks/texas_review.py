@@ -128,8 +128,8 @@ def verify_witness(pool, edges, witness):
         raise ValueError("minimum cover does not meet the clique bound or misses an edge")
 
 
-def choices(ids, gap, edges):
-    deadline = monotonic() + 0.1
+def choices(ids, gap, edges, *, seconds=0.1):
+    deadline = monotonic() + min(0.1, seconds)
     if not 3 <= len(ids) <= 64 or comb(len(ids), 3) > 25_000:
         raise TimeoutError("Texas replay exceeds the subset limit")
     neighbors = {i: set() for i in ids}
@@ -186,18 +186,18 @@ def choices(ids, gap, edges):
     return rows, [i for i in ids if degree[i] == degree[static[0]]]
 
 
-def checked_choices(pool, mandatory, width, cohort, edges):
+def checked_choices(pool, mandatory, width, cohort, edges, *, seconds=0.1):
     """Check a producer's entire equal-cost search with an independent incidence count."""
     ids = sorted(pool)
     gap = sorted(ids, key=lambda i: -abs(pool[i][1] / pool[i][0] - 1))
-    rows, first = choices(ids, gap, edges)
+    rows, first = choices(ids, gap, edges, seconds=seconds)
     require(cohort, dict(eligible=len(pool) + len(mandatory), mandatory=mandatory,
                          stress_pct=width, pairs=comb(len(pool), 2), conflicts=len(edges),
                          alternatives=rows), f"{width}% review choices")
     return rows, first
 
 
-def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal"):
+def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal", seconds=0.1):
     """Return the stress comparison only after every claim and both witnesses check."""
     require(sha256(raw).hexdigest(), digest, "source digest")
     if len(report) > REPORT_LIMIT:
@@ -226,7 +226,7 @@ def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal")
         edges = reversals(pool, width)
         if width == 0:
             verify_witness(pool, edges, witness)
-        rows, first = checked_choices(pool, mandatory, width, cohort, edges)
+        rows, first = checked_choices(pool, mandatory, width, cohort, edges, seconds=seconds)
         if width == 0:
             original = set(rows[-1]["optimal"]["ids"])
         if reviews is not None and width == stress_pct:

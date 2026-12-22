@@ -89,7 +89,8 @@ id = "airspace.auf"
 words = ["airspace", "auf"]
 milestone = "M0"
 section = "9.6"
-flags = ["--def <d>", "--zones"]
+flags = ["--survey <file>", "--pin <digest>", "--def <d>", "--zones"]
+required = ["--survey", "--pin", "--def"]
 
 [[verb]]
 id = "airspace.certificate"
@@ -138,7 +139,8 @@ id = "airspace.status"
 words = ["airspace", "status"]
 milestone = "M0"
 section = "13.4"
-flags = ["--def <d>", "--zones"]
+flags = ["--survey <file>", "--pin <digest>", "--def <d>", "--zones"]
+required = ["--survey", "--pin"]
 
 [[verb]]
 id = "airspace.survey-ingest"
@@ -578,19 +580,25 @@ id = "geo.snapshot.list"
 words = ["geo", "snapshot", "list"]
 milestone = "M0"
 section = "10.5"
+flags = ["--network <file>", "--pin <digest>"]
+required = ["--network", "--pin"]
 
 [[verb]]
 id = "geo.snapshot.show"
 words = ["geo", "snapshot", "show"]
 milestone = "M0"
 section = "10.5"
+args = ["id"]
+flags = ["--network <file>", "--pin <digest>"]
+required = ["--network", "--pin"]
 
 [[verb]]
 id = "geo.time"
 words = ["geo", "time"]
 milestone = "M0"
 section = "10.5"
-flags = ["--from <cell>", "--to <node>"]
+flags = ["--network <file>", "--pin <digest>", "--from <cell>", "--to <node>"]
+required = ["--network", "--pin", "--from", "--to"]
 
 [[verb]]
 id = "gym.baselines"
@@ -853,7 +861,8 @@ words = ["market", "catchment", "show"]
 milestone = "M0"
 section = "10.5"
 args = ["node"]
-flags = ["--paths"]
+flags = ["--network <file>", "--pin <digest>", "--paths"]
+required = ["--network", "--pin"]
 
 [[verb]]
 id = "market.hhi"
@@ -879,7 +888,8 @@ id = "market.paths"
 words = ["market", "paths"]
 milestone = "M0"
 section = "10.5"
-flags = ["--origin <cell>"]
+flags = ["--network <file>", "--pin <digest>", "--origin <cell>"]
+required = ["--network", "--pin", "--origin"]
 
 [[verb]]
 id = "market.rival-rule-lint"
@@ -1535,6 +1545,8 @@ id = "twin.forecast.register"
 words = ["twin", "forecast", "register"]
 milestone = "M0"
 section = "37.5"
+flags = ["--index <file>", "--pin <digest>", "--run <dir>", "--record <file>", "--occurrence <hex>"]
+required = ["--index", "--pin", "--record"]
 
 [[verb]]
 id = "twin.link.review"

@@ -38,14 +38,16 @@ use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
 use fwaste_verify::VerifyError;
 use fwaste_wire::canonical::from_strict_json;
 use fwaste_wire::envelope::{
-    Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World, check_as_of,
+    Determinism, Envelope, ExitCode, FmtEnv1, NextAction, NextActionKind, World, check_as_of,
 };
 use fwaste_wire::noclaim::NoClaimFlags;
 use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 51] = [
+pub const BUILT: [&str; 59] = [
+    "airspace.auf",
+    "airspace.status",
     "claim.diff",
     "claim.fuse",
     "claim.lineage",
@@ -59,6 +61,11 @@ pub const BUILT: [&str; 51] = [
     "forecast.score",
     "forecast.show",
     "gate.status",
+    "geo.snapshot.list",
+    "geo.snapshot.show",
+    "geo.time",
+    "market.catchment.show",
+    "market.paths",
     "owner.show",
     "quote.special",
     "receipt.export",
@@ -86,6 +93,7 @@ pub const BUILT: [&str; 51] = [
     "twin.card.export",
     "twin.conflict.show",
     "twin.contradictions",
+    "twin.forecast.register",
     "twin.link.review",
     "twin.link.stats",
     "twin.tasks",
@@ -157,7 +165,35 @@ fn stamp(
     if env.mandate.is_none() {
         env.mandate = mandate.map(str::to_string);
     }
+    say_what_is_missing(&mut env);
     env
+}
+
+/// The registry fixes the command a refusal points at, and some of those commands come with a later milestone (REF-301
+/// names `mandate show`, M1). The command stays, and the line after it says that this build has no such command.
+fn say_what_is_missing(env: &mut Envelope) {
+    let actions = std::mem::take(&mut env.next_actions);
+    for next in actions {
+        let missing = missing_verb(&next);
+        env.next_actions.push(next);
+        if let Some(verb) = missing {
+            env.next_actions.push(NextAction::human(&format!(
+                "`fwaste {}` comes with {} and this build does not run it yet: work from the refusal's cause",
+                verb.words.join(" "),
+                verb.milestone
+            )));
+        }
+    }
+}
+
+/// The registered verb a next action names, if this build does not run it.
+fn missing_verb(next: &NextAction) -> Option<&'static VerbDef> {
+    let (program, rest) = next.argv.split_first()?;
+    if next.kind != NextActionKind::Cmd || program != "fwaste" {
+        return None;
+    }
+    let (verb, _) = grammar::resolve(rest).ok()?;
+    (!BUILT.contains(&verb.id)).then_some(verb)
 }
 
 fn is_sha256_digest(s: &str) -> bool {
@@ -348,24 +384,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         );
     }
     if !BUILT.contains(&verb.id) {
-        return stamp(
-            usage(
-                verb.id,
-                &as_of,
-                format!(
-                    "`{}` is registered for {} (plan §{}) and this build does not implement it yet",
-                    grammar::synopsis(verb),
-                    verb.milestone,
-                    verb.section
-                ),
-                vec![list_action(
-                    "the verbs this build implements are marked built",
-                )],
-            ),
-            world,
-            principal_opt,
-            None,
-        );
+        return stamp(not_built(verb, &as_of), world, principal_opt, None);
     }
     let call = match grammar::bind(verb, &rest[used..]) {
         Ok(c) => c,
@@ -438,7 +457,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
                 mandate_id,
             );
         }
-        if verb.id == "forecast.register" {
+        if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
             let out = forecast_register(
                 &call,
                 world,
@@ -518,7 +537,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         );
     }
     if globals.plan {
-        if verb.id == "forecast.register" {
+        if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
             let out = forecast_register(
                 &call,
                 world,
@@ -574,6 +593,12 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             now,
             &as_of,
         ),
+        "airspace.auf" | "airspace.status" => crate::airspace_cmd::read(&call, &as_of),
+        "geo.snapshot.list"
+        | "geo.snapshot.show"
+        | "geo.time"
+        | "market.paths"
+        | "market.catchment.show" => crate::geo_cmd::read(&call, &as_of),
         "claim.show" => claim_show_cmd(&call, &as_of),
         "claim.why" => claim_why_cmd(&call, &as_of),
         "claim.lineage" => claim_lineage_cmd(&call, &as_of),
@@ -581,7 +606,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "claim.fuse" => claim_fuse_cmd(&call, &as_of),
         "forecast.show" => forecast_show(&call, &globals, &as_of),
         "forecast.monitor" => forecast_monitor(&call, &globals, &as_of),
-        "forecast.register" => forecast_register(
+        "forecast.register" | "twin.forecast.register" => forecast_register(
             &call,
             world,
             effective_principal,
@@ -625,6 +650,23 @@ fn wastedb_result(
         Ok(val) => envelope(verb, as_of, ExitCode::Ok, Some(val)),
         Err(refusal) => refusal.envelope(verb, as_of),
     }
+}
+
+/// A verb of this milestone that has no handler yet.
+fn not_built(verb: &VerbDef, as_of: &str) -> Envelope {
+    usage(
+        verb.id,
+        as_of,
+        format!(
+            "`{}` is registered for {} (plan §{}) and this build does not implement it yet",
+            grammar::synopsis(verb),
+            verb.milestone,
+            verb.section
+        ),
+        vec![list_action(
+            "the verbs this build implements are marked built",
+        )],
+    )
 }
 
 fn unresolved(rest: &[String], e: &ParseError, as_of: &str) -> Envelope {
@@ -1456,7 +1498,8 @@ fn parse_optional_occurrence(
 }
 
 /// `fwaste [--plan | --commit <plan_digest>] --mandate <file> forecast register --run <dir> --record <file>`
-/// (plan §11.3; BD-016).
+/// (plan §11.3; BD-016), and `twin forecast register`, which also takes the federal index the forecast is about
+/// ([`forecast::twin_site`]; plan §37.5).
 fn forecast_register(
     call: &Call,
     world: World,
@@ -1503,6 +1546,34 @@ fn forecast_register(
             );
         }
     };
+    // The command again, from its own words on.
+    let mut again = call.verb.words.to_vec();
+    let mut site = None;
+    if id == "twin.forecast.register" {
+        let (index, path, pin) = match crate::site_cmd::opened(call, as_of) {
+            Ok(found) => found,
+            Err(env) => return *env,
+        };
+        match forecast::twin_site(&index, pin, &rec) {
+            Ok(found) => site = Some(found),
+            Err(e) => return ledger_failure(id, as_of, e),
+        }
+        again.extend(["--index", path, "--pin", pin]);
+    }
+    again.extend(["--run", &run, "--record", record_path]);
+    let asked = forecast::Registration {
+        verb: id,
+        run: Path::new(&run),
+        world,
+        rec: &rec,
+        occurrence: occ,
+    };
+    let told = |mut result: Value| {
+        if let Some(site) = &site {
+            result["site"] = site.clone();
+        }
+        Some(result)
+    };
     match mode {
         RegisterMode::RequirePlanOrCommit => usage(
             id,
@@ -1510,55 +1581,31 @@ fn forecast_register(
             "forecast registration is a ledger effect: preview with --plan, then commit with --commit <plan_digest>"
                 .into(),
             vec![NextAction::cmd(
-                &[
-                    "fwaste",
-                    "--plan",
-                    "forecast",
-                    "register",
-                    "--run",
-                    &run,
-                    "--record",
-                    record_path,
-                ],
+                &[&["fwaste", "--plan"], &again[..]].concat(),
                 "preview the canonical forecast registration plan and obtain its plan_digest",
             )],
         ),
-        RegisterMode::Plan => match forecast::plan_register(Path::new(&run), world, &rec, occ, now) {
+        RegisterMode::Plan => match forecast::plan_register(&asked, now) {
             Ok(out) => {
-                let mut env = envelope(id, as_of, ExitCode::Ok, Some(out.result));
+                let mut env = envelope(id, as_of, ExitCode::Ok, told(out.result));
                 env.plan_digest = Some(out.plan_digest.clone());
                 let occ_hex = out.occurrence.hex();
                 env.next_actions.push(NextAction::cmd(
                     &[
-                        "fwaste",
-                        "--commit",
-                        &out.plan_digest,
-                        "forecast",
-                        "register",
-                        "--run",
-                        &run,
-                        "--record",
-                        record_path,
-                        "--occurrence",
-                        &occ_hex,
-                    ],
+                        &["fwaste", "--commit", &out.plan_digest],
+                        &again[..],
+                        &["--occurrence", &occ_hex],
+                    ]
+                    .concat(),
                     "commit this planned forecast registration (pass the same --mandate and --world)",
                 ));
                 env
             }
             Err(e) => ledger_failure(id, as_of, e),
         },
-        RegisterMode::Commit(digest) => match forecast::commit_register(
-            Path::new(&run),
-            world,
-            principal,
-            &rec,
-            occ,
-            digest,
-            now,
-        ) {
+        RegisterMode::Commit(digest) => match forecast::commit_register(&asked, principal, digest, now) {
             Ok(out) => {
-                let mut env = envelope(id, as_of, ExitCode::Ok, Some(out.result));
+                let mut env = envelope(id, as_of, ExitCode::Ok, told(out.result));
                 env.plan_digest = Some(out.plan_digest);
                 if let Some(key) = out.receipt_key {
                     env.receipts.push(format!("cas:{key}"));
@@ -1684,5 +1731,71 @@ fn forecast_leaderboard(call: &Call, globals: &Globals, as_of: &str) -> Envelope
             env
         }
         Err(e) => ledger_failure(id, as_of, e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_verb_without_a_handler_names_its_section_and_points_at_the_list() {
+        let verb = VERBS
+            .iter()
+            .find(|v| !BUILT.contains(&v.id))
+            .expect("later milestones still have verbs to build");
+        let env = not_built(verb, "2026-12-22T00:00:00Z");
+        assert_eq!((env.verb.as_str(), env.exit), (verb.id, ExitCode::Usage));
+        assert!(env.refusals.is_empty());
+        let why = env
+            .next_actions
+            .iter()
+            .map(|n| n.why.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(why.contains("does not implement it yet"), "{why}");
+        assert!(why.contains(&format!("plan §{}", verb.section)), "{why}");
+        assert!(env.next_actions.iter().any(|n| n.argv == LIST));
+    }
+
+    #[test]
+    fn a_refusal_that_points_at_a_missing_command_says_so_right_after_it() {
+        let mut missing = Vec::new();
+        for code in RefCode::ALL {
+            let raised = Refusal::new(code, "t").envelope("t", "2026-12-22T00:00:00Z");
+            let registered = raised.next_actions.clone();
+            let shown = stamp(raised, World::Sim, None, None).next_actions;
+            assert_eq!(
+                shown[0], registered[0],
+                "{code}: the registry's command stays"
+            );
+            let named = code.def().next;
+            let words = match named {
+                NextDef::Cmd { argv, .. } if argv[0] == "fwaste" => argv[1..].to_vec(),
+                _ => Vec::new(),
+            };
+            let absent = VERBS
+                .iter()
+                .any(|v| !words.is_empty() && words.starts_with(v.words) && !BUILT.contains(&v.id));
+            assert_eq!(
+                shown.len(),
+                registered.len() + usize::from(absent),
+                "{code}: {shown:?}"
+            );
+            if absent {
+                assert_eq!(shown[1].kind, NextActionKind::Human);
+                assert!(shown[1].why.contains("does not run it yet"), "{code}");
+                missing.push(code.code());
+            }
+        }
+        // Each of these can be met today. When its command is built, it leaves this list.
+        for code in [
+            "FWASTE-REF-114",
+            "FWASTE-REF-254",
+            "FWASTE-REF-301",
+            "FWASTE-REF-808",
+        ] {
+            assert!(missing.contains(&code), "{code} not in {missing:?}");
+        }
     }
 }

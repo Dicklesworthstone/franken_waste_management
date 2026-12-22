@@ -20,6 +20,7 @@
 //! no human rendering yet.
 #![forbid(unsafe_code)]
 
+mod airspace_cmd;
 mod card_cmd;
 pub mod claim_cmd;
 pub mod docs;
@@ -27,6 +28,7 @@ pub mod effect_cmd;
 pub mod export;
 pub mod forecast;
 pub mod gate_cmd;
+mod geo_cmd;
 pub mod grammar;
 mod link_cmd;
 pub mod run;

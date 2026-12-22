@@ -176,8 +176,8 @@ def priority(item):
     return -tier, -score, -impact, task["id"]
 
 
-def audit_queue(findings, raw, report):
-    """Check the full submitted order and required identities. Do not authenticate the supplied economics."""
+def queue_items(raw):
+    """Validate the entire queue before invoking the mirror or accepting a saved ranking."""
     items = parse(raw)
     if not isinstance(items, list) or not items:
         raise ValueError("expected a queue")
@@ -190,6 +190,12 @@ def audit_queue(findings, raw, report):
         if key in priorities:
             raise ValueError("duplicate task ID")
         priorities[key] = priority(item)
+    return items, priorities
+
+
+def audit_queue(findings, raw, report):
+    """Check the full submitted order and required identities. Do not authenticate the supplied economics."""
+    items, priorities = queue_items(raw)
     ranked, ranks = [], {}
     ordered = sorted(items, key=lambda x: priorities[x["task"]["id"]])
     for rank, item in enumerate(ordered, 1):
@@ -219,11 +225,18 @@ def audit_queue(findings, raw, report):
                 report_sha256=sha256(report).hexdigest())
 
 
-def challenge(path, queue=None, report=None):
+def challenge(path, queue=None, report=None, *, ranking=None, review=None):
     try:
-        result = inventory(read_sites(path))
-        if queue is not None:
+        sites = read_sites(path)
+        result = inventory(sites)
+        if ranking is not None:
+            result["queue_check"], report = ranking(result, queue)
+        elif queue is not None:
             result["queue_check"] = audit_queue(result["findings"], queue, report)
+        if review is not None:
+            if "queue_check" not in result:
+                raise ValueError("review requires a checked queue")
+            result["texas_review"] = review(sites, parse(report)["result"]["tasks"])
         return result
     except Refusal as exc:
         if exc.code == 530:

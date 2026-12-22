@@ -565,6 +565,7 @@ dependencies = [
  "fwaste-runtime",
  "fwaste-verify",
  "fwaste-wire",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
 ]

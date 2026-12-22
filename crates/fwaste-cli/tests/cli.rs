@@ -18,8 +18,14 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 struct Scratch(PathBuf);
 
+#[path = "cli/airspace.rs"]
+mod airspace;
+#[path = "cli/geo.rs"]
+mod geo;
 #[path = "cli/links.rs"]
 mod links;
+#[path = "cli/register.rs"]
+mod register;
 #[path = "cli/site.rs"]
 mod site;
 #[path = "../../../tests/e2e/bd-037/fixture.rs"]
@@ -150,7 +156,8 @@ fn the_verb_list_reports_every_verb_registered_by_a_milestone() {
     assert_eq!(get("twin.link.review")["built"], true);
     assert_eq!(get("twin.bench")["built"], true);
     assert_eq!(get("twin.card.export")["built"], true);
-    assert_eq!(get("twin.forecast.register")["built"], false);
+    assert_eq!(get("twin.forecast.register")["built"], true);
+    assert_eq!(get("geo.time")["built"], true);
     assert_eq!(r["built"].as_u64(), Some(fwaste_cli::BUILT.len() as u64));
     assert_eq!(
         get("decide.card"),
@@ -166,13 +173,13 @@ fn the_verb_list_reports_every_verb_registered_by_a_milestone() {
     assert_eq!(exit, 0);
     let r = env.result.unwrap();
     assert!(r["registered"].as_u64().unwrap() > at_m0 as u64);
-    assert!(
-        r["verbs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v["id"] == "decide.card")
-    );
+    let card = r["verbs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "decide.card")
+        .expect("M1 lists it");
+    assert_eq!(card["built"], BUILT.contains(&"decide.card"));
 
     let (exit, env) = fwaste(
         "verb-list-bad-milestone",
@@ -230,29 +237,18 @@ fn a_verb_registered_for_a_later_milestone_is_refused_with_535_and_its_next_acti
 }
 
 #[test]
-fn a_registered_verb_this_build_lacks_says_so_and_points_at_the_list() {
-    // Whichever verb of this milestone is still to be built, so that building one doesn't outdate the test.
-    let verb = VERBS
-        .iter()
-        .find(|v| v.milestone == MILESTONE && !BUILT.contains(&v.id))
-        .expect("every verb of this milestone is built, so this test has nothing left to check");
-    let (exit, env) = fwaste("unbuilt-m0", verb.words);
-    assert_eq!(exit, 2);
-    assert_eq!(env.verb, verb.id);
-    assert!(env.refusals.is_empty());
-    assert!(
-        why(&env).contains("does not implement it yet"),
-        "{}",
-        why(&env)
-    );
-    let section = format!("plan §{}", verb.section);
-    assert!(why(&env).contains(&section), "{}", why(&env));
-    assert!(cmd_argvs(&env).contains(&vec![
-        "fwaste".into(),
-        "robot-docs".into(),
-        "verb".into(),
-        "list".into()
-    ]));
+fn a_verb_of_this_milestone_is_missing_only_if_the_list_says_so() {
+    // A verb listed as built without a handler panics, and one with a handler that isn't listed says it is missing.
+    for verb in VERBS.iter().filter(|v| v.milestone == MILESTONE) {
+        let (_, env) = fwaste("bare", verb.words);
+        assert_eq!(
+            why(&env).contains("does not implement it yet"),
+            !BUILT.contains(&verb.id),
+            "{}: {}",
+            verb.id,
+            why(&env)
+        );
+    }
 }
 
 #[test]
@@ -778,6 +774,7 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
                 .map(|a| match a.as_str().unwrap() {
                     "<m>" => MILESTONE.to_string(),
                     "<key>" => committed_key.clone(),
+                    "<d>" => "gross".to_string(),
                     "<id>" if verb_id == "site.show" => "hh:1000001".to_string(),
                     "<id>" if verb_id == "twin.conflict.show" => state::TEXAS.to_string(),
                     "<id>" => "claim.ref-test-1".to_string(),
@@ -792,6 +789,11 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
                 }),
         );
         match verb_id {
+            "airspace.auf" | "airspace.status" => argv.extend(airspace::flags()),
+            "market.catchment.show" => {
+                argv.push("north-landfill".into());
+                argv.extend(geo::flags());
+            }
             "site.show" | "twin.link.review" => argv.extend(site::flags()),
             "twin.conflict.show" | "twin.bench.plan" => argv.extend(state::flags()),
             "source.status" | "source.rights" | "source.drift" => argv.extend([

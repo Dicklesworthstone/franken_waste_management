@@ -48,12 +48,15 @@ def balances(rows):
     return values
 
 
-def read_pinned(path=SOURCE):
-    raw = path.read_bytes()
+def pinned_balances(raw):
     observed = hashlib.sha256(raw).hexdigest()
     if observed != DIGEST:
         raise SourceMismatch(observed)
     return balances(csv.DictReader(io.StringIO(raw.decode("utf-8"))))
+
+
+def read_pinned(path=SOURCE):
+    return pinned_balances(path.read_bytes())
 
 
 def valid_balances(values):
@@ -71,11 +74,14 @@ def conflicts(values, percent):
         raise ValueError("invalid stress width")
     if not valid_balances(values) or any(g < 0 for _, g in values.values()):
         raise ValueError("the comparison requires exact balances after mandatory review exclusions")
+    # Scale the endpoints once per site, not once per comparison. Keep the
+    # common denominator of 100 implicit and ties out of the relation.
     lo, hi = 100 - percent, 100 + percent
+    ends = {i: (lo*s, hi*s, lo*g, hi*g) for i, (s, g) in values.items()}
+
     def opposite(i, j):
-        si, gi = values[i]
-        sj, gj = values[j]
-        return hi * si < lo * sj and lo * gi > hi * gj
+        a, b = ends[i], ends[j]
+        return a[1] < b[0] and a[2] > b[3]
 
     return [(i, j) for i, j in combinations(sorted(values), 2)
             if opposite(i, j) or opposite(j, i)]
@@ -101,6 +107,7 @@ def compare(values, percent=0, *, picks=3, costs=None, seconds=0.1, subset_cap=2
                        for i, c in costs.items())
                 or len(set(costs.values())) != 1):
             return dict(result, unavailable="one common exact cost required for all optional reviews")
+    deadline = monotonic() + min(seconds, 0.1)
     edges = conflicts(pool, percent)
     masks = dict.fromkeys(sorted(pool), 0)
     for pos, (i, j) in enumerate(edges):
@@ -123,7 +130,8 @@ def compare(values, percent=0, *, picks=3, costs=None, seconds=0.1, subset_cap=2
     degree = sorted(masks, key=lambda i: masks[i].bit_count(), reverse=True)
     greedy = []
     alternatives = []
-    deadline = monotonic() + min(seconds, 0.1)
+    ids = list(masks)
+    bits = list(masks.values())
     for k in range(1, picks + 1):
         count = comb(len(masks), k)
         if count > min(subset_cap, 25_000):
@@ -131,18 +139,30 @@ def compare(values, percent=0, *, picks=3, costs=None, seconds=0.1, subset_cap=2
         greedy.append(max((i for i in masks if i not in greedy), key=lambda i: hit(greedy + [i])))
         best = -1
         winners = 0
-        for idx, candidate in enumerate(combinations(masks, k)):
-            if idx % 256 == 0 and monotonic() > deadline:
+        # All completions of a prefix share its union. Visit every subset in
+        # lexicographic order, with at most 64 completions between clock checks.
+        visited = 0
+        for prefix in combinations(range(len(ids)-1), k-1):
+            if monotonic() >= deadline:
                 return dict(result, unavailable="search timed out")
-            score = hit(candidate)
-            if score > best:
-                choice, best, winners = candidate, score, 1
-            elif score == best:
-                winners += 1
+            mask = 0
+            for pos in prefix:
+                mask |= bits[pos]
+            start = prefix[-1]+1 if prefix else 0
+            visited += len(ids) - start
+            for last in range(start, len(ids)):
+                score = (mask | bits[last]).bit_count()
+                if score > best:
+                    choice = [ids[j] for j in (*prefix, last)]
+                    best, winners = score, 1
+                elif score == best:
+                    winners += 1
+        if visited != count:
+            raise ArithmeticError("incomplete subset enumeration")
         alternatives.append({"k": k, "subsets": count, "co_optimal": winners,
                              "gap": report(gap[:k]), "degree": report(degree[:k]),
                              "greedy": report(greedy), "optimal": report(choice)})
-    if monotonic() > deadline:
+    if monotonic() >= deadline:
         return dict(result, unavailable="search timed out")
     return dict(result, conflicts=len(edges), alternatives=alternatives)
 
@@ -196,7 +216,17 @@ def cover_witness(values):
     return {"cover": cover, "cliques": groups}
 
 
-def challenge():
-    values = read_pinned()
+def comparison(raw, *, seconds=0.1):
+    values = pinned_balances(raw)
+    cohorts = []
+    for width in (0, 5, 10, 20):
+        row = compare(values, width, seconds=seconds)
+        if "unavailable" in row:
+            raise TimeoutError(row["unavailable"])
+        cohorts.append(row)
     return {"source_sha256": DIGEST, "equal_cost_review_only": True, "witness": cover_witness(values),
-            "cohorts": [compare(values, p) for p in (0, 5, 10, 20)]}
+            "cohorts": cohorts}
+
+
+def challenge():
+    return comparison(SOURCE.read_bytes())

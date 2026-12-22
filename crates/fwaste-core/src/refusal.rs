@@ -131,6 +131,14 @@ pub enum RefCode {
     Ref904,
     /// Two records of one site whose points cannot both be right (BD-038).
     Ref903,
+    /// A forecast to be scored by a release that was withheld or rescinded (BD-038).
+    Ref902,
+    /// Two surveys on different datums, or with stockpiles left in the surface (BD-039).
+    Ref114,
+    /// Settlement credited as room in a zone that cannot take waste (BD-039).
+    Ref115,
+    /// Settlement under final cover counted as room with no authorized refill (BD-039).
+    Ref165,
     /// A joined-site error scale transferred to an unjoined or sub-threshold site without a coverage indicator and a widened prior (C021, INV-CLAIM-3; BD-013).
     Ref907,
     /// Read of sealed truth, a seed or a mark table (ADR-GYM-04; BD-020).
@@ -170,7 +178,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 76] = [
+    pub const ALL: [RefCode; 80] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -227,6 +235,10 @@ impl RefCode {
         RefCode::Ref705,
         RefCode::Ref904,
         RefCode::Ref903,
+        RefCode::Ref902,
+        RefCode::Ref114,
+        RefCode::Ref115,
+        RefCode::Ref165,
         RefCode::Ref907,
         RefCode::Ref604,
         RefCode::Ref119,
@@ -320,6 +332,10 @@ impl RefCode {
             RefCode::Ref705 => 705,
             RefCode::Ref904 => 904,
             RefCode::Ref903 => 903,
+            RefCode::Ref902 => 902,
+            RefCode::Ref114 => 114,
+            RefCode::Ref115 => 115,
+            RefCode::Ref165 => 165,
             RefCode::Ref907 => 907,
             RefCode::Ref604 => 604,
             RefCode::Ref119 => 119,
@@ -406,6 +422,10 @@ impl RefCode {
             RefCode::Ref705 => "FWASTE-REF-705",
             RefCode::Ref904 => "FWASTE-REF-904",
             RefCode::Ref903 => "FWASTE-REF-903",
+            RefCode::Ref902 => "FWASTE-REF-902",
+            RefCode::Ref114 => "FWASTE-REF-114",
+            RefCode::Ref115 => "FWASTE-REF-115",
+            RefCode::Ref165 => "FWASTE-REF-165",
             RefCode::Ref907 => "FWASTE-REF-907",
             RefCode::Ref604 => "FWASTE-REF-604",
             RefCode::Ref119 => "FWASTE-REF-119",
@@ -505,9 +525,14 @@ impl RefCode {
             | RefCode::Ref230
             | RefCode::Ref232
             | RefCode::Ref705
+            | RefCode::Ref902
             | RefCode::Ref903
             | RefCode::Ref904
             | RefCode::Ref907
+            // The survey codes (BD-039).
+            | RefCode::Ref114
+            | RefCode::Ref115
+            | RefCode::Ref165
             // The sealer's codes (BD-020).
             | RefCode::Ref604
             | RefCode::Ref119

@@ -9,7 +9,7 @@
 //!   [`register`] / [`resolve`].
 
 use fwaste_core::refusal::{RefCode, Refusal};
-use fwaste_core::time::TxTime;
+use fwaste_core::time::{Date, TxTime};
 use fwaste_core::{Ratio, Rounding};
 use fwaste_ledger::forecast_registry::{
     Audience, Distribution, ForecastRecord, ForecastView, Outcome, Purpose, ResolutionRecord,
@@ -21,6 +21,7 @@ use fwaste_ledger::journal::Writer;
 use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::envelope::World;
+use fwaste_wire::site::Index;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
@@ -174,19 +175,103 @@ pub struct PlanOutcome {
     pub receipt_key: Option<String>,
 }
 
+/// Whether a forecast leaves one value possible.
+fn is_point(dist: &Distribution) -> bool {
+    match dist {
+        Distribution::Quantiles { points } => {
+            let mut values = points.iter().map(|p| Ratio::from_decimal(p.value).ok());
+            let first = values.next().flatten();
+            values.all(|v| v == first)
+        }
+        Distribution::Categorical { probabilities } => {
+            probabilities.iter().filter(|c| c.p.mantissa() != 0).count() < 2
+        }
+        Distribution::Sample { n, .. } => *n < 2,
+    }
+}
+
+/// `fwaste twin forecast register`: what a forecast about a landfill must meet besides [`ForecastRecord::check`]
+/// (plan section 37.5). It is about one site of the pinned federal index and was made from that index. It leaves a
+/// range (INV-TWIN-1). A release that EPA still publishes will score it (FWASTE-REF-902). Returns the site.
+pub fn twin_site(index: &Index, pin: &str, rec: &ForecastRecord) -> Result<Value, LedgerError> {
+    rec.check()?;
+    let place = match rec.subject.split_once(':') {
+        Some(("hh", id)) => index.hh.get(id).map(|r| &r.place),
+        Some(("lmop", id)) => index.lmop.get(id).map(|l| &l.place),
+        _ => None,
+    };
+    let Some(place) = place else {
+        return Err(LedgerError::Usage(format!(
+            "subject {:?} is not a site in this index: a twin forecast is about one landfill, named hh:<id> or lmop:<id>",
+            rec.subject
+        )));
+    };
+    if rec.cut != pin {
+        return Err(LedgerError::Usage(format!(
+            "the forecast was made from {}, not from the index passed here ({pin}): pass that index, or forecast again",
+            rec.cut
+        )));
+    }
+    if is_point(&rec.dist) {
+        return Err(LedgerError::Refused(
+            Refusal::new(
+                RefCode::Ref230,
+                "a landfill forecast keeps its range: give at least two outcomes that differ",
+            )
+            .with_arg("<id>", &rec.subject),
+        ));
+    }
+    let withheld = Date::new(2024, 1, 1).expect("a real day");
+    if rec.resolution_source.starts_with("epa.ghgrp_hh") && rec.horizon_end > withheld {
+        return Err(LedgerError::Refused(
+            Refusal::new(
+                RefCode::Ref902,
+                "the federal landfill filings stop at reporting year 2023, so this forecast would never be scored",
+            )
+            .with_evidence(format!(
+                "horizon [{}, {}) scored by {}",
+                rec.horizon_start, rec.horizon_end, rec.resolution_source
+            )),
+        ));
+    }
+    Ok(json!({"id": rec.subject, "place": place, "scope": index.scope, "covers": "one_site"}))
+}
+
+/// One registration as its plan and its commit both see it. The same record is the same registration whichever command
+/// sends it, so the occurrence is derived from the record and not from `verb`.
+pub struct Registration<'a> {
+    pub verb: &'a str,
+    pub run: &'a Path,
+    pub world: World,
+    pub rec: &'a ForecastRecord,
+    pub occurrence: Option<OccurrenceId>,
+}
+
+impl Registration<'_> {
+    /// The occurrence it is admitted under and the digest of its plan.
+    fn plan(&self) -> Result<(OccurrenceId, String), LedgerError> {
+        self.rec.check()?;
+        let payload = to_canonical_bytes(self.rec)
+            .map_err(|e| LedgerError::Usage(format!("forecast record: {e:?}")))?;
+        let occ = self
+            .occurrence
+            .unwrap_or_else(|| derive_occurrence("forecast.register", &payload));
+        let digest = plan_digest_for(&json!({
+            "verb": self.verb,
+            "run": self.run.display().to_string(),
+            "world": self.world,
+            "occurrence": occ.hex(),
+            "record": self.rec,
+        }))?;
+        Ok((occ, digest))
+    }
+}
+
 /// Validate a [`ForecastRecord`] and produce its deterministic `plan_digest` without touching disk.
 /// Refuses prospective records whose horizon has already begun at `now` with `FWASTE-REF-206`.
-pub fn plan_register(
-    run: &Path,
-    world: World,
-    rec: &ForecastRecord,
-    occurrence: Option<OccurrenceId>,
-    now: TxTime,
-) -> Result<PlanOutcome, LedgerError> {
-    rec.check()?;
-    let payload = to_canonical_bytes(rec)
-        .map_err(|e| LedgerError::Usage(format!("forecast record: {e:?}")))?;
-    let occ = occurrence.unwrap_or_else(|| derive_occurrence("forecast.register", &payload));
+pub fn plan_register(asked: &Registration<'_>, now: TxTime) -> Result<PlanOutcome, LedgerError> {
+    let (occ, plan_digest) = asked.plan()?;
+    let rec = asked.rec;
     if rec.purpose == Purpose::Prospective
         && rec.horizon_start.days_since_epoch() <= now.unix_seconds().div_euclid(DAY)
     {
@@ -202,24 +287,16 @@ pub fn plan_register(
             .with_evidence(format!("horizon [{}, {})", rec.horizon_start, rec.horizon_end)),
         ));
     }
-    let plan_obj = json!({
-        "verb": "forecast.register",
-        "run": run.display().to_string(),
-        "world": world,
-        "occurrence": occ.hex(),
-        "record": rec,
-    });
-    let plan_digest = plan_digest_for(&plan_obj)?;
     let result = json!({
         "kind": "report",
         "phase": "plan",
         "plan_digest": plan_digest,
         "occurrence": occ.hex(),
-        "run": run.display().to_string(),
-        "world": world,
+        "run": asked.run.display().to_string(),
+        "world": asked.world,
         "record": rec,
         "plan": {
-            "verbs": ["forecast.register"],
+            "verbs": [asked.verb],
             "effects": ["forecast_registration"],
             "admissions": [{"cell": fwaste_ledger::forecast_registry::CELL, "occurrence": occ.hex()}],
         },
@@ -232,29 +309,16 @@ pub fn plan_register(
     })
 }
 
-/// Commit a planned `forecast.register` into the ledger at `run` via [`ledger_register`], after verifying
+/// Commit a planned registration into its ledger via [`ledger_register`], after verifying
 /// `commit_digest` matches the canonical plan digest.
 pub fn commit_register(
-    run: &Path,
-    world: World,
+    asked: &Registration<'_>,
     principal: &str,
-    rec: &ForecastRecord,
-    occurrence: Option<OccurrenceId>,
     commit_digest: &str,
     now: TxTime,
 ) -> Result<PlanOutcome, LedgerError> {
-    rec.check()?;
-    let payload = to_canonical_bytes(rec)
-        .map_err(|e| LedgerError::Usage(format!("forecast record: {e:?}")))?;
-    let occ = occurrence.unwrap_or_else(|| derive_occurrence("forecast.register", &payload));
-    let plan_obj = json!({
-        "verb": "forecast.register",
-        "run": run.display().to_string(),
-        "world": world,
-        "occurrence": occ.hex(),
-        "record": rec,
-    });
-    let expected = plan_digest_for(&plan_obj)?;
+    let (occ, expected) = asked.plan()?;
+    let (run, world, rec) = (asked.run, asked.world, asked.rec);
     if commit_digest != expected {
         return Err(LedgerError::Usage(format!(
             "--commit digest {commit_digest} does not match the canonical plan digest {expected}; run with --plan first"

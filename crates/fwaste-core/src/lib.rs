@@ -1,5 +1,8 @@
 //! FrankenWaste core types (BD-012; plan §8–§13, §9 units, ADR-CORE-01..07, -11, -12).
 //!
+//! - [`airspace`]: the volume identity between two surveys, its three utilization factors and the zones that can
+//!   take waste (BD-039).
+//! - [`geo`]: recorded haul paths over one travel snapshot, what they cost and what stops them (BD-039).
 //! - [`claim`]: claims with evidence classes, orthogonal knowledge status, quantity sets with fusion rules,
 //!   observation lineage and verification levels (BD-013).
 //! - [`ids`]: typed identifiers.
@@ -15,9 +18,11 @@
 //! returns a [`Refusal`] (exit 3) with its next action, never a number. Exact values cross the wire as canonical
 //! decimal strings through `fwaste-wire`.
 
+pub mod airspace;
 pub mod authz;
 pub mod claim;
 pub mod gates;
+pub mod geo;
 pub mod ids;
 pub mod money;
 pub mod ratio;
