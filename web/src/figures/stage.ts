@@ -3,7 +3,9 @@
  * slowly by itself and follows a drag, labels pinned to points in the scene, and a pace that drops on slow machines.
  */
 import * as THREE from "three";
+import { outdoors, type Outdoors, type Weather } from "../models/light";
 import { clamp, fit, glide, loop, reduced } from "./lib";
+import { dodge, type Box } from "./labels";
 
 /** Whether the processor would draw the scene. Browsers don't always count that as the major caveat they're asked about. */
 export function drawnInSoftware(gl: WebGLRenderingContext | WebGL2RenderingContext) {
@@ -28,6 +30,13 @@ export interface Options {
   view: (aspect: number, width: number) => View;
   fov?: number;
   shadows?: boolean;
+  /** Lights the scene from a real sky, which also reflects in its metal. `sky` draws that sky; without it the page shows through. */
+  weather?: Weather;
+  sky?: boolean;
+  /** Pixels along a side of the shadow map. */
+  shadowMap?: number;
+  near?: number;
+  far?: number;
   /** Degrees the camera drifts to each side when nobody is steering. */
   sway?: number;
   exposure?: number;
@@ -44,6 +53,8 @@ export interface Stage {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   renderer: THREE.WebGLRenderer;
+  /** The sky and sun, where the scene asked for weather. */
+  light: Outdoors | undefined;
   canvas: HTMLCanvasElement;
   first: Promise<void>;
   /** Whether frames are being drawn one after another. */
@@ -86,7 +97,13 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setClearAlpha(0);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(o.fov ?? 28, 1, 0.5, 4000);
+  const light = o.weather && outdoors(renderer, scene, o.weather, o.shadowMap ?? 2048);
+  if (light) {
+    light.sky.visible = !!o.sky;
+    renderer.shadowMap.enabled = o.shadows ?? true;
+    if (o.exposure) renderer.toneMappingExposure = o.exposure;
+  }
+  const camera = new THREE.PerspectiveCamera(o.fov ?? 28, 1, o.near ?? 0.5, o.far ?? (o.sky ? 20_000 : 4000));
   const layer = document.createElement("div");
   layer.className = "pins";
   layer.setAttribute("aria-hidden", "true");
@@ -124,6 +141,25 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     camera.setViewOffset(w, h, w * sx, h * sy, w, h);
     camera.updateProjectionMatrix();
   };
+  /* ---------- Labels, kept clear of the panels beside them and of each other ---------- */
+  let blockers: Box[] = [];
+  const sizes = new Map<Pin, { ox: number; oy: number; w: number; h: number }>();
+  let measured = 0;
+  /** The panels that sit over the scene, and every label's own size, re-read a few times a second rather than every frame. */
+  const measure = () => {
+    const at = canvas.getBoundingClientRect();
+    const rect = (el: Element | null): Box | undefined => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (!r.width || r.right <= at.left || r.left >= at.right || r.bottom <= at.top || r.top >= at.bottom) return;
+      return { x0: r.left - at.left, y0: r.top - at.top, x1: r.right - at.left, y1: r.bottom - at.top };
+    };
+    blockers = ["stage-panel", "stage-out", "stage-copy"].map((c) => rect(root.querySelector(`.${c}`))).filter((b): b is Box => !!b);
+    for (const p of pins) {
+      const chip = p.el.firstElementChild as HTMLElement;
+      sizes.set(p, { ox: chip.offsetLeft, oy: chip.offsetTop, w: chip.offsetWidth, h: chip.offsetHeight });
+    }
+  };
   let drawnFrames = 0;
   const frame = (dt: number) => {
     // At rest, a change plays out while the camera's own drift stands still.
@@ -133,17 +169,29 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     // Where shadows aren't drawn every frame, they still have to catch up with what moves.
     if (!renderer.shadowMap.autoUpdate) renderer.shadowMap.needsUpdate = !turning.running || drawnFrames++ % 6 === 0;
     renderer.render(scene, camera);
+    if (measured++ % 20 === 0) measure();
     const [w, h] = size;
+    const placed: Box[] = [];
     for (const p of pins) {
       p.el.hidden = !p.show;
       if (!p.show) continue;
       spot.copy(p.at).project(camera);
       const px = ((spot.x + 1) / 2) * w;
-      p.el.style.transform = `translate(${px.toFixed(1)}px, ${(((1 - spot.y) / 2) * h).toFixed(1)}px)`;
+      const py = ((1 - spot.y) / 2) * h;
+      p.el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+      const box = sizes.get(p) ?? { ox: 0, oy: 0, w: 90, h: 46 };
       // A label that would run off an edge slides back along its point.
+      const edge = Math.min(0, w - 12 - (px + box.ox) - box.w) + Math.max(0, 12 - (px + box.ox));
+      const x0 = px + box.ox + edge;
+      const rect: Box = { x0, y0: py + box.oy, x1: x0 + box.w, y1: py + box.oy + box.h };
+      const extra = dodge(rect, [...blockers, ...placed], [12, w - 12]);
       const chip = p.el.firstElementChild as HTMLElement;
-      const left = px + chip.offsetLeft;
-      chip.style.translate = `${(Math.min(0, w - 12 - left - chip.offsetWidth) + Math.max(0, 12 - left)).toFixed(1)}px 0`;
+      if (extra === undefined) {
+        p.el.hidden = true;
+        continue;
+      }
+      chip.style.translate = `${(edge + extra).toFixed(1)}px 0`;
+      placed.push({ ...rect, x0: rect.x0 + extra, x1: rect.x1 + extra });
     }
   };
 
@@ -251,6 +299,7 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     scene,
     camera,
     renderer,
+    light,
     canvas,
     first,
     size,
