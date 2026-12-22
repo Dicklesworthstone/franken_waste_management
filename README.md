@@ -1444,10 +1444,17 @@ python3 -I tools/decision_checks/check.py measurement
 python3 -I -B -m unittest discover -s tools/decision_checks
 ```
 
-The first example counts every possible bootstrap draw on two synthetic rankings. It checks each
-pair of counts (distinct comparisons and errors) twice, by inserting markets and by enumerating
-the number of times each market is drawn. The Texas example
-uses the retained public comparison and counts distinct disagreements touched by equal-cost reviews.
+In the bootstrap example, both synthetic rankings get 186 of 190 comparisons right. What changes
+is where the four errors fall. With four disjoint pairs, the 95th percentile of the error rate is
+1/20. When all four errors involve one market, it rises to 1/15. Drawing that market repeatedly
+can repeat several errors together.
+
+The diagnostic counts all 20²⁰ ordered samples in each case. It counts markets outside the errors
+separately, then interleaves their draws with those of the affected markets. A second calculation
+enumerates how many times each market appears and checks every pair of counts (distinct-market
+comparisons and errors). The registered F3 evaluation still uses 200 draws.
+
+The Texas example uses the retained public comparison and counts distinct disagreements touched by equal-cost reviews.
 Its cover certificate does not say which source is right. The E124 example gives deterministic regret
 bounds in cents, including a biased reading that needs a separate calibration. It fixes the prices and
 payoffs before comparing portfolios and uses each sensor once per possible world. These diagnostics cannot

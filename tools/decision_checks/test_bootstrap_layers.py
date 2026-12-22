@@ -1,0 +1,68 @@
+"""Check the BD-230 insertion budget against explicit partial draw multisets."""
+
+import sys
+import unittest
+from collections import Counter
+from itertools import combinations_with_replacement
+from math import comb, factorial, prod
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bootstrap
+
+
+def counted_layers(n, edges):
+    """Enumerate the possible occupancies after each label is introduced.
+
+    Canonical labels place the hub before its leaves or matched endpoints
+    together. Grouping only the completed strings would miss budget failures.
+    """
+    sizes = []
+    hist = Counter()
+    for labels in range(1, n + 1):
+        unclosed = {a for a, b in edges if a < labels <= b}
+        states = set()
+        for used in range(n + 1):
+            for sample in combinations_with_replacement(range(labels), used):
+                counts = Counter(sample)
+                duplicates = sum(comb(c, 2) for c in counts.values())
+                wrong = sum(counts[i] * counts[j] for i, j in edges)
+                copies = sum(counts[i] for i in unclosed)
+                states.add((used, duplicates, wrong, copies))
+                if used == labels == n:
+                    hist[comb(n, 2) - duplicates, wrong] += factorial(n) // prod(map(factorial, counts.values()))
+        sizes.append(len(states))
+    return sizes, hist
+
+
+class InsertionLimits(unittest.TestCase):
+    def test_last_partial_layer_and_open_endpoint_count_toward_the_cap(self):
+        for n in range(2, 8):
+            shapes = [[(i, i + 1) for i in range(0, 2 * k, 2)] for k in range(n // 2 + 1)]
+            shapes += [[(0, i) for i in range(1, k + 1)] for k in range(2, n)]
+            for edges in shapes:
+                with self.subTest(n=n, edges=edges):
+                    sizes, expected = counted_layers(n, edges)
+                    cap = max(sizes)
+                    self.assertEqual(sum(expected.values()), n**n)
+                    self.assertEqual(bootstrap.distribution(n, edges, max_states=cap), expected)
+                    with self.assertRaisesRegex(TimeoutError, "state budget"):
+                        bootstrap.distribution(n, edges, max_states=cap - 1)
+
+    def test_isolated_ids_need_not_be_last_in_the_input(self):
+        for edges, relabeled in (
+            ([(0, 1), (0, 2), (0, 3)], [(3, 5), (5, 6), (1, 5)]),
+            ([(0, 1), (2, 3)], [(1, 5), (0, 6)]),
+        ):
+            sizes, expected = counted_layers(7, edges)
+            got = bootstrap.distribution(7, reversed(relabeled), max_states=max(sizes))
+            self.assertEqual(got, expected)
+            self.assertEqual(list(got.items()), list(bootstrap.distribution(7, edges).items()))
+
+    def test_request_cannot_raise_the_absolute_limit(self):
+        # The fifth matched pair needs more than 25,000 open-endpoint states.
+        edges = [(2 * i, 2 * i + 1) for i in range(5)]
+        with self.assertRaisesRegex(TimeoutError, "state budget"):
+            bootstrap.distribution(20, edges, max_states=1_000_000)
+        with self.assertRaisesRegex(TimeoutError, "time budget"):
+            bootstrap.distribution(20, [(0, 1), (0, 2)], seconds=0)

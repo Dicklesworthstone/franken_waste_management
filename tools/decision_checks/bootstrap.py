@@ -33,13 +33,32 @@ def distribution(n, errors, *, max_states=25_000, seconds=5):
     k = len(errors)
     if not k or max(degrees.values()) == 1:
         # Insert matched endpoints consecutively, then the isolated markets.
-        operations = ["open", "leaf"] * k + ["single"] * (n - 2 * k)
+        operations = ["open", "leaf"] * k
     elif max(degrees.values()) == k:
         # Retain the multiplicity of the common endpoint through its last leaf.
-        operations = ["open"] + ["keep"] * (k - 1) + ["leaf"] + ["single"] * (n - k - 1)
+        operations = ["open"] + ["keep"] * (k - 1) + ["leaf"]
     else:
         raise ValueError("oracle supports only a matching or a single star")
 
+    singles = ["single"] * (n - len(operations))
+    if operations and len(singles) > 1:
+        affected = _insert(n, operations, max_states, deadline)
+        isolated = _insert(n, singles, max_states, deadline)
+        layer = _interleave(n, affected, isolated, max_states, deadline)
+    else:
+        layer = _insert(n, operations + singles, max_states, deadline)
+    hist = Counter()
+    for (used, duplicates, wrong, _), mass in layer.items():
+        if used == n:
+            hist[limit - duplicates, wrong] += mass
+    if sum(hist.values()) != n**n:
+        raise ArithmeticError("bootstrap mass does not cover the sample space")
+    if monotonic() >= deadline:
+        raise TimeoutError("exact tail unavailable within time budget")
+    return hist
+
+
+def _insert(n, operations, max_states, deadline):
     # (slots filled, same-ID pairs, errors, open endpoint copies) -> string count
     layer = {(0, 0, 0, 0): 1}
     for op in operations:
@@ -54,15 +73,33 @@ def distribution(n, errors, *, max_states=25_000, seconds=5):
                 if len(following) > max_states:
                     raise TimeoutError("exact tail unavailable within state budget")
         layer = following
-    hist = Counter()
-    for (used, duplicates, wrong, _), mass in layer.items():
-        if used == n:
-            hist[comb(n, 2) - duplicates, wrong] += mass
-    if sum(hist.values()) != n**n:
-        raise ArithmeticError("bootstrap mass does not cover the sample space")
-    if monotonic() >= deadline:
-        raise TimeoutError("exact tail unavailable within time budget")
-    return hist
+    return layer
+
+
+def _interleave(n, affected, isolated, max_states, deadline):
+    """Every draw splits uniquely into two ordered strings on disjoint IDs.
+
+    Choose slots for the isolated string. No reversal touches it. Keep even
+    the shorter draws for the state cap. Inserting zero copies carries each
+    previous key forward, so the last isolated layer bounds every skipped one.
+    """
+    options = []
+    for used in range(n + 1):
+        if monotonic() >= deadline:
+            raise TimeoutError("exact tail unavailable within time budget")
+        options.append([
+            (used + c, extra, ways * comb(used + c, c))
+            for (c, extra, _, _), ways in isolated.items() if used + c <= n
+        ])
+    combined = Counter()
+    for (used, duplicates, wrong, _), mass in affected.items():
+        if monotonic() >= deadline:
+            raise TimeoutError("exact tail unavailable within time budget")
+        for total, extra, ways in options[used]:
+            combined[total, duplicates + extra, wrong, 0] += mass * ways
+            if len(combined) > max_states:
+                raise TimeoutError("exact tail unavailable within state budget")
+    return combined
 
 
 def exact_tail(ranks, *, expected_errors=None, pattern=None):
