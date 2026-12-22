@@ -182,7 +182,10 @@ flag and no inverted pair. Blank measurement flags and hourly-extrema flag H are
 accepted. Hourly-derived observations are counted. The temperature station can
 differ from the rain gauge. No synthetic filling, station splicing or cross-year
 carry is used. Local observation times can differ. Daily totals cannot establish
-peak hourly intensities.
+peak hourly intensities. The separate [Hourly rain comparison](hourly-precipitation.md)
+uses complete NOAA hourly station years for a subset of Shared haulage.
+Its control sums those same hours by date. The nearest daily gauge in Storm
+operations may be a different instrument.
 
 ## What changes the result
 

@@ -14,6 +14,13 @@ receiving agreement, outage, treatment performance or discharge is inferred.
 assumptions. It is removed from the simulated inventory and tracked. It has
 no inferred destination. A zero does not certify a facility, a route or a design.
 
+**What if most of a day's rain falls before the first pickup?** Use
+[Hourly rain](hourly-precipitation.md) to compare a complete station's
+recorded hours against its own daily totals. The new screen retains all
+771 anchors. Only 38 groups qualify in 2024 and 33 in 2025. Moreno Valley
+has no complete match in 2025. Open Denton for an example with one shared
+gauge and Glencoe for three different gauges.
+
 ## Follow the February 16 shift
 
 The anchor is a GHGRP Subpart HH record. Each row below uses a centered
@@ -484,7 +491,9 @@ They do not transfer water between cells.
   empty once and carries the full state over midnight. Each day has 24 one-hour
   forcing intervals. The decision clock has no time zones or daylight-saving
   changes. Station observation days may differ. The simulation cannot recover
-  the timing of a cloudburst from daily totals.
+  the timing of a cloudburst from daily totals. The [hourly comparison](hourly-precipitation.md)
+  uses a separate source and one local standard clock per group. It keeps
+  the same service rules and water balance.
 * Use the 9 × 9 samples centered in a 65 × 65 USGS window on a 25 m grid.
   Trace the steepest downhill neighbor with diagonal distances accounted for.
   A cell with no strictly downhill neighbor stops. Edges stop too. Upslope

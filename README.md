@@ -22,8 +22,17 @@ example. Test the same change across 771 groups and see who gets worse
 even when a group improves. Then [keep December’s water](docs/shared-haulage.md#carry-water-across-new-year)
 for a 731-day run. Under fixed gauges and uninterrupted service, restarting
 from empty hides 48 trips in 2025 in this example.
+
+Open [**Hourly rain → Denton**](docs/hourly-precipitation.md#denton-texas-april-2024).
+Give the same three simulated cells the same daily totals from one NOAA gauge.
+With two trucks and four days without treatment, steady rain fits within storage.
+When the water arrives at the recorded hours, storage falls short by 20.420 m³
+despite the same 167 trips. In [Glencoe](docs/hourly-precipitation.md#glencoe-minnesota-june-2024),
+check the one interruption date out of 363 when rainfall timing reverses
+which fleet leaves less water uncontained.
 The weather and terrain come from public records.
 The vehicles, routes, receiving limits and outages are assumptions.
+
 Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
 The separate Massachusetts register adds disposal polygons and recycling reports.
 Open [**Georgia**](docs/georgia-reports.md) to see how 2019's available cells can balance
@@ -357,8 +366,9 @@ tests/e2e/                                           end-to-end scripts; bootstr
 evidence/bootstrap/                                  bootstrap closure bundles (ADR-VER-05)
 tools/week1_capture/                                 the BD-000 day-1 capture: inventory, wget --warc, WARC-only report, anchoring
 tools/decision_checks/                               offline inventory readers, process models, report comparisons and the local atlas publisher
-docs/us-waste-twin.md                                the thirteen atlas views, their inputs, worked examples, replay and installation
+docs/us-waste-twin.md                                the fourteen atlas views, their inputs, worked examples, replay and installation
 docs/shared-haulage.md                               shared tankers, shift books, timing, opening stocks and regional comparisons
+docs/hourly-precipitation.md                         NOAA gauge hours, station exclusions, paired shifts and outage calendars
 web/                                                 franken-waste.com: a static site whose twins and calculators run this workspace's Rust as WebAssembly
 docs/upstream/, docs/field/                          upstream ask filings; owner drafts for field-data requests
 COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md   the plan (assembled from planning/plan_parts; do not hand-edit)
@@ -735,10 +745,10 @@ For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual ex
 
 ### Explore the US Waste Atlas
 
-Use **`data/atlas/current/index.html`** for the thirteen views. They include the national and
+Use **`data/atlas/current/index.html`** for the fourteen views. They include the national and
 Massachusetts maps, [Georgia reports](docs/georgia-reports.md),
 [EPA facilities](docs/epa-facilities.md), [storm operations](docs/storm-operations.md),
-[shared haulage](docs/shared-haulage.md),
+[shared haulage](docs/shared-haulage.md), [hourly rain](docs/hourly-precipitation.md),
 US terrain, Massachusetts 3D terrain, precipitation, landfill gas, airspace history, repeat
 lidar and NASA methane observations. In a fresh checkout,
 [build from the retained releases](docs/us-waste-twin.md#reproduce-the-edition) first.

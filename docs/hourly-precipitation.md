@@ -143,3 +143,259 @@ last bucket into the next day, or apply a daylight saving time change.
 These are gauge observations. Small amounts have measurement uncertainty.
 Even a complete nearby record cannot establish when water reached a particular
 landfill. Keep the local study and observations out of the public website.
+
+## Which observations qualify?
+
+Start with every point used by the 771 Shared haulage groups. Keep group
+membership, centered cells, upslope areas, solver coefficients and assumed
+yard legs unchanged. Screen the hourly archive for each calendar year
+separately, before computing any outcome.
+
+1. Read all 2,116 station files. Require exactly one row for each local
+   calendar date in file order, including leap day. Reject a coordinate
+   change within a year. A partial calendar never competes for a match.
+2. Require 24 integer readings with blank measurement and quality flags and
+   source pair `H`, `C`. Reject missing or accumulated observations. Require
+   blank flags and primary source for the daily sum, secondary source `C`
+   and exact equality to the integer sum of the 24 readings. A wet-hour
+   list can represent a complete year compactly *after* these checks.
+   No incomplete station contributes an assumed zero.
+3. Use the position on the dated rows for a complete station year. Rank
+   stations by spherical distance rounded to the nearest metre, then by
+   station ID. Keep alternatives within 25,000 m, including the limit.
+   A rejected year has an inventory position for explaining the gap only.
+   The full catalog retains screen results even for distant stations.
+4. Require matches for all three points and one UTC offset from the
+   inventory. Do not splice series across stations or substitute a
+   second choice to obtain a common clock. The same station can serve two
+   or three points. No group failed the offset screen after matching all
+   three under this release.
+
+| First screen result for each station | 2024 | 2025 |
+|---|---:|---:|
+| No dates that year | 561 | 615 |
+| Incomplete calendar | 778 | 837 |
+| Missing hour | 365 | 347 |
+| Flagged hour | 32 | 20 |
+| Complete | 380 | 297 |
+| Total | 2,116 | 2,116 |
+
+A year can have several bad days. A row in this table counts the **first**
+reason a station year failed. For example, the missing-hour count does
+not include any such hours within a year that failed the calendar check.
+
+| Coverage after selection | 2024 | 2025 |
+|---|---:|---:|
+| Points with a match out of 807 | 98 | 75 |
+| Groups missing a match out of 771 | 733 | 738 |
+| Groups with all three matches | 38 | 33 |
+| Distinct points in those groups | 46 | 40 |
+| Distinct unordered sets of three points | 22 | 20 |
+| Distinct selected gauges in those groups | 18 | 13 |
+| Groups using a single gauge | 28 | 29 |
+| Groups using two gauges | 9 | 4 |
+| Groups using three gauges | 1 | 0 |
+
+Nineteen anchors qualify in both years. The 71 group-years cover 52
+different anchors and 31 distinct sets of points. Changing the anchor
+changes the hypothetical yard even when the same three points are
+present. The nearest complete station can also change between years.
+These groups cannot stand in for a national sample. **Find any group**
+shows unsupported anchors, missing station years and first rejected source
+rows. A gap stays visible even when another group in the same city works.
+
+## What changed across the supported groups?
+
+For each group-year run one truck and two, with treatment available and
+with a four-day interruption at every point. Select the earliest three
+consecutive days with the largest sum of integer depths across points.
+Count a shared series once for **each point served**. If those three days
+end on December 31, move the start back one day to fit the fourth day.
+This retrospective rule uses the whole year. The dispatcher sees only
+water available at a decision time. It has no storm forecast.
+
+Use all-liquid precipitation, empty initial stocks, a 450 m³ tank and
+150 m³ sump per point. There is no temperature pairing, snowmelt, road
+closure or shift change in response to rain. Use the
+[shared service assumptions](shared-haulage.md), including the 06:00–18:00
+shift, most-full-first dispatch, one receiving bay and six daily slots.
+Run the same hourly balance twice. Supply either the recorded hours or
+one twenty-fourth of the station's daily sum every hour. Compare the
+schedules only within a pair. A control with uniform rain in this study
+need not reproduce the original GHCN-Daily case.
+
+| Year | Treatment | Trucks | Pairs | Higher | Tied | Lower | Uniform alone fits | Trips change | Deferrals change |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2024 | Available | 1 | 38 | 24 | 14 | 0 | 7 | 33 | 34 |
+| 2024 | Available | 2 | 38 | 24 | 14 | 0 | 7 | 31 | 35 |
+| 2024 | Interrupted | 1 | 38 | 21 | 12 | 5 | 3 | 33 | 38 |
+| 2024 | Interrupted | 2 | 38 | 18 | 12 | 8 | 6 | 30 | 36 |
+| 2025 | Available | 1 | 33 | 19 | 14 | 0 | 0 | 32 | 33 |
+| 2025 | Available | 2 | 33 | 19 | 14 | 0 | 0 | 31 | 33 |
+| 2025 | Interrupted | 1 | 33 | 20 | 13 | 0 | 1 | 30 | 32 |
+| 2025 | Interrupted | 2 | 33 | 19 | 14 | 0 | 0 | 29 | 33 |
+| Both | Both | Both | 284 | 164 | 107 | 13 | 24 | 249 | 274 |
+
+Higher and lower refer to annual group shortfall using recorded hours
+compared with uniform rain, after rounding each annual total to litres.
+Feasibility uses the unrounded 10⁻⁹ m³ tolerance. Rounded point amounts
+can differ in sum from a separately rounded total by one litre.
+
+* **24 of 284 pairs** fit only under uniform rain. These cases use ten
+  anchors and **five distinct sets of points**. No pair fit only under
+  recorded hours in this experiment. These counts describe the tested
+  settings. They do not predict how often a real site will run out of room.
+* **Both directions occur.** Open Dallas (`hh:1004646`), 2024, two trucks
+  and continuous treatment. Annual shortfall rises from 220.221 to
+  530.559 m³. At Taylor Ridge (`hh:1011179`), 2024, two trucks with the
+  automatic interruption, it falls from 156.801 to 104.218 m³, while
+  trips rise from 65 to 73. These are the largest increase and decrease
+  in the 284 pairs, selected after seeing the results.
+* **The fleet question is different.** For the same 71 group-years and two
+  treatment settings compare one and two trucks on each schedule. In 88 of
+  142 comparisons both schedules tie on shortfall. In 47 both favor the
+  second truck. Four favor it only under uniform rain and two only with
+  recorded hours. Glencoe accounts for the remaining comparison. The
+  all-dates experiment follows up that single reversal.
+
+## Replay the comparison
+
+Run these Bash examples at the repository root. Use one
+[verified edition](us-waste-twin.md#read-a-current-edition) with the hourly
+view. For a staged edition set `candidate` to the staging root and
+`promotion` to its independent receipt. For the installed edition start
+in a fresh shell. Keep the receipt outside the release directory.
+All generated evidence stays private.
+
+```bash
+set -euo pipefail
+umask 077
+py=(python3 -I -B)
+tool=tools/decision_checks
+e2e=tests/e2e/bd-140
+work=$(mktemp -d data/hourly-replay.XXXXXXXX)
+if [[ -n ${candidate:-} ]]; then
+  root=$candidate
+  : "${promotion:?Set promotion to the candidate receipt}"
+  role=CANDIDATE
+else
+  root=data/atlas
+  promotion=${promotion:-data/atlas/installed.receipt}
+  role=CURRENT
+  timeout -k 10 300 "${py[@]}" "$tool/atlas_release.py" bookmark --receipt "$promotion"
+fi
+release=$(jq -er .release "$promotion")
+timeout -k 10 300 "${py[@]}" "$tool/atlas_release.py" verify --root "$root" --expect "$release" |
+  tee "$work/verified.json" | jq -e --arg role "$role" 'select(.edition == $role) | .views.hourly'
+folder="$root/releases/$release"
+study="$folder/hourly.json"
+pin=$(jq -er .views.hourly.pin "$promotion")
+model=$(jq -er .views.hourly.model "$promotion")
+method=$(jq -er .views.hourly.timing "$promotion")
+as_of=$(jq -er .views.hourly.known_from "$promotion")
+inputs=(--study "$study" --pin "$pin" --as-of "$as_of")
+dent=(--id hh:1000372 --year 2024 --fleet 2 --outage outlet)
+timeout -k 10 120 "${py[@]}" "$tool/hourly.py" inspect "${inputs[@]}" --id hh:1000046 --year 2025 |
+  jq '{status,points:[.points[] | {id,eligible,rejected}]}'
+timeout -k 10 120 "${py[@]}" "$tool/hourly.py" compare "${inputs[@]}" "${dent[@]}" --expect-model "$model" |
+  jq '{inputs,settings,change,shortfall_l:[.uniform.deficit_l,.measured.deficit_l]}'
+timeout -k 10 180 "${py[@]}" "$tool/hourly_timing.py" "${inputs[@]}" --id hh:1007742 --year 2024 \
+  --expect-method "$method" --date 2024-06-15 --trace --out "$work/shift.json"
+jq '[.rows[0].uniform[],.rows[0].measured[]] |
+    map(.operation | {pickups:[.tickets[] | select(.day==169) | [.site,.pickup,.m3]],
+                      held:(.sites[0].rows[169] | .tank+.sump),next:.sites[0].rows[170].deficit})' "$work/shift.json"
+```
+
+The first command for a group can explain missing coverage. Requesting a
+comparison on that group returns `FWASTE-REF-253`, exit 5. For a supported
+pair add `--trace` to `compare` to include every hour, pickup and day.
+Add `--require-feasible` to require storage under recorded hours. The
+Denton outage returns `FWASTE-REF-818`, exit 6. A different pin or procedure
+returns `FWASTE-REF-530`, exit 8. Structural errors use `FWASTE-REF-531`,
+exit 8. The calendar command rejects starts outside January 1–December 28
+for that year. A single calendar date with `--trace` includes all four
+shift books. The annual paired comparison supplies the additional
+hour-by-hour chart data for the automatic or uninterrupted case.
+
+### Check observations, bookings and the browser
+
+The [source replay](../tests/e2e/bd-140/hourly_sources.py) reads every CSV
+row with a separate parser and recomputes station choices using spherical
+chords. Pass the original `HPD` directory from the capture. The publisher
+performs a separate archive rebuild. The
+[booking replay](../tests/e2e/bd-140/hourly_witness.py) reconstructs each
+decision and checks the balances. The 568 annual runs cover 14,948,928
+cell-hours, 2,491,488 decision hours, 43,413 trips and 163,026 deferrals.
+[Browser replay](../tests/e2e/bd-140/hourly_browser.py) compares each
+annual result with Python plus two full pairs of hourly records. It also
+checks the calendar controls, the link back to dispatch, missing coverage,
+tampered links and four display widths. These tests compare two
+implementations and check internal consistency. They cannot establish
+field agreement or independent gate approval.
+
+```bash
+export FWASTE_E2E_RUN_ID="rain-$(uuidgen)"
+function run_rain_step() {
+  local label=$1 seconds=$2
+  shift 2
+  timeout -k 10 "$((seconds+30))" "${py[@]}" tests/e2e/harness.py step \
+    --bead BD-086b --gate GATE-LEACH-02 --step "$label" --timeout "$seconds" -- "$@" |
+    tee -a "$work/steps.jsonl"
+}
+parents=(--dispatch "$folder/dispatch.json" --dispatch-pin "$(jq -er .views.dispatch.pin "$promotion")"
+         --archive "${HPD:?Use the original hourly capture}" --receipt "$(jq -er .views.hourly.receipt "$promotion")")
+run_rain_step station-rows 7200 "${py[@]}" "$e2e/hourly_sources.py" "${inputs[@]}" "${parents[@]}"
+timeout -k 10 3600 "${py[@]}" "$e2e/hourly_cases.py" "${inputs[@]}" --scratch "$work/denials" |
+  tee "$work/field.jsonl"
+run_rain_step population 1800 "${py[@]}" "$tool/hourly.py" population "${inputs[@]}" \
+  --expect-model "$model" --out "$work/population.json"
+report_pin=$(shasum -a 256 "$work/population.json" | cut -d' ' -f1)
+population=(--report "$work/population.json" --report-pin "$report_pin")
+run_rain_step water-book 3600 "${py[@]}" "$e2e/hourly_witness.py" "${inputs[@]}" \
+  "${population[@]}" --out "$work/booking.json"
+pw=(uv run --no-project --python 3.11 --with playwright python -I -B)
+where=(--root "$root" --expect "$release")
+run_rain_step hourly-browser 1200 "${pw[@]}" "$e2e/hourly_browser.py" "${where[@]}" \
+  "${population[@]}" --out "$work/hourly-browser.json"
+```
+
+### Move the shutdown across the year
+
+Every valid start of four whole days gets four runs. Use 363 starts for
+each matching 2024 group and 362 for 2025. Keep the same fleet settings
+as the paired comparison. Only the start moves. Keep all dates, even
+ones that show no shortfall in any run. Running all the years from
+scratch can take several hours.
+
+```bash
+mkdir -m 700 "$work/dates"
+jq -r '.support | to_entries[] | .key as $y | .value | to_entries[] |
+       select(.value=="complete") | [$y,.key] | @tsv' "$study" > "$work/groups.tsv"
+while read -r year id; do
+  number=${id#hh:}
+  dest="$work/dates/$year-$number.json"
+  run_rain_step "date-$year-$number" 3600 "${py[@]}" "$tool/hourly_timing.py" \
+    "${inputs[@]}" --expect-method "$method" --id "$id" --year "$year" --out "$dest"
+  shasum -a 256 "$dest" >> "$work/dates.sha256"
+done < "$work/groups.tsv"
+dates=(--calendars "$work/dates" --manifest "$work/dates.sha256"
+       --manifest-pin "$(shasum -a 256 "$work/dates.sha256" | cut -d' ' -f1)")
+run_rain_step calendar-review 600 "${py[@]}" "$tool/hourly_review.py" "${inputs[@]}" \
+  "${population[@]}" "${dates[@]}" --out "$work/review.json"
+jq '.combined' "$work/review.json"
+run_rain_step calendar-browser 3600 "${pw[@]}" "$e2e/hourly_calendar.py" "${where[@]}" \
+  "${population[@]}" "${dates[@]}" --review "$work/review.json" \
+  --review-pin "$(shasum -a 256 "$work/review.json" | cut -d' ' -f1)" --out "$work/calendar-browser.json"
+```
+
+Keep the SHA-256 list and its pin with the original receipt and run logs.
+The [calendar review](../tools/decision_checks/hourly_review.py) requires
+every qualifying group and date exactly once. It checks the automatic
+start against each of the four stored wet-window runs and reports the
+effect of a second truck by year. For the reduced samples, visit anchors
+in ascending ID order within each year. Take the first anchor per
+unordered point set, or require no reuse of points **or** gauges across
+retained groups. These are sensitivity checks. Even disjoint points
+might face a common weather system. The [browser check](../tests/e2e/bd-140/hourly_calendar.py)
+compares each start, storage result, rounded shortfall at the three
+points and in total, trip and deferral counts, and yard queue minutes.

@@ -12,6 +12,7 @@ sys.path.insert(0, str(HERE.parents[2]/"tools/decision_checks"))
 from step_log import parse_step
 import hourly
 import hourly_model
+import hourly_timing
 
 
 def main():
@@ -28,9 +29,13 @@ def main():
     model = hourly_model.pin()
 
     def step(label, action, expected=0, refusal=None, *, study=args.study, pin=args.pin, cut=args.as_of, extra=()):
+        result_path = args.scratch/(label+".json")
+        program = [hourly.__file__, action]
+        if action == "calendar":
+            program = [hourly_timing.__file__, "--out", str(result_path)]
         command = [*python, str(HERE.parent/"harness.py"), "step", "--gate", "GATE-LEACH-02", "--bead", "BD-086b",
-                   "--step", label, "--timeout", "240", "--expect", str(expected), "--", *python, hourly.__file__,
-                   action, "--study", str(study), "--pin", pin, "--as-of", cut, *extra]
+                   "--step", label, "--timeout", "240", "--expect", str(expected), "--", *python, *program,
+                   "--study", str(study), "--pin", pin, "--as-of", cut, *extra]
         result = subprocess.run(command, check=False, timeout=270, stdout=subprocess.PIPE, env=env)
         sys.stdout.buffer.write(result.stdout)
         sys.stdout.buffer.flush()
@@ -38,6 +43,8 @@ def main():
         if (result.returncode or row["step"] != label or row["exit_code"] != expected
                 or row["refusal_codes"] != ([f"FWASTE-REF-{refusal}"] if refusal else [])):
             raise ValueError("wrong exit or refusal at "+label)
+        if action == "calendar" and result_path.exists() != (expected == 0):
+            raise ValueError("calendar result does not match exit status at "+label)
 
     denton = ["--id", "hh:1000372", "--year", "2024", "--fleet", "2"]
     compare = [*denton, "--expect-model", model]
@@ -51,6 +58,16 @@ def main():
     step("measured-shortfall", "compare", 6, 818, extra=[*compare, "--require-feasible"])
     step("same-day-open", "compare", extra=[*compare, "--outage", "none", "--require-feasible"])
     step("paired-ledgers", "compare", extra=[*compare, "--trace"])
+    group = ["--id", "hh:1007742", "--year", "2024"]
+    calendar = [*group, "--expect-method", hourly_timing.method()]
+    step("changed-calendar", "calendar", 8, 530, extra=[*group, "--expect-method", "0"*64, "--date", "2024-06-15"])
+    step("no-calendar", "calendar", 5, 253, extra=[*missing, "--date", "2025-06-15"])
+    step("partial-outage", "calendar", 5, 253, extra=[*calendar, "--date", "2024-12-29"])
+    step("wrong-year", "calendar", 5, 253, extra=[*calendar, "--date", "2025-01-01"])
+    step("trace-needs-date", "calendar", 8, 531, extra=[*calendar, "--trace"])
+    step("leap-day", "calendar", extra=[*calendar, "--date", "2024-02-29"])
+    step("last-whole-outage", "calendar", extra=[*calendar, "--date", "2024-12-28", "--trace"])
+    step("reversal-ledgers", "calendar", extra=[*calendar, "--date", "2024-06-15", "--trace"])
     key = data["links"]["hh:1000372"]["2024"]["eligible"][0][0]
     year = data["catalog"][key]["years"]["2024"]
     tests = [("doubled-hour", year, "wet", [year["wet"][0], *year["wet"]]),

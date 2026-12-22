@@ -1,0 +1,231 @@
+"""Reconcile all outage calendars against the paired wet windows and measure dependence on shared inputs."""
+import argparse
+from collections import Counter
+from datetime import date, timedelta
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hourly
+import hourly_model as model
+import hourly_timing as timing
+from hourly import YEARS, assets, canonical, payload, require, rt, src
+
+FORMAT = "fwaste-hourly-calendar-review-v1"
+FIELDS = ("deficit_l", "by_site_l", "trips", "deferred", "queue_min", "feasible")
+EFFECTS = ("lower", "tied", "higher")
+
+
+def index(raw, support):
+    """Only open names derived from the study, never a path supplied by a checksum file."""
+    expected = {f"{y}-{k.removeprefix('hh:')}.json": (k, y)
+                for y, groups in support.items() for k, status in groups.items() if status == "complete"}
+    pins = {}
+    for line in raw.decode("utf-8").splitlines():
+        digest, sep, path = line.partition("  ")
+        name = Path(path).name
+        require(sep and re.fullmatch("[a-f0-9]{64}", digest) and name in expected and name not in pins
+                and ".." not in Path(path).parts, "duplicate or unexpected calendar file")
+        pins[name] = digest
+    require(pins and pins.keys() == expected.keys(), "incomplete set of outage calendars")
+    return [(name, pins[name], *expected[name]) for name in sorted(pins)]
+
+
+def read(path, pin):
+    require(not path.is_symlink() and path.is_file(), "missing or linked comparison file")
+    raw = payload.verified(path, pin, assets.LIMIT)
+    data = src.debris.decode_json(raw, "hourly comparison")
+    require(raw == canonical(data), "noncanonical hourly comparison")
+    return data
+
+
+def rainfall_change(uniform, measured):
+    delta = measured["deficit_l"]-uniform["deficit_l"]
+    return dict(pairs=1, higher_l=int(delta > 0), lower_l=int(delta < 0), same_l=int(delta == 0),
+                trips_changed=int(measured["trips"] != uniform["trips"]),
+                deferred_changed=int(measured["deferred"] != uniform["deferred"]),
+                uniform_only_feasible=int(uniform["feasible"] and not measured["feasible"]),
+                measured_only_feasible=int(measured["feasible"] and not uniform["feasible"]))
+
+
+def references(data, pin, report):
+    require(report["pin"] == pin and report["model"] == model.pin() and report["receipt"] == data["receipt"]
+            and report["known_from"] == data["known_from"] and report["dispatch_pin"] == data["dispatch_pin"]
+            and canonical(report["summary"]) == canonical(data["summary"])
+            and all(report[k] is v for k, v in hourly.CLAIMS.items()), "different population or model")
+    want = {(k, y, n, o) for y in YEARS for k, s in data["support"][y].items() if s == "complete"
+            for n in (1, 2) for o in ("outlet", "none")}
+    cases, counts = {}, {}
+    for case in report["rows"]:
+        p = case["settings"]
+        key = case["anchor"], case["year"], p["fleet"], p["outage"]
+        require(type(p["fleet"]) is int and key in want, "unexpected or repeated population row")
+        want.remove(key)
+        a, b = case["uniform"], case["measured"]
+        for result in (a, b):
+            require(result["deficit"] >= 0 and result["deficit_l"] == model.litres(result)
+                    and result["feasible"] is (result["deficit"] <= 1e-9)
+                    and result["deferred"] == sum(result["waiting"]) == sum(result["delayed"].values()),
+                    "inconsistent paired water or deferrals")
+        diff = {k: b[k]-a[k] for k in ("deficit_l", "trips", "deferred", "queue_min", "duty_min")}
+        require(canonical(case["change"]) == canonical(diff), "different paired changes")
+        name = f'{case["year"]}-{p["outage"]}-{p["fleet"]}'
+        counts.setdefault(name, Counter()).update(rainfall_change(a, b))
+        cases[key] = case
+    require(not want, "missing population row")
+    require(canonical(counts) == canonical(report["counts"]), "wrong population counts")
+    return cases
+
+
+def check_case(case, n, days, p):
+    require(case.keys() == set(FIELDS) and isinstance(case["feasible"], bool)
+            and isinstance(case["by_site_l"], list) and len(case["by_site_l"]) == 3,
+            "bad calendar case")
+    values = [case[k] for k in ("deficit_l", "trips", "deferred", "queue_min")]
+    require(all(type(v) is int and v >= 0 for v in values + case["by_site_l"])
+            and abs(sum(case["by_site_l"])-case["deficit_l"]) <= 1
+            and (not case["feasible"] or not any([case["deficit_l"], *case["by_site_l"]]))
+            and case["trips"] <= days*p["loads"] and case["trips"]+case["deferred"] <= days*p["shift"]*3
+            and case["queue_min"] <= min(case["trips"], days*n)*p["shift"]*60, "inconsistent calendar totals")
+
+
+def check_calendar(data, pin, method, key, year, doc, refs):
+    inputs, weather, _, p, wet = model.prepare(data, key, year, 1, "outlet")
+    days = len(weather[0][0])
+    header = dict(format=timing.FORMAT, study=pin, model=model.pin(), method=method, probability_model=False,
+                  anchor=key, year=year, inputs=inputs, settings=p, wettest=wet, full_year=True, trace=False,
+                  **hourly.CLAIMS)
+    require(canonical({k: v for k, v in doc.items() if k not in ("rows", "counts")}) == canonical(header),
+            "wrong station, model, coverage or claims in outage calendar")
+    rows = doc["rows"]
+    require(isinstance(rows, list) and len(rows) == days-p["days"]+1, "incomplete calendar")
+    for day, row in enumerate(rows):
+        require(row.keys() == {"day", *timing.MODES} and type(row["day"]) is int and row["day"] == day,
+                "missing, repeated or out-of-order outage date")
+        for label in timing.MODES:
+            require(isinstance(row[label], list) and len(row[label]) == 2, "missing fleet size")
+            for n, case in enumerate(row[label], 1):
+                check_case(case, n, days, p)
+    require(canonical(doc["counts"]) == canonical(timing.summarize(rows)), "wrong calendar counts")
+    for n in (1, 2):
+        ref = refs[key, year, n, "outlet"]
+        require(canonical([ref["inputs"], ref["settings"], ref["wettest"]]) ==
+                canonical([inputs, dict(p, fleet=n), wet]), "wet window uses different assumptions")
+        for label in timing.MODES:
+            expected = {field: ref[label][field] for field in FIELDS}
+            require(canonical(expected) == canonical(rows[p["start"]][label][n-1]), "wet window replay changed")
+    return rows
+
+
+def effect(pair):
+    a, b = [r["deficit_l"] for r in pair]
+    return "lower" if b < a else "higher" if b > a else "tied"
+
+
+def summary(cases):
+    """Outcome signs refer to the change from one to two trucks. Feasibility uses unrounded water."""
+    matrix = {u: {m: 0 for m in EFFECTS} for u in EFFECTS}
+    timing_by_fleet = {"1": Counter(), "2": Counter()}
+    totals = Counter()
+    reversals = []
+    changed = set()
+    groups = set()
+    points = set()
+    stations = set()
+    sets = set()
+    for entry in cases:
+        group, year = entry["anchor"], entry["year"]
+        groups.add(group)
+        members = tuple(sorted(i["id"] for i in entry["inputs"]))
+        sets.add(members)
+        points.update(members)
+        stations.update(i["station"] for i in entry["inputs"])
+        totals.update(entry["counts"])
+        for r in entry["rows"]:
+            u, m = effect(r["uniform"]), effect(r["measured"])
+            matrix[u][m] += 1
+            if u != m and "tied" not in (u, m):
+                when = date(int(year), 1, 1)+timedelta(days=r["day"])
+                reversals.append(dict(anchor=group, start=when.isoformat(), wet_window=r["day"] == entry["settings"]["start"],
+                                      **{k: [f["deficit_l"] for f in r[k]] for k in timing.MODES}))
+            for n, (a, b) in enumerate(zip(r["uniform"], r["measured"], strict=True), 1):
+                timing_by_fleet[str(n)].update(rainfall_change(a, b))
+                if a["feasible"] != b["feasible"]:
+                    changed.add((group, year, members))
+    require(sum(sum(row.values()) for row in matrix.values()) == totals["starts"]
+            and len(reversals) == totals["reversals"] and matrix["tied"]["tied"] == totals["both_tied"],
+            "calendar effect table disagrees with individual results")
+    return dict(group_years=len(cases), anchors=len(groups), point_sets=len(sets), points=len(points), gauges=len(stations),
+                starts=totals["starts"], annual_runs=4*totals["starts"], wet_window_runs=4*len(cases),
+                matrix=matrix, timing_by_fleet=timing_by_fleet, counts=dict(totals), reversals=reversals,
+                reversal_anchors=len({r["anchor"] for r in reversals}),
+                changed_feasibility_group_years=len(changed), changed_feasibility_sets=len({r[2] for r in changed}))
+
+
+def subsets(cases):
+    """Within one year, take the first complete anchor by ID before consulting any outcome."""
+    unique, separate = [], []
+    seen, points, gauges = set(), set(), set()
+    for doc in sorted(cases, key=lambda d: d["anchor"]):
+        members = tuple(sorted(i["id"] for i in doc["inputs"]))
+        stations = {i["station"] for i in doc["inputs"]}
+        if members not in seen:
+            seen.add(members)
+            unique.append(doc)
+        if points.isdisjoint(members) and gauges.isdisjoint(stations):
+            points.update(members)
+            gauges.update(stations)
+            separate.append(doc)
+    return dict(all=cases, first_per_set=unique, no_reused_points_or_gauges=separate)
+
+
+def options(parser):
+    parser.add_argument("--calendars", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, required=True, help="SHA-256 list for YYYY-HHNUMBER.json files")
+    parser.add_argument("--manifest-pin", required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--report-pin", required=True)
+
+
+def review(data, pin, args, replay=None):
+    method = timing.method()
+    refs = references(data, pin, read(args.report, args.report_pin))
+    items = index(payload.verified(args.manifest, args.manifest_pin, 1 << 20), data["support"])
+    cases = []
+    for name, digest, key, year in items:
+        doc = read(args.calendars/name, digest)
+        rows = check_calendar(data, pin, method, key, year, doc, refs)
+        if replay:
+            replay(key, year, rows)
+        cases.append(doc)
+    by_year = {}
+    for y in YEARS:
+        samples = subsets([c for c in cases if c["year"] == y])
+        by_year[y] = {k: dict(selected=[v["anchor"] for v in sample], **summary(sample))
+                      for k, sample in samples.items()}
+    require(method == timing.method(), "changed calendar method")
+    return dict(format=FORMAT, study=pin, model=model.pin(), method=method, probability_model=False,
+                report=args.report_pin, manifest=args.manifest_pin, combined=summary(cases), by_year=by_year,
+                **hourly.CLAIMS)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--study", type=Path, required=True)
+    parser.add_argument("--pin", required=True)
+    parser.add_argument("--as-of", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    options(parser)
+    a = parser.parse_args()
+    result = review(hourly.load(a.study, a.pin, a.as_of), a.pin, a)
+    raw = canonical(result)
+    require(len(raw) <= assets.LIMIT, "oversized review")
+    assets.private(a.out, raw)
+    counts = result["combined"]
+    return dict(pin=rt.digest(raw), study=a.pin, method=result["method"], **hourly.CLAIMS,
+                **{k: counts[k] for k in ("group_years", "starts", "annual_runs", "wet_window_runs", "counts")})
+
+
+if __name__ == "__main__":
+    sys.exit(payload.run(lambda: src.debris.checked(main)))

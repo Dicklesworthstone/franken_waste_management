@@ -1,13 +1,20 @@
 # US waste twin field guide
 
 **Bookmark `data/atlas/current/index.html` in a local browser.** Confirm the header says **CURRENT**.
-All thirteen views belong to the same installation. Reopen the entry after a switch.
+All fourteen views belong to the same installation. Reopen the entry after a switch.
 A tab already open in a browser still contains its old data. A new test root
 shows **CANDIDATE** and a saved release by digest shows **SNAPSHOT**. Older
 builds could show **CURRENT** inside any folder named `current`, so use the
 exact bookmark and the separate receipt, even when the label looks right.
 A digest path is for historical inspection. Research previews and earlier receipts
 cannot establish which revision is current.
+
+**Hourly rain** asks whether the time of a storm changes the outcome of
+a shift. In [Denton](hourly-precipitation.md#denton-texas-april-2024)
+the two schedules have the same number of trips. Only one fits within
+storage. Choose **Glencoe · three gauges** and **Test every start** to
+find [which date changes the better truck count](hourly-precipitation.md#glencoe-minnesota-june-2024).
+The station records supply the hours. The yard, routes and outages are hypothetical.
 
 **Shared haulage** asks when a second tanker helps. In [Moreno Valley](shared-haulage.md)
 the last pickup moves five hours earlier. Inspect the choices that leave one
@@ -76,6 +83,7 @@ cannot establish that a historical registry entry is current.
 | What is reported about water? | 8,898 NPDES keys, 19,072 dated versions, 12,412 feature rows and 45,308 inspection rows | 26 keys require identity review. A feature does not establish a connection, flow, measurement or permit authority. |
 | Would a service interruption change storage? | 11,688 program records, 11,362 complete terrain windows and 9,582 records with a complete window and at least one rain year. Compare daily weather and matched outage scenarios. | The square, runoff, cover, pump, tracer and service assumptions require field measurements. No actual overflow or contract can be inferred. |
 | Can cells share a tanker? | 771 three-point experiments, including 528 with the same rain gauges across 731 days. Check trips, waits, balances and who goes short when service changes. | The points can be unrelated. The yard, vehicle access, travel times, quotas, outages and starting inventories are hypothetical. The groups overlap. |
+| Does the timing of rain matter? | 38 groups in 2024 and 33 in 2025 have complete hourly records for all three points. Compare a recorded storm with steady rain of the same daily depth. | A nearby gauge can miss a local storm. One instrument can supply all three points. Dates overlap and have no assigned probabilities. |
 | Which records might describe one site? | 6,479 direct candidate pairs, keyed by program ID, FRS ID or normalized address, city and state | 428 records have multiple candidates within a source. 391 have a candidate over 10 km away. No transitive or distance-only joins. |
 | Is a site operating? | Dated filings and separately attributed state account statuses | A receipt, power row or registry point cannot prove present operations, legal authority, control or acceptance. |
 | How much waste moves? | Reported annual disposal, Form WR receipts, EIA fuel use, and separate state reports | Each has its own unit, material definition and coverage. The same waste can appear at multiple stages. |
@@ -112,6 +120,8 @@ flowchart LR
     relief --> storm
     storm --> fleet[Shared haulage]
     relief --> fleet
+    fleet --> hours[Hourly rain]
+    hpd[NOAA hourly observations] --> hours
     us --> gas[Landfill gas]
     gas --> plumes[Methane from orbit]
     us --> plumes
@@ -134,6 +144,7 @@ property to another facility as a measured fact.
 | Report or coordinate behind a marker | [EPA links](../tools/decision_checks/facilities.py), [Georgia tables](../tools/decision_checks/georgia_tables.py) and [comparisons](../tools/decision_checks/georgia_history.py) | Keep each identifier, point, source row and reporting year. The same text can cover multiple entries. |
 | Model result | [Storm inputs](../tools/decision_checks/storm.py), [daily calculation](../tools/decision_checks/storm_case.py) and [hourly drainage](../tools/decision_checks/storm_drainage.py) | Follow the measured terrain and gauge inputs separately from assumed geometry, material parameters and service. Reproduce the external solver comparison before interpreting a change. |
 | A shift or a comparison | [Group selection](../tools/decision_checks/dispatch.py), [fleet](../tools/decision_checks/dispatch_fleet.py) and [shift checks](../tools/decision_checks/dispatch_book.py) | Check the study, model, controls, year and calendar date. Follow a booking through loading, return and unloading. Compare the point outcomes as well as the group total. |
+| Rain within a shift | [Gauge selection](../tools/decision_checks/hpd.py), [paired runs](../tools/decision_checks/hourly_model.py) and [interruption dates](../tools/decision_checks/hourly_timing.py) | Check the station year, local offset, source row, hourly flags and daily sum. Hold the outage start and the daily totals fixed across both schedules. |
 | Exact page | [Publisher](../tools/decision_checks/atlas_release.py) and [page assembly](../tools/decision_checks/atlas_studies.py) | A study pin identifies its JSON. The release digest also covers rendered files through the manifest. A revised display can therefore have the same study pin and a new release digest. |
 | A saved result that no longer opens | [Edition checks](../tests/e2e/bd-140/atlas_editions.py) and [Georgia browser checks](../tests/e2e/bd-140/georgia_browser.py) | Start with the receipt for the intended edition. Keep the original comparison link intact. Use the historical release by digest if its inputs have changed. |
 
@@ -425,7 +436,10 @@ against the same national inventory. [Build the storm study](storm-operations.md
 with the retained NOAA observations, the matching solver and scene and the second national
 USGS archive. This sets `basin`, `scene`, `solver` and `noaa`. Then [replay the isolated
 Georgia reports](georgia-reports.md#replay-the-workbooks) to set `ga_archive` and `ga_receipt`.
-Include xlrd for the ten older spreadsheets when staging or installing.
+Finally [capture or reuse the NOAA hourly archive](hourly-precipitation.md#freeze-the-hourly-archive).
+Set `HPD` to the directory with the original WARCs and `hpd_pin` to the
+`pin` from its separate capture receipt. Include xlrd for the ten older
+spreadsheets when staging or installing.
 
 ```bash
 geo=(uv run --no-project --python 3.11 --with rasterio==1.4.3 --with pyproj==3.7.2
@@ -460,9 +474,11 @@ python3 -I -B tests/e2e/bd-140/operations.py --federal "$out/eia.json" --federal
 python3 -I -B tests/e2e/bd-140/flows.py --index "$out/rcra.json" --pin "$(jq -er .pin "$out/rcra.receipt")" --capture "$rcra"
 ```
 
-The commands below take twelve input studies. The publisher derives a thirteenth
-view, Shared haulage, directly from Storm operations and US terrain. There is no
-separate dispatch input to select. For an upgrade that
+The commands below start with twelve inputs. Shared haulage comes directly
+from Storm operations and US terrain. Build that projection once to prepare
+Hourly rain. The publisher derives the same projection again and checks the
+hourly study against both the projection and the original NOAA archive.
+Together these make fourteen views. For an upgrade that
 retains some inputs, set `prior_receipt` to the saved promotion receipt. Set
 `reuse` to the names of unchanged views separated by spaces before continuing.
 For example, to add EPA, storm operations and Georgia to a nine-view installation use
@@ -493,9 +509,24 @@ for view in national massachusetts terrain weather methane relief airspace lidar
     input="$out/$file.json"
     pin=$(jq -er .pin "$out/$file.receipt")
   fi
+  case "$view" in
+    storm) storm_file=$input; storm_pin=$pin ;;
+    relief) relief_file=$input ;;
+  esac
   args+=("--$view" "$input" "--$view-pin" "$pin")
 done
-args+=(--as-of "$(date -u +%FT%TZ)" --renderer "$renderer"
+as_of=$(date -u +%FT%TZ)
+rain_work=$(mktemp -d "$out/rain-inputs.XXXXXXXX")
+timeout -k 10 600 python3 -I -B tools/decision_checks/dispatch.py build \
+  --storm "$storm_file" --storm-pin "$storm_pin" --relief "$relief_file" \
+  --as-of "$as_of" --out "$rain_work/dispatch.json" | tee "$rain_work/dispatch.receipt"
+timeout -k 10 3600 python3 -I -B tools/decision_checks/hourly.py build \
+  --dispatch "$rain_work/dispatch.json" --dispatch-pin "$(jq -er .pin "$rain_work/dispatch.receipt")" \
+  --archive "${HPD:?Set HPD to the hourly archive}" --receipt "${hpd_pin:?Use the saved hourly receipt pin}" \
+  --as-of "$as_of" --out "$rain_work/hourly.json" | tee "$rain_work/hourly.receipt"
+args+=(--hourly "$rain_work/hourly.json" --hourly-pin "$(jq -er .pin "$rain_work/hourly.receipt")"
+       --hourly-archive "$HPD" --hourly-receipt "$hpd_pin"
+       --as-of "$as_of" --renderer "$renderer"
        --lidar-archive "$opr" --lidar-receipt "$opr_pin"
        --plumes-archive "$emit_archive" --plumes-receipt "$emit_pin"
        --georgia-archive "$ga_archive" --georgia-receipt "$ga_receipt"
@@ -510,6 +541,7 @@ python3 -I -B "$publisher" verify --root "$candidate" --expect "$release"
 Run the [offline browser and numerical checks](storm-operations.md#verify-the-browser)
 with that `candidate` and `release`. Run the [Georgia browser checks](georgia-reports.md#verify-the-browser).
 Run the [dispatch and selection checks](shared-haulage.md#verify-the-browser) against the same files.
+Use `promotion="$out/candidate.receipt"` for the [hourly replays](hourly-precipitation.md#replay-the-comparison).
 Check the original views with their browser
 scripts, also passing `--root "$candidate" --expect "$release"`. A candidate's
 `current` link is private to the test root. Only `data/atlas/current/index.html` is
@@ -577,7 +609,9 @@ recomputes the gauge and temperature assignments and repeats the external solver
 For Georgia it reopens all 39 captured responses, reconstructs the register, report
 checks and county groups, and compares the full result with the submitted index.
 For Shared haulage it rebuilds the groups and water inputs from the checked parents.
-A full release contains a landing page, thirteen JSON files with matching HTML
+For Hourly rain it matches the station records to the original groups, checks
+every selected hour and rebuilds the two linked operations pages.
+A full release contains a landing page, fourteen JSON files with matching HTML
 views, one edition marker and a manifest. Its name is the manifest's
 SHA-256. After verifying every file it switches one relative `current` symlink. Repeating the
 same inputs reuses the same edition. A capture cutoff regression in any view, conflicting
@@ -585,7 +619,7 @@ indexes at one cutoff, an unmanaged pointer or a damaged current edition stops p
 The optional `--expect-current` guard refuses an unexpected installed digest under
 the publish lock. `--expect-release` refuses any candidate other than the one tested.
 A template change requires republishing even when both inventories are unchanged.
-For the EPA, Georgia, storm and dispatch views the template digest includes the script and style sources.
+For the EPA, Georgia, storm, dispatch and hourly views the template digest includes the script and style sources.
 The storm view also pins the control ranges, model assumptions, Python implementation
 and both years of paired results. A link to a saved comparison checks that last digest.
 
