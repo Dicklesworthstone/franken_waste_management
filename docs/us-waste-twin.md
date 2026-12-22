@@ -1,13 +1,27 @@
 # US waste twin field guide
 
 **Bookmark `data/atlas/current/index.html` in a local browser.** Confirm the header says **CURRENT**.
-All fourteen views belong to the same installation. Reopen the entry after a switch.
+All sixteen views belong to the same installation. Reopen the entry after a switch.
 A tab already open in a browser still contains its old data. A new test root
 shows **CANDIDATE** and a saved release by digest shows **SNAPSHOT**. Older
 builds could show **CURRENT** inside any folder named `current`, so use the
 exact bookmark and the separate receipt, even when the label looks right.
 A digest path is for historical inspection. Research previews and earlier receipts
 cannot establish which revision is current.
+
+**Intake interruptions** follows [two California origins](intake-interruptions.md#badlands-and-mid-valley)
+through one shared receiving pool. Check why two separate searches can
+both appear to fit while a joint search leaves **52,246,954 kg** unserved.
+Withhold a receiver or change the priority. **Earlier filings** lets you
+test the underlying assumptions against a subsequent report. At Quarantine
+Road, revisions to 38 earlier years overwhelm a year of new disposal.
+
+**Capacity review** links 191 reporters to the evidence available in Texas
+and California. In the [pair matrix](capacity-review.md#read-the-pair-matrix),
+hold the review list fixed and widen both ranges. Inspect the dates and
+units at each end of a reversal. Open **Badlands in California** for its
+2022 activity and follow its program ID into the 2023 interruption study.
+State quantities never enter the national supply calculation.
 
 **Hourly rain** asks whether the time of a storm changes the outcome of
 a shift. In [Denton](hourly-precipitation.md#denton-texas-april-2024)
@@ -88,6 +102,8 @@ cannot establish that a historical registry entry is current.
 | Is a site operating? | Dated filings and separately attributed state account statuses | A receipt, power row or registry point cannot prove present operations, legal authority, control or acceptance. |
 | How much waste moves? | Reported annual disposal, Form WR receipts, EIA fuel use, and separate state reports | Each has its own unit, material definition and coverage. The same waste can appear at multiple stages. |
 | How much room remains? | HH scenario ranges from reported design capacity and contiguous disposal history | Usable airspace, density, daily cover, permit changes and engineering sign-off require additional evidence. |
+| Do the reports agree? | 172 strict reversals in 1,326 Texas comparisons. Of 56 single-date California cases, 27 federal calculations fall inside the conditional state range. | A crossed order can reflect dates, scope, units or identity. The range uses assumed conversion factors. |
+| Can the same alternatives take two interruptions? | 916 active reporters, 830 nearby pairs and 192 test settings. Under the default assumptions 94 pairs fit and 21 still fit after each single withdrawal. | Annual pace, straight-line distances and reported balances do not establish operating hours, actual surge capacity or access. |
 | What surrounds a reported landfill point? | 7,273 center elevations and 7,270 complete terrain windows covering 7,007 distinct coordinates. Browse the largest changes in modeled runoff when spacing doubles. | Three windows have holes and 322 records lack a point. The window cannot establish a boundary, waste thickness or water discharge. |
 | How did the surface change? | 4,184 records have repeat lidar project coverage. Inspect 26 measurements across 25 distinct windows. | Six signed totals reverse as the square grows. The surveys alone cannot identify waste, consumption or remaining capacity. |
 | Where could rain travel on mapped disposal areas? | 672 Massachusetts terrain grids, 631 polygon volume scenarios and 607 downhill screens | Unknown current limits, cover fractions, subsurface flows and actual drainage networks. 193 of 512 comparable grids show a material resolution change. |
@@ -127,6 +143,11 @@ flowchart LR
     us --> plumes
     relief -.-> plumes
     us --> space[Airspace history]
+    space --> intake[Intake interruptions]
+    us --> intake
+    intake --> review[Capacity review]
+    tx[Texas AS-187 and registry links] --> review
+    ca[California SWIS activities] --> review
     space --> lidar[Surface change]
     us --> lidar
 ```
@@ -145,6 +166,8 @@ property to another facility as a measured fact.
 | Model result | [Storm inputs](../tools/decision_checks/storm.py), [daily calculation](../tools/decision_checks/storm_case.py) and [hourly drainage](../tools/decision_checks/storm_drainage.py) | Follow the measured terrain and gauge inputs separately from assumed geometry, material parameters and service. Reproduce the external solver comparison before interpreting a change. |
 | A shift or a comparison | [Group selection](../tools/decision_checks/dispatch.py), [fleet](../tools/decision_checks/dispatch_fleet.py) and [shift checks](../tools/decision_checks/dispatch_book.py) | Check the study, model, controls, year and calendar date. Follow a booking through loading, return and unloading. Compare the point outcomes as well as the group total. |
 | Rain within a shift | [Gauge selection](../tools/decision_checks/hpd.py), [paired runs](../tools/decision_checks/hourly_model.py) and [interruption dates](../tools/decision_checks/hourly_timing.py) | Check the station year, local offset, source row, hourly flags and daily sum. Hold the outage start and the daily totals fixed across both schedules. |
+| Competing intake | [History](../tools/decision_checks/intake.py), [assignment](../tools/decision_checks/intake_flow.py) and [separate checks](../tests/e2e/bd-231/intake_sources.py) | Count shared supply once. Inspect the binding limit, the split, each exchange and what happens if a receiver declines. |
+| Order of a review | [State comparisons](../tools/decision_checks/capacity_review.py) and [command-line reader](../tools/decision_checks/capacity.py) | Inspect the evidence, dates and exclusions before comparing review lists. A reached pair still needs investigation. The native queue is unchanged. |
 | Exact page | [Publisher](../tools/decision_checks/atlas_release.py) and [page assembly](../tools/decision_checks/atlas_studies.py) | A study pin identifies its JSON. The release digest also covers rendered files through the manifest. A revised display can therefore have the same study pin and a new release digest. |
 | A saved result that no longer opens | [Edition checks](../tests/e2e/bd-140/atlas_editions.py) and [Georgia browser checks](../tests/e2e/bd-140/georgia_browser.py) | Start with the receipt for the intended edition. Keep the original comparison link intact. Use the historical release by digest if its inputs have changed. |
 
@@ -460,6 +483,80 @@ with the old receipt. The archive command checks the snapshot without trusting
 the current template. This is useful precisely when a new template makes an old
 installation fail `verify`. Never replace the pins to accept a different build.
 
+### Add the capacity studies
+
+Use this route only to extend a verified earlier edition with **Airspace
+history** and **Shared haulage** that lacks both capacity studies. Skip
+to [the full build](#stage-test-and-install) for a clean checkout, a change
+to the parent studies or a release that already includes both. Both paths
+need the retained [Texas](../README.md#rebuild-the-texas-comparison) and
+[California](../README.md#rebuild-the-california-comparison) sources.
+
+The [extension](../tools/decision_checks/capacity_publish.py) checks the
+old manifest, page software and input links. It recovers the pre-marker
+digest of each page, proves the prior selection can be rebuilt and replays
+the two new studies from the named inventory and retained records.
+It uses a separate copy of every inherited file. On a compatible Mac
+volume these can share unchanged blocks. Each inherited study page changes
+only at the 64-byte selection key. All parent JSON files stay byte-identical.
+The landing page, the two new studies and the marker receive new hashes.
+This path does not redownload sources or rerun unrelated terrain solvers.
+
+Use Bash at the project root. The previous installation must still match
+its receipt. Keep the new test directory outside the atlas store.
+
+```bash
+set -euo pipefail
+umask 077
+publisher=tools/decision_checks/atlas_release.py
+out=$(mktemp -d data/atlas-capacity.XXXXXXXX)
+candidate="$out/rehearsal"
+prior=$(python3 -I -B "$publisher" bookmark | jq -er .release)
+timeout -k 10 1200 python3 -I -B "$publisher" capacity --base "$prior" --root "$candidate" \
+  | tee "$out/candidate.receipt"
+release=$(jq -er 'select(.edition == "CANDIDATE") | .release' "$out/candidate.receipt")
+python3 -I -B "$publisher" verify --root "$candidate" --expect "$release"
+```
+
+Run [the capacity checks](#check-the-two-capacity-pages) and the candidate
+edition check below before switching. For this extension, replace only the
+full `publish` command in the installation sequence with the following.
+Then run the same installed checks and `confirm` step. The previous default
+will refuse the changed pointer until confirmation.
+
+```bash
+timeout -k 10 1200 python3 -I -B "$publisher" capacity --base "$prior" --root data/atlas \
+  --expect-current "$prior" --expect-release "$release" | tee "$out/edition.receipt"
+```
+
+### Check the two capacity pages
+
+The [source check](../tests/e2e/bd-231/intake_sources.py) independently
+reconstructs eligibility, quantities, pair membership, maximum allocations
+and withdrawals. The [browser check](../tests/e2e/bd-231/capacity_browser.py)
+uses installed Chrome offline. It opens every reporter in the two-state
+comparison, exercises changed and stale links, and compares the browser
+arithmetic with the CLI. Run both checks on the test root and again with
+`target=data/atlas` and `role=CURRENT` after promotion. Use the same trusted
+release digest throughout.
+
+```bash
+target="$candidate"
+role=CANDIDATE
+export FWASTE_E2E_RUN_ID="capacity-$(uuidgen)"
+step=(python3 -I -B tests/e2e/harness.py step --gate GATE-TWIN-06 --bead BD-231)
+"${step[@]}" --step capacity-sources --timeout 1800 -- \
+  python3 -I -B tests/e2e/bd-231/intake_sources.py --root "$target" --expect "$release" --full
+"${step[@]}" --step capacity-browser --timeout 1800 -- \
+  uv run --no-project --python 3.11 --with playwright==1.66.1 python -I -B \
+  tests/e2e/bd-231/capacity_browser.py --root "$target" --expect "$release" --role "$role" --full
+```
+
+Use the full run to compare all 23,478 lists of one to three files and
+all 192 combinations of duration, radius, share lost and extra pace.
+Both full checks should report the same digest over the ordered national
+sweeps. These are local checks. They cannot close a milestone.
+
 ### Stage, test and install
 
 The replay scripts below check the retained December observation. A later source release
@@ -478,7 +575,8 @@ The commands below start with twelve inputs. Shared haulage comes directly
 from Storm operations and US terrain. Build that projection once to prepare
 Hourly rain. The publisher derives the same projection again and checks the
 hourly study against both the projection and the original NOAA archive.
-Together these make fourteen views. For an upgrade that
+With `--with-capacity` the publisher derives Intake interruptions and
+Capacity review as well, for sixteen views. For an upgrade that
 retains some inputs, set `prior_receipt` to the saved promotion receipt. Set
 `reuse` to the names of unchanged views separated by spaces before continuing.
 For example, to add EPA, storm operations and Georgia to a nine-view installation use
@@ -524,7 +622,7 @@ timeout -k 10 3600 python3 -I -B tools/decision_checks/hourly.py build \
   --dispatch "$rain_work/dispatch.json" --dispatch-pin "$(jq -er .pin "$rain_work/dispatch.receipt")" \
   --archive "${HPD:?Set HPD to the hourly archive}" --receipt "${hpd_pin:?Use the saved hourly receipt pin}" \
   --as-of "$as_of" --out "$rain_work/hourly.json" | tee "$rain_work/hourly.receipt"
-args+=(--hourly "$rain_work/hourly.json" --hourly-pin "$(jq -er .pin "$rain_work/hourly.receipt")"
+args+=(--with-capacity --hourly "$rain_work/hourly.json" --hourly-pin "$(jq -er .pin "$rain_work/hourly.receipt")"
        --hourly-archive "$HPD" --hourly-receipt "$hpd_pin"
        --as-of "$as_of" --renderer "$renderer"
        --lidar-archive "$opr" --lidar-receipt "$opr_pin"
@@ -542,6 +640,7 @@ Run the [offline browser and numerical checks](storm-operations.md#verify-the-br
 with that `candidate` and `release`. Run the [Georgia browser checks](georgia-reports.md#verify-the-browser).
 Run the [dispatch and selection checks](shared-haulage.md#verify-the-browser) against the same files.
 Use `promotion="$out/candidate.receipt"` for the [hourly replays](hourly-precipitation.md#replay-the-comparison).
+Run [the capacity checks](#check-the-two-capacity-pages) before and after promotion.
 Check the original views with their browser
 scripts, also passing `--root "$candidate" --expect "$release"`. A candidate's
 `current` link is private to the test root. Only `data/atlas/current/index.html` is
@@ -611,7 +710,9 @@ checks and county groups, and compares the full result with the submitted index.
 For Shared haulage it rebuilds the groups and water inputs from the checked parents.
 For Hourly rain it matches the station records to the original groups, checks
 every selected hour and rebuilds the two linked operations pages.
-A full release contains a landing page, fourteen JSON files with matching HTML
+For the capacity studies it reconciles 16,444 filings with the national
+inventory and replays both state comparisons from their retained sources.
+A full release contains a landing page, sixteen JSON files with matching HTML
 views, one edition marker and a manifest. Its name is the manifest's
 SHA-256. After verifying every file it switches one relative `current` symlink. Repeating the
 same inputs reuses the same edition. A capture cutoff regression in any view, conflicting
@@ -619,7 +720,7 @@ indexes at one cutoff, an unmanaged pointer or a damaged current edition stops p
 The optional `--expect-current` guard refuses an unexpected installed digest under
 the publish lock. `--expect-release` refuses any candidate other than the one tested.
 A template change requires republishing even when both inventories are unchanged.
-For the EPA, Georgia, storm, dispatch and hourly views the template digest includes the script and style sources.
+For EPA, Georgia, storm, dispatch, hourly and both capacity views the template digest includes the script and style sources.
 The storm view also pins the control ranges, model assumptions, Python implementation
 and both years of paired results. A link to a saved comparison checks that last digest.
 

@@ -26,7 +26,8 @@ from us_assets import canonical, require, src
 
 def template(name):
     """Hash exactly the assembled page shell, including browser code and the style sheet."""
-    require(name in {"facilities", "georgia", "storm", "dispatch", "hourly"}, "unknown atlas study")
+    require(name in {"facilities", "georgia", "storm", "dispatch", "hourly", "intake", "capacity"},
+            "unknown atlas study")
     page = Path(__file__).with_name(name + ".html").read_bytes()
     scripts = ["study.js", name + ".js"] if name != "storm" else [
         "study.js", "storm_model.js", "storm_scene.js", "storm_pairs.js", "storm_drainage.js",
@@ -39,7 +40,14 @@ def template(name):
     if name == "hourly":
         scripts[1:1] = ["storm_model.js", "dispatch_model.js", "hourly_model.js", "hourly_chart.js",
                         "hourly_stress.js", "hourly_timing.js"]
-    for tag, files in [(b"__CSS__", ["study.css"]), (b"__JS__", scripts)]:
+    styles = ["study.css"]
+    if name in {"capacity", "intake"}:
+        styles.append("capacity.css")
+        scripts[1:1] = ["capacity_view.js"] + (
+            ["capacity_grid.js", "capacity_records.js"] if name == "capacity" else
+            ["intake_model.js", "intake_scene.js", "intake_history.js", "intake_survey.js",
+             "intake_evidence.js"])
+    for tag, files in [(b"__CSS__", styles), (b"__JS__", scripts)]:
         require(page.count(tag) == 1, "invalid study template")
         page = page.replace(tag, b"\n".join(Path(__file__).with_name(k).read_bytes() for k in files))
     require(page.count(b"__DATA__") == 1, "missing or ambiguous study data slot")

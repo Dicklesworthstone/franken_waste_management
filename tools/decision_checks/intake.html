@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Intake interruptions · Waste asset atlas</title>
+<style>
+__CSS__
+#tabs button{font-weight:650}
+#tabs button[aria-pressed=true]{background:var(--deep);border-color:var(--deep);color:#fffefa}
+#tabs{margin-top:22px}
+#stage .legend i{border-radius:100%}
+#stage .steps{max-width:400px}
+#stage .steps button{min-width:132px}
+#stageHeading{font-size:clamp(22px,2vw,30px)}
+#stage .trust{border-top:1px solid #426a65;padding-top:12px}
+#trackFrame{max-height:570px;overflow:auto;overscroll-behavior:contain}
+#track {min-height:120px;max-width:970px;margin:auto}
+#track svg{max-width:100%}
+#scrub{display:grid;grid-template-columns:44px 1fr 44px auto;align-items:end;gap:10px}
+#scrub button{padding:7px}
+#step{display:block;accent-color:#ffce73}
+#frameLabel{color:#ffdf99}
+#commentary{font-size:14px}
+#notes{min-height:44px}
+#summary{font-size:15px;max-width:75ch}
+#excluded{padding:10px 13px}
+#paths{display:grid;grid-template-columns:minmax(0,1fr);gap:13px;margin-top:14px}
+#allocation .tableframe+.tableframe{margin-top:12px}
+#paths .stats strong{font-size:clamp(18px,2vw,27px)}
+#track [role=button] text{paint-order:stroke;stroke:#0b3738;stroke-width:3}
+#track [role=button] circle+text{stroke-width:0}
+#result .note{margin-top:7px}
+#mass{font-size:clamp(29px,3vw,50px)}
+#gridChart{display:grid;gap:6px;grid-template-columns:minmax(0,58px) repeat(4,minmax(0,1fr));text-align:center;align-items:center}
+#gridChart span{font-weight:650;font-size:13px}
+#gridChart button{border-radius:6px;min-height:57px;font-size:13px;line-height:1.3;padding:6px;display:block}
+#gridChart button[aria-pressed=true]{outline:3px solid #133938;outline-offset:0}
+#gridChart button:hover{text-decoration:underline}
+#gridChart small{display:block;color:inherit;font-size:11px}
+#gridChart .fit{background:#196a59;color:white;border-color:#095343}
+#gridChart .fragile{background:#cbdfce}
+#gridChart .short{color:#602609;background:#f5d4ac;border-color:#ce936c}
+#gridChart .severe{color:#fff3dc;background:#9d411e;border-color:#783012}
+#roster button{padding:8px}
+#sourceNames{gap:6px}
+#samples button,#sourceNames button{font-size:13px;padding:7px 10px}
+#filters:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+#evidence .bar{margin-bottom:4px}
+#roster button[data-withheld=true]{background:#fce8c4}
+#pathList td,#roster td{white-space:nowrap}
+#pathList td:has(button),#roster td:has(button){white-space:normal;min-width:146px}
+#pathList td:has(button) button,#roster td:has(button) button{text-align:left}
+#historyChart{max-width:990px;margin-inline:auto}
+#recordTitle,#recordChart{margin-bottom:11px}
+#recordChart{max-height:350px}
+#recordChart svg{max-height:350px}
+#annualNumbers{max-height:510px;overflow:auto}
+#filings .stats strong{font-size:clamp(21px,2vw,30px)}
+#recordInfo .facts{margin-top:18px}
+#sampleInfo strong{font-size:23px}
+#layers button{border-color:#73a09b}
+body[data-tab=history] #historyNote{color:#6a3007}
+.sides{display:flex;align-items:baseline;gap:7px 22px;flex-wrap:wrap}
+#surveySummary,#outcomes{display:grid;grid-template-columns:minmax(0,1fr);gap:15px}
+#totals .tableframe{max-height:none}
+#survey .selections{max-height:none}
+#survey .results{max-height:530px}
+@media(min-width:1061px){
+ #scopeControls{position:sticky;top:6px;max-height:calc(100vh - 15px);overflow:auto}
+ #sidecar{display:grid;grid-template-columns:1.25fr minmax(0,1fr);align-items:start;gap:18px}
+}
+@media(max-width:1060px){
+ #sidecar>*+*{margin-top:15px}
+ #historySelectors{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:700px){
+ #trackFrame{max-height:500px}
+ #layers{width:100%}
+ #stage #layers button{min-width:104px;flex:1}
+ #frameLabel{font-size:12px}
+ #gridChart{grid-template-columns:minmax(0,44px) repeat(4,minmax(0,1fr));gap:5px}
+ #gridChart span,#gridChart button{font-size:12px;padding:4px}
+ #gridChart small{font-size:10px}
+ #survey .results{max-height:300px}
+ #historySelectors,#historyControls{grid-template-columns:1fr}
+}
+@media(max-width:410px){
+ #scrub{grid-template-columns:44px 1fr 44px}
+ #end{grid-column:1/-1;width:100%}
+ #gridChart{grid-template-columns:minmax(0,35px) repeat(4,minmax(0,1fr))}
+ #gridChart span,#gridChart button{font-size:11px;padding:1px}
+}
+</style>
+</head><body>
+<a class="skip" href="#studyBody" id="skip">Skip to study</a>
+<header><nav class="nav" aria-label="Atlas">
+<a class="navHome" href="index.html">← WASTE ATLAS</a>
+<a href="capacity.html">Capacity review ↗</a>
+<code id="pin"></code><b id="edition">SNAPSHOT</b>
+</nav></header>
+<div id="archived">Saved snapshot. Check the current atlas bookmark and installation receipt before using a result.</div>
+<noscript>Open the local atlas in a browser with JavaScript enabled.</noscript>
+<p id="error" role="alert" hidden></p>
+<div id="studyBody" tabindex="-1">
+<div class="banner">
+<div class="eyebrow">02 &nbsp; / &nbsp; U.S. municipal landfills &nbsp; · &nbsp; 2010–23</div>
+<h1>What if two gates close together?</h1>
+<p>Test a loss of intake against nearby alternatives. Two sites may each appear to fit because they count the same space twice. Trace each assignment, take a receiver out and check what later filings say about those assumptions.</p>
+<div class="actions" id="tabs" aria-label="Study sections">
+<button id="localTab" aria-controls="local">Interruption</button>
+<button id="surveyTab" aria-controls="survey">Across the U.S.</button>
+<button id="historyTab" aria-controls="history">Earlier filings</button>
+</div></div>
+<main class="stack">
+<section class="stack" id="local" aria-label="Local interruption" tabindex="-1">
+<div class="actions" id="samples">
+<button id="example" class="primary">Badlands + Mid-Valley</button>
+<button id="fragile">One refusal breaks the fit</button>
+<button id="together">Two IDs, 235 m apart</button>
+<button id="isolated">No neighbors on Kauai</button>
+<button id="revision">38 years revised ↗</button>
+</div>
+<div id="inactive" class="notice" hidden></div>
+<div id="scenario" class="stack">
+<div class="layout">
+<aside class="box" id="scopeControls">
+<h3 class="full">Set an interruption</h3>
+<label class="wide">A · First origin<select id="first"></select></label>
+<label class="wide">B · Second origin<select id="second"></select></label>
+<label>Duration<select id="days"></select></label>
+<label>Intake lost<select id="loss"></select></label>
+<label>Search radius<select id="radius"></select></label>
+<label>Extra pace<select id="surge"></select></label>
+<label class="wide">Receiving limit<select id="mode"></select></label>
+<label class="wide">How to share<select id="priority"></select></label>
+<p class="note full" id="assume"></p>
+<p class="note full">Changing an origin or the search radius clears local exclusions. Names and points come from 2023 filings.</p>
+</aside>
+<article class="dark stack" id="stage" tabindex="-1">
+<div class="eyebrow" id="setting"></div>
+<div id="result" aria-live="polite"><h2 id="stageHeading"></h2>
+<div class="display" id="mass"></div><p id="summary"></p></div>
+<div class="titleline trust">
+<div class="steps" id="layers"><button id="flows">Assignments</button><button id="map">Reported points</button></div>
+<div class="legend" id="legend"><span><i style="--c:#69dfc4"></i>From A</span>
+<span id="secondKey"><i style="--c:#8dcffb"></i>From B</span>
+<span id="unservedKey"><i style="--c:#ffce73"></i>Unserved</span></div>
+</div>
+<figure><div id="trackFrame" tabindex="0" aria-label="Allocation diagram"><div id="track"></div></div>
+<figcaption id="mapNote"></figcaption></figure>
+<div class="inset stack" id="replay">
+<div id="scrub"><button id="back" aria-label="Previous assignment">←</button>
+<label><span id="frameLabel"></span><input id="step" type="range" min="0" step="1"></label>
+<button id="forward" aria-label="Next assignment">→</button><button id="end">Final</button></div>
+<div id="commentary" aria-live="polite"></div>
+</div>
+<p class="note" id="notes"></p>
+</article></div>
+<div class="notice">A geographic screen using annual averages. No receiver has agreed to take a load. Check access, hours, waste class, permit, available space, equipment, contracts and price before drawing an operational conclusion.</div>
+<div id="sourceNames" class="actions"></div>
+<div id="sidecar">
+<div class="box stack" id="alternatives">
+<div class="titleline"><h2>Who could say no?</h2><button id="restore">Restore receivers</button></div>
+<div id="excluded" class="callout" role="status"></div>
+<p class="note">Withhold a receiver to recalculate the entire assignment. Extra missed kg is the additional gap if just that receiver declines next. Follow its name for all three limits and the original record.</p>
+<div id="roster"></div>
+</div>
+<div id="evidence" tabindex="-1" class="box stack"></div>
+</div>
+<div class="split">
+<div class="box stack">
+<h2>What would have to change?</h2>
+<p id="sensitivity" class="note"></p>
+<div id="gridChart" aria-label="Share unserved for each radius and extra pace"></div>
+<p class="note">Each cell shows the percent unserved or the result after losing any one receiver. Select a cell to try it. Full green still fits after each single loss. No cumulative failures are implied.</p>
+</div>
+<div class="box stack">
+<h2>The joint limit</h2>
+<div id="bounds"></div>
+<details><summary>Check the arithmetic</summary>
+<div id="math"></div>
+<p class="note">For each origin, multiply annual metric tons by 1,000, days / 365 and the lost share. Round up to a kilogram. Round each receiver limit down. Use the lowest of the four bounds. Priority changes the split within its feasible range.</p></details>
+</div></div>
+<section id="paths" class="box" aria-label="Audit the allocations">
+<div class="titleline"><h2>Account for every kilogram</h2><button id="again">↑ View replay</button></div>
+<div id="allocation"></div><div id="price"></div><div id="pathList"></div>
+<details><summary>Why an earlier assignment can change</summary>
+<p>Fix the amount moved from each origin. Start with the shortest eligible distances for A. For each part of B, compare the nearest unused space with moving A elsewhere to free up a closer slot. A tie uses free space first, then the lower facility ID. Each exchange replaces exactly as many kilograms as it displaces.</p>
+<p>The sum of kilograms times whole metres is minimized only for that split. A 30-day scenario is one aggregate period. Steps are solver decisions, independent of clock time and truck loads. Roads, transfer stations, return mileage and costs are outside the calculation.</p></details>
+</section>
+</div></section>
+<section id="survey" class="stack" aria-label="National comparison" tabindex="-1" hidden>
+<div class="titleline"><h2>The same test across 916 reporters</h2><button id="resetSurvey">Reset assumptions</button></div>
+<div class="box stack"><div class="quartet" id="surveyControls"></div>
+<p class="note">Hold the interruption fixed across 916 single origins and 830 pairs up to 50 km apart. A change in receiving radius never changes that set of pairs. These runs allow every candidate back in. Each pair excludes both origins from the separate and the joint searches.</p></div>
+<div class="panel">
+<aside class="box stack selections">
+<label>Receiving limit<select id="surveyMode"></select></label>
+<label>Cases<select id="filter"></select></label>
+<label>Name, state or ID<input id="search" type="search" placeholder="Try CA or Badlands"></label>
+<label>Show first<select id="sort"></select></label>
+<div class="line pager"><button id="prev" aria-label="Previous cases">←</button><small id="count" aria-live="polite"></small><button id="next" aria-label="More cases">→</button></div>
+<div class="results" id="list"></div>
+</aside>
+<article class="stack">
+<div id="surveySummary"></div>
+<div class="box stack" id="sampleInfo" tabindex="-1" aria-live="polite"></div>
+<div class="box stack" id="totals"></div>
+<p class="notice">A reporter can occur in several cases. Adding these amounts or treating the counts as probabilities would be misleading. Multiple IDs can describe nearby or related operations.</p>
+</article></div>
+</section>
+<section id="history" class="stack" aria-label="Historical filings" tabindex="-1" hidden>
+<div class="titleline"><h2>What did the next report say?</h2><button id="quarantine">2022 → 2023 at Quarantine Road</button></div>
+<div class="box stack" id="filings">
+<div class="trio" id="historySelectors">
+<label>Reporter · all 1,335 IDs<select id="reporter"></select></label>
+<label>Ending filing year<select id="year"></select></label>
+<label>Annual increase to test<select id="pct"></select></label></div>
+<div id="recordTitle"></div>
+<div class="split">
+<div><div id="recordChart" class="chart"></div><p class="note">Metric tons per year. Blanks are missing. A flat mark is a reported zero. Select a year to inspect its source.</p><div id="milestones" class="actions"></div></div>
+<div id="recordInfo"></div>
+</div>
+<div id="historyNote"></div>
+<div id="bridge"></div>
+<details><summary>All years, including gaps</summary><div id="annualNumbers"></div></details>
+</div>
+<div class="box stack">
+<h2>Compare earlier years nationwide</h2>
+<div class="pair" id="historyControls">
+<label>Starting reports<select id="startYear"></select></label>
+<label>Annual increase to test<select id="allPct"></select></label>
+</div>
+<div id="outcomes"></div>
+<p class="notice">These are later reported quantities, with no observation of actual spare capacity. Demand, changes to design and revisions to older figures can all affect the result. A historical year in this release cannot reconstruct exactly what was known at the time.</p>
+</div>
+</section>
+</main>
+<footer class="stack">
+<details><summary>Source digests and edition</summary><pre id="proof"></pre></details>
+<p class="disclaimer">Historical evidence and hypothetical diversions only. Program IDs need independent identity checks. No physical transfer, spare capacity, market, ranking or road access is established. Keep data and saved links private. Only the verified atlas bookmark selects the installed edition.</p>
+</footer>
+</div>
+<script type="application/json" id="study">__DATA__</script>
+<script type="module">
+__JS__
+</script>
+</body></html>

@@ -17,6 +17,9 @@ import us_assets as assets
 import airspace
 import atlas_studies as studies
 import atlas_watch
+import capacity_data
+import capacity_pages
+import capacity_publish
 import dispatch
 import hourly
 import facilities
@@ -36,18 +39,19 @@ VIEWS = {"national": "rcra", "massachusetts": "massdep"}
 SOURCES = {"national": {"hh", "tt", "ddrt", "efom", "lmop", "rimom", "eia", "rcra"},
            "massachusetts": {"ma", "magis", "mrf"}}
 HEX = r"[a-f0-9]{64}"
-STUDIES = {"facilities", "georgia", "storm", "dispatch", "hourly"}
+STUDIES = {"facilities", "georgia", "storm", "dispatch", "hourly"} | capacity_pages.NAMES
 MANIFEST_LIMIT = 16384
 # The additional view binds two parents, a model, a template, coverage and the shared tab marker.
 DISPATCH_LIMIT = MANIFEST_LIMIT + 2048
 # Only an edition with the two extra files, NOAA receipt and hourly model has this allowance.
 HOURLY_LIMIT = DISPATCH_LIMIT + 1024
+# Four files and two linked study records, only for a complete capacity extension.
+CAPACITY_EXTRA = 2048
 
 
 def manifest_limit(views):
-    if "hourly" in views:
-        return HOURLY_LIMIT
-    return DISPATCH_LIMIT if "dispatch" in views else MANIFEST_LIMIT
+    limit = HOURLY_LIMIT if "hourly" in views else DISPATCH_LIMIT if "dispatch" in views else MANIFEST_LIMIT
+    return limit + (CAPACITY_EXTRA if capacity_pages.NAMES.issubset(views) and "dispatch" in views else 0)
 
 
 def digest(raw):
@@ -106,6 +110,16 @@ def landing(views, water=None):
 <b>{d['groups']:,} groups · two weather years</b>
 <p>Follow a tanker through one shift or follow the water through 731 days. See when a second truck leaves more water waiting.</p>
 <code>{d['known_from']} · {d['pin'][:12]}</code></a>""" + field
+    if "intake" in views:
+        i, c = views["intake"], views["capacity"]
+        field = f"""<a href="intake.html"><small>EPA · Competing demand</small><h2>Intake interruptions ↗</h2>
+<b>{i['active']:,} origins · {i['pairs']:,} nearby pairs</b>
+<p>Close two gates at once. Watch the same space get counted twice, remove a receiver and compare earlier filings.</p>
+<code>{i['known_from']} · {i['pin'][:12]}</code></a>
+<a href="capacity.html"><small>Texas and California · Source records</small><h2>Capacity review ↗</h2>
+<b>{c['records']:,} reporters · {c['conflicts']:,} opposite orders in Texas</b>
+<p>Choose three files to check. Trace a unit, compare the dates and see which disagreements survive wider ranges.</p>
+<code>{c['known_from']} · {c['pin'][:12]}</code></a>""" + field
     if "storm" in views:
         w = views["storm"]
         focus = f"""<a href="storm.html"><div><small>USGS &nbsp; / &nbsp; NOAA &nbsp; / &nbsp; FrankenThreeD &amp; FrankenSim</small>
@@ -205,7 +219,7 @@ The state view stays separate from the national totals.</p>
 Site records can overlap. Coverage is incomplete. Keep the files local.</footer></html>""".encode()
 
 
-def package(inputs, cut, renderer=None):
+def package(inputs, cut, renderer=None, *, with_capacity=False):
     files, views = {}, {}
     inventories = {}
     history = "weather" in inputs
@@ -217,6 +231,8 @@ def package(inputs, cut, renderer=None):
             "storm operations needs facilities, relief and weather")
     require("georgia" not in inputs or "facilities" in inputs, "Georgia needs the EPA comparison")
     require("hourly" not in inputs or "storm" in inputs, "hourly rain requires the shared-haulage study")
+    require(not with_capacity or {"storm", "airspace"} <= inputs.keys(),
+            "capacity studies require both guarded storm operations and airspace")
     base = None
     for name in VIEWS:
         path, pin = inputs[name]
@@ -350,7 +366,14 @@ def package(inputs, cut, renderer=None):
             views["hourly"], files["hourly.html"] = studies.hourly_page(rain, rain_pin)
         views["dispatch"], files["dispatch.html"] = studies.dispatch_page(
             fleet, fleet_pin, views.get("hourly"), rain["support"] if "hourly" in views else None)
+    if with_capacity:
+        parents = {k: views[k]["pin"] for k in capacity_pages.PARENTS}
+        extra = capacity_data.build(inventories["national"], history_data, parents, cut)
+        newer, pages = capacity_pages.render(extra, views)
+        views.update(newer)
+        files.update(pages)
     studies.check_inputs(views)
+    capacity_pages.check_inputs(views)
     files["index.html"] = landing(views, water if "storm" in views else None)
     selection = atlas_watch.bind(files) if "dispatch" in views else None
     manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,
@@ -371,7 +394,7 @@ def inspect(root, release):
             and folder.is_dir(), "invalid release directory")
     manifest = folder / "manifest.json"
     require(manifest.is_file() and not manifest.is_symlink(), "missing or linked release manifest")
-    raw = payload.verified(manifest, release, HOURLY_LIMIT)
+    raw = payload.verified(manifest, release, HOURLY_LIMIT + CAPACITY_EXTRA)
     m = assets.src.debris.decode_json(raw, "atlas manifest")
     views = set(m["views"])
     require(len(raw) <= manifest_limit(views), "oversized edition manifest")
@@ -379,6 +402,7 @@ def inspect(root, release):
             (set(VIEWS), set(VIEWS) | {"terrain"}, set(VIEWS) | {"terrain", "weather"}),
             "unknown atlas views")
     studies.check_inputs(m["views"])
+    capacity_pages.check_inputs(m["views"])
     if "relief" in views:
         r = m["views"]["relief"]
         require("terrain" in views and r["national_pin"] == m["views"]["national"]["pin"]
@@ -435,6 +459,7 @@ def verify_software(m, folder):
     def page_digest(page):
         return digest(atlas_watch.insert(page, m.get("selection")))
 
+    capacity_pages.verify(folder, m["views"], m["files"], page_digest)
     rain = None
     if "hourly" in m["views"]:
         view = m["views"]["hourly"]
@@ -629,12 +654,48 @@ def editions(root, expected=None):
                 views=sorted(views), snapshots=snapshots, export_authorized=False)
 
 
-def publish(root, inputs, cut, renderer=None, *, expect_current=None, expect_release=None):
-    files, manifest = package(inputs, cut, renderer)
+def publish(root, inputs, cut, renderer=None, *, expect_current=None, expect_release=None, with_capacity=False):
+    files, manifest = package(inputs, cut, renderer, with_capacity=with_capacity)
+
+    def write(stage):
+        for name, content in files.items():
+            assets.private(stage / name, content)
+
+    return install(root, manifest, write, expect_current=expect_current, expect_release=expect_release)
+
+
+def extend_capacity(root, base_root, base, *, expect_current=None, expect_release=None):
+    """Replay the new studies while keeping every input in the pinned parent unchanged."""
+    require(not base_root.is_symlink(), "linked base store")
+    target = root.resolve()
+    require(not target.is_relative_to((base_root / "releases").resolve()), "a snapshot cannot be a test root")
+    if target == base_root.resolve() or (root / "current").is_symlink() or (root / "current").exists():
+        require(expect_current == base and expect_release is not None,
+                "select a tested capacity edition with --expect-current and --expect-release")
+    require(re.fullmatch(HEX, base), "invalid base release")
+    folder = base_root / "releases" / base
+    prior = inspect(base_root, base)
+    views = prior["views"].copy()
+    require({"dispatch", "airspace"} <= views.keys() and not capacity_pages.NAMES.intersection(views),
+            "expected a guarded base with airspace and without capacity studies")
+    verify_software(prior, folder)
+    data = capacity_data.replay(folder, views, max(v["known_from"] for v in views.values()))
+    additional, pages = capacity_pages.render(data, views)
+    views.update(additional)
+    studies.check_inputs(views)
+    water = payload.verified(folder / "storm.json", views["storm"]["pin"], assets.LIMIT)
+    pages["index.html"] = landing(views, assets.src.debris.decode_json(water, "storm study"))
+    manifest, write = capacity_publish.bind(folder, prior, views, pages)
+    require(len(manifest) <= manifest_limit(views), "oversized capacity edition")
+    return install(root, manifest, write, expect_current=expect_current, expect_release=expect_release)
+
+
+def install(root, manifest, write, *, expect_current, expect_release):
     target = digest(manifest)
     require(expect_release is None or compare_digest(expect_release, target), "different candidate edition")
     releases = root / "releases"
-    require(not root.is_symlink() and not releases.is_symlink(), "linked release store")
+    require(not root.is_symlink() and not releases.is_symlink() and not (root / ".publish.lock").is_symlink(),
+            "linked release store or lock")
     releases.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Serialize the comparison and switch. A failed preparation never moves current.
     with (root / ".publish.lock").open("ab") as lock:
@@ -658,8 +719,7 @@ def publish(root, inputs, cut, renderer=None, *, expect_current=None, expect_rel
         if not folder.exists():
             stage = root / (".preparing-" + uuid.uuid4().hex)
             stage.mkdir(mode=0o700)
-            for name, content in files.items():
-                assets.private(stage / name, content)
+            write(stage)
             assets.private(stage / "manifest.json", manifest)
             stage.rename(folder)
         verify_software(inspect(root, target), folder)
@@ -706,6 +766,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     build = sub.add_parser("publish")
+    build.add_argument("--with-capacity", action="store_true", help="also replay both local capacity studies")
+    extend = sub.add_parser("capacity", help="add the capacity studies from a verified prior edition")
+    extend.add_argument("--base-root", type=Path, default=Path("data/atlas"))
+    extend.add_argument("--base", required=True, help="SHA-256 of the retained base release")
+    extend.add_argument("--root", type=Path, required=True, help="fresh rehearsal root or guarded installation")
+    extend.add_argument("--expect-current", help="only promote over this installed release")
+    extend.add_argument("--expect-release", help="only promote this tested candidate")
     check = sub.add_parser("verify")
     locate = sub.add_parser("bookmark", help="verify this checkout against its saved receipt and return one local URL")
     locate.add_argument("--receipt", type=Path, help="separately saved installation receipt (default data/atlas/installed.receipt)")
@@ -775,6 +842,9 @@ def main():
         return editions(opts.root, opts.expect)
     if opts.action == "recover-renderer":
         return recover_renderer(opts.root, opts.expect, opts.out)
+    if opts.action == "capacity":
+        return extend_capacity(opts.root, opts.base_root, opts.base, expect_current=opts.expect_current,
+                               expect_release=opts.expect_release)
     inputs = {k: (getattr(opts, k), getattr(opts, k + "_pin")) for k in VIEWS}
     require(bool(opts.terrain) == bool(opts.terrain_pin), "terrain study needs its pin")
     if opts.terrain:
@@ -817,7 +887,7 @@ def main():
     if opts.hourly:
         inputs["hourly"] = rain
     return publish(opts.root, inputs, opts.as_of, opts.renderer,
-                   expect_current=opts.expect_current, expect_release=opts.expect_release)
+                   expect_current=opts.expect_current, expect_release=opts.expect_release, with_capacity=opts.with_capacity)
 
 
 if __name__ == "__main__":

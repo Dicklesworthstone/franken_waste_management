@@ -11,6 +11,45 @@ vehicle schedule, queue at the gate, permit eligibility, material compatibility,
 ownership constraints, prices or service agreements. It cannot direct a load.
 Treat each candidate as a question for the next investigation.
 
+## Follow a case on the page
+
+Open **Intake interruptions** at the [verified bookmark](us-waste-twin.md#read-a-current-edition).
+The study starts with the final allocation for the two California sites below.
+The figures above the diagram always describe that final result. Step backward
+twice, or focus the slider and press Home and then right five times. At step
+five, assigning Mid-Valley to California Street is cheaper in distance if
+Badlands moves 1,043,568 kg from California Street to El Sobrante. **Account
+for every kilogram** lists the changes with the exact metre counts.
+
+Choose **Reported points** to compare the locations. North is up. Circles
+are approximate in this flat view. Select a point or a name under **Who
+could say no?** to check the recorded coordinates, intake, signed balance,
+peak, assignments and source row. Points may overlap. The permit and
+filing comparisons have their own dates.
+
+Under **What would have to change?**, keep the default cases and choose
+50 km and +50%. All displaced kilograms fit. The worst single refusal still
+leaves 72,349,611 kg. At 50 km and +100% every single refusal fits. This
+exercise changes the assumed throughput. It supplies no evidence a receiver
+can operate that fast. Each cell retains exclusions that are still in range.
+Directly changing an origin or the radius clears local exclusions.
+
+* **One refusal breaks the fit** uses Badlands and San Timoteo. Withhold
+  El Sobrante and the gap grows from zero to 57,925,535 kg.
+* **Two IDs, 235 m apart** keeps both Wisconsin program IDs. **No neighbors
+  on Kauai** leaves Kekaha without a candidate even at 150 km in this set.
+* **Across the U.S.** starts with pairs that would fit if considered
+  separately. Select a case to open its exact interruption. Individual
+  exclusions apply only to the local calculation.
+* **Earlier filings** includes reporters that cannot enter the 2023 test.
+  Select a reporter and an ending year. The chart leaves gaps for missing
+  amounts. Below it, compare a selected starting year or all 13 national
+  starting years with the next filings.
+
+The local address keeps the selected study, comparison and assumptions.
+Presentation choices such as the replay step and the map layer reset.
+Older links refuse across editions. Never publish one.
+
 ## Badlands and Mid-Valley
 
 Start with California reporters `1000046` and `1003918`. In this scenario

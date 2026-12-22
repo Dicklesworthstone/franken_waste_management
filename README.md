@@ -13,6 +13,15 @@ Bookmark **`data/atlas/current/index.html`** for the [offline US Waste Atlas](#e
 The atlas has one current edition. Test roots show **CANDIDATE**. Paths under `releases/` are preserved snapshots.
 Use [`bookmark` with the installation receipt](docs/us-waste-twin.md#read-a-current-edition)
 to check the exact local address before relying on a copy.
+
+Open [**Intake interruptions**](docs/intake-interruptions.md) and go back two steps.
+Why move 1,043,568 kg that already had a destination? Follow the reassignment
+at California Street, then withhold Azusa. **Across the U.S.** repeats the
+same assumptions for 916 single reporters and 830 pairs. Open [**Capacity
+review**](docs/capacity-review.md) to see why the state and federal records
+can put two sites in the opposite order. Choose three Texas files to check,
+widen the ranges and follow the figures to the original rows.
+
 Try [**Shared haulage → Moreno Valley**](docs/shared-haulage.md). Three hypothetical
 cells compete for one receiving yard. On February 16, a second tanker uses the
 last booking by noon. The single tanker makes its last pickup at 17:00.
@@ -373,7 +382,7 @@ tests/e2e/                                           end-to-end scripts; bootstr
 evidence/bootstrap/                                  bootstrap closure bundles (ADR-VER-05)
 tools/week1_capture/                                 the BD-000 day-1 capture: inventory, wget --warc, WARC-only report, anchoring
 tools/decision_checks/                               offline inventory readers, process models, report comparisons and the local atlas publisher
-docs/us-waste-twin.md                                the fourteen atlas views, their inputs, worked examples, replay and installation
+docs/us-waste-twin.md                                the sixteen atlas views, their inputs, worked examples, replay and installation
 docs/shared-haulage.md                               shared tankers, shift books, timing, opening stocks and regional comparisons
 docs/hourly-precipitation.md                         NOAA gauge hours, station exclusions, paired shifts and outage calendars
 docs/drainage.md                                     storage under the cell, hourly gauges and 100 m placement tests
@@ -753,8 +762,9 @@ For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual ex
 
 ### Explore the US Waste Atlas
 
-Use **`data/atlas/current/index.html`** for the fourteen views. They include the national and
-Massachusetts maps, [Georgia reports](docs/georgia-reports.md),
+Use **`data/atlas/current/index.html`** for the sixteen views. They include the national and
+Massachusetts maps, [intake interruptions](docs/intake-interruptions.md),
+[capacity review](docs/capacity-review.md), [Georgia reports](docs/georgia-reports.md),
 [EPA facilities](docs/epa-facilities.md), [storm operations](docs/storm-operations.md),
 [shared haulage](docs/shared-haulage.md), [hourly rain](docs/hourly-precipitation.md),
 US terrain, Massachusetts 3D terrain, precipitation, landfill gas, airspace history, repeat
@@ -1137,10 +1147,13 @@ what happens when Azusa declines or the receiving radius changes. The
 results use reported locations and hypothetical limits. They cannot
 establish route feasibility, eligibility or spare capacity.
 
-These commands use the verified local atlas and the retained EPA and SWIS
-archives. Keep all files private.
+The first command checks the installation and reads both published studies.
+The second and third also reconstruct them from the retained EPA and SWIS
+archives. Keep all files private. The [upgrade guide](docs/us-waste-twin.md#add-the-capacity-studies)
+describes how to add these views to a verified earlier installation.
 
 ```bash
+python3 -I -B tools/decision_checks/capacity.py check
 python3 -I -B tools/decision_checks/capacity.py --replay review 1002514 1006465 1006817
 python3 -I -B tools/decision_checks/capacity.py --replay interrupt 1000046 1003918 --exclude 1007682
 ```

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Capacity review · Waste asset atlas</title>
+<style>
+__CSS__
+#gridArea{display:grid;grid-template-columns:minmax(260px,1.27fr) minmax(220px,1fr);align-items:center;gap:clamp(17px,2vw,35px)}
+#matrix{aspect-ratio:1;max-width:545px;margin:auto;touch-action:manipulation}
+#matrix canvas{display:block;width:100%;height:100%;cursor:crosshair}
+#matrixWrap figcaption{margin-top:9px}
+#matrixWrap .legend{margin:0 0 10px}
+#matrixWrap .key{width:10px;height:10px;border-radius:2px}
+#decision .legend{margin-top:10px}
+#summary b{color:var(--sun)}
+#outcome{margin-top:18px;padding-top:15px;border-top:1px solid #48716b}
+#edgeText{min-height:42px;font-size:13px}
+#evidenceInfo{display:grid;gap:18px}
+#roster .label{margin-top:10px}
+#matrixHint{min-height:40px}
+#sides{margin-top:12px}
+#pairJump{display:grid;grid-template-columns:44px minmax(105px,1fr) 44px;align-items:center;gap:8px}
+#pairJump button{padding:5px}
+#ledger .box{display:flex;flex-direction:column;gap:14px}
+#ledger .box:last-child{margin-bottom:0}
+#lead h3{margin-bottom:7px;color:var(--sun)}
+#lead button{padding:6px 10px}
+#roster button{line-height:1.48}
+#sourcePicks{display:grid;gap:10px}
+#sourcePicks label[hidden]{display:none}
+#scorecards td{font-variant-numeric:tabular-nums}
+.pairName{font-weight:600;text-align:left}
+@media(max-width:1250px) and (min-width:1061px), (max-width:750px){
+ #gridArea{grid-template-columns:1fr}
+ #matrix{max-width:480px}
+}
+@media(max-width:700px){#sourcePicks{grid-column:1/-1}}
+</style>
+</head><body>
+<a class="skip" href="#studyBody" id="skip">Skip to study</a>
+<header><nav class="nav" aria-label="Atlas">
+<a class="navHome" href="index.html">← WASTE ATLAS</a>
+<a href="intake.html">Intake interruptions ↗</a>
+<code id="pin"></code><b id="edition">SNAPSHOT</b>
+</nav></header>
+<div id="archived">Saved snapshot. Check the current atlas bookmark and installation receipt before using a result.</div>
+<noscript>Open the local atlas in a browser with JavaScript enabled.</noscript>
+<p id="error" role="alert" hidden></p>
+<div id="studyBody" tabindex="-1">
+<div class="banner">
+<div class="eyebrow">01 &nbsp; / &nbsp; Texas &amp; California &nbsp; · &nbsp; Evidence review</div>
+<h1>Which files would you check first?</h1>
+<p>Two reports can disagree about which landfill has more room. Choose up to three Texas files and see how many disagreements they touch. Follow a filing back to its source before acting on a number.</p>
+<div class="actions" aria-label="Examples">
+<button id="nominal" class="primary">Three Texas reviews</button>
+<button id="rateExample">A 70 lb/yd³ entry</button>
+<button id="mandatoryExample">Two negative balances</button>
+<button id="badlands">Badlands in California</button>
+<button id="mixed">Two dates at Forward</button>
+</div>
+</div>
+<main class="stack">
+<section class="layout" id="decision" tabindex="-1" aria-label="Equal cost review">
+<aside class="box">
+<h3 class="full">Set the review budget</h3>
+<label>Optional records<select id="countPicks"></select></label>
+<label>Selection rule<select id="rule"></select></label>
+<label class="wide">Independent range on each side<select id="width"></select></label>
+<div id="sourcePicks" class="full"></div>
+<p class="note full" id="ruleHelp"></p>
+<div class="inset full stack"><h3>Two mandatory checks</h3>
+<p class="note">Keep the negative calculations separate from these equal-cost slots.</p>
+<div class="actions" id="mandatoryButtons"></div></div>
+</aside>
+<article class="dark stack" aria-label="Order disagreements">
+<div class="titleline"><div><div class="eyebrow">52 optional sites &nbsp; / &nbsp; 1,326 pairs</div>
+<h2>Opposite orders</h2></div><span class="badge" id="matrixMode"></span></div>
+<div id="gridArea">
+<figure id="matrixWrap">
+<div class="legend"><span><i style="--c:#ffce73"></i>Reached</span><span><i style="--c:#67d4bf"></i>Untouched</span>
+<span><i style="--c:#799492"></i>No longer strict</span></div>
+<div id="matrix"><canvas tabindex="0" id="grid" role="img" aria-label="Pair matrix. Use arrow keys to inspect pairs, Enter to follow the first site."></canvas></div>
+<figcaption id="matrixHint">Sites run from smallest to largest state remainder on both axes. Each pair appears once. Tap a cell or use the arrow keys. The controls beside the matrix offer the same comparisons.</figcaption>
+</figure>
+<div class="stack">
+<div aria-live="polite"><div id="total" class="display"></div><p class="note" id="subtitle"></p></div>
+<div id="summary"></div>
+<div id="outcome" class="stack">
+<div class="eyebrow">Inspect any pair</div>
+<div id="pairJump"><button id="prevPair" aria-label="Previous disagreement">←</button>
+<select id="issue" aria-label="Disagreement"></select><button id="nextPair" aria-label="Next disagreement">→</button></div>
+<div class="pair" id="sides"><label>First record<select id="left"></select></label><label>Second record<select id="right"></select></label></div>
+<div id="lead" class="stack" aria-live="polite"></div>
+</div></div>
+</div>
+</article>
+</section>
+<div class="notice">A reached pair has at least one selected endpoint. It may still be unresolved. The widths are assumptions. This study makes no change to the decision queue.</div>
+<section class="split" id="comparisons">
+<div class="box stack"><h2>Hold today's list fixed</h2>
+<p class="note">Each extra slot gets credit for newly reached pairs only. Compare the same list with the best count at every width.</p>
+<div id="scorecards"></div><div id="tie" class="note"></div></div>
+<div class="box stack"><h2>Try a different rule</h2>
+<p class="note" id="benchmarkText"></p><div id="methods"></div>
+<details id="certificate"><summary>Why 31 files reach every nominal pair</summary>
+<p>The listed cover touches all 172 pairs. The 21 groups below partition all 52 sites. Every two in the same group disagree, so at most one per group can remain unchecked. Both bounds give 31.</p>
+<div id="cliques"></div></details></div>
+</section>
+<section id="ledger" class="stack" tabindex="-1">
+<div class="titleline"><h2>Open the filing</h2><button id="return">↑ Back to the pairs</button></div>
+<p>Start with all 191 reporters. The nine negative year-end balances and the Texas unit finding are separate from the two mandatory August checks. Filtering this list leaves all comparisons intact.</p>
+<div class="panel">
+<aside id="roster" class="box selections stack sticky">
+<label>Find name, ID or permit<input id="search" type="search" autocomplete="off" placeholder="Try 1193 or Badlands"></label>
+<label>Show records<select id="filter"></select></label>
+<div class="line pager"><button id="prev" aria-label="Previous records">←</button><small id="count" aria-live="polite"></small><button id="next" aria-label="More records">→</button></div>
+<div class="results" id="list"></div>
+</aside>
+<article id="evidenceInfo" tabindex="-1" aria-live="polite"></article>
+</div></section>
+<details id="scope" class="box"><summary>What was checked and who was left out</summary>
+<div id="coverage"></div>
+<p>Grade A uses a registry chain. B is a nearby name match. R is a relaxed match. A match can be wrong, a permit may be shared and one reporter can have several records. Follow the actual row and the dates.</p>
+<p>The reported Texas remainder is in short tons. The frozen federal calculation subtracts cumulative disposal rounded to whole metric tons from design, then divides by 0.90718474. The original cumulative mass and the eight-month extrapolation are shown separately. Rebuilding before rounding gives the same strict pair sets at all four widths.</p>
+<p>Every published search uses equal cost, at most three choices, 64 eligible records, 25,000 subsets per budget, 100 ms and 4 MiB. The changed conversion never replaces the frozen evidence or its review order.</p>
+</details>
+</main>
+<footer class="stack">
+<details><summary>Source digests and edition</summary><pre id="proof"></pre></details>
+<p class="disclaimer">This retrospective comparison cannot establish site identity, usable capacity, current ownership or a decision to spend. Keep data and saved links private. Only the verified atlas bookmark selects the installed edition.</p>
+</footer>
+</div>
+<script type="application/json" id="study">__DATA__</script>
+<script type="module">
+__JS__
+</script>
+</body></html>

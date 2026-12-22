@@ -19,6 +19,38 @@ California SWIS material. All dates below refer to the retained versions.
 A later capture of an earlier filing cannot establish what an operator knew
 at the time.
 
+## Read the pair matrix
+
+Choose **Capacity review** from the landing page. The triangle has one cell
+for each unordered pair of the 52 optional reporters, sorted by state
+remainder on each axis. The diagonal marks the same ID on both axes.
+Select a cell or use the two record selectors. Arrow keys move through
+the triangle. Enter opens the first record. The selector between the two
+arrows steps through all 172 original reversals, including ones whose
+ranges now overlap.
+
+1. Leave the three selected records in place. Choose **My list**, then
+   change the range to 20%. The fixed list still reaches 40 strict pairs.
+   Choose **Most pairs** to optimize again at that width.
+2. Select **Three Texas reviews** to reset. Change the selection rule to
+   **Largest gaps**. This compares relative gaps. A high gap need not
+   produce many reversals. Read **New by slot** for the contribution
+   of each additional file after allowing for shared pairs.
+3. Open **A 70 lb/yd³ entry** and compare the trial conversion with the
+   filed row. Expand each group to inspect lost, gained and surviving
+   pairs. Only the trial table changes. Use **Two negative balances** to
+   see the two separate August checks.
+4. Choose **Two dates at Forward**. The federal timeline and the state
+   activity rows explain why a single-date comparison is missing. Open
+   **Badlands in California** and **Test intake** to follow the same
+   program ID into the other study. The federal and state quantities
+   remain separate throughout.
+
+The local URL records the edition, range, rule, list, inspected pair,
+reporter and hypothetical rate. It omits free-text searches. A different
+edition refuses that address with `FWASTE-REF-530`. Return to the verified
+landing page before selecting a new comparison.
+
 ## Follow two records
 
 Start with Whispering Pines (`1002514`, permit 1193) and Grand Prairie
