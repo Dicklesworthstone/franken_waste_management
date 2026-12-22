@@ -149,12 +149,16 @@ def reserve(pool, p, now, minutes):
     return None, dict(job, truck=truck, booked=now)
 
 
-def season(sites, weather, coefficients, p, *, trace=False, dedicated=False):
+def season(sites, weather, coefficients, p, *, trace=False, dedicated=False, hourly=None, hour_logs=None):
     """All three generators stop at the same hour. Decisions use only current stocks and reservations."""
     clocks = range(OPEN, OPEN+p["shift"])
     params = cell.options(dict(trucks=0, **{k: p[k] for k in CELL_KEYS}))
-    streams = [cell.sequence(rain, temp, site["cell"], coefficients, params, detail=trace, appointments=clocks)
-               for site, (rain, temp) in zip(sites, weather, strict=True)]
+    require((hourly is None or len(hourly) == len(sites) and all(row is not None for row in hourly))
+            and (hour_logs is None or len(hour_logs) == len(sites)), "incomplete hourly fleet")
+    streams = [cell.sequence(rain, temp, site["cell"], coefficients, params, detail=trace, appointments=clocks,
+                             hourly=hourly[i] if hourly is not None else None,
+                             hour_log=hour_logs[i] if hour_logs is not None else None)
+               for i, (site, (rain, temp)) in enumerate(zip(sites, weather, strict=True))]
     states = [next(stream) for stream in streams]
     count = len(sites)
     pending = [None]*count

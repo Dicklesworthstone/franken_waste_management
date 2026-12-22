@@ -99,7 +99,20 @@ const Storm = (() => {
   // A shared schedule resumes every cell on the same clock, after treatment and before pickup.
   function* sequence(climate, site, p, physics, even=false, detail=false, drain=null, appointments=null) {
     ensure(!appointments || (!p.trucks && !["haul","all"].includes(p.outage)), "Conflicting truck policies");
-    const {rain, temperature, wet, total} = climate;
+    const {rain, temperature, wet, total, hourly, hourLog} = climate;
+    if (hourly != null) {
+      ensure(!even && !p.thermal && p.start >= 0 && hourly.length === rain.length*24,
+        "Hourly rain needs complete liquid days and a fixed calendar");
+      for (let day=0; day<rain.length; day++) {
+        let sum = 0;
+        for (let h=0; h<24; h++) {
+          const x = hourly[24*day+h];
+          ensure(Number.isFinite(x) && x >= 0, "Missing hourly amount");
+          sum += x;
+        }
+        ensure(Math.abs(sum-rain[day]) < 1e-9, "Hourly depths disagree with daily total");
+      }
+    }
     const start = p.start < 0 ? wet : p.start;
     const {coefficients:[[a,b],[c,d]], assumptions:A} = physics;
     const fraction = physics.cover[p.cover];
@@ -119,7 +132,7 @@ const Storm = (() => {
       snow -= melt;
       const liquid = amount - solid + melt;
       const contact = upstream * liquid * capture, perHour = (area*liquid + contact)/24;
-      const bypass = perHour*(1-fraction), infiltrating = perHour*fraction;
+      let bypass = perHour*(1-fraction), infiltrating = perHour*fraction;
       const outage = day >= start && day < start+p.days ? p.outage : "none";
       const cut = service => outage === service || outage === "all";
       let inlet = 0, load = 0, high = 0, sumpHigh = 0;
@@ -128,6 +141,12 @@ const Storm = (() => {
       r.excluded += upstream*liquid - contact;
       r.input += amount*(area+upstream) + p.moisture;
       for (let hour = 0; hour < 24; hour++) {
+        if (hourly != null) {
+          const depth = hourly[day*24+hour];
+          const waterIn = depth*site.cell_m2/1000 + depth*site.upslope_m2/1000*capture;
+          bypass = waterIn*(1-fraction);
+          infiltrating = waterIn*fraction;
+        }
         const rapid = a*r.fast + b*bypass, column = c*r.slow + d*infiltrating;
         r.surface += r.fast+bypass-rapid;
         const arriving = r.slow+infiltrating-column, resident = p.moisture/24;
@@ -186,14 +205,16 @@ const Storm = (() => {
           collect = yield {tank:r.tank,sump:r.sump,density};
           ensure(typeof collect === "boolean", "Missing fleet decision");
         }
+        const truck = collect ? Math.min(A.tanker,r.tank) : 0;
         if (collect) {
-          const truck = Math.min(A.tanker,r.tank);
           r.hauled += truck;
           r.tank -= truck;
           r.hauled_kg += density*truck;
           r.trips++;
         }
         kgTank = r.tank*density;
+        if (hourLog) hourLog.push({inlet:water,tank:r.tank,sump:r.sump,deficit:excess+overflow,
+          hauled:truck,treated:removed,pumped:pump});
         ensure(r.sump >= 0 && r.tank >= 0 && r.tank <= p.tank + 1e-9 &&
           r.sump <= p.sump + 1e-9 && load <= p.load+1e-9, "Invalid hourly stock");
       }

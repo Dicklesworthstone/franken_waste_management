@@ -107,7 +107,8 @@ def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False, dr
     return next(sequence(daily, temp, terrain, coefficients, p, even=even, detail=detail, drain=drain))
 
 
-def sequence(daily, temp, terrain, coefficients, p, *, even=False, detail=False, drain=None, appointments=None):
+def sequence(daily, temp, terrain, coefficients, p, *, even=False, detail=False, drain=None, appointments=None,
+             hourly=None, hour_log=None):
     """Pause at each shared decision clock after treatment. Send True for a pickup due now.
 
     With no appointments the original per-cell policy runs to completion in one step.
@@ -120,6 +121,12 @@ def sequence(daily, temp, terrain, coefficients, p, *, even=False, detail=False,
             and p["start"] < len(daily) and (not p["thermal"] or temp is not None and len(temp) == len(daily)),
             "invalid calendar or thermal forcing")
     total_mm = math.fsum(daily)
+    if hourly is not None:
+        # Paired HPD experiments replace only the distribution of liquid input within each day.
+        require(not even and not p["thermal"] and p["start"] >= 0 and len(hourly) == 24*len(daily)
+                and all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in hourly)
+                and all(abs(math.fsum(hourly[i*24:i*24+24])-mm) < 1e-9 for i, mm in enumerate(daily)),
+                "hourly depths need complete matching liquid days and a fixed calendar")
     start = p["start"]
     if start < 0:
         start = max(range(len(daily)-2), key=lambda i: sum(round(d*10) for d in daily[i:i+3]))
@@ -157,6 +164,10 @@ def sequence(daily, temp, terrain, coefficients, p, *, even=False, detail=False,
         before_haul, before_treated = hauled, treated
         high = sump_high = 0.
         for hour in range(24):
+            if hourly is not None:
+                depth = hourly[day*24+hour]
+                inflow = depth*area/1000 + depth*contributing/1000*exposure
+                q_fast, q_slow = inflow*(1-penetration), inflow*penetration
             new_fast, new_slow = a*fast+b*q_fast, c*slow+d*q_slow
             surface += fast+q_fast-new_fast
             drainage_water = slow+q_slow-new_slow
@@ -217,6 +228,9 @@ def sequence(daily, temp, terrain, coefficients, p, *, even=False, detail=False,
                 hauled_kg += density*truck
                 trips += 1
             tank_kg = density*tank
+            if hour_log is not None:
+                hour_log.append(dict(inlet=water, tank=tank, sump=sump, deficit=spill+overflow,
+                                     hauled=truck if collect else 0., treated=served, pumped=draw))
             if spill+overflow > 1e-9 and first is None:
                 first = day*24+hour
             require(min(tank, sump, fast, slow, tank_kg, sump_kg) >= -1e-9 and tank <= p["tank"]+1e-9

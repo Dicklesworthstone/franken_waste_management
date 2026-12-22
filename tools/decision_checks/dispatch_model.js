@@ -90,6 +90,8 @@ const Fleet = (() => {
 
   function season(source, p, trace=false, dedicated=false) {
     const {inputs,weather,physics,rules,days} = source;
+    check(weather.length === inputs.length && (weather.every(c => c.hourly == null)
+      || weather.every(c => c.hourly != null)), "Incomplete hourly fleet");
     const hours = new Set(Array.from({length:p.shift}, (_,i) => rules.open+i));
     const streams = inputs.map(({cell},i) =>
       Storm.sequence(weather[i],cell,{...p,trucks:0},physics,false,trace,null,hours));
@@ -194,5 +196,5 @@ const Fleet = (() => {
     }
     return {anchor,year,inputs,settings,wettest,operation,comparisons};
   }
-  return {prepare, season, run, variants};
+  return {parameters, prepare, season, run, variants};
 })();

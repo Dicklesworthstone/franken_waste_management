@@ -200,6 +200,44 @@ class Clock(unittest.TestCase):
             next(gen)
 
 
+class HourlyBalance(unittest.TestCase):
+    def run_hourly(self, depths, **options):
+        params = fleet.settings(dict(dict(start=0, moisture=0, outlet=0, trigger=100, pump=0,
+                                          cover="active", sump=0), **options))
+        sites = [dict(id="hh:a", cell=dict(cell_m2=1000, upslope_m2=4000), drive_min=10, road_m=8000)]
+        logs = [[]]
+        result = fleet.season(sites, [([24., 0., 0., 0.], [5.]*4)], weather.COEFF, params, trace=True,
+                              hourly=depths, hour_logs=logs)
+        book.check(dict(settings=params, operation=result, inputs=sites))
+        return result, logs[0]
+
+    def test_even_hours_match_daily_and_last_hour_cannot_drain_earlier(self):
+        daily, baseline = self.run_hourly(None)
+        hourly, flat = self.run_hourly([[1.]*24+[0.]*72])
+        last, late = self.run_hourly([[0.]*23+[24.]+[0.]*72])
+        self.assertEqual(daily, hourly)
+        self.assertEqual(baseline, flat)
+        self.assertEqual(len(late), 96)
+        self.assertEqual(last["input"], daily["input"])
+        self.assertEqual(last["input"], 120)
+        self.assertAlmostEqual(last["input_kg"], daily["input_kg"])
+        self.assertEqual(last["sites"][0]["first"], 23)
+        self.assertTrue(all(h["inlet"] == 0 for h in late[:23]))
+        self.assertGreater(late[23]["inlet"], 0)
+        self.assertAlmostEqual(sum(h["deficit"] for h in late), last["deficit"])
+        self.assertGreater(last["held"], daily["held"])
+
+    def test_missing_misdated_or_mixed_weather_cannot_run(self):
+        hourly = [[1.]*24+[0.]*72]
+        for depths in ([], [None], [[0.]*95], [[0.]*24+[1.]*24+[0.]*48],
+                       [[-1., 25.]+[0.]*94], [[float("nan")]+[0.]*95], [[True]*24+[0.]*72]):
+            with self.subTest(days=depths), self.assertRaises(payload.Refusal):
+                self.run_hourly(depths)
+        for options in (dict(thermal=True), dict(start=-1)):
+            with self.assertRaises(payload.Refusal):
+                self.run_hourly(hourly, **options)
+
+
 class Balance(unittest.TestCase):
     def test_first_booking_is_not_a_withdrawal_until_pickup(self):
         r = example(loads=1)
