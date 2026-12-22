@@ -137,7 +137,9 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     let [az, el, back, x, y, z] = [now.az + sway + turn.az, clamp(now.el + turn.el, 6, 86), now.back, now.x, now.y, now.z];
     let [sx, sy] = home.shift ?? [0, 0];
     const s = shot();
-    if (s) [az, el, back, x, y, z, sx, sy] = s as [number, number, number, number, number, number, number, number];
+    // Two numbers only move the picture over, wherever the scene itself has put the camera.
+    if (s?.length === 2) [sx, sy] = s as [number, number];
+    else if (s) [az, el, back, x, y, z, sx, sy] = s as [number, number, number, number, number, number, number, number];
     target.set(x, y, z);
     camera.position.set(x + Math.sin(az * RAD) * Math.cos(el * RAD) * back, y + Math.sin(el * RAD) * back, z + Math.cos(az * RAD) * Math.cos(el * RAD) * back);
     camera.lookAt(target);

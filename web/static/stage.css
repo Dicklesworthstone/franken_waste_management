@@ -779,6 +779,15 @@
   .stage-copy .d2 {
     font-size: clamp(2.5rem, 4.1vw, 3.9rem);
   }
+  /* The scene runs under the words, and some landfills are pale there. */
+  .stage-copy > :is(.lede, a) {
+    text-shadow:
+      0 0 0.15em rgb(9 10 7 / 0.95),
+      0 0 0.35em rgb(9 10 7 / 0.95),
+      0 0 0.7em rgb(9 10 7 / 0.95),
+      0 0 0.7em rgb(9 10 7 / 0.9),
+      0 0 1.5em rgb(9 10 7 / 0.9);
+  }
   .stage-panel {
     grid-area: panel;
     align-self: start;

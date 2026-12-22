@@ -1336,6 +1336,72 @@ The check compares the whole supplied queue, including tie breaks before score r
 It cannot establish that the queue includes every real decision or that the supplied costs
 are accurate. Running without a queue only reconstructs the source evidence.
 
+### Review Texas discrepancies beside the ranked queue
+
+Use `--rank-in` to run the installed mirror and retain the exact input and its checked output
+in a new private directory. This [worked scenario](tests/e2e/bd-234/scenario.json) supplies
+illustrative costs, decisions and priorities for ten source findings and fourteen other tasks.
+The checker fills in the ten identities, sites, kinds and suggested evidence from the pinned
+sources. Run it from the repository root with the local EPA archive available.
+
+```bash
+work=$(mktemp -d data/tx-review.XXXXXXXX)
+python3 -I -B tools/decision_checks/check.py contradictions \
+  --scenario tests/e2e/bd-234/scenario.json --rank-in "$work/native" \
+  --mirror-binary "${FWASTE_MIRROR:-fwaste-mirror}" --reviews 3 > "$work/review.json"
+jq '.result.texas_review | {mandatory, unavailable, selected: .review.selected,
+    pairs: .review.new_pairs_by_site, tasks: [.linked_tasks[] | {rank, id, review_sites}]}' "$work/review.json"
+```
+
+For an existing full task list, replace `--scenario …` with `--queue FILE`. You can also
+reopen the saved ranking, change the width and check a saved Texas comparison in one pass.
+
+```bash
+python3 -I -B tools/decision_checks/check.py texas > "$work/comparison.json"
+python3 -I -B tools/decision_checks/check.py contradictions \
+  --queue "$work/native/queue.json" --report "$work/native/ranked.json" \
+  --texas-report "$work/comparison.json" --reviews 1 --stress-pct 20 |
+  jq '.result.texas_review | {mandatory, unavailable, selected: .review.selected}'
+```
+
+The two mandatory checks use the August 2024 Texas comparison. The nine federal negatives
+use year-end 2023. At zero stress, Whispering Pines, Turkey Creek and McCommas Bluff touch
+22, 20 and 18 additional pairs respectively. At 20% stress, Turkey Creek alone leads with 15.
+The view links existing tasks once per task, retains shared evidence IDs and assigns no dollar
+value to a pair. It never changes a rank. Keep the files private.
+
+Each optional review costs one unit by default. With `--review-costs FILE`, supply a JSON
+object mapping all 52 optional facility IDs to exact, nonnegative dollar strings. These are
+separate from the costs of queued tasks. Unequal or incomplete costs, or hitting the search
+limit, leave the queue, populations and mandatory checks visible with an `unavailable` reason.
+`--review-ms 0` exercises that path. A stale comparison or incomplete ranking fails verification.
+
+**Check a task against a quote.** The scenario includes a prospective measurement of remaining
+life for the J2 example. The following check uses the same simulation date as the mirror. The
+error bound describes the measurement being considered. There is no observed reading yet.
+
+```bash
+profile=tests/e2e/gate-decide-01-m0-arm/e124.json
+"${FWASTE_BIN:-fwaste}" --as-of 2026-12-02T00:00:00Z quote special --profile "$profile" |
+  python3 -I -B tools/decision_checks/check.py contradictions \
+    --queue "$work/native/queue.json" --report "$work/native/ranked.json" \
+    --lifetime-task task:example-e124 --profile "$profile" --quote - --error-years 1 |
+  jq '.result.lifetime_measurement'
+```
+
+For this profile, a one-year error bound reduces worst-case regret by $5,175,929.52–$5,175,929.53.
+The interval is gross of the measurement cost. It carries no probability or purchase authority.
+With `--scenario`, the checker can fill in an absent `task.value` for the named active acceptance
+task in `other_tasks`. Supplied values must already agree. It refuses a quote after the simulation
+date, a price that only breaks even when the counter promises a gain, or a conflicting task value.
+The caller identifies the affected decision and supplies the cost. Neither the task link nor the
+quote's authenticity is established by this arithmetic check.
+
+For the local end-to-end checks, set `FWASTE_KA_SELECT` to the `ka_select` verifier example,
+`FWASTE_BIN` to the installed `fwaste` and `FWASTE_MIRROR` to the native mirror.
+Run `bash tests/e2e/bd-232/run.sh` with the tracked join and `bash tests/e2e/bd-234/run.sh`
+with the EPA and SWIS archives. Only the independent gate runner can issue a closure record.
+
 ### Replay the decision examples
 
 The F3 evaluator orders the 20 markets by ID before drawing bootstrap positions. It includes the whole

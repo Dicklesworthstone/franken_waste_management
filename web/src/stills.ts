@@ -50,11 +50,11 @@ body *{visibility:hidden!important}
 #${id} :is(.scene,.site3d) canvas{visibility:visible!important;opacity:1!important;transition:none!important}`;
 interface Shot {
   size: [width: number, height: number, scale: number];
-  /** Places the camera: src/figures/stage.ts and hero.ts read it. */
+  /** Places the camera, or with two numbers only moves the picture over: src/figures/stage.ts and hero.ts read it. */
   camera?: string;
   /** Where to put the timeline first. "wettest" is the wettest day of the outage the storm twin runs through. */
   at?: string;
-  /** A button in the section to press first. */
+  /** A button in the section to press first, unless the scene's own tour already has. */
   press?: string;
   /** Milliseconds to let the scene run, for rain, drops and gas. */
   live?: number;
@@ -68,7 +68,8 @@ async function scene(id: string, o: Shot) {
   // A scene starts when its section comes near the window.
   await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
   await page.locator(`#${id}[data-live]`).waitFor({ state: "attached", timeout: 15_000 });
-  if (o.press) await page.locator(`#${id} ${o.press}`).click();
+  const press = o.press && page.locator(`#${id} ${o.press}`);
+  if (press && (await press.getAttribute("aria-pressed")) !== "true") await press.click();
   await page.addStyleTag({ content: alone(id) });
   if (o.at)
     await page.locator(`#${id} [data-strip] input`).evaluate((el: HTMLInputElement, at) => {
@@ -139,10 +140,10 @@ async function touchIcon() {
 /** The scenes on the cards: where the camera stands, and the moment it catches. */
 const SCENES: Record<string, [id: string, shot: Omit<Shot, "size">]> = {
   home: ["atlas", { camera: "-9 33 138 0 0 2 -0.19 -0.03", at: "2024", live: 900 }],
-  storm: ["storm", { camera: "36 26 160 4 0 0 -0.19 -0.02", at: "wettest", live: 1800 }],
+  storm: ["storm", { camera: "-0.2 -0.03", at: "wettest", press: ".lens", live: 6000 }],
   pack: ["pack", { camera: "66 12 22.5 1.5 1.7 -0.85 -0.2 0.05", press: '[data-toggle="inside"]' }],
   space: ["space", { camera: "41 20 128 0 5 0 -0.2 -0.01" }],
-  gas: ["gas", { camera: "41 18 122 0 5 0 -0.2 -0.01", at: "46", live: 1500 }],
+  gas: ["gas", { camera: "-0.2 0", at: "46", press: ".lens", live: 6000 }],
   lidar: ["lidar", { camera: "28 31 156 0 0 0 -0.2 -0.02" }],
   quote: ["fig-hero", { camera: "31 12.5 7.4 -1.6 7.6 0.6 -0.2 -0.07 170", press: ".lens", live: 3000 }],
 };
