@@ -11,6 +11,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[2]/"tools/decision_checks"))
 from step_log import parse_step
 import hourly
+import hourly_drainage
 import hourly_model
 import hourly_timing
 
@@ -33,6 +34,8 @@ def main():
         program = [hourly.__file__, action]
         if action == "calendar":
             program = [hourly_timing.__file__, "--out", str(result_path)]
+        if action == "layer":
+            program = [hourly_drainage.__file__, "--out", str(result_path)]
         command = [*python, str(HERE.parent/"harness.py"), "step", "--gate", "GATE-LEACH-02", "--bead", "BD-086b",
                    "--step", label, "--timeout", "240", "--expect", str(expected), "--", *python, *program,
                    "--study", str(study), "--pin", pin, "--as-of", cut, *extra]
@@ -43,8 +46,8 @@ def main():
         if (result.returncode or row["step"] != label or row["exit_code"] != expected
                 or row["refusal_codes"] != ([f"FWASTE-REF-{refusal}"] if refusal else [])):
             raise ValueError("wrong exit or refusal at "+label)
-        if action == "calendar" and result_path.exists() != (expected == 0):
-            raise ValueError("calendar result does not match exit status at "+label)
+        if action in ("calendar", "layer") and result_path.exists() != (expected == 0):
+            raise ValueError("result does not match exit status at "+label)
 
     denton = ["--id", "hh:1000372", "--year", "2024", "--fleet", "2"]
     compare = [*denton, "--expect-model", model]
@@ -68,6 +71,21 @@ def main():
     step("leap-day", "calendar", extra=[*calendar, "--date", "2024-02-29"])
     step("last-whole-outage", "calendar", extra=[*calendar, "--date", "2024-12-28", "--trace"])
     step("reversal-ledgers", "calendar", extra=[*calendar, "--date", "2024-06-15", "--trace"])
+    point = ["--id", "hh:1000397", "--year", "2024"]
+    local = ["--expect-method", hourly_drainage.method(), "point", *point, "--outage", "pump"]
+    step("layer-drift", "layer", 8, 530, extra=["--expect-method", "0"*64, "population"])
+    step("layer-no-gauge", "layer", 5, 253, extra=["point", "--id", "hh:1000010", "--year", "2024",
+                                                    "--outage", "none", "--k", "1e-4"])
+    step("layer-needs-k", "layer", 4, 807, extra=local)
+    step("missing-neighbor", "compare", 5, 253, extra=point)
+    site = data["records"]["hh:1000397"]["cell"]
+    changed = dict(data, records={**data["records"], "hh:1000397": dict(data["records"]["hh:1000397"],
+                   cell=dict(site, upslope_m2=site["upslope_m2"]+625))})
+    raw = hourly.canonical(changed)
+    path = args.scratch/"shifted-catchment.json"
+    hourly.assets.private(path, raw)
+    step("wrong-catchment", "layer", 8, 531, study=path, pin=hourly.rt.digest(raw), extra=[*local, "--k", "1e-4"])
+    step("point-without-group", "layer", extra=[*local, "--k", "1e-4"])
     key = data["links"]["hh:1000372"]["2024"]["eligible"][0][0]
     year = data["catalog"][key]["years"]["2024"]
     tests = [("doubled-hour", year, "wet", [year["wet"][0], *year["wet"]]),
