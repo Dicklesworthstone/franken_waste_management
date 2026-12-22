@@ -84,27 +84,41 @@ pub struct TxAs187Record {
     pub annual_tons_st: Decimal,
     /// Reported remaining capacity in cubic yards (`cy`).
     pub remaining_cy: Decimal,
-    /// Operator-reported remaining life in years (for diagnostic comparison only; never emitted as point life!).
-    pub reported_years_remaining: Decimal,
-    /// Operator-reported compaction density in `lb/cy` (if reported; latent prior, never fixed fact!).
+    /// Remaining capacity as the state prints it in short tons: its cubic yards at the operator's own density.
+    pub reported_remaining_st: Decimal,
+    /// Operator-reported remaining life in years, where one is given. The table writes the state's "<1" as 0.5. For
+    /// comparison only: it is never emitted as a life.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reported_compaction_lb_cy: Option<Decimal>,
-    /// Exact integer-microdegree location validated via TX 2-dp dialect (`ADR-DATA-03` Rule 5).
-    pub location: GeoPoint,
-    /// Conservative horizontal uncertainty radius in meters (`>= 750 m` when 2-dp quantized).
-    pub horizontal_uncertainty_m: u32,
+    pub reported_years_remaining: Option<Decimal>,
+    /// Operator-reported compaction density in `lb/cy`: a prior, never a fact.
+    pub reported_compaction_lb_cy: Decimal,
+    /// The state's regulated-entity number, where its facility list has the permit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regulated_entity: Option<String>,
+    /// The list has this permit number under another amendment letter only.
+    pub listed_under_other_amendment: bool,
+    /// Integer-microdegree location, read under the TX 2-dp dialect (`ADR-DATA-03` Rule 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<GeoPoint>,
+    /// Horizontal uncertainty of `location` in metres (at least 750 m at two decimal places).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizontal_uncertainty_m: Option<u32>,
     pub quantized_two_dp: bool,
-    pub owner_name: String,
+    /// Why there is no `location`. The state's list has longitudes without their minus sign, and they are not mended here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location_missing: Option<String>,
     pub valid_from: Date,
     #[serde(with = "tx_time_rfc3339")]
     pub known_from: TxTime,
     pub source_snapshot: String,
 }
 
-/// Parse a Texas TCEQ `AS-187` CSV table into typed [`TxAs187Record`]s.
+/// Read the table of Texas landfills that the P02 step cuts from the state's AS-187 report and its facility list.
 ///
-/// Expected header columns:
-/// `permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_cy,remaining_years,compaction_lb_per_cy,latitude,longitude,owner_name`
+/// The state publishes AS-187 as a PDF. The table has one row a permit, with the columns `permit, site_name, county,
+/// tons_fyYYYY_st, rem_cy, rate_lb_cy, rem_tons_st, rem_yrs, list_match, rn, list_lat, list_lon` among others, and its
+/// fiscal year is in the tonnage column's name. It names no owner. A row whose coordinate is missing or outside Texas
+/// keeps its figures and says why it has no location; anything else that does not read refuses the whole table.
 pub fn parse_tx_as187_csv(
     csv_text: &str,
     source_snapshot: &str,
@@ -116,100 +130,129 @@ pub fn parse_tx_as187_csv(
             "source_snapshot must not be empty".into(),
         ));
     }
+    let quarantined = |cause: String| -> IngestError {
+        IngestRefusal::new(codes::REF_QUARANTINED, format!("TX AS-187 {cause}")).into()
+    };
     let table = parse_delimited(csv_text, ',')?;
     if table.len() < 2 {
         return Err(IngestError::Usage(
             "TX AS-187 CSV requires a header row and at least one data row".into(),
         ));
     }
-    let headers: BTreeMap<String, usize> = table[0]
+    let headers: Vec<String> = table[0]
+        .iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .collect();
+    let col = |name: &str| -> IngestResult<usize> {
+        let mut at = headers.iter().enumerate().filter(|(_, h)| *h == name);
+        match (at.next(), at.next()) {
+            (Some((i, _)), None) => Ok(i),
+            (None, _) => Err(quarantined(format!(
+                "table has no column {name:?}; it reads the one cut from the state's report and facility list"
+            ))),
+            _ => Err(quarantined(format!("table repeats the column {name:?}"))),
+        }
+    };
+    let years: Vec<(usize, u16)> = headers
         .iter()
         .enumerate()
-        .map(|(i, h)| (h.trim().to_ascii_lowercase(), i))
-        .collect();
-
-    let col = |name: &str| -> IngestResult<usize> {
-        headers.get(name).copied().ok_or_else(|| {
-            IngestRefusal::new(
-                codes::REF_QUARANTINED,
-                format!("TX AS-187 CSV missing required column {name:?}"),
-            )
-            .into()
+        .filter_map(|(i, h)| {
+            let year = h.strip_prefix("tons_fy")?.strip_suffix("_st")?;
+            (year.len() == 4).then(|| year.parse().ok().map(|y| (i, y)))?
         })
+        .collect();
+    let [(i_tons, fiscal_year)] = years[..] else {
+        return Err(quarantined(format!(
+            "table needs one tonnage column named tons_fyYYYY_st and has {}",
+            years.len()
+        )));
     };
-
-    let i_permit = col("permit_id")?;
+    let i_permit = col("permit")?;
     let i_name = col("site_name")?;
     let i_county = col("county")?;
-    let i_fy = col("fiscal_year")?;
-    let i_ann = col("annual_tons_st")?;
-    let i_rem_cy = col("remaining_cy")?;
-    let i_rem_yr = col("remaining_years")?;
-    let i_comp = col("compaction_lb_per_cy")?;
-    let i_lat = col("latitude")?;
-    let i_lon = col("longitude")?;
-    let i_owner = col("owner_name")?;
+    let i_cy = col("rem_cy")?;
+    let i_rate = col("rate_lb_cy")?;
+    let i_st = col("rem_tons_st")?;
+    let i_years = col("rem_yrs")?;
+    let i_match = col("list_match")?;
+    let i_rn = col("rn")?;
+    let i_lat = col("list_lat")?;
+    let i_lon = col("list_lon")?;
 
+    let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::with_capacity(table.len() - 1);
-    for (row_idx, r) in table.iter().skip(1).enumerate() {
-        if r.len() != table[0].len() {
-            return Err(IngestRefusal::new(
-                codes::REF_QUARANTINED,
-                format!(
-                    "TX AS-187 row {} has {} columns vs {} headers",
-                    row_idx + 1,
-                    r.len(),
-                    table[0].len()
-                ),
-            )
-            .into());
+    for (n, r) in table.iter().enumerate().skip(1) {
+        if r.len() != headers.len() {
+            return Err(quarantined(format!(
+                "row {n} has {} columns under {} headers",
+                r.len(),
+                headers.len()
+            )));
         }
         let permit_id = r[i_permit].trim().to_string();
         let site_name = r[i_name].trim().to_string();
-        let county = r[i_county].trim().to_string();
         if permit_id.is_empty() || site_name.is_empty() {
-            return Err(IngestError::Usage(format!(
-                "TX AS-187 row {} has empty permit_id or site_name",
-                row_idx + 1
+            return Err(quarantined(format!("row {n} has no permit or no name")));
+        }
+        if !seen.insert(permit_id.to_ascii_uppercase()) {
+            return Err(quarantined(format!(
+                "row {n} repeats the permit {permit_id}"
             )));
         }
-        let fiscal_year: u16 = r[i_fy].trim().parse().map_err(|e| {
-            IngestError::Usage(format!(
-                "TX AS-187 row {} invalid fiscal_year {:?}: {e}",
-                row_idx + 1,
-                r[i_fy]
-            ))
-        })?;
-        let annual_tons_st = parse_nonneg_decimal("annual_tons_st", &r[i_ann])?;
-        let remaining_cy = parse_nonneg_decimal("remaining_cy", &r[i_rem_cy])?;
-        let reported_years_remaining = parse_nonneg_decimal("remaining_years", &r[i_rem_yr])?;
-        let comp_raw = r[i_comp].trim();
-        let reported_compaction_lb_cy = if comp_raw.is_empty() {
-            None
-        } else {
-            Some(parse_nonneg_decimal("compaction_lb_per_cy", comp_raw)?)
+        let listed_under_other_amendment = match r[i_match].trim() {
+            "exact" | "none" => false,
+            "base_permit" => true,
+            other => {
+                return Err(quarantined(format!(
+                    "row {n} has an unknown list match {other:?}"
+                )));
+            }
         };
-        let tx_coord = parse_tx_coord_with_dialect(r[i_lat].trim(), r[i_lon].trim())?;
-        let location = GeoPoint::new(
-            parse_deg_to_microdeg(r[i_lat].trim())?,
-            parse_deg_to_microdeg(r[i_lon].trim())?,
-            Country::Us,
-        )?;
-        let owner_name = r[i_owner].trim().to_string();
-
+        let (lat, lon) = (r[i_lat].trim(), r[i_lon].trim());
+        let placed = if lat.is_empty() || lon.is_empty() {
+            Err("the state's facility list gives no coordinate for this permit".to_string())
+        } else {
+            match parse_tx_coord_with_dialect(lat, lon) {
+                Ok(at) => Ok((
+                    GeoPoint::new(
+                        parse_deg_to_microdeg(lat)?,
+                        parse_deg_to_microdeg(lon)?,
+                        Country::Us,
+                    )?,
+                    at,
+                )),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        let (location, horizontal_uncertainty_m, quantized_two_dp, location_missing) = match placed
+        {
+            Ok((point, at)) => (
+                Some(point),
+                Some(at.horizontal_uncertainty_m),
+                at.quantized_two_dp,
+                None,
+            ),
+            Err(why) => (None, None, false, Some(why)),
+        };
+        let given = |i: usize| Some(r[i].trim()).filter(|v| !v.is_empty());
         out.push(TxAs187Record {
             permit_id,
             site_name,
-            county,
+            county: r[i_county].trim().to_string(),
             fiscal_year,
-            annual_tons_st,
-            remaining_cy,
-            reported_years_remaining,
-            reported_compaction_lb_cy,
+            annual_tons_st: parse_nonneg_decimal(&headers[i_tons], &r[i_tons])?,
+            remaining_cy: parse_nonneg_decimal("rem_cy", &r[i_cy])?,
+            reported_remaining_st: parse_nonneg_decimal("rem_tons_st", &r[i_st])?,
+            reported_years_remaining: given(i_years)
+                .map(|v| parse_nonneg_decimal("rem_yrs", v))
+                .transpose()?,
+            reported_compaction_lb_cy: parse_nonneg_decimal("rate_lb_cy", &r[i_rate])?,
+            regulated_entity: given(i_rn).map(str::to_string),
+            listed_under_other_amendment,
             location,
-            horizontal_uncertainty_m: tx_coord.horizontal_uncertainty_m,
-            quantized_two_dp: tx_coord.quantized_two_dp,
-            owner_name,
+            horizontal_uncertainty_m,
+            quantized_two_dp,
+            location_missing,
             valid_from,
             known_from,
             source_snapshot: source_snapshot.to_string(),
@@ -261,23 +304,42 @@ impl TxAs187Record {
 // CA CalRecycle SWIS + RDRS Adapters
 // ============================================================================
 
-/// One parsed site row from a CalRecycle `SWIS` export (`BD-043`, `ADR-DATA-03` Rule 1, `OPEN-TWIN-1`).
+/// One disposal activity of a site, from CalRecycle's SWIS site-activity export (`BD-043`, `ADR-DATA-03` Rule 1). A
+/// site can have several.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CaSwisRecord {
     pub swis_number: String,
     pub site_name: String,
+    /// What the state calls the activity, such as "Solid Waste Landfill".
+    pub activity: String,
+    /// Its operational status, such as "Active" or "Closed".
+    pub status: String,
     pub county: String,
-    pub owner_name: String,
-    pub operator_name: String,
-    /// Remaining airspace capacity in cubic yards (`cy`; `OPEN-TWIN-1` fail-closed default!).
-    pub remaining_capacity_cy: Decimal,
-    /// Permitted design capacity in cubic yards (`cy`), if published.
+    /// EPA's Facility Registry number, where the state gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frs_id: Option<String>,
+    /// Remaining airspace in cubic yards, only where the state gives it in cubic yards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_capacity_cy: Option<Decimal>,
+    /// Why there is no `remaining_capacity_cy`: none is given, or it has another unit or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity_missing: Option<String>,
+    /// The day the state gives for the remaining capacity. It can be years before the export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_on: Option<Date>,
+    /// Permitted design capacity in cubic yards, under the same rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permitted_capacity_cy: Option<Decimal>,
-    /// Plausible calendar closure year (if present and ≤ 2200); outliers > 2200 refuse with `FWASTE-REF-905`!
+    /// The year the activity ceased or is expected to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closure_year: Option<u16>,
+    /// The state's word for that year: "Actual" or "Estimated".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closure_basis: Option<String>,
+    /// Why a closing date in the export is not in `closure_year` (`FWASTE-REF-905` past 2200).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closure_missing: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<GeoPoint>,
     pub header_shift_repaired: bool,
@@ -287,8 +349,23 @@ pub struct CaSwisRecord {
     pub source_snapshot: String,
 }
 
-/// Parse raw CalRecycle `SWIS` bytes (UTF-16LE no-BOM + shifted header after `"ZIP Code"` via `ADR-DATA-03` Rule 1)
-/// into typed [`CaSwisRecord`]s (`BD-043`).
+/// A day as SWIS writes it: `6/30/2023`, or `6/30/2023 12:00:00 AM`.
+fn swis_date(raw: &str) -> Option<Date> {
+    let mut parts = raw.split_whitespace().next()?.split('/');
+    let (m, d, y) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    Date::new(y.parse().ok()?, m.parse().ok()?, d.parse().ok()?).ok()
+}
+
+/// Read CalRecycle's SWIS site-activity export (`SiteActivityExports`: UTF-16LE without a byte-order mark, and at times
+/// a header shifted after "ZIP Code", `ADR-DATA-03` Rule 1).
+///
+/// It lists every permitted activity in the state. This keeps those in the "Disposal" category and leaves out
+/// transfer, composting and the rest. Most disposal rows give no capacity, or a number with no unit, and a few give a
+/// rate: those rows stay, without a capacity, and say why. A table without the columns read here is refused, as is one
+/// that lists an activity of a site twice.
 pub fn parse_ca_swis_export(
     raw_bytes: &[u8],
     source_snapshot: &str,
@@ -300,106 +377,121 @@ pub fn parse_ca_swis_export(
             "source_snapshot must not be empty".into(),
         ));
     }
+    let quarantined = |cause: String| -> IngestError {
+        IngestRefusal::new(codes::REF_QUARANTINED, format!("SWIS {cause}")).into()
+    };
     let table = parse_swis_with_dialect(raw_bytes)?;
     if table.rows.is_empty() {
         return Err(IngestError::Usage(
             "SWIS export contains zero data rows".into(),
         ));
     }
+    for name in [
+        "SWIS Number",
+        "Site Name",
+        "Activity",
+        "Activity Category",
+        "Activity Operational Status",
+        "Remaining Capacity",
+        "Remaining Capacity Date",
+        "Max Permit Capacity",
+        "Capacity UoM",
+        "Cease Operation",
+        "Cease Operation Type",
+        "EPA Federal RegistryID",
+        "Latitude",
+        "Longitude",
+        "County",
+    ] {
+        if !table.headers.iter().any(|h| h == name) {
+            return Err(quarantined(format!(
+                "export has no column {name:?}: this reads the site-activity export (SiteActivityExports)"
+            )));
+        }
+    }
 
-    let mut out = Vec::with_capacity(table.rows.len());
-    for (idx, row) in table.rows.iter().enumerate() {
-        let get = |keys: &[&str]| -> Option<String> {
-            for k in keys {
-                if let Some(v) = row.get(*k) {
-                    let t = v.trim();
-                    if !t.is_empty() {
-                        return Some(t.to_string());
-                    }
-                }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for (n, row) in table.rows.iter().enumerate() {
+        let n = n + 1;
+        let get = |name: &str| row[name].trim();
+        let given = |name: &str| Some(get(name)).filter(|v| !v.is_empty());
+        if get("Activity Category") != "Disposal" {
+            continue;
+        }
+        let need = |name: &str| -> IngestResult<String> {
+            given(name)
+                .map(str::to_string)
+                .ok_or_else(|| quarantined(format!("row {n} has an empty {name:?}")))
+        };
+        let swis_number = need("SWIS Number")?;
+        let site_name = need("Site Name")?;
+        let activity = need("Activity")?;
+        if !seen.insert((swis_number.clone(), activity.clone())) {
+            return Err(quarantined(format!(
+                "row {n} lists {activity:?} at {swis_number} again"
+            )));
+        }
+
+        let in_cubic_yards = get("Capacity UoM") == "Cubic Yards";
+        let volume = |name: &str| -> IngestResult<Option<Decimal>> {
+            match given(name) {
+                Some(v) if in_cubic_yards => parse_nonneg_decimal(name, v).map(Some),
+                _ => Ok(None),
             }
-            None
         };
-        let swis_number = get(&["SWIS Number", "SWIS No", "swis_number"]).ok_or_else(|| {
-            IngestRefusal::new(
-                codes::REF_QUARANTINED,
-                format!("SWIS row {} missing SWIS Number column", idx + 1),
-            )
-        })?;
-        let site_name = get(&["Site Name", "Name", "site_name"]).ok_or_else(|| {
-            IngestRefusal::new(
-                codes::REF_QUARANTINED,
-                format!("SWIS row {} missing Site Name column", idx + 1),
-            )
-        })?;
-        let county = get(&["County", "county"]).unwrap_or_default();
-        let owner_name = get(&["Owner", "Owner Name", "owner_name"]).unwrap_or_default();
-        let operator_name = get(&["Operator", "Operator Name", "operator_name"])
-            .unwrap_or_else(|| owner_name.clone());
-
-        let rem_raw = get(&[
-            "Remaining Capacity",
-            "Remaining Capacity (cu yds)",
-            "remaining_capacity_cy",
-        ])
-        .ok_or_else(|| {
-            IngestRefusal::new(
-                codes::REF_QUARANTINED,
-                format!(
-                    "SWIS row {} ({swis_number}) missing Remaining Capacity",
-                    idx + 1
-                ),
-            )
-        })?;
-        let remaining_capacity_cy = parse_nonneg_decimal("remaining_capacity_cy", &rem_raw)?;
-
-        let permitted_capacity_cy = match get(&[
-            "Capacity",
-            "Permitted Capacity",
-            "Max Permitted Capacity (cu yds)",
-            "permitted_capacity_cy",
-        ]) {
-            Some(v) => Some(parse_nonneg_decimal("permitted_capacity_cy", &v)?),
-            None => None,
-        };
-
-        let closure_year = match get(&["Closure Year", "Estimated Closure Year", "closure_year"]) {
-            Some(raw_yr) => {
-                let yr: u16 = raw_yr.parse().map_err(|e| {
-                    IngestError::Usage(format!(
-                        "SWIS row {} ({swis_number}) invalid closure year {raw_yr:?}: {e}",
-                        idx + 1
-                    ))
-                })?;
-                Some(validate_closure_year_claim(
-                    &format!("swis:{swis_number}:closure"),
-                    yr,
-                )?)
-            }
-            None => None,
-        };
-
-        let location = match (
-            get(&["Latitude", "latitude"]),
-            get(&["Longitude", "longitude"]),
+        let remaining_capacity_cy = volume("Remaining Capacity")?;
+        let capacity_missing = match (
+            remaining_capacity_cy,
+            given("Remaining Capacity"),
+            given("Capacity UoM"),
         ) {
-            (Some(lat_s), Some(lon_s)) => {
-                let lat_e6 = parse_deg_to_microdeg(&lat_s)?;
-                let lon_e6 = parse_deg_to_microdeg(&lon_s)?;
-                Some(GeoPoint::new(lat_e6, lon_e6, Country::Us)?)
-            }
+            (Some(_), _, _) => None,
+            (None, None, _) => Some("the state gives no remaining capacity".to_string()),
+            (None, Some(v), None) => Some(format!("the state gives {v} without a unit")),
+            (None, Some(v), Some(unit)) => Some(format!("the state gives {v} in {unit:?}")),
+        };
+        let day = |name: &str| -> IngestResult<Option<Date>> {
+            given(name)
+                .map(|v| {
+                    swis_date(v)
+                        .ok_or_else(|| quarantined(format!("row {n} has {v:?} for {name:?}")))
+                })
+                .transpose()
+        };
+        let (closure_year, closure_missing) = match day("Cease Operation")? {
+            None => (None, None),
+            Some(d) => match validate_closure_year_claim(
+                &format!("swis:{swis_number}:closure"),
+                d.year() as u16,
+            ) {
+                Ok(y) => (Some(y), None),
+                Err(e) => (None, Some(e.to_string())),
+            },
+        };
+        let location = match (given("Latitude"), given("Longitude")) {
+            (Some(lat), Some(lon)) => Some(GeoPoint::new(
+                parse_deg_to_microdeg(lat)?,
+                parse_deg_to_microdeg(lon)?,
+                Country::Us,
+            )?),
             _ => None,
         };
 
         out.push(CaSwisRecord {
             swis_number,
             site_name,
-            county,
-            owner_name,
-            operator_name,
+            activity,
+            status: get("Activity Operational Status").to_string(),
+            county: get("County").to_string(),
+            frs_id: given("EPA Federal RegistryID").map(str::to_string),
             remaining_capacity_cy,
-            permitted_capacity_cy,
+            capacity_missing,
+            measured_on: day("Remaining Capacity Date")?,
+            permitted_capacity_cy: volume("Max Permit Capacity")?,
             closure_year,
+            closure_basis: given("Cease Operation Type").map(str::to_string),
+            closure_missing,
             location,
             header_shift_repaired: table.header_shift_repaired,
             valid_from,
@@ -412,7 +504,8 @@ pub fn parse_ca_swis_export(
 
 impl CaSwisRecord {
     /// Convert SWIS remaining airspace (`cy`) to a [`SetMember`] in short tons (`st`) using `auf_st_per_cy`
-    /// (defaults to `OPEN-TWIN-1` `[0.40, 0.90]` st/cy when `None`).
+    /// (defaults to `OPEN-TWIN-1` `[0.40, 0.90]` st/cy when `None`). Its vintage is the year the capacity was measured,
+    /// where the state gives a day. A row without a capacity in cubic yards has nothing to convert and is refused.
     pub fn to_remaining_capacity_member(
         &self,
         site_id: &str,
@@ -421,7 +514,19 @@ impl CaSwisRecord {
         scale: u8,
     ) -> IngestResult<SetMember> {
         let auf = auf_st_per_cy.unwrap_or_else(open_twin_1_default_auf_st_per_cy);
-        let vol = RationalInterval::exact_decimal(self.remaining_capacity_cy)?;
+        let Some(cy) = self.remaining_capacity_cy else {
+            return Err(IngestRefusal::new(
+                codes::REF_QUARANTINED,
+                format!(
+                    "{} at {} has no capacity in cubic yards: {}",
+                    self.activity,
+                    self.swis_number,
+                    self.capacity_missing.as_deref().unwrap_or("none is given")
+                ),
+            )
+            .into());
+        };
+        let vol = RationalInterval::exact_decimal(cy)?;
         let mass_st = convert_volume_to_mass_with_auf(vol, Some(auf), false)?;
         let interval = mass_st.to_quantity_interval(scale, "st", "as_disposed")?;
         Ok(SetMember {
@@ -434,7 +539,7 @@ impl CaSwisRecord {
                     source_snapshot: self.source_snapshot.clone(),
                     method: QtyMethod::StateReported,
                     scope: MethodScope::SiteDirect,
-                    vintage_year: self.valid_from.year() as u16,
+                    vintage_year: self.measured_on.unwrap_or(self.valid_from).year() as u16,
                     t3_isolated: false,
                 },
             },
@@ -451,6 +556,9 @@ impl CaSwisRecord {
 }
 
 /// Detect capacity envelope changes between two weekly CalRecycle SWIS snapshots (`ADR-TWIN-14`, `KA-WST-89`, `IW-02`).
+///
+/// Each activity of a site is compared with itself. The changes are in cubic yards, so they belong in an envelope kept in
+/// cubic yards. A capacity that appears or goes between the two is no change in airspace and gives no event.
 pub fn diff_swis_snapshots(
     older: &[CaSwisRecord],
     newer: &[CaSwisRecord],
@@ -462,23 +570,32 @@ pub fn diff_swis_snapshots(
             "source_snapshot must not be empty".into(),
         ));
     }
-    let old_map: BTreeMap<&str, &CaSwisRecord> =
-        older.iter().map(|r| (r.swis_number.as_str(), r)).collect();
+    let old_map: BTreeMap<(&str, &str), &CaSwisRecord> = older
+        .iter()
+        .map(|r| ((r.swis_number.as_str(), r.activity.as_str()), r))
+        .collect();
     let mut events = Vec::new();
     for new_rec in newer {
-        if let Some(old_rec) = old_map.get(new_rec.swis_number.as_str()) {
-            let old_r = Ratio::from_decimal(old_rec.remaining_capacity_cy)
-                .map_err(|e| IngestError::Usage(e.to_string()))?;
-            let new_r = Ratio::from_decimal(new_rec.remaining_capacity_cy)
-                .map_err(|e| IngestError::Usage(e.to_string()))?;
+        let same = old_map.get(&(new_rec.swis_number.as_str(), new_rec.activity.as_str()));
+        if let Some(old_rec) = same
+            && let (Some(old_cy), Some(new_cy)) =
+                (old_rec.remaining_capacity_cy, new_rec.remaining_capacity_cy)
+        {
+            let old_r =
+                Ratio::from_decimal(old_cy).map_err(|e| IngestError::Usage(e.to_string()))?;
+            let new_r =
+                Ratio::from_decimal(new_cy).map_err(|e| IngestError::Usage(e.to_string()))?;
             let delta = new_r
                 .checked_sub(old_r)
                 .map_err(|e| IngestError::Usage(e.to_string()))?;
             if delta != Ratio::ZERO {
                 events.push(EnvelopeEvent {
                     event_id: format!(
-                        "swis-diff:{}:{}->{}",
-                        new_rec.swis_number, old_rec.valid_from, new_rec.valid_from
+                        "swis-diff:{}:{}:{}->{}",
+                        new_rec.swis_number,
+                        new_rec.activity,
+                        old_rec.valid_from,
+                        new_rec.valid_from
                     ),
                     site_id: format!("site:ca-swis:{}", new_rec.swis_number),
                     kind: EnvelopeEventKind::SwisSnapshotDiff,

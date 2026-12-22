@@ -213,6 +213,209 @@ fn ka_wst_66_and_ka_wst_76_rev2_short_ton_exact_and_stale_rev1_refused() {
     });
 }
 
+/// The columns of the table that the P02 step cuts from the state's report and its facility list. The rows under it in
+/// these tests are made up.
+const TX_HEADER: &str = "cog,permit,site_name,county,type,tons_fy2024_st,rem_cy,rate_lb_cy,rem_tons_st,rem_yrs,check_remtons,list_match,rn,list_lat,list_lon,list_status,list_name";
+
+/// What the real table has in it: a longitude without its minus sign, a permit the facility list lacks, one it has under
+/// another letter, and no figure for the years left. Each costs its row that one thing and the table nothing.
+#[test]
+fn a_texas_row_keeps_its_figures_when_the_facility_list_fails_it() {
+    let read = |rows: &str| {
+        parse_tx_as187_csv(
+            &format!("{TX_HEADER}\n{rows}"),
+            "snap:tx",
+            Date::new(2024, 8, 31).unwrap(),
+            TxTime::parse("2026-12-03T00:00:00Z").unwrap(),
+        )
+    };
+    let good = "1,10,Plain,Able,1,1000.0,2000.0,1200.0,1200.0,1.2,0.0,exact,RN1,31.50,-97.25,ACTIVE,PLAIN\n";
+    let rows = read(&format!(
+        "{good}\
+         1,11A,No Minus Sign,Able,1,1000.0,2000.0,1200.0,1200.0,,0.0,exact,RN2,31.50,97.25,ACTIVE,X\n\
+         1,12,Not Listed,Baker,4AE,1000.0,0.0,1200.0,0.0,0.5,0.0,none,,,,,\n\
+         1,13C,Other Letter,Baker,1,1000.0,2000.0,1200.0,1200.0,1.2,0.0,base_permit,RN4,31.501,-97.251,ACTIVE,Y\n"
+    ))
+    .unwrap();
+    assert_eq!(rows.len(), 4);
+    for row in &rows {
+        assert_eq!((row.fiscal_year, row.annual_tons_st), (2024, dec("1000.0")));
+        assert_eq!(row.reported_compaction_lb_cy, dec("1200.0"));
+        assert_eq!(row.location.is_none(), row.location_missing.is_some());
+        assert_eq!(
+            row.location.is_none(),
+            row.horizontal_uncertainty_m.is_none()
+        );
+    }
+    let at = rows[0].location.unwrap();
+    assert_eq!((at.lat_e6, at.lon_e6), (31_500_000, -97_250_000));
+    assert_eq!(rows[0].horizontal_uncertainty_m, Some(750));
+    // The sign is not put back: the row says what is wrong with it.
+    let why = rows[1].location_missing.as_deref().unwrap();
+    assert!(
+        why.contains("97.25") && why.contains("outside Texas"),
+        "{why}"
+    );
+    assert_eq!(rows[1].reported_years_remaining, None);
+    let why = rows[2].location_missing.as_deref().unwrap();
+    assert!(why.contains("gives no coordinate"), "{why}");
+    assert_eq!(rows[2].regulated_entity, None);
+    assert_eq!(rows[2].reported_years_remaining, Some(dec("0.5")));
+    assert!(rows[3].listed_under_other_amendment && !rows[0].listed_under_other_amendment);
+    assert_eq!(rows[3].horizontal_uncertainty_m, Some(75));
+
+    let refused = |rows: &str, said: &str| {
+        let e = read(rows).unwrap_err().to_string();
+        assert!(e.contains(said), "{e}");
+    };
+    refused(&format!("{good}{good}"), "repeats the permit 10");
+    refused(&good.replace("exact", "nearby"), "unknown list match");
+    refused(&good.replace(",ACTIVE", ""), "row 1 has 16 columns");
+    refused(&good.replace(",1000.0,", ",-1000.0,"), "negative value");
+    // The columns this reader once asked for were never the state's.
+    for (header, said) in [
+        (
+            "permit_id,site_name,annual_tons_st",
+            "tons_fyYYYY_st and has 0",
+        ),
+        (
+            "permit,site_name,tons_fy2023_st,tons_fy2024_st",
+            "one tonnage column",
+        ),
+        ("site_name,tons_fy2024_st", "no column \"permit\""),
+    ] {
+        let e = parse_tx_as187_csv(
+            &format!("{header}\n1,2,3\n"),
+            "snap:tx",
+            Date::new(2024, 8, 31).unwrap(),
+            TxTime::parse("2026-12-03T00:00:00Z").unwrap(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains(said), "{e}");
+    }
+}
+
+/// The columns this reads from CalRecycle's site-activity export, under its own names. The rows are made up.
+const SWIS_HEADER: &str = "SWIS Number,Site Name,Activity,Activity Category,Activity Operational Status,County,ZIP Code,EPA Federal RegistryID,Remaining Capacity,Remaining Capacity Date,Max Permit Capacity,Capacity UoM,Cease Operation,Cease Operation Type,Latitude,Longitude";
+
+/// What the real export has in it: every kind of activity, capacities with no unit or a rate's, a closing year past
+/// 2200, two activities at one site. None of them stops the rest of the table from being read.
+#[test]
+fn a_california_capacity_counts_only_in_cubic_yards_and_each_activity_stands_alone() {
+    let day = Date::new(2026, 6, 1).unwrap();
+    let known = TxTime::parse("2026-12-03T00:00:00Z").unwrap();
+    let read = |csv: &str| parse_ca_swis_export(csv.as_bytes(), "snap:swis", day, known);
+    let line = |id: &str,
+                activity: &str,
+                category: &str,
+                cap: &str,
+                when: &str,
+                unit: &str,
+                end: &str| {
+        format!(
+            "{id},Site {id},{activity},{category},Active,Able,90001,,{cap},{when},9000,{unit},{end},Estimated,35.1,-119.2\n"
+        )
+    };
+    let table = |rows: &[String]| format!("{SWIS_HEADER}\n{}", rows.concat());
+    let fill = "Solid Waste Landfill";
+    let full = line(
+        "1",
+        fill,
+        "Disposal",
+        "5000",
+        "6/30/2019 12:00:00 AM",
+        "Cubic Yards",
+        "12/31/2050",
+    );
+    let rows = read(&table(&[
+        line(
+            "0",
+            "Large Volume Transfer",
+            "Transfer/Processing",
+            "",
+            "",
+            "",
+            "",
+        ),
+        full.clone(),
+        line(
+            "1",
+            "Asbestos Containing Waste Disposal Site",
+            "Disposal",
+            "70",
+            "",
+            "Cubic Yards",
+            "",
+        ),
+        line("2", fill, "Disposal", "0", "", "", ""),
+        line("3", fill, "Disposal", "400", "", "Tons per year", ""),
+        line("4", fill, "Disposal", "", "", "Cubic Yards", "1/1/2577"),
+    ]))
+    .unwrap();
+    let ids: Vec<&str> = rows.iter().map(|r| r.swis_number.as_str()).collect();
+    assert_eq!(ids, ["1", "1", "2", "3", "4"]);
+    let cy: Vec<Option<Decimal>> = rows.iter().map(|r| r.remaining_capacity_cy).collect();
+    assert_eq!(cy, [Some(dec("5000")), Some(dec("70")), None, None, None]);
+    assert_eq!(rows[0].measured_on, Date::new(2019, 6, 30).ok());
+    assert_eq!(rows[0].closure_year, Some(2050));
+    assert_eq!(rows[0].permitted_capacity_cy, Some(dec("9000")));
+    assert_eq!(rows[3].permitted_capacity_cy, None);
+    for (row, said) in [
+        (&rows[2], "0 without a unit"),
+        (&rows[3], "400 in \"Tons per year\""),
+        (&rows[4], "no remaining capacity"),
+    ] {
+        assert!(row.capacity_missing.as_ref().unwrap().contains(said));
+        let e = row
+            .to_remaining_capacity_member("site:x", None, "a", 2)
+            .unwrap_err();
+        assert_eq!(e.refusal().unwrap().code, codes::REF_QUARANTINED);
+        assert!(e.to_string().contains(said), "{e}");
+    }
+    assert_eq!(rows[4].closure_year, None);
+    assert!(rows[4].closure_missing.as_ref().unwrap().contains("2577"));
+
+    // Next week the landfill has 1,000 more, the asbestos cell at the same site 20 less, and one site gains a unit.
+    let later = read(&table(&[
+        full.replace(",5000,", ",6000,"),
+        line(
+            "1",
+            "Asbestos Containing Waste Disposal Site",
+            "Disposal",
+            "50",
+            "",
+            "Cubic Yards",
+            "",
+        ),
+        line("2", fill, "Disposal", "800", "", "Cubic Yards", ""),
+    ]))
+    .unwrap();
+    let events = diff_swis_snapshots(&rows, &later, known, "snap:diff").unwrap();
+    let deltas: Vec<String> = events
+        .iter()
+        .map(|e| e.delta_capacity.to_string())
+        .collect();
+    assert_eq!(deltas, ["1000.00", "-20.00"]);
+    assert_ne!(events[0].event_id, events[1].event_id);
+
+    for (csv, said) in [
+        (table(&[full.clone(), full.clone()]), "again"),
+        (
+            table(&[full.replace("6/30/2019", "2019-06-30")]),
+            "2019-06-30",
+        ),
+        (table(&[full.replace("Site 1", "")]), "empty \"Site Name\""),
+        (
+            table(&[full]).replace("Capacity UoM", "Unit"),
+            "no column \"Capacity UoM\"",
+        ),
+    ] {
+        let e = read(&csv).unwrap_err().to_string();
+        assert!(e.contains(said), "{e}");
+    }
+}
+
 #[test]
 fn bd_043_tx_as187_and_ca_swis_rdrs_mvc0_cards_and_boundary_ref_231() {
     let as_of_str = "2026-12-03T00:00:00Z";
@@ -223,15 +426,14 @@ fn bd_043_tx_as187_and_ca_swis_rdrs_mvc0_cards_and_boundary_ref_231() {
     // 1. Texas TCEQ AS-187 adapter -> MVC-0 DecisionGrade TwinCard!
     // ========================================================================
     let started_tx = Instant::now();
-    let as187_csv = "\
-permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_cy,remaining_years,compaction_lb_per_cy,latitude,longitude,owner_name
-2278A,McCommas Bluff Landfill,Dallas,2024,1850000,28000000,15.1,1320,32.68,-96.74,City of Dallas Sanitation Services
-";
-    let tx_rows = parse_tx_as187_csv(as187_csv, "snap:tceq-as187-fy24", d_valid, t_known).unwrap();
+    let as187_csv = format!(
+        "{TX_HEADER}\n4,2278A,McCommas Bluff Landfill,Dallas,1,1850000.0,28000000.0,1320.0,18480000.0,15.1,0.0,exact,RN100000001,32.68,-96.74,ACTIVE,MCCOMMAS BLUFF\n"
+    );
+    let tx_rows = parse_tx_as187_csv(&as187_csv, "snap:tceq-as187-fy24", d_valid, t_known).unwrap();
     assert_eq!(tx_rows.len(), 1);
     assert_eq!(tx_rows[0].permit_id, "2278A");
     // ADR-DATA-03 Rule 5: 2-dp TX coordinates carry explicit horizontal uncertainty!
-    assert!(tx_rows[0].horizontal_uncertainty_m > 0);
+    assert_eq!(tx_rows[0].horizontal_uncertainty_m, Some(750));
     assert!(tx_rows[0].quantized_two_dp);
 
     let tx_state_mem = tx_rows[0]
@@ -321,7 +523,7 @@ permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_cy,remaining_yea
     let tx_card = compile_mvc0_twin_card(TwinCardInputs {
         site: tx_site.clone(),
         owners: &owners,
-        raw_owner_fallback: &tx_rows[0].owner_name,
+        raw_owner_fallback: "City of Dallas",
         envelope: &tx_env,
         ghgrp_hist: &tx_hist,
         ghgrp_annual: AnnualTableInput::AnnualRows(&tx_ann),
@@ -462,17 +664,15 @@ permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_cy,remaining_yea
     // ========================================================================
     let started_ca = Instant::now();
     // Real ADR-DATA-03 Rule 1 defect: UTF-16LE (no BOM) AND an extra blank column immediately after "ZIP Code"
-    // (10 data columns for 9 header columns, shifting Owner Name, Remaining Capacity, etc. right by 1)!
-    let swis_w1_csv = "\
-SWIS Number,Site Name,County,ZIP Code,Owner Name,Remaining Capacity,Permitted Capacity,Latitude,Longitude
-19-AA-2000,Sunshine Canyon Landfill,Los Angeles,91344,,Republic Services,10000000,90000000,34.3350,-118.5150
-";
-    let swis_w2_csv = "\
-SWIS Number,Site Name,County,ZIP Code,Owner Name,Remaining Capacity,Permitted Capacity,Latitude,Longitude
-19-AA-2000,Sunshine Canyon Landfill,Los Angeles,91344,,Republic Services,15000000,95000000,34.3350,-118.5150
-";
-    let w1_bytes = encode_utf16le_no_bom(swis_w1_csv);
-    let w2_bytes = encode_utf16le_no_bom(swis_w2_csv);
+    // (one data column more than the header has, shifting Remaining Capacity and the rest right by 1)!
+    let swis_w1_csv = format!(
+        "{SWIS_HEADER}\n19-AA-2000,Sunshine Canyon Landfill,Solid Waste Landfill,Disposal,Active,Los Angeles,91344,,110000000001,10000000,6/30/2025 12:00:00 AM,90000000,Cubic Yards,10/22/2037,Estimated,34.3350,-118.5150\n"
+    );
+    let swis_w2_csv = format!(
+        "{SWIS_HEADER}\n19-AA-2000,Sunshine Canyon Landfill,Solid Waste Landfill,Disposal,Active,Los Angeles,91344,,110000000001,15000000,6/30/2025 12:00:00 AM,95000000,Cubic Yards,10/22/2037,Estimated,34.3350,-118.5150\n"
+    );
+    let w1_bytes = encode_utf16le_no_bom(&swis_w1_csv);
+    let w2_bytes = encode_utf16le_no_bom(&swis_w2_csv);
 
     let d_w1 = Date::new(2026, 5, 25).unwrap();
     let d_w2 = Date::new(2026, 6, 1).unwrap();
@@ -480,8 +680,8 @@ SWIS Number,Site Name,County,ZIP Code,Owner Name,Remaining Capacity,Permitted Ca
     let swis_w2 = parse_ca_swis_export(&w2_bytes, "snap:swis-2026-06-01", d_w2, t_known).unwrap();
     assert!(swis_w1[0].header_shift_repaired);
     assert_eq!(swis_w1[0].swis_number, "19-AA-2000");
-    assert_eq!(swis_w1[0].remaining_capacity_cy, dec("10000000"));
-    assert_eq!(swis_w2[0].remaining_capacity_cy, dec("15000000"));
+    assert_eq!(swis_w1[0].remaining_capacity_cy, Some(dec("10000000")));
+    assert_eq!(swis_w2[0].remaining_capacity_cy, Some(dec("15000000")));
 
     // Weekly SWIS diff detects the +5,000,000 cy expansion (KA-WST-89 / IW-02)!
     let swis_events =
@@ -526,6 +726,8 @@ swis_number,reporting_year,quarter,disposal_tons_st
     let ca_state_mem = swis_w2[0]
         .to_remaining_capacity_member("site:ca-swis:19-AA-2000", None, "mvc0-ca-2026", 2)
         .unwrap();
+    // The state measured it in 2025, a year before the export.
+    assert_eq!(ca_state_mem.member.lineage.vintage_year, 2025);
     // OPEN-TWIN-1: 15,000,000 cy * [0.40, 0.90] = [6,000,000.00, 13,500,000.00] st!
     assert_eq!(ca_state_mem.member.interval.lo.to_string(), "6000000.00");
     assert_eq!(ca_state_mem.member.interval.hi.to_string(), "13500000.00");
