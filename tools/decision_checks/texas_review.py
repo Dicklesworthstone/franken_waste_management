@@ -1,14 +1,13 @@
 """Recheck a BD-231 report from the pinned CSV, without the producer's masks or path search."""
 import csv
+import io
+import json
 from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
-import io
 from itertools import combinations
-import json
-from math import ceil, comb, floor
+from math import ceil, comb, floor, isfinite, lcm
 from time import monotonic
-
 
 REPORT_LIMIT = 64 * 1024
 WIDTHS = (0, 5, 10, 20)
@@ -49,8 +48,12 @@ def read_join(raw, *, sites=None):
         if site["permit_shared_with_other_fid"] != "False":
             reasons.append("shared_permit")
         if sites is not None:
-            sites[key] = dict(name=site["ghgrp_name"], grade=site["grade"],
-                              permits=site["permits"].split("|"), excluded_for=reasons)
+            sites[key] = {
+                "name": site["ghgrp_name"],
+                "grade": site["grade"],
+                "permits": site["permits"].split("|"),
+                "excluded_for": reasons,
+            }
         if reasons:
             continue
         # Put both measures in metric tons. The common positive conversion
@@ -92,21 +95,42 @@ def explain(sites, pool, edges, width, row, method):
         federal = lo * pool[a][1] - hi * pool[b][1]
         if min(state, federal) <= 0:
             raise ValueError("Texas pair lacks a strict reversal")
-        reached.append(dict(higher_state=b, higher_federal=a, min_state_lead_st=short_tons(state),
-                            min_federal_lead_st=short_tons(federal)))
+        reached.append(
+            {
+                "higher_state": b,
+                "higher_federal": a,
+                "min_state_lead_st": short_tons(state),
+                "min_federal_lead_st": short_tons(federal),
+            }
+        )
     require(len(reached), choice["reached"], "distinct pairs reached")
-    return dict(stress_pct=width, method=method, selected=choice["ids"], sites=sites,
-                reached=reached, untouched=len(edges) - len(reached), equal_cost_review_only=True,
-                optimal_sets=row["co_optimal"], best_reach=row["optimal"]["reached"])
+    return {
+        "stress_pct": width,
+        "method": method,
+        "selected": choice["ids"],
+        "sites": sites,
+        "reached": reached,
+        "untouched": len(edges) - len(reached),
+        "equal_cost_review_only": True,
+        "optimal_sets": row["co_optimal"],
+        "best_reach": row["optimal"]["reached"],
+    }
 
 
 def reversals(pool, width):
-    # Orient each pair by the state estimate. A reversal survives the
-    # widening iff even the closest endpoints are in opposite orders.
-    ordered = sorted(pool, key=lambda i: pool[i][0])
+    # The pinned decimal inputs have a common integer grid on each axis.
+    # For x >= y, strict separation is 100*(x-y) > width*(x+y).
+    # This checks the original distances without using the producer's
+    # interval endpoints or allocating Fractions for every pair.
+    def grid(axis):
+        scale = lcm(*(p[axis].denominator for p in pool.values()))
+        return {i: p[axis].numerator * (scale // p[axis].denominator) for i, p in pool.items()}
+
+    state, federal = grid(0), grid(1)
+    ordered = sorted(pool, key=state.__getitem__)
     return {tuple(sorted((a, b))) for a, b in combinations(ordered, 2)
-            if pool[b][0] * (100 - width) > pool[a][0] * (100 + width)
-            and pool[a][1] * (100 - width) > pool[b][1] * (100 + width)}
+            if 100 * (state[b] - state[a]) > width * (state[b] + state[a])
+            and 100 * (federal[a] - federal[b]) > width * (federal[a] + federal[b])}
 
 
 def verify_witness(pool, edges, witness):
@@ -129,6 +153,8 @@ def verify_witness(pool, edges, witness):
 
 
 def choices(ids, gap, edges, *, seconds=0.1):
+    if not isfinite(seconds):
+        raise ValueError("invalid replay deadline")
     deadline = monotonic() + min(0.1, seconds)
     if not 3 <= len(ids) <= 64 or comb(len(ids), 3) > 25_000:
         raise TimeoutError("Texas replay exceeds the subset limit")
@@ -179,8 +205,17 @@ def choices(ids, gap, edges, *, seconds=0.1):
         require(count, comb(n, k), f"budget {k} subset count")
         optimum = record(winner)
         require(best, optimum["reached"], f"budget {k} edge count")
-        rows.append(dict(k=k, subsets=count, co_optimal=ties, gap=record(gap[:k]),
-                         greedy=record(greedy), degree=record(static[:k]), optimal=optimum))
+        rows.append(
+            {
+                "k": k,
+                "subsets": count,
+                "co_optimal": ties,
+                "gap": record(gap[:k]),
+                "greedy": record(greedy),
+                "degree": record(static[:k]),
+                "optimal": optimum,
+            }
+        )
     if monotonic() >= deadline:
         raise TimeoutError("Texas replay search timed out")
     return rows, [i for i in ids if degree[i] == degree[static[0]]]
@@ -191,10 +226,14 @@ def checked_choices(pool, mandatory, width, cohort, edges, *, seconds=0.1):
     ids = sorted(pool)
     gap = sorted(ids, key=lambda i: -abs(pool[i][1] / pool[i][0] - 1))
     rows, first = choices(ids, gap, edges, seconds=seconds)
-    require(cohort, dict(eligible=len(pool) + len(mandatory), mandatory=mandatory,
-                         stress_pct=width, pairs=comb(len(pool), 2), conflicts=len(edges),
-                         alternatives=rows), f"{width}% review choices")
+    require(cohort, {**cohort_fields(pool, mandatory, width, edges), "alternatives": rows},
+            f"{width}% review choices")
     return rows, first
+
+
+def cohort_fields(pool, mandatory, width, edges):
+    return {"eligible": len(pool) + len(mandatory), "mandatory": mandatory,
+            "stress_pct": width, "pairs": comb(len(pool), 2), "conflicts": len(edges)}
 
 
 def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal", seconds=0.1):
@@ -206,7 +245,7 @@ def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal",
         doc = json.loads(report, object_pairs_hook=unique)
     except (json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("invalid Texas report JSON") from exc
-    if not isinstance(doc, dict) or not isinstance(doc.get("result"), dict):
+    if not isinstance(doc, dict) or not isinstance(doc.get("result"), dict) or not doc["result"]:
         raise ValueError("missing Texas comparison")
     result = doc.pop("result")
     require(doc, {"case": "texas", "diagnostic_only": True}, "diagnostic scope")
@@ -221,22 +260,47 @@ def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal",
         raise ValueError("unsupported Texas review selection")
     sites = {} if reviews is not None else None
     total, mandatory, pool = read_join(raw, sites=sites)
+    # A stale cohort at any width is already a mismatch, even if the first
+    # search would exhaust its budget. Check these facts before searching.
+    graphs = {}
+    for cohort, width in zip(cohorts, WIDTHS, strict=True):
+        if (not isinstance(cohort, dict) or not isinstance(cohort.get("alternatives"), list)
+                or len(cohort["alternatives"]) != 3):
+            raise ValueError("missing Texas choices")
+        graphs[width] = reversals(pool, width)
+        require({k: v for k, v in cohort.items() if k != "alternatives"},
+                cohort_fields(pool, mandatory, width, graphs[width]), f"{width}% comparison")
+        require([(row.get("k"), row.get("subsets")) for row in cohort["alternatives"] if isinstance(row, dict)],
+                [(k, comb(len(pool), k)) for k in (1, 2, 3)], f"{width}% subset counts")
+    verify_witness(pool, graphs[0], witness)
     stress = []
     for cohort, width in zip(cohorts, WIDTHS, strict=True):
-        edges = reversals(pool, width)
-        if width == 0:
-            verify_witness(pool, edges, witness)
+        edges = graphs[width]
         rows, first = checked_choices(pool, mandatory, width, cohort, edges, seconds=seconds)
         if width == 0:
             original = set(rows[-1]["optimal"]["ids"])
         if reviews is not None and width == stress_pct:
             detail = explain(sites, pool, edges, width, rows[reviews - 1], method)
-        stress.append(dict(stress_pct=width, conflicts=len(edges), best_single_ids=first,
-                           best_single_reach=rows[0]["optimal"]["reached"],
-                           original_reach=sum(not original.isdisjoint(edge) for edge in edges),
-                           reoptimized=rows[-1]["optimal"], gap_reach=rows[-1]["gap"]["reached"]))
-    summary = dict(source_sha256=digest, source_rows=total, mandatory=mandatory, optional=len(pool),
-                   minimum_cover=len(witness["cover"]), independent=len(witness["cliques"]), stress=stress)
+        stress.append(
+            {
+                "stress_pct": width,
+                "conflicts": len(edges),
+                "best_single_ids": first,
+                "best_single_reach": rows[0]["optimal"]["reached"],
+                "original_reach": sum(not original.isdisjoint(edge) for edge in edges),
+                "reoptimized": rows[-1]["optimal"],
+                "gap_reach": rows[-1]["gap"]["reached"],
+            }
+        )
+    summary = {
+        "source_sha256": digest,
+        "source_rows": total,
+        "mandatory": mandatory,
+        "optional": len(pool),
+        "minimum_cover": len(witness["cover"]),
+        "independent": len(witness["cliques"]),
+        "stress": stress,
+    }
     if reviews is not None:
         summary["review"] = detail
     return summary

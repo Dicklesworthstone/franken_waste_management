@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The e2e step runner (BD-023; ADR-VER-04, GATE-VERIFY-03). Standard library only.
 
     python3 -I tests/e2e/harness.py step --gate GATE-… --bead BD-… --step NAME [--expect N] [--timeout SECS] \\
@@ -15,17 +14,18 @@ command printed, and each next action, a `cmd` one as a runnable shell line. The
 The command runs in its own process group with a timeout (default 600 s). At the deadline the harness signals that
 group only, the one it created, and never anything by name or pattern. A deadline logs 124 and fails the step.
 """
+
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from step_log import distinct
@@ -75,11 +75,12 @@ def evidence(env):
     return codes, actions
 
 
-def run(argv, timeout):
-    """Keep an actual deadline distinct from a child that exits with status 124."""
-    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+def run(argv, timeout, *, input_bytes=None):
+    """Give stream verifiers the same process-group deadline as other steps. Preserve inherited stdin by default."""
+    stdin = subprocess.PIPE if input_bytes is not None else None
+    p = subprocess.Popen(argv, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
-        out, err = p.communicate(timeout=timeout)
+        out, err = p.communicate(input=input_bytes, timeout=timeout)
         return p.returncode, out, err, False
     except subprocess.TimeoutExpired:
         # The child leads the group start_new_session created; signal that group and nothing else.
@@ -138,7 +139,7 @@ def step(a) -> int:
     print(json.dumps(line, separators=(",", ":")), flush=True)
     if code == a.expect and not expired and invalid is None:
         return 0
-    why = "timed out after %ss" % a.timeout if expired else invalid or "exited %d" % code
+    why = f"timed out after {a.timeout}s" if expired else invalid or f"exited {code}"
     print(f"harness: step {a.step} {why}; expected exit {a.expect}", file=sys.stderr)
     if env is None:
         print("harness: the command printed no envelope; its stderr ends:", file=sys.stderr)

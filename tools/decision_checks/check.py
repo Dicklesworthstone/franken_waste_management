@@ -1,12 +1,12 @@
 """Recompute one offline diagnostic. Never promotes an F3 claim or an offer."""
 import argparse
-from datetime import datetime
-from functools import partial
 import hashlib
 import json
-from pathlib import Path
 import re
 import sys
+from datetime import datetime
+from functools import partial
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap
@@ -111,6 +111,7 @@ def main():
                         help="which Texas selection to explain (default optimal)")
     parser.add_argument("--profile", type=Path, help="measurement on a quote special profile, or - for stdin")
     parser.add_argument("--quote", type=Path, help="compare a saved quote special envelope, or - for stdin")
+    parser.add_argument("--lifetime-task", help="price or check one acceptance task against the profile and quote")
     parser.add_argument("--reading-years", type=int, help="reported remaining life in whole years")
     parser.add_argument("--error-years", type=int, choices=range(7), help="maximum absolute error of the reading")
     parser.add_argument("--measurements", type=Path, help="compare a dated measurement scenario before any reading")
@@ -188,9 +189,14 @@ def main():
         parser.error("--reviews requires texas-review, texas-source or a ranked contradictions queue")
     if args.reviews is None and (args.method is not None or args.stress_pct is not None):
         parser.error("--method and --stress-pct require --reviews")
-    if args.profile is not None and name != "measurement":
-        parser.error("--profile requires measurement")
-    if (args.reading_years is None) != (args.error_years is None) or (
+    if args.lifetime_task is not None:
+        if (name != "contradictions" or not (args.queue or args.scenario) or not args.lifetime_task.strip()
+                or not args.profile or not args.quote or args.error_years is None
+                or args.reading_years is not None or args.measurements is not None):
+            parser.error("--lifetime-task needs a contradictions queue, --profile, --quote and --error-years only")
+    elif args.profile is not None and name != "measurement":
+        parser.error("--profile requires measurement or contradictions --lifetime-task")
+    elif (args.reading_years is None) != (args.error_years is None) or (
             args.reading_years is not None and args.profile is None):
         parser.error("use --reading-years and --error-years together with a measurement --profile")
     if args.measurements is not None and (args.profile is None or args.reading_years is not None):
@@ -206,14 +212,27 @@ def main():
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
                             method=args.method or "optimal")
         elif name == "contradictions":
-            ranking = companion = None
+            ranking = companion = price = None
             try:
                 queue = read_input(args.queue, contradictions.LIMIT) if args.queue else None
                 report = read_input(args.report, contradictions.LIMIT) if args.report else None
+                if args.lifetime_task:
+                    price = queue_review.lifetime_measurement(read_input(args.profile, e124.LIMIT),
+                                                              read_input(args.quote, e124.LIMIT),
+                                                              args.lifetime_task, args.error_years)
+                    if queue is not None:
+                        try:
+                            items = contradictions.parse(queue)
+                        except ValueError as exc:
+                            raise texas_source.ghgrp.Refusal(
+                                531, 8, "malformed queue for lifetime measurement",
+                                "Supply the original unfiltered queue as JSON with unique keys.",
+                            ) from exc
+                        queue_review.bind_measurement(items, price)
                 if args.rank_in:
                     scenario = read_input(args.scenario, contradictions.LIMIT) if args.scenario else None
                     ranking = partial(queue_review.rank, directory=args.rank_in, scenario=scenario,
-                                      binary=args.mirror_binary or "fwaste-mirror")
+                                      binary=args.mirror_binary or "fwaste-mirror", measurement=price)
                 if args.reviews:
                     limit = texas_review.REPORT_LIMIT
                     companion = partial(queue_review.annotate, reviews=args.reviews,
@@ -226,6 +245,8 @@ def main():
                                                  "Supply readable copies of the requested inputs.") from exc
             result = contradictions.challenge(args.warc or california.EPA, queue, report,
                                               ranking=ranking, review=companion)
+            if price is not None:
+                result["lifetime_measurement"] = price
         elif name == "national":
             state_check = None
             if args.compare_states:

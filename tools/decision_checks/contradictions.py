@@ -1,11 +1,11 @@
 """BD-044. Reconcile the P02 negative balances and unit anomaly to actual queue entries."""
-from collections import Counter
 import csv
+import json
+import re
+from collections import Counter
 from datetime import date
 from fractions import Fraction
 from hashlib import sha256
-import json
-import re
 
 import california as ca
 import e124
@@ -13,10 +13,10 @@ import texas_source as tx
 from ghgrp import Refusal, read_sites
 from texas_review import require, unique
 
-
 P02 = tx.STATE.with_name("ghgrp_sites_TX_CA.csv")
 P02_SHA = "6900c3cdb2bebdfbdb8600ee6195c37b695d5f7de6fa9e71ca16f1584adc4ee7"
 LIMIT = 2 << 20
+MIRROR_DATE = "2026-12-02"
 KINDS = {"negative_remaining", "unit_as_rate_field", "duplicate_year_disagreement", "capacity_below_cumulative",
          "empty_intersection", "coordinate_defect", "owner_mismatch"}
 
@@ -39,7 +39,7 @@ def negative_balances(sites, reference):
         counts[site["state"]] += 1
         last = max((r["year"] for r in site["annual"]), default=None)
         if last != 2023:
-            missing[key] = dict(last_annual_year=last, p02_row=index)
+            missing[key] = {"last_annual_year": last, "p02_row": index}
             continue
         series = tx.union(key, site)
         if series["quarantine"]:
@@ -48,10 +48,15 @@ def negative_balances(sites, reference):
         if round(used, 1) != Fraction(row["cum_total_t"]) or (cap < used) != (Fraction(row["rem_full_t"]) < 0):
             raise ValueError(f"P02 cumulative or sign differs at {key}")
         if cap < used:
-            findings[key] = dict(kind="negative_remaining", state=site["state"], p02_row=index,
-                                 design_t=site["capacity_t"], cumulative_t=tx.display(used),
-                                 signed_remaining_t=tx.display(cap-used),
-                                 resolver="Check the 2023 design envelope and disposal series against the permit.")
+            findings[key] = {
+                "kind": "negative_remaining",
+                "state": site["state"],
+                "p02_row": index,
+                "design_t": site["capacity_t"],
+                "cumulative_t": tx.display(used),
+                "signed_remaining_t": tx.display(cap - used),
+                "resolver": "Check the 2023 design envelope and disposal series against the permit.",
+            }
     return counts, findings, missing
 
 
@@ -71,9 +76,14 @@ def rate_anomalies(sites, programs, permits, saved):
             if rate <= 200:
                 if key in result:
                     raise ValueError(f"multiple suspect rates at {key}")
-                result[key] = dict(kind="unit_as_rate_field", state="TX", permit=permit,
-                                   as187_row=index, reported_lb_per_cy=row["rate_lb_cy"],
-                                   resolver="Confirm the AS-187 compaction field and its units against the filing.")
+                result[key] = {
+                    "kind": "unit_as_rate_field",
+                    "state": "TX",
+                    "permit": permit,
+                    "as187_row": index,
+                    "reported_lb_per_cy": row["rate_lb_cy"],
+                    "resolver": "Confirm the AS-187 compaction field and its units against the filing.",
+                }
     return len(balances), result
 
 
@@ -91,9 +101,17 @@ def inventory(sites):
             findings.append(dict(evidence, id=task_id, sites=["site:ghgrp-"+key],
                                  facility_id=key, name=sites[key]["facility_name"]))
     digests = {P02.name: P02_SHA, ca.EPA.name: ca.EPA_SHA, **{k.name: v for k, v in tx.DIGESTS.items()}}
-    return dict(open_by_state=counts, closed=len(reference)-sum(counts.values()), incomplete=incomplete,
-                compared=sum(counts.values())-len(incomplete), reporting_year=2023, rate_cohort=eligible,
-                rate_period="FY2024", findings=findings, digest_sha256=digests)
+    return {
+        "open_by_state": counts,
+        "closed": len(reference) - sum(counts.values()),
+        "incomplete": incomplete,
+        "compared": sum(counts.values()) - len(incomplete),
+        "reporting_year": 2023,
+        "rate_cohort": eligible,
+        "rate_period": "FY2024",
+        "findings": findings,
+        "digest_sha256": digests,
+    }
 
 
 def parse(raw):
@@ -183,7 +201,7 @@ def queue_items(raw):
         raise ValueError("expected a queue")
     priorities = {}
     for item in items:
-        if not isinstance(item, dict) or not isinstance(item.get("task"), dict):
+        if not isinstance(item, dict) or not isinstance(item.get("task"), dict) or not item["task"]:
             raise ValueError("expected a task object")
         validate_item(item)
         key = item["task"]["id"]
@@ -202,33 +220,56 @@ def audit_queue(findings, raw, report):
         tier, score, _, key = priorities[item["task"]["id"]]
         n = round(-score*10000)
         text = ("-" if n < 0 else "") + f"{abs(n)//10000}.{abs(n)%10000:04d}"
-        ranked.append(dict(rank=rank, tier=-tier, ranking_score=text, item=item))
+        ranked.append({"rank": rank, "tier": -tier, "ranking_score": text, "item": item})
         ranks[key] = rank
-    envelope = dict(fmt="FMT-ENV-1", ok=True, exit=0, verb="mirror twin-tasks", world="sim", mandate=None,
-                    principal=None, plan_digest=None, as_of="2026-12-02", determinism="bitwise",
-                    result=dict(task_count=len(items), tasks=ranked), refusals=[], next_actions=[], receipts=[],
-                    no_claim=dict.fromkeys(e124.FLAGS, False))
+    envelope = {
+        "fmt": "FMT-ENV-1",
+        "ok": True,
+        "exit": 0,
+        "verb": "mirror twin-tasks",
+        "world": "sim",
+        "mandate": None,
+        "principal": None,
+        "plan_digest": None,
+        "as_of": MIRROR_DATE,
+        "determinism": "bitwise",
+        "result": {"task_count": len(items), "tasks": ranked},
+        "refusals": [],
+        "next_actions": [],
+        "receipts": [],
+        "no_claim": dict.fromkeys(e124.FLAGS, False),
+    }
     require(parse(report), envelope, "unfiltered mirror queue or rank")
     positions = {}
     for finding in findings:
         key = finding["id"]
         rank = ranks.get(key)
         if rank is None or rank > 20:
-            raise Refusal(531, 8, f"source task {key} missing from the first 20",
-                          "Inspect the missing facility and its rank in the full queue.")
+            location = "absent" if rank is None else f"rank {rank} of {len(items)}"
+            raise Refusal(531, 8, f"source task {key} missing from the first 20 ({location})",
+                          "Check that facility and the higher-ranked tasks in the full unfiltered queue.")
         task = ranked[rank-1]["item"]["task"]
         if task["sites"] != finding["sites"] or task["kind"] != finding["kind"]:
             raise Refusal(531, 8, f"source task {key} has the wrong site or kind",
                           "Reconcile the task against its dated source record.")
         positions[key] = rank
-    return dict(count=len(items), source_ranks=positions, queue_sha256=sha256(raw).hexdigest(),
-                report_sha256=sha256(report).hexdigest())
+    return {
+        "count": len(items),
+        "source_ranks": positions,
+        "queue_sha256": sha256(raw).hexdigest(),
+        "report_sha256": sha256(report).hexdigest(),
+    }
 
 
 def challenge(path, queue=None, report=None, *, ranking=None, review=None):
     try:
-        sites = read_sites(path)
-        result = inventory(sites)
+        try:
+            sites = read_sites(path)
+            result = inventory(sites)
+        except Refusal as exc:
+            if exc.code == 530:
+                raise Refusal(530, 8, "unrecognized P02 evidence", exc.remedy) from exc
+            raise
         if ranking is not None:
             result["queue_check"], report = ranking(result, queue)
         elif queue is not None:
@@ -238,9 +279,7 @@ def challenge(path, queue=None, report=None, *, ranking=None, review=None):
                 raise ValueError("review requires a checked queue")
             result["texas_review"] = review(sites, parse(report)["result"]["tasks"])
         return result
-    except Refusal as exc:
-        if exc.code == 530:
-            raise Refusal(530, 8, "unrecognized P02 evidence", exc.remedy) from exc
+    except Refusal:
         raise
     except FileNotFoundError as exc:
         raise Refusal(253, 5, "missing P02 input", "Restore the EPA archive and retained P02 tables.") from exc
