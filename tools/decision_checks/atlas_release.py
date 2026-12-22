@@ -579,6 +579,52 @@ def bookmark(workspace, receipt=None):
     return match_receipt(workspace, saved, verify(root, saved["release"]))
 
 
+def check_saved_snapshot(workspace, root, saved):
+    """Check a CURRENT receipt against its own snapshot, without following the live pointer."""
+    manifest = inspect(root, saved["release"])
+    match_receipt(workspace, saved, {
+        "edition": "CURRENT",
+        "entry": str(root / "current/index.html"),
+        "release": saved["release"],
+        "views": manifest["views"],
+        "export_authorized": False,
+    })
+    return manifest
+
+
+def select_release(root, target):
+    """Switch only the managed pointer. The caller holds the publisher lock and verified the target."""
+    pending = root / (".current-" + uuid.uuid4().hex)
+    pending.symlink_to(Path("releases") / target)
+    os.replace(pending, root / "current")
+
+
+def restore_default(workspace, receipt, expected):
+    """Undo an unconfirmed switch without changing any release or either receipt."""
+    root = workspace.resolve() / "data/atlas"
+    default = root / "installed.receipt"
+    remedy = "Check the failed installation receipt and the last confirmed digest before restoring."
+    if (not root.is_dir() or root.is_symlink() or root.parent.is_symlink()
+            or (root / ".publish.lock").is_symlink() or default.is_symlink()):
+        raise payload.Refusal(531, 8, "missing or linked installation or receipt store", remedy)
+    with (root / ".publish.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        saved, original = read_receipt(root, default)
+        attempt, raw = read_receipt(root, receipt)
+        if saved["release"] != expected or attempt["release"] == expected or current(root) != attempt["release"]:
+            raise payload.Refusal(530, 8, "expected a different unconfirmed installation over this default", remedy)
+        # The attempted software may already have been corrected. Only the edition
+        # we intend to serve must agree with the running publisher's templates.
+        check_saved_snapshot(workspace, root, attempt)
+        confirmed = check_saved_snapshot(workspace, root, saved)
+        verify_software(confirmed, root / "releases" / expected)
+        if (read_receipt(root, default)[1] != original or read_receipt(root, receipt)[1] != raw
+                or current(root) != attempt["release"]):
+            raise payload.Refusal(530, 8, "receipt or selection changed before restoration", remedy)
+        select_release(root, expected)
+        return bookmark(workspace)
+
+
 def confirm(workspace, receipt, expected, replace=None):
     """Record a separately verified installation after its tests. Serialize with publication."""
     root = workspace.resolve() / "data/atlas"
@@ -605,9 +651,7 @@ def confirm(workspace, receipt, expected, replace=None):
             if prior != replace:
                 raise payload.Refusal(530, 8, "previous default differs from --replace", remedy)
             # Historical software may differ. Check the old receipt against its intact, pinned snapshot.
-            match_receipt(workspace, old, dict(edition="CURRENT", entry=str(root / "current/index.html"),
-                                              release=prior, views=inspect(root, prior)["views"],
-                                              export_authorized=False))
+            check_saved_snapshot(workspace, root, old)
             history.mkdir(mode=0o700, exist_ok=True)
             archive = history / (prior + ".receipt")
             if archive.exists() or archive.is_symlink():
@@ -723,9 +767,7 @@ def install(root, manifest, write, *, expect_current, expect_release):
             assets.private(stage / "manifest.json", manifest)
             stage.rename(folder)
         verify_software(inspect(root, target), folder)
-        pending = root / (".current-" + uuid.uuid4().hex)
-        pending.symlink_to(Path("releases") / target)
-        os.replace(pending, pointer)
+        select_release(root, target)
         return verify(root, target)
 
 
@@ -780,6 +822,9 @@ def main():
     approve.add_argument("--receipt", type=Path, required=True, help="separate CURRENT receipt from publication")
     approve.add_argument("--expect", required=True, help="SHA-256 of the tested candidate")
     approve.add_argument("--replace", help="on upgrade, the release SHA-256 of the old default receipt")
+    restore = sub.add_parser("restore-default", help="undo an unconfirmed switch and keep both snapshots")
+    restore.add_argument("--receipt", type=Path, required=True, help="CURRENT receipt for the failed installation")
+    restore.add_argument("--expect", required=True, help="trusted SHA-256 of the last confirmed release")
     inventory = sub.add_parser("editions", help="verify the selected edition and check all retained snapshots")
     recover = sub.add_parser("recover-renderer", help="restore the pinned renderer from an intact snapshot")
     recover.add_argument("--expect", required=True, help="SHA-256 from the saved promotion receipt")
@@ -836,6 +881,8 @@ def main():
         return bookmark(Path(__file__).resolve().parents[2], opts.receipt)
     if opts.action == "confirm":
         return confirm(Path(__file__).resolve().parents[2], opts.receipt, opts.expect, opts.replace)
+    if opts.action == "restore-default":
+        return restore_default(Path(__file__).resolve().parents[2], opts.receipt, opts.expect)
     if opts.action == "verify":
         return verify(opts.root, opts.expect)
     if opts.action == "editions":

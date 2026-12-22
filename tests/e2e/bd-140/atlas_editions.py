@@ -48,8 +48,9 @@ def route(page, entry, views, label, *, historical=False):
         if name in {"national", "massachusetts", "weather", "plumes", "methane"}:
             require(views[name]["pin"][:8] in page.text_content(token), name+" stamp lost its input")
         if name in atlas.STUDIES:
-            require(page.is_visible("#archived") == (label != "CURRENT")
-                    and views[name]["pin"][:12] in page.text_content("#pin"), name+" warning or digest")
+            require(page.is_visible("#archived") == (label != "CURRENT"),
+                    name+" archive warning conflicts with "+label)
+            require(views[name]["pin"][:12] in page.text_content("#pin"), name+" lost its input digest")
             if label == "CANDIDATE":
                 require("Staged copy" in page.inner_text("#archived"), "study shows snapshot warning for rehearsal")
         require(page.is_hidden("#error"), "study error in "+name)

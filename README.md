@@ -114,8 +114,9 @@ The [national twin guide](docs/us-waste-twin.md) explains the evidence, remainin
 gaps and how to build and verify the current edition.
 
 > **M0 is in progress.** The [December reality check](planning/reviews/REALITY_CHECK_2026-12-18.md) covers the
-> executable examples, failed checks and missing evidence. The ticket trace is a fixture. The commercial season,
-> agent-readable TX/CA pilot and independently qualified milestone are still ahead.
+> executable examples, failed checks and missing evidence as of December 18. The ticket trace is a fixture.
+> The CLI now reads [Texas and California cards](docs/state-records.md). The commercial season and independent
+> qualification of the pilot and milestone are still ahead.
 >
 > The repository holds the design plan (v1.2, about 11,200 lines), the
 > evidence it rests on, the full review record and a bead graph of 218 tasks. Implementation began on 2026-12-01:
@@ -169,8 +170,9 @@ gaps and how to build and verify the current edition.
 >   to it, so a runner record that mislabels a gate's class, rung or milestone is refused (REF-536).
 >   `fwaste-verify gates --milestone M0 [--records <dir> --trust <file>]` lists a milestone's gates and, with
 >   records, which exit gates have one that counts. `fwaste gate status` is the same view on the agent surface.
->   The view counts across checkouts and omits fallback decisions. Its `closable` field alone cannot authorize
->   milestone closure.
+>   The top-level `exit_rows_with_record` counts gates across checkouts. Inspect `candidates` for the gaps at
+>   each checkout. `closable` requires one checkout to cover every exit gate in the milestone view. For a
+>   milestone without exit gates, `needs_decision` points to the decision in §55.2.
 >   `fwaste-verify plan check [--plan <file>]` checks the plan offline: §51 equals the compiled register, every row
 >   that blocks a milestone is an `exit` gate due by it, and every gate, refusal code, KA row and bead the plan
 >   names is defined (exit 8 with FWASTE-REF-541 or 540, naming each finding). `fwaste-gaterun`
@@ -178,11 +180,11 @@ gaps and how to build and verify the current edition.
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
 >   `fwaste-verify beads audit .beads/issues.jsonl [--records <dir> --trust <file>]` checks that every closed bead
->   cites recognized evidence. That evidence is either a runner's `GateRecord` for one of the gates the bead closes
->   on, verified against the trust file, or the bead's own bootstrap bundle, checked line by line against its
->   manifest. A `pass_self_verified` record never counts. Any closure without such evidence is refused with
->   REF-537, which names each one and why. The audit stops at the first accepted record. Checking every required
->   gate, arm and KA remains open. Every bead closed so far stands on its bootstrap bundle and awaits its `GateRecord`.
+>   cites recognized evidence. For a task, trusted passing records at one checkout must cover every required
+>   gate arm and known answer. A `pass_self_verified` record never counts. Eligible tasks can use their own
+>   bootstrap bundle provisionally. The verifier checks its manifest, lists it under `awaiting_gate_record`
+>   and rejects it if the latest supplied runner result for a required check failed. An epic needs children
+>   and all must be closed. REF-537 names each unsupported closure and why.
 > - **BD-023** (the e2e harness and log schema, GATE-VERIFY-03) is in progress. `python3 -I tests/e2e/harness.py step
 >   --gate … --bead … --step … [--expect N] [--timeout S] -- COMMAND…` runs one step in its own process group with a
 >   deadline and prints one ADR-VER-04 line. A step that fails prints its last envelope and each next action as a
@@ -273,12 +275,14 @@ gaps and how to build and verify the current edition.
 >   world's truth is sealed in the store under a digest and read back only under it.
 > - **BD-030** (CLI) is closed on its bootstrap bundle. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
->   later milestone is refused with FWASTE-REF-535. The [dispatcher](crates/fwaste-cli/src/run.rs) lists 41 of
->   59 M0 verbs as built. The following groups describe the implemented surface, including the special-waste
->   quote above.
+>   later milestone is refused with FWASTE-REF-535. The [dispatcher](crates/fwaste-cli/src/run.rs) lists all
+>   59 M0 verbs as built. Run `fwaste robot-docs verb list` to check your build. Gate evidence for each
+>   capability is tracked separately.
 >   - `fwaste robot-docs`, the index: the worlds (only `sim` runs here), the grammar, the verb groups and the
 >     topics, each saying whether this build has it. The tour, nouns and study topics are available too.
->   - `fwaste robot-docs verb list`;
+>   - [Airspace surveys](docs/airspace.md) and [haul paths](docs/haul-paths.md) from pinned inputs.
+>   - [State records](docs/state-records.md) for ownership, disagreements, tasks, link review, benchmarks
+>     and forecasts. A card export withholds the state facts.
 >   - [Five offline source operations](#inspect-a-mirror-publication-offline) for status, snapshot history,
 >     release rights, sentinel outcomes and changes since the previous publication.
 >   - [Federal site search and detail](#search-a-pinned-federal-index) by ID, name, alias or distance.
@@ -302,8 +306,9 @@ gaps and how to build and verify the current edition.
 >   A test parses every `fwaste …` command in the plan, docs, refusal next actions and e2e scripts against the
 >   registry, so a synonym fails it.
 > - The separate [ingest workspace](ingest/Cargo.toml) contains the mirror, rights and dialect checks, twin
->   compiler and field connectors. Its test cohorts exercise algorithms. The original mirrored-byte benchmarks
->   and the pilot card read through the agent CLI still need proof.
+>   compiler and field connectors. Its test cohorts exercise algorithms. The
+>   [archive replay](docs/state-records.md#check-it-against-the-archives) checks the CLI against retained
+>   inputs. The original mirrored-byte benchmarks still need qualification.
 > - The operator sample preflight (**BD-135 / BD-136**, in progress) checks authorized CSV exports and produces
 >   correction-aware ticket and invoice totals, a many-to-many `JoinReport`, and placement comparisons that count
 >   each native observation once across all declared sources. Fixed-charge billing screens both discrepancy
@@ -417,6 +422,15 @@ The bead bodies in `planning/beads_gen/desc/` are the same text as `.beads/issue
 they can be read on GitHub. The `patchNN.py` scripts beside `gen.py` record how the compiler was changed during
 bead polishing; they have been applied and do not run again.
 
+### Trace a result
+
+| Starting point | Follow the evidence |
+|---|---|
+| A filing | [Reopen its captured page](#reopen-the-epa-page-behind-a-facility). The separate [mirror](ingest/) checks source bytes, access rights and release dates. A later capture can change what was knowable at a given date. |
+| A CLI result | [The registry](registries/verbs.toml) supplies the grammar. [Handlers](crates/fwaste-cli/src/run.rs) return a versioned envelope with the result or a refusal and next action. For a journaled run, follow the [ledger](crates/fwaste-ledger/) to the stored bytes and check the exported receipt with the [offline verifier](crates/fwaste-verify/). |
+| A private atlas scenario | [The publisher](tools/decision_checks/atlas_release.py) binds local studies and their pages to a release. [Compare the source calculation with offline Chrome](docs/us-waste-twin.md#check-the-two-capacity-pages) before trusting a changed installation. Annual reports fix the inputs. The trucks and closures are assumptions. |
+| The [public site](#build-the-website) | [The extractor](web/src/extract.ts) cuts federal data for the site. The [Rust engine](crates/fwaste-verify/examples/site_engine.rs) runs in WebAssembly. State records, private receipts and atlas files stay out of the site. |
+
 ## Working with the plan and beads
 
 The beads are tracked with [br](https://github.com/Dicklesworthstone/beads_rust) and triaged with bv:
@@ -432,8 +446,8 @@ cycles. Each bead quotes the plan text it needs verbatim, so an engineer can wor
 requires a `GateRecord` or known-answer run id that `fwaste-verify` checks offline (ADR-VER-05). Eligible bootstrap
 tasks can close provisionally on a hash-addressed bundle. All require independent reruns before M0 can close.
 
-The 41 tasks in §57.21 use 756 of the 880 integration hours in §56.1a. BD-037–039 and BD-043 own the
-25 missing pilot operations identified in the [reality check](planning/reviews/REALITY_CHECK_2026-12-18.md).
+The 41 tasks in §57.21 use 756 of the 880 integration hours in §56.1a. BD-037–039 and BD-043 cover the
+25 pilot operations missing at the [December 18 review](planning/reviews/REALITY_CHECK_2026-12-18.md).
 BD-200–226 test work across components. Start at [BD-205](planning/beads_gen/desc/BD-205.md) for the clean
 M0 demonstration or [BD-226](planning/beads_gen/desc/BD-226.md) for the full service-to-books run.
 BD-227–237 cover [F3 replay](planning/beads_gen/desc/BD-233.md),

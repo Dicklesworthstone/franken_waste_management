@@ -65,6 +65,14 @@ class PageBindings(unittest.TestCase):
             self.assertEqual(self.studies[name], json.loads(self.new[name + ".json"]))
             self.assertIn(pages.model_pin().encode(), page)
 
+    def test_live_study_starts_with_the_archive_warning_hidden(self):
+        # The shared loader reveals this element only on test and snapshot paths.
+        for name in pages.NAMES:
+            with self.subTest(name=name):
+                page = self.new[name + ".html"]
+                self.assertEqual(page.count(b'id="archived"'), 1)
+                self.assertEqual(page.count(b'<div id="archived" hidden>Saved snapshot.'), 1)
+
     def test_only_complete_pair_gets_room_and_the_tab_guard(self):
         before = atlas.manifest_limit(self.old)
         self.assertEqual(before, atlas.DISPATCH_LIMIT)

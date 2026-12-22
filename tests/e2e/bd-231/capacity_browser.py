@@ -30,6 +30,9 @@ def ready(page, role):
     page.wait_for_function(SAVED, timeout=45000)
     require(page.locator("#error").is_hidden() and page.is_visible("#studyBody"), "unexpected page refusal")
     text(page, "#edition", role)
+    require(page.is_visible("#archived") == (role != "CURRENT"), "archive warning conflicts with " + role)
+    if role == "CANDIDATE":
+        text(page, "#archived", "Staged copy")
 
 
 def resize(page, role):
@@ -344,6 +347,7 @@ def run(args):
     return {
         "release": args.expect,
         "edition": args.role,
+        "study_pins": {name: verified["views"][name]["pin"] for name in capacity_data.NAMES},
         "full": args.full,
         "capacity": state,
         "intake": checks,

@@ -156,6 +156,67 @@ class Editions(unittest.TestCase):
         with self.assertRaises(payload.Refusal):
             release.bookmark(self.path)
 
+    def test_restore_only_the_confirmed_default_after_an_unconfirmed_switch(self):
+        root = self.path / "data/atlas"
+        original = release.publish(root, self.inputs, CUT)
+        first, second, staged = (self.path / f for f in ("first", "second", "candidate"))
+        assets.private(first, canonical(original))
+        pin = original["release"]
+        with self.assertRaises(payload.Refusal) as missing:
+            release.restore_default(self.path, first, pin)
+        self.assertEqual(missing.exception.code, 253)
+        release.confirm(self.path, first, pin)
+        default = root / "installed.receipt"
+        newer = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        attempted = release.publish(root, newer, LATER, expect_current=pin)
+        target = attempted["release"]
+        assets.private(second, canonical(attempted))
+        assets.private(staged, canonical(release.publish(self.root, newer, LATER)))
+        broken = self.path / "wrong-views"
+        assets.private(broken, canonical(dict(attempted, views={})))
+        linked = self.path / "linked-receipt"
+        linked.symlink_to(second)
+        for receipt, expected, code in [(first, pin, 530), (second, target, 530), (second, "0"*64, 530),
+                                         (staged, pin, 531), (broken, pin, 531), (linked, pin, 531)]:
+            with self.subTest(receipt=receipt, expected=expected), self.assertRaises(payload.Refusal) as err:
+                release.restore_default(self.path, receipt, expected)
+            self.assertEqual((err.exception.code, err.exception.status), (code, 8))
+            self.assertEqual(release.current(root), target)
+            self.assertEqual(default.read_bytes(), first.read_bytes())
+        result = release.restore_default(self.path, second, pin)
+        self.assertEqual(result, release.bookmark(self.path))
+        self.assertEqual(result["release"], pin)
+        self.assertEqual(default.read_bytes(), canonical(original))
+        self.assertEqual(second.read_bytes(), canonical(attempted))
+        self.assertEqual(release.inspect(root, target)["views"], attempted["views"])
+        with self.assertRaises(payload.Refusal):
+            release.restore_default(self.path, second, pin)
+        self.assertEqual(release.current(root), pin)
+        # The attempted release remains usable as a tested target. Once
+        # confirmed, the old receipt may no longer roll it back.
+        release.publish(root, newer, LATER, expect_current=pin, expect_release=target)
+        release.confirm(self.path, second, target, pin)
+        with self.assertRaises(payload.Refusal):
+            release.restore_default(self.path, first, pin)
+        self.assertEqual(release.bookmark(self.path)["release"], target)
+
+    def test_restore_refuses_corrupt_confirmed_snapshot_without_moving_current(self):
+        root = self.path / "data/atlas"
+        original = release.publish(root, self.inputs, CUT)
+        first, second = self.path / "first", self.path / "second"
+        assets.private(first, canonical(original))
+        pin = original["release"]
+        release.confirm(self.path, first, pin)
+        newer = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        attempted = release.publish(root, newer, LATER, expect_current=pin)
+        assets.private(second, canonical(attempted))
+        with (root / "releases" / pin / "national.json").open("ab") as out:
+            out.write(b" ")
+        with self.assertRaises((ValueError, payload.Refusal)):
+            release.restore_default(self.path, second, pin)
+        self.assertEqual(release.current(root), attempted["release"])
+        self.assertEqual((root / "installed.receipt").read_bytes(), first.read_bytes())
+
     def test_confirm_preserves_approved_bytes_and_guards_first_use_and_upgrade(self):
         root = self.path / "data/atlas"
         default = root / "installed.receipt"

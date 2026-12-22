@@ -2,10 +2,11 @@
 
 **Bookmark `data/atlas/current/index.html` in a local browser.** Confirm the header says **CURRENT**.
 All sixteen views belong to the same installation. Reopen the entry after a switch.
-A tab already open in a browser still contains its old data. A new test root
-shows **CANDIDATE** and a saved release by digest shows **SNAPSHOT**. Older
-builds could show **CURRENT** inside any folder named `current`, so use the
-exact bookmark and the separate receipt, even when the label looks right.
+A tab already open in a browser still contains its old data. A test root
+shows **CANDIDATE** and a saved release by digest shows **SNAPSHOT**.
+The page recognizes the end of the path. Another checkout can also end
+in `data/atlas/current`. Use the exact bookmark and the separate receipt
+even when the label looks right.
 A digest path is for historical inspection. Research previews and earlier receipts
 cannot establish which revision is current.
 
@@ -209,16 +210,19 @@ metadata returns `FWASTE-REF-531`. Use a regular file kept outside the
 release directories. A trusted receipt is essential. The command cannot
 authenticate a receipt created from a suspect installation.
 
-For the full study metadata, `verify` alone checks internal consistency.
-To check a specific edition also pass `--expect` with the trusted SHA-256.
-The header on each map displays its own index digest prefix.
+For the full study metadata, carry the release digest from the verified
+bookmark into `verify --expect`. If the selection changes between commands,
+the second check stops. The header on each map displays its own index
+digest prefix.
 
 ```bash
 set -euo pipefail
 umask 077
 tool=tools/decision_checks/us_assets.py
-edition=$(python3 -I -B tools/decision_checks/atlas_release.py verify)
-release=$(echo "$edition" | jq -er .release)
+publisher=tools/decision_checks/atlas_release.py
+promotion=${promotion:-data/atlas/installed.receipt}
+release=$(python3 -I -B "$publisher" bookmark --receipt "$promotion" | jq -er .release)
+edition=$(python3 -I -B "$publisher" verify --expect "$release")
 us=(--index data/atlas/current/national.json --pin "$(echo "$edition" | jq -er .views.national.pin)"
     --as-of "$(echo "$edition" | jq -er .views.national.known_from)")
 ma=(--index data/atlas/current/massachusetts.json --pin "$(echo "$edition" | jq -er .views.massachusetts.pin)"
@@ -538,37 +542,61 @@ timeout -k 10 1200 python3 -I -B "$publisher" capacity --base "$prior" --root da
 
 ### Check the two capacity pages
 
-The [source check](../tests/e2e/bd-231/intake_sources.py) independently
-reconstructs eligibility, quantities, pair membership, maximum allocations
-and withdrawals. The [browser check](../tests/e2e/bd-231/capacity_browser.py)
-uses installed Chrome offline. It opens every reporter in the two-state
-comparison, exercises changed and stale links, and compares the browser
-arithmetic with the CLI. The [trip audit](../tests/e2e/bd-231/truck_ledger.py)
-runs inside the source check. It uses a minute-by-minute occupancy mask
-for each truck, loader and bay. It compares the closure-date shortcut
-with a complete replay from day one. Run both checks on the test root and again with
-`target=data/atlas` and `role=CURRENT` after promotion. Use the same trusted
-release digest throughout.
+The [paired replay](../tests/e2e/bd-231/capacity_audit.py) runs the
+[source check](../tests/e2e/bd-231/intake_sources.py) and the
+[offline Chrome check](../tests/e2e/bd-231/capacity_browser.py) against
+one release. The first reconstructs eligibility, quantities, pair membership,
+allocations and withdrawals. The [trip audit](../tests/e2e/bd-231/truck_ledger.py)
+tracks occupied minutes for each truck, loader and bay. It compares the
+closure calculation with a complete replay from day one. Chrome opens
+each of the 191 reporters, tests stale links and scores all 23,478 Texas
+lists of one to three files.
+
+Run this in Bash at the repository root before switching. Keep the same
+`candidate`, `release` and private `out` from the build. Use a test root
+outside the installation, with a name that does not end in `data/atlas`.
+The step log records the hash of the command's output. The private
+`.json` file saves the exact bytes, including the final newline.
 
 ```bash
-target="$candidate"
-role=CANDIDATE
-export FWASTE_E2E_RUN_ID="capacity-$(uuidgen)"
-step=(python3 -I -B tests/e2e/harness.py step --gate GATE-TWIN-06 --bead BD-231)
-"${step[@]}" --step capacity-sources --timeout 1800 -- \
-  python3 -I -B tests/e2e/bd-231/intake_sources.py --root "$target" --expect "$release" --full
-"${step[@]}" --step capacity-browser --timeout 1800 -- \
-  uv run --no-project --python 3.11 --with playwright==1.66.1 python -I -B \
-  tests/e2e/bd-231/capacity_browser.py --root "$target" --expect "$release" --role "$role" --full
+set -euo pipefail
+umask 077
+capacity_checks=$(mktemp -d "$out/checks.XXXXXXXX")
+capacity_run="capacity-$(uuidgen)"
+check_capacity() {
+  local role=$1 target=$2 report="$capacity_checks/$1.json" log="$capacity_checks/$1.step"
+  shift 2
+  [[ ! -e "$log" && ! -L "$log" ]] || return 1
+  FWASTE_E2E_RUN_ID="$capacity_run" timeout -k 10 2450 python3 -I -B tests/e2e/harness.py step \
+    --gate GATE-TWIN-06 --bead BD-231 --step "capacity-$role" --timeout 2400 -- \
+    uv run --no-project --python 3.11 --with playwright==1.66.1 python -I -B \
+    tests/e2e/bd-231/capacity_audit.py --root "$target" --expect "$release" \
+    --role "$role" --report "$report" "$@" | tee -a "$log"
+  jq -es --arg run "$capacity_run" --arg name "capacity-$role" \
+    --arg digest "sha256:$(shasum -a 256 "$report" | cut -d' ' -f1)" \
+    'length == 1 and (.[0] | .run_id == $run and .step == $name and
+       .exit_code == 0 and .envelope_digest == $digest)' "$log"
+}
+check_capacity CANDIDATE "$candidate"
+candidate_digest=$(jq -er .envelope_digest "$capacity_checks/CANDIDATE.step")
 ```
 
-Use the full run to compare all 23,478 lists of one to three files and
-all 192 combinations of duration, radius, share lost and extra pace.
-Both full checks should report the same digest over the ordered national
-sweeps. Compare `trucks.fleet_rows_sha256` and `trucks.timing_sha256` in
-the source result with the same fields under `intake.trucks` in the
-browser result. The [worked guide](intake-truck-shifts.md#check-the-replay)
-explains the case counts. These are local checks. They cannot close a milestone.
+After the guarded switch, **before confirming the default receipt**, the
+[installed checks](#stage-test-and-install) call this function again with
+`CURRENT`. Keep the shell open and retain the candidate digest separately.
+The replay checks the selected release and both study pins, all 192 national
+settings, the fleet rows and the gate calendars. It compares the entire
+installed report with the candidate digest after changing only the edition
+label back to `CANDIDATE` for that comparison.
+
+The source checks 40,872 assignments at four radii. Chrome checks 10,218
+at 50 km. Each of its 390 closure cases covers two responses, so the trip
+audit runs 780 schedules. See the [worked guide](intake-truck-shifts.md#check-the-replay).
+If either step fails, keep the log and withhold confirmation. Check the
+receipts and first reported difference. Use a fresh output directory for a
+retry. A different installed result returns `FWASTE-REF-530`. A mixed or
+incomplete comparison returns `FWASTE-REF-531`. These are local checks
+and supply no independent GateRecord.
 
 ### Stage, test and install
 
@@ -679,11 +707,18 @@ python3 -I -B "$publisher" verify --expect "$release"
 promotion="$out/edition.receipt"
 python3 -I -B "$publisher" bookmark --receipt "$promotion"
 python3 -I -B "$publisher" editions --expect "$(jq -er .release "$promotion")"
+check_capacity CURRENT data/atlas --candidate-digest "$candidate_digest"
+jq '{release, edition, counts: .source.counts, lists: .browser.capacity.lists,
+     fleets: .source.trucks.national, closures: .source.trucks.closures}' "$capacity_checks/CURRENT.json"
 FWASTE_E2E_RUN_ID="installed-$(uuidgen)" python3 -I -B tests/e2e/harness.py step \
   --gate GATE-DATA-02 --bead BD-140 --step installed-labels --timeout 600 -- \
   uv run --no-project --python 3.11 --with playwright python -I -B \
   "$edition_check" --expect "$release" --role CURRENT --history
 ```
+
+If an installed check fails, **stop before confirmation**. Preserve the
+failed step and its separate CURRENT receipt. For an upgrade you can
+[restore the last confirmed edition](#restore-an-unconfirmed-upgrade).
 
 After the installed checks pass, preserve `$promotion` outside the release
 directory. Confirm the new default against the digest tested on the
@@ -708,6 +743,32 @@ previous digest or unverified default stops the change. To recheck an
 already confirmed installation use `bookmark`. Record the choice in
 `data/atlas/README.md`. Never reconstruct a missing trusted receipt from
 the current link.
+
+### Restore an unconfirmed upgrade
+
+Use this only when the new selection failed its checks and the default
+receipt still names the previously verified edition. Keep the trusted
+`prior` digest from before the switch and the `edition.receipt` written
+by the failed upgrade. A first installation has no default to restore.
+
+```bash
+set -euo pipefail
+publisher=tools/decision_checks/atlas_release.py
+timeout -k 10 1200 python3 -I -B "$publisher" restore-default \
+  --receipt "${out:?Use the failed installation directory}/edition.receipt" \
+  --expect "${prior:?Use the previous confirmed release digest}"
+timeout -k 10 600 python3 -I -B "$publisher" bookmark
+```
+
+Under the publish lock the command checks both receipts against their
+snapshots, checks the previous edition against this checkout's software
+and verifies that the failed edition is still selected. It switches only
+the `current` link. Both snapshots and receipts remain intact. A changed
+selection, a damaged snapshot or a newly confirmed default stops recovery.
+Reopen the returned URL. For the next attempt use a fresh staging directory
+and repeat the checks with its own release digest.
+
+### What the publisher checks
 
 The [publisher](../tools/decision_checks/atlas_release.py) writes only local files. It checks
 pins, dates, scopes, source coverage, shared base, terrain and gauge links and claim limits.
