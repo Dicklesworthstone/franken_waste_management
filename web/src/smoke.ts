@@ -168,6 +168,19 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.keyboard.press("Enter");
     await until(page, "#atlas .one h2", /Lanchester/);
   },
+  async "a twin opens on the first landfill when the one picked lacks what it needs"() {
+    const page = await open("/");
+    await stage(page, "space");
+    await page.locator("#pick-fill").fill("coffin butte");
+    await page.locator('#space [role="option"]', { hasText: "Coffin Butte" }).click();
+    await page.waitForFunction(() => (document.getElementById("pick-fill") as HTMLInputElement).value === "Coffin Butte Landfill");
+    // It files no gas, and nobody has scrolled to the gas yet.
+    await stage(page, "gas");
+    const made = page.locator("#gas .pin > span", { hasText: "tonnes of methane a year" });
+    await made.waitFor({ state: "visible" });
+    assert.match((await made.textContent())!, /[1-9]/);
+    assert.match(await page.locator("#pick-gas").inputValue(), /Chautauqua/);
+  },
   async "a landfill that doesn't load says so, and the next one still works"() {
     const page = await open("/");
     await stage(page, "atlas");
@@ -220,6 +233,74 @@ const JOBS: Record<string, () => Promise<void>> = {
     assert.equal(await text(page, '#gas [data-n="ours"]'), await text(page, '#gas [data-n="filed"]'));
     await changes(page, "#gas [data-word]", () => slide(page, '#gas [data-range="from"] input', 2026));
   },
+  async "the first loads open up close, and the year at the bottom thins as others go on it"() {
+    const page = await open("/");
+    await stage(page, "space");
+    const lens = page.locator("#space .lens");
+    const first = page.locator("#space .pin > span", { hasText: "when buried" });
+    /** The first year's thickness when it was buried and at the moment on the slider, in metres. */
+    const thick = async (years: number) => {
+      await slide(page, "#space [data-strip] input", years);
+      await page.waitForTimeout(400);
+      return [...(await first.locator("i").textContent())!.matchAll(/([\d.]+) m/g)].map((x) => Number(x[1])) as [number, number];
+    };
+    await slide(page, "#space [data-strip] input", 2);
+    await lens.click();
+    await until(page, "#space .lens", /^Back to the whole landfill$/);
+    await first.waitFor({ state: "visible" });
+    await page.locator("#space .pin > span", { hasText: "HDPE liner" }).waitFor({ state: "visible" });
+    const [young, old] = [await thick(2), await thick(30)];
+    assert.equal(young[0], old[0], "what it was when it was buried doesn't change");
+    assert.ok(old[1] < young[1] && young[1] <= young[0], `${young} m after 2 years, ${old} m after 30`);
+    // It thins by the settling the slider allows, and no more.
+    const most = Number(await page.locator('#space [data-range="strain"] input').inputValue());
+    assert.ok(100 * (1 - old[1] / old[0]) < most + 3, `${old} m with ${most}% of settling`);
+    await lens.click();
+    await page.locator("#space .pin > span", { hasText: "permitted height" }).waitFor({ state: "visible" });
+    assert.equal(await lens.textContent(), "Closer: the first loads");
+    // The first loads at Marquette went in beyond the drain, so the label names the first year that lies over it.
+    await page.locator("#pick-fill").fill("marquette");
+    await changes(page, "#space [data-word]", () => page.locator('#space [role="option"]').first().click());
+    await page.waitForTimeout(1500);
+    await lens.click();
+    await until(page, "#space .lens", /^Back to the whole landfill$/);
+    const [was, now] = await thick(14);
+    assert.ok(was > 1 && now < was && now > 0.8 * was, `${was} m when buried, ${now} m now`);
+  },
+  async "the flare and the blower open up close, and twice the gas makes twice the heat"() {
+    const page = await open("/");
+    await stage(page, "gas");
+    const lens = page.locator("#gas .lens");
+    const flame = page.locator("#gas .pin > span", { hasText: "1,600 °F" });
+    const heat = async () => Number(/([\d.]+) MW/.exec((await flame.textContent())!)![1]);
+    /** The flare's heat once it has stopped changing. */
+    const settled = async () => {
+      // Three readings alike: a busy machine can go a second or two between frames.
+      for (let was = -1, alike = 0; ; await page.waitForTimeout(1500)) {
+        const now = await heat();
+        alike = now === was ? alike + 1 : 0;
+        if (alike === 2) return now;
+        was = now;
+      }
+    };
+    // Held in a filed year, before any upgrade.
+    await slide(page, "#gas [data-strip] input", 25);
+    await lens.click();
+    assert.equal(await lens.textContent(), "Next: the blower");
+    await flame.waitFor({ state: "visible" });
+    await slide(page, '#gas [data-range="collect"] input', 30);
+    await page.waitForTimeout(500);
+    const low = await settled();
+    await slide(page, '#gas [data-range="collect"] input', 60);
+    await page.waitForTimeout(500);
+    const high = await settled();
+    assert.ok(Math.abs(high / low - 2) < 0.05, `${low} MW from 30% of the gas, ${high} MW from 60%`);
+    await lens.click();
+    await page.locator("#gas .pin > span", { hasText: "3,550 rpm" }).waitFor({ state: "visible" });
+    await lens.click();
+    assert.equal(await lens.textContent(), "Closer: the flare and blower");
+    await page.locator("#gas .pin > span", { hasText: "tonnes of methane a year" }).waitFor({ state: "visible" });
+  },
   async "the lidar twin measures what's in the box"() {
     const page = await open("/");
     await stage(page, "lidar");
@@ -231,6 +312,45 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.locator("#lidar [data-box]", { hasText: "The landfill" }).click();
     // The build sets a no-break space before a unit.
     assert.equal(await text(page, "#lidar [data-word]"), first.replace(/\s/g, " "));
+  },
+  async "the trailer at the working face empties while you watch"() {
+    const page = await open("/");
+    await page.evaluate(() => document.getElementById("fig-hero")!.scrollIntoView({ behavior: "instant" }));
+    await page.locator("#fig-hero[data-live]").waitFor({ timeout: 20_000 });
+    const lens = page.locator("#fig-hero .lens");
+    await lens.click();
+    assert.equal(await lens.textContent(), "Back to the whole landfill");
+    const load = page.locator("#fig-hero .pin > span", { hasText: "tons aboard" });
+    const aboard = async () => Number(/(\d+) tons/.exec((await load.textContent())!)![1]);
+    const [full, from] = [await aboard(), Date.now()];
+    assert.ok(full > 5 && full < 27, `${full} tons in a 48 ft trailer`);
+    // It walks out in about six minutes, so a ton goes over the edge every quarter of a minute or so.
+    while ((await aboard()) > full - 2) {
+      assert.ok(Date.now() - from < 70_000, `still ${await aboard()} of ${full} tons aboard after 70 seconds`);
+      await page.waitForTimeout(1000);
+    }
+    await lens.click();
+    assert.equal(await lens.textContent(), "Closer: the working face");
+    await page.locator("#fig-hero .pin > span", { hasText: "Permitted outline" }).waitFor({ state: "visible" });
+  },
+  async "a scene that rests on a slow machine moves again up close"() {
+    const page = await open("/");
+    const slow = await page.context().newCDPSession(page);
+    await page.evaluate(() => document.getElementById("fig-hero")!.scrollIntoView({ behavior: "instant" }));
+    await page.locator("#fig-hero[data-live]").waitFor({ timeout: 20_000 });
+    const pause = page.locator(".console-pause");
+    await slow.send("Emulation.setCPUThrottlingRate", { rate: 20 });
+    await page.waitForFunction(() => document.querySelector(".console-pause")!.getAttribute("aria-label") === "Play the animation", undefined, { timeout: 40_000 });
+    await slow.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    const lens = page.locator("#fig-hero .lens");
+    await lens.click();
+    assert.equal(await pause.getAttribute("aria-label"), "Pause the animation");
+    // A pause by hand holds, up close and after.
+    await pause.click();
+    assert.equal(await pause.getAttribute("aria-label"), "Play the animation");
+    await lens.click();
+    await lens.click();
+    assert.equal(await pause.getAttribute("aria-label"), "Play the animation");
   },
   async "the offer's console prices it"() {
     const page = await open("/");
@@ -488,6 +608,13 @@ for (const width of [390, 1000, 1280]) {
     await page.locator("#storm .lens").click();
     await page.waitForTimeout(1500);
     assert.deepEqual((await collisions(page, "storm")).found, [], "storm, close up");
+    await stage(page, "gas");
+    for (const [offers, at] of [["Next: the blower", "the flare"], ["Back to the whole landfill", "the blower"]] as const) {
+      // It may be on its own way down there already.
+      while ((await page.locator("#gas .lens").textContent()) !== offers) await page.locator("#gas .lens").click();
+      await page.waitForTimeout(1500);
+      assert.deepEqual((await collisions(page, "gas")).found, [], `gas, at ${at}`);
+    }
   };
 }
 

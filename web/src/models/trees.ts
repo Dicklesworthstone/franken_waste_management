@@ -5,13 +5,14 @@
  * space inside a crown of their species' outline, twig by twig, and every limb is as thick as the number of twigs
  * it feeds calls for (the pipe model). foliage.ts paints the bark, leaves and needles.
  *
- * Wind is not made here. Each tree takes one number pair from outside, the deflection of its tip in metres, and bends
- * along the first cantilever mode of its own tapered stem and crown, limbs and shadows with it. `treePhysics` gives an
- * engine what it needs to work that pair out.
+ * Each tree takes one number pair, the deflection of its tip in metres, and bends along the first cantilever mode of its
+ * own tapered stem and crown, limbs and shadows with it. The wind engine works that pair out (breeze.ts) from what
+ * `treePhysics` says of the tree.
  *
  * Metres, y up. A tree stands on its group's origin.
  */
 import * as THREE from "three";
+import { breeze, type Wind } from "./breeze";
 import { v3 } from "./kit";
 import { clamp01, lerp, Noise3, rng, smoothstep } from "./maths";
 import { blend, type Mip, type Painted, painting } from "./foliage";
@@ -42,6 +43,12 @@ export interface TreePhysics {
   /** Outline of the crown seen from the side, m², and the share of it that stops wind when still. */
   crownArea: number;
   solidity: number;
+  /**
+   * How drag falls as the crown folds: above 5 m/s its coefficient goes as the wind to this power. In wind tunnels at
+   * 20 m/s, hardwoods in leaf kept 0.15 to 0.22 (Vollsinger and others 2005), redcedar 0.22, and hemlock and pine 0.47
+   * (Rudnicki, Mitchell and Novak 2004), out of about 0.85 when still.
+   */
+  fold: number;
   /** Sources for the numbers above. */
   source: string;
 }
@@ -49,10 +56,10 @@ export interface TreePhysics {
 /**
  * Stiffness of a standing stem as a share of clear green wood clamped at the ground. Bark adds girth but little stiffness,
  * knots and young wood soften the stem, and the roots give. Moore and Maguire's regression on 602 measured conifers,
- * f = 0.0948 + (3.4317 − 0.7765 if a pine) · dbh[cm]/H²[m], as quoted in Forests 11(9) 915, asks for 0.32 to 0.40 over
- * loblollies of 12 to 32 m and redcedars of 7 to 14 m. trees.test.ts holds the two together.
+ * f = 0.0948 + (3.4317 − 0.7765 if a pine) · dbh[cm]/H²[m], as quoted in Forests 11(9) 915, asks for 0.40 to 0.50 over
+ * loblollies of 12 to 32 m and redcedars of 7 to 14 m, with the tree's own weight pulling it over. trees.test.ts holds the two together.
  */
-export const STANDING = 0.365;
+export const STANDING = 0.44;
 
 /** The physical inputs for one tree of a species. Height and diameter default to the species' own. */
 export function treePhysics(species: Species, size: { height?: number; dbh?: number } = {}): TreePhysics {
@@ -89,11 +96,15 @@ export function treePhysics(species: Species, size: { height?: number; dbh?: num
     crownCentre: moment / mass,
     crownArea: area,
     solidity: s.solidity,
+    fold: s.leaf.kind === "cord" ? -0.95 : s.conifer ? -0.43 : -1,
     source: "Wood Handbook (FPL-GTR-282) ch. 4 and 5, green values; Jenkins et al. 2003 biomass tables 4 and 6; stiffness brought to measured sway frequencies (Moore and Maguire 2004); crown outline from this file",
   };
 }
 
-/** First sway mode of a tree by Stodola's iteration: natural frequency, Hz, and the shape as a quartic with no root slope. */
+/**
+ * First sway mode of a tree by Stodola's iteration: natural frequency, Hz, and the shape as a quartic with no root slope.
+ * The tree's own weight pulls it further over as it leans, which slows it by a tenth or so.
+ */
 export function swayMode(p: TreePhysics): { hertz: number; shape: [number, number, number] } {
   const n = 200;
   const dy = p.height / n;
@@ -113,22 +124,31 @@ export function swayMode(p: TreePhysics): { hertz: number; shape: [number, numbe
   for (let i = 0; i <= n; i++) m[i] = m[i]! + (p.crownMass * lay[i]!) / sum;
   let phi = y.map((v) => (v / p.height) ** 2);
   let w2 = 0;
-  for (let pass = 0; pass < 40; pass++) {
-    const shear = new Float64Array(n + 1);
-    const bend = new Float64Array(n + 1);
-    for (let i = n - 1; i >= 0; i--) {
-      shear[i] = shear[i + 1]! + 0.5 * dy * (m[i]! * phi[i]! + m[i + 1]! * phi[i + 1]!);
-      bend[i] = bend[i + 1]! + 0.5 * dy * (shear[i]! + shear[i + 1]!);
-    }
-    const next = new Float64Array(n + 1);
+  /** How far the stem gives under a bending moment. */
+  const give = (bend: Float64Array) => {
+    const out = new Float64Array(n + 1);
     let slope = 0;
     for (let i = 1; i <= n; i++) {
       const s = slope + 0.5 * dy * (bend[i - 1]! / EI[i - 1]! + bend[i]! / EI[i]!);
-      next[i] = next[i - 1]! + 0.5 * dy * (slope + s);
+      out[i] = out[i - 1]! + 0.5 * dy * (slope + s);
       slope = s;
     }
-    w2 = 1 / next[n]!;
-    phi = next.map((v) => v * w2);
+    return out;
+  };
+  for (let pass = 0; pass < 60; pass++) {
+    const shear = new Float64Array(n + 1);
+    const swing = new Float64Array(n + 1);
+    const weight = new Float64Array(n + 1);
+    const lean = new Float64Array(n + 1);
+    for (let i = n - 1; i >= 0; i--) {
+      shear[i] = shear[i + 1]! + 0.5 * dy * (m[i]! * phi[i]! + m[i + 1]! * phi[i + 1]!);
+      swing[i] = swing[i + 1]! + 0.5 * dy * (shear[i]! + shear[i + 1]!);
+      weight[i] = weight[i + 1]! + 0.5 * dy * 9.80665 * (m[i]! + m[i + 1]!);
+      lean[i] = lean[i + 1]! + 0.5 * (weight[i]! + weight[i + 1]!) * (phi[i + 1]! - phi[i]!);
+    }
+    const [thrown, sagged] = [give(swing), give(lean)];
+    w2 = (1 - sagged[n]!) / thrown[n]!;
+    phi = thrown.map((v, i) => v * w2 + sagged[i]!);
   }
   // Least squares for a2 ξ² + a3 ξ³ + a4 ξ⁴ with the tip held at one.
   let [a, b, c, d, e] = [0, 0, 0, 0, 0];
@@ -1127,11 +1147,14 @@ export interface Placement {
 export interface Forest {
   group: THREE.Group;
   readonly count: number;
-  /** The physical inputs of one tree, for whatever works out its sway. */
+  /** The physical inputs of one tree, for whatever works out its sway, and where it stands. */
   physics(i: number): TreePhysics;
+  place(i: number): [x: number, z: number];
   /** Deflection of tree `i`'s tip, metres along x and z. Call `flush` once after setting a frame's worth. */
   sway(i: number, x: number, z: number): void;
   flush(): void;
+  /** Moves the trees on in the wind they were given. */
+  step(dt: number): void;
   /** Gives each tree the detail its distance from `eye` calls for. */
   look(eye: THREE.Vector3): void;
   dispose(): void;
@@ -1146,6 +1169,8 @@ export interface ForestOptions {
   reach?: [near: number, mid: number];
   /** Smooth leaf edges with multisampling. Leave off on a see-through canvas. */
   smooth?: boolean;
+  /** The wind they stand in, worked out in the background. Without one they keep still until `sway` is called. */
+  wind?: Wind;
   /** Paints at half size, for trees that are never seen from nearer than some 40 m. They keep to `lod`. */
   small?: boolean;
 }
@@ -1279,9 +1304,11 @@ export function makeForest(placements: Placement[], o: ForestOptions = {}): Fore
     }
   };
   arrange();
-  return {
+  const forest: Forest = {
     group,
     count: trees.length,
+    place: (i) => [trees[i]!.p.x, trees[i]!.p.z],
+    step: (dt) => air?.step(dt),
     physics(i) {
       const t = trees[i]!;
       const s = SPECIES[t.p.species];
@@ -1311,6 +1338,7 @@ export function makeForest(placements: Placement[], o: ForestOptions = {}): Fore
       if (moved) arrange();
     },
     dispose() {
+      air?.free();
       for (const b of batches.values())
         for (const m of [b.wood, b.leaf]) {
           m.dispose();
@@ -1319,6 +1347,8 @@ export function makeForest(placements: Placement[], o: ForestOptions = {}): Fore
       group.clear();
     },
   };
+  const air = o.wind && breeze(forest, o.wind);
+  return forest;
 }
 
 /** One tree on the origin. */

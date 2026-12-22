@@ -10,6 +10,7 @@
  */
 import * as THREE from "three";
 import { PRESSURE_20, spur, type GearSpec } from "./gears";
+import { atOnce } from "./slowly";
 import { Solid, arc, at, block, circle, coil, copies, pipe, ring, rod, sawn, slab, turned, wall, type XY } from "./solid";
 
 const TAU = Math.PI * 2;
@@ -113,7 +114,9 @@ export interface Six {
 export const FLYWHEEL = cylinder(5) + 0.215;
 const FAN_END = -0.21;
 
-export function makeSix(): Six {
+export const makeSix = () => atOnce(assembling());
+/** The same in short steps, for `slowly`. */
+export function* assembling(): Generator<void, Six> {
   const group = new THREE.Group();
 
   /* Crankshaft, with its counterweights, damper, timing gear and flywheel. */
@@ -139,11 +142,13 @@ export function makeSix(): Six {
   const grooves: XY[] = [[0.071, 0.005], [0.056, 0.004], [0.042, 0.005]].flatMap(([h, w]): XY[] => [[R, h!], [R - 0.006, h!], [R - 0.006, h! - w!], [R, h! - w!]]);
   const crown: XY[] = [[0, CROWN - 0.014], [0.02, CROWN - 0.017], [0.038, CROWN - 0.02], [0.05, CROWN - 0.012], [0.053, CROWN], [R - 0.0015, CROWN], [R, CROWN - 0.0015], ...grooves, [R, -0.052], [R - 0.009, -0.052], [R - 0.009, 0.028], [0, 0.034]];
   const lay = at(0, 0, 0, -Math.PI / 2);
+  yield;
   const piston = new Solid().add(turned(crown, 48), "alloy", lay);
   for (const [h, w] of [[0.071, 0.005], [0.056, 0.004], [0.042, 0.005]] as const) piston.add(ring(h - w + 0.0004, h - 0.0004, R - 0.005, R + 0.0005, 48), "ground", lay);
   piston.add(rod(-0.058, 0.058, 0.029), "ground");
   for (const s of [-1, 1]) piston.add(ring(s * 0.04 - 0.012, s * 0.04 + 0.012, 0.029, 0.043, 28), "alloy");
   const pistons = copies(piston.build(), 6, group);
+  yield;
   const con = new Solid();
   con.add(ring(-0.031, 0.031, 0.0505, 0.069, 40), "steel").add(ring(-0.0312, 0.0312, 0.049, 0.0505, 40), "bronze").add(ring(-0.024, 0.024, 0.0315, 0.044, 32), "steel", at(0, CON_ROD));
   con.add(ring(-0.0243, 0.0243, 0.029, 0.0315, 32), "bronze", at(0, CON_ROD));
@@ -158,6 +163,7 @@ export function makeSix(): Six {
   /* Valves, springs, bridges, rockers and the injectors' plungers. */
   const FACE = DECK + 0.001;
   const STEM = HEAD + 0.074 - FACE;
+  yield;
   const valve = new Solid();
   valve.add(turned([[0, 0], [0.0235, 0], [0.0245, 0.003], [0.021, 0.0065], [0.0085, 0.018], [0.0047, 0.034], [0.0047, STEM], [0, STEM]], 26), "ground", lay);
   valve.add(turned([[0.0047, STEM - 0.013], [0.0185, STEM - 0.013], [0.0185, STEM - 0.009], [0.0047, STEM - 0.004]], 22), "steel", lay);
@@ -169,6 +175,7 @@ export function makeSix(): Six {
   const bridges = copies(bridge.build(), 12, group);
   const plunger = new Solid().add(rod(0, 0.02, 0.011, 20), "ground", at(0, 0, 0, -Math.PI / 2)).add(ring(-0.016, -0.004, 0.006, 0.019, 24), "steel", lay);
   const plungers = copies(plunger.build(), 6, group);
+  yield;
   const arm = new Solid();
   const beam: XY[] = [[-0.088, -0.002], [-0.088, -0.014], [-0.066, -0.012], [-0.02, -0.022], [0.02, -0.022], [0.06, -0.011], [0.079, -0.007], [0.079, 0.008], [0.03, 0.026], [-0.02, 0.026], [-0.07, 0.01]];
   arm.add(slab(beam, -0.0085, 0.0085, [circle(0.0145, 24)], 0.001), "steel").add(ring(-0.0135, 0.0135, 0.0145, 0.0225, 28), "steel");
@@ -178,6 +185,7 @@ export function makeSix(): Six {
 
   /* The cam and its gears. */
   const start = train(0);
+  yield;
   const camshaft = new Solid();
   const camZ = [FAN_END + 0.06, cylinder(5) + 0.09] as const;
   camshaft.add(rod(...camZ, 0.0235, 28), "ground");
@@ -196,10 +204,12 @@ export function makeSix(): Six {
     m.position.set(x, y, 0);
     return m;
   };
+  yield;
   const [first, second] = [idler(TIMING.first, FIRST), idler(TIMING.second, SECOND)];
 
   /* The block, head and sump: the half away from the viewer, sawn faces red. */
   const [Z0, Z1] = [-PITCH / 2 - 0.02, cylinder(5) + PITCH / 2 + 0.03];
+  yield;
   const cast = new Solid();
   const skin: XY[] = [[-0.133, DECK], [-0.133, 0.2], [-0.215, 0.08], [-0.215, -0.09]];
   cast.add(slab(wall(skin, 0.014), Z0, Z1), "casting");
@@ -210,6 +220,7 @@ export function makeSix(): Six {
     cast.add(block(0.0015, 0.108, 0.026), "cut", at(0.0005, 0.117, z)).add(block(0.0015, DECK - 0.172, 0.026), "cut", at(0.0005, (DECK + 0.172) / 2, z)).add(block(0.0015, 0.036, 0.026), "cut", at(0.0005, -0.082, z));
     cast.add(ring(-0.02, 0.02, 0.0602, 0.0626, 24, Math.PI / 2, Math.PI), "bronze", at(0, 0, z));
   }
+  yield;
   // Wet liners, with a wide window sawn in each so that the piston and its rings show.
   const liner: XY[] = [[BORE / 2, 0.15], [0.0815, 0.15], [0.0815, DECK - 0.012], [0.0875, DECK - 0.012], [0.0875, DECK], [BORE / 2, DECK], [BORE / 2, 0.15]];
   for (let i = 0; i < 6; i++) {

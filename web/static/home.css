@@ -154,7 +154,13 @@
     padding-top: clamp(5.2rem, 11vh, 7.5rem);
   }
   .hero-copy {
+    position: relative;
+    z-index: 2;
     order: 1;
+  }
+  /* Its top edge passes under the buttons. */
+  .site3d canvas {
+    mask-image: linear-gradient(transparent, #000 3.4rem);
   }
   .pin.gas {
     display: none;

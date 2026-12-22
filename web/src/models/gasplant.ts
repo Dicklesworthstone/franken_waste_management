@@ -489,6 +489,8 @@ export interface Burn {
   kelvin: number;
   /** Gas flow as a share of what the flare is built for. */
   flow: number;
+  /** How fast the hot gas climbs the stack, metres a second. */
+  speed: number;
 }
 export interface FlareState {
   /** Air dampers, 0 shut to 1 wide open. */
@@ -615,6 +617,7 @@ function flameVolume(radius: number): Flame {
   const uniforms = {
     tNoise: { value: noiseTexture() },
     uTime: { value: 0 },
+    uUp: { value: 0 },
     uHeight: { value: 3 },
     uFlow: { value: 0 },
     uSoot: { value: new THREE.Color("#ff9a3c") },
@@ -648,7 +651,7 @@ void main() {
 }`,
     fragmentShader: `precision highp float;
 uniform sampler2D tNoise;
-uniform float uTime, uHeight, uFlow, uSootGain, uR, uTop;
+uniform float uTime, uUp, uHeight, uFlow, uSootGain, uR, uTop;
 uniform vec3 uSoot;
 uniform vec2 uTips[${BURNERS.length}];
 varying vec3 vP;
@@ -678,14 +681,13 @@ void main() {
   float dt = (t1 - t0) / float(N);
   float j = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
   vec3 sum = vec3(0.0);
-  float rise = 3.2 + 2.6 * uFlow;
   for (int i = 0; i < N; i++) {
     vec3 p = vEye + d * (t0 + (float(i) + j) * dt);
     float h = p.y / uHeight;
     if (h < 0.0 || h > 1.25) continue;
     // Eddies climb with the gas and grow with height: a slow sway, and wrinkles a hand's breadth across.
     float k = 0.04 + 0.30 * h;
-    float up = p.y - uTime * rise;
+    float up = p.y - uUp;
     vec2 sway = vec2(n2(vec2(p.x * 0.23 + 0.11, up * 0.16) + p.z * 0.17), n2(vec2(p.z * 0.23 + 0.53, up * 0.16 + 0.37) + p.x * 0.17)) - 0.5;
     vec2 x = p.xz + sway * k * 2.2;
     float wrinkle = (n2(vec2(p.x + 0.35 * p.z, up * 0.42) * 0.62) + n2(vec2(p.z - 0.35 * p.x + 2.7, up * 0.42) * 0.62) + 0.55 * n2(vec2(p.x - p.z, up * 0.5) * 1.5)) / 2.55 - 0.5;
@@ -716,9 +718,11 @@ void main() {
   mesh.renderOrder = 6;
   mesh.userData.noShadow = true;
   mesh.frustumCulled = false;
+  const climb = climber();
   return {
     mesh,
     set(b) {
+      climb.speed = b.speed;
       uniforms.uHeight.value = Math.max(0.05, b.height);
       uniforms.uFlow.value = clamp01(b.flow);
       uniforms.uTop.value = Math.max(0.05, b.height * 1.25);
@@ -730,6 +734,19 @@ void main() {
     },
     tick(s) {
       uniforms.uTime.value = s;
+      uniforms.uUp.value = climb.to(s);
+    },
+  };
+}
+/** How far the eddies have climbed by a moment, at a speed that may change on the way. It starts over where the noise repeats. */
+function climber() {
+  let [up, was] = [0, 0];
+  return {
+    speed: 0,
+    to(s: number) {
+      up = (up + Math.max(0, s - was) * this.speed) % 10_000;
+      was = s;
+      return up;
     },
   };
 }
@@ -750,7 +767,7 @@ function shimmer(radius: number, tall: number): Shimmer {
   const uniforms = {
     tBehind: { value: behind as THREE.Texture },
     tNoise: { value: noiseTexture() },
-    uTime: { value: 0 },
+    uUp: { value: 0 },
     uBend: { value: 0 },
     uSize: { value: new THREE.Vector2(1, 1) },
     uPixels: { value: 1 },
@@ -769,7 +786,7 @@ void main() {
 }`,
     fragmentShader: `precision highp float;
 uniform sampler2D tBehind, tNoise;
-uniform float uTime, uBend, uPixels;
+uniform float uUp, uBend, uPixels;
 uniform vec2 uSize;
 varying vec3 vN; varying vec3 vV; varying vec3 vL;
 void main() {
@@ -778,7 +795,7 @@ void main() {
   // Things close behind the plume hardly shift; the rim itself is inside it and does not shift at all.
   float fade = through * smoothstep(0.1, 1.6, vL.y) * (1.0 - smoothstep(0.35, 1.0, vL.y / ${tall.toFixed(3)}));
   // Eddies carried up with the gas. The noise is blurred so light bends smoothly, and scaled to a spread of one.
-  vec2 p = vec2(atan(vL.z, vL.x) / 6.2831853 * 2.0, vL.y * 0.17 - uTime * 0.85);
+  vec2 p = vec2(atan(vL.z, vL.x) / 6.2831853 * 2.0, (vL.y - uUp) * 0.17);
   vec2 g = vec2(texture2D(tNoise, p, 2.5).r - 0.493, texture2D(tNoise, p + 0.37, 2.5).g - 0.51) * 5.0
     + vec2(texture2D(tNoise, p * vec2(3.0, 2.3) + 0.3, 2.0).r - 0.493, texture2D(tNoise, p * vec2(3.0, 2.3) + 0.6, 2.0).g - 0.51) * 2.2;
   vec2 uv = gl_FragCoord.xy / uSize + g * uBend * uPixels * fade / uSize;
@@ -788,6 +805,7 @@ void main() {
   const g = new THREE.CylinderGeometry(radius * 1.35, radius, tall, 40, 12, true).translate(0, tall / 2, 0);
   const mesh = new THREE.Mesh(g, mat);
   mesh.name = "shimmer";
+  const climb = climber();
   mesh.renderOrder = 20;
   mesh.userData.noShadow = true;
   const size = new THREE.Vector2();
@@ -817,9 +835,10 @@ void main() {
       const eddy = radius / 3;
       uniforms.uBend.value = (thinner / eddy) * Math.sqrt(2 * radius * eddy);
       mesh.visible = b.flow > 0.002;
+      climb.speed = b.speed;
     },
     tick(s) {
-      uniforms.uTime.value = s;
+      uniforms.uUp.value = climb.to(s);
     },
   };
 }
@@ -1206,7 +1225,7 @@ export function makeFlare(o: { light?: boolean } = {}): Flare {
     body.add(flame.mesh);
     if (fine) body.add(haze.mesh);
 
-    const state: FlareState = { dampers: 0.35, valve: 1, burn: { height: 3.6, kelvin: 1150, flow: 0.8 } };
+    const state: FlareState = { dampers: 0.35, valve: 1, burn: { height: 3.6, kelvin: 1150, flow: 0.8, speed: 8 } };
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const p = new THREE.Vector3();
@@ -2354,7 +2373,7 @@ export function exhibit(option: string) {
   }
   const f = makeFlare({ light });
   f.open(open);
-  f.set({ dampers: num("dampers", 0.4), valve: num("valve", 1), burn: { height: num("height", 3.6), kelvin: num("kelvin", 1150), flow: num("flow", 0.8) } });
+  f.set({ dampers: num("dampers", 0.4), valve: num("valve", 1), burn: { height: num("height", 3.6), kelvin: num("kelvin", 1150), flow: num("flow", 0.8), speed: num("speed", 8) } });
   return { object: f.group, reach: 9, at: (t: number) => f.tick(t) };
 }
 

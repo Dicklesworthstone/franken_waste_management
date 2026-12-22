@@ -7,12 +7,12 @@
  */
 import * as THREE from "three";
 import { physics } from "../client/physics";
-import { COMPACTOR, makeCompactor } from "../models/compactor";
+import { COMPACTOR, compacting, farCompactor, type Compactor } from "../models/compactor";
 import { settle } from "../models/crawl";
-import { dusty, fuse, movers } from "../models/fuse";
+import { dusty, fuse, fusing, movers } from "../models/fuse";
 import { FLARE, makeBlowerSkid, makeFlare, makeHeader, makeWellhead, pipe, plantMats, SKID } from "../models/gasplant";
 import { FLIGHTS, radius, Undulating } from "../models/gull-flight";
-import { GLIDE, makeFlock, STAND, STANDING_HEIGHT } from "../models/gulls";
+import { feathering, GLIDE, makeFlock, STAND, STANDING_HEIGHT } from "../models/gulls";
 import { bar, beam, box, clamp01, cyl, mats, Noise3, paint, rng, smoothstep, v3 } from "../models/kit";
 import {
   BACK, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, lifted, OPEN, PASSES, REACH, RIGHT, room, ROUND, SCALE, SLOTS, surface, today, topOf, TRIPS, WELLS,
@@ -21,9 +21,9 @@ import { flooded, makeBores, makeLand, type Flood } from "../models/landfill-cel
 import { GOLDEN, outdoors, type Weather } from "../models/light";
 import { slowly } from "../models/slowly";
 import { makeForest, prepareTrees, SPECIES, type Placement, type Species } from "../models/trees";
-import { heaped, LOAD, makeRig, TRACTOR, TRAILER } from "../models/truck";
+import { heaped, LOAD, makeRig, rigging, TRACTOR, TRAILER, type Rig } from "../models/truck";
 import { unload, type Unloading } from "../models/unloading";
-import { makeLitter, prepareWaste, wasteMaterial } from "../models/waste";
+import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
 import { clamp, mix } from "./lib";
 
 /** Metres in one scene unit. The cameras, and the share card's, are set for a block 126 units long. */
@@ -48,7 +48,11 @@ export interface Landfill {
   /** `t` is the scene's clock, seconds. */
   tick(dt: number, t: number): void;
   /** Where labels go, in the scene. */
-  points: Record<"offer" | "outline" | "gas", THREE.Vector3>;
+  points: Record<"offer" | "outline" | "gas" | "work", THREE.Vector3>;
+  /** Whether the viewer is down at the face. The machines there are then drawn whole, from the moment they are built. */
+  closer(on: boolean): void;
+  /** What is going on at `points.work`: a load coming off, with the short tons still aboard, or the compactor at the heaps. */
+  work: { tons: number | null };
   /** Settles once everything stands in the scene. */
   ready: Promise<void>;
 }
@@ -156,7 +160,7 @@ export function landfill(renderer: THREE.WebGLRenderer, small = false): Landfill
   light.shadowAt(0, 2, CUT - 34, 66);
   // Scene units are big here, and the bias is in them.
   light.sun.shadow.normalBias = 0.07;
-  prepareWaste(renderer);
+  const photographed = prepareWaste(renderer);
 
   /** Everything below is in metres, on the axes of models/landfill-cell.ts. */
   const land = new THREE.Group();
@@ -170,7 +174,23 @@ export function landfill(renderer: THREE.WebGLRenderer, small = false): Landfill
   const space = room(small ? 2 : 1.25);
 
   /* The offer and the permitted outline. */
-  const points = { offer: new THREE.Vector3(), outline: new THREE.Vector3(), gas: new THREE.Vector3() };
+  const points = { offer: new THREE.Vector3(), outline: new THREE.Vector3(), gas: new THREE.Vector3(), work: new THREE.Vector3() };
+  const work: Landfill["work"] = { tons: null };
+  /** The rig that has been emptying longest is the one to watch, and between rounds the compactor is: then it is -1. */
+  const watched = (day: number) => (film ? TRIPS.findIndex((trip) => ((s) => s > trip.tips[0] - 4 && s < trip.tips[1] + 2)(during(trip, day))) : 0);
+  const watch = (day: number) => {
+    const rig = TRIPS[watched(day)];
+    if (!rig) {
+      const { x, z } = COMPACT.pose(day);
+      put(points.work, x, footing(x, z) + 3.6, z);
+      work.tons = null;
+      return;
+    }
+    const s = during(rig, day);
+    const { x, z } = rig.pose(s);
+    put(points.work, x + REACH, footing(x + REACH - 2, z) + TRAILER.railY, z);
+    work.tons = film ? film.aboard(s - rig.tips[0]) : null;
+  };
   const put = (v: THREE.Vector3, x: number, y: number, z: number) => v.set(x, y, z).applyMatrix4(land.matrixWorld);
   let level: number = FACE.floor;
   let goal: number = FACE.floor;
@@ -318,6 +338,11 @@ void main() {
 
     const edge = { uLine: { value: new THREE.Color("#ecffb4") }, uBright: { value: 1 } };
     const faint = { uLine: { value: new THREE.Color("#d9f3a8") }, uBright: { value: 0.5 } };
+    // The outline is for the whole view. Down at the face it would only cross the waste.
+    steps.push((dt) => {
+      edge.uBright.value += ((near ? 0.12 : 1) - edge.uBright.value) * (1 - Math.exp(-dt * 2));
+      faint.uBright.value = edge.uBright.value / 2;
+    });
     const along = (from: number, to: number, count: number, at: (t: number) => THREE.Vector3) => Array.from({ length: count + 1 }, (_, i) => at(from + ((to - from) * i) / count));
     const crest = crestAt(FRONT);
     land.add(wire(along(crest, EDGE.right, 90, (x) => v3(x, final(x, FRONT) + 0.12, FRONT + 0.1)), small ? 1.15 : 0.9, edge));
@@ -347,6 +372,10 @@ void main() {
     const low = today(x, FRONT);
     put(points.offer, x, low + Math.max(0.2, (Math.min(final(x, FRONT), y) - low) * 0.5), FRONT + 0.1);
   };
+
+  /** Whether the viewer is down at the working face. */
+  let near = false;
+  let bury: (() => Promise<void>) | undefined;
 
   /* ---------- Moving things ---------- */
   const steps: ((dt: number, t: number, day: number) => void)[] = [];
@@ -415,12 +444,77 @@ void main() {
     }
     /** Pieces on their way down from a trailer's floor: they start with the load's face and fall as things do. */
     const drops = Array.from({ length: falling }, (_, k) => ({ i: count + k, rig: k % 3, from: r(), across: r() * 2 - 1, high: r(), turn: r() * 6.3, spin: 1.5 + 3 * r() }));
+    /* Down at the face the picture of waste gives way to the waste: hundreds of pieces to a heap, and what was rolled in. */
+    interface Piece {
+      x: number;
+      z: number;
+      yaw: number;
+      lean: THREE.Vector3;
+      sink: number;
+      crush: number;
+    }
+    const thick: { litter: Litter; pieces: Piece[] }[] = [];
+    const normal = v3();
+    /** Which way the waste faces, with heap `k` on it. */
+    const facing = (x: number, z: number, h?: Heap, k = 0) => {
+      const high = (a: number, b: number) => surface(a, b) + spread(a, b) + (h ? heapHigh(h, k, a, b) : 0);
+      return normal.set(high(x - 0.3, z) - high(x + 0.3, z), 0.6, high(x, z - 0.3) - high(x, z + 0.3)).normalize();
+    };
+    const pile = ({ litter: l, pieces }: (typeof thick)[number], h: Heap, k: number) => {
+      pieces.forEach((o, i) => {
+        const y = heapHigh(h, k, o.x, o.z);
+        if (y < 0.1) return l.hide(i);
+        // At its foot a heap is one piece deep, and they lie flatter there.
+        const deep = smoothstep(0.1, 0.9, y);
+        l.lay(i, { ...o, y: surface(o.x, o.z) + spread(o.x, o.z) + y, normal: facing(o.x, o.z, h, k).addScaledVector(o.lean, 0.25 + 0.75 * deep).normalize() });
+      });
+      l.flush();
+    };
+    bury = async () => {
+      const r = rng(57);
+      const lean = (by: number) => v3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(2 * by);
+      // Evenly spread, with no two in the same place: the additive recurrence of the plastic number.
+      const even = (i: number) => [(0.5 + i * 0.7548776662) % 1, (0.5 + i * 0.569840291) % 1] as const;
+      for (const [k, slot] of SLOTS.entries()) {
+        await pause();
+        const pieces = Array.from({ length: small ? 170 : 560 }, (_, i): Piece => {
+          const [u, v] = even(i);
+          return { x: FACE.crest - 7.5 + 12.5 * u, z: slot + 6.6 * (v - 0.5), yaw: r() * 6.3, lean: lean(0.6), sink: 0.25 + 0.3 * r(), crush: 0.35 * r() };
+        });
+        const l = makeLitter(pieces.length, 40 + k, { grain: 0.05 });
+        l.group.visible = false;
+        land.add(l.group);
+        thick.push({ litter: l, pieces });
+      }
+      await pause();
+      const rolled = makeLitter(small ? 260 : 1500, 63, { grain: 0.08, dirt: 0.55 });
+      rolled.group.traverse((x) => (x.castShadow = false));
+      rolled.group.visible = false;
+      for (let i = 0; i < rolled.count; i++) {
+        const [u, v] = even(i);
+        const [x, z] = [mix(OPEN.x0 + 2, OPEN.x1 - 2, u), mix(OPEN.z0 + 2, FRONT - 0.5, v)];
+        rolled.lay(i, { x, z, y: surface(x, z) + spread(x, z), normal: facing(x, z).add(lean(0.07)).normalize(), yaw: r() * 6.3, sink: 0.5 + 0.3 * r(), crush: 0.75 + 0.25 * r() });
+      }
+      rolled.flush();
+      land.add(rolled.group);
+      thick.push({ litter: rolled, pieces: [] });
+    };
+    /** Whether those pieces are out. */
+    let sharp = false;
+
     const at = new THREE.Matrix4();
     const [q, e] = [new THREE.Quaternion(), new THREE.Euler()];
     const [was, one] = [SLOTS.map(() => ""), v3(1, 1, 1)];
     let due = 0;
     steps.push((_, t, day) => {
       const heaps = SLOTS.map((_, k) => heapAt(k, day));
+      if (sharp !== (near && thick.length > SLOTS.length)) {
+        sharp = !sharp;
+        for (const l of thick) l.litter.group.visible = sharp;
+        litter.detail(sharp ? 0.03 : small ? 0.16 : 0.12);
+        if (sharp) was.fill("-");
+        due = t;
+      }
       // The heaps grow a few centimetres a second; five looks at them in that time are plenty.
       if (t >= due || t < due - 1) {
         due = t + 0.2;
@@ -451,6 +545,7 @@ void main() {
             else if (l.shown) litter.hide(l.i);
             l.shown = shown;
           }
+          if (sharp) pile(thick[k]!, h, k);
         });
         if (moved) p.needsUpdate = n.needsUpdate = density.needsUpdate = true;
       }
@@ -506,6 +601,29 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     return m;
   };
 
+  /* From the far side of the site a machine is a mesh for each part that moves. Down at the face it has all its parts. */
+  const whole: { compactor?: Compactor; rig?: Rig } = {};
+  let building: Promise<void> | undefined;
+  const bring = async () => {
+    const add = async (group: THREE.Group) => {
+      group.visible = false;
+      land.add(group);
+      // Its shaders are made ready while the other one still stands there.
+      group.visible = true;
+      const made = renderer.compileAsync(group, new THREE.PerspectiveCamera(), scene);
+      group.visible = false;
+      await made;
+    };
+    await bury?.();
+    const compactor = await slowly(compacting());
+    await add(compactor.group);
+    whole.compactor = compactor;
+    if (small) return;
+    const rig = await slowly(rigging("walking-floor", PAINTS[0]));
+    await add(rig.group);
+    whole.rig = rig;
+  };
+
   /** What the trailers' floors do, worked out by the engine while the land is made. */
   let film: Unloading | undefined;
   const filming = physics()
@@ -529,7 +647,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     first.set({ steer: 0, hitch: 0, distance: 0, floor: [0.2, 0.2, 0.2], doors: 0, tarp: 0 });
     moving.delete(first.group);
     // Which of the parts move, by their place in the tree: it is the same tree for all three.
-    fuse(first.group, moving, small ? 0.09 : 0.055, { keep: new Set([lists[0]![sheets[0]!]!]), material: coat });
+    fuse(first.group, moving, small ? 0.07 : 0.035, { keep: new Set([lists[0]![sheets[0]!]!]), material: coat });
     const parts: { mesh: THREE.InstancedMesh; nodes: THREE.Object3D[] }[] = [];
     const bodies: { mesh: THREE.InstancedMesh; node: THREE.Object3D }[] = [];
     lists[0]!.forEach((node, k) => {
@@ -578,14 +696,22 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     const shown = new Float32Array(full.length);
     const gone = new THREE.Matrix4().makeScale(0, 0, 0);
     const last = made.map(() => ({ moved: -1, tarp: -1 }));
+    const closest = { moved: -1, tarp: -1, for: -1 };
     const slide = (LOAD.z1 - LOAD.z0) / (LOAD.nz - 1);
     steps.push((_, __, day) => {
-      made.forEach((rig, i) => {
+      const at = near && whole.rig ? watched(day) : -1;
+      if (whole.rig) whole.rig.group.visible = at >= 0;
+      if (at >= 0 && closest.for !== at) {
+        Object.assign(closest, { moved: -1, tarp: -1, for: at });
+        whole.rig!.paint(PAINTS[at]!);
+      }
+      made.forEach((far, i) => {
         const trip = TRIPS[i]!;
         const t = during(trip, day);
         const on = t < trip.ends;
-        rig.group.visible = on;
+        far.group.visible = on && i !== at;
         if (!on) return;
+        const rig = i === at ? whole.rig! : far;
         const p = trip.pose(t);
         const [sx, sz] = [Math.sin(p.yaw), Math.cos(p.yaw)];
         const [nose, back] = [footing(p.x + sx * TRACTOR.wheelbase, p.z + sz * TRACTOR.wheelbase), footing(p.x, p.z)];
@@ -601,7 +727,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
         const running = run > 0 && t < trip.tips[1];
         const open = smoothstep(...trip.opens, t);
         const tarp = t < trip.opens[1] ? 1 - open : 0;
-        const state = last[i]!;
+        const state = i === at ? closest : last[i]!;
         rig.set({
           steer: p.steer, hitch: p.hitch, distance: p.rolled, trailerDistance: p.towed, floor: (running && film?.slats(run)) || [0, 0, 0],
           doors: open * (1 - smoothstep(...trip.shuts, t)), ...(tarp === state.tarp ? {} : { tarp }),
@@ -634,13 +760,13 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     });
   };
 
-  const compactor = () => {
-    const c = makeCompactor();
-    const moving = movers(c.group, () => c.set({ steer: 0.2, rock: 0.05, blade: 0.2, wheels: [1, 1, 1, 1] }), 0.7);
-    c.set({ steer: 0, rock: 0, blade: 0, wheels: [0, 0, 0, 0] });
-    fuse(c.group, moving, small ? 0.13 : 0.095);
-    land.add(c.group);
+  const compactor = async () => {
+    const far = await slowly(farCompactor(small ? 0.13 : 0.095));
+    land.add(far.group);
     steps.push((_, __, day) => {
+      const c = (near && whole.compactor) || far;
+      far.group.visible = c === far;
+      if (whole.compactor) whole.compactor.group.visible = c !== far;
       const p = COMPACT.pose(day);
       // The rear wheels climb what the blade has left of a heap.
       const under = (x: number, z: number, front: boolean) =>
@@ -652,7 +778,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
   };
 
   /** What stands still: the gas plant, the wells and their pipes, the scale and its house, the litter screens. */
-  const yard = () => {
+  const yard = async () => {
     const g = new THREE.Group();
     const y0 = ground(FLARE_AT.x, FLARE_AT.z);
     // The skid stands in line with the flare's inlet, and the header comes in to it from the field.
@@ -688,8 +814,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     }
     weighing(g);
     screens(g);
-    g.updateMatrixWorld(true);
-    fuse(g, new Set(), small ? 0.045 : 0.03);
+    await slowly(fusing(g, new Set(), small ? 0.045 : 0.03));
     land.add(g);
     land.add(makeBores(WELLS.filter(([, z]) => z > FRONT - 1).map(([x]) => x)));
     // Nets, which let most of the light through.
@@ -704,7 +829,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     flare.group.position.set(FLARE_AT.x, y0, FLARE_AT.z);
     flare.group.rotation.y = Math.PI;
     // No flame until the combustion model says what it is.
-    flare.set({ dampers: 0, valve: 0, burn: { height: 0, kelvin: 300, flow: 0 } });
+    flare.set({ dampers: 0, valve: 0, burn: { height: 0, kelvin: 300, flow: 0, speed: 0 } });
     const reach = new THREE.Sphere();
     flare.group.traverse((x) => x instanceof THREE.Mesh && x.castShadow && (x.castShadow = new THREE.Box3().setFromObject(x).getBoundingSphere(reach).radius > 1.6));
     land.add(flare.group);
@@ -715,7 +840,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
       const flow = 0.708;
       const burner = p.burner({ inside: 2.63, height: 10.33, dampers: 3.2, burners: 10, burnerDiameter: 0.25, methane: 0.5, co2: 0.5 });
       const b = burner.hold(flow, 1144);
-      flare.set({ dampers: b.opening, valve: 1, burn: { height: b.flame, kelvin: b.kelvin, flow: flow / 1.18 } });
+      flare.set({ dampers: b.opening, valve: 1, burn: { height: b.flame, kelvin: b.kelvin, flow: flow / 1.18, speed: b.speed } });
       burner.free();
     });
   };
@@ -739,13 +864,16 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
       }
     // A few on the corners, where nothing else needs the ground.
     for (const [x, z, k] of [[88.4, -33, 0.62], [87.2, -27, 0.45], [89, -21, 0.5], [-89.2, -31, 0.7], [-88.8, -21, 0.55]] as const) plant(x, z, k);
-    const like = { seed: 3, variants: small ? 1 : 2, lod: "far", smooth: true, small: true } as const;
+    const like = { seed: 3, variants: small ? 1 : 2, lod: "far", smooth: true, small: true, wind: { speed: 5.5, toward: [0.8, 0.6] } } as const;
     await prepareTrees(mixed, like);
-    land.add(makeForest(list, like).group);
+    const forest = makeForest(list, like);
+    land.add(forest.group);
+    steps.push((dt) => forest.step(dt));
   };
 
-  const gulls = () => {
+  const gulls = async () => {
     const [flying, standing] = small ? [32, 14] : [90, 44];
+    await slowly(feathering());
     const [flock, down] = [makeFlock(flying), makeFlock(standing)];
     const r = rng(9);
     const birds = Array.from({ length: flying }, () => {
@@ -790,6 +918,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     await pause();
     waste();
     film = (await filming) ?? undefined;
+    await photographed;
     for (const part of [fleet, compactor, yard, woods, gulls]) {
       await pause();
       await part();
@@ -799,7 +928,12 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
   return {
     scene,
     points,
+    work,
     ready: build(),
+    closer(on) {
+      near = on;
+      if (on) building ??= bring().catch((error) => console.warn("The machines stay as they are from afar.", error));
+    },
     offer(share, colour, now = false) {
       goal = space.level(clamp(share, 0.004, 1));
       hue.set(colour);
@@ -813,6 +947,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
       tint.value.lerp(hue, 1 - Math.exp(-dt * 6));
       const day = film ? t + START : STILL;
       for (const step of steps) step(dt, t, day);
+      watch(day);
     },
   };
 }

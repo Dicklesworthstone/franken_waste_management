@@ -13,6 +13,7 @@
  */
 import * as THREE from "three";
 import { Noise3, clamp01, rng, smoothstep, v3 } from "./kit";
+import { atOnce, slowly } from "./slowly";
 
 const TAU = Math.PI * 2;
 const pick = <T>(list: readonly T[], r: () => number) => list[Math.floor(r() * list.length)]!;
@@ -394,6 +395,16 @@ function coarse(g: THREE.BufferGeometry, grain: number): THREE.BufferGeometry {
   out.boundingSphere = g.boundingSphere;
   return out;
 }
+const coarser = new Map<string, THREE.BufferGeometry>();
+/** An object with detail down to `grain` metres, or all of it at 0. */
+function shapeAt(kind: LitterKind, seed: number, grain: number): THREE.BufferGeometry {
+  const whole = litterGeometry(kind, seed);
+  if (!grain) return whole;
+  const id = `${kind}${seed}:${grain}`;
+  let g = coarser.get(id);
+  if (!g) coarser.set(id, (g = coarse(whole, grain)));
+  return g;
+}
 
 interface Thing {
   kind: LitterKind;
@@ -403,7 +414,7 @@ interface Thing {
   colour: THREE.Color;
 }
 /** Which objects a heap holds, drawn by their shares. */
-function draw(count: number, seed: number, kinds: Partial<Record<LitterKind, number>>, dirt: number) {
+function draw(count: number, seed: number, kinds: Partial<Record<LitterKind, number>>, dirt: number, scale = 1) {
   const r = rng(seed);
   const share = LITTER.map((k) => kinds[k] ?? KINDS[k].share);
   const all = share.reduce((a, b) => a + b, 0);
@@ -415,7 +426,7 @@ function draw(count: number, seed: number, kinds: Partial<Record<LitterKind, num
     const spec = KINDS[kind];
     const colour = new THREE.Color(pick(spec.colours, r)).multiplyScalar(0.68 + r() * 0.3);
     colour.lerp(soil, Math.min(0.92, dirt * (0.1 + r() * 0.75)));
-    return { kind, slot: n[kind]++, size: spec.size[0] + (spec.size[1] - spec.size[0]) * r() ** 1.4, colour };
+    return { kind, slot: n[kind]++, size: scale * (spec.size[0] + (spec.size[1] - spec.size[0]) * r() ** 1.4), colour };
   });
   return { things, n };
 }
@@ -433,6 +444,8 @@ export interface Litter {
   hide(i: number): void;
   /** Sends what `set`, `lay` and `hide` changed to the GPU. */
   flush(): void;
+  /** Draws every object again with detail down to `grain` metres, where it lies. */
+  detail(grain: number): void;
   dispose(): void;
 }
 const UP = new THREE.Vector3(0, 1, 0);
@@ -476,19 +489,21 @@ function litterMaterial(kind: LitterKind) {
     m.customProgramCacheKey = () => "litter";
     m.onBeforeCompile = (x) => {
       x.uniforms.lFold = fold;
-      x.vertexShader = patch(x.vertexShader, "#include <common>", "#include <common>\nvarying vec3 vOwn;\nvarying float vLot;");
+      x.vertexShader = patch(x.vertexShader, "#include <common>", "#include <common>\nvarying vec3 vOwn;\nvarying float vLot;\nvarying float vSize;");
       x.vertexShader = patch(
         x.vertexShader,
         "#include <begin_vertex>",
         `#include <begin_vertex>
 vOwn = position;
 vLot = 0.0;
+// A landfill drawn at a third of its size has creases a third as deep.
+vSize = length(modelMatrix[0].xyz);
 #ifdef USE_INSTANCING
 vOwn *= length(instanceMatrix[0].xyz);
 vLot = fract(dot(instanceMatrix[3].xyz, vec3(1.7, 2.3, 3.1))) * 40.0;
 #endif`,
       );
-      let f = patch(x.fragmentShader, "#include <common>", `#include <common>\nuniform vec2 lFold;\nvarying vec3 vOwn;\nvarying float vLot;\n${WORN_GLSL}`);
+      let f = patch(x.fragmentShader, "#include <common>", `#include <common>\nuniform vec2 lFold;\nvarying vec3 vOwn;\nvarying float vLot;\nvarying float vSize;\n${WORN_GLSL}`);
       f = patch(
         f,
         "#include <color_fragment>",
@@ -503,7 +518,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.115, 0.088, 0.058) * (0.7 + 0.7 
         `#include <normal_fragment_maps>
 // Creases finer than a pixel would only shimmer.
 float lFine = 1.0 - smoothstep(0.15, 0.6, length(fwidth(vOwn)) * lFold.y);
-if (lFold.x > 0.0 && lFine > 0.0) normal = wornLean(normal, -vViewPosition, vOwn, lFold, lFine);`,
+if (lFold.x > 0.0 && lFine > 0.0) normal = wornLean(normal, -vViewPosition, vOwn, lFold, lFine * vSize);`,
       );
       x.fragmentShader = f;
     };
@@ -514,16 +529,17 @@ if (lFold.x > 0.0 && lFine > 0.0) normal = wornLean(normal, -vViewPosition, vOwn
 /**
  * `count` objects in at most one draw call a kind, all hidden until they are placed. `kinds` changes how many of a kind
  * there are to a hundred, and `dirt` (0 to 1) how much soil is on them. `grain`, in metres, is the finest detail worth
- * keeping: leave it out for a close view, and use about half a pixel's width for one from far off.
+ * keeping: leave it out for a close view, and use about half a pixel's width for one from far off. `scale` makes all of
+ * them smaller, as shredding does.
  */
-export function makeLitter(count: number, seed: number, o: { kinds?: Partial<Record<LitterKind, number>>; dirt?: number; grain?: number } = {}): Litter {
-  const { things, n } = draw(count, seed, o.kinds ?? {}, o.dirt ?? 0.3);
+export function makeLitter(count: number, seed: number, o: { kinds?: Partial<Record<LitterKind, number>>; dirt?: number; grain?: number; scale?: number } = {}): Litter {
+  const { things, n } = draw(count, seed, o.kinds ?? {}, o.dirt ?? 0.3, o.scale ?? 1);
   const group = new THREE.Group();
   group.name = "litter";
   const none = new THREE.Matrix4().makeScale(0, 0, 0);
   const meshes = Object.fromEntries(
     LITTER.filter((k) => n[k]).map((k) => {
-      const im = new THREE.InstancedMesh(o.grain ? coarse(litterGeometry(k, 1 + (seed % 3)), o.grain) : litterGeometry(k, 1 + (seed % 3)), litterMaterial(k), n[k]);
+      const im = new THREE.InstancedMesh(shapeAt(k, 1 + (seed % 3), o.grain ?? 0), litterMaterial(k), n[k]);
       im.name = k;
       im.castShadow = im.receiveShadow = true;
       group.add(im);
@@ -569,6 +585,9 @@ export function makeLitter(count: number, seed: number, o: { kinds?: Partial<Rec
         im.instanceMatrix.needsUpdate = true;
         im.computeBoundingSphere();
       }
+    },
+    detail(grain) {
+      for (const [k, im] of Object.entries(meshes)) im.geometry = shapeAt(k as LitterKind, 1 + (seed % 3), grain);
     },
     dispose() {
       for (const im of Object.values(meshes)) im.dispose();
@@ -661,13 +680,14 @@ void main() {
 };
 
 /** Heaps objects over a tile, wrapping what hangs over an edge round to the other side, so that tiles join. */
-function heap(o: { side: boolean; span: number; count: number; seed: number; dirt: number; kinds?: Partial<Record<LitterKind, number>>; place: (r: () => number, t: Thing, m: THREE.Matrix4, span: number) => [x: number, y: number] }) {
+function* heap(o: { side: boolean; span: number; count: number; seed: number; dirt: number; kinds?: Partial<Record<LitterKind, number>>; place: (r: () => number, t: Thing, m: THREE.Matrix4, span: number) => [x: number, y: number] }): Generator<void, THREE.Scene> {
   const scene = new THREE.Scene();
   const { things } = draw(o.count, o.seed, o.kinds ?? {}, o.dirt);
   const r = rng(o.seed + 7);
   const lists = new Map<LitterKind, [THREE.Matrix4, THREE.Color][]>();
   const m = new THREE.Matrix4();
-  for (const t of things) {
+  for (const [k, t] of things.entries()) {
+    if (k % 500 === 0) yield;
     const [x, y] = o.place(r, t, m, o.span);
     const reach = litterGeometry(t.kind, 1).boundingSphere!.radius * t.size * 1.35;
     for (const i of [-1, 0, 1])
@@ -696,7 +716,7 @@ function heap(o: { side: boolean; span: number; count: number; seed: number; dir
   return scene;
 }
 /** Fines and cover soil between the objects: a bumpy bed that joins at the edges of its tile. */
-function bed(scene: THREE.Scene, side: boolean, span: number, seed: number, low: number, bumps: number, colours: [string, string]) {
+function* bed(scene: THREE.Scene, side: boolean, span: number, seed: number, low: number, bumps: number, colours: [string, string]): Generator<void, void> {
   const n = new Noise3(seed);
   const N = 220;
   const g = new THREE.PlaneGeometry(span, span, N, N);
@@ -709,6 +729,7 @@ function bed(scene: THREE.Scene, side: boolean, span: number, seed: number, low:
     return n.noise(Math.cos(u * TAU) * R + k, Math.sin(u * TAU) * R + Math.cos(v * TAU) * R, Math.sin(v * TAU) * R - k);
   };
   for (let i = 0; i < p.count; i++) {
+    if (i % ((N + 1) * 20) === 0) yield;
     const [u, v] = [(i % (N + 1)) / N, Math.floor(i / (N + 1)) / N];
     const h = low + bumps * (0.6 * loop(u, v, 1.1, 3) + 0.3 * loop(u, v, 4, 11) + 0.18 * loop(u, v, 11, 5));
     if (side) p.setXYZ(i, u * span, (1 - v) * span, h);
@@ -780,8 +801,8 @@ const q0 = new THREE.Quaternion();
 const e0 = new THREE.Euler();
 const [p0, s0] = [v3(), v3()];
 /** As a truck leaves it: tumbled every way, half a metre deep. */
-const loose = () => {
-  const scene = heap({
+function* loose() {
+  const scene = yield* heap({
     side: false,
     span: SURFACE,
     count: 2000,
@@ -794,12 +815,12 @@ const loose = () => {
       return [x, z];
     },
   });
-  bed(scene, false, SURFACE, 5, 0.1, 0.1, ["#4a4336", "#6d614c"]);
+  yield* bed(scene, false, SURFACE, 5, 0.1, 0.1, ["#4a4336", "#6d614c"]);
   return scene;
-};
+}
 /** After the compactor: rolled flat, broken up, and pressed into its own fines. */
-const tight = () => {
-  const scene = heap({
+function* tight() {
+  const scene = yield* heap({
     side: false,
     span: SURFACE,
     count: 2300,
@@ -814,12 +835,12 @@ const tight = () => {
       return [x, z];
     },
   });
-  bed(scene, false, SURFACE, 6, 0.13, 0.055, ["#3c3529", "#5b4f3d"]);
+  yield* bed(scene, false, SURFACE, 6, 0.13, 0.055, ["#3c3529", "#5b4f3d"]);
   return scene;
-};
+}
 /** A cut through old lifts: everything lies nearly level, thin, and brown with fines. */
-const cutting = () => {
-  const scene = heap({
+function* cutting() {
+  const scene = yield* heap({
     side: true,
     span: CUT,
     count: 6400,
@@ -835,23 +856,34 @@ const cutting = () => {
       return [x, y];
     },
   });
-  bed(scene, true, CUT, 7, 0.2, 0.06, ["#322b21", "#584a37"]);
+  yield* bed(scene, true, CUT, 7, 0.2, 0.06, ["#322b21", "#584a37"]);
   return scene;
-};
+}
 const q1 = new THREE.Quaternion();
 
 const baked = new WeakMap<THREE.WebGLRenderer, Tiles>();
-/** Takes the photographs. The first material drawn does this by itself; calling it earlier moves the wait to where it suits. */
-export function prepareWaste(renderer: THREE.WebGLRenderer): Tiles {
-  let t = baked.get(renderer);
-  if (!t) {
-    const px = Math.min(1024, renderer.capabilities.maxTextureSize);
-    t = { loose: shoot(renderer, loose(), false, SURFACE, px), tight: shoot(renderer, tight(), false, SURFACE, px), cut: shoot(renderer, cutting(), true, CUT, px) };
-    baked.set(renderer, t);
-    // A lost context takes the pictures with it.
-    renderer.domElement.addEventListener("webglcontextrestored", () => baked.delete(renderer), { once: true });
+/** What is photographed. Every scene on the page takes its own pictures of the same heaps. */
+const heaps: Partial<Record<keyof Tiles, THREE.Scene>> = {};
+function* photographing(renderer: THREE.WebGLRenderer): Generator<void, Tiles> {
+  const px = Math.min(1024, renderer.capabilities.maxTextureSize);
+  const t: Partial<Tiles> = {};
+  for (const [name, lay, side, span] of [["loose", loose, false, SURFACE], ["tight", tight, false, SURFACE], ["cut", cutting, true, CUT]] as const) {
+    const scene = (heaps[name] ??= yield* lay());
+    yield;
+    t[name] = shoot(renderer, scene, side, span, px);
+    yield;
   }
-  return t;
+  baked.set(renderer, t as Tiles);
+  // A lost context takes the pictures with it.
+  renderer.domElement.addEventListener("webglcontextrestored", () => baked.delete(renderer), { once: true });
+  return t as Tiles;
+}
+const taking = new WeakMap<THREE.WebGLRenderer, Promise<Tiles>>();
+/** Takes the photographs in short steps. Until they are ready waste is plain brown; without this call the first frame waits for them. */
+export function prepareWaste(renderer: THREE.WebGLRenderer): Promise<Tiles> {
+  let job = taking.get(renderer);
+  if (!job) taking.set(renderer, (job = slowly(photographing(renderer)).finally(() => taking.delete(renderer))));
+  return job;
 }
 
 /* ---------- Materials ---------- */
@@ -870,8 +902,8 @@ function develop(m: THREE.Material, uniforms: Record<string, THREE.IUniform>, na
   for (const [u, [, part]] of Object.entries(names)) uniforms[u] = { value: blank[part] };
   let have: Tiles | undefined;
   m.onBeforeRender = (renderer) => {
-    const now = baked.get(renderer) ?? prepareWaste(renderer);
-    if (now === have) return;
+    const now = baked.get(renderer) ?? (taking.has(renderer) ? undefined : atOnce(photographing(renderer)));
+    if (!now || now === have) return;
     have = now;
     for (const [u, [tile, part]] of Object.entries(names)) uniforms[u]!.value = now[tile][part];
   };
@@ -917,6 +949,8 @@ export interface WasteOptions {
   wet?: number;
   /** Multiplies the color. */
   tint?: THREE.ColorRepresentation;
+  /** How far the waste has moved since its picture was laid on it, in metres. */
+  slide?: THREE.IUniform<THREE.Vector3>;
   /** GLSL run once the color is in `diffuseColor`, with the density in `vDensity`. */
   shade?: string;
   /** Declarations `shade` needs, and what to give them. */
@@ -937,6 +971,7 @@ export function wasteMaterial(o: WasteOptions = {}): WasteMaterial {
     wSoil: { value: new THREE.Color(o.coverColour ?? "#8a7252") },
     wTint: { value: new THREE.Color(o.tint ?? "#fff") },
     wMetres: { value: o.metres ?? 1 },
+    wSlide: o.slide ?? { value: new THREE.Vector3() },
     ...o.uniforms,
   };
   develop(m as unknown as THREE.Material, uniforms, { wLoose: ["loose", "map"], wLooseForm: ["loose", "form"], wTight: ["tight", "map"], wTightForm: ["tight", "form"] });
@@ -946,8 +981,8 @@ export function wasteMaterial(o: WasteOptions = {}): WasteMaterial {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
     // A geometry without densities reads 0, which stands for loose.
-    s.vertexShader = patch(s.vertexShader, "#include <common>", "#include <common>\nattribute float density;\nuniform float wMetres;\nvarying float vDensity;\nvarying vec3 vWasteAt;\nvarying vec3 vWasteN;");
-    s.vertexShader = patch(s.vertexShader, "#include <begin_vertex>", "#include <begin_vertex>\nvDensity = density;\nvWasteAt = position * wMetres;\nvWasteN = normal;");
+    s.vertexShader = patch(s.vertexShader, "#include <common>", "#include <common>\nattribute float density;\nuniform float wMetres;\nuniform vec3 wSlide;\nvarying float vDensity;\nvarying vec3 vWasteAt;\nvarying vec3 vWasteN;");
+    s.vertexShader = patch(s.vertexShader, "#include <begin_vertex>", "#include <begin_vertex>\nvDensity = density;\nvWasteAt = position * wMetres + wSlide;\nvWasteN = normal;");
     let f = s.fragmentShader;
     f = patch(
       f,

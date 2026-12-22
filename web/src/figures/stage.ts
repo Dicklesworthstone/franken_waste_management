@@ -64,6 +64,8 @@ export interface Stage {
   readonly running: boolean;
   /** Keeps the frames coming while a timeline plays, even where the scene would otherwise rest. */
   play(on: boolean): void;
+  /** Keeps the frames coming while someone stands beside a machine they asked to see, as far as they allow motion. */
+  watch(on: boolean): void;
   /** Shows a change. With the scene at rest it still plays out for a moment. */
   poke(): void;
   pin(cls: string, html: string, at?: THREE.Vector3): Pin;
@@ -270,10 +272,11 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     renderer.setPixelRatio(Math.min(ratio, cap));
     renderer.setSize(size[0], size[1], false);
   };
-  /** Whether the scene moves by itself. A slow machine's comes to rest, and then moves only while something plays. */
+  /** Whether the scene moves by itself. A slow machine's comes to rest, and then moves only while something plays or is watched up close. */
   let drifting = !reduced;
   let asked = false;
-  const settle = () => (turning.running = drifting || asked);
+  let beside = false;
+  const settle = () => (turning.running = drifting || asked || beside);
   /** Times 40 frames at a go, or three seconds of them. Under 30 a second it draws fewer pixels, then stops moving. */
   const pace = () => {
     if (!drifting) return;
@@ -391,6 +394,11 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     },
     play(on) {
       asked = on;
+      settle();
+      api.poke();
+    },
+    watch(on) {
+      beside = on && !reduced;
       settle();
       api.poke();
     },

@@ -41,13 +41,25 @@ let picks = 0;
 export const chosen = () => current;
 /** Calls back whenever another landfill is picked. */
 export const listen = (fn: Listener) => void listeners.add(fn);
-/** The same, and once at the start with the one in hand. */
-export async function follow(fn: Listener) {
-  listen(fn);
+/**
+ * The same, and once at the start with the one in hand. Not every landfill has everything on file: a twin names what it
+ * needs, passes over a landfill without it, and starts with the default one if that is all there is to start with.
+ */
+export async function follow(fn: Listener, needs?: "gas" | "ground") {
+  let given = false;
+  const give = (p: Place) => {
+    if (needs && !p[needs]) return;
+    given = true;
+    fn(p);
+  };
+  listen(give);
   const id = current;
   const p = await place(id);
   // One picked while this was loading has been handed over already.
-  if (id === current) fn(p);
+  if (id === current) give(p);
+  if (given) return;
+  const first = await place(START);
+  if (!given) give(first);
 }
 /** Hands a landfill to every twin. Of several picked in a hurry, the last one counts, however slowly it loads. */
 export async function choose(id: string) {

@@ -13,7 +13,8 @@
  */
 import * as THREE from "three";
 import { PRESSURE_20, bevel, spur, type BevelSpec, type GearSpec } from "./gears";
-import { FLYWHEEL, makeSix, meet, mesh } from "./six";
+import { assembling, FLYWHEEL, meet, mesh } from "./six";
+import { atOnce } from "./slowly";
 import { Solid, arc, at, belt, block, circle, leftOf, metals, pipe, ring, rod, sawn, slab, turned, type Metal, type XY } from "./solid";
 
 const TAU = Math.PI * 2;
@@ -319,12 +320,15 @@ export interface Powertrain {
   show(all: boolean): void;
 }
 
-export function makePowertrain(): Powertrain {
+export const makePowertrain = () => atOnce(coupling());
+/** The same in short steps, for `slowly`. */
+export function* coupling(): Generator<void, Powertrain> {
   const rear = new THREE.Group();
   const front = new THREE.Group();
-  const six = makeSix();
+  const six = yield* assembling();
   six.group.position.set(0, CRANK_Y, FIRST_CYLINDER);
   rear.add(six.group);
+  yield;
   const oil = converter(rear);
 
   const spin = (p: XY, build: (s: Solid) => void) => {
@@ -348,20 +352,25 @@ export function makePowertrain(): Powertrain {
     yoke(s, 0.11, at(0, 0, -1.65, 0, Math.PI));
     for (const z of [-2.66, -1.65]) s.add(rod(-0.062, 0.062, 0.0155, 20), "ground", at(0, 0, z, 0, Math.PI / 2)).add(rod(-0.062, 0.062, 0.0155, 20), "ground", at(0, 0, z, Math.PI / 2)).add(block(0.044, 0.044, 0.034), "ground", at(0, 0, z));
   });
+  yield;
   const directions = clutch(input, PLANE.forward + 0.035, PLANE.reverse - 0.035);
   const [f1, f2] = GEARBOX.forward;
   const [r1, r2, r3] = GEARBOX.reverse;
   const [l1, l2] = GEARBOX.low;
   const [h1, h2] = GEARBOX.high;
   const hub = (s: Solid, z: number, side: 1 | -1) => s.add(ring(Math.min(z, z + side * 0.05), Math.max(z, z + side * 0.05), 0.031, 0.044, 28), "steel");
+  yield;
   const forward = spin(INPUT, (s) => hub(s.add(wheelOf(f1, 0.031), "steel", onto(PLANE.forward)), PLANE.forward, 1));
   const reverse = spin(INPUT, (s) => hub(s.add(wheelOf(r1, 0.031), "steel", onto(PLANE.reverse)), PLANE.reverse, -1));
   const idler = spin(IDLER, (s) => s.add(wheelOf(r2, 0.026), "bronze", onto(PLANE.reverse)).add(rod(PLANE.reverse - 0.09, PLANE.reverse + 0.07, 0.0255, 24), "ground"));
+  yield;
   const counter = spin(COUNTER, (s) => {
     s.add(wheelOf(f2, 0.03), "steel", onto(PLANE.forward)).add(wheelOf(r3, 0.03), "steel", onto(PLANE.reverse)).add(rod(-1.51, -0.86, 0.03, 28), "ground");
     s.add(ring(PLANE.forward + 0.025, PLANE.reverse - 0.025, 0.03, 0.042, 28), "steel");
   });
+  yield;
   const speeds = clutch(counter, PLANE.low + 0.035, PLANE.high - 0.035);
+  yield;
   const low = spin(COUNTER, (s) => hub(s.add(wheelOf(l1, 0.032), "steel", onto(PLANE.low)), PLANE.low, 1));
   const high = spin(COUNTER, (s) => hub(s.add(wheelOf(h1, 0.032), "steel", onto(PLANE.high)), PLANE.high, -1));
   // The two big gears turn the cage of the differential, and the shaft to the rear axle runs back through them.
@@ -369,10 +378,12 @@ export function makePowertrain(): Powertrain {
   const share = new THREE.Group();
   share.position.set(OUTPUT[0], OUTPUT[1], DIFF);
   rear.add(share);
+  yield;
   const middle = differential(share, 0.0072, (cage) => {
     cage.add(wheelOf(l2, 0.05), "steel", onto(PLANE.low - DIFF)).add(wheelOf(h2, 0.05), "steel", onto(PLANE.high - DIFF));
     cage.add(ring(PLANE.low - DIFF - 0.1, -0.06, 0.041, 0.052, 36), "ground");
   });
+  yield;
   const back = spin(OUTPUT, (s) => {
     s.add(rod(-1.56, DIFF - 0.036, 0.035, 28), "ground").add(turned([[0, -1.575], [0.092, -1.575], [0.092, -1.559], [0.058, -1.559], [0.052, -1.53], [0.035, -1.525]], 36), "steel");
     for (let i = 0; i < 8; i++) s.add(rod(0, 0.01, 0.0085, 6, 0.001), "dark", at(0.076 * Math.cos((i * TAU) / 8), 0.076 * Math.sin((i * TAU) / 8), -1.559));
@@ -383,12 +394,14 @@ export function makePowertrain(): Powertrain {
   });
   const between = new THREE.Group();
   rear.add(between);
+  yield;
   const joints = hitchShaft(between);
 
   /* The gearbox's case: the half away from the viewer, with the bearings that carry each shaft. */
   const shell = belt([[...INPUT, 0.135], [...COUNTER, 0.292], [...OUTPUT, 0.356], [...IDLER, 0.128]]);
   const inner = belt([[...INPUT, 0.121], [...COUNTER, 0.278], [...OUTPUT, 0.342], [...IDLER, 0.114]]);
   const [Z0, Z1] = [-1.52, -0.67];
+  yield;
   const box = new Solid();
   const [o, i] = [leftOf(shell, 0), leftOf(inner, 0)];
   box.add(slab([...o, ...[...i].reverse()], Z0, Z1), "casting");
@@ -429,7 +442,9 @@ export function makePowertrain(): Powertrain {
   box.mesh(rear);
 
   /* The front half of the drive line, and both axles. */
+  yield;
   const rearAxle = makeAxle(1, AXLE_Z - 1.575);
+  yield;
   const frontAxle = makeAxle(-1, 1.0);
   frontAxle.group.position.set(0, AXLE_Y, AXLE_Z);
   front.add(frontAxle.group);

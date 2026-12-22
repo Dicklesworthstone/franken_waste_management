@@ -670,7 +670,7 @@ export interface Ground {
   /** Scene height at a scene position, and where a ray meets the ground. */
   high(x: number, z: number): number;
   hit(ray: THREE.Ray): THREE.Vector3 | undefined;
-  /** Fades a new photograph in, once a frame. */
+  /** Fades a new photograph in and moves the trees near the camera, once a frame. */
   step(dt: number): void;
 }
 
@@ -1225,6 +1225,7 @@ ${NOISE}`,
     },
     step(dt) {
       if (ground.cover) u.uShown.value = Math.min(1, u.uShown.value + dt / 0.7);
+      if (grown?.forest.group.visible) grown.forest.step(dt);
     },
   };
   return ground;

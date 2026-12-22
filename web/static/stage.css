@@ -107,7 +107,8 @@
   background: rgb(10 48 40 / 0.9);
 }
 /* A button in the scene: in its corner on a phone, over the hint on a wide screen. */
-.scene .lens {
+.scene .lens,
+.hero .lens {
   position: absolute;
   z-index: 3;
   top: 0.7rem;
@@ -122,6 +123,11 @@
   color: #fff;
   white-space: nowrap;
   cursor: pointer;
+}
+.hero .lens {
+  top: auto;
+  right: 1.2rem;
+  bottom: calc(100% + 0.9rem);
 }
 .scene .hint {
   position: absolute;
@@ -733,6 +739,11 @@
   }
   .scene .hint {
     max-width: calc(var(--free, 40rem) - 1rem);
+  }
+  .hero .lens {
+    right: auto;
+    left: 69%;
+    translate: -50% 0;
   }
   .scene .lens {
     top: auto;

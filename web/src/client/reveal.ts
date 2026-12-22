@@ -40,7 +40,7 @@ export function mountAll(figures: Record<string, () => Promise<Figure>>) {
         if (!e.isIntersecting) continue;
         near.unobserve(e.target);
         const el = e.target as HTMLElement;
-        if (el.querySelector("[data-scene]")) scenes.add(el);
+        if (el.querySelector("[data-scene], .site3d")) scenes.add(el);
         else void mount(el);
       }
       void build();

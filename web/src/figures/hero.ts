@@ -74,9 +74,31 @@ export default async function hero(root: HTMLElement) {
     pause.setAttribute("aria-pressed", String(!on));
     pause.setAttribute("aria-label", on ? "Pause the animation" : "Play the animation");
   };
-  pause.addEventListener("click", () => run(pause.getAttribute("aria-pressed") === "true"));
-  scene.tired(() => run(false));
-  if (reduced) run(false);
+  /** What the visitor chose with the button. Until then it moves, unless the machine can't keep up; and up close it moves anyway, since the working face is there to be watched. */
+  let chosen: boolean | undefined;
+  let [near, tired] = [false, false];
+  const rule = () => run(chosen ?? (!reduced && (near || !tired)));
+  pause.addEventListener("click", () => {
+    chosen = pause.getAttribute("aria-pressed") === "true";
+    rule();
+  });
+  scene.tired(() => {
+    tired = true;
+    rule();
+  });
+  const lens = document.createElement("button");
+  lens.type = "button";
+  lens.className = "lens";
+  const go = (on: boolean) => {
+    lens.textContent = on ? "Back to the whole landfill" : "Closer: the working face";
+    lens.setAttribute("aria-pressed", String(on));
+    near = on;
+    scene!.closer(on);
+    rule();
+  };
+  lens.addEventListener("click", () => go(lens.getAttribute("aria-pressed") !== "true"));
+  go(false);
+  $(root, ".console-wrap").prepend(lens);
   await scene.first;
   root.dataset.live = "";
 }
@@ -106,7 +128,24 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     { el: pin("outline", "<span><b>Permitted outline</b>2.5M yd³ left at this example site</span>"), at: site.points.outline },
     { el: pin("offer", "<span><b>This offer</b><i></i></span>"), at: site.points.offer },
     { el: pin("gas", "<span><b>Gas wells</b></span>"), at: site.points.gas },
+    { el: pin("work", "<span><b></b><i></i></span>"), at: site.points.work, near: true },
   ];
+  const told = tags[3]!.el;
+  let said = "";
+  const say = () => {
+    const { tons } = site.work;
+    const now = tons === null ? "56-tonne compactor|spreading the last loads" : tons < 0.5 ? "Empty|sweeping out" : `${tons.toFixed(0)} tons aboard|walking out on the floor`;
+    if (now === said) return;
+    said = now;
+    const [b, i] = now.split("|") as [string, string];
+    told.querySelector("b")!.textContent = b;
+    told.querySelector("i")!.textContent = i;
+  };
+
+  /* ---------- The closer view ---------- */
+  /** 0 for the whole landfill, 1 down at the working face. */
+  let [closer, down] = [0, 0];
+  const face = new THREE.Vector3();
 
   let size: [number, number] = [1, 1];
   const look = { x: 0, y: 0, tx: 0, ty: 0 };
@@ -122,12 +161,20 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     const [w, h] = size;
     const aspect = w / h;
     const big = wide.matches;
-    const azimuth = THREE.MathUtils.degToRad(17 + Math.sin(clock * 0.11) * 3.5 + look.x * 7);
-    const elevation = THREE.MathUtils.degToRad((big ? 22 : 24) + Math.sin(clock * 0.083) * 1 + look.y * 3.5);
+    down = reduced || !turning.running ? closer : clamp(down + (Math.sign(closer - down) * dt) / 2.6, Math.min(down, closer), Math.max(down, closer));
+    const near = down * down * (3 - 2 * down);
+    if (!near && !closer) site.closer(false);
+    const azimuth = THREE.MathUtils.degToRad(mix(17, 31, near) + Math.sin(clock * 0.11) * mix(3.5, 9, near) + look.x * 7);
+    const elevation = THREE.MathUtils.degToRad(mix(big ? 22 : 24, 11.5, near) + Math.sin(clock * 0.083) * mix(1, 2.5, near) + look.y * 3.5);
     // Far enough back for the block to take its share of the width.
     const share = big ? clamp(mix(0.545, 0.585, (aspect - 1.2) / 0.6), 0.525, 0.595) : 0.93;
-    const distance = 134 / share / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect);
-    target.set(big ? 1.5 : 0, big ? 1 : 2, -4);
+    const across = 134 / share;
+    const distance = (across * Math.pow((big ? 17 : 12) / across, near)) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect);
+    // From one rig to the next the camera takes its time, and it starts out from the one at work.
+    if (near) face.lerp(site.points.work, 1 - Math.exp(-dt * 0.7));
+    else face.copy(site.points.work);
+    target.set(big ? 1.5 : 0, big ? 1 : 2, -4).lerp(spot.set(face.x + 0.7, face.y - 2.1, face.z + 0.4), near);
+    camera.near = Math.min(10, distance * 0.12);
     camera.position.set(
       target.x + Math.sin(azimuth) * Math.cos(elevation) * distance,
       target.y + Math.sin(elevation) * distance,
@@ -147,7 +194,9 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     camera.updateProjectionMatrix();
     site.tick(dt, clock);
     renderer.render(site.scene, camera);
-    for (const { el, at } of tags) {
+    say();
+    for (const { el, at, near: low } of tags) {
+      el.style.opacity = String(clamp((low ? near : 1 - near) * 3 - 2, 0, 1));
       spot.copy(at).project(camera);
       const x = ((spot.x + 1) / 2) * w;
       el.style.transform = `translate(${x.toFixed(1)}px, ${(((1 - spot.y) / 2) * h).toFixed(1)}px)`;
@@ -246,6 +295,12 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     first,
     tired(fn: () => void) {
       giveUp = fn;
+    },
+    closer(on: boolean) {
+      closer = Number(on);
+      if (on) site.closer(true);
+      renderer.shadowMap.needsUpdate = true;
+      turning.poke();
     },
     offer(cy: number, t: keyof typeof TINT, now: boolean) {
       site.offer(cy / ROOM, TINT[t], now || reduced);

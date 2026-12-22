@@ -5,9 +5,11 @@
  */
 import * as THREE from "three";
 import { addresses, mirrored, physics, type Machine } from "../client/physics";
-import { COMPACTOR, FINAL, makeCompactor, stand } from "../models/compactor";
+import { compacting, COMPACTOR, FINAL, stand } from "../models/compactor";
 import { GOLDEN, type Weather } from "../models/light";
 import { heat, makeLiftBlock, type LiftBlock } from "../models/lift-block";
+import { slowly } from "../models/slowly";
+import { prepareWaste } from "../models/waste";
 import { $, $$, fit, fmt, player, range, reduced, seg, took } from "./lib";
 import { day, feet, high, MOST, OPENING, pounds, rise, SEED, settled, verdict, type Run } from "./pack-job";
 import { stage, type View } from "./stage";
@@ -95,6 +97,7 @@ export default async function (root: HTMLElement) {
       ? { az: 52, el: 17, back: 47 / Math.min(1.2, Math.max(0.8, aspect / 1.6)), target: [0, y * 0.8 + 0.9, z * 0.8], shift: [-0.02, 0.03] }
       : { az: 48, el: 20, back: 36 / Math.min(1.4, Math.max(0.72, aspect)), target: [0, y * 0.85 + 0.9, z * 0.85] };
   };
+  const compactor = engine && (await slowly(compacting({ insides: true, hand: -1 })));
   const st =
     engine &&
     stage(root, {
@@ -111,8 +114,10 @@ export default async function (root: HTMLElement) {
       tick: (dt) => tick(dt),
       tired: () => rolling.play(false),
     });
-  const compactor = st && makeCompactor(undefined, { insides: true, hand: -1 });
-  if (st && compactor) st.scene.add(compactor.group);
+  if (st && compactor) {
+    st.scene.add(compactor.group);
+    void prepareWaste(st.renderer).finally(st.wait());
+  }
   let block: LiftBlock | undefined;
   /** The ground as it was before the lift being worked, and as it was a frame ago. */
   let under = new Float32Array(0);

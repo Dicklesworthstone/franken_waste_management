@@ -18,6 +18,7 @@
 import * as THREE from "three";
 import { mergeVertices, toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Noise3, bakeFree, bar, beam, box, cyl, grime, ladder, lamp, mats, node, paint, plate, prism, rail, rng, tube, v3, type Lenses, type Place, type V3, type Wear } from "./kit";
+import { wasteMaterial } from "./waste";
 
 export const sides = [1, -1] as const;
 const TAU = Math.PI * 2;
@@ -805,7 +806,6 @@ function loadModel(light: boolean) {
   const [base, face] = [nx * nz, nx * nz + ring.length * 2];
   const count = face + nx * levels;
   const pos = new Float32Array(count * 3);
-  const col = new Float32Array(count * 3);
   const idx: number[] = [];
   const grid = (start: number, rows: number, up: boolean) => {
     for (let j = 0; j < rows - 1; j++)
@@ -820,29 +820,20 @@ function loadModel(light: boolean) {
   for (let k = 0; k < ring.length - 1; k++) idx.push(base + k, base + ring.length + k, base + k + 1, base + k + 1, base + ring.length + k, base + ring.length + k + 1);
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  g.setAttribute("color", new THREE.BufferAttribute(col, 3));
   g.setIndex(idx);
-  const surface = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }));
+  // The top rides along with the load. Its face slumps from top to floor for each metre that goes over the edge.
+  const slide = { value: new THREE.Vector3() };
+  const waste = wasteMaterial({ slide });
+  waste.side = THREE.DoubleSide;
+  const surface = new THREE.Mesh(g, waste);
   surface.castShadow = surface.receiveShadow = true;
   surface.frustumCulled = false;
   group.add(surface);
-  const palette = ["#8a7a64", "#a39378", "#6b655b", "#b9aa92", "#7a705f", "#948872"].map((c) => new THREE.Color(c));
-  const shade = new THREE.Color();
-  const tint = (x: number, y: number, own: number) => {
-    const t = noise.fbm(x * 3.3 + 9, y * 3.3, own * 3.3, 2) * 0.5 + 0.5;
-    shade.copy(palette[Math.min(palette.length - 1, Math.max(0, Math.floor(t * palette.length)))]!).multiplyScalar(0.75 + 0.5 * noise.fbm(x * 9, y * 9 + 3, own * 9, 2));
-    return shade;
-  };
-  // The lumps and colours of the top belong to the load, so they are drawn up once and slid along as it moves.
+  // The lumps of the top belong to the load, so they are worked out once and slid along as it moves.
   const rows = 2 * nz;
   const dz = (z1 - z0) / (nz - 1);
-  const grain = new Float32Array(rows * nx * 4);
-  for (let j = 0; j < rows; j++)
-    for (let i = 0; i < nx; i++) {
-      const own = z0 + j * dz;
-      const c = tint(X(i), 1, own);
-      grain.set([noise.fbm(X(i) * 2.1, 7, own * 2.1, 3) * 0.34, c.r, c.g, c.b], (j * nx + i) * 4);
-    }
+  const grain = new Float32Array(rows * nx);
+  for (let j = 0; j < rows; j++) for (let i = 0; i < nx; i++) grain[j * nx + i] = noise.fbm(X(i) * 2.1, 7, (z0 + j * dz) * 2.1, 3) * 0.34;
 
   // What lies on it: tied bags, cartons and crumpled film, each fixed to its place in the load.
   const r = rng(77);
@@ -871,7 +862,7 @@ function loadModel(light: boolean) {
     { geometry: film, material: new THREE.MeshStandardMaterial({ roughness: 0.45, side: THREE.DoubleSide }), top: 300, face: 110, size: [0.3, 0.95], flat: 1, colours: ["#ececea", "#cfd6d8", "#3f76a8", "#b9352b", "#e0b23c", "#4d8a56", "#d7d2c4", "#f2f2ef"] },
   ];
   const items = kinds.map((k) => {
-    const [top, front] = light ? [Math.round(k.top / 8), Math.round(k.face / 8)] : [k.top, k.face];
+    const [top, front] = light ? [Math.round(k.top / 8), Math.round(k.face / 4)] : [k.top, k.face];
     const mesh = new THREE.InstancedMesh(k.geometry, k.material, top + front);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.frustumCulled = false;
@@ -902,6 +893,7 @@ function loadModel(light: boolean) {
     set(heights: ArrayLike<number> | null, moved = 0) {
       group.visible = !!heights;
       if (!heights) return;
+      slide.value.set(0, moved * 2.6, moved);
       const shift = Math.floor(moved / dz);
       const part = moved / dz - shift;
       for (let j = 0; j < nz; j++)
@@ -909,29 +901,24 @@ function loadModel(light: boolean) {
           const k = j * nx + i;
           const h = heights[j * sz * LOAD.nx + i * sx] ?? 0;
           const [a, b] = [(((j + shift) % rows + rows) % rows) * nx + i, (((j + shift + 1) % rows + rows) % rows) * nx + i];
-          const slid = (c: number) => grain[a * 4 + c]! * (1 - part) + grain[b * 4 + c]! * part;
+          const lump = grain[a]! * (1 - part) + grain[b]! * part;
           // Lumps the size of a bag ride on the given surface and thin out with it.
           pos[k * 3] = X(i);
-          pos[k * 3 + 1] = Math.min(TRAILER.railY - 0.08, y0 + Math.max(0, h + slid(0) * Math.min(1, h * 1.6)));
+          pos[k * 3 + 1] = Math.min(TRAILER.railY - 0.08, y0 + Math.max(0, h + lump * Math.min(1, h * 1.6)));
           pos[k * 3 + 2] = Z(j);
-          for (let c = 0; c < 3; c++) col[k * 3 + c] = slid(c + 1);
         }
       ring.forEach((k, n) => {
         const [a, b] = [base + n, base + ring.length + n];
         pos.set([pos[k * 3]!, pos[k * 3 + 1]!, pos[k * 3 + 2]!], a * 3);
         pos.set([pos[k * 3]!, y0, pos[k * 3 + 2]!], b * 3);
-        for (const v of [a, b]) col.set([col[k * 3]!, col[k * 3 + 1]!, col[k * 3 + 2]!], v * 3);
       });
       for (let l = 0; l < levels; l++)
         for (let i = 0; i < nx; i++) {
           const k = face + l * nx + i;
           const [x, y] = [X(i), y0 + (pos[i * 3 + 1]! - y0) * (1 - l / (levels - 1))];
           pos.set([x, y, z0 + (l ? 0.16 + 0.3 * noise.fbm(x * 2.6, y * 2.6, moved * 2.6, 3) : 0)], k * 3);
-          const c = tint(x, y, z0 + moved);
-          col.set([c.r, c.g, c.b], k * 3);
         }
       g.getAttribute("position").needsUpdate = true;
-      g.getAttribute("color").needsUpdate = true;
       g.computeVertexNormals();
       const height = (x: number, z: number) => {
         const [fi, fj] = [((x0 - x) / (x0 - x1)) * (nx - 1), ((z - z0) / length) * (nz - 1)];
@@ -974,24 +961,32 @@ export function heaped(fill = 0.92): Float32Array {
   return out;
 }
 
-export function makeWalkingFloor(lens: Lenses, light = false): WalkingFloorTrailer {
+/** Built in steps, for a page that has something else to do. */
+export function* walkingFloor(lens: Lenses, light = false): Generator<void, WalkingFloorTrailer> {
   const group = new THREE.Group();
   group.name = "walking-floor";
   const { body, left } = light ? lightBody(lens) : trailerBody(lens);
+  yield;
   group.add(bakeFree(body, WEAR));
+  yield;
   const nearWall = bakeFree(left, WEAR);
   group.add(nearWall);
-  const slats = [0, 1, 2].map((k) => {
-    const g = light ? lightSlats(k) : floorGroup(k);
-    group.add(g);
-    return g;
-  });
-  const doors = sides.map((s) => {
+  yield;
+  const slats: THREE.Group[] = [];
+  for (const k of [0, 1, 2]) {
+    slats.push(light ? lightSlats(k) : floorGroup(k));
+    group.add(slats[k]!);
+    yield;
+  }
+  const doors: { s: number; g: THREE.Group }[] = [];
+  for (const s of sides) {
     const g = barnDoor(s, light);
     group.add(g);
-    return { s, g };
-  });
+    doors.push({ s, g });
+    yield;
+  }
   const wheels = light ? lightWheels(TRAILER.trackX) : dualAxle(TRAILER.trackX, false);
+  yield;
   const axles = [1, -1].map((d) => {
     const a = d > 0 ? wheels : wheels.clone();
     a.position.set(0, WHEEL.axleY, TRAILER.tandem + (d * TRAILER.spread) / 2);
@@ -1035,6 +1030,7 @@ export function makeWalkingFloor(lens: Lenses, light = false): WalkingFloorTrail
     crank.position.set(roller.position.x, roller.position.y, 0);
   };
   tarp(0);
+  yield;
 
   const load = loadModel(light);
   group.add(load.group);

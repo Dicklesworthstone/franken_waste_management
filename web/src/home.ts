@@ -553,9 +553,11 @@ const JOBS: [job: string, text: string, words: RegExp][] = [
   ["Settle a conflict", "Records that disagree, side by side.", /^twin (contradictions|conflict)\b/],
   ["Open up a range", "Every filed amount behind it, and what’s still worth getting.", /^(set|twin tasks)\b/],
   ["Watch the sources", "Snapshots, rights and what changed.", /^source /],
-  ["Score a forecast", "Register it first, then see who was right.", /^forecast /],
+  ["Score a forecast", "Register it first, then see who was right.", /^(twin )?forecast /],
   ["Grade the twins", "Say what counts first, then score them.", /^twin bench\b/],
   ["Prove the record", "Rebuild every hash and hand over the bundle.", /^(replay|receipt|gate|effect)\b/],
+  ["Measure the space", "What each cubic yard holds, and the room left by zone.", /^airspace /],
+  ["Compare hauls", "Every recorded path to a landfill: its minutes, its cost and what stops it.", /^(geo|market) /],
   ["Look up a material", "Query the records, pack them, compare them.", /^wastedb /],
   ["Brief an agent", "The tool explains itself, in JSON.", /^(robot-docs|triage|doctor)\b/],
 ];

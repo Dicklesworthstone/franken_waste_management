@@ -5,10 +5,12 @@
 import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, chosen, follow, GAS, picker, place } from "../client/sites";
+import { slowly } from "../models/slowly";
 import type { Gas, Place } from "../twin";
 import { PLAN } from "./fill";
 import { $, amount, clamp, fit, fmt, mix, player, range, reduced, took } from "./lib";
-import { MIDDLE, mound, type Fill } from "./mound";
+import { MIDDLE, mound, muster, RPM, SLOWED, type Fill, type Mound, type Stop } from "./mound";
+import type { View } from "./stage";
 
 /** Dark to bright, for how hard a layer is working. */
 const HEAT = ["#1d1430", "#5a1f63", "#b0345f", "#f4683f", "#ffb545", "#fff3a6"].map((c) => new THREE.Color(c));
@@ -41,7 +43,7 @@ export function verdict(gas: NonNullable<Fill["gas"]>) {
 }
 
 export default async function (root: HTMLElement) {
-  const [engine] = await Promise.all([load(), place(chosen())]);
+  const [engine, crew] = await Promise.all([load(), slowly(muster(true)), place(chosen())]);
   const plan = { ...PLAN };
   let p: Place;
   let f: Fill & { gas: NonNullable<Fill["gas"]> };
@@ -124,17 +126,23 @@ export default async function (root: HTMLElement) {
     into.convertLinearToSRGB();
     return u;
   };
-  const m = mound(root, {
+  const whole = (aspect: number, width: number): View =>
+    width >= 1000
+      ? { az: 57, el: 19, back: 168 / clamp(aspect / 1.6, 0.8, 1.2), target: [-18, 0, 0], shift: [-0.035, -0.01] }
+      : { az: 54, el: 24, back: 228 / clamp(aspect, 0.72, 1.4), target: [-18, 1, 0] };
+  /** What the camera stands beside at the gas plant, while it does, and whether it still goes there by itself. */
+  let stop: Stop | undefined;
+  let guided = !reduced;
+  const m: Mound | undefined = mound(root, crew, {
     gas: true,
-    view: (aspect, width) =>
-      width >= 1000
-        ? { az: 57, el: 19, back: 168 / clamp(aspect / 1.6, 0.8, 1.2), target: [-18, 0, 0], shift: [-0.035, -0.01] }
-        : { az: 54, el: 24, back: 228 / clamp(aspect, 0.72, 1.4), target: [-18, 1, 0] },
+    view: (aspect, width) => ({ ...whole(aspect, width), ...(stop && m!.plant(stop, width >= 1000, aspect)) }),
     tick: (dt) => tick(dt),
     tired: () => decades.play(false),
   });
   const now = m?.st.pin("offer", "<b></b><i>tonnes of methane a year</i>");
   const catches = m?.st.pin("tank", "<b></b><i>captured by the wells</i>");
+  const flame = m?.st.pin("offer", "<b></b><i></i>");
+  const blower = m?.st.pin("offer", `<b>${fmt(RPM)} rpm</b><i>shown ${SLOWED} times slower</i>`);
   let stale = true;
   let built = "";
   const moment = () => {
@@ -153,18 +161,65 @@ export default async function (root: HTMLElement) {
     now!.at.copy(m.spots.deck);
     $(now!.el, "b").textContent = fmt(made);
     catches!.at.copy(m.spots.flare);
-    catches!.show = y >= f.known - 1;
+    catches!.show = y >= f.known - 1 && !stop;
     $(catches!.el, "b").textContent = `${fmt(rate(y) * 100)}%`;
+    now!.show = !stop;
+    flame!.at.copy(m.spots.flame);
+    blower!.at.copy(m.spots.blower);
+    readings();
+  };
+  /** What the flare is doing, by the combustion model. */
+  const readings = () => {
+    const b = m!.burning;
+    flame!.show = stop === "flare" && !!b;
+    blower!.show = stop === "blower";
+    if (!b || stop !== "flare") return;
+    $(flame!.el, "b").textContent = `${fmt(Math.round((b.kelvin * 1.8 - 459.67) / 10) * 10)} °F`;
+    $(flame!.el, "i").textContent = `${fmt(b.megawatts, 1)} MW, dampers ${fmt(b.opening * 100)}% open`;
   };
   const tick = (dt: number) => {
     if (!f) return;
     if (decades.on) {
-      at = Math.min(years() - 1, at + dt * (years() / 16));
+      // Beside the plant the upgrade goes in at a pace at which the flame is seen to answer it.
+      const since = at - (plan.better_from - f.start);
+      if (guided && m) {
+        const next = plan.better <= plan.collect || !m.burning || since < -0.6 ? undefined : since < 1.6 ? "flare" : since < 2.8 ? "blower" : undefined;
+        if (next !== stop) approach(next);
+      }
+      at = Math.min(years() - 1, at + dt * (stop ? 0.3 : years() / 16));
       stale = true;
       if (at >= years() - 1) decades.play(false);
     }
     if (stale) moment();
+    else if (stop) readings();
   };
+  /* Down beside the flare, on to the blower, and back up. */
+  const lens = document.createElement("button");
+  const way = () => (lens.textContent = stop ? (stop === "flare" ? "Next: the blower" : "Back to the whole landfill") : "Closer: the flare and blower");
+  const approach = (to: Stop | undefined) => {
+    if (!m) return;
+    stop = to;
+    const [w, h] = m.st.size;
+    const there = m.plant(to, w >= 1000, w / h);
+    const { shift: _, ...all } = { ...whole(w / h, w), ...(to && there) };
+    m.st.look(all);
+    way();
+    stale = true;
+    m.st.poke();
+  };
+  if (m) {
+    lens.type = "button";
+    lens.className = "lens";
+    way();
+    lens.addEventListener("click", () => {
+      guided = false;
+      if (!f) return;
+      approach(stop ? (stop === "flare" ? "blower" : undefined) : "flare");
+      m.st.watch(!!stop);
+      root.toggleAttribute("data-inside", !!stop);
+    });
+    $(root, "[data-scene]").append(lens);
+  }
   const decades = player(root, "the years", {
     step: tick,
     rewind() {
@@ -187,6 +242,8 @@ export default async function (root: HTMLElement) {
     if (m && built !== p.id) {
       m.site(p.area, f.permit_m3, p, p.gas!.wells);
       built = p.id;
+      // Another landfill's plant stands somewhere else.
+      if (stop) approach(stop);
     }
     const v = verdict(f.gas);
     answer.dataset.tone = v.tone;
@@ -220,14 +277,13 @@ export default async function (root: HTMLElement) {
   const box = picker($(root, "[data-picker]"), GAS, choose);
   decades.play(!reduced);
   await follow((next) => {
-    if (!next.gas) return;
     p = next;
     box.show(p);
-    Object.assign(plan, capture(next.gas));
+    Object.assign(plan, capture(p.gas!));
     today.set(plan.collect);
     later.set(plan.better);
     at = Math.max(0, p.tons.length * (decades.on ? 0.5 : 1) - 1);
     run();
-  });
+  }, "gas");
   await m?.st.ready();
 }

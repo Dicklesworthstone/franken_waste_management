@@ -20,7 +20,6 @@ interface RawMachine {
   free(): void;
 }
 interface RawTrees {
-  blow(speed10m: number, gust: number, seed: number): void;
   hertz(tree: number): number;
   step(dt: number): number;
   free(): void;
@@ -36,7 +35,7 @@ interface RawFloor {
 interface Glue {
   default(input: { module_or_path: string | Uint8Array }): Promise<{ memory: WebAssembly.Memory }>;
   Machine: { new (lift: number, grade: number, passes: number, cell: number, seed: number): RawMachine; names(): string };
-  Trees: new (trees: Float64Array, speed10m: number, gust: number, seed: number) => RawTrees;
+  Trees: new (trees: Float64Array, speed10m: number, seed: number) => RawTrees;
   Burner: new (inside: number, height: number, dampers: number, burners: number, burnerDiameter: number, methane: number, co2: number) => RawBurner;
   Floor: new (trailer: Float64Array) => RawFloor;
   gull(bird: Float64Array, outline: Float64Array, flight: Float64Array): Float64Array;
@@ -56,7 +55,6 @@ export interface Machine {
 }
 /** Trees swaying in a gusty wind that blows along +x. */
 export interface Trees {
-  blow(speed10m: number, gust: number, seed: number): void;
   hertz(tree: number): number;
   /** Each tree's tip, along and across the wind, in metres. */
   step(dt: number): Float32Array;
@@ -93,8 +91,8 @@ export interface Flight {
 }
 export interface Physics {
   machine(o: { lift: number; grade: number; passes: number; cell: number; seed: number }): Machine;
-  /** Twelve numbers a tree: x, y, then treePhysics() in its own order. */
-  trees(list: number[][], speed10m: number, gust: number, seed: number): Trees;
+  /** Thirteen numbers a tree: x, y, then treePhysics() in its own order. The wind is in metres a second, ten metres up. */
+  trees(list: number[][], speed10m: number, seed: number): Trees;
   burner(o: { inside: number; height: number; dampers: number; burners: number; burnerDiameter: number; methane: number; co2: number }): { hold(gas: number, kelvin: number): Burning; free(): void };
   floor(o: { bore: number; rod: number; stroke: number; group: number; length: number; width: number; height: number; density: number }): Floor;
   /** `kept` is the share of its span the bird keeps on the upstroke; `outline` its chords from shoulder to tip. */
@@ -190,10 +188,9 @@ export async function open(script: string, wasm: string | Uint8Array): Promise<P
         free: () => raw.free(),
       };
     },
-    trees(list, speed, gust, seed) {
-      const raw = new glue.Trees(Float64Array.from(list.flat()), speed, gust, seed);
+    trees(list, speed, seed) {
+      const raw = new glue.Trees(Float64Array.from(list.flat()), speed, seed);
       return {
-        blow: (s, g, n) => raw.blow(s, g, n),
         hertz: (i) => raw.hertz(i),
         step: (dt) => view(raw.step(dt), list.length * 2),
         free: () => raw.free(),

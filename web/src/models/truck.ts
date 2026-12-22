@@ -16,8 +16,9 @@ import * as THREE from "three";
 import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { bakeFree, bar, beam, box, cyl, lamp, lenses, mats, node, paint, prism, sphere, tube, v3, type Lenses, type V3 } from "./kit";
 import { makePerson } from "./person";
+import { atOnce } from "./slowly";
 import {
-  FLOOR, LOAD, TANKER, TRAILER, WEAR, WHEEL, airSpring, alu, brakeChamber, bright, chassis, dualAxle, grating, heaped, lightWheels, makeTanker, makeWalkingFloor, panel, polished, sides, steerWheel, tape, turn,
+  FLOOR, LOAD, TANKER, TRAILER, WEAR, WHEEL, airSpring, alu, brakeChamber, bright, chassis, dualAxle, grating, heaped, lightWheels, makeTanker, panel, polished, sides, steerWheel, tape, turn, walkingFloor,
   type Trailer, type WalkingFloorTrailer,
 } from "./trailer";
 
@@ -717,6 +718,8 @@ export interface Rig {
   /** The trailer's own group: turn or place things in its frame. */
   trailer: THREE.Group | undefined;
   set(pose: Partial<RigPose>): void;
+  /** Another haulier's color. */
+  paint(colour: string): void;
   /** See {@link WalkingFloorTrailer.setLoad}. Does nothing for other rigs. */
   setLoad(heights: ArrayLike<number> | null, moved?: number): void;
   /** Takes the near wall and the load off a walking-floor trailer. */
@@ -732,9 +735,12 @@ export function ackermann(steer: number): [left: number, right: number] {
 }
 
 /** `detail` "light" keeps every motion on under 12,000 triangles, for rigs seen from far off. */
-export function makeRig(kind: RigKind, colour = "#1f5a4c", detail: "full" | "light" = "full"): Rig {
+export const makeRig = (kind: RigKind, colour?: string, detail?: "full" | "light") => atOnce(rigging(kind, colour, detail));
+/** Built in steps, for a page that has something else to do. */
+export function* rigging(kind: RigKind, colour = "#1f5a4c", detail: "full" | "light" = "full"): Generator<void, Rig> {
   const light = detail === "light";
-  const body = paint(colour, { rough: 0.36, coat: 0.85, mudAmount: 0.7, dustAmount: 0.6 });
+  const coated = (c: string) => paint(c, { rough: 0.36, coat: 0.85, mudAmount: 0.7, dustAmount: 0.6 });
+  let body = coated(colour);
   const lights = lenses();
   const group = new THREE.Group();
   group.name = `rig:${kind}`;
@@ -743,10 +749,14 @@ export function makeRig(kind: RigKind, colour = "#1f5a4c", detail: "full" | "lig
   if (light) lightTractor(parts, body, lights);
   else {
     cab(parts, panes, body, lights);
+    yield;
     nose(parts, panes, body, lights);
+    yield;
     frame(parts, body, lights);
+    yield;
   }
   group.add(bakeFree(parts, WEAR));
+  yield;
   const glass = bakeFree(panes);
   glass.children.forEach((p) => {
     p.castShadow = false;
@@ -756,6 +766,7 @@ export function makeRig(kind: RigKind, colour = "#1f5a4c", detail: "full" | "lig
 
   // Steer wheels on their knuckles, joined by the tie rod.
   const wheel = light ? lightWheels() : steerWheel();
+  yield;
   const knuckleParts = (s: number) => {
     const k = new THREE.Group();
     cyl(k, chassis, 0.034, 0.24, 0, 0.055, 0, { seg: 18 });
@@ -782,7 +793,9 @@ export function makeRig(kind: RigKind, colour = "#1f5a4c", detail: "full" | "lig
   });
   const tie = light ? undefined : rod(group, mats.steel(), 0.02);
   const drag = light ? undefined : rod(group, mats.steel(), 0.018);
+  yield;
   const driveWheels = light ? lightWheels(TRACTOR.driveX) : dualAxle(TRACTOR.driveX, true);
+  yield;
   const drives = [1, -1].map((d) => {
     const a = d > 0 ? driveWheels : driveWheels.clone();
     a.position.set(0, axleY, (d * TRACTOR.spread) / 2);
@@ -794,7 +807,8 @@ export function makeRig(kind: RigKind, colour = "#1f5a4c", detail: "full" | "lig
     driveShaft(group, v3(0, axleY + 0.13, 0.25), v3(0, axleY + 0.045, -0.22)),
   ];
 
-  const pull: Trailer | undefined = kind === "walking-floor" ? makeWalkingFloor(lights, light) : kind === "tanker" ? makeTanker(lights, light) : undefined;
+  yield;
+  const pull: Trailer | undefined = kind === "walking-floor" ? yield* walkingFloor(lights, light) : kind === "tanker" ? makeTanker(lights, light) : undefined;
   const floor = kind === "walking-floor" ? (pull as WalkingFloorTrailer) : undefined;
   let lines: ((to: V3[]) => void) | undefined;
   if (pull) {
@@ -846,6 +860,11 @@ export function makeRig(kind: RigKind, colour = "#1f5a4c", detail: "full" | "lig
     set(p) {
       Object.assign(pose, p);
       apply();
+    },
+    paint(to) {
+      const next = coated(to);
+      group.traverse((x) => x instanceof THREE.Mesh && x.material === body && (x.material = next));
+      body = next;
     },
     setLoad(heights, moved) {
       floor?.setLoad(heights, moved);

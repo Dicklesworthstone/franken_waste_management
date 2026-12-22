@@ -1,6 +1,8 @@
 /** Small shared pieces for the figures: a frame loop that sleeps off screen, canvases that fit, and controls. */
 
 // The figures are also imported by tests and by the stills script, where there is no window.
+/** Resolves when the page has a moment to spare, or after three seconds without one. */
+export const quiet = () => new Promise<void>((go) => ("requestIdleCallback" in window ? requestIdleCallback(() => go(), { timeout: 3000 }) : setTimeout(go, 300)));
 export const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export const $ = <T extends Element = HTMLElement>(root: ParentNode, selector: string): T => {

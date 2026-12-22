@@ -144,7 +144,7 @@ const SCENES: Record<string, [id: string, shot: Omit<Shot, "size">]> = {
   space: ["space", { camera: "41 20 128 0 5 0 -0.2 -0.01" }],
   gas: ["gas", { camera: "41 18 122 0 5 0 -0.2 -0.01", at: "46", live: 1500 }],
   lidar: ["lidar", { camera: "28 31 156 0 0 0 -0.2 -0.02" }],
-  quote: ["fig-hero", { camera: "40 13 1.16 14 1 0 -0.19 0.03" }],
+  quote: ["fig-hero", { camera: "31 12.5 7.4 -1.6 7.6 0.6 -0.2 -0.07 170", press: ".lens", live: 3000 }],
 };
 /** Every other chapter's instrument as the built page draws it. The refusals card shows the whole wall instead. */
 async function instruments() {

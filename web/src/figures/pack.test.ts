@@ -73,7 +73,7 @@ test("the drawn drums stand their tips in the dents the engine presses, on both 
     const run = engine.machine({ lift: 0.6, grade: 0.1, passes: 4, cell: 0.1, seed: 7 });
     const m = hand > 0 ? run : mirrored(run);
     const { nx, ny, cell, x0, y0 } = m.grid;
-    const c = makeCompactor(undefined, { hand });
+    const c = makeCompactor({ hand });
     const meshes: [THREE.Mesh, THREE.BufferAttribute][] = [];
     c.group.traverse((o) => o instanceof THREE.Mesh && meshes.push([o, o.geometry.attributes.position]));
     // How deep the ground is under the drawn tips that point nearly straight down, and beside them where none is due.

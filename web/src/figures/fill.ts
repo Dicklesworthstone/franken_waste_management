@@ -6,9 +6,12 @@
 import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, chosen, follow, picker, place } from "../client/sites";
+import { farCompactor } from "../models/compactor";
+import { slowly } from "../models/slowly";
 import type { Place } from "../twin";
 import { $, amount, clamp, fit, fmt, lastWaste, player, range, reduced, took } from "./lib";
-import { MIDDLE, mound, type Fill, type Packing } from "./mound";
+import { MIDDLE, mound, muster, type Fill, type Mound, type Packing } from "./mound";
+import type { View } from "./stage";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /** Tonnes per cubic metre, said the way American landfills say it. */
@@ -58,7 +61,7 @@ export function wonBack(f: Fill, plan: Packing, at: number) {
 
 export default async function (root: HTMLElement) {
   // With the landfill's file in hand first, nothing can be moved before there is something to run.
-  const [engine] = await Promise.all([load(), place(chosen())]);
+  const [engine, machine, crew] = await Promise.all([load(), slowly(farCompactor(0.09)), slowly(muster()), place(chosen())]);
   const plan = { ...OPENING };
   let p: Place;
   let f: Fill;
@@ -157,17 +160,24 @@ export default async function (root: HTMLElement) {
     }
     into.convertLinearToSRGB();
   };
-  const m = mound(root, {
-    view: (aspect, width) =>
-      width >= 1000
-        ? { az: 57, el: 20, back: 189 / clamp(aspect / 1.6, 0.8, 1.2), target: [-18, 0, 0], shift: [0.088, -0.012] }
-        : { az: 54, el: 25, back: 228 / clamp(aspect, 0.72, 1.4), target: [-18, 1, 0] },
+  const whole = (aspect: number, width: number): View =>
+    width >= 1000
+      ? { az: 57, el: 20, back: 189 / clamp(aspect / 1.6, 0.8, 1.2), target: [-18, 0, 0], shift: [0.088, -0.012] }
+      : { az: 54, el: 25, back: 228 / clamp(aspect, 0.72, 1.4), target: [-18, 1, 0] };
+  /** Whether the camera stands at the foot of the cut. */
+  let down = false;
+  const m: Mound | undefined = mound(root, crew, {
+    machine,
+    view: (aspect, width) => ({ ...whole(aspect, width), ...(down && m!.edge(true, width >= 1000, aspect)) }),
     tick: (dt) => tick(dt),
     tired: () => years.play(false),
   });
   const now = m?.st.pin("offer", "<b></b><i></i>");
   const full = m?.st.pin("land", "<b></b><i>permitted height</i>");
   const deep = m?.st.pin("tank", "<b></b><i></i>");
+  const year = m?.st.pin("offer", "<b></b><i></i>");
+  const liner = m?.st.pin("land", "<b>1.5 mm HDPE liner</b><i>on 0.9 m of packed clay</i>");
+  const drain = m?.st.pin("tank", "<b>Leachate drain</b><i>in washed stone</i>");
   let stale = true;
   let built = "";
   const paint = () => {
@@ -182,6 +192,17 @@ export default async function (root: HTMLElement) {
     $(full!.el, "b").textContent = f.closes ? `Full ${Math.floor(f.closes)}` : "Design";
     $(deep!.el, "b").textContent = `${f.start}`;
     $(deep!.el, "i").textContent = "first loads";
+    now!.show = full!.show = deep!.show = !down;
+    year!.at.copy(m.spots.year);
+    liner!.at.copy(m.spots.liner);
+    drain!.at.copy(m.spots.drain);
+    // A phone has room for two.
+    liner!.show = down;
+    drain!.show = down && m.st.size[0] >= 700;
+    year!.show = down && !!m.sunk;
+    if (!m.sunk) return;
+    $(year!.el, "b").textContent = String(m.sunk.year);
+    $(year!.el, "i").textContent = `${fmt(m.sunk.was, 2)} m when buried, ${fmt(m.sunk.now, 2)} m now`;
   };
   const moment = () => {
     draw();
@@ -201,12 +222,39 @@ export default async function (root: HTMLElement) {
     if (!f) return;
     if (years.on) {
       // Quickly through the filings, slower once the engine is deciding.
-      at = Math.min(end(), at + dt * (at < f.known - 2 ? Math.max(5, f.known / 6) : 2.2));
+      // Down at the liner, slowly enough to see each year go on and the ones under it sink.
+      at = Math.min(end(), at + dt * (down ? (at < 9 ? 1.1 : 3) : at < f.known - 2 ? Math.max(5, f.known / 6) : 2.2));
       stale = true;
       if (at >= end()) years.play(false);
     }
     if (stale) moment();
   };
+  /* Down to where the first loads lie on the liner, and back up. */
+  const lens = document.createElement("button");
+  const way = () => (lens.textContent = down ? "Back to the whole landfill" : "Closer: the first loads");
+  const approach = (to: boolean) => {
+    if (!m) return;
+    down = to;
+    const [w, h] = m.st.size;
+    const there = m.edge(to, w >= 1000, w / h);
+    const { shift: _, ...all } = { ...whole(w / h, w), ...(to && there) };
+    m.st.look(all);
+    way();
+    stale = true;
+    m.st.poke();
+  };
+  if (m) {
+    lens.type = "button";
+    lens.className = "lens";
+    way();
+    lens.addEventListener("click", async () => {
+      const to = !down;
+      if (to) await m.dug();
+      approach(to);
+      root.toggleAttribute("data-inside", down);
+    });
+    $(root, "[data-scene]").append(lens);
+  }
   const years = player(root, "the years", {
     step: tick,
     rewind() {
@@ -224,6 +272,8 @@ export default async function (root: HTMLElement) {
     if (m && built !== p.id) {
       m.site(p.area, f.permit_m3, p);
       built = p.id;
+      // Another landfill's floor lies somewhere else, and its liner has still to be built.
+      if (down) approach(false);
     }
     $(root, "[data-ms]").textContent = `${fmt(f.tons.length)} years of filling and settling in ${took(ms)}`;
     tell();

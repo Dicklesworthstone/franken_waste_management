@@ -1,5 +1,6 @@
 /** Machines redrawn for a view from a few hundred metres: one mesh for each part that moves. */
 import * as THREE from "three";
+import { atOnce } from "./slowly";
 
 /** The parts of a machine that a change of pose moves, if they are big enough to see from here. */
 export function movers(root: THREE.Object3D, change: () => void, least: number) {
@@ -15,38 +16,55 @@ export function movers(root: THREE.Object3D, change: () => void, least: number) 
   });
   return found;
 }
+
+interface Merging {
+  /** Left as they are. */
+  keep?: Set<THREE.Object3D>;
+  material?: THREE.Material;
+  /** Share of the paint that the site's dust covers. */
+  dust?: number;
+}
 /**
  * Merges a machine into one mesh for each moving part, colored by its own paint. Points closer together than `grain`
  * metres become one, so a bolt covers no pixel and costs none. The parts stay where they were, so the machine's own
- * `set` moves them. What is in `keep` is left as it is. `dust` is the share of the paint the site's dust covers.
+ * `set` moves them.
  */
-export function fuse(root: THREE.Object3D, moving: Set<THREE.Object3D>, grain: number, o: { keep?: Set<THREE.Object3D>; material?: THREE.Material; dust?: number } = {}) {
-  const { keep, dust } = o;
+export const fuse = (root: THREE.Object3D, moving: Set<THREE.Object3D>, grain: number, o: Merging = {}) => atOnce(fusing(root, moving, grain, o));
+/** The same in short steps. Nothing may move or draw the machine until they are done. */
+export function* fusing(root: THREE.Object3D, moving: Set<THREE.Object3D>, grain: number, { keep, material, dust }: Merging = {}): Generator<void, THREE.Object3D> {
   root.updateMatrixWorld(true);
   interface Part {
     pos: number[];
     nrm: number[];
     col: number[];
-    at: Map<string, number[]>;
+    /** For each cell of the grid, where the point that stands for it is in `spots`. */
+    at: Map<number, number>;
+    spots: number[];
   }
   const parts = new Map<THREE.Object3D, Part>();
-  const gone: THREE.Object3D[] = [];
+  const meshes: THREE.Mesh[] = [];
+  root.traverseVisible((o) => {
+    if (o instanceof THREE.Mesh && !keep?.has(o)) meshes.push(o);
+  });
   const [m, one, v, n] = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Vector3(), new THREE.Vector3()];
   const nm = new THREE.Matrix3();
   const c = new THREE.Color();
-  root.traverseVisible((o) => {
-    if (!(o instanceof THREE.Mesh) || keep?.has(o)) return;
-    gone.push(o);
+  const [ids, own] = [[0, 0, 0], [0, 0, 0]];
+  // A cell's number holds 17 bits for each axis, which a double keeps exactly: two kilometres at three centimetres.
+  const cell = (x: number) => Math.round(x / grain) + 65536;
+  for (const o of meshes) {
+    yield;
     const mat = o.material as THREE.MeshPhysicalMaterial;
-    if (!mat.color) return;
+    if (!mat.color) continue;
     let part: THREE.Object3D = o;
     while (part !== root && !moving.has(part)) part = part.parent!;
-    const to: Part = parts.get(part) ?? { pos: [], nrm: [], col: [], at: new Map() };
+    const to: Part = parts.get(part) ?? { pos: [], nrm: [], col: [], at: new Map(), spots: [] };
     parts.set(part, to);
     m.copy(part.matrixWorld).invert().multiply(o.matrixWorld);
     // Seen from here, glass is a dark gloss, and paint has a film of the site's dust.
     if (mat.transparent) c.set("#1a262d");
-    else c.copy(dusty(mat.color, dust));
+    // Bare metal shows the ground and the shaded sky as much as the sun, so as a paint it is darker than its own color.
+    else c.copy(dusty(mat.color, dust)).multiplyScalar(1 - 0.5 * (mat.metalness ?? 0));
     const g = o.geometry as THREE.BufferGeometry;
     const [p, q] = [g.getAttribute("position"), g.getAttribute("normal")];
     const count = g.index ? g.index.count : p.count;
@@ -56,32 +74,36 @@ export function fuse(root: THREE.Object3D, moving: Set<THREE.Object3D>, grain: n
       const w = o instanceof THREE.InstancedMesh ? one.premultiply(m) : m;
       nm.getNormalMatrix(w);
       for (let i = 0; i < count; i += 3) {
-        const ids = [0, 1, 2].map((e) => (g.index ? g.index.getX(i + e) : i + e));
-        // The first point in each cell stands for all of them, so neighbors still meet.
-        const spots = ids.map((id) => {
+        for (let e = 0; e < 3; e++) {
+          const id = (ids[e] = g.index ? g.index.getX(i + e) : i + e);
           v.fromBufferAttribute(p, id).applyMatrix4(w);
-          const cell = `${Math.round(v.x / grain)},${Math.round(v.y / grain)},${Math.round(v.z / grain)}`;
-          let at = to.at.get(cell);
-          if (!at) to.at.set(cell, (at = [v.x, v.y, v.z]));
-          return at;
-        });
-        if (spots[0] === spots[1] || spots[1] === spots[2] || spots[0] === spots[2]) continue;
-        to.pos.push(...spots.flat());
-        for (const id of ids) {
-          n.fromBufferAttribute(q, id).applyMatrix3(nm).normalize();
+          const key = (cell(v.x) * 131072 + cell(v.y)) * 131072 + cell(v.z);
+          // The first point in each cell stands for all of them, so neighbors still meet.
+          let at = to.at.get(key);
+          if (at === undefined) {
+            to.at.set(key, (at = to.spots.length));
+            to.spots.push(v.x, v.y, v.z);
+          }
+          own[e] = at;
+        }
+        if (own[0] === own[1] || own[1] === own[2] || own[0] === own[2]) continue;
+        for (let e = 0; e < 3; e++) {
+          const at = own[e]!;
+          to.pos.push(to.spots[at]!, to.spots[at + 1]!, to.spots[at + 2]!);
+          n.fromBufferAttribute(q, ids[e]!).applyMatrix3(nm).normalize();
           to.nrm.push(n.x, n.y, n.z);
           to.col.push(c.r, c.g, c.b);
         }
       }
     }
-  });
-  for (const o of gone) o.removeFromParent();
+  }
+  for (const o of meshes) o.removeFromParent();
   for (const [part, { pos, nrm, col }] of parts) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
     g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-    const mesh = new THREE.Mesh(g, o.material ?? painted());
+    const mesh = new THREE.Mesh(g, material ?? painted());
     mesh.castShadow = mesh.receiveShadow = true;
     part.add(mesh);
   }

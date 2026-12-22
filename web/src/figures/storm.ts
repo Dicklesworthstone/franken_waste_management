@@ -6,20 +6,23 @@
 import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, chosen, follow, GROUND, picker, place } from "../client/sites";
-import { makeCompactor } from "../models/compactor";
+import { farCompactor } from "../models/compactor";
 import { rows, settle } from "../models/crawl";
-import { fuse, movers } from "../models/fuse";
+import { fuse } from "../models/fuse";
 import { courses, dropsPerCubicMetre, heightAt, makeGround, NOISE, slope, strips, veil } from "../models/ground";
 import { makeForest, prepareTrees } from "../models/trees";
 import { Noise3 } from "../models/kit";
 import { makeLeachateTank, makeLoadingRack, RACK, TANK } from "../models/leachate";
 import { CLEAR, OVERCAST } from "../models/light";
 import { makeRig } from "../models/truck";
-import { wasteMaterial } from "../models/waste";
+import { slowly } from "../models/slowly";
+import { prepareWaste, wasteMaterial } from "../models/waste";
 import { ACROSS, bytes, CELL, FINE, GRID, restore, unpack, wettest, type Place } from "../twin";
 import { $, $$, clamp, fit, fmt, glide, mix, player, range, reduced, rng, seg, smooth, took } from "./lib";
 import { finer, stage, type Pin, type View } from "./stage";
 
+/** The wind that slants the rain and rocks the trees. */
+const WIND = { speed: 6.5, toward: [0.954, 0.3] } as const;
 /** Scene units across the window, and metres in one unit. */
 const SPAN = 100;
 const METRES = ((GRID - 1) * CELL) / SPAN;
@@ -235,7 +238,7 @@ export default async function (root: HTMLElement) {
   let rebuild = (_p: Place) => {};
   let rest = () => {};
   /** Brings in the machines on the cell. They are a few pixels long from up here, so they come last. */
-  let muster = () => {};
+  let muster = async () => {};
   /** The search, on the ground: the spots tried so far, the best of them, and none of it. */
   let chart = (_tried: Spot[]) => {};
   let flag = (_best: Spot) => {};
@@ -280,7 +283,7 @@ export default async function (root: HTMLElement) {
       grow: {
         most: narrow ? 70 : 280,
         async trees(spots) {
-          const like = { seed: 4, variants: 1, lod: "far", smooth: true, small: true } as const;
+          const like = { seed: 4, variants: 1, lod: "far", smooth: true, small: true, wind: WIND } as const;
           await prepareTrees(spots.map((s) => s.species), like);
           return makeForest(spots, like);
         },
@@ -561,6 +564,7 @@ void main() {
 
     const base = document.querySelector<HTMLMetaElement>('meta[name="fwaste-aerial"]')?.content;
     const there = st.wait();
+    void prepareWaste(st.renderer).finally(st.wait());
     let turn = 0;
     /** The ground as the engine has it, smoothed, until the finer survey and the photograph arrive. */
     rebuild = (p) => {
@@ -743,11 +747,8 @@ void main() {
     };
     /** The compactor and a trailer at the open step, once they are built. */
     let crew: { go(dt: number): void } | undefined;
-    muster = () => {
-      const c = makeCompactor();
-      const moving = movers(c.group, () => c.set({ steer: 0.2, rock: 0.05, blade: 0.2, wheels: [1, 1, 1, 1] }), 0.7);
-      c.set({ steer: 0, rock: 0, blade: 0, wheels: [0, 0, 0, 0] });
-      fuse(c.group, moving, 0.13);
+    muster = async () => {
+      const c = await slowly(farCompactor(0.13));
       const rig = makeRig("walking-floor", "#7a2f2a", "light");
       fuse(rig.group, new Set(), 0.12);
       ground.metres.add(c.group, rig.group);
@@ -982,7 +983,7 @@ void main() {
         depthWrite: false,
         // A streak can lean either way across the picture.
         side: THREE.DoubleSide,
-        uniforms: { uClock: { value: 0 }, uLens: { value: new THREE.Vector3() }, uSlope: { value: 4 }, uWind: { value: new THREE.Vector2(1.6, 0.5) }, uAlpha: { value: 0 } },
+        uniforms: { uClock: { value: 0 }, uLens: { value: new THREE.Vector3() }, uSlope: { value: 4 }, uWind: { value: new THREE.Vector2(...WIND.toward).multiplyScalar(WIND.speed) }, uAlpha: { value: 0 } },
         // Size from the Marshall-Palmer spread for the day's rate, speed from size, streak from speed and a 1/60 s shutter.
         vertexShader: `attribute vec4 aSeed; uniform float uClock; uniform vec3 uLens; uniform float uSlope; uniform vec2 uWind; varying vec2 vAcross; varying float vThin;
 float h1(float n){ return fract(sin(n) * 43758.5453); }
@@ -1131,6 +1132,7 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     lens.addEventListener("click", () => {
       guided = false;
       approach(!closer);
+      st.watch(closer);
     });
     lens.textContent = "Closer: the tank and tankers";
     lens.setAttribute("aria-pressed", "false");
@@ -1362,13 +1364,13 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
   const box = picker($(root, "[data-picker]"), GROUND, choose);
   year.play(!reduced);
   await follow((p) => {
-    if (!p.ground) return;
-    z = restore(unpack(bytes(p.ground.z)), GRID).map((v) => v + p.ground!.low);
-    rain = unpack(bytes(p.ground.rain));
+    const ground = p.ground!;
+    z = restore(unpack(bytes(ground.z)), GRID).map((v) => v + ground.low);
+    rain = unpack(bytes(ground.rain));
     below = engine.twin("terrain", { z }).below;
     Object.assign(plan, wettest(z, below));
     box.show(p);
-    $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: NOAA gauge ${p.ground.gauge}, 2025.`;
+    $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: NOAA gauge ${ground.gauge}, 2025.`;
     clear();
     rebuild(p);
     slots.set(String(plan.trucks));
@@ -1376,8 +1378,8 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     day = eve(out);
     today();
     calendar();
-  });
+  }, "ground");
   await st?.ready();
-  muster();
+  await muster();
   st?.poke();
 }

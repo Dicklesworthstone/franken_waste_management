@@ -9,6 +9,10 @@ import { FLOOR, LOAD, TRAILER } from "./trailer";
 const EVERY = 0.1;
 /** Frames of film between two chances for the page to do something else. */
 const BREATH = 40;
+/** Household refuse, tipped once at a transfer station: kilograms in a cubic metre, and how deep it is loaded. */
+const REFUSE = { density: 260, height: 2.4 };
+/** What a full trailer carries, in short tons. */
+export const LOAD_TONS = (REFUSE.density * (LOAD.z1 - LOAD.z0) * TRAILER.innerW * REFUSE.height) / 907.185;
 
 export class Unloading {
   /** Seconds from the pump's start to the last of the load. */
@@ -36,6 +40,10 @@ export class Unloading {
   carried(t: number): number {
     const [i, f] = this.frame(t);
     return this.out[i]! + (this.out[i + 1]! - this.out[i]!) * f;
+  }
+  /** Short tons still aboard. */
+  aboard(t: number): number {
+    return LOAD_TONS * Math.max(0, 1 - this.carried(t) / (LOAD.z1 - LOAD.z0));
   }
   /**
    * Seconds since the load last went over the edge by this share of a stroke, or infinity if it has yet to. A loose
@@ -65,9 +73,7 @@ export function* unload(physics: Physics): Generator<void, Unloading> {
     group: 400,
     length: LOAD.z1 - LOAD.z0,
     width: TRAILER.innerW,
-    height: 2.4,
-    // Twenty-two tonnes of household refuse, tipped once at a transfer station.
-    density: 260,
+    ...REFUSE,
   });
   const [drawn, out, bar]: number[][] = [[], [], []];
   let furthest = 0;

@@ -13,8 +13,10 @@
 import * as THREE from "three";
 import { PRESSURE_20, planetPhase, radii, ringPhase, spur, type GearSpec } from "./gears";
 import type { Machine } from "../client/physics";
+import { fusing, movers } from "./fuse";
 import { makePerson } from "./person";
-import { makePowertrain } from "./powertrain";
+import { coupling } from "./powertrain";
+import { atOnce } from "./slowly";
 import {
   bakeFree, bar, beacon, beam, bottle, box, cyl, deck, grime, lamp, lathe, lenses, mats, mirror, node, paint, plate, prism, rail, sphere, stairs, tube, v3,
   type Lenses, type Wear,
@@ -160,8 +162,9 @@ interface FinalDrive {
 }
 let finalTpl: { sun: THREE.BufferGeometry; planet: THREE.BufferGeometry; ring: THREE.BufferGeometry; carrier: THREE.Group } | undefined;
 /** One planetary final drive, axis along x, its open face to +x. */
-function finalDrive(): FinalDrive {
-  finalTpl ??= (() => {
+/** The gears every final drive shares. */
+function* gearing(): Generator<void, NonNullable<typeof finalTpl>> {
+  if (!finalTpl) {
     const carrier = new THREE.Group();
     const orbit = radii(SUN).pitch + radii(PLANET).pitch;
     // The carrier: a three-armed plate behind the gears, with the pins the planets turn on and their retaining caps.
@@ -177,14 +180,18 @@ function finalDrive(): FinalDrive {
       const web = box(carrier, gearDark, 0.07, 0.12, 0.13, 0.245 * Math.cos(b), 0.245 * Math.sin(b), 0, { r: 0.012 });
       web.rotation.z = b;
     }
-    return {
-      sun: spur(SUN, FINAL.face, { bore: 0.034 }),
-      planet: spur(PLANET, FINAL.face, { bore: 0.05 }),
-      ring: spur(RING, FINAL.face, { bore: 0.392 }),
-      carrier: bakeFree(carrier),
-    };
-  })();
-  const t = finalTpl;
+    const sun = spur(SUN, FINAL.face, { bore: 0.034 });
+    yield;
+    const planet = spur(PLANET, FINAL.face, { bore: 0.05 });
+    yield;
+    const ring = spur(RING, FINAL.face, { bore: 0.392 });
+    yield;
+    finalTpl = { sun, planet, ring, carrier: bakeFree(carrier) };
+  }
+  return finalTpl;
+}
+function finalDrive(): FinalDrive {
+  const t = atOnce(gearing());
   const group = new THREE.Group();
   // The gears are drawn about z; this lays their axis along x and keeps the sense of rotation.
   const lay = node(group, 0.155, 0, 0, { ry: Math.PI / 2 });
@@ -652,17 +659,29 @@ void main() { float f = 1.0 - abs(dot(normalize(vN), normalize(vE))); gl_FragCol
   }));
 
 /** `insides` builds the engine, gearbox and shafts too, which show once the machine is opened. `hand` is the drums'. */
-export function makeCompactor(colour = "#e9a21b", o: { insides?: boolean; hand?: 1 | -1 } = {}): Compactor {
+interface Make {
+  colour?: string;
+  insides?: boolean;
+  hand?: 1 | -1;
+}
+export const makeCompactor = (o?: Make) => atOnce(compacting(o));
+/** The same in short steps, for `slowly`. */
+export function* compacting({ colour = "#e9a21b", insides = false, hand = 1 }: Make = {}): Generator<void, Compactor> {
   const yellow = paint(colour, { rough: 0.5, coat: 0.35 });
   const lights = lenses();
   const group = new THREE.Group();
   group.name = "compactor";
 
   const rear = rearFrame(yellow, lights);
+  yield;
   const house = cab(yellow, lights);
+  yield;
   const rearSkin = bakeFree(rear.skin, WEAR);
+  yield;
   const rearBones = bakeFree(rear.frame, WEAR);
+  yield;
   const cabin = bakeFree(house.g, WEAR);
+  yield;
   const panes = bakeFree(house.glass);
   panes.children.forEach((p) => {
     p.castShadow = false;
@@ -672,6 +691,7 @@ export function makeCompactor(colour = "#e9a21b", o: { insides?: boolean; hand?:
 
   const front = new THREE.Group();
   const frontBones = bakeFree(frontFrame(yellow, lights), WEAR);
+  yield;
   front.add(frontBones);
   group.add(front);
 
@@ -687,12 +707,16 @@ export function makeCompactor(colour = "#e9a21b", o: { insides?: boolean; hand?:
     }
   const rearHousing = bakeFree(rearAxle, { ...WEAR, mudTop: 1 });
   rocker.add(rearHousing);
+  yield;
   const frontAxle = bakeFree(axleHousing(yellow, false), { ...WEAR, mudTop: 1 });
   frontAxle.position.set(0, axleY, axleZ);
   front.add(frontAxle);
 
-  const wheelTpl = wheel(o.hand ?? 1);
+  yield;
+  const wheelTpl = wheel(hand);
+  yield;
   const coverTpl = hubCover();
+  yield* gearing();
   const covers: THREE.Object3D[] = [];
   const drums: THREE.Object3D[] = [];
   const wheels = [0, 1, 2, 3].map((i) => {
@@ -719,12 +743,14 @@ export function makeCompactor(colour = "#e9a21b", o: { insides?: boolean; hand?:
     };
   });
 
+  yield;
   const arms = blade(yellow);
+  yield;
   front.add(arms);
   const lift = sides.map((s) => ({ s, ram: ram(front, 0.1379, 1.24, 0.076, yellow, 0.98) }));
   const steerRams = sides.map((s) => ({ s, ram: ram(group, 0.127, 0.92, 0.07, yellow) }));
 
-  const drive = o.insides ? makePowertrain() : undefined;
+  const drive = insides ? yield* coupling() : undefined;
   if (drive) {
     group.add(drive.rear);
     rocker.add(drive.rearAxle);
@@ -776,6 +802,15 @@ export function makeCompactor(colour = "#e9a21b", o: { insides?: boolean; hand?:
   };
 }
 
+/** One to see from across a landfill: a mesh for each part that moves, with nothing finer than `grain` metres. */
+export function* farCompactor(grain: number): Generator<void, Compactor> {
+  const c = yield* compacting();
+  const moving = movers(c.group, () => c.set({ steer: 0.2, rock: 0.05, blade: 0.2, wheels: [1, 1, 1, 1] }), 0.7);
+  c.set({ steer: 0, rock: 0, blade: 0, wheels: [0, 0, 0, 0] });
+  yield* fusing(c.group, moving, grain);
+  return c;
+}
+
 /** Stands a compactor where the engine has its machine, with every joint where the engine has it. */
 export function stand(c: Compactor, m: Pick<Machine, "get">) {
   const g: Machine["get"] = (name) => m.get(name);
@@ -788,7 +823,7 @@ export function stand(c: Compactor, m: Pick<Machine, "get">) {
 
 /** For src/studio.ts. `option` may hold `inside`, `open`, and `steer=`, `rock=` and `blade=` as shares of full travel. */
 export function exhibit(option: string) {
-  const c = makeCompactor(undefined, { insides: option.includes("inside") });
+  const c = makeCompactor({ insides: option.includes("inside") });
   c.open(option.includes("open"));
   const share = (name: string) => Number(new RegExp(`${name}=(-?[\\d.]+)`).exec(option)?.[1] ?? 0);
   return {

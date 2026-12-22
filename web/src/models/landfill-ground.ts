@@ -48,7 +48,7 @@ const ROAD = 13;
 const GRADE = 0.09;
 const TURNING = 0.06;
 /** Leachate pipes lie this far apart in the floor, each at the bottom of a shallow fold. */
-const FOLD = 36;
+export const FOLD = 36;
 /** The working face: half its top, how high it stands on the deck, and how far its sides run for each metre. */
 export const FACE = { x: 15, z: 14, high: 4.2, run: 3.4 };
 
@@ -517,6 +517,12 @@ float gGrain(vec2 p, float often) {
   if (fine > 1.0) return 0.5;
   return mix(gNoise(gTurn * p * often) * 0.62 + gNoise(p * often * 2.1 + 9.0) * 0.38, 0.5, smoothstep(0.35, 1.0, fine));
 }
+/** Grain on ground seen at a low angle, where a pixel covers far more of it one way than the other: kept until it is finer than a pixel on average. */
+float gSpeck(vec2 p, float often) {
+  float fine = sqrt(length(dFdx(p)) * length(dFdy(p))) * often;
+  if (fine > 0.9) return 0.0;
+  return (gNoise(gTurn * p * often) - 0.5) * smoothstep(0.9, 0.3, fine);
+}
 float gSoft(vec2 p) {
   // Turned off the axes and bent, or its widest octave shows as a chessboard.
   p = mat2(0.88, 0.47, -0.47, 0.88) * p;
@@ -599,14 +605,15 @@ vec3 colour;
 float rough = 0.95;
 vec3 up = vNf;
 float bumpy = 0.16;
-float check_ = 0.0;
+float check_ = 0.0, crushed = 0.0;
 if (outside) {
   float e = -vIn;
   colour = grass;
   // The drainage ditch: longer, wetter grass, and rock along its bottom.
   colour = mix(colour, vec3(0.055, 0.088, 0.03) * (0.7 + 0.6 * small), gBand(e, 6.5, 3.4) * 0.8);
   check_ = gBand(e, 6.5, 0.9 + 0.5 * mid) * smoothstep(0.40, 0.55, small * 0.6 + mid * 0.5);
-  colour = mix(colour, gWay(at, e - 16.0, 2.05, stone, soil, small, mid), gBand(e + (mid - 0.5) * 0.9 + 0.7 * (small - 0.5), 16.0, 4.2));
+  crushed = gBand(e + (mid - 0.5) * 0.9 + 0.7 * (small - 0.5), 16.0, 4.2);
+  colour = mix(colour, gWay(at, e - 16.0, 2.05, stone, soil, small, mid), crushed);
   // The yard. Grass has crept a stride or so into its edges, and it widens out to meet the road.
   vec2 lot = at + 1.5 * (vec2(mid, small) - 0.5) + 0.7 * (fine_ - 0.5);
   float mouth = smoothstep(17.4, 18.6, lot.x) * smoothstep(${f1(YARD.mouth[0])}, ${f1(YARD.mouth[0] + 3)}, lot.y) * smoothstep(1.0, -1.0, lot.x + 0.75 * (lot.y - ${f1(YARD.mouth[1])}) - 18.5);
@@ -631,8 +638,10 @@ if (outside) {
   // Weeds along the foot of the fence, where no mower reaches.
   vec2 wire = abs(at - vec2(${f1((YARD.fence.x[0] + YARD.fence.x[1]) / 2)}, ${f1((YARD.fence.z[0] + YARD.fence.z[1]) / 2)})) - vec2(${f1((YARD.fence.x[1] - YARD.fence.x[0]) / 2)}, ${f1((YARD.fence.z[1] - YARD.fence.z[0]) / 2)});
   float line_ = abs(length(max(wire, 0.0)) + min(max(wire.x, wire.y), 0.0));
-  yard_ = mix(yard_, grass * 0.9, smoothstep(0.75, 0.15, line_ + 0.6 * (small - 0.5)) * smoothstep(0.42, 0.62, mid) * ${f1(fenced ? 0.85 : 0)});
+  float weedy = smoothstep(0.75, 0.15, line_ + 0.6 * (small - 0.5)) * smoothstep(0.42, 0.62, mid) * ${f1(fenced ? 0.85 : 0)};
+  yard_ = mix(yard_, grass * 0.9, weedy);
   colour = mix(colour, yard_, pad);
+  crushed = max(crushed, pad * (1.0 - weedy));
 } else if (lined) {
   up = vNb;
   float floor_ = smoothstep(${f1(shape.pit * shape.slope + 1)}, ${f1(shape.pit * shape.slope + 4)}, vIn);
@@ -731,6 +740,18 @@ if (rock > 0.01) {
   colour = mix(colour, riprap, rock);
   up = normalize(up + vec3(s.y - 0.5, 0.0, s.z - 0.5) * 1.3 * rock * near_);
 }
+// Crushed stone an inch or two across. Where the camera is too far to tell one from the next, what is left is the speckle
+// of handfuls of it.
+if (crushed > 0.01) {
+  float speck = 0.55 * gSpeck(at, 5.0) + 0.95 * gSpeck(at, 11.0) + 1.1 * gSpeck(at, 22.0);
+  colour *= 1.0 + crushed * speck;
+  float seen = crushed * smoothstep(0.030, 0.010, max(length(dFdx(at)), length(dFdy(at))));
+  if (seen > 0.01) {
+    vec3 s = gStones(at * 24.0);
+    colour *= mix(vec3(1.0), mix(vec3(0.96, 0.98, 1.02), vec3(1.06, 0.99, 0.90), s.z) * (0.62 + 0.62 * s.y) * (0.34 + 0.86 * smoothstep(0.0, 0.32, s.x)), seen);
+    up = normalize(up + vec3(s.y - 0.5, 0.0, s.z - 0.5) * 1.1 * seen);
+  }
+}
 vec2 e_ = vec2(0.35, 0.0);
 vec2 lean = 2.0 * vec2(gGrain(at + e_.xy, 0.9) - small, gGrain(at + e_.yx, 0.9) - small);
 gUp = normalize(normalize(up) - vec3(lean.x, 0.0, lean.y) * bumpy * 2.0);
@@ -757,6 +778,13 @@ export interface Block {
   floor: number;
   /** How much is buried in a working day, cubic metres, which sets how long ago each part of the deck was covered. */
   pace(perDay: number): void;
+  /**
+   * The ground under the steps of models/liner.ts, cut so many metres further forward than the waste: the clay's face and
+   * what is below it. Its top stands `under` below the top of the liner system. Gives the group, to be drawn out along z.
+   */
+  apron(depth: number, under: (x: number) => number): THREE.Group;
+  /** How near the cut is seen from, 0 to 1. Close up the years' colors give way to the waste's own. */
+  near(share: number): void;
   /** Where wells stand along the cut, as x, and how far apart, for the gas drawn in it. */
   wells(xs: number[], spacing: number): void;
   dispose(): void;
@@ -888,10 +916,21 @@ vec3 gUp; float gRough;`,
   // The cut is drawn from behind its own axes, where x runs the other way.
   const wellAt = { value: new Float32Array(WELLS).fill(1e6) };
   const spread = { value: 50 };
+  const near = { value: 0 };
   const declare = `
 varying vec4 vLevel; varying float vIn;
 uniform sampler2D uStrata; uniform vec2 uSpan; uniform float uLevel; uniform float uWork; uniform float uLean; uniform float uTime; uniform float uFlow; uniform float uPull;
-uniform float uWells[${WELLS}]; uniform float uSpread; uniform float uFloor;
+uniform float uWells[${WELLS}]; uniform float uSpread; uniform float uFloor; uniform float uNear;
+/** Stones in a clay bank: a cell each, most of them empty. How far inside a stone a point is, and which one it is. */
+vec2 cobble(vec2 p) {
+  vec2 i = floor(p), f = p - i;
+  float k = wasteHash(i + 40.0);
+  vec2 q = f - 0.5 - 0.22 * (vec2(wasteHash(i + 7.0), wasteHash(i + 19.0)) - 0.5);
+  q = mat2(cos(k * 9.0), sin(k * 9.0), -sin(k * 9.0), cos(k * 9.0)) * q * vec2(1.0, 1.35 + k);
+  // Broken stone, not eggs: its edge is knocked about.
+  float wide = 0.05 + (0.34 * fract(k * 7.3) * fract(k * 7.3)) * (0.72 + 0.56 * wasteNoise(p * 3.3 + k * 9.0));
+  return vec2(fract(k * 3.7) < 0.45 ? -1.0 : wide - length(q), fract(k * 5.1));
+}
 float gBand(float v, float at, float half_) { return smoothstep(half_ + 0.35, half_ - 0.35, abs(v - at)); }`;
   const gasCode = o.gas
     ? `
@@ -913,10 +952,10 @@ float gBand(float v, float at, float half_) { return smoothstep(half_ + 0.35, ha
     : "";
   const cut = cutMaterial({
     declare,
-    uniforms: { ...uniforms, uStrata: { value: strata }, uSpan: { value: new THREE.Vector2(shape.low, 1 / (shape.high - shape.low)) }, uWells: wellAt, uSpread: spread, uFloor: { value: floor } },
+    uniforms: { ...uniforms, uStrata: { value: strata }, uSpan: { value: new THREE.Vector2(shape.low, 1 / (shape.high - shape.low)) }, uWells: wellAt, uSpread: spread, uFloor: { value: floor }, uNear: near },
     vertexDeclare: LEVEL_GLSL,
-    // A column of two: its foot stands on the block's floor and its head on the surface.
-    vertex: `transformed.y = position.y > 0.5 ? shownAt() : ${floor.toFixed(3)};\nvLevel = aLevel;\nvIn = aIn;`,
+    // A column of two: its foot stands on the block's floor and its head on the surface, or at 2 where the steps of models/liner.ts begin.
+    vertex: `transformed.y = position.y > 1.5 ? aLevel.x : position.y > 0.5 ? shownAt() : ${floor.toFixed(3)};\nvLevel = aLevel;\nvIn = aIn;`,
     aged: "texture2D(uStrata, vec2(0.75, ((vCutAt.y - vLevel.y) / (1.0 + uLean * max(0.0, vIn)) - uSpan.x) * uSpan.y)).r * 100.0",
     shade: `
 float px = max(fwidth(at.y), 0.001);
@@ -933,12 +972,52 @@ if (under > 0.0) {
   float bed = wasteNoise(vec2(at.x * 0.03, y * 1.5)) * 0.6 + wasteNoise(vec2(at.x * 0.11, y * 4.3)) * 0.4;
   vec3 till = mix(vec3(0.235, 0.165, 0.098), vec3(0.33, 0.25, 0.155), blot) * (0.86 + 0.26 * grit);
   vec3 shale = mix(vec3(0.105, 0.10, 0.098), vec3(0.205, 0.195, 0.18), bed) * (0.9 + 0.2 * grit);
-  cut = mix(till, shale, smoothstep(-0.55, -0.62, y / abs(uFloor)));
+  float rock_ = smoothstep(-0.57, -0.59, y / abs(uFloor));
+  // Close to, till is grit and cobbles in clay, and clay that was rolled in 150 mm lifts shows each of them.
+  float fine_ = 1.0 - smoothstep(0.012, 0.05, px);
+  float grain_ = wasteNoise(at.xy * 23.0) * 0.6 + wasteNoise(at.xy * 61.0) * 0.4;
+  if (fine_ > 0.0) {
+    vec2 big_ = cobble(at.xy * 3.1), small_ = cobble(at.xy * 9.7 + 5.0);
+    float bpx = px * 3.1;
+    vec3 stoneOf = mix(vec3(0.17, 0.165, 0.155), vec3(0.36, 0.33, 0.28), big_.y) * (0.75 + 0.5 * grain_);
+    vec3 pebble_ = mix(vec3(0.14, 0.13, 0.12), vec3(0.40, 0.36, 0.30), small_.y);
+    vec3 close_ = till * (0.62 + 0.76 * grain_);
+    close_ = mix(close_, pebble_, smoothstep(0.0, bpx * 3.0 + 0.02, small_.x));
+    close_ = mix(close_, close_ * 0.62, smoothstep(-0.035, 0.0, big_.x));
+    // Lit from above: a stone standing out of the bank is paler along its top.
+    close_ = mix(close_, stoneOf * (0.78 + 0.5 * wasteNoise(at.xy * 14.0)), smoothstep(0.0, bpx + 0.01, big_.x));
+    till = mix(till, close_, fine_);
+    // Shale parts along its beds, some a finger thick and some a hand, and breaks off across them in short steps.
+    float v_ = y + 0.05 * wasteNoise(vec2(at.x * 0.7, y * 2.0)) + 0.014 * wasteNoise(vec2(at.x * 5.0, y * 6.0));
+    float bed_ = v_ * 9.0 + 2.6 * wasteNoise(vec2(3.0, v_ * 3.1));
+    float plate_ = floor(bed_);
+    float leaf_ = wasteNoise(vec2(at.x * 0.9, v_ * 46.0)) * 0.6 + wasteNoise(vec2(at.x * 3.1, v_ * 110.0)) * 0.4;
+    // Where a bed has come away the one under it stands out in the light and the one over it throws a shadow.
+    float gone_ = smoothstep(0.48, 0.54, wasteNoise(vec2(at.x * (0.5 + wasteHash(vec2(plate_, 2.0))) + plate_ * 13.0, plate_ * 3.0)));
+    float edge_ = fract(bed_);
+    float shade_ = mix(1.0, 0.55 + 0.45 * smoothstep(0.0, 0.5, 1.0 - edge_), gone_) * (1.0 + 0.22 * (1.0 - gone_) * smoothstep(0.75, 1.0, edge_));
+    shale *= mix(1.0, (0.55 + 0.62 * leaf_ + 0.3 * wasteHash(vec2(plate_, 7.0)) + 0.16 * grain_) * shade_, fine_);
+  }
+  cut = mix(till, shale, rock_);
+  // The waste's picture gives its slopes to everything on the cut. Soil has its own.
+  cF = vec4(0.5 + 0.10 * (grain_ - 0.5) * fine_, 0.5 + 0.10 * (wasteNoise(at.yx * 23.0) - 0.5) * fine_, 0.97, cF.a);
   if (vIn <= 0.0) cut = mix(vec3(0.075, 0.055, 0.034), cut, smoothstep(0.25, 0.65, under));
   else {
     // The liner system from the top: drainage gravel, geomembrane, compacted clay. The membrane is 1.5 mm thick and is drawn a pixel wide.
-    float sheet_ = max(0.09, px * 1.3);
-    vec3 clay = vec3(0.245, 0.17, 0.115) * (0.9 + 0.16 * grit);
+    // Close to, the sheet itself is there to be seen (models/liner.ts).
+    float sheet_ = max(0.09, px * 1.3) * (1.0 - uNear);
+    vec3 clay = vec3(0.245, 0.17, 0.115) * (0.9 + 0.16 * grit) * mix(1.0, 0.86 + 0.28 * grain_, fine_);
+    if (fine_ > 0.0) {
+      // Six lifts, each kneaded into the last by the feet of the roller, and the smears a bucket's teeth left down the face.
+      float deep_ = (under - 0.6 + 0.05 * (wasteNoise(vec2(at.x * 1.6, 9.0)) - 0.5) + 0.03 * (wasteNoise(vec2(at.x * 6.1, 3.0)) - 0.5)) / 0.15;
+      float lift_ = floor(deep_);
+      float knead_ = wasteNoise(vec2(at.x * 4.7 + lift_ * 17.0, fract(deep_) * 1.6 + lift_ * 5.0));
+      float teeth_ = wasteNoise(vec2((at.x + 0.12 * under) * 15.0, under * 0.9)) * 0.6 + wasteNoise(vec2((at.x + 0.12 * under) * 47.0, under * 1.7)) * 0.4;
+      float shade_ = (0.8 + 0.26 * wasteHash(vec2(lift_, 3.0))) * (0.74 + 0.5 * knead_) * (0.86 + 0.28 * teeth_) * (0.94 + 0.12 * smoothstep(0.0, 0.5, fract(deep_)));
+      clay *= mix(1.0, shade_, fine_);
+      clay = mix(clay, clay * vec3(1.08, 0.92, 0.78), fine_ * smoothstep(0.62, 0.85, wasteNoise(at.xy * vec2(1.3, 3.1) + 50.0)));
+      cF.xy += fine_ * vec2(0.34 * (teeth_ - 0.5), 0.2 * (knead_ - 0.5));
+    }
     vec3 gravel = mix(vec3(0.30, 0.28, 0.25), vec3(0.56, 0.53, 0.47), smoothstep(0.25, 0.75, wasteNoise(at.xy * 7.0)));
     cut = mix(cut, clay, 1.0 - smoothstep(1.5, 1.5 + px, under));
     cut = mix(cut, vec3(0.008), 1.0 - smoothstep(0.6 + sheet_, 0.6 + sheet_ + px * 0.5, under));
@@ -951,6 +1030,8 @@ if (under > 0.0) {
 } else {
   // Buried lifts have settled unevenly, so no seam is straight.
   float sag = 1.3 * (wasteNoise(vec2(at.x * 0.043, at.y * 0.05)) - 0.5) + 0.7 * (wasteNoise(vec2(at.x * 0.15, at.y * 0.21)) - 0.5) + 0.22 * (wasteNoise(at.xy * vec2(0.6, 0.9)) - 0.5);
+  // What lies on the liner has nothing under it to sink into.
+  sag *= smoothstep(0.0, 5.0, -under);
   float v = ((at.y - vLevel.y + sag) / k_ - uSpan.x) * uSpan.y;
   vec4 lay = texture2D(uStrata, vec2(0.25, v));
   float heat = texture2D(uStrata, vec2(0.75, v)).g;
@@ -960,7 +1041,7 @@ if (under > 0.0) {
   float far_ = dot(texture2D(cMap, cUv * vec2(0.17, 0.24) + 0.11).rgb, vec3(0.33));
   float tone = clamp(dot(cut, vec3(0.33)) / 0.085, 0.35, 2.4) * (0.5 + 0.55 * load_ + 0.45 * clamp(far_ / 0.09, 0.3, 2.4));
   // The year's color lies on the waste as a wash: its shreds, sheets and shadows stay.
-  cut = mix(tint * (0.10 + 0.76 * tone), cut * (0.7 + 0.8 * load_) * 2.0, 0.36);
+  cut = mix(tint * (0.10 + 0.76 * tone), cut * (0.7 + 0.8 * load_) * mix(2.0, 1.45, uNear), mix(0.36, 0.86, uNear));
   float seam = smoothstep(0.75, 0.35, lay.a) * (0.35 + 0.65 * smoothstep(0.3, 0.55, wasteNoise(at.xy * vec2(0.11, 0.7) + 31.0)));
   cut = mix(cut, dirt * (0.5 + 0.5 * dot(tint, vec3(0.5))), seam);
   float below_ = shown - at.y;
@@ -973,8 +1054,8 @@ if (under > 0.0) {
   ${gasCode}
 }`,
   });
-  /** `spots` runs along the side as the block's own x and z, and `u` is where each is drawn in the side's plane. */
-  const side = (spots: { x: number; z: number; u: number }[], place: (m: THREE.Mesh) => void) => {
+  /** `spots` runs along the side as the block's own x and z, and `u` is where each is drawn in the side's plane. With a `head` it stops there and not at the surface. */
+  const side = (spots: { x: number; z: number; u: number }[], place: (m: THREE.Mesh) => void, to = group, head?: (x: number) => number) => {
     const n = spots.length - 1;
     const p = new Float32Array((n + 1) * 6);
     const l = new Float32Array((n + 1) * 8);
@@ -985,8 +1066,8 @@ if (under > 0.0) {
       const [f, deck, bump, base, inward] = levels(shape, x, z);
       for (const h of [0, 1]) {
         const v = k * 2 + h;
-        p.set([u, h, 0], v * 3);
-        l.set([f, deck, bump, base], v * 4);
+        p.set([u, head && h ? 2 : h, 0], v * 3);
+        l.set([head ? head(x) : f, deck, bump, base], v * 4);
         d[v] = inward;
       }
       if (k < n) ix.push(k * 2, k * 2 + 2, k * 2 + 1, k * 2 + 1, k * 2 + 2, k * 2 + 3);
@@ -1003,7 +1084,7 @@ if (under > 0.0) {
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     place(mesh);
-    group.add(mesh);
+    to.add(mesh);
   };
   const [xr, zr] = [[...xs].reverse(), [...zs].reverse()];
   side(xs.map((x) => ({ x, z: z1, u: x })), (w) => w.position.set(0, 0, z1));
@@ -1026,6 +1107,21 @@ if (under > 0.0) {
       const metres = Math.min(40, Math.max(2, perDay / (2 * FACE.z * FACE.high)));
       uniforms.uPace.value = metres;
       uniforms.uLane.value = Math.ceil((2 * (shape.half - shape.run)) / metres);
+    },
+    apron(depth, under) {
+      const steps = new THREE.Group();
+      const head = (x: number) => shape.base(x, 0) - under(x);
+      const edge = -0.01;
+      const along = [...xr.filter((x) => x < edge), edge].sort((a, b) => b - a);
+      const out = Array.from({ length: 7 }, (_, i) => (-depth * i) / 6);
+      side(along.map((x) => ({ x, z: 0, u: -x })), (w) => (w.position.set(0, 0, -depth), (w.rotation.y = Math.PI)), steps, head);
+      side(out.map((z) => ({ x: edge, z: 0, u: -z })), (w) => (w.position.set(edge, 0, 0), (w.rotation.y = Math.PI / 2)), steps, head);
+      side([...out].reverse().map((z) => ({ x: x0, z: 0, u: z })), (w) => (w.position.set(x0, 0, 0), (w.rotation.y = -Math.PI / 2)), steps, head);
+      group.add(steps);
+      return steps;
+    },
+    near(share) {
+      near.value = share;
     },
     wells(xs, spacing) {
       wellAt.value.fill(1e6);

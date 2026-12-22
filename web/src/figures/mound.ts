@@ -5,21 +5,23 @@
  * the deck stands where that volume of waste would put it.
  */
 import * as THREE from "three";
-import { physics, type Physics } from "../client/physics";
-import { makeCompactor } from "../models/compactor";
+import { physics, type Burning, type Physics } from "../client/physics";
+import type { Compactor } from "../models/compactor";
 import { rows, settle } from "../models/crawl";
-import { FLARE, makeBlowerSkid, makeFlare, makeWellhead, pipe, plantMats, SKID, type Flare } from "../models/gasplant";
-import { fuse, movers } from "../models/fuse";
+import { FLARE, makeBlowerSkid, makeFlare, makeWellhead, pipe, plantMats, SKID, type BlowerSkid, type Flare } from "../models/gasplant";
+import { fuse, fusing, movers } from "../models/fuse";
 import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
 import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, YARD, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
 import { GOLDEN, type Weather } from "../models/light";
+import { makeEdge, STEP, type Edge, type Lift } from "../models/liner";
+import { slowly } from "../models/slowly";
 import { makeForest, prepareTrees, type Forest, type Placement } from "../models/trees";
 import { type Kind, kinds, pick } from "../models/woods";
-import { makeRig } from "../models/truck";
+import { rigging } from "../models/truck";
 import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
 import { makeYard, PULL, tankerWay } from "../models/yard";
-import { clamp, mix, reduced } from "./lib";
-import { stage, type Options, type Stage } from "./stage";
+import { clamp, mix, quiet, reduced } from "./lib";
+import { stage, type Options, type Stage, type View } from "./stage";
 
 export interface Packing {
   density: number;
@@ -60,6 +62,14 @@ export const heightOf = (share: number, shape = (model ??= shapeOf({ area: 400_0
 
 /** Sets the color of a year's layer, as displayed, and gives how hard it is working, 0 to 1, where that is drawn. */
 export type Paint = (n: number, into: THREE.Color) => number | void;
+/** What the camera can stand beside. */
+export type Stop = "flare" | "blower";
+/** A year at the bottom as it lies over the drain: metres thick when it was full, and now. */
+export interface Sunk {
+  year: number;
+  was: number;
+  now: number;
+}
 export interface Mound {
   st: Stage;
   /** Builds the landfill of a site: square metres, cubic metres, and how many gas wells it filed. */
@@ -68,12 +78,24 @@ export interface Mound {
   show(f: Fill, plan: Packing, t: number, paint: Paint): number;
   /** Tonnes of methane made this year, the share the wells catch, and the most it ever makes. */
   gas(made: number, share: number, most: number): void;
-  /** Where labels go, in the scene: on the deck, on the finished design, at the first loads, and at the flare. */
-  spots: Record<"deck" | "design" | "first" | "flare", THREE.Vector3>;
+  /** Goes down to the gas plant, where the flare and the blower stand open, or with no stop back up. Gives where to look from. */
+  plant(stop: Stop | undefined, wide: boolean, aspect: number): Partial<View>;
+  /** Goes down to the foot of the cut, where the liner is drawn out in steps under the first years' waste, or back up. Gives where to look from. */
+  edge(on: boolean, wide: boolean, aspect: number): Partial<View>;
+  /** Settles once there is something there to go down to. */
+  dug(): Promise<void>;
+  /** The first year to lie there. Nothing until that year is full. */
+  readonly sunk: Sunk | undefined;
+  /** The flare as it burns now, once the combustion model has it. */
+  readonly burning: Burning | undefined;
+  /** Where labels go, in the scene: on the deck, on the finished design, at the first loads, over the flare, at its flame and at the blower; and at the foot of the cut, on the first year, the liner and the drain. */
+  spots: Record<"deck" | "design" | "first" | "flare" | "flame" | "blower" | "year" | "liner" | "drain", THREE.Vector3>;
   /** Metres of waste under the deck's label. */
   readonly deep: number;
 }
 
+/** The blower's motor at full load on 60 Hz, and how many times slower the page turns it so that it can be seen turning. */
+export const [RPM, SLOWED] = [3550, 100];
 /** Scene units across the block. The cameras, and those of the share cards, are set for this. */
 const ACROSS = 90;
 /** Where the gas plant stands, in the block's metres: the flare, then the blower skid in line with its inlet, and the header coming in to that from the side. */
@@ -93,20 +115,39 @@ interface Rolling {
 }
 /** Fused rigs, one of each kind and color, then copies of them. */
 const rigs = new Map<string, Rolling>();
-function rig(kind: "walking-floor" | "tanker", colour: string): Rolling {
+function* rig(kind: "walking-floor" | "tanker", colour: string): Generator<void, Rolling> {
   const id = kind + colour;
   let r = rigs.get(id);
   if (!r) {
-    const made = makeRig(kind, colour, "light");
+    const made = yield* rigging(kind, colour, "light");
     made.set({ tarp: 1 });
     const moving = movers(made.group, () => made.set({ hitch: 0.3 }), 3);
     made.set({ hitch: 0 });
-    r = { group: fuse(made.group, moving, 0.07), trailer: made.trailer! };
+    r = { group: yield* fusing(made.group, moving, 0.07), trailer: made.trailer! };
     r.trailer.name = "trailer";
     rigs.set(id, r);
   }
   const group = r.group.clone(true);
   return { group, trailer: group.getObjectByName("trailer")! };
+}
+
+/** What works at the landfill: the tanker and the yard it loads in, and where waste still comes in, the rigs that bring it. */
+export interface Crew {
+  tanker: Rolling;
+  works: ReturnType<typeof makeYard>;
+  haulage?: { tipping: Rolling; hauler: Rolling; second: Rolling };
+}
+/** Builds them in steps, before the stage is there. */
+export function* muster(gas = false): Generator<void, Crew> {
+  const tanker = yield* rig("tanker", "#d8d4c8");
+  /* The leachate tank and the rack the tanker loads at, merged but for the arm. */
+  const works = makeYard({ light: true, fence: gas });
+  yield;
+  // Nothing here works in the dirt, and rain washes a tank's wall.
+  yield* fusing(works.works, movers(works.works, () => works.set({ arm: 0.7 }), 0.1), 0.05, { dust: 0.02 });
+  works.set({ arm: 0 });
+  if (gas) return { tanker, works };
+  return { tanker, works, haulage: { tipping: yield* rig("walking-floor", "#7a2f2a"), hauler: yield* rig("walking-floor", "#1f5a4c"), second: yield* rig("walking-floor", "#274a72") } };
 }
 
 /** From the kingpin to the middle of the trailer's axles, metres. */
@@ -213,7 +254,7 @@ const turn = (to: number, from: number) => Math.atan2(Math.sin(to - from), Math.
 
 /* ---------- The scene ---------- */
 
-export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "view" | "tick" | "tired">): Mound | undefined {
+export function mound(root: HTMLElement, { tanker: tank, works, haulage }: Crew, o: { gas?: boolean; /** Works the open face, if there is one. */ machine?: Compactor } & Pick<Options, "view" | "tick" | "tired">): Mound | undefined {
   const st = stage(root, { fov: 27, sway: 6, shadows: true, weather: o.gas ? DUSK : DAY, view: o.view, tick: (dt, clock) => tick(dt, clock), tired: o.tired });
   if (!st) return undefined;
   const { scene, renderer } = st;
@@ -223,7 +264,7 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
   st.light!.sun.shadow.normalBias = 0.09;
   // Nothing here moves a shadow by a pixel in one frame, so the stage draws them every sixth.
   renderer.shadowMap.autoUpdate = false;
-  prepareWaste(renderer);
+  void prepareWaste(renderer).finally(st.wait());
 
   /** Everything below is in metres, with the axes of models/landfill-ground.ts. */
   const ground = new THREE.Group();
@@ -234,7 +275,7 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
   let working = false;
   let deep = 0;
   const height = (x: number, z: number) => shape.surface(x, z, level, working);
-  const spots = { deck: new THREE.Vector3(), design: new THREE.Vector3(), first: new THREE.Vector3(), flare: new THREE.Vector3() };
+  const spots = { deck: new THREE.Vector3(), design: new THREE.Vector3(), first: new THREE.Vector3(), flare: new THREE.Vector3(), flame: new THREE.Vector3(), blower: new THREE.Vector3(), year: new THREE.Vector3(), liner: new THREE.Vector3(), drain: new THREE.Vector3() };
   const put = (v: THREE.Vector3, x: number, y: number, z: number) => v.set(x, y, z).applyMatrix4(ground.matrix);
   const clear = (list: THREE.Object3D[]) => {
     for (const x of list.splice(0)) {
@@ -257,26 +298,13 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
   const crew = new THREE.Group();
   const fresh = wasteMaterial();
   let face: { group: THREE.Group; litter: Litter; follow(level: number): void } | undefined;
-  const machine = o.gas
-    ? undefined
-    : (() => {
-        const c = makeCompactor();
-        const moving = movers(c.group, () => c.set({ steer: 0.2, rock: 0.05, blade: 0.2, wheels: [1, 1, 1, 1] }), 0.7);
-        c.set({ steer: 0, rock: 0, blade: 0, wheels: [0, 0, 0, 0] });
-        fuse(c.group, moving, 0.09);
-        return c;
-      })();
+  const { machine } = o;
   if (machine) crew.add(machine.group);
-  const tipping = o.gas ? undefined : rig("walking-floor", "#7a2f2a");
+  const tipping = haulage?.tipping;
   if (tipping) crew.add(tipping.group);
-  const hauler = o.gas ? undefined : new Driver(rig("walking-floor", "#1f5a4c"), 0.62, 6.4);
-  const second = o.gas ? undefined : new Driver(rig("walking-floor", "#274a72"), 0.12, 6.4);
-  const tanker = new Driver(rig("tanker", "#d8d4c8"), 0.3, 7.5, PULL);
-  /* The leachate tank and the rack the tanker loads at, merged but for the arm. */
-  const works = makeYard({ light: true, fence: !!o.gas });
-  // Nothing here works in the dirt, and rain washes a tank's wall.
-  fuse(works.works, movers(works.works, () => works.set({ arm: 0.7 }), 0.1), 0.05, { dust: 0.02 });
-  works.set({ arm: 0 });
+  const hauler = haulage && new Driver(haulage.hauler, 0.62, 6.4);
+  const second = haulage && new Driver(haulage.second, 0.12, 6.4);
+  const tanker = new Driver(tank, 0.3, 7.5, PULL);
   let arm = 0;
 
   const layFace = () => {
@@ -368,7 +396,7 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
       }
     forest?.dispose();
     forest = undefined;
-    const like = { seed: 3, variants: 1, lod: "far", smooth: true, small: true } as const;
+    const like = { seed: 3, variants: 1, lod: "far", smooth: true, small: true, wind: { speed: 5, toward: [0.8, -0.6] } } as const;
     await prepareTrees(list.map((t) => t.species), like);
     if (mine !== planting) return;
     forest = makeForest(list.slice(0, 150), like);
@@ -376,11 +404,62 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
     st.poke();
   };
 
+  /* The foot of the cut, seen from beside it. */
+  let edge: { made: Edge; under: THREE.Group } | undefined;
+  /** Drawn out of the cut as the camera arrives, 0 to 1, and where that is going. */
+  let [drawn, drawing] = [0, 0];
+  let digging = 0;
+  const waiting: (() => void)[] = [];
+  let lifts: Lift[] = [];
+  let sunk: Sunk | undefined;
+  /** Every year at a moment: the level its waste comes up to, and how much of it is cover. */
+  const lie = (f: Fill, plan: Packing, t: number): Lift[] => {
+    let sum = 0;
+    return layers(f, plan, t).map((m3, n) => {
+      const full = clamp(t - n, 0, 1);
+      const p = n < f.known ? MIDDLE : plan;
+      return { level: shape.levelAt((sum += m3) / f.permit_m3), soil: m3 > 0 ? clamp01(((f.tons[n]! * full) / p.density) * (p.soil / 100) / m3) : 0, full };
+    });
+  };
+  /** Builds it between frames, before anyone asks for it. */
+  const dig = async (all: Lift[]) => {
+    const mine = ++digging;
+    await quiet();
+    const made = await slowly(makeEdge(shape, all));
+    if (mine !== digging) return made.dispose();
+    const under = block.apron(STEP.clay, made.under);
+    under.visible = made.group.visible = false;
+    add(made.group);
+    edge = { made, under };
+    const aside = made.x + (st.size[0] >= 700 ? -1.6 : 1.9);
+    put(spots.liner, aside, shape.base(aside, 0) - 0.58, -STEP.seam);
+    put(spots.drain, made.x, shape.base(made.x, 0) - 0.2, -1.25);
+    made.lay(lifts);
+    await renderer.compileAsync(made.group, st.camera, scene).catch(() => {});
+    draw();
+    for (const go of waiting.splice(0)) go();
+  };
+  const draw = () => {
+    if (!edge) return;
+    edge.under.scale.z = Math.max(0.001, drawn);
+    edge.under.visible = drawn > 0;
+    edge.made.out(drawn);
+    block.near(drawn);
+  };
+
   /* The gas field. */
   const heads: { mesh: THREE.InstancedMesh; local: THREE.Matrix4 }[] = [];
   let wells: { x: number; z: number; on: boolean }[] = [];
   let flares: Flare[] = [];
-  let burners: { hold(gas: number, kelvin: number): { kelvin: number; opening: number; flame: number }; free(): void } | undefined;
+  /** What stands on the pad seen from a few hundred metres, and what stands there opened up when the camera is beside it. */
+  let far: THREE.Object3D[] = [];
+  let near: { flare: Flare; blower: BlowerSkid } | undefined;
+  const made: Partial<NonNullable<typeof near>> = {};
+  let beside = false;
+  let burners: ReturnType<Physics["burner"]> | undefined;
+  let burning: Burning | undefined;
+  /** Cubic metres a second the flare is burning, on its way to what the wells send it. */
+  let flow = 0;
   let engine: Physics | undefined;
   let last: [made: number, share: number, most: number] = [0, 0, 1];
   // Three keeps the uniforms a material first compiled with, so one that outlives a site has its own copy of the level.
@@ -532,19 +611,68 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     const at = (x: number, h: number, z: number) => new THREE.Vector3(x, h, z);
     pipe(plumbing, plantMats.hdpe(), [at(LEAD_AT.x - 5.2, MAIN * 1.3, LEAD_AT.z), at(LEAD_AT.x, MAIN * 1.3, LEAD_AT.z), at(LEAD_AT.x, suction!.y, LEAD_AT.z), at(LEAD_AT.x, suction!.y, suction!.z)], SKID.main, { weld: false });
     pipe(plumbing, plantMats.gasPipe(), [pressure!, at(FLARE_AT.x, pressure!.y, FLARE_AT.z - FLARE.gas.inlet)], FLARE.gas.radius);
-    plumbing.add(skid.group);
     fuse(plumbing, new Set(), 0.05);
     plumbing.position.y = y;
     add(plumbing);
+    const blower = new THREE.Group();
+    blower.add(skid.group);
+    fuse(blower, new Set(), 0.05);
+    blower.position.y = y;
+    add(blower);
     const flare = makeFlare({ light: true });
     flare.group.position.set(FLARE_AT.x, y, FLARE_AT.z);
     flare.group.rotation.y = Math.PI / 2;
     // No flame until the combustion model says what it is.
-    flare.set({ dampers: 0, valve: 0, burn: { height: 0, kelvin: 300, flow: 0 } });
+    flare.set({ dampers: 0, valve: 0, burn: { height: 0, kelvin: 300, flow: 0, speed: 0 } });
     flares.push(flare);
     add(flare.group);
+    far = [blower, flare.group];
+    put(spots.flame, FLARE_AT.x, y + FLARE.pad + FLARE.tips + 3.4, FLARE_AT.z);
+    // On the coupling between the blower and its motor, so that the label covers neither.
+    put(spots.blower, SKID_AT.x + SKID.shaft.z, y + SKID.shaft.y + 0.2, SKID_AT.z - 0.5);
+    if (near) open();
+    else void ahead();
+  };
+  /** Makes the open machines before anyone asks for them, one at a time between frames, and has the graphics card ready for them. */
+  const ahead = async () => {
+    for (const make of [() => (made.flare ??= makeFlare()), () => (made.blower ??= makeBlowerSkid())]) {
+      await quiet();
+      make();
+    }
+    open();
+    for (const x of [made.flare!, made.blower!]) await renderer.compileAsync(x.group, st.camera, scene).catch(() => {});
+  };
+  /** The same two machines with every part, opened as for a visitor: a side off the flare, and the blower and its motor cut through. */
+  const open = () => {
+    if (!near) {
+      near = { flare: (made.flare ??= makeFlare()), blower: (made.blower ??= makeBlowerSkid()) };
+      near.flare.open(true);
+      near.blower.open(true);
+    }
+    const { flare, blower } = near;
+    if (flares.includes(flare)) return;
+    const y = shape.final(FLARE_AT.x, FLARE_AT.z);
+    flare.group.position.set(FLARE_AT.x, y, FLARE_AT.z);
+    blower.group.position.set(SKID_AT.x, y, SKID_AT.z);
+    for (const { group } of [flare, blower]) {
+      group.rotation.y = Math.PI / 2;
+      group.visible = beside;
+      add(group);
+    }
+    for (const x of far) x.visible = !beside;
+    flares.push(flare);
+    fire();
+  };
+  /** Sets the flare to what it burns now. */
+  const fire = () => {
+    if (!burners) return;
+    const b = (burning = burners.hold(Math.max(0.01, flow), 1144));
+    const lit = flow > 0.01;
+    for (const x of flares) x.set({ dampers: b.opening, valve: lit ? 1 : 0, burn: { height: lit ? b.flame : 0, kelvin: b.kelvin, flow: clamp01(flow / BUILT), speed: b.speed } });
   };
 
+  /** Whether this site's edge is built or being built. */
+  let dug = false;
   const c = new THREE.Color();
   /** Lines the trucks drive, for the deck as it stands. */
   let routed = Number.NaN;
@@ -595,6 +723,10 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     },
     site(area, volume, where, count) {
       clear(built);
+      edge?.made.dispose();
+      edge = undefined;
+      digging++;
+      dug = false;
       face?.litter.dispose();
       face = undefined;
       block?.dispose();
@@ -678,6 +810,29 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       for (; texel < TEXELS; texel++) if (texel) pic.copyWithin(texel * 8, (texel - 1) * 8, texel * 8);
       block.strata.needsUpdate = true;
 
+      if (!o.gas) {
+        lifts = lie(f, plan, t).filter((l) => l.full > 0);
+        if (!dug) {
+          dug = true;
+          void dig(lie(f, plan, f.tons.length));
+        }
+        if (edge && drawing) edge.made.lay(lifts);
+        const x = edge?.made.x ?? 0;
+        sunk = undefined;
+        if (edge) {
+          /** Year `n`'s waste over the drain, from its bottom to its top. */
+          const thick = (all: Lift[], n: number) => edge!.made.top(all[n]!.level, x) - (n ? edge!.made.top(all[n - 1]!.level, x) : shape.base(x, 0));
+          // The first year to lie over the drain. In some landfills the first loads of all go in farther from this side.
+          for (let n = 0; n + 1 <= t && !sunk; n++) {
+            const was = thick(lie(f, plan, n + 1), n);
+            if (was < 0.04) continue;
+            sunk = { year: f.start + n, was, now: thick(lifts, n) };
+            const low = n ? edge.made.top(lifts[n - 1]!.level, x) : shape.base(x, 0);
+            put(spots.year, x - 0.5, low + shape.base(x - 0.5, 0) - shape.base(x, 0) + Math.min(sunk.now * 0.55, 1.1), -0.3);
+          }
+        }
+      }
+
       const run = shape.run;
       const [x0, z1] = [OUTSIDE - shape.across, shape.deep];
       // The label stands where the deck is clear of the panels, or if there is no waste there yet, over the most there is.
@@ -714,16 +869,67 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       pulse.uPull.value = pull <= 0 ? 0 : 0.25 + 0.95 * pull;
       block.uniforms.uPull.value = pulse.uPull.value;
       put(spots.flare, FLARE_AT.x, shape.final(FLARE_AT.x, FLARE_AT.z) + FLARE.height + 1.2, FLARE_AT.z);
-      if (!burners) return;
-      const flow = blown(caught);
-      const b = burners.hold(Math.max(0.01, Math.min(BUILT, flow)), 1144);
-      for (const x of flares) x.set({ dampers: b.opening, valve: 1, burn: { height: flow > 0.01 ? b.flame : 0, kelvin: b.kelvin, flow: clamp01(flow / BUILT) } });
+      // Nobody turns a flare up in an instant. Where nothing moves it is simply there.
+      if (reduced) {
+        flow = sent();
+        fire();
+      }
+    },
+    get burning() {
+      return burning;
+    },
+    get sunk() {
+      return sunk;
+    },
+    dug: () => (edge ? Promise.resolve() : new Promise((go) => waiting.push(go))),
+    edge(on, wide, aspect) {
+      drawing = on ? 1 : 0;
+      if (reduced) drawn = drawing;
+      const s = ground.scale.x;
+      if (!edge) return {};
+      if (on) edge.made.lay(lifts);
+      draw();
+      const at = new THREE.Vector3();
+      const { x } = edge.made;
+      const y = shape.base(x, 0);
+      put(at, x, y + 1, -0.8);
+      if (on) st.light!.shadowAt(at.x, at.y, at.z, 9 * s);
+      else st.light!.shadowAt(CUT - 36, 2, 0, 62);
+      st.light!.sun.shadow.normalBias = on ? 0.02 * s : 0.09;
+      renderer.shadowMap.needsUpdate = true;
+      put(at, x + (wide ? 0.1 : 0), y + (wide ? -0.75 : 0.5), -0.9);
+      return { az: 66, el: 15, back: (wide ? 13 : 11 / clamp(aspect, 0.72, 1.3)) * s, target: at.toArray() };
+    },
+    plant(stop, wide, aspect) {
+      const on = (beside = !!stop);
+      open();
+      for (const x of far) x.visible = !on;
+      for (const x of near ? [near.flare, near.blower] : []) x.group.visible = on;
+      const s = ground.scale.x;
+      const y = shape.final(FLARE_AT.x, FLARE_AT.z);
+      const at = new THREE.Vector3();
+      put(at, FLARE_AT.x, y + 2.6, stop === "blower" ? SKID_AT.z : (FLARE_AT.z + SKID_AT.z) / 2);
+      if (on) st.light!.shadowAt(at.x, at.y, at.z, (stop === "blower" ? 8 : 17) * s);
+      else st.light!.shadowAt(CUT - 36, 2, 0, 62);
+      st.light!.sun.shadow.normalBias = on ? 0.02 * s : 0.09;
+      renderer.shadowMap.needsUpdate = true;
+      // On a wide screen the cards leave the upper middle free, so what is looked at stands above the middle of the picture.
+      if (stop === "blower") {
+        put(at, SKID_AT.x + SKID.shaft.z, y + (wide ? 0.55 : 1.1), SKID_AT.z);
+        return { az: 10, el: 13, back: (wide ? 10.5 : 7.4 / clamp(aspect, 0.72, 1.3)) * s, target: at.toArray() };
+      }
+      put(at, FLARE_AT.x, y + (wide ? 2.3 : 3.6), FLARE_AT.z);
+      return { az: -24, el: 9, back: (wide ? 25 : 19) * s, target: at.toArray() };
     },
   };
+  const sent = () => Math.min(BUILT, blown(last[0] * last[1]) * (wells.some((w) => w.on) ? 1 : 0));
   /** Cubic metres a second of landfill gas, half of it methane, for tonnes of methane a year. */
   const blown = (tonnes: number) => (tonnes * 1000) / 0.678 / 0.5 / 31_557_600;
   /** What one flare of this size is built to take: 2,500 cubic feet a minute. */
   const BUILT = 1.18;
+  /** The blower is bolted to a two-pole motor, which turns at 3,550 rpm however much gas the inlet valve lets by. It is shown slowed. */
+  const [SHAFT, SLOW] = [(RPM * 2 * Math.PI) / 60, 1 / SLOWED];
+  let shaft = 0;
   if (o.gas)
     void physics().then((p) => {
       if (!p) return;
@@ -733,7 +939,8 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     });
   const light = () => {
     burners = engine!.burner({ inside: 2.63, height: 10.33, dampers: 3.2, burners: 10, burnerDiameter: 0.25, methane: 0.5, co2: 0.5 });
-    api.gas(...last);
+    flow = sent();
+    fire();
     st.poke();
   };
 
@@ -750,7 +957,22 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     const speed = blown(last[0] * last[1]) / (Math.PI * MAIN * MAIN * 0.9);
     pulse.uFlow.value = (pulse.uFlow.value + (go * clamp(speed, 0, 14)) / LAMBDA) % 1;
     block.uniforms.uFlow.value += go * 0.16 * clamp01(last[0] / Math.max(1, last[2]));
+    if (burners && Math.abs(sent() - flow) > 0.002) {
+      flow += (sent() - flow) * (1 - Math.exp(-go / 1.2));
+      fire();
+    }
     for (const f of flares) f.tick(clock);
+    if (beside && flow > 0.01) near?.blower.set({ shaft: (shaft = (shaft + go * SHAFT * SLOW) % (2 * Math.PI)) });
+    forest?.step(go);
+    if (edge && (drawn || drawing)) {
+      if (drawn !== drawing) {
+        // Out like a drawer once the camera is on its way, and back in behind it.
+        drawn = clamp01(drawn + Math.sign(drawing - drawn) * go * 0.9);
+        draw();
+        renderer.shadowMap.needsUpdate = true;
+      }
+      edge.made.tick(go);
+    }
     tanker.drive(go, (x, z) => shape.final(x, z), inside);
     const at = tanker.stood;
     const reach = reduced ? 1 : at >= 0 ? smoothstep(1.5, 9, at) * (1 - smoothstep(LOADING - 9, LOADING - 1.5, at)) : 0;

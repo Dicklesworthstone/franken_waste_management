@@ -16,6 +16,7 @@
  */
 import * as THREE from "three";
 import { Noise3, clamp01, rng, smoothstep, v3 } from "./kit";
+import { atOnce } from "./slowly";
 
 const TAU = Math.PI * 2;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -122,8 +123,9 @@ function primary(i: number, t: number, lead: number, under: boolean): Rgb {
 }
 
 let sheet: THREE.DataTexture | undefined;
-/** Every kind of feather, upper side in the top half and under side in the bottom. */
-function feathers(): THREE.DataTexture {
+const feathers = () => sheet ?? atOnce(feathering());
+/** Every kind of feather, upper side in the top half and under side in the bottom, painted in short steps. */
+export function* feathering(): Generator<void, THREE.DataTexture> {
   if (sheet) return sheet;
   const [W, H] = [1024, 1024];
   const w = W / COLUMNS;
@@ -132,6 +134,7 @@ function feathers(): THREE.DataTexture {
   for (let col = 0; col < COLUMNS; col++)
     for (let half = 0; half < 2; half++)
       for (let y = 0; y < H / 2; y++) {
+        if (y % 64 === 0) yield;
         const t = y / (H / 2 - 1);
         const under = half === 0;
         for (let x = 0; x < w; x++) {
