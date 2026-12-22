@@ -1,0 +1,165 @@
+import { expect, test } from "bun:test";
+import * as THREE from "three";
+import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, type Shape } from "./landfill-ground";
+
+/** Footprints and design volumes of the kinds EPA's filings hold: the one the page opens on, then shallow, deep, small and very large. */
+const SITES = {
+  opening: { area: 400_639, volume: 11_988_179 },
+  shallow: { area: 250_000, volume: 1_350_000 },
+  deep: { area: 400_000, volume: 62_000_000 },
+  small: { area: 48_400, volume: 968_000 },
+  large: { area: 3_010_000, volume: 126_420_000 },
+};
+const shapes = Object.entries(SITES).map(([name, site]) => ({ name, site, shape: shapeOf(site) }));
+
+/** Volume between the liner and a surface over the whole footprint, on a grid of this test's own. */
+function under(s: Shape, top: (x: number, z: number) => number, step: number) {
+  let sum = 0;
+  for (let x = -2 * s.half + step * 0.31; x < 0; x += step) for (let z = -s.half + step * 0.77; z < s.half; z += step) if (s.inward(x, z) > 0) sum += Math.max(0, top(x, z) - s.base(x, z));
+  return sum * step * step;
+}
+
+for (const { name, site, shape } of shapes) {
+  test(`${name}: the design holds the permitted volume`, () => {
+    const step = shape.half / 151;
+    expect(under(shape, shape.final, step) / site.volume).toBeGreaterThan(0.99);
+    expect(under(shape, shape.final, step) / site.volume).toBeLessThan(1.01);
+  });
+
+  test(`${name}: the waste under the drawn surface is the share asked for`, () => {
+    // The working face is 60 m across, so it needs a finer grid than a large site does.
+    const step = Math.min(shape.half / 151, 4);
+    for (const share of [0.03, 0.2, 0.5, 0.8, 0.97])
+      for (const working of [false, true]) {
+        const level = shape.levelAt(share, working);
+        const got = under(shape, (x, z) => shape.surface(x, z, level, working), step) / site.volume;
+        expect(Math.abs(got - share)).toBeLessThan(0.006);
+      }
+  });
+
+  test(`${name}: the deck only rises, from bare liner to the finished design`, () => {
+    let last = -Infinity;
+    for (let k = 0; k <= 50; k++) {
+      const level = shape.levelAt(k / 50);
+      expect(level).toBeGreaterThan(last);
+      last = level;
+    }
+    for (let x = OUTSIDE - shape.across + 1; x < OUTSIDE; x += 7)
+      for (let z = 0; z < shape.deep; z += 11) {
+        expect(shape.surface(x, z, shape.low)).toBeCloseTo(shape.base(x, z), 1);
+        expect(shape.surface(x, z, shape.high)).toBeCloseTo(shape.final(x, z), 1);
+      }
+  });
+}
+
+test("a footprint is kept as filed unless no safe slope could hold the design on it", () => {
+  const { opening, shallow, small, large } = SITES;
+  for (const site of [opening, shallow, small, large]) expect(shapeOf(site).area).toBe(site.area);
+  // 200 m of waste on 6 hectares: its footprint has cells still to come.
+  const tight = shapeOf({ area: 60_000, volume: 12_000_000 });
+  expect(tight.area).toBeGreaterThan(60_000);
+  expect(tight.slope).toBeGreaterThan(1.95);
+  expect(under(tight, tight.final, tight.half / 151) / 12_000_000).toBeCloseTo(1, 2);
+});
+
+test("the sides run 3 to 1 between benches, and the crown sheds water", () => {
+  const s = shapes[0]!.shape;
+  expect(s.slope).toBeCloseTo(3, 1);
+  // Well away from the haul road, which climbs from the front to the back.
+  const z = 0;
+  const grade = (d: number) => s.final(-d - 0.5, z) - s.final(-d + 0.5, z);
+  expect(1 / grade(12)).toBeCloseTo(3, 1);
+  // Nine metres up there is a level bench five metres wide, and then the slope goes on.
+  expect(s.final(-27.5, z)).toBeCloseTo(s.final(-31.5, z), 3);
+  expect(s.final(-28, z)).toBeCloseTo(9, 0);
+  expect(1 / grade(40)).toBeCloseTo(3, 1);
+  expect(grade(s.run + 20)).toBeCloseTo(0.045, 3);
+  // No waste lies past the toe, and the ditch does.
+  expect(s.inward(1, z)).toBeLessThan(0);
+  expect(s.final(6.5, z)).toBeLessThan(-0.8);
+});
+
+test("the haul road reaches the deck at a grade a loaded truck can climb", () => {
+  for (const { shape: s } of shapes) {
+    for (let k = 1; k < s.climb.length; k++) {
+      const [a, b] = [s.climb[k - 1]!, s.climb[k]!];
+      expect(b[1]).toBeGreaterThanOrEqual(a[1]);
+      expect((b[1] - a[1]) / Math.hypot(b[0] - a[0], b[2] - a[2])).toBeLessThan(0.1);
+      // The finished ground is cut to it.
+      if (a[1] > 4) expect(s.final(a[0], a[2])).toBeCloseTo(a[1], 0);
+    }
+    expect(s.climb[0]![1]).toBeLessThan(2);
+    expect(s.climb.at(-1)![1]).toBeCloseTo(s.crest, 0);
+    expect(s.gateAt(s.high)).toEqual([s.climb.at(-1)![0], s.climb.at(-1)![2]]);
+  }
+});
+
+test("the working face stands on the deck, inside the block, as high as a day's lift or two", () => {
+  for (const { shape: s } of shapes) {
+    expect(s.bump(s.face.x, s.face.z)).toBeCloseTo(FACE.high, 6);
+    expect(s.face.x - FACE.x).toBeGreaterThan(OUTSIDE - s.across);
+    expect(s.bump(s.face.x + FACE.x + FACE.high * FACE.run + 0.1, s.face.z)).toBe(0);
+  }
+});
+
+/** What the vertex shader does with a point's attributes, as its code says. */
+const shown = (g: THREE.BufferGeometry, k: number, level: number, lean: number, work: number) => {
+  const [l, i] = [g.getAttribute("aLevel"), g.getAttribute("aIn").getX(k)];
+  const lid = i > 0 ? level * (1 + lean * i) + l.getY(k) + l.getZ(k) * work : 1e4;
+  return Math.max(l.getW(k), Math.min(l.getX(k), lid));
+};
+test("the block on the GPU has the same surface, and the waste in it is the share of the block's own room", () => {
+  const s = shapes[0]!.shape;
+  const b = makeBlock(s, { gas: true });
+  const top = b.group.getObjectByName("surface") as THREE.Mesh;
+  const g = top.geometry;
+  const p = g.getAttribute("position");
+  for (const [share, working] of [[0, false], [0.3, true], [0.75, true], [1, false]] as const) {
+    const level = s.levelAt(share, working);
+    b.set(level, working);
+    expect(b.uniforms.uLevel.value).toBe(level);
+    for (let k = 0; k < p.count; k += 37) {
+      const y = shown(g, k, b.uniforms.uLevel.value, b.uniforms.uLean.value, b.uniforms.uWork.value);
+      expect(y).toBeCloseTo(s.surface(p.getX(k), p.getZ(k), level, working), 3);
+    }
+  }
+  b.dispose();
+});
+
+test("three's own shaders still have the lines this code hooks into", () => {
+  const s = shapes[0]!.shape;
+  const b = makeBlock(s, { gas: true });
+  const compile = (m: THREE.Material, lib: { vertexShader: string; fragmentShader: string }) => {
+    const shader = { uniforms: {}, vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    m.onBeforeCompile(shader, undefined as never);
+    return shader;
+  };
+  const top = b.group.getObjectByName("surface") as THREE.Mesh;
+  const land = compile(top.material as THREE.Material, THREE.ShaderLib.physical);
+  expect(land.vertexShader).toContain("transformed.y += shownAt();");
+  for (const line of ["float roughnessFactor = gRough;", "normalize(normalMatrix * gUp)", "diffuseColor.rgb *= colour;"]) expect(land.fragmentShader).toContain(line);
+  const cut = compile((b.group.getObjectByName("cut") as THREE.Mesh).material as THREE.Material, THREE.ShaderLib.physical);
+  expect(cut.vertexShader).toContain("position.y > 0.5 ? shownAt()");
+  for (const line of ["texture2D(uStrata", "log(1.0 - part * part) - uFlow"]) expect(cut.fragmentShader).toContain(line);
+  const depth = compile(top.customDepthMaterial!, THREE.ShaderLib.depth);
+  expect(depth.vertexShader).toContain("transformed.y += shownAt();");
+  const line = compile(outline(s, b.uniforms, {}).material as THREE.Material, THREE.ShaderLib.basic);
+  expect(line.vertexShader).toContain("vLeft = aLeft;");
+  expect(line.fragmentShader).toContain("discard");
+  expect(compile(onSurface(new THREE.MeshStandardMaterial(), b.uniforms, { vertex: "// here" }), THREE.ShaderLib.physical).vertexShader).toContain("// here");
+  b.dispose();
+});
+
+test("a pipe lies on the ground, counts down to the plant and gathers gas on its way", () => {
+  const s = shapes[0]!.shape;
+  const g = pipes(s, [{ path: [[-90, 40], [1.6, 40]], radius: 0.1, left: 25, flow: [0.02, 0.2] }], 1, 6);
+  const [p, along, flow, l] = ["position", "aAlong", "aFlow", "aLevel"].map((n) => g.getAttribute(n)) as [THREE.BufferAttribute, THREE.BufferAttribute, THREE.BufferAttribute, THREE.BufferAttribute];
+  expect(along.getX(0)).toBeCloseTo(91.6 + 25, 1);
+  expect(along.getX(along.count - 1)).toBeCloseTo(25, 3);
+  expect([flow.getX(0), flow.getX(flow.count - 1)].map((v) => +v.toFixed(3))).toEqual([0.02, 0.2]);
+  for (let k = 0; k < p.count; k++) {
+    expect(p.getY(k)).toBeGreaterThan(0);
+    expect(p.getY(k)).toBeLessThan(0.3);
+    expect(l.getX(k)).toBeCloseTo(s.final(p.getX(k), 40), 0);
+  }
+});

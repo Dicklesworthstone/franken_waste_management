@@ -1,0 +1,957 @@
+/**
+ * A landfill as an engineer would shape it from two filed numbers, its footprint and its permitted volume, and a
+ * block of it at true scale: from the working deck, down the benched side, over the ditch and the perimeter road.
+ *
+ *   shapeOf(site)      the whole design in metres: 3:1 sides with a bench every 9 m of rise, a haul road up one side,
+ *                      a 4.5% crown, a lined pit below grade. Its volume is the permitted one, and `levelAt(share)` is
+ *                      the height of the deck when that share of it is full.
+ *   makeBlock(shape)   what is drawn: a surface and four cut sides that follow that level on the GPU.
+ *
+ * Axes: x = 0 is the toe of the side the block shows and the landfill lies toward −x. The cut is the plane z = 0 through
+ * the landfill's middle, seen from −z, and the block runs back from it toward +z. y = 0 is the ground outside.
+ */
+import * as THREE from "three";
+import { clamp01, Noise3, smoothstep } from "./kit";
+import { cutMaterial, WASTE_GLSL } from "./waste";
+
+/** Rise between benches, and how wide a bench is. */
+const RISE = 9;
+const BENCH = 5;
+const CROWN = 0.045;
+/** The floor of the pit drains outward at this grade. Decks start out parallel to it and end parallel to the crown. */
+const DECK = 0.02;
+/** What lies outside the toe in the block: ditch, road, and room for a plant and some trees. */
+export const OUTSIDE = 62;
+/** The haul road up the side: width, its grade, and its easier one round a corner. */
+const ROAD = 13;
+const GRADE = 0.09;
+const TURNING = 0.06;
+/** Leachate pipes lie this far apart in the floor, each at the bottom of a shallow fold. */
+const FOLD = 36;
+/** The working face: half its top, how high it stands on the deck, and how far its sides run for each metre. */
+export const FACE = { x: 15, z: 14, high: 4.2, run: 3.4 };
+
+export interface Site {
+  /** Square metres and cubic metres. */
+  area: number;
+  volume: number;
+}
+export interface Shape {
+  /** The footprint, square metres: the site's, or more where that could not hold its volume. */
+  area: number;
+  /** Half the footprint's side, and the radius of its corners. */
+  half: number;
+  corner: number;
+  /** Metres from the ground down to the pit's edge, and up to the edge of the crown. */
+  pit: number;
+  crest: number;
+  /** Horizontal metres for each metre of rise. 3 wherever the volume allows it. */
+  slope: number;
+  /** From the toe to the edge of the crown. */
+  run: number;
+  /** The volume inside the design, which matches the site's. */
+  volume: number;
+  /** The block: metres across, metres deep. */
+  across: number;
+  deep: number;
+  /** Middle of the working face. */
+  face: { x: number; z: number };
+  /** Metres in from the edge of the footprint; negative outside. */
+  inward(x: number, z: number): number;
+  /** The finished surface, and the ground outside. */
+  final(x: number, z: number): number;
+  /** Top of the liner. */
+  base(x: number, z: number): number;
+  /** A deck at a level stands `level * (1 + lean * inward) + deck` high, so that it steepens as the fill rises. */
+  lean: number;
+  deck(x: number, z: number): number;
+  /** The working face, above the deck it stands on. */
+  bump(x: number, z: number): number;
+  /** How far a spot is from the middle of the haul road, in half widths. Below 1 it is on it. */
+  haul(x: number, z: number): number;
+  /** The middle of the haul road from its foot up to the crown, a point every few metres: [x, height, z]. */
+  climb: [x: number, y: number, z: number][];
+  /** A line that keeps its distance outside the footprint, from behind it round the corner to the front: the perimeter road is at 16 m. */
+  around(out: number): [x: number, z: number][];
+  /** Where the haul road comes out on the deck at a level. */
+  gateAt(level: number): [x: number, z: number];
+  /** The lowest and highest levels: nothing placed, and full. */
+  low: number;
+  high: number;
+  /** The surface with the deck at a level. `working` stands the open face on it. */
+  surface(x: number, z: number, level: number, working?: boolean): number;
+  /** The level under which a share of the volume lies: with the working face on top of it, or as the boundary of a layer. */
+  levelAt(share: number, working?: boolean): number;
+}
+
+const tri = (v: number) => 1 - 2 * Math.abs(v - Math.floor(v) - 0.5);
+
+export function shapeOf(site: Site): Shape {
+  // A square with round corners, of exactly the area asked for.
+  let area = site.area;
+  let half = 0;
+  let corner = 0;
+  const inward = (x: number, z: number) => {
+    const [u, v] = [half - Math.abs(x + half), half - Math.abs(z)];
+    const apart = u - v;
+    if (Math.abs(apart) < corner) {
+      // Contours keep their corners' radius all the way up, as graded slopes do, so that a road can follow them round.
+      const d = (u + v + Math.sqrt(2 * corner * corner - apart * apart)) / 2 - corner;
+      if (d > 0) return d;
+    }
+    const [qu, qv] = [corner - u, corner - v];
+    return qu > 0 && qv > 0 ? Math.min(corner - Math.hypot(qu, qv), Math.min(u, v)) : Math.min(u, v);
+  };
+  const hill = new Noise3(17);
+
+  let pit = 0;
+  let crest = 0;
+  let slope = 3;
+  /** Heights are multiplied by this. It is 1 unless even the steepest shape is too small for the volume. */
+  let stretch = 1;
+  let pitRun = 3;
+  let run = 0;
+  let zTop = 0;
+  const runTo = (h: number) => slope * h + BENCH * Math.floor(Math.max(0, h - 1e-6) / RISE);
+  const profile = (d: number) => {
+    if (d >= run) return crest + CROWN * (d - run);
+    const period = slope * RISE + BENCH;
+    const n = Math.floor(d / period);
+    return Math.min(crest, n * RISE + Math.min(RISE, (d - n * period) / slope));
+  };
+  /*
+   * The haul road leaves the crown near the front and winds down round the landfill at one steady grade. Each side has
+   * its own frame: `a` metres out from the middle of the footprint and `t` along the side, the way the road goes down.
+   */
+  const FRAMES = [
+    { from: (x: number, z: number) => [x + half, z], to: (a: number, t: number) => [a - half, t] },
+    { from: (x: number, z: number) => [z, -x - half], to: (a: number, t: number) => [-t - half, a] },
+    { from: (x: number, z: number) => [-x - half, -z], to: (a: number, t: number) => [-a - half, -t] },
+    { from: (x: number, z: number) => [-z, x + half], to: (a: number, t: number) => [t - half, -a] },
+  ] as { from(x: number, z: number): [number, number]; to(a: number, t: number): [number, number] }[];
+  const wide = (h: number) => ROAD * smoothstep(0, 3, h);
+  /** How far in the road's outer edge is at a height: it moves over a bench gradually. */
+  const edge = (h: number) => {
+    const k = Math.round(h / RISE);
+    return slope * h + (k ? BENCH * (k - 1 + smoothstep(-0.2, 0.2, h / RISE - k)) : 0);
+  };
+  const middle = (h: number) => edge(h) + wide(h) / 2;
+  /** For each side it uses: where it comes onto the side and how high, and its height at the start and end of the next corner. */
+  let legs: { t: number; h: number; turn: number; after: number }[] = [];
+  const wind = () => {
+    legs = [];
+    for (let [t, h] = [zTop, crest]; h > 0 && legs.length < FRAMES.length; ) {
+      // The corner starts sooner for a road that is farther in, and so for a higher one.
+      let turn = h;
+      for (let i = 0; i < 30; i++) turn += 0.5 * (Math.min(h, Math.max(0, h - GRADE * (half - corner - middle(turn) - t))) - turn);
+      const after = Math.max(0, turn - TURNING * corner * (Math.PI / 2));
+      legs.push({ t, h, turn, after });
+      [t, h] = [middle(after) + corner - half, after];
+    }
+  };
+  /** The road's height and width on the way in from the edge past a spot. */
+  const road = (x: number, z: number, d: number): [h: number, w: number] => {
+    const [X, Z] = [x + half, z];
+    let k = Math.abs(X) >= Math.abs(Z) ? (X >= 0 ? 0 : 2) : Z >= 0 ? 1 : 3;
+    let [a, t] = FRAMES[k]!.from(x, z);
+    let h = 0;
+    if (a - Math.abs(t) < corner && d > 0) {
+      if (t < 0) {
+        k = (k + 3) % 4;
+        [a, t] = FRAMES[k]!.from(x, z);
+      }
+      const leg = legs[k];
+      const at = half - corner - d;
+      if (leg) h = leg.turn - TURNING * corner * Math.min(Math.PI / 2, Math.max(0, Math.atan2(t - at, a - at)));
+    } else {
+      const leg = legs[k];
+      if (leg) h = Math.min(leg.h, leg.h - GRADE * (t - leg.t));
+    }
+    if (h <= 0) return [0, 0];
+    return [h, wide(h) * (k ? 1 : smoothstep(zTop - 12, zTop + 4, t))];
+  };
+  const ground = (x: number, z: number, e: number) => {
+    // A yard, level and drained, where the gas plant stands and trucks turn.
+    const pad = smoothstep(20, 24, x) * (1 - smoothstep(52, 56, x)) * smoothstep(2, 6, z) * (1 - smoothstep(84, 90, z));
+    const wild = smoothstep(20, 50, e) * (1 - pad);
+    const ditch = 1.3 * clamp01(Math.min(e - 3, 10 - e) / 2.2);
+    const way = 0.3 * smoothstep(11, 12.5, e) * (1 - smoothstep(19.5, 21, e));
+    return -ditch + way + 0.35 * pad + wild * (1.9 * hill.noise(x / 60, 0, z / 60) + 0.3 * hill.noise(x / 11, 2, z / 11));
+  };
+  const finished = (x: number, z: number, d: number) => {
+    if (d <= 0) return ground(x, z, -d);
+    const [h, w] = road(x, z, d);
+    if (w > 0.01) {
+      const at = edge(h);
+      if (d > at) return stretch * (d < at + w ? h : profile(d - w));
+    }
+    return stretch * profile(d);
+  };
+  const bottom = (x: number, z: number, d: number) => {
+    if (d <= 0) return ground(x, z, -d);
+    const toe = pit * pitRun;
+    if (d < toe) return (-stretch * d) / pitRun;
+    const settle = smoothstep(toe, toe + 15, d);
+    return stretch * -pit + settle * (DECK * (d - toe) + (DECK * FOLD * tri(x / FOLD)) / 2);
+  };
+
+  /* The whole footprint on a grid, for its volume. */
+  let spots: [x: number, z: number, d: number][] = [];
+  let each = 0;
+  const lay = (N: number) => {
+    // Rounded enough for the road, and no more than the smallest footprints have room for.
+    half = Math.sqrt(area) / 2;
+    corner = Math.min(45, half / 4);
+    half = Math.sqrt((area + (4 - Math.PI) * corner * corner) / 4);
+    const cell = (2 * half) / N;
+    spots = [];
+    for (let j = 0; j < N; j++)
+      for (let i = 0; i < N; i++) {
+        const [x, z] = [-2 * half + (i + 0.5) * cell, -half + (j + 0.5) * cell];
+        const d = inward(x, z);
+        if (d > 0) spots.push([x, z, d]);
+      }
+    // The grid's own count of the area is a fraction of a percent off, and so would its volumes be.
+    each = area / spots.length;
+  };
+  const aim = (h: number) => {
+    crest = h;
+    run = runTo(h);
+    zTop = Math.min(40, half * 0.15);
+    wind();
+  };
+  const holds = () => spots.reduce((sum, [x, z, d]) => sum + Math.max(0, finished(x, z, d) - bottom(x, z, d)), 0) * each;
+  /** The highest it can go before its benches meet in the middle. */
+  const peak = () => ((half - 0.3 * corner) * RISE) / (slope * RISE + BENCH);
+  // A deeper pit first, then steeper sides. The area a site files is the ground with waste on it so far, and a design
+  // can have more to come: one that no real slope would hold gets the footprint it needs.
+  const fits = () => {
+    const first = Math.min(14, Math.max(3, (site.volume / area) * 0.28));
+    for (slope of [3, 2.5, 2]) {
+      pitRun = slope;
+      for (const k of [1, 1.6, 2.4, 3.6, 5.4]) {
+        pit = Math.min(first * k, half / slope / 2);
+        aim(peak());
+        if (holds() >= site.volume * 1.01) return true;
+      }
+    }
+    return false;
+  };
+  for (lay(70); !fits(); lay(70)) area *= 1.15;
+  aim(peak());
+  if (holds() >= site.volume) {
+    let [lo, hi] = [0, peak()];
+    for (let i = 0; i < 16; i++) {
+      const h = (lo + hi) / 2;
+      aim(h);
+      if (holds() < site.volume) lo = h;
+      else hi = h;
+    }
+    // Hardly any volume: the crown alone is too much, so the pit is shallower.
+    if (holds() > site.volume * 1.002)
+      for (let [a, b] = [0, pit], i = 0; i < 22; i++) {
+        pit = (a + b) / 2;
+        if (holds() < site.volume) a = pit;
+        else b = pit;
+      }
+  }
+  // The last fraction of a percent, measured on a finer grid, goes into the heights.
+  lay(190);
+  for (let i = 0; i < 3; i++) stretch *= site.volume / holds();
+
+  // The level at which a deck lies on the floor, and the one at which it is the crown.
+  const [lowest, highest] = [-stretch * pit - DECK * pit * pitRun, stretch * (crest - CROWN * run)];
+  const lean = (CROWN * stretch - DECK) / (highest - lowest);
+  const tilt = DECK - lean * lowest;
+  const deck = (x: number, z: number) => tilt * Math.max(0, inward(x, z));
+  /** The level of a deck that passes a height, d metres in. */
+  const levelOf = (y: number, d: number) => (y - tilt * d) / (1 + lean * d);
+  const final = (x: number, z: number) => finished(x, z, inward(x, z));
+  const base = (x: number, z: number) => bottom(x, z, inward(x, z));
+
+  /* What lies under each level: every column starts to fill at one level and is full at another. */
+  const starts: [level: number, rate: number][] = [];
+  const ends: [level: number, rate: number][] = [];
+  for (const [x, z, d] of spots) {
+    const [a, b] = [bottom(x, z, d), finished(x, z, d)];
+    const rate = (1 + lean * d) * each;
+    starts.push([levelOf(a, d), rate]);
+    ends.push([levelOf(Math.max(a, b), d), rate]);
+  }
+  for (const list of [starts, ends]) list.sort((a, b) => a[0] - b[0]);
+  const low = starts[0]![0];
+  const high = ends.at(-1)![0];
+  const LEVELS = 1200;
+  const below = new Float64Array(LEVELS + 1);
+  {
+    let [a, b, rising, held] = [0, 0, 0, 0];
+    for (let k = 0; k <= LEVELS; k++) {
+      const level = low + ((high - low) * k) / LEVELS;
+      for (; a < starts.length && starts[a]![0] <= level; a++) (rising += starts[a]![1]), (held -= starts[a]![0] * starts[a]![1]);
+      for (; b < ends.length && ends[b]![0] <= level; b++) (rising -= ends[b]![1]), (held += ends[b]![0] * ends[b]![1]);
+      below[k] = level * rising + held;
+    }
+  }
+  const volume = below[LEVELS]!;
+  /** Volume under a level, without the working face. */
+  const under = (level: number) => {
+    const t = clamp01((level - low) / (high - low)) * LEVELS;
+    const k = Math.min(LEVELS - 1, Math.floor(t));
+    return below[k]! + (below[k + 1]! - below[k]!) * (t - k);
+  };
+
+  const inside = Math.min(run + Math.max(94, run * 0.7), 2 * half + 30);
+  const across = OUTSIDE + inside;
+  // At the inner end of the block, so that trucks have the deck to turn on.
+  // As far as the crown goes, where that is far enough to turn a truck in: past it the landfill's back slope begins.
+  const deep = Math.min(across * 0.8, Math.max(across * 0.62, half - run - 4), 2 * half + 60);
+  const face = { x: -Math.min(inside - FACE.x - 6, half), z: Math.max(FACE.z + FACE.high * FACE.run + 2, Math.min(64, deep * 0.4)) };
+  const bump = (x: number, z: number) => {
+    const u = Math.max(0, Math.abs(x - face.x) - FACE.x);
+    const v = Math.max(0, Math.abs(z - face.z) - FACE.z);
+    return Math.max(0, FACE.high - Math.hypot(u, v) / FACE.run);
+  };
+  const surface = (x: number, z: number, level: number, working = false) => {
+    const d = inward(x, z);
+    if (d <= 0) return ground(x, z, -d);
+    return Math.max(bottom(x, z, d), Math.min(finished(x, z, d), level * (1 + lean * d) + tilt * d + (working ? bump(x, z) : 0)));
+  };
+  // The working face adds a little to the deck it stands on.
+  const reach = FACE.high * FACE.run;
+  const heap: { a: number; b: number; h: number; d: number }[] = [];
+  for (let x = face.x - FACE.x - reach + 0.75; x < face.x + FACE.x + reach; x += 1.5)
+    for (let z = face.z - FACE.z - reach + 0.75; z < face.z + FACE.z + reach; z += 1.5) {
+      const h = bump(x, z);
+      const d = inward(x, z);
+      if (h > 0 && d > 0) heap.push({ a: bottom(x, z, d), b: finished(x, z, d), h, d });
+    }
+  const extra = (level: number) =>
+    heap.reduce((sum, c) => {
+      const y = level * (1 + lean * c.d) + tilt * c.d;
+      return sum + Math.max(c.a, Math.min(c.b, y + c.h)) - Math.max(c.a, Math.min(c.b, y));
+    }, 0) * 2.25;
+
+  const climb: [number, number, number][] = [];
+  legs.forEach((leg, k) => {
+    const add = (h: number, a: number, t: number) => {
+      const [x, z] = FRAMES[k]!.to(a, t);
+      if (h > 0) climb.push([x, h * stretch, z]);
+    };
+    const end = half - corner - middle(leg.turn);
+    for (let t = leg.t; t < end; t += 6) {
+      const h = leg.h - GRADE * (t - leg.t);
+      add(h, half - middle(h), t);
+    }
+    for (let i = 0; i < 12; i++) {
+      const angle = (i / 12) * (Math.PI / 2);
+      const h = leg.turn - TURNING * corner * angle;
+      const at = half - corner - middle(h);
+      add(h, at + corner * Math.cos(angle), at + corner * Math.sin(angle));
+    }
+  });
+  if (!climb.length) climb.push([0, 0, zTop]);
+  climb.reverse();
+
+  return {
+    area,
+    half,
+    corner,
+    pit: pit * stretch,
+    crest: crest * stretch,
+    slope: slope / stretch,
+    run,
+    volume,
+    across,
+    deep,
+    face,
+    inward,
+    final,
+    base,
+    lean,
+    deck,
+    bump,
+    haul(x, z) {
+      const d = inward(x, z);
+      const [h, w] = road(x, z, d);
+      return d > 0 && w > 1 ? Math.min(9, Math.abs(d - edge(h) - w / 2) / (w / 2)) : 9;
+    },
+    climb,
+    around(out) {
+      const line: [number, number][] = [];
+      for (let x = -2 * half + corner; x < -corner; x += 12) line.push([x, half + out]);
+      for (let k = 0; k <= 12; k++) {
+        const a = ((12 - k) / 12) * (Math.PI / 2);
+        line.push([-corner + (corner + out) * Math.cos(a), half - corner + (corner + out) * Math.sin(a)]);
+      }
+      for (let z = half - corner - 12; z > 0; z -= 12) line.push([out, z]);
+      return line;
+    },
+    gateAt(level) {
+      // Below grade the way in is over the edge of the pit, at the foot of the road.
+      const y = Math.max(0, level * (1 + lean * run) + tilt * run);
+      const [x, , z] = climb.find((c) => c[1] >= y) ?? climb.at(-1)!;
+      return [x, z];
+    },
+    low,
+    high,
+    surface,
+    levelAt(share, working = false) {
+      const want = clamp01(share) * volume;
+      let [lo, hi] = [low - (working ? FACE.high : 0), high];
+      for (let i = 0; i < 40; i++) {
+        const m = (lo + hi) / 2;
+        if (under(m) + (working ? extra(m) : 0) < want) lo = m;
+        else hi = m;
+      }
+      return (lo + hi) / 2;
+    },
+  };
+}
+
+/* ---------- What is drawn ---------- */
+
+/** Texels up the layer table. Its first column is a layer's color as displayed, with soil seams in the alpha; its second its age in years over 100, and its heat. */
+export const TEXELS = 1024;
+
+/** The uniforms everything that stands on the surface shares. */
+export interface Levels {
+  uLevel: THREE.IUniform<number>;
+  /** 1 while the working face is open. */
+  uWork: THREE.IUniform<number>;
+  /** The shape's `lean`. */
+  uLean: THREE.IUniform<number>;
+}
+/** Attributes and code that put a vertex on the surface: `shown` is its height at the present level. */
+const LEVEL_GLSL = `
+attribute vec4 aLevel; // finished height, tilt of the deck, working face, top of the liner
+attribute float aIn;
+uniform float uLevel; uniform float uWork; uniform float uLean;
+varying vec4 vLevel; varying float vIn;
+float shownAt() {
+  float lid = aIn > 0.0 ? uLevel * (1.0 + uLean * aIn) + aLevel.y + aLevel.z * uWork : 1e4;
+  return max(aLevel.w, min(aLevel.x, lid));
+}`;
+const levels = (s: Shape, x: number, z: number): [number, number, number, number, number] => [s.final(x, z), s.deck(x, z), s.bump(x, z), s.base(x, z), s.inward(x, z)];
+
+/** Lifts a material's vertices with the surface. The geometry's own y is a height above it. */
+export function onSurface<M extends THREE.Material>(m: M, u: Levels, more?: { vertex?: string; varying?: string; fragment?: (source: string) => string; uniforms?: Record<string, THREE.IUniform>; key?: string }): M {
+  m.customProgramCacheKey = () => `on-surface:${m.type}:${more?.key ?? ""}`;
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, u, more?.uniforms);
+    s.vertexShader = s.vertexShader
+      .replace("#include <common>", `#include <common>\n${LEVEL_GLSL}\n${more?.varying ?? ""}`)
+      .replace("#include <begin_vertex>", `#include <begin_vertex>\ntransformed.y += shownAt();\nvLevel = aLevel;\nvIn = aIn;\n${more?.vertex ?? ""}`);
+    if (more?.fragment) s.fragmentShader = more.fragment(s.fragmentShader);
+  };
+  return m;
+}
+
+/** Gradient noise, each octave turned so that no grid shows, and fading out before its grain is finer than a pixel. */
+export const GROUND_GLSL = `
+vec2 gHash(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453) * 2.0 - 1.0; }
+float gNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float n = mix(mix(dot(gHash(i), f), dot(gHash(i + vec2(1, 0)), f - vec2(1, 0)), u.x), mix(dot(gHash(i + vec2(0, 1)), f - vec2(0, 1)), dot(gHash(i + vec2(1, 1)), f - vec2(1, 1)), u.x), u.y);
+  return clamp(0.5 + 0.72 * n, 0.0, 1.0);
+}
+const mat2 gTurn = mat2(0.76, 0.65, -0.65, 0.76);
+float gGrain(vec2 p, float often) {
+  float fine = max(length(dFdx(p)), length(dFdy(p))) * often;
+  if (fine > 1.0) return 0.5;
+  return mix(gNoise(gTurn * p * often) * 0.62 + gNoise(p * often * 2.1 + 9.0) * 0.38, 0.5, smoothstep(0.35, 1.0, fine));
+}
+float gSoft(vec2 p) { return gNoise(p) * 0.5 + gNoise(gTurn * p * 2.3 + 5.0) * 0.3 + gNoise(gTurn * gTurn * p * 5.1 + 17.0) * 0.2; }
+float gBand(float v, float at, float half_) { return smoothstep(half_ + 0.35, half_ - 0.35, abs(v - at)); }`;
+
+function surfaceMaterial(shape: Shape, uniforms: Record<string, THREE.IUniform>) {
+  const m = new THREE.MeshStandardMaterial({ roughness: 1 });
+  m.name = "landfill-surface";
+  const f1 = (v: number) => v.toFixed(2);
+  const code = `
+vec2 at = vAt.xz;
+float lid = uLevel * (1.0 + uLean * max(0.0, vIn)) + vLevel.y + vLevel.z * uWork;
+float shown = min(vLevel.x, lid);
+bool outside = vIn <= 0.0;
+bool lined = !outside && vLevel.w > shown - 0.02;
+bool finished = !outside && !lined && vLevel.x <= lid + 0.04;
+float big = gSoft(at * 0.021), mid = gSoft(at * 0.13 + 3.0), small = gGrain(at, 0.9), fine_ = gGrain(at, 3.7);
+vec3 soil = mix(vec3(0.235, 0.165, 0.098), vec3(0.36, 0.27, 0.17), mid * 0.7 + small * 0.3) * (0.82 + 0.36 * fine_);
+vec3 stone = mix(vec3(0.33, 0.30, 0.26), vec3(0.50, 0.46, 0.40), gGrain(at, 2.6)) * (0.8 + 0.4 * fine_);
+// Fescue and clover, greener where it is wetter, with seed heads in the drier patches.
+vec3 grass = mix(vec3(0.085, 0.125, 0.036), vec3(0.20, 0.215, 0.075), clamp((mid - 0.5) * 1.7 + (big - 0.5) * 1.6 + 0.5, 0.0, 1.0));
+grass = mix(grass, vec3(0.30, 0.265, 0.13), smoothstep(0.52, 0.72, gSoft(at * 0.055 + 11.0)) * 0.6);
+grass *= 0.74 + 0.34 * small + 0.18 * fine_;
+// The way the trucks take across the deck.
+vec2 leg = uFace + vec2(${f1(FACE.x + FACE.high * FACE.run + 20)}, 4.0) - uGate;
+vec2 to = at - uGate;
+float off = length(to - leg * clamp(dot(to, leg) / max(1.0, dot(leg, leg)), 0.0, 1.0)) + 5.0 * (mid - 0.5);
+float wayRuts = smoothstep(1.3, 0.4, abs(off - 2.2));
+float wayOn = smoothstep(7.5, 4.0, off);
+vec3 colour;
+float rough = 0.95;
+vec3 up = vNf;
+float bumpy = 0.16;
+if (outside) {
+  float e = -vIn;
+  colour = grass;
+  // The drainage ditch: longer, wetter grass, and rock along its bottom.
+  colour = mix(colour, vec3(0.055, 0.088, 0.03) * (0.7 + 0.6 * small), gBand(e, 6.5, 3.4) * 0.8);
+  colour = mix(colour, stone * vec3(0.72, 0.72, 0.70), gBand(e, 6.5, 0.9 + 0.5 * mid) * smoothstep(0.42, 0.62, small * 0.6 + mid * 0.5));
+  float along = abs(abs(e - 16.0) - 1.9);
+  vec3 way = stone * mix(0.86, 1.12, smoothstep(1.1, 0.3, along));
+  colour = mix(colour, way, gBand(e + (mid - 0.5) * 0.9, 16.0, 4.2));
+  float pad = smoothstep(21.0, 22.5, vAt.x + mid) * smoothstep(55.0, 53.5, vAt.x + mid) * smoothstep(3.5, 5.0, vAt.z + mid) * smoothstep(88.0, 86.5, vAt.z + mid);
+  // Crushed stone packed by the trucks that turn on it, paler where they run and darker where it holds water.
+  float turned = smoothstep(1.5, 0.4, abs(abs(length((at - vec2(35.0, 70.0)) * vec2(0.62, 1.0)) - 10.0) - 1.1));
+  vec3 yard_ = stone * vec3(0.84, 0.80, 0.73) * (0.62 + 0.5 * big + 0.22 * mid);
+  yard_ = mix(yard_, stone * vec3(0.95, 0.92, 0.86), turned * 0.5);
+  yard_ = mix(yard_, soil * 0.8, smoothstep(0.6, 0.72, gSoft(at * 0.09 + 13.0)) * 0.55);
+  colour = mix(colour, yard_, pad);
+} else if (lined) {
+  up = vNb;
+  float floor_ = smoothstep(${f1(shape.pit * shape.slope + 1)}, ${f1(shape.pit * shape.slope + 4)}, vIn);
+  // Sheets of black geomembrane, welded down the slope every 6.9 m, under a blanket of drainage gravel on the floor.
+  float weld = gBand(mod(vAt.z, 6.9), 3.45, 0.12);
+  colour = mix(vec3(0.016, 0.017, 0.019) * (0.8 + 0.6 * mid), vec3(0.06), weld * 0.6);
+  rough = mix(0.5, 0.66, mid);
+  vec3 bed = stone * 1.02;
+  float trench = gBand(mod(vAt.x, ${f1(FOLD)}), 0.0, 0.9) + gBand(mod(vAt.x, ${f1(FOLD)}), ${f1(FOLD)}, 0.9);
+  bed = mix(bed, vec3(0.62, 0.63, 0.62), clamp(trench, 0.0, 1.0) * 0.75);
+  colour = mix(colour, bed, floor_);
+  rough = mix(rough, 0.95, floor_);
+  bumpy = mix(0.05, 0.2, floor_);
+} else if (finished) {
+  // Mown along the slope; sown last at the top, where soil and straw still show.
+  float stripe = sin((vIn + 0.5 * mid) * 2.2) * 0.5 + 0.5;
+  colour = grass * (0.93 + 0.13 * stripe);
+  float fresh = smoothstep(12.0, 1.0, lid - shown + 16.0 * (mid - 0.5) + 7.0 * (small - 0.5)) * (1.0 - uRest);
+  vec3 straw = mix(soil, vec3(0.44, 0.36, 0.19), smoothstep(0.4, 0.7, small) * 0.5);
+  colour = mix(colour, mix(straw, colour, 0.22), fresh);
+  colour = mix(colour, stone * vec3(0.80, 0.76, 0.70) * mix(1.0, 0.82, wayRuts), wayOn * 0.85 * (1.0 - uRest) * smoothstep(${f1(shape.run - 2)}, ${f1(shape.run + 3)}, vIn));
+  // Thin places where water has run.
+  colour = mix(colour, soil * 0.9, smoothstep(0.6, 0.72, gSoft(vec2(vAt.z * 0.35, vIn * 0.05) + 2.0)) * 0.55 * step(vNf.y, 0.985));
+  float ruts_ = smoothstep(0.16, 0.05, abs(abs(vRoad - 0.42) - 0.16));
+  float flat_ = smoothstep(0.975, 0.995, vNf.y) * step(vIn, ${f1(shape.run - 1)});
+  colour = mix(colour, mix(grass * 1.12, stone, 0.35), flat_ * 0.55);
+  // Rock let-downs carry the benches' water to the ditch.
+  float chute = gBand(mod(vAt.z + 9.0, 74.0) + 1.6 * (mid - 0.5), 37.0, 1.3 + 0.5 * small) * step(vIn, ${f1(shape.run + 2)});
+  colour = mix(colour, stone * (0.55 + 0.35 * small), chute * smoothstep(0.9, 1.3, vRoad) * 0.9);
+  colour = mix(colour, stone * (0.86 + 0.12 * mid) * (1.0 - 0.14 * ruts_), smoothstep(1.02, 0.88, vRoad + 0.16 * (small - 0.5)));
+} else {
+  up = vNl;
+  // Cover soil, tracked in and graded, greening where nothing has been placed for a season.
+  float track = gGrain(vec2(vAt.x * 0.09 + mid * 1.5, vAt.z * 0.9), 1.0);
+  colour = soil * (0.80 + 0.34 * track);
+  colour = mix(colour, soil * vec3(0.55, 0.53, 0.5), smoothstep(0.52, 0.68, gSoft(at * 0.034 + 21.0)) * 0.75);
+  float weeds = smoothstep(0.52, 0.66, gSoft(at * 0.05 + 40.0) + 0.3 * (small - 0.5)) * smoothstep(34.0, 80.0, distance(at, uFace));
+  colour = mix(colour, grass * 1.15, weeds * 0.6);
+  colour = mix(colour, stone * vec3(0.80, 0.76, 0.70) * mix(1.0, 0.82, wayRuts), wayOn * 0.85);
+  bumpy = 0.24;
+}
+vec2 e_ = vec2(0.35, 0.0);
+vec2 lean = vec2(gGrain(at + e_.xy, 0.9) - gGrain(at - e_.xy, 0.9), gGrain(at + e_.yx, 0.9) - gGrain(at - e_.yx, 0.9));
+gUp = normalize(normalize(up) - vec3(lean.x, 0.0, lean.y) * bumpy * 2.0);
+gRough = rough;
+diffuseColor.rgb *= colour;`;
+  return { m, code };
+}
+
+export interface BlockOptions {
+  /** Draws methane moving through the cut toward these wells, and up them. */
+  gas?: boolean;
+  /** Vertices along the longer side. */
+  grid?: number;
+}
+export interface Block {
+  /** In metres, with the axes at the top of this file. */
+  group: THREE.Group;
+  uniforms: Levels & { uRest: THREE.IUniform<number>; uFlow: THREE.IUniform<number>; uPull: THREE.IUniform<number>; uTime: THREE.IUniform<number>; uGate: THREE.IUniform<THREE.Vector2> };
+  /** Moves the surface to a level, and the trucks' way across the deck with it. */
+  set(level: number, working: boolean): void;
+  /** Two columns by TEXELS rows, from the lowest level to the highest. Set `needsUpdate` after writing. */
+  strata: THREE.DataTexture;
+  /** How deep the block goes. */
+  floor: number;
+  /** Where wells stand along the cut, as x, and how far apart, for the gas drawn in it. */
+  wells(xs: number[], spacing: number): void;
+  dispose(): void;
+}
+export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
+  const group = new THREE.Group();
+  group.name = "landfill";
+  const strata = new THREE.DataTexture(new Uint8Array(2 * TEXELS * 4), 2, TEXELS);
+  strata.magFilter = strata.minFilter = THREE.LinearFilter;
+  strata.colorSpace = THREE.NoColorSpace;
+  const uniforms = {
+    uLevel: { value: shape.low },
+    uWork: { value: 0 },
+    uLean: { value: shape.lean },
+    uRest: { value: 0 },
+    uFlow: { value: 0 },
+    uPull: { value: 0 },
+    uTime: { value: 0 },
+    uGate: { value: new THREE.Vector2() },
+  };
+  const [x0, x1, z0, z1] = [OUTSIDE - shape.across, OUTSIDE, 0, shape.deep];
+  const nx = Math.min(o.grid ?? 250, Math.ceil(shape.across / 1.1));
+  const nz = Math.max(20, Math.round((nx * shape.deep) / shape.across));
+  const X = (i: number) => x0 + ((x1 - x0) * i) / nx;
+  const Z = (j: number) => z0 + ((z1 - z0) * j) / nz;
+
+  /* The surface. */
+  const count = (nx + 1) * (nz + 1);
+  const [pos, nf, nl, nb, lev, ins, way] = [new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 4), new Float32Array(count), new Float32Array(count)];
+  const lidOf = (x: number, z: number) => shape.deck(x, z) + shape.bump(x, z);
+  const [hx, hz] = [(x1 - x0) / nx, (z1 - z0) / nz];
+  const F = new Float32Array(count);
+  const L = new Float32Array(count);
+  const B = new Float32Array(count);
+  const at = (i: number, j: number) => Math.min(nz, Math.max(0, j)) * (nx + 1) + Math.min(nx, Math.max(0, i));
+  for (let j = 0; j <= nz; j++)
+    for (let i = 0; i <= nx; i++) {
+      const [x, z, k] = [X(i), Z(j), at(i, j)];
+      const [f, deck, bump, base, inward] = levels(shape, x, z);
+      [F[k], L[k], B[k]] = [f, lidOf(x, z), base];
+      pos.set([x, 0, z], k * 3);
+      lev.set([f, deck, bump, base], k * 4);
+      ins[k] = inward;
+      way[k] = shape.haul(x, z);
+    }
+  const slope = (h: Float32Array, out: Float32Array, i: number, j: number) => {
+    const k = at(i, j);
+    const dx = (h[at(i + 1, j)]! - h[at(i - 1, j)]!) / (hx * (i && i < nx ? 2 : 1));
+    const dz = (h[at(i, j + 1)]! - h[at(i, j - 1)]!) / (hz * (j && j < nz ? 2 : 1));
+    const m = Math.hypot(dx, 1, dz);
+    out.set([-dx / m, 1 / m, -dz / m], k * 3);
+  };
+  const index: number[] = [];
+  for (let j = 0; j <= nz; j++)
+    for (let i = 0; i <= nx; i++) {
+      slope(F, nf, i, j);
+      slope(L, nl, i, j);
+      slope(B, nb, i, j);
+      if (i < nx && j < nz) index.push(at(i, j), at(i, j + 1), at(i + 1, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1));
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(nf, 3));
+  g.setAttribute("aNl", new THREE.BufferAttribute(nl, 3));
+  g.setAttribute("aNb", new THREE.BufferAttribute(nb, 3));
+  g.setAttribute("aLevel", new THREE.BufferAttribute(lev, 4));
+  g.setAttribute("aIn", new THREE.BufferAttribute(ins, 1));
+  g.setAttribute("aRoad", new THREE.BufferAttribute(way, 1));
+  g.setIndex(index);
+  const { m, code } = surfaceMaterial(shape, uniforms);
+  const face = { value: new THREE.Vector2(shape.face.x, shape.face.z) };
+  onSurface(m, uniforms, {
+    // Every site's own dimensions are written into its shader.
+    key: code,
+    uniforms: { uRest: uniforms.uRest, uFace: face, uGate: uniforms.uGate },
+    varying: "attribute vec3 aNl; attribute vec3 aNb; attribute float aRoad;\nvarying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad;",
+    vertex: "vNf = normal; vNl = aNl; vNb = aNb; vAt = transformed; vRoad = aRoad;",
+    fragment: (s) =>
+      s
+        .replace(
+          "#include <common>",
+          `#include <common>
+uniform float uLevel; uniform float uWork; uniform float uLean; uniform float uRest; uniform vec2 uFace; uniform vec2 uGate; uniform mat3 normalMatrix;
+varying vec4 vLevel; varying float vIn; varying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad;
+${GROUND_GLSL}
+vec3 gUp; float gRough;`,
+        )
+        .replace("#include <color_fragment>", `#include <color_fragment>\n${code}`)
+        .replace("#include <roughnessmap_fragment>", "float roughnessFactor = gRough;")
+        .replace("#include <normal_fragment_maps>", "normal = normalize(normalMatrix * gUp);"),
+  });
+  const top = new THREE.Mesh(g, m);
+  top.name = "surface";
+  top.castShadow = top.receiveShadow = true;
+  top.frustumCulled = false;
+  top.customDepthMaterial = onSurface(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), uniforms, { key: "depth" });
+  group.add(top);
+
+  /* The cut sides. Each is drawn in its own plane and turned into place. */
+  const lowest = Math.min(...B);
+  const floor = lowest - Math.max(9, (shape.crest + shape.pit) * 0.22);
+  const WELLS = 24;
+  // The cut is drawn from behind its own axes, where x runs the other way.
+  const wellAt = { value: new Float32Array(WELLS).fill(1e6) };
+  const spread = { value: 50 };
+  const declare = `
+varying vec4 vLevel; varying float vIn;
+uniform sampler2D uStrata; uniform vec2 uSpan; uniform float uLevel; uniform float uWork; uniform float uLean; uniform float uTime; uniform float uFlow; uniform float uPull;
+uniform float uWells[${WELLS}]; uniform float uSpread; uniform float uFloor;
+float gBand(float v, float at, float half_) { return smoothstep(half_ + 0.35, half_ - 0.35, abs(v - at)); }`;
+  const gasCode = o.gas
+    ? `
+  // Every cubic metre makes gas and every well draws it from the ground halfway to the next one. What crosses a ring at r
+  // was made outside it, so gas moves at (R² − r²) / 2r, and R² − r² of any parcel grows by the same factor each second.
+  float near_ = 1e6;
+  for (int i = 0; i < ${WELLS}; i++) near_ = min(near_, abs(at.x - uWells[i]));
+  float part = clamp(near_ / uSpread, 0.0, 0.995);
+  float parcel = log(1.0 - part * part) - uFlow;
+  float level_ = (at.y + 1.1 * wasteNoise(at.xy * vec2(0.07, 0.04))) / max(1.5, px * 4.2);
+  float row = floor(level_);
+  float lot = fract(row * 0.6180340);
+  // A bright head toward the well and a tail behind it.
+  float f_ = fract(parcel * 0.8 + lot);
+  float line = smoothstep(1.0, 0.94, f_) * pow(f_, 3.0);
+  float thin = exp(-pow((fract(level_) - 0.5) * 5.0, 2.0));
+  float drawn = smoothstep(1.0, 4.0, at.y - vLevel.w) * smoothstep(1.0, 5.0, shown - at.y);
+  glow += mix(tint, vec3(1.0, 0.86, 0.55), 0.6) * line * thin * drawn * uPull * (0.5 + 1.4 * heat) * smoothstep(0.99, 0.6, part);`
+    : "";
+  const cut = cutMaterial({
+    declare,
+    uniforms: { ...uniforms, uStrata: { value: strata }, uSpan: { value: new THREE.Vector2(shape.low, 1 / (shape.high - shape.low)) }, uWells: wellAt, uSpread: spread, uFloor: { value: floor } },
+    vertexDeclare: LEVEL_GLSL,
+    // A column of two: its foot stands on the block's floor and its head on the surface.
+    vertex: `transformed.y = position.y > 0.5 ? shownAt() : ${floor.toFixed(3)};\nvLevel = aLevel;\nvIn = aIn;`,
+    aged: "texture2D(uStrata, vec2(0.75, ((vCutAt.y - vLevel.y) / (1.0 + uLean * max(0.0, vIn)) - uSpan.x) * uSpan.y)).r * 100.0",
+    shade: `
+float px = max(fwidth(at.y), 0.001);
+float k_ = 1.0 + uLean * max(0.0, vIn);
+float lid = uLevel * k_ + vLevel.y + vLevel.z * uWork;
+float shown = vIn > 0.0 ? max(vLevel.w, min(vLevel.x, lid)) : vLevel.x;
+float under = vLevel.w - at.y;
+float blot = wasteNoise(at.xy * vec2(0.09, 0.4)) * 0.6 + wasteNoise(at.xy * vec2(0.5, 1.7)) * 0.4;
+float grit = wasteNoise(at.xy * 3.1);
+vec3 dirt = mix(vec3(0.20, 0.135, 0.078), vec3(0.31, 0.225, 0.135), blot) * (0.84 + 0.3 * grit);
+if (under > 0.0) {
+  // Native ground, down through loam and till to bedded shale.
+  float y = at.y + 1.6 * (wasteNoise(vec2(at.x * 0.02, 1.0)) - 0.5) + 0.5 * (wasteNoise(vec2(at.x * 0.13, 4.0)) - 0.5);
+  float bed = wasteNoise(vec2(at.x * 0.03, y * 1.5)) * 0.6 + wasteNoise(vec2(at.x * 0.11, y * 4.3)) * 0.4;
+  vec3 till = mix(vec3(0.235, 0.165, 0.098), vec3(0.33, 0.25, 0.155), blot) * (0.86 + 0.26 * grit);
+  vec3 shale = mix(vec3(0.105, 0.10, 0.098), vec3(0.205, 0.195, 0.18), bed) * (0.9 + 0.2 * grit);
+  cut = mix(till, shale, smoothstep(-0.55, -0.62, y / abs(uFloor)));
+  if (vIn <= 0.0) cut = mix(vec3(0.075, 0.055, 0.034), cut, smoothstep(0.25, 0.65, under));
+  else {
+    // The liner system from the top: drainage gravel, geomembrane, compacted clay. The membrane is 1.5 mm thick and is drawn a pixel wide.
+    float sheet_ = max(0.09, px * 1.3);
+    vec3 clay = vec3(0.245, 0.17, 0.115) * (0.9 + 0.16 * grit);
+    vec3 gravel = mix(vec3(0.30, 0.28, 0.25), vec3(0.56, 0.53, 0.47), smoothstep(0.25, 0.75, wasteNoise(at.xy * 7.0)));
+    cut = mix(cut, clay, 1.0 - smoothstep(1.5, 1.5 + px, under));
+    cut = mix(cut, vec3(0.008), 1.0 - smoothstep(0.6 + sheet_, 0.6 + sheet_ + px * 0.5, under));
+    cut = mix(cut, gravel, 1.0 - smoothstep(0.6, 0.6 + px * 0.5, under));
+    // Perforated pipe at the bottom of each fold.
+    vec2 toPipe = vec2(abs(mod(at.x + ${(FOLD / 2).toFixed(1)}, ${FOLD.toFixed(1)}) - ${(FOLD / 2).toFixed(1)}), under - 0.3);
+    cut = mix(cut, vec3(0.012), smoothstep(0.2 + px * 0.5, 0.2, length(toPipe)) * step(${(shape.pit * shape.slope + 4).toFixed(1)}, vIn));
+  }
+  old = 0.0;
+} else {
+  // Buried lifts have settled unevenly, so no seam is straight.
+  float sag = 1.3 * (wasteNoise(vec2(at.x * 0.043, at.y * 0.05)) - 0.5) + 0.7 * (wasteNoise(vec2(at.x * 0.15, at.y * 0.21)) - 0.5) + 0.22 * (wasteNoise(at.xy * vec2(0.6, 0.9)) - 0.5);
+  float v = ((at.y - vLevel.y + sag) / k_ - uSpan.x) * uSpan.y;
+  vec4 lay = texture2D(uStrata, vec2(0.25, v));
+  float heat = texture2D(uStrata, vec2(0.75, v)).g;
+  vec3 tint = pow(lay.rgb, vec3(2.2));
+  // Lifts and loads a truck wide show from afar, where the shreds are finer than a pixel.
+  float load_ = wasteNoise(at.xy * vec2(0.13, 0.62) + 3.0) * 0.55 + wasteNoise(at.xy * vec2(0.55, 1.5) + 8.0) * 0.45;
+  float far_ = dot(texture2D(cMap, cUv * vec2(0.17, 0.24) + 0.11).rgb, vec3(0.33));
+  float tone = clamp(dot(cut, vec3(0.33)) / 0.085, 0.35, 2.4) * (0.5 + 0.55 * load_ + 0.45 * clamp(far_ / 0.09, 0.3, 2.4));
+  // The year's color lies on the waste as a wash: its shreds, sheets and shadows stay.
+  cut = mix(tint * (0.16 + 0.70 * tone), cut * (0.7 + 0.8 * load_) * 1.7, 0.26);
+  float seam = smoothstep(0.75, 0.35, lay.a) * (0.35 + 0.65 * smoothstep(0.3, 0.55, wasteNoise(at.xy * vec2(0.11, 0.7) + 31.0)));
+  cut = mix(cut, dirt * (0.5 + 0.5 * dot(tint, vec3(0.5))), seam);
+  float below_ = shown - at.y;
+  bool capped = vLevel.x <= lid + 0.04;
+  float cover = capped ? 0.35 : 0.3 * (1.0 - step(0.3, vLevel.z) * uWork);
+  float soiled = 1.0 - smoothstep(cover, cover + max(px, 0.08), below_);
+  cut = mix(cut, dirt, soiled);
+  if (capped) cut = mix(cut, vec3(0.05, 0.05, 0.03), (1.0 - smoothstep(0.12, 0.12 + px * 0.6, below_)) * 0.8);
+  ${o.gas ? "glow = tint * tint * (0.10 + 0.95 * heat) * (0.45 + 0.75 * tone) * (0.94 + 0.06 * sin(uTime * 1.1 + at.y * 0.9)) * lay.a * (1.0 - soiled);" : "glow = tint * 0.05 * lay.a * (1.0 - soiled);"}
+  ${gasCode}
+}`,
+  });
+  const side = (n: number, along: (k: number) => [x: number, z: number], span: number, place: (m: THREE.Mesh) => void, start: number) => {
+    const p = new Float32Array((n + 1) * 6);
+    const l = new Float32Array((n + 1) * 8);
+    const d = new Float32Array((n + 1) * 2);
+    const ix: number[] = [];
+    for (let k = 0; k <= n; k++) {
+      const [x, z] = along(k / n);
+      const [f, deck, bump, base, inward] = levels(shape, x, z);
+      for (const h of [0, 1]) {
+        const v = k * 2 + h;
+        p.set([start + (span * k) / n, h, 0], v * 3);
+        l.set([f, deck, bump, base], v * 4);
+        d[v] = inward;
+      }
+      if (k < n) ix.push(k * 2, k * 2 + 2, k * 2 + 1, k * 2 + 1, k * 2 + 2, k * 2 + 3);
+    }
+    const w = new THREE.BufferGeometry();
+    w.setAttribute("position", new THREE.BufferAttribute(p, 3));
+    w.setAttribute("normal", new THREE.BufferAttribute(new Float32Array((n + 1) * 6).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
+    w.setAttribute("age", new THREE.BufferAttribute(new Float32Array((n + 1) * 2), 1));
+    w.setAttribute("aLevel", new THREE.BufferAttribute(l, 4));
+    w.setAttribute("aIn", new THREE.BufferAttribute(d, 1));
+    w.setIndex(ix);
+    const mesh = new THREE.Mesh(w, cut);
+    mesh.name = "cut";
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    place(mesh);
+    group.add(mesh);
+  };
+  side(nx, (t) => [x0 + (x1 - x0) * t, z1], x1 - x0, (w) => w.position.set(0, 0, z1), x0);
+  side(nz, (t) => [x1, z1 + (z0 - z1) * t], z1 - z0, (w) => (w.position.set(x1, 0, 0), (w.rotation.y = Math.PI / 2)), -z1);
+  side(nx, (t) => [x1 + (x0 - x1) * t, z0], x1 - x0, (w) => (w.position.set(0, 0, z0), (w.rotation.y = Math.PI)), -x1);
+  side(nz, (t) => [x0, z0 + (z1 - z0) * t], z1 - z0, (w) => (w.position.set(x0, 0, 0), (w.rotation.y = -Math.PI / 2)), z0);
+
+  return {
+    group,
+    uniforms,
+    strata,
+    floor,
+    set(level, working) {
+      uniforms.uLevel.value = level;
+      uniforms.uWork.value = working ? 1 : 0;
+      uniforms.uGate.value.set(...shape.gateAt(level));
+    },
+    wells(xs, spacing) {
+      wellAt.value.fill(1e6);
+      xs.slice(0, WELLS).forEach((x, i) => (wellAt.value[i] = -x));
+      spread.value = spacing / 2;
+    },
+    dispose() {
+      group.traverse((x) => {
+        if (x instanceof THREE.Mesh) x.geometry.dispose();
+      });
+      m.dispose();
+      cut.dispose();
+      strata.dispose();
+    },
+  };
+}
+
+/** Lines along the finished design that is still to be filled: its profile at both ends of the block, and the edge of every bench. */
+export function outline(shape: Shape, u: Levels, look: THREE.LineBasicMaterialParameters): THREE.LineSegments {
+  const p: number[] = [];
+  const left: number[] = [];
+  const x0 = OUTSIDE - shape.across;
+  const run = (n: number, spot: (t: number) => [number, number]) => {
+    for (let i = 0; i < n; i++) {
+      const ends = [spot(i / n), spot((i + 1) / n)];
+      if (ends.some(([x, z]) => shape.inward(x, z) < 0)) continue;
+      for (const [x, z] of ends) {
+        p.push(x, shape.final(x, z), z);
+        left.push((shape.final(x, z) - shape.deck(x, z)) / (1 + shape.lean * shape.inward(x, z)));
+      }
+    }
+  };
+  for (const t of [0, 1 / 3, 2 / 3, 1]) run(Math.ceil(shape.across / 1.6), (k) => [x0 * (1 - k), shape.deep * t]);
+  // Every bench, or on a very high landfill every second or third.
+  const benches = Math.max(1, Math.floor((shape.crest - 1e-6) / RISE) + 1);
+  const period = Math.ceil(benches / 5) / benches;
+  for (let k = 1; k > 0.0001; k -= period) {
+    const d = shape.run * Math.min(1, k) + (k > 0.999 ? 0 : -BENCH / 2);
+    run(90, (t) => [-d, shape.deep * t]);
+  }
+  run(60, (t) => [x0, shape.deep * t]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+  g.setAttribute("aLeft", new THREE.Float32BufferAttribute(left, 1));
+  const m = new THREE.LineBasicMaterial({ transparent: true, depthWrite: false, ...look });
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uLevel = u.uLevel;
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute float aLeft; varying float vLeft;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvLeft = aLeft;");
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vLeft; uniform float uLevel;").replace("#include <color_fragment>", "#include <color_fragment>\nif (vLeft < uLevel + 0.3) discard;");
+  };
+  return new THREE.LineSegments(g, m);
+}
+
+export interface PipeRun {
+  /** Along the ground, from the far end toward the plant. */
+  path: [x: number, z: number][];
+  radius: number;
+  /** Metres still to go to the plant from the path's end. */
+  left: number;
+  /** Share of the site's gas in it, at the start and at the end. */
+  flow: [number, number];
+  /** Metres under the ground at a spot, where it goes below a road. */
+  under?: (x: number, z: number) => number;
+}
+/** Pipes lying on the surface and rising with it. `aAlong` is metres still to go, `aFlow` the share they carry. */
+export function pipes(shape: Shape, runs: PipeRun[], thick = 1, sides = 6): THREE.BufferGeometry {
+  const [pos, nrm, lev, ins, along, flow, ix]: number[][] = [[], [], [], [], [], [], []];
+  for (const r of runs) {
+    const pts: [number, number][] = [];
+    let total = 0;
+    r.path.forEach((a, i) => {
+      const b = r.path[i + 1];
+      if (!b) return void pts.push(a);
+      const n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3));
+      for (let k = 0; k < n; k++) pts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+    });
+    const step = pts.map((a, i) => (i ? Math.hypot(a[0] - pts[i - 1]![0], a[1] - pts[i - 1]![1]) : 0));
+    const length = step.reduce((a, b) => a + b, 0);
+    const start = pos!.length / 3;
+    pts.forEach(([x, z], i) => {
+      total += step[i]!;
+      const [a, b] = [pts[Math.max(0, i - 1)]!, pts[Math.min(pts.length - 1, i + 1)]!];
+      const m = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const across: [number, number] = [-(b[1] - a[1]) / m, (b[0] - a[0]) / m];
+      const l = levels(shape, x, z);
+      for (let k = 0; k <= sides; k++) {
+        const q = (k / sides) * Math.PI * 2;
+        const [c, s] = [Math.cos(q), Math.sin(q)];
+        pos!.push(x + across[0] * c * r.radius * thick, r.radius * 1.3 + s * r.radius * thick - (r.under?.(x, z) ?? 0), z + across[1] * c * r.radius * thick);
+        nrm!.push(across[0] * c, s, across[1] * c);
+        lev!.push(l[0], l[1], l[2], l[3]);
+        ins!.push(l[4]);
+        along!.push(r.left + length - total);
+        flow!.push(r.flow[0] + ((r.flow[1] - r.flow[0]) * total) / Math.max(1e-6, length));
+        if (i < pts.length - 1 && k < sides) {
+          const v = start + i * (sides + 1) + k;
+          ix!.push(v, v + sides + 1, v + 1, v + 1, v + sides + 1, v + sides + 2);
+        }
+      }
+    });
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos!, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm!, 3));
+  g.setAttribute("aLevel", new THREE.Float32BufferAttribute(lev!, 4));
+  g.setAttribute("aIn", new THREE.Float32BufferAttribute(ins!, 1));
+  g.setAttribute("aAlong", new THREE.Float32BufferAttribute(along!, 1));
+  g.setAttribute("aFlow", new THREE.Float32BufferAttribute(flow!, 1));
+  g.setIndex(ix!);
+  return g;
+}
+
+/* ---------- For src/studio.ts ---------- */
+
+/** `option` is "share=0.6 gas" and the like. The site is the one the page opens on. */
+export function exhibit(option: string) {
+  const num = (k: string, d: number) => Number(option.match(new RegExp(`${k}=([\\d.]+)`))?.[1] ?? d);
+  const shape = shapeOf({ area: num("area", 400_639), volume: num("volume", 9_590_543 / 0.8) });
+  const gas = option.includes("gas");
+  const b = makeBlock(shape, { gas });
+  const share = num("share", 0.6);
+  const working = share < 0.98;
+  b.set(shape.levelAt(share, working), working);
+  b.uniforms.uRest.value = working ? 0 : 1;
+  const pic = b.strata.image.data as Uint8Array;
+  const [old, mid, fresh] = ["#4a3524", "#8d6137", "#d9a85a"].map((c) => new THREE.Color(c)) as [THREE.Color, THREE.Color, THREE.Color];
+  const c = new THREE.Color();
+  const edges = Array.from({ length: 34 }, (_, n) => shape.levelAt((share * (n + 1)) / 33));
+  for (let k = 0, n = 0; k < TEXELS; k++) {
+    const level = shape.low + ((shape.high - shape.low) * (k + 0.5)) / TEXELS;
+    while (n < 32 && level > edges[n]!) n++;
+    const u = n / 32;
+    if (gas) c.setHSL(0.02 + 0.08 * u, 0.9, 0.12 + 0.4 * u);
+    else if (u < 0.5) c.lerpColors(old, mid, u * 2);
+    else c.lerpColors(mid, fresh, u * 2 - 1);
+    if (n % 2) c.multiplyScalar(0.86);
+    c.convertLinearToSRGB();
+    pic.set([c.r * 255, c.g * 255, c.b * 255, n < 32 && edges[n]! - level < 0.22 ? 70 : 255, 33 - n, u * 255, 0, 255], k * 8);
+  }
+  b.strata.needsUpdate = true;
+  const s = 90 / shape.across;
+  b.group.scale.setScalar(s);
+  b.group.rotation.y = -Math.PI / 2;
+  b.group.position.set((shape.deep * s) / 2, 0, 45 - OUTSIDE * s);
+  const all = new THREE.Group();
+  all.add(b.group);
+  return { object: all, reach: 70, grounded: false };
+}
