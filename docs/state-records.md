@@ -63,6 +63,38 @@ zero is large. On the December 20 capture it falls from 88 of 110 sites at zero 
 Each task names the record that would settle its disagreement. Tasks carry no price, because no cost has been
 measured for any of them.
 
+## See how the two sources agree overall
+
+```bash
+fwaste twin bench plan --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN"
+fwaste twin bench --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN" --capacity-band-bps 1000
+```
+
+`bench plan` counts who is in the comparison and why each of the others is left out, before any result. `bench` adds
+the quartiles. For Texas it divides the room EPA's figures leave by the tons the state reports. For California it
+gives the density that would make the two sources agree, and counts the sites where that density falls outside 0.40
+to 0.90 short tons per cubic yard. A design band turns each quartile into a wider range.
+
+Across 54 Texas sites the median ratio is 1.01, with quartiles at 0.71 and 1.29. The sources agree in the middle, but
+at half the sites they differ by more than a quarter. Only two states are covered, so the result carries
+`"national": false`.
+
+## Check the links
+
+```bash
+fwaste twin link stats --index "$INDEX" --pin "$PIN"
+fwaste twin link review lmop:21203/hh:1007615 --relation --index "$INDEX" --pin "$PIN"
+```
+
+`link stats` counts every LMOP listing and federal reporter and lists the links that need a person: two listings on
+one reporter, or two points more than 10 km apart. In the December 1 release 1,121 listings carry the ID of a
+reporter in it. Two of them share one reporter, and 42 sit more than 10 km from theirs. Another 211 listings carry an
+ID the release does not hold.
+
+`link review` puts the two records side by side. With `--relation` it says what a shared ID can support. It can join
+two records of one site. It cannot join permitted units, and it says nothing about ownership. A pair more than 10 km
+apart is refused with both records shown.
+
 ## What it does not tell you
 
 A disagreement shows that the listed assumptions cannot all hold. It does not say which source is wrong, that a
@@ -76,4 +108,5 @@ checks the order, both kinds of point refusal, and that every suggested command 
 ```bash
 python3 -I -B tools/decision_checks/test_state_cards.py
 python3 -I -B tests/e2e/bd-043/state.py --cards "$CARDS" --swis "$SWIS" --swis-pin "$SWIS_PIN"
+python3 -I -B tests/e2e/bd-038/links.py --index "$INDEX"
 ```

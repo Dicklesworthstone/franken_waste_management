@@ -87,6 +87,21 @@ def ladder(sites, pairs):
     return {str(bps): sum(n > bps for n in needed) for bps in (500, 1000, 2000, 3000, 5000)}
 
 
+def quartiles(sites, texas, california, band):
+    """Federal room over the state's figure, at both ends of the design band, from exact fractions."""
+    out = {}
+    for state, pairs, density in (("CA", california, DENSITY[0]), ("TX", texas, 1)):
+        ends = [sorted((federal + sign * Fraction(sites[key]["capacity_t"]) / ST * band / 10000) * density / filed[0]
+                       for key, (federal, filed) in pairs.items()) for sign in (-1, 1)]
+        spread = []
+        for quarter in (1, 2, 3):
+            at, part = divmod((len(pairs) - 1) * quarter, 4)
+            low, high = (e[at] if not part else e[at] + (e[at + 1] - e[at]) * Fraction(part, 4) for e in ends)
+            spread.append((Fraction(floor(low * 10000), 10000), Fraction(ceil(high * 10000), 10000)))
+        out[state] = len(pairs), sum(v < 0 for v in ends[1]), sum(v < 0 for v in ends[0]), spread
+    return out
+
+
 def replay(options):
     run_id = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
     cards_pin = "sha256:" + hashlib.sha256(options.cards.read_bytes()).hexdigest()
@@ -118,7 +133,8 @@ def replay(options):
     _, later = activities(paths[swis_refresh.NAME], headers)
     counts = {}
     for cut, records in ((FIRST, first), (LATER, later)):
-        pairs = texas | comparable(sites, records)
+        california = comparable(sites, records)
+        pairs = texas | california
         for band in (0, 1000):
             extra = ["--capacity-band-bps", str(band)] if band else []
             step = f"contradictions-{cut[:10]}-{band}"
@@ -134,6 +150,17 @@ def replay(options):
             tasks, _ = read("tasks" + step[14:], "twin tasks", cut, *extra)
             require([t["set_id"][13:] for t in tasks["tasks"]] == [r[0] for r in want]
                     and all(t["priced"] is False for t in tasks["tasks"]), step + " tasks")
+            bench, _ = read("bench" + step[14:], "twin bench", cut, *extra)
+            told = {r["state"]: (r["observed"]["compared"], r["negative"]["certain"], r["negative"]["possible"],
+                                 [tuple(Fraction(r[q][end]) for end in ("lo", "hi")) for q in ("p25", "p50", "p75")])
+                    for r in bench["bench"]}
+            require(told == quartiles(sites, texas, california, band), step + " bench")
+            if not band:
+                # KA-WST-92: 54 Texas sites, median ratio 1.015, quartiles 0.71 and 1.29, two negative.
+                count, certain, _, spread = told["TX"]
+                require((count, certain) == (54, 2)
+                        and abs(spread[1][0] - Fraction("1.015")) < Fraction(1, 1000)
+                        and [round(float(spread[i][0]), 2) for i in (0, 2)] == [0.71, 1.29], "KA-WST-92 differs")
 
     # P02 saved its own federal remainder and permit for 1000090, rounded to whole short tons.
     report, _ = read("texas", "set show remaining:hh:1000090 --members", LATER)

@@ -1493,13 +1493,16 @@ id = "twin.bench"
 words = ["twin", "bench"]
 milestone = "M0"
 section = "37.5"
-flags = ["--province <p>"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--capacity-band-bps <bps>", "--state <state>", "--province <p>"]
+required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
 id = "twin.bench.plan"
 words = ["twin", "bench", "plan"]
 milestone = "M0"
 section = "37.5"
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--state <state>"]
+required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
 id = "twin.card.export"
