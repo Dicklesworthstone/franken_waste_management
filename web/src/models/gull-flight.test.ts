@@ -1,7 +1,7 @@
 /** Holds the gulls to the engine that worked out how they fly. Both files of `bun run physics` must be there. */
 import { expect, test } from "bun:test";
 import * as THREE from "three";
-import { work } from "../gull-flight";
+import { ways } from "../gull-flight";
 import { physics } from "../physics-node";
 import { beating, BIRD, FLIGHTS, FOLD, KEPT, radius, Undulating } from "./gull-flight";
 import { folded, GLIDE, makeGull, type GullPose } from "./gulls";
@@ -24,18 +24,21 @@ function reach(pose: Partial<GullPose>): number {
   return far;
 }
 
-test("the flights on the page are the ones the engine works out", async () => {
-  const now = await work(await physics());
+const now = await ways(await physics());
+test("the engine was given the wing on the page", () => {
   expect(now.span).toBeCloseTo(FLIGHTS.span, 4);
   expect(now.area).toBeCloseTo(FLIGHTS.area, 4);
   expect(now.styles).toHaveLength(FLIGHTS.styles.length);
-  now.styles.forEach((s, i) => {
-    const kept = FLIGHTS.styles[i]!;
+});
+
+FLIGHTS.styles.forEach((kept, i) =>
+  test(`the flight at ${kept.airspeed} m/s under ${kept.load} weights is the one the engine works out`, () => {
+    const s = now.styles[i]!();
     console.log(`${s.airspeed} m/s, ${s.load} weights: sweeps ${((s.stroke * 360) / Math.PI).toFixed(0)} degrees, twists ${s.twist.toFixed(2)}, ${s.watts.toFixed(1)} W, sinks ${s.sink.toFixed(2)} m/s, turns in ${radius(s).toFixed(0)} m`);
     for (const k of ["airspeed", "load", "stroke", "incidence", "twist", "watts", "sink"] as const) expect(Math.abs(s[k] - kept[k])).toBeLessThan(2e-3 * Math.max(1, Math.abs(kept[k])));
     s.bob.forEach((y, j) => expect(Math.abs(y - kept.bob[j]!)).toBeLessThan(1e-4));
-  });
-}, 60_000);
+  }, 60_000),
+);
 
 test("the drawn wing keeps as much of its span on the upstroke as the law was told", () => {
   const { elbow, wrist, sweep } = folded(FOLD);

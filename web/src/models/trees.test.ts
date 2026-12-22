@@ -13,9 +13,9 @@ const triangles = (o: THREE.Object3D) => {
   return { draws, n };
 };
 
-test("every species keeps its triangle budget at each level of detail", () => {
-  const limit: Record<Lod, [number, number]> = { near: [20_000, 62_000], mid: [3_000, 10_000], far: [300, 1_250] };
-  for (const species of all)
+for (const species of all)
+  test(`${species} keeps its triangle budget at each level of detail`, () => {
+    const limit: Record<Lod, [number, number]> = { near: [20_000, 62_000], mid: [3_000, 10_000], far: [300, 1_250] };
     for (const lod of ["near", "mid", "far"] as Lod[]) {
       const tree = makeTree(species, { lod });
       const parts = tree.group.children.map((m) => (m as THREE.InstancedMesh).geometry.index!.count / 3);
@@ -24,7 +24,7 @@ test("every species keeps its triangle budget at each level of detail", () => {
       expect(n).toBeGreaterThan(limit[lod][0]);
       expect(n).toBeLessThan(limit[lod][1]);
     }
-}, 60_000);
+  }, 60_000);
 
 test("every level of detail fills the same outline", () => {
   for (const species of all) {

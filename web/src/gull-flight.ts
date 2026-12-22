@@ -38,17 +38,22 @@ export function drawn(): { span: number; area: number; outline: number[] } {
 }
 
 const round = (x: number) => Number(x.toPrecision(5));
-export async function work(engine: Physics) {
+/** The wing the engine is given, and every way of flying it, each still to be worked out. */
+export async function ways(engine: Physics) {
   const { BIRD, KEPT, LOADS, SPEEDS } = await import("./models/gull-flight");
   const { span, area, outline } = drawn();
   const styles = SPEEDS.flatMap((airspeed) =>
-    LOADS.map((load): Style => {
+    LOADS.map((load) => (): Style => {
       // In a turn the wings lift along the bird's own up, and more of them than its weight.
       const f = engine.gull({ mass: BIRD.mass, span, area, kept: KEPT, outline }, { airspeed, beats: BIRD.beats, load, climb: BIRD.climb / load });
       return { airspeed, load, stroke: round(f.stroke), incidence: round(f.incidence), twist: round(f.twist), watts: round(f.watts), sink: round(f.sink), bob: f.bob.map(round) };
     }),
   );
   return { span: round(span), area: round(area), outline: outline.map(round), styles };
+}
+export async function work(engine: Physics) {
+  const all = await ways(engine);
+  return { ...all, styles: all.styles.map((fly) => fly()) };
 }
 
 if (import.meta.main) {
