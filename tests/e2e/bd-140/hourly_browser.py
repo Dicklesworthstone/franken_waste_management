@@ -21,6 +21,21 @@ def selected(page):
     return page.evaluate("HourlyStudy.selected()")
 
 
+def follow_study(page, name, view):
+    """A committed navigation can still be parsing the destination's embedded data."""
+    folder = page.url.partition("#")[0].rsplit("/", 1)[0]
+    marker = page.locator("html").get_attribute("data-selection")
+    page.click("#"+name+"Link")
+    page.wait_for_url(lambda url: url.partition("#")[0] == folder+"/"+name+".html")
+    page.locator('body[data-ready="true"]').wait_for(state="attached")
+    page.wait_for_function("document.documentElement.dataset.selectionState==='matched'")
+    require(marker and marker == page.locator("html").get_attribute("data-selection")
+            and page.is_hidden("#error"), "study link changed edition or failed to load "+name)
+    proof = src.debris.decode_json(page.text_content("#proof"), name+" evidence")
+    field, pin = ("dispatch", "dispatch_pin") if name == "dispatch" else ("study", "pin")
+    require(proof[field] == view[pin], "study link opened different inputs for "+name)
+
+
 def whole_years(page, data, report, counts):
     expected = {(k, y, n, kind) for y, entries in data["support"].items() for k, status in entries.items()
                 if status == "complete" for n in (1, 2) for kind in ("outlet", "none")}
@@ -180,10 +195,10 @@ def calendar_controls(page, url, view, counts):
     page.reload()
     require(page.url == saved and page.input_value("#day") == "2024-06-17"
             and page.input_value("#startDate") == "2024-06-16", "reloaded a different outage")
-    page.click("#dispatchLink")
+    follow_study(page, "dispatch", view)
     shift = page.evaluate("DispatchStudy.selected()")
     require(shift["settings"]["start"] == 167 and shift["day"] == 168, "wrong daily dates")
-    page.click("#hourlyLink")
+    follow_study(page, "hourly", view)
     require(page.url == saved, "daily round trip silently selected a different treatment window")
     page.click("#allGroups")
     page.locator("#cases tbody tr").first.wait_for(timeout=150000)
@@ -273,12 +288,11 @@ def exercise(page, url, data, view, report):
     page.select_option("#trucks", "1")
     page.select_option("#outage", "none")
     clocks(page, data, counts)
-    page.click("#dispatchLink")
-    page.locator('body[data-ready="true"]').wait_for(state="attached")
+    follow_study(page, "dispatch", view)
     shift = page.evaluate("DispatchStudy.selected()")
     require(shift["id"] == original["key"] and shift["year"] == "2025" and shift["settings"]["fleet"] == 1
             and shift["settings"]["outage"] == "none", "lost dispatch controls")
-    page.click("#hourlyLink")
+    follow_study(page, "hourly", view)
     require(selected(page)["key"] == original["key"] and selected(page)["outage"] == "none"
             and selected(page)["year"] == "2025" and selected(page)["trucks"] == 1, "lost hourly link")
     page.click("#finder summary")
