@@ -1,7 +1,9 @@
 """Replay all paired annual results and inspect the measured and uniform hours in offline Chrome."""
 import argparse
 from collections import Counter
+from datetime import date
 import json
+import math
 from pathlib import Path
 import sys
 from urllib.parse import quote, unquote
@@ -29,7 +31,7 @@ def whole_years(page, data, report, counts):
             require(case in expected, "extra or duplicate hourly comparison")
             expected.remove(case)
         batch = page.evaluate("cases=>JSON.stringify(cases.map(c=>HourlyStudy.run(...c)))", cases)
-        offline.same(rows, json.loads(batch), counts, "annual."+str(start))
+        offline.same(rows, src.debris.decode_json(batch, "paired annual results"), counts, "annual."+str(start))
         counts["annual_cases"] += 2*len(rows)
     require(not expected, "missing supported hourly comparisons")
 
@@ -43,7 +45,7 @@ def clocks(page, data, counts):
         counts["hour_rows"] += sum(map(len, py[mode]["hours"]))
         counts["trips"] += py[mode]["trips"]
     browser = page.evaluate("a=>JSON.stringify(HourlyStudy.run(...a,true))", args)
-    offline.same(py, json.loads(browser), counts, "hourly."+".".join(map(str, args)))
+    offline.same(py, src.debris.decode_json(browser, "selected hours"), counts, "hourly."+".".join(map(str, args)))
     wanted = py["measured"]["deficit_l"]/1000
     require(f"{wanted:,.3f} m³" == page.locator("#values b").nth(1).text_content(), "wrong annual shortfall")
     require(page.locator("#dailyRows tbody tr").count() == 24, "missing hourly entry")
@@ -58,6 +60,82 @@ def fit(page, width):
             f"broken layout at {width}px")
 
 
+def check_stocks(page, data, counts):
+    """Sum the printed Python daily ledger over disjoint parts of the year, for each point and together."""
+    current = selected(page)
+    when = date.fromisoformat(page.input_value("#startDate"))
+    case = hourly_timing.experiment(data, current["key"], current["year"], when, trace=True)["rows"][0]
+    first = case["day"]
+    end = first+4
+    for i in (-1, 0, 1, 2):
+        wanted = {}
+        for mode in hourly_timing.MODES:
+            sites = case[mode][current["trucks"]-1]["operation"]["sites"]
+            chosen = sites if i == -1 else [sites[i]]
+            rows = [r for s in chosen for r in s["rows"]]
+            closed = [r for r in rows if r["outage"] == "outlet"]
+            require(len(closed) == 4*len(chosen), "wrong number of interrupted cell days")
+            opening = math.fsum(r["tank"]+r["sump"] for r in rows if r["day"] == first-1)
+            closing = math.fsum(r["tank"]+r["sump"] for r in rows if r["day"] == end-1)
+            wanted[mode] = dict(opening=opening, closing=closing, during=math.fsum(r["deficit"] for r in closed),
+                                annual=math.fsum(s["deficit"] for s in chosen),
+                                before=math.fsum(r["deficit"] for r in rows if r["day"] < first),
+                                after=math.fsum(r["deficit"] for r in rows if r["day"] >= end),
+                                **{k: math.fsum(r[k] for r in closed) for k in ("inlet", "treated", "hauled")})
+        offline.same(wanted, page.evaluate("i=>HourlyStudy.balance(i)", i), counts, f"{when}.water.{i}")
+        counts["water_books"] += 2
+
+
+def stress_controls(page, data, counts):
+    page.click("#denton")
+    page.click("#showDates")
+    page.click("#stockBook summary")
+    require("4.809" in page.inner_text("#beforeOutage") and "18.146" in page.inner_text("#fourDayTable"),
+            "opening stock or shortfall after treatment missing")
+    check_stocks(page, data, counts)
+    page.click("#testDates")
+    page.locator("#calendarResults").wait_for(state="visible", timeout=150000)
+    require("539.763" in page.inner_text("#peakRecorded") and "456.112" in page.inner_text("#peakUniform")
+            and "350 starts" in page.inner_text("#wetReference"), "wrong worst window or storage count")
+    page.click("#peakRecorded")
+    require(page.input_value("#startDate") == "2024-06-01" and "891.725" in page.inner_text("#beforeOutage")
+            and "258.629" in page.inner_text("#fourDayTable") and "281.134" in page.inner_text("#fourDayTable")
+            and "89.154" in page.inner_text("#antecedent"), "June 1 carry-in missing")
+    check_stocks(page, data, counts)
+    page.select_option("#stockSite", "1")
+    require("293.601" in page.inner_text("#beforeOutage") and "Point B" in page.inner_text("#fourDayTable"),
+            "wrong member balance")
+    page.select_option("#stockSite", "-1")
+    for width in (320, 390, 920, 1440):
+        fit(page, width)
+        page.wait_for_function("""()=>document.querySelector('#stressPlot svg').viewBox.baseVal.width
+            ===document.querySelector('#stressPlot').clientWidth""")
+        require(page.locator("#stockDetails .tableframe").evaluate_all("xs=>xs.every(t=>t.scrollWidth<=t.clientWidth)"),
+                f"water ledger cut off at {width}px")
+        counts["stress_widths"] += 1
+    page.click("#peakRecorded")
+    require(page.input_value("#startDate") == "2024-06-02" and "468.466" in page.inner_text("#fourDayTable"),
+            "second tied maximum missing")
+    page.focus("#startTrack")
+    page.keyboard.press("ArrowLeft")
+    require(page.input_value("#startDate") == "2024-06-01", "start cursor failed")
+    page.select_option("#trucks", "1")
+    require("795.370" in page.inner_text("#peakRecorded") and "714.554" in page.inner_text("#peakUniform"),
+            "stale truck-count extrema")
+    page.focus("#startTrack")
+    for key, when in (("End", "2024-12-28"), ("Home", "2024-01-01")):
+        page.keyboard.press(key)
+        require(page.input_value("#startDate") == when, "missing end date "+when)
+        check_stocks(page, data, counts)
+    page.select_option("#outage", "none")
+    require(page.is_hidden("#fourDays") and page.evaluate("HourlyStudy.balance(-1)") is None,
+            "a closed-outlet ledger remained under continuous treatment")
+    page.click("#maxWindow")
+    require(page.input_value("#startDate") == "2024-04-08" and page.is_visible("#fourDays"),
+            "failed to restore wet window")
+    page.click("#stockBook summary")
+
+
 def calendar_controls(page, url, view, counts):
     page.click("#glencoe")
     page.click("#showDates")
@@ -70,6 +148,8 @@ def calendar_controls(page, url, view, counts):
     page.locator("#calendarResults").wait_for(state="visible", timeout=150000)
     text = page.inner_text("#calendarStatus")
     require("363 starts" in text and "359 dates" in text and "1 date." in text, "wrong daily effects")
+    require(page.is_disabled("#peakRecorded") and "All starts tie" in page.inner_text("#peakRecorded")
+            and "250.879" in page.inner_text("#peakRecorded"), "all-start tie was presented as one worst date")
     dates = page.locator("#differentDates tbody tr")
     require(dates.count() == 4 and "-22.545" in dates.nth(1).inner_text() and "+9.320" in dates.nth(1).inner_text(),
             "wrong calendar table")
@@ -94,7 +174,7 @@ def calendar_controls(page, url, view, counts):
     page.click("#backToChart")
     page.click("#nextDay")
     saved = page.url
-    fields = json.loads(unquote(saved.split("#", 1)[1]))
+    fields = src.debris.decode_json(unquote(saved.split("#", 1)[1]), "calendar link")
     require(fields[4:] == [1,"outlet",0,168,6,view["timing"],167], "manual link lost its start or display day")
     page.reload()
     require(page.url == saved and page.input_value("#day") == "2024-06-17"
@@ -143,7 +223,7 @@ def exercise(page, url, data, view, report):
     page.set_default_timeout(65000)
     page.goto(url)
     page.locator("body[data-ready=true]").wait_for(state="attached")
-    proof = json.loads(page.text_content("#proof"))
+    proof = src.debris.decode_json(page.text_content("#proof"), "hourly evidence")
     require(proof["study"] == view["pin"] and proof["model"] == view["model"]
             and proof["timing"] == view["timing"] == hourly_timing.method()
             and proof["shared_haulage"] == view["dispatch_pin"] and proof["receipt"] == view["receipt"]
@@ -209,7 +289,7 @@ def exercise(page, url, data, view, report):
     page.reload()
     require(not selected(page)["available"] and page.is_hidden("#work"), "missing-case bookmark changed")
     for index, value in ((0,"0"*64), (1,"0"*64), (7,366), (8,24), (4,True), (2,"hh:9999999")):
-        fields = json.loads(unquote(saved.split("#",1)[1]))
+        fields = src.debris.decode_json(unquote(saved.split("#",1)[1]), "hourly link")
         fields[index] = value
         page.goto(url+"#"+quote(json.dumps(fields, separators=(",",":"))))
         page.locator("#error").wait_for(state="visible")
@@ -222,6 +302,7 @@ def exercise(page, url, data, view, report):
         page.goto("about:blank")
     page.goto(url)
     require(selected(page) == original, "clean reload did not recover the example")
+    stress_controls(page, data, counts)
     calendar_controls(page, url, view, counts)
     require(selected(page) == original, "manual calendar leaked into the default case")
     whole_years(page, data, report, counts)

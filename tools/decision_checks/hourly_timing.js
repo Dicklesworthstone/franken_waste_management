@@ -34,7 +34,13 @@ const HourlyDates = (() => {
   const sign=n=>(n>0?"+":"")+fmt(n/1000,3);
 
   function panel(db,stamp,change) {
-    let id,year,chosen,active,rows=[],token=0,month;
+    let id,year,chosen,active,rows=[],token=0,month,source,pair;
+    function stress() {
+      if (source && rows.length && !el("calendarResults").hidden) {
+        RainStress.draw(rows,year,source.settings.fleet,chosen,Math.min(source.days-4,source.wettest),
+          active,stamp,change);
+      }
+    }
     function monthView() {
       const dates=rows.filter(r=>new Date(Date.UTC(+year,0,r.day+1)).getUTCMonth()===month);
       el("month").textContent=months[month]+" "+year;
@@ -68,6 +74,7 @@ const HourlyDates = (() => {
         make("p","Neither clock shows a change in annual shortfall for any start."));
       el("calendarResults").hidden=false;
       monthView();
+      stress();
     }
     function sweep() {
       const runToken=++token, results=[];
@@ -97,11 +104,19 @@ const HourlyDates = (() => {
       el("calendarResults").hidden=true;
       el("calendar").replaceChildren();
       el("differentDates").replaceChildren();
+      el("stressPlot").replaceChildren();
+      el("stressPlot").onclick=el("peakUniform").onclick=el("peakRecorded").onclick=el("startTrack").oninput=null;
       el("testDates").disabled=false;
       el("endSweep").hidden=true;
     }
-    function sync(current) {
-      if (!current || id!==current.anchor || year!==current.year) reset();
+    function sync(current,results) {
+      if (!current || id!==current.anchor || year!==current.year) {
+        reset();
+        el("stockSite").value="-1";
+      }
+      source=current;
+      pair=results;
+      RainStress.renderBalance(pair,source);
       if (!current) { id=null; return; }
       id=current.anchor;
       year=current.year;
@@ -112,9 +127,11 @@ const HourlyDates = (() => {
       input.min=stamp(year,0);
       input.max=stamp(year,current.days-4);
       input.value=stamp(year,chosen);
-      el("calendarLabel").textContent=active?"Outlet shut "+stamp(year,chosen)+" through "+stamp(year,chosen+3)+".":
-        "The outlet is open above. Choosing a start here applies a four-day interruption.";
-      if (rows.length) monthView();
+      const site=db.records[id];
+      el("calendarLabel").textContent=[site.city,site.state].filter(Boolean).join(", ")+" · "+id+" · "+
+        (active?"Outlet shut "+stamp(year,chosen)+" through "+stamp(year,chosen+3)+".":
+        "The outlet is open above. Choosing a start here applies a four-day interruption.");
+      if (rows.length) {monthView();stress();}
     }
     el("startDate").onchange=event=>{
       const input=event.target;
@@ -122,11 +139,12 @@ const HourlyDates = (() => {
       change((input.valueAsNumber-Date.UTC(+year,0,1))/86400000);
     };
     el("maxWindow").onclick=()=>change(null);
+    el("stockSite").onchange=()=>RainStress.renderBalance(pair,source);
     el("testDates").onclick=sweep;
     el("endSweep").onclick=reset;
     el("prevMonth").onclick=()=>{month--;monthView();};
     el("nextMonth").onclick=()=>{month++;monthView();};
-    return {sync};
+    return {sync,stress};
   }
   return {forDate,run,panel};
 })();

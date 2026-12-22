@@ -37,7 +37,8 @@ def template(name):
         scripts[1:1] = ["storm_model.js", "dispatch_model.js", "dispatch_board.js", "dispatch_regions.js",
                         "dispatch_timing.js", "dispatch_continuity.js", "dispatch_newyear.js"]
     if name == "hourly":
-        scripts[1:1] = ["storm_model.js", "dispatch_model.js", "hourly_model.js", "hourly_chart.js", "hourly_timing.js"]
+        scripts[1:1] = ["storm_model.js", "dispatch_model.js", "hourly_model.js", "hourly_chart.js",
+                        "hourly_stress.js", "hourly_timing.js"]
     for tag, files in [(b"__CSS__", ["study.css"]), (b"__JS__", scripts)]:
         require(page.count(tag) == 1, "invalid study template")
         page = page.replace(tag, b"\n".join(Path(__file__).with_name(k).read_bytes() for k in files))

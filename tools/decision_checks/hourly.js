@@ -267,7 +267,7 @@ function choose(k,y,n,o,i=0,d=null,h=0,start=null) {
     evidence();
     links();
   }
-  dates.sync(source);
+  dates.sync(source,pair);
   document.body.dataset.ready="true";
 }
 
@@ -342,10 +342,21 @@ function boot() {
   let resize;
   addEventListener("resize",()=>{
     cancelAnimationFrame(resize);
-    resize=requestAnimationFrame(()=>{if (pair && !el("studyBody").hidden) plot(hour);});
+    resize=requestAnimationFrame(()=>{
+      if (pair && !el("studyBody").hidden) {plot(hour); dates.stress();}
+    });
   });
   window.HourlyStudy=Object.freeze({
     selected:()=>({key,year,trucks,outage,at,day,hour,available:!!pair}),
+    balance:index=>RainStress.balance(pair,index),
+    bounds:(k,y,rows)=>{
+      const s=Hourly.prepare(db,k,y,1,"outlet");
+      const result={};
+      for (const mode of ["uniform","measured"]) {
+        for (const n of [1,2]) result[mode+"-"+n]=RainStress.range(rows,s.settings.start,n,mode);
+      }
+      return result;
+    },
     calendar:(k,y,from,to)=>{
       const s=Hourly.prepare(db,k,y,1,"outlet");
       return Array.from({length:to-from},(_,d)=>HourlyDates.run(s,from+d));

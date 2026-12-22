@@ -92,6 +92,8 @@ class Reconcile(unittest.TestCase):
         self.assertEqual(totals["changed_feasibility_sets"], 1)
         self.assertEqual(totals["timing_by_fleet"]["1"]["uniform_only_feasible"], 1)
         self.assertEqual(totals["timing_by_fleet"]["2"]["uniform_only_feasible"], 0)
+        self.assertEqual(totals["wet_window"]["uniform-1"]["counts"]["all_tied"], 1)
+        self.assertEqual(totals["wet_window"]["uniform-1"]["counts"]["wet_only_max"], 0)
 
     def test_strict_reversals_count_ordered_effect_and_local_day(self):
         one = dict(deficit_l=1, feasible=False, trips=1, deferred=1)
@@ -112,6 +114,24 @@ class Reconcile(unittest.TestCase):
 
 
 class SharedInputs(unittest.TestCase):
+    def test_maximum_is_not_assumed_at_the_wet_window_and_all_ties_survive(self):
+        def case(key, wet, depths):
+            rows = []
+            for d in depths:
+                result = dict(deficit_l=d, feasible=d==0)
+                rows.append(dict(uniform=[result, result], measured=[result, result]))
+            return dict(anchor=key, year="2024", settings=dict(start=wet), rows=rows)
+
+        cases = [case("a", 1, [0,0,0]), case("b", 0, [0,8,8]), case("c", 0, [1,0,0]),
+                 case("d", 1, [1,2,2]), case("e", 2, [1,3,2])]
+        s = review.extremes(cases)["measured-1"]
+        self.assertEqual(s["counts"], dict(calendar_count=5, all_tied=1, wet_below_max=2, wet_only_max=1,
+                                          wet_joint_max=1, wet_fits=2, wet_fits_some_dont=1, all_fit=1,
+                                          none_fit=2, fit_starts=6, starts=15, starts_above_wet=3))
+        self.assertEqual(s["largest_gap"]["maximum_days"], [1,2])
+        self.assertEqual(s["largest_gap"]["gap_l"], 8)
+        self.assertEqual(s["largest_gap"]["anchor"], "b")
+
     def test_reduced_sets_are_deterministic_and_exclude_repeated_points_and_gauges(self):
         def rec(key, ids, gauges):
             return dict(anchor=key, inputs=[dict(id=i, station=g) for i,g in zip(ids, gauges, strict=True)])

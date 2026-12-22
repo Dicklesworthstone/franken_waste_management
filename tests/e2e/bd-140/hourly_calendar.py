@@ -10,14 +10,19 @@ import hourly_review
 
 
 def exercise(page, key, year, rows, counts):
+    # Recompute each browser result once. Test the derived extrema against the very rows used by the chart.
+    values = []
     for start in range(0, len(rows), 28):
         chunk = rows[start:start+28]
         args = [key, year, start, start+len(chunk)]
         raw = page.evaluate("a=>JSON.stringify(HourlyStudy.calendar(...a))", args)
-        offline.same(chunk, src.debris.decode_json(raw, "browser calendar"), counts, f"{year}.{key}.{start}")
+        batch = src.debris.decode_json(raw, "browser calendar")
+        offline.same(chunk, batch, counts, f"{year}.{key}.{start}")
+        values.extend(batch)
         counts["starts"] += len(chunk)
         counts["annual_cases"] += 4*len(chunk)
     counts["group_years"] += 1
+    return page.evaluate("a=>HourlyStudy.bounds(...a)", [key, year, values])
 
 
 def main():
@@ -56,7 +61,15 @@ def main():
                 require(all(proof[field] == view[label] for field, label in
                             (("study", "pin"), ("model", "model"), ("timing", "timing"), ("receipt", "receipt"))),
                         "browser opened a different calendar")
-                rebuilt = hourly_review.review(data, view["pin"], args, lambda k, y, r: exercise(page, k, y, r, counts))
+                def replay(k, y, r):
+                    got = exercise(page, k, y, r, counts)
+                    wet = hourly_review.model.prepare(data, k, y, 1, "outlet")[3]["start"]
+                    expected = {f"{mode}-{n}": hourly_review.stress(r, wet, n, mode)
+                                for mode in hourly_timing.MODES for n in (1, 2)}
+                    offline.same(expected, got, counts, f"{y}.{k}.maxima")
+                    counts["extrema"] += len(expected)
+
+                rebuilt = hourly_review.review(data, view["pin"], args, replay)
                 require(canonical(rebuilt) == canonical(review), "review changed during replay")
                 require(counts["annual_cases"] == review["combined"]["annual_runs"]
                         and counts["starts"] == review["combined"]["starts"]

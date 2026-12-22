@@ -54,6 +54,57 @@ counts one point at one decision hour. A point can ask again. Switch to
 **Open all year** and both fleets keep all water within storage under
 both schedules. The gauge data say nothing about an actual treatment outage.
 
+### A drier shutdown can leave a bigger shortfall
+
+Keep Denton, 2024 and two trucks. Choose **Move the interruption** and
+**Test every start**. Each value on the two curves is the **annual**
+shortfall from a separate four-day interruption. The horizontal axis shows
+the first day without treatment. The dashed vertical marker is April 8,
+chosen by the wettest three days. The marked start is a useful comparison,
+but it misses the largest shortfall by **519.343 m³** under recorded hours.
+
+Choose the **Recorded hours** maximum twice to visit both June 1 and
+June 2. Open **Where did the water go during the shutdown?** and keep
+**All three points** selected. The first two rows below describe the
+single common gauge. The water volumes sum the three cells. Each point
+has its own 600 m³ of storage and cannot borrow space at another point.
+
+| Recorded hours, two trucks | April 8 start | June 1 start | June 2 start |
+|---|---:|---:|---:|
+| Rain in preceding seven days, mm | 17.780 | 89.154 | 95.504 |
+| Rain in four days without treatment, mm | 90.932 | 51.816 | 79.248 |
+| Tank and sump at opening, m³ | 4.809 | 891.725 | 870.988 |
+| Water entering sumps, m³ | 2,009.877 | 1,646.904 | 1,877.478 |
+| Local treatment, m³ | 0.000 | 0.000 | 0.000 |
+| Hauled away, m³ | 220.000 | 480.000 | 480.000 |
+| Shortfall during interruption, m³ | 2.274 | 258.629 | 468.466 |
+| Tank and sump at closing, m³ | 1,792.412 | 1,800.000 | 1,800.000 |
+| Shortfall before interruption, m³ | 0.000 | 0.000 | 0.000 |
+| Shortfall after treatment resumes, m³ | 18.146 | 281.134 | 71.297 |
+| Whole-year shortfall, m³ | 20.420 | 539.763 | 539.763 |
+
+On June 1 the group already holds 891.725 m³. During the four days a
+further 1,646.904 m³ reaches the sumps, including drainage from earlier
+rain. The yard takes 480.000 m³. That leaves 2,058.629 m³ to fit in
+1,800.000 m³ of storage. The 258.629 m³ excess is just the loss during
+the shutdown. A further 281.134 m³ does not fit after the outlet reopens.
+The June 2 case has the same annual result but much more of the shortfall
+occurs while the outlet is shut. Rounding each term separately can move
+the displayed balance by a litre.
+
+| Denton in 2024 | Trucks | Automatic m³ | Maximum m³ | Starts at maximum | Starts above automatic | Starts within storage |
+|---|---:|---:|---:|---:|---:|---:|
+| Uniform day | 1 | 57.941 | 714.554 | 1 | 13 | 348 |
+| Recorded hours | 1 | 120.932 | 795.370 | 2 | 13 | 346 |
+| Uniform day | 2 | 0.000 | 456.112 | 2 | 9 | 354 |
+| Recorded hours | 2 | 20.420 | 539.763 | 2 | 11 | 350 |
+
+All four rows use the same 363 starts. With one truck and uniform rain,
+only June 2 reaches the maximum. The other three rows have two tied
+starts. Use the slider or arrow keys to inspect the neighboring days.
+These are the largest shortfalls under the tested rules. Changing the
+year, control policy or initial storage can change the result.
+
 ### Glencoe, Minnesota, June 2024
 
 Choose **Glencoe · three gauges**, then **Move the interruption** and
@@ -218,7 +269,8 @@ Use all-liquid precipitation, empty initial stocks, a 450 m³ tank and
 150 m³ sump per point. There is no temperature pairing, snowmelt, road
 closure or shift change in response to rain. Use the
 [shared service assumptions](shared-haulage.md), including the 06:00–18:00
-shift, most-full-first dispatch, one receiving bay and six daily slots.
+shift, priority to the fullest combined tank and sump, one receiving
+bay and six daily slots.
 Run the same hourly balance twice. Supply either the recorded hours or
 one twenty-fourth of the station's daily sum every hour. Compare the
 schedules only within a pair. A control with uniform rain in this study
@@ -399,3 +451,10 @@ retained groups. These are sensitivity checks. Even disjoint points
 might face a common weather system. The [browser check](../tests/e2e/bd-140/hourly_calendar.py)
 compares each start, storage result, rounded shortfall at the three
 points and in total, trip and deferral counts, and yard queue minutes.
+It also checks the minimum, every tied maximum, the count of dates with
+a higher shortfall than the automatic start and the count within storage.
+Inspect `.combined.wet_window` in `review.json`. A day index of 0 means
+January 1. Each reported gap is the largest rounded annual shortfall
+minus the rounded annual shortfall for that group's automatic date,
+holding rainfall schedule and fleet size fixed. The first largest gap
+in year and anchor order supplies an example if several tie.

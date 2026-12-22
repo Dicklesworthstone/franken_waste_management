@@ -123,6 +123,49 @@ def effect(pair):
     return "lower" if b < a else "higher" if b > a else "tied"
 
 
+def stress(rows, wet, n, mode):
+    """Keep every maximum in integer litres. Retain the unrounded feasibility tests separately."""
+    cases = [r[mode][n-1] for r in rows]
+    loss = [c["deficit_l"] for c in cases]
+    maximum = max(loss)
+    return dict(minimum_l=min(loss), maximum_l=maximum, wet_l=loss[wet], gap_l=maximum-loss[wet],
+                maximum_days=[i for i, v in enumerate(loss) if v == maximum],
+                above_wet=sum(v > loss[wet] for v in loss),
+                fits=sum(c["feasible"] for c in cases), wet_fits=cases[wet]["feasible"])
+
+
+def extremes(cases):
+    results = {}
+    for mode in timing.MODES:
+        for n in (1, 2):
+            counts = Counter()
+            largest = None
+            for item in cases:
+                rows, wet = item["rows"], item["settings"]["start"]
+                r = stress(rows, wet, n, mode)
+                counts["calendar_count"] += 1
+                counts["all_tied"] += r["minimum_l"] == r["maximum_l"]
+                counts["wet_below_max"] += r["gap_l"] > 0
+                counts["wet_only_max"] += r["minimum_l"] < r["maximum_l"] and r["maximum_days"] == [wet]
+                counts["wet_joint_max"] += (r["gap_l"] == 0 and r["minimum_l"] < r["maximum_l"]
+                                             and len(r["maximum_days"]) > 1)
+                counts["wet_fits"] += r["wet_fits"]
+                counts["wet_fits_some_dont"] += r["wet_fits"] and r["fits"] < len(rows)
+                counts["all_fit"] += r["fits"] == len(rows)
+                counts["none_fit"] += r["fits"] == 0
+                counts["fit_starts"] += r["fits"]
+                counts["starts"] += len(rows)
+                counts["starts_above_wet"] += r["above_wet"]
+                if r["gap_l"] and (largest is None or largest["gap_l"] < r["gap_l"]):
+                    largest = dict(anchor=item["anchor"], year=item["year"], automatic_day=wet, **r)
+            require(counts["all_tied"] + counts["wet_below_max"] + counts["wet_only_max"]
+                    + counts["wet_joint_max"] == len(cases)
+                    and counts["wet_fits"] == counts["all_fit"] + counts["wet_fits_some_dont"],
+                    "missing calendar outcomes")
+            results[f"{mode}-{n}"] = dict(counts=counts, largest_gap=largest)
+    return results
+
+
 def summary(cases):
     """Outcome signs refer to the change from one to two trucks. Feasibility uses unrounded water."""
     matrix = {u: {m: 0 for m in EFFECTS} for u in EFFECTS}
@@ -159,6 +202,7 @@ def summary(cases):
     return dict(group_years=len(cases), anchors=len(groups), point_sets=len(sets), points=len(points), gauges=len(stations),
                 starts=totals["starts"], annual_runs=4*totals["starts"], wet_window_runs=4*len(cases),
                 matrix=matrix, timing_by_fleet=timing_by_fleet, counts=dict(totals), reversals=reversals,
+                wet_window=extremes(cases),
                 reversal_anchors=len({r["anchor"] for r in reversals}),
                 changed_feasibility_group_years=len(changed), changed_feasibility_sets=len({r[2] for r in changed}))
 

@@ -91,10 +91,36 @@ details>p,.box>p{max-width:100ch}
 #differentDates button{white-space:nowrap}
 #dateEffect:empty{display:none}
 #dateEffect{font-weight:600;color:var(--accent)}
+#fourDays{padding:12px 15px;background:#f3f6ed;border-radius:10px}
+#fourDays summary{font-size:14px}
+#stockDetails{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
+#stockDetails>*{min-width:0}
+#stockSite{width:auto}
+#fourDayTable tr:nth-child(5),#fourDayTable tr:last-child{font-weight:660}
+#fourDayTable td:nth-child(n+2),#antecedent td:nth-child(n+2){text-align:right}
+#fourDayTable th:nth-child(n+2),#antecedent th:nth-child(n+2){text-align:right}
+#stressPane{grid-column:1/-1;border:1px solid var(--line);border-radius:12px;padding:15px 16px;display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(215px,26%);gap:22px;align-items:center;background:#f9fbf7}
+#stressPane>*{min-width:0}
+#stressPlot svg{width:100%;display:block;cursor:crosshair;touch-action:pan-y}
+#stressPane .legend{gap:12px}
+#stressPane .legend i{height:0;width:20px;border-top:3px solid #006a61;border-radius:0}
+#stressPane .legend span+span i{border-top:2px dashed #9a4c17}
+#stressPane .peaks{display:grid;gap:12px}
+#stressPane .peaks button{display:block;text-align:left;padding:12px 14px;border-left:4px solid #006a61;
+  white-space:normal;min-width:0}
+#stressPane .peaks button:disabled{opacity:1;color:var(--muted);background:#f1f4ee;border-color:var(--line)}
+#stressPane #peakUniform{border-left-color:#9a4c17}
+#stressPane .peaks b{display:block;font-size:22px;margin:4px 0}
+#stressPane .peaks span span{font-size:12px}
+#dateReadout{font-size:14px;font-weight:600}
+#wetReference{font-size:14px}
 #timing,#comparison{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-content:start}
 footer{padding-block:28px;font-size:13px;color:var(--muted)}
 @media(max-width:990px){
   #calendarResults{grid-template-columns:minmax(0,1fr)}
+  #stockDetails,#stressPane{grid-template-columns:minmax(0,1fr)}
+  #stressPane .peaks{grid-template-columns:repeat(2,minmax(0,1fr))}
   .traces{grid-template-columns:minmax(0,1fr)}
   #outcome{gap:12px}
   #stations{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -102,6 +128,12 @@ footer{padding-block:28px;font-size:13px;color:var(--muted)}
   #controls label:first-child{grid-column:1/-1}
 }
 @media(max-width:590px){
+  #fourDays,#stressPane{padding:10px 8px}
+  #stressPane .peaks{grid-template-columns:minmax(0,1fr)}
+  #stockDetails th,#stockDetails td{padding:7px 3px;font-size:12px}
+  #stockDetails .tableframe{max-height:none}
+  #stockDetails table{table-layout:fixed}
+  #stockDetails td,#stockDetails th{overflow-wrap:anywhere}
   #differentDates table,#differentDates tbody,#differentDates caption{display:block}
   #differentDates thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
   #differentDates tr{display:grid;grid-template-columns:1fr 1fr;align-items:center}
@@ -198,8 +230,29 @@ Compare annual shortfall in whole litres. A reversal requires a different fleet 
 <button id="maxWindow">Use wettest window</button>
 <button id="testDates" class="primary">Test every start</button><button id="endSweep" hidden>Stop comparison</button>
 <button id="backToChart">View hourly chart ↑</button></div>
-<p id="calendarLabel" class="note"></p><p id="dateEffect" aria-live="polite"></p><p id="calendarStatus" role="status"></p>
+<p id="calendarLabel" class="note"></p><p id="dateEffect" aria-live="polite"></p>
+<div id="fourDays">
+<div class="titleline"><p id="beforeOutage"></p><label>Water balance for
+<select id="stockSite"><option value="-1">All three points</option><option value="0">Point A</option>
+<option value="1">Point B</option><option value="2">Point C</option></select></label></div>
+<details id="stockBook"><summary>Where did the water go during the shutdown?</summary>
+<div id="stockDetails"><div id="fourDayTable"></div><div class="stack">
+<div id="antecedent"></div>
+<p class="note">Opening and closing stocks include each tank and sump. Inlet is the water reaching those stores,
+including releases from earlier storms. Add inlet to opening stock, then subtract treatment, pickups and shortfall
+during the shutdown to recover closing stock. Volumes round separately.</p>
+<p class="note">Before and after cover the rest of the year. The annual shortfall can include losses unrelated
+to this shutdown. The three points cannot exchange stored water.</p></div></div></details></div>
+<p id="calendarStatus" role="status"></p>
 <div id="calendarResults" hidden>
+<div id="stressPane">
+<div><div class="titleline"><h3 id="stressTitle"></h3><div class="legend"><span><i></i>Recorded m³</span>
+<span><i></i>Uniform m³</span></div></div>
+<div id="stressPlot"></div>
+<input id="startTrack" type="range" min="0" step="1" aria-label="First day of the four-day shutdown">
+<p id="dateReadout"></p></div>
+<div class="peaks"><button id="peakRecorded"></button><button id="peakUniform"></button>
+<p id="wetReference"></p></div></div>
 <div class="stack"><div class="titleline"><button id="prevMonth" aria-label="Previous month">←</button>
 <h3 id="month"></h3><button id="nextMonth" aria-label="Next month">→</button></div>
 <div id="calendar"></div>
