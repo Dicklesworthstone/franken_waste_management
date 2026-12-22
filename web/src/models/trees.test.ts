@@ -93,6 +93,14 @@ test("computed sway frequencies fall on the measured regression for conifers", (
     const { hertz } = swayMode(treePhysics(species, { height, dbh }));
     expect(Math.abs(hertz / measured(dbh, height, species === "loblolly") - 1), `${species} ${height} m`).toBeLessThan(0.08);
   }
+  // Every conifer at its species' own size, except three that this regression does not fit: pinyon sways 1.38 times as fast
+  // as it says, western hemlock 0.79 times and pond cypress 0.68 times.
+  const apart: Species[] = ["pinyon", "westernhemlock", "pondcypress"];
+  for (const species of all.filter((k) => SPECIES[k].conifer && !apart.includes(k))) {
+    const s = SPECIES[species];
+    const { hertz } = swayMode(treePhysics(species));
+    expect(Math.abs(hertz / measured(s.dbh, s.height, s.habit.kind === "pine") - 1), species).toBeLessThan(0.15);
+  }
 });
 
 test("a taller tree of the same girth sways more slowly", () => {

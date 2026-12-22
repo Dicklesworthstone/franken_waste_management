@@ -222,7 +222,7 @@ export default async function (root: HTMLElement) {
     if (jump) at = end();
     at = Math.min(at, end());
     if (m && built !== p.id) {
-      m.site(p.area, f.permit_m3);
+      m.site(p.area, f.permit_m3, p);
       built = p.id;
     }
     $(root, "[data-ms]").textContent = `${fmt(f.tons.length)} years of filling and settling in ${took(ms)}`;

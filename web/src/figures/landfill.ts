@@ -18,7 +18,7 @@ import {
 } from "../models/landfill-cell";
 import { flooded, makeBores, makeLand, type Flood } from "../models/landfill-cell-land";
 import { GOLDEN, outdoors, type Weather } from "../models/light";
-import { makeForest, prepareTrees, type Placement, type Species } from "../models/trees";
+import { makeForest, prepareTrees, SPECIES, type Placement, type Species } from "../models/trees";
 import { heaped, LOAD, makeRig, TRACTOR, TRAILER } from "../models/truck";
 import { makeLitter, prepareWaste, wasteMaterial } from "../models/waste";
 import { clamp, mix } from "./lib";
@@ -715,11 +715,10 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     const n = new Noise3(5);
     const list: Placement[] = [];
     const mixed: Species[] = ["loblolly", "loblolly", "loblolly", "sweetgum", "poplar", "whiteoak", "redcedar"];
-    const size = { loblolly: 19, sweetgum: 17, poplar: 21, whiteoak: 16, redcedar: 8.5, liveoak: 12 };
     const gap = small ? 6.6 : 5.1;
     const plant = (x: number, z: number, tall: number) => {
       const species = mixed[Math.floor(r() * mixed.length)]!;
-      list.push({ species, x, z, y: ground(x, z) - 0.1, height: size[species] * tall });
+      list.push({ species, x, z, y: ground(x, z) - 0.1, height: SPECIES[species].height * 0.74 * tall });
     };
     for (let z = BACK + 1.4; z < -52; z += gap * 0.82)
       for (let x = -89 + ((z * 7) % 3); x < 90; x += gap) {
@@ -730,7 +729,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
       }
     // A few on the corners, where nothing else needs the ground.
     for (const [x, z, k] of [[88.4, -33, 0.62], [87.2, -27, 0.45], [89, -21, 0.5], [-89.2, -31, 0.7], [-88.8, -21, 0.55]] as const) plant(x, z, k);
-    const like = { seed: 3, variants: small ? 1 : 2, lod: "far", smooth: true } as const;
+    const like = { seed: 3, variants: small ? 1 : 2, lod: "far", smooth: true, small: true } as const;
     await prepareTrees(mixed, like);
     land.add(makeForest(list, like).group);
   };

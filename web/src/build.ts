@@ -45,7 +45,7 @@ const engine = new Engine(new WebAssembly.Module(wasm));
 
 /* ---------- Scripts ---------- */
 const bundle = await Bun.build({
-  entrypoints: ["home", "quote", "packer"].map((entry) => join(root, `src/client/${entry}.ts`)),
+  entrypoints: ["home", "quote", "packer", "painter"].map((entry) => join(root, `src/client/${entry}.ts`)),
   target: "browser",
   format: "esm",
   splitting: true,
@@ -56,7 +56,7 @@ if (!bundle.success) throw new AggregateError(bundle.logs, "The scripts did not 
 const scripts: Record<string, string> = {};
 for (const file of bundle.outputs) {
   const path = `/assets/${file.path.replace(/^\.?\//, "")}`;
-  if (file.kind === "entry-point") scripts[path.match(/\/(home|quote|packer)-/)![1]!] = path;
+  if (file.kind === "entry-point") scripts[path.match(/\/(home|quote|packer|painter)-/)![1]!] = path;
   emit(path, new Uint8Array(await file.arrayBuffer()));
 }
 
@@ -117,7 +117,7 @@ const still = (name: string) => {
   return existsSync(disk) ? `/media/${name}?v=${hash(readFileSync(disk))}` : `/media/${name}`;
 };
 const homeBody = keep(await home(engine, ref, catalogUrl, partial ? undefined : await lane())).replace(/\/media\/([\w-]+\.webp)/g, (_, name) => still(name));
-const homeHead = `<meta name="fwaste-atlas" content="${atlasUrl}"><meta name="fwaste-places" content="${placesUrl}"><meta name="fwaste-flown" content="${flownUrl}">${physicsMeta}${views.length ? `<meta name="fwaste-aerial" content="${aerialUrl}">` : ""}${live("home")}<link rel="stylesheet" href="${asset("/stage.css")}">`;
+const homeHead = `<meta name="fwaste-painter" content="${scripts.painter}"><meta name="fwaste-atlas" content="${atlasUrl}"><meta name="fwaste-places" content="${placesUrl}"><meta name="fwaste-flown" content="${flownUrl}">${physicsMeta}${views.length ? `<meta name="fwaste-aerial" content="${aerialUrl}">` : ""}${live("home")}<link rel="stylesheet" href="${asset("/stage.css")}">`;
 page({ path: "/", share: share("home", HOME_ALT), title: "FrankenWaste · Run your landfill before you fill it", body: homeBody, nav: homeNav, head: homeHead });
 // Each chapter has an address of its own, /<id>/, so that a shared link previews the chapter. It is the home page with
 // the chapter's title and card in its head. The first script turns the address into /#<id> before anything is drawn,

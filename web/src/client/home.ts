@@ -1,6 +1,8 @@
 /** The home page: figures that load as they come near, and the chapter marker in the header. */
+import { paintInWorkers } from "./paint";
 import { mountAll } from "./reveal";
 
+paintInWorkers();
 mountAll({
   atlas: () => import("../figures/atlas"),
   storm: () => import("../figures/storm"),

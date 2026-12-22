@@ -185,7 +185,7 @@ export default async function (root: HTMLElement) {
     scrub.max = String(years() - 1);
     at = Math.min(at, years() - 1);
     if (m && built !== p.id) {
-      m.site(p.area, f.permit_m3, p.gas!.wells);
+      m.site(p.area, f.permit_m3, p, p.gas!.wells);
       built = p.id;
     }
     const v = verdict(f.gas);

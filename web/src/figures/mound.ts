@@ -13,7 +13,8 @@ import { fuse, movers } from "../models/fuse";
 import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
 import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, YARD, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
 import { GOLDEN, type Weather } from "../models/light";
-import { makeForest, prepareTrees, type Forest, type Placement, type Species } from "../models/trees";
+import { makeForest, prepareTrees, type Forest, type Placement } from "../models/trees";
+import { type Kind, kinds, pick } from "../models/woods";
 import { makeRig } from "../models/truck";
 import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
 import { makeYard, PULL, tankerWay } from "../models/yard";
@@ -62,7 +63,7 @@ export type Paint = (n: number, into: THREE.Color) => number | void;
 export interface Mound {
   st: Stage;
   /** Builds the landfill of a site: square metres, cubic metres, and how many gas wells it filed. */
-  site(area: number, volume: number, wells?: number | null): void;
+  site(area: number, volume: number, where: { state: string; at: [lon: number, lat: number] }, wells?: number | null): void;
   /** Draws the waste at a moment. `paint` colors each year's layer. */
   show(f: Fill, plan: Packing, t: number, paint: Paint): number;
   /** Tonnes of methane made this year, the share the wells catch, and the most it ever makes. */
@@ -346,12 +347,11 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
   /* Trees where the ground is not the landfill's to use. */
   let forest: Forest | undefined;
   let planting = 0;
-  const plant = async () => {
+  const plant = async (local: Kind[]) => {
     const mine = ++planting;
     const r = rng(77);
     const n = new Noise3(5);
     const list: Placement[] = [];
-    const mixed: Species[] = ["loblolly", "loblolly", "loblolly", "sweetgum", "sweetgum", "poplar", "whiteoak", "redcedar"];
     // As close as a second-growth wood stands, thinned toward the front so that it hides nothing.
     const gap = Math.max(6.5, shape.across / 42);
     for (let z = 8; z < shape.deep - 3; z += gap)
@@ -362,14 +362,14 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
         // The yard where the plant stands and trucks turn.
         const yard = a < 63 && b < 104;
         if (r() > wood * 1.6 || yard) continue;
-        const species = mixed[Math.floor(r() * mixed.length)]!;
-        const full = { loblolly: 23, sweetgum: 21, poplar: 27, whiteoak: 20, redcedar: 10, liveoak: 14 }[species];
-        list.push({ species, x: a, z: b, y: shape.final(a, b) - 0.1, height: full * (0.62 + 0.4 * r()) * (0.72 + 0.28 * back) });
+        const { species, height, crown } = pick(local, r());
+        const grown = (0.58 + 0.36 * r()) * (0.72 + 0.28 * back);
+        list.push({ species, x: a, z: b, y: shape.final(a, b) - 0.1, height: height * grown, crown: crown * grown });
       }
     forest?.dispose();
     forest = undefined;
-    const like = { seed: 3, variants: 1, lod: "far", smooth: true } as const;
-    await prepareTrees(mixed, like);
+    const like = { seed: 3, variants: 1, lod: "far", smooth: true, small: true } as const;
+    await prepareTrees(list.map((t) => t.species), like);
     if (mine !== planting) return;
     forest = makeForest(list.slice(0, 150), like);
     add(forest.group);
@@ -593,7 +593,7 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     get deep() {
       return deep;
     },
-    site(area, volume, count) {
+    site(area, volume, where, count) {
       clear(built);
       face?.litter.dispose();
       face = undefined;
@@ -611,7 +611,7 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       add(block.group);
       // The permitted shape, in outline.
       add(own(outline(shape, block.uniforms, { color: o.gas ? "#b8a7ff" : "#d4f53c", opacity: o.gas ? 0.24 : 0.5 })));
-      void plant().finally(there);
+      void plant(kinds(where.state, where.at)).finally(there);
       yard();
       add(tanker.rig.group);
       routed = Number.NaN;

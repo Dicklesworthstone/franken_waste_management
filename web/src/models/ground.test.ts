@@ -13,7 +13,9 @@ import { aerial, byId, fleet, flown, ground as measured, place } from "../data";
 import { Engine } from "../engine";
 import { OPENING, PLAN, type Storm } from "../figures/storm";
 import { ACROSS, CELL, FINE, GRID, restore, START, SURVEY, SURVEYED, unpack, wettest } from "../twin";
-import { courses, cover, crowns, dropsPerCubicMetre, fallSpeed, graded, heightAt, kinds, makeGround, meet, needles, slope, strips, veil, type Cover, type Land } from "./ground";
+import { courses, cover, crowns, dropsPerCubicMetre, fallSpeed, graded, heightAt, makeGround, meet, slope, strips, veil, type Cover, type Land } from "./ground";
+import { SPECIES } from "./species";
+import { kinds, needles, pick } from "./woods";
 
 const engine = new Engine(new WebAssembly.Module(readFileSync(resolve(import.meta.dir, "../../engine/engine.wasm"))));
 const has = (...files: string[]) => files.every((f) => existsSync(join(aerial, f)));
@@ -103,9 +105,9 @@ describe("what a photograph shows", () => {
       const state = id === "flown" ? flown.state : byId(id).state;
       const across = landOf(id).across;
       const local = kinds(state, at);
-      const trees = crowns(c, local, across, 11_000);
+      const trees = crowns(c, local, across, 30_000);
       expect(trees.length).toBeGreaterThan(200);
-      expect(trees.length).toBeLessThanOrEqual(11_000);
+      expect(trees.length).toBeLessThanOrEqual(30_000);
       const inside = (of: Uint8Array, x: number, z: number) => of[Math.min(c.side - 1, Math.floor((z / across + 0.5) * c.side)) * c.side + Math.min(c.side - 1, Math.floor((x / across + 0.5) * c.side))]!;
       for (const t of trees) {
         expect(inside(c.trees, t.x, t.z)).toBeGreaterThan(118);
@@ -130,7 +132,7 @@ describe("what a photograph shows", () => {
     });
   test.skipIf(!reader || !has("1005384.webp", "1005488.webp"))("Oregon's woods are mostly needles and western New York's mostly leaves", () => {
     const part = (id: string) => {
-      const trees = crowns(coverOf(id), kinds(byId(id).state, place(byId(id)).at), ACROSS, 11_000);
+      const trees = crowns(coverOf(id), kinds(byId(id).state, place(byId(id)).at), ACROSS, 30_000);
       return trees.filter((t) => needles(t.kind)).length / trees.length;
     };
     expect(part("1005384")).toBeGreaterThan(0.6);
@@ -144,12 +146,24 @@ test("every landfill on the map has named trees of its own region", () => {
     expect(local.length).toBeGreaterThan(2);
     expect(new Set(local.map((k) => k.name)).size).toBe(local.length);
     // The tallest of them, a grown coast Douglas-fir, is about 42 m where these forests are cut over.
-    for (const k of local) expect(k.height > 5 && k.height < 43 && k.crown < k.height && k.share > 0, k.name).toBe(true);
+    for (const k of local) {
+      expect(k.height > 5 && k.height < 43 && k.crown < k.height && k.share > 0, k.name).toBe(true);
+      // The tree that is grown for it is one of its size.
+      const s = SPECIES[k.species];
+      expect(k.height / s.height, k.name).toBeGreaterThan(0.7);
+      expect(k.height / s.height, k.name).toBeLessThan(1.35);
+    }
   }
   const names = (state: string, at: [number, number]) => kinds(state, at).map((k) => k.name);
   expect(names("OR", [-123.4, 43.2])).toContain("Coast Douglas-fir");
   expect(names("FL", [-82, 26.9])).toContain("Slash pine");
   expect(names("NV", [-115, 36.4])).not.toContain("Sugar maple");
+});
+test("a wood drawn from the local kinds holds each at its share", () => {
+  const local = kinds("NY", [-79.3, 42.3]);
+  const drawn = Array.from({ length: 1000 }, (_, i) => pick(local, (i + 0.5) / 1000));
+  const whole = local.reduce((a, k) => a + k.share, 0);
+  for (const k of local) expect(drawn.filter((d) => d === k).length / 1000).toBeCloseTo(k.share / whole, 2);
 });
 
 /* ---------- The surface ---------- */

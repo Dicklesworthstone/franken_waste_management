@@ -2,17 +2,18 @@
  * Real ground for the scenes that stand on it: a USDA aerial photograph draped over USGS elevation, cut out of the earth
  * as a block, with a tree standing wherever the photograph shows one.
  *
- * Nothing here decides where the woods are. `cover` reads the photograph, `crowns` puts a crown on each patch of canopy
- * it finds, at the width that patch has room for, and `KINDS` says which species grow in that part of the country and
- * how tall they get there (Silvics of North America, USDA Agriculture Handbook 654; Forest Inventory and Analysis
- * state reports for which are common). A photograph says little about species beyond dark needles or lighter leaves, so a
- * crown's species is a draw from the local ones, weighted by its colour.
+ * Nothing here decides where the woods are. `cover` reads the photograph, and `crowns` puts a crown on each patch of
+ * canopy it finds, at the width that patch has room for. A photograph says little about species beyond dark needles or
+ * lighter leaves, so a crown's species is a draw from the ones `woods.ts` has growing there, weighted by its colour.
  *
  * Metres: x east, y up, z south, with the middle of the square at the origin.
  */
 import * as THREE from "three";
 import { clamp01, rng, smoothstep } from "./kit";
 import { slowly } from "./slowly";
+import { DISTANT, distant } from "./distant";
+import { type Forest, type Placement, prepareTrees, SPECIES, type Species } from "./trees";
+import { type Kind, kinds, needles } from "./woods";
 
 export interface Land {
   /** Samples along a side, metres across, and heights in metres above the lowest one, from the north-west corner. */
@@ -223,81 +224,6 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
 }
 
 /* ════════════════════════ What grows there ════════════════════════ */
-
-/** The outlines a crown can have from a distance. */
-export type Form = "spire" | "pine" | "cone" | "round" | "tall" | "spread";
-export interface Kind {
-  name: string;
-  form: Form;
-  /** Metres: a grown tree's height in that region, and its crown's radius. */
-  height: number;
-  crown: number;
-  /** Share of the local woods. */
-  share: number;
-}
-const kind = (name: string, form: Form, height: number, crown: number, share: number): Kind => ({ name, form, height, crown, share });
-export const needles = (k: Kind) => k.form === "spire" || k.form === "pine" || k.form === "cone";
-const NORTH = [
-  kind("Sugar maple", "round", 25, 6, 0.26), kind("Red maple", "round", 22, 5.4, 0.22), kind("Black cherry", "tall", 24, 4.8, 0.14), kind("White ash", "tall", 25, 5, 0.12),
-  kind("Eastern hemlock", "spire", 24, 4.6, 0.14), kind("Eastern white pine", "pine", 30, 5, 0.12),
-];
-const BOREAL = [
-  kind("Red spruce", "spire", 21, 3.4, 0.26), kind("Balsam fir", "spire", 17, 2.9, 0.22), kind("Eastern white pine", "pine", 28, 4.8, 0.12), kind("Red maple", "round", 20, 5, 0.22),
-  kind("Paper birch", "tall", 19, 4, 0.18),
-];
-const CENTRAL = [
-  kind("White oak", "round", 25, 7, 0.28), kind("Northern red oak", "round", 25, 6.6, 0.18), kind("Shagbark hickory", "tall", 24, 4.8, 0.14), kind("Yellow-poplar", "tall", 31, 5.4, 0.14),
-  kind("Sugar maple", "round", 24, 6, 0.14), kind("Eastern redcedar", "cone", 11, 2.2, 0.12),
-];
-const SOUTH = [
-  kind("Loblolly pine", "pine", 25, 4.3, 0.42), kind("Sweetgum", "tall", 25, 5.2, 0.18), kind("Yellow-poplar", "tall", 31, 5.6, 0.1), kind("White oak", "round", 24, 7, 0.14),
-  kind("Water oak", "round", 21, 6, 0.1), kind("Eastern redcedar", "cone", 11, 2.1, 0.06),
-];
-const GULF = [
-  kind("Slash pine", "pine", 23, 3.9, 0.4), kind("Southern live oak", "spread", 15, 8.5, 0.18), kind("Laurel oak", "round", 20, 6, 0.16), kind("Pond cypress", "tall", 19, 3.2, 0.16),
-  kind("Red maple", "round", 18, 4.6, 0.1),
-];
-const PLAINS = [
-  kind("Eastern cottonwood", "tall", 27, 7, 0.26), kind("Green ash", "round", 17, 5.2, 0.24), kind("Bur oak", "round", 18, 6.2, 0.22), kind("Hackberry", "round", 16, 5.4, 0.14),
-  kind("Eastern redcedar", "cone", 9, 2.1, 0.14),
-];
-const TEXAS = [
-  kind("Ashe juniper", "cone", 7.5, 2.8, 0.3), kind("Plateau live oak", "spread", 9, 5.4, 0.26), kind("Honey mesquite", "spread", 7, 4.2, 0.22), kind("Cedar elm", "round", 14, 4.8, 0.14),
-  kind("Pecan", "round", 23, 7.4, 0.08),
-];
-const ROCKIES = [
-  kind("Ponderosa pine", "pine", 24, 4, 0.34), kind("Rocky Mountain Douglas-fir", "spire", 24, 3.8, 0.24), kind("Quaking aspen", "tall", 15, 3, 0.16), kind("Rocky Mountain juniper", "cone", 7, 2.1, 0.16),
-  kind("Plains cottonwood", "tall", 21, 6.4, 0.1),
-];
-const BASIN = [
-  kind("Utah juniper", "cone", 5.5, 2.4, 0.42), kind("Singleleaf pinyon", "round", 7, 2.7, 0.24), kind("Velvet mesquite", "spread", 7, 4, 0.2), kind("Fremont cottonwood", "round", 20, 7, 0.14),
-];
-const COAST = [
-  kind("Coast live oak", "spread", 13, 6.6, 0.34), kind("Blue oak", "round", 12, 4.8, 0.2), kind("Gray pine", "pine", 17, 4.6, 0.14), kind("Blue gum", "tall", 35, 5.2, 0.16),
-  kind("California bay", "round", 15, 4.8, 0.16),
-];
-const CASCADES = [
-  kind("Coast Douglas-fir", "spire", 42, 5.4, 0.48), kind("Western hemlock", "spire", 37, 4.6, 0.16), kind("Western redcedar", "spire", 34, 4.8, 0.1), kind("Bigleaf maple", "round", 20, 7, 0.14),
-  kind("Red alder", "tall", 23, 4.8, 0.12),
-];
-const ALASKA = [kind("White spruce", "spire", 20, 2.6, 0.46), kind("Paper birch", "tall", 17, 3.4, 0.36), kind("Balsam poplar", "tall", 20, 3.8, 0.18)];
-const ISLANDS = [kind("Kiawe", "spread", 9, 5.2, 0.4), kind("African tuliptree", "tall", 18, 5, 0.3), kind("Monkeypod", "spread", 16, 9, 0.3)];
-/** The kinds of tree that stand around a point, by state and, where a range splits one, by which side it is on. */
-export function kinds(state: string, [lon, lat]: [number, number]): Kind[] {
-  if (["ME", "NH", "VT"].includes(state) || (state === "MN" && lat > 46.3) || (state === "MI" && lat > 45.4)) return BOREAL;
-  if (["NY", "MA", "CT", "RI", "PA", "WI", "MI", "MN", "NJ"].includes(state)) return NORTH;
-  if (["FL", "LA"].includes(state) && lat < 30.7) return GULF;
-  if (["NC", "SC", "GA", "AL", "MS", "LA", "AR", "FL"].includes(state) || (state === "TX" && lon > -95.6) || (state === "VA" && lon > -78.5) || (state === "TN" && lon < -88)) return SOUTH;
-  if (["OH", "IN", "IL", "MO", "IA", "KY", "TN", "WV", "VA", "MD", "DE", "DC"].includes(state)) return CENTRAL;
-  if (["ND", "SD", "NE", "KS", "OK"].includes(state)) return PLAINS;
-  if (state === "TX") return TEXAS;
-  if (state === "WA" || state === "OR") return lon < -121.3 ? CASCADES : ROCKIES;
-  if (state === "CA") return lat > 40.4 || (lon > -121 && lat > 37.5) ? [...CASCADES.slice(0, 1), ...ROCKIES.slice(0, 1), ...COAST.slice(1, 3)] : COAST;
-  if (state === "NV" || state === "AZ" || (state === "UT" && lat < 40)) return BASIN;
-  if (state === "AK") return ALASKA;
-  if (["HI", "PR", "GU", "VI"].includes(state)) return ISLANDS;
-  return ROCKIES;
-}
 
 export interface Crown {
   x: number;
@@ -628,6 +554,8 @@ export interface Overlay {
   glsl: string;
 }
 export interface GroundOptions {
+  /** Whose graphics card photographs the trees. Nothing grows without it. */
+  renderer?: THREE.WebGLRenderer;
   /** Scene units across the square. */
   span: number;
   /** Most trees to draw. */
@@ -637,6 +565,8 @@ export interface GroundOptions {
   /** Metres of earth shown under the lowest point. */
   depth?: number;
   overlay?: Overlay;
+  /** Grows the trees nearest the place that `near` names, at most so many of them, and says so once they stand. */
+  grow?: { most: number; trees: (spots: Placement[]) => Promise<Forest>; done: () => void };
 }
 /** Level ground for something to stand on, in metres. */
 export interface Pad {
@@ -703,213 +633,8 @@ export interface Ground {
   step(dt: number): void;
 }
 
-/**
- * A tree of about 40 triangles: a dark core, and sprays of leaves standing out of it that carry the outline. `aspect` is
- * how many crown radii tall that form grows, so that its leaves aren't stretched. `ring` gives the core's outline and
- * `sprays` the height, distance out and droop of each.
- */
-const FORMS: Record<Form, { aspect: number; rings: [height: number, radius: number][]; sprays: [height: number, out: number, size: number, droop: number][]; trunk: number }> = {
-  spire: {
-    aspect: 5.6,
-    rings: [[0.08, 0.62], [0.5, 0.36]],
-    sprays: [[0.12, 0.6, 1.15, 0.5], [0.14, 0.62, 1.1, 0.5], [0.13, 0.58, 1.15, 0.5], [0.33, 0.46, 0.98, 0.45], [0.36, 0.46, 0.94, 0.45], [0.34, 0.46, 0.96, 0.45], [0.57, 0.3, 0.74, 0.4], [0.6, 0.3, 0.72, 0.4], [0.8, 0.14, 0.52, 0.3]],
-    trunk: 0.05,
-  },
-  pine: {
-    aspect: 5.6,
-    rings: [[0.52, 0.42], [0.76, 0.66]],
-    sprays: [[0.53, 0.62, 1.05, 0.15], [0.57, 0.66, 1.05, 0.1], [0.62, 0.6, 1.1, 0], [0.68, 0.62, 1.05, 0], [0.74, 0.55, 1.05, -0.2], [0.8, 0.5, 1, -0.3], [0.86, 0.36, 0.95, -0.5], [0.9, 0.3, 0.9, -0.6], [0.95, 0.06, 0.95, -1.4]],
-    trunk: 0.055,
-  },
-  cone: {
-    aspect: 3.4,
-    rings: [[0.05, 0.66], [0.46, 0.6]],
-    sprays: [[0.16, 0.6, 1, 0.1], [0.18, 0.62, 1, 0.1], [0.17, 0.6, 1, 0.1], [0.4, 0.5, 0.95, 0], [0.42, 0.5, 0.95, 0], [0.44, 0.5, 0.95, 0], [0.66, 0.3, 0.8, -0.1], [0.7, 0.26, 0.78, -0.1], [0.88, 0.05, 0.62, -0.3]],
-    trunk: 0,
-  },
-  round: {
-    aspect: 4,
-    rings: [[0.4, 0.5], [0.72, 0.8]],
-    sprays: [[0.46, 0.66, 1.05, 0.2], [0.5, 0.7, 1.05, 0.1], [0.48, 0.66, 1.05, 0.2], [0.68, 0.72, 1.1, -0.2], [0.72, 0.7, 1.1, -0.2], [0.7, 0.72, 1.1, -0.2], [0.88, 0.42, 1.05, -0.8], [0.9, 0.4, 1.05, -0.8], [0.93, 0.08, 1.1, -1.45]],
-    trunk: 0.06,
-  },
-  tall: {
-    aspect: 5,
-    rings: [[0.36, 0.5], [0.7, 0.78]],
-    sprays: [[0.42, 0.62, 1.05, 0.2], [0.46, 0.64, 1.05, 0.1], [0.6, 0.7, 1.1, 0], [0.64, 0.68, 1.1, 0], [0.62, 0.7, 1.1, 0], [0.8, 0.52, 1.05, -0.4], [0.82, 0.5, 1.05, -0.4], [0.92, 0.26, 0.95, -0.8], [0.95, 0.08, 0.95, -1.4]],
-    trunk: 0.055,
-  },
-  spread: {
-    aspect: 1.9,
-    rings: [[0.36, 0.6], [0.72, 0.8]],
-    sprays: [[0.44, 0.72, 0.95, 0.2], [0.46, 0.74, 0.95, 0.1], [0.45, 0.72, 0.95, 0.2], [0.68, 0.7, 1, -0.5], [0.7, 0.68, 1, -0.5], [0.7, 0.7, 1, -0.5], [0.84, 0.4, 1, -1], [0.86, 0.38, 1, -1], [0.9, 0.06, 1.05, -1.5]],
-    trunk: 0.09,
-  },
-};
-/** `rich` is the same tree with some fifty small sprays and its main limbs, for the few that stand near the camera. */
-function crownGeometry(form: Form, seed: number, rich = false): THREE.BufferGeometry {
-  const { aspect, rings, trunk } = FORMS[form];
-  const roll = rng(seed);
-  let sprays = FORMS[form].sprays;
-  if (rich) {
-    // More of the same outline: what lies between two of its sprays, at half their size.
-    const plan = [...sprays].sort((a, b) => a[0] - b[0]);
-    const COUNT = 54;
-    sprays = Array.from({ length: COUNT }, (_, i) => {
-      const t = ((i + roll() * 0.8) / COUNT) ** 0.92 * (plan.length - 1);
-      const k = Math.min(plan.length - 2, Math.floor(t));
-      const [a, b] = [plan[k]!, plan[k + 1]!];
-      const at = (j: 0 | 1 | 2 | 3) => a[j] + (b[j] - a[j]) * (t - k);
-      return [at(0) + (roll() - 0.5) * 0.05, at(1) * (0.72 + roll() * 0.62), at(2) * (0.44 + roll() * 0.16), at(3) + (roll() - 0.5) * 0.7];
-    });
-  }
-  const SEG = 6;
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const shade: number[] = [];
-  const leaf: number[] = [];
-  const index: number[] = [];
-  const low = rings[0]![0];
-  /** `y` in radii. A leaf's own place on the sprays' picture, or −1 for the core. */
-  const put = (x: number, y: number, z: number, n: [number, number, number], s: number, u = -1, v = -1) => {
-    const l = Math.hypot(...n) || 1;
-    pos.push(x, y / aspect, z);
-    // Heights are stored as shares, and instances stretch them back: normals take the opposite way.
-    nor.push(n[0] / l, (n[1] / l) * aspect, n[2] / l);
-    leaf.push(u, v);
-    return shade.push(s) - 1;
-  };
-  const lit = (h: number) => 0.36 + 0.64 * clamp01((h - low + 0.04) / (1.04 - low)) ** 0.8;
-  const heart = ((low + 1) / 2) * aspect;
-  rings.forEach(([h, q], k) => {
-    for (let i = 0; i < SEG; i++) {
-      const a = ((i + (k % 2) * 0.5) / SEG) * Math.PI * 2;
-      const w = q * (0.88 + roll() * 0.24) * (rich ? 0.62 : 0.88);
-      put(Math.cos(a) * w, h * aspect, Math.sin(a) * w, [Math.cos(a), form === "spire" ? 0.5 : (h * aspect - heart) * 0.6, Math.sin(a)], lit(h) * (rich ? 0.34 : 0.6));
-    }
-  });
-  const tip = put(0, aspect * (form === "spire" ? 0.97 : 0.91), 0, [0, 1, 0], 0.62);
-  for (let i = 0; i < SEG; i++) {
-    const n = (i + 1) % SEG;
-    index.push(i, i + SEG, n, n, i + SEG, n + SEG, SEG + i, tip, SEG + n);
-  }
-  // Each spray turns a golden angle on from the last, so none hides behind another.
-  const needle = form === "spire" || form === "pine" || form === "cone";
-  sprays.forEach(([h, out, size, droop], k) => {
-    const a = k * 2.399 + roll() * 0.5;
-    const [ox, oz] = [Math.cos(a), Math.sin(a)];
-    const mid = new THREE.Vector3(ox * out, h * aspect, oz * out);
-    // The spray's plane holds the outward direction, tipped by its droop, and a line across it.
-    const along = new THREE.Vector3(ox * Math.cos(droop), -Math.sin(droop), oz * Math.cos(droop));
-    if (droop < -0.7) along.set(Math.cos(a + 1.2), 0.25, Math.sin(a + 1.2)).normalize();
-    const across = new THREE.Vector3(-oz, (roll() - 0.5) * 0.9, ox).normalize();
-    if (!needle) {
-      // Broad leaves lie every way, a little more often facing the sky than not.
-      const face = new THREE.Vector3(roll() - 0.5, roll() * 0.9 - 0.1, roll() - 0.5).normalize().lerp(new THREE.Vector3(ox, 0.5, oz), rich ? 0.25 : 0.42).normalize();
-      along.set(roll() - 0.5, roll() - 0.5, roll() - 0.5).cross(face).normalize();
-      across.crossVectors(face, along).normalize();
-    }
-    const w = size * (0.62 + roll() * 0.12);
-    const ids = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([i, j]) => {
-      const q = mid.clone().addScaledVector(across, i * w).addScaledVector(along, j * w);
-      const y = q.y - heart;
-      return put(q.x, q.y, q.z, [q.x + ox * 0.35, needle && form === "spire" ? 0.55 : y * 0.62 + 0.3, q.z + oz * 0.35], lit(q.y / aspect), (needle ? 0.5 : 0) + (0.25 + i * 0.245), 0.5 + j * 0.49);
-    });
-    index.push(ids[0]!, ids[1]!, ids[2]!, ids[0]!, ids[2]!, ids[3]!);
-  });
-  if (trunk) {
-    const at = pos.length / 3;
-    for (const h of [-0.03, low + 0.1])
-      for (let i = 0; i < 3; i++) put(Math.cos(i * 2.094) * trunk, h * aspect, Math.sin(i * 2.094) * trunk, [Math.cos(i * 2.094), 0, Math.sin(i * 2.094)], -1);
-    for (let i = 0; i < 3; i++) {
-      const [a, b] = [at + i, at + ((i + 1) % 3)];
-      index.push(a, a + 3, b, b, a + 3, b + 3);
-    }
-    if (rich)
-      sprays.forEach(([h, out], k) => {
-        if (k % 3) return;
-        // A limb leaves the trunk well below the leaves it holds up.
-        const a = k * 2.399;
-        const [ox, oz] = [Math.cos(a), Math.sin(a)];
-        const from = Math.max(low * 0.8, h - (form === "spire" ? 0.02 : 0.16)) * aspect;
-        const n = pos.length / 3;
-        const thick = trunk * 0.42;
-        for (const [x, y, z, w] of [[0, from, 0, thick], [ox * out, h * aspect, oz * out, thick * 0.3]] as const) {
-          put(x - oz * w, y, z + ox * w, [ox, 0.6, oz], -1);
-          put(x, y + w * 1.6, z, [ox, 0.9, oz], -1);
-          put(x + oz * w, y, z - ox * w, [ox, 0.6, oz], -1);
-        }
-        for (const i of [0, 1]) index.push(n + i, n + i + 3, n + i + 1, n + i + 1, n + i + 3, n + i + 4);
-      });
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute("aShade", new THREE.Float32BufferAttribute(shade, 1));
-  g.setAttribute("aLeaf", new THREE.Float32BufferAttribute(leaf, 2));
-  g.setIndex(index);
-  return g;
-}
-/** Two sprays side by side: broad leaves on twigs, and needles on a branch. Brightness in green, cover in alpha. */
-let sprayed: THREE.CanvasTexture | undefined;
-function sprayPicture(): THREE.CanvasTexture {
-  if (sprayed) return sprayed;
-  const S = 256;
-  const c = document.createElement("canvas");
-  [c.width, c.height] = [S * 2, S];
-  const g = c.getContext("2d")!;
-  const roll = rng(91);
-  const tone = (v: number) => `rgb(${v} ${v} ${v})`;
-  // Clusters of leaves: dark ones behind, light ones on top, fewer towards the edge.
-  for (let layer = 0; layer < 3; layer++)
-    for (let k = 0; k < 30; k++) {
-      const a = roll() * 6.283;
-      const d = Math.sqrt(roll()) * (106 - layer * 10);
-      const [x, y] = [S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d];
-      const cluster = 62 + layer * 46 + roll() * 60;
-      for (let i = 0; i < 26; i++) {
-        const [b, e] = [roll() * 6.283, Math.sqrt(roll()) * 17];
-        g.fillStyle = tone(Math.round(cluster + (roll() - 0.35) * 56 - e * 1.3));
-        g.beginPath();
-        g.ellipse(x + Math.cos(b) * e, y + Math.sin(b) * e, 4 + roll() * 3, 2.3 + roll() * 1.6, roll() * 3.14, 0, 6.283);
-        g.fill();
-      }
-    }
-  // A branch seen from above, with its twigs swept forward and needles on every one.
-  g.save();
-  g.translate(S, 0);
-  const twig = (x: number, y: number, dir: number, long: number, depth: number) => {
-    const [ex, ey] = [x + Math.cos(dir) * long, y + Math.sin(dir) * long];
-    for (let t = 0; t < 1; t += 2.1 / long) {
-      const [px, py] = [x + (ex - x) * t, y + (ey - y) * t];
-      for (const s of [-1, 1]) {
-        g.strokeStyle = tone(Math.round(95 + roll() * 150));
-        g.lineWidth = 1.7;
-        g.beginPath();
-        g.moveTo(px, py);
-        const n = dir + s * (0.75 + roll() * 0.5);
-        const l = (8 + roll() * 6) * (1 - t * 0.35);
-        g.lineTo(px + Math.cos(n) * l, py + Math.sin(n) * l);
-        g.stroke();
-      }
-    }
-    if (depth) for (let t = 0.12; t < 0.95; t += 0.105) for (const s of [-1, 1]) twig(x + (ex - x) * t, y + (ey - y) * t, dir + s * (0.8 + roll() * 0.25), long * 0.5 * (1 - t * 0.72), depth - 1);
-  };
-  twig(S / 2, S - 4, -Math.PI / 2, S * 0.93, 1);
-  for (const s of [-1, 1]) twig(S / 2, S - 6, -Math.PI / 2 + s * 0.62, S * 0.6, 1);
-  g.restore();
-  sprayed = new THREE.CanvasTexture(c);
-  sprayed.flipY = true;
-  sprayed.anisotropy = 4;
-  return sprayed;
-}
-
 const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 const NOTHING: Overlay = { uniforms: {}, glsl: "vec3 gOver(vec3 c, vec2 map, vec3 at){ return c; }" };
-/** Sunlit needles and sunlit leaves, by reflectance. */
-const DARK = new THREE.Color(0.044, 0.08, 0.034);
-const LIGHT = new THREE.Color(0.098, 0.172, 0.043);
-
 export function makeGround(o: GroundOptions): Ground {
   const group = new THREE.Group();
   const metres = new THREE.Group();
@@ -1098,164 +823,98 @@ ${NOISE}`,
   metres.add(top, wall);
 
   /* ---------- What grows on it ---------- */
-  const leaves = new THREE.MeshStandardMaterial({ roughness: 0.78, side: THREE.DoubleSide });
-  const standing = "attribute float aStand; attribute float aShade; attribute vec2 aLeaf; uniform float uShown;";
-  const spray = { uSpray: { value: typeof document === "undefined" ? null : sprayPicture() } };
-  leaves.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, u, spray, over.uniforms);
-    s.vertexShader = s.vertexShader
-      .replace("#include <common>", `#include <common>\n${standing}\nuniform float uAcross; varying vec2 vSpray; varying float vShade; varying vec3 vLeaf; varying vec3 vTree; varying vec2 vMap;`)
-      .replace(
-        "#include <begin_vertex>",
-        `vec3 transformed = position * aStand * uShown * (2. - uShown);
-vShade = aShade; vSpray = aLeaf;
-vTree = instanceMatrix[3].xyz;
-vMap = vTree.xz / uAcross + .5;
-vLeaf = (instanceMatrix * vec4(position, 0.)).xyz + fract(vTree) * 60.;`,
-      );
-    s.fragmentShader = s.fragmentShader
-      .replace(
-        "#include <common>",
-        `#include <common>
-varying float vShade; varying vec2 vSpray; varying vec3 vLeaf; varying vec3 vTree; varying vec2 vMap; uniform sampler2D uSpray; uniform float uWet; uniform float uUnit;
-float gBump;
-${NOISE}
-/* Two slices, neither lying along the ground or a wall, so nothing smears. */
-float gLeaves(vec3 p, float k){ p *= k; return gNoise(vec2(p.x + .62 * p.y, p.z - .55 * p.y)) * .55 + gNoise(vec2(p.x * .7 - p.y * .8 + 3.1, p.z * .6 + p.y * .7 + p.x * .3 + 7.7)) * .45; }
-#define LEAF
-${over.glsl}`,
-      )
-      .replace(
-        "#include <color_fragment>",
-        `#include <color_fragment>
-{
-  float px = max(length(dFdx(vLeaf)), length(dFdy(vLeaf)));
-  float big = gLeaves(vLeaf, .5), mid = gLeaves(vLeaf, 1.6), small = gLeaves(vLeaf, 4.2);
-  float fm = 1. - smoothstep(.25, .9, px), fs = 1. - smoothstep(.08, .28, px);
-  float clump = big * .45 + mix(.5, mid, fm) * .33 + mix(.5, small, fs) * .22;
-  /* Texels to a pixel, taken before any branch. */
-  vec2 texel = vSpray * vec2(512., 256.);
-  float level = max(0., .5 * log2(max(dot(dFdx(texel), dFdx(texel)), dot(dFdy(texel), dFdy(texel)))));
-  vec4 pic = texture2D(uSpray, vSpray);
-  gBump = 0.;
-  if (vShade < 0.) diffuseColor.rgb = vec3(.052,.045,.036) * (.6 + .8 * clump);
-  else {
-    float leafy = .5;
-    if (vSpray.x >= 0.) {
-      /* Averaging the picture down thins the leaves out, so what is far off is counted as thicker. */
-      if (pic.a * (1. + level * .3) < .5) discard;
-      leafy = pic.g / max(pic.a, .3);
-    }
-    /* Where two clumps meet there is a gap, and the gap is dark. */
-    float gap = smoothstep(.36, .6, clump);
-    if (vSpray.x < 0.) {
-      float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
-      if (facing < .5 * (1. - gap)) discard;
-    }
-    diffuseColor.rgb *= vShade * (.4 + 1.1 * leafy) * (.42 + 1.12 * gap);
-    gBump = (big * 1.3 + mix(.5, mid, fm) * .7 + mix(.5, small, fs) * .22) * uUnit;
-    diffuseColor.rgb *= 1. - .2 * uWet;
-    diffuseColor.rgb = gOver(diffuseColor.rgb, vMap, vTree);
-  }
-}`,
-      )
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .5, uWet);")
-      /* Both faces of a spray are lit as the outside of the crown it belongs to. */
-      .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\nnormal = normalize(vNormal);")
-      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nnormal = gBend(-vViewPosition, normal, gBump);");
-  };
-  const leafShade = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-  leafShade.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, spray, { uShown: u.uShown });
-    s.vertexShader = s.vertexShader
-      .replace("#include <common>", `#include <common>\n${standing}\nvarying vec2 vSpray;`)
-      .replace("#include <begin_vertex>", "vec3 transformed = position * aStand * uShown * (2. - uShown);\nvSpray = aLeaf;");
-    s.fragmentShader = s.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec2 vSpray; uniform sampler2D uSpray;")
-      .replace("#include <map_fragment>", "if (vSpray.x >= 0. && texture2D(uSpray, vSpray).a < .5) discard;");
-  };
   const woods = new THREE.Group();
-  const close = new THREE.Group();
-  metres.add(woods, close);
+  metres.add(woods);
   let stands: (x: number, z: number, radius: number) => boolean = () => true;
   let spot: [x: number, z: number, reach: number] = [0, 0, 0];
-  const empty = (g: THREE.Group) => {
-    for (const m of g.children as THREE.InstancedMesh[]) {
+  const away = (t: Crown) => (t.x - spot[0]) ** 2 + (t.z - spot[1]) ** 2;
+  const up = (t: Crown) => stands(t.x, t.z, t.radius) && Math.abs(heightAt(ground.land, t.x, t.z) - heightAt(natural, t.x, t.z)) < 0.4;
+  /** The trees that have been grown, and the last ones asked for. */
+  let grown: { forest: Forest; trees: Set<Crown> } | undefined;
+  let asked = "";
+  const raise = async (trees: Crown[]) => {
+    const list = trees.map((t) => t.x.toFixed(1) + t.z.toFixed(1)).join();
+    if (list === asked) return;
+    asked = list;
+    if (grown) {
+      grown.forest.group.removeFromParent();
+      grown.forest.dispose();
+      grown = undefined;
+    }
+    if (!trees.length) return;
+    const forest = await o.grow!.trees(trees.map((t) => ({ species: t.kind.species, x: t.x, y: heightAt(ground.land, t.x, t.z), z: t.z, height: t.height, crown: t.radius })));
+    if (list !== asked) return forest.dispose();
+    grown = { forest, trees: new Set(trees) };
+    metres.add(forest.group);
+    sort();
+    o.grow!.done();
+  };
+  /** Which trees stand, and which of them are drawn as they were grown. */
+  const sort = () => {
+    // What was grown stays ready for when the camera comes back.
+    if (o.grow && spot[2] > 0) void raise(ground.trees.filter((t) => away(t) < spot[2] ** 2 && up(t)).sort((a, b) => away(a) - away(b)).slice(0, o.grow.most));
+    if (grown) grown.forest.group.visible = spot[2] > 0;
+    for (const m of woods.children as THREE.InstancedMesh[]) {
+      const a = m.geometry.getAttribute("aStand") as THREE.InstancedBufferAttribute;
+      (m.userData.trees as Crown[]).forEach((t, i) => (a.array[i] = up(t) && !(spot[2] > 0 && grown?.trees.has(t)) ? 1 : 0));
+      a.needsUpdate = true;
+    }
+  };
+  const drawn = new Map<Species, ReturnType<typeof distant>>();
+  const draw = (renderer: THREE.WebGLRenderer, species: Species) => {
+    let d = drawn.get(species);
+    if (!d)
+      drawn.set(species, (d = distant(renderer, species, {
+        px: o.coarse ? 64 : 128,
+        uniforms: { ...u, ...over.uniforms },
+        rise: ["attribute float aStand; uniform float uShown;", "aStand * uShown * (2. - uShown)"],
+        shade: [
+          `uniform float uWet; uniform float uAcross;\n${NOISE}\n#define LEAF\n${over.glsl}`,
+          "diffuseColor.rgb = gOver(diffuseColor.rgb * (1. - .2 * uWet), vTree.xz / uAcross + .5, vTree.xyz);",
+        ],
+        finish: "roughnessFactor = mix(roughnessFactor, .5, uWet);",
+        key: "ground",
+      })));
+    return d;
+  };
+  const plant = (trees: Crown[], autumn = false) => {
+    for (const m of woods.children as THREE.InstancedMesh[]) {
       m.geometry.dispose();
       m.dispose();
     }
-    g.clear();
-  };
-  /** Which trees stand, and which of them are drawn in full. */
-  const sort = () => {
-    empty(close);
-    const within = (t: Crown) => (t.x - spot[0]) ** 2 + (t.z - spot[1]) ** 2 < spot[2] ** 2;
-    const m4 = new THREE.Matrix4();
-    const c = new THREE.Color();
-    for (const m of woods.children as THREE.InstancedMesh[]) {
-      const a = m.geometry.getAttribute("aStand") as THREE.InstancedBufferAttribute;
-      const full: number[] = [];
-      (m.userData.trees as Crown[]).forEach((t, i) => {
-        const up = stands(t.x, t.z, t.radius) && Math.abs(heightAt(ground.land, t.x, t.z) - heightAt(natural, t.x, t.z)) < 0.4;
-        const by = up && spot[2] > 0 && within(t);
-        a.array[i] = up && !by ? 1 : 0;
-        if (by) full.push(i);
-      });
-      a.needsUpdate = true;
-      if (!full.length) continue;
-      const g = shapeOf(m.userData.form as Form, true).clone();
-      g.setAttribute("aStand", new THREE.InstancedBufferAttribute(new Float32Array(full.length).fill(1), 1));
-      const im = new THREE.InstancedMesh(g, leaves, full.length);
-      full.forEach((i, k) => {
-        m.getMatrixAt(i, m4);
-        im.setMatrixAt(k, m4);
-        m.getColorAt(i, c);
-        im.setColorAt(k, c);
-      });
-      im.customDepthMaterial = leafShade;
-      im.castShadow = im.receiveShadow = true;
-      im.frustumCulled = false;
-      close.add(im);
-    }
-  };
-  const shapes = new Map<string, THREE.BufferGeometry>();
-  const shapeOf = (form: Form, rich: boolean) => {
-    const id = form + rich;
-    if (!shapes.has(id)) shapes.set(id, crownGeometry(form, 40 + form.length * 7, rich));
-    return shapes.get(id)!;
-  };
-  const plant = (trees: Crown[]) => {
-    empty(woods);
+    woods.clear();
+    if (!o.renderer) return;
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
+    const above = new THREE.Vector3(0, 1, 0);
     const c = new THREE.Color();
     const roll = rng(17);
-    for (const form of Object.keys(FORMS) as Form[]) {
-      const some = trees.filter((t) => t.kind.form === form);
-      if (!some.length) continue;
-      const g = shapeOf(form, false).clone();
+    for (const species of new Set(trees.map((t) => t.kind.species))) {
+      const some = trees.filter((t) => t.kind.species === species);
+      const s = SPECIES[species];
+      const { geometry, lit, depth } = draw(o.renderer, species);
+      const g = geometry.clone();
       g.setAttribute("aStand", new THREE.InstancedBufferAttribute(new Float32Array(some.length).fill(1), 1));
-      const im = new THREE.InstancedMesh(g, leaves, some.length);
-      im.customDepthMaterial = leafShade;
+      const im = new THREE.InstancedMesh(g, lit, some.length);
+      im.customDepthMaterial = depth;
       some.forEach((t, i) => {
-        q.setFromAxisAngle(up, roll() * 6.283);
-        im.setMatrixAt(i, m4.compose(new THREE.Vector3(t.x, heightAt(ground.land, t.x, t.z), t.z), q, new THREE.Vector3(t.radius * (0.92 + roll() * 0.2), t.height, t.radius * (0.92 + roll() * 0.2))));
-        // The photograph's own green, brought up to what a sunlit leaf returns: half of any canopy it sees is shadow.
-        const conifer = needles(t.kind);
-        const [r, gr, b] = t.tint.map((v) => linear(v) * 0.74) as [number, number, number];
-        const l = Math.max(0.012, (r + gr * 1.6 + b) / 3.6);
-        const lift = Math.min(6, (conifer ? 0.062 : 0.125) / l);
-        c.setRGB(r * lift, gr * lift, b * lift);
-        c.lerp(conifer ? DARK : LIGHT, 0.55);
-        // Some a little yellower, some a little deeper, as trees of one kind are.
-        const warm = (roll() - 0.5) * 0.24;
-        c.setRGB(c.r * (1.32 + warm), c.g * 0.97, c.b * (0.62 - warm * 0.5)).multiplyScalar(0.82 + roll() * 0.36);
-        im.setColorAt(i, c);
+        const wide = () => (t.radius / s.crown) * (0.92 + roll() * 0.2);
+        im.setMatrixAt(i, m4.compose(new THREE.Vector3(t.x, heightAt(ground.land, t.x, t.z), t.z), q.setFromAxisAngle(above, roll() * 6.283), new THREE.Vector3(wide(), t.height / s.height, wide())));
+        // A tree leans toward the color its canopy has in the photograph, haze and shadow taken off, and all the way in
+        // fall. Trees of one kind differ in depth of green first and in warmth second.
+        const [r, gr, b] = t.tint.map(linear) as [number, number, number];
+        const [x, y, z] = [r * 1.32, gr, b * 0.62];
+        const [lr, lg, lb] = s.conifer ? [0.044, 0.08, 0.034] : [0.098, 0.172, 0.043];
+        const lift = (lr + lg * 1.6 + lb) / Math.max(1e-4, x + y * 1.6 + z);
+        const far = autumn ? 0.8 : 0.35;
+        const toward = (v: number, own: number) => 1 + (Math.min(2.4, Math.max(0.5, (v * lift) / own)) - 1) * far;
+        const deep = 0.84 + roll() * 0.3;
+        const warm = (roll() - 0.5) * 0.16;
+        im.setColorAt(i, c.setRGB(toward(x, lr) * deep * (1 + warm), toward(y, lg) * deep, toward(z, lb) * deep * (1 - warm)));
       });
       im.castShadow = im.receiveShadow = true;
       im.frustumCulled = false;
-      im.userData = { trees: some, form };
+      im.userData = { trees: some };
       woods.add(im);
     }
     sort();
@@ -1380,6 +1039,16 @@ ${over.glsl}`,
       const seen = await slowly(covering(data, image.width, natural, autumn));
       const trees = mine === turn && (await slowly(planting(seen, kinds(state, at), ground.land.across, o.most)));
       if (!trees || mine !== turn) return false;
+      if (o.renderer) {
+        const all = [...new Set(trees.map((t) => t.kind.species))];
+        await prepareTrees(all, DISTANT);
+        for (const species of all) {
+          if (mine !== turn) return false;
+          draw(o.renderer, species);
+          await new Promise((go) => setTimeout(go, 0));
+        }
+        if (mine !== turn) return false;
+      }
       const photo = new THREE.CanvasTexture(canvas);
       photo.colorSpace = THREE.SRGBColorSpace;
       photo.anisotropy = 8;
@@ -1408,7 +1077,7 @@ ${over.glsl}`,
       u.uGain.value = Math.min(1, 0.25 / (mean / n));
       ground.cover = seen;
       ground.trees = trees;
-      plant(trees);
+      plant(trees, autumn);
       image.close();
       return true;
     },

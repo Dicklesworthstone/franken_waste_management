@@ -16,7 +16,7 @@ export interface Exhibit {
 declare global {
   interface Window {
     /** The photographed file's own export. `option` is whatever the model makes of it, such as a species. */
-    exhibit: (option: string) => Promise<Exhibit> | Exhibit;
+    exhibit: (option: string, renderer: THREE.WebGLRenderer) => Promise<Exhibit> | Exhibit;
   }
 }
 
@@ -38,7 +38,7 @@ async function studio(o: Order): Promise<string> {
   document.body.append(renderer.domElement);
   const scene = new THREE.Scene();
   const rig = outdoors(renderer, scene, { golden: GOLDEN, overcast: OVERCAST, clear: CLEAR }[o.light] ?? CLEAR, 4096);
-  const exhibit = await window.exhibit(o.option);
+  const exhibit = await window.exhibit(o.option, renderer);
   scene.add(exhibit.object);
   exhibit.at?.(o.t);
   if (!exhibit.grounded && o.ground !== "none") {

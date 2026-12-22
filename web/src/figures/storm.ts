@@ -10,6 +10,7 @@ import { makeCompactor } from "../models/compactor";
 import { rows, settle } from "../models/crawl";
 import { fuse, movers } from "../models/fuse";
 import { courses, dropsPerCubicMetre, heightAt, makeGround, NOISE, slope, strips, veil } from "../models/ground";
+import { makeForest, prepareTrees } from "../models/trees";
 import { Noise3 } from "../models/kit";
 import { makeLeachateTank, makeLoadingRack, RACK, TANK } from "../models/leachate";
 import { CLEAR, OVERCAST } from "../models/light";
@@ -272,9 +273,19 @@ export default async function (root: HTMLElement) {
     const pit = { value: new THREE.Vector3(0, 0, 0) };
     const heatSpan = ((GRID - 1) / (REACH * 2 + EVERY)).toFixed(4);
     const ground = makeGround({
+      renderer,
       span: SPAN,
-      most: narrow ? 4200 : 11_000,
+      most: narrow ? 12_000 : 30_000,
       coarse: narrow,
+      grow: {
+        most: narrow ? 70 : 280,
+        async trees(spots) {
+          const like = { seed: 4, variants: 1, lod: "far", smooth: true, small: true } as const;
+          await prepareTrees(spots.map((s) => s.species), like);
+          return makeForest(spots, like);
+        },
+        done: () => st.poke(),
+      },
       overlay: {
         uniforms: { uReach: { value: reach }, uHeat: { value: heat }, uHot: hot, uPit: pit, uSoft: soft },
         glsl: `uniform sampler2D uReach; uniform sampler2D uHeat; uniform float uHot; uniform float uSoft; uniform vec3 uPit;
@@ -700,7 +711,7 @@ void main() {
       const { x: px, y: pz, z: half } = pit.value;
       ground.thin((x, zz, r) => {
         if (Math.max(Math.abs(x - px), Math.abs(zz - pz)) < half + 9 + r * 0.6) return false;
-        if (Math.hypot(x - yard.x, zz - yard.z) < yard.loop + 9 + r) return false;
+        if (Math.hypot(x - yard.x, zz - yard.z) < yard.loop + 22 + r) return false;
         for (const [a, b] of verge) if ((a - x) ** 2 + (b - zz) ** 2 < (6.5 + r * 0.7) ** 2) return false;
         return !sparse || Math.abs(Math.sin(x * 12.9 + zz * 78.2) * 43758.5) % 1 > 0.55;
       });

@@ -184,8 +184,9 @@ export default async function (root: HTMLElement) {
     const moved = { value: new THREE.DataTexture(new Float32Array(1), 1, 1, THREE.RedFormat, THREE.FloatType) };
     const look = { uChange: moved, uChanged: { value: 1 }, uMix: { value: 0 }, uBox: { value: new THREE.Vector4() } };
     const ground = makeGround({
+      renderer,
       span: SPAN,
-      most: narrow ? 4000 : 12_000,
+      most: narrow ? 12_000 : 30_000,
       coarse: narrow,
       depth: 48,
       overlay: {
