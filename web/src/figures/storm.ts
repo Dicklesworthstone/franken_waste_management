@@ -6,6 +6,9 @@
 import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, chosen, follow, GROUND, picker, place } from "../client/sites";
+import { makeCompactor } from "../models/compactor";
+import { rows, settle } from "../models/crawl";
+import { fuse, movers } from "../models/fuse";
 import { courses, dropsPerCubicMetre, heightAt, makeGround, NOISE, slope, strips, veil } from "../models/ground";
 import { Noise3 } from "../models/kit";
 import { makeLeachateTank, makeLoadingRack, RACK, TANK } from "../models/leachate";
@@ -21,6 +24,8 @@ const SPAN = 100;
 const METRES = ((GRID - 1) * CELL) / SPAN;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const LENGTHS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+/** Metres: how high each lift of waste is and how far in from the cell's edge the first begins; and the share of its run that is bench. */
+const LIFT = { high: 4.2, from: 20, bench: 0.3 } as const;
 /** How far the search looks from the middle, and its step, in samples. */
 const REACH = 24;
 const EVERY = 2;
@@ -228,6 +233,8 @@ export default async function (root: HTMLElement) {
   let redraw = () => {};
   let rebuild = (_p: Place) => {};
   let rest = () => {};
+  /** Brings in the machines on the cell. They are a few pixels long from up here, so they come last. */
+  let muster = () => {};
   /** The search, on the ground: the spots tried so far, the best of them, and none of it. */
   let chart = (_tried: Spot[]) => {};
   let flag = (_best: Spot) => {};
@@ -342,7 +349,30 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
         .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, .5, uWet), mix(.36, .16, uWet), gKept);")
         .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nnormal = gBend(-vViewPosition, normal, gBump);");
     };
-    const rubbish = wasteMaterial({ cover: 0.12 });
+    const rubbish = wasteMaterial({
+      cover: 0.06,
+      uniforms: { uPit: pit },
+      declare: "uniform vec3 uPit;",
+      /* A lift is laid in days, side by side, and each is covered at night. The soil stays on the bench its lift ends in,
+         and washes down the face below. The compactor's drums leave their tracks up and down the slope. */
+      shade: `{
+  vec2 q = abs(vWasteAt.xz - uPit.xy);
+  float d = uPit.z - max(q.x, q.y), along = q.x > q.y ? vWasteAt.z : vWasteAt.x;
+  float far = max(length(dFdx(vWasteAt.xz)), length(dFdy(vWasteAt.xz)));
+  float a = wasteNoise(vWasteAt.xz * .16 + 3.), b = wasteNoise(vWasteAt.xz * .8 + 11.);
+  float lift = (d - ${LIFT.from.toFixed(1)}) / ${(LIFT.high * 3).toFixed(1)}, n = floor(lift), u = lift - n;
+  float side = smoothstep(.985, .955, vWasteN.y / length(vWasteN)), bench = 1. - smoothstep(${(LIFT.bench * 0.8).toFixed(2)}, ${(LIFT.bench * 1.5).toFixed(2)}, u + .16 * (b - .5));
+  float slope = max(side, step(1., d) * bench * step(d, ${(LIFT.from + 48).toFixed(1)}));
+  float day = along / 13. + n * .37 + .22 * (a - .5), its = wasteHash(vec2(floor(day), n + 4.));
+  diffuseColor.rgb *= mix(1., .74 + .5 * its, slope * .8);
+  float joint = smoothstep(.10, .03, abs(fract(day) - .5 - .47 * sign(fract(day) - .5)) + .05 * (b - .5));
+  float skin = max(bench * (.62 + .5 * (a - .3)), max(joint * .55, smoothstep(.55, .8, a * .6 + b * .4) * .5) * (1. - .5 * u));
+  vec3 soil = wSoil * (.62 + .4 * b + .12 * its) * (1. - .38 * wWet);
+  diffuseColor.rgb = mix(diffuseColor.rgb, soil, clamp(skin, 0., 1.) * slope * .9);
+  float drum = smoothstep(.25, .4, abs(fract(along / 2.9 + .06 * (b - .5)) - .5)) * (1. - smoothstep(.5, 1.6, far));
+  diffuseColor.rgb *= 1. - .16 * drum * side * (.4 + .8 * a);
+}`,
+    });
     const cell = new THREE.Mesh(mound, [earthen, rubbish]);
     cell.castShadow = cell.receiveShadow = true;
     cell.frustumCulled = false;
@@ -675,6 +705,46 @@ void main() {
         return !sparse || Math.abs(Math.sin(x * 12.9 + zz * 78.2) * 43758.5) % 1 > 0.55;
       });
     };
+    /** Height of the cell's top, metres from its middle. Good inside the corners, where its grid is square. */
+    const top = (x: number, zz: number) => {
+      const w = pit.value.z * 2;
+      const [a, b] = [clamp((x / w + 0.5) * N, 0, N - 1e-3), clamp((zz / w + 0.5) * N, 0, N - 1e-3)];
+      const [i, j] = [Math.floor(a), Math.floor(b)];
+      const at = (p: number, q: number) => spots[(q * (N + 1) + p) * 3 + 1]!;
+      return mix(mix(at(i, j), at(i + 1, j), a - i), mix(at(i, j + 1), at(i + 1, j + 1), a - i), b - j);
+    };
+    /** The compactor and a trailer at the open step, once they are built. */
+    let crew: { go(dt: number): void } | undefined;
+    muster = () => {
+      const c = makeCompactor();
+      const moving = movers(c.group, () => c.set({ steer: 0.2, rock: 0.05, blade: 0.2, wheels: [1, 1, 1, 1] }), 0.7);
+      c.set({ steer: 0, rock: 0, blade: 0, wheels: [0, 0, 0, 0] });
+      fuse(c.group, moving, 0.13);
+      const rig = makeRig("walking-floor", "#7a2f2a", "light");
+      fuse(rig.group, new Set(), 0.12);
+      ground.metres.add(c.group, rig.group);
+      const run = LIFT.high * 3;
+      const round = rows({ low: run + 3, high: -3, from: -13, gauge: 2.6, count: 6 });
+      let worked = 0;
+      crew = {
+        go(dt) {
+          const { x: cx, y: cz, z: half } = pit.value;
+          // Today's loads go where the open part steps down a lift. With little open, that is out on the side slope.
+          const crest = Math.max(-34, (1 - plan.open / 50) * half);
+          c.group.visible = crest < 34;
+          const x = crest + run + 20;
+          rig.group.visible = x < 36;
+          worked += dt;
+          const p = round.pose(worked);
+          if (c.group.visible) settle(c, { ...p, x: cx + crest + p.x, z: cz + p.z }, (u, v) => top(u - cx, v - cz), { blade: p.speed > 0 ? 0.02 : 0.24 });
+          // The trailer stands at the foot with its tail to the step.
+          const zz = 13;
+          rig.group.position.set(cx + x, top(x, zz), cz + zz);
+          rig.group.rotation.set(-Math.atan2(top(x + 3, zz) - top(x - 9, zz), 12), Math.PI / 2, 0, "YXZ");
+        },
+      };
+      crew.go(0);
+    };
     let placed = "";
     const dig = () => {
       const w = (plan.half * 2 + 1) * CELL;
@@ -753,7 +823,11 @@ void main() {
           else if (d < 14) h = g + 3;
           else if (d < 20) h = g + 3 - (d - 14) / 3;
           else {
-            const [a, b] = [g + 1 + (d - 20) / 3, deck];
+            // It is filled in lifts, with a bench left at the foot of each.
+            const n = (d - LIFT.from) / (LIFT.high * 3);
+            const u = n - Math.floor(n);
+            const stepped = u < LIFT.bench ? (0.08 * u) / LIFT.bench : 0.08 + (0.92 * (u - LIFT.bench)) / (1 - LIFT.bench);
+            const [a, b] = [g + 1 + (d - 20) / 3 + (capped || d < LIFT.from ? 0 : (stepped - u) * LIFT.high), deck];
             // The shoulder between slope and top is rounded over a few metres.
             const k = clamp(0.5 + (b - a) / 6, 0, 1);
             h = Math.max(g + 1, a * k + b * (1 - k) - 1.5 * k * (1 - k) - lift * clamp((d - 20) / 16, 0, 1));
@@ -791,8 +865,8 @@ void main() {
           line.push(new THREE.Vector3((cx + x) * u, y((cx + x) * u, (cz + zz) * u) + 0.06, (cz + zz) * u));
         }
       edge.geometry.setFromPoints(line);
-      const top = spots[((N / 2) * (N + 1) + N / 2) * 3 + 1]!;
-      pins.cell.at.set(cx * u, top * u + lift + 0.5, cz * u);
+      pins.cell.at.set(cx * u, top(0, 0) * u + lift + 0.5, cz * u);
+      crew?.go(0);
       pins.tank.at.set(yard.x * u, (yard.h + 7) * u + lift, yard.z * u);
       // Its label opens away from the cell.
       pins.tank.el.classList.toggle("left", sx < 0);
@@ -1158,6 +1232,7 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
       flow.uRate.value += (Math.sqrt(mm / 30) - flow.uRate.value) * glide(dt, 5);
       flow.uShow.value = 0.35 + 0.65 * look;
       soft.value += ((closer ? 0.12 : 0.62) - soft.value) * glide(dt, 3);
+      crew?.go(reduced ? 0 : dt);
 
       // The tank and its tankers.
       const held = out.tank_hourly[Math.min(8759, Math.floor(day * 24))]! / Math.max(1, plan.tank);
@@ -1274,4 +1349,6 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     calendar();
   });
   await st?.ready();
+  muster();
+  st?.poke();
 }

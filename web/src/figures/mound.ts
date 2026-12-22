@@ -6,7 +6,8 @@
  */
 import * as THREE from "three";
 import { physics, type Physics } from "../client/physics";
-import { COMPACTOR, makeCompactor } from "../models/compactor";
+import { makeCompactor } from "../models/compactor";
+import { rows, settle } from "../models/crawl";
 import { FLARE, makeBlowerSkid, makeFlare, makeWellhead, pipe, plantMats, SKID, type Flare } from "../models/gasplant";
 import { fuse, movers } from "../models/fuse";
 import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
@@ -272,7 +273,8 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
   const tanker = new Driver(rig("tanker", "#d8d4c8"), 0.3, 7.5, PULL);
   /* The leachate tank and the rack the tanker loads at, merged but for the arm. */
   const works = makeYard({ light: true, fence: !!o.gas });
-  fuse(works.works, movers(works.works, () => works.set({ arm: 0.7 }), 0.1), 0.05);
+  // Nothing here works in the dirt, and rain washes a tank's wall.
+  fuse(works.works, movers(works.works, () => works.set({ arm: 0.7 }), 0.1), 0.05, { dust: 0.02 });
   works.set({ arm: 0 });
   let arm = 0;
 
@@ -639,9 +641,9 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       level = shape.levelAt(share, true);
       working = open && under.every(({ x, d }) => Math.abs(shape.surface(x, face_.z, level, true) - deck(x, d) - shape.bump(x, face_.z)) < 0.1);
       if (!working) level = shape.levelAt(share);
-      // Where there is no room for a face as high as that, and once it is full, they spread cover on level ground.
+      // Where there is no room for a face as high as that, they work on level ground. Once it is full they are gone.
       const level_ = under.every(({ x, d }) => d > shape.run + 2 || Math.abs(height(x, face_.z) - deck(x, d)) < 0.1);
-      crew.visible = working || (!o.gas && t <= ended + 0.5 && level_ && share > 0.02);
+      crew.visible = working || (open && level_ && share > 0.02);
       if (face) {
         face.group.visible = working;
         if (working) face.follow(level);
@@ -734,8 +736,9 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     st.poke();
   };
 
-  /** Metres the compactor has driven, and the lane it is on. */
+  /** Seconds the compactor has worked, and the rows it drives on this landfill's face. */
   let driven = 0;
+  let round: (ReturnType<typeof rows> & { at: number }) | undefined;
   const tick = (dt: number, clock: number) => {
     o.tick(dt, clock);
     if (!shape) return;
@@ -760,24 +763,14 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     const { x: fx, z: fz } = shape.face;
     const foot = fx + FACE.x + FACE.high * FACE.run;
     // Up the slope and back down it, a drum's width over each time.
-    const [low, high] = [foot - 2.5, fx + 3];
-    const length = low - high;
-    driven += go * 1.9;
-    const laps = driven / length;
-    const half = laps % 2;
-    const x = half < 1 ? low - half * length : high + (half - 1) * length;
-    const lane = Math.floor(laps / 2) % 6;
-    const z = fz + 6 - lane * 2.6 - 2.6 * smoothstep(1.55, 2, half);
-    const wheel = 2.28;
-    const [a, b] = [height(x - wheel, z), height(x + wheel, z)];
-    machine.group.position.set(x, (a + b) / 2 + 0.05, z);
-    machine.group.rotation.set(-Math.atan2(a - b, wheel * 2), -Math.PI / 2, 0, "YXZ");
-    const roll = ((half < 1 ? half : 2 - half) * length) / COMPACTOR.tipR;
-    machine.set({ wheels: [roll, roll, roll, roll], blade: half < 1 ? 0.02 : 0.24 });
+    driven += go;
+    if (round?.at !== fx) round = { at: fx, ...rows({ low: foot - 2.5, high: fx + 3, from: fz - 9.6, gauge: 2.6, count: 7 }) };
+    const p = round.pose(driven);
+    settle(machine, p, (x, z) => height(x, z) + 0.05, { blade: p.speed > 0 ? 0.02 : 0.24 });
     const [tx, tz] = [foot + 18.5, fz - 17];
-    const [p, q] = [height(tx + 3, tz), height(tx - 3, tz)];
-    tipping!.group.position.set(tx, (p + q) / 2, tz);
-    tipping!.group.rotation.set(-Math.atan2(p - q, 6), Math.PI / 2, 0, "YXZ");
+    const [nose, tail] = [height(tx + 3, tz), height(tx - 3, tz)];
+    tipping!.group.position.set(tx, (nose + tail) / 2, tz);
+    tipping!.group.rotation.set(-Math.atan2(nose - tail, 6), Math.PI / 2, 0, "YXZ");
   };
   return api;
 }

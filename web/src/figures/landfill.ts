@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { physics } from "../client/physics";
 import { COMPACTOR, makeCompactor } from "../models/compactor";
+import { settle } from "../models/crawl";
 import { dusty, fuse, movers } from "../models/fuse";
 import { FLARE, makeBlowerSkid, makeFlare, makeHeader, makeWellhead, pipe, plantMats, SKID } from "../models/gasplant";
 import { GLIDE, makeFlock, STAND, STANDING_HEIGHT } from "../models/gulls";
@@ -629,25 +630,14 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     c.set({ steer: 0, rock: 0, blade: 0, wheels: [0, 0, 0, 0] });
     fuse(c.group, moving, small ? 0.13 : 0.095);
     land.add(c.group);
-    const { wheelbase, axleZ, trackX, tipR } = COMPACTOR;
     steps.push((_, __, day) => {
       const p = COMPACT.pose(day);
-      const rear = p.yaw - p.steer / 2;
-      const [sx, sz] = [Math.sin(rear), Math.cos(rear)];
-      const under = (d: number, side: number) => {
-        const [x, z] = [p.x + sx * d + sz * side, p.z + sz * d - sx * side];
-        const heap = SLOTS.reduce((s, _, k) => s + (Math.abs(z - SLOTS[k]!) < 4.4 && d < 0 ? heapHigh(heapAt(k, day), k, x, z) : 0), 0);
-        return footing(x, z) + heap - 0.06;
-      };
-      const [a, b] = [(under(-axleZ, trackX) + under(-axleZ, -trackX)) / 2, (under(axleZ, trackX) + under(axleZ, -trackX)) / 2];
-      const roll = Math.atan2(under(-axleZ, trackX) - under(-axleZ, -trackX), 2 * trackX);
-      c.group.position.set(p.x, (a + b) / 2, p.z);
-      c.group.rotation.set(-Math.atan2(b - a, wheelbase), rear, 0, "YXZ");
-      // The inner wheels of a bend roll less than the outer ones. Rows are straight, so it only shows at the turns.
-      const turn = p.rolled / tipR;
+      // The rear wheels climb what the blade has left of a heap.
+      const under = (x: number, z: number, front: boolean) =>
+        footing(x, z) - 0.06 + SLOTS.reduce((s, _, k) => s + (Math.abs(z - SLOTS[k]!) < 4.4 && !front ? heapHigh(heapAt(k, day), k, x, z) : 0), 0);
       const pushing = COMPACT.heaps.some((h) => ((day % ROUND) + ROUND) % ROUND > h.from && ((day % ROUND) + ROUND) % ROUND < h.to);
       const uphill = p.speed > 0.05 && p.z > PASSES.from - 1 && !pushing;
-      c.set({ steer: p.steer, rock: clamp(roll, -COMPACTOR.rockMax, COMPACTOR.rockMax), blade: pushing ? 0.02 : uphill ? 0.05 : 0.26, wheels: [turn, turn, turn, turn] });
+      settle(c, p, under, { blade: pushing ? 0.02 : uphill ? 0.05 : 0.26 });
     });
   };
 

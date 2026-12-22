@@ -190,10 +190,14 @@ test("the compactor's round closes, and it never slides or bends past its hitch"
   for (let t = 0.1; t < ROUND; t += 0.1) {
     const p = COMPACT.pose(t);
     expect(Math.abs(p.steer)).toBeLessThan(COMPACTOR.steerMax);
-    const y = (p.yaw + was.yaw) / 2;
     const [dx, dz] = [p.x - was.x, p.z - was.z];
-    // Once a round it starts its path over: the same place, a whole turn on.
-    if (Math.abs(p.yaw - was.yaw) < 1) expect(Math.abs(dx * Math.cos(y) - dz * Math.sin(y))).toBeLessThan(0.02);
+    // Each axle goes the way its own frame points. Once a round the path starts over: the same place, a whole turn on.
+    for (const end of [-1, 1]) {
+      const [a, b] = [was, p].map((s) => ({ yaw: s.yaw + (end * s.steer) / 2, s }));
+      const [ax, az, bx, bz] = [a!, b!].flatMap(({ yaw, s }) => [s.x + end * COMPACTOR.axleZ * Math.sin(yaw), s.z + end * COMPACTOR.axleZ * Math.cos(yaw)]) as [number, number, number, number];
+      const y = (a!.yaw + b!.yaw) / 2;
+      if (Math.abs(p.yaw - was.yaw) < 1) expect(Math.abs((bx - ax) * Math.cos(y) - (bz - az) * Math.sin(y))).toBeLessThan(0.002);
+    }
     expect(Math.hypot(dx, dz)).toBeLessThan(0.35);
     was = p;
   }

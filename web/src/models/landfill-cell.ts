@@ -9,9 +9,12 @@
  * Slopes: final cover 3:1 with a 4.5 % top, working face 3:1, interim slope and lined pit walls 2:1, floor 2 % to the
  * sump, road under 10 %.
  */
-import { COMPACTOR } from "./compactor";
+import { Crawl } from "./crawl";
+import { end, lay, type Part, type Pose, pulled, QUARTER, type Spot, TOW, Track } from "./driving";
 import { clamp01, Noise3, smoothstep } from "./kit";
 import { FLOOR, TRACTOR, TRAILER } from "./truck";
+
+export type { Pose };
 
 export const [LEFT, RIGHT, FRONT, BACK, UNDER] = [-91, 91, 36, -62, -24];
 /** The liner's limits, and the radius of its corners. */
@@ -161,150 +164,10 @@ export function room(cell = 1): Room {
   };
 }
 
-/* ---------- Driving ---------- */
-
-/** Metres between the points of a path. */
-const STEP = 0.25;
-interface Spot {
-  x: number;
-  z: number;
-  /** From +z toward +x, so it grows in a left turn. */
-  yaw: number;
-  /** Radians a metre, positive to the left. */
-  bend: number;
-}
-type Part = { go: number } | { turn: number; r: number; ease: number };
-/** Lays a path that a steered axle can follow: straights, and turns that wind the wheel on and off over `ease` metres. */
-function lay(start: Omit<Spot, "bend">, parts: Part[]): Spot[] {
-  const out: Spot[] = [{ ...start, bend: 0 }];
-  let { x, z, yaw } = start;
-  const run = (length: number, bend: (s: number) => number) => {
-    const n = Math.max(1, Math.round(length / STEP));
-    const h = length / n;
-    for (let i = 0; i < n; i++) {
-      const [a, b] = [bend(i * h), bend((i + 1) * h)];
-      const mid = yaw + (h * (3 * a + b)) / 8;
-      x += Math.sin(mid) * h;
-      z += Math.cos(mid) * h;
-      yaw += (h * (a + b)) / 2;
-      out.push({ x, z, yaw, bend: b });
-    }
-  };
-  for (const p of parts) {
-    if ("go" in p) {
-      if (p.go > 1e-6) run(p.go, () => 0);
-      continue;
-    }
-    // A turn too short for its easing never reaches its tightest.
-    const most = Math.min(1 / p.r, Math.sqrt(Math.abs(p.turn) / p.ease / p.r) || 0, Math.abs(p.turn) / p.ease);
-    const k = most * Math.sign(p.turn);
-    const whole = Math.abs(p.turn) / most + p.ease;
-    run(whole, (s) => k * Math.min(1, s / p.ease, (whole - s) / p.ease));
-  }
-  return out;
-}
-const end = (s: Spot[]) => s[s.length - 1]!;
-const QUARTER = Math.PI / 2;
-
-/** Middle of the drive axles to the back of the trailer, and kingpin to the middle of the trailer's axles. */
-export const REACH = TRAILER.length - TRAILER.setback - TRACTOR.kingpinZ;
-const TOW = -TRAILER.tandem;
-
-/** Yaw of a trailer pulled along a path: its wheels roll and do not slide, so only the kingpin's sideways motion turns it. */
-function pulled(path: Spot[], from: number): number[] {
-  const out = [from];
-  for (let i = 1; i < path.length; i++) {
-    const [a, b] = [path[i - 1]!, path[i]!];
-    const pin = (p: Spot): [number, number] => [p.x + Math.sin(p.yaw) * TRACTOR.kingpinZ, p.z + Math.cos(p.yaw) * TRACTOR.kingpinZ];
-    const [[ax, az], [bx, bz]] = [pin(a), pin(b)];
-    // Halfway through the step, so that it runs the same backwards.
-    let t = out[i - 1]!;
-    for (let k = 0; k < 3; k++) {
-      const m = (out[i - 1]! + t) / 2;
-      t = out[i - 1]! + ((bx - ax) * Math.cos(m) - (bz - az) * Math.sin(m)) / TOW;
-    }
-    out.push(t);
-  }
-  return out;
-}
-
-export interface Pose {
-  x: number;
-  z: number;
-  yaw: number;
-  /** Trailer against tractor. */
-  hitch: number;
-  /** Angle of the steered wheels. */
-  steer: number;
-  /** Metres the tractor's and the trailer's wheels have rolled, less in reverse. */
-  rolled: number;
-  towed: number;
-  /** Metres a second, forward. */
-  speed: number;
-}
-const KEYS = ["x", "z", "yaw", "hitch", "steer", "rolled", "towed", "speed"] as const;
-/** Where the middle of the trailer's axles is. */
-const axle = (p: { x: number; z: number; yaw: number; hitch: number }): [number, number] => [
-  p.x + Math.sin(p.yaw) * TRACTOR.kingpinZ - Math.sin(p.yaw + p.hitch) * TOW,
-  p.z + Math.cos(p.yaw) * TRACTOR.kingpinZ - Math.cos(p.yaw + p.hitch) * TOW,
-];
-/** A run of poses in time. */
-class Track {
-  readonly t: number[] = [];
-  readonly at: Pose[] = [];
-  push(t: number, p: Pose) {
-    this.t.push(t);
-    this.at.push(p);
-  }
-  get ends() {
-    return this.t[this.t.length - 1] ?? 0;
-  }
-  pose(t: number): Pose {
-    let [a, b] = [0, this.t.length - 1];
-    if (t <= this.t[0]!) return this.at[0]!;
-    if (t >= this.t[b]!) return this.at[b]!;
-    while (b - a > 1) {
-      const m = (a + b) >> 1;
-      if (this.t[m]! <= t) a = m;
-      else b = m;
-    }
-    const f = (t - this.t[a]!) / Math.max(1e-9, this.t[b]! - this.t[a]!);
-    const [p, q] = [this.at[a]!, this.at[b]!];
-    const out = {} as Pose;
-    for (const k of KEYS) out[k] = mix(p[k], q[k], f);
-    return out;
-  }
-  /** Stands still for a while. */
-  wait(seconds: number) {
-    this.push(this.ends + seconds, { ...this.at[this.at.length - 1]!, speed: 0 });
-  }
-  /** Drives a leg from standstill to standstill, no faster than its bends allow. */
-  drive(leg: { x: number; z: number; yaw: number; hitch: number; steer: number; bend: number }[], o: { top: number; side: number; back?: boolean; stops?: boolean }) {
-    const n = leg.length;
-    const v = leg.map((p) => Math.min(o.top, Math.sqrt(o.side / Math.max(1e-4, Math.abs(p.bend)))));
-    v[0] = v[n - 1] = 0;
-    const gap = leg.map((p, i) => (i ? Math.hypot(p.x - leg[i - 1]!.x, p.z - leg[i - 1]!.z) : 0));
-    for (let i = 1; i < n; i++) v[i] = Math.min(v[i]!, Math.sqrt(v[i - 1]! ** 2 + 2 * 0.55 * gap[i]!));
-    for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i]!, Math.sqrt(v[i + 1]! ** 2 + 2 * 0.8 * gap[i + 1]!));
-    const sign = o.back ? -1 : 1;
-    const last = this.at[this.at.length - 1];
-    let [t, rolled, towed] = [this.ends, last?.rolled ?? 0, last?.towed ?? 0];
-    leg.forEach((p, i) => {
-      if (i) {
-        t += (2 * gap[i]!) / Math.max(0.05, v[i]! + v[i - 1]!);
-        rolled += sign * gap[i]!;
-        // The trailer's wheels cover the part of their own axle's motion that lies along the trailer.
-        const was = leg[i - 1]!;
-        const [[ax, az], [bx, bz], lies] = [axle(was), axle(p), (was.yaw + was.hitch + p.yaw + p.hitch) / 2];
-        towed += (bx - ax) * Math.sin(lies) + (bz - az) * Math.cos(lies);
-      }
-      this.push(t, { x: p.x, z: p.z, yaw: p.yaw, hitch: p.hitch, steer: p.steer, rolled, towed, speed: sign * v[i]! });
-    });
-  }
-}
-
 /* ---------- The rigs ---------- */
 
+/** Middle of the drive axles to the back of the trailer. */
+export const REACH = TRAILER.length - TRAILER.setback - TRACTOR.kingpinZ;
 /** A round of three rigs at three places on the crest, then the compactor over what they left. Seconds. */
 export const ROUND = 600;
 /** Metres the load moves in a minute, and the metres a rig pulls ahead while it empties, to stay off its own heap. */
@@ -448,49 +311,15 @@ interface Spread {
 }
 /** The compactor's round: rows up and down the face, then over the crest to the three heaps and down through each. */
 export const COMPACT: { pose(t: number): Pose; heaps: Spread[]; slow: number; line: [x: number, z: number][] } = (() => {
-  const track = new Track();
-  const line: [number, number][] = [];
   const { from, to, rows, low, high } = PASSES;
   const gauge = (to - from) / rows;
   const stroke = low - high;
-  // An articulated machine bends in the middle: half its angle ahead of the hitch and half behind.
-  const steered = (p: Spot[]) => p.map((s) => ({ ...s, hitch: 0, steer: 2 * Math.atan((s.bend * COMPACTOR.wheelbase) / 2) }));
-  let at: Omit<Spot, "bend"> = { x: low, z: from, yaw: -QUARTER };
-  track.push(0, { x: at.x, z: at.z, yaw: at.yaw, hitch: 0, steer: 0, rolled: 0, towed: 0, speed: 0 });
-  const ahead = (parts: Part[], top = 1.9) => {
-    const p = lay(at, parts);
-    track.drive(steered(p), { top, side: 0.8 });
-    p.forEach((s) => line.push([s.x, s.z]));
-    at = end(p);
-  };
-  /** Reverse, moving over by `side` metres to its own right. */
-  const astern = (length: number, side: number, top = 1.9) => {
-    const facing = { x: at.x, z: at.z, yaw: at.yaw + Math.PI };
-    const over = (a: number): Part[] => (a ? [{ turn: a, r: 9, ease: 3 }, { turn: -a, r: 9, ease: 3 }] : []);
-    let [lo, hi] = [0, 1.25];
-    const moved = (a: number) => {
-      const e = end(lay({ x: 0, z: 0, yaw: 0 }, over(a)));
-      return e.x;
-    };
-    for (let i = 0; i < 24; i++) {
-      const m = (lo + hi) / 2;
-      if (moved(m) < Math.abs(side)) lo = m;
-      else hi = m;
-    }
-    const a = side ? ((lo + hi) / 2) * Math.sign(side) : 0;
-    const used = end(lay({ x: 0, z: 0, yaw: 0 }, over(Math.abs(a)))).z;
-    const p = lay(facing, [{ go: (length - used) * 0.3 }, ...over(a), { go: (length - used) * 0.7 }]);
-    // Backwards, the same curve bends the other way.
-    const legs = steered(p).map((s) => ({ ...s, yaw: s.yaw - Math.PI, steer: -s.steer }));
-    track.drive(legs, { top, side: 0.8, back: true });
-    p.forEach((s) => line.push([s.x, s.z]));
-    const e = end(p);
-    at = { x: e.x, z: e.z, yaw: e.yaw - Math.PI };
-  };
+  const roller = new Crawl({ x: low, z: from, yaw: -QUARTER });
+  const { track, line } = roller;
   for (let i = 0; i < 2 * rows - 1; i++) {
-    ahead([{ go: stroke }]);
+    roller.ahead([{ go: stroke }]);
     track.wait(0.6);
-    astern(stroke, i < rows ? -gauge : gauge);
+    roller.astern(stroke, i < rows ? gauge : -gauge);
     track.wait(0.6);
   }
   // Up once more and over the crest to the deck, where it swings wide to come round tight enough for the first heap.
@@ -500,22 +329,22 @@ export const COMPACT: { pose(t: number): Pose; heaps: Spread[]; slow: number; li
   let [near, wide] = [0, 1.2];
   for (let i = 0; i < 24; i++) {
     const m = (near + wide) / 2;
-    if (at.z - end(lay(at, swung(m))).z > at.z - SLOTS[0]) near = m;
+    if (roller.would(swung(m)).z < SLOTS[0]) near = m;
     else wide = m;
   }
-  ahead([{ go: at.x - (FACE.crest - 10) }, ...swung((near + wide) / 2)], 2.8);
+  roller.ahead([{ go: roller.at.x - (FACE.crest - 10) }, ...swung((near + wide) / 2)], 2.8);
   const heaps: Spread[] = [];
   SLOTS.forEach((_, i) => {
     const begins = track.ends;
     // The bench is too narrow to turn on from its foot, so the last pass stops short.
-    ahead([{ go: low - (i === 2 ? 5.5 : 0) - at.x }], 2);
+    roller.ahead([{ go: low - (i === 2 ? 5.5 : 0) - roller.at.x }], 2);
     heaps.push({ slot: i, from: begins, to: track.ends });
-    if (i < 2) astern(low - (FACE.crest - 8), SLOTS[i + 1]! - SLOTS[i]!, 2.8);
+    if (i < 2) roller.astern(low - (FACE.crest - 8), SLOTS[i]! - SLOTS[i + 1]!, 2.8);
   });
   // Back along the bench to the first row.
   const round = (go: number): Part[] => [{ turn: -QUARTER, r: 6.2, ease }, { go }, { turn: -QUARTER, r: 6.2, ease }];
-  ahead(round(from - end(lay(at, round(0))).z), 2.6);
-  astern(low - at.x, 0);
+  roller.ahead(round(from - roller.would(round(0)).z), 2.6);
+  roller.astern(low - roller.at.x, 0);
   // Its rows take up what is left of the round.
   const [rows_, rest] = [crossing, track.ends - crossing];
   const slow = (ROUND - rest) / rows_;

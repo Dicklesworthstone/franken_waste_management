@@ -18,10 +18,10 @@ export function movers(root: THREE.Object3D, change: () => void, least: number) 
 /**
  * Merges a machine into one mesh for each moving part, colored by its own paint. Points closer together than `grain`
  * metres become one, so a bolt covers no pixel and costs none. The parts stay where they were, so the machine's own
- * `set` moves them. What is in `keep` is left as it is.
+ * `set` moves them. What is in `keep` is left as it is. `dust` is the share of the paint the site's dust covers.
  */
-export function fuse(root: THREE.Object3D, moving: Set<THREE.Object3D>, grain: number, o: { keep?: Set<THREE.Object3D>; material?: THREE.Material } = {}) {
-  const { keep } = o;
+export function fuse(root: THREE.Object3D, moving: Set<THREE.Object3D>, grain: number, o: { keep?: Set<THREE.Object3D>; material?: THREE.Material; dust?: number } = {}) {
+  const { keep, dust } = o;
   root.updateMatrixWorld(true);
   interface Part {
     pos: number[];
@@ -46,7 +46,7 @@ export function fuse(root: THREE.Object3D, moving: Set<THREE.Object3D>, grain: n
     m.copy(part.matrixWorld).invert().multiply(o.matrixWorld);
     // Seen from here, glass is a dark gloss, and paint has a film of the site's dust.
     if (mat.transparent) c.set("#1a262d");
-    else c.copy(dusty(mat.color));
+    else c.copy(dusty(mat.color, dust));
     const g = o.geometry as THREE.BufferGeometry;
     const [p, q] = [g.getAttribute("position"), g.getAttribute("normal")];
     const count = g.index ? g.index.count : p.count;
@@ -88,6 +88,6 @@ export function fuse(root: THREE.Object3D, moving: Set<THREE.Object3D>, grain: n
   return root;
 }
 /** A paint as it looks with a film of the site's dust on it. */
-export const dusty = (paint: THREE.Color) => paint.clone().lerp(new THREE.Color("#8f7a5e"), 0.12);
+export const dusty = (paint: THREE.Color, share = 0.12) => paint.clone().lerp(new THREE.Color("#8f7a5e"), share);
 let coat: THREE.MeshStandardMaterial | undefined;
 const painted = () => (coat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.08 }));
