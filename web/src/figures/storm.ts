@@ -6,12 +6,16 @@
 import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, chosen, follow, GROUND, picker, place } from "../client/sites";
-import { bytes, CELL, GRID, restore, unpack, wettest } from "../twin";
+import { courses, dropsPerCubicMetre, heightAt, makeGround, NOISE, slope, strips, veil } from "../models/ground";
+import { Noise3 } from "../models/kit";
+import { makeLeachateTank, makeLoadingRack, RACK, TANK } from "../models/leachate";
+import { CLEAR, OVERCAST } from "../models/light";
+import { makeRig } from "../models/truck";
+import { wasteMaterial } from "../models/waste";
+import { ACROSS, bytes, CELL, FINE, GRID, restore, unpack, wettest, type Place } from "../twin";
 import { $, $$, clamp, fit, fmt, glide, mix, player, range, reduced, rng, seg, smooth, took } from "./lib";
-import { block, daylight, finer, sample, stage, type Pin } from "./stage";
+import { finer, stage, type Pin, type View } from "./stage";
 
-const FINE = 3;
-const SIDE = (GRID - 1) * FINE + 1;
 /** Scene units across the window, and metres in one unit. */
 const SPAN = 100;
 const METRES = ((GRID - 1) * CELL) / SPAN;
@@ -195,21 +199,35 @@ export default async function (root: HTMLElement) {
     }));
 
   /* ---------- The scene ---------- */
+  const narrow = matchMedia("(max-width: 999px)").matches;
+  /** Mid-afternoon from the south-west, across the view rather than behind it. */
+  const FAIR = { ...CLEAR, azimuth: 246, elevation: 40, exposure: 0.92 };
+  const whole = (aspect: number, width: number): View =>
+    width >= 1000
+      ? { az: 34, el: 33, back: 232 / clamp(aspect / 1.6, 0.8, 1.2), target: [0, 1, 0], shift: [width < 1300 ? 0.075 : 0.03, -0.035] }
+      : { az: 30, el: 38, back: 264 / clamp(aspect, 0.72, 1.4), target: [0, 0, 0] };
+  /** Whether the camera is down beside the tank, where from, and whether it still goes there by itself. */
+  let closer = false;
+  let beside = (): Partial<View> => ({});
+  let guided = !reduced;
+  let approach = (_on: boolean) => {};
   const st = stage(root, {
     fov: 27,
     sway: 7,
+    weather: FAIR,
     shadows: true,
-    exposure: 1.18,
-    view: (aspect, width) =>
-      width >= 1000
-        ? { az: 34, el: 33, back: 232 / clamp(aspect / 1.6, 0.8, 1.2), target: [0, 1, 0], shift: [width < 1300 ? 0.075 : 0.03, -0.035] }
-        : { az: 30, el: 38, back: 264 / clamp(aspect, 0.72, 1.4), target: [0, 0, 0] },
+    shadowMap: narrow ? 2048 : 4096,
+    view: (aspect, width) => ({ ...whole(aspect, width), ...(closer && beside()) }),
     tick: (dt, clock) => tick(dt, clock),
-    tired: () => year.play(false),
+    tired: () => {
+      year.play(false);
+      rest();
+    },
   });
   let tick = (_dt: number, _clock: number) => {};
   let redraw = () => {};
-  let rebuild = () => {};
+  let rebuild = (_p: Place) => {};
+  let rest = () => {};
   /** The search, on the ground: the spots tried so far, the best of them, and none of it. */
   let chart = (_tried: Spot[]) => {};
   let flag = (_best: Spot) => {};
@@ -219,7 +237,7 @@ export default async function (root: HTMLElement) {
     step(dt) {
       if (!out) return;
       const near = day > out.start - 3 && day < out.start + plan.days + 4;
-      day += dt * (near ? 4 : 15);
+      day += dt * (closer ? 1.15 : near ? 4 : 15);
       if (day >= 365) day = 0;
       today();
       calendar();
@@ -228,9 +246,10 @@ export default async function (root: HTMLElement) {
   });
 
   if (st) {
-    const { scene } = st;
-    const { sun } = daylight(scene, { sun: [-70, 74, 26], power: 3, sky: "#a9c9dd", earth: "#2a2416", fill: 0.85, reach: 82 });
-    const ground = block(SIDE, SPAN);
+    const { scene, renderer } = st;
+    const light = st.light!;
+    // The woods stand still, so their shadows needn't be drawn again every frame.
+    renderer.shadowMap.autoUpdate = false;
     /** What drains to the cell, as a texture over the ground, and the result of trying every spot. */
     const reach = new THREE.DataTexture(new Uint8Array(GRID * GRID * 4), GRID, GRID);
     const heatSide = (REACH * 2) / EVERY + 1;
@@ -239,108 +258,237 @@ export default async function (root: HTMLElement) {
       t.magFilter = t.minFilter = THREE.LinearFilter;
       t.needsUpdate = true;
     }
-    const look = { reach: { value: reach }, heat: { value: heat }, hot: { value: 0 }, wet: { value: 0 }, step: { value: 1 }, low: { value: 0 }, tall: { value: 1 } };
-    const soil = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 });
-    soil.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, { uReach: look.reach, uHeat: look.heat, uHot: look.hot, uWet: look.wet, uStep: look.step, uLow: look.low, uTall: look.tall });
+    const hot = { value: 0 };
+    /** How strongly the ground that drains to the cell is marked. Beside the tank it would only stain the grass. */
+    const soft = { value: 0.62 };
+    /** Middle of the cell and half its width, metres. */
+    const pit = { value: new THREE.Vector3(0, 0, 0) };
+    const heatSpan = ((GRID - 1) / (REACH * 2 + EVERY)).toFixed(4);
+    const ground = makeGround({
+      span: SPAN,
+      most: narrow ? 4200 : 11_000,
+      coarse: narrow,
+      overlay: {
+        uniforms: { uReach: { value: reach }, uHeat: { value: heat }, uHot: hot, uPit: pit, uSoft: soft },
+        glsl: `uniform sampler2D uReach; uniform sampler2D uHeat; uniform float uHot; uniform float uSoft; uniform vec3 uPit;
+vec3 gOver(vec3 c, vec2 map, vec3 at){
+  /* Earth the machines have been over, round the edge of the cell. */
+  vec2 q = abs(at.xz - uPit.xy) - uPit.z;
+  float off = length(max(q, 0.)) + min(max(q.x, q.y), 0.);
+  float bare = 1. - smoothstep(3., 15., off + (gNoise(at.xz * .12) - .5) * 14.);
+  c = mix(c, vec3(.235,.175,.115) * (.66 + .5 * gNoise(at.xz * .5) + .2 * gNoise(at.xz * 2.3)), bare);
+  float r = texture2D(uReach, (map * ${GRID - 1}. + .5) / ${GRID}.).r;
+  float on = smoothstep(.44, .56, r);
+  c = mix(c, c * vec3(.42,.78,1.22) + vec3(.0,.022,.062), on * uSoft);
+#ifndef LEAF
+  c += vec3(.03,.24,.42) * smoothstep(.36, .5, r) * (1. - smoothstep(.5, .64, r)) * uSoft * 1.2;
+#endif
+  vec2 m = (map - .5) * ${heatSpan};
+  vec4 h = texture2D(uHeat, m * ${(heatSide - 1).toFixed(1)} / ${heatSide.toFixed(1)} + .5);
+  return mix(c, h.rgb * (.22 + 1.6 * dot(c, vec3(.3,.55,.15))), uHot * h.a * step(max(abs(m.x), abs(m.y)), .5) * .86);
+}`,
+      },
+    });
+    scene.add(ground.group);
+    const y = ground.high;
+
+    /* The cell: a berm with a road along it, the liner's edge, a cap, covered waste and the open face. */
+    const N = 112;
+    const mound = new THREE.BufferGeometry();
+    const spots = new Float32Array((N + 1) ** 2 * 3);
+    const kinds = new Float32Array((N + 1) ** 2 * 3);
+    mound.setAttribute("position", new THREE.BufferAttribute(spots, 3));
+    mound.setAttribute("aKind", new THREE.BufferAttribute(kinds, 3));
+    // Pressed in by the compactor: about 700 kg to the cubic metre.
+    mound.setAttribute("density", new THREE.BufferAttribute(new Float32Array((N + 1) ** 2).fill(700), 1));
+    const faces = new Uint32Array(N * N * 6);
+    mound.setIndex(new THREE.BufferAttribute(faces, 1));
+    const wet = ground.wet;
+    const earthen = new THREE.MeshStandardMaterial({ roughness: 0.95 });
+    earthen.onBeforeCompile = (s) => {
+      s.uniforms.uWet = wet;
       s.vertexShader = s.vertexShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vAt; varying vec3 vUpward; varying vec2 vMap;")
-        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt = position; vUpward = normal; vMap = uv;");
+        .replace("#include <common>", "#include <common>\nattribute vec3 aKind; varying vec3 vKind; varying vec3 vAt;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvKind = aKind; vAt = position;");
       s.fragmentShader = s.fragmentShader
-        .replace(
-          "#include <common>",
-          `#include <common>
-varying vec3 vAt; varying vec3 vUpward; varying vec2 vMap;
-uniform sampler2D uReach; uniform sampler2D uHeat; uniform float uHot; uniform float uWet; uniform float uStep; uniform float uLow; uniform float uTall;
-float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453);}
-float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}`,
-        )
+        .replace("#include <common>", `#include <common>\nvarying vec3 vKind; varying vec3 vAt; uniform float uWet; float gBump;\n${NOISE}`)
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-float steep = 1. - clamp(normalize(vUpward).y, 0., 1.);
-float up = clamp((vAt.y - uLow) / uTall, 0., 1.);
-float n = noise(vAt.xz * .55) * .6 + noise(vAt.xz * 2.1) * .4;
-vec3 low = vec3(.125,.185,.085), high = vec3(.40,.36,.215), rock = vec3(.33,.285,.21);
-vec3 c = mix(low, high, smoothstep(.1, .95, up + (n - .5) * .35));
-c = mix(c, rock, smoothstep(.05, .3, steep));
-c *= .78 + n * .42;
-float line = abs(fract(vAt.y / uStep - .5) - .5) * uStep / max(fwidth(vAt.y), 1e-4);
-c = mix(c, vec3(.78,.84,.52), (1. - smoothstep(.0, 1.3, line)) * .2);
-vec4 r = texture2D(uReach, vMap);
-c = mix(c, mix(vec3(.05,.33,.52), vec3(.16,.72,.98), r.g), r.r * (.5 + .22 * uWet));
-vec4 h = texture2D(uHeat, (vMap - .5) * ${(64 / (REACH * 2 + EVERY)).toFixed(4)} + .5);
-vec2 b = abs(vMap - .5) * ${(64 / (REACH * 2 + EVERY)).toFixed(4)};
-c = mix(c, h.rgb, uHot * h.a * step(max(b.x, b.y), .5) * .8);
-diffuseColor.rgb = c;`,
+{
+  float px = max(length(dFdx(vAt.xz)), length(dFdy(vAt.xz)));
+  float a = gNoise(vAt.xz * .16), b = gNoise(vAt.xz * .9 + 5.), d = gNoise(vAt.xz * 4.1 + 9.);
+  float fb = 1. - smoothstep(.3, 1., px), fd = 1. - smoothstep(.06, .2, px);
+  float grain = a * .5 + mix(.5, b, fb) * .3 + mix(.5, d, fd) * .2;
+  /* Cover soil, with the tracks of what spread it. */
+  float track = smoothstep(.55, .95, sin(vAt.z * 1.35 + gNoise(vAt.xz * .05) * 9.)) * fb;
+  vec3 soil = mix(vec3(.24,.175,.11), vec3(.40,.31,.205), grain) * (1. - .16 * track);
+  vec3 grass = mix(vec3(.06,.10,.03), vec3(.16,.205,.07), grain);
+  /* Welded sheets of black plastic, seven metres wide, wrinkled by the sun. */
+  float seam = 1. - smoothstep(.0, .035, abs(fract((vAt.x + vAt.z) / 9.7) - .5) - .47);
+  vec3 plastic = vec3(.016,.017,.019) * (1. + .8 * b) + .012 * seam;
+  vec3 gravel = mix(vec3(.30,.285,.26), vec3(.47,.45,.41), grain);
+  float plasticky = smoothstep(.45, .62, vKind.y + (b - .5) * .12);
+  vec3 c = mix(soil, grass, smoothstep(.38, .62, vKind.x + (grain - .5) * .5));
+  c = mix(c, gravel, smoothstep(.4, .6, vKind.z + (b - .5) * .2));
+  c = mix(c, plastic, plasticky);
+  diffuseColor.rgb = mix(c, c * c * 1.15 + c * .36, uWet * (1. - plasticky));
+  gBump = ((b - .5) * .22 * fb + (d - .5) * .07 * fd - track * .05) * ${(1 / METRES).toFixed(5)};
+  gBump *= mix(1., 1.4, plasticky);
+  gKept = plasticky;
+}`,
         )
-        .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .42, uWet * .8);");
+        .replace("float gBump;", "float gBump; float gKept;")
+        .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(mix(roughnessFactor, .5, uWet), mix(.36, .16, uWet), gKept);")
+        .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nnormal = gBend(-vViewPosition, normal, gBump);");
     };
-    const top = new THREE.Mesh(ground.top, soil);
-    top.receiveShadow = top.castShadow = true;
-    const beds = new THREE.MeshStandardMaterial({ roughness: 1 });
-    beds.onBeforeCompile = (s) => {
-      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt = position;");
-      s.fragmentShader = s.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vAt;")
+    const rubbish = wasteMaterial({ cover: 0.12 });
+    const cell = new THREE.Mesh(mound, [earthen, rubbish]);
+    cell.castShadow = cell.receiveShadow = true;
+    cell.frustumCulled = false;
+    const edge = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: "#eaff7a" }));
+    edge.frustumCulled = false;
+    ground.metres.add(cell);
+    scene.add(edge);
+
+    /* Water: the streams in their gullies, and the ditch that turns some of it away from the cell. */
+    const flow = { uTime: { value: 0 }, uPixel: { value: 1 }, uRate: { value: 0 }, uShow: { value: 0 } };
+    /** A run-on stream is half a metre wide. From where it would be thinner than a line it is drawn as one, thicker with more flow. */
+    const course = (s: { uniforms: Record<string, THREE.IUniform>; vertexShader: string }) => {
+      Object.assign(s.uniforms, flow);
+      s.vertexShader = s.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute float aSide; attribute float aAlong; attribute vec2 aOut; attribute float aHalf; attribute float aFall; uniform float uPixel; uniform float uRate; varying float vSide; varying float vAlong; varying float vFall; varying float vWide; varying float vPixel;")
         .replace(
-          "#include <color_fragment>",
-          `#include <color_fragment>
-float wave = vAt.y + sin(vAt.x * .09 + vAt.z * .07) * .7;
-float band = fract(wave / 3.1);
-diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,.5,band) * (1. - smoothstep(.72,1.,band))) * (1. + .05 * vAt.y / 6.);`,
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+vSide = aSide; vAlong = aAlong; vFall = aFall;
+{
+  float away = -(modelViewMatrix * vec4(position, 1.)).z * uPixel;
+  /* aHalf is half the stream's width on a day with 30 mm of rain. */
+  float half_ = max(aHalf * uRate, away * clamp(.65 + aHalf * 6., .75, 2.4));
+  vWide = half_;
+  vPixel = away;
+  transformed.xz += aOut * aSide * (half_ - aHalf);
+  /* Held clear of the slope it now reaches across. */
+  transformed.y += (half_ - aHalf) * .7;
+}`,
         );
     };
-    const sides = new THREE.Mesh(ground.wall, beds);
-    scene.add(top, sides);
+    const water = new THREE.MeshStandardMaterial({ color: "#39443d", roughness: 0.06, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, side: THREE.DoubleSide });
+    water.onBeforeCompile = (s) => {
+      course(s);
+      s.fragmentShader = s.fragmentShader
+        .replace("#include <common>", `#include <common>\nvarying float vSide; varying float vAlong; varying float vFall; varying float vWide; varying float vPixel; uniform float uTime; uniform float uShow; float gBump; float gFoam;\n${NOISE}`)
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+{
+  vec2 p = vec2((vAlong - uTime) * .7, vSide * vWide * 1.6);
+  float near = 1. - smoothstep(.16, .5, vPixel);
+  float ripple = gNoise(p * vec2(1., 2.2)) * .6 + gNoise(p * vec2(2.7, 4.) + 5.) * .4;
+  /* Pulses of brighter water that can still be made out from a long way up. */
+  float pulse = smoothstep(.5, .95, gNoise(vec2((vAlong - uTime) / 17., 2.)));
+  gFoam = near * smoothstep(.58, .8, ripple) * smoothstep(.02, .16, vFall);
+  vec3 c = mix(vec3(.085,.075,.05), vec3(.05,.065,.062), .5 + .5 * ripple);
+  c = mix(c, vec3(.62,.62,.57), gFoam * .8);
+  /* From far off, moving water is as bright as the cloud it reflects. */
+  c = mix(c, vec3(.36,.47,.52), (1. - near) * .8);
+  diffuseColor.rgb = c;
+  diffuseColor.a = uShow * (1. - smoothstep(.72, 1., abs(vSide))) * .96;
+  gBump = ripple * .09 * near * ${(1 / METRES).toFixed(5)};
+  totalEmissiveRadiance = vec3(.05,.24,.36) * (.5 + 1.8 * pulse) * (1. - near * .85);
+}`,
+        )
+        .replace("#include <emissivemap_fragment>", "")
+        // A strip folds over itself on a tight bend. Water faces up all the same.
+        .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\nnormal *= faceDirection;")
+        .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nnormal = gBend(-vViewPosition, normal, gBump);");
+    };
+    // Under the trees the same water shows faintly through the crowns: that is where most of it runs.
+    const under = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, depthFunc: THREE.GreaterDepth, side: THREE.DoubleSide, vertexShader: "", fragmentShader: "" });
+    under.vertexShader = "#include <common>\nvoid main() {\n#include <begin_vertex>\ngl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.); }";
+    under.fragmentShader = `varying float vSide; varying float vAlong; varying float vFall; varying float vWide; varying float vPixel; uniform float uTime; uniform float uShow;
+${NOISE}
+void main() {
+  float pulse = smoothstep(.45, .95, gNoise(vec2((vAlong - uTime) / 17., 2.)));
+  gl_FragColor = vec4(.36,.76,1., uShow * (.2 + .55 * pulse) * (1. - smoothstep(.5, 1., abs(vSide))));
+}`;
+    course(under as unknown as Parameters<typeof course>[0]);
+    const streams = [new THREE.Mesh(new THREE.BufferGeometry(), under), new THREE.Mesh(new THREE.BufferGeometry(), water)] as const;
+    for (const [i, m] of streams.entries()) {
+      m.renderOrder = 3 + i;
+      m.frustumCulled = false;
+      ground.metres.add(m);
+    }
 
-    /* The cell: a mound of waste that takes its colours from how much is open, covered and capped. */
-    const N = 24;
-    const mound = new THREE.PlaneGeometry(1, 1, N, N).rotateX(-Math.PI / 2);
-    mound.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array((N + 1) ** 2 * 3), 3));
-    const cell = new THREE.Mesh(mound, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
-    cell.castShadow = cell.receiveShadow = true;
-    const edge = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: "#eaff7a" }));
-    scene.add(cell, edge);
+    /* The haul road, from the edge of the map to a turning loop round the tanks. */
+    const road = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, transparent: true }));
+    road.material.onBeforeCompile = (s) => {
+      s.uniforms.uWet = wet;
+      s.vertexShader = s.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute float aSide; varying float vSide; varying vec3 vAt;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSide = aSide; vAt = position;");
+      s.fragmentShader = s.fragmentShader
+        .replace("#include <common>", `#include <common>\nvarying float vSide; varying vec3 vAt; uniform float uWet; float gBump;\n${NOISE}`)
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+{
+  float px = max(length(dFdx(vAt.xz)), length(dFdy(vAt.xz)));
+  float a = gNoise(vAt.xz * .35), b = mix(.5, gNoise(vAt.xz * 3.1), 1. - smoothstep(.1, .3, px));
+  /* Four ruts, where the wheels of two lanes run. */
+  float rut = smoothstep(.5, .92, cos((abs(vSide) - .46) * 15.7) * .5 + .5) * (1. - smoothstep(.12, .5, px));
+  vec3 c = mix(vec3(.285,.262,.225), vec3(.43,.405,.36), a * .6 + b * .4) * (1. - .22 * rut);
+  diffuseColor.rgb = mix(c, c * c * 1.1 + c * .34, uWet);
+  diffuseColor.a = 1. - smoothstep(.8, 1., abs(vSide) + (a - .5) * .3);
+  gBump = ((b - .5) * .05 - rut * .06) * ${(1 / METRES).toFixed(5)};
+}`,
+        )
+        .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .4, uWet);")
+        .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nnormal = gBend(-vViewPosition, normal, gBump);");
+    };
+    road.receiveShadow = true;
+    road.renderOrder = 1;
+    road.frustumCulled = false;
+    ground.metres.add(road);
 
-    /* Water: the drainage network, drops moving down it, and rain. */
-    const net = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: "#7fd6ff", transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false }));
-    const DROPS = 1100;
-    const drops = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(DROPS * 3), 3));
-    const beads = new THREE.Points(drops, new THREE.PointsMaterial({ color: "#c9f0ff", size: 0.95, map: dot(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    beads.frustumCulled = false;
-    const STREAKS = 1500;
-    const falling = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(STREAKS * 6), 3));
-    const shower = new THREE.LineSegments(falling, new THREE.LineBasicMaterial({ color: "#a8dcff", transparent: true, opacity: 0, depthWrite: false }));
-    shower.frustumCulled = false;
-    scene.add(net, beads, shower);
-    const roll = rng(7);
-    const at = Array.from({ length: DROPS }, () => ({ i: -1, p: roll() }));
-    const streak = Array.from({ length: STREAKS }, () => ({ x: (roll() - 0.5) * SPAN, z: (roll() - 0.5) * SPAN, y: roll() * 46, v: 60 + roll() * 40 }));
-
-    /* The tank, drawn large enough to read, and a tanker. */
-    const tank = new THREE.Group();
-    const shell = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 5, 40, 1, true), new THREE.MeshStandardMaterial({ color: "#dff2ff", transparent: true, opacity: 0.2, roughness: 0.15, side: THREE.DoubleSide, depthWrite: false }));
-    shell.position.y = 2.5;
-    const fillUp = new THREE.Mesh(new THREE.CylinderGeometry(1.95, 1.95, 1, 40).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: "#d4f53c", emissive: "#a8c81c", emissiveIntensity: 0.55, roughness: 0.3 }));
-    const hoops = [0, 5].map((y) => {
-      const h = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.09, 8, 48).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#eef7ea", roughness: 0.4 }));
-      h.position.y = y;
-      return h;
+    /* The tanks, at their true size: a real bolted tank holds 316 m³, and a plan for more has more of them. */
+    const farm = new THREE.Group();
+    const inside_ = new THREE.MeshBasicMaterial({ color: "#d4f53c", transparent: true, opacity: 0.6, depthFunc: THREE.GreaterDepth, depthWrite: false });
+    const HOLDS = Math.PI * TANK.radius ** 2 * TANK.height;
+    interface Vessel {
+      tank: ReturnType<typeof makeLeachateTank>;
+      liquid: THREE.Mesh;
+      line: THREE.Mesh;
+    }
+    const vessels: Vessel[] = [];
+    const drum = new THREE.CylinderGeometry(TANK.radius - 0.06, TANK.radius - 0.06, 1, 40).translate(0, 0.5, 0);
+    const ring = new THREE.TorusGeometry(TANK.radius + 0.02, 0.07, 6, 56).rotateX(Math.PI / 2);
+    const mark = new THREE.MeshBasicMaterial({ color: "#d4f53c" });
+    const vessel = (i: number) => {
+      while (vessels.length <= i) {
+        const tank = makeLeachateTank({ light: true });
+        // The liquid is seen through the steel: a lit body up to its level, and a line round the shell there.
+        const liquid = new THREE.Mesh(drum, inside_);
+        liquid.position.y = TANK.base;
+        liquid.renderOrder = 5;
+        const line = new THREE.Mesh(ring, mark);
+        tank.group.add(liquid, line);
+        farm.add(tank.group);
+        vessels.push({ tank, liquid, line });
+      }
+      return vessels[i]!;
+    };
+    const rack = makeLoadingRack({ light: true });
+    farm.add(rack.group);
+    const lorries = ["#c9822b", "#2d5f8a", "#8a2f2a"].map((c) => {
+      const rig = makeRig("tanker", c, "light");
+      rig.group.rotation.order = "YXZ";
+      rig.group.visible = false;
+      ground.metres.add(rig.group);
+      return { rig, at: 0, speed: 0, wait: 0, home: true };
     });
-    tank.add(shell, fillUp, ...hoops);
-    const truck = new THREE.Group();
-    const steel = new THREE.MeshStandardMaterial({ color: "#eef2f0", metalness: 0.5, roughness: 0.3 });
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 2.8, 20).rotateZ(Math.PI / 2), steel);
-    barrel.position.set(-0.4, 1.05, 0);
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.25, 1.2), new THREE.MeshStandardMaterial({ color: "#ffb454", roughness: 0.45 }));
-    cab.position.set(1.65, 0.9, 0);
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(4, 0.22, 1.15), new THREE.MeshStandardMaterial({ color: "#1c1f19" }));
-    deck.position.y = 0.36;
-    truck.add(barrel, cab, deck);
-    for (const o of [barrel, cab, fillUp]) o.castShadow = true;
-    truck.visible = false;
-    scene.add(tank, truck);
+    ground.metres.add(farm);
 
     const pins: Record<"cell" | "tank" | "land" | "best", Pin> = {
       cell: st.pin("offer", "<b>Drag the cell</b><i></i>"),
@@ -350,103 +498,421 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
     };
     pins.best.show = false;
 
-    let fine = new Float32Array(0);
-    let scale = 1;
-    const y = (x: number, zz: number) => sample(fine, SIDE, (x / SPAN + 0.5) * (SIDE - 1), (zz / SPAN + 0.5) * (SIDE - 1));
     /** Scene position of a sample. */
     const spot = (i: number): [number, number] => [((i % GRID) / (GRID - 1) - 0.5) * SPAN, (Math.floor(i / GRID) / (GRID - 1) - 0.5) * SPAN];
 
-    rebuild = () => {
-      const low = Math.min(...z);
-      const relief = (Math.max(...z) - low) / 10 / METRES;
-      scale = clamp(15 / relief, 1, 4.5);
-      fine = finer(z, GRID, FINE).z.map((v) => ((v - low) / 10 / METRES) * scale - (relief * scale) / 2);
-      ground.set(fine, -(relief * scale) / 2 - 7);
-      look.low.value = -(relief * scale) / 2;
-      look.tall.value = relief * scale;
-      // Contours every 5, 10 or 20 metres, whichever leaves a readable number.
-      const every = [2, 5, 10, 20].find((m) => relief * METRES < m * 14) ?? 20;
-      look.step.value = (every / METRES) * scale;
-      for (const a of at) a.i = -1;
+    const base = document.querySelector<HTMLMetaElement>('meta[name="fwaste-aerial"]')?.content;
+    let turn = 0;
+    /** The ground as the engine has it, smoothed, until the finer survey and the photograph arrive. */
+    rebuild = (p) => {
+      const mine = ++turn;
+      delete root.dataset.dressed;
+      const lay = (z: ArrayLike<number>, side: number) => {
+        let low = Infinity;
+        for (let i = 0; i < z.length; i++) low = Math.min(low, z[i]!);
+        ground.set({ side, across: ACROSS, z: Float32Array.from(z, (v) => (v - low) / 10) }, p.state);
+      };
+      // Drawn at its true height: the hills are as steep as they are.
+      lay(finer(z, GRID, (FINE - 1) / (GRID - 1)).z, FINE);
+      if (!base || !p.aerial) return;
+      void fetch(`${base}${p.id}.ground`)
+        .then(async (r) => {
+          if (!r.ok) return;
+          const fineZ = restore(unpack(new Uint8Array(await r.arrayBuffer())), FINE);
+          if (mine !== turn) return;
+          lay(fineZ, FINE);
+          if (out) redraw();
+          if (!(await ground.dress(`${base}${p.id}.webp`, p.state, p.at))) return;
+          // A scene at rest draws no frames for it to fade in over.
+          if (!st.running) ground.step(1);
+          redraw();
+          root.dataset.dressed = p.id;
+        })
+        .catch(() => {});
     };
 
+    /* ---- Where things go ---- */
+    /** Centre of the tanks and the radius of the loop round them, metres. */
+    const yard = { x: 0, z: 0, loop: 22, h: 0 };
+    interface Way {
+      x: Float32Array;
+      z: Float32Array;
+      yaw: Float32Array;
+      /** The trailer's own heading, which cuts the corner. */
+      tow: Float32Array;
+      bend: Float32Array;
+      stop: number;
+    }
+    let way: Way | undefined;
+    const TOW = 10.85;
+    /** The cheapest way from the tanks to the edge of the map: short, no steeper than it must be, and clear of the cell. */
+    const route = (from: [number, number], half: number): [number, number][] => {
+      const cost = new Float32Array(GRID * GRID).fill(Infinity);
+      const via = new Int32Array(GRID * GRID).fill(-1);
+      const step = ACROSS / (GRID - 1);
+      const at = (i: number): [number, number] => [((i % GRID) / (GRID - 1) - 0.5) * ACROSS, (Math.floor(i / GRID) / (GRID - 1) - 0.5) * ACROSS];
+      const h = Float32Array.from({ length: GRID * GRID }, (_, i) => heightAt(ground.land, ...at(i)));
+      const first = clamp(Math.round((from[1] / ACROSS + 0.5) * (GRID - 1)), 0, GRID - 1) * GRID + clamp(Math.round((from[0] / ACROSS + 0.5) * (GRID - 1)), 0, GRID - 1);
+      cost[first] = 0;
+      const heap: [number, number][] = [[0, first]];
+      while (heap.length) {
+        // The queue stays short, so finding its least by looking is quick enough.
+        let k = 0;
+        for (let i = 1; i < heap.length; i++) if (heap[i]![0] < heap[k]![0]) k = i;
+        const [c, i] = heap[k]!;
+        heap[k] = heap[heap.length - 1]!;
+        heap.pop();
+        if (c > cost[i]!) continue;
+        const [x, zz] = [i % GRID, Math.floor(i / GRID)];
+        if (x === 0 || zz === 0 || x === GRID - 1 || zz === GRID - 1) {
+          const path: [number, number][] = [];
+          for (let j = i; j >= 0; j = via[j]!) path.push(at(j));
+          return path;
+        }
+        for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+          const j = (zz + b) * GRID + x + a;
+          const [px, pz] = at(j);
+          if (Math.max(Math.abs(px - pit.value.x), Math.abs(pz - pit.value.y)) < half + 14) continue;
+          const d = step * Math.hypot(a, b);
+          const grade = Math.abs(h[j]! - h[i]!) / d;
+          const next = c + d * (1 + (grade / 0.07) ** 2);
+          if (next < cost[j]!) {
+            cost[j] = next;
+            via[j] = i;
+            heap.push([next, j]);
+          }
+        }
+      }
+      return [[from[0], -ACROSS / 2], from];
+    };
+    /** Points a metre apart along a line, with its corners eased. */
+    const even = (pts: [number, number][], ease: number) => {
+      const out: [number, number][] = [];
+      let left = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const [a, b] = [pts[i - 1]!, pts[i]!];
+        const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        for (let s = left; s < d; s++) out.push([a[0] + ((b[0] - a[0]) * s) / d, a[1] + ((b[1] - a[1]) * s) / d]);
+        left = (left - d) % 1 ? 1 - ((d - left) % 1) : 0;
+      }
+      out.push(pts[pts.length - 1]!);
+      for (let pass = 0; pass < 2; pass++) {
+        const sum = [0, 0];
+        const from = out.map((p) => [...p] as [number, number]);
+        for (let i = 0; i < out.length; i++) {
+          const w = Math.min(ease, i, out.length - 1 - i);
+          [sum[0], sum[1]] = [0, 0];
+          for (let k = -w; k <= w; k++) {
+            sum[0] += from[i + k]![0];
+            sum[1] += from[i + k]![1];
+          }
+          out[i] = [sum[0] / (2 * w + 1), sum[1] / (2 * w + 1)];
+        }
+      }
+      return out;
+    };
+    const pave = (half: number) => {
+      const line = route([yard.x, yard.z], half).filter(([x, zz], i, all) => i === 0 || Math.hypot(x - yard.x, zz - yard.z) > yard.loop + (all.length > 4 ? 26 : 4));
+      const last = line[line.length - 1]!;
+      const a0 = Math.atan2(last[1] - yard.z, last[0] - yard.x);
+      const rim = (a: number): [number, number] => [yard.x + Math.cos(a) * yard.loop, yard.z + Math.sin(a) * yard.loop];
+      const middle = even([...line, rim(a0)], 22);
+      const lane = (pts: [number, number][], off: number) =>
+        pts.map(([x, zz], i): [number, number] => {
+          const [a, b] = [pts[Math.max(0, i - 1)]!, pts[Math.min(pts.length - 1, i + 1)]!];
+          const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+          return [x - ((b[1] - a[1]) / d) * off, zz + ((b[0] - a[0]) / d) * off];
+        });
+      // In on the right, round with the tanks on the left, and out on the right again.
+      const back = 12;
+      const loop: [number, number][] = [];
+      for (let k = 0; k <= 60; k++) loop.push(rim(a0 - 0.42 - (k / 60) * (Math.PI * 2 - 0.84)));
+      const there = lane(middle.slice(0, Math.max(2, middle.length - back)), 1.9);
+      const track = even([...there, ...loop, ...lane([...middle].reverse().slice(back), 1.9)], 7);
+      const n = track.length;
+      const w: Way = { x: new Float32Array(n), z: new Float32Array(n), yaw: new Float32Array(n), tow: new Float32Array(n), bend: new Float32Array(n), stop: 0 };
+      let turned = 0;
+      for (let i = 0; i < n; i++) {
+        const [a, b] = [track[Math.max(0, i - 1)]!, track[Math.min(n - 1, i + 1)]!];
+        const yaw = Math.atan2(b[0] - a[0], b[1] - a[1]);
+        if (i) turned += Math.atan2(Math.sin(yaw - turned), Math.cos(yaw - turned));
+        else turned = yaw;
+        [w.x[i], w.z[i], w.yaw[i]] = [track[i]![0], track[i]![1], turned];
+        w.tow[i] = i ? w.tow[i - 1]! + Math.sin(turned - w.tow[i - 1]!) / TOW : turned;
+      }
+      for (let i = 0; i < n; i++) w.bend[i] = (w.yaw[Math.min(n - 1, i + 3)]! - w.yaw[Math.max(0, i - 3)]!) / 6;
+      // The manway is 5.3 m behind the kingpin, and stops under the rack's arm on the far side of the loop.
+      const far = rim(a0 + Math.PI);
+      let best = 1e9;
+      for (let i = 0; i < n; i++) {
+        const d = Math.hypot(w.x[i]! - far[0], w.z[i]! - far[1]);
+        if (d < best) [best, w.stop] = [d, Math.min(n - 1, i + 5)];
+      }
+      way = w;
+      const [ox, oz] = [Math.cos(a0 + Math.PI), Math.sin(a0 + Math.PI)];
+      rack.group.rotation.y = Math.atan2(ox, oz);
+      rack.group.position.set(ox * (yard.loop - RACK.lane), 0, oz * (yard.loop - RACK.lane));
+      road.geometry.dispose();
+      const round: [number, number][] = Array.from({ length: 73 }, (_, k) => rim((k / 72) * Math.PI * 2));
+      const thin = middle.filter((_, i) => i % 4 === 0 || i === middle.length - 1);
+      road.geometry = strips(ground.land, [{ pts: thin, half: thin.map(() => 4.1) }, { pts: round, half: round.map(() => 3.1) }], 0.1, true);
+      return middle;
+    };
+
+    /** The cell's surface: height and what it is made of, for a point `d` metres in from its edge. */
+    const noise = new Noise3(4);
+    /** Points along the haul road, for the trees to keep back from. */
+    let verge: [number, number][] = [];
+    let sparse = false;
+    const stand = () => {
+      const { x: px, y: pz, z: half } = pit.value;
+      ground.thin((x, zz, r) => {
+        if (Math.max(Math.abs(x - px), Math.abs(zz - pz)) < half + 9 + r * 0.6) return false;
+        if (Math.hypot(x - yard.x, zz - yard.z) < yard.loop + 9 + r) return false;
+        for (const [a, b] of verge) if ((a - x) ** 2 + (b - zz) ** 2 < (6.5 + r * 0.7) ** 2) return false;
+        return !sparse || Math.abs(Math.sin(x * 12.9 + zz * 78.2) * 43758.5) % 1 > 0.55;
+      });
+    };
+    let placed = "";
     const dig = () => {
-      const w = ((plan.half * 2 + 1) * CELL) / METRES;
-      const [cx, cz] = [(plan.east * CELL) / METRES, (-plan.north * CELL) / METRES];
-      const pos = mound.attributes.position as THREE.BufferAttribute;
-      const col = mound.attributes.color as THREE.BufferAttribute;
-      const [waste, cover, cap] = [new THREE.Color("#8d6f45"), new THREE.Color("#c69a5a"), new THREE.Color("#5f8f43")];
-      const speck = rng(3);
-      const c = new THREE.Color();
+      const w = (plan.half * 2 + 1) * CELL;
+      const [cx, cz] = [plan.east * CELL, -plan.north * CELL];
+      pit.value.set(cx, cz, w / 2);
+      /* The tanks stand off the corner with the most room around it. */
+      const count = Math.max(1, Math.round(plan.tank / HOLDS));
+      const grow = Math.cbrt(plan.tank / (count * HOLDS));
+      const pitch = TANK.containment.half * 2 * grow + 0.5;
+      const across = Math.ceil(Math.sqrt(count));
+      const down = Math.ceil(count / across);
+      yard.loop = Math.max(20, (Math.hypot(across, down) * pitch) / 2 + 7.5);
+      const [sx, sz] = [cx > 288 ? -1 : 1, cz > 288 ? -1 : 1];
+      const most = ACROSS / 2 - yard.loop - 14;
+      yard.x = clamp(cx + sx * (w / 2 + yard.loop + 20), -most, most);
+      yard.z = clamp(cz + sz * (w / 2 - yard.loop * 0.4), -most, most);
+      // Nothing about the ground changes while only the rain, the cover or the trucks do.
+      const key = [cx, cz, w, count, yard.loop.toFixed(1), turn, ground.land.side, ground.trees.length].join();
+      const moved = key !== placed;
+      placed = key;
+      if (moved) {
+        ground.grade([{ x: yard.x, z: yard.z, radius: yard.loop + 5 }]);
+        const line = pave(w / 2);
+        verge = line.filter((_, i) => i % 6 === 0);
+        stand();
+      }
+      const land = ground.land;
+      yard.h = heightAt(land, yard.x, yard.z);
+      farm.position.set(yard.x, yard.h, yard.z);
+      for (let i = 0; i < Math.max(count, vessels.length); i++) {
+        const v = vessel(i);
+        v.tank.group.visible = i < count;
+        const row = Math.floor(i / across);
+        const inRow = Math.min(across, count - row * across);
+        v.tank.group.position.set((i % across - (inRow - 1) / 2) * pitch, 0.02, (row - (down - 1) / 2) * pitch);
+        v.tank.group.scale.setScalar(grow);
+      }
+
+      /* The cell. */
+      const toe = new Float32Array((N + 1) ** 2);
+      let floor = 0;
+      /** Metres in from the cell's edge to a point of its grid, which is laid in rings that round the corners as the berm does. */
+      const inFrom = (i: number, j: number) => (0.5 - Math.max(Math.abs(i / N - 0.5), Math.abs(j / N - 0.5))) * w;
+      const put = (i: number, j: number): [number, number] => {
+        const [x, zz] = [(i / N - 0.5) * w, (j / N - 0.5) * w];
+        const d = inFrom(i, j);
+        const round = Math.max(0, 24 - d);
+        const flat = w / 2 - d - round;
+        const [qx, qz] = [Math.abs(x) - flat, Math.abs(zz) - flat];
+        if (!round || qx <= 0 || qz <= 0) return [x, zz];
+        const k = round / Math.hypot(qx, qz);
+        return [Math.sign(x) * (flat + qx * k), Math.sign(zz) * (flat + qz * k)];
+      };
       for (let j = 0; j <= N; j++)
         for (let i = 0; i <= N; i++) {
-          const [u, v] = [i / N, j / N];
-          const x = cx + (u - 0.5) * w;
-          const zz = cz + (v - 0.5) * w;
-          const rim = Math.min(u, v, 1 - u, 1 - v);
-          pos.setXYZ(j * (N + 1) + i, x, y(clamp(x, -50, 50), clamp(zz, -50, 50)) + 0.12 + 3 * smooth(rim / 0.27), zz);
-          const s = u * 100;
-          c.copy(s < plan.capped ? cap : s < 100 - plan.open ? cover : waste);
-          if (s >= 100 - plan.open) c.offsetHSL((speck() - 0.5) * 0.08, (speck() - 0.5) * 0.2, (speck() - 0.5) * 0.16);
-          else c.offsetHSL(0, 0, (speck() - 0.5) * 0.05);
-          col.setXYZ(j * (N + 1) + i, c.r, c.g, c.b);
+          const [x, zz] = put(i, j);
+          const h = heightAt(land, clamp(cx + x, -ACROSS / 2, ACROSS / 2), clamp(cz + zz, -ACROSS / 2, ACROSS / 2));
+          toe[j * (N + 1) + i] = h;
+          floor += h / toe.length;
         }
-      pos.needsUpdate = col.needsUpdate = true;
+      for (let j = 0; j <= N; j++)
+        for (let i = 0; i <= N; i++) {
+          const at = j * (N + 1) + i;
+          const [x, zz] = put(i, j);
+          const g = toe[at]!;
+          const d = inFrom(i, j);
+          const s = (i / N) * 100;
+          const [capped, open] = [s < plan.capped, s >= 100 - plan.open];
+          // Slopes rise one in three. The top is graded to shed rain, and the open part stands a lift lower than the rest.
+          const deck = floor + 17 - Math.max(Math.abs(x), Math.abs(zz)) * 0.045;
+          const lift = 4.2 * smooth(clamp((s - (100 - plan.open)) / 5.5, 0, 1));
+          const rough = noise.noise(x * 0.09, zz * 0.09, 1) + noise.noise(x * 0.27, zz * 0.27, 4) * 0.5;
+          let h: number;
+          if (d < 0.01) h = g - 0.6;
+          else if (d < 9) h = g + d / 3;
+          else if (d < 14) h = g + 3;
+          else if (d < 20) h = g + 3 - (d - 14) / 3;
+          else {
+            const [a, b] = [g + 1 + (d - 20) / 3, deck];
+            // The shoulder between slope and top is rounded over a few metres.
+            const k = clamp(0.5 + (b - a) / 6, 0, 1);
+            h = Math.max(g + 1, a * k + b * (1 - k) - 1.5 * k * (1 - k) - lift * clamp((d - 20) / 16, 0, 1));
+            h += (open ? 0.75 : capped ? 0.1 : 0.22) * rough * clamp((d - 20) / 6, 0, 1);
+          }
+          spots.set([cx + x, h, cz + zz], at * 3);
+          kinds.set([(capped && d > 14.5) || d < 8 ? 1 : 0, !capped && d > 14.6 && d < 21.5 ? 1 : 0, d > 8.6 && d < 14.2 ? 1 : 0], at * 3);
+        }
+      // Waste is drawn as waste and everything else as earthworks.
+      let [front, back] = [0, faces.length];
+      for (let j = 0; j < N; j++)
+        for (let i = 0; i < N; i++) {
+          const a = j * (N + 1) + i;
+          const d = inFrom(i + 0.5, j + 0.5);
+          const two = [a, a + N + 1, a + 1, a + 1, a + N + 1, a + N + 2];
+          if ((i / N) * 100 >= 100 - plan.open && d > 21.5) faces.set(two, (back -= 6));
+          else {
+            faces.set(two, front);
+            front += 6;
+          }
+        }
+      mound.clearGroups();
+      mound.addGroup(0, front, 0);
+      mound.addGroup(back, faces.length - back, 1);
+      for (const k of ["position", "aKind"] as const) mound.attributes[k]!.needsUpdate = true;
+      mound.index!.needsUpdate = true;
       mound.computeVertexNormals();
       mound.computeBoundingSphere();
+      const u = ground.unit;
+      const lift = ground.metres.position.y;
       const line: THREE.Vector3[] = [];
       for (const [a, b, da, db] of [[-0.5, -0.5, 1, 0], [0.5, -0.5, 0, 1], [0.5, 0.5, -1, 0], [-0.5, 0.5, 0, -1]] as const)
-        for (let i = 0; i < 12; i++) {
-          const x = cx + (a + (da * i) / 12) * w;
-          const zz = cz + (b + (db * i) / 12) * w;
-          line.push(new THREE.Vector3(x, y(clamp(x, -50, 50), clamp(zz, -50, 50)) + 0.35, zz));
+        for (let i = 0; i < 40; i++) {
+          const [x, zz] = put((a + 0.5 + (da * i) / 40) * N, (b + 0.5 + (db * i) / 40) * N);
+          line.push(new THREE.Vector3((cx + x) * u, y((cx + x) * u, (cz + zz) * u) + 0.06, (cz + zz) * u));
         }
       edge.geometry.setFromPoints(line);
-      pins.cell.at.set(cx, y(cx, cz) + 3.2, cz);
-      // The tank stands off the corner with the most room around it.
-      const [sx, sz] = [cx > 18 ? -1 : 1, cz > 18 ? -1 : 1];
-      const [tx, tz] = [clamp(cx + sx * (w / 2 + 4.5), -46, 46), clamp(cz + sz * (w / 2 + 1), -46, 46)];
-      tank.position.set(tx, y(tx, tz), tz);
+      const top = spots[((N / 2) * (N + 1) + N / 2) * 3 + 1]!;
+      pins.cell.at.set(cx * u, top * u + lift + 0.5, cz * u);
+      pins.tank.at.set(yard.x * u, (yard.h + 7) * u + lift, yard.z * u);
       // Its label opens away from the cell.
       pins.tank.el.classList.toggle("left", sx < 0);
-      pins.tank.at.set(tx, tank.position.y + 5.2, tz);
+      if (moved) renderer.shadowMap.needsUpdate = true;
+      return moved;
     };
 
+    let drawn: number[] | undefined;
+    /** Whether enough ground drains to the cell to be worth a label. */
+    let plenty = false;
     redraw = () => {
-      dig();
+      const moved = dig();
       const tint = reach.image.data as Uint8Array;
-      tint.fill(0);
-      // How many samples pass through each one, so that the channels show.
-      const through = new Float32Array(GRID * GRID).fill(1);
-      for (let n = out.uphill.length - 1; n >= 0; n--) {
-        const i = out.uphill[n]!;
-        if (below[i]! >= 0) through[below[i]!]! += through[i]!;
-      }
-      const most = Math.log(Math.max(8, ...out.uphill.map((i) => through[i]!)));
-      const seg: number[] = [];
-      let [mx, mz] = [0, 0];
-      for (const i of out.uphill) {
-        const g = Math.log(through[i]!) / most;
-        tint.set([255, Math.round(g * 255), 0, 255], i * 4);
-        const [x1, z1] = spot(i);
-        mx += x1;
-        mz += z1;
-        if (through[i]! > 2 && below[i]! >= 0) {
-          const [x2, z2] = spot(below[i]!);
-          seg.push(x1, y(x1, z1) + 0.16, z1, x2, y(x2, z2) + 0.16, z2);
+      if (moved || drawn !== out.uphill) {
+        drawn = out.uphill;
+        // Each sample shares its edge with its neighbours, so the boundary runs smoothly between them.
+        const on = new Float32Array(GRID * GRID);
+        for (const i of out.uphill) on[i] = 1;
+        const { x: px, y: pz, z: half } = pit.value;
+        for (let i = 0; i < on.length; i++) {
+          const [x, zz] = spot(i);
+          if (Math.max(Math.abs(x * METRES - px), Math.abs(zz * METRES - pz)) < half) on[i] = 1;
         }
+        for (let j = 0; j < GRID; j++)
+          for (let i = 0; i < GRID; i++) {
+            let [sum, all] = [0, 0];
+            for (let b = -1; b <= 1; b++)
+              for (let a = -1; a <= 1; a++) {
+                if (i + a < 0 || j + b < 0 || i + a >= GRID || j + b >= GRID) continue;
+                const k = (2 - Math.abs(a)) * (2 - Math.abs(b));
+                sum += on[(j + b) * GRID + i + a]! * k;
+                all += k;
+              }
+            tint.set([Math.round((sum / all) * 255), 0, 0, 255], (j * GRID + i) * 4);
+          }
+        reach.needsUpdate = true;
+        // A stream's width goes with the square root of its flow. This is for 30 mm in a day, a quarter of it running off.
+        const wide = (m2: number) => 2.25 * Math.sqrt((m2 * 0.03 * 0.25) / 86_400);
+        const lines = courses(ground.land, below, out.uphill, GRID, 4);
+        const runs = lines.map((c) => ({ pts: c.pts, half: c.area.map(wide) }));
+        if (plan.divert > 0 && out.uphill.length > 8) {
+          const r = half + 8;
+          const ditch: [number, number][] = [];
+          for (let k = 0; k <= 96; k++) {
+            const a = (k / 96) * Math.PI * 2;
+            const m = Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
+            const q = r / Math.max(m, 0.77);
+            ditch.push([clamp(px + Math.cos(a) * q, -790, 790), clamp(pz + Math.sin(a) * q, -790, 790)]);
+          }
+          runs.push({ pts: ditch, half: ditch.map(() => wide((out.uphill_m2 * plan.divert) / 200)) });
+        }
+        for (const m of streams) m.geometry.dispose();
+        const g = strips(ground.land, runs, 0.12);
+        for (const m of streams) m.geometry = g;
       }
-      reach.needsUpdate = true;
-      net.geometry.setAttribute("position", new THREE.Float32BufferAttribute(seg, 3));
       const n = out.uphill.length;
-      pins.land.show = n > 60;
-      if (n > 60) {
-        [mx, mz] = [mx / n, mz / n];
-        pins.land.at.set(mx, y(mx, mz) + 0.4, mz);
+      plenty = n > 60;
+      pins.land.show = plenty && !closer;
+      if (plenty) {
+        // Well up the slope, where its label is clear of the cell's.
+        const off = (i: number) => Math.hypot(spot(i)[0] - pit.value.x / METRES, spot(i)[1] - pit.value.y / METRES);
+        const [mx, mz] = spot([...out.uphill].sort((a, b) => off(a) - off(b))[Math.floor(n * 0.72)]!);
+        pins.land.at.set(mx, y(mx, mz) + 1.6, mz);
         $(pins.land.el, "b").textContent = `${hectares(out.uphill_m2)} hectares`;
       }
+      if (closer && moved) approach(true);
       st.poke();
     };
+
+    /* ---- Rain, drop by drop, in the air just in front of the lens ---- */
+    const DROPS = narrow ? 3000 : 8000;
+    /** Nothing thinner than this would show, and metres of air that are drawn. */
+    const LEAST = 1;
+    const DEEP = 8;
+    const shower = (() => {
+      const g = new THREE.InstancedBufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
+      g.setIndex([0, 1, 2, 0, 2, 3]);
+      const roll = rng(7);
+      g.setAttribute("aSeed", new THREE.InstancedBufferAttribute(Float32Array.from({ length: DROPS * 4 }, () => roll()), 4));
+      const m = new THREE.ShaderMaterial({
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        // A streak can lean either way across the picture.
+        side: THREE.DoubleSide,
+        uniforms: { uClock: { value: 0 }, uLens: { value: new THREE.Vector3() }, uSlope: { value: 4 }, uWind: { value: new THREE.Vector2(1.6, 0.5) }, uAlpha: { value: 0 } },
+        // Size from the Marshall-Palmer spread for the day's rate, speed from size, streak from speed and a 1/60 s shutter.
+        vertexShader: `attribute vec4 aSeed; uniform float uClock; uniform vec3 uLens; uniform float uSlope; uniform vec2 uWind; varying vec2 vAcross; varying float vThin;
+float h1(float n){ return fract(sin(n) * 43758.5453); }
+void main() {
+  float mm = min(${LEAST.toFixed(1)} - log(max(1. - aSeed.w, 1e-4)) / uSlope, 6.);
+  float fall = 9.65 - 10.3 * exp(-.6 * mm);
+  /* Each drop crosses the picture for half a second, then another takes its place somewhere else. */
+  float turn = uClock / .5 + aSeed.x * 7. + aSeed.w * 13.;
+  float k = floor(turn), f = fract(turn) - .5;
+  vec3 r = vec3(h1(aSeed.x * 91.7 + k * 1.31), h1(aSeed.y * 57.3 + k * 2.17), h1(aSeed.z * 33.9 + k * .73));
+  float z = max(1.6, ${DEEP.toFixed(1)} * pow(r.z, 1. / 3.));
+  vec3 p = vec3((r.x * 2. - 1.) * uLens.x * 1.15 * z, (r.y * 2. - 1.) * uLens.y * 1.25 * z, -z);
+  vec3 v = mat3(viewMatrix) * vec3(uWind.x, -fall, uWind.y);
+  p += v * f * .5;
+  vec4 a = projectionMatrix * vec4(p, 1.), b = projectionMatrix * vec4(p - v / 60., 1.);
+  vec2 along = normalize((b.xy / b.w - a.xy / a.w) * vec2(uLens.x / uLens.y, 1.) + 1e-6);
+  vec2 side = vec2(-along.y, along.x) / vec2(uLens.x / uLens.y, 1.);
+  /* uLens.z is one pixel, in half-heights of the picture. */
+  float wide = mm * .0005 / (uLens.y * z), drawn = max(wide, uLens.z * .6);
+  vThin = min(1., wide / drawn * 1.8) * smoothstep(.5, .4, abs(f));
+  vAcross = vec2(position.x, position.y);
+  gl_Position = mix(a, b, position.y);
+  gl_Position.xy += side * position.x * drawn * gl_Position.w;
+}`,
+        fragmentShader: `uniform float uAlpha; varying vec2 vAcross; varying float vThin;
+void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x * vAcross.x) * smoothstep(0., .25, vAcross.y) * smoothstep(1., .6, vAcross.y)); }`,
+      });
+      const mesh = new THREE.Mesh(g, m);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 20;
+      return { mesh, g, u: m.uniforms as Record<"uClock" | "uSlope" | "uAlpha", THREE.IUniform<number>> & { uLens: THREE.IUniform<THREE.Vector3> } };
+    })();
+    scene.add(shower.mesh);
+    const haze = new THREE.Fog("#77858d", 1, 2);
+    scene.fog = haze;
 
     /* Drag the cell; anywhere else, the ground turns. */
     let grab = false;
@@ -455,10 +921,11 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
     const middle = new THREE.Vector3();
     const centre = () => {
       const box = st.canvas.getBoundingClientRect();
-      middle.copy(pins.cell.at).setY(pins.cell.at.y - 3.2).project(st.camera);
+      const [mx, mz] = [pit.value.x / METRES, pit.value.y / METRES];
+      middle.set(mx, y(mx, mz), mz).project(st.camera);
       return { x: box.left + ((middle.x + 1) / 2) * box.width, y: box.top + ((1 - middle.y) / 2) * box.height };
     };
-    const under = (x: number, y: number) => st.ray({ clientX: x, clientY: y }).intersectObject(top, false)[0]?.point;
+    const beneath = (x: number, y: number) => ground.hit(st.ray({ clientX: x, clientY: y }).ray);
     /** The cell, its label, or anywhere a fingertip would cover the cell. */
     const holds = (event: PointerEvent) => {
       if (st.ray(event).intersectObject(cell, false).length) return true;
@@ -471,6 +938,8 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
     st.canvas.addEventListener(
       "pointerdown",
       (event) => {
+        // Whoever takes hold of the scene steers it from then on.
+        guided = false;
         if (event.button || !event.isPrimary || !holds(event)) return;
         grab = st.hold = true;
         const at = centre();
@@ -489,7 +958,7 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
         if (event.pointerType === "mouse" && !event.buttons) st.canvas.style.cursor = holds(event) ? "grab" : "";
         return;
       }
-      const p = under(event.clientX - grip.x, event.clientY - grip.y);
+      const p = beneath(event.clientX - grip.x, event.clientY - grip.y);
       if (!p) return;
       const lim = 31 - plan.half;
       move(clamp(Math.round((p.x * METRES) / CELL), -Math.min(24, lim), Math.min(24, lim)), clamp(Math.round((-p.z * METRES) / CELL), -Math.min(24, lim), Math.min(24, lim)));
@@ -512,11 +981,10 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
         const f = Math.sqrt(short / most);
         if (f < 0.5) c.lerpColors(good, fair, f * 2);
         else c.lerpColors(fair, worst, f * 2 - 1);
-        c.convertLinearToSRGB();
         pic.set([c.r * 255, c.g * 255, c.b * 255, 255], (((REACH - n) / EVERY) * heatSide + (e + REACH) / EVERY) * 4);
       }
       heat.needsUpdate = true;
-      look.hot.value = 1;
+      hot.value = 1;
       st.poke();
     };
     flag = ([east, north, , short]) => {
@@ -528,90 +996,186 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
       st.poke();
     };
     wipe = () => {
-      look.hot.value = 0;
+      hot.value = 0;
       pins.best.show = false;
       pins.cell.show = true;
       st.poke();
     };
 
+    /* Down beside the tank, and back up. */
+    const lens = document.createElement("button");
+    lens.type = "button";
+    lens.className = "lens";
+    $(root, "[data-scene]").append(lens);
+    beside = () => {
+      const [tx, tz] = [yard.x / METRES, yard.z / METRES];
+      const side = yard.x > pit.value.x ? 1 : -1;
+      return { az: side > 0 ? 38 : -30, el: 21, back: narrow ? 21 : 17.5, target: [tx - side * 0.7, y(tx, tz) + 0.55, tz] };
+    };
+    approach = (on) => {
+      closer = on;
+      pins.land.show = plenty && !on;
+      // On a phone its label would sit under the way back.
+      if (narrow) pins.cell.show = !on && !hot.value;
+      ground.near(yard.x, yard.z, on ? (narrow ? 90 : 190) : 0);
+      lens.textContent = on ? "Back to the whole site" : "Closer: the tank and tankers";
+      lens.setAttribute("aria-pressed", String(on));
+      const { shift: _, ...to } = on ? beside() : whole(st.size[0] / st.size[1], st.size[0]);
+      st.look(to);
+    };
+    lens.addEventListener("click", () => {
+      guided = false;
+      approach(!closer);
+    });
+    lens.textContent = "Closer: the tank and tankers";
+    lens.setAttribute("aria-pressed", "false");
+    rest = () => {
+      sparse = true;
+      stand();
+      approach(false);
+    };
+
     /* Every frame. */
-    let trucked = 0;
+    const [bright, grey] = [new THREE.Color(FAIR.sunColor), new THREE.Color(OVERCAST.sunColor)];
+    // Under cloud the light comes evenly from a grey sky, so a grey one takes over from the blue as the rain sets in.
+    const cloud = new THREE.HemisphereLight("#e3e6e6", "#5f5a4c", 0);
+    scene.add(cloud);
+    let seen = 0;
     let fillShown = 0;
-    tick = (dt, clock) => {
-      if (!out) return;
-      if (year.on) year.step(dt);
-      const d = Math.min(364, Math.floor(day));
-      const mm = rain[d]! / 10;
-      const wet = clamp(mm / 28, 0, 1);
-      look.wet.value += (clamp(mm / 14, 0, 1) - look.wet.value) * glide(dt, 5);
-      sun.intensity = mix(3, 1.35, look.wet.value);
-
-      // Rain, as thick as the day was wet.
-      const m = shower.material as THREE.LineBasicMaterial;
-      m.opacity += ((mm > 0.2 ? 0.16 + wet * 0.42 : 0) - m.opacity) * glide(dt, 8);
-      shower.visible = m.opacity > 0.01;
-      if (shower.visible) {
-        const f = falling.attributes.position as THREE.BufferAttribute;
-        const count = Math.round(STREAKS * clamp(0.16 + wet, 0, 1));
-        for (let i = 0; i < count; i++) {
-          const s = streak[i]!;
-          s.y -= s.v * dt;
-          if (s.y < -4) s.y += 48;
-          f.setXYZ(i * 2, s.x, s.y, s.z);
-          f.setXYZ(i * 2 + 1, s.x + 0.12, s.y + 1.5, s.z);
+    let shaded = 0;
+    let gone = 0;
+    const eye = new THREE.Vector3();
+    const drive = (dt: number, hauls: boolean) => {
+      if (!way) return;
+      const last = way.x.length - 1;
+      const land = ground.land;
+      let loading = 0;
+      lorries.forEach((t, k) => {
+        const on = hauls && k < plan.trucks;
+        if (on && t.home) {
+          // The first is already on its way in when the plant goes down.
+          t.home = false;
+          t.at = k === 0 ? Math.max(0, way!.stop - 70) : Math.max(0, way!.stop - 70 - k * 95);
+          t.speed = 5;
+          t.wait = 0;
         }
-        falling.setDrawRange(0, count * 2);
-        f.needsUpdate = true;
-      }
-
-      // Drops run down the real drainage paths, and stop at the cell.
-      const p = drops.attributes.position as THREE.BufferAttribute;
-      const up = out.uphill;
-      const live = up.length ? Math.round(DROPS * clamp(up.length / 500, 0.12, 1) * clamp(0.1 + look.wet.value, 0, 1)) : 0;
-      for (let i = 0; i < live; i++) {
-        const a = at[i]!;
-        a.p += dt * 7.5;
-        while (a.i < 0 || a.p >= 1) {
-          if (a.i < 0 || below[a.i]! < 0 || !inside[a.i] || roll() < 0.02) {
-            a.i = up[Math.floor(roll() * up.length)]!;
-            a.p = roll();
-          } else {
-            a.i = below[a.i]!;
-            a.p -= 1;
-            if (!inside[a.i]) a.i = -1;
+        t.rig.group.visible = !t.home;
+        if (t.home) return;
+        const { stop } = way!;
+        const togo = stop - t.at;
+        if (t.wait > 0) {
+          t.wait -= dt;
+          loading = Math.max(loading, clamp(Math.min((9 - t.wait) / 2.4, t.wait / 2.4), 0, 1));
+          t.speed = 0;
+        } else {
+          // 22 mph on the haul road, walking pace round the tanks, and never nearer than a length to the one ahead.
+          let want = Math.abs(way!.bend[Math.round(clamp(t.at + 8, 0, last))]!) > 0.02 ? 4 : 10;
+          if (togo > 0 && togo < 60) want = Math.min(want, Math.sqrt(2 * 0.7 * Math.max(0, togo)));
+          for (const o of lorries) if (o !== t && !o.home && o.at > t.at && o.at - t.at < 34) want = Math.min(want, Math.max(0, (o.at - t.at - 21) * 0.4));
+          t.speed += clamp(want - t.speed, -2.2 * dt, 0.9 * dt);
+          const from = t.at;
+          t.at = Math.min(last, t.at + t.speed * dt);
+          if (from < stop && togo < 0.25 && hauls) t.wait = 9;
+          if (t.at >= last - 1) {
+            t.at = 0;
+            t.speed = 8;
+            t.home = !hauls;
           }
         }
-        const [x1, z1] = spot(a.i);
-        const [x2, z2] = below[a.i]! >= 0 ? spot(below[a.i]!) : [x1, z1];
-        const [x, zz] = [mix(x1, x2, a.p), mix(z1, z2, a.p)];
-        p.setXYZ(i, x, y(x, zz) + 0.4, zz);
+        const i = Math.min(last - 1, Math.floor(t.at));
+        const f = t.at - i;
+        const of = (a: Float32Array) => a[i]! + (a[i + 1]! - a[i]!) * f;
+        const [x, zz, yaw] = [of(way!.x), of(way!.z), of(way!.yaw)];
+        const ahead = heightAt(land, x + Math.sin(yaw) * 4.3, zz + Math.cos(yaw) * 4.3);
+        const behind = heightAt(land, x - Math.sin(yaw) * 6, zz - Math.cos(yaw) * 6);
+        t.rig.group.position.set(x, heightAt(land, x, zz) + 0.12, zz);
+        t.rig.group.rotation.set(-Math.atan2(ahead - behind, 10.3), yaw, 0);
+        const bend = of(way!.bend);
+        t.rig.set({ steer: Math.atan(4.325 * bend), hitch: of(way!.tow) - yaw, distance: t.at + k * 3, lights: look > 0.4 });
+      });
+      rack.set({ arm: loading });
+    };
+    let look = 0;
+    tick = (dt, clock) => {
+      if (!out) return;
+      ground.step(dt);
+      if (year.on) year.step(dt);
+      seen += dt;
+      if (guided && year.on && seen > 2.2 && !grab && !hot.value) {
+        const now = day > out.start - 0.6 && day < out.start + Math.max(plan.days, 2) + 1.5 && (plan.days > 0 || out.short > 0);
+        if (now !== closer) approach(now);
       }
-      drops.setDrawRange(0, live);
-      p.needsUpdate = true;
-      (net.material as THREE.LineBasicMaterial).opacity = 0.14 + 0.4 * look.wet.value;
+      const d = Math.min(364, Math.floor(day));
+      const mm = rain[d]! / 10;
+      look += (clamp(mm / 14, 0, 1) - look) * glide(dt, 5);
+      wet.value = look;
+      rubbish.userData.waste.wet.value = look;
+      // Cloud takes the sun first and the brightness with it.
+      light.sun.intensity = mix(FAIR.sun, 0.7, look);
+      light.sun.color.lerpColors(bright, grey, look);
+      scene.environmentIntensity = mix(FAIR.sky, 0.3, look);
+      cloud.intensity = 1.5 * look;
+      renderer.toneMappingExposure = mix(FAIR.exposure, 0.84, look);
+
+      // How far away the camera is decides what the shadows cover and how much air is in the way.
+      eye.copy(st.camera.position);
+      const away = eye.distanceTo(middle.set(yard.x / METRES, y(yard.x / METRES, yard.z / METRES), yard.z / METRES));
+      const cover = away < 46 ? 1 : 2;
+      if (cover !== shaded) {
+        shaded = cover;
+        if (cover === 1) light.shadowAt(middle.x, middle.y, middle.z, 11);
+        else light.shadowAt(0, 0, 0, 73);
+        renderer.shadowMap.needsUpdate = true;
+      }
+      // The day's rain falls evenly over it, as it does in the engine. Air full of it hides what is far off.
+      const rate = mm / 24;
+      gone += ((mm > 0.2 ? veil(rate, ACROSS * 1.25) : 0) - gone) * glide(dt, 5);
+      const front = Math.max(1, eye.length() - SPAN * 0.66);
+      haze.near = front;
+      haze.far = front + (SPAN * 1.32) / Math.max(0.001, gone);
+      haze.color.setRGB(0.19, 0.235, 0.265);
+
+      const su = shower.u;
+      const show = mm > 0.2 ? 1 : 0;
+      su.uAlpha.value += (show * 0.62 - su.uAlpha.value) * glide(dt, 8);
+      shower.mesh.visible = su.uAlpha.value > 0.01;
+      if (shower.mesh.visible) {
+        if (show) su.uSlope.value = slope(rate);
+        const tall = Math.tan((st.camera.fov * Math.PI) / 360);
+        const [w, h] = st.size;
+        su.uLens.value.set((tall * w) / h, tall, 2 / (h * renderer.getPixelRatio()));
+        su.uClock.value = clock;
+        // Every drop that size in the air the lens takes in, as far as they are drawn.
+        const air = (4 * tall * tall * (w / h) * DEEP ** 3) / 3;
+        if (show) shower.g.instanceCount = Math.min(DROPS, Math.round(dropsPerCubicMetre(rate, LEAST) * air));
+      }
+
+      // Streams swell and shrink with the day's rain, and race while the year does.
+      flow.uTime.value += dt * (closer || !year.on ? 1.6 : 34);
+      flow.uPixel.value = ((2 * Math.tan((st.camera.fov * Math.PI) / 360)) / (st.size[1] * renderer.getPixelRatio() * 0.7)) * METRES;
+      flow.uRate.value += (Math.sqrt(mm / 30) - flow.uRate.value) * glide(dt, 5);
+      flow.uShow.value = 0.35 + 0.65 * look;
+      soft.value += ((closer ? 0.12 : 0.62) - soft.value) * glide(dt, 3);
 
       // The tank and its tankers.
       const held = out.tank_hourly[Math.min(8759, Math.floor(day * 24))]! / Math.max(1, plan.tank);
       fillShown += (held - fillShown) * glide(dt, 10);
-      fillUp.scale.y = Math.max(0.001, fillShown * 4.9);
       const over = out.daily.short[d]! > 0.05;
-      const paint = fillUp.material as THREE.MeshStandardMaterial;
-      paint.color.set(over ? "#ff5a4d" : fillShown > 0.6 ? "#ffb454" : "#d4f53c");
-      paint.emissive.set(over ? "#c22a1f" : fillShown > 0.6 ? "#a8640f" : "#a8c81c");
+      const tone = over ? "#ff5a4d" : fillShown > 0.6 ? "#ffb454" : "#d4f53c";
+      inside_.color.set(tone);
+      mark.color.set(tone);
+      for (const v of vessels) {
+        if (!v.tank.group.visible) continue;
+        const level = clamp(fillShown, 0, 1) * (TANK.height - 0.3);
+        v.tank.set({ level });
+        v.liquid.scale.y = Math.max(0.001, level);
+        v.line.position.y = TANK.base + level;
+      }
       $(pins.tank.el, "i").textContent = over ? `over by ${fmt(out.daily.short[d]!)} m³ today` : `${fmt(held * plan.tank)} of ${fmt(plan.tank)} m³`;
       pins.tank.el.dataset.tone = over ? "no" : "yes";
       $(pins.cell.el, "i").textContent = `${plan.open}% open face`;
-      const hauls = out.daily.hauled[d]! > 0;
-      trucked += dt * (hauls ? 0.42 : 0);
-      truck.visible = hauls;
-      if (hauls) {
-        const t = trucked % 1;
-        const leave = Math.sign(tank.position.x || 1);
-        const x = mix(tank.position.x + 3 * leave, 50 * leave, t);
-        truck.position.set(x, y(clamp(x, -50, 50), tank.position.z) + 0.05, tank.position.z);
-        truck.rotation.y = leave > 0 ? 0 : Math.PI;
-      }
-      if (look.hot.value) look.hot.value = 0.92 + 0.08 * Math.sin(clock * 2.4);
+      drive(dt, out.daily.hauled[d]! > 0);
+      if (hot.value) hot.value = 0.92 + 0.08 * Math.sin(clock * 2.4);
     };
   }
 
@@ -700,7 +1264,7 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
     box.show(p);
     $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: NOAA gauge ${p.ground.gauge}, 2025.`;
     clear();
-    rebuild();
+    rebuild(p);
     slots.set(String(plan.trucks));
     run();
     day = eve(out);
@@ -708,17 +1272,4 @@ diffuseColor.rgb = mix(vec3(.17,.125,.075), vec3(.30,.225,.135), smoothstep(.15,
     calendar();
   });
   await st?.first;
-}
-
-function dot() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 32;
-  const g = c.getContext("2d")!;
-  const f = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-  f.addColorStop(0, "#fff");
-  f.addColorStop(0.4, "rgb(255 255 255 / .7)");
-  f.addColorStop(1, "rgb(255 255 255 / 0)");
-  g.fillStyle = f;
-  g.fillRect(0, 0, 32, 32);
-  return new THREE.CanvasTexture(c);
 }

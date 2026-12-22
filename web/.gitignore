@@ -1,6 +1,8 @@
 node_modules/
 out/
 engine/
+# Federal photographs and elevation, fetched by src/aerial.ts.
+aerial/
 .wrangler/
 .preview/
 # Drawn from the plan by `bun run stills sections`; a build without them shows the plan's own card.

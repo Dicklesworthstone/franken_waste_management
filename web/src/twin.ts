@@ -44,6 +44,8 @@ export interface Fleet {
 }
 /** One landfill's own file: its filings, and the ground and weather around it where there is a whole window of each. */
 export interface Place extends Omit<Site, "grid" | "low" | "gauge"> {
+  /** Set where src/aerial.ts has fetched a photograph and a finer surface of the same square. */
+  aerial?: true;
   ground?: {
     /** Decimetres above sea level of the lowest sample, then 65 by 65 heights above it, packed. */
     low: number;
@@ -81,6 +83,13 @@ export interface Flown {
 export const START = "1005488";
 export const GRID = 65;
 export const CELL = 25;
+/** The same square as it is drawn: samples along a side of the finer ground, and metres across. */
+export const FINE = 257;
+export const ACROSS = (GRID - 1) * CELL;
+/** Samples along a side of each lidar survey as it is drawn, 3 m apart. */
+export const SURVEY = 331;
+/** Longitude and latitude of the landfill in them. */
+export const SURVEYED: [number, number] = [-68.7247, 44.9813];
 
 /** Whole numbers as zigzag varints. */
 export function pack(values: number[]): Uint8Array {

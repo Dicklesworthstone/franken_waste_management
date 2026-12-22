@@ -4,13 +4,14 @@
  *
  *   bun run smoke                              # a fresh server over out/
  *   bun run smoke https://franken-waste.com    # a deployment
+ *   bun run smoke http://127.0.0.1:8847 labels # only the jobs with this in their name
  */
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { chromium, type BrowserContext, type BrowserContextOptions, type Page } from "playwright-core";
 import { serve } from "./serve";
 
-const given = process.argv[2];
+const [given, only = ""] = process.argv.slice(2);
 const server = given ? undefined : serve(0);
 const base = given ? new URL(given).origin : `http://127.0.0.1:${server!.port}`;
 const gpu = ["--use-gl=angle", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"];
@@ -55,8 +56,33 @@ const show = async (page: Page, id: string) => {
   await page.locator(`#${id}[data-ready]`).waitFor();
 };
 
+/** What covers something else in a scene, or leaves the screen, in any frame of two seconds. */
+const collisions = (page: Page, id: string) =>
+  page.evaluate(async (scene) => {
+    const root = document.getElementById(scene)!;
+    const found = new Set<string>();
+    const shown = (e: Element) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    let frames = 0;
+    for (const end = performance.now() + 2000; performance.now() < end; frames++) {
+      await new Promise(requestAnimationFrame);
+      const loose = [...root.querySelectorAll(".pin > span, .scene > .hint, .scene > button")].filter(shown);
+      const all = [...loose, ...[...root.querySelectorAll(".stage-panel, .stage-out, .stage-strip")].filter(shown)];
+      const rects = all.map((e) => e.getBoundingClientRect());
+      loose.forEach((e, i) => {
+        const a = rects[i]!;
+        const name = e.textContent!.trim().slice(0, 30);
+        if (a.left < -1 || a.right > innerWidth + 1) found.add(`${name} is off the screen`);
+        for (let j = i + 1; j < all.length; j++) {
+          const b = rects[j]!;
+          if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) found.add(`${name} covers ${all[j]!.className || all[j]!.textContent!.trim().slice(0, 30)}`);
+        }
+      });
+    }
+    return { frames, found: [...found] };
+  }, id);
+
 /** What shows a twin's place in its timeline. */
-const CLOCKS: Record<string, string> = { atlas: "[data-year]", storm: "[data-date]", space: "[data-year]", gas: "[data-year]", lidar: "[data-morph]" };
+const CLOCKS: Record<string, string> = { atlas: "[data-year]", storm: "[data-date]", pack: "[data-speed]", space: "[data-year]", gas: "[data-year]", lidar: "[data-morph]" };
 /** Presses a twin's button until it has been seen to run, stop and run again. */
 async function plays(page: Page, id: string, already: boolean) {
   const clock = (selector: string) => {
@@ -220,7 +246,7 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "every figure mounts and its controls work"() {
     const page = await open("/");
     const ids = await page.locator("[data-fig]").evaluateAll((all) => all.map((e) => e.id));
-    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "tickets", "units", "wall", "evidence", "session"]);
+    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "pack", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "tickets", "units", "wall", "evidence", "session"]);
     for (const id of ids) await show(page, id);
 
     await slide(page, '#fig-density [data-range="cover"] input, #fig-density input[name="cover"]', 0);
@@ -348,7 +374,7 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "it reads without scripts"() {
     const page = await open("/", { javaScriptEnabled: false });
     assert.equal(await text(page, ".console [data-word]"), "It depends");
-    for (const id of ["atlas", "storm", "space", "gas", "lidar"]) assert(await page.locator(`#${id} .scene img`).isVisible(), id);
+    for (const id of ["atlas", "storm", "pack", "space", "gas", "lidar"]) assert(await page.locator(`#${id} .scene img`).isVisible(), id);
     // What the build wrote is the engine's answer already.
     assert.match(await text(page, "#storm [data-word]"), /m³ short/);
     assert.match(await text(page, "#space [data-word]"), /^\+/);
@@ -393,7 +419,7 @@ async function still(what: string, args: string[], before?: () => void) {
     page.on("pageerror", (e) => errors.push(`${what}: ${e.message}`));
     if (before) await page.addInitScript(before);
     await page.goto(base);
-    for (const id of ["atlas", "storm", "space", "gas", "lidar"]) {
+    for (const id of ["atlas", "storm", "pack", "space", "gas", "lidar"]) {
       await page.evaluate((x) => document.getElementById(x)!.scrollIntoView({ behavior: "instant" }), id);
       await page.locator(`#${id}[data-ready][data-flat]`).waitFor({ timeout: 20_000 });
       assert.equal(await page.locator(`#${id}[data-live]`).count(), 0, `the ${id} scene started`);
@@ -420,10 +446,29 @@ async function still(what: string, args: string[], before?: () => void) {
   }
 }
 
+for (const width of [390, 1000, 1280]) {
+  JOBS[`labels stay clear of everything at ${width} px`] = async () => {
+    const page = await open("/", { viewport: { width, height: 900 }, isMobile: width < 700, hasTouch: width < 700 });
+    for (const id of ["storm", "pack", "space", "gas", "lidar"]) {
+      if (!(await page.locator(`#${id}`).count())) continue;
+      await stage(page, id);
+      const { frames, found } = await collisions(page, id);
+      assert.ok(frames > 10, `${id} drew ${frames} frames in two seconds`);
+      assert.deepEqual(found, [], id);
+    }
+    // And from close up, where the labels stand elsewhere.
+    await stage(page, "storm");
+    await page.locator("#storm .lens").click();
+    await page.waitForTimeout(1500);
+    assert.deepEqual((await collisions(page, "storm")).found, [], "storm, close up");
+  };
+}
+
 let failed = 0;
 try {
   // Each job has its own pages, so they run side by side, four at a time.
-  const queue = Object.entries(JOBS);
+  const queue = Object.entries(JOBS).filter(([name]) => name.includes(only));
+  assert.ok(queue.length, `no job has "${only}" in its name`);
   await Promise.all(
     Array.from({ length: 4 }, async () => {
       for (let job = queue.shift(); job; job = queue.shift()) {

@@ -4,6 +4,7 @@ import { mountAll } from "./reveal";
 mountAll({
   atlas: () => import("../figures/atlas"),
   storm: () => import("../figures/storm"),
+  pack: () => import("../figures/pack"),
   fill: () => import("../figures/fill"),
   gas: () => import("../figures/gas"),
   flown: () => import("../figures/flown"),

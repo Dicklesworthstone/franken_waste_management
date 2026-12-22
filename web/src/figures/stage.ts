@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { outdoors, type Outdoors, type Weather } from "../models/light";
 import { clamp, fit, glide, loop, reduced } from "./lib";
-import { dodge, type Box } from "./labels";
+import { dodge, overlaps, type Box } from "./labels";
 
 /** Whether the processor would draw the scene. Browsers don't always count that as the major caveat they're asked about. */
 export function drawnInSoftware(gl: WebGLRenderingContext | WebGL2RenderingContext) {
@@ -142,23 +142,55 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     camera.updateProjectionMatrix();
   };
   /* ---------- Labels, kept clear of the panels beside them and of each other ---------- */
-  let blockers: Box[] = [];
-  const sizes = new Map<Pin, { ox: number; oy: number; w: number; h: number }>();
-  let measured = 0;
-  /** The panels that sit over the scene, and every label's own size, re-read a few times a second rather than every frame. */
-  const measure = () => {
+  /** How far each label has slid sideways. */
+  const slid = new Map<Pin, number>();
+  /** Where something sits over the canvas, if it does. */
+  const over = (el: Element | null, at: DOMRect): Box | undefined => {
+    const r = el?.getBoundingClientRect();
+    if (!r?.width || r.right <= at.left || r.left >= at.right || r.bottom <= at.top || r.top >= at.bottom) return;
+    return { x0: r.left - at.left, y0: r.top - at.top, x1: r.right - at.left, y1: r.bottom - at.top };
+  };
+  let free = "";
+  /** Everything a label keeps off. The hint and any button in the scene stand in the space the panels leave free. */
+  const obstacles = (): Box[] => {
     const at = canvas.getBoundingClientRect();
-    const rect = (el: Element | null): Box | undefined => {
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      if (!r.width || r.right <= at.left || r.left >= at.right || r.bottom <= at.top || r.top >= at.bottom) return;
-      return { x0: r.left - at.left, y0: r.top - at.top, x1: r.right - at.left, y1: r.bottom - at.top };
-    };
-    blockers = ["stage-panel", "stage-out", "stage-copy"].map((c) => rect(root.querySelector(`.${c}`))).filter((b): b is Box => !!b);
-    for (const p of pins) {
-      const chip = p.el.firstElementChild as HTMLElement;
-      sizes.set(p, { ox: chip.offsetLeft, oy: chip.offsetTop, w: chip.offsetWidth, h: chip.offsetHeight });
-    }
+    const [copy, panel, out, strip] = [".stage-copy", ".stage-panel", ".stage-out", ".stage-strip"].map((c) => over(root.querySelector(c), at));
+    const next = panel && out && strip ? `--mid:${Math.round((out.x1 + panel.x0) / 2)}px;--free:${Math.round(panel.x0 - out.x1)}px;--floor:${Math.round(at.height - strip.y0)}px` : "";
+    if (next !== free) box.style.cssText = free = next;
+    const own = [...box.querySelectorAll(`${"used" in root.dataset ? "" : ":scope > .hint, "}:scope > button`)].map((el) => over(el, at));
+    return [copy, panel, out, ...own].filter((b) => !!b);
+  };
+  const label = (dt: number) => {
+    const [w, h] = size;
+    // Everything is read before anything is moved, so the page is laid out once.
+    for (const p of pins) p.el.hidden = !p.show;
+    const taken = obstacles();
+    const chips = pins.map((p) => p.el.firstElementChild as HTMLElement);
+    const sizes = chips.map((c) => [c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight] as const);
+    pins.forEach((p, i) => {
+      if (!p.show) return void slid.delete(p);
+      spot.copy(p.at).project(camera);
+      const px = ((spot.x + 1) / 2) * w;
+      const py = ((1 - spot.y) / 2) * h;
+      const [left, top, wide, tall] = sizes[i]!;
+      // A label that would run off an edge slides back along its point.
+      const edge = Math.min(0, w - 12 - (px + left) - wide) + Math.max(0, 12 - (px + left));
+      const x0 = px + left + edge;
+      const rect: Box = { x0, y0: py + top, x1: x0 + wide, y1: py + top + tall };
+      const was = slid.get(p);
+      const to = dodge(rect, taken, [12, w - 12], was);
+      p.el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+      // Where there is no room it is out of sight but still laid out, so that its size can be read.
+      p.el.style.visibility = to === undefined ? "hidden" : "";
+      if (to === undefined) return void slid.delete(p);
+      // It glides there, unless it has only just appeared, the scene is at rest or something is in the way.
+      const part = was !== undefined && turning.running ? was + (to - was) * glide(dt, 9) : to;
+      const via = { ...rect, x0: rect.x0 + part, x1: rect.x1 + part };
+      const at = taken.some((b) => overlaps(via, b)) ? to : part;
+      slid.set(p, at);
+      chips[i]!.style.translate = `${(edge + at).toFixed(1)}px 0`;
+      taken.push({ ...rect, x0: rect.x0 + at, x1: rect.x1 + at });
+    });
   };
   let drawnFrames = 0;
   const frame = (dt: number) => {
@@ -169,30 +201,7 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     // Where shadows aren't drawn every frame, they still have to catch up with what moves.
     if (!renderer.shadowMap.autoUpdate) renderer.shadowMap.needsUpdate = !turning.running || drawnFrames++ % 6 === 0;
     renderer.render(scene, camera);
-    if (measured++ % 20 === 0) measure();
-    const [w, h] = size;
-    const placed: Box[] = [];
-    for (const p of pins) {
-      p.el.hidden = !p.show;
-      if (!p.show) continue;
-      spot.copy(p.at).project(camera);
-      const px = ((spot.x + 1) / 2) * w;
-      const py = ((1 - spot.y) / 2) * h;
-      p.el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
-      const box = sizes.get(p) ?? { ox: 0, oy: 0, w: 90, h: 46 };
-      // A label that would run off an edge slides back along its point.
-      const edge = Math.min(0, w - 12 - (px + box.ox) - box.w) + Math.max(0, 12 - (px + box.ox));
-      const x0 = px + box.ox + edge;
-      const rect: Box = { x0, y0: py + box.oy, x1: x0 + box.w, y1: py + box.oy + box.h };
-      const extra = dodge(rect, [...blockers, ...placed], [12, w - 12]);
-      const chip = p.el.firstElementChild as HTMLElement;
-      if (extra === undefined) {
-        p.el.hidden = true;
-        continue;
-      }
-      chip.style.translate = `${(edge + extra).toFixed(1)}px 0`;
-      placed.push({ ...rect, x0: rect.x0 + extra, x1: rect.x1 + extra });
-    }
+    label(dt);
   };
 
   let drawn: () => void;

@@ -8,7 +8,7 @@ import { choose, chosen, follow, GAS, picker, place } from "../client/sites";
 import type { Gas, Place } from "../twin";
 import { PLAN } from "./fill";
 import { $, amount, clamp, fit, fmt, mix, player, range, reduced, took } from "./lib";
-import { halfAt, MIDDLE, mound, type Fill } from "./mound";
+import { MIDDLE, mound, type Fill } from "./mound";
 
 /** Dark to bright, for how hard a layer is working. */
 const HEAT = ["#1d1430", "#5a1f63", "#b0345f", "#f4683f", "#ffb545", "#fff3a6"].map((c) => new THREE.Color(c));
@@ -119,21 +119,24 @@ export default async function (root: HTMLElement) {
     const y = clamp(at, 0, years() - 1);
     const i = Math.floor(y);
     const made = mix(f.gas.decades[d]![i]!, f.gas.decades[d]![Math.min(years() - 1, i + 1)]!, y - i);
-    heat(0.1 + 0.9 * clamp(made / held[d]! / worst, 0, 1) ** 0.8, into);
+    const u = clamp(made / held[d]! / worst, 0, 1);
+    heat(0.1 + 0.9 * u ** 0.8, into);
     into.convertLinearToSRGB();
+    return u;
   };
   const m = mound(root, {
     gas: true,
     view: (aspect, width) =>
       width >= 1000
-        ? { az: 41, el: 19, back: 192 / clamp(aspect / 1.6, 0.8, 1.2), target: [0, 6, 0], shift: [0.015, -0.055] }
-        : { az: 41, el: 25, back: 206 / clamp(aspect, 0.72, 1.4), target: [0, 4, 0] },
+        ? { az: 57, el: 19, back: 168 / clamp(aspect / 1.6, 0.8, 1.2), target: [-18, 0, 0], shift: [-0.035, -0.01] }
+        : { az: 54, el: 24, back: 228 / clamp(aspect, 0.72, 1.4), target: [-18, 1, 0] },
     tick: (dt) => tick(dt),
     tired: () => decades.play(false),
   });
   const now = m?.st.pin("offer", "<b></b><i>tonnes of methane a year</i>");
   const catches = m?.st.pin("tank", "<b></b><i>captured by the wells</i>");
   let stale = true;
+  let built = "";
   const moment = () => {
     const y = Math.min(years() - 1, Math.floor(at));
     const made = f.gas.made[y]!;
@@ -146,10 +149,10 @@ export default async function (root: HTMLElement) {
     stale = false;
     if (!m) return;
     m.show(f, MIDDLE, Math.min(at + 1, f.tons.length + 40), colour);
-    m.wells((made / Math.max(...f.gas.made)) * rate(y) * 1.1);
-    now!.at.set(-halfAt(m.top) * 0.62, m.top + 0.4, halfAt(m.top) * 0.05);
+    m.gas(made, rate(y), Math.max(...f.gas.made));
+    now!.at.copy(m.spots.deck);
     $(now!.el, "b").textContent = fmt(made);
-    catches!.at.set(halfAt(m.top) * 0.7, m.top + 1.2, -halfAt(m.top) * 0.6);
+    catches!.at.copy(m.spots.flare);
     catches!.show = y >= f.known - 1;
     $(catches!.el, "b").textContent = `${fmt(rate(y) * 100)}%`;
   };
@@ -181,6 +184,10 @@ export default async function (root: HTMLElement) {
     worst = Math.max(...f.gas.decades.map((d, i) => Math.max(...d) / held[i]!));
     scrub.max = String(years() - 1);
     at = Math.min(at, years() - 1);
+    if (m && built !== p.id) {
+      m.site(p.area, f.permit_m3, p.gas!.wells);
+      built = p.id;
+    }
     const v = verdict(f.gas);
     answer.dataset.tone = v.tone;
     $(answer, "[data-word]").textContent = v.word;

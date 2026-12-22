@@ -106,6 +106,7 @@ const POSTERS: [file: string, id: string, wide: number, tall: number][] = [
   // The twins' cameras fit their scenes to the window's width, so a picture taller than any window lines up in all of them.
   ["atlas", "atlas", 1380, 432],
   ["storm", "storm", 1380, 529],
+  ["pack", "pack", 1380, 529],
   ["fill", "space", 1380, 529],
   ["gas", "gas", 1380, 529],
   ["flown", "lidar", 1380, 529],
@@ -135,6 +136,7 @@ async function touchIcon() {
 const SCENES: Record<string, [id: string, shot: Omit<Shot, "size">]> = {
   home: ["atlas", { camera: "-9 33 138 0 0 2 -0.19 -0.03", at: "2024", live: 900 }],
   storm: ["storm", { camera: "36 26 160 4 0 0 -0.19 -0.02", at: "wettest", live: 1800 }],
+  pack: ["pack", { camera: "-52 13 34 0.4 1.2 0 -0.2 0.02" }],
   space: ["space", { camera: "41 20 128 0 5 0 -0.2 -0.01" }],
   gas: ["gas", { camera: "41 18 122 0 5 0 -0.2 -0.01", at: "46", live: 1500 }],
   lidar: ["lidar", { camera: "28 31 156 0 0 0 -0.2 -0.02" }],

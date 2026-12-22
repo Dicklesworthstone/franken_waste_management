@@ -1,15 +1,19 @@
-/** Builds the whole site into out/: `bun run build`. Needs engine/engine.wasm, which `bun run wasm` makes. */
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+/**
+ * Builds the whole site into out/: `bun run build`. Needs engine/, which `bun run wasm` and `bun run physics` fill.
+ * `--without-machine` leaves out the compactor's chapter and its engine, to work on the rest without FrankenSim.
+ */
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { blurbs } from "./blurbs";
 import { chapterAlt, sectionAlt } from "./cards";
-import { atlas, fleet, flown, place } from "./data";
+import { aerial, atlas, fleet, flown, place } from "./data";
 import { Engine } from "./engine";
 import { areas, counts, EXITS, refusals } from "./facts";
 import { CHAPTERS, home, homeNav, skyline } from "./home";
 import { keep } from "./html";
 import { origin, shell, type Shell } from "./layout";
 import { bytes, definitions, entries, ref, render, version, words as planWords } from "./plan";
+import { answer as lane, files as machine } from "./physics-node";
 import { quotePage } from "./quotepage";
 import { library, missing, reader, readerDock, search } from "./reader";
 
@@ -41,7 +45,7 @@ const engine = new Engine(new WebAssembly.Module(wasm));
 
 /* ---------- Scripts ---------- */
 const bundle = await Bun.build({
-  entrypoints: ["home", "quote"].map((entry) => join(root, `src/client/${entry}.ts`)),
+  entrypoints: ["home", "quote", "packer"].map((entry) => join(root, `src/client/${entry}.ts`)),
   target: "browser",
   format: "esm",
   splitting: true,
@@ -52,9 +56,20 @@ if (!bundle.success) throw new AggregateError(bundle.logs, "The scripts did not 
 const scripts: Record<string, string> = {};
 for (const file of bundle.outputs) {
   const path = `/assets/${file.path.replace(/^\.?\//, "")}`;
-  if (file.kind === "entry-point") scripts[path.match(/\/(home|quote)-/)![1]!] = path;
+  if (file.kind === "entry-point") scripts[path.match(/\/(home|quote|packer)-/)![1]!] = path;
   emit(path, new Uint8Array(await file.arrayBuffer()));
 }
+
+/* ---------- The machines' engine, from FrankenSim ---------- */
+const partial = Bun.argv.includes("--without-machine");
+function publishMachine() {
+  const [door, solver] = [readFileSync(machine.script), readFileSync(machine.wasm)];
+  const [doorUrl, solverUrl] = [`/assets/landfill-${hash(door)}.js`, `/assets/landfill-${hash(solver)}.wasm`];
+  emit(doorUrl, door);
+  emit(solverUrl, solver);
+  return `<meta name="fwaste-physics" content="${doorUrl} ${solverUrl} ${scripts.packer}">`;
+}
+const physicsMeta = partial ? "" : publishMachine();
 
 /* ---------- The catalog of refusals, which its figure fetches when a reader gets near it ---------- */
 const catalog = JSON.stringify({ areas: areas.map((a) => a.name), exits: EXITS, rows: refusals });
@@ -72,6 +87,11 @@ emit(flownUrl, surveys);
 const each = fleet.sites.map((s): [string, string] => [s.id, JSON.stringify(place(s))]);
 const placesUrl = `/assets/twin-${hash(each.map(([, s]) => s).join(""))}/`;
 for (const [id, data] of each) emit(`${placesUrl}${id}.json`, data);
+
+/* ---------- What the ground looks like from the air ---------- */
+const views = existsSync(aerial) ? readdirSync(aerial).filter((f) => /\.(webp|ground)$/.test(f)) : [];
+const aerialUrl = `/assets/aerial-${hash(views.map((f) => f + hash(readFileSync(join(aerial, f)))).join())}/`;
+for (const f of views) emit(aerialUrl + f, readFileSync(join(aerial, f)));
 
 /* ---------- Pages ---------- */
 const HOME_ALT =
@@ -96,8 +116,8 @@ const still = (name: string) => {
   const disk = join(root, "media", name);
   return existsSync(disk) ? `/media/${name}?v=${hash(readFileSync(disk))}` : `/media/${name}`;
 };
-const homeBody = keep(await home(engine, ref, catalogUrl)).replace(/\/media\/([\w-]+\.webp)/g, (_, name) => still(name));
-const homeHead = `<meta name="fwaste-atlas" content="${atlasUrl}"><meta name="fwaste-places" content="${placesUrl}"><meta name="fwaste-flown" content="${flownUrl}">${live("home")}<link rel="stylesheet" href="${asset("/stage.css")}">`;
+const homeBody = keep(await home(engine, ref, catalogUrl, partial ? undefined : await lane())).replace(/\/media\/([\w-]+\.webp)/g, (_, name) => still(name));
+const homeHead = `<meta name="fwaste-atlas" content="${atlasUrl}"><meta name="fwaste-places" content="${placesUrl}"><meta name="fwaste-flown" content="${flownUrl}">${physicsMeta}${views.length ? `<meta name="fwaste-aerial" content="${aerialUrl}">` : ""}${live("home")}<link rel="stylesheet" href="${asset("/stage.css")}">`;
 page({ path: "/", share: share("home", HOME_ALT), title: "FrankenWaste · Run your landfill before you fill it", body: homeBody, nav: homeNav, head: homeHead });
 // Each chapter has an address of its own, /<id>/, so that a shared link previews the chapter. It is the home page with
 // the chapter's title and card in its head. The first script turns the address into /#<id> before anything is drawn,

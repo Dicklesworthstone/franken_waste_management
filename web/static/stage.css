@@ -106,6 +106,23 @@
   border-color: var(--yes);
   background: rgb(10 48 40 / 0.9);
 }
+/* A button in the scene: in its corner on a phone, over the hint on a wide screen. */
+.scene .lens {
+  position: absolute;
+  z-index: 3;
+  top: 0.7rem;
+  right: 0.7rem;
+  padding: 0.42rem 0.95rem;
+  border: 1px solid rgb(255 255 255 / 0.26);
+  border-radius: 99px;
+  background: rgb(9 10 7 / 0.72);
+  backdrop-filter: blur(8px);
+  font: inherit;
+  font-size: 0.82rem;
+  color: #fff;
+  white-space: nowrap;
+  cursor: pointer;
+}
 .scene .hint {
   position: absolute;
   z-index: 2;
@@ -318,6 +335,32 @@
   height: 0.55rem;
   margin: 0;
   background: linear-gradient(90deg, #1d1430, #5a1f63, #b0345f, #f4683f, #ffb545, #fff3a6);
+}
+.keyed.density i {
+  background: linear-gradient(90deg, #2f1d17, #8c4a1c, #e0912a, #ffe07a);
+}
+.keyed.slim {
+  margin-top: 0.35rem;
+  font-size: 0.72rem;
+}
+/* The one thing to press first. */
+.look {
+  width: 100%;
+  justify-content: center;
+}
+.look[aria-pressed="true"] {
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: none;
+  color: #fff;
+}
+#pack .pins {
+  --leader: 1.5rem;
+}
+[data-busy] .word {
+  opacity: 0.55;
+}
+.word {
+  transition: opacity 0.2s;
 }
 .tags {
   display: flex;
@@ -676,8 +719,20 @@
       linear-gradient(to top, var(--ink) 0%, transparent 16%),
       linear-gradient(to right, rgb(9 10 7 / 0.96) 0%, rgb(9 10 7 / 0.88) 24%, rgb(9 10 7 / 0.42) 34%, transparent 43%);
   }
+  /* In the space the panels leave free, which stage.ts measures. */
+  .scene .hint,
+  .scene .lens {
+    left: var(--mid, 50%);
+    bottom: calc(var(--floor, 12.6rem) + 0.6rem);
+  }
   .scene .hint {
-    bottom: 13rem;
+    max-width: calc(var(--free, 40rem) - 1rem);
+  }
+  .scene .lens {
+    top: auto;
+    right: auto;
+    bottom: calc(var(--floor, 12.6rem) + 4.4rem);
+    translate: -50% 0;
   }
   .stage-in {
     position: relative;

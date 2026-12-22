@@ -7,11 +7,12 @@ import { STATES } from "./client/sites";
 import { atlas, byId, fleet, flown, ground, place } from "./data";
 import type { Engine } from "./engine";
 import { closing, columns, LATEST, standing } from "./figures/atlas";
-import { OPENING, PLAN as FILL, pounds, verdict as space, wonBack } from "./figures/fill";
+import { OPENING, PLAN as FILL, pounds as tight, verdict as space, wonBack } from "./figures/fill";
 import { BOXES, cells, verdict as measured } from "./figures/flown";
 import { capture, verdict as gas } from "./figures/gas";
 import { amount, fmt } from "./figures/lib";
 import type { Fill } from "./figures/mound";
+import { day, feet, OPENING as ROLL, pounds, rise, verdict as pack, type Run } from "./figures/pack-job";
 import { date, eve, OPENING as STORM, verdict as storm, type Storm } from "./figures/storm";
 import { escape } from "./html";
 import { copy, icon, range, seg, title, type Chapter } from "./parts";
@@ -31,7 +32,7 @@ const facts = (list: [name: string, label: string, value: string][]) => `<dl cla
  * How far down each wide picture the camera looks: half way, less the scene's vertical shift. Lined up there, a picture
  * sits exactly where the live scene will be, whatever the window's height.
  */
-const LOOKS: Record<string, number> = { atlas: 66.5, storm: 53.5, fill: 55.5, gas: 55.5, flown: 53 };
+const LOOKS: Record<string, number> = { atlas: 66.5, storm: 53.5, pack: 53, fill: 55.5, gas: 55.5, flown: 53 };
 const picture = (name: string, alt: string, first = false) =>
   `<picture><source media="(max-width: 999px)" srcset="/media/${name}-tall.webp"><img src="/media/${name}.webp" alt="${escape(alt)}" width="1920" height="1380" style="--look:${LOOKS[name]}%"${first ? ' fetchpriority="high"' : ' loading="lazy" decoding="async"'}></picture>`;
 
@@ -102,6 +103,28 @@ ${range("open", "Working face", 5, 100, 5, STORM.open, `${STORM.open}% open`)}${
   });
 }
 
+/* ---------- The machine ---------- */
+/** `run` is the opening lane, worked by the same engine the page loads. */
+export function packStage(run: Run, c: Chapter) {
+  const says = pack(run, ROLL);
+  const days = day(run, ROLL.tons);
+  const top = run.laps.at(-1)!.density;
+  const high = (kg: number) => (8 + (92 * (kg - run.loose)) / (top - run.loose)).toFixed(1);
+  return stage(c, {
+    fig: "pack",
+    alt: "A yellow landfill compactor on steel drums with rows of tips, rolling a layer of loose waste on a block cut open to show the layers under it.",
+    hint: "Drag to walk round it.",
+    panel: `<button type="button" class="btn go sm look" data-toggle="inside" aria-pressed="false">Look inside the machine</button>
+<div><p class="dial-head"><b>Passes over each lane</b></p>${seg("passes", "Passes over each lane", run.laps.map((_, i) => [String(i + 1), String(i + 1)]), String(ROLL.passes))}<p class="slots" data-slots aria-hidden="true">${run.laps.map((lap, i) => `<i class="${i === ROLL.passes - 1 ? "on" : ""}${days[i]!.hours <= ROLL.hours ? " dry" : ""}" style="--h:${high(lap.density)}%"></i>`).join("")}</p><p class="keyed slim"><i style="--c:var(--yes)"></i>Density, if the day has time for it</p></div>
+${range("lift", "Loose layer", 0.3, 1, 0.05, ROLL.lift, feet(ROLL.lift))}${range("grade", "Slope of the face", 0, 0.25, 0.01, ROLL.grade, rise(ROLL.grade))}${range("tons", "Waste a day", 500, 6000, 100, ROLL.tons, `${fmt(ROLL.tons)} tons`)}${range("hours", "Time to roll it", 2, 10, 0.5, ROLL.hours, `${ROLL.hours} h`)}`,
+    ...says,
+    facts: [["density", "Packs to", says.density], ["hours", "Rolling a day", says.hours], ["space", "Space a day", says.space]],
+    strip: `<div class="when">${playButton("the machine")}<p class="bigyear"><b data-pass>Pass 1</b><span data-when>of ${ROLL.passes}, lane 1 of 3</span></p><dl class="facts"><div><dt>Speed</dt><dd data-speed>0.0 mph</dd></div><div><dt>Diesel</dt><dd data-fuel>0.0 gal/h</dd></div></dl></div><div class="track" data-section><canvas aria-hidden="true"></canvas></div><p class="keyed ramp density"><span>Loose, ${pounds(run.loose)}</span><i></i><span>Tight</span></p>`,
+    source: "Machine: the published dimensions of a 56-tonne compactor. Its motion and the waste under it: FrankenSim, 240 steps a second.",
+    ms: `${fmt(run.laps.reduce((a, lap) => a + lap.seconds, 0))} seconds of rolling, column by column`,
+  }).replace("</section>", `<script type="application/json" data-run>${JSON.stringify(run)}</script></section>`);
+}
+
 /* ---------- Space ---------- */
 export function fillStage(engine: Engine, c: Chapter) {
   const f = engine.twin<Fill>("landfill", { site: { start: site.start, tons: site.tons, design: site.design, open: site.open }, plan: OPENING });
@@ -111,7 +134,7 @@ export function fillStage(engine: Engine, c: Chapter) {
     alt: "A landfill mound cut open to show a layer for each year since it opened, with its permitted shape drawn above it.",
     hint: "Drag to turn it.",
     panel: `${picker("fill", "Landfill")}
-${range("density", "Next loads packed to", 0.6, 1.05, 0.01, OPENING.density, pounds(OPENING.density))}${range("soil", "Cover soil", 0, 25, 1, FILL.soil, `${FILL.soil}%`)}${range("strain", "Settles by", 5, 30, 1, FILL.strain, `${FILL.strain}%`)}${range("margin", "Margin per tonne", 5, 80, 1, FILL.margin, `$${FILL.margin}`)}
+${range("density", "Next loads packed to", 0.6, 1.05, 0.01, OPENING.density, tight(OPENING.density))}${range("soil", "Cover soil", 0, 25, 1, FILL.soil, `${FILL.soil}%`)}${range("strain", "Settles by", 5, 30, 1, FILL.strain, `${FILL.strain}%`)}${range("margin", "Margin per tonne", 5, 80, 1, FILL.margin, `$${FILL.margin}`)}
 <div class="rowed"><p class="keyed"><i style="--c:#d9a85a"></i>EPA filings<i style="--c:#c9ea35"></i>Simulated<i style="--c:#2fd3a6"></i>Room gained</p></div>`,
     ...says,
     facts: [["more", "Extra waste it takes", says.more], ["worth", "Worth today", says.worth], ["settled", "Won back by settling", wonBack(f, OPENING, f.tons.length)]],

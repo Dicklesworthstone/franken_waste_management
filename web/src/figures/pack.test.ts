@@ -1,0 +1,125 @@
+/** Holds the compaction twin to the engine it runs on. Both files of `bun run physics` must be there. */
+import { beforeAll, expect, test } from "bun:test";
+import type { Physics } from "../client/physics";
+import { BEVEL, GEARBOX } from "../models/powertrain";
+import { COMPACTOR, FINAL } from "../models/compactor";
+import { halfTooth, PRESSURE_20, type GearSpec } from "../models/gears";
+import { physics } from "../physics-node";
+import { day, MOST, OPENING, verdict, work, type Lane, type Run } from "./pack-job";
+
+const roll = (engine: Physics, lane: Lane): Run => {
+  const job = work(engine, lane);
+  for (;;) {
+    const step = job.next();
+    if (step.done) return step.value;
+  }
+};
+let engine: Physics;
+let level: Run;
+let opening: Run;
+let thick: Run;
+beforeAll(async () => {
+  engine = await physics();
+  opening = roll(engine, OPENING);
+  level = roll(engine, { lift: OPENING.lift, grade: 0 });
+  thick = roll(engine, { lift: 0.9, grade: OPENING.grade });
+}, 120_000);
+
+test("every pass packs the lane tighter, and the early ones do most of it", () => {
+  for (const run of [opening, level, thick]) {
+    const density = [run.loose, ...run.laps.map((l) => l.density)];
+    const gain = density.slice(1).map((d, i) => d - density[i]!);
+    console.log(`lift ${run.lift} m, grade ${run.grade}: ${density.map((d) => d.toFixed(0)).join(" ")} kg/m³`);
+    expect(run.laps).toHaveLength(MOST);
+    for (const g of gain) expect(g).toBeGreaterThanOrEqual(0);
+    expect(gain[0]!).toBeGreaterThan(gain[1]!);
+    expect(gain[0]! + gain[1]! + gain[2]! + gain[3]!).toBeGreaterThan(0.7 * (density.at(-1)! - run.loose));
+  }
+});
+
+test("a thick lift packs less, and a slope burns more than level ground", () => {
+  const litres = (r: Run) => r.laps.reduce((a, l) => a + l.litres / l.metres, 0);
+  expect(thick.laps[3]!.density).toBeLessThan(opening.laps[3]!.density);
+  expect(litres(opening)).toBeGreaterThan(litres(level));
+  // Climbing is the half that costs: forward passes go up.
+  expect(opening.laps[2]!.litres).toBeGreaterThan(opening.laps[3]!.litres);
+});
+
+test("what the machine burns is what an engine of its size burns", () => {
+  const hours = opening.laps.reduce((a, l) => a + l.seconds, 0) / 3600;
+  const perHour = opening.laps.reduce((a, l) => a + l.litres, 0) / hours;
+  console.log(`${perHour.toFixed(0)} L/h`);
+  // 419 kW gross at full load is about 105 L/h; idling is about 10.
+  expect(perHour).toBeGreaterThan(15);
+  expect(perHour).toBeLessThan(110);
+});
+
+test("it stands on the waste with its own weight, in the lane it was given", () => {
+  const m = engine.machine({ lift: 0.6, grade: 0, passes: 4, cell: 0.1, seed: 7 });
+  m.step(1.4);
+  const load = (["loadRl", "loadRr", "loadFl", "loadFr"] as const).reduce((a, k) => a + m.get(k), 0);
+  expect(load / 9.80665 / 55_927).toBeCloseTo(1, 1);
+  for (let t = 0; t < 12; t += 0.1) {
+    m.step(0.1);
+    expect(Math.abs(m.get("y") + 1.5)).toBeLessThan(0.25);
+  }
+  m.free();
+});
+
+test("stepping in slow motion ends where full speed does", () => {
+  const run = (dt: number) => {
+    const m = engine.machine({ lift: 0.6, grade: 0.1, passes: 4, cell: 0.1, seed: 7 });
+    for (let n = Math.round(3 / dt); n > 0; n--) m.step(dt);
+    const at = [m.get("x"), m.get("z"), m.get("density0")];
+    m.free();
+    return at;
+  };
+  const [fast, slow] = [run(0.1), run(1 / 960)];
+  fast.forEach((v, i) => expect(Math.abs(v - slow[i]!)).toBeLessThan(0.02 * Math.max(1, Math.abs(v))));
+});
+
+test("the answer never contradicts the hours it is given", () => {
+  for (const passes of [1, 2, 4, 6, 8])
+    for (const hours of [1, 3, 6, 12]) {
+      const plan = { ...OPENING, passes, hours };
+      const days = day(opening, plan.tons);
+      const { tone } = verdict(opening, plan);
+      expect(tone === "no").toBe(days[passes - 1]!.hours > hours);
+      if (tone === "maybe") expect(days[passes]!.hours).toBeLessThanOrEqual(hours);
+    }
+});
+
+test("the teeth drawn are the involutes FrankenSim's gear crate cuts", () => {
+  const all: GearSpec[] = [
+    ...new Set([...GEARBOX.forward, ...GEARBOX.reverse, ...GEARBOX.low, ...GEARBOX.high]),
+  ].map((teeth) => ({ teeth, module: GEARBOX.module, pressure: PRESSURE_20 }));
+  for (const [teeth, internal] of [[FINAL.sun, false], [FINAL.planet, false], [FINAL.ring, true]] as const) all.push({ teeth, module: FINAL.module, pressure: PRESSURE_20, internal });
+  for (const g of all) {
+    const flat = engine.flank(g.teeth, g.module, g.pressure, !!g.internal, 24);
+    const [first, polar] = [halfTooth(g, 0), [] as [number, number][]];
+    for (let i = 0; i < flat.length; i += 2) polar.push([Math.hypot(flat[i]!, flat[i + 1]!), Math.atan2(flat[i + 1]!, flat[i]!)]);
+    for (const [r, angle] of polar) {
+      // Theirs winds off the base circle from angle zero; ours is measured from the middle of the tooth.
+      expect(Math.abs(first - halfTooth(g, r) - Math.abs(angle)) * r).toBeLessThan(1e-9);
+    }
+    expect(polar.at(-1)![0]).toBeGreaterThan(polar[0]![0]);
+  }
+});
+
+test("the drums, tips and ratios in the picture are the ones the engine rolls", () => {
+  // One turn of a wheel for each 2πr rolled, less slip; the shaft turns the axle and hub ratios faster.
+  const m = engine.machine({ lift: 0.6, grade: 0, passes: 4, cell: 0.1, seed: 7 });
+  m.step(3);
+  const from = { x: m.get("x"), fr: m.get("fr"), shaft: m.get("shaft"), rr: m.get("rr"), rl: m.get("rl") };
+  m.step(2);
+  const turned = m.get("fr") - from.fr;
+  const travelled = m.get("x") - from.x;
+  expect(turned * COMPACTOR.drumR).toBeGreaterThan(0.9 * travelled);
+  expect(turned * COMPACTOR.tipR).toBeLessThan(1.6 * travelled);
+  const rear = (m.get("rr") - from.rr + (m.get("rl") - from.rl)) / 2;
+  const front = turned;
+  const ratio = (m.get("shaft") - from.shaft) / ((rear + front) / 2);
+  console.log(`shaft to wheel ${ratio.toFixed(2)}`);
+  expect(ratio / (FINAL.ratio * (BEVEL.crown / BEVEL.pinion))).toBeCloseTo(1, 1);
+  m.free();
+});

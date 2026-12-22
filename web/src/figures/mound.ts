@@ -1,50 +1,22 @@
 /**
- * A landfill cut open, built up from its filings: one layer for each year's waste, as thick as the engine says that
- * waste is by now. The fill and gas twins both stand on it. The footprint is square and the slopes are regular; the
- * volumes in it are the ones that count.
+ * A block cut from the middle of a landfill, at true scale: the working deck, the benched side, the road round the
+ * foot, and one layer for each year's waste, as thick as the engine says that waste is by now. The fill and gas twins
+ * both stand on it. The shape comes from the filed footprint and the permitted volume (models/landfill-ground.ts), so
+ * the deck stands where that volume of waste would put it.
  */
 import * as THREE from "three";
-import { clamp, mix, reduced, rng } from "./lib";
-import { daylight, stage, type Options, type Stage } from "./stage";
-
-/** Half the footprint at ground level, then how far it goes down and up, in scene units. */
-const HALF = 32;
-export const DOWN = 4.2;
-export const UP = 21;
-/** Half-widths at the bottom of the pit and the top of the mound, as shares of the footprint. */
-const FLOOR = 0.8;
-const CROWN = 0.35;
-const LEVELS = 400;
-const TEXELS = 512;
-
-export const halfAt = (y: number) => HALF * (y < 0 ? mix(1, FLOOR, -y / DOWN) : mix(1, CROWN, y / UP));
-/** Volume below each of LEVELS + 1 evenly spaced heights, as a share of the whole. */
-const below = (() => {
-  const sum = [0];
-  const step = (UP + DOWN) / LEVELS;
-  for (let i = 0; i < LEVELS; i++) sum.push(sum[i]! + halfAt(-DOWN + (i + 0.5) * step) ** 2);
-  return sum.map((v) => v / sum[LEVELS]!);
-})();
-/** How high the waste stands once a share of the permitted volume is full. */
-export function heightOf(share: number) {
-  const s = clamp(share, 0, 1);
-  let lo = 0;
-  let hi = LEVELS;
-  while (hi - lo > 1) {
-    const m = (lo + hi) >> 1;
-    if (below[m]! <= s) lo = m;
-    else hi = m;
-  }
-  const t = (s - below[lo]!) / (below[hi]! - below[lo]!);
-  return -DOWN + ((lo + t) / LEVELS) * (UP + DOWN);
-}
-/** Metres of waste from the bottom of the pit to the top, for a permitted volume on a footprint. */
-export const metres = (permit: number, area: number) => {
-  const step = (UP + DOWN) / LEVELS;
-  let mean = 0;
-  for (let i = 0; i < LEVELS; i++) mean += (halfAt(-DOWN + (i + 0.5) * step) / HALF) ** 2 / LEVELS;
-  return permit / area / mean;
-};
+import { physics, type Physics } from "../client/physics";
+import { COMPACTOR, makeCompactor } from "../models/compactor";
+import { FLARE, makeBlowerSkid, makeFlare, makeWellhead, pipe, plantMats, SKID, type Flare } from "../models/gasplant";
+import { fuse, movers } from "../models/fuse";
+import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
+import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
+import { GOLDEN, type Weather } from "../models/light";
+import { makeForest, type Forest, type Placement, type Species } from "../models/trees";
+import { makeRig } from "../models/truck";
+import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
+import { clamp, mix, reduced } from "./lib";
+import { stage, type Options, type Stage } from "./stage";
 
 export interface Packing {
   density: number;
@@ -79,310 +51,658 @@ export function layers(f: Fill, plan: Packing, t: number) {
     return ((tons * placed) / p.density) * (1 + p.soil / 100 - (plan.strain / 100) * s);
   });
 }
+let model: Shape | undefined;
+/** How high the deck of a landfill stands once a share of its volume is full, in metres from the ground: a middling site's, or any shape's. */
+export const heightOf = (share: number, shape = (model ??= shapeOf({ area: 400_000, volume: 12e6 }))) => shape.levelAt(share);
 
-export type Paint = (n: number, into: THREE.Color) => void;
+/** Sets the color of a year's layer, as displayed, and gives how hard it is working, 0 to 1, where that is drawn. */
+export type Paint = (n: number, into: THREE.Color) => number | void;
 export interface Mound {
   st: Stage;
-  /** Draws the waste at a moment. `paint` colours each year's layer. */
+  /** Builds the landfill of a site: square metres, cubic metres, and how many gas wells it filed. */
+  site(area: number, volume: number, wells?: number | null): void;
+  /** Draws the waste at a moment. `paint` colors each year's layer. */
   show(f: Fill, plan: Packing, t: number, paint: Paint): number;
-  /** Where the wells reach the surface, and how hard they draw. */
-  wells(n: number): void;
-  top: number;
+  /** Tonnes of methane made this year, the share the wells catch, and the most it ever makes. */
+  gas(made: number, share: number, most: number): void;
+  /** Where labels go, in the scene: on the deck, on the finished design, at the first loads, and at the flare. */
+  spots: Record<"deck" | "design" | "first" | "flare", THREE.Vector3>;
+  /** Metres of waste under the deck's label. */
+  readonly deep: number;
 }
 
+/** Scene units across the block. The cameras, and those of the share cards, are set for this. */
+const ACROSS = 90;
+/** Where the gas plant stands, in the block's metres: the flare, then the blower skid in line with its inlet, and the header coming in to that from the side. */
+const FLARE_AT = { x: 32, z: 17 };
+const SKID_AT = { x: FLARE_AT.x + 1.12, z: FLARE_AT.z - FLARE.gas.inlet + 3.4 + SKID.length / 2 + 0.2 };
+const LEAD_AT = { x: SKID_AT.x + SKID.pot.z, z: SKID_AT.z + SKID.length / 2 + 2.6 };
+/** The cut's place in the scene. */
+const CUT = 12;
+const DUSK: Weather = { ...GOLDEN, elevation: 9, azimuth: 128, turbidity: 7, rayleigh: 2.4, sun: 3.4, sunColor: "#ffb27c", sky: 0.7, exposure: 0.7 };
+const DAY: Weather = { ...GOLDEN, elevation: 31, azimuth: 122, turbidity: 3.2, rayleigh: 1.2, sun: 4.6, sunColor: "#ffe6c4", sky: 0.72, exposure: 0.66 };
+
+/* ---------- Machines seen from a few hundred metres ---------- */
+
+interface Rolling {
+  group: THREE.Object3D;
+  trailer: THREE.Object3D;
+}
+/** Fused rigs, one of each kind and color, then copies of them. */
+const rigs = new Map<string, Rolling>();
+function rig(kind: "walking-floor" | "tanker", colour: string): Rolling {
+  const id = kind + colour;
+  let r = rigs.get(id);
+  if (!r) {
+    const made = makeRig(kind, colour, "light");
+    made.set({ tarp: 1 });
+    const moving = movers(made.group, () => made.set({ hitch: 0.3 }), 3);
+    made.set({ hitch: 0 });
+    r = { group: fuse(made.group, moving, 0.07), trailer: made.trailer! };
+    r.trailer.name = "trailer";
+    rigs.set(id, r);
+  }
+  const group = r.group.clone(true);
+  return { group, trailer: group.getObjectByName("trailer")! };
+}
+
+/** From the kingpin to the middle of the trailer's axles, metres. */
+const TOW = 11.4;
+/** A rig on a road: it follows its line at a loaded truck's pace, and the trailer follows its kingpin. */
+class Driver {
+  private spots: THREE.Vector3[] = [];
+  private length = 1;
+  private s = 0;
+  private wait = 0;
+  private tail = Number.NaN;
+  constructor(
+    readonly rig: Rolling,
+    start: number,
+    private readonly pace: number,
+  ) {
+    this.s = start;
+  }
+  /** A closed line of points on the ground. `start` was a share of it. */
+  route(points: [x: number, z: number][]) {
+    const curve = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, "centripetal");
+    this.length = curve.getLength();
+    this.spots = curve.getSpacedPoints(Math.ceil(this.length / 2));
+  }
+  private at(s: number) {
+    const t = (((s % 1) + 1) % 1) * (this.spots.length - 1);
+    const i = Math.min(this.spots.length - 2, Math.floor(t));
+    const [a, b] = [this.spots[i]!, this.spots[i + 1]!];
+    return { x: mix(a.x, b.x, t - i), z: mix(a.z, b.z, t - i), yaw: Math.atan2(b.x - a.x, b.z - a.z) };
+  }
+  drive(dt: number, height: (x: number, z: number) => number, shown: (x: number, z: number) => boolean) {
+    if (!this.spots.length) return;
+    const near = this.at(this.s);
+    // Slower where the road bends.
+    const bend = Math.abs(turn(this.at(this.s + 9 / this.length).yaw, near.yaw));
+    const v = this.pace * (1 - 0.68 * clamp01(bend / 0.7));
+    if (this.wait > 0) this.wait -= dt;
+    else this.s = (this.s + (v * dt) / this.length) % 1;
+    const p = this.at(this.s);
+    const { group, trailer } = this.rig;
+    group.visible = shown(p.x, p.z);
+    if (Number.isNaN(this.tail) || dt === 0 || this.s * this.length < 1) this.tail = this.at(Math.max(0, this.s - TOW / this.length)).yaw;
+    // The trailer's wheels can only roll along it, so it swings by how far the kingpin moves across it.
+    this.tail += ((this.wait > 0 ? 0 : v * dt) / TOW) * Math.sin(turn(p.yaw, this.tail));
+    const nose = height(p.x + Math.sin(p.yaw) * 3, p.z + Math.cos(p.yaw) * 3);
+    const back = height(p.x - Math.sin(p.yaw) * 3, p.z - Math.cos(p.yaw) * 3);
+    group.position.set(p.x, (nose + back) / 2, p.z);
+    group.rotation.set(-Math.atan2(nose - back, 6), p.yaw, 0, "YXZ");
+    trailer.rotation.y = turn(this.tail, p.yaw);
+  }
+}
+const turn = (to: number, from: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+/* ---------- The scene ---------- */
+
 export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "view" | "tick" | "tired">): Mound | undefined {
-  const st = stage(root, { fov: 27, sway: 6, shadows: true, exposure: o.gas ? 1.05 : 1.16, view: o.view, tick: (dt, clock) => tick(dt, clock), tired: o.tired });
+  const st = stage(root, { fov: 27, sway: 6, shadows: true, weather: o.gas ? DUSK : DAY, view: o.view, tick: (dt, clock) => tick(dt, clock), tired: o.tired });
   if (!st) return undefined;
   const { scene, renderer } = st;
-  renderer.localClippingEnabled = true;
-  daylight(scene, o.gas ? { sun: [-60, 60, 30], power: 1.1, sky: "#7f9bd0", earth: "#1a1220", fill: 0.7, reach: 70 } : { sun: [-58, 72, 44], power: 3, sky: "#b6cfe0", earth: "#2a2213", fill: 0.9, reach: 70 });
+  st.light!.shadowAt(CUT - 36, 2, 0, 62);
+  // Scene units are big here, and the bias is in them.
+  st.light!.sun.shadow.normalBias = 0.09;
+  // Nothing here moves a shadow by a pixel in one frame, so the stage draws them every sixth.
+  renderer.shadowMap.autoUpdate = false;
+  prepareWaste(renderer);
 
-  /* The ground, with a square pit in it. */
-  const G = 45;
-  const ring = new THREE.Shape([new THREE.Vector2(-G, -G), new THREE.Vector2(G, -G), new THREE.Vector2(G, G), new THREE.Vector2(-G, G)]);
-  ring.holes.push(new THREE.Path([new THREE.Vector2(-HALF, -HALF), new THREE.Vector2(-HALF, HALF), new THREE.Vector2(HALF, HALF), new THREE.Vector2(HALF, -HALF)]));
-  const noise = `
-varying vec3 vAt;
-float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453);}
-float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}`;
-  /** A surface whose colour is worked out from where it is. */
-  const surface = (colour: string, uniforms: Record<string, THREE.IUniform> = {}, extra: THREE.MeshStandardMaterialParameters = {}, glow = "") => {
-    const m = new THREE.MeshStandardMaterial({ roughness: 0.95, ...extra });
-    m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, uniforms);
-      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt = position;");
-      const names = Object.entries(uniforms).map(([k, u]) => `uniform ${u.value instanceof THREE.Texture ? "sampler2D" : "float"} ${k};`).join("\n");
-      s.fragmentShader = s.fragmentShader
-        .replace("#include <common>", `#include <common>\n${noise}\n${names}`)
-        .replace("#include <color_fragment>", `#include <color_fragment>\n${colour}`)
-        .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${glow}`);
-    };
-    // three.js shares a compiled program between materials whose hook reads the same, and all of these do.
-    m.customProgramCacheKey = () => colour + glow;
+  /** Everything below is in metres, with the axes of models/landfill-ground.ts. */
+  const ground = new THREE.Group();
+  scene.add(ground);
+  let shape: Shape;
+  let block: Block;
+  let level = 0;
+  let working = false;
+  let deep = 0;
+  const height = (x: number, z: number) => shape.surface(x, z, level, working);
+  const spots = { deck: new THREE.Vector3(), design: new THREE.Vector3(), first: new THREE.Vector3(), flare: new THREE.Vector3() };
+  const put = (v: THREE.Vector3, x: number, y: number, z: number) => v.set(x, y, z).applyMatrix4(ground.matrix);
+  const clear = (list: THREE.Object3D[]) => {
+    for (const x of list.splice(0)) {
+      x.removeFromParent();
+      x.traverse((m) => m instanceof THREE.Mesh && m.userData.own && m.geometry.dispose());
+    }
+  };
+  const built: THREE.Object3D[] = [];
+  const add = <T extends THREE.Object3D>(x: T) => {
+    built.push(x);
+    ground.add(x);
+    return x;
+  };
+  const own = <T extends THREE.Mesh | THREE.LineSegments>(m: T) => {
+    m.userData.own = true;
     return m;
   };
-  const dim = o.gas ? 0.42 : 1;
-  const turf = new THREE.Mesh(
-    new THREE.ShapeGeometry(ring).rotateX(-Math.PI / 2),
-    surface(`float n = noise(vAt.xz*.35)*.6 + noise(vAt.xz*1.7)*.4;
-vec2 q = abs(fract(vAt.xz/8. - .5) - .5)*8./max(fwidth(vAt.xz), vec2(1e-4));
-diffuseColor.rgb = mix(vec3(.075,.105,.05), vec3(.135,.17,.08), n) * ${dim.toFixed(2)};
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.62,.72,.4)*${dim.toFixed(2)}, (1.-smoothstep(0.,1.2,min(q.x,q.y)))*.09);`),
-  );
-  turf.receiveShadow = true;
-  const depth = 11;
-  const sides = new THREE.Mesh(
-    new THREE.BoxGeometry(G * 2, depth, G * 2).translate(0, -depth / 2, 0),
-    surface(`float w = vAt.y + sin(vAt.x*.08 + vAt.z*.1)*.5 + noise(vAt.xz*.3)*.4;
-float b = fract(w/2.7);
-diffuseColor.rgb = mix(vec3(.15,.11,.065), vec3(.30,.225,.13), smoothstep(.1,.5,b)*(1.-smoothstep(.7,1.,b))) * ${dim.toFixed(2)};
-if (vAt.y > -.01) discard;`),
-  );
-  scene.add(turf, sides);
 
-  /* The pit: its liner shows wherever nothing is lying on it. */
-  const pit = new THREE.BufferGeometry();
-  {
-    const f = HALF * FLOOR;
-    const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const;
-    const pos: number[] = [];
-    c.forEach(([x1, z1], i) => {
-      const [x2, z2] = c[(i + 1) % 4]!;
-      const [a, b, d, e] = [[x1 * HALF, 0, z1 * HALF], [x2 * HALF, 0, z2 * HALF], [x2 * f, -DOWN, z2 * f], [x1 * f, -DOWN, z1 * f]];
-      pos.push(...a!, ...b!, ...d!, ...a!, ...d!, ...e!);
-    });
-    pos.push(-f, -DOWN, -f, f, -DOWN, -f, f, -DOWN, f, -f, -DOWN, -f, f, -DOWN, f, -f, -DOWN, f);
-    pit.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    pit.computeVertexNormals();
-  }
-  const liner = new THREE.Mesh(pit, new THREE.MeshStandardMaterial({ color: o.gas ? "#15181f" : "#262b2a", roughness: 0.55, side: THREE.DoubleSide }));
-  liner.receiveShadow = true;
-  scene.add(liner);
-
-  /* The waste. Everything is modelled at its permitted height and clipped at today's. */
-  const lid = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
-  const clip = { clippingPlanes: [lid], clipShadows: true, side: THREE.DoubleSide };
-  const strata = new THREE.DataTexture(new Uint8Array(TEXELS * 4), 1, TEXELS);
-  strata.magFilter = strata.minFilter = THREE.LinearFilter;
-  strata.colorSpace = THREE.SRGBColorSpace;
-  const look = { uStrata: { value: strata }, uTime: { value: 0 } };
-  const face = surface(
-    `float v = (vAt.y + ${DOWN.toFixed(2)}) / ${(UP + DOWN).toFixed(2)};
-float across = abs(vAt.x) + abs(vAt.z);
-float wob = (noise(vec2(across*.5, vAt.y*2.))-.5)*.010 + (noise(vec2(across*2.6, vAt.y*7.))-.5)*.005;
-vec4 lay = texture2D(uStrata, vec2(.5, v + wob));
-float grit = noise(vec2(across*5., vAt.y*13.))*.5 + noise(vec2(across*13., vAt.y*31.))*.5;
-diffuseColor.rgb = lay.rgb * (.74 + grit*.5) * mix(.5, 1., lay.a);`,
-    look,
-    clip,
-    o.gas ? `totalEmissiveRadiance += lay.rgb * lay.a * (.62 + .1*sin(uTime*1.3 + vAt.y*1.7 + across*.12)) * (.65 + grit*.55);` : `totalEmissiveRadiance += lay.rgb * .08;`,
-  );
-  /** One wall of the cut, from the middle out to the slope. */
-  const wall = (x: 0 | 1) => {
-    const rows = 40;
-    const pos: number[] = [];
-    const at = (y: number, u: number) => (x ? [halfAt(y) * u, y, 0] : [0, y, halfAt(y) * u]);
-    for (let j = 0; j < rows; j++) {
-      const [y1, y2] = [j, j + 1].map((n) => mix(-DOWN, UP, n / rows)) as [number, number];
-      const [a, b, c, d] = [at(y1, 0), at(y1, 1), at(y2, 1), at(y2, 0)];
-      if (x) pos.push(...a, ...b, ...c, ...a, ...c, ...d);
-      else pos.push(...b, ...a, ...d, ...b, ...d, ...c);
-    }
-    const g = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.computeVertexNormals();
-    return new THREE.Mesh(g, face);
-  };
-  const cuts = [wall(0), wall(1)];
-  for (const c of cuts) c.receiveShadow = true;
-  scene.add(...cuts);
-
-  /** The outside, less the corner that is cut away. */
-  const hill = new THREE.BufferGeometry();
-  {
-    const pos: number[] = [];
-    const [a, b] = [HALF, HALF * CROWN];
-    const quad = (p: number[][]) => pos.push(...p[0]!, ...p[1]!, ...p[2]!, ...p[0]!, ...p[2]!, ...p[3]!);
-    quad([[-a, 0, -a], [-b, UP, -b], [b, UP, -b], [a, 0, -a]]);
-    quad([[-a, 0, a], [-b, UP, b], [-b, UP, -b], [-a, 0, -a]]);
-    quad([[a, 0, -a], [b, UP, -b], [b, UP, 0], [a, 0, 0]]);
-    quad([[0, 0, a], [0, UP, b], [-b, UP, b], [-a, 0, a]]);
-    hill.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    hill.computeVertexNormals();
-  }
-  const grass = new THREE.Mesh(
-    hill,
-    surface(
-      `float n = noise(vAt.xz*.6 + vAt.y)*.6 + noise(vAt.xz*2.4)*.4;
-diffuseColor.rgb = mix(vec3(.15,.21,.075), vec3(.30,.36,.14), n) * ${o.gas ? "0.5" : "1.0"};
-float bench = abs(fract(vAt.y/3.4) - .5);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.40,.34,.2)*${o.gas ? "0.4" : "1.0"}, smoothstep(.44,.48,bench)*.6);`,
-      {},
-      clip,
-    ),
-  );
-  grass.castShadow = grass.receiveShadow = true;
-  scene.add(grass);
-  const cap = new THREE.Mesh(
-    new THREE.ShapeGeometry(new THREE.Shape([[-1, -1], [1, -1], [1, 0], [0, 0], [0, 1], [-1, 1]].map(([x, z]) => new THREE.Vector2(x, -z!)))).rotateX(-Math.PI / 2),
-    surface(
-      `float n = noise(vAt.xz*9.)*.5 + noise(vAt.xz*31.)*.5;
-diffuseColor.rgb = mix(vec3(.27,.20,.115), vec3(.47,.36,.22), n) * ${o.gas ? "0.5" : "1.0"};`,
-      {},
-      { side: THREE.DoubleSide },
-    ),
-  );
-  cap.receiveShadow = true;
-  scene.add(cap);
-
-  /* The permitted shape, in outline. */
-  const lines: number[] = [];
-  const loopAt = (y: number) => {
-    const w = halfAt(y);
-    const c = [[-w, -w], [w, -w], [w, w], [-w, w]] as const;
-    c.forEach(([x, z], i) => {
-      const [x2, z2] = c[(i + 1) % 4]!;
-      lines.push(x, y, z, x2, y, z2);
-    });
-  };
-  for (const s of [0.25, 0.5, 0.75, 1]) loopAt(UP * s);
-  for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) lines.push(x * HALF, 0, z * HALF, x * HALF * CROWN, UP, z * HALF * CROWN);
-  const ghost = new THREE.LineSegments(
-    new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(lines, 3)),
-    new THREE.LineBasicMaterial({ color: o.gas ? "#b8a7ff" : "#d4f53c", transparent: true, opacity: o.gas ? 0.16 : 0.42, depthWrite: false }),
-  );
-  scene.add(ghost);
-
-  /* Trucks and a compactor on the top, once there is room for them. */
+  /* The working face: the waste itself, and a compactor and rigs at true size. */
   const crew = new THREE.Group();
-  const roll = rng(11);
-  const rigs = Array.from({ length: 5 }, (_, i) => {
-    const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.75, 0.7), new THREE.MeshStandardMaterial({ color: i ? ["#e9ede4", "#cfe0ee", "#ffb454", "#e9ede4"][i - 1]! : "#ffc23c", roughness: 0.5 }));
-    body.position.set(-0.25, 0.62, 0);
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.62, 0.64), new THREE.MeshStandardMaterial({ color: i ? "#35c6a8" : "#2b2f2a", roughness: 0.5 }));
-    cab.position.set(0.82, 0.5, 0);
-    g.add(body, cab);
-    body.castShadow = cab.castShadow = true;
-    crew.add(g);
-    return { g, at: roll(), lane: i ? -0.28 - i * 0.14 : -0.16, pace: i ? 0.05 + roll() * 0.03 : 0.09 };
-  });
-  if (!o.gas) scene.add(crew);
+  const fresh = wasteMaterial();
+  let face: { group: THREE.Group; litter: Litter; follow(level: number): void } | undefined;
+  const machine = o.gas
+    ? undefined
+    : (() => {
+        const c = makeCompactor();
+        const moving = movers(c.group, () => c.set({ steer: 0.2, rock: 0.05, blade: 0.2, wheels: [1, 1, 1, 1] }), 0.7);
+        c.set({ steer: 0, rock: 0, blade: 0, wheels: [0, 0, 0, 0] });
+        fuse(c.group, moving, 0.09);
+        return c;
+      })();
+  if (machine) crew.add(machine.group);
+  const tipping = o.gas ? undefined : rig("walking-floor", "#7a2f2a");
+  if (tipping) crew.add(tipping.group);
+  const hauler = o.gas ? undefined : new Driver(rig("walking-floor", "#1f5a4c"), 0.62, 6.4);
+  const second = o.gas ? undefined : new Driver(rig("walking-floor", "#274a72"), 0.12, 6.4);
+  const tanker = new Driver(rig("tanker", "#d8d4c8"), 0.3, 7.5);
 
-  /* Gas wells, a header pipe, and what comes up them. */
-  const pipes = new THREE.Group();
-  const MOTES = 700;
-  const rise = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(MOTES * 3), 3));
-  const puffs = new THREE.Points(rise, new THREE.PointsMaterial({ color: "#ffd08a", size: 0.62, map: spark(), transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }));
-  puffs.frustumCulled = false;
-  const spots: [number, number][] = [];
-  for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) if (!(i >= 0 && j >= 0)) spots.push([i * 8.4 + (j % 2) * 1.6, j * 8.4]);
-  // The two rows along the cut show their pipes all the way down.
-  for (let i = 1; i <= 3; i++) spots.push([i * 8.2 - 1.6, 0.14], [0.14, i * 8.2 - 1.6]);
-  const steel = new THREE.MeshStandardMaterial({ color: "#dfe7ff", roughness: 0.35, metalness: 0.4, emissive: "#8f9cff", emissiveIntensity: 0.25 });
-  const tubes = spots.map(([x, z]) => {
-    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 1, 8).translate(0, -0.5, 0), steel);
-    t.position.set(x, 0, z);
-    pipes.add(t);
-    return t;
-  });
-  const motes = Array.from({ length: MOTES }, () => ({ w: Math.floor(roll() * spots.length), p: roll(), x: (roll() - 0.5) * 6, v: 0.16 + roll() * 0.2 }));
-  if (o.gas) scene.add(pipes, puffs);
-  let drawn = 1;
+  const layFace = () => {
+    const n = new Noise3(23);
+    const { x: fx, z: fz } = shape.face;
+    const reach = FACE.high * FACE.run;
+    const [x0, x1, z0, z1] = [Math.max(fx - FACE.x - 5, OUTSIDE - shape.across + 0.1), fx + FACE.x + reach + 11, Math.max(0.04, fz - FACE.z - reach - 4), fz + FACE.z + reach + 4];
+    const step = 0.46;
+    const [nx, nz] = [Math.round((x1 - x0) / step), Math.round((z1 - z0) / step)];
+    const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0, nx, nz).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0, (z0 + z1) / 2);
+    const p = g.getAttribute("position");
+    const density = new Float32Array(p.count);
+    const foot = fx + FACE.x + reach;
+    // Loads as the trucks leave them at the foot of the slope, for the compactor to push up.
+    const loads: [number, number, number][] = [[foot + 1.5, fz + 8, 1.7], [foot - 2.5, fz + 1.5, 1.4], [foot + 0.5, fz - 5, 1.5], [foot - 4, fz - 10, 1.0]];
+    const rise = (x: number, z: number) => {
+      const loose = loads.reduce((s, [a, b, h]) => s + h * Math.exp(-(((x - a) / 2.6) ** 2 + ((z - b) / 2.9) ** 2)), 0);
+      const packed = 1 - smoothstep(0.05, 0.7, loose);
+      const rough = 0.1 * n.noise(x * 0.5, 0, z * 0.5) + (0.07 + 0.22 * (1 - packed)) * n.noise(x * 1.3, 3, z * 1.3) + (0.05 + 0.12 * (1 - packed)) * n.noise(x * 3.1, 5, z * 3.1);
+      // The waste ends in a ragged line, where the cover soil begins.
+      const edge = Math.min((x - x0) / 5, (x1 - x) / 7, (z1 - z) / 7, z0 > 0.1 ? (z - z0) / 7 : 9) + 0.75 * n.noise(x * 0.2, 9, z * 0.2) + 0.3 * n.noise(x * 0.7, 11, z * 0.7);
+      const kept = smoothstep(0, 0.35, edge);
+      return { y: (0.14 + loose + rough * smoothstep(0, 1.2, z)) * kept - 0.4 * (1 - kept), packed, kept };
+    };
+    const lid = (x: number, z: number) => shape.deck(x, z) + shape.bump(x, z);
+    for (let i = 0; i < p.count; i++) {
+      const [x, z] = [p.getX(i), p.getZ(i)];
+      const r = rise(x, z);
+      p.setY(i, lid(x, z) + r.y);
+      const slope = smoothstep(foot + 2, fx + FACE.x, x);
+      density[i] = mix(400, 470 + 360 * slope, r.packed) + 90 * n.noise(x * 0.3, 2, z * 0.3);
+    }
+    g.setAttribute("density", new THREE.BufferAttribute(density, 1));
+    g.computeVertexNormals();
+    const mesh = own(new THREE.Mesh(g, fresh));
+    mesh.receiveShadow = true;
+    const litter = makeLitter(240, 12, { grain: 0.06, kinds: { scrap: 6, bottle: 0, can: 0, bag: 26, box: 14, card: 16, torn: 16, film: 8, pallet: 2.5, cushion: 3, timber: 6, tyre: 2 } });
+    // Their shadows are smaller than the shadow map's texels.
+    litter.group.traverse((x) => (x.castShadow = false));
+    const r = rng(31);
+    const lying: { i: number; x: number; y: number; z: number; yaw: number; crush: number; d: number }[] = [];
+    for (let i = 0; i < litter.count; i++) {
+      const load = loads[i % loads.length]!;
+      const heaped = r() < 0.72;
+      const [x, z] = heaped ? [load[0] + (r() + r() - 1) * 5, load[1] + (r() + r() - 1) * 5.4] : [mix(x0 + 5, foot + 3, r()), mix(z0 + 6, z1 - 6, r())];
+      const at = rise(x, z);
+      if (z < 0.7 || at.kept < 0.9) continue;
+      lying.push({ i, x, y: lid(x, z) + at.y, z, yaw: r() * 6.3, crush: at.packed * 0.9, d: shape.inward(x, z) });
+    }
+    // The deck steepens as it rises, and all that lies on it goes with it.
+    const [lies, into] = [Float32Array.from({ length: p.count }, (_, i) => p.getY(i)), Float32Array.from({ length: p.count }, (_, i) => shape.inward(p.getX(i), p.getZ(i)))];
+    let last = Number.NaN;
+    const follow = (level: number) => {
+      if (Math.abs(level - last) < 0.005) return;
+      last = level;
+      for (let i = 0; i < p.count; i++) p.setY(i, lies[i]! + level * (1 + shape.lean * into[i]!));
+      p.needsUpdate = true;
+      for (const l of lying) litter.lay(l.i, { ...l, y: l.y + level * (1 + shape.lean * l.d), sink: 0.2 });
+      litter.flush();
+    };
+    mesh.frustumCulled = false;
+    const group = new THREE.Group();
+    group.add(mesh, litter.group);
+    face = { group, litter, follow };
+    add(group);
+  };
+
+  /* Trees where the ground is not the landfill's to use. */
+  let forest: Forest | undefined;
+  const plant = () => {
+    const r = rng(77);
+    const n = new Noise3(5);
+    const list: Placement[] = [];
+    const mixed: Species[] = ["loblolly", "loblolly", "loblolly", "sweetgum", "sweetgum", "poplar", "whiteoak", "redcedar"];
+    // As close as a second-growth wood stands, thinned toward the front so that it hides nothing.
+    const gap = Math.max(6.5, shape.across / 42);
+    for (let z = 8; z < shape.deep - 3; z += gap)
+      for (let x = 27; x < OUTSIDE - 2; x += gap) {
+        const [a, b] = [x + (r() - 0.5) * gap, z + (r() - 0.5) * gap];
+        const back = smoothstep(0.28 * shape.deep + 20, 0.72 * shape.deep, b);
+        const wood = back + 0.55 * n.noise(a / 30, 0, b / 30) - 0.32 + 0.3 * smoothstep(40, 58, a) * back;
+        // The yard where the plant stands and trucks turn.
+        const yard = a < 58 && b < 104;
+        if (r() > wood * 1.6 || yard) continue;
+        const species = mixed[Math.floor(r() * mixed.length)]!;
+        const full = { loblolly: 23, sweetgum: 21, poplar: 27, whiteoak: 20, redcedar: 10, liveoak: 14 }[species];
+        list.push({ species, x: a, z: b, y: shape.final(a, b) - 0.1, height: full * (0.62 + 0.4 * r()) * (0.72 + 0.28 * back) });
+      }
+    forest?.dispose();
+    forest = makeForest(list.slice(0, 150), { seed: 3, variants: 1, lod: "far" });
+    add(forest.group);
+  };
+
+  /* The gas field. */
+  const heads: { mesh: THREE.InstancedMesh; local: THREE.Matrix4 }[] = [];
+  let wells: { x: number; z: number; on: boolean }[] = [];
+  let flares: Flare[] = [];
+  let burners: { hold(gas: number, kelvin: number): { kelvin: number; opening: number; flame: number }; free(): void } | undefined;
+  let engine: Physics | undefined;
+  let last: [made: number, share: number, most: number] = [0, 0, 1];
+  // Three keeps the uniforms a material first compiled with, so one that outlives a site has its own copy of the level.
+  const pulse = { uFlow: { value: 0 }, uPull: { value: 0 }, uDot: { value: 0.4 }, uLevel: { value: 0 }, uLean: { value: 0 }, uWork: { value: 0 } };
+  const black = new THREE.MeshStandardMaterial({ color: "#17181a", roughness: 0.45 });
+  /** Gas in the pipes, brighter where there is more of it, and moving at the speed it has in the main. */
+  const stream = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: pulse });
+  const [LAMBDA, MAIN] = [22, 0.23];
+  /** A well filed for every so many square metres stands in a triangular grid, with one row along the cut. */
+  const drill = (count: number) => {
+    const s = clamp(Math.sqrt(shape.area / count / 0.866), 26, 130);
+    wells = [];
+    const runs: PipeRun[] = [];
+    const [PADX, PADZ] = [LEAD_AT.x - 5, LEAD_AT.z];
+    const lay = (x: number) => Math.abs(x - PADZ) + PADX;
+    const cutX: number[] = [];
+    for (let j = 0; j * s * 0.866 < shape.deep - 4; j++) {
+      const z = j * s * 0.866;
+      const row: number[] = [];
+      for (let x = -17 - (j % 2 ? s / 2 : 0); x > OUTSIDE - shape.across + 3; x -= s) if (shape.final(x, z) - shape.base(x, z) > 7 && shape.inward(x, z) > 8) row.push(x);
+      if (!row.length) continue;
+      row.forEach((x) => wells.push({ x, z: z + (j ? 0 : 0.75), on: false }));
+      if (!j) cutX.push(...row);
+      const at = z + 1.9;
+      runs.push({ path: [[row.at(-1)!, at], [1.6, at]], radius: 0.109, left: lay(at), flow: [1 / count, row.length / count] });
+    }
+    // The wells on the rest of the footprint feed the same main, half from each way round.
+    const rest = Math.max(0, 1 - wells.length / count) / 2;
+    runs.push({ path: [[1.6, shape.deep - 0.5], [1.6, PADZ]], radius: MAIN, left: PADX, flow: [rest, rest + (wells.length / count) * 0.7] });
+    runs.push({ path: [[1.6, 1.9], [1.6, PADZ]], radius: MAIN, left: PADX, flow: [1 / count, (wells.length / count) * 0.3 + rest] });
+    runs.push({ path: [[1.6, PADZ], [PADX, PADZ]], radius: MAIN, left: 0, flow: [1, 1], under: (x) => 1.4 * smoothstep(9.8, 11, x) * (1 - smoothstep(20.5, 22, x)) });
+    block.wells(cutX, s);
+    const line = own(new THREE.Mesh(pipes(shape, runs, 1), onSurface(black.clone(), block.uniforms, { key: "pipe" })));
+    line.castShadow = line.receiveShadow = true;
+    line.frustumCulled = false;
+    const halo = own(new THREE.Mesh(pipes(shape, runs, 1, 8), stream));
+    halo.frustumCulled = false;
+    halo.renderOrder = 3;
+    add(line);
+    add(halo);
+    stream.vertexShader = `
+attribute vec4 aLevel; attribute float aIn; attribute float aAlong; attribute float aFlow;
+uniform float uLevel; uniform float uWork; uniform float uLean; uniform float uDot;
+varying float vAlong; varying float vFlow; varying float vRim;
+void main() {
+  float lid = aIn > 0.0 ? uLevel * (1.0 + uLean * aIn) + aLevel.y : 1e4;
+  float up = max(aLevel.w, min(aLevel.x, lid));
+  vAlong = aAlong; vFlow = aFlow;
+  // As wide as it takes to be seen from wherever the camera is, and wider where it carries more.
+  float far_ = -(modelViewMatrix * vec4(position.x, position.y + up, position.z, 1.0)).z;
+  vec3 p = position + normal * max(0.03, uDot * far_ * (0.55 + 0.75 * sqrt(aFlow)));
+  vec4 v = modelViewMatrix * vec4(p.x, p.y + up, p.z, 1.0);
+  vRim = abs(normalize(normalMatrix * normal).z);
+  gl_Position = projectionMatrix * v;
+  gl_Position.z -= 0.0006 * gl_Position.w;
+}`;
+    stream.fragmentShader = `
+uniform float uFlow; uniform float uPull; varying float vAlong; varying float vFlow; varying float vRim;
+void main() {
+  float f = fract(vAlong / ${LAMBDA.toFixed(1)} + uFlow);
+  float parcel = 0.5 - 0.5 * cos(6.2832 * f);
+  parcel *= parcel;
+  float bright = (0.30 + 0.75 * parcel) * (0.22 + 1.1 * sqrt(vFlow)) * uPull * vRim * vRim;
+  gl_FragColor = vec4(mix(vec3(1.0, 0.36, 0.10), vec3(1.0, 0.70, 0.34), parcel) * bright, 1.0);
+  #include <colorspace_fragment>
+}`;
+
+    // Heads on the wells, every part drawn once for all of them.
+    heads.length = 0;
+    const head = makeWellhead({ light: true });
+    head.set({ valve: 0.6 });
+    head.group.updateMatrixWorld(true);
+    const all = new THREE.Group();
+    head.group.traverse((x) => {
+      if (!(x instanceof THREE.Mesh) || x instanceof THREE.InstancedMesh) return;
+      const im = new THREE.InstancedMesh(x.geometry, x.material as THREE.Material, wells.length);
+      im.castShadow = im.receiveShadow = true;
+      im.frustumCulled = false;
+      heads.push({ mesh: im, local: x.matrixWorld.clone() });
+      all.add(im);
+    });
+    add(all);
+    add(bores(cutX));
+  };
+  /** The bores the cut runs through, at their real width: casing in gravel, with a bentonite plug under the cover. */
+  const bores = (xs: number[]) => {
+    const [pos, nrm, lev, ins, foot]: number[][] = [[], [], [], [], []];
+    const half = 0.4572;
+    for (const x of xs) {
+      const bottom = shape.base(x, 0) + 3.2;
+      const l = [shape.final(x, 0), shape.deck(x, 0), shape.bump(x, 0), shape.base(x, 0)];
+      for (const [u, h] of [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]] as const) {
+        pos!.push(x + u * half, h, -0.07);
+        nrm!.push(u, 0, -1);
+        lev!.push(...l);
+        ins!.push(shape.inward(x, 0));
+        foot!.push(bottom);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos!, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm!, 3));
+    g.setAttribute("aLevel", new THREE.Float32BufferAttribute(lev!, 4));
+    g.setAttribute("aIn", new THREE.Float32BufferAttribute(ins!, 1));
+    g.setAttribute("aFoot", new THREE.Float32BufferAttribute(foot!, 1));
+    const m = onSurface(new THREE.MeshStandardMaterial({ roughness: 0.95, side: THREE.BackSide }), block.uniforms, {
+      key: "bore",
+      uniforms: { uFlow: pulse.uFlow, uPull: pulse.uPull },
+      varying: "attribute float aFoot;\nvarying vec3 vBore;",
+      // The hook has just put the surface's height on top: these points go to the surface or to the foot of the bore.
+      vertex: "float headAt = shownAt();\ntransformed.y = position.y > 0.5 ? max(headAt, aFoot) : aFoot;\nvBore = vec3(normal.x, transformed.y, max(headAt, aFoot) - transformed.y);\nvNormal = normalize(normalMatrix * vec3(0.0, 0.0, -1.0));",
+      fragment: (s) =>
+        s
+          .replace("#include <common>", "#include <common>\nuniform float uFlow; uniform float uPull; varying vec3 vBore;\nfloat bHash(vec2 p) { p = fract(p * vec2(0.1031, 0.1137)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }")
+          .replace(
+            "#include <color_fragment>",
+            `#include <color_fragment>
+vec2 stoneAt = vec2(vBore.x * 9.0, vBore.y * 18.0);
+vec3 fill_ = mix(vec3(0.24, 0.23, 0.21), vec3(0.62, 0.59, 0.53), bHash(floor(stoneAt)));
+fill_ = mix(fill_, vec3(0.30, 0.27, 0.22), step(vBore.z, 3.3));
+fill_ = mix(fill_, vec3(0.22, 0.155, 0.09), step(vBore.z, 0.9));
+float wide = max(0.24, fwidth(vBore.x) * 0.9);
+float pipe_ = smoothstep(wide + fwidth(vBore.x), wide, abs(vBore.x));
+diffuseColor.rgb = mix(fill_, vec3(0.02), pipe_);`,
+          )
+          .replace(
+            "#include <emissivemap_fragment>",
+            `#include <emissivemap_fragment>
+// More of it the higher up the well, since every metre of screen lets more in.
+float gather = clamp(1.0 - vBore.z / 40.0, 0.3, 1.0);
+float up_ = fract(-vBore.y / 9.0 + uFlow);
+totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * pow(0.5 - 0.5 * cos(6.2832 * up_), 2.0)) * (pipe_ + 0.18);`,
+          ),
+    });
+    const mesh = own(new THREE.Mesh(g, m));
+    mesh.frustumCulled = false;
+    return mesh;
+  };
+  const plantPad = () => {
+    flares = [];
+    const y = shape.final(FLARE_AT.x, FLARE_AT.z);
+    const skid = makeBlowerSkid({ light: true });
+    skid.group.position.set(SKID_AT.x, 0, SKID_AT.z);
+    skid.group.rotation.y = Math.PI / 2;
+    skid.group.updateMatrixWorld(true);
+    const [suction, pressure] = [skid.ports.inlet.at, skid.ports.outlet.at].map((v) => v.clone().applyMatrix4(skid.group.matrix));
+    // The header rises to the skid's knock-out pot, and the blower pushes the gas on to the flare.
+    const plumbing = new THREE.Group();
+    const at = (x: number, h: number, z: number) => new THREE.Vector3(x, h, z);
+    pipe(plumbing, plantMats.hdpe(), [at(LEAD_AT.x - 5.2, MAIN * 1.3, LEAD_AT.z), at(LEAD_AT.x, MAIN * 1.3, LEAD_AT.z), at(LEAD_AT.x, suction!.y, LEAD_AT.z), at(LEAD_AT.x, suction!.y, suction!.z)], SKID.main, { weld: false });
+    pipe(plumbing, plantMats.gasPipe(), [pressure!, at(FLARE_AT.x, pressure!.y, FLARE_AT.z - FLARE.gas.inlet)], FLARE.gas.radius);
+    plumbing.add(skid.group);
+    fuse(plumbing, new Set(), 0.05);
+    plumbing.position.y = y;
+    add(plumbing);
+    const flare = makeFlare({ light: true });
+    flare.group.position.set(FLARE_AT.x, y, FLARE_AT.z);
+    flare.group.rotation.y = Math.PI / 2;
+    // No flame until the combustion model says what it is.
+    flare.set({ dampers: 0, valve: 0, burn: { height: 0, kelvin: 300, flow: 0 } });
+    flares.push(flare);
+    add(flare.group);
+  };
 
   const c = new THREE.Color();
+  /** Lines the trucks drive, for the deck as it stands. */
+  let routed = Number.NaN;
+  const route = () => {
+    if (!hauler || Math.abs(level - routed) < 0.4) return;
+    routed = level;
+    const [gx, gz] = shape.gateAt(level);
+    // Off the perimeter road, up the haul road as far as the deck, and only the part near the block: the rest is a drive nobody sees.
+    const up = shape.climb.slice(0, Math.max(1, shape.climb.findIndex(([x, , z]) => x === gx && z === gz)));
+    const [ux, , uz] = up[0]!;
+    const seen = (x: number, z: number) => x > OUTSIDE - shape.across - 30 && z < shape.deep + 24;
+    const ramp = up.filter((_, i) => i % 3 === 0).map(([x, , z]): [number, number] => [x, z]);
+    if (seen(ux, uz)) {
+      const road = shape.around(16);
+      ramp.unshift(...road.slice(0, road.findLastIndex(([x, z]) => (uz > shape.half - shape.corner - 20 ? x < ux - 30 : z > uz + 30)) + 1));
+    }
+    const first = ramp.findIndex((a) => seen(...a));
+    ramp.splice(0, first < 0 ? ramp.length : Math.max(0, first - 1));
+    const foot = shape.face.x + FACE.x + FACE.high * FACE.run;
+    const [ex, ez] = [foot + 26, shape.face.z + 6];
+    /** The same way, so many metres to the right of its middle. */
+    const lane = (list: [number, number][], by: number) =>
+      list.map(([x, z], i): [number, number] => {
+        const [a, b] = [list[Math.max(0, i - 1)]!, list[Math.min(list.length - 1, i + 1)]!];
+        const m = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        return [x - ((b[1] - a[1]) / m) * by, z + ((b[0] - a[0]) / m) * by];
+      });
+    const way: [number, number][] = [...ramp, [gx, gz], [mix(gx, ex, 0.33), mix(gz, ez, 0.33)], [mix(gx, ex, 0.66), mix(gz, ez, 0.66)]];
+    const line: [number, number][] = [...lane(way, 3), [ex + 12, ez + 14], [ex + 15, ez], [ex + 4, ez - 13], [ex - 9, ez - 9], [ex - 14, ez + 4], [ex - 7, ez + 15], ...lane([...way].reverse(), 3)];
+    hauler.route(line);
+    second!.route(line);
+  };
+  const yard = () => {
+    const seen = (list: [number, number][]) => list.filter(([x, z]) => z < shape.deep + 24 && x > OUTSIDE - shape.across - 24 && (x < 0 || z > 112));
+    const turn: [number, number][] = [[14, 104], [15, 90], [20, 76], [30, 64], [42, 60], [49, 66], [49, 75], [42, 80], [31, 79], [23, 86], [18, 98]];
+    tanker.route([...seen(shape.around(14)), ...turn, ...seen(shape.around(18)).reverse()]);
+  };
+  const inside = (x: number, z: number) => z < shape.deep - 9 && x > OUTSIDE - shape.across + 9;
+
   const api: Mound = {
     st,
-    top: -DOWN,
+    spots,
+    get deep() {
+      return deep;
+    },
+    site(area, volume, count) {
+      clear(built);
+      face?.litter.dispose();
+      face = undefined;
+      block?.dispose();
+      burners?.free();
+      burners = undefined;
+      shape = shapeOf({ area, volume });
+      block = makeBlock(shape, { gas: o.gas });
+      const s = ACROSS / shape.across;
+      ground.scale.setScalar(s);
+      // The cut faces +x in the scene, and the side of the landfill +z. It stands where the share cards' cameras look.
+      ground.rotation.y = -Math.PI / 2;
+      ground.position.set(CUT, 0, ACROSS / 2 - OUTSIDE * s);
+      ground.updateMatrix();
+      add(block.group);
+      // The permitted shape, in outline.
+      add(own(outline(shape, block.uniforms, { color: o.gas ? "#b8a7ff" : "#d4f53c", opacity: o.gas ? 0.24 : 0.5 })));
+      plant();
+      yard();
+      add(tanker.rig.group);
+      routed = Number.NaN;
+      if (o.gas) {
+        pulse.uDot.value = 0.0008 / s;
+        drill(Math.max(6, count ?? Math.round(area / 5000)));
+        plantPad();
+      } else {
+        layFace();
+        add(crew);
+        add(hauler!.rig.group);
+        add(second!.rig.group);
+      }
+    },
     show(f, plan, t, paint) {
       const v = layers(f, plan, t);
-      const pic = strata.image.data as Uint8Array;
+      const total = v.reduce((a, b) => a + b, 0);
+      const share = total / f.permit_m3;
+      const ended = f.tons.findLastIndex((x) => x > 0) + 1;
+      // Open until the last load, or for as long as the run lasts where there is room left at the end of it.
+      const open = !o.gas && share < 0.997 && (t < ended || (f.closes === null && f.tons.length > f.known));
+      const face_ = shape.face;
+      const foot = face_.x + FACE.x + FACE.high * FACE.run;
+      // Machines need the deck under the whole of the face, and room to turn before its edge.
+      const under = [face_.x, foot, foot + 26].map((x) => ({ x, d: shape.inward(x, face_.z) }));
+      const deck = (x: number, d: number) => level * (1 + shape.lean * d) + shape.deck(x, face_.z);
+      level = shape.levelAt(share, true);
+      working = open && under.every(({ x, d }) => Math.abs(shape.surface(x, face_.z, level, true) - deck(x, d) - shape.bump(x, face_.z)) < 0.1);
+      if (!working) level = shape.levelAt(share);
+      // Where there is no room for a face as high as that, and once it is full, they spread cover on level ground.
+      const level_ = under.every(({ x, d }) => d > shape.run + 2 || Math.abs(height(x, face_.z) - deck(x, d)) < 0.1);
+      crew.visible = working || (!o.gas && t <= ended + 0.5 && level_ && share > 0.02);
+      if (face) {
+        face.group.visible = working;
+        if (working) face.follow(level);
+      }
+      block.set(level, working);
+      [pulse.uLevel.value, pulse.uLean.value] = [level, shape.lean];
+      block.uniforms.uRest.value = working ? 0 : smoothstep(0, 3, t - ended);
+
+      const pic = block.strata.image.data as Uint8Array;
+      const span = shape.high - shape.low;
       let sum = 0;
       let texel = 0;
-      const total = v.reduce((a, b) => a + b, 0);
       for (let n = 0; n < v.length && texel < TEXELS; n++) {
         if (!v[n]) continue;
         sum += v[n]!;
-        const to = Math.round(((heightOf(sum / f.permit_m3) + DOWN) / (UP + DOWN)) * TEXELS);
-        paint(n, c);
+        const to = Math.min(TEXELS, Math.round(((shape.levelAt(sum / f.permit_m3) - shape.low) / span) * TEXELS));
+        const hot = paint(n, c) ?? 0;
         const [r, g, b] = [c.r, c.g, c.b].map((x) => Math.round(clamp(x, 0, 1) * 255)) as [number, number, number];
+        const age = Math.min(255, Math.max(0, t - n) * 2.55);
+        const seam = Math.max(1, Math.round((0.2 / span) * TEXELS));
         const from = texel;
         for (; texel < to; texel++) {
           // A skin of cover soil between one year and the next.
-          const skin = to - from > 4 && texel === to - 1;
-          pic.set([r, g, b, skin ? 90 : 255], texel * 4);
+          const skin = to - from > seam * 3 && texel >= to - seam;
+          pic.set([r, g, b, skin ? 60 : 255, age, clamp01(hot) * 255, 0, 255], texel * 8);
         }
       }
-      for (; texel < TEXELS; texel++) if (texel) pic.copyWithin(texel * 4, (texel - 1) * 4, texel * 4);
-      strata.needsUpdate = true;
-      const top = (api.top = heightOf(total / f.permit_m3));
-      lid.constant = top;
-      const w = halfAt(top);
-      cap.position.y = top + 0.01;
-      cap.scale.set(w, 1, w);
-      crew.position.y = top;
-      crew.visible = t < f.tons.length;
-      tubes.forEach((tube, i) => {
-        const [x, z] = spots[i]!;
-        const reach = Math.max(Math.abs(x), Math.abs(z));
-        // The surface over this well: the flat top, or the slope beside it.
-        const slope = reach <= w ? top : UP * ((1 - reach / HALF) / (1 - CROWN));
-        const y = Math.min(top, slope);
-        tube.visible = y > -DOWN * 0.4;
-        tube.position.y = y + 1;
-        tube.scale.y = Math.max(0.1, y + DOWN * 0.7 + 1);
+      for (; texel < TEXELS; texel++) if (texel) pic.copyWithin(texel * 8, (texel - 1) * 8, texel * 8);
+      block.strata.needsUpdate = true;
+
+      const run = shape.run;
+      const [x0, z1] = [OUTSIDE - shape.across, shape.deep];
+      // The label stands where the deck is clear of the panels, or if there is no waste there yet, over the most there is.
+      const places = [[o.gas ? 0.3 : 0.02, o.gas ? 0.72 : 0.88], [0.3, 0.55], [0.6, 0.4], [0.97, 0.3]].map(([a, b]) => {
+        const [x, z] = [mix(-run, x0, a!), z1 * b!];
+        return { x, z, y: height(x, z), deep: Math.max(0, height(x, z) - shape.base(x, z)) };
+      });
+      const most = Math.max(...places.map((q) => q.deep));
+      const spot = places.find((q) => q.deep >= most * 0.6)!;
+      deep = spot.deep;
+      put(spots.deck, spot.x, spot.y + 1.5, spot.z);
+      put(spots.design, x0 * 0.98, shape.final(x0 * 0.98, z1 * 0.75) + 0.5, z1 * 0.75);
+      put(spots.first, -run * 0.62, shape.base(-run * 0.62, 0) + 1.2, 0);
+
+      if (hauler && crew.visible) route();
+      for (const w of wells) w.on = height(w.x, w.z) - shape.base(w.x, w.z) > 7;
+      const m = new THREE.Matrix4();
+      const stand = new THREE.Matrix4();
+      heads.forEach(({ mesh, local }) => {
+        wells.forEach((w, i) => {
+          stand.makeRotationY(Math.PI).setPosition(w.x, height(w.x, w.z), w.z);
+          if (!w.on) stand.scale(new THREE.Vector3(0, 0, 0));
+          mesh.setMatrixAt(i, m.multiplyMatrices(stand, local));
+        });
+        mesh.instanceMatrix.needsUpdate = true;
       });
       return total;
     },
-    wells(n) {
-      drawn = n;
+    gas(made, share, most) {
+      last = [made, share, most];
+      const live = wells.some((w) => w.on) ? 1 : 0;
+      const caught = made * share;
+      const pull = (caught / Math.max(1, most)) * live;
+      pulse.uPull.value = pull <= 0 ? 0 : 0.25 + 0.95 * pull;
+      block.uniforms.uPull.value = pulse.uPull.value;
+      put(spots.flare, FLARE_AT.x, shape.final(FLARE_AT.x, FLARE_AT.z) + FLARE.height + 1.2, FLARE_AT.z);
+      if (!burners) return;
+      const flow = blown(caught);
+      const b = burners.hold(Math.max(0.01, Math.min(BUILT, flow)), 1144);
+      for (const x of flares) x.set({ dampers: b.opening, valve: 1, burn: { height: flow > 0.01 ? b.flame : 0, kelvin: b.kelvin, flow: clamp01(flow / BUILT) } });
     },
   };
+  /** Cubic metres a second of landfill gas, half of it methane, for tonnes of methane a year. */
+  const blown = (tonnes: number) => (tonnes * 1000) / 0.678 / 0.5 / 31_557_600;
+  /** What one flare of this size is built to take: 2,500 cubic feet a minute. */
+  const BUILT = 1.18;
+  if (o.gas)
+    void physics().then((p) => {
+      if (!p) return;
+      engine = p;
+      light();
+    });
+  const light = () => {
+    burners = engine!.burner({ inside: 2.63, height: 10.33, dampers: 3.2, burners: 10, burnerDiameter: 0.25, methane: 0.5, co2: 0.5 });
+    api.gas(...last);
+    st.poke();
+  };
+
+  /** Metres the compactor has driven, and the lane it is on. */
+  let driven = 0;
   const tick = (dt: number, clock: number) => {
-    look.uTime.value = clock;
     o.tick(dt, clock);
-    const w = halfAt(api.top);
-    for (const r of rigs) {
-      r.at = (r.at + (reduced ? 0 : dt * r.pace)) % 1;
-      const back = r.at > 0.5;
-      const u = back ? 2 - r.at * 2 : r.at * 2;
-      r.g.position.set(mix(-0.9, 0.82, u) * w, 0, r.lane * w);
-      r.g.rotation.y = back ? Math.PI : 0;
+    if (!shape) return;
+    const go = reduced ? 0 : dt;
+    if (engine && !burners && o.gas) light();
+    block.uniforms.uTime.value = clock;
+    // The gas in the main at its own speed; in the waste, where it takes years, as many times faster as it takes to see it.
+    const speed = blown(last[0] * last[1]) / (Math.PI * MAIN * MAIN * 0.9);
+    pulse.uFlow.value = (pulse.uFlow.value + (go * clamp(speed, 0, 14)) / LAMBDA) % 1;
+    block.uniforms.uFlow.value += go * 0.16 * clamp01(last[0] / Math.max(1, last[2]));
+    for (const f of flares) f.tick(clock);
+    tanker.drive(go, (x, z) => shape.final(x, z), inside);
+    if (!machine) return;
+    for (const h of [hauler!, second!]) {
+      if (crew.visible) h.drive(go, height, inside);
+      else h.rig.group.visible = false;
     }
-    if (!o.gas) return;
-    const p = rise.attributes.position as THREE.BufferAttribute;
-    const n = Math.round(MOTES * clamp(drawn, 0, 1));
-    for (let i = 0; i < n; i++) {
-      const m = motes[i]!;
-      m.p += reduced ? 0 : dt * m.v;
-      if (m.p > 1) m.p -= 1;
-      const tube = tubes[m.w]!;
-      const [x, z] = spots[m.w]!;
-      const y = tube.position.y;
-      if (!tube.visible) {
-        p.setXYZ(i, 0, -999, 0);
-        continue;
-      }
-      // Drawn in from the side, then up the pipe and out.
-      const pull = clamp(m.p / 0.45, 0, 1);
-      const lift = clamp((m.p - 0.35) / 0.65, 0, 1);
-      const off = m.x * (1 - pull) ** 1.6;
-      const along = z === 0.14;
-      p.setXYZ(i, x + (along || x !== 0.14 ? off : 0), mix(-DOWN * 0.5 + Math.abs(m.x) * 0.8, y + 2.6, lift), z + (x === 0.14 ? off : 0) + (along ? 0.1 : 0));
-    }
-    rise.setDrawRange(0, n);
-    p.needsUpdate = true;
+    if (!crew.visible) return;
+    const { x: fx, z: fz } = shape.face;
+    const foot = fx + FACE.x + FACE.high * FACE.run;
+    // Up the slope and back down it, a drum's width over each time.
+    const [low, high] = [foot - 2.5, fx + 3];
+    const length = low - high;
+    driven += go * 1.9;
+    const laps = driven / length;
+    const half = laps % 2;
+    const x = half < 1 ? low - half * length : high + (half - 1) * length;
+    const lane = Math.floor(laps / 2) % 6;
+    const z = fz + 6 - lane * 2.6 - 2.6 * smoothstep(1.55, 2, half);
+    const wheel = 2.28;
+    const [a, b] = [height(x - wheel, z), height(x + wheel, z)];
+    machine.group.position.set(x, (a + b) / 2 + 0.05, z);
+    machine.group.rotation.set(-Math.atan2(a - b, wheel * 2), -Math.PI / 2, 0, "YXZ");
+    const roll = ((half < 1 ? half : 2 - half) * length) / COMPACTOR.tipR;
+    machine.set({ wheels: [roll, roll, roll, roll], blade: half < 1 ? 0.02 : 0.24 });
+    const [tx, tz] = [foot + 18.5, fz - 17];
+    const [p, q] = [height(tx + 3, tz), height(tx - 3, tz)];
+    tipping!.group.position.set(tx, (p + q) / 2, tz);
+    tipping!.group.rotation.set(-Math.atan2(p - q, 6), Math.PI / 2, 0, "YXZ");
   };
   return api;
-}
-function spark() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 32;
-  const g = c.getContext("2d")!;
-  const f = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-  f.addColorStop(0, "#fff");
-  f.addColorStop(0.35, "rgb(255 255 255 / .6)");
-  f.addColorStop(1, "rgb(255 255 255 / 0)");
-  g.fillStyle = f;
-  g.fillRect(0, 0, 32, 32);
-  return new THREE.CanvasTexture(c);
 }

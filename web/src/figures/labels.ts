@@ -7,15 +7,31 @@ export interface Box {
 }
 export const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 
-/** Slides a box sideways, whichever way has room, until it clears every other box, or gives up past `most` pixels. */
-export function dodge(box: Box, taken: Box[], bound: [number, number], most = 220): number | undefined {
-  if (!taken.some((b) => overlaps(box, b))) return 0;
-  const step = 6;
-  for (let d = step; d <= most; d += step) {
-    for (const shift of [-d, d]) {
-      const moved = { ...box, x0: box.x0 + shift, x1: box.x1 + shift };
-      if (moved.x0 >= bound[0] - 40 && moved.x1 <= bound[1] + 40 && !taken.some((b) => overlaps(moved, b))) return shift;
-    }
+/** The space left between a label and whatever it slid away from, in pixels. */
+export const GAP = 6;
+/** How much nearer the other side has to be before a label that has slid one way changes over. */
+const LOYAL = 28;
+
+/** How far a box slides to one side to clear every other box. Each step passes one of them for good, so it ends. */
+const slide = (box: Box, taken: Box[], side: -1 | 1): number => {
+  let shift = 0;
+  for (const _ of taken) {
+    const hit = taken.find((b) => overlaps({ ...box, x0: box.x0 + shift - GAP, x1: box.x1 + shift + GAP }, b));
+    if (!hit) break;
+    // A hair past the gap, so that rounding can't leave the two touching.
+    shift = side < 0 ? hit.x0 - GAP - box.x1 - 1e-6 : hit.x1 + GAP - box.x0 + 1e-6;
   }
-  return undefined;
+  return shift;
+};
+
+/**
+ * How far a label slides sideways to clear every other box and stay between the bounds, or undefined where there is no
+ * room within `most` pixels. `last` is where it slid before: it keeps to that side unless the other is clearly nearer.
+ */
+export function dodge(box: Box, taken: Box[], bound: [number, number], last = 0, most = 220): number | undefined {
+  const cost = (shift: number) => Math.abs(shift) - (shift * last > 0 ? LOYAL : 0);
+  return ([-1, 1] as const)
+    .map((side) => slide(box, taken, side))
+    .filter((s) => Math.abs(s) <= most && box.x0 + s >= bound[0] - 1e-3 && box.x1 + s <= bound[1] + 1e-3)
+    .sort((a, b) => cost(a) - cost(b))[0];
 }

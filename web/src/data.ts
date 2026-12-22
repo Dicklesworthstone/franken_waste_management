@@ -1,11 +1,14 @@
 /** Unpacks the federal extract that src/extract.ts cut, for the build, the tests and the picture scripts. */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { mapped } from "./geo";
 import { GRID, pack, restore, unpack, type Atlas, type Fleet, type Flown, type Place, type Site } from "./twin";
 
 const dir = resolve(import.meta.dir, "..", "data");
+/** Photographs and finer ground, where src/aerial.ts has fetched them. The site builds without any. */
+export const aerial = resolve(import.meta.dir, "..", "aerial");
+export const photographed = (id: string) => ["webp", "ground"].every((kind) => existsSync(join(aerial, `${id}.${kind}`)));
 const open = (name: string) => brotliDecompressSync(readFileSync(join(dir, `${name}.br`)));
 const base64 = (raw: Uint8Array) => Buffer.from(raw).toString("base64");
 
@@ -30,7 +33,7 @@ export function place(site: Site): Place {
   const { grid, low, gauge, ...rest } = site;
   if (grid === undefined || !gauge) return rest;
   const g = fleet.gauges[gauge[0]]!;
-  return { ...rest, ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], rain: base64(rain[gauge[0]]!) } };
+  return { ...rest, ...(photographed(site.id) && { aerial: true as const }), ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], rain: base64(rain[gauge[0]]!) } };
 }
 /** Heights in decimetres above sea level, and daily rain in tenths of a millimetre. */
 export function ground(p: Place) {

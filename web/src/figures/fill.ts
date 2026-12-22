@@ -8,7 +8,7 @@ import { load } from "../client/engine";
 import { choose, chosen, follow, picker, place } from "../client/sites";
 import type { Place } from "../twin";
 import { $, amount, clamp, fit, fmt, lastWaste, player, range, reduced, took } from "./lib";
-import { DOWN, halfAt, metres, MIDDLE, mound, UP, type Fill, type Packing } from "./mound";
+import { MIDDLE, mound, type Fill, type Packing } from "./mound";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /** Tonnes per cubic metre, said the way American landfills say it. */
@@ -160,25 +160,25 @@ export default async function (root: HTMLElement) {
   const m = mound(root, {
     view: (aspect, width) =>
       width >= 1000
-        ? { az: 41, el: 21, back: 196 / clamp(aspect / 1.6, 0.8, 1.2), target: [0, 5, 0], shift: [0.015, -0.055] }
-        : { az: 41, el: 27, back: 206 / clamp(aspect, 0.72, 1.4), target: [0, 3, 0] },
+        ? { az: 57, el: 20, back: 189 / clamp(aspect / 1.6, 0.8, 1.2), target: [-18, 0, 0], shift: [0.088, -0.012] }
+        : { az: 54, el: 25, back: 228 / clamp(aspect, 0.72, 1.4), target: [-18, 1, 0] },
     tick: (dt) => tick(dt),
     tired: () => years.play(false),
   });
   const now = m?.st.pin("offer", "<b></b><i></i>");
   const full = m?.st.pin("land", "<b></b><i>permitted height</i>");
   const deep = m?.st.pin("tank", "<b></b><i></i>");
-  full?.at.set(-halfAt(UP), UP, -halfAt(UP));
-  deep?.at.set(0, -1.6, halfAt(-1.6));
   let stale = true;
+  let built = "";
   const paint = () => {
     if (!m || !f) return;
     m.show(f, packing(), at, colour);
     const y = Math.floor(f.start + Math.min(at, f.tons.length - 0.001));
-    const tall = metres(f.permit_m3, p.area);
-    now!.at.set(halfAt(m.top) * 0.6, m.top + 0.3, -halfAt(m.top) * 0.3);
+    now!.at.copy(m.spots.deck);
+    full!.at.copy(m.spots.design);
+    deep!.at.copy(m.spots.first);
     $(now!.el, "b").textContent = String(y);
-    $(now!.el, "i").textContent = `${fmt(((m.top + DOWN) / (UP + DOWN)) * tall)} m of waste`;
+    $(now!.el, "i").textContent = `${fmt(m.deep)} m of waste`;
     $(full!.el, "b").textContent = f.closes ? `Full ${Math.floor(f.closes)}` : "Design";
     $(deep!.el, "b").textContent = `${f.start}`;
     $(deep!.el, "i").textContent = "first loads";
@@ -221,6 +221,10 @@ export default async function (root: HTMLElement) {
     scrub.max = String(reach());
     if (jump) at = end();
     at = Math.min(at, end());
+    if (m && built !== p.id) {
+      m.site(p.area, f.permit_m3);
+      built = p.id;
+    }
     $(root, "[data-ms]").textContent = `${fmt(f.tons.length)} years of filling and settling in ${took(ms)}`;
     tell();
     stale = true;

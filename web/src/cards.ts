@@ -40,6 +40,7 @@ export const homeCard = (p: Props) =>
 /* ---------- Chapters ---------- */
 const FIGURES: Record<string, [lede: string, value: string, text: string]> = {
   storm: ["A year of real rain on real ground. Drag the cell and all of it runs again.", "8,760 hours", "in every run, | in your browser"],
+  pack: ["Engine, gears, drums and the waste under them, simulated together in your browser.", "240 steps", "a second, from the | pistons to the waste"],
   space: ["Decades of filed tonnage, stacked and settling. Pack tighter and win years.", "894 landfills", "ready to fill, | from EPA filings"],
   gas: ["Every buried year makes methane on its own clock, for decades after closing.", "743 landfills", "with their gas | modeled year by year"],
   lidar: ["Two laser surveys, one landfill. Drag the box to measure what changed.", "+1.28M m³", "between two flights | over one landfill"],

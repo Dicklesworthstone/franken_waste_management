@@ -87,14 +87,12 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     renderer.dispose();
     throw Error("WebGL is drawn in software");
   }
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setClearAlpha(0);
   const camera = new THREE.PerspectiveCamera(24, 1, 10, 900);
-  const site = landfill();
   const wide = matchMedia("(min-width: 1000px)");
+  const site = landfill(renderer, !wide.matches);
+  // Nothing in it moves a shadow by much in a frame, so they are drawn every third.
+  renderer.shadowMap.autoUpdate = false;
 
   /* ---------- Labels ---------- */
   const pin = (cls: string, html: string) => {
@@ -114,9 +112,9 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
   const look = { x: 0, y: 0, tx: 0, ty: 0 };
   const target = new THREE.Vector3();
   const spot = new THREE.Vector3();
-  let clock = 14;
-  // The share cards are photographed from positions of their own, which src/stills.ts names.
+  // The share cards are photographed from positions of their own, which src/stills.ts names, and at a moment if it gives one.
   const shot = (window as { fwasteShot?: string }).fwasteShot?.split(" ").map(Number);
+  let clock = shot?.[8] ?? 14;
   const frame = (dt: number) => {
     clock += dt;
     look.x += (look.tx - look.x) * (1 - Math.exp(-dt * 3));
@@ -125,11 +123,11 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     const aspect = w / h;
     const big = wide.matches;
     const azimuth = THREE.MathUtils.degToRad(17 + Math.sin(clock * 0.11) * 3.5 + look.x * 7);
-    const elevation = THREE.MathUtils.degToRad((big ? 15 : 19) + Math.sin(clock * 0.083) * 1 + look.y * 3.5);
+    const elevation = THREE.MathUtils.degToRad((big ? 22 : 24) + Math.sin(clock * 0.083) * 1 + look.y * 3.5);
     // Far enough back for the block to take its share of the width.
-    const share = big ? clamp(mix(0.56, 0.6, (aspect - 1.2) / 0.6), 0.54, 0.61) : 0.985;
+    const share = big ? clamp(mix(0.545, 0.585, (aspect - 1.2) / 0.6), 0.525, 0.595) : 0.93;
     const distance = 134 / share / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect);
-    target.set(0, big ? 0 : 1, -4);
+    target.set(big ? 1.5 : 0, big ? 1 : 2, -4);
     camera.position.set(
       target.x + Math.sin(azimuth) * Math.cos(elevation) * distance,
       target.y + Math.sin(elevation) * distance,
@@ -138,7 +136,7 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     camera.aspect = aspect;
     if (shot) {
       const [az, el, fill, x, y, z] = shot.map((v, i) => (i < 2 ? THREE.MathUtils.degToRad(v) : v)) as [number, number, number, number, number, number];
-      const back = 134 / fill / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect);
+      const back = 155 / fill / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect);
       target.set(x, y, z);
       camera.position.set(x + Math.sin(az) * Math.cos(el) * back, y + Math.sin(el) * back, z + Math.cos(az) * Math.cos(el) * back);
     }
@@ -170,6 +168,7 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
   /** Called once. After that, the scene moves for as long as someone asks it to. */
   let giveUp: (() => void) | undefined;
   let drawnFrames = 0;
+  let shade = 3;
   const resize = () => {
     renderer.setPixelRatio(Math.min(ratio, cap));
     renderer.setSize(...size, false);
@@ -187,7 +186,7 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     if (middle < 34) return;
     if (cap > 1) {
       cap = 1;
-      renderer.shadowMap.autoUpdate = false;
+      shade = 8;
       resize();
     } else {
       const stop = giveUp;
@@ -195,8 +194,10 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
       stop();
     }
   };
+  let built = false;
   const turning = loop(box, (dt) => {
-    if (!renderer.shadowMap.autoUpdate) renderer.shadowMap.needsUpdate = drawnFrames++ % 6 === 0;
+    if (!built) return;
+    renderer.shadowMap.needsUpdate = !turning.running || drawnFrames++ % shade === 0;
     frame(dt);
     if (turning.running) pace();
     if (!started) {
@@ -208,7 +209,8 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     canvas,
     (w, h, r) => {
       size = [w, h];
-      ratio = r;
+      // Leaves and wire are finer than a pixel of an ordinary screen, so it is drawn larger there and shrunk.
+      ratio = wide.matches ? Math.max(1.5, r) : r;
       resize();
       turning.poke();
     },
@@ -230,6 +232,15 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     turning.poke();
   });
 
+  // It is put together a part at a time, so the page answers in between, and drawn once its shaders are ready.
+  void site.ready
+    .then(() => renderer.compileAsync(site.scene, camera))
+    .catch((error) => console.warn("The landfill was not built.", error))
+    .then(() => {
+      built = true;
+      turning.poke();
+    });
+
   let settle = 0;
   return {
     first,
@@ -238,15 +249,15 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     },
     offer(cy: number, t: keyof typeof TINT, now: boolean) {
       site.offer(cy / ROOM, TINT[t], now || reduced);
-      renderer.shadowMap.needsUpdate = true;
       const over = cy > ROOM;
       tags[1]!.el.dataset.tone = t;
       tags[1]!.el.querySelector("i")!.textContent = over ? `${count(cy)} yd³, more than is left` : `${count(cy)} yd³`;
       // With the animation paused, a change still plays out.
-      if (turning.running) return;
+      if (turning.running || !built) return;
       cancelAnimationFrame(settle);
       const end = performance.now() + (reduced ? 0 : 1100);
       const step = () => {
+        renderer.shadowMap.needsUpdate = false;
         const before = clock;
         frame(reduced ? 0 : 0.016);
         clock = before;

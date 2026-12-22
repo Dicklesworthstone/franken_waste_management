@@ -1,4 +1,4 @@
-/** The home page: the national map, four digital twins to run, then the decisions they feed, each with something to try. */
+/** The home page: the national map, five digital twins to run, then the decisions they feed, each with something to try. */
 import {
   chainPanel,
   cube,
@@ -30,6 +30,7 @@ import type { Engine } from "./engine";
 import { attempt, HONEST, STEPS } from "./evidence";
 import { areas, counts as n, EXITS, refusals, verbs } from "./facts";
 import { heroLine, LIVES } from "./hero";
+import type { Run } from "./figures/pack-job";
 import { escape } from "./html";
 import { repo } from "./layout";
 import { big, E124, mid, profile, usd } from "./model";
@@ -38,7 +39,7 @@ import { chapterClose, chapterOpen, figure, icon, range, read, section, seg, tit
 import { entries, groups, words } from "./plan";
 import { edges, priceMap, sweepPack } from "./pricemap";
 import { transcript } from "./session";
-import { atlasStage, counts as twins, fillStage, flownStage, gasStage, matched, stormStage } from "./stages";
+import { atlasStage, counts as twins, fillStage, flownStage, gasStage, matched, packStage, stormStage } from "./stages";
 import { refusalOutput, TRIES } from "./terminal";
 import { answer, dial } from "./workbench";
 import { worth, yard } from "./yard";
@@ -54,8 +55,17 @@ export const CHAPTERS: Chapter[] = [
     share: "/storm/",
   },
   {
-    id: "space",
+    id: "pack",
     number: "02",
+    label: "Machine",
+    colour: "#ffcf3a",
+    title: "Know *when to stop rolling*.",
+    thesis: "A 56-tonne compactor, simulated from its pistons to its drum tips, on waste that packs down under it. Set the layer and the day’s tons, then open the machine up and watch the gears turn.",
+    share: "/pack/",
+  },
+  {
+    id: "space",
+    number: "03",
     label: "Space",
     colour: "#d4f53c",
     title: "Move *the closing date*.",
@@ -64,7 +74,7 @@ export const CHAPTERS: Chapter[] = [
   },
   {
     id: "gas",
-    number: "03",
+    number: "04",
     label: "Gas",
     colour: "#ff9d5c",
     title: "See the gas *before you drill for it*.",
@@ -73,7 +83,7 @@ export const CHAPTERS: Chapter[] = [
   },
   {
     id: "lidar",
-    number: "04",
+    number: "05",
     label: "Lidar",
     colour: "#3fd0b4",
     title: "Weigh a landfill *from the air*.",
@@ -82,7 +92,7 @@ export const CHAPTERS: Chapter[] = [
   },
   {
     id: "quote",
-    number: "05",
+    number: "06",
     label: "Quote",
     colour: "#ffb454",
     title: "Know your *walk-away price*.",
@@ -91,7 +101,7 @@ export const CHAPTERS: Chapter[] = [
   },
   {
     id: "money",
-    number: "06",
+    number: "07",
     label: "Money",
     colour: "#f49bd2",
     title: "Find where *the money is*.",
@@ -100,7 +110,7 @@ export const CHAPTERS: Chapter[] = [
   },
   {
     id: "tickets",
-    number: "07",
+    number: "08",
     label: "Tickets",
     colour: "#8fb4ff",
     title: "Find the *two-ton typo*.",
@@ -109,7 +119,7 @@ export const CHAPTERS: Chapter[] = [
   },
   {
     id: "refusals",
-    number: "08",
+    number: "09",
     label: "Guardrails",
     colour: "#ff8577",
     title: "It asks before it *guesses*.",
@@ -118,7 +128,7 @@ export const CHAPTERS: Chapter[] = [
   },
   {
     id: "evidence",
-    number: "09",
+    number: "10",
     label: "Evidence",
     colour: "#b9a5ff",
     title: "Change a ticket and *get caught*.",
@@ -127,7 +137,7 @@ export const CHAPTERS: Chapter[] = [
   },
   {
     id: "agents",
-    number: "10",
+    number: "11",
     label: "Agents",
     colour: "#e8d9a8",
     title: "Built for *agents to run*.",
@@ -196,7 +206,7 @@ function ask(no: number, yes: number, ref: Refs) {
   });
 }
 
-/* ---------- 02 Space, under the twin ---------- */
+/* ---------- Space, under the twin ---------- */
 function room(ref: Refs) {
   const near = worth(32, 7, 5);
   const far = worth(32, 7, 40);
@@ -246,7 +256,7 @@ ${section({
   })}`;
 }
 
-/* ---------- 05 Quote ---------- */
+/* ---------- Quote ---------- */
 /** The offer, glowing in the room that is left, with the console that prices it. */
 function offer(engine: Engine) {
   const c = chapter("quote");
@@ -310,7 +320,7 @@ ${section({
 })}${chapterClose}`;
 }
 
-/* ---------- 06 Money ---------- */
+/* ---------- Money ---------- */
 const WRONG: [name: string, art: string, text: string, id: string][] = [
   [
     "Losing customers *can pay*.",
@@ -396,7 +406,7 @@ ${section({
 })}${chapterClose}`;
 }
 
-/* ---------- 07 Tickets ---------- */
+/* ---------- Tickets ---------- */
 function tickets(engine: Engine, ref: Refs) {
   const { input, loads } = month(engine);
   const b = reconcile(engine, input, APRIL_1);
@@ -447,7 +457,7 @@ ${section({
 })}${chapterClose}`;
 }
 
-/* ---------- 08 Guardrails ---------- */
+/* ---------- Guardrails ---------- */
 /** The refusal the wall opens on: a bare ton, the first in the book and the one the terminal above it shows. */
 const FIRST = 0;
 function refusalChapter(engine: Engine, ref: Refs, book: string) {
@@ -493,7 +503,7 @@ ${section({
 })}${chapterClose}`;
 }
 
-/* ---------- 09 Evidence ---------- */
+/* ---------- Evidence ---------- */
 const COVERS: Record<(typeof STEPS)[number], [name: string, text: string]> = {
   manifest: ["Fix the file list", "Update the checksum of every file you touched."],
   journal: ["Rebuild the ledger", "Recalculate every hash from that ticket onward."],
@@ -527,7 +537,7 @@ ${section({
 })}${chapterClose}`;
 }
 
-/* ---------- 10 Agents ---------- */
+/* ---------- Agents ---------- */
 const CHEATS: [name: string, text: string][] = [
   ["Burn airspace for a better quarter", "The space used up comes off the company’s value."],
   ["Skip maintenance near the end", "Worn trucks count against the final value."],
@@ -539,8 +549,12 @@ const JOBS: [job: string, text: string, words: RegExp][] = [
   ["Price and convert", "The offer on this page, and exact units.", /^(quote|units) /],
   ["Find a facility", "By ID, name, alias or distance.", /^site /],
   ["Question a number", "Where it came from and what it rests on.", /^claim /],
+  ["Trace the owner", "Who owns it, and how sure the match is.", /^(owner|twin link) /],
+  ["Settle a conflict", "Records that disagree, side by side.", /^twin (contradictions|conflict)\b/],
+  ["Open up a range", "Every filed amount behind it, and what’s still worth getting.", /^(set|twin tasks)\b/],
   ["Watch the sources", "Snapshots, rights and what changed.", /^source /],
   ["Score a forecast", "Register it first, then see who was right.", /^forecast /],
+  ["Grade the twins", "Say what counts first, then score them.", /^twin bench\b/],
   ["Prove the record", "Rebuild every hash and hand over the bundle.", /^(replay|receipt|gate|effect)\b/],
   ["Look up a material", "Query the records, pack them, compare them.", /^wastedb /],
   ["Brief an agent", "The tool explains itself, in JSON.", /^(robot-docs|triage|doctor)\b/],
@@ -624,8 +638,11 @@ ${section({
 
 const closing = `<section class="closing"><div class="wrap reveal"><h2 class="d2">${title("Bring it *a real offer*.")}</h2><p class="lede">Put in the tons, the price and the years you have left. Everything is worked out in your browser and stays there.</p><div class="cta"><a class="btn go" href="/quote/">Price an offer${icon("right")}</a><a class="btn" href="${repo}">Get the code${icon("out")}</a></div></div></section>`;
 
-/** `book` is where the build published the refusal catalog. */
-export async function home(engine: Engine, ref: Refs, book: string) {
+/**
+ * `book` is where the build published the refusal catalog, and `lane` what the compactor makes of its opening lane.
+ * Without a lane there is no compactor chapter.
+ */
+export async function home(engine: Engine, ref: Refs, book: string, lane?: Run) {
   const c = engine.quote(profile(E124)).result!;
   const no = Number(c.never_accept_at_or_below_per_st);
   const yes = Number(c.robust_accept_price_per_st);
@@ -634,6 +651,7 @@ export async function home(engine: Engine, ref: Refs, book: string) {
     stats(engine),
     ask(no, yes, ref),
     twin(chapter("storm"), stormStage(engine, chapter("storm"))),
+    lane ? twin(chapter("pack"), packStage(lane, chapter("pack"))) : "",
     twin(chapter("space"), fillStage(engine, chapter("space")), room(ref)),
     twin(chapter("gas"), gasStage(engine, chapter("gas"))),
     twin(chapter("lidar"), flownStage(engine, chapter("lidar"))),

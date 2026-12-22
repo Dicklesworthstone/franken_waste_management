@@ -25,6 +25,7 @@ target/check-agents-md/
 web/node_modules/
 web/out/
 web/engine/
+web/aerial/
 web/media/
 web/.wrangler/
 web/.preview/

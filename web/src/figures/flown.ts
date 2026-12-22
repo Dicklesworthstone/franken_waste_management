@@ -4,12 +4,13 @@
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
-import type { Flown } from "../twin";
+import { heightAt, makeGround, type Land } from "../models/ground";
+import { CLEAR } from "../models/light";
+import { restore, SURVEY, SURVEYED, unpack, type Flown } from "../twin";
 import { $, $$, clamp, fit, fmt, mix, player, reduced, smooth, took } from "./lib";
-import { block, daylight, finer, sample, stage } from "./stage";
+import { finer, stage } from "./stage";
 
 const SPAN = 100;
-const FINE = 2;
 interface Measured {
   cells: number;
   rise_m3: number;
@@ -130,19 +131,30 @@ export default async function (root: HTMLElement) {
   });
 
   /* ---------- The scene ---------- */
+  const narrow = matchMedia("(max-width: 999px)").matches;
   const st = stage(root, {
     fov: 27,
     sway: 8,
+    // A clear autumn afternoon, when both surveys were flown and the photograph was taken.
+    weather: { ...CLEAR, azimuth: 236, elevation: 36, exposure: 0.92 },
     shadows: true,
-    exposure: 1.15,
+    shadowMap: narrow ? 2048 : 4096,
     view: (aspect, width) =>
       width >= 1000
         ? { az: -32, el: 35, back: 226 / clamp(aspect / 1.6, 0.8, 1.2), target: [0, 0, 0], shift: [0.02, -0.03] }
         : { az: -30, el: 40, back: 258 / clamp(aspect, 0.72, 1.4), target: [0, 0, 0] },
-    tick: (dt) => change.on && change.step(dt),
-    tired: () => change.play(false),
+    tick: (dt) => {
+      settle(dt);
+      if (change.on) change.step(dt);
+    },
+    tired: () => {
+      change.play(false);
+      rest();
+    },
   });
   let shape = () => {};
+  let settle = (_dt: number) => {};
+  let rest = () => {};
   const step = (dt: number) => {
     hold -= dt;
     if (hold > 0) return;
@@ -166,68 +178,104 @@ export default async function (root: HTMLElement) {
   });
 
   if (st) {
-    const { scene } = st;
-    daylight(scene, { sun: [62, 58, 46], power: 2.9, sky: "#b8cfe4", earth: "#2a2213", fill: 0.85, reach: 80 });
-    const metre = SPAN / metresAcross;
-    const all = Math.max(...a, ...b) / 1000;
-    const scale = metre * clamp(17 / (all * metre), 1, 3);
-    const [za, zb] = [a, b].map((s) => finer(s, size, FINE)) as [ReturnType<typeof finer>, ReturnType<typeof finer>];
-    const side = za.side;
-    const ground = block(side, SPAN);
-    const y = za.z.map(() => 0);
-    const moved = new THREE.DataTexture(new Uint8Array(size * size * 4), size, size);
-    moved.magFilter = moved.minFilter = THREE.LinearFilter;
-    {
-      const pic = moved.image.data as Uint8Array;
-      for (let i = 0; i < size * size; i++) {
-        const m = (b[i]! - a[i]!) / 1000;
-        // Under half a metre is within what two flights disagree by, and stays plain ground.
-        const t = clamp((Math.abs(m) - 0.5) / 12, 0, 1);
-        pic.set([m > 0 ? 255 : 0, Math.round(255 * Math.sqrt(t)), 0, 255], i * 4);
-      }
-      moved.needsUpdate = true;
-    }
-    const look = { uChange: { value: moved }, uMix: { value: 0 }, uBox: { value: new THREE.Vector4() }, uStep: { value: 5 * scale } };
-    const soil = new THREE.MeshStandardMaterial({ roughness: 0.94 });
-    soil.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, look);
-      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vAt; varying vec2 vMap;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt = position; vMap = uv;");
-      s.fragmentShader = s.fragmentShader
-        .replace(
-          "#include <common>",
-          `#include <common>
-varying vec3 vAt; varying vec2 vMap; uniform sampler2D uChange; uniform float uMix; uniform vec4 uBox; uniform float uStep;
-float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453);}
-float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}`,
-        )
-        .replace(
-          "#include <color_fragment>",
-          `#include <color_fragment>
-float n = noise(vAt.xz*.6)*.6 + noise(vAt.xz*2.3)*.4;
-vec3 c = mix(vec3(.17,.20,.11), vec3(.37,.35,.23), n);
-float line = abs(fract(vAt.y/uStep - .5) - .5)*uStep/max(fwidth(vAt.y), 1e-4);
-c = mix(c, vec3(.85,.88,.66), (1.-smoothstep(0.,1.2,line))*.22);
-vec4 h = texture2D(uChange, vMap);
-vec3 up = mix(vec3(.95,.55,.12), vec3(1.,.86,.42), h.g), down = vec3(.12,.52,.86);
-c = mix(c, mix(down, up, step(.5, h.r)), h.g*uMix*.88);
-vec2 lo = smoothstep(uBox.xy - .002, uBox.xy + .002, vMap), hi = 1. - smoothstep(uBox.zw - .002, uBox.zw + .002, vMap);
-c *= mix(.55, 1., lo.x*lo.y*hi.x*hi.y);
-diffuseColor.rgb = c;`,
-        );
+    const { scene, renderer } = st;
+    renderer.shadowMap.autoUpdate = false;
+    /** How far the ground moved between the flights, in metres. */
+    const moved = { value: new THREE.DataTexture(new Float32Array(1), 1, 1, THREE.RedFormat, THREE.FloatType) };
+    const look = { uChange: moved, uChanged: { value: 1 }, uMix: { value: 0 }, uBox: { value: new THREE.Vector4() } };
+    const ground = makeGround({
+      span: SPAN,
+      most: narrow ? 4000 : 12_000,
+      coarse: narrow,
+      depth: 48,
+      overlay: {
+        uniforms: look,
+        glsl: `uniform highp sampler2D uChange; uniform float uChanged; uniform float uMix; uniform vec4 uBox;
+float gChange(ivec2 p){ return texelFetch(uChange, clamp(p, ivec2(0), ivec2(int(uChanged) - 1)), 0).r; }
+vec3 gOver(vec3 c, vec2 map, vec3 at){
+  vec2 p = map * (uChanged - 1.), f = fract(p); ivec2 i = ivec2(floor(p));
+  float m = mix(mix(gChange(i), gChange(i + ivec2(1,0)), f.x), mix(gChange(i + ivec2(0,1)), gChange(i + ivec2(1,1)), f.x), f.y);
+  /* Under half a metre is within what two flights disagree by, and stays plain ground. */
+  float far = clamp((abs(m) - .5) / 14., 0., 1.);
+  float on = smoothstep(.5, 1.3, abs(m)) * uMix;
+  vec3 tint = m > 0. ? mix(vec3(.86,.31,.035), vec3(1.,.74,.2), sqrt(far)) : mix(vec3(.05,.3,.62), vec3(.12,.62,1.), sqrt(far));
+  /* The photograph's light and dark stay in the colour, so the ground can still be read through it. */
+  float grey = dot(c, vec3(.3,.55,.15));
+  c = mix(c, tint * (.3 + 1.7 * grey), on * (.7 + .22 * sqrt(far)));
+  /* A line for each five metres gained or lost. */
+  float line = abs(fract(m / 5. - .5) - .5) * 5. / max(fwidth(m), 1e-4);
+  c = mix(c, tint * .24, (1. - smoothstep(.3, 1.4, line)) * on * step(2.5, abs(m)) * .7);
+  vec2 lo = smoothstep(uBox.xy - .0015, uBox.xy + .0015, map), hi = 1. - smoothstep(uBox.zw - .0015, uBox.zw + .0015, map);
+  return c * mix(.42, 1., lo.x * lo.y * hi.x * hi.y);
+}`,
+      },
+    });
+    scene.add(ground.group);
+    const y = ground.high;
+    let delta: Land = { side: size, across: metresAcross, z: new Float32Array(size * size) };
+    let sparse = false;
+    /** A tree on ground that rose or sank can't have stood there through both flights. */
+    const stand = () =>
+      ground.thin((x, z) => Math.abs(heightAt(delta, x, z)) < 1.2 && (!sparse || Math.abs(Math.sin(x * 12.9 + z * 78.2) * 43758.5) % 1 > 0.55));
+    /** Two surveys in metres, drawn as steep as they are. */
+    const lay = (before: ArrayLike<number>, after: ArrayLike<number>, side: number) => {
+      let low = Infinity;
+      for (const z of [before, after]) for (let i = 0; i < z.length; i++) low = Math.min(low, z[i]!);
+      const [from, to] = [before, after].map((z) => Float32Array.from(z, (v) => v - low)) as [Float32Array, Float32Array];
+      ground.set({ side, across: metresAcross, z: from }, d.state, to);
+      delta = { side, across: metresAcross, z: to.map((v, i) => v - from[i]!) };
+      moved.value.dispose();
+      moved.value = new THREE.DataTexture(delta.z as Float32Array<ArrayBuffer>, side, side, THREE.RedFormat, THREE.FloatType);
+      moved.value.needsUpdate = true;
+      look.uChanged.value = side;
+      stand();
     };
-    const top = new THREE.Mesh(ground.top, soil);
-    top.castShadow = top.receiveShadow = true;
-    scene.add(top, new THREE.Mesh(ground.wall, new THREE.MeshStandardMaterial({ color: "#4a3a24", roughness: 1 })));
-    const frame = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: "#fff" }));
-    scene.add(frame);
+    // The cells being measured, until the surveys behind them and the photograph arrive.
+    const [za, zb] = [a, b].map((s) => finer(s.map((v) => v / 1000), size, 3)) as [ReturnType<typeof finer>, ReturnType<typeof finer>];
+    lay(za.z, zb.z, za.side);
+    const base = document.querySelector<HTMLMetaElement>('meta[name="fwaste-aerial"]')?.content;
+    if (base) {
+      const survey = async (name: string) => {
+        const r = await fetch(`${base}flown-${name}.ground`);
+        if (!r.ok) throw Error(`${r.status}`);
+        return restore(unpack(new Uint8Array(await r.arrayBuffer())), SURVEY).map((v) => v / 10);
+      };
+      void Promise.all([survey("before"), survey("after")])
+        .then(async ([before, after]) => {
+          lay(before, after, SURVEY);
+          shape();
+          st.poke();
+          if (!(await ground.dress(`${base}flown.webp`, d.state, SURVEYED, true))) return;
+          // A scene at rest draws no frames for it to fade in over.
+          if (!st.running) ground.step(1);
+          renderer.shadowMap.needsUpdate = true;
+          st.poke();
+          root.dataset.dressed = d.id;
+        })
+        .catch(() => {});
+    }
+    settle = ground.step;
+    rest = () => {
+      sparse = true;
+      stand();
+    };
+    // The box is seen through the trees too, only fainter.
+    const line = new THREE.BufferGeometry();
+    const frame = new THREE.LineLoop(line, new THREE.LineBasicMaterial({ color: "#fff" }));
+    const behind = new THREE.LineLoop(line, new THREE.LineBasicMaterial({ color: "#fff", transparent: true, opacity: 0.45, depthTest: false }));
+    for (const l of [frame, behind]) {
+      l.frustumCulled = false;
+      l.renderOrder = 6;
+      scene.add(l);
+    }
     const knobs = [0, 1, 2, 3].map(() => {
-      const k = new THREE.Mesh(new THREE.SphereGeometry(1.15, 20, 14), new THREE.MeshBasicMaterial({ color: "#fff" }));
+      const k = new THREE.Mesh(new THREE.SphereGeometry(1.05, 24, 16), new THREE.MeshBasicMaterial({ color: "#fff", depthTest: false, transparent: true }));
+      k.renderOrder = 7;
       scene.add(k);
       return k;
     });
     const tip = st.pin("offer", "<b></b><i>highest gain in the box</i>");
     const at = (i: number) => (i / (size - 1) - 0.5) * SPAN;
-    const high = (x: number, z: number) => sample(y, side, (x / SPAN + 0.5) * (side - 1), (z / SPAN + 0.5) * (side - 1));
     const outline = () => {
       const { x0, y0, x1, y1 } = box;
       const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as const;
@@ -236,11 +284,11 @@ diffuseColor.rgb = c;`,
         const [x2, z2] = c[(i + 1) % 4]!;
         for (let k = 0; k < 40; k++) {
           const [px, pz] = [at(mix(x, x2, k / 40)), at(mix(z, z2, k / 40))];
-          pts.push(new THREE.Vector3(px, high(px, pz) + 0.35, pz));
+          pts.push(new THREE.Vector3(px, y(px, pz) + 0.35, pz));
         }
-        knobs[i]!.position.set(at(x), high(at(x), at(z)) + 0.5, at(z));
+        knobs[i]!.position.set(at(x), y(at(x), at(z)) + 0.5, at(z));
       });
-      frame.geometry.setFromPoints(pts);
+      line.setFromPoints(pts);
       look.uBox.value.set(x0 / (size - 1), y0 / (size - 1), x1 / (size - 1), y1 / (size - 1));
       let best = 0;
       let where = [x0, y0];
@@ -250,15 +298,15 @@ diffuseColor.rgb = c;`,
           if (m > best) [best, where] = [m, [i, j]];
         }
       const [px, pz] = [at(where[0]!), at(where[1]!)];
-      tip.at.set(px, high(px, pz) + 0.3, pz);
+      tip.at.set(px, y(px, pz) + 0.3, pz);
       $(tip.el, "b").textContent = `+${fmt((best / 1000) * smooth(mixAt), 1)} m`;
       tip.show = mixAt > 0.15 && best > 500;
     };
     shape = () => {
       const t = smooth(mixAt);
       look.uMix.value = t;
-      for (let i = 0; i < y.length; i++) y[i] = (mix(za.z[i]!, zb.z[i]!, t) / 1000 - all / 2) * scale;
-      ground.set(y, (-all / 2) * scale - 6);
+      ground.morph(t);
+      renderer.shadowMap.needsUpdate = true;
       outline();
     };
     shape();
@@ -295,7 +343,7 @@ diffuseColor.rgb = c;`,
         if (event.pointerType === "mouse" && !event.buttons) st.canvas.style.cursor = near(event) >= 0 ? "grab" : "";
         return;
       }
-      const p = st.ray(event).intersectObject(top, false)[0]?.point;
+      const p = ground.hit(st.ray(event).ray);
       if (!p) return;
       const [i, j] = [p.x, p.z].map((v) => clamp(Math.round((v / SPAN + 0.5) * (size - 1)), 0, size - 1)) as [number, number];
       const left = grip === 0 || grip === 3;
