@@ -26,6 +26,23 @@ const CROWN = 0.045;
 const DECK = 0.02;
 /** What lies outside the toe in the block: ditch, road, and room for a plant and some trees. */
 export const OUTSIDE = 62;
+/**
+ * The yard beside the perimeter road, laid with crushed stone: a fenced plot for the gas plant, and the leachate tank with a
+ * one-way lane round it for the tankers (models/yard.ts).
+ */
+export const YARD = {
+  /** Its edges. Between the two of `mouth` it opens on to the road. */
+  x: [20.6, 60.6],
+  z: [3.6, 91],
+  mouth: [70, 98],
+  tank: { x: 38.25, z: 60 },
+  /** The middle of the lane as a trailer's axles take it, how tightly they turn, the metres it takes to turn the wheel that far, and where along the far side they stop to load. */
+  lane: { x: [23.4, 52.5], z: [45.75, 84], radius: 9.5, ease: 9, hold: 59 },
+  /** Where the axles leave the perimeter road and where they are in the lane, and where they are back on it. */
+  enter: [[14, 102], [23.4, 76]],
+  leave: 18,
+  fence: { x: [25.6, 43.2], z: [6.6, 37] },
+} as const;
 /** The haul road up the side: width, its grade, and its easier one round a corner. */
 const ROAD = 13;
 const GRADE = 0.09;
@@ -81,8 +98,8 @@ export interface Shape {
   climb: [x: number, y: number, z: number][];
   /** A line that keeps its distance outside the footprint, from behind it round the corner to the front: the perimeter road is at 16 m. */
   around(out: number): [x: number, z: number][];
-  /** Where the haul road comes out on the deck at a level. */
-  gateAt(level: number): [x: number, z: number];
+  /** Where the haul road comes out on the deck at a level, and how many points of `climb` are below it. */
+  gateAt(level: number): [x: number, z: number, below: number];
   /** The lowest and highest levels: nothing placed, and full. */
   low: number;
   high: number;
@@ -191,7 +208,7 @@ export function shapeOf(site: Site): Shape {
   };
   const ground = (x: number, z: number, e: number) => {
     // A yard, level and drained, where the gas plant stands and trucks turn.
-    const pad = smoothstep(20, 24, x) * (1 - smoothstep(52, 56, x)) * smoothstep(2, 6, z) * (1 - smoothstep(84, 90, z));
+    const pad = smoothstep(20, 24, x) * (1 - smoothstep(60, 66, x)) * smoothstep(2, 6, z) * (1 - smoothstep(92, 102, z));
     const wild = smoothstep(20, 50, e) * (1 - pad);
     const ditch = 1.3 * clamp01(Math.min(e - 3, 10 - e) / 2.2);
     const way = 0.3 * smoothstep(11, 12.5, e) * (1 - smoothstep(19.5, 21, e));
@@ -413,9 +430,15 @@ export function shapeOf(site: Site): Shape {
     },
     gateAt(level) {
       // Below grade the way in is over the edge of the pit, at the foot of the road.
-      const y = Math.max(0, level * (1 + lean * run) + tilt * run);
-      const [x, , z] = climb.find((c) => c[1] >= y) ?? climb.at(-1)!;
-      return [x, z];
+      const over = ([x, y, z]: [number, number, number]) => {
+        const d = inward(x, z);
+        return y - Math.max(0, level * (1 + lean * d) + tilt * d);
+      };
+      const n = climb.findIndex((c) => over(c) >= 0);
+      const [b, a] = [n < 0 ? climb.at(-1)! : climb[n]!, climb[n - 1]];
+      if (!a) return [b[0], b[2], n < 0 ? climb.length : 0];
+      const t = over(a) / (over(a) - over(b));
+      return [a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, n];
     },
     low,
     high,
@@ -530,7 +553,7 @@ vec3 gWay(vec2 at, float c, float lane, vec3 stone, vec3 soil, float small, floa
   return way * (1.0 - 0.20 * smoothstep(0.42, 0.72, patchy) - 0.16 * wheel * smoothstep(0.35, 0.6, gSoft(at * 0.19 + 3.0)));
 }`;
 
-function surfaceMaterial(shape: Shape, uniforms: Record<string, THREE.IUniform>) {
+function surfaceMaterial(shape: Shape, uniforms: Record<string, THREE.IUniform>, fenced: boolean) {
   const m = new THREE.MeshStandardMaterial({ roughness: 1 });
   m.name = "landfill-surface";
   const f1 = (v: number) => v.toFixed(2);
@@ -584,12 +607,31 @@ if (outside) {
   colour = mix(colour, vec3(0.055, 0.088, 0.03) * (0.7 + 0.6 * small), gBand(e, 6.5, 3.4) * 0.8);
   check_ = gBand(e, 6.5, 0.9 + 0.5 * mid) * smoothstep(0.40, 0.55, small * 0.6 + mid * 0.5);
   colour = mix(colour, gWay(at, e - 16.0, 2.05, stone, soil, small, mid), gBand(e + (mid - 0.5) * 0.9 + 0.7 * (small - 0.5), 16.0, 4.2));
-  float pad = smoothstep(21.0, 22.5, vAt.x + mid) * smoothstep(55.0, 53.5, vAt.x + mid) * smoothstep(3.5, 5.0, vAt.z + mid) * smoothstep(88.0, 86.5, vAt.z + mid);
-  // Crushed stone packed by the trucks that turn on it, paler where they run and darker where it holds water.
-  float turned = smoothstep(1.5, 0.4, abs(abs(length((at - vec2(35.0, 70.0)) * vec2(0.62, 1.0)) - 10.0) - 1.1));
-  vec3 yard_ = stone * vec3(0.84, 0.80, 0.73) * (0.62 + 0.5 * big + 0.22 * mid);
-  yard_ = mix(yard_, stone * vec3(0.95, 0.92, 0.86), turned * 0.5);
-  yard_ = mix(yard_, soil * 0.8, smoothstep(0.6, 0.72, gSoft(at * 0.09 + 13.0)) * 0.55);
+  // The yard. Grass has crept a stride or so into its edges, and it widens out to meet the road.
+  vec2 lot = at + 1.5 * (vec2(mid, small) - 0.5) + 0.7 * (fine_ - 0.5);
+  float mouth = smoothstep(17.4, 18.6, lot.x) * smoothstep(${f1(YARD.mouth[0])}, ${f1(YARD.mouth[0] + 3)}, lot.y) * smoothstep(1.0, -1.0, lot.x + 0.75 * (lot.y - ${f1(YARD.mouth[1])}) - 18.5);
+  float pad = max(mouth, smoothstep(${f1(YARD.x[0])}, ${f1(YARD.x[0] + 0.9)}, lot.x) * smoothstep(${f1(YARD.x[1])}, ${f1(YARD.x[1] - 0.9)}, lot.x) * smoothstep(${f1(YARD.z[0])}, ${f1(YARD.z[0] + 0.9)}, lot.y) * smoothstep(${f1(YARD.z[1])}, ${f1(YARD.z[1] - 0.9)}, lot.y));
+  vec3 yard_ = stone * vec3(0.90, 0.86, 0.79) * (0.62 + 0.34 * big + 0.42 * small);
+  // Fines wash into the low spots and hold the damp.
+  yard_ *= 1.0 - 0.17 * smoothstep(0.50, 0.72, gSoft(at * 0.06 + 13.0));
+  yard_ = mix(yard_, soil * 0.95, 0.30 * smoothstep(0.55, 0.75, gSoft(at * 0.10 + 63.0)));
+  // The lane, by the distance from where the trailers' axles go. In the bends the tractors run up to 5 m wide of that.
+  vec2 bend = abs(at - vec2(${f1((YARD.lane.x[0] + YARD.lane.x[1]) / 2)}, ${f1((YARD.lane.z[0] + YARD.lane.z[1]) / 2)})) - vec2(${f1((YARD.lane.x[1] - YARD.lane.x[0]) / 2 - YARD.lane.radius)}, ${f1((YARD.lane.z[1] - YARD.lane.z[0]) / 2 - YARD.lane.radius)});
+  float lane = length(max(bend, 0.0)) + min(max(bend.x, bend.y), 0.0) - ${f1(YARD.lane.radius)};
+  float corner = smoothstep(0.0, 4.0, min(bend.x, bend.y) + 3.0);
+  // In from the road, and out to it.
+  vec2 in_ = at - vec2(${f1(YARD.enter[0][0])}, ${f1(YARD.enter[0][1])}), leg_ = vec2(${f1(YARD.enter[1][0] - YARD.enter[0][0])}, ${f1(YARD.enter[1][1] - YARD.enter[0][1])});
+  float way_ = length(in_ - leg_ * clamp(dot(in_, leg_) / dot(leg_, leg_), 0.0, 1.0));
+  vec2 out_ = at - vec2(${f1(YARD.leave + 12)}, ${f1(YARD.lane.z[1] + 12)});
+  float leave = out_.x < 0.0 && out_.y < 0.0 ? abs(length(out_) - 12.0) : 1e3;
+  way_ = min(way_, leave);
+  float used = max(smoothstep(-2.6, -1.2, lane) * smoothstep(1.8 + 5.0 * corner, 1.0 + 3.6 * corner, lane), smoothstep(3.4, 1.8, way_));
+  vec3 driven = gWay(at, abs(lane) < way_ ? lane : way_, 0.0, stone, soil, small, mid);
+  yard_ = mix(yard_, driven * 1.06, used * (0.55 + 0.35 * mid));
+  // Weeds along the foot of the fence, where no mower reaches.
+  vec2 wire = abs(at - vec2(${f1((YARD.fence.x[0] + YARD.fence.x[1]) / 2)}, ${f1((YARD.fence.z[0] + YARD.fence.z[1]) / 2)})) - vec2(${f1((YARD.fence.x[1] - YARD.fence.x[0]) / 2)}, ${f1((YARD.fence.z[1] - YARD.fence.z[0]) / 2)});
+  float line_ = abs(length(max(wire, 0.0)) + min(max(wire.x, wire.y), 0.0));
+  yard_ = mix(yard_, grass * 0.9, smoothstep(0.75, 0.15, line_ + 0.6 * (small - 0.5)) * smoothstep(0.42, 0.62, mid) * ${f1(fenced ? 0.85 : 0)});
   colour = mix(colour, yard_, pad);
 } else if (lined) {
   up = vNb;
@@ -649,9 +691,10 @@ if (outside) {
   float load = (gNoise(vec2(since * 0.8, lane * 7.3)) - 0.5) * 1.1 + (gNoise(vec2(since * 0.45, lanes * 3.4 + lane * 5.1)) - 0.5) * 0.9;
   float kind = gNoise(vec2(since * 0.21 + 30.0, lane * 3.7 + 2.0));
   float track = gGrain(vec2(vAt.x * 0.09 + mid * 1.5, vAt.z * 0.9), 1.0);
-  colour = soil * (1.0 + 0.30 * load) * mix(vec3(1.10, 0.98, 0.86), vec3(0.92, 0.98, 1.04), kind) * (0.80 + 0.36 * track);
+  colour = soil * (1.0 + 0.30 * load) * mix(vec3(1.10, 0.98, 0.86), vec3(0.96, 0.985, 1.0), kind) * (0.80 + 0.36 * track);
   // Dug damp and dark, it dries pale within a week, and stays darker where water stands after rain.
-  float days = since * 1.4;
+  // Where no face is open, the last of it dried long ago.
+  float days = since * 1.4 + 9.0 * (1.0 - uWork);
   colour *= mix(0.62, 1.04, smoothstep(0.0, 7.0, days));
   colour *= 1.0 - 0.20 * smoothstep(0.54, 0.70, gSoft(at * 0.045 + 21.0));
   // The dozer that spreads it works along the lane, a blade's width at a time, and leaves a ridge at the edge of each pass.
@@ -761,8 +804,10 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
 
   /* The surface. */
   const count = (nx + 1) * (nz + 1);
+  // The working face tilts the deck only while it is open, so its slope is kept apart from the deck's.
+  const tip = new Float32Array(count * 2);
+  const W = new Float32Array(count);
   const [pos, nf, nl, nb, lev, ins, way] = [new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 4), new Float32Array(count), new Float32Array(count * 2)];
-  const lidOf = (x: number, z: number) => shape.deck(x, z) + shape.bump(x, z);
   const F = new Float32Array(count);
   const L = new Float32Array(count);
   const B = new Float32Array(count);
@@ -771,7 +816,7 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
     for (let i = 0; i <= nx; i++) {
       const [x, z, k] = [xs[i]!, zs[j]!, at(i, j)];
       const [f, deck, bump, base, inward] = levels(shape, x, z);
-      [F[k], L[k], B[k]] = [f, lidOf(x, z), base];
+      [F[k], L[k], B[k], W[k]] = [f, deck, base, bump];
       pos.set([x, 0, z], k * 3);
       lev.set([f, deck, bump, base], k * 4);
       ins[k] = inward;
@@ -791,6 +836,9 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
       slope(F, nf, i, j);
       slope(L, nl, i, j);
       slope(B, nb, i, j);
+      const k = at(i, j) * 2;
+      tip[k] = (W[at(Math.min(nx, i + 1), j)]! - W[at(Math.max(0, i - 1), j)]!) / (xs[Math.min(nx, i + 1)]! - xs[Math.max(0, i - 1)]!);
+      tip[k + 1] = (W[at(i, Math.min(nz, j + 1))]! - W[at(i, Math.max(0, j - 1))]!) / (zs[Math.min(nz, j + 1)]! - zs[Math.max(0, j - 1)]!);
       if (i < nx && j < nz) index.push(at(i, j), at(i, j + 1), at(i + 1, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1));
     }
   const g = new THREE.BufferGeometry();
@@ -798,18 +846,19 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   g.setAttribute("normal", new THREE.BufferAttribute(nf, 3));
   g.setAttribute("aNl", new THREE.BufferAttribute(nl, 3));
   g.setAttribute("aNb", new THREE.BufferAttribute(nb, 3));
+  g.setAttribute("aTip", new THREE.BufferAttribute(tip, 2));
   g.setAttribute("aLevel", new THREE.BufferAttribute(lev, 4));
   g.setAttribute("aIn", new THREE.BufferAttribute(ins, 1));
   g.setAttribute("aWay", new THREE.BufferAttribute(way, 2));
   g.setIndex(index);
-  const { m, code } = surfaceMaterial(shape, uniforms);
+  const { m, code } = surfaceMaterial(shape, uniforms, !!o.gas);
   const face = { value: new THREE.Vector2(shape.face.x, shape.face.z) };
   onSurface(m, uniforms, {
     // Every site's own dimensions are written into its shader.
     key: code,
     uniforms: { uRest: uniforms.uRest, uPace: uniforms.uPace, uLane: uniforms.uLane, uFace: face, uGate: uniforms.uGate },
-    varying: "attribute vec3 aNl; attribute vec3 aNb; attribute vec2 aWay;\nvarying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad; varying float vRun;",
-    vertex: "vNf = normal; vNl = aNl; vNb = aNb; vAt = transformed; vRoad = aWay.x; vRun = aWay.y;",
+    varying: "attribute vec3 aNl; attribute vec3 aNb; attribute vec2 aWay; attribute vec2 aTip;\nvarying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad; varying float vRun;",
+    vertex: "vNf = normal; vNl = normalize(vec3(aNl.x / aNl.y - aTip.x * uWork, 1.0, aNl.z / aNl.y - aTip.y * uWork)); vNb = aNb; vAt = transformed; vRoad = aWay.x; vRun = aWay.y;",
     fragment: (s) =>
       s
         .replace(
@@ -970,7 +1019,8 @@ if (under > 0.0) {
     set(level, working) {
       uniforms.uLevel.value = level;
       uniforms.uWork.value = working ? 1 : 0;
-      uniforms.uGate.value.set(...shape.gateAt(level));
+      const [x, z] = shape.gateAt(level);
+      uniforms.uGate.value.set(x, z);
     },
     pace(perDay) {
       const metres = Math.min(40, Math.max(2, perDay / (2 * FACE.z * FACE.high)));

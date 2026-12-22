@@ -10,11 +10,12 @@ import { COMPACTOR, makeCompactor } from "../models/compactor";
 import { FLARE, makeBlowerSkid, makeFlare, makeWellhead, pipe, plantMats, SKID, type Flare } from "../models/gasplant";
 import { fuse, movers } from "../models/fuse";
 import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
-import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
+import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, YARD, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
 import { GOLDEN, type Weather } from "../models/light";
 import { makeForest, prepareTrees, type Forest, type Placement, type Species } from "../models/trees";
 import { makeRig } from "../models/truck";
 import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
+import { makeYard, PULL, tankerWay } from "../models/yard";
 import { clamp, mix, reduced } from "./lib";
 import { stage, type Options, type Stage } from "./stage";
 
@@ -108,25 +109,52 @@ function rig(kind: "walking-floor" | "tanker", colour: string): Rolling {
 
 /** From the kingpin to the middle of the trailer's axles, metres. */
 const TOW = 11.4;
+/** Seconds the tanker stands under the loading arm. */
+const LOADING = 34;
+/** How a loaded rig gathers speed and how its driver brakes for a stop, m/s². */
+const [PULLS, BRAKES] = [0.45, 0.8];
 /** A rig on a road: it follows its line at a loaded truck's pace, and the trailer follows its kingpin. */
 class Driver {
   private spots: THREE.Vector3[] = [];
   private length = 1;
   private s = 0;
-  private wait = 0;
   private tail = Number.NaN;
+  private v = 0;
+  /** Where on its line it stops, as a share of it, and for how long. */
+  private stop?: { s: number; seconds: number };
+  private served = false;
+  /** Seconds it has stood at its stop, while it does. */
+  stood = Number.NaN;
   constructor(
     readonly rig: Rolling,
     start: number,
     private readonly pace: number,
+    private readonly tow = TOW,
   ) {
     this.s = start;
+    this.v = pace;
   }
   /** A closed line of points on the ground. `start` was a share of it. */
-  route(points: [x: number, z: number][]) {
+  route(points: [x: number, z: number][], stop?: { at: [x: number, z: number]; seconds: number; from: number }) {
     const curve = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, "centripetal");
+    curve.arcLengthDivisions = Math.max(200, points.length * 3);
     this.length = curve.getLength();
     this.spots = curve.getSpacedPoints(Math.ceil(this.length / 2));
+    this.tail = this.stood = Number.NaN;
+    this.served = false;
+    this.stop = undefined;
+    if (!stop) return;
+    let near = Infinity;
+    const [x, z] = stop.at;
+    for (let i = 0; i + 1 < this.spots.length; i++) {
+      const [a, b] = [this.spots[i]!, this.spots[i + 1]!];
+      const [dx, dz] = [b.x - a.x, b.z - a.z];
+      const t = clamp01(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz));
+      const off = Math.hypot(a.x + dx * t - x, a.z + dz * t - z);
+      if (off < near) [near, this.stop] = [off, { s: (i + t) / (this.spots.length - 1), seconds: stop.seconds }];
+    }
+    // It comes into view on its way there.
+    this.s = Math.max(0, this.stop!.s - stop.from / this.length);
   }
   private at(s: number) {
     const t = (((s % 1) + 1) % 1) * (this.spots.length - 1);
@@ -134,20 +162,44 @@ class Driver {
     const [a, b] = [this.spots[i]!, this.spots[i + 1]!];
     return { x: mix(a.x, b.x, t - i), z: mix(a.z, b.z, t - i), yaw: Math.atan2(b.x - a.x, b.z - a.z) };
   }
+  /** Goes on for so many seconds, and gives how far it went. */
+  private move(dt: number) {
+    const { stop } = this;
+    if (this.stood >= 0) {
+      this.stood += dt;
+      if (this.stood < stop!.seconds) return 0;
+      [this.stood, this.served] = [Number.NaN, true];
+    }
+    // Slower where the road bends.
+    const bend = Math.abs(turn(this.at(this.s + 9 / this.length).yaw, this.at(this.s).yaw));
+    const to = stop && !this.served && this.s <= stop.s ? (stop.s - this.s) * this.length : Infinity;
+    if (to < 0.02) {
+      [this.s, this.v, this.stood] = [stop!.s, 0, 0];
+      return 0;
+    }
+    this.v = Math.min(this.pace * (1 - 0.68 * clamp01(bend / 0.7)), Math.sqrt(2 * BRAKES * to), this.v + PULLS * dt);
+    const gone = Math.min(this.v * dt, to);
+    this.s += gone / this.length;
+    if (this.s >= 1) [this.s, this.served, this.tail] = [this.s % 1, false, Number.NaN];
+    return gone;
+  }
+  /** The trailer's wheels can only roll along it, so it swings by how far the kingpin moves across it. */
+  private swing(yaw: number, gone: number) {
+    this.tail += (gone / this.tow) * Math.sin(turn(yaw, this.tail));
+  }
   drive(dt: number, height: (x: number, z: number) => number, shown: (x: number, z: number) => boolean) {
     if (!this.spots.length) return;
-    const near = this.at(this.s);
-    // Slower where the road bends.
-    const bend = Math.abs(turn(this.at(this.s + 9 / this.length).yaw, near.yaw));
-    const v = this.pace * (1 - 0.68 * clamp01(bend / 0.7));
-    if (this.wait > 0) this.wait -= dt;
-    else this.s = (this.s + (v * dt) / this.length) % 1;
+    const gone = this.move(dt);
     const p = this.at(this.s);
     const { group, trailer } = this.rig;
     group.visible = shown(p.x, p.z);
-    if (Number.isNaN(this.tail) || dt === 0 || this.s * this.length < 1) this.tail = this.at(Math.max(0, this.s - TOW / this.length)).yaw;
-    // The trailer's wheels can only roll along it, so it swings by how far the kingpin moves across it.
-    this.tail += ((this.wait > 0 ? 0 : v * dt) / TOW) * Math.sin(turn(p.yaw, this.tail));
+    if (Number.isNaN(this.tail)) {
+      // As it stands after being pulled along the line this far.
+      const from = Math.max(0, this.s * this.length - 90);
+      this.tail = this.at(from / this.length).yaw;
+      for (let d = from; d < this.s * this.length; d++) this.swing(this.at(d / this.length).yaw, 1);
+    }
+    this.swing(p.yaw, gone);
     const nose = height(p.x + Math.sin(p.yaw) * 3, p.z + Math.cos(p.yaw) * 3);
     const back = height(p.x - Math.sin(p.yaw) * 3, p.z - Math.cos(p.yaw) * 3);
     group.position.set(p.x, (nose + back) / 2, p.z);
@@ -217,7 +269,12 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
   if (tipping) crew.add(tipping.group);
   const hauler = o.gas ? undefined : new Driver(rig("walking-floor", "#1f5a4c"), 0.62, 6.4);
   const second = o.gas ? undefined : new Driver(rig("walking-floor", "#274a72"), 0.12, 6.4);
-  const tanker = new Driver(rig("tanker", "#d8d4c8"), 0.3, 7.5);
+  const tanker = new Driver(rig("tanker", "#d8d4c8"), 0.3, 7.5, PULL);
+  /* The leachate tank and the rack the tanker loads at, merged but for the arm. */
+  const works = makeYard({ light: true, fence: !!o.gas });
+  fuse(works.works, movers(works.works, () => works.set({ arm: 0.7 }), 0.1), 0.05);
+  works.set({ arm: 0 });
+  let arm = 0;
 
   const layFace = () => {
     const n = new Noise3(23);
@@ -301,7 +358,7 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
         const back = smoothstep(0.28 * shape.deep + 20, 0.72 * shape.deep, b);
         const wood = back + 0.55 * n.noise(a / 30, 0, b / 30) - 0.32 + 0.3 * smoothstep(40, 58, a) * back;
         // The yard where the plant stands and trucks turn.
-        const yard = a < 58 && b < 104;
+        const yard = a < 63 && b < 104;
         if (r() > wood * 1.6 || yard) continue;
         const species = mixed[Math.floor(r() * mixed.length)]!;
         const full = { loblolly: 23, sweetgum: 21, poplar: 27, whiteoak: 20, redcedar: 10, liveoak: 14 }[species];
@@ -492,9 +549,9 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
   const route = () => {
     if (!hauler || Math.abs(level - routed) < 0.4) return;
     routed = level;
-    const [gx, gz] = shape.gateAt(level);
+    const [gx, gz, below] = shape.gateAt(level);
     // Off the perimeter road, up the haul road as far as the deck, and only the part near the block: the rest is a drive nobody sees.
-    const up = shape.climb.slice(0, Math.max(1, shape.climb.findIndex(([x, , z]) => x === gx && z === gz)));
+    const up = shape.climb.slice(0, Math.max(1, below));
     const [ux, , uz] = up[0]!;
     const seen = (x: number, z: number) => x > OUTSIDE - shape.across - 30 && z < shape.deep + 24;
     const ramp = up.filter((_, i) => i % 3 === 0).map(([x, , z]): [number, number] => [x, z]);
@@ -520,8 +577,11 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
   };
   const yard = () => {
     const seen = (list: [number, number][]) => list.filter(([x, z]) => z < shape.deep + 24 && x > OUTSIDE - shape.across - 24 && (x < 0 || z > 112));
-    const turn: [number, number][] = [[14, 104], [15, 90], [20, 76], [30, 64], [42, 60], [49, 66], [49, 75], [42, 80], [31, 79], [23, 86], [18, 98]];
-    tanker.route([...seen(shape.around(14)), ...turn, ...seen(shape.around(18)).reverse()]);
+    const { line, stop } = tankerWay();
+    // Loading takes a tanker some twenty minutes. Here it takes as long as the arm needs to be seen going in and coming out.
+    tanker.route([...seen(shape.around(14)), ...line, ...seen(shape.around(18)).reverse()], { at: stop, seconds: LOADING, from: reduced ? 0 : 34 });
+    works.group.position.y = shape.final(YARD.tank.x, YARD.tank.z);
+    add(works.group);
   };
   const inside = (x: number, z: number) => z < shape.deep - 9 && x > OUTSIDE - shape.across + 9;
 
@@ -688,6 +748,9 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     block.uniforms.uFlow.value += go * 0.16 * clamp01(last[0] / Math.max(1, last[2]));
     for (const f of flares) f.tick(clock);
     tanker.drive(go, (x, z) => shape.final(x, z), inside);
+    const at = tanker.stood;
+    const reach = reduced ? 1 : at >= 0 ? smoothstep(1.5, 9, at) * (1 - smoothstep(LOADING - 9, LOADING - 1.5, at)) : 0;
+    if (reach !== arm) works.set({ arm: (arm = reach) });
     if (!machine) return;
     for (const h of [hauler!, second!]) {
       if (crew.visible) h.drive(go, height, inside);

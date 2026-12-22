@@ -116,7 +116,14 @@ test("the haul road reaches the deck at a grade a loaded truck can climb", () =>
     }
     expect(s.climb[0]![1]).toBeLessThan(2);
     expect(s.climb.at(-1)![1]).toBeCloseTo(s.crest, 0);
-    expect(s.gateAt(s.high)).toEqual([s.climb.at(-1)![0], s.climb.at(-1)![2]]);
+    expect(s.gateAt(s.high).slice(0, 2)).toEqual([s.climb.at(-1)![0], s.climb.at(-1)![2]]);
+    // Wherever the deck stands on the way up, the road comes out level with it.
+    for (let f = 0.15; f < 1; f += 0.05) {
+      const level = f * s.high;
+      const [x, z] = s.gateAt(level);
+      const d = s.inward(x, z);
+      expect(Math.abs(level * (1 + s.lean * d) + s.deck(x, z) - s.final(x, z))).toBeLessThan(0.15);
+    }
   }
 });
 

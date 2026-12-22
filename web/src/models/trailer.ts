@@ -72,8 +72,8 @@ export const FLOOR = {
 /** The grid the load's surface is given on: `nx` points across from the left wall, `nz` along from the doors to the nose. */
 export const LOAD = { nx: 19, nz: 121, x0: TRAILER.innerW / 2, x1: -TRAILER.innerW / 2, z0: TAIL + 0.06, z1: NOSE - 0.08 } as const;
 
-/** The barrel inside 5 in of insulation is 1.67 m across and 12.9 m long, which holds the 7,000 gal with room to spare. */
-export const TANKER = { front: 0.86, barrel: 12.88, tandem: -10.85, spread: 1.245, radius: 0.965, slope: 0.95 * deg } as const;
+/** The barrel inside 5 in of insulation is 1.67 m across and 12.9 m long, which holds the 7,000 gal with room to spare. `manway` is the middle of the hatch in its top, measured from the kingpin like the rest. */
+export const TANKER = { front: 0.86, barrel: 12.88, tandem: -10.85, spread: 1.245, radius: 0.965, slope: 0.95 * deg, manway: -5.26 } as const;
 
 export const WEAR: Wear = { mudTop: 1.9, mudBottom: 0.15, mud: 0.55, dust: 0.5 };
 
