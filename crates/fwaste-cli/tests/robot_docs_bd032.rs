@@ -36,8 +36,12 @@ fn fresh(name: &str) -> Scratch {
 
 fn run_fwaste(step: &str, cwd: &Path, args: &[String]) -> (i32, Envelope, Value) {
     let started = Instant::now();
+    // The scratch folder is under cargo's target directory, which need not be inside this checkout. The CLI looks for
+    // the material bundle in the folders above it, so it is told where the bundle is.
+    let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wastedb");
     let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))
         .args(args)
+        .env("FWASTE_WASTEDB_ROOT", bundle)
         .current_dir(cwd)
         .output()
         .expect("run fwaste");

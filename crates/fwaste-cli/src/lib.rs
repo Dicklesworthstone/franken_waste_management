@@ -20,6 +20,7 @@
 //! no human rendering yet.
 #![forbid(unsafe_code)]
 
+mod card_cmd;
 pub mod claim_cmd;
 pub mod docs;
 pub mod effect_cmd;

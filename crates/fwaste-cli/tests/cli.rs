@@ -3,6 +3,7 @@
 //! schema (gate, bead, run id from `FWASTE_E2E_RUN_ID`, step, command, exit code, the SHA-256 of the envelope's
 //! bytes, duration, refusal codes and next actions).
 
+use fwaste_cli::BUILT;
 use fwaste_cli::verbs::{MILESTONE, VERBS};
 use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_ledger::journal::{Intent, Writer};
@@ -229,15 +230,22 @@ fn a_verb_registered_for_a_later_milestone_is_refused_with_535_and_its_next_acti
 
 #[test]
 fn a_registered_verb_this_build_lacks_says_so_and_points_at_the_list() {
-    let (exit, env) = fwaste("unbuilt-m0", &["owner", "show"]);
+    // Whichever verb of this milestone is still to be built, so that building one doesn't outdate the test.
+    let verb = VERBS
+        .iter()
+        .find(|v| v.milestone == MILESTONE && !BUILT.contains(&v.id))
+        .expect("every verb of this milestone is built, so this test has nothing left to check");
+    let (exit, env) = fwaste("unbuilt-m0", verb.words);
     assert_eq!(exit, 2);
+    assert_eq!(env.verb, verb.id);
     assert!(env.refusals.is_empty());
     assert!(
         why(&env).contains("does not implement it yet"),
         "{}",
         why(&env)
     );
-    assert!(why(&env).contains("plan §36.5"), "{}", why(&env));
+    let section = format!("plan §{}", verb.section);
+    assert!(why(&env).contains(&section), "{}", why(&env));
     assert!(cmd_argvs(&env).contains(&vec![
         "fwaste".into(),
         "robot-docs".into(),

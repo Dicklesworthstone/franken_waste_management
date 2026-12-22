@@ -95,6 +95,18 @@ ID the release does not hold.
 two records of one site. It cannot join permitted units, and it says nothing about ownership. A pair more than 10 km
 apart is refused with both records shown.
 
+## Export a card
+
+```bash
+fwaste twin card export hh:1000046 --out card.json --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN"
+```
+
+The file holds the site's EPA filing and LMOP listings with their releases. It leaves out every state fact and lists the
+releases it left out with their notices. It doesn't say whether the two sources agree, because that is a fact about the
+state's figure. Disposal is the total as filed, since carrying it to the state's date would give that date away.
+
+An export replaces only an earlier export of the same site. If it is interrupted, the earlier file is still whole.
+
 ## What it does not tell you
 
 A disagreement shows that the listed assumptions cannot all hold. It does not say which source is wrong, that a

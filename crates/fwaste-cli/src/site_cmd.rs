@@ -256,7 +256,7 @@ pub(crate) fn qualified(s: &str) -> String {
     }
 }
 
-fn tons(d: Decimal) -> Exact {
+pub(crate) fn tons(d: Decimal) -> Exact {
     let quantum = Decimal::new(1, d.scale()).expect("scale from validated decimal");
     Exact::new(d, quantum, "t", "as_disposed").expect("one decimal quantum")
 }

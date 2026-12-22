@@ -259,7 +259,7 @@ impl Study<'_> {
     }
 
     /// Cards already known at the cut, oldest first. The last one stands.
-    fn known(&self, key: &str) -> &[Card] {
+    pub(crate) fn known(&self, key: &str) -> &[Card] {
         let all = self.cards.sites.get(key).map_or(&[][..], Vec::as_slice);
         &all[..all.partition_point(|c| c.known_from.as_str() <= self.as_of)]
     }
@@ -533,7 +533,7 @@ impl Study<'_> {
     }
 
     /// The notices and digests of just the releases a card cites. Their obligations travel with every output.
-    fn cited(&self, card: &Card) -> Value {
+    pub(crate) fn cited(&self, card: &Card) -> Value {
         let ids = card.records.iter().map(|r| &r.source);
         let ids = ids.chain(card.roles.iter().map(|r| &r.source));
         json!(
@@ -542,7 +542,7 @@ impl Study<'_> {
         )
     }
 
-    fn again(&self, words: &[&str], why: &str) -> NextAction {
+    pub(crate) fn again(&self, words: &[&str], why: &str) -> NextAction {
         let mut argv = vec!["fwaste"];
         argv.extend_from_slice(words);
         argv.extend(self.rerun.iter().map(String::as_str));
@@ -880,6 +880,7 @@ impl Study<'_> {
             env
         };
         match verb {
+            "twin.card.export" => self.export(call, report),
             "owner.show" => match self.owner(&call.args[0]) {
                 Ok(v) => {
                     report["owner"] = v;

@@ -1509,6 +1509,9 @@ id = "twin.card.export"
 words = ["twin", "card", "export"]
 milestone = "M0"
 section = "37.5"
+args = ["id"]
+flags = ["--out <file>", "--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>"]
+required = ["--out", "--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
 id = "twin.conflict.show"

@@ -545,3 +545,192 @@ fn the_bench_covers_its_cohort_and_keeps_every_quartile_a_range() {
         2,
     );
 }
+
+fn export(step: &str, id: &str, out: &std::path::Path, cards: &str, cut: &str) -> (i32, Envelope) {
+    let opts = files(cards, cut);
+    let mut argv = vec!["twin", "card", "export", id, "--out", out.to_str().unwrap()];
+    argv.extend(opts.iter().map(String::as_str));
+    fwaste(step, &argv)
+}
+
+#[test]
+fn an_export_holds_the_federal_filing_and_nothing_of_the_states() {
+    let dir = fresh("export");
+    let out = dir.0.join("card.json");
+    let (exit, env) = export("export", "2000004", &out, CARDS, LATER);
+    assert_eq!(exit, 0, "{}", why(&env));
+    let bytes = std::fs::read(&out).unwrap();
+    let card: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(to_canonical_bytes(&card).unwrap(), bytes);
+    assert_eq!(check_result(&card), vec![]);
+    assert_eq!(card["site"]["id"], "hh:2000004");
+    assert_eq!(card["federal"]["design_capacity"]["amount"], "1000");
+    assert_eq!(card["federal"]["cumulative"]["amount"], "320");
+    assert_eq!(card["federal"]["capacity_source"]["row"], 7);
+    assert_eq!(card["listings"]["records"][0]["id"], "lmop:24");
+    assert_eq!(card["permitted_use"], "internal_t1_lane");
+    assert_eq!(card["export_authorized"], false);
+    // What was left out is named with its notice.
+    let withheld = card["state"]["withheld"].as_array().unwrap();
+    assert!(!withheld.is_empty());
+    for w in withheld {
+        assert_eq!(w["release"]["attribution"], "Example notice");
+        assert!(w["id"].as_str().unwrap().ends_with("@2026-12-20"));
+    }
+    let report = env.result.as_ref().unwrap();
+    assert_eq!(report["export"]["digest"], digest(&bytes));
+    assert_eq!(report["export"]["replaced"], Value::Null);
+    assert_eq!(report["export"]["withheld"], card["state"]["withheld"]);
+    // The command for the rest runs.
+    let (exit, _) = fwaste("export-next", &argv_of(&cmd_argvs(&env)[0]));
+    assert_eq!(exit, 0);
+
+    // Change every state fact about the site and keep the releases: the file does not move by a byte.
+    let mut other: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    let latest = other["sites"]["2000004"].as_array_mut().unwrap();
+    let latest = latest.last_mut().unwrap();
+    latest["disposed"]["on"] = json!("2025-10-01");
+    latest["disposed"]["lo_t"] = json!("530.000000");
+    for r in latest["records"].as_array_mut().unwrap() {
+        r["amount"] = json!("12345");
+        r["limit"] = json!("67890");
+        r["record"] = json!("99-ZZ-9999 Another name");
+        r["measured_on"] = json!("2025-10-01");
+        r["row"] = json!(77);
+    }
+    for r in latest["roles"].as_array_mut().unwrap() {
+        r["name"] = json!("Somebody Else Inc");
+        r["started_on"] = json!("2001-02-03");
+    }
+    let changed = dir.0.join("cards.json");
+    std::fs::write(&changed, to_canonical_bytes(&other).unwrap()).unwrap();
+    let again = dir.0.join("again.json");
+    let (exit, env) = export(
+        "export-other-facts",
+        "hh:2000004",
+        &again,
+        changed.to_str().unwrap(),
+        LATER,
+    );
+    assert_eq!(exit, 0, "{}", why(&env));
+    assert_eq!(std::fs::read(&again).unwrap(), bytes);
+    let seen = |cards: &str| {
+        let opts = files(cards, LATER);
+        let mut argv = vec!["set", "show", REVISED];
+        argv.extend(opts.iter().map(String::as_str));
+        fwaste("export-facts-differ", &argv).1.result.unwrap()["state_evidence"]["comparison"]
+            .take()
+    };
+    assert_ne!(
+        seen(CARDS),
+        seen(changed.to_str().unwrap()),
+        "the facts did change"
+    );
+}
+
+#[test]
+fn an_export_replaces_only_an_export_of_the_same_site() {
+    let dir = fresh("export-over");
+    let out = dir.0.join("card.json");
+    let (exit, _) = export("export-first", "2000004", &out, CARDS, FIRST);
+    assert_eq!(exit, 0);
+    let first = std::fs::read(&out).unwrap();
+    // Another site's card, a note and a folder are left as they are.
+    let note = dir.0.join("note.txt");
+    std::fs::write(&note, "kept").unwrap();
+    for (step, id, at) in [
+        ("export-other-site", "2000001", &out),
+        ("export-note", "2000004", &note),
+        ("export-folder", "2000004", &dir.0),
+    ] {
+        let (exit, env) = export(step, id, at, CARDS, LATER);
+        assert_eq!(exit, 2, "{step}: {}", why(&env));
+        assert!(why(&env).contains("Nothing was written"), "{}", why(&env));
+    }
+    assert_eq!(std::fs::read(&out).unwrap(), first);
+    assert_eq!(std::fs::read(&note).unwrap(), b"kept");
+    let (exit, env) = export(
+        "export-nowhere",
+        "2000004",
+        &dir.0.join("no/card.json"),
+        CARDS,
+        LATER,
+    );
+    assert_eq!(exit, 5, "{}", why(&env));
+    let (exit, env) = export(
+        "export-unknown",
+        "9999999",
+        &dir.0.join("x.json"),
+        CARDS,
+        LATER,
+    );
+    assert_eq!((exit, env.refusals[0].code.as_str()), (5, "FWASTE-REF-253"));
+    // The same site at a later cut replaces the first and says what it replaced.
+    let (exit, env) = export("export-second", "2000004", &out, CARDS, LATER);
+    assert_eq!(exit, 0, "{}", why(&env));
+    assert_eq!(env.result.unwrap()["export"]["replaced"], digest(&first));
+    assert_ne!(std::fs::read(&out).unwrap(), first);
+    let left: Vec<_> = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left.len(), 2, "no part files stay behind: {left:?}");
+}
+
+/// The kernel stops the process part of the way through the record: it may not write past a file's first block.
+#[cfg(unix)]
+#[test]
+fn an_export_killed_mid_record_leaves_the_last_one_whole() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let dir = fresh("export-killed");
+    let out = dir.0.join("card.json");
+    let (exit, _) = export("export-before", "2000004", &out, CARDS, FIRST);
+    assert_eq!(exit, 0);
+    let first = std::fs::read(&out).unwrap();
+    let ids = |step: &str, verb: &str, field: &str| {
+        let r = report(step, &["twin", verb], LATER);
+        let rows = r[field].as_array().unwrap().clone();
+        rows.iter()
+            .map(|x| x["set_id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let queue = ids("queue-before", "tasks", "tasks");
+    let killed = std::process::Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -c 0; ulimit -f 1; exec \"$0\" \"$@\"",
+            env!("CARGO_BIN_EXE_fwaste"),
+        ])
+        .args([
+            "twin",
+            "card",
+            "export",
+            "2000004",
+            "--out",
+            out.to_str().unwrap(),
+        ])
+        .args(files(CARDS, LATER))
+        .output()
+        .unwrap();
+    // SIGXFSZ is 25 on Linux and macOS.
+    assert_eq!(killed.status.signal(), Some(25), "{killed:?}");
+    assert_eq!(std::fs::read(&out).unwrap(), first);
+    let part = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "part"))
+        .expect("the record it was writing");
+    let half = std::fs::read(&part).unwrap();
+    assert!(!half.is_empty() && serde_json::from_slice::<Value>(&half).is_err());
+    // The reviewer's queue and the contradictions behind it still agree, and the next export completes.
+    assert_eq!(ids("queue-after", "tasks", "tasks"), queue);
+    assert_eq!(
+        ids("contradictions-after", "contradictions", "contradictions"),
+        queue
+    );
+    let (exit, env) = export("export-after", "2000004", &out, CARDS, LATER);
+    assert_eq!(exit, 0, "{}", why(&env));
+    assert_eq!(env.result.unwrap()["export"]["replaced"], digest(&first));
+    let whole = std::fs::read(&out).unwrap();
+    assert!(whole.starts_with(&half) && whole.len() > half.len());
+}

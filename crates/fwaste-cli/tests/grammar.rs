@@ -51,7 +51,13 @@ fn bare_fwaste_is_triage_and_longest_words_win() {
         (r.verb.id, r.args.as_slice()),
         ("replay", &["./runs/r1".to_string()][..])
     );
-    assert_eq!(parse("twin bench plan").unwrap().verb.id, "twin.bench.plan");
+    assert_eq!(
+        parse("twin bench plan --index i --pin p --cards c --cards-pin q")
+            .unwrap()
+            .verb
+            .id,
+        "twin.bench.plan"
+    );
     assert_eq!(
         parse("twin bench --province on")
             .unwrap()
