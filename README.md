@@ -1126,6 +1126,25 @@ leave both candidates at Grade C. Of the five reporters without matching program
 two have Grade B site matches and three remain unmatched. Neither Grade B match counts
 toward the target. The last step still fails on this release.
 
+### Compare filings and test an intake interruption
+
+Use the [capacity review](docs/capacity-review.md) to trace the state
+comparisons and to see how one suspect conversion can change a review.
+Then [test two simultaneous interruptions](docs/intake-interruptions.md).
+Badlands and Mid-Valley each fit on their own in a 30-day example. Together
+they need 52,246,954 kg more than the modeled receivers can take. Check
+what happens when Azusa declines or the receiving radius changes. The
+results use reported locations and hypothetical limits. They cannot
+establish route feasibility, eligibility or spare capacity.
+
+These commands use the verified local atlas and the retained EPA and SWIS
+archives. Keep all files private.
+
+```bash
+python3 -I -B tools/decision_checks/capacity.py --replay review 1002514 1006465 1006817
+python3 -I -B tools/decision_checks/capacity.py --replay interrupt 1000046 1003918 --exclude 1007682
+```
+
 ### Rebuild the Texas comparison
 
 With the same archive, join 98 Texas facilities to the retained [FRS and AS-187 extracts](.mor/run-20261130T2200Z/repro/P02-SB-landfill-identification/).
