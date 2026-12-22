@@ -7,6 +7,14 @@ dispatch rules are hypothetical. **A shortfall measures unmet storage in a scena
 No screen output determines treatment suitability, actual discharge,
 drainage design or compliance.
 
+To share vehicles between three cells, open [**Shared haulage**](shared-haulage.md)
+from the same atlas. The two views use the same hourly water and tracer balance.
+Storm operations assigns slots at a single point and can vary the footprint and drainage
+layer. Shared haulage fixes the centered footprint, uses the basic drainage calculation
+and schedules individual trips against a finite fleet and receiving yard. Its automatic
+outage uses the three points together. A return link to a terrain window carries the
+point identifier alone.
+
 ## The decision that changes with the point
 
 Use `echo:2202787`, year 2025, first gauge, liquid precipitation, the centered mixed

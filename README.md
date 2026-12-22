@@ -13,6 +13,17 @@ Bookmark **`data/atlas/current/index.html`** for the [offline US Waste Atlas](#e
 The atlas has one current edition. Test roots show **CANDIDATE**. Paths under `releases/` are preserved snapshots.
 Use [`bookmark` with the installation receipt](docs/us-waste-twin.md#read-a-current-edition)
 to check the exact local address before relying on a copy.
+Try [**Shared haulage → Moreno Valley**](docs/shared-haulage.md). Three hypothetical
+cells compete for one receiving yard. On February 16, a second tanker uses the
+last booking by noon. The single tanker makes its last pickup at 17:00.
+Trace both schedules, then move the four-day interruption through every
+possible start in 2025. Only two of 362 starts leave unmet storage in this
+example. Test the same change across 771 groups and see who gets worse
+even when a group improves. Then [keep December’s water](docs/shared-haulage.md#carry-water-across-new-year)
+for a 731-day run. Under fixed gauges and uninterrupted service, restarting
+from empty hides 48 trips in 2025 in this example.
+The weather and terrain come from public records.
+The vehicles, routes, receiving limits and outages are assumptions.
 Compare landfill filings, hazardous waste receipts, plant fuel use and county coverage.
 The separate Massachusetts register adds disposal polygons and recycling reports.
 Open [**Georgia**](docs/georgia-reports.md) to see how 2019's available cells can balance
@@ -346,7 +357,8 @@ tests/e2e/                                           end-to-end scripts; bootstr
 evidence/bootstrap/                                  bootstrap closure bundles (ADR-VER-05)
 tools/week1_capture/                                 the BD-000 day-1 capture: inventory, wget --warc, WARC-only report, anchoring
 tools/decision_checks/                               offline inventory readers, process models, report comparisons and the local atlas publisher
-docs/us-waste-twin.md                                the twelve atlas views, their inputs, worked examples, replay and installation
+docs/us-waste-twin.md                                the thirteen atlas views, their inputs, worked examples, replay and installation
+docs/shared-haulage.md                               shared tankers, shift books, timing, opening stocks and regional comparisons
 web/                                                 franken-waste.com: a static site whose twins and calculators run this workspace's Rust as WebAssembly
 docs/upstream/, docs/field/                          upstream ask filings; owner drafts for field-data requests
 COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md   the plan (assembled from planning/plan_parts; do not hand-edit)
@@ -723,13 +735,14 @@ For a leased export pass `--lease-id ID --at UTC` to `backup` with the actual ex
 
 ### Explore the US Waste Atlas
 
-Use **`data/atlas/current/index.html`** for the twelve views. They include the national and
+Use **`data/atlas/current/index.html`** for the thirteen views. They include the national and
 Massachusetts maps, [Georgia reports](docs/georgia-reports.md),
 [EPA facilities](docs/epa-facilities.md), [storm operations](docs/storm-operations.md),
+[shared haulage](docs/shared-haulage.md),
 US terrain, Massachusetts 3D terrain, precipitation, landfill gas, airspace history, repeat
 lidar and NASA methane observations. In a fresh checkout,
 [build from the retained releases](docs/us-waste-twin.md#reproduce-the-edition) first.
-See [how the twelve views fit together](docs/us-waste-twin.md#how-the-twelve-views-fit-together)
+See [how the views fit together](docs/us-waste-twin.md#how-the-views-fit-together)
 to tell which observations and simulations a result depends on.
 The [inventory reader](tools/decision_checks/us_assets.py) keeps a separate row
 for each program record. One site can have several rows, one row can describe

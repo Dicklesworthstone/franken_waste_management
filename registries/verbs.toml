@@ -1012,6 +1012,8 @@ words = ["owner", "show"]
 milestone = "M0"
 section = "36.5"
 args = ["entity"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>"]
+required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
 id = "parcel.balance"
@@ -1370,7 +1372,8 @@ words = ["set", "show"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
-flags = ["--members"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--members", "--capacity-band-bps <bps>", "--max-age-days <days>", "--point"]
+required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
 id = "shadow.drift"
@@ -1411,7 +1414,7 @@ words = ["site", "show"]
 milestone = "M0"
 section = "37.5"
 args = ["id"]
-flags = ["--index <file>", "--pin <digest>", "--country <country>", "--members", "--set", "--capacity-band-bps <bps>", "--point"]
+flags = ["--index <file>", "--pin <digest>", "--country <country>", "--members", "--set", "--capacity-band-bps <bps>", "--point", "--cards <file>", "--cards-pin <digest>", "--max-age-days <days>"]
 required = ["--index", "--pin"]
 
 [[verb]]
@@ -1510,13 +1513,16 @@ words = ["twin", "conflict", "show"]
 milestone = "M0"
 section = "37.5"
 args = ["id"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--capacity-band-bps <bps>", "--max-age-days <days>"]
+required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
 id = "twin.contradictions"
 words = ["twin", "contradictions"]
 milestone = "M0"
 section = "37.5"
-flags = ["--market <market>"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--capacity-band-bps <bps>", "--state <state>", "--market <market>"]
+required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
 id = "twin.forecast.register"
@@ -1530,13 +1536,16 @@ words = ["twin", "link", "review"]
 milestone = "M0"
 section = "36.5"
 args = ["edge"]
-flags = ["--relation"]
+flags = ["--index <file>", "--pin <digest>", "--relation"]
+required = ["--index", "--pin"]
 
 [[verb]]
 id = "twin.link.stats"
 words = ["twin", "link", "stats"]
 milestone = "M0"
 section = "36.5"
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--state <state>"]
+required = ["--index", "--pin"]
 
 [[verb]]
 id = "twin.market"
@@ -1564,7 +1573,8 @@ id = "twin.tasks"
 words = ["twin", "tasks"]
 milestone = "M0"
 section = "37.5"
-flags = ["--market <id>"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--capacity-band-bps <bps>", "--state <state>", "--market <id>"]
+required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
 id = "units.convert"

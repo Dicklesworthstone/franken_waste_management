@@ -1,13 +1,22 @@
 # US waste twin field guide
 
 **Bookmark `data/atlas/current/index.html` in a local browser.** Confirm the header says **CURRENT**.
-All twelve views belong to the same installation. Reopen the entry after a switch.
+All thirteen views belong to the same installation. Reopen the entry after a switch.
 A tab already open in a browser still contains its old data. A new test root
 shows **CANDIDATE** and a saved release by digest shows **SNAPSHOT**. Older
 builds could show **CURRENT** inside any folder named `current`, so use the
 exact bookmark and the separate receipt, even when the label looks right.
 A digest path is for historical inspection. Research previews and earlier receipts
 cannot establish which revision is current.
+
+**Shared haulage** asks when a second tanker helps. In [Moreno Valley](shared-haulage.md)
+the last pickup moves five hours earlier. Inspect the choices that leave one
+point short. Test every possible interruption date, then compare 771 groups
+across the country. Try one group per distinct triple, or exclude reuse of points
+and rain gauges across groups. Open [the two calendars](shared-haulage.md#carry-water-across-new-year)
+to see how December stock can change work in January even when total
+shortfall stays the same. The weather, terrain and reported coordinates
+come from public records. The book of trips is a simulated schedule.
 
 **Storm operations** starts at a [worked example in Pennsylvania](storm-operations.md).
 Use **Bethlehem pair** to see how a 319 m change in the reported coordinate affects
@@ -66,6 +75,7 @@ cannot establish that a historical registry entry is current.
 | Does another inventory add leads? | 19,535 ECHO records, 10,436 links to the original inventory and 233 landfill-coded rows in 173 additional county outlines | 1,063 outlines still lack both indications. A code can reflect an earlier activity. Registry IDs disagree in 1,115 pairs. |
 | What is reported about water? | 8,898 NPDES keys, 19,072 dated versions, 12,412 feature rows and 45,308 inspection rows | 26 keys require identity review. A feature does not establish a connection, flow, measurement or permit authority. |
 | Would a service interruption change storage? | 11,688 program records, 11,362 complete terrain windows and 9,582 records with a complete window and at least one rain year. Compare daily weather and matched outage scenarios. | The square, runoff, cover, pump, tracer and service assumptions require field measurements. No actual overflow or contract can be inferred. |
+| Can cells share a tanker? | 771 three-point experiments, including 528 with the same rain gauges across 731 days. Check trips, waits, balances and who goes short when service changes. | The points can be unrelated. The yard, vehicle access, travel times, quotas, outages and starting inventories are hypothetical. The groups overlap. |
 | Which records might describe one site? | 6,479 direct candidate pairs, keyed by program ID, FRS ID or normalized address, city and state | 428 records have multiple candidates within a source. 391 have a candidate over 10 km away. No transitive or distance-only joins. |
 | Is a site operating? | Dated filings and separately attributed state account statuses | A receipt, power row or registry point cannot prove present operations, legal authority, control or acceptance. |
 | How much waste moves? | Reported annual disposal, Form WR receipts, EIA fuel use, and separate state reports | Each has its own unit, material definition and coverage. The same waste can appear at multiple stages. |
@@ -77,7 +87,7 @@ cannot establish that a historical registry entry is current.
 | How much methane does the waste generate? | 18,670 EPA filings. Replay 838 municipal models, change collection assumptions at 744 records and check the 2020 assumptions against three later filings at 86 closed landfills. | Generation, metered recovery and emissions have different meanings. Later filings provide a check on reported models. They cannot validate physical gas production. |
 | What did EMIT see nearby? | 7,031 landfill records have a satellite scene footprint. At 1 km, 99 plume complexes are near 200 records. Compare the image, overpass timing, cloud fields, solar angles and alternative coordinates. | Multiple records lie near 90 of those complexes. A footprint cannot establish visibility, a source, a flux or an annual total. |
 
-## How the twelve views fit together
+## How the views fit together
 
 A release is a set of compatible observations. Each arrow below identifies
 an input checked during assembly. The reader can compare two records without
@@ -100,6 +110,8 @@ flowchart LR
     epa --> storm[Storm operations]
     rain --> storm
     relief --> storm
+    storm --> fleet[Shared haulage]
+    relief --> fleet
     us --> gas[Landfill gas]
     gas --> plumes[Methane from orbit]
     us --> plumes
@@ -121,6 +133,7 @@ property to another facility as a measured fact.
 | Observation time and source bytes | [Capture tools](../tools/week1_capture/) and [inventory reader](../tools/decision_checks/us_assets.py) | Use the saved digest and capture time. The annual label selects a reporting period. It cannot move knowledge into the past. |
 | Report or coordinate behind a marker | [EPA links](../tools/decision_checks/facilities.py), [Georgia tables](../tools/decision_checks/georgia_tables.py) and [comparisons](../tools/decision_checks/georgia_history.py) | Keep each identifier, point, source row and reporting year. The same text can cover multiple entries. |
 | Model result | [Storm inputs](../tools/decision_checks/storm.py), [daily calculation](../tools/decision_checks/storm_case.py) and [hourly drainage](../tools/decision_checks/storm_drainage.py) | Follow the measured terrain and gauge inputs separately from assumed geometry, material parameters and service. Reproduce the external solver comparison before interpreting a change. |
+| A shift or a comparison | [Group selection](../tools/decision_checks/dispatch.py), [fleet](../tools/decision_checks/dispatch_fleet.py) and [shift checks](../tools/decision_checks/dispatch_book.py) | Check the study, model, controls, year and calendar date. Follow a booking through loading, return and unloading. Compare the point outcomes as well as the group total. |
 | Exact page | [Publisher](../tools/decision_checks/atlas_release.py) and [page assembly](../tools/decision_checks/atlas_studies.py) | A study pin identifies its JSON. The release digest also covers rendered files through the manifest. A revised display can therefore have the same study pin and a new release digest. |
 | A saved result that no longer opens | [Edition checks](../tests/e2e/bd-140/atlas_editions.py) and [Georgia browser checks](../tests/e2e/bd-140/georgia_browser.py) | Start with the receipt for the intended edition. Keep the original comparison link intact. Use the historical release by digest if its inputs have changed. |
 
@@ -135,14 +148,15 @@ Do not copy local study payloads or receipts into that build.
 
 ## Read a current edition
 
-Run the examples in Bash from the repository root. Set `promotion` to the separate
-receipt saved when installing the atlas. To get a single verified local address,
-run the following command and open its `url` in the browser. The command
-does not launch a browser or change any file.
+Run the examples in Bash from the repository root. Use the separate receipt
+saved when installing the atlas. In a prepared checkout the default is
+`data/atlas/installed.receipt`. To check a different saved receipt, set
+`promotion` to its path. Open the returned `url` in the browser only on success.
+The command leaves the files and browser alone.
 
 ```bash
-python3 -I -B tools/decision_checks/atlas_release.py bookmark \
-  --receipt "${promotion:?Set promotion to the saved installation receipt}"
+promotion=${promotion:-data/atlas/installed.receipt}
+python3 -I -B tools/decision_checks/atlas_release.py bookmark --receipt "$promotion"
 ```
 
 `bookmark` checks the installed files, software, release digest, view metadata,
@@ -178,10 +192,26 @@ for a population or quantity comparison.
 
 ### Distinguish the installed edition from an older copy
 
+In a prepared checkout, `python3 -I -B tools/decision_checks/atlas_release.py bookmark`
+checks the separate `data/atlas/installed.receipt`. It never infers the expected
+release from the selected link. A missing receipt stops the command. Supplying
+`--receipt` checks that file for one invocation and leaves the default alone.
+
+Full editions with Shared haulage also check a local `edition.css` marker.
+The [publisher](../tools/decision_checks/atlas_watch.py) hashes all unmarked pages,
+their data and the checking script. A change anywhere gives every page a new marker.
+Tabs opened through `current` check it when opened, shown, refocused and about
+once a minute while visible. A mismatch or an unreadable marker blocks the
+old display and offers **Reopen the atlas**. A sleeping or suspended tab
+may take longer. Direct snapshots retain their snapshot label and skip the check.
+Preexisting tabs from older releases have no such detector. Close those tabs.
+The marker catches a changed selection. Use the receipt to verify the actual files.
+
 Use the separate receipt from the successful installation as `promotion`.
 The first check verifies the selected files and installed software. The second
-also hashes every older edition against its own manifest. It identifies added
-and changed study inputs and gives only one entry path. An intact older
+also hashes every older edition against its own manifest. It lists added views,
+changes to JSON inputs, view-level model and template digests and whether the old
+edition has a selection marker. It gives only one entry path. An intact older
 manifest attests to those archived bytes. Its reader may have changed since
 that publication. Neither command deletes or promotes anything.
 
@@ -430,7 +460,9 @@ python3 -I -B tests/e2e/bd-140/operations.py --federal "$out/eia.json" --federal
 python3 -I -B tests/e2e/bd-140/flows.py --index "$out/rcra.json" --pin "$(jq -er .pin "$out/rcra.receipt")" --capture "$rcra"
 ```
 
-The commands below use the twelve study files built above. For an upgrade that
+The commands below take twelve input studies. The publisher derives a thirteenth
+view, Shared haulage, directly from Storm operations and US terrain. There is no
+separate dispatch input to select. For an upgrade that
 retains some inputs, set `prior_receipt` to the saved promotion receipt. Set
 `reuse` to the names of unchanged views separated by spaces before continuing.
 For example, to add EPA, storm operations and Georgia to a nine-view installation use
@@ -477,6 +509,7 @@ python3 -I -B "$publisher" verify --root "$candidate" --expect "$release"
 
 Run the [offline browser and numerical checks](storm-operations.md#verify-the-browser)
 with that `candidate` and `release`. Run the [Georgia browser checks](georgia-reports.md#verify-the-browser).
+Run the [dispatch and selection checks](shared-haulage.md#verify-the-browser) against the same files.
 Check the original views with their browser
 scripts, also passing `--root "$candidate" --expect "$release"`. A candidate's
 `current` link is private to the test root. Only `data/atlas/current/index.html` is
@@ -508,6 +541,30 @@ FWASTE_E2E_RUN_ID="installed-$(uuidgen)" python3 -I -B tests/e2e/harness.py step
   "$edition_check" --expect "$release" --role CURRENT --history
 ```
 
+After the installed checks pass, preserve `$promotion` outside the release
+directory. Confirm the new default against the digest tested on the
+candidate. Until confirmation the previous default will refuse the changed
+pointer. A first confirmation needs no previous default.
+
+```bash
+replace=()
+if [[ -f data/atlas/installed.receipt ]]; then
+  replace=(--replace "${prior:?Use the previous release from the earlier trusted receipt}")
+fi
+python3 -I -B "$publisher" confirm --receipt "$promotion" --expect "$release" "${replace[@]}"
+python3 -I -B "$publisher" bookmark
+```
+
+`confirm` verifies the separate CURRENT receipt under the publisher lock.
+It leaves the selected release alone. On an upgrade it checks the old
+default against its preserved snapshot and saves the original bytes in
+`data/atlas/receipts/<prior>.receipt` before switching the private
+`data/atlas/installed.receipt` file. A conflicting archive, unexpected
+previous digest or unverified default stops the change. To recheck an
+already confirmed installation use `bookmark`. Record the choice in
+`data/atlas/README.md`. Never reconstruct a missing trusted receipt from
+the current link.
+
 The [publisher](../tools/decision_checks/atlas_release.py) writes only local files. It checks
 pins, dates, scopes, source coverage, shared base, terrain and gauge links and claim limits.
 It reconstructs the methane and airspace studies from the national inventory and archived EPA data and
@@ -519,15 +576,16 @@ it rereads both WARC members. For storm operations it verifies 675 additional ti
 recomputes the gauge and temperature assignments and repeats the external solver run.
 For Georgia it reopens all 39 captured responses, reconstructs the register, report
 checks and county groups, and compares the full result with the submitted index.
-A full release contains a landing page, twelve JSON
-files with matching HTML views and a manifest. Its name is the manifest's
+For Shared haulage it rebuilds the groups and water inputs from the checked parents.
+A full release contains a landing page, thirteen JSON files with matching HTML
+views, one edition marker and a manifest. Its name is the manifest's
 SHA-256. After verifying every file it switches one relative `current` symlink. Repeating the
 same inputs reuses the same edition. A capture cutoff regression in any view, conflicting
 indexes at one cutoff, an unmanaged pointer or a damaged current edition stops promotion.
 The optional `--expect-current` guard refuses an unexpected installed digest under
 the publish lock. `--expect-release` refuses any candidate other than the one tested.
 A template change requires republishing even when both inventories are unchanged.
-For the EPA, Georgia and storm views the template digest includes the script and style sources.
+For the EPA, Georgia, storm and dispatch views the template digest includes the script and style sources.
 The storm view also pins the control ranges, model assumptions, Python implementation
 and both years of paired results. A link to a saved comparison checks that last digest.
 
