@@ -237,6 +237,31 @@ fn load_mandate(
     })
 }
 
+/// The call that `--help`, `-h` or a leading `help` stands for, so that none of the line's own words run: a verb's
+/// schema and example, or the tour when it names no verb. Words that name a group or nothing registered go on alone,
+/// and the answer to them lists what may follow.
+fn help_page(rest: Vec<String>) -> Vec<String> {
+    let asks = |w: &String| w == "--help" || w == "-h";
+    let leads = rest.first().is_some_and(|w| w == "help");
+    if !leads && !rest.iter().any(asks) {
+        return rest;
+    }
+    let words: Vec<String> = rest
+        .into_iter()
+        .skip(usize::from(leads))
+        .take_while(|w| !w.starts_with('-'))
+        .collect();
+    let page: &[&str] = match grammar::resolve(&words) {
+        _ if words.is_empty() => &["tour"],
+        Ok((verb, _)) => &["schema", "--verb", verb.id],
+        Err(_) => return words,
+    };
+    std::iter::once("robot-docs")
+        .chain(page.iter().copied())
+        .map(str::to_string)
+        .collect()
+}
+
 /// Run one `fwaste` call (`argv` without the program name) at `now`.
 pub fn run(argv: &[String], now: TxTime) -> Envelope {
     let now_text = now
@@ -253,6 +278,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             );
         }
     };
+    let rest = help_page(rest);
     let world = match parse_world(globals.world.as_deref()) {
         Ok(w) => w,
         Err(why) => {
@@ -1756,6 +1782,43 @@ mod tests {
         assert!(why.contains("does not implement it yet"), "{why}");
         assert!(why.contains(&format!("plan §{}", verb.section)), "{why}");
         assert!(env.next_actions.iter().any(|n| n.argv == LIST));
+    }
+
+    #[test]
+    fn help_opens_the_page_of_the_command_it_is_asked_about() {
+        let now = TxTime::from_unix_seconds(1_800_000_000);
+        let ask = |line: &[&str]| run(&line.iter().map(|w| w.to_string()).collect::<Vec<_>>(), now);
+        for verb in VERBS.iter().filter(|v| BUILT.contains(&v.id)) {
+            let flag = [verb.words, &["--store", "x", "--help"]].concat();
+            for line in [
+                [verb.words, &["-h"]].concat(),
+                flag,
+                [&["help"], verb.words].concat(),
+            ] {
+                let env = ask(&line);
+                let page = env.result.unwrap_or_default();
+                if verb.words.is_empty() {
+                    assert_eq!(env.verb, "robot-docs.tour", "{line:?}");
+                } else {
+                    assert_eq!(env.verb, "robot-docs.schema", "{line:?}");
+                    assert_eq!(page["verbs"][0]["id"], verb.id, "{line:?}");
+                }
+                assert_eq!(env.exit, ExitCode::Ok, "{line:?}");
+            }
+        }
+        // A group lists what may follow, and a mistyped word is still caught.
+        for (line, said) in [
+            (["site", "--help"], "add one of: search, show"),
+            (["airspce", "--help"], "did you mean `airspace`?"),
+        ] {
+            let env = ask(&line);
+            assert_eq!(env.exit, ExitCode::Usage);
+            assert!(
+                env.next_actions[0].why.contains(said),
+                "{:?}",
+                env.next_actions
+            );
+        }
     }
 
     #[test]
