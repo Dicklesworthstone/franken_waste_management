@@ -37,8 +37,11 @@ const DIESEL = 0.832;
 /** Width two drums on one axle roll, metres. Lanes set half a gap over fill what lies between them. */
 const ROLLED = 2.8;
 
-/** Works a lane pass by pass. It hands over after each tenth of a second of the machine's time, so whoever runs it can stop. */
-export function* work(physics: Physics, lane: Lane, cell = 0.1): Generator<Lap | undefined, Run> {
+/**
+ * Works a lane pass by pass. It hands over after each tenth of a second of the machine's time, so whoever runs it can
+ * stop, and after each pass it hands over what it has so far.
+ */
+export function* work(physics: Physics, lane: Lane, cell = 0.1): Generator<Run | undefined, Run> {
   const m = physics.machine({ ...lane, passes: MOST, cell, seed: SEED });
   try {
     const loose = m.get("density0");
@@ -55,7 +58,7 @@ export function* work(physics: Physics, lane: Lane, cell = 0.1): Generator<Lap |
       const lap = { density: m.get("density0"), seconds, metres: Math.abs(m.get("x") - x), litres: (m.get("fuelBurned") - fuel) / DIESEL };
       [seconds, x, fuel] = [0, m.get("x"), m.get("fuelBurned")];
       laps.push(lap);
-      yield lap;
+      yield { ...lane, loose, laps: [...laps] };
     }
     return { ...lane, loose, laps };
   } finally {
@@ -83,6 +86,11 @@ export function day(run: Run, tons: number) {
     return { hours, gallons };
   });
 }
+/** Whether the passes worked so far settle the plan: the ones it asks for, and the first that the day has no time for. */
+export const settled = (run: Run, plan: Plan) =>
+  run.laps.length === MOST || (run.laps.length >= plan.passes && day(run, plan.tons).at(-1)!.hours > plan.hours);
+/** How high a density's bar stands, percent. Every lane is drawn to one scale. */
+export const high = (kg: number) => Math.min(100, 6 + (94 * (kg - 237)) / (700 - 237)).toFixed(1);
 /** The answer to a plan, in the words beside it. */
 export function verdict(run: Run, plan: Plan) {
   const days = day(run, plan.tons);

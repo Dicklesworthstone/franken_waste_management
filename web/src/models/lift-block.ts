@@ -1,8 +1,8 @@
 /**
  * A block cut out of a working face, whose top is the ground a compactor's engine works on: one vertex for each of its
- * columns of waste, at the height and the density the engine gives it. The block is cut along the outside of the first
- * wheel track, so that the layer can be seen from the side as the drums squeeze it. What lies under the layer was
- * packed and covered on earlier days.
+ * columns of waste, at the height and the density the engine gives it. The block can be cut along the outside of a
+ * wheel track, so that the layer is seen from the side as the drums squeeze it. What lies under the layer was packed
+ * and covered on earlier days.
  *
  * Metres. The engine's x runs forward, y to the left and z up; drawn, those are z, x and y.
  */
@@ -70,11 +70,12 @@ export interface LiftBlock {
   dispose(): void;
 }
 
-/** `near` is the engine's y at which the block is cut. `deep` is how much older waste shows under it. */
-export function makeLiftBlock(c: Columns, o: { near: number; deep?: number; litter?: number; seed?: number }): LiftBlock {
+/** `from` and `to` are where the block is cut, in the engine's y. `deep` is how much older waste shows under it. */
+export function makeLiftBlock(c: Columns, o: { from?: number; to?: number; deep?: number; litter?: number; seed?: number }): LiftBlock {
   const { nx, cell } = c;
-  const j0 = Math.max(0, Math.ceil((o.near - c.y0) / cell - 0.5));
-  const nj = c.ny - j0;
+  const row = (y: number) => (y - c.y0) / cell - 0.5;
+  const j0 = Math.max(0, Math.ceil(row(o.from ?? -Infinity)));
+  const nj = Math.min(c.ny - 1, Math.floor(row(o.to ?? Infinity))) - j0 + 1;
   const skip = j0 * nx;
   const count = nx * nj;
   const deep = o.deep ?? 2.7;
@@ -222,7 +223,7 @@ cut *= 1.0 - 0.35 * uHeat;`,
   const r = rng(o.seed ?? 5);
   const things = Array.from({ length: litter.count }, () => ({ i: 0, j: 0, yaw: 0, sunk: 0, y: NaN }));
   const scatter = () => {
-    for (const t of things) Object.assign(t, { i: Math.floor(3 + r() * (nx - 6)), j: Math.floor(2 + r() * (nj - 4)), yaw: r() * Math.PI * 2, sunk: 0.1 + 0.25 * r(), y: NaN });
+    for (const t of things) Object.assign(t, { i: Math.floor(3 + r() * (nx - 6)), j: Math.floor(5 + r() * (nj - 10)), yaw: r() * Math.PI * 2, sunk: 0.1 + 0.25 * r(), y: NaN });
   };
   const up = v3();
   const settle = () => {
@@ -316,7 +317,7 @@ export function exhibit(option: string) {
   const c = { nx: 250, ny: 108, cell: 0.1, x0: -12.5, y0: -5.4 };
   const grade = Number(/grade=(-?[\d.]+)/.exec(option)?.[1] ?? 0.1);
   const lift = Number(/lift=([\d.]+)/.exec(option)?.[1] ?? 0.6);
-  const block = makeLiftBlock(c, { near: -3.55, seed: 7, litter: 460 });
+  const block = makeLiftBlock(c, { from: -3.55, seed: 7, litter: 460 });
   const r = rng(3);
   const h = new Float32Array(c.nx * c.ny);
   const d = new Float32Array(h.length).fill(LOOSE);

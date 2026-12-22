@@ -235,7 +235,11 @@
   background: color-mix(in srgb, var(--no) 55%, transparent);
   transition: height 0.35s var(--ease);
 }
-.slots i.dry {
+.slots i.yet {
+  height: 3px;
+  background: var(--line-3);
+}
+.slots i.dry:not(.yet) {
   background: var(--yes);
 }
 .slots i.on {
@@ -348,7 +352,9 @@
   width: 100%;
   justify-content: center;
 }
-.look[aria-pressed="true"] {
+.look[aria-pressed="true"],
+.look[aria-pressed="true"]:hover {
+  border-color: var(--line-3);
   background: rgb(255 255 255 / 0.12);
   box-shadow: none;
   color: #fff;
@@ -776,6 +782,10 @@
   .pad button {
     width: 2.25rem;
     height: 2.25rem;
+  }
+  /* The machine laid open needs the room. */
+  [data-inside] .stage-copy > :not(.num, .d2) {
+    display: none;
   }
   .stage-out {
     grid-area: out;

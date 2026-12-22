@@ -728,7 +728,8 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     void physics().then((p) => {
       if (!p) return;
       engine = p;
-      light();
+      // The scene may still be on its way. It lights the flare itself when it gets here.
+      if (block) light();
     });
   const light = () => {
     burners = engine!.burner({ inside: 2.63, height: 10.33, dampers: 3.2, burners: 10, burnerDiameter: 0.25, methane: 0.5, co2: 0.5 });
@@ -743,7 +744,7 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     o.tick(dt, clock);
     if (!shape) return;
     const go = reduced ? 0 : dt;
-    if (engine && !burners && o.gas) light();
+    if (engine && !burners && o.gas && block) light();
     block.uniforms.uTime.value = clock;
     // The gas in the main at its own speed; in the waste, where it takes years, as many times faster as it takes to see it.
     const speed = blown(last[0] * last[1]) / (Math.PI * MAIN * MAIN * 0.9);

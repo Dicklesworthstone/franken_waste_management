@@ -529,12 +529,27 @@ kbd {
   transform: scaleX(0);
   background: linear-gradient(90deg, var(--lime), var(--life) 50%, var(--teal));
 }
-/* The ten chapter links sit centred between the brand and the tools. Below 1240px there is no room for them, so the
-   menu takes their place. */
-@media (max-width: 1360px) {
+/* The eleven chapter links sit centered between the brand and the tools. Below 1240px there is no room for them, so
+   the menu takes their place. */
+@media (max-width: 1439px) {
   .chapters a {
     gap: 0.4rem;
     padding-inline: 0.5rem;
+  }
+}
+@media (max-width: 1339px) {
+  .chapters {
+    gap: 0;
+  }
+  .chapters a {
+    gap: 0.3rem;
+    padding-inline: 0.4rem;
+    font-size: 0.8rem;
+  }
+  .chapters .joint {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-width: 1px;
   }
 }
 .menu {

@@ -12,6 +12,7 @@
  */
 import * as THREE from "three";
 import { PRESSURE_20, planetPhase, radii, ringPhase, spur, type GearSpec } from "./gears";
+import type { Machine } from "../client/physics";
 import { makePerson } from "./person";
 import { makePowertrain } from "./powertrain";
 import {
@@ -111,8 +112,10 @@ function tip(parent: THREE.Object3D, kind: Tip["kind"]) {
   else for (const s of sides) solid([[0.05, 0.026, 0.098], [0.085, 0.022, 0.07], [0.125, 0.016, 0.036]], tipSteel());
 }
 
-/** A wheel for the left side, its dished face to +x. The right side wears the same wheel turned round. */
-function wheel(): THREE.Group {
+/** What the tips of a right-hand drum are ahead by, so that each row of a pair of drums starts its turn together. */
+const LEAD = (18 * Math.PI) / 180;
+/** A wheel for the left side, its dished face to +x. The right side wears the same wheel turned round. `hand` -1 sets the rows of tips in the other order. */
+function wheel(hand: 1 | -1): THREE.Group {
   const g = new THREE.Group();
   const w = drumW / 2;
   // Drum, its two dished ends and the bolted hub flange, as one turned section.
@@ -121,7 +124,7 @@ function wheel(): THREE.Group {
   // Wear ring round the outer rim, polished by the ground.
   lathe(g, tipSteel(), [[drumR - 0.03, w - 0.002], [drumR + 0.012, w - 0.002], [drumR + 0.012, w + 0.012], [drumR - 0.05, w + 0.012]], 0, 0, 0, { axis: "x", seg: 72 });
   for (const t of TIPS) {
-    const n = node(g, t.lateral, -Math.cos(t.angle) * drumR, Math.sin(t.angle) * drumR);
+    const n = node(g, hand * t.lateral, -Math.cos(t.angle) * drumR, Math.sin(t.angle) * drumR);
     n.rotation.x = Math.PI - t.angle;
     tip(n, t.kind);
   }
@@ -648,8 +651,8 @@ void main() { float f = 1.0 - abs(dot(normalize(vN), normalize(vE))); gl_FragCol
 }`,
   }));
 
-/** `insides` builds the engine, gearbox and shafts too, which show once the machine is opened. */
-export function makeCompactor(colour = "#e9a21b", o: { insides?: boolean } = {}): Compactor {
+/** `insides` builds the engine, gearbox and shafts too, which show once the machine is opened. `hand` is the drums'. */
+export function makeCompactor(colour = "#e9a21b", o: { insides?: boolean; hand?: 1 | -1 } = {}): Compactor {
   const yellow = paint(colour, { rough: 0.5, coat: 0.35 });
   const lights = lenses();
   const group = new THREE.Group();
@@ -688,7 +691,7 @@ export function makeCompactor(colour = "#e9a21b", o: { insides?: boolean } = {})
   frontAxle.position.set(0, axleY, axleZ);
   front.add(frontAxle);
 
-  const wheelTpl = wheel();
+  const wheelTpl = wheel(o.hand ?? 1);
   const coverTpl = hubCover();
   const covers: THREE.Object3D[] = [];
   const drums: THREE.Object3D[] = [];
@@ -702,6 +705,7 @@ export function makeCompactor(colour = "#e9a21b", o: { insides?: boolean } = {})
     const spin = new THREE.Group();
     const cover = coverTpl.clone();
     const drum = wheelTpl.clone();
+    if (s < 0) drum.rotation.x = -LEAD;
     spin.add(drum, cover);
     covers.push(cover);
     drums.push(drum);
@@ -770,6 +774,16 @@ export function makeCompactor(colour = "#e9a21b", o: { insides?: boolean } = {})
         });
     },
   };
+}
+
+/** Stands a compactor where the engine has its machine, with every joint where the engine has it. */
+export function stand(c: Compactor, m: Pick<Machine, "get">) {
+  const g: Machine["get"] = (name) => m.get(name);
+  c.group.matrixAutoUpdate = false;
+  // The engine's x, y and z are drawn as z, x and y.
+  c.group.matrix.set(g("r11"), g("r12"), g("r10"), g("y"), g("r21"), g("r22"), g("r20"), g("z"), g("r01"), g("r02"), g("r00"), g("x"), 0, 0, 0, 1);
+  c.group.matrixWorldNeedsUpdate = true;
+  c.set({ steer: g("steer"), rock: g("rock"), blade: -g("blade"), wheels: [g("rl"), g("rr"), g("fl"), g("fr")], crank: g("crank"), reverse: g("pass") % 2 === 1, idle: Math.abs(g("shaftTorque")) < 1 });
 }
 
 /** For src/studio.ts. `option` may hold `inside`, `open`, and `steer=`, `rock=` and `blade=` as shares of full travel. */

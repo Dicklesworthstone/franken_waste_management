@@ -54,6 +54,8 @@ interface Shot {
   camera?: string;
   /** Where to put the timeline first. "wettest" is the wettest day of the outage the storm twin runs through. */
   at?: string;
+  /** A button in the section to press first. */
+  press?: string;
   /** Milliseconds to let the scene run, for rain, drops and gas. */
   live?: number;
 }
@@ -66,6 +68,7 @@ async function scene(id: string, o: Shot) {
   // A scene starts when its section comes near the window.
   await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
   await page.locator(`#${id}[data-live]`).waitFor({ state: "attached", timeout: 15_000 });
+  if (o.press) await page.locator(`#${id} ${o.press}`).click();
   await page.addStyleTag({ content: alone(id) });
   if (o.at)
     await page.locator(`#${id} [data-strip] input`).evaluate((el: HTMLInputElement, at) => {
@@ -137,7 +140,7 @@ async function touchIcon() {
 const SCENES: Record<string, [id: string, shot: Omit<Shot, "size">]> = {
   home: ["atlas", { camera: "-9 33 138 0 0 2 -0.19 -0.03", at: "2024", live: 900 }],
   storm: ["storm", { camera: "36 26 160 4 0 0 -0.19 -0.02", at: "wettest", live: 1800 }],
-  pack: ["pack", { camera: "-52 13 34 0.4 1.2 0 -0.2 0.02" }],
+  pack: ["pack", { camera: "66 12 22.5 1.5 1.7 -0.85 -0.2 0.05", press: '[data-toggle="inside"]' }],
   space: ["space", { camera: "41 20 128 0 5 0 -0.2 -0.01" }],
   gas: ["gas", { camera: "41 18 122 0 5 0 -0.2 -0.01", at: "46", live: 1500 }],
   lidar: ["lidar", { camera: "28 31 156 0 0 0 -0.2 -0.02" }],

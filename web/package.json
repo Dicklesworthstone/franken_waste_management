@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "wasm": "bun src/wasm.ts",
-    "physics": "bun src/landfill-engine.ts",
+    "physics": "bun src/landfill-engine.ts && bun src/gull-flight.ts",
     "build": "bun src/build.ts --index && bun src/check.ts",
     "test": "tsc && bun test src",
     "dev": "bun run build && bun src/serve.ts",

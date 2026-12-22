@@ -1,11 +1,12 @@
 /** Holds the compaction twin to the engine it runs on. Both files of `bun run physics` must be there. */
 import { beforeAll, expect, test } from "bun:test";
-import type { Physics } from "../client/physics";
+import * as THREE from "three";
+import { mirrored, type Physics } from "../client/physics";
 import { BEVEL, GEARBOX } from "../models/powertrain";
-import { COMPACTOR, FINAL } from "../models/compactor";
+import { COMPACTOR, FINAL, makeCompactor, stand } from "../models/compactor";
 import { halfTooth, PRESSURE_20, type GearSpec } from "../models/gears";
 import { physics } from "../physics-node";
-import { day, MOST, OPENING, verdict, work, type Lane, type Run } from "./pack-job";
+import { day, MOST, OPENING, settled, verdict, work, type Lane, type Run } from "./pack-job";
 
 const roll = (engine: Physics, lane: Lane): Run => {
   const job = work(engine, lane);
@@ -66,6 +67,45 @@ test("it stands on the waste with its own weight, in the lane it was given", () 
   m.free();
 });
 
+test("the drawn drums stand their tips in the dents the engine presses, on both sides and in the mirror", () => {
+  const spot = new THREE.Vector3();
+  for (const hand of [1, -1] as const) {
+    const run = engine.machine({ lift: 0.6, grade: 0.1, passes: 4, cell: 0.1, seed: 7 });
+    const m = hand > 0 ? run : mirrored(run);
+    const { nx, ny, cell, x0, y0 } = m.grid;
+    const c = makeCompactor(undefined, { hand });
+    const meshes: [THREE.Mesh, THREE.BufferAttribute][] = [];
+    c.group.traverse((o) => o instanceof THREE.Mesh && meshes.push([o, o.geometry.attributes.position]));
+    // How deep the ground is under the drawn tips that point nearly straight down, and beside them where none is due.
+    const depth = { left: [0, 0, 0], right: [0, 0, 0] };
+    m.step(3);
+    for (let n = 0; n < 6; n++) {
+      m.step(0.21);
+      stand(c, m);
+      c.group.updateMatrixWorld(true);
+      const h = m.heights();
+      const at = (x: number, z: number) => h[Math.min(ny - 1, Math.max(0, Math.round((x - y0) / cell - 0.5))) * nx + Math.min(nx - 1, Math.max(0, Math.round((z - x0) / cell - 0.5)))]!;
+      const hub = new THREE.Vector3(0, COMPACTOR.axleY, COMPACTOR.axleZ).applyAxisAngle(THREE.Object3D.DEFAULT_UP, m.get("steer")).applyMatrix4(c.group.matrix);
+      for (const [mesh, position] of meshes)
+        for (let i = 0; i < position.count; i++) {
+          spot.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+          const [dy, dz] = [spot.y - hub.y, spot.z - hub.z];
+          if (Math.abs(Math.hypot(dy, dz) - COMPACTOR.tipR) > 0.01 || dy > 0 || Math.abs(dz) > 0.13 || Math.abs(spot.x - hub.x) > 2.3) continue;
+          const side = depth[spot.x > hub.x ? "left" : "right"];
+          const beside = (at(spot.x, spot.z - 0.35) + at(spot.x, spot.z + 0.35)) / 2;
+          side[0]! += beside - at(spot.x, spot.z);
+          side[1]!++;
+        }
+    }
+    m.free();
+    for (const [side, [sum, count]] of Object.entries(depth)) {
+      console.log(`hand ${hand}, ${side}: ${((1000 * sum!) / count!).toFixed(0)} mm deeper under ${count} points of the tips`);
+      expect(count).toBeGreaterThan(40);
+      expect(sum! / count!).toBeGreaterThan(0.08);
+    }
+  }
+});
+
 test("stepping in slow motion ends where full speed does", () => {
   const run = (dt: number) => {
     const m = engine.machine({ lift: 0.6, grade: 0.1, passes: 4, cell: 0.1, seed: 7 });
@@ -76,6 +116,16 @@ test("stepping in slow motion ends where full speed does", () => {
   };
   const [fast, slow] = [run(0.1), run(1 / 960)];
   fast.forEach((v, i) => expect(Math.abs(v - slow[i]!)).toBeLessThan(0.02 * Math.max(1, Math.abs(v))));
+});
+
+test("an answer given before every pass is worked is the one the whole job gives", () => {
+  for (const passes of [1, 2, 4, 6, 8])
+    for (const hours of [1, 3, 6, 12]) {
+      const plan = { ...OPENING, passes, hours };
+      const first = opening.laps.findIndex((_, i) => settled({ ...opening, laps: opening.laps.slice(0, i + 1) }, plan)) + 1;
+      expect(first).toBeGreaterThanOrEqual(passes);
+      expect(verdict({ ...opening, laps: opening.laps.slice(0, first) }, plan)).toEqual(verdict(opening, plan));
+    }
 });
 
 test("the answer never contradicts the hours it is given", () => {
@@ -114,8 +164,9 @@ test("the drums, tips and ratios in the picture are the ones the engine rolls", 
   m.step(2);
   const turned = m.get("fr") - from.fr;
   const travelled = m.get("x") - from.x;
-  expect(turned * COMPACTOR.drumR).toBeGreaterThan(0.9 * travelled);
-  expect(turned * COMPACTOR.tipR).toBeLessThan(1.6 * travelled);
+  // A driven drum never goes farther than its tips would roll. At the other end it runs on its shell and slips a little.
+  expect(travelled).toBeLessThan(turned * COMPACTOR.tipR);
+  expect(travelled).toBeGreaterThan(0.85 * turned * COMPACTOR.drumR);
   const rear = (m.get("rr") - from.rr + (m.get("rl") - from.rl)) / 2;
   const front = turned;
   const ratio = (m.get("shaft") - from.shaft) / ((rear + front) / 2);

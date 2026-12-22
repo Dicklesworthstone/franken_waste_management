@@ -12,7 +12,7 @@
 import { Crawl } from "./crawl";
 import { end, lay, type Part, type Pose, pulled, QUARTER, type Spot, TOW, Track } from "./driving";
 import { clamp01, Noise3, smoothstep } from "./kit";
-import { FLOOR, TRACTOR, TRAILER } from "./truck";
+import { TRACTOR, TRAILER } from "./truck";
 
 export type { Pose };
 
@@ -169,9 +169,9 @@ export function room(cell = 1): Room {
 /** Middle of the drive axles to the back of the trailer. */
 export const REACH = TRAILER.length - TRAILER.setback - TRACTOR.kingpinZ;
 /** A round of three rigs at three places on the crest, then the compactor over what they left. Seconds. */
-export const ROUND = 600;
-/** Metres the load moves in a minute, and the metres a rig pulls ahead while it empties, to stay off its own heap. */
-export const UNLOAD = { pace: 3.2, ahead: 6 } as const;
+export const ROUND = 684;
+/** Seconds the walking floor takes, which `unloading.ts` works out, and the metres a rig pulls ahead of its heap meanwhile. */
+export const UNLOAD = { seconds: 353.5, ahead: 6 } as const;
 const LOAD_LENGTH = TRAILER.length - 0.14;
 
 export interface Trip {
@@ -239,7 +239,7 @@ function trip(slot: number, docks: number): Trip {
   const back = full(out, outTail).map((p) => ({ ...p, yaw: p.yaw + turned })).reverse();
   track.drive(back, { top: 1.5, side: 0.5, back: true });
   track.wait(5);
-  const seconds = (LOAD_LENGTH / UNLOAD.pace) * 60;
+  const { seconds } = UNLOAD;
   const tips: [number, number] = [track.ends, track.ends + seconds];
   const still = track.at[track.at.length - 1]!;
   for (let i = 1; i <= 60; i++) {
@@ -280,30 +280,14 @@ export const during = (trip: Trip, seconds: number) => {
   const t = (((seconds - trip.starts) % ROUND) + ROUND) % ROUND;
   return trip.starts + t;
 };
-/** Metres of its load a rig has put out. */
+/** Metres of its load a rig has put out, at the floor's mean pace. */
 export const emptied = (trip: Trip, t: number) => LOAD_LENGTH * clamp01((t - trip.tips[0]) / (trip.tips[1] - trip.tips[0]));
-/**
- * The three slat groups of the floor while it runs: all three carry the load a stroke toward the doors, then each slides
- * back under it on its own, held by the other two.
- */
-export function slats(moved: number, running: boolean): [number, number, number] {
-  const f = running ? (moved / FLOOR.stroke) % 1 : 0;
-  if (f < 0.55) return [1, 1, 1].map((_) => FLOOR.stroke * (1 - f / 0.55)) as [number, number, number];
-  const back = (f - 0.55) / 0.15;
-  return [0, 1, 2].map((k) => FLOOR.stroke * smoothstep(0, 1, back - k)) as [number, number, number];
-}
-/** Metres the load has moved with the floor's strokes: it goes only while all three groups do. */
-export function carried(moved: number): number {
-  const n = Math.floor(moved / FLOOR.stroke);
-  return (n + Math.min(1, (moved / FLOOR.stroke - n) / 0.55)) * FLOOR.stroke;
-}
-
 /* ---------- The compactor ---------- */
 
 /** Rows it works on the open face between loads, clear of the rigs, and how far up and down it goes. */
 export const PASSES = { from: 12.5, to: 31, rows: 8, low: 16.5, high: -6.5 } as const;
 /** When the last rig is off the deck and the compactor may cross behind the crest. */
-const CLEAR = 474;
+const CLEAR = TRIPS[2]!.tips[1] + 26;
 interface Spread {
   slot: number;
   from: number;

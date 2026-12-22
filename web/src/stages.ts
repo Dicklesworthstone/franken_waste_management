@@ -14,7 +14,7 @@ import { BOXES, cells, verdict as measured } from "./figures/flown";
 import { capture, verdict as gas } from "./figures/gas";
 import { amount, fmt } from "./figures/lib";
 import type { Fill } from "./figures/mound";
-import { day, feet, OPENING as ROLL, pounds, rise, verdict as pack, type Run } from "./figures/pack-job";
+import { day, feet, high, OPENING as ROLL, pounds, rise, verdict as pack, type Run } from "./figures/pack-job";
 import { RELIEF } from "./geo";
 import { date, eve, OPENING as STORM, verdict as storm, type Storm } from "./figures/storm";
 import { escape } from "./html";
@@ -112,14 +112,12 @@ ${range("open", "Working face", 5, 100, 5, STORM.open, `${STORM.open}% open`)}${
 export function packStage(run: Run, c: Chapter) {
   const says = pack(run, ROLL);
   const days = day(run, ROLL.tons);
-  const top = run.laps.at(-1)!.density;
-  const high = (kg: number) => (8 + (92 * (kg - run.loose)) / (top - run.loose)).toFixed(1);
   return stage(c, {
     fig: "pack",
     alt: "A yellow landfill compactor on steel drums with rows of tips, rolling a layer of loose waste on a block cut open to show the layers under it.",
     hint: "Drag to walk round it.",
     panel: `<button type="button" class="btn go sm look" data-toggle="inside" aria-pressed="false">Look inside the machine</button>
-<div><p class="dial-head"><b>Passes over each lane</b></p>${seg("passes", "Passes over each lane", run.laps.map((_, i) => [String(i + 1), String(i + 1)]), String(ROLL.passes))}<p class="slots" data-slots aria-hidden="true">${run.laps.map((lap, i) => `<i class="${i === ROLL.passes - 1 ? "on" : ""}${days[i]!.hours <= ROLL.hours ? " dry" : ""}" style="--h:${high(lap.density)}%"></i>`).join("")}</p><p class="keyed slim"><i style="--c:var(--yes)"></i>Density, if the day has time for it</p></div>
+<div class="rowed"><p class="dial-head"><b>Passes over each lane</b></p>${seg("passes", "Passes over each lane", run.laps.map((_, i) => [String(i + 1), String(i + 1)]), String(ROLL.passes))}<p class="slots" data-slots aria-hidden="true">${run.laps.map((lap, i) => `<i class="${i === ROLL.passes - 1 ? "on" : ""}${days[i]!.hours <= ROLL.hours ? " dry" : ""}" style="--h:${high(lap.density)}%"></i>`).join("")}</p><p class="keyed slim"><i style="--c:var(--yes)"></i>Density, if the day has time for it</p></div>
 ${range("lift", "Loose layer", 0.3, 1, 0.05, ROLL.lift, feet(ROLL.lift))}${range("grade", "Slope of the face", 0, 0.25, 0.01, ROLL.grade, rise(ROLL.grade))}${range("tons", "Waste a day", 500, 6000, 100, ROLL.tons, `${fmt(ROLL.tons)} tons`)}${range("hours", "Time to roll it", 2, 10, 0.5, ROLL.hours, `${ROLL.hours} h`)}`,
     ...says,
     facts: [["density", "Packs to", says.density], ["hours", "Rolling a day", says.hours], ["space", "Space a day", says.space]],

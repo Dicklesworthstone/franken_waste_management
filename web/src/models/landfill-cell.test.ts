@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { COMPACTOR } from "./compactor";
 import {
-  BACK, base, carried, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, inward, LEFT, OPEN, type Pose, REACH, RIGHT, room, ROUND, SCALE, slats, SLOTS, surface, today, topOf, TRIPS, UNLOAD, WELLS,
+  BACK, base, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, inward, LEFT, OPEN, type Pose, REACH, RIGHT, room, ROUND, SCALE, SLOTS, surface, today, topOf, TRIPS, UNLOAD, WELLS,
 } from "./landfill-cell";
-import { FLOOR, TRACTOR, TRAILER } from "./truck";
+import { TRACTOR, TRAILER } from "./truck";
 
 const DEG = Math.PI / 180;
 /** Steepest fall of a surface at a place, metres a metre. */
@@ -162,22 +162,6 @@ TRIPS.forEach((trip, k) => {
     expect(emptied(trip, trip.tips[0])).toBe(0);
     expect(emptied(trip, trip.tips[1])).toBeCloseTo(TRAILER.length, 0);
   });
-});
-
-test("the load goes only as far as the floor carries it", () => {
-  let last = 0;
-  let was = slats(0, true);
-  for (let moved = 0; moved < 14; moved += FLOOR.stroke / 80) {
-    const [now, at] = [carried(moved), slats(moved, true)];
-    expect(now).toBeGreaterThanOrEqual(last - 1e-9);
-    const back = at.filter((s, i) => s > was[i]! + 1e-9).length;
-    // Three groups carry the load toward the doors together; they slide back under it one at a time, and it stays.
-    expect(back).toBeLessThanOrEqual(2);
-    if (back) expect(now - last).toBeLessThan(FLOOR.stroke / 40);
-    for (const s of at) expect(s >= -1e-9 && s <= FLOOR.stroke + 1e-9).toBe(true);
-    [last, was] = [now, at];
-  }
-  expect(carried(FLOOR.stroke * 10)).toBeCloseTo(FLOOR.stroke * 10, 6);
 });
 
 /* ---------- The compactor, and everything at once ---------- */

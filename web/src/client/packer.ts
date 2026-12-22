@@ -18,6 +18,7 @@ here.onmessage = async ({ data: { script, wasm, lane } }) => {
     for (;;) {
       const step = job.next();
       if (step.done) return here.postMessage({ lane, run: step.value, ms: performance.now() - from });
+      if (step.value) here.postMessage({ lane, run: step.value });
       if (performance.now() - last < 30) continue;
       await breathe();
       last = performance.now();

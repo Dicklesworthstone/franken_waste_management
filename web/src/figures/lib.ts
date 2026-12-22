@@ -102,9 +102,9 @@ export function loop(root: Element, draw: (dt: number, now: number) => void, run
 
 /**
  * A play button and what it runs. `step` moves the timeline on. A scene calls it from its own frames; where there is no
- * scene, the player keeps time by itself.
+ * scene, the player keeps time by itself. `halt` hears of every stop.
  */
-export function player(root: HTMLElement, what: string, o: { step: (dt: number) => void; rewind?: () => void; scene?: { play(on: boolean): void } }) {
+export function player(root: HTMLElement, what: string, o: { step: (dt: number) => void; rewind?: () => void; halt?: () => void; scene?: { play(on: boolean): void } }) {
   const button = $<HTMLButtonElement>(root, "[data-play]");
   const clock = o.scene ? undefined : loop(root, o.step, false);
   let on = false;
@@ -114,6 +114,7 @@ export function player(root: HTMLElement, what: string, o: { step: (dt: number) 
     button.setAttribute("aria-label", `${v ? "Pause" : "Play"} ${what}`);
     if (clock) clock.running = v;
     else o.scene!.play(v);
+    if (!v) o.halt?.();
   };
   button.addEventListener("click", () => {
     if (!on) o.rewind?.();
@@ -226,4 +227,4 @@ export function seg(root: ParentNode, name: string, onPick: (v: string) => void)
 }
 
 /** How long the engine took. Some browsers round their clocks to a whole millisecond, so a short run can read as none. */
-export const took = (ms: number) => (ms < 0.05 ? "under 1 ms" : `${ms < 9.95 ? ms.toFixed(1) : Math.round(ms).toLocaleString("en-US")} ms`);
+export const took = (ms: number) => (ms < 0.05 ? "under 1 ms" : ms >= 2000 ? `${(ms / 1000).toFixed(1)} s` : `${ms < 9.95 ? ms.toFixed(1) : Math.round(ms).toLocaleString("en-US")} ms`);

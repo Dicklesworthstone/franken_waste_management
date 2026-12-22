@@ -11,15 +11,18 @@ import { COMPACTOR, makeCompactor } from "../models/compactor";
 import { settle } from "../models/crawl";
 import { dusty, fuse, movers } from "../models/fuse";
 import { FLARE, makeBlowerSkid, makeFlare, makeHeader, makeWellhead, pipe, plantMats, SKID } from "../models/gasplant";
+import { FLIGHTS, radius, Undulating } from "../models/gull-flight";
 import { GLIDE, makeFlock, STAND, STANDING_HEIGHT } from "../models/gulls";
 import { bar, beam, box, clamp01, cyl, mats, Noise3, paint, rng, smoothstep, v3 } from "../models/kit";
 import {
-  BACK, carried, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, lifted, OPEN, PASSES, REACH, RIGHT, room, ROUND, SCALE, slats, SLOTS, surface, today, topOf, TRIPS, WELLS,
+  BACK, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, lifted, OPEN, PASSES, REACH, RIGHT, room, ROUND, SCALE, SLOTS, surface, today, topOf, TRIPS, WELLS,
 } from "../models/landfill-cell";
 import { flooded, makeBores, makeLand, type Flood } from "../models/landfill-cell-land";
 import { GOLDEN, outdoors, type Weather } from "../models/light";
+import { slowly } from "../models/slowly";
 import { makeForest, prepareTrees, SPECIES, type Placement, type Species } from "../models/trees";
 import { heaped, LOAD, makeRig, TRACTOR, TRAILER } from "../models/truck";
+import { unload, type Unloading } from "../models/unloading";
 import { makeLitter, prepareWaste, wasteMaterial } from "../models/waste";
 import { clamp, mix } from "./lib";
 
@@ -29,6 +32,8 @@ export const METRES = 182 / 126;
 const CUT = 24;
 /** Where the round stands when the clock starts: one rig emptying, one backing in, one on the scale. */
 const START = 47;
+/** The moment the machines stand still at if there is no engine to move them. */
+const STILL = START + 14;
 /** Late afternoon, with the sun over the viewer's right shoulder: it lights the face, the cut and the far wall of the pit. */
 const DAY: Weather = { ...GOLDEN, elevation: 29, azimuth: 126, turbidity: 3.4, rayleigh: 1.2, sun: 4.7, sunColor: "#ffe2bd", sky: 0.74, exposure: 0.68 };
 const PAINTS = ["#7a2f2a", "#1f5a4c", "#274a72"];
@@ -453,7 +458,9 @@ void main() {
         const trip = TRIPS[d.rig]!;
         const s = during(trip, day);
         const h = heaps[d.rig]!;
-        if (s < trip.tips[0] + 1 || s > trip.tips[1]) {
+        // Each piece comes off the floor once a stroke, as the load behind it goes over the edge.
+        const f = s > trip.tips[0] && s < trip.tips[1] ? (film?.since(s - trip.tips[0], d.from) ?? Infinity) : Infinity;
+        if (f > 1.6) {
           litter.hide(d.i);
           continue;
         }
@@ -464,16 +471,13 @@ void main() {
         const z = pose.z + d.across * 1.05;
         const land_ = surface(x, z) + spread(x, z) + heapHigh(h, d.rig, x + 0.8, z);
         const fall = Math.sqrt((2 * Math.max(0.1, top - land_)) / 9.81);
-        // Each piece comes off the floor once in a few seconds, and is in the air for less than one.
-        const every = 2.4 + 1.6 * d.from;
-        const age = (s / every + d.from) % 1;
-        const f = Math.min(fall, age * every);
-        if (age * every > fall + 0.5) {
+        if (f > fall + 0.5) {
           litter.hide(d.i);
           continue;
         }
-        e.set(d.turn + f * d.spin, d.turn * 2, f * d.spin * 0.6);
-        litter.set(d.i, at.compose(v3(x + 0.35 * f, top - 0.5 * 9.81 * f * f, z), q.setFromEuler(e), one));
+        const down = Math.min(f, fall);
+        e.set(d.turn + down * d.spin, d.turn * 2, down * d.spin * 0.6);
+        litter.set(d.i, at.compose(v3(x + 0.35 * down, top - 0.5 * 9.81 * down * down, z), q.setFromEuler(e), one));
       }
       litter.flush();
     });
@@ -501,6 +505,12 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     };
     return m;
   };
+
+  /** What the trailers' floors do, worked out by the engine while the land is made. */
+  let film: Unloading | undefined;
+  const filming = physics()
+    .then((p) => p && slowly(unload(p)))
+    .catch((error) => void console.warn("The trailers stand still.", error));
 
   /** Three rigs, every part drawn once for all of them. */
   const fleet = () => {
@@ -587,19 +597,19 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
         const [kx, kz] = [p.x + sx * TRACTOR.kingpinZ, p.z + sz * TRACTOR.kingpinZ];
         const [ax, az] = [kx + Math.sin(ty) * TRAILER.tandem, kz + Math.cos(ty) * TRAILER.tandem];
         const lean = Math.atan2(back + pitch * TRACTOR.kingpinZ - footing(ax, az), -TRAILER.tandem);
-        const moved = emptied(trip, t);
-        const running = t > trip.tips[0] && t < trip.tips[1];
+        const run = t - trip.tips[0];
+        const running = run > 0 && t < trip.tips[1];
         const open = smoothstep(...trip.opens, t);
         const tarp = t < trip.opens[1] ? 1 - open : 0;
         const state = last[i]!;
         rig.set({
-          steer: p.steer, hitch: p.hitch, distance: p.rolled, trailerDistance: p.towed, floor: slats(moved, running),
+          steer: p.steer, hitch: p.hitch, distance: p.rolled, trailerDistance: p.towed, floor: (running && film?.slats(run)) || [0, 0, 0],
           doors: open * (1 - smoothstep(...trip.shuts, t)), ...(tarp === state.tarp ? {} : { tarp }),
         });
         state.tarp = tarp;
         rig.trailer!.rotation.set(-(lean - pitch * Math.cos(p.hitch)), p.hitch, 0, "YXZ");
         // Under its tarp nobody sees the load.
-        const out = tarp >= 1 || t > trip.tips[1] ? -2 : carried(moved);
+        const out = tarp >= 1 || t > trip.tips[1] ? -2 : running && film ? film.carried(run) : 0;
         if (out !== state.moved && !(out > 0 && out - state.moved < 0.03 && out > state.moved)) {
           state.moved = out;
           if (out < -1) rig.setLoad(null);
@@ -735,46 +745,37 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
   };
 
   const gulls = () => {
-    const [flying, standing] = small ? [14, 5] : [28, 9];
-    const flock = makeFlock(flying + standing);
+    const [flying, standing] = small ? [32, 14] : [90, 44];
+    const [flock, down] = [makeFlock(flying), makeFlock(standing)];
     const r = rng(9);
-    const G = 9.81;
     const birds = Array.from({ length: flying }, () => {
-      const [radius, air] = [9 + 17 * r() ** 1.3, 8.8 + 2.4 * r()];
-      return { radius, air, x: 2 + (r() - 0.5) * 26, z: -4 + (r() - 0.5) * 34, y: 6 + 14 * r(), way: r() < 0.7 ? 1 : -1, from: r() * 100, long: 1.25 + 0.7 * r(), beat: 2.7 + 0.7 * r(), rest: 5 + 6 * r() };
+      // Two in three turn tightly over the face; the rest go wide round the whole cell.
+      const near = r() < 0.67;
+      const style = FLIGHTS.styles.filter((s) => (s.load > 1.2) === near)[Math.floor(3 * r())]!;
+      return {
+        style, turn: radius(style), x: 6 + (r() - 0.5) * (near ? 34 : 60), z: (near ? 2 : -22) + (r() - 0.5) * (near ? 22 : 16), y: near ? 6 + 8 * r() : 10 + 14 * r(),
+        way: r() < 0.7 ? 1 : -1, from: r() * 100, flight: new Undulating(style, 5 + Math.floor(8 * r())),
+      };
     });
     birds.forEach((_, i) => flock.set(i, { x: 0, y: 0, z: 0, yaw: 0 }, GLIDE));
     for (let i = 0; i < standing; i++) {
       const [x, z] = [mix(6, 21, r()), mix(-23, 5, r())];
-      flock.set(flying + i, { x, z, y: surface(x, z) + Math.max(0, spread(x, z)) + STANDING_HEIGHT, yaw: -1.2 + 1.6 * (r() - 0.5) }, { ...STAND, look: [(r() - 0.5) * 1.2, 0.3 * r()] });
+      down.set(i, { x, z, y: surface(x, z) + Math.max(0, spread(x, z)) + STANDING_HEIGHT, yaw: -1.2 + 1.6 * (r() - 0.5) }, { ...STAND, look: [(r() - 0.5) * 1.2, 0.3 * r()] });
     }
     // A bird's shadow is smaller than one texel of the map they are drawn in.
-    flock.group.traverse((x) => (x.castShadow = false));
-    land.add(flock.group);
+    for (const f of [flock, down]) f.group.traverse((x) => (x.castShadow = false));
+    down.flush();
+    land.add(flock.group, down.group);
     steps.push((_, t) => {
       birds.forEach((b, i) => {
-        // Round and round on the lift over the face: an ellipse at a steady airspeed, banked for its own turn.
-        const [ra, rb] = [b.radius * b.long, b.radius];
-        const around = (Math.PI * (3 * (ra + rb) - Math.sqrt((3 * ra + rb) * (ra + 3 * rb)))) / b.air;
-        const a = ((t + b.from) / around) * 2 * Math.PI * b.way;
+        // A level turn at a steady airspeed is a circle, as wide as the weight on the wings makes it.
+        const { style, turn, way } = b;
+        const a = ((t + b.from) * style.airspeed * way) / turn;
         const [s, c] = [Math.sin(a), Math.cos(a)];
-        const [vx, vz] = [-ra * s * b.way, rb * c * b.way];
-        const bend = (ra * rb) / Math.hypot(ra * s, rb * c) ** 3;
-        // A burst of wingbeats, then a glide, as the climb and the sink of each lap ask for.
-        const lap = ((t + b.from) % b.rest) / b.rest;
-        const work = smoothstep(0, 0.08, lap) * smoothstep(0.55, 0.42, lap);
-        const beat = (t + b.from) * b.beat * 2 * Math.PI;
-        const climb = 0.7 * Math.sin(((t + b.from) / around) * 2 * Math.PI * 0.5 + b.from);
-        // Counterclockwise from above is a left turn, and a left turn dips the left wing.
-        const bank = Math.atan((b.air * b.air * bend) / G) * -b.way;
-        flock.set(
-          i,
-          { x: b.x + ra * c, z: b.z + rb * s, y: topOf(b.z) + b.y + 1.6 * climb, yaw: Math.atan2(vx, vz) },
-          {
-            elevation: 0.12 + work * 0.5 * Math.sin(beat), elbow: 2.12 + work * 0.22 * Math.cos(beat), wrist: 2.62 - work * 0.45 * Math.max(0, Math.cos(beat)),
-            droop: 0.2 - work * 0.22 * Math.sin(beat), bank, pitch: 0.05 * work, tail: 0.25 + 0.3 * Math.abs(bank),
-          },
-        );
+        const { pose, y } = b.flight.at(t + b.from);
+        // `way` 1 is a turn to the right, which dips the right wing.
+        const bank = Math.acos(1 / style.load) * -way;
+        flock.set(i, { x: b.x + turn * c, z: b.z + turn * s, y: topOf(b.z) + b.y + y, yaw: Math.atan2(-s * way, c * way) }, { ...pose, bank, tail: 0.25 + 0.3 * Math.abs(bank) });
       });
       flock.flush();
     });
@@ -788,6 +789,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     land.add(made.group);
     await pause();
     waste();
+    film = (await filming) ?? undefined;
     for (const part of [fleet, compactor, yard, woods, gulls]) {
       await pause();
       await part();
@@ -809,7 +811,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
       time.value = t;
       if (Math.abs(goal - level) > 0.004) fill(level + (goal - level) * (1 - Math.exp(-dt * 4.2)));
       tint.value.lerp(hue, 1 - Math.exp(-dt * 6));
-      const day = t + START;
+      const day = film ? t + START : STILL;
       for (const step of steps) step(dt, t, day);
     },
   };

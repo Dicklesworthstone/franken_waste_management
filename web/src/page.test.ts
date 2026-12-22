@@ -137,7 +137,7 @@ test("the price map's edges are the engine's thresholds", () => {
   expect(frame.pack(-50)).toBeGreaterThanOrEqual(PACK[1]);
 });
 test("every chapter has a number, an address and a card to share", () => {
-  expect(CHAPTERS.map((c) => c.number)).toEqual(["01", "02", "03", "04", "05", "06", "07", "08", "09", "10"]);
+  expect(CHAPTERS.map((c) => c.number)).toEqual(["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11"]);
   for (const c of CHAPTERS) {
     expect(c.share).toBe(`/${c.id}/`);
     expect(chapterAlt(c.id)).toMatch(/^FrankenWaste: .{60,}\.$/);

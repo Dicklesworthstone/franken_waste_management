@@ -409,6 +409,25 @@ const JOBS: Record<string, () => Promise<void>> = {
       assert.equal(r.headers.get("location"), "https://franken-waste.com/quote/");
     }
   },
+  "the compactor rolls a new lane for every answer, and opens up": async () => {
+    const page = await open("/");
+    await stage(page, "pack");
+    const density = async () => Number((await text(page, '#pack [data-n="density"]')).replace(/[^\d].*/, ""));
+    const thin = await density();
+    // Its worker rolls the lane again under a layer three feet thick, which the drums pack less.
+    await slide(page, '#pack [data-range="lift"] input', 0.9);
+    await page.locator("#pack [data-outcome][data-busy]").waitFor();
+    await page.locator("#pack [data-outcome]:not([data-busy])").waitFor({ timeout: 60_000 });
+    const thick = await density();
+    assert.ok(thick > 500 && thick < thin, `${thick} lb/yd³ in a thick layer and ${thin} in a thin one`);
+    await slide(page, '#pack [data-range="hours"] input', 2);
+    await until(page, "#pack [data-word]", /hours over$/);
+    await page.locator('#pack [data-toggle="inside"]').click();
+    await until(page, "#pack [data-when]", /1.25 speed/);
+    await page.locator("#pack .pin > span", { hasText: "Torque converter" }).waitFor();
+    await page.waitForTimeout(1500);
+    assert.deepEqual((await collisions(page, "pack")).found, [], "the open machine's labels");
+  },
   "it works without WebGL": () => still("no WebGL", ["--disable-gpu", "--disable-3d-apis"]),
   // Software WebGL, in a browser that doesn't own up to it when asked: only the renderer's name gives it away.
   "it keeps the still picture when WebGL is drawn in software": () =>

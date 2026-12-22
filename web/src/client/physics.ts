@@ -29,11 +29,17 @@ interface RawBurner {
   hold(gas: number, kelvin: number): Float64Array;
   free(): void;
 }
+interface RawFloor {
+  step(dt: number): Float64Array;
+  free(): void;
+}
 interface Glue {
   default(input: { module_or_path: string | Uint8Array }): Promise<{ memory: WebAssembly.Memory }>;
   Machine: { new (lift: number, grade: number, passes: number, cell: number, seed: number): RawMachine; names(): string };
   Trees: new (trees: Float64Array, speed10m: number, gust: number, seed: number) => RawTrees;
   Burner: new (inside: number, height: number, dampers: number, burners: number, burnerDiameter: number, methane: number, co2: number) => RawBurner;
+  Floor: new (trailer: Float64Array) => RawFloor;
+  gull(bird: Float64Array, outline: Float64Array, flight: Float64Array): Float64Array;
   flank(teeth: number, module: number, pressure: number, internal: boolean, steps: number): Float64Array;
 }
 
@@ -67,11 +73,32 @@ export interface Burning {
   seconds: number;
   oxygen: number;
 }
+/** A trailer's walking floor with its pump running. Metres, kilograms, pascals. */
+export interface Floor {
+  step(dt: number): { drawn: [number, number, number]; carried: number; left: number; pressure: number };
+  free(): void;
+}
+/** How a bird holds its speed: the beat that asks least of its muscles, and the glide between beats. */
+export interface Flight {
+  /** Half the angle the wing sweeps through, and the chord's angle to the flight at the shoulder. Radians. */
+  stroke: number;
+  incidence: number;
+  /** Share of the beat's own wind that the wing twists out. */
+  twist: number;
+  watts: number;
+  /** Height lost in a glide, metres a second. */
+  sink: number;
+  /** The body's height through one beat, which starts with the wings level on their way up. Metres. */
+  bob: number[];
+}
 export interface Physics {
   machine(o: { lift: number; grade: number; passes: number; cell: number; seed: number }): Machine;
   /** Twelve numbers a tree: x, y, then treePhysics() in its own order. */
   trees(list: number[][], speed10m: number, gust: number, seed: number): Trees;
   burner(o: { inside: number; height: number; dampers: number; burners: number; burnerDiameter: number; methane: number; co2: number }): { hold(gas: number, kelvin: number): Burning; free(): void };
+  floor(o: { bore: number; rod: number; stroke: number; group: number; length: number; width: number; height: number; density: number }): Floor;
+  /** `kept` is the share of its span the bird keeps on the upstroke; `outline` its chords from shoulder to tip. */
+  gull(bird: { mass: number; span: number; area: number; kept: number; outline: number[] }, flight: { airspeed: number; beats: number; load: number; climb: number }): Flight;
   /** One flank of a gear tooth from the root up, as x, y pairs. */
   flank(teeth: number, module: number, pressure: number, internal: boolean, steps: number): Float64Array;
 }
@@ -91,6 +118,30 @@ export const physics = () => {
     return undefined;
   }));
 };
+
+/** What changes sign when left and right change places, and what trades with the other side. */
+const TURNS: Reading[] = ["y", "r01", "r10", "r12", "r21", "rock", "steer"];
+const TRADES: Partial<Record<Reading, Reading>> = { rl: "rr", rr: "rl", fl: "fr", fr: "fl", loadRl: "loadRr", loadRr: "loadRl", loadFl: "loadFr", loadFr: "loadFl" };
+/**
+ * The same run with left and right exchanged, waste and all. Nothing in the engine tells one side from the other but
+ * the order of the tips on a drum, so this is a run in its own right, of a machine whose tips are set the other way.
+ */
+export function mirrored(m: Machine): Machine {
+  const { nx, ny, cell, x0, y0 } = m.grid;
+  const flip = (from: Float32Array, into: Float32Array) => {
+    for (let j = 0; j < ny; j++) into.set(from.subarray(j * nx, (j + 1) * nx), (ny - 1 - j) * nx);
+    return into;
+  };
+  const [h, d] = [new Float32Array(nx * ny), new Float32Array(nx * ny)];
+  return {
+    grid: { nx, ny, cell, x0, y0: -y0 - ny * cell },
+    step: (dt) => m.step(dt),
+    get: (name) => (TURNS.includes(name) ? -m.get(name) : m.get(TRADES[name] ?? name)),
+    heights: () => flip(m.heights(), h),
+    densities: () => flip(m.densities(), d),
+    free: () => m.free(),
+  };
+}
 
 const TICK = 1 / 240;
 /** Readings that count, which a blend would make nonsense of. */
@@ -157,6 +208,24 @@ export async function open(script: string, wasm: string | Uint8Array): Promise<P
         },
         free: () => raw.free(),
       };
+    },
+    floor(o) {
+      const raw = new glue.Floor(Float64Array.of(o.bore, o.rod, o.stroke, o.group, o.length, o.width, o.height, o.density));
+      return {
+        step(dt) {
+          const [a, b, c, carried, left, pressure] = raw.step(dt) as unknown as [number, number, number, number, number, number];
+          return { drawn: [a, b, c], carried, left, pressure };
+        },
+        free: () => raw.free(),
+      };
+    },
+    gull(bird, flight) {
+      const [stroke, incidence, twist, watts, sink, ...bob] = glue.gull(
+        Float64Array.of(bird.mass, bird.span, bird.area, bird.kept),
+        Float64Array.from(bird.outline),
+        Float64Array.of(flight.airspeed, flight.beats, flight.load, flight.climb),
+      ) as unknown as [number, number, number, number, number, ...number[]];
+      return { stroke, incidence, twist, watts, sink, bob };
     },
     flank: (teeth, module, pressure, internal, steps) => glue.flank(teeth, module, pressure, internal, steps),
   };
