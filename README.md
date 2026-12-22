@@ -1426,9 +1426,13 @@ limit, leave the queue, populations and mandatory checks visible with an `unavai
 saved comparison, the checker verifies the cut, cohort counts and cover even if the optional
 reviews have unequal costs or the search has no time left.
 
-The standalone `texas` and `texas-review` commands need a complete comparison. If either exits
-4 with a search timeout, rerun it when the host has more capacity. You can still check the
-original ranking with `contradictions --queue FILE --report FILE` while the search is unavailable.
+The standalone `texas` and `texas-review` commands need a complete comparison. On a search
+timeout they withhold the result and explain how to retry. An exploratory run exits 4.
+With `--expected-sha256`, an incomplete replay fails verification with `FWASTE-REF-531`
+(exit 8). There is no result digest to compare. An actual digest mismatch returns
+`FWASTE-REF-530`. Use `--review-ms 0` to exercise the timeout, then omit it to restore
+the 100 ms limit per width. You can still check the original ranking with
+`contradictions --queue FILE --report FILE` while the search is unavailable.
 
 **Check a task against a quote.** The scenario includes a prospective measurement of remaining
 life for the J2 example. The following check uses the same simulation date as the mirror. The

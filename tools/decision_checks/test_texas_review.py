@@ -1,12 +1,13 @@
 """Checks at the boundary between the retained Texas join and a saved comparison."""
 import csv
-from fractions import Fraction
-from itertools import combinations
 import json
-from pathlib import Path
+import runpy
 import subprocess
 import sys
 import unittest
+from fractions import Fraction
+from itertools import combinations
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import texas
@@ -44,7 +45,7 @@ class Review(unittest.TestCase):
         cls.report = texas.challenge()
 
     def verify(self, result):
-        doc = json.dumps(dict(case="texas", diagnostic_only=True, result=result)).encode()
+        doc = json.dumps({"case": "texas", "diagnostic_only": True, "result": result}).encode()
         return texas_review.verify(doc, self.raw, texas.DIGEST)
 
     def test_every_edge_and_first_choice(self):
@@ -73,10 +74,10 @@ class Review(unittest.TestCase):
                 scores = {s: sum(a in s or b in s for a, b in edges) for s in combinations(ids, k)}
                 next_scores = {i: scores[tuple(sorted([*greedy, i]))] for i in ids if i not in greedy}
                 greedy.append(max(next_scores, key=next_scores.get))
-                self.assertEqual(row["greedy"], dict(ids=greedy, reached=max(next_scores.values())))
+                self.assertEqual(row["greedy"], {"ids": greedy, "reached": max(next_scores.values())})
                 best = max(scores.values())
                 winners = [s for s, v in scores.items() if v == best]
-                self.assertEqual(row["optimal"], dict(ids=list(winners[0]), reached=best))
+                self.assertEqual(row["optimal"], {"ids": list(winners[0]), "reached": best})
                 self.assertEqual(row["co_optimal"], len(winners))
                 if k == 1:
                     self.assertEqual(first, [s[0] for s in winners])
@@ -89,7 +90,7 @@ class Review(unittest.TestCase):
             self.assertEqual(row["subsets"], total)
             self.assertEqual(row["co_optimal"], total)
             for method in ("greedy", "degree", "optimal"):
-                self.assertEqual(row[method], dict(ids=ids[:k], reached=0))
+                self.assertEqual(row[method], {"ids": ids[:k], "reached": 0})
         with self.assertRaisesRegex(TimeoutError, "subset limit"):
             texas_review.choices(list(range(55)), ids, set())
 
@@ -101,17 +102,17 @@ class Review(unittest.TestCase):
         # Preserve both cardinalities and the whole partition while breaking
         # one clique or substituting an uncovered site for a necessary one.
         swapped = [[groups[1][0], *groups[0][1:]], [groups[0][0], *groups[1][1:]], *groups[2:]]
-        for change in (dict(equal_cost_review_only=1), dict(source_sha256="0"*64),
-                       dict(witness=dict(cover=cover[1:], cliques=groups)),
-                       dict(witness=dict(cover=["1000090", *cover[1:]], cliques=groups)),
-                       dict(witness=dict(cover=cover, cliques=swapped)),
-                       dict(witness=dict(cover=cover, cliques=groups + [groups[0]])),
-                       dict(witness=dict(cover=cover, cliques=groups[:-1])),
-                       dict(cohorts=comparisons[:-1]),
-                       dict(cohorts=[dict(comparisons[0], mandatory=[]), *comparisons[1:]]),
-                       dict(cohorts=[dict(comparisons[0], stress_pct=False), *comparisons[1:]]),
-                       dict(cohorts=[*comparisons[:-1],
-                                     dict(comparisons[-1], alternatives=comparisons[0]["alternatives"])])):
+        for change in ({"equal_cost_review_only": 1}, {"source_sha256": "0"*64},
+                       {"witness": {"cover": cover[1:], "cliques": groups}},
+                       {"witness": {"cover": ["1000090", *cover[1:]], "cliques": groups}},
+                       {"witness": {"cover": cover, "cliques": swapped}},
+                       {"witness": {"cover": cover, "cliques": groups + [groups[0]]}},
+                       {"witness": {"cover": cover, "cliques": groups[:-1]}},
+                       {"cohorts": comparisons[:-1]},
+                       {"cohorts": [dict(comparisons[0], mandatory=[]), *comparisons[1:]]},
+                       {"cohorts": [dict(comparisons[0], stress_pct=False), *comparisons[1:]]},
+                       {"cohorts": [*comparisons[:-1],
+                                     dict(comparisons[-1], alternatives=comparisons[0]["alternatives"])]}):
             with self.assertRaises(ValueError):
                 self.verify({**original, **change})
         lines = self.raw.splitlines(keepends=True)
@@ -123,6 +124,60 @@ class Review(unittest.TestCase):
             with self.assertRaises(ValueError):
                 texas_review.verify(malformed, self.raw, texas.DIGEST)
         self.assertEqual(self.verify(original)["source_rows"], 76)
+
+    def envelope(self, raw):
+        try:
+            return json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            self.fail(f"invalid review output {exc}")
+
+    def test_zero_budget_withdraws_both_searches_before_verifying_a_pin(self):
+        script = Path(__file__).with_name("check.py")
+        report = json.dumps({"case": "texas", "diagnostic_only": True, "result": self.report}).encode()
+        for words, raw in ((["texas"], None), (["texas-review", "--report", "-"], report)):
+            for pin in ([], ["--expected-sha256", "0" * 64]):
+                with self.subTest(words=words, pinned=bool(pin)):
+                    step = subprocess.run(
+                        [sys.executable, "-I", "-B", str(script), *words, "--review-ms", "0", *pin],
+                        input=raw, capture_output=True, check=False, timeout=15,
+                    )
+                    self.assertEqual(step.returncode, 8 if pin else 4, step.stdout + step.stderr)
+                    event = self.envelope(step.stdout)
+                    self.assertEqual(event["case"], words[0])
+                    self.assertIn("timed out", event["unavailable"])
+                    self.assertNotIn("result", event)
+                    self.assertNotIn("observed_sha256", event)
+                    self.assertIn("same cut", event["next_actions"][0]["why"])
+                    if pin:
+                        self.assertEqual(event["refusals"][0]["code"], "FWASTE-REF-531")
+
+    def test_standalone_search_limit_can_only_be_lowered(self):
+        script = Path(__file__).with_name("check.py")
+        for words in (["texas", "--review-ms", "-1"], ["texas-review", "--report", "-", "--review-ms", "101"],
+                      ["bootstrap", "--review-ms", "0"], ["texas", "--review-costs", "prices"],
+                      ["texas", "--texas-report", "saved"]):
+            with self.subTest(words=words):
+                step = subprocess.run([sys.executable, "-I", "-B", str(script), *words],
+                                      input=b"", capture_output=True, check=False, timeout=15)
+                self.assertEqual(step.returncode, 2, step.stderr)
+                self.assertIn(words[-2].encode(), step.stderr.splitlines()[-1])
+                self.assertFalse(step.stdout)
+
+    def test_timeout_cannot_stand_in_for_wrong_digest(self):
+        root = Path(__file__).resolve().parents[2]
+        replay = runpy.run_path(str(root / "tests/e2e/decision_replay.py"))
+        run = "texas-zero-budget"
+        command = replay["step_command"]("BD-231", 8, "wrong-digest")
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", "tests/e2e/harness.py", "step", "--gate", "GATE-TWIN-06",
+             "--bead", "BD-231", "--step", "wrong-digest", "--run-id", run, "--expect", "8",
+             "--timeout", "15", "--", *command, "--review-ms", "0"],
+            cwd=root, text=True, capture_output=True, check=False, timeout=25,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.envelope(proc.stdout)["exit_code"], 8)
+        with self.assertRaisesRegex(ValueError, "FWASTE-REF-530.*FWASTE-REF-531.*same cut"):
+            replay["check_step"](proc.stdout, "BD-231", run, "wrong-digest", 8)
 
     def test_saved_report_cli_round_trip(self):
         script = Path(__file__).with_name("check.py")
@@ -137,10 +192,7 @@ class Review(unittest.TestCase):
                                  (8, saved.stdout[:-3]), (0, saved.stdout)):
             step = run("texas-review", "--report", "-", data=report)
             self.assertEqual(step.returncode, expected, step.stdout + step.stderr)
-            try:
-                envelope = json.loads(step.stdout)
-            except json.JSONDecodeError as exc:
-                self.fail(f"invalid review output {exc}")
+            envelope = self.envelope(step.stdout)
             if expected:
                 self.assertNotIn("result", envelope)
                 self.assertEqual(envelope["refusals"], [{"code": "FWASTE-REF-531"}])

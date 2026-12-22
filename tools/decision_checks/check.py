@@ -36,14 +36,14 @@ class ReviewMismatch(ValueError):
     pass
 
 
-def review(report, *, reviews=None, stress_pct=0, method="optimal"):
+def review(report, *, reviews=None, stress_pct=0, method="optimal", seconds=0.1):
     raw = texas.SOURCE.read_bytes()
     observed = hashlib.sha256(raw).hexdigest()
     if observed != texas.DIGEST:
         raise texas.SourceMismatch(observed)
     try:
         return texas_review.verify(report, raw, texas.DIGEST, reviews=reviews,
-                                   stress_pct=stress_pct, method=method)
+                                   stress_pct=stress_pct, method=method, seconds=seconds)
     except ValueError as exc:
         raise ReviewMismatch(str(exc)) from exc
 
@@ -65,12 +65,11 @@ def read_input(path, limit):
 
 
 def main():
-    diagnostics = {"bootstrap": bootstrap.challenge, "measurement": measurement.challenge,
-                   "texas": texas.challenge}
+    diagnostics = {"bootstrap": bootstrap.challenge, "measurement": measurement.challenge}
     parser = argparse.ArgumentParser(description=__doc__)
     california_cases = ("california-source", "california-owners")
-    parser.add_argument("case", choices=[*diagnostics, "f3", "texas-review", "texas-source", *california_cases,
-                                         "site", "national", "contradictions"])
+    parser.add_argument("case", choices=[*diagnostics, "f3", "texas", "texas-review", "texas-source",
+                                         *california_cases, "site", "national", "contradictions"])
     selector = parser.add_mutually_exclusive_group()
     selector.add_argument("--facility-id", action="append", help="seven-digit EPA ID, repeat for several sites")
     selector.add_argument("--lmop-id", help="look up a national LMOP landfill ID and any linked reporters")
@@ -169,11 +168,14 @@ def main():
                 raise ValueError
         except ValueError:
             parser.error("expected --as-of in UTC to the second, YYYY-MM-DDTHH:MM:SSZ")
-    review_options = (args.texas_report, args.review_costs, args.review_ms)
-    if any(x is not None for x in review_options) and (name != "contradictions" or args.reviews is None):
-        parser.error("--texas-report, --review-costs and --review-ms require contradictions --reviews")
+    queued = name == "contradictions" and args.reviews is not None
+    if (args.texas_report is not None or args.review_costs is not None) and not queued:
+        parser.error("--texas-report and --review-costs require contradictions --reviews")
+    if args.review_ms is not None and not queued and name not in ("texas", "texas-review"):
+        parser.error("--review-ms requires texas, texas-review or contradictions --reviews")
     if args.review_ms is not None and not 0 <= args.review_ms <= 100:
         parser.error("--review-ms must be between 0 and 100")
+    review_ms = 100 if args.review_ms is None else args.review_ms
     if name == "f3":
         if args.markets is None or args.report is None or args.queue is not None:
             parser.error("f3 requires --markets FILE and --report FILE without a task queue")
@@ -222,10 +224,12 @@ def main():
             except OSError as exc:
                 raise texas_source.ghgrp.Refusal(253, 5, "unreadable F3 inputs",
                                                  "Supply readable markets and a complete mirror report.") from exc
+        elif name == "texas":
+            result = texas.comparison(texas.SOURCE.read_bytes(), seconds=review_ms / 1000)
         elif name == "texas-review":
             report = read_input(args.report, texas_review.REPORT_LIMIT)
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
-                            method=args.method or "optimal")
+                            method=args.method or "optimal", seconds=review_ms / 1000)
         elif name == "contradictions":
             ranking = companion = price = None
             try:
@@ -244,7 +248,7 @@ def main():
                     limit = texas_review.REPORT_LIMIT
                     companion = partial(queue_review.annotate, reviews=args.reviews,
                                         stress_pct=args.stress_pct or 0, method=args.method or "optimal",
-                                        milliseconds=100 if args.review_ms is None else args.review_ms,
+                                        milliseconds=review_ms,
                                         costs=read_input(args.review_costs, limit) if args.review_costs else None,
                                         saved=read_input(args.texas_report, limit) if args.texas_report else None)
             except OSError as exc:
@@ -286,7 +290,7 @@ def main():
             result = diagnostics[name]()
         output = payload(name, result, point=args.point)
         if name == "texas":
-            review(output.encode())
+            review(output.encode(), seconds=review_ms / 1000)
     except texas_source.ghgrp.Refusal as exc:
         print(json.dumps({"case": name, "refusals": [{"code": f"FWASTE-REF-{exc.code}", "why": str(exc)}],
                           "next_actions": [{"kind": "human", "argv": [], "why": exc.remedy}]}))
@@ -298,7 +302,17 @@ def main():
         print(json.dumps({"case": name, "unavailable": why}))
         return 5
     except TimeoutError as exc:
-        print(json.dumps({"case": name, "unavailable": str(exc)}))
+        event = {"case": name, "unavailable": str(exc)}
+        if name in ("texas", "texas-review"):
+            event["next_actions"] = [{"kind": "human", "argv": [],
+                                      "why": "Keep the existing queue. Retry the same cut with the default "
+                                             "100 ms limit when resources permit."}]
+            # A requested digest makes this a verification, even if no result was available to hash.
+            if args.expected_sha256 is not None:
+                event["refusals"] = [{"code": "FWASTE-REF-531", "why": "Incomplete pinned Texas replay."}]
+                print(json.dumps(event))
+                return 8
+        print(json.dumps(event))
         return 4
     except e124.ConflictingLife as exc:
         print(json.dumps({"case": name, "profile_years": exc.profile, "reported_years": exc.observation,

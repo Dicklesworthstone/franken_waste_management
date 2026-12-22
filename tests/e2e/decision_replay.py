@@ -2,11 +2,11 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import sys
 import uuid
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from step_log import parse_step
@@ -116,7 +116,18 @@ def check_step(raw, bead, run, step, code):
     if event != expected:
         fields = sorted(k for k in event.keys() | expected.keys()
                         if k not in expected or event.get(k) != expected[k])
-        raise ValueError(f"unexpected {step} fields {fields}")
+        message = f"unexpected {step} fields {fields}"
+        if "refusal_codes" in fields:
+            # Two different refusals can share an exit code. Give the operator
+            # the observed reason, without copying a command from a bad log.
+            observed = json.dumps(event.get("refusal_codes"))[:180]
+            message += f". Expected refusals {codes}, received {observed}"
+            actions = event.get("next_actions")
+            if isinstance(actions, list) and actions and isinstance(actions[0], dict):
+                why = actions[0].get("why")
+                if isinstance(why, str) and why:
+                    message += f". Reported next action {json.dumps(why[:360])}"
+        raise ValueError(message)
 
 
 def replay(bead):
