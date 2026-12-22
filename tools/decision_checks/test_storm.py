@@ -1,5 +1,4 @@
 """Known answers for the site screen. All data here are deliberately synthetic."""
-import copy
 import math
 from pathlib import Path
 import sys
@@ -38,6 +37,15 @@ class Terrain(unittest.TestCase):
         self.assertEqual(catch["cell_m2"], 81*625)
         self.assertEqual(catch["offsets_m2"], [9*i*625 for i in (27, 23, 31, 27, 27)])
         self.assertEqual(catch["interior_stops"], 0)
+
+    def test_grid_rows_increase_southward_and_north_uses_the_smaller_row(self):
+        # The first row is farthest north. On a southward incline every upstream column
+        # ends at row 1. Translating north by four rows shortens the catchment by 100 m.
+        grid = [64-y for y in range(65) for _ in range(65)]
+        areas = model.drainage(grid, PLAN)["offsets_m2"]
+        self.assertEqual(areas, [9*n*625 for n in (27, 27, 27, 23, 31)])
+        self.assertEqual(areas[3], model.drainage(grid, dict(PLAN, north=4))["upslope_m2"])
+        self.assertEqual(areas[4], model.drainage(grid, dict(PLAN, north=-4))["upslope_m2"])
 
     def test_bowl_rim_and_flat(self):
         bowl = [(y-32)**2+(x-32)**2 for y in range(65) for x in range(65)]

@@ -362,7 +362,7 @@ function compareRows() {
   el("cases").replaceChildren(table(["Selected cases",...header],
     rows.map(([name,get])=>[name,...cases.map(get)]),"Annual comparison"));
   el("relocation").replaceChildren(table(["Center",...header],
-    ["Selected","West","East","South","North"].map((v,i)=>[v,...cases.map(s=>fmt(s.site.offsets_m2[i])+" m²")]),
+    ["Selected","West","East","North","South"].map((v,i)=>[v,...cases.map(s=>fmt(s.site.offsets_m2[i])+" m²")]),
     "Additional uphill area"));
 }
 function service() {

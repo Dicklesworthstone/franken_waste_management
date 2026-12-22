@@ -112,6 +112,8 @@ def change(page, item, value):
 def compare(page, water, base, key=EXAMPLE, year="2025", second=False, pair=False, **values):
     ready(page)
     params = storm_case.options(values)
+    directions = page.locator("#relocation tbody td:first-child").all_text_contents()
+    require(directions == ["Selected", "West", "East", "North", "South"], "wrong relocation directions")
     for i, point in enumerate((key, REPORT) if pair else (key,)):
         station = water["records"][point]["rain"][year][int(second)][0]
         expected = storm_case.run(water, base, point, year, params, station, detail=True)
@@ -123,6 +125,12 @@ def compare(page, water, base, key=EXAMPLE, year="2025", second=False, pair=Fals
         close_enough_display(page, f"#cases tbody tr:nth-child(7) td:nth-child({2+i})", [expected["even"]["deficit"]])
         close_enough_display(page, f"#costs tbody td:nth-child({2+i*3}) b", expected["deficits_by_daily_slots"])
         close_enough_display(page, f"#relocation tbody td:nth-child({2+i})", cell["offsets_m2"])
+        if params["north"] == params["east"] == 0:
+            # Check named translations against moves of the actual center, not just the order of five numbers.
+            for direction, east, north in (("West", -4, 0), ("East", 4, 0), ("North", 0, 4), ("South", 0, -4)):
+                moved = storm_case.terrain(water, base, point, dict(params, east=east, north=north))
+                require(cell["offsets_m2"][directions.index(direction)] == moved["upslope_m2"],
+                        "catchment does not match move to the "+direction)
         if i:
             page.locator("#inspect button").nth(i).click()
         panel = page.locator("details:has(#recipe)")

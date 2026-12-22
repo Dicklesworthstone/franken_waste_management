@@ -200,6 +200,12 @@ water and tracer stores are empty.
    Four samples each side gives nine by nine, or 50,625 m². Move the center up to
    200 m east, west, north or south. Additional checks translate it 100 m in each
    cardinal direction. They are sensitivity tests, with no probabilities attached.
+   The grid is north-up. The five areas are for the selected center, west,
+   east, north and south, in that order. In the Bethlehem example the HH
+   point gives 550,625 m² uphill at 100 m north and 603,750 m² at 100 m
+   south. Earlier copies reversed those last two row labels. To check the
+   directions directly, set **North (+) / south (−)** to +100 m and then
+   −100 m and read the selected area each time.
 2. **Trace run-on.** From every interior point take the steepest strictly
    downhill step to one of eight neighbours, allowing for diagonal distance.
    Ties keep the first west-to-east, then north-to-south candidate. Stop at a flat
