@@ -348,7 +348,8 @@ def package(inputs, cut, renderer=None):
             require(canonical(rain) == raw, "hourly study differs from dispatch or the NOAA archive")
             files["hourly.json"] = raw
             views["hourly"], files["hourly.html"] = studies.hourly_page(rain, rain_pin)
-        views["dispatch"], files["dispatch.html"] = studies.dispatch_page(fleet, fleet_pin, views.get("hourly"))
+        views["dispatch"], files["dispatch.html"] = studies.dispatch_page(
+            fleet, fleet_pin, views.get("hourly"), rain["support"] if "hourly" in views else None)
     studies.check_inputs(views)
     files["index.html"] = landing(views, water if "storm" in views else None)
     selection = atlas_watch.bind(files) if "dispatch" in views else None
@@ -434,15 +435,19 @@ def verify_software(m, folder):
     def page_digest(page):
         return digest(atlas_watch.insert(page, m.get("selection")))
 
-    if "dispatch" in m["views"]:
-        view = m["views"]["dispatch"]
-        data = dispatch.load(folder / "dispatch.json", view["pin"], view["known_from"])
-        rebuilt, page = studies.dispatch_page(data, view["pin"], m["views"].get("hourly"))
-        require(rebuilt == view and compare_digest(page_digest(page), m["files"]["dispatch.html"]),
-                "dispatch page does not match its study")
+    rain = None
     if "hourly" in m["views"]:
         view = m["views"]["hourly"]
         rain = hourly.load(folder / "hourly.json", view["pin"], view["known_from"])
+    if "dispatch" in m["views"]:
+        view = m["views"]["dispatch"]
+        data = dispatch.load(folder / "dispatch.json", view["pin"], view["known_from"])
+        rebuilt, page = studies.dispatch_page(data, view["pin"], m["views"].get("hourly"),
+                                              rain["support"] if rain else None)
+        require(rebuilt == view and compare_digest(page_digest(page), m["files"]["dispatch.html"]),
+                "dispatch page does not match its study")
+    if rain:
+        view = m["views"]["hourly"]
         rebuilt, page = studies.hourly_page(rain, view["pin"])
         require(rebuilt == view and compare_digest(page_digest(page), m["files"]["hourly.html"])
                 and rain["groups"] == data["groups"] and rain["response"] == data["response"]

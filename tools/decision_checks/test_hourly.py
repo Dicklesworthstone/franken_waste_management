@@ -1,6 +1,7 @@
 """Small constructed HPD records and hydraulic checks. The live archive has a separate replay."""
 import copy
 import csv
+from datetime import date
 import gzip
 import io
 import math
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dispatch import assets, cell, payload
 import hourly
 import hourly_model as model
+import hourly_timing as timing
 import hpd
 
 A, B = "USC00000001", "USC00000002"
@@ -173,3 +175,42 @@ class Pairing(unittest.TestCase):
                 self.assertAlmostEqual(hours[-1]["tank"], site["tank"])
         self.assertGreater(pair["measured"]["hours"][0][0]["inlet"], pair["uniform"]["hours"][0][0]["inlet"])
         self.assertEqual(pair["change"]["trips"], pair["measured"]["trips"]-pair["uniform"]["trips"])
+
+
+class Interval(unittest.TestCase):
+    def test_strict_reversal_excludes_both_kinds_of_tie_and_tracks_feasibility_separately(self):
+        def case(n):
+            return dict(deficit_l=abs(n), feasible=n == 0)
+
+        rows = [dict(uniform=[case(x),case(y)], measured=[case(a),case(b)]) for x,y,a,b in
+                ((20,10,10,15), (0,10,15,0), (0,0,1,0), (1,2,0,0), (0,0,0,0))]
+        counts = timing.summarize(rows)
+        self.assertEqual(counts["starts"], 5)
+        self.assertEqual(counts["reversals"], 2)
+        self.assertEqual((counts["both_tied"], counts["only_uniform_tied"], counts["only_measured_tied"]), (1,1,1))
+        self.assertEqual((counts["uniform_newly_fits"], counts["measured_newly_fits"]), (0,2))
+        self.assertEqual((counts["uniform_only_fits"], counts["measured_only_fits"]), (2,3))
+
+    def test_wet_day_matches_the_paired_model_and_a_late_start_is_refused(self):
+        data = small()
+        for when in (date(2023,12,31), date(2024,12,29), date(2025,1,1)):
+            with self.assertRaises(payload.Refusal) as error:
+                timing.experiment(data,"a","2024",when)
+            self.assertEqual((error.exception.code,error.exception.status),(253,5))
+        with self.assertRaises(payload.Refusal):
+            timing.experiment(data,"a","2024",trace=True)
+        first = timing.experiment(data,"a","2024",date(2024,1,1))
+        row, = first["rows"]
+        self.assertEqual(first["settings"]["start"], row["day"])
+        for n in (1,2):
+            expected = model.compare(data, "a", "2024", n, "outlet")
+            for label in ("uniform","measured"):
+                for field, value in row[label][n-1].items():
+                    self.assertEqual(value, expected[label][field])
+        last = timing.experiment(data,"a","2024",date(2024,12,28),trace=True)
+        self.assertEqual(last["rows"][0]["day"],362)
+        for label in ("uniform","measured"):
+            for result in last["rows"][0][label]:
+                self.assertEqual(result["trips"], result["book"]["trips"])
+                rows = result["operation"]["sites"][0]["rows"]
+                self.assertEqual([r["day"] for r in rows if r["outage"] == "outlet"],list(range(362,366)))

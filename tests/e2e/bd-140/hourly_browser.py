@@ -12,6 +12,7 @@ from dispatch_offline import atlas
 from dispatch import assets, canonical, payload, require, src
 import hourly
 import hourly_model
+import hourly_timing
 
 
 def selected(page):
@@ -57,6 +58,86 @@ def fit(page, width):
             f"broken layout at {width}px")
 
 
+def calendar_controls(page, url, view, counts):
+    page.click("#glencoe")
+    page.click("#showDates")
+    require(page.input_value("#startDate") == "2024-06-15" and "22.545" in page.inner_text("#dateEffect")
+            and "9.320" in page.inner_text("#dateEffect"), "Glencoe reversal missing")
+    page.click("#testDates")
+    page.click("#endSweep")
+    require(page.is_hidden("#calendarResults") and not page.is_disabled("#testDates"), "cannot stop calendar")
+    page.click("#testDates")
+    page.locator("#calendarResults").wait_for(state="visible", timeout=150000)
+    text = page.inner_text("#calendarStatus")
+    require("363 starts" in text and "359 dates" in text and "1 date." in text, "wrong daily effects")
+    dates = page.locator("#differentDates tbody tr")
+    require(dates.count() == 4 and "-22.545" in dates.nth(1).inner_text() and "+9.320" in dates.nth(1).inner_text(),
+            "wrong calendar table")
+    for width in (320, 390, 920, 1440):
+        fit(page, width)
+        require(page.locator("#differentDates .tableframe").evaluate("t=>t.scrollWidth<=t.clientWidth"),
+                f"calendar columns lost at {width}px")
+        counts["calendar_widths"] += 1
+    page.click('#calendar button[data-effect="Reversal"]')
+    require(page.input_value("#day") == "2024-06-15" and selected(page)["hour"] == 6
+            and "hourly_timing.py" in page.text_content("#reproduce"), "missing manual replay")
+    page.click("#nextMonth")
+    page.locator("#calendar button").first.focus()
+    page.keyboard.press("Enter")
+    require(page.input_value("#startDate") == "2024-07-01" and page.input_value("#day") == "2024-07-01",
+            "month control or keyboard chose wrong date")
+    page.click("#prevMonth")
+    page.locator("#differentDates button").nth(2).click()
+    require(page.input_value("#startDate") == "2024-06-16" and "10.290" in page.inner_text("#dateEffect"),
+            "table did not apply the selected date")
+    page.select_option("#trucks", "1")
+    page.click("#backToChart")
+    page.click("#nextDay")
+    saved = page.url
+    fields = json.loads(unquote(saved.split("#", 1)[1]))
+    require(fields[4:] == [1,"outlet",0,168,6,view["timing"],167], "manual link lost its start or display day")
+    page.reload()
+    require(page.url == saved and page.input_value("#day") == "2024-06-17"
+            and page.input_value("#startDate") == "2024-06-16", "reloaded a different outage")
+    page.click("#dispatchLink")
+    shift = page.evaluate("DispatchStudy.selected()")
+    require(shift["settings"]["start"] == 167 and shift["day"] == 168, "wrong daily dates")
+    page.click("#hourlyLink")
+    require(page.url == saved, "daily round trip silently selected a different treatment window")
+    page.click("#allGroups")
+    page.locator("#cases tbody tr").first.wait_for(timeout=150000)
+    require(page.locator("#cases tbody tr").count() == 38, "manual outage population missing")
+    page.locator("#cases button").first.click()
+    require(page.input_value("#startDate") == "2024-06-16", "population link dropped the fixed date")
+    page.click("#maxWindow")
+    require(page.locator("#cases table").count() == 0 and "hourly.py compare" in page.text_content("#reproduce"),
+            "stale population after changing the start")
+    page.click("#denton")
+    page.fill("#startDate", "2024-02-29")
+    require(selected(page)["day"] == 59, "lost February 29")
+    page.click("#testDates")
+    page.select_option("#year", "2025")
+    page.fill("#startDate", "2025-12-28")
+    require(selected(page)["day"] == 361 and "2025-12-31" in page.inner_text("#calendarLabel")
+            and page.is_hidden("#calendarResults") and not page.is_disabled("#testDates"), "stale leap calendar")
+    page.fill("#startDate", "2025-12-29")
+    require(page.input_value("#startDate") == "2025-12-28" and selected(page)["day"] == 361,
+            "accepted a partial final outage")
+    for position, value in ((9, "0"*64), (10, False), (10, -1), (10, 363), (5, "none")):
+        bad = fields.copy()
+        bad[position] = value
+        page.goto(url+"#"+quote(json.dumps(bad, separators=(",",":"))))
+        page.locator("#error").wait_for(state="visible")
+        require(page.is_hidden("#studyBody") and "FWASTE-REF-531" in page.inner_text("#error"),
+                "invalid calendar link accepted")
+        counts["bad_calendar_links"] += 1
+        page.goto(saved)
+        page.locator('body[data-ready="true"]').wait_for(state="attached")
+        require(page.is_hidden("#error") and page.input_value("#startDate") == "2024-06-16", "failed to recover")
+    page.goto("about:blank")
+    page.goto(url)
+
+
 def exercise(page, url, data, view, report):
     counts = Counter()
     page.set_default_timeout(65000)
@@ -64,6 +145,7 @@ def exercise(page, url, data, view, report):
     page.locator("body[data-ready=true]").wait_for(state="attached")
     proof = json.loads(page.text_content("#proof"))
     require(proof["study"] == view["pin"] and proof["model"] == view["model"]
+            and proof["timing"] == view["timing"] == hourly_timing.method()
             and proof["shared_haulage"] == view["dispatch_pin"] and proof["receipt"] == view["receipt"]
             and proof["known_from"] == view["known_from"], "changed browser observations")
     original = selected(page)
@@ -140,6 +222,8 @@ def exercise(page, url, data, view, report):
         page.goto("about:blank")
     page.goto(url)
     require(selected(page) == original, "clean reload did not recover the example")
+    calendar_controls(page, url, view, counts)
+    require(selected(page) == original, "manual calendar leaked into the default case")
     whole_years(page, data, report, counts)
     return counts
 

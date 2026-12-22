@@ -437,7 +437,17 @@ function save() {
     const go=el("hourlyLink");
     go.hidden=false;
     const route=[db.hourly.pin,db.hourly.model,selection,source.year];
-    if (options.fleet<=2 && ["none","outlet"].includes(options.outage)) route.push(options.fleet,options.outage);
+    const available=db.hourly.eligible[source.year].includes(selection);
+    const supported=options.fleet<=2 && (options.outage==="none" || options.outage==="outlet" && options.days===4);
+    const manual=options.outage==="outlet" && options.start!==-1;
+    if (supported) {
+      route.push(options.fleet,options.outage);
+      if (available && manual) route.push(0,day,6,db.hourly.timing,options.start);
+    }
+    go.textContent=!available?"Check hourly coverage ↗":!supported?"Hourly rain · default case ↗":
+      manual?"Hourly rain · same outage dates ↗":"Check hourly rain ↗";
+    go.title="Use NOAA hourly gauges and the standard yard, cells and service rules. "+
+      (supported?"Keep truck count and treatment setting.":"Start with one truck and four days without treatment.");
     go.href="hourly.html#"+encodeURIComponent(JSON.stringify(route));
   }
 }

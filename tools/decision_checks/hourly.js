@@ -12,7 +12,8 @@ const stamp=(year,d)=>new Date(Date.UTC(+year,0,d+1)).toISOString().slice(0,10);
 const minutes=m=>Math.floor(m/60).toString().padStart(2,"0")+":"+String(m%60).padStart(2,"0");
 const offset=n=>"UTC"+(n>=0?"+":"−")+Math.abs(n);
 const fragment=values=>"#"+encodeURIComponent(JSON.stringify(values));
-let key,year,trucks,outage,source,pair,at,day,hour,pass=0;
+let key,year,trucks,outage,source,pair,at,day,hour,fixed=null,pass=0;
+const dates=HourlyDates.panel(db,stamp,start=>choose(key,year,trucks,"outlet",at,start,6,start));
 
 function browse() {
   const terms=Atlas.terms(el("query").value);
@@ -59,21 +60,25 @@ function evidence() {
     station_csv_sha256:db.catalog[g].sha256, inventory_row:db.catalog[g].inventory_row,
     first_row:db.catalog[g].years[year].first_row,last_row:db.catalog[g].years[year].last_row
   }]));
-  el("proof").textContent=JSON.stringify({study:db.pin,model:db.model,known_from:db.known_from,
+  el("proof").textContent=JSON.stringify({study:db.pin,model:db.model,timing:db.timing,known_from:db.known_from,
     shared_haulage:db.dispatch_pin,receipt:db.receipt,sources:db.sources,stations:receipts,anchor:key,year},null,2);
 }
 
 function links() {
   const route=[db.pin,db.model,key,year,trucks,outage,at,day,hour];
+  if (fixed!==null) route.push(db.timing,fixed);
   Atlas.setKey(JSON.stringify(route));
   el("share").href=fragment(route);
   el("dispatchLink").href="dispatch.html"+fragment([db.dispatch_pin,db.dispatch_model,key,year,
-    {fleet:trucks,outage,start:source?.settings.start??-1},"extra_truck",day]);
+    {fleet:trucks,outage,start:outage==="outlet"?(source?.settings.start??-1):-1},"extra_truck",day]);
   const dir=location.pathname.endsWith("/data/atlas/current/hourly.html")?"data/atlas/current":"$atlas_dir";
+  const replay=' --study "'+dir+'/hourly.json" --pin '+db.pin+" --as-of "+db.known_from+" --id "+key+" --year "+year;
+  const program=fixed===null?"hourly.py "+(pair?"compare":"inspect")+replay+
+    (pair?" --fleet "+trucks+" --outage "+outage+" --expect-model "+db.model:""):
+    "hourly_timing.py"+replay+" --date "+stamp(year,fixed)+" --expect-method "+db.timing+
+      ' --trace --out "${out:?Set out to a new private JSON file}"';
   el("reproduce").textContent=(dir==="$atlas_dir"?"# Set atlas_dir to the directory holding this edition.\n":"")+
-    "python3 -I -B tools/decision_checks/hourly.py "+(pair?"compare":"inspect")+' --study "'+dir+'/hourly.json" --pin '+
-    db.pin+" --as-of "+db.known_from+" --id "+key+" --year "+year+
-    (pair?" --fleet "+trucks+" --outage "+outage+" --expect-model "+db.model:"");
+    "python3 -I -B tools/decision_checks/"+program;
 }
 
 function annual() {
@@ -94,11 +99,15 @@ function annual() {
     ["Hauled · m³","hauled",1,2],["Still held · m³","held",1,2],["Tracer outside · kg","uncontained_kg",1,3]]
     .map(([label,k,scale=1,n=0])=>[label,fmt(u[k]*scale,n),fmt(r[k]*scale,n),signed((r[k]-u[k])*scale,n)]);
   el("compareTable").replaceChildren(table(["Whole group","Uniform","Recorded","Change"],lines));
-  const other=Hourly.compare(Hourly.prepare(db,key,year,3-trucks,outage));
+  const other=Hourly.compare(HourlyDates.forDate(Hourly.prepare(db,key,year,3-trucks,outage),fixed));
   const [one,two]=trucks===1?[pair,other]:[other,pair];
-  const saving=field=>signed((one[field].deficit_l-two[field].deficit_l)/1000,3);
-  el("truckTest").textContent="Adding the second truck saves "+saving("uniform")+" m³ of shortfall under uniform rain and "+
-    saving("measured")+" m³ with recorded hours. A negative saving means more water exceeded storage.";
+  const outcome=field=>{
+    const delta=two[field].deficit_l-one[field].deficit_l;
+    return delta===0?"stays the same":(delta>0?"rises":"falls")+" by "+volume(Math.abs(delta));
+  };
+  el("truckTest").textContent="With a second truck, annual shortfall "+outcome("uniform")+" under uniform rain and "+
+    outcome("measured")+" with recorded hours.";
+  el("dateEffect").textContent=outage==="outlet"?el("truckTest").textContent:"";
   el("stations").replaceChildren(...pair.inputs.map(({id},i)=>{
     const button=action("",()=>focusPoint(i));
     const city=make("b",db.records[id].city||id);
@@ -183,7 +192,7 @@ function focusPoint(i, index) {
 }
 
 function selectGroup(k) {
-  choose(k,year,trucks,outage);
+  choose(k,year,trucks,outage,0,fixed,6,fixed);
   el("controls").scrollIntoView({block:"start"});
 }
 async function population() {
@@ -195,7 +204,7 @@ async function population() {
     el("status").textContent="Comparing "+(results.length+1)+" of "+complete.length+" groups…";
     await new Promise(done=>requestAnimationFrame(done));
     if (token!==pass) return;
-    results.push(Hourly.compare(Hourly.prepare(db,k,year,trucks,outage)));
+    results.push(Hourly.compare(HourlyDates.forDate(Hourly.prepare(db,k,year,trucks,outage),fixed)));
   }
   const changed=results.filter(r=>r.uniform.feasible!==r.measured.feasible);
   const distinct=rows=>new Set(rows.map(r=>db.groups[r.anchor].members.slice().sort().join("|"))).size;
@@ -211,21 +220,22 @@ async function population() {
   el("allGroups").disabled=false;
 }
 
-function choose(k,y,n,o,i=0,d=null,h=0) {
+function choose(k,y,n,o,i=0,d=null,h=0,start=null) {
   if (!Object.hasOwn(db.groups,k) || !["2024","2025"].includes(y) || ![1,2].includes(n) ||
       !["none","outlet"].includes(o) || ![0,1,2].includes(i) || !Number.isInteger(h) || h<0 || h>23 ||
       (d!==null && (!Number.isInteger(d) || d<0 || d>=(y==="2024"?366:365)))) {
     throw new Error("Invalid hourly comparison");
   }
   const status=db.support[y][k], ready=status==="complete";
-  if (!ready && (i!==0 || (d!==null && d!==0) || h!==0)) throw new Error("No measured clock at this group");
-  if (year!==y || trucks!==n || outage!==o) {
+  if (!ready && (i!==0 || (d!==null && d!==0) || h!==0 || start!==null)) throw new Error("No measured clock at this group");
+  if (year!==y || trucks!==n || outage!==o || fixed!==start) {
     pass++;
     el("cases").replaceChildren();
     el("allGroups").disabled=false;
     el("status").textContent="";
   }
   [key,year,trucks,outage,at,day,hour]=[k,y,n,o,i,d??0,h];
+  fixed=start;
   const stats=db.summary[year], complete=keys.filter(id=>db.support[year][id]==="complete");
   const choices=complete.map(id=>[id,groupName(id)]).sort((a,b)=>a[1].localeCompare(b[1],"en"));
   if (!ready) choices.unshift([key,groupName(key)+" · missing"]);
@@ -237,12 +247,15 @@ function choose(k,y,n,o,i=0,d=null,h=0) {
     " distinct sets of points). "+stats.shared+" use the same station for at least two points. "+stats.missing+
     " lack complete nearby records and "+stats.clock+" span different station clocks.";
   el("work").hidden=!ready;
+  el("showDates").hidden=!ready;
+  el("fixedStart").textContent=!ready?"":fixed!==null?"All groups use "+stamp(year,fixed)+" as the first day without treatment.":
+    outage==="outlet"?"Each group uses its own wettest window.":"Treatment available throughout the year.";
   el("unsupported").hidden=ready;
   el("unsupported").textContent=ready?"":"FWASTE-REF-253 · "+stateLabels[status]+
     ". No hourly comparison for this group in "+year+". Review the stations below or select a supported anchor.";
   source=pair=null;
   if (ready) {
-    source=Hourly.prepare(db,key,year,trucks,outage);
+    source=HourlyDates.forDate(Hourly.prepare(db,key,year,trucks,outage),fixed);
     pair=Hourly.compare(source,true);
     annual();
     el("day").min=stamp(year,0);
@@ -254,6 +267,7 @@ function choose(k,y,n,o,i=0,d=null,h=0) {
     evidence();
     links();
   }
+  dates.sync(source);
   document.body.dataset.ready="true";
 }
 
@@ -267,21 +281,33 @@ function restore() {
   }
   let saved;
   try {saved=JSON.parse(raw);} catch {throw new Error("Unreadable hourly link");}
-  if (!Array.isArray(saved) || ![4,6,9].includes(saved.length) || JSON.stringify(saved)!==raw ||
+  if (!Array.isArray(saved) || ![4,6,9,11].includes(saved.length) || JSON.stringify(saved)!==raw ||
       typeof saved[2]!=="string" || saved[0]!==db.pin || saved[1]!==db.model) {
     throw new Error("This link requires the original hourly observations and software");
   }
   if (saved.length===4) choose(saved[2],saved[3],1,"outlet");
   else {
     if (saved[7]===null) throw new Error("Missing selected date");
-    choose(...saved.slice(2));
+    if (saved.length===11 && (saved[9]!==db.timing || !Number.isInteger(saved[10]))) {
+      throw new Error("This link requires the original outage calendar");
+    }
+    choose(...saved.slice(2,9),...(saved.length===11?[saved[10]]:[]));
   }
 }
 
 function boot() {
   for (const id of ["anchor","year","trucks","outage"]) {
-    el(id).onchange=()=>choose(el("anchor").value,el("year").value,Number(el("trucks").value),el("outage").value);
+    el(id).onchange=()=>{
+      const keep=id==="trucks" || id==="anchor";
+      const start=keep?fixed:null;
+      choose(el("anchor").value,el("year").value,Number(el("trucks").value),el("outage").value,
+        id==="trucks"?at:0,id==="trucks"?day:start,id==="trucks"?hour:0,start);
+    };
   }
+  el("showDates").onclick=()=>el("dateStudy").scrollIntoView({block:"start"});
+  el("backToChart").onclick=()=>el("scene").scrollIntoView({block:"start"});
+  el("glencoe").onclick=()=>choose("hh:1007742","2024",2,"outlet");
+  el("denton").onclick=()=>choose("hh:1000372","2024",2,"outlet");
   el("finder").ontoggle=()=>{if (el("finder").open) browse();};
   el("query").oninput=browse;
   el("dateTrack").oninput=e=>inspectDate(Number(e.target.value));
@@ -294,7 +320,7 @@ function boot() {
   el("nextDay").onclick=()=>inspectDate(day+1);
   el("allGroups").onclick=population;
   const p=db.rules.defaults;
-  el("assumptions").textContent="Apply a four-day interruption, when selected, from the earliest wettest three-day "+
+  el("assumptions").textContent="Unless you choose a specific start, apply a four-day interruption from the earliest wettest three-day "+
     "group window, moving it back one day if necessary to finish by December 31. This uses hindsight. Each point has a "+
     p.tank+" m³ tank and "+p.sump+" m³ sump. From 06:00 to 18:00, one receiving bay accepts up to "+p.loads+
     " loads a day across the group. A case exceeds storage at more than 10⁻⁹ m³. Displayed shortfalls round to the nearest litre.";
@@ -320,6 +346,10 @@ function boot() {
   });
   window.HourlyStudy=Object.freeze({
     selected:()=>({key,year,trucks,outage,at,day,hour,available:!!pair}),
+    calendar:(k,y,from,to)=>{
+      const s=Hourly.prepare(db,k,y,1,"outlet");
+      return Array.from({length:to-from},(_,d)=>HourlyDates.run(s,from+d));
+    },
     run:(k,y,n,o,trace=false)=>Hourly.compare(Hourly.prepare(db,k,y,n,o),trace)
   });
 }
