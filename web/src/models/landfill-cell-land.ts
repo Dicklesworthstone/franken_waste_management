@@ -13,6 +13,11 @@ import { cutMaterial } from "./waste";
 /** Lifts are 11 ft, and a day's cell is some 45 ft along the slope. */
 const LIFT = 3.4;
 const DAY = 13;
+/**
+ * Waste is spread down the working face in layers of two feet or less and rolled before the next goes on (329 IAC
+ * 10-28-18 sets that limit, and a face no steeper than 3:1). Rolled, a layer is about half as thick.
+ */
+const LAYER = 0.3;
 /** Leachate pipes along the floor of the cell, as x where the cut crosses them. */
 export const LATERALS = [-50, -26, -2, 22] as const;
 
@@ -264,7 +269,12 @@ diffuseColor.rgb *= colour;`;
 function sectionMaterial() {
   const f1 = (v: number) => v.toFixed(2);
   return cutMaterial({
-    declare: "varying vec4 vLay; varying float vFrom;",
+    declare: `varying vec4 vLay; varying float vFrom;
+// The load that lies in one layer of a lift, up metres above its floor: how pale it is, how gray, and what it is made of.
+vec3 loadOf(float layer, float lift, float up) {
+  vec2 which = vec2(floor(up / ${(LIFT * 0.62).toFixed(2)} + 40.0 * wasteHash(vec2(layer, lift + 11.0))), layer + 19.0 * lift);
+  return vec3(wasteHash(which), wasteHash(which + 41.0), wasteHash(which + 83.0));
+}`,
     vertexDeclare: "attribute vec4 aLay; attribute float aFrom; varying vec4 vLay; varying float vFrom;",
     vertex: "vLay = aLay; vFrom = aFrom;",
     // Filled from the left and from the bottom: the first cell opened a quarter of a century ago.
@@ -315,16 +325,23 @@ if (under > 0.0 || vFrom > 999.0) {
   float broken = 0.45 + 0.55 * smoothstep(0.22, 0.42, wasteNoise(at.xy * vec2(0.13, 0.8) + 31.0));
   float seam = smoothstep(wide * 1.5, wide * 0.75, up_) * broken;
   seam = max(seam, smoothstep(wide * 2.9, wide * 1.2, fract(day) * ${f1(DAY)}) * 0.55 * smoothstep(0.30, 0.50, wasteNoise(at.xy * vec2(0.21, 0.5) + 57.0)));
-  // Loads a truck wide show from afar, where the shreds are finer than a pixel.
-  float load_ = wasteNoise(at.xy * vec2(0.13, 0.62) + 3.0) * 0.55 + wasteNoise(at.xy * vec2(0.55, 1.5) + 8.0) * 0.45;
+  // A day's cell is made of rolled layers that lean as the face did, each a patchwork of loads, no two the same color.
+  float layers = (run + 3.4 * (wasteNoise(at.xy * vec2(0.24, 0.62) + 3.0) - 0.5) + 1.7 * (wasteNoise(at.xy * vec2(0.8, 1.7) + 8.0) - 0.5) + 0.5 * (wasteNoise(at.xy * vec2(3.1, 4.6) + 5.0) - 0.5)) / ${f1(LAYER * Math.hypot(1, FACE.run))};
+  float joint = floor(layers + 0.5), fine = px / ${LAYER.toFixed(2)};
+  vec3 load_ = mix(loadOf(joint - 1.0, lift, up_), loadOf(joint, lift, up_), smoothstep(-1.0, 1.0, (layers - joint) / clamp(fine * 0.7, 0.05, 0.5)));
+  // Layers finer than a pixel show their average.
+  load_ = mix(load_, vec3(0.5), smoothstep(0.7, 1.8, fine));
   vec3 far_ = texture2D(cMap, cUv * vec2(0.21, 0.3) + 0.11).rgb;
   vec3 pieces = mix(far_, vec3(dot(far_, vec3(0.33))) * vec3(0.9, 0.78, 0.62), old * 0.6);
   // Whole objects, a stride across, stand out of the shreds.
   vec4 big_ = texture2D(cMap, cUv * vec2(0.37, 0.55) + 0.53);
   pieces = mix(pieces, big_.rgb, 0.45);
   pieces = max(vec3(0.0), mix(vec3(dot(pieces, vec3(0.33))), pieces, 1.75 - 0.9 * old));
-  cut = mix(cut, pieces, 0.62);
-  cut *= 1.22 * smoothstep(-0.25, 0.85, load_) * (0.62 + 0.62 * cell) * mix(1.12, 0.62, old);
+  // The loads take the place of the lenses the cut has close up.
+  cut = mix(cut / (0.66 + 0.68 * cLens), pieces, 0.62);
+  cut *= mix(0.66, 1.28, load_.x) * mix(vec3(1.10, 0.98, 0.82), vec3(0.94, 0.99, 1.04), load_.y) * (0.72 + 0.44 * cell) * mix(1.12, 0.62, old);
+  // Now and then a load is mostly soil.
+  cut = mix(cut, dirt * (0.95 - 0.35 * old), 0.5 * smoothstep(0.92, 0.95, load_.z));
   cut *= mix(vec3(1.12, 0.98, 0.80), vec3(0.98, 0.96, 0.92), cell);
   cut = mix(cut, dirt * (1.45 - 0.55 * old), seam);
   bool finished = vFrom < -3.0 && vLay.z - vLay.x < 0.06;
