@@ -1,0 +1,290 @@
+{
+ "format": "fwaste-travel-v1",
+ "scope": "synthetic",
+ "snapshots": [
+  {
+   "id": "roads-2026-06",
+   "as_of": "2026-06-30",
+   "source": "example.roads",
+   "license": "written for this example",
+   "vehicle": "loaded truck, 80,000 lb",
+   "clock": "weekday, 10 am to 2 pm",
+   "places": {
+    "cell-17": "origin",
+    "junction-4": "junction",
+    "east-transfer": "transfer",
+    "north-landfill": "landfill",
+    "south-landfill": "landfill"
+   },
+   "legs": [
+    {
+     "from": "cell-17",
+     "to": "junction-4",
+     "minutes": [
+      "12",
+      "15"
+     ],
+     "miles": "7.5"
+    },
+    {
+     "from": "junction-4",
+     "to": "cell-17",
+     "minutes": [
+      "12",
+      "15"
+     ],
+     "miles": "7.5"
+    },
+    {
+     "from": "junction-4",
+     "to": "north-landfill",
+     "minutes": [
+      "18",
+      "24"
+     ],
+     "miles": "14.0"
+    },
+    {
+     "from": "north-landfill",
+     "to": "junction-4",
+     "minutes": [
+      "18",
+      "24"
+     ],
+     "miles": "14.0"
+    },
+    {
+     "from": "cell-17",
+     "to": "east-transfer",
+     "minutes": [
+      "8",
+      "10"
+     ],
+     "miles": "4.0"
+    },
+    {
+     "from": "east-transfer",
+     "to": "cell-17",
+     "minutes": [
+      "8",
+      "10"
+     ],
+     "miles": "4.0"
+    },
+    {
+     "from": "east-transfer",
+     "to": "south-landfill",
+     "minutes": [
+      "55",
+      "70"
+     ],
+     "miles": "48.0"
+    },
+    {
+     "from": "south-landfill",
+     "to": "east-transfer",
+     "minutes": [
+      "55",
+      "70"
+     ],
+     "miles": "48.0"
+    },
+    {
+     "from": "east-transfer",
+     "to": "north-landfill",
+     "minutes": [
+      "35",
+      "45"
+     ],
+     "miles": "27.0"
+    },
+    {
+     "from": "north-landfill",
+     "to": "east-transfer",
+     "minutes": [
+      "35",
+      "45"
+     ],
+     "miles": "27.0"
+    }
+   ]
+  }
+ ],
+ "path_set": {
+  "id": "pilot-1",
+  "snapshot": "roads-2026-06",
+  "snapshot_digest": "sha256:b4dd17b671d2d35f7c8ad5170349c21dc500d3c302ec315d7903bf3d37ff8ab9",
+  "price_basis": "posted_schedule",
+  "priced_on": "2026-07-01",
+  "paths": [
+   {
+    "id": "north-direct",
+    "kind": "direct_haul",
+    "stages": [
+     {
+      "out": [
+       "cell-17",
+       "junction-4",
+       "north-landfill"
+      ],
+      "back": [
+       "north-landfill",
+       "junction-4",
+       "cell-17"
+      ],
+      "usd_per_minute": [
+       "1.80",
+       "2.20"
+      ],
+      "st_per_load": [
+       "9",
+       "10"
+      ]
+     }
+    ],
+    "usd_per_st": {
+     "gate": [
+      "42",
+      "42"
+     ]
+    },
+    "law": [
+     {
+      "kind": "flow_control",
+      "allows": true,
+      "source": "example county ordinance 9"
+     }
+    ],
+    "contracts": [],
+    "st_per_day": "400",
+    "service": "collected waste, any weekday"
+   },
+   {
+    "id": "north-by-transfer",
+    "kind": "transfer_long_haul",
+    "stages": [
+     {
+      "out": [
+       "cell-17",
+       "east-transfer"
+      ],
+      "back": [
+       "east-transfer",
+       "cell-17"
+      ],
+      "usd_per_minute": [
+       "1.80",
+       "2.20"
+      ],
+      "st_per_load": [
+       "9",
+       "10"
+      ]
+     },
+     {
+      "out": [
+       "east-transfer",
+       "north-landfill"
+      ],
+      "back": [
+       "north-landfill",
+       "east-transfer"
+      ],
+      "usd_per_minute": [
+       "2.00",
+       "2.50"
+      ],
+      "st_per_load": [
+       "20",
+       "22"
+      ]
+     }
+    ],
+    "usd_per_st": {
+     "gate": [
+      "42",
+      "42"
+     ],
+     "transfer": [
+      "9",
+      "11"
+     ]
+    },
+    "law": [
+     {
+      "kind": "flow_control",
+      "allows": false,
+      "source": "example county ordinance 9"
+     }
+    ],
+    "contracts": [],
+    "st_per_day": "600",
+    "service": "collected waste, any weekday"
+   },
+   {
+    "id": "south-by-transfer",
+    "kind": "transfer_long_haul",
+    "stages": [
+     {
+      "out": [
+       "cell-17",
+       "east-transfer"
+      ],
+      "back": [
+       "east-transfer",
+       "cell-17"
+      ],
+      "usd_per_minute": [
+       "1.80",
+       "2.20"
+      ],
+      "st_per_load": [
+       "9",
+       "10"
+      ]
+     },
+     {
+      "out": [
+       "east-transfer",
+       "south-landfill"
+      ],
+      "back": [
+       "south-landfill",
+       "east-transfer"
+      ],
+      "usd_per_minute": [
+       "2.00",
+       "2.50"
+      ],
+      "st_per_load": [
+       "20",
+       "22"
+      ]
+     }
+    ],
+    "usd_per_st": {
+     "gate": [
+      "24",
+      "24"
+     ],
+     "transfer": [
+      "9",
+      "11"
+     ]
+    },
+    "law": [
+     {
+      "kind": "flow_control",
+      "allows": true,
+      "source": "example county ordinance 9"
+     }
+    ],
+    "contracts": [
+     "no minimum tonnage"
+    ],
+    "st_per_day": "600",
+    "service": "collected waste, any weekday"
+   }
+  ]
+ }
+}

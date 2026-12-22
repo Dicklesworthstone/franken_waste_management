@@ -1,0 +1,126 @@
+{
+ "format": "fwaste-airspace-v1",
+ "scope": "synthetic",
+ "site": "hh:1000002",
+ "permit": "example permit 12, edition 3",
+ "surveys": [
+  {
+   "id": "s-2025",
+   "flown_on": "2025-06-30",
+   "datum": "EPSG:6420+5703/base-A",
+   "masked": true
+  },
+  {
+   "id": "s-2026",
+   "flown_on": "2026-06-30",
+   "datum": "EPSG:6420+5703/base-A",
+   "masked": true
+  }
+ ],
+ "mass": {
+  "unit": "st",
+  "basis": "as_received",
+  "waste": [
+   "500000",
+   "500000"
+  ],
+  "alternative_cover": [
+   "0",
+   "0"
+  ]
+ },
+ "volume": {
+  "unit": "yd3",
+  "waste": [
+   "769230.769230",
+   "769230.769231"
+  ],
+  "cover": [
+   "120000",
+   "120000"
+  ],
+  "surveyed": [
+   "799230.769230",
+   "799230.769231"
+  ]
+ },
+ "zones": [
+  {
+   "id": "cell-1",
+   "authorized": true,
+   "construction": "accepted",
+   "placement": "accepting",
+   "cover": "daily",
+   "remaining": [
+    "2400000",
+    "2400000"
+   ],
+   "settled": [
+    "60000",
+    "60000"
+   ],
+   "settlement_credited": true,
+   "refill_authorized": false
+  },
+  {
+   "id": "cell-2",
+   "authorized": true,
+   "construction": "accepted",
+   "placement": "idle",
+   "cover": "interim",
+   "remaining": [
+    "1600000",
+    "1600000"
+   ],
+   "settled": [
+    "30000",
+    "30000"
+   ],
+   "settlement_credited": true,
+   "refill_authorized": false
+  },
+  {
+   "id": "cell-3",
+   "authorized": true,
+   "construction": "built",
+   "placement": "idle",
+   "cover": "none",
+   "remaining": [
+    "6000000",
+    "6000000"
+   ],
+   "settled": [
+    "0",
+    "0"
+   ],
+   "settlement_credited": false,
+   "refill_authorized": false
+  },
+  {
+   "id": "west",
+   "authorized": true,
+   "construction": "accepted",
+   "placement": "idle",
+   "cover": "final",
+   "remaining": [
+    "0",
+    "0"
+   ],
+   "settled": [
+    "25000",
+    "25000"
+   ],
+   "settlement_credited": false,
+   "refill_authorized": false
+  }
+ ],
+ "expansion": [
+  {
+   "id": "north lateral",
+   "volume": [
+    "9000000",
+    "9000000"
+   ]
+  }
+ ]
+}
