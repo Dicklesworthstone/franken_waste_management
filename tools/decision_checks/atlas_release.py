@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import us_assets as assets
 import airspace
 import atlas_studies as studies
+import atlas_watch
+import dispatch
 import facilities
 import georgia
 import landfill
@@ -33,8 +35,10 @@ VIEWS = {"national": "rcra", "massachusetts": "massdep"}
 SOURCES = {"national": {"hh", "tt", "ddrt", "efom", "lmop", "rimom", "eia", "rcra"},
            "massachusetts": {"ma", "magis", "mrf"}}
 HEX = r"[a-f0-9]{64}"
-STUDIES = {"facilities", "georgia", "storm"}
+STUDIES = {"facilities", "georgia", "storm", "dispatch"}
 MANIFEST_LIMIT = 16384
+# The additional view binds two parents, a model, a template, coverage and the shared tab marker.
+DISPATCH_LIMIT = MANIFEST_LIMIT + 2048
 
 
 def digest(raw):
@@ -81,6 +85,12 @@ def landing(views, water=None):
 <b>{ga['records']:,} register and report rows</b>
 <p>Test years remaining against later reports. Compare shared points and see how a sheet can balance while its rows disagree.</p>
 <code>{ga['known_from']} · {ga['pin'][:12]}</code></a>"""
+    if "dispatch" in views:
+        d = views["dispatch"]
+        field = f"""<a href="dispatch.html"><small>Operations · Shared fleet</small><h2>Shared haulage ↗</h2>
+<b>{d['groups']:,} groups · two weather years</b>
+<p>Follow a tanker through one shift or follow the water through 731 days. See when a second truck leaves more water waiting.</p>
+<code>{d['known_from']} · {d['pin'][:12]}</code></a>""" + field
     if "storm" in views:
         w = views["storm"]
         focus = f"""<a href="storm.html"><div><small>USGS &nbsp; / &nbsp; NOAA &nbsp; / &nbsp; FrankenThreeD &amp; FrankenSim</small>
@@ -311,13 +321,21 @@ def package(inputs, cut, renderer=None):
         files["storm.json"] = canonical(water)
         files["storm.html"] = studies.render(
             "storm", studies.storm_data(water, grid, epa, pin, renderer, pairs, pair_pin))
+        fleet = dispatch.project(water, grid, pin)
+        files["dispatch.json"] = canonical(fleet)
+        require(len(files["dispatch.json"]) <= assets.LIMIT, "oversized dispatch study")
+        views["dispatch"], files["dispatch.html"] = studies.dispatch_page(fleet, digest(files["dispatch.json"]))
     studies.check_inputs(views)
     files["index.html"] = landing(views, water if "storm" in views else None)
+    selection = atlas_watch.bind(files) if "dispatch" in views else None
     manifest = dict(format=FORMAT, base_pin=base, views=views, export_authorized=False,
                     template=digest(Path(__file__).with_name("atlas.html").read_bytes()),
                     files={k: digest(v) for k, v in files.items()})
+    if selection:
+        manifest["selection"] = selection
     raw = canonical(manifest)
-    require(len(raw) <= MANIFEST_LIMIT and all(len(v) <= 2 * assets.LIMIT for v in files.values()),
+    require(len(raw) <= (DISPATCH_LIMIT if selection else MANIFEST_LIMIT)
+            and all(len(v) <= 2 * assets.LIMIT for v in files.values()),
             "edition exceeds the offline read limit")
     return files, raw
 
@@ -328,7 +346,7 @@ def inspect(root, release):
             and folder.is_dir(), "invalid release directory")
     manifest = folder / "manifest.json"
     require(manifest.is_file() and not manifest.is_symlink(), "missing or linked release manifest")
-    raw = payload.verified(manifest, release, MANIFEST_LIMIT)
+    raw = payload.verified(manifest, release, DISPATCH_LIMIT)
     m = assets.src.debris.decode_json(raw, "atlas manifest")
     views = set(m["views"])
     require(views - STUDIES - {"methane", "relief", "airspace", "lidar", "plumes"} in
@@ -359,6 +377,12 @@ def inspect(root, release):
         require(m["views"]["terrain"]["state_pin"] == m["views"]["massachusetts"]["pin"],
                 "mismatched terrain boundaries")
     names = {"index.html"} | {name + ext for name in views for ext in (".json", ".html")}
+    if "dispatch" in views:
+        names.add("edition.css")
+        require(compare_digest(digest(atlas_watch.marker(m.get("selection"))), m["files"].get("edition.css", "")),
+                "different edition marker")
+    else:
+        require(len(raw) <= MANIFEST_LIMIT and "selection" not in m, "oversized or mixed legacy manifest")
     require({p.name for p in folder.iterdir()} == names | {"manifest.json"}
             and all(p.is_file() and not p.is_symlink() for p in folder.iterdir()), "incomplete or linked release")
     require(m["format"] == FORMAT and m["export_authorized"] is False
@@ -382,19 +406,28 @@ def current(root):
 
 def verify_software(m, folder):
     studies.check_software(m["views"])
+    def page_digest(page):
+        return digest(atlas_watch.insert(page, m.get("selection")))
+
+    if "dispatch" in m["views"]:
+        view = m["views"]["dispatch"]
+        data = dispatch.load(folder / "dispatch.json", view["pin"], view["known_from"])
+        rebuilt, page = studies.dispatch_page(data, view["pin"])
+        require(rebuilt == view and compare_digest(page_digest(page), m["files"]["dispatch.html"]),
+                "dispatch page does not match its study")
     if "georgia" in m["views"]:
         view = m["views"]["georgia"]
         ga = georgia.load(folder / "georgia.json", view["pin"], view["known_from"])
         require(compare_digest(ga["national_pin"], m["views"]["national"]["pin"])
                 and view == studies.georgia_view(ga, view["pin"])
-                and compare_digest(digest(studies.render("georgia", georgia.display(ga, view["pin"]))),
+                and compare_digest(page_digest(studies.render("georgia", georgia.display(ga, view["pin"]))),
                                    m["files"]["georgia.html"]),
                 "Georgia page does not match the published study")
     water = None
     if "storm" in m["views"]:
         raw = payload.verified(folder / "storm.json", m["views"]["storm"]["pin"], assets.LIMIT)
         water = assets.src.debris.decode_json(raw, "storm study")
-    require(compare_digest(m["files"]["index.html"], digest(landing(m["views"], water))),
+    require(compare_digest(m["files"]["index.html"], page_digest(landing(m["views"], water))),
             "atlas landing page changed since publication")
     require(compare_digest(m["template"], digest(Path(__file__).with_name("atlas.html").read_bytes())),
             "atlas template changed since publication")
@@ -439,10 +472,8 @@ def verify(root, expected=None):
     return dict(release=release, views=m["views"], entry=str(entry), edition=edition_label(entry), export_authorized=False)
 
 
-def bookmark(workspace, receipt):
-    """Return only the installed URL for this checkout, never a staging path or a digest directory."""
-    root = workspace.resolve() / "data/atlas"
-    remedy = "Use the separately saved CURRENT receipt from publishing this checkout."
+def read_receipt(root, receipt):
+    remedy = "Use --receipt with the separately saved CURRENT receipt from publishing this checkout."
     if not receipt.exists():
         raise payload.Refusal(253, 5, "missing atlas promotion receipt", remedy)
     if receipt.is_symlink() or not receipt.is_file() or receipt.resolve().is_relative_to(root.resolve() / "releases"):
@@ -459,7 +490,11 @@ def bookmark(workspace, receipt):
     if (not isinstance(saved, dict) or not isinstance(saved.get("release"), str)
             or not re.fullmatch(HEX, saved["release"])):
         raise payload.Refusal(531, 8, "missing or invalid release digest", remedy)
-    selected = verify(root, saved["release"])
+    return saved, raw
+
+
+def match_receipt(workspace, saved, selected):
+    """Check every field, allowing either the repository-relative entry or this checkout's absolute path."""
     entry = Path(selected["entry"])
     # Preserve the current link in the bookmark. Resolving it would pin the browser to a snapshot.
     recorded = Path(saved["entry"]) if isinstance(saved.get("entry"), str) else None
@@ -468,9 +503,65 @@ def bookmark(workspace, receipt):
                     and recorded.parents[3].resolve() == workspace.resolve())
     if ((recorded != relative and not same_project)
             or canonical(dict(saved, entry=str(entry))) != canonical(selected)):
-        raise payload.Refusal(531, 8, "receipt does not describe this installation", remedy)
+        raise payload.Refusal(531, 8, "receipt does not describe this installation",
+                              "Find the unmodified CURRENT receipt for this checkout.")
     return dict(entry=str(relative), url=entry.as_uri(), release=selected["release"],
                 edition=selected["edition"], views=sorted(selected["views"]), export_authorized=False)
+
+
+def bookmark(workspace, receipt=None):
+    """Return only the installed URL for this checkout, never a staging path or a digest directory."""
+    root = workspace.resolve() / "data/atlas"
+    saved, _ = read_receipt(root, receipt if receipt is not None else root / "installed.receipt")
+    return match_receipt(workspace, saved, verify(root, saved["release"]))
+
+
+def confirm(workspace, receipt, expected, replace=None):
+    """Record a separately verified installation after its tests. Serialize with publication."""
+    root = workspace.resolve() / "data/atlas"
+    default = root / "installed.receipt"
+    history = root / "receipts"
+    remedy = "Check the promotion receipts and the previous default before confirming this installation."
+    if (not root.is_dir() or root.is_symlink() or root.parent.is_symlink() or history.is_symlink()
+            or (root / ".publish.lock").is_symlink() or default.is_symlink()):
+        raise payload.Refusal(531, 8, "missing or linked installation or receipt store", remedy)
+    with (root / ".publish.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        saved, raw = read_receipt(root, receipt)
+        if saved["release"] != expected:
+            raise payload.Refusal(530, 8, "receipt differs from the tested release", remedy)
+        if default.exists() and default.samefile(receipt):
+            raise payload.Refusal(531, 8, "expected a separate promotion receipt", remedy)
+        selected = verify(root, expected)
+        result = match_receipt(workspace, saved, selected)
+        if default.exists():
+            old, original = read_receipt(root, default)
+            prior = old["release"]
+            if prior == expected and replace in (None, prior):
+                return match_receipt(workspace, old, selected)
+            if prior != replace:
+                raise payload.Refusal(530, 8, "previous default differs from --replace", remedy)
+            # Historical software may differ. Check the old receipt against its intact, pinned snapshot.
+            match_receipt(workspace, old, dict(edition="CURRENT", entry=str(root / "current/index.html"),
+                                              release=prior, views=inspect(root, prior)["views"],
+                                              export_authorized=False))
+            history.mkdir(mode=0o700, exist_ok=True)
+            archive = history / (prior + ".receipt")
+            if archive.exists() or archive.is_symlink():
+                if read_receipt(root, archive)[1] != original:
+                    raise payload.Refusal(531, 8, "conflicting prior receipt in archive", remedy)
+            else:
+                assets.private(archive, original)
+            if read_receipt(root, default)[1] != original:
+                raise payload.Refusal(530, 8, "default changed while preserving the previous receipt", remedy)
+        elif replace is not None:
+            raise payload.Refusal(530, 8, "no previous default for --replace", remedy)
+        if current(root) != expected:
+            raise payload.Refusal(530, 8, "selection changed before confirmation", remedy)
+        pending = root / (".confirming-" + uuid.uuid4().hex)
+        assets.private(pending, raw)
+        os.replace(pending, default)
+        return result
 
 
 def editions(root, expected=None):
@@ -485,10 +576,15 @@ def editions(root, expected=None):
             continue
         m = inspect(root, folder.name)
         prior = m["views"]
+        paired = views.keys() & prior.keys()
         snapshots.append(dict(edition="SNAPSHOT", release=folder.name, views=len(prior), files=len(m["files"]),
                               only_in_selected=sorted(views.keys()-prior.keys()),
                               only_in_snapshot=sorted(prior.keys()-views.keys()),
-                              changed_inputs=sorted(k for k in views.keys() & prior.keys()
+                              selection_marker="selection" in m,
+                              changed_models=sorted(k for k in paired if prior[k].get("model") != views[k].get("model")),
+                              changed_templates=sorted(k for k in paired
+                                                       if prior[k].get("template") != views[k].get("template")),
+                              changed_inputs=sorted(k for k in paired
                                                     if not compare_digest(views[k]["pin"], prior[k]["pin"]))))
     require(current(root) == chosen["release"], "edition changed during archive inspection")
     return dict(entry=chosen["entry"], edition=chosen["edition"], release=chosen["release"],
@@ -574,7 +670,11 @@ def main():
     build = sub.add_parser("publish")
     check = sub.add_parser("verify")
     locate = sub.add_parser("bookmark", help="verify this checkout against its saved receipt and return one local URL")
-    locate.add_argument("--receipt", type=Path, required=True, help="separately saved installation receipt")
+    locate.add_argument("--receipt", type=Path, help="separately saved installation receipt (default data/atlas/installed.receipt)")
+    approve = sub.add_parser("confirm", help="make a tested installation receipt the default for bookmark")
+    approve.add_argument("--receipt", type=Path, required=True, help="separate CURRENT receipt from publication")
+    approve.add_argument("--expect", required=True, help="SHA-256 of the tested candidate")
+    approve.add_argument("--replace", help="on upgrade, the release SHA-256 of the old default receipt")
     inventory = sub.add_parser("editions", help="verify the selected edition and check all retained snapshots")
     recover = sub.add_parser("recover-renderer", help="restore the pinned renderer from an intact snapshot")
     recover.add_argument("--expect", required=True, help="SHA-256 from the saved promotion receipt")
@@ -625,6 +725,8 @@ def main():
     opts = parser.parse_args()
     if opts.action == "bookmark":
         return bookmark(Path(__file__).resolve().parents[2], opts.receipt)
+    if opts.action == "confirm":
+        return confirm(Path(__file__).resolve().parents[2], opts.receipt, opts.expect, opts.replace)
     if opts.action == "verify":
         return verify(opts.root, opts.expect)
     if opts.action == "editions":

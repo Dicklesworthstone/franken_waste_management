@@ -9,6 +9,10 @@ import sys
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dispatch
+import dispatch_continuity
+import dispatch_fleet
+import dispatch_timing
 import facilities
 import landfill
 import storm
@@ -19,13 +23,16 @@ from us_assets import canonical, require, src
 
 def template(name):
     """Hash exactly the assembled page shell, including browser code and the style sheet."""
-    require(name in {"facilities", "georgia", "storm"}, "unknown atlas study")
+    require(name in {"facilities", "georgia", "storm", "dispatch"}, "unknown atlas study")
     page = Path(__file__).with_name(name + ".html").read_bytes()
     scripts = ["study.js", name + ".js"] if name != "storm" else [
         "study.js", "storm_model.js", "storm_scene.js", "storm_pairs.js", "storm_drainage.js",
         "storm_section.js", "storm_layer.js", "storm.js"]
     if name == "georgia":
         scripts[1:1] = ["georgia_followup.js", "georgia_history.js"]
+    if name == "dispatch":
+        scripts[1:1] = ["storm_model.js", "dispatch_model.js", "dispatch_board.js", "dispatch_regions.js",
+                        "dispatch_timing.js", "dispatch_continuity.js", "dispatch_newyear.js"]
     for tag, files in [(b"__CSS__", ["study.css"]), (b"__JS__", scripts)]:
         require(page.count(tag) == 1, "invalid study template")
         page = page.replace(tag, b"\n".join(Path(__file__).with_name(k).read_bytes() for k in files))
@@ -55,6 +62,15 @@ def georgia_view(data, pin):
     keys = ("known_from", "receipt", "facilities_pin", "isolated", "export_authorized", "decision_grade")
     return dict(pin=pin, template=fingerprint("georgia"), records=data["summary"]["total"],
                 **{k: data[k] for k in keys})
+
+
+def dispatch_page(data, pin):
+    view = dict(pin=pin, template=fingerprint("dispatch"), model=dispatch_fleet.model_pin(),
+                known_from=data["known_from"], storm_pin=data["storm_pin"], relief_pin=data["relief_pin"],
+                **data["summary"], **dispatch.CLAIMS)
+    display = dict(data, pin=pin, model=view["model"], rules=dispatch_fleet.rules(), timing=dispatch_timing.method(),
+                   continuity=dispatch_continuity.method())
+    return view, render("dispatch", display)
 
 
 def compressed(grids):
@@ -146,10 +162,20 @@ def check_inputs(views):
                 and w["known_from"] >= max(views[k]["known_from"] for k in storm.PARENTS)
                 and w["solver"] == views["terrain"]["solver"] == views["weather"]["solver"]
                 and all(w[k] is v for k, v in storm.CLAIMS.items()), "mismatched storm sources or claims")
+    if "dispatch" in views:
+        d = views["dispatch"]
+        require("storm" in views and d["storm_pin"] == views["storm"]["pin"]
+                and d["relief_pin"] == views["relief"]["pin"]
+                and d["known_from"] == views["storm"]["known_from"]
+                and d["groups"] + d["missing_terrain"] + d["missing_rain"] + d["no_pair"] == d["anchors"]
+                and 0 < d["distinct_sets"] <= d["groups"] <= d["members"] <= d["anchors"]
+                and all(d[k] is v for k, v in dispatch.CLAIMS.items()), "mismatched dispatch sources or claims")
 
 
 def check_software(views):
-    for name in {"facilities", "georgia", "storm"} & views.keys():
+    for name in {"facilities", "georgia", "storm", "dispatch"} & views.keys():
         require(compare_digest(views[name]["template"], fingerprint(name)), name + " software changed")
     if "storm" in views:
         require(compare_digest(views["storm"]["model"], model_pin()), "storm assumptions changed")
+    if "dispatch" in views:
+        require(compare_digest(views["dispatch"]["model"], dispatch_fleet.model_pin()), "dispatch model changed")

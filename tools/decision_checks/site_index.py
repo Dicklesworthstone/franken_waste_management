@@ -49,8 +49,7 @@ def encode(index):
     return unicodedata.normalize("NFC", raw).encode("utf-8")
 
 
-def publish(index, path):
-    raw = encode(index)
+def write_new(raw, path):
     if len(raw) > 32 << 20:
         raise ValueError("index exceeds the CLI read limit")
     # A partial write cannot replace an earlier index or issue a valid receipt.
@@ -58,6 +57,11 @@ def publish(index, path):
         out.write(raw)
         out.flush()
         os.fsync(out.fileno())
+
+
+def publish(index, path):
+    raw = encode(index)
+    write_new(raw, path)
     return dict(pin="sha256:" + hashlib.sha256(raw).hexdigest(), scope=index["scope"],
                 known_from=max(index["hh_at"], index["lmop_at"]), hh=len(index["hh"]),
                 lmop=len(index["lmop"]), export_authorized=False)

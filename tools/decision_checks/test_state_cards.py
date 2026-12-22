@@ -1,0 +1,177 @@
+"""Run synthetic landfills through the real joins. The Rust CLI tests read the two files this produces."""
+from copy import deepcopy
+from fractions import Fraction
+import hashlib
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import site_index
+import state_cards as sc
+
+E2E = Path(__file__).resolve().parents[2] / "tests/e2e/bd-043"
+INDEX, CARDS = E2E / "pilot-index.json", E2E / "pilot-cards.json"
+EARLY, LISTED = "2026-12-01T05:44:05Z", "2026-12-01T05:46:21Z"
+FIRST, LATER = "2026-12-01T05:46:55Z", "2026-12-20T20:36:25Z"
+PAGE = dict(url="https://example.invalid/rows", captured_at=EARLY, sha256="a" * 64)
+
+
+def reporter(key, state, capacity, series, parent, frs):
+    annual = [dict(year=y, tons=t, table="annual", method="weighed", facility_id=key, reporting_vintage=2023,
+                   t3_isolated=False) for y, t in series]
+    records = [(PAGE["url"], 7, site_index.ghgrp.INFO, None)]
+    records += [(PAGE["url"], i, site_index.ghgrp.ANNUAL, row) for i, row in enumerate(annual, 21)]
+    return dict(facility_name="Example " + key, frs_id=frs, state=state, county="Test", latitude="42",
+                longitude="-74", is_open="Y", parent_company=parent, parent_source=dict(PAGE, row=1), pages=[PAGE],
+                capacity_t=capacity, annual=annual, historic=[],
+                quantity_sources=site_index.ghgrp.quantity_sources([PAGE], records))
+
+
+def federal():
+    full = [(2021, "100"), (2022, "100"), (2023, "120")]
+    one = "EXAMPLE WASTE INC (100%)"
+    return {"2000001": reporter("2000001", "TX", "1000", full, one, "F1"),
+            "2000002": reporter("2000002", "TX", "1000", full, "EXAMPLE CITY (50%); EXAMPLE COUNTY (50%)", "F2"),
+            "2000003": reporter("2000003", "TX", "1000", full, one, "F3"),
+            "2000004": reporter("2000004", "CA", "1000", full, "EXAMPLE COUNTY (100%)", "F4"),
+            "2000005": reporter("2000005", "CA", "200", full, "Example Waste, Co. (100%)", "F5"),
+            "2000006": reporter("2000006", "CA", "1000", full, "EXAMPLE CITY (%)", "F6"),
+            "2000007": reporter("2000007", "PA", "1000", full, one, "F7")}
+
+
+def listings():
+    base = dict(county="Test", alias=None, location=site_index.lmop.point("42", "-74"), status="Open")
+    return [dict(base, lmop_id="21", workbook_row=2, name="Listed one", state="TX", ghgrp_id="2000001",
+                 reported_owner="Example Waste", reported_operator="Example Waste Inc."),
+            dict(base, lmop_id="24", workbook_row=3, name="Listed four", state="CA", ghgrp_id="2000004",
+                 reported_owner="Example County", reported_operator=None),
+            dict(base, lmop_id="29", workbook_row=4, name="Listed alone", state="OH", ghgrp_id=None,
+                 reported_owner="EXAMPLE WASTE INC", reported_operator=None)]
+
+
+def texas_rows():
+    def permit(name, number, tons, kind="1"):
+        return dict(permit=name, rn=number, type=kind, tons_fy2024_st="1", rem_tons_st=tons, site_name=name,
+                    list_lat="", list_lon="", list_name="")
+    programs = [dict(facility_id=k, frs_id=f, pgm_sys_acrnm="TX-TCEQ ACR", pgm_sys_id=n)
+                for k, f, n in (("2000001", "F1", "RN1"), ("2000002", "F2", "RN2"), ("2000003", "F3", "RN2"))]
+    return programs, [permit("11", "RN1", "1000"), permit("12", "RN1", "77", kind="4"), permit("20", "RN2", "500")]
+
+
+def activity(row, number, frs, cubic_yards, on, **changes):
+    return dict(dict(row=row, swis=number, site_name="Example", activity="Solid Waste Landfill", act_status="Active",
+                     frs_id=frs, rem_cap=Fraction(cubic_yards), rem_cap_date=on + " 12:00:00 AM",
+                     max_permit_cap=Fraction(5000), cap_uom="Cubic Yards", lat=None, lon=None), **changes)
+
+
+def california(sites, amount, on, owner, started, stamp):
+    records = [activity(3, "99-AA-0004", "F4", amount, on), activity(4, "99-AA-0005", "F5", 100, "6/30/2023"),
+               activity(5, "99-AA-0004", "F4", 9, on, activity="Closed cell", act_status="Closed")]
+    tables = dict(owner={"99-AA-0004": [dict(row=8, name=owner, started_on=started)]},
+                  operator={"99-AA-0004": [dict(row=9, name="Example Operator LLC", started_on=None)]})
+    names = {k: f"ca.swis.{k}@{stamp[:10]}" for k in ("activity", "owner", "operator")}
+    batch = sc.california(sites, records, sc.ca.join(sites, records), tables, names["activity"], names)
+    sources = {v: dict(source="ca.swis", url="https://example.invalid/" + k, sha256="e" * 64, captured_at=stamp,
+                       digest_of="response body", attribution="Example notice") for k, v in names.items()}
+    return batch, sources
+
+
+def make(*, later=True):
+    sites = federal()
+    sources = {"tx.as187@fy2024": dict(source="tx.tceq", url="https://example.invalid/tx", sha256="f" * 64,
+                                       captured_at="2026-11-30T23:59:59Z", digest_of="parsed table",
+                                       attribution="Example notice")}
+    history = {}
+    sc.revise(history, EARLY, sc.texas(sites, *texas_rows(), "tx.as187@fy2024"))
+    captures = [(100, "6/1/2022", "Example County", None, FIRST),
+                (900, "11/1/2025", "Example Waste Inc", "2026-12-10", LATER)]
+    for amount, on, owner, started, stamp in captures[:2 if later else 1]:
+        batch, found = california(sites, amount, on, owner, started, stamp)
+        sources.update(found)
+        sc.revise(history, stamp, batch)
+    return sc.compile_cards(history, sources, scope="synthetic", hh_sha256="b" * 64)
+
+
+def index():
+    return site_index.compile_index(federal(), listings(), EARLY, LISTED, scope="synthetic", hh_sha256="b" * 64,
+                                    lmop_sha256="c" * 64, workbook_sha256="d" * 64)
+
+
+class Handoff(unittest.TestCase):
+    def test_the_cli_reads_these_bytes(self):
+        self.assertEqual(site_index.encode(index()), INDEX.read_bytes())
+        self.assertEqual(site_index.encode(make()), CARDS.read_bytes())
+
+    def test_every_covered_reporter_has_a_card_that_says_why(self):
+        cards = make()["sites"]
+        self.assertEqual(sorted(cards), [f"200000{i}" for i in range(1, 7)])
+        self.assertEqual({k: v[-1]["excluded_for"] for k, v in cards.items()},
+                         {"2000001": [], "2000002": ["shared_permit"], "2000003": ["shared_permit"], "2000004": [],
+                          "2000005": [], "2000006": ["unmatched"]})
+        texas = cards["2000001"][0]
+        # 320 t reported through 2023, then 8/12 of the 2023 rate to the end of the state's fiscal year.
+        self.assertEqual(texas["disposed"], dict(on="2024-08-31", lo_t="400.000000", hi_t="400.000000",
+                                                 extrapolated_t="80.000000"))
+        self.assertEqual([(r["record"], r["amount"], r["excluded_for"]) for r in texas["records"]],
+                         [("permit 11", "1000", None), ("permit 12", "77", "permit_type")])
+
+    def test_a_later_capture_appends_and_never_edits(self):
+        before, after = make(later=False)["sites"], make()["sites"]
+        for key in before:
+            self.assertEqual(after[key][:1], before[key])
+        self.assertEqual([c["records"][0]["amount"] for c in after["2000004"]], ["100", "900"])
+        self.assertEqual([c["known_from"] for c in after["2000004"]], [FIRST, LATER])
+        self.assertEqual([r["name"] for c in after["2000004"] for r in c["roles"] if r["role"] == "owner"],
+                         ["Example County", "Example Waste Inc"])
+        self.assertEqual(len(after["2000006"]), 1)  # Still unmatched, so nothing new was learned.
+        history = deepcopy(after)
+        with self.assertRaisesRegex(ValueError, "in order"):
+            sc.revise(history, FIRST, {"2000004": {}})
+
+    def test_amounts_keep_their_digits_and_bounds_enclose(self):
+        self.assertEqual([sc.exact(v) for v in ("100", "4900000.0", "0.125")], ["100", "4900000", "0.125"])
+        for bad in ("-1", "0.0625", Fraction(1, 3)):
+            with self.assertRaises(ValueError):
+                sc.exact(bad)
+        low, high = sc.outward(Fraction(-1, 3), Fraction(1, 3))
+        self.assertEqual((low, high), ("-0.333334", "0.333334"))
+        with self.assertRaisesRegex(ValueError, "comparable card"):
+            sc.card("A", [])
+
+    def test_damaged_california_records_are_left_out_with_a_reason(self):
+        sites = federal()
+        def reasons(*records):
+            joined = sc.ca.join(sites, list(records))
+            return sc.california(sites, records, joined, dict(owner={}, operator={}), "s", {})["2000004"]
+        good = activity(3, "99-AA-0004", "F4", 100, "6/1/2022")
+        self.assertEqual(reasons(good)["excluded_for"], [])
+        undated = reasons(dict(good, rem_cap_date=""))
+        self.assertEqual((undated["excluded_for"], undated["records"][0]["excluded_for"]),
+                         (["incomplete_state_record"], "missing_date"))
+        second = activity(4, "99-AA-0004", "F4", 5, "6/1/2020", activity="Second")
+        self.assertEqual(reasons(good, second)["excluded_for"], ["mixed_activity_dates"])
+        rate = reasons(dict(good, cap_uom="Tons per day"))
+        self.assertEqual((rate["excluded_for"], rate["records"][0]["amount"]), (["incomplete_state_record"], None))
+
+    def test_the_receipt_counts_changed_filings_and_not_repeat_sightings(self):
+        cards = make()
+        self.assertEqual(sum(len(v) > 1 for v in cards["sites"].values()), 2)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "cards.json"
+            receipt = sc.publish(cards, path)
+            self.assertEqual(receipt["pin"], "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest())
+        # 2000005 was captured twice with the same figures. Only 2000004 changed.
+        self.assertEqual((receipt["sites"], receipt["comparable_now"], receipt["revised"]), (6, 3, 1))
+        self.assertEqual(receipt["known_from"], LATER)
+
+    def test_no_overwrite(self):
+        before = hashlib.sha256(CARDS.read_bytes()).digest()
+        with self.assertRaises(FileExistsError):
+            sc.publish(make(), CARDS)
+        self.assertEqual(hashlib.sha256(CARDS.read_bytes()).digest(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -93,6 +93,12 @@ const Storm = (() => {
   }
 
   function solve(climate, site, p, physics, even=false, detail=false, drain=null) {
+    return sequence(climate,site,p,physics,even,detail,drain).next().value;
+  }
+
+  // A shared schedule resumes every cell on the same clock, after treatment and before pickup.
+  function* sequence(climate, site, p, physics, even=false, detail=false, drain=null, appointments=null) {
+    ensure(!appointments || (!p.trucks && !["haul","all"].includes(p.outage)), "Conflicting truck policies");
     const {rain, temperature, wet, total} = climate;
     const start = p.start < 0 ? wet : p.start;
     const {coefficients:[[a,b],[c,d]], assumptions:A} = physics;
@@ -172,8 +178,15 @@ const Storm = (() => {
         r.treated += removed;
         load += removed*density;
         r.treated_kg += removed*density;
-        const dispatch = hour >= 7 && hour < 7+2*p.trucks && hour%2 === 1;
-        if (!cut("haul") && dispatch && r.tank > 1e-9 && r.tank + 1e-9 >= p.tank*p.trigger/100) {
+        let collect = false;
+        if (!appointments) {
+          const dispatch = hour >= 7 && hour < 7+2*p.trucks && hour%2 === 1;
+          collect = !cut("haul") && dispatch && r.tank > 1e-9 && r.tank + 1e-9 >= p.tank*p.trigger/100;
+        } else if (appointments.has(hour+1)) {
+          collect = yield {tank:r.tank,sump:r.sump,density};
+          ensure(typeof collect === "boolean", "Missing fleet decision");
+        }
+        if (collect) {
           const truck = Math.min(A.tanker,r.tank);
           r.hauled += truck;
           r.tank -= truck;
@@ -245,5 +258,5 @@ const Storm = (() => {
     }
     return Object.freeze({pin:db.pin,terrain,weather,supported,replay,drainage});
   }
-  return {heights, climate, slopes, catchment, solve, reference, size, spacing};
+  return {heights, climate, slopes, catchment, solve, sequence, reference, size, spacing};
 })();

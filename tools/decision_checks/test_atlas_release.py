@@ -78,6 +78,7 @@ class Editions(unittest.TestCase):
                                      views=["massachusetts", "national"], export_authorized=False,
                                      snapshots=[dict(edition="SNAPSHOT", release=earlier["release"], files=5,
                                                      views=2, only_in_selected=[], only_in_snapshot=[],
+                                                     selection_marker=False, changed_models=[], changed_templates=[],
                                                      changed_inputs=["national"])]))
         with self.assertRaises(payload.Refusal):
             release.editions(self.root, earlier["release"])
@@ -135,6 +136,108 @@ class Editions(unittest.TestCase):
             release.bookmark(self.path, saved)
         self.assertEqual((old.exception.code, old.exception.status), (530, 8))
         self.assertEqual(release.verify(root), selected)
+
+    def test_default_bookmark_never_takes_its_expectation_from_a_changed_pointer(self):
+        root = self.path / "data/atlas"
+        original = release.publish(root, self.inputs, CUT)
+        with self.assertRaises(payload.Refusal) as missing:
+            release.bookmark(self.path)
+        self.assertEqual(missing.exception.code, 253)
+        assets.private(root / "installed.receipt", canonical(original))
+        self.assertEqual(release.bookmark(self.path)["release"], original["release"])
+        inputs = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        selected = release.publish(root, inputs, LATER)
+        with self.assertRaises(payload.Refusal) as changed:
+            release.bookmark(self.path)
+        self.assertEqual((changed.exception.code, changed.exception.status), (530, 8))
+        receipt = self.path / "new-receipt"
+        assets.private(receipt, canonical(selected))
+        self.assertEqual(release.bookmark(self.path, receipt)["release"], selected["release"])
+        with self.assertRaises(payload.Refusal):
+            release.bookmark(self.path)
+
+    def test_confirm_preserves_approved_bytes_and_guards_first_use_and_upgrade(self):
+        root = self.path / "data/atlas"
+        default = root / "installed.receipt"
+        old = release.publish(root, self.inputs, CUT)
+        pin = old["release"]
+        first = self.path / "first"
+        assets.private(first, canonical(dict(old, entry="data/atlas/current/index.html")) + b"\n")
+        stage = self.path / "stage"
+        assets.private(stage, canonical(release.publish(self.root, self.inputs, CUT)))
+        for receipt, tested, prior, code in [(stage, pin, None, 531), (first, "0"*64, None, 530),
+                                            (first, pin, "1"*64, 530)]:
+            with self.assertRaises(payload.Refusal) as err:
+                release.confirm(self.path, receipt, tested, prior)
+            self.assertEqual((err.exception.code, err.exception.status), (code, 8))
+            self.assertFalse(default.exists())
+        result = release.confirm(self.path, first, pin)
+        self.assertEqual(release.bookmark(self.path), result)
+        self.assertEqual(default.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(default.read_bytes(), first.read_bytes())
+        self.assertFalse(default.samefile(first))
+        inode = default.stat().st_ino
+        self.assertEqual(release.confirm(self.path, first, pin), result)
+        self.assertEqual(default.stat().st_ino, inode)
+        with self.assertRaises(payload.Refusal):
+            release.confirm(self.path, default, pin)
+        later = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        selected = release.publish(root, later, LATER)
+        target = selected["release"]
+        second = self.path / "second"
+        assets.private(second, canonical(selected))
+        for receipt, tested, prior in [(first, pin, None), (second, target, None), (second, target, "0"*64)]:
+            with self.assertRaises(payload.Refusal) as err:
+                release.confirm(self.path, receipt, tested, prior)
+            self.assertEqual(err.exception.code, 530)
+            self.assertEqual(default.read_bytes(), first.read_bytes())
+            self.assertEqual(release.current(root), target)
+        result = release.confirm(self.path, second, target, pin)
+        self.assertEqual(release.bookmark(self.path), result)
+        self.assertEqual(default.read_bytes(), second.read_bytes())
+        archived = root / "receipts" / (pin + ".receipt")
+        self.assertEqual(archived.read_bytes(), first.read_bytes())
+        with self.assertRaises(payload.Refusal):
+            release.bookmark(self.path, archived)
+        self.assertEqual(release.current(root), target)
+
+    def test_confirm_will_not_discard_unverified_defaults_or_conflicting_history(self):
+        later = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        for name in ("changed metadata", "history collision", "linked archive", "linked default", "linked lock"):
+            with self.subTest(name=name):
+                project = self.path / name
+                root = project / "data/atlas"
+                default = root / "installed.receipt"
+                historical = release.publish(root, self.inputs, CUT)
+                before = historical["release"]
+                first = project / "first"
+                assets.private(first, canonical(historical))
+                if name == "linked default":
+                    default.symlink_to(first)
+                else:
+                    previous = dict(historical, views={}) if name == "changed metadata" else historical
+                    assets.private(default, canonical(previous))
+                original = default.read_bytes()
+                current = release.publish(root, later, LATER)
+                second = project / "second"
+                assets.private(second, canonical(current))
+                history = root / "receipts"
+                if name == "linked archive":
+                    history.symlink_to(project)
+                elif name == "linked lock":
+                    (root / ".publish.lock").rename(root / "earlier.lock")
+                    (root / ".publish.lock").symlink_to(root / "earlier.lock")
+                elif name == "history collision":
+                    history.mkdir()
+                    assets.private(history / (before + ".receipt"), canonical(current))
+                with self.assertRaises(payload.Refusal) as err:
+                    release.confirm(project, second, current["release"], before)
+                self.assertEqual(err.exception.code, 531)
+                self.assertEqual(default.read_bytes(), original)
+                self.assertEqual(release.verify(root), current)
+                self.assertFalse((project / (before + ".receipt")).exists())
+                if name == "history collision":
+                    self.assertEqual((history / (before + ".receipt")).read_bytes(), second.read_bytes())
 
     def test_rejects_regression_per_scope_and_preserves_both_snapshots(self):
         old = release.publish(self.root, self.inputs, CUT)
@@ -221,6 +324,16 @@ class Editions(unittest.TestCase):
         original["storm"] = dict(pin="e"*64, solver=release.landfill.SIM, known_from=LATER,
                                  pins={k: original[k]["pin"] for k in release.storm.PARENTS}, **release.storm.CLAIMS)
         release.studies.check_inputs(original)
+        derived = dict(storm_pin="e"*64, relief_pin="c"*64, known_from=LATER, groups=1, distinct_sets=1,
+                       members=3, anchors=4, missing_terrain=1, missing_rain=0, no_pair=2, **release.dispatch.CLAIMS)
+        release.studies.check_inputs(dict(original, dispatch=derived))
+        for altered in (dict(storm_pin="d"*64), dict(relief_pin="d"*64), dict(known_from=CUT), dict(members=0),
+                        dict(groups=2), dict(common_operator=True), dict(known_road_routes=True),
+                        dict(receiver_authorized=True), dict(export_authorized=0), dict(decision_grade=True)):
+            with self.subTest(altered=altered), self.assertRaises(payload.Refusal):
+                release.studies.check_inputs(dict(original, dispatch=dict(derived, **altered)))
+        with self.assertRaises(payload.Refusal):
+            release.studies.check_inputs(dict(dispatch=derived))
         for scope, changes in (("facilities", {"identity_resolved": True}), ("facilities", {"source_only": 1}),
                                ("facilities", {"national_pin": "f"*64}), ("storm", {"measured_flow": True}),
                                ("storm", {"solver": "d"*64}), ("weather", {"pin": "9"*64}),
@@ -245,7 +358,7 @@ class Editions(unittest.TestCase):
             release.studies.check_inputs(dict(national=parents["national"], georgia=view))
 
     def test_embedded_input_cannot_close_its_script_or_shift_a_template_slot(self):
-        for name in ("facilities", "storm", "georgia"):
+        for name in ("facilities", "storm", "georgia", "dispatch"):
             data = dict(text="</script><script id=uninvited>__DATA__")
             html = release.studies.render(name, data)
             self.assertNotIn(b"<script id=uninvited>", html)
@@ -258,6 +371,34 @@ class Editions(unittest.TestCase):
         with self.assertRaisesRegex(payload.Refusal, "assumptions changed"):
             release.studies.check_software({"storm": dict(template=release.studies.fingerprint("storm"),
                                                          model="a"*64)})
+
+    def test_tab_marker_changes_even_when_only_a_different_page_changes(self):
+        watch = release.atlas_watch
+        header = b"""<meta http-equiv="Content-Security-Policy" content="style-src 'unsafe-inline'">"""
+        original = {"index.html": header+b"<body>landing</body></html>",
+                    "other.html": header+b"study</html>", "other.json": b"{}"}
+        a = original.copy()
+        b = dict(original, **{"other.html": header+b"improved</html>"})
+        before = watch.bind(a)
+        after = watch.bind(b)
+        self.assertNotEqual(before, after)
+        self.assertEqual(watch.bind(original.copy()), before)
+        self.assertNotEqual(a["index.html"], b["index.html"])
+        self.assertIn(before.encode(), a["edition.css"])
+        self.assertNotIn(after.encode(), a["edition.css"])
+        self.assertEqual(a["other.json"], original["other.json"])
+        for name in ("index.html", "other.html"):
+            self.assertIn(before.encode(), a[name])
+            self.assertIn(b"style-src 'unsafe-inline' 'self'", a[name])
+            self.assertNotIn(b"script-src 'self'", a[name])
+            self.assertLess(a[name].index(before.encode()), a[name].index(b"</html>"))
+        with self.assertRaises(payload.Refusal):
+            watch.bind(a)
+        for broken in ("", "0"*63, "G"*64, None, "x; color:red"):
+            with self.subTest(broken=broken), self.assertRaises(payload.Refusal):
+                watch.marker(broken)
+        with self.assertRaises(payload.Refusal):
+            watch.insert(b"no header", before)
 
     def test_linked_or_unmanaged_destinations_and_tampering_fail_closed(self):
         unmanaged = self.path / "other"

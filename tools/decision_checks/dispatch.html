@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Shared haulage · Waste asset atlas</title>
+<style>
+__CSS__
+:root{--foam:#d9f3e8;--lime:#cee889;--mid:#83c7aa;--clay:#bd5329;--navy:#082f31}
+main,.banner,.nav,footer{max-width:1530px}
+main{display:grid;gap:18px}
+main>*,#routes>*,#dispatchDay>*,.two>*,#season>*,#finder>*{min-width:0}
+.banner{padding-top:22px}.banner .eyebrow{color:var(--accent)}
+.banner h1{margin:5px 0 8px}
+.banner p{max-width:84ch;font-size:15px}
+#context{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#context span{border-radius:6px;background:#dfeadd;padding:5px 9px;font-weight:610}
+#finder{display:grid;gap:16px;grid-template-columns:minmax(270px,1fr) minmax(0,2fr)}
+#finder .results{margin:10px 0 0;max-height:265px}
+#finder .results button{padding:9px 14px}
+#finder .results small{display:inline}
+#finder .pager{max-width:250px;margin-top:10px}
+#hero{display:grid;grid-template-columns:minmax(260px,30%) minmax(0,1fr);background:var(--navy);color:#fffef6;
+  border-radius:16px;overflow:hidden}
+#geo{display:grid;grid-template-rows:auto 1fr auto;background:#0d4542;position:relative;padding:22px}
+#geo figcaption,#geo .eyebrow,#geo p,#geo small{color:#bddecf}
+#geo h2{font-size:clamp(24px,2.1vw,34px);margin:5px 0}
+#geo svg{width:100%;max-height:265px;align-self:center}
+#geo figure{align-self:center}
+#geo text{font-family:system-ui}
+#outlook{min-width:0;padding:22px clamp(16px,2.2vw,34px);display:flex;flex-direction:column;gap:12px}
+#outlook :is(.note,small,label,.eyebrow){color:#c1ddd5}
+#outlook select{color:var(--ink);background:var(--foam);font-weight:600;width:auto;max-width:100%;margin:0}
+#outlook .line{gap:16px}
+#outlook h2{font-size:clamp(24px,2.2vw,34px)}
+#summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#summary>div+div{border-left:1px solid #477270;padding-left:16px}
+#summary strong{display:block;font:normal clamp(25px,2.9vw,49px)/1.18 Georgia,serif;color:var(--lime);overflow-wrap:anywhere}
+#summary .change strong{color:#ffcc81}
+#summary small{display:block}
+#message{max-width:81ch;line-height:1.45}
+#season{border-top:1px solid #386360;padding-top:9px;margin-top:auto}
+#season svg{width:100%;display:block;cursor:crosshair}
+#season .note{font-size:12px}
+#cursor{accent-color:#c5e588;cursor:pointer;min-height:24px}
+.dot{display:inline-grid;place-items:center;border-radius:50%;width:23px;height:23px;font:700 13px system-ui;
+  background:var(--stop);color:var(--navy);margin-right:5px;vertical-align:baseline;flex:none}
+#locations{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.location{background:var(--card);padding:16px;border:1px solid var(--line);border-radius:12px}
+.location h3{font:normal 22px Georgia,serif}
+.location .name{margin:5px 0 8px;overflow-wrap:anywhere}
+.location .strip{margin:10px 0 4px;height:7px;background:#e2ebe6;border-radius:3px;overflow:hidden}
+.location .strip i{display:block;background:#167b69;height:100%}
+.location strong{font-size:15px;display:block}
+#dispatchDay{scroll-margin:12px}
+#dispatchDay .clock{display:flex;gap:4px;align-items:center}
+#calendar{width:auto;max-width:170px}
+#dayButtons{margin:9px 0 18px}
+#lanes{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.lane{min-width:0;padding:14px 16px;border-radius:10px;background:#f3f6ed;border:1px solid #dae4d8}
+.lane:nth-child(2){background:#edf5f5;border-color:#cfdedd}
+.lane h3{font-size:17px}
+.lane svg{width:100%;min-width:550px;display:block}
+.rail{overflow:auto;overscroll-behavior-x:contain}
+.rail g[data-ticket]{cursor:pointer}
+.rail g[data-ticket]:hover rect:first-child,.rail g[data-ticket]:focus-visible rect:first-child{stroke:#b05218;stroke-width:2}
+.rail text{font:12px ui-monospace,monospace;fill:var(--ink)}
+.rail .center{font:bold 12px system-ui}
+#ticket{background:#163e3b;color:#fff;border-radius:10px;margin:12px 0;padding:16px}
+#ticket small{color:#b6e0d5}
+#ticket strong{color:#ffe2a1}
+#ticket .wrap{gap:10px 25px}
+#dayMetrics, #capacity, #assumptionList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#dayMetrics{margin-top:14px}
+#dayMetrics h3{margin-bottom:6px}
+#dayMetrics caption{font-size:12px}
+.dayTotal{border-left:3px solid #d67840;padding-left:10px}
+#dayMetrics td{white-space:nowrap}
+#clockline{margin-bottom:10px}
+#options,#sources{scroll-margin-top:15px}
+#options:not([open]){display:none}
+#options>summary{font-size:17px;padding:0;display:list-item}
+#options[open]>summary{padding-bottom:12px}
+#options fieldset{border:1px solid var(--line);border-radius:10px;margin:0;min-width:0;padding:15px}
+#options legend{font-weight:670;padding-inline:5px}
+#options label{min-width:0}
+#options .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end}
+#options .buttons{margin:16px 0 8px;position:sticky;bottom:0;background:var(--card);padding:8px 0;z-index:2}
+#options .check{margin-top:8px}
+#options .check input{margin-right:4px}
+#feedback{color:var(--rust);font-weight:600}
+#quick{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+#quick label{display:block;min-width:94px}
+#quick select{margin:4px 0 0}
+#quick .mini{width:90px}
+#quick .more{margin-left:auto}
+.two{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,1fr);gap:16px}
+h2+.note{margin-top:8px}
+#comparison td{white-space:nowrap;vertical-align:middle}
+#comparison button{font-size:13px;padding:6px 10px;min-height:36px}
+#comparison tbody td:not(:first-child), #comparison th:not(:first-child){text-align:right}
+#compareTable .tableframe{max-height:580px}
+#carry .stats{margin-block:10px}
+#carry h3{margin:15px 0 6px}
+#capacity .facts{grid-template-columns:minmax(85px,1fr) 2fr;margin-top:8px}
+#capacity>div{padding:14px;background:var(--pale);border-radius:8px}
+#proof,#reproduce{white-space:pre-wrap;overflow-wrap:anywhere}
+#reproduce{background:var(--navy);color:#d3edcf;border-radius:8px;padding:15px}
+details .tableframe{margin-block:8px}
+.noBreak{white-space:nowrap}
+#dispatchDay table th, #dispatchDay table td{padding:9px 7px}
+#discussion p,footer p{max-width:96ch}
+#regional summary{padding:4px 0;font-size:17px}
+#regional progress{width:100%;accent-color:var(--accent)}
+#timing progress,#windowCursor{width:100%;accent-color:var(--accent)}
+#windowChart{display:block;width:100%;height:106px;border-block:1px solid #c8d9cc;cursor:crosshair}
+#localStarts{display:grid;gap:2px}
+#localStarts button{display:grid;grid-template-columns:55px minmax(0,1fr) minmax(100px,max-content);gap:8px;
+  padding:5px 9px;align-items:center;text-align:left;font-size:13px;font-variant-numeric:tabular-nums;
+  min-height:35px;background:transparent;border:1px solid transparent;color:var(--ink)}
+#localStarts button[aria-pressed=true]{background:var(--pale);border-color:#699f89}
+#localStarts button:hover{border-color:#9e501f}
+#localStarts button span:last-child{text-align:right}
+.tracks{display:grid;gap:2px;background:#dfeae6;border-radius:3px}
+.tracks i{height:7px;background:#19615a;border-radius:2px}
+.tracks i+i{background:#c07332}
+#windowDate{font:600 22px Georgia,serif}
+#windowChange{font-weight:700}
+#timeCommand{white-space:pre-wrap;overflow-wrap:anywhere}
+#newYear .actions{align-items:end}
+#newYear label{max-width:100%}
+#newYear select{width:100%}
+#newYear pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#yearSpan{background:var(--navy);border-radius:12px;padding:16px;min-width:0;color:#f5f8ef}
+#yearSpan .eyebrow,#yearSpan .note,#yearSpan small{color:#daebe4}
+#spanAxis{display:flex;justify-content:space-between;gap:4px;text-align:center;font-variant-numeric:tabular-nums}
+#spanAxis small{font-size:12px}
+#spanAxis small:first-child,#spanAxis small:last-child{white-space:nowrap}
+#stockLines{display:block;width:100%;height:138px;cursor:crosshair}
+#spanRange{width:100%;accent-color:var(--lime);margin:7px 0 0}
+#spanDate{font:normal 21px Georgia,serif}
+#spanLegend{display:flex;gap:12px;flex-wrap:wrap;font-size:14px}
+#spanLegend span{padding:2px 0 2px 10px;border-left:6px solid var(--lime)}
+#spanLegend span:first-child{border-color:#f9a478}
+#spanFigures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(198px,100%),1fr));gap:8px}
+#spanFigures>div{background:var(--pale);border-radius:10px;padding:12px 15px}
+#spanFigures strong{display:block;font:normal 25px Georgia,serif;line-height:1.4}
+#spanFigures small{font-size:14px}
+#spanDays button{min-height:38px}
+@media(max-width:620px){
+  #spanFigures{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #spanFigures>div{padding:9px 11px}
+  #spanFigures>div:first-child{grid-column:1/-1}
+  #spanFigures>div:not(:first-child){display:grid;grid-template-rows:1fr auto auto}
+  #spanFigures strong{font-size:clamp(16px,4.9vw,23px);overflow-wrap:anywhere}
+  #spanFigures small{font-size:13px}
+  #spanDays{display:grid;grid-template-columns:1fr 1fr}
+  #yearSpan{padding:12px}
+}
+#pointEffects .tableframe{max-height:none}
+#regional .actions{align-items:end}
+#regional .actions label{max-width:100%}
+#regional .actions select{width:100%}
+#regional .pager{margin:12px 0}
+#differences td{white-space:nowrap;vertical-align:middle}
+#batchFigures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;font-size:13px}
+#batchFigures>div{background:var(--pale);padding:10px 14px;border-radius:10px}
+#batchFigures>div:last-child{background:var(--notice)}
+#batchFigures strong{font:normal 30px Georgia,serif;display:block}
+#markerWarning{margin-block:10px}
+@media(max-width:1140px){
+  #options .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .two,#dayMetrics{grid-template-columns:minmax(0,1fr)}
+  #summary strong{font-size:32px}
+  #quick .more{margin-left:0}
+  #hero{grid-template-columns:minmax(255px,31%) minmax(0,1fr)}
+}
+@media(max-width:900px){
+  #hero,#finder,#assumptionList{grid-template-columns:minmax(0,1fr)}
+  #geo{display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,1fr);gap:12px;padding:16px}
+  #geo svg{max-height:165px;grid-row:1/3;grid-column:2}
+  #geo h2{font-size:24px}
+  #geo figcaption{grid-row:2;grid-column:1}
+  #locations{grid-template-columns:1fr}
+  .location{padding:12px}
+  #outlook .line{gap:8px}
+  #dayButtons{gap:6px}
+}
+@media(max-width:620px){
+  #summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  #summary>div+div{padding-left:9px}
+  #summary .change{grid-column:1/-1;padding-left:0;border:0;border-top:1px solid #386360;padding-top:8px}
+  #summary .change strong{display:inline;margin-right:5px}
+  #summary .change small{display:inline}
+  #summary strong{font-size:29px}
+  #geo h2{font-size:21px}
+  #geo{gap:5px;grid-template-columns:1fr 1fr;padding:14px}
+  #geo figcaption{font-size:11px}
+  #geo .eyebrow{font-size:10px}
+  #outlook{padding:15px 13px}
+  #outlook .line{align-items:start;flex-direction:column}
+  #outlook select,#outlook .line{width:100%}
+  #capacity{grid-template-columns:minmax(0,1fr)}
+  .lane{padding:10px}
+  .lane .rail{margin:0}
+  .lane svg{min-width:0}
+  .lane .titleline{gap:3px;margin-bottom:4px}
+  .lane .note{font-size:12px}
+  .banner p{margin-top:10px}
+  #summary .change small:first-child{display:none}
+  #summary .change{gap:9px;display:flex;align-items:baseline;flex-wrap:wrap}
+  #dayButtons button{flex:auto}
+  #calendar{width:158px}
+  #quick>label{flex:1}
+  #quick .mini{min-width:76px;width:auto}
+  #quick .wide{min-width:155px}
+  #quick button,#quick a{flex:auto}
+  #navigation{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #navigation a{font-size:13px}
+  #options fieldset{padding:10px}
+}
+</style></head>
+<body>
+<header><nav class="nav" aria-label="Study">
+<a href="index.html"><svg viewBox="0 0 38 36" aria-hidden="true">
+<path fill="#a9e8bf" d="M19 1 37 10 19 19 1 10Z"/><path fill="none" stroke="#a9e8bf" stroke-width="3" d="M1 17 19 26 37 17M1 24 19 33 37 24"/></svg>
+<span class="eyebrow">Atlas<span class="word"> &nbsp; / &nbsp; FrankenWaste</span></span></a>
+<span class="eyebrow">/ &nbsp; Shared haulage</span><span id="edition" class="eyebrow">SNAPSHOT</span><code id="pin"></code>
+</nav></header>
+<div id="archived" hidden>Saved snapshot. Reopen <code>data/atlas/current/index.html</code> for the current edition.</div>
+<div id="error" role="alert" hidden></div>
+<div id="studyBody">
+<div class="banner">
+<div class="titleline"><div><div class="eyebrow">Regional storm replay &nbsp; / &nbsp; Shared haulage</div>
+<h1>One yard, three tanks</h1></div>
+<div class="actions"><button id="browse">Find a group</button><button id="example">Moreno Valley</button>
+<button id="yard">Busy yard</button><button id="reserve">Hold slots</button></div></div>
+<p>Follow each tanker from dispatch to unloading. The weather and terrain come from public records.
+The cells, fleet, travel times and receiving yard are hypothetical.</p>
+</div>
+<main>
+<section class="box" hidden id="finder" aria-label="Find a group">
+<div class="stack">
+<h2>Start from a report</h2>
+<label>City, name, state or HH number<input id="find" type="search" autocomplete="off"></label>
+<div class="pair"><label>Anchor state<select id="region"></select></label>
+<label>Coverage<select id="support"><option value="ready">Runnable</option><option value="common">Same gauges</option>
+<option value="second">Second gauges</option><option value="thermal">Temperature</option>
+<option value="shared">Shared gauge</option><option value="omitted">Excluded</option><option value="all">All records</option></select></label></div>
+<p class="note" id="population"></p><p id="exclusions" class="note"></p></div>
+<div><div class="line pager"><button id="prev" aria-label="Previous page">‹</button><span id="count" aria-live="polite"></span>
+<button id="next" aria-label="Next page">›</button></div><div id="list" class="results"></div>
+<p id="unavailable" class="notice" hidden role="status"></p></div></section>
+<section id="quick" aria-label="Dispatch controls">
+<label class="mini">Rain year<select id="year"><option>2025</option><option>2024</option></select></label>
+<label class="wide">Send first<select id="policy"></select></label>
+<label class="mini">Tankers<select id="fleet"></select></label>
+<label class="mini">Bays<select id="bays"></select></label>
+<label class="mini">Loads/day<select id="loads"></select></label>
+<button id="configure">Weather &amp; limits</button><button id="compareAll" class="primary">Compare nationwide</button>
+<a id="share" class="more button" href="#">Link to this shift</a>
+<button id="reset">Reset</button>
+</section>
+<details id="options" class="box">
+<summary>Change the storm, shift or storage assumptions</summary>
+<div id="assumptionList"></div>
+<div class="actions buttons"><button id="apply" class="primary">Run these settings</button>
+<button id="cancel">Discard changes</button><span id="feedback" role="alert"></span></div>
+<p class="note">Protecting late slots holds the last third of daily bookings, rounded down, until the first decision
+at least two thirds through the shift. A nearby station supplies daily totals. Each hypothetical yard opens at 06:00 on the same model clock.
+All crews return before closing. The outage can start on a chosen date or the wettest three days across the three points.</p>
+</details>
+<div id="workspace" class="stack">
+<section id="hero" aria-label="Annual comparison">
+<figure id="geo">
+<div><div class="eyebrow">Anchor and two neighbours</div><h2 id="place"></h2><small id="which"></small></div>
+<svg id="map" viewBox="0 0 340 232" role="img" aria-label="Relative position of three reported points, north up"></svg>
+<figcaption id="mapNote"></figcaption>
+</figure>
+<div id="outlook">
+<div class="titleline"><h2>Unmet storage</h2><div class="line"><label for="versus">Compare with</label><select id="versus"></select></div></div>
+<div id="summary" aria-live="polite"></div><p id="message"></p>
+<div id="season">
+<div class="titleline"><span class="eyebrow">Daily shortfall · m³</span><span id="picked"></span></div>
+<svg id="yearChart" role="img" aria-label="Daily unmet storage for both cases. Use the day slider to inspect."></svg>
+<input id="cursor" type="range" min="0" step="1" aria-label="Day of the year">
+<div id="seasonNote" class="note"></div>
+</div></div></section>
+<div id="markerWarning" class="note"></div>
+<details class="box stack" id="regional">
+<summary>Where else does the change help?</summary>
+<div class="titleline"><h2 id="batchTitle"></h2>
+<div class="actions"><button id="scan" class="primary">Run all groups</button><button id="stopScan" hidden>Stop</button></div></div>
+<p class="note">Keep the same controls for every anchor. With automatic timing, the interruption follows each group’s own storm.
+Compare unmet storage to the nearest litre. Groups overlap and cannot be added to estimate national demand.</p>
+<progress id="progress" aria-label="Group progress" hidden></progress>
+<p id="batchStatus" role="status"></p>
+<div id="chartResults" class="stack" hidden>
+<div class="actions">
+<label>Overlap<select id="overlap">
+<option value="all">All eligible anchors</option><option value="triples">One per triple</option>
+<option value="no_shared_points">No points reused</option>
+<option value="no_shared_points_or_gauges">No points or gauges reused</option></select></label>
+<label>Anchor state<select id="changeState"></select></label>
+</div>
+<p class="note">Keep groups in HH identifier order before filtering by state or result. Reuse refers to different groups.
+A group may still use the same rain gauge for two of its points.</p>
+<div id="batchFigures"></div>
+<p id="tradeoffs" aria-live="polite"></p>
+<div class="actions">
+<label>Rows to inspect<select id="changeFilter"><option value="all">All results</option>
+<option value="better">Less unmet</option><option value="tie">Tied</option><option value="worse">More unmet</option>
+<option value="masked">Lower total, one worse</option><option value="mixed">Opposite changes</option>
+<option value="solved">Shortfall disappears</option><option value="lost">Shortfall appears</option></select></label>
+</div>
+<div class="line pager"><button id="older" aria-label="Previous results">‹</button>
+<span id="changeCount"></span><button id="newer" aria-label="Next results">›</button></div>
+<div id="differences"></div>
+</div></details>
+<div id="locations"></div>
+<details id="timing" class="box stack">
+<summary>Did the outage date decide it?</summary>
+<div class="titleline"><h2 id="windowHeadline">Move the interruption</h2>
+<div class="actions"><button id="testDates" class="primary">Test every start</button>
+<button id="stopDates" hidden>Stop</button></div></div>
+<p class="note">Run both plans from January 1 for each start that fits inside this year. Each run uses exactly the same weather.
+Nearby windows overlap. Counts describe sensitivity to timing and carry no probability.</p>
+<progress id="dateProgress" aria-label="Dates tested" hidden></progress>
+<p id="windowStatus" role="status"></p>
+<div id="calendarResults" class="stack" hidden>
+<p id="windowLimits" class="callout"></p>
+<p id="windowScale" class="note"></p>
+<svg id="windowChart" viewBox="0 0 1000 152" preserveAspectRatio="none" role="img"
+  aria-label="Change in annual unmet volume by starting day. Use the slider to read each start."></svg>
+<input id="windowCursor" type="range" aria-label="Choose the interruption date" min="0" step="1">
+<div class="titleline"><span id="windowDate"></span><span id="windowChange"></span>
+<button id="windowOpen" class="primary">Replay this start</button></div>
+<div class="actions"><button id="windowInitial">Current run</button><button id="windowWet">Wettest</button>
+<button id="windowPeak">Largest base shortfall</button><button id="windowMin">Lowest change</button>
+<button id="windowMax">Highest change</button></div>
+<div id="windowDetails"></div>
+<p class="note" id="localScale"></p>
+<div id="localStarts" role="group" aria-label="Results for seven adjacent starts"></div>
+</div>
+</details>
+<details id="newYear" class="box stack">
+<summary>What was in storage on January 1?</summary>
+<div class="titleline"><div><div class="eyebrow">Across two calendars · 2024–25</div>
+<h2 id="spanTitle">Follow the stored water</h2></div></div>
+<p class="note">Run 731 days straight, then replay 2025 alone from empty. Keep the same stations and fleet for both years.
+This panel takes only the three points from above. It uses default rates and storage limits, mixed cover, one bay,
+six open bookings and the fullest-first rule.</p>
+<div class="actions">
+<label>Weather<select id="spanWeather"><option value="liquid">All liquid</option><option value="snow">Snow and melt</option></select></label>
+<label>Service<select id="spanEvent"><option value="normal">Normal service</option>
+<option value="interrupted">No treatment Dec 31 – Jan 3</option></select></label>
+<label>Both years<select id="spanFleet"><option value="1">One truck</option><option value="2">Two trucks</option></select></label>
+</div>
+<p id="spanStatus" role="status"></p>
+<div id="spanResult" class="stack" hidden>
+<div id="spanFigures"></div>
+<p id="spanMessage" class="callout"></p>
+<div id="yearSpan" class="stack">
+<div class="titleline"><div class="eyebrow">Tank and sump at close · all three points</div><span id="spanDate"></span></div>
+<div id="spanLegend"><span id="spanReset"></span><span id="spanContinuous"></span></div>
+<svg id="stockLines" role="img" viewBox="0 0 1095 150" preserveAspectRatio="none"
+ aria-label="Combined daily tank and sump volumes in 2025. Move the slider below to inspect each day."></svg>
+<input id="spanRange" type="range" min="0" max="364" step="1" aria-label="Inspect a day in 2025">
+<div id="spanAxis"><small>Jan 1</small><small id="spanScale"></small><small>Dec 31</small></div>
+</div>
+<div class="actions" id="spanDays">
+<button id="spanFirst">First different pickup day</button><button id="spanLast">Last different pickup day</button>
+<button id="spanLoss">First different shortfall</button><button id="spanEnd">Last different shortfall</button>
+</div>
+<div id="spanShift"></div>
+<div id="spanOpening"></div>
+<p class="note">The opening inventory is modeled. Fast and slow stores continue draining, snow can melt, and an eligible
+call can keep its December place in line. No vehicle or bay is occupied overnight. A reset discards all these stocks
+and call ages. Compare the schedules within this panel. The main shift book uses its own weather and interruption.</p>
+<details><summary>Monthly shortfalls and annual balances</summary>
+<div class="two"><div id="spanMonths"></div><div id="spanBalance"></div></div></details>
+<details><summary>Reproduce the two calendars</summary>
+<p>Set <code>year_out</code> to a new private file. This command writes both fleet sizes and both service plans
+for the selected weather. Each 2024 prefix must match the corresponding part of the full record.</p>
+<pre id="spanCommand"></pre></details>
+</div>
+</details>
+<section id="dispatchDay" class="box">
+<div class="titleline"><div><div class="eyebrow">Shift book</div><h2 id="dateHeading"></h2></div>
+<div class="clock"><button id="back" aria-label="Previous day">←</button>
+<input id="calendar" type="date" aria-label="Shift date"><button id="ahead" aria-label="Next day">→</button></div></div>
+<div id="dayButtons" class="actions"><button id="worst">Largest shortfall</button><button id="split">Biggest difference</button>
+<button id="stormStart">Outage start</button><button id="busy">Most delays</button></div>
+<div class="legend" id="clockline"></div>
+<div id="lanes"></div>
+<div id="ticket" aria-live="polite"></div>
+<div id="dayMetrics"></div>
+<details><summary>How many trips could possibly fit?</summary>
+<p class="note">Give each truck the shortest leg every time and no queue. Give each bay uninterrupted work from
+the earliest possible return. Apply the yard quota. The smallest limit caps the day even with unlimited demand.
+The three limits can conflict, so the cap may be unreachable.</p>
+<div id="dayCap"></div></details>
+<details><summary id="delayCaption">Why did loads wait?</summary><p class="note">A delay counts one eligible point at one decision hour.
+The same request may wait more than once. “Busy” means the fleet is committed, including travel and unloading.</p>
+<div id="waitList"></div></details>
+<details><summary>Read every ticket on this shift</summary><div id="ticketList"></div></details>
+</section>
+<div class="two">
+<section id="comparison" class="box stack">
+<h2>Which change helps?</h2>
+<p class="note">Replay both the year and the interruption dates. Select a row to inspect the shifts.
+Separate yards give each point a complete copy of the fleet, bays and load limit.</p>
+<div id="compareTable"></div>
+<p class="note" id="serviceNote"></p>
+</section>
+<section id="carry" class="box stack">
+<h2>Would last year’s rule work?</h2>
+<p class="note">Choose the lowest unmet volume in 2024 and carry that priority into 2025.
+The other assumptions stay fixed. Pick a tie at the nearest litre in the order shown.</p>
+<div id="holdout"></div>
+<h3>Check the day’s receiving limit</h3><p id="atQuota" class="callout"></p>
+<p class="note">A greedy rule may use up the day’s bookings before a later surge. An extra truck can also stay parked.
+A worse replay under the rule does not prove that extra capacity is harmful.</p>
+<h3>Which point gets the benefit?</h3><div id="pointEffects"></div>
+<p class="note">Annual changes are rounded separately to the nearest litre. A lower total can hide a larger shortfall at one point.</p>
+</section></div>
+<section class="box stack">
+<h2>What would it take to keep the same bookings?</h2>
+<p class="note">Each truck is reserved from the dispatch decision through unloading. A bay is reserved only for unloading.
+The first time all units are needed gives a lower bound. Reassigning the fixed intervals in start order attains it.
+A scheduled loss of one truck counts against the available fleet. Under protected bookings, the minimum daily limit
+must also allow every early call that was accepted.</p>
+<div id="capacity"></div>
+<p class="note">These are requirements for exactly these times. Rerouting, rescheduling, costs and real staffing still need separate evidence.</p>
+</section>
+<section class="box stack" id="sources">
+<h2>Follow the water</h2>
+<div id="balance"></div>
+<details><summary>Source points, gauge choices and terrain</summary><div id="origin"></div></details>
+<details><summary>Annual storage, service and delay by point</summary><div id="individual"></div></details>
+<details><summary>Reproduce this comparison</summary>
+<p>Use the project root in a local shell. The command checks both the study and model identifiers.
+A saved shift link works only with the same inputs and dispatch model.</p>
+<pre id="reproduce"></pre><p>To repeat the timing test, set <code>calendar_out</code> to a new private file.</p>
+<pre id="timeCommand"></pre><pre id="proof"></pre></details>
+</section>
+</div>
+</main>
+<footer id="discussion">
+<p>Offline scenario only. A shortfall is volume above assumed containment. The calculation establishes no measured discharge,
+site identity, common operator, usable route, authorized receiver or actual contract price. Keep the study and links private.</p>
+</footer></div>
+<script type="application/json" id="study">__DATA__</script>
+<script type="module">
+__JS__
+</script>
+</body></html>

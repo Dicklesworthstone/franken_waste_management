@@ -104,7 +104,18 @@ def forcing(data, key, year, station, thermal):
 
 def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False, drain=None):
     """Daily forcing, hourly dispatch, independent of presentation and browser clocks."""
+    return next(sequence(daily, temp, terrain, coefficients, p, even=even, detail=detail, drain=drain))
+
+
+def sequence(daily, temp, terrain, coefficients, p, *, even=False, detail=False, drain=None, appointments=None):
+    """Pause at each shared decision clock after treatment. Send True for a pickup due now.
+
+    With no appointments the original per-cell policy runs to completion in one step.
+    Both paths yield the annual ledger last. A shared booking consumes no water until loading.
+    """
     p = options(p)
+    require(appointments is None or (p["trucks"] == 0 and p["outage"] not in ("haul", "all")),
+            "cannot combine independent truck slots or local haul outages with a fleet")
     require(len(daily) >= 3 and all(math.isfinite(x) and x >= 0 for x in daily)
             and p["start"] < len(daily) and (not p["thermal"] or temp is not None and len(temp) == len(daily)),
             "invalid calendar or thermal forcing")
@@ -191,8 +202,15 @@ def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False, dr
             treated += served
             treated_kg += density*served
             daily_tracer += density*served
-            if (down not in ("haul", "all") and hour in range(7, 7+2*p["trucks"], 2)
-                    and tank > 1e-9 and tank+1e-9 >= p["tank"]*p["trigger"]/100):
+            if appointments is None:
+                collect = (down not in ("haul", "all") and hour in range(7, 7+2*p["trucks"], 2)
+                           and tank > 1e-9 and tank+1e-9 >= p["tank"]*p["trigger"]/100)
+            elif hour+1 in appointments:
+                collect = yield tank, sump, density
+                require(type(collect) is bool, "missing fleet decision")
+            else:
+                collect = False
+            if collect:
                 truck = min(ASSUME["tanker"], tank)
                 tank -= truck
                 hauled += truck
@@ -223,7 +241,7 @@ def solve(daily, temp, terrain, coefficients, p, *, even=False, detail=False, dr
                              tank=tank, sump=sump, peak=high, peak_sump=sump_high, treated=treated-before_treated,
                              hauled=hauled-before_haul, deficit=outside-before, outage=down,
                              concentration=tank_kg*1000/tank if tank > 1e-9 else None, load=daily_tracer))
-    return dict(days=len(daily), start=start, rain=total_mm, runon=runon, input=input_water, excluded=excluded,
+    yield dict(days=len(daily), start=start, rain=total_mm, runon=runon, input=input_water, excluded=excluded,
                 surface=surface, held=stocks, fast=fast, slow=slow, snow_m3=snow*catchment,
                 peak=peak_tank, peak_day=peak_day, peak_sump=peak_sump, sump=sump, tank=tank,
                 pumped=pumped, treated=treated, hauled=hauled, deficit=outside, first=first,
