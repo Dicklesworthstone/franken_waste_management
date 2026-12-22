@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { aerial, byId, fleet, flown, ground as measured, place } from "../data";
 import { Engine } from "../engine";
 import { OPENING, PLAN, type Storm } from "../figures/storm";
-import { ACROSS, CELL, FINE, GRID, restore, START, SURVEY, SURVEYED, unpack, wettest } from "../twin";
+import { ACROSS, CELL, FINE, type Found, GRID, restore, START, SURVEY, SURVEYED, unpack, unpackTrees, wettest } from "../twin";
 import { courses, cover, crowns, dropsPerCubicMetre, fallSpeed, graded, heightAt, makeGround, meet, slope, strips, veil, type Cover, type Land } from "./ground";
 import { SPECIES } from "./species";
 import { kinds, needles, pick } from "./woods";
@@ -30,6 +30,7 @@ const landOf = (id: string): Land => {
   return { side, across, z: Float32Array.from(z, (v) => v - low) };
 };
 const seen = new Map<string, Cover>();
+const shots = new Map<string, { size: number; pixels: Uint8Array }>();
 const coverOf = (id: string) => {
   let c = seen.get(id);
   if (!c) {
@@ -37,7 +38,9 @@ const coverOf = (id: string) => {
     if (!p.success) throw Error(`dwebp could not read ${id}.webp: ${p.stderr}`);
     const head = p.stdout.subarray(0, 200).toString("latin1");
     const size = Number(/WIDTH (\d+)/.exec(head)![1]);
-    seen.set(id, (c = cover(p.stdout.subarray(head.indexOf("ENDHDR\n") + 7), size, landOf(id), id === "flown")));
+    const pixels = p.stdout.subarray(head.indexOf("ENDHDR\n") + 7);
+    shots.set(id, { size, pixels });
+    seen.set(id, (c = cover(pixels, size, landOf(id), id === "flown")));
   }
   return c;
 };
@@ -59,32 +62,56 @@ const share = (c: Cover, of: "trees" | "water", x: number, y: number) => {
  */
 const SPOTS: Record<string, [what: string, x: number, y: number][]> = {
   // Chautauqua County, New York: hardwood hills in summer.
-  "1005488": [["woods", 0.5, 0.15], ["woods", 0.85, 0.7], ["woods", 0.3, 0.9], ["woods", 0.75, 0.6], ["woods", 0.69, 0.52], ["pasture", 0.06, 0.36], ["pasture", 0.55, 0.36], ["pasture", 0.38, 0.53], ["pasture", 0.72, 0.345], ["waste", 0.2, 0.5], ["soil", 0.55, 0.63]],
+  "1005488": [["woods", 0.3, 0.95], ["woods", 0.5, 0.029], ["woods", 0.85, 0.769], ["woods", 0.75, 0.634], ["woods", 0.69, 0.527], ["pasture", 0.06, 0.312], ["pasture", 0.55, 0.312], ["pasture", 0.38, 0.54], ["pasture", 0.72, 0.292], ["waste", 0.2, 0.5], ["soil", 0.55, 0.675]],
   // Roseburg, Oregon: Douglas-fir, dry grass and a river.
-  "1005384": [["woods", 0.3, 0.33], ["woods", 0.3, 0.65], ["woods", 0.75, 0.3], ["woods", 0.03, 0.5], ["woods", 0.5, 0.2], ["woods", 0.42, 0.72], ["soil", 0.8, 0.15], ["pasture", 0.05, 0.95], ["waste", 0.53, 0.47], ["road", 0.9, 0.62]],
+  "1005384": [["pasture", 0.2, 0.5], ["woods", 0.3, 0.268], ["woods", 0.3, 0.705], ["woods", 0.75, 0.227], ["woods", 0.03, 0.5], ["woods", 0.5, 0.72], ["woods", 0.42, 0.801], ["soil", 0.8, 0.022], ["waste", 0.53, 0.459], ["road", 0.9, 0.664]],
   // Woolworth Road, Louisiana: pine and oak, hayfields.
-  "1002511": [["woods", 0.6, 0.32], ["woods", 0.87, 0.2], ["woods", 0.9, 0.57], ["woods", 0.2, 0.7], ["woods", 0.66, 0.12], ["woods", 0.35, 0.5], ["pasture", 0.72, 0.5], ["pasture", 0.82, 0.68], ["pasture", 0.7, 0.84], ["soil", 0.35, 0.25]],
+  "1002511": [["woods", 0.6, 0.288], ["woods", 0.87, 0.147], ["woods", 0.9, 0.582], ["woods", 0.2, 0.736], ["woods", 0.66, 0.052], ["woods", 0.33, 0.56], ["pasture", 0.72, 0.5], ["pasture", 0.82, 0.712], ["pasture", 0.7, 0.901], ["soil", 0.35, 0.205]],
   // Apex, Nevada: a desert suburb, all cars, roofs and asphalt.
-  "1004352": [["cars", 0.23, 0.8], ["cars", 0.2, 0.9], ["cars", 0.4, 0.05], ["road", 0.7, 0.8], ["road", 0.3, 0.2], ["roofs", 0.8, 0.1], ["roofs", 0.1, 0.8], ["roofs", 0.85, 0.35], ["desert", 0.12, 0.6]],
+  "1004352": [["cars", 0.55, 0.05], ["roofs", 0.9, 0.3], ["cars", 0.23, 0.871], ["road", 0.7, 0.871], ["road", 0.3, 0.129], ["roofs", 0.1, 0.871], ["roofs", 0.85, 0.315], ["desert", 0.12, 0.624]],
   // Pennsauken, New Jersey: warehouses, solar panels and a tidal creek.
-  "1000429": [["roofs", 0.25, 0.7], ["roofs", 0.27, 0.4], ["panels", 0.55, 0.6], ["cars", 0.63, 0.37]],
+  "1000429": [["roofs", 0.25, 0.76], ["roofs", 0.27, 0.37], ["panels", 0.55, 0.63], ["cars", 0.63, 0.331]],
   // Dubuque, Iowa: streets with wooded ravines between them.
-  "1000473": [["woods", 0.2, 0.55], ["houses", 0.2, 0.43], ["houses", 0.9, 0.25], ["pasture", 0.43, 0.13]],
+  "1000473": [["pasture", 0.1, 0.87], ["woods", 0.2, 0.568], ["houses", 0.2, 0.405], ["houses", 0.9, 0.162]],
   // Charlotte County, Florida: slash pine, scrub and borrow ponds.
-  "1001909": [["woods", 0.8, 0.7], ["scrub", 0.2, 0.1], ["scrub", 0.7, 0.15], ["waste", 0.5, 0.4], ["water", 0.06, 0.38]],
+  "1001909": [["woods", 0.8, 0.723], ["scrub", 0.2, 0.054], ["scrub", 0.7, 0.11], ["waste", 0.5, 0.389], ["water", 0.06, 0.366]],
   // Juniper Ridge, Maine, in October.
   flown: [["woods", 0.08, 0.2], ["woods", 0.1, 0.65], ["woods", 0.2, 0.15], ["woods", 0.9, 0.2], ["woods", 0.97, 0.5], ["liner", 0.5, 0.6], ["liner", 0.8, 0.7], ["waste", 0.6, 0.45]],
 };
 /** Single points in open water narrower than 40 m. */
 const POOLS: [id: string, what: string, x: number, y: number][] = [
-  ["1005384", "the South Umpqua River", 0.97, 0.7],
-  ["1000429", "a tidal creek", 0.1625, 0.225],
-  ["1002511", "a farm pond", 0.705, 0.97],
+  ["1005384", "the South Umpqua River", 0.97, 0.773],
+  ["1000429", "a tidal creek", 0.1625, 0.142],
+  ["1002511", "a farm pond", 0.811, 0.874],
   ["flown", "a stormwater pond, green with sediment", 0.33, 0.835],
 ];
+/** Fields as dark, as smooth and nearly as level as a pond, and ponds as green as a field. */
+const LEVEL: Record<string, [wet: boolean, what: string, x: number, y: number][]> = {
+  "1002249": [[false, "beans", 0.1, 0.91], [false, "corn", 0.24, 0.89], [false, "beans", 0.09, 0.77], [true, "a lagoon", 0.92, 0.94]],
+  "1002085": [[false, "ploughed soil", 0.77, 0.46]],
+  "1003032": [[false, "corn", 0.89, 0.75]],
+  "1002729": [[false, "a field", 0.46, 0.55]],
+  "1002788": [[false, "stubble", 0.13, 0.1]],
+  "1001297": [[true, "a green lagoon", 0.42, 0.05]],
+  "1001884": [[true, "a green lagoon", 0.05, 0.29]],
+  "1000176": [[true, "a lake", 0.1, 0.23]],
+  "1002766": [[true, "a lake", 0.91, 0.5]],
+  "1004328": [[true, "a river", 0.39, 0.09]],
+};
+/** Photographs whose darkest thing is a crop, or that have nothing dark in them at all. */
+const PALE = ["1002085", "1003102", "1004716", "1004745"];
 const spots = Object.entries(SPOTS);
 
 describe("what a photograph shows", () => {
+  for (const [id, list] of Object.entries(LEVEL))
+    test.skipIf(!reader || !has(`${id}.webp`, `${id}.ground`))(`ponds are wet and fields are dry at ${byId(id).name}`, () => {
+      const c = coverOf(id);
+      for (const [wet, what, x, y] of list) {
+        const water = share(c, "water", x, y);
+        if (wet) expect(water, what).toBeGreaterThan(0.6);
+        else expect(water, what).toBe(0);
+      }
+    });
   for (const [id, list] of spots) {
     const ready = !!reader && has(`${id}.webp`, id === "flown" ? "flown-before.ground" : `${id}.ground`);
     const name = id === "flown" ? "Juniper Ridge" : byId(id).name;
@@ -162,6 +189,21 @@ describe("what a photograph shows", () => {
       expect(tree.sd).toBeGreaterThan(0.12);
       expect(tree.sd).toBeLessThan(0.35);
     });
+  for (const id of PALE)
+    test.skipIf(!reader || !has(`${id}.webp`, `${id}.ground`))(`no soil is mauve at ${byId(id).name}`, () => {
+      const { black, white } = coverOf(id);
+      const { pixels } = shots.get(id)!;
+      let [n, mauve] = [0, 0];
+      for (let i = 0; i < pixels.length; i += 4 * 7) {
+        const [r, g, b] = [0, 1, 2].map((c) => (pixels[i + c]! - black[c]!) / (white[c]! - black[c]!)) as [number, number, number];
+        const bright = (r + g + b) / 3;
+        if (bright < 0.12) continue;
+        n++;
+        if ((Math.min(r, b) - g) / bright > 0.05) mauve++;
+      }
+      // Stretched from the darkest value of each channel, 40 to 96 parts in 100 were.
+      expect(mauve / n).toBeLessThan(0.05);
+    });
   for (const [id, what, x, y] of POOLS)
     test.skipIf(!reader || !has(`${id}.webp`))(`${what} is water`, () => {
       const c = coverOf(id);
@@ -175,6 +217,151 @@ describe("what a photograph shows", () => {
     expect(part("1005384")).toBeGreaterThan(0.6);
     expect(part("1005488")).toBeLessThan(0.45);
   });
+});
+
+/**
+ * The engine's heights were read point by point from USGS tiles (tools/decision_checks/relief.py), and the finer ones the
+ * scene is drawn from came from a map service as one picture of the same square. Every other sample is the same place.
+ */
+describe("the ground that is drawn is the ground the engine drains", () => {
+  const sites = fleet.sites.filter((s) => s.grid !== undefined && has(`${s.id}.ground`));
+  test.skipIf(!sites.length)("at all but a few landfills that were dug or filled from end to end between the two surveys", () => {
+    const off: string[] = [];
+    for (const s of sites) {
+      const [fine, coarse] = [survey(`${s.id}.ground`, FINE), measured(place(s)).z.map((v) => v / 10)];
+      const step = (FINE - 1) / (GRID - 1);
+      const gap = coarse.map((v, i) => fine[Math.floor(i / GRID) * step * FINE + (i % GRID) * step]! - v);
+      // The mound itself grows by metres, so the land round it is what has to agree: the middle one of all the errors.
+      const middle = (of: number[]) => of.sort((a, b) => a - b)[of.length >> 1]!;
+      const level = middle([...gap]);
+      const apart = middle(gap.map((v) => Math.abs(v - level)));
+      // The older survey is on cells of 10 m or more, so on a steep hillside it is right about the height of a place a few
+      // metres away.
+      const steep: number[] = [];
+      const rise = (at: number, by: number) => coarse[at + by]! - coarse[at - by]!;
+      for (let j = 1; j < GRID - 1; j++) for (let i = 1; i < GRID - 1; i++) steep.push(Math.hypot(rise(j * GRID + i, 1), rise(j * GRID + i, GRID)) / ((2 * ACROSS) / (GRID - 1)));
+      if (apart > 0.6 + 4 * middle(steep)) off.push(`${s.id} ${s.state} by ${apart.toFixed(1)} m`);
+    }
+    console.log(sites.length, "landfills,", off.length, "off:", off.join("; "));
+    // Drawn from squares that were a third too tall, 541 of the 699 were off by more than this.
+    expect(off.length / sites.length).toBeLessThan(0.02);
+  }, 60_000);
+});
+
+describe("trees a laser found", () => {
+  const local = kinds("NY", [-79.31, 42.2]);
+  /** A 400 m square, wooded on its west side, light in the north and dark in the south. The east is bare and pale. */
+  const half: Cover = (() => {
+    const side = 200;
+    const [trees, water, rgb] = [new Uint8Array(side * side), new Uint8Array(side * side), new Float32Array(side * side * 3)];
+    for (let i = 0; i < side * side; i++) {
+      trees[i] = i % side < side / 2 ? 255 : 0;
+      rgb.fill(i % side >= side / 2 ? 0.7 : i < (side * side) / 2 ? 0.4 : 0.2, i * 3, i * 3 + 3);
+    }
+    return { side, trees, water, smooth: new Uint8Array(side * side), rgb, black: [0, 0, 0], white: [255, 255, 255] };
+  })();
+  /** One to every 8 m, of heights from 4 to 28 m, on both sides. */
+  const grid: Found[] = Array.from({ length: 2500 }, (_, i) => ({ x: (i % 50) * 8 + 4, y: Math.floor(i / 50) * 8 + 4, height: 4 + (i % 25), radius: 3 + (i % 7) / 4 }));
+  const key = (x: number, z: number) => `${x.toFixed(1)} ${z.toFixed(1)}`;
+
+  test("stand where it found them, as high and as wide, unless their place has gone pale since", () => {
+    const trees = crowns(half, local, 400, 30_000, 5, grid);
+    const at = new Map(grid.map((t) => [key(t.x - 200, t.y - 200), t]));
+    expect(trees.length).toBeGreaterThanOrEqual(1250);
+    expect(trees.length).toBeLessThanOrEqual(1300);
+    for (const t of trees) {
+      const was = at.get(key(t.x, t.z))!;
+      expect([t.height, t.radius, t.found]).toEqual([was.height, was.radius, true]);
+      expect(t.x).toBeLessThan(6);
+      expect(t.height).toBeLessThanOrEqual(t.kind.height * 1.25);
+    }
+  });
+  const lake = "1005891";
+  test.skipIf(!reader || !has(`${lake}.webp`, `${lake}.trees`))("are gone where a pond has been dug since the survey", () => {
+    const all = unpackTrees(readFileSync(join(aerial, `${lake}.trees`)), ACROSS);
+    const site = place(byId(lake));
+    const trees = crowns(coverOf(lake), kinds("TX", site.at), ACROSS, 40_000, 5, all).filter((t) => t.found);
+    const inside = (x: number, y: number) => x > 0.955 && x < 0.985 && y > 0.3 && y < 0.44;
+    const before = all.filter((t) => inside(t.x / ACROSS, t.y / ACROSS)).length;
+    expect(before).toBeGreaterThan(20);
+    expect(trees.filter((t) => inside(t.x / ACROSS + 0.5, t.z / ACROSS + 0.5)).length / before).toBeLessThan(0.2);
+    expect(trees.length / all.length).toBeGreaterThan(0.85);
+  });
+  test("are fewer and wider where there are too many to draw, and cover as much", () => {
+    const trees = crowns(half, local, 400, 400, 5, grid);
+    const area = (of: { radius: number }[]) => of.reduce((a, t) => a + t.radius ** 2, 0);
+    expect(trees.length).toBeGreaterThan(340);
+    expect(trees.length).toBeLessThan(460);
+    expect(area(trees) / area(crowns(half, local, 400, 30_000, 5, grid))).toBeCloseTo(1, 0.6);
+  });
+  test("never include a mast, or anything the survey did not find", () => {
+    const mast = { x: 100, y: 100, height: 59, radius: 2 };
+    expect(crowns(half, local, 400, 30_000, 5, [...grid, mast]).some((t) => t.height > 40)).toBe(false);
+    // The survey found trees only in the north: 4 rows of 25. The photograph has canopy south of them, too.
+    const planted = crowns(half, local, 400, 30_000, 5, grid.slice(0, 200));
+    expect(planted.length).toBe(100);
+    expect(planted.every((t) => t.found)).toBe(true);
+    expect(crowns(half, local, 400, 30_000, 5, [])).toEqual([]);
+    expect(crowns(half, local, 400, 30_000).length).toBeGreaterThan(500);
+  });
+  test("that few pulses got into stand only in canopy or on something green", () => {
+    const shut = grid.map((t) => ({ ...t, shut: true as const }));
+    const dark = { ...half, rgb: new Float32Array(half.rgb.length).fill(0.2) };
+    expect(crowns(dark, local, 400, 30_000, 5, grid).length).toBe(2500);
+    const trees = crowns(dark, local, 400, 30_000, 5, shut);
+    expect(trees.length).toBe(1250);
+    for (const t of trees) expect(t.x).toBeLessThan(0);
+    // A lone oak on a dry hill is too small to be canopy, but it is green. A tiled roof is red.
+    const all = (r: number, g: number, b: number) => ({ ...dark, rgb: dark.rgb.map((_, i) => [r, g, b][i % 3]!) });
+    expect(crowns(all(0.18, 0.24, 0.14), local, 400, 30_000, 5, shut).length).toBe(2500);
+    expect(crowns(all(0.4, 0.22, 0.16), local, 400, 30_000, 5, shut).length).toBe(1250);
+  });
+  /** A landfill's trees in part of its square, given as shares of it from the north-west corner. */
+  const part = (id: string, state: string, x0: number, x1: number, y0: number, y1: number) =>
+    crowns(coverOf(id), kinds(state, place(byId(id)).at as [number, number]), ACROSS, 40_000, 5, unpackTrees(readFileSync(join(aerial, `${id}.trees`)), ACROSS)).filter((t) => {
+      const [x, y] = [t.x / ACROSS + 0.5, t.z / ACROSS + 0.5];
+      return x > x0 && x < x1 && y > y0 && y < y1;
+    });
+  test.skipIf(!reader || !has("1002556.webp", "1002556.trees"))("don't stand on a green crop, which the survey measured flat", () => {
+    // The strip of crop in the south-east of the square round Conestoga, PA, and the wood north of the quarry.
+    expect(part("1002556", "PA", 0.8, 0.85, 0.8, 0.95).length).toBe(0);
+    expect(part("1002556", "PA", 0.4, 0.6, 0.02, 0.17).length).toBeGreaterThan(300);
+  });
+  test.skipIf(!reader || !has("1002320.webp", "1002320.trees"))("stand on a dry hill one by one, and not among tanks", () => {
+    // Live oaks north-west of Olinda Alpha, CA, and the tanks and engines of its power plant.
+    expect(part("1002320", "CA", 0.02, 0.42, 0.02, 0.12).length).toBeGreaterThan(700);
+    expect(part("1002320", "CA", 0.22, 0.3, 0.77, 0.84).length).toBeLessThan(8);
+  });
+  test.skipIf(!reader || !has("1007816.webp", "1007816.trees"))("are as low in an orchard as the survey measured them", () => {
+    // The groves on the hill south of the road by Simi Valley, CA. The kinds that grow there reach 15 m in the wild.
+    const grove = part("1007816", "CA", 0.46, 0.62, 0.55, 0.72).map((t) => t.height).sort((a, b) => a - b);
+    expect(grove.length).toBeGreaterThan(300);
+    expect(grove[grove.length >> 1]!).toBeGreaterThan(3.5);
+    expect(grove[grove.length >> 1]!).toBeLessThan(7);
+  });
+  for (const [id, state, at, across] of [["flown", "ME", SURVEYED, (flown.size - 1) * flown.step], ["1005488", "NY", place(byId("1005488")).at, ACROSS]] as const)
+    test.skipIf(!reader || !has(`${id}.webp`, `${id}.trees`))(`${id}: the survey and the photograph show the same woods`, () => {
+      const c = coverOf(id);
+      const found = unpackTrees(readFileSync(join(aerial, `${id}.trees`)), across);
+      const trees = crowns(c, kinds(state, at as [number, number]), across, 30_000, 5, found);
+      const known = trees.filter((t) => t.found);
+      // Nearly every tree of the survey is in the photograph's woods, and hardly any of those woods is out of reach of one.
+      expect(known.length / found.length).toBeGreaterThan(0.85);
+      const patch = across / c.side;
+      const near = new Uint8Array(c.side * c.side);
+      for (const t of known) {
+        const [i, j, r] = [(t.x + across / 2) / patch, (t.z + across / 2) / patch, (t.radius + 6) / patch];
+        for (let v = Math.max(0, Math.ceil(j - r)); v <= Math.min(c.side - 1, j + r); v++)
+          for (let u = Math.max(0, Math.ceil(i - r)); u <= Math.min(c.side - 1, i + r); u++) if ((u - i) ** 2 + (v - j) ** 2 < r * r) near[v * c.side + u] = 1;
+      }
+      let [woods, bald] = [0, 0];
+      for (let i = 0; i < near.length; i++) if (c.trees[i]! > 118) (woods++, near[i] || bald++);
+      console.log(id, found.length, known.length, trees.length, "bald", (bald / woods).toFixed(3));
+      // Between Maine's photograph and its survey, two stands were felled. A photograph that is squashed by a quarter
+      // leaves 13% of New York's woods bald.
+      expect(bald / woods).toBeLessThan(id === "flown" ? 0.08 : 0.03);
+      expect(known.length).toBe(trees.length);
+    }, 60_000);
 });
 
 test("every landfill on the map has named trees of its own region", () => {

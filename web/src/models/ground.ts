@@ -14,6 +14,7 @@ import { slowly } from "./slowly";
 import { DISTANT, distant } from "./distant";
 import { type Forest, girth, type Placement, prepareTrees, SPECIES, type Species, type Turf, turfing } from "./trees";
 import { type Kind, kinds, needles } from "./woods";
+import { type Found, unpackTrees } from "../twin";
 
 export interface Land {
   /** Samples along a side, metres across, and heights in metres above the lowest one, from the north-west corner. */
@@ -29,6 +30,8 @@ export interface Cover {
   /** How much of each square is tree canopy, and whether it is open water, from 0 to 255. */
   trees: Uint8Array;
   water: Uint8Array;
+  /** 1 where it is too even for leaves, and no greener than it is red or blue: a pond, a road, a liner. */
+  smooth: Uint8Array;
   /** Mean colour, with the haze taken out and the brightest surfaces made white, 0 to 1. */
   rgb: Float32Array;
   /** What did that to each channel: the values, from 0 to 255, that became black and white. */
@@ -70,6 +73,8 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
   const step = size / side;
   const rgb = new Float32Array(side * side * 3);
   const rough = new Float32Array(side * side);
+  /** The brightest thing within three metres. */
+  const glint = new Float32Array(side * side);
   /** How much greener than red, and than blue, the lit part of each square is, as a share of its brightness. */
   const lit = new Float32Array(side * side * 2);
   // Leaves and the gaps between them change from pixel to pixel; mown grass, crops, water and roofs don't.
@@ -105,6 +110,7 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
           sum += v;
           square += v * v;
           k++;
+          if (v > glint[at]!) glint[at] = v;
         }
       const mean = sum / k;
       rough[at] = Math.sqrt(Math.max(0, square / k - mean * mean));
@@ -145,6 +151,7 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
 
   const trees = new Uint8Array(side * side);
   const water = new Uint8Array(side * side);
+  const smooth = new Uint8Array(side * side);
   const spacing = land.across / (land.side - 1);
   for (let j = 0; j < side; j++) {
     if (j % 8 === 0) yield;
@@ -152,13 +159,20 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
       const at = j * side + i;
       const [r, g, b] = [round(rgb, at, 3), round(rgb, at, 3, 1), round(rgb, at, 3, 2)];
       const bright = (r + g + b) / 3;
-      const broken = even(at) / (bright + 0.04);
+      const evenly = even(at);
+      const broken = evenly / (bright + 0.04);
+      // Of the trees that lasers measured at nine landfills in ten, 99 in 100 are not so, even in deep shade. Nine tenths
+      // of a pond that was dug where trees had stood is.
+      if (evenly < 0.03 && Math.min(r, b) - g > -0.02 * (bright + 0.02)) smooth[at] = 1;
       // From labelled spots at eight sites (ground.test.ts holds the check): in canopy the light varies by 0.28 to 0.6 of
       // its own brightness and what is lit is 0.10 to 0.36 greener than it is red. Pasture varies by 0.03 to 0.15.
       // Asphalt, parked cars, roofs, soil and waste stay under 0.08 on green.
       const [green, blue] = [round(lit, at, 2), round(lit, at, 2, 1)];
       const dark = 1 - smoothstep(0.38, 0.48, bright);
-      let canopy = dark * smoothstep(0.17, 0.25, broken) * smoothstep(0.08, 0.125, green) * smoothstep(-0.75, -0.6, blue);
+      // Leaves never shine like the paint of a car: of nearly 60,000 crowns that a laser measured in New York, Louisiana and
+      // Pennsylvania, 98 in 100 have nothing brighter than 0.61 on them, and half of a car park has something over 0.56.
+      const matt = 1 - smoothstep(0.61, 0.75, glint[at]!);
+      let canopy = dark * matt * smoothstep(0.17, 0.25, broken) * smoothstep(0.08, 0.125, green) * smoothstep(-0.75, -0.6, blue);
       if (autumn) canopy = Math.max(canopy, (1 - smoothstep(0.33, 0.4, bright)) * smoothstep(0.27, 0.36, broken) * smoothstep(-0.12, -0.07, green) * smoothstep(-0.13, -0.08, blue));
       // A tree standing alone on pale ground is a dark spot greener than what is round it, and darker than all of it: a
       // road is dark the same way but runs on. By autumn it is no greener than a gas well or a parked truck, so the woods
@@ -200,14 +214,16 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
       water[at] = Math.round(255 * level * (1 - smoothstep(0.03, 0.055, rough[at]!)) * (1 - smoothstep(0.22 + pale, 0.34 + pale, bright)) * (1 - canopy));
     }
   }
-  // For the same reason a patch of autumn woods has to be more than one crown wide.
-  if (autumn) {
+  // For the same reason a patch of autumn woods has to be more than one crown wide. In summer a crown is enough, but a
+  // parked car is not: it covers two squares at most.
+  {
     const was = trees.slice();
+    const [reach, least] = autumn ? [2, 9] : [1, 3];
     for (let j = 0; j < side; j++)
       for (let i = 0; i < side; i++) {
         let sum = 0;
-        for (let v = Math.max(0, j - 2); v <= Math.min(side - 1, j + 2); v++) for (let u = Math.max(0, i - 2); u <= Math.min(side - 1, i + 2); u++) if (was[v * side + u]! > 127) sum++;
-        if (sum < 9) trees[j * side + i] = 0;
+        for (let v = Math.max(0, j - reach); v <= Math.min(side - 1, j + reach); v++) for (let u = Math.max(0, i - reach); u <= Math.min(side - 1, i + reach); u++) if (was[v * side + u]! > 127) sum++;
+        if (sum < least) trees[j * side + i] = 0;
       }
   }
   // One dark square is a parked car or a shadow. Water comes in patches.
@@ -217,10 +233,77 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
       let sum = 0;
       for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) sum += water[(j + v) * side + i + u]!;
       pools[j * side + i] = smoothstep(110, 190, sum / 25) * 255;
-      // A crown that leans out over a pond is rooted on its bank.
-      if (pools[j * side + i]! > 127) trees[j * side + i] = 0;
     }
-  return { side, trees, water: pools, rgb, black, white };
+  yield;
+  // A field of corn is dark and smooth too, and in Illinois it is level to the decimetre for a hundred metres at a time.
+  // But the survey gives each pond one height from bank to bank, and no field has that. A river falls as it goes, so a
+  // piece that has more than one height is water if near half of it has the same one, and it is dark and less green than
+  // blue. Of 349 pieces at 95 landfills that sorts out all but a few. A pond that is dropped by mistake still shows in the
+  // photograph. A field that is kept by mistake is flooded.
+  const patch = land.across / side;
+  const height = (at: number) =>
+    Math.round(land.z[Math.min(land.side - 1, Math.round(((Math.floor(at / side) + 0.5) * patch) / spacing)) * land.side + Math.min(land.side - 1, Math.round((((at % side) + 0.5) * patch) / spacing))]! * 10);
+  const beside = (at: number) => [at % side ? at - 1 : -1, at % side < side - 1 ? at + 1 : -1, at - side, at + side].filter((o) => o >= 0 && o < side * side);
+  const piece = new Int32Array(side * side);
+  const wet = [false];
+  for (let from = 0; from < pools.length; from++) {
+    if (piece[from] || pools[from]! <= 127) continue;
+    const own = wet.length;
+    const all = [from];
+    piece[from] = own;
+    const heights = new Map<number, number>();
+    let [r, g, b] = [0, 0, 0];
+    for (let k = 0; k < all.length; k++) {
+      const at = all[k]!;
+      heights.set(height(at), (heights.get(height(at)) ?? 0) + 1);
+      r += rgb[at * 3]!;
+      g += rgb[at * 3 + 1]!;
+      b += rgb[at * 3 + 2]!;
+      for (const o of beside(at)) {
+        if (piece[o] || pools[o]! <= 127) continue;
+        piece[o] = own;
+        all.push(o);
+      }
+    }
+    const bright = (r + g + b) / 3 + 0.01 * all.length;
+    const one = Math.max(...heights.values()) / all.length;
+    const [green, blue] = [(g - r) / bright, (b - g) / bright];
+    const deep = one > 0.44 && bright < 0.26 * all.length && blue > (green > 0.1 || green < -0.25 ? 0.5 : 0.15);
+    // Levelled water, unless it is the red of ploughed soil, or green and so small that a field could be as level. By
+    // October the corn is straw, and a pond whose height falls between two decimetres counts as well.
+    const level = green > 0.1 && !autumn ? one >= 0.985 && blue > -0.75 && all.length * patch * patch > 1500 : one >= (autumn ? 0.6 : 0.97) && (green > -0.25 || one === 1);
+    wet.push(deep || level);
+  }
+  for (let j = 0; j < side; j++)
+    for (let i = 0; i < side; i++) {
+      const at = j * side + i;
+      if (!pools[at]) continue;
+      // The soft rim of a piece goes with it.
+      let keep = wet[piece[at]!]!;
+      if (!piece[at]) for (let v = Math.max(0, j - 2); v <= Math.min(side - 1, j + 2); v++) for (let u = Math.max(0, i - 2); u <= Math.min(side - 1, i + 2); u++) keep ||= wet[piece[v * side + u]!]!;
+      if (!keep) pools[at] = 0;
+      // A crown that leans out over a pond is rooted on its bank.
+      else if (pools[at]! > 127) trees[at] = 0;
+    }
+  // That was read on the scale its limits were measured on. It is drawn on one that is nearer the truth. In a desert at
+  // noon nothing is black: haze lifts the dark end past 80 in only one of these photographs in twenty. And where the
+  // darkest thing is a crop and not a shadow, green's dark end lies too high and the soil turns mauve. Nothing on the
+  // ground is less green than it is both red and blue, so that end is lowered until 19 parts in 20 aren't, and the
+  // rest, such as a black pond with a violet sheen, is drawn grey.
+  const dark = black.map((v) => Math.min(90, v)) as typeof black;
+  const most: number[] = [];
+  for (let i = 0; i < size * size * 4; i += 64) {
+    const least = Math.min((pixels[i]! - dark[0]) / (white[0] - dark[0]), (pixels[i + 2]! - dark[2]) / (white[2] - dark[2]));
+    if (least > 0.1 && least < 0.85) most.push((pixels[i + 1]! - least * white[1]) / (1 - least));
+  }
+  most.sort((a, b) => a - b);
+  if (most.length) dark[1] = Math.max(0, Math.min(dark[1], most[Math.floor(most.length / 20)]!));
+  for (let i = 0; i < rgb.length; i++) {
+    const c = i % 3;
+    rgb[i] = (black[c]! + rgb[i]! * (white[c]! - black[c]!) - dark[c]!) / (white[c]! - dark[c]!);
+  }
+  for (let i = 0; i < rgb.length; i += 3) rgb[i + 1] = Math.max(rgb[i + 1]!, Math.min(rgb[i]!, rgb[i + 2]!));
+  return { side, trees, water: pools, smooth, rgb, black: dark, white };
 }
 
 /* ════════════════════════ What grows there ════════════════════════ */
@@ -240,6 +323,29 @@ export interface Crown {
   yaw: number;
   /** What it was drawn in from afar, against its kind's own color. A tree one goes up to keeps it. */
   color?: [number, number, number];
+  /** Set on a tree that a laser survey found there. */
+  found?: true;
+}
+/**
+ * No crown is brighter than this in a photograph. In five Texas stands it holds 99 in 100 of the trees that a laser
+ * measured, and only 5 in 100 where a wood has since made way for apartments.
+ */
+const SHADE = 0.42;
+/**
+ * How far green stands above red and blue, as a share of all three, on a crown that few pulses got into. It keeps 97 in 100
+ * of the live oaks round the Olinda Alpha landfill in California, and nothing on its benches or among its tanks.
+ */
+const LEAFY = 0.1;
+/** What a scene adds to its sources when a survey found its trees. */
+export const credit = ({ found }: Dressed) => {
+  const say = (n: number) => n.toLocaleString("en-US");
+  if (!found) return "";
+  return ` Trees: all ${say(found)} stand where a USGS laser survey found them, at their measured heights.`;
+};
+/** How many trees a photograph was given, and how many of them a laser found. */
+export interface Dressed {
+  trees: number;
+  found: number;
 }
 /**
  * How much of the photograph's differences in brightness a drawn tree keeps: between one 15 m of canopy and the next, and
@@ -253,9 +359,13 @@ const KEPT = { stand: 0.75, crown: 0.3 };
  * to its species' own width, and neighbours touch and overlap the way they do in a closed stand. The widest come first and
  * younger, shorter ones fill the gaps they leave. Where that would be too many to draw, every tree is a little wider and
  * there are fewer of them.
+ *
+ * Where a laser survey has `found` the trees, they are the ones it met, each in its place, at its height and as wide as its
+ * crown, and there are no others. The photograph says what kind each tree is. It is from another year, so it also leaves
+ * out any whose place is too bright for a crown by then, and it tells live oaks and orchards from roofs.
  */
-export const crowns = (c: Cover, local: Kind[], across: number, most: number, seed = 5): Crown[] => finish(planting(c, local, across, most, seed));
-function* planting(c: Cover, local: Kind[], across: number, most: number, seed = 5): Generator<void, Crown[]> {
+export const crowns = (c: Cover, local: Kind[], across: number, most: number, seed = 5, found?: Found[]): Crown[] => finish(planting(c, local, across, most, seed, found));
+function* planting(c: Cover, local: Kind[], across: number, most: number, seed = 5, found?: Found[]): Generator<void, Crown[]> {
   const { side, trees, rgb } = c;
   const roll = rng(seed);
   const patch = across / side;
@@ -293,7 +403,7 @@ function* planting(c: Cover, local: Kind[], across: number, most: number, seed =
         for (let c = 0; c < 3; c++) sum[c]! += rgb[o * 3 + c]!;
         n++;
       }
-    return sum.map((v) => v / Math.max(1, n)) as [number, number, number];
+    return n ? (sum.map((v) => v / n) as [number, number, number]) : [rgb[at * 3]!, rgb[at * 3 + 1]!, rgb[at * 3 + 2]!];
   };
   // Needles are darker than leaves in the same light: rank the canopy's brightness to tell them apart.
   const shades = new Uint32Array(256);
@@ -308,31 +418,88 @@ function* planting(c: Cover, local: Kind[], across: number, most: number, seed =
   const usual = local.reduce((s, k) => s + k.crown * k.share, 0) / local.reduce((s, k) => s + k.share, 0);
   // A stand of crowns `usual` wide that overlap by a quarter holds about one tree to every 2.6 radii squared.
   const expect = (wooded * patch * patch) / (2.6 * usual * usual);
-  const wider = Math.max(1, Math.sqrt(expect / most));
+  let wider = Math.max(1, Math.sqrt(expect / most));
 
   const out: Crown[] = [];
-  const bin = 12 * wider;
-  const cols = Math.ceil(across / bin);
-  const bins: Crown[][] = Array.from({ length: cols * cols }, () => []);
-  const tries = Math.round((wooded * patch * patch) / (0.2 * usual * usual * wider * wider)) + 2000;
+  let bins: Crown[][] = [];
+  let [bin, cols] = [0, 0];
+  const lay = () => {
+    bin = 12 * wider;
+    cols = Math.ceil(across / bin);
+    bins = Array.from({ length: cols * cols }, () => []);
+  };
+  lay();
   const light = ([r, g, b]: [number, number, number]) => Math.log(0.02 + 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
+  /** Which of the local kinds that `fit`, given how dark this canopy is for the photograph. */
+  const which = (at: number, fit: Kind[]): Kind => {
+    const pale = rank[Math.min(255, Math.floor(bright(at) * 512))]!;
+    const weight = (k: Kind) => k.share * (needles(k) ? 1.35 - pale : 0.35 + pale);
+    let draw = roll() * fit.reduce((s, k) => s + weight(k), 0);
+    return fit.find((k) => (draw -= weight(k)) <= 0) ?? fit.at(-1)!;
+  };
+  /** A tree at a place in metres from the corner, over the square of the photograph that shows it. */
+  const stand = (at: number, x: number, z: number, radius: number, height: number, kind: Kind): Crown => {
+    const tint = around(at);
+    const wood = light(tint);
+    const shade = KEPT.stand * wood + KEPT.crown * (light([rgb[at * 3]!, rgb[at * 3 + 1]!, rgb[at * 3 + 2]!]) - wood);
+    const tree = { x: x - across / 2, z: z - across / 2, radius, height, kind, tint, shade, yaw: roll() * 6.283 };
+    out.push(tree);
+    bins[Math.min(cols - 1, Math.floor(z / bin)) * cols + Math.min(cols - 1, Math.floor(x / bin))]!.push(tree);
+    return tree;
+  };
+  /** Needles stand where the canopy is dark and are drawn darker for it already, so each sort has a middle of its own. */
+  const shaded = () => {
+    for (const dark of [true, false]) {
+      const sort = out.filter((t) => needles(t.kind) === dark);
+      const middle = sort.reduce((a, t) => a + t.shade, 0) / Math.max(1, sort.length);
+      for (const t of sort) t.shade = Math.min(1.9, Math.max(0.45, Math.exp(t.shade - middle)));
+    }
+    return out;
+  };
+
+  if (found) {
+    /** The square of the photograph that shows a tree, unless what is there now is too bright or too smooth for one, or is water. */
+    const shown = ({ x, y, shut }: Found): number | undefined => {
+      const [i, j] = [x, y].map((v) => Math.min(side - 1, Math.floor(v / patch))) as [number, number];
+      // A tall tree leans in a picture taken from one side, so two of the five squares round its place are enough.
+      const near = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([u, v]) => Math.min(side - 1, Math.max(0, j + v!)) * side + Math.min(side - 1, Math.max(0, i + u!)));
+      const gray = (at: number) => (rgb[at * 3]! + rgb[at * 3 + 1]! + rgb[at * 3 + 2]!) / 3;
+      const [first, second] = near.sort((a, b) => gray(a) - gray(b)) as [number, number];
+      const own = j * side + i;
+      const green = (at: number) => (2 * rgb[at * 3 + 1]! - rgb[at * 3]! - rgb[at * 3 + 2]!) / (3 * gray(at) + 0.05);
+      if (shut && near.filter((at) => room[at]).length < 4 && (green(first) + green(second)) / 2 < LEAFY) return;
+      return gray(second) > SHADE || c.water[own]! > 127 || c.smooth[own] ? undefined : first;
+    };
+    // Nothing that grows there is taller than a quarter over its kind's usual height: that is a mast or a pylon.
+    const real = found.flatMap((t) => {
+      const at = shown(t);
+      const tall = local.filter((k) => t.height <= k.height * 1.25);
+      // A spruce never spreads like an oak: of those, the kinds that grow a crown so wide, if there are any.
+      const wide = tall.filter((k) => t.radius <= k.crown * 1.5);
+      const fit = wide.length ? wide : tall;
+      return at === undefined || !fit.length ? [] : [{ ...t, at, fit }];
+    });
+    const part = Math.min(1, most / Math.max(1, real.length));
+    wider = 1 / Math.sqrt(part);
+    lay();
+    for (const [n, t] of real.entries()) {
+      if (n % 1024 === 0) yield;
+      if (roll() < part) stand(t.at, t.x, t.y, t.radius * wider, t.height, which(t.at, t.fit)).found = true;
+    }
+    // What it passed over is a crop, brush or a shadow, however much it looks like a wood from above.
+    return shaded();
+  }
+
   const canopy: number[] = [];
   for (let i = 0; i < room.length; i++) if (room[i]) canopy.push(i);
   if (!canopy.length) return out;
+  const tries = Math.round((canopy.length * patch * patch) / (0.2 * usual * usual * wider * wider)) + 2000;
   for (let t = 0; t < tries && out.length < most; t++) {
     if (t % 1024 === 0) yield;
     const at = canopy[Math.floor(roll() * canopy.length)]!;
     const x = ((at % side) + roll()) * patch;
     const z = (Math.floor(at / side) + roll()) * patch;
-    // Which of the local kinds, given how dark this canopy is for the photograph.
-    const pale = rank[Math.min(255, Math.floor(bright(at) * 512))]!;
-    let best: Kind = local[0]!;
-    let draw = roll() * local.reduce((s, k) => s + k.share * (needles(k) ? 1.35 - pale : 0.35 + pale), 0);
-    for (const k of local) {
-      best = k;
-      draw -= k.share * (needles(k) ? 1.35 - pale : 0.35 + pale);
-      if (draw <= 0) break;
-    }
+    const best = which(at, local);
     const least = 0.82 - 0.44 * (t / tries);
     const radius = Math.min(best.crown * wider * (least + (1.14 - least) * roll()), room[at]! * 0.85 + 1.1);
     if (radius < 1.3) continue;
@@ -343,29 +510,10 @@ function* planting(c: Cover, local: Kind[], across: number, most: number, seed =
         for (const o of bins[v * cols + u]!) if ((o.x + across / 2 - x) ** 2 + (o.z + across / 2 - z) ** 2 < (0.74 * (o.radius + radius)) ** 2) { clear = false; break; }
     if (!clear) continue;
     const size = Math.min(1, radius / (best.crown * wider * 0.94));
-    const tree: Crown = {
-      x: x - across / 2,
-      z: z - across / 2,
-      radius,
-      // A crown with less room belongs to a younger tree. Height keeps up with width better than in proportion.
-      height: best.height * (0.82 + 0.3 * roll()) * size ** 0.6,
-      kind: best,
-      tint: around(at),
-      shade: 0,
-      yaw: roll() * 6.283,
-    };
-    const stand = light(tree.tint);
-    tree.shade = KEPT.stand * stand + KEPT.crown * (light([rgb[at * 3]!, rgb[at * 3 + 1]!, rgb[at * 3 + 2]!]) - stand);
-    bins[cz * cols + cx]!.push(tree);
-    out.push(tree);
+    // A crown with less room belongs to a younger tree. Height keeps up with width better than in proportion.
+    stand(at, x, z, radius, best.height * (0.82 + 0.3 * roll()) * size ** 0.6, best);
   }
-  // Needles stand where the canopy is dark and are drawn darker for it already, so each sort has a middle of its own.
-  for (const dark of [true, false]) {
-    const sort = out.filter((t) => needles(t.kind) === dark);
-    const middle = sort.reduce((a, t) => a + t.shade, 0) / Math.max(1, sort.length);
-    for (const t of sort) t.shade = Math.min(1.9, Math.max(0.45, Math.exp(t.shade - middle)));
-  }
-  return out;
+  return shaded();
 }
 
 /** Height at a point, between the samples. */
@@ -566,7 +714,11 @@ float gLand(ivec2 p){ p = clamp(p, ivec2(0), ivec2(int(uSide) - 1)); return mix(
 /** What the photograph shows, drawn finer than it was taken. */
 const CLOSE = `
 uniform float uAcross;
-vec3 gSeen(vec2 m, float level){ return clamp((textureLod(uPhoto, m, level).rgb - uBlack) / (uWhite - uBlack), 0., 1.15); }
+vec3 gSeen(vec2 m, float level){
+  vec3 c = clamp((textureLod(uPhoto, m, level).rgb - uBlack) / (uWhite - uBlack), 0., 1.15);
+  /* Nothing on the ground is less green than it is both red and blue. */
+  return vec3(c.r, max(c.g, min(c.r, c.b)), c.b);
+}
 /* The nearest of some scattered mounds: how high it stands here, and a number of its own. */
 vec2 gMound(vec2 p){
   vec2 i = floor(p), f = fract(p);
@@ -686,8 +838,11 @@ export interface Ground {
   morph(t: number): void;
   /** Levels a round pad for each of these, cutting into the slope above it and filling below. The earlier pads go. */
   grade(pads: Pad[]): void;
-  /** Puts a photograph on the ground and plants what it shows. False if it can't be had, or newer ground came first. */
-  dress(url: string, state: string, at: [lon: number, lat: number], autumn?: boolean): Promise<boolean>;
+  /**
+   * Puts a photograph on the ground and plants what it shows, or the trees a laser found there if `trees` names their file.
+   * Tells which it did, or false if the photograph can't be had or newer ground came first.
+   */
+  dress(url: string, state: string, at: [lon: number, lat: number], how?: { autumn?: boolean; trees?: string }): Promise<false | Dressed>;
   /** Fells the trees where `stands` says no, given each trunk's place and crown radius in metres. */
   thin(stands: (x: number, z: number, radius: number) => boolean): void;
   /** Draws the trees within `reach` metres of a place in full, instead of as they look from far off. */
@@ -772,6 +927,7 @@ ${over.glsl}`,
   c = mix(c, vec3(.27,.23,.165), smoothstep(.03, .2, steep)) * (.78 + n * .42);
   /* What the camera saw, with its haze taken out and its brightest surfaces set to those of pale concrete. */
   vec3 seen = clamp((texture2D(uPhoto, vMap).rgb - uBlack) / (uWhite - uBlack), 0., 1.15);
+  seen.g = max(seen.g, min(seen.r, seen.b));
   /* From close by, a pixel of the photograph is many pixels wide. */
   float near = (1. - smoothstep(.2, .62, px)) * uShown;
   float grass = 0.;
@@ -1174,8 +1330,14 @@ ${NOISE}`,
         u[k].value.needsUpdate = true;
       }
     },
-    async dress(url, state, at, autumn = false) {
+    async dress(url, state, at, { autumn = false, trees: file } = {}) {
       const mine = turn;
+      const { across } = ground.land;
+      const flown = file
+        ? fetch(file)
+            .then(async (r) => (r.ok ? unpackTrees(new Uint8Array(await r.arrayBuffer()), across) : undefined))
+            .catch(() => undefined)
+        : undefined;
       const got = await fetch(url).catch(() => undefined);
       if (!got?.ok) return false;
       const image = await createImageBitmap(await got.blob()).catch(() => undefined);
@@ -1186,7 +1348,8 @@ ${NOISE}`,
       flat.drawImage(image, 0, 0);
       const { data } = flat.getImageData(0, 0, image.width, image.height);
       const seen = await slowly(covering(data, image.width, natural, autumn));
-      const trees = mine === turn && (await slowly(planting(seen, kinds(state, at), ground.land.across, o.most)));
+      const found = await flown;
+      const trees = mine === turn && (await slowly(planting(seen, kinds(state, at), across, o.most, 5, found)));
       if (!trees || mine !== turn) return false;
       if (o.renderer) {
         const all = [...new Set(trees.map((t) => t.kind.species))];
@@ -1229,7 +1392,7 @@ ${NOISE}`,
       ground.trees = trees;
       plant(trees, autumn);
       image.close();
-      return true;
+      return { trees: trees.length, found: trees.filter((t) => t.found).length };
     },
     thin(fn) {
       stands = fn;

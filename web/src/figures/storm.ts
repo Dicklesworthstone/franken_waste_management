@@ -9,7 +9,7 @@ import { choose, chosen, follow, GROUND, picker, place } from "../client/sites";
 import { farCompactor } from "../models/compactor";
 import { rows, settle } from "../models/crawl";
 import { fuse } from "../models/fuse";
-import { courses, dropsPerCubicMetre, heightAt, makeGround, NOISE, slope, strips, veil } from "../models/ground";
+import { courses, credit, dropsPerCubicMetre, heightAt, makeGround, NOISE, slope, strips, veil } from "../models/ground";
 import { makeForest, prepareTrees } from "../models/trees";
 import { Noise3 } from "../models/kit";
 import { makeLeachateTank, makeLoadingRack, RACK, TANK } from "../models/leachate";
@@ -585,7 +585,9 @@ void main() {
           if (mine !== turn) return;
           lay(fineZ, FINE);
           if (out) redraw();
-          if (!(await ground.dress(`${base}${p.id}.webp`, p.state, p.at))) return;
+          const wood = await ground.dress(`${base}${p.id}.webp`, p.state, p.at, { trees: p.trees && `${base}${p.id}.trees` });
+          if (!wood) return;
+          $(root, "[data-site]").textContent += credit(wood);
           // A scene at rest draws no frames for it to fade in over.
           if (!st.running) ground.step(1);
           redraw();
@@ -1276,6 +1278,8 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
         if (!v.tank.group.visible) continue;
         const level = clamp(fillShown, 0, 1) * (TANK.height - 0.3);
         v.tank.set({ level });
+        // Under two centimetres there is nothing to see, and an empty tank looks empty.
+        v.liquid.visible = v.line.visible = level > 0.02;
         v.liquid.scale.y = Math.max(0.001, level);
         v.line.position.y = TANK.base + level;
       }

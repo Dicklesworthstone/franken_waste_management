@@ -89,7 +89,7 @@ const placesUrl = `/assets/twin-${hash(each.map(([, s]) => s).join(""))}/`;
 for (const [id, data] of each) emit(`${placesUrl}${id}.json`, data);
 
 /* ---------- What the ground looks like from the air ---------- */
-const views = existsSync(aerial) ? readdirSync(aerial).filter((f) => /\.(webp|ground|json)$/.test(f)) : [];
+const views = existsSync(aerial) ? readdirSync(aerial).filter((f) => /\.(webp|ground|trees|json)$/.test(f)) : [];
 const aerialUrl = `/assets/aerial-${hash(views.map((f) => f + hash(readFileSync(join(aerial, f)))).join())}/`;
 for (const f of views) emit(aerialUrl + f, readFileSync(join(aerial, f)));
 

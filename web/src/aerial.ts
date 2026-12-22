@@ -5,13 +5,18 @@
  *
  *   bun src/aerial.ts [how many at once] [facility numbers, for those only]
  *
- * It takes about 40 minutes the first time and fetches only what is missing. The files stay out of git, in aerial/.
+ * It takes an hour or two the first time and fetches only what is missing, and any landfill that is named. The files stay
+ * out of git, in aerial/.
+ *
+ * With --trees it does the same for the trees: where a USGS laser survey has flown over the whole square, each one it met,
+ * with its height and the width of its crown. That reads some 100 MB and takes a minute or two for each landfill.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { aerial as dir, fleet } from "./data";
-import { ACROSS, FINE, pack, predict, SURVEY } from "./twin";
+import { type Corners, lonLat, mercator, read, surveys as flights, treetops } from "./laser";
+import { ACROSS, FINE, pack, packTrees, predict, SURVEY } from "./twin";
 
 const PIXELS = 1024;
 /**
@@ -33,11 +38,22 @@ export function degrees(lat: number, metres: number): [lon: number, lat: number]
   const north = (6378137 * (1 - e2)) / den ** 1.5;
   return [(metres / east) * (180 / Math.PI), (metres / north) * (180 / Math.PI)];
 }
-async function get(url: string, params: Record<string, string>, tries = 4): Promise<Uint8Array> {
-  const query = new URLSearchParams({ bboxSR: "4326", imageSR: "4326", f: "image", ...params });
+/**
+ * What a map service has of a box. Left to itself, it adds ground to the north and south of a box that isn't as wide in
+ * degrees as it is tall, so it is told not to, and then asked what it gave.
+ */
+async function get(url: string, params: { bbox: string; size: string } & Record<string, string>, tries = 4): Promise<Uint8Array> {
+  const query = (f: string) => `${url}?${new URLSearchParams({ bboxSR: "4326", imageSR: "4326", adjustAspectRatio: "false", f, ...params })}`;
+  const asked = params.bbox.split(",").map(Number);
   for (let n = 1; ; n++) {
     try {
-      const r = await fetch(url + "?" + query, { signal: AbortSignal.timeout(90_000) });
+      const told = await fetch(query("json"), { signal: AbortSignal.timeout(90_000) });
+      if (!told.ok) throw Error(`${told.status}`);
+      const { extent: e, error } = (await told.json()) as { extent: Record<"xmin" | "ymin" | "xmax" | "ymax", number>; error?: { message: string } };
+      if (error) throw Error(error.message);
+      const given = [e.xmin, e.ymin, e.xmax, e.ymax];
+      if (given.some((v, i) => Math.abs(v - asked[i]!) > (asked[2]! - asked[0]!) / 1000)) throw Error(`asked for ${asked} and was given ${given}`);
+      const r = await fetch(query("image"), { signal: AbortSignal.timeout(90_000) });
       const type = r.headers.get("content-type") ?? "";
       if (!r.ok || /json|html/.test(type)) throw Error(r.status + " " + type);
       return new Uint8Array(await r.arrayBuffer());
@@ -53,7 +69,7 @@ const box = ([lon, lat]: [number, number], half: number) => {
 };
 const photo = (at: [number, number], to: string) => picture({ bbox: box(at, ACROSS / 2), size: PIXELS + "," + PIXELS }, to);
 const window = (_: [number, number], to: string) => picture({ bbox: FLOWN.box.join(","), bboxSR: FLOWN.epsg, imageSR: FLOWN.epsg, size: "1600,1600" }, to);
-async function picture(where: Record<string, string>, to: string) {
+async function picture(where: { bbox: string; size: string } & Record<string, string>, to: string) {
   const jpg = await get(NAIP, { ...where, format: "jpg", compressionQuality: "92" });
   // Where no survey flew, the service answers with an empty picture.
   if (jpg.length < 14_000) return false;
@@ -114,16 +130,41 @@ async function surveys() {
     writeFileSync(join(dir, name + ".ground"), pack(predict([...z].map((v) => Math.round(v * 10)), SURVEY)));
 }
 
+/** The trees on a landfill's square. Of the surveys that cover all of it, the newest that is dense enough. */
+let published: ReturnType<typeof flights> | undefined;
+async function wood(at: [number, number], to: string) {
+  const [x, y] = degrees(at[1], ACROSS / 2);
+  const corner = (i: number, j: number) => [at[0] + i * x, at[1] + j * y] as const;
+  const over = (await (published ??= flights())).filter((s) => ([[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]] as const).every(([i, j]) => s.covers(corner(i, j))));
+  const corners: Corners = [mercator(...corner(-1, 1)), mercator(...corner(1, 1)), mercator(...corner(-1, -1))];
+  for (const { name } of over) {
+    const sheet = await read(name, corners, ACROSS);
+    if (!sheet) continue;
+    writeFileSync(to, packTrees(treetops(sheet, ACROSS), ACROSS));
+    return true;
+  }
+  return false;
+}
+/** The same for the landfill that was flown twice, from the later flight. */
+async function twice(_: [number, number], to: string) {
+  const [west, south, east, north] = FLOWN.box;
+  const sheet = await read("ME_MidCentral_1_B23", [mercator(...lonLat(west, north, 19)), mercator(...lonLat(east, north, 19)), mercator(...lonLat(west, south, 19))], east - west);
+  if (!sheet) return false;
+  writeFileSync(to, packTrees(treetops(sheet, east - west), east - west));
+  return true;
+}
+
 if (import.meta.main) {
   mkdirSync(dir, { recursive: true });
-  const only = process.argv.slice(3);
+  const trees = process.argv.includes("--trees");
+  const [lanes = "6", ...only] = process.argv.slice(2).filter((a) => a !== "--trees");
   const flown = { id: FLOWN.name, name: "The landfill flown twice", state: "ME", at: [0, 0] as [number, number] };
-  const jobs = [
-    ["webp", window, flown] as const,
-    ...fleet.sites.filter((s) => s.grid !== undefined).flatMap((s) => [["webp", photo, s] as const, ["ground", shape, s] as const]),
-  ]
+  const grounds = fleet.sites.filter((s) => s.grid !== undefined);
+  const jobs = (trees
+    ? [["trees", twice, flown] as const, ...grounds.map((s) => ["trees", wood, s] as const)]
+    : [["webp", window, flown] as const, ...grounds.flatMap((s) => [["webp", photo, s] as const, ["ground", shape, s] as const])])
     .filter(([, , s]) => !only.length || only.includes(s.id))
-    .filter(([kind, , s]) => !existsSync(join(dir, s.id + "." + kind)));
+    .filter(([kind, , s]) => only.length || !existsSync(join(dir, s.id + "." + kind)));
   console.log(jobs.length, "files to fetch");
   if ((!only.length || only.includes(FLOWN.name)) && !Object.keys(TILES).every((n) => existsSync(join(dir, n + ".ground")))) await surveys();
   let [done, bytes] = [0, 0];
@@ -145,7 +186,7 @@ if (import.meta.main) {
       if (++done % 50 === 0) console.log(done, "done,", (bytes / 1e6).toFixed(1), "MB,", missing.length, "missing");
     }
   };
-  await Promise.all(Array.from({ length: Number(process.argv[2] ?? 6) }, lane));
+  await Promise.all(Array.from({ length: Number(lanes) }, lane));
   console.log(done, "done,", (bytes / 1e6).toFixed(1), "MB");
   if (missing.length) console.log("Missing:\n" + missing.join("\n"));
 }

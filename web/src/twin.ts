@@ -46,6 +46,8 @@ export interface Fleet {
 export interface Place extends Omit<Site, "grid" | "low" | "gauge"> {
   /** Set where src/aerial.ts has fetched a photograph and a finer surface of the same square. */
   aerial?: true;
+  /** Set where a laser survey has found the trees there, too. */
+  trees?: true;
   ground?: {
     /** Decimetres above sea level of the lowest sample, then 65 by 65 heights above it, packed. */
     low: number;
@@ -120,6 +122,33 @@ export function unpack(raw: Uint8Array): number[] {
   return out;
 }
 
+/** A tree a laser found, in metres from the north-west corner of its square: how high it is, and how wide a circle its crown would fill. */
+export interface Found {
+  x: number;
+  y: number;
+  height: number;
+  radius: number;
+  /** Set where few pulses got past its top: an orchard's crowns do that, and so does a roof. The photograph tells which. */
+  shut?: true;
+}
+/** Half metres, quarter metres and decimetres are as fine as a survey can tell. Trees go row by row, each as the step from the last, and a shut one's width is negative. */
+export function packTrees(trees: Found[], across: number): Uint8Array {
+  const side = across * 2;
+  const rows = trees.map((t) => [Math.floor(t.y * 2) * side + Math.floor(t.x * 2), Math.round(t.height * 4), Math.round(t.radius * 10) * (t.shut ? -1 : 1)] as const).sort((a, b) => a[0] - b[0]);
+  return pack(rows.flatMap(([at, high, wide], i) => [at - (rows[i - 1]?.[0] ?? 0), high - (rows[i - 1]?.[1] ?? 0), wide]));
+}
+export function unpackTrees(raw: Uint8Array, across: number): Found[] {
+  const side = across * 2;
+  const v = unpack(raw);
+  const out: Found[] = [];
+  let [at, high] = [0, 0];
+  for (let i = 0; i + 2 < v.length; i += 3) {
+    at += v[i]!;
+    high += v[i + 1]!;
+    out.push({ x: ((at % side) + 0.5) / 2, y: (Math.floor(at / side) + 0.5) / 2, height: high / 4, radius: Math.abs(v[i + 2]!) / 10, ...(v[i + 2]! < 0 && { shut: true as const }) });
+  }
+  return out;
+}
 /** Each height less what its left, upper and upper-left neighbours suggest. Smooth ground becomes small numbers. */
 export const predict = (z: number[], width: number) =>
   z.map((v, i) => {

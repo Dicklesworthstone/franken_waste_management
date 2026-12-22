@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
-import { heightAt, makeGround, type Land } from "../models/ground";
+import { credit, heightAt, makeGround, type Land } from "../models/ground";
 import { CLEAR } from "../models/light";
 import { restore, SURVEY, SURVEYED, unpack, type Flown } from "../twin";
 import { $, $$, clamp, fit, fmt, mix, player, reduced, smooth, took } from "./lib";
@@ -248,7 +248,9 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
           lay(before, after, SURVEY);
           shape();
           st.poke();
-          if (!(await ground.dress(`${base}flown.webp`, d.state, SURVEYED, true))) return;
+          const wood = await ground.dress(`${base}flown.webp`, d.state, SURVEYED, { autumn: true, trees: `${base}flown.trees` });
+          if (!wood) return;
+          $(root, "[data-site]").textContent += credit(wood);
           // A scene at rest draws no frames for it to fade in over.
           if (!st.running) ground.step(1);
           renderer.shadowMap.needsUpdate = true;
