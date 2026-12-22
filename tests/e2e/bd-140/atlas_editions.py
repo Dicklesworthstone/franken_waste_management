@@ -38,7 +38,7 @@ def route(page, entry, views, label, *, historical=False):
         # A static snapshot placeholder is visible while the embedded 3D modules load.
         if name in READY:
             page.wait_for_selector(READY[name], timeout=55000)
-        if name in {"facilities", "storm", "georgia", "dispatch"}:
+        if name in atlas.STUDIES:
             page.locator('body[data-ready="true"]').wait_for(state="attached", timeout=55000)
         require(marker() == expected_marker, name+" has a different edition marker")
         token = "#stamp" if name in {"weather", "national", "massachusetts"} else "#edition"
@@ -47,7 +47,7 @@ def route(page, entry, views, label, *, historical=False):
         require(actual == label, name+" shows "+actual+" instead of "+label)
         if name in {"national", "massachusetts", "weather", "plumes", "methane"}:
             require(views[name]["pin"][:8] in page.text_content(token), name+" stamp lost its input")
-        if name in {"facilities", "storm", "georgia", "dispatch"}:
+        if name in atlas.STUDIES:
             require(page.is_visible("#archived") == (label != "CURRENT")
                     and views[name]["pin"][:12] in page.text_content("#pin"), name+" warning or digest")
             if label == "CANDIDATE":

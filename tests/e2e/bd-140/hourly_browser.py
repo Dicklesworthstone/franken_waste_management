@@ -1,0 +1,185 @@
+"""Replay all paired annual results and inspect the measured and uniform hours in offline Chrome."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import sys
+from urllib.parse import quote, unquote
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dispatch_offline as offline
+from dispatch_offline import atlas
+from dispatch import assets, canonical, payload, require, src
+import hourly
+import hourly_model
+
+
+def selected(page):
+    return page.evaluate("HourlyStudy.selected()")
+
+
+def whole_years(page, data, report, counts):
+    expected = {(k, y, n, kind) for y, entries in data["support"].items() for k, status in entries.items()
+                if status == "complete" for n in (1, 2) for kind in ("outlet", "none")}
+    for start in range(0, len(report["rows"]), 10):
+        rows = report["rows"][start:start+10]
+        cases = [(r["anchor"], r["year"], r["settings"]["fleet"], r["settings"]["outage"]) for r in rows]
+        for case in cases:
+            require(case in expected, "extra or duplicate hourly comparison")
+            expected.remove(case)
+        batch = page.evaluate("cases=>JSON.stringify(cases.map(c=>HourlyStudy.run(...c)))", cases)
+        offline.same(rows, json.loads(batch), counts, "annual."+str(start))
+        counts["annual_cases"] += 2*len(rows)
+    require(not expected, "missing supported hourly comparisons")
+
+
+def clocks(page, data, counts):
+    current = selected(page)
+    args = [current[k] for k in ("key", "year", "trucks", "outage")]
+    py = hourly_model.compare(data, *args, trace=True)
+    for mode in ("measured", "uniform"):
+        py[mode].pop("book")
+        counts["hour_rows"] += sum(map(len, py[mode]["hours"]))
+        counts["trips"] += py[mode]["trips"]
+    browser = page.evaluate("a=>JSON.stringify(HourlyStudy.run(...a,true))", args)
+    offline.same(py, json.loads(browser), counts, "hourly."+".".join(map(str, args)))
+    wanted = py["measured"]["deficit_l"]/1000
+    require(f"{wanted:,.3f} m³" == page.locator("#values b").nth(1).text_content(), "wrong annual shortfall")
+    require(page.locator("#dailyRows tbody tr").count() == 24, "missing hourly entry")
+    return py
+
+
+def fit(page, width):
+    page.set_viewport_size(dict(width=width, height=980))
+    page.wait_for_function("""()=>document.querySelector('#timeline svg')?.viewBox.baseVal.width
+        ===document.querySelector('#timeline').clientWidth""")
+    require(page.evaluate("document.documentElement.scrollWidth <= innerWidth") and page.is_hidden("#error"),
+            f"broken layout at {width}px")
+
+
+def exercise(page, url, data, view, report):
+    counts = Counter()
+    page.set_default_timeout(65000)
+    page.goto(url)
+    page.locator("body[data-ready=true]").wait_for(state="attached")
+    proof = json.loads(page.text_content("#proof"))
+    require(proof["study"] == view["pin"] and proof["model"] == view["model"]
+            and proof["shared_haulage"] == view["dispatch_pin"] and proof["receipt"] == view["receipt"]
+            and proof["known_from"] == view["known_from"], "changed browser observations")
+    original = selected(page)
+    require(original == dict(key="hh:1000372", year="2024", trucks=2, outage="outlet", at=0, day=99, hour=1,
+                             available=True), "changed opening example")
+    first = clocks(page, data, counts)
+    require(first["uniform"]["feasible"] and not first["measured"]["feasible"]
+            and first["change"]["deficit_l"] == 20420 and "33.782" in page.inner_text("#readout"),
+            "Denton timing or storage changed")
+    page.click("#gap")
+    require((selected(page)["day"], selected(page)["hour"]) == (102, 0)
+            and page.input_value("#day") == "2024-04-12" and "0.000 mm" in page.inner_text("#dayNote"),
+            "missing delayed shortfall")
+    page.focus("#timeline")
+    page.keyboard.press("End")
+    require(selected(page)["hour"] == 23, "hour 23 missing")
+    page.keyboard.press("ArrowLeft")
+    require(selected(page)["hour"] == 22, "hour navigation failed")
+    saved = page.url
+    page.reload()
+    require(selected(page)["hour"] == 22 and selected(page)["day"] == 102, "lost selected hour")
+    page.click("#prevDay")
+    page.click("#nextDay")
+    require(page.url == saved, "day buttons changed the saved hour")
+    page.click("#pulse")
+    require(selected(page) == original, "missing peak hour")
+    page.click("#week button:last-child")
+    require(selected(page)["day"] == 102, "wrong week button")
+    page.click("#change")
+    require(selected(page)["day"] != 102, "wrong first pickup change")
+    page.locator("#stations button").nth(2).click()
+    require(selected(page)["at"] == 2 and page.inner_text("#pointYear").startswith("C"), "wrong cell")
+    page.click("#allDays summary")
+    page.click("#evidence summary")
+    page.click("#allGroups")
+    page.locator("#cases tbody tr").first.wait_for(timeout=150000)
+    require(page.locator("#cases tbody tr").count() == 38 and "6 of 38" in page.inner_text("#status")
+            and "3 distinct sets" in page.inner_text("#status"), "wrong population count or independence claim")
+    for width in (320, 390, 920, 1440):
+        fit(page, width)
+        counts["viewports"] += 1
+    page.select_option("#year", "2025")
+    require(page.locator("#cases table").count() == 0, "stale year results")
+    page.select_option("#trucks", "1")
+    page.select_option("#outage", "none")
+    clocks(page, data, counts)
+    page.click("#dispatchLink")
+    page.locator('body[data-ready="true"]').wait_for(state="attached")
+    shift = page.evaluate("DispatchStudy.selected()")
+    require(shift["id"] == original["key"] and shift["year"] == "2025" and shift["settings"]["fleet"] == 1
+            and shift["settings"]["outage"] == "none", "lost dispatch controls")
+    page.click("#hourlyLink")
+    require(selected(page)["key"] == original["key"] and selected(page)["outage"] == "none"
+            and selected(page)["year"] == "2025" and selected(page)["trucks"] == 1, "lost hourly link")
+    page.click("#finder summary")
+    page.fill("#query", "hh:1000046")
+    page.click("#matches button")
+    require(not selected(page)["available"] and page.is_hidden("#work") and page.is_visible("#unsupported")
+            and "FWASTE-REF-253" in page.inner_text("#unsupported") and "inspect" in page.text_content("#reproduce"),
+            "silently substituted Moreno Valley weather")
+    page.reload()
+    require(not selected(page)["available"] and page.is_hidden("#work"), "missing-case bookmark changed")
+    for index, value in ((0,"0"*64), (1,"0"*64), (7,366), (8,24), (4,True), (2,"hh:9999999")):
+        fields = json.loads(unquote(saved.split("#",1)[1]))
+        fields[index] = value
+        page.goto(url+"#"+quote(json.dumps(fields, separators=(",",":"))))
+        page.locator("#error").wait_for(state="visible")
+        require(page.is_hidden("#studyBody") and "FWASTE-REF-531" in page.inner_text("#error"), "bad link accepted")
+        counts["bad_links"] += 1
+        if index == 0:
+            page.goto(saved)
+            page.locator('body[data-ready="true"]').wait_for(state="attached")
+            require(page.is_hidden("#error") and selected(page)["hour"] == 22, "valid clock did not recover")
+        page.goto("about:blank")
+    page.goto(url)
+    require(selected(page) == original, "clean reload did not recover the example")
+    whole_years(page, data, report, counts)
+    return counts
+
+
+def main():
+    from playwright.sync_api import Error, sync_playwright
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path("data/atlas"))
+    parser.add_argument("--expect", required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--report-pin", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    edition = atlas.verify(args.root, args.expect)
+    folder = args.root.absolute()/"current"
+    view = edition["views"]["hourly"]
+    data = hourly.load(folder/"hourly.json", view["pin"], view["known_from"])
+    report = src.debris.decode_json(payload.verified(args.report, args.report_pin, assets.LIMIT), "annual comparison")
+    require(report["model"] == view["model"] == hourly_model.pin() and report["pin"] == view["pin"]
+            and all(report[k] is v for k, v in hourly.CLAIMS.items()), "unrelated hourly report")
+    errors = []
+    try:
+        with sync_playwright() as pw:
+            with pw.chromium.launch(channel="chrome", headless=True,
+                                    args=["--disable-background-networking", "--mute-audio"]) as browser:
+                ctx = browser.new_context(offline=True, viewport=dict(width=1440, height=980))
+                ctx.on("request", lambda r: errors.append(r) if not r.url.startswith("file:") else None)
+                page = ctx.new_page()
+                page.on("pageerror", lambda e: errors.append(e))
+                detail = exercise(page, (folder/"hourly.html").as_uri(), data, view, report)
+                page.wait_for_function("document.documentElement.dataset.selectionState==='matched'")
+                require(not errors and page.is_hidden("#error"), "network request or hourly page error")
+    except Error as exc:
+        raise ValueError("offline hourly check failed "+str(exc)[:300]) from exc
+    require(edition == atlas.verify(args.root, args.expect), "edition changed during hourly replay")
+    result = dict(release=args.expect, study=view["pin"], model=view["model"], checks=detail,
+                  decision_grade=False, export_authorized=False)
+    assets.private(args.out, canonical(result))
+    return result
+
+
+if __name__ == "__main__":
+    sys.exit(payload.run(lambda: src.debris.checked(main)))

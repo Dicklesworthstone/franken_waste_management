@@ -14,6 +14,8 @@ import dispatch_continuity
 import dispatch_fleet
 import dispatch_timing
 import facilities
+import hourly
+import hourly_model
 import landfill
 import storm
 import storm_case
@@ -23,7 +25,7 @@ from us_assets import canonical, require, src
 
 def template(name):
     """Hash exactly the assembled page shell, including browser code and the style sheet."""
-    require(name in {"facilities", "georgia", "storm", "dispatch"}, "unknown atlas study")
+    require(name in {"facilities", "georgia", "storm", "dispatch", "hourly"}, "unknown atlas study")
     page = Path(__file__).with_name(name + ".html").read_bytes()
     scripts = ["study.js", name + ".js"] if name != "storm" else [
         "study.js", "storm_model.js", "storm_scene.js", "storm_pairs.js", "storm_drainage.js",
@@ -33,6 +35,8 @@ def template(name):
     if name == "dispatch":
         scripts[1:1] = ["storm_model.js", "dispatch_model.js", "dispatch_board.js", "dispatch_regions.js",
                         "dispatch_timing.js", "dispatch_continuity.js", "dispatch_newyear.js"]
+    if name == "hourly":
+        scripts[1:1] = ["storm_model.js", "dispatch_model.js", "hourly_model.js", "hourly_chart.js"]
     for tag, files in [(b"__CSS__", ["study.css"]), (b"__JS__", scripts)]:
         require(page.count(tag) == 1, "invalid study template")
         page = page.replace(tag, b"\n".join(Path(__file__).with_name(k).read_bytes() for k in files))
@@ -64,13 +68,24 @@ def georgia_view(data, pin):
                 **{k: data[k] for k in keys})
 
 
-def dispatch_page(data, pin):
+def dispatch_page(data, pin, rain=None):
     view = dict(pin=pin, template=fingerprint("dispatch"), model=dispatch_fleet.model_pin(),
                 known_from=data["known_from"], storm_pin=data["storm_pin"], relief_pin=data["relief_pin"],
                 **data["summary"], **dispatch.CLAIMS)
     display = dict(data, pin=pin, model=view["model"], rules=dispatch_fleet.rules(), timing=dispatch_timing.method(),
                    continuity=dispatch_continuity.method())
+    if rain:
+        display["hourly"] = {k: rain[k] for k in ("pin", "model")}
     return view, render("dispatch", display)
+
+
+def hourly_page(data, pin):
+    view = dict(pin=pin, template=fingerprint("hourly"), model=hourly_model.pin(),
+                dispatch_pin=data["dispatch_pin"], known_from=data["known_from"], receipt=data["receipt"],
+                coverage={y: data["summary"][y]["groups"] for y in dispatch.YEARS}, **hourly.CLAIMS)
+    display = dict(data, pin=pin, model=view["model"], rules=dispatch_fleet.rules(),
+                   dispatch_model=dispatch_fleet.model_pin())
+    return view, render("hourly", display)
 
 
 def compressed(grids):
@@ -170,12 +185,21 @@ def check_inputs(views):
                 and d["groups"] + d["missing_terrain"] + d["missing_rain"] + d["no_pair"] == d["anchors"]
                 and 0 < d["distinct_sets"] <= d["groups"] <= d["members"] <= d["anchors"]
                 and all(d[k] is v for k, v in dispatch.CLAIMS.items()), "mismatched dispatch sources or claims")
+    if "hourly" in views:
+        h = views["hourly"]
+        require("dispatch" in views and h["dispatch_pin"] == views["dispatch"]["pin"]
+                and h["known_from"] >= views["dispatch"]["known_from"]
+                and set(h["coverage"]) == set(dispatch.YEARS)
+                and all(type(n) is int and 0 <= n <= views["dispatch"]["groups"] for n in h["coverage"].values())
+                and all(h[k] is v for k, v in hourly.CLAIMS.items()), "mismatched hourly sources or claims")
 
 
 def check_software(views):
-    for name in {"facilities", "georgia", "storm", "dispatch"} & views.keys():
+    for name in {"facilities", "georgia", "storm", "dispatch", "hourly"} & views.keys():
         require(compare_digest(views[name]["template"], fingerprint(name)), name + " software changed")
     if "storm" in views:
         require(compare_digest(views["storm"]["model"], model_pin()), "storm assumptions changed")
     if "dispatch" in views:
         require(compare_digest(views["dispatch"]["model"], dispatch_fleet.model_pin()), "dispatch model changed")
+    if "hourly" in views:
+        require(compare_digest(views["hourly"]["model"], hourly_model.pin()), "hourly model changed")

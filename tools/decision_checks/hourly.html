@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Hourly rain · Waste asset atlas</title>
+<style>
+__CSS__
+main,.nav,.banner,footer{max-width:1500px}
+main{display:grid;gap:17px}
+main>*,.traces>*,#controls>*,#readout>*,.daynav>*,.track>*{min-width:0}
+.banner{display:flex;align-items:end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.banner h1{margin:4px 0 8px}.banner .eyebrow{color:var(--accent)}
+.banner p{max-width:79ch}
+#controls{display:grid;gap:12px;grid-template-columns:minmax(220px,2fr) minmax(90px,.48fr) minmax(108px,.6fr) minmax(194px,1fr);align-items:end}
+#controls select,#day{font-weight:600}
+#finder{margin-top:14px}
+#scope{margin-top:8px}
+#work{display:grid;gap:17px}
+#scene{background:#092f35;color:#fffdf4;border-radius:16px;overflow:hidden}
+#scene small,#scene .eyebrow,#scene .note,#scene figcaption{color:#b8d8d3}
+.traces{display:grid;grid-template-columns:minmax(270px,30%) minmax(0,1fr)}
+#outcome{background:#103f40;padding:clamp(16px,2.1vw,28px);display:flex;flex-direction:column;gap:17px}
+#outcome h2{margin:6px 0}
+#values>div{display:flex;align-items:baseline;justify-content:space-between;padding:10px 0;
+  border-bottom:1px solid #39625d;gap:10px;flex-wrap:wrap}
+#values b{font-size:clamp(18px,1.6vw,25px);font-weight:590}
+#values>div:last-child b{color:#ffcc8c}
+#signal{padding:12px 14px;font-weight:570;border-radius:9px;background:#225755}
+#signal[data-change=true]{background:#ffe0af;color:#663115}
+#stations{margin-top:auto;display:grid;gap:6px}
+#stations button{background:none;color:#eaf8f3;border-color:#50746c;display:grid;grid-template-columns:24px minmax(0,1fr);
+  gap:1px 7px;text-align:left;align-items:center;padding:9px 10px}
+#stations button:hover{background:#285452}
+#stations button[aria-pressed=true]{background:#dbefdd;color:#113d37;border-color:#b7ebce}
+#stations strong{grid-row:span 2;font-size:18px}
+#stations button span{font-size:12px;font-weight:470;overflow-wrap:anywhere}
+#week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+#week button{display:flex;flex-direction:column;align-items:center;padding:6px 0;
+  font-size:11px;gap:4px;justify-content:flex-end;background:#215251;
+  color:#cae8e0;border-color:#638b82;min-width:0}
+#week button[aria-pressed=true],#week button:hover{background:#39736d;color:white;outline:1px solid #9edcd1}
+#week i{display:block;background:#8ceed9;width:60%;border-radius:2px}
+#week b{height:4px;background:#8da69d;width:60%;border-radius:2px}
+#week [data-loss=true] b{background:#ff9069}
+#week button:focus-visible{outline:2px solid #ffd080}
+#weekHead{display:block;margin-bottom:6px}
+#chartArea{padding:clamp(16px,2vw,28px)}
+#chartArea h2{margin:4px 0 1px}
+#chartArea input[type=date]{width:auto;margin:0;min-height:40px;color:var(--ink)}
+#chartArea button{color:var(--ink);background:#e5f2e6;border:0;min-height:38px;font-size:13px}
+#chartArea button:hover{background:#bde7d7}
+#scene :focus-visible{outline:3px solid #ffc372}
+.track{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px}
+#dateTrack{accent-color:#94e6cc}
+#timeline{margin:10px 0 6px}
+#timeline svg{display:block;width:100%;touch-action:pan-y;cursor:crosshair}
+#legend{font-size:13px;display:flex;gap:6px 18px;flex-wrap:wrap}
+#legend span{display:inline-flex;align-items:center;gap:6px}
+#legend i{width:22px;border-top:3px solid #8ceed9}
+#legend span:nth-child(2) i{border-top:2px dashed #ffd080}
+#legend span:nth-child(3) i{border-top:7px solid #ff9069;width:7px}
+#readout{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
+#readout>div{border-left:2px solid #66978e;padding-left:10px}
+#readout b{display:block;font-size:17px}
+#chartArea figcaption{margin-top:10px}
+#pointYear,#sources{overflow-wrap:anywhere}
+#actions button{flex:1;font-size:14px}
+#ledger td,#compareTable td,#cases td{font-variant-numeric:tabular-nums;white-space:nowrap}
+#evidence code{font-size:12px}
+#evidence h3{margin-bottom:6px}
+#evidence .site{border-left:3px solid #83baa9;padding-left:13px;min-width:0}
+#evidence .site p{margin:5px 0}
+details>p,.box>p{max-width:100ch}
+#allDays .tableframe{max-height:360px}
+#finder .tableframe{max-height:290px}
+#status{font-size:14px;color:var(--muted)}
+#timing,#comparison{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-content:start}
+footer{padding-block:28px;font-size:13px;color:var(--muted)}
+@media(max-width:990px){
+  .traces{grid-template-columns:minmax(0,1fr)}
+  #outcome{gap:12px}
+  #stations{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #controls{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #controls label:first-child{grid-column:1/-1}
+}
+@media(max-width:590px){
+  .banner h1{font-size:32px}
+  #controls{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #controls label:last-child{grid-column:1/-1}
+  #stations button{display:flex;flex-direction:column;align-items:start;overflow-wrap:anywhere;gap:3px;padding:8px}
+  #stations button span{font-size:11px}
+  #stations button b{font-size:12px}
+  #stations button .region{display:none}
+  #readout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  #readout b{font-size:15px}
+  #legend{font-size:12px}
+  #legend i{width:14px}
+  #actions button{padding-inline:7px}
+  #outcome{padding:14px}
+  #values>div{padding-block:6px}
+}
+</style></head>
+<body>
+<header><nav class="nav" aria-label="Study">
+<a href="index.html"><svg viewBox="0 0 38 36" aria-hidden="true">
+<path fill="#a9e8bf" d="M19 1 37 10 19 19 1 10Z"/><path fill="none" stroke="#a9e8bf" stroke-width="3" d="M1 17 19 26 37 17M1 24 19 33 37 24"/></svg>
+<span class="eyebrow">Atlas<span class="word"> &nbsp; / &nbsp; FrankenWaste</span></span></a>
+<span class="eyebrow">/ &nbsp; Hourly rain</span><span id="edition" class="eyebrow">SNAPSHOT</span><code id="pin"></code>
+</nav></header>
+<div id="archived" hidden>Saved snapshot. Reopen <code>data/atlas/current/index.html</code> for the current edition.</div>
+<div id="error" role="alert" hidden></div>
+<div id="studyBody">
+<div class="banner">
+<div><div class="eyebrow">Shared haulage &nbsp; / &nbsp; NOAA hourly precipitation</div>
+<h1>When did the rain arrive?</h1>
+<p>Hold each day's total fixed. Compare the recorded hours with a steady drizzle to see when three hypothetical cells run out of storage.</p></div>
+<div class="actions"><a id="dispatchLink" class="button">Shared haulage ↗</a><a id="share" class="primary button">Link to this comparison</a></div>
+</div>
+<main>
+<section class="box" aria-label="Scenario">
+<div id="controls">
+<label>Anchor group<select id="anchor"></select></label>
+<label>Year<select id="year"><option>2024</option><option>2025</option></select></label>
+<label>Tankers<select id="trucks"><option value="1">One</option><option value="2">Two</option></select></label>
+<label>Treatment outlet<select id="outage"><option value="outlet">Shut for four days</option><option value="none">Open all year</option></select></label>
+</div>
+<p class="note" id="scope"></p>
+<details id="finder"><summary>Find any group and check its coverage</summary>
+<label>Anchor name, city, state or HH number<input id="query" type="search" autocomplete="off"></label>
+<div id="matches"></div></details>
+</section>
+<div id="unsupported" class="notice" hidden role="status"></div>
+<div id="work">
+<section id="scene" class="traces" aria-label="Hourly comparison">
+<div id="outcome">
+<div><div class="eyebrow">Annual shortfall · all three points</div><h2 id="place"></h2><small id="scenario"></small></div>
+<div id="values" aria-live="polite"></div>
+<div id="signal"></div>
+<p class="note" id="fleetNote"></p>
+<div><small id="weekHead"></small><div id="week" aria-label="Daily rain and shortfalls at this point"></div></div>
+<div id="stations" role="group" aria-label="Point to inspect"></div>
+</div>
+<div id="chartArea">
+<div class="titleline"><div><div id="clock" class="eyebrow"></div><h2 id="pointYear"></h2></div>
+<input id="day" type="date" aria-label="Local date"></div>
+<div class="track"><button id="prevDay" aria-label="Previous date">←</button>
+<input id="dateTrack" type="range" min="0" step="1" aria-label="Day of the year"><button id="nextDay" aria-label="Next date">→</button></div>
+<div class="actions" id="actions"><button id="pulse">Storm peak</button><button id="gap">Largest gap</button><button id="change">First pickup change</button></div>
+<figure><div id="timeline"></div>
+<div id="legend"><span><i></i>Recorded hours</span><span><i></i>Uniform day</span><span><i></i>Shortfall</span></div>
+<figcaption id="dayNote"></figcaption></figure>
+<div id="readout"></div>
+<p class="note">Choose an hour on the chart or use the arrow keys. Storage is the tank plus sump after treatment and any pickup. Each shortfall is water above the assumed limits.</p>
+</div>
+</section>
+<div class="split">
+<section id="comparison" class="box"><h2>What changed over the year?</h2>
+<p class="note">The last column subtracts the uniform case from the recorded hours. A deferral counts one request at one decision hour. The same tank can ask again.</p>
+<div id="compareTable"></div><div id="truckTest" class="callout"></div></section>
+<section id="timing" class="box"><h2>What happened on this date?</h2>
+<p id="selectedDate" class="note"></p><div id="calls"></div><div id="ledger"></div></section>
+</div>
+<details id="allDays" class="box"><summary>Read the 24 hourly entries at this point</summary><div id="dailyRows"></div></details>
+</div>
+<section class="box stack" id="evidence"><h2>Which gauges qualify?</h2>
+<p class="note" id="overlap"></p><div class="trio" id="sources"></div>
+<details><summary>Review the station choices and exclusions</summary><div id="alternates"></div></details>
+</section>
+<section id="population" class="box stack"><div class="titleline"><h2>Does the result travel?</h2>
+<button class="primary" id="allGroups">Compare all supported groups</button></div>
+<p>Run both versions for every supported group under the controls above. Groups can share points and weather. The counts describe these cases only.</p>
+<div id="status" role="status"></div><div id="cases"></div></section>
+<section class="box stack">
+<h2>Reproduce this comparison</h2>
+<p>Only station timing changes within each pair. The comparison uses liquid water throughout, a fixed weather-independent shift and the same cell geometry and travel assumptions as Shared haulage. The separate daily study uses other weather records.</p>
+<p id="assumptions"></p>
+<details><summary>Source rows, boundaries and replay command</summary><p id="sourceNote"></p>
+<pre id="reproduce"></pre><pre id="proof"></pre></details>
+</section>
+</main>
+<footer>Private research. Weather at a gauge cannot establish rain, drainage or discharge at a landfill. The cells, loads, yards, trucks, treatment limits and links are hypothetical. No site identification, capacity, authorization, route or compliance conclusion follows. Keep the files and links local.</footer>
+</div>
+<script type="application/json" id="study">__DATA__</script>
+<script type="module">
+__JS__
+</script>
+</body></html>

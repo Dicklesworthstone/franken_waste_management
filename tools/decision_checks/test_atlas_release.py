@@ -327,6 +327,19 @@ class Editions(unittest.TestCase):
         derived = dict(storm_pin="e"*64, relief_pin="c"*64, known_from=LATER, groups=1, distinct_sets=1,
                        members=3, anchors=4, missing_terrain=1, missing_rain=0, no_pair=2, **release.dispatch.CLAIMS)
         release.studies.check_inputs(dict(original, dispatch=derived))
+        parent = dict(original, dispatch=dict(derived, pin="f"*64))
+        rain = dict(dispatch_pin="f"*64, known_from=LATER, coverage={"2024": 1, "2025": 0}, **release.hourly.CLAIMS)
+        release.studies.check_inputs(dict(parent, hourly=rain))
+        self.assertEqual(release.manifest_limit(original), 16384)
+        self.assertEqual(release.manifest_limit(parent), 18432)
+        self.assertEqual(release.manifest_limit(dict(parent, hourly=rain)), 19456)
+        for changes in (dict(dispatch_pin="d"*64), dict(known_from=CUT), dict(coverage={"2024": 1}),
+                        dict(coverage={"2024": 1, "2025": 2}), dict(onsite_weather=True), dict(measured_leachate=True),
+                        dict(export_authorized=True), dict(decision_grade=0)):
+            with self.subTest(changes=changes), self.assertRaises(payload.Refusal):
+                release.studies.check_inputs(dict(parent, hourly=dict(rain, **changes)))
+        with self.assertRaises(payload.Refusal):
+            release.studies.check_inputs(dict(original, hourly=rain))
         for altered in (dict(storm_pin="d"*64), dict(relief_pin="d"*64), dict(known_from=CUT), dict(members=0),
                         dict(groups=2), dict(common_operator=True), dict(known_road_routes=True),
                         dict(receiver_authorized=True), dict(export_authorized=0), dict(decision_grade=True)):
@@ -358,7 +371,7 @@ class Editions(unittest.TestCase):
             release.studies.check_inputs(dict(national=parents["national"], georgia=view))
 
     def test_embedded_input_cannot_close_its_script_or_shift_a_template_slot(self):
-        for name in ("facilities", "storm", "georgia", "dispatch"):
+        for name in ("facilities", "storm", "georgia", "dispatch", "hourly"):
             data = dict(text="</script><script id=uninvited>__DATA__")
             html = release.studies.render(name, data)
             self.assertNotIn(b"<script id=uninvited>", html)

@@ -18,6 +18,7 @@ import airspace
 import atlas_studies as studies
 import atlas_watch
 import dispatch
+import hourly
 import facilities
 import georgia
 import landfill
@@ -35,10 +36,18 @@ VIEWS = {"national": "rcra", "massachusetts": "massdep"}
 SOURCES = {"national": {"hh", "tt", "ddrt", "efom", "lmop", "rimom", "eia", "rcra"},
            "massachusetts": {"ma", "magis", "mrf"}}
 HEX = r"[a-f0-9]{64}"
-STUDIES = {"facilities", "georgia", "storm", "dispatch"}
+STUDIES = {"facilities", "georgia", "storm", "dispatch", "hourly"}
 MANIFEST_LIMIT = 16384
 # The additional view binds two parents, a model, a template, coverage and the shared tab marker.
 DISPATCH_LIMIT = MANIFEST_LIMIT + 2048
+# Only an edition with the two extra files, NOAA receipt and hourly model has this allowance.
+HOURLY_LIMIT = DISPATCH_LIMIT + 1024
+
+
+def manifest_limit(views):
+    if "hourly" in views:
+        return HOURLY_LIMIT
+    return DISPATCH_LIMIT if "dispatch" in views else MANIFEST_LIMIT
 
 
 def digest(raw):
@@ -85,6 +94,12 @@ def landing(views, water=None):
 <b>{ga['records']:,} register and report rows</b>
 <p>Test years remaining against later reports. Compare shared points and see how a sheet can balance while its rows disagree.</p>
 <code>{ga['known_from']} · {ga['pin'][:12]}</code></a>"""
+    if "hourly" in views:
+        h = views["hourly"]
+        field = f"""<a href="hourly.html"><small>Operations · NOAA station clocks</small><h2>Hourly rain ↗</h2>
+<b>{h['coverage']['2024']} groups in 2024 · {h['coverage']['2025']} in 2025</b>
+<p>Keep the day's rain fixed. See which hours fill the tanks, change a pickup or exhaust storage.</p>
+<code>{h['known_from']} · {h['pin'][:12]}</code></a>""" + field
     if "dispatch" in views:
         d = views["dispatch"]
         field = f"""<a href="dispatch.html"><small>Operations · Shared fleet</small><h2>Shared haulage ↗</h2>
@@ -201,6 +216,7 @@ def package(inputs, cut, renderer=None):
     require("storm" not in inputs or set(storm.PARENTS) <= inputs.keys(),
             "storm operations needs facilities, relief and weather")
     require("georgia" not in inputs or "facilities" in inputs, "Georgia needs the EPA comparison")
+    require("hourly" not in inputs or "storm" in inputs, "hourly rain requires the shared-haulage study")
     base = None
     for name in VIEWS:
         path, pin = inputs[name]
@@ -324,7 +340,15 @@ def package(inputs, cut, renderer=None):
         fleet = dispatch.project(water, grid, pin)
         files["dispatch.json"] = canonical(fleet)
         require(len(files["dispatch.json"]) <= assets.LIMIT, "oversized dispatch study")
-        views["dispatch"], files["dispatch.html"] = studies.dispatch_page(fleet, digest(files["dispatch.json"]))
+        fleet_pin = digest(files["dispatch.json"])
+        if "hourly" in inputs:
+            path, rain_pin, folder, receipt = inputs["hourly"]
+            raw = payload.verified(path, rain_pin, assets.LIMIT)
+            rain = hourly.build(fleet, fleet_pin, folder, receipt, cut)
+            require(canonical(rain) == raw, "hourly study differs from dispatch or the NOAA archive")
+            files["hourly.json"] = raw
+            views["hourly"], files["hourly.html"] = studies.hourly_page(rain, rain_pin)
+        views["dispatch"], files["dispatch.html"] = studies.dispatch_page(fleet, fleet_pin, views.get("hourly"))
     studies.check_inputs(views)
     files["index.html"] = landing(views, water if "storm" in views else None)
     selection = atlas_watch.bind(files) if "dispatch" in views else None
@@ -334,7 +358,7 @@ def package(inputs, cut, renderer=None):
     if selection:
         manifest["selection"] = selection
     raw = canonical(manifest)
-    require(len(raw) <= (DISPATCH_LIMIT if selection else MANIFEST_LIMIT)
+    require(len(raw) <= manifest_limit(views)
             and all(len(v) <= 2 * assets.LIMIT for v in files.values()),
             "edition exceeds the offline read limit")
     return files, raw
@@ -346,9 +370,10 @@ def inspect(root, release):
             and folder.is_dir(), "invalid release directory")
     manifest = folder / "manifest.json"
     require(manifest.is_file() and not manifest.is_symlink(), "missing or linked release manifest")
-    raw = payload.verified(manifest, release, DISPATCH_LIMIT)
+    raw = payload.verified(manifest, release, HOURLY_LIMIT)
     m = assets.src.debris.decode_json(raw, "atlas manifest")
     views = set(m["views"])
+    require(len(raw) <= manifest_limit(views), "oversized edition manifest")
     require(views - STUDIES - {"methane", "relief", "airspace", "lidar", "plumes"} in
             (set(VIEWS), set(VIEWS) | {"terrain"}, set(VIEWS) | {"terrain", "weather"}),
             "unknown atlas views")
@@ -412,9 +437,17 @@ def verify_software(m, folder):
     if "dispatch" in m["views"]:
         view = m["views"]["dispatch"]
         data = dispatch.load(folder / "dispatch.json", view["pin"], view["known_from"])
-        rebuilt, page = studies.dispatch_page(data, view["pin"])
+        rebuilt, page = studies.dispatch_page(data, view["pin"], m["views"].get("hourly"))
         require(rebuilt == view and compare_digest(page_digest(page), m["files"]["dispatch.html"]),
                 "dispatch page does not match its study")
+    if "hourly" in m["views"]:
+        view = m["views"]["hourly"]
+        rain = hourly.load(folder / "hourly.json", view["pin"], view["known_from"])
+        rebuilt, page = studies.hourly_page(rain, view["pin"])
+        require(rebuilt == view and compare_digest(page_digest(page), m["files"]["hourly.html"])
+                and rain["groups"] == data["groups"] and rain["response"] == data["response"]
+                and all(all(value == data["records"][k][field] for field, value in row.items())
+                        for k, row in rain["records"].items()), "hourly page does not match its study or parent")
     if "georgia" in m["views"]:
         view = m["views"]["georgia"]
         ga = georgia.load(folder / "georgia.json", view["pin"], view["known_from"])
@@ -717,6 +750,10 @@ def main():
     build.add_argument("--storm-noaa", type=Path)
     build.add_argument("--storm-binary", type=Path)
     build.add_argument("--storm-scene", type=Path)
+    build.add_argument("--hourly", type=Path)
+    build.add_argument("--hourly-pin")
+    build.add_argument("--hourly-archive", type=Path)
+    build.add_argument("--hourly-receipt")
     build.add_argument("--expect-current", help="only promote over this installed release")
     build.add_argument("--expect-release", help="only promote this tested candidate")
     build.add_argument("--renderer", type=Path, default=Path.home() / "projects/franken_threed")
@@ -770,6 +807,10 @@ def main():
     require(not any(water) or all(water), "storm needs its pin, terrain archive and receipt, NOAA, solver and scene")
     if opts.storm:
         inputs["storm"] = water
+    rain = opts.hourly, opts.hourly_pin, opts.hourly_archive, opts.hourly_receipt
+    require(not any(rain) or all(rain), "hourly rain requires a study, archive and both pins")
+    if opts.hourly:
+        inputs["hourly"] = rain
     return publish(opts.root, inputs, opts.as_of, opts.renderer,
                    expect_current=opts.expect_current, expect_release=opts.expect_release)
 

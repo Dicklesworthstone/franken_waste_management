@@ -433,6 +433,13 @@ function save() {
   const loc=JSON.stringify([db.pin,db.model,selection,source.year,changed(options),alternative,day]);
   Atlas.setKey(loc);
   el("share").href="#"+encodeURIComponent(loc);
+  if (db.hourly) {
+    const go=el("hourlyLink");
+    go.hidden=false;
+    const route=[db.hourly.pin,db.hourly.model,selection,source.year];
+    if (options.fleet<=2 && ["none","outlet"].includes(options.outage)) route.push(options.fleet,options.outage);
+    go.href="hourly.html#"+encodeURIComponent(JSON.stringify(route));
+  }
 }
 
 function choose(key,year,params,comparison,requestedDay) {

@@ -17,7 +17,7 @@ def near(a, b, what):
     require(math.isclose(a, b, abs_tol=2e-7, rel_tol=1e-10), "different "+what)
 
 
-def water(series, cell, coeff, p, tickets, check):
+def water(series, cell, coeff, p, tickets, check, *, measured=None, clocks=None):
     """Separate scalar recurrence. Inputs are precipitation and temperature. Only actual pickups are imposed."""
     rain, temp = series
     snow = column = sump = tank = sump_mass = tank_mass = 0.
@@ -35,6 +35,9 @@ def water(series, cell, coeff, p, tickets, check):
         q = (depth/24000)*capture*portion
         incoming = deficit = removed = mass = collected = 0.
         for h in range(1, 25):
+            index = d*24+h-1
+            if measured is not None:
+                q = measured[index]*capture*portion/1000
             flow = column*(1-a)+(1-b)*q
             column = q*b+a*column
             resident = p["moisture"]/24
@@ -51,6 +54,7 @@ def water(series, cell, coeff, p, tickets, check):
             sump = min(p["sump"], sump-pumped)
             sump_mass = concentration*sump
             density = tank_mass/tank if tank else 0.
+            allowed = size = 0.
             if cut != "outlet" and density <= p["concentration"]*.001+1e-13:
                 allowed = min(p["outlet"]/24, tank)
                 if density:
@@ -67,6 +71,11 @@ def water(series, cell, coeff, p, tickets, check):
                 collected += size
                 totals["hauled_kg"] += density*size
             tank_mass = tank*density
+            if clocks is not None:
+                observation = clocks[index]
+                for field, value in (("tank", tank), ("sump", sump), ("inlet", flow+resident),
+                                     ("deficit", loss), ("treated", allowed), ("hauled", size), ("pumped", pumped)):
+                    near(observation[field], value, "hourly "+field)
             if 6 <= h < 6+p["shift"]:
                 yield tank, sump
         row = check["rows"][d]
@@ -108,7 +117,7 @@ def minute_search(p, day, now, held, site):
     return min(free), pickup, bay, unload
 
 
-def check(data, run):
+def check(data, run, *, profiles=None):
     dispatch_book.check(run)
     p, sites, o = run["settings"], run["inputs"], run["operation"]
     tickets, delays = iter(o["tickets"]), iter(o["delays"])
@@ -116,12 +125,20 @@ def check(data, run):
     days = 366 if run["year"] == "2024" else 365
     for i, site in enumerate(sites):
         key = site["id"]
-        records = {key: dict(data["records"][key], full=True)}
-        _, rain, temp = dispatch.cell.forcing(dict(records=records, stations=data["stations"]), key, run["year"],
-                                              site["station"], p["thermal"])
+        if profiles is None:
+            records = {key: dict(data["records"][key], full=True)}
+            _, rain, temp = dispatch.cell.forcing(dict(records=records, stations=data["stations"]), key, run["year"],
+                                                  site["station"], p["thermal"])
+            measured = clocks = None
+        else:
+            rain, measured = profiles[key]
+            temp, clocks = None, run["hours"][i]
+            require(len(clocks) == 24*days and not p["thermal"]
+                    and (measured is None or len(measured) == len(clocks)), "wrong hourly witness coverage")
         require(len(rain) == days, "missing calendar day")
         loads = {(j["day"], j["pickup"]//60): j for j in o["tickets"] if j["site"] == i}
-        streams.append(water((rain, temp), site["cell"], data["response"]["coefficients"], p, loads, o["sites"][i]))
+        streams.append(water((rain, temp), site["cell"], data["response"]["coefficients"], p, loads, o["sites"][i],
+                             measured=measured, clocks=clocks))
     age = {}
     for d in range(days):
         held = []
@@ -190,6 +207,7 @@ def main():
     parser.add_argument("--pin", required=True)
     parser.add_argument("--as-of", required=True)
     parser.add_argument("--stride", type=int, default=29, help="take every Nth anchor ordered by HH identifier")
+    parser.add_argument("--out", type=Path, help="preserve the counts when the harness captures stdout")
     args = parser.parse_args()
     data = dispatch.load(args.study, args.pin, args.as_of)
     require(1 <= args.stride <= len(data["groups"]), "invalid sample stride")
@@ -206,8 +224,11 @@ def main():
     require(model == dispatch_fleet.model_pin(), "model changed")
     require(all(delays[k] > 0 for k in dispatch_fleet.WAITS) and totals["thermal_cases"] > 0
             and all(gauges[k] > 0 for k in ("second", "nearest", "common")), "insufficient branch coverage")
-    return dict(study=args.pin, model=model, groups=len(keys), stride=args.stride, totals=totals,
-                delays=delays, gauges=gauges, calibrated=False, decision_grade=False)
+    result = dict(study=args.pin, model=model, groups=len(keys), stride=args.stride, totals=totals,
+                  delays=delays, gauges=gauges, calibrated=False, decision_grade=False)
+    if args.out:
+        dispatch.assets.private(args.out, dispatch.canonical(result))
+    return result
 
 
 if __name__ == "__main__":
