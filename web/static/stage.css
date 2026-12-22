@@ -812,8 +812,8 @@
     padding-block: 0;
   }
   .first .stage-in {
-    grid-template: "copy . panel" auto ". . panel" 1fr "strip strip strip" auto / minmax(0, 44rem) minmax(0, 1fr) 20.5rem;
-    padding-block: clamp(6rem, 12vh, 8rem) 1.4rem;
+    grid-template: "copy . panel" auto ". . panel" 1fr "strip strip strip" auto "foot foot foot" auto / minmax(0, 44rem) minmax(0, 1fr) 20.5rem;
+    padding-block: clamp(6rem, 12vh, 8rem) 1rem;
   }
   .first .d1 {
     font-size: clamp(3.4rem, 5.9vw, 5.9rem);

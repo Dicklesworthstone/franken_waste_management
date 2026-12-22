@@ -8,6 +8,7 @@ import { load } from "../client/engine";
 import { choose, chosen, elsewhere, listen, national, picker, STATES } from "../client/sites";
 import type { Engine } from "../engine";
 import { project } from "../geo";
+import { makeCountry, SUNWARD } from "../models/country";
 import type { Row } from "../twin";
 import { $, amount, clamp, fit, lastWaste, mix, player, range, reduced, smooth } from "./lib";
 import { daylight, stage, tap } from "./stage";
@@ -178,10 +179,11 @@ export default async function (root: HTMLElement) {
   const st = stage(root, {
     fov: 26,
     sway: 5,
+    shadows: true,
     exposure: 1.12,
     view: (aspect, width) =>
       width >= 1000
-        ? { az: -7, el: 32, back: 178 / clamp(aspect / 1.6, 0.86, 1.15), target: [0, 0, 2], shift: [-0.1, -0.165] }
+        ? { az: -7, el: 39, back: 172 / clamp(aspect / 1.6, 0.86, 1.15), target: [0, 0, 1], shift: [-0.1, -0.135] }
         : { az: -4, el: 44, back: 258 / clamp(aspect, 0.6, 1.5), target: [-1, 0, 4] },
     tick: (dt) => tick(dt),
     tired: () => years.play(false),
@@ -233,28 +235,49 @@ export default async function (root: HTMLElement) {
 
   const { scene } = st;
   scene.add(land);
-  daylight(scene, { sun: [-50, 80, 30], power: 2.1, sky: "#9fc4b8", earth: "#10140c", fill: 1.15 });
+  const sun = SUNWARD.map((v) => v * 130) as [number, number, number];
+  daylight(scene, { sun, power: 3.4, sky: "#b9d3cf", earth: "#10140c", fill: 1.7, reach: 56 });
 
-  // The ground, cut out state by state so that the borders read as seams.
-  const shapes: THREE.Shape[] = [];
-  const seams: number[] = [];
-  for (const [state, rings] of Object.entries(a.states))
-    for (const ring of rings) {
-      const pts: THREE.Vector2[] = [];
-      for (let i = 0; i < ring.length; i += 2) {
-        const [x, z] = project(ring[i]! / 100, ring[i + 1]! / 100, state);
-        pts.push(new THREE.Vector2(x, -z));
-        if (i) seams.push(pts.at(-2)!.x, 0.05, -pts.at(-2)!.y, x, 0.05, z);
+  // Every landfill stands on its own ground. The map waits for the relief behind its still picture.
+  let height = (_x: number, _z: number) => 0;
+  const base = new Float32Array(sites.length);
+  const there = st.wait();
+  const files = document.querySelector<HTMLMetaElement>('meta[name="fwaste-aerial"]')?.content;
+  void (files ? makeCountry(files, st.size[0] < 1000) : Promise.reject(Error("no relief")))
+    .then((country) => {
+      land.add(country.group);
+      height = country.height;
+      sites.forEach((s, i) => (base[i] = Math.max(0, height(s.x, s.z))));
+    })
+    .catch(() => land.add(...plain()))
+    .then(() => {
+      land.add(elsewheres());
+      moment();
+      st.poke();
+    })
+    .finally(there);
+
+  // Without it, a level map cut out state by state so that the borders read as seams.
+  const plain = () => {
+    const shapes: THREE.Shape[] = [];
+    const seams: number[] = [];
+    for (const [state, rings] of Object.entries(a.states))
+      for (const ring of rings) {
+        const pts: THREE.Vector2[] = [];
+        for (let i = 0; i < ring.length; i += 2) {
+          const [x, z] = project(ring[i]! / 100, ring[i + 1]! / 100, state);
+          pts.push(new THREE.Vector2(x, -z));
+          if (i) seams.push(pts.at(-2)!.x, 0.05, -pts.at(-2)!.y, x, 0.05, z);
+        }
+        shapes.push(new THREE.Shape(pts));
       }
-      shapes.push(new THREE.Shape(pts));
-    }
-  const slab = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(shapes, { depth: 1.5, bevelEnabled: false, curveSegments: 1 }).rotateX(-Math.PI / 2).translate(0, -1.5, 0),
-    [new THREE.MeshStandardMaterial({ color: "#20271b", roughness: 0.92 }), new THREE.MeshStandardMaterial({ color: "#3a4226", roughness: 1 })],
-  );
-  land.add(slab);
-  const line = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(seams, 3));
-  land.add(new THREE.LineSegments(line, new THREE.LineBasicMaterial({ color: "#8fa05a", transparent: true, opacity: 0.34 })));
+    const slab = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(shapes, { depth: 1.5, bevelEnabled: false, curveSegments: 1 }).rotateX(-Math.PI / 2).translate(0, -1.5, 0),
+      [new THREE.MeshStandardMaterial({ color: "#20271b", roughness: 0.92 }), new THREE.MeshStandardMaterial({ color: "#3a4226", roughness: 1 })],
+    );
+    const line = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(seams, 3));
+    return [slab, new THREE.LineSegments(line, new THREE.LineBasicMaterial({ color: "#8fa05a", transparent: true, opacity: 0.34 }))];
+  };
 
   // Everything else on the inventory: transfer stations, compost sites, recycling and industrial places.
   const round = (() => {
@@ -269,12 +292,14 @@ export default async function (root: HTMLElement) {
     g.fillRect(0, 0, 64, 64);
     return new THREE.CanvasTexture(c);
   })();
-  const far = elsewhere(a).map(([lon, lat]) => project(lon, lat));
-  const dots = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(far.flatMap(([x, z]) => [x, 0.1, z]), 3));
-  land.add(new THREE.Points(dots, new THREE.PointsMaterial({ color: "#6fd3bd", size: 0.42, map: round, transparent: true, opacity: 0.5, depthWrite: false })));
+  const elsewheres = () => {
+    const far = elsewhere(a).map(([lon, lat]) => project(lon, lat));
+    const dots = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(far.flatMap(([x, z]) => [x, height(x, z) + 0.1, z]), 3));
+    return new THREE.Points(dots, new THREE.PointsMaterial({ color: "#6fd3bd", size: 0.42, map: round, transparent: true, opacity: 0.5, depthWrite: false }));
+  };
 
   // The columns, brighter towards the top, and a pool of light under each.
-  const post = new THREE.CylinderGeometry(0.25, 0.3, 1, 6, 1).translate(0, 0.5, 0);
+  const post = new THREE.CylinderGeometry(0.25, 0.3, 1, 16, 1).translate(0, 0.5, 0);
   const shine = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.05 });
   shine.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying float vUp;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvUp = position.y;");
@@ -284,6 +309,7 @@ export default async function (root: HTMLElement) {
   };
   const posts = new THREE.InstancedMesh(post, shine, sites.length);
   posts.frustumCulled = false;
+  posts.castShadow = true;
   const pools = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ map: round, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending }),
@@ -299,7 +325,7 @@ export default async function (root: HTMLElement) {
       const t = placed(s, at, growth);
       const h = t > 0 ? tall(t) : 0.0001;
       heights[i] = h;
-      m.makeScale(1, h, 1).setPosition(s.x, 0, s.z);
+      m.makeScale(1, h, 1).setPosition(s.x, base[i]!, s.z);
       posts.setMatrixAt(i, m);
       const f = t / s.row[8];
       const over = s.closes !== null && at >= s.closes;
@@ -309,7 +335,7 @@ export default async function (root: HTMLElement) {
       else c.lerpColors(MID, FULL, smooth((f - 0.6) / 0.4) * 0.7).lerp(MID, 0.25);
       posts.setColorAt(i, c);
       const r = t > 0 ? 1.6 + h * 0.55 : 0;
-      m.makeScale(r, 1, r).setPosition(s.x, 0.08, s.z);
+      m.makeScale(r, 1, r).setPosition(s.x, base[i]! + 0.08, s.z);
       pools.setMatrixAt(i, m);
       pools.setColorAt(i, c);
     });
@@ -328,7 +354,7 @@ export default async function (root: HTMLElement) {
     const s = sites[i]!;
     $(p.el, "b").textContent = s.row[1];
     $(p.el, "i").textContent = `${amount(placed(s, at, growth))} tonnes`;
-    p.at.set(s.x, heights[i]! + 0.2, s.z);
+    p.at.set(s.x, base[i]! + heights[i]! + 0.2, s.z);
   };
   const hit = (event: { clientX: number; clientY: number }) => {
     // The nearest column on screen, within a finger's width.
@@ -339,9 +365,9 @@ export default async function (root: HTMLElement) {
     let near = 22;
     sites.forEach((s, i) => {
       if (heights[i]! < 0.01) return;
-      v.set(s.x, heights[i]!, s.z).project(st.camera);
+      v.set(s.x, base[i]! + heights[i]!, s.z).project(st.camera);
       const [ax, ay] = [((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height];
-      v.set(s.x, 0, s.z).project(st.camera);
+      v.set(s.x, base[i]!, s.z).project(st.camera);
       const [bx, by] = [((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height];
       const len = (bx - ax) ** 2 + (by - ay) ** 2 || 1;
       const u = clamp(((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / len, 0, 1);
@@ -379,7 +405,7 @@ export default async function (root: HTMLElement) {
   tick = (dt) => {
     if (years.on) years.step(dt);
     if (at !== shown) moment();
-    ring.position.set(sites[held]!.x, 0.16, sites[held]!.z);
+    ring.position.set(sites[held]!.x, base[held]! + 0.16, sites[held]!.z);
     label(flag, held);
     flag.show = named && heights[held]! > 0.01;
     hint.show = over >= 0 && over !== held;

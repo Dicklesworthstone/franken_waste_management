@@ -3,8 +3,10 @@
  * page is built in the state its still pictures show, which is where the twins stand for someone who has asked for less
  * motion, and every answer in it is the engine's.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { STATES } from "./client/sites";
-import { atlas, byId, fleet, flown, ground, place } from "./data";
+import { aerial, atlas, byId, fleet, flown, ground, place } from "./data";
 import type { Engine } from "./engine";
 import { closing, columns, LATEST, standing } from "./figures/atlas";
 import { OPENING, PLAN as FILL, pounds as tight, verdict as space, wonBack } from "./figures/fill";
@@ -13,6 +15,7 @@ import { capture, verdict as gas } from "./figures/gas";
 import { amount, fmt } from "./figures/lib";
 import type { Fill } from "./figures/mound";
 import { day, feet, OPENING as ROLL, pounds, rise, verdict as pack, type Run } from "./figures/pack-job";
+import { RELIEF } from "./geo";
 import { date, eve, OPENING as STORM, verdict as storm, type Storm } from "./figures/storm";
 import { escape } from "./html";
 import { copy, icon, range, seg, title, type Chapter } from "./parts";
@@ -68,7 +71,7 @@ export function atlasStage(engine: Engine, o: { pill: string; h1: string; lede: 
   const now = standing(sites, LATEST, 0);
   const full = sites.find((s) => s.row[0] === site.id)!.closes!;
   return `<section class="stage first" id="atlas" data-fig="atlas" aria-labelledby="hero-title">
-<div class="scene" data-scene>${picture("atlas", "A 3D map of the United States with a glowing column at each of ${sites.length} landfills, as tall as the waste in it.", true)}<canvas aria-hidden="true"></canvas></div>
+<div class="scene" data-scene>${picture("atlas", "A 3D relief map of the United States with a glowing column at each of ${sites.length} landfills, as tall as the waste in it.", true)}<canvas aria-hidden="true"></canvas></div>
 <div class="wrap stage-in">
 <div class="stage-copy"><p class="pill">${o.pill}</p><h1 class="d1" id="hero-title">${o.h1}</h1><p class="lede">${escape(o.lede)}</p><div class="cta">${o.cta}</div></div>
 <div class="glass stage-panel" data-card>${picker("atlas", "Find your landfill")}
@@ -76,6 +79,7 @@ export function atlasStage(engine: Engine, o: { pill: string; h1: string; lede: 
 <dl class="facts"><div><dt>In place</dt><dd><span data-in>${amount(total)}</span> t</dd></div><div><dt>Designed for</dt><dd><span data-of>${amount(site.design)}</span> t</dd></div><div><dt>Full</dt><dd data-full>${Math.floor(full)}</dd></div></dl>
 <div class="twins"><a class="tag" href="#storm" data-to="storm">Run its storm year</a><a class="tag" href="#space">Fill it up</a><a class="tag" href="#gas" data-to="gas">See its gas</a></div></div></div>
 <div class="glass stage-strip"><div class="when">${playButton("the years")}<p class="bigyear"><b data-year>${Math.floor(LATEST)}</b><span data-when>from EPA filings</span></p><dl class="facts"><div><dt>Tonnes buried</dt><dd data-mass>${amount(now.mass)}</dd></div><div><dt>Taking waste</dt><dd data-room>${now.taking}</dd></div></dl></div>${strip("Year", 1960, 2070, 0.1, LATEST)}<div class="tune">${range("growth", "Waste after 2023", -3, 5, 0.5, 0, "level")}</div></div>
+<p class="stage-foot"><span>Waste: EPA filings.${existsSync(join(aerial, "nation.ground")) ? ` Ground: USGS, drawn ${RELIEF} times its height. Color: NASA Blue Marble.` : ""}</span></p>
 </div></section>`;
 }
 

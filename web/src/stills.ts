@@ -1,7 +1,8 @@
 /**
  * Draws the pictures that have to exist before a browser can draw anything: each scene's first frame, the share cards
  * and the touch icon. The twins and the instruments in them are the site's own, photographed in Chrome from a local
- * build. Names after the command draw only those pictures: `bun src/stills.ts posters home storm sections`.
+ * build. Names after the command draw only those pictures: `bun src/stills.ts posters home storm sections`, or
+ * `posters/atlas` for one scene's.
  *
  *   bun src/build.ts && bun run stills && bun run build
  */
@@ -113,7 +114,7 @@ const POSTERS: [file: string, id: string, wide: number, tall: number][] = [
   ["hero", "fig-hero", 1080, 466],
 ];
 async function posters() {
-  const jobs = POSTERS.flatMap(([file, id, wide, tall]): [string, string, Shot["size"]][] => [
+  const jobs = POSTERS.filter(([file]) => wanted("posters") || only.includes(`posters/${file}`)).flatMap(([file, id, wide, tall]): [string, string, Shot["size"]][] => [
     [file, id, [1920, wide, 1]],
     [`${file}-tall`, id, [540, tall, 2]],
   ]);
@@ -198,7 +199,7 @@ async function shoot(jobs: Job[]) {
 }
 
 try {
-  if (wanted("posters")) await Promise.all([posters(), touchIcon()]);
+  await Promise.all([posters(), wanted("posters") && touchIcon()]);
   const props: Props = { scenes: {}, panels: await instruments() };
   await each(
     Object.entries(SCENES).filter(([name]) => wanted(name)),
