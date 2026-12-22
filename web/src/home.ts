@@ -547,7 +547,7 @@ const CHEATS: [name: string, text: string][] = [
 /** What the running commands are for. The build stops if one of them has no place here. */
 const JOBS: [job: string, text: string, words: RegExp][] = [
   ["Price and convert", "The offer on this page, and exact units.", /^(quote|units) /],
-  ["Find a facility", "By ID, name, alias or distance.", /^site /],
+  ["Find a facility", "By ID, name, alias or distance, with its record saved as a file.", /^(site|twin card) /],
   ["Question a number", "Where it came from and what it rests on.", /^claim /],
   ["Trace the owner", "Who owns it, and how sure the match is.", /^(owner|twin link) /],
   ["Settle a conflict", "Records that disagree, side by side.", /^twin (contradictions|conflict)\b/],
