@@ -740,7 +740,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
       }
     // A few on the corners, where nothing else needs the ground.
     for (const [x, z, k] of [[88.4, -33, 0.62], [87.2, -27, 0.45], [89, -21, 0.5], [-89.2, -31, 0.7], [-88.8, -21, 0.55]] as const) plant(x, z, k);
-    const like = { seed: 3, variants: small ? 1 : 2, lod: "far" } as const;
+    const like = { seed: 3, variants: small ? 1 : 2, lod: "far", smooth: true } as const;
     await prepareTrees(mixed, like);
     land.add(makeForest(list, like).group);
   };

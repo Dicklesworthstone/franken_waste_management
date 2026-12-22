@@ -309,7 +309,7 @@ export function mound(root: HTMLElement, o: { gas?: boolean } & Pick<Options, "v
       }
     forest?.dispose();
     forest = undefined;
-    const like = { seed: 3, variants: 1, lod: "far" } as const;
+    const like = { seed: 3, variants: 1, lod: "far", smooth: true } as const;
     await prepareTrees(mixed, like);
     if (mine !== planting) return;
     forest = makeForest(list.slice(0, 150), like);
