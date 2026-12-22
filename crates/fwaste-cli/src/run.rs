@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
-pub const BUILT: [&str; 48] = [
+pub const BUILT: [&str; 50] = [
     "claim.diff",
     "claim.fuse",
     "claim.lineage",
@@ -81,6 +81,8 @@ pub const BUILT: [&str; 48] = [
     "source.snapshots",
     "source.status",
     "triage",
+    "twin.bench",
+    "twin.bench.plan",
     "twin.conflict.show",
     "twin.contradictions",
     "twin.link.review",
@@ -552,6 +554,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         | "site.show"
         | "set.show"
         | "owner.show"
+        | "twin.bench"
+        | "twin.bench.plan"
         | "twin.conflict.show"
         | "twin.contradictions"
         | "twin.link.review"

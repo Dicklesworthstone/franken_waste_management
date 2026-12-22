@@ -476,3 +476,72 @@ fn a_changed_incomplete_or_disallowed_state_file_is_never_read() {
     argv.extend(half.iter().map(String::as_str));
     assert_eq!(fwaste("half-a-pair", &argv).0, 2);
 }
+
+#[test]
+fn the_bench_covers_its_cohort_and_keeps_every_quartile_a_range() {
+    let plan = report("bench-plan", &["twin", "bench", "plan"], LATER);
+    let rows = plan["bench"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["state"], "CA");
+    assert_eq!(rows[0]["planned"], json!({"reporters":3,"open_2023":3}));
+    assert_eq!(rows[0]["observed"]["compared"], 2);
+    assert_eq!(rows[0]["observed"]["left_out"], json!({"unmatched":1}));
+    assert_eq!(rows[1]["observed"]["left_out"], json!({"shared_permit":2}));
+    assert!(
+        rows.iter().all(|r| r.get("p50").is_none()),
+        "a plan has no result"
+    );
+    assert_eq!(plan["coverage"]["national"], false);
+    assert_eq!(plan["coverage"]["reporters_in_release"], 7);
+
+    // Texas: 661.38 st of federal room over 1000 st filed. One site is every quartile.
+    let done = report("bench", &["twin", "bench"], LATER);
+    let texas = &done["bench"][1];
+    assert_eq!(texas["planned"], rows[1]["planned"]);
+    for q in ["p25", "p50", "p75"] {
+        assert_eq!(texas[q], json!({"lo":"0.6613","hi":"0.6614"}), "{q}");
+    }
+    assert_eq!(texas["unit"], "ratio");
+    // California: 506.975 st over 900 cy is 0.56331, and -65.345 st over 100 cy is -0.65345.
+    let ca = &done["bench"][0];
+    assert_eq!(ca["unit"], "st/cy");
+    assert_eq!(ca["p25"], json!({"lo":"-0.3493","hi":"-0.3492"}));
+    assert_eq!(ca["p75"], json!({"lo":"0.2591","hi":"0.2592"}));
+    assert_eq!(ca["negative"], json!({"certain":1,"possible":1}));
+    assert_eq!(ca["outside_declared_density"]["sites"], 1);
+
+    // Allow 10% either way on design capacity (110.23 st and 22.05 st) and the median becomes a wide range.
+    let wide = [
+        "twin",
+        "bench",
+        "--state",
+        "ca",
+        "--capacity-band-bps",
+        "1000",
+    ];
+    let wide = report("bench-band", &wide, LATER);
+    assert_eq!(wide["bench"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        wide["bench"][0]["p50"],
+        json!({"lo":"-0.2166","hi":"0.1264"})
+    );
+
+    // Before the California capture its whole cohort is unknown, which is not a result of zero.
+    let early = report("bench-early", &["twin", "bench"], "2026-12-01T05:46:54Z");
+    let ca = &early["bench"][0];
+    assert_eq!(ca["observed"]["left_out"], json!({"not_yet_known":3}));
+    assert!(ca.get("p50").is_none());
+
+    read(
+        "bench-province",
+        &["twin", "bench", "--province", "on"],
+        LATER,
+        2,
+    );
+    read(
+        "bench-elsewhere",
+        &["twin", "bench", "--state", "PA"],
+        LATER,
+        2,
+    );
+}

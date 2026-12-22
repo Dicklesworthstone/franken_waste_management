@@ -147,7 +147,8 @@ fn the_verb_list_reports_every_verb_registered_by_a_milestone() {
     assert_eq!(get("site.show")["built"], true);
     assert_eq!(get("owner.show")["built"], true);
     assert_eq!(get("twin.link.review")["built"], true);
-    assert_eq!(get("twin.bench")["built"], false);
+    assert_eq!(get("twin.bench")["built"], true);
+    assert_eq!(get("twin.card.export")["built"], false);
     assert_eq!(r["built"].as_u64(), Some(fwaste_cli::BUILT.len() as u64));
     assert_eq!(
         get("decide.card"),
@@ -783,7 +784,7 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
         );
         match verb_id {
             "site.show" | "twin.link.review" => argv.extend(site::flags()),
-            "twin.conflict.show" => argv.extend(state::flags()),
+            "twin.conflict.show" | "twin.bench.plan" => argv.extend(state::flags()),
             "source.status" | "source.rights" | "source.drift" => argv.extend([
                 "--catalog".into(),
                 fx.0.to_str().unwrap().into(),

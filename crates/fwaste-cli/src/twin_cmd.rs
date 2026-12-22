@@ -180,6 +180,36 @@ impl Comparison {
     }
 }
 
+/// One site's two filings before any density, design band or rounding.
+struct Filed {
+    /// Room left in short tons: design capacity less disposal to the state's date.
+    federal: [Ratio; 2],
+    /// Design capacity in short tons.
+    design: Ratio,
+    /// The state's figure, in short tons or in cubic yards.
+    amount: Ratio,
+    volume: bool,
+}
+
+/// The federal reporters of the states these files cover, and the cards that can be compared.
+struct Cohort<'a> {
+    reporters: u32,
+    open: u32,
+    left_out: BTreeMap<&'a str, u32>,
+    sites: Vec<(&'a String, &'a Reporter, &'a Card)>,
+}
+
+/// Quartile `quarter` of values in order, interpolated between neighbors.
+fn quartile(ordered: &[Ratio], quarter: usize) -> CoreResult<Ratio> {
+    let at = (ordered.len() - 1) * quarter;
+    let (low, part) = (ordered[at / 4], at % 4);
+    if part == 0 {
+        return Ok(low);
+    }
+    let step = ordered[at / 4 + 1].checked_sub(low)?;
+    Ok(low.checked_add(step.checked_mul(Ratio::new(part as i128, 4)?)?)?)
+}
+
 fn whole_st(lo: Ratio, hi: Ratio) -> [i128; 2] {
     [lo.round(Rounding::Floor), hi.round(Rounding::Ceiling)]
 }
@@ -234,25 +264,71 @@ impl Study<'_> {
         &all[..all.partition_point(|c| c.known_from.as_str() <= self.as_of)]
     }
 
-    fn compare(&self, key: &str, reporter: &Reporter, card: &Card) -> CoreResult<Comparison> {
+    fn cohort(&self, state: Option<&str>) -> Cohort<'_> {
+        let mut out = Cohort {
+            reporters: 0,
+            open: 0,
+            left_out: BTreeMap::new(),
+            sites: Vec::new(),
+        };
+        for (key, reporter) in &self.index.hh {
+            if !self.cards.states.contains(&reporter.place.state)
+                || state.is_some_and(|s| s != reporter.place.state)
+            {
+                continue;
+            }
+            out.reporters += 1;
+            out.open += u32::from(reporter.open_2023);
+            match self.known(key).last() {
+                None => *out.left_out.entry("not_yet_known").or_default() += 1,
+                Some(card) if card.excluded_for.is_empty() => out.sites.push((key, reporter, card)),
+                Some(card) => {
+                    for why in &card.excluded_for {
+                        *out.left_out.entry(why).or_default() += 1;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn filed(&self, reporter: &Reporter, card: &Card) -> CoreResult<Filed> {
         let dec = Ratio::from_decimal;
         let missing = || CoreError::Invalid("no comparable state figure".into());
         let waste = card.disposed.as_ref().ok_or_else(missing)?;
         let first = counted(card).next().ok_or_else(missing)?;
         let per_t = Ratio::new(UG_PER_T, UG_PER_ST)?;
         let design = dec(reporter.capacity_t)?;
-        let slack = design.checked_mul(Ratio::new(i128::from(self.band), 10_000)?)?;
-        let filed = [
-            design.checked_sub(dec(waste.hi_t)?)?.checked_mul(per_t)?,
-            design.checked_sub(dec(waste.lo_t)?)?.checked_mul(per_t)?,
-        ];
-        let slack = slack.checked_mul(per_t)?;
-        let federal = whole_st(filed[0].checked_sub(slack)?, filed[1].checked_add(slack)?);
-        let mut total = Ratio::ZERO;
+        let mut amount = Ratio::ZERO;
         for r in counted(card) {
-            total = total.checked_add(dec(r.amount.ok_or_else(missing)?)?)?;
+            amount = amount.checked_add(dec(r.amount.ok_or_else(missing)?)?)?;
         }
-        let volume = first.unit.as_deref() == Some("cy");
+        Ok(Filed {
+            federal: [
+                design.checked_sub(dec(waste.hi_t)?)?.checked_mul(per_t)?,
+                design.checked_sub(dec(waste.lo_t)?)?.checked_mul(per_t)?,
+            ],
+            design: design.checked_mul(per_t)?,
+            amount,
+            volume: first.unit.as_deref() == Some("cy"),
+        })
+    }
+
+    /// The caller's allowance for an error in the filed design capacity, in short tons.
+    fn slack(&self, filed: &Filed) -> CoreResult<Ratio> {
+        let share = Ratio::new(i128::from(self.band), 10_000)?;
+        Ok(filed.design.checked_mul(share)?)
+    }
+
+    fn compare(&self, key: &str, reporter: &Reporter, card: &Card) -> CoreResult<Comparison> {
+        let dec = Ratio::from_decimal;
+        let missing = || CoreError::Invalid("no comparable state figure".into());
+        let waste = card.disposed.as_ref().ok_or_else(missing)?;
+        let first = counted(card).next().ok_or_else(missing)?;
+        let read = self.filed(reporter, card)?;
+        let slack = self.slack(&read)?;
+        let (filed, design, total, volume) = (read.federal, read.design, read.amount, read.volume);
+        let federal = whole_st(filed[0].checked_sub(slack)?, filed[1].checked_add(slack)?);
         let state = if volume {
             let [lo, hi] = self.cards.auf_st_per_cy;
             [total.checked_mul(dec(lo)?)?, total.checked_mul(dec(hi)?)?]
@@ -269,7 +345,7 @@ impl Study<'_> {
         let design_error = if design.is_zero() {
             None
         } else {
-            let error = short.checked_div(design.checked_mul(per_t)?)?;
+            let error = short.checked_div(design)?;
             Some(
                 error
                     .checked_mul(Ratio::int(10_000)?)?
@@ -377,7 +453,7 @@ impl Study<'_> {
         let filed = FEDERAL_YEAR_END;
         let mut out = vec![
             json!({"measurand":"hh.design_capacity","basis":{"mass":"as_received"},
-            "evidence":{"class":"reported","reporter":"epa.ghgrp_hh_tt"},"knowledge":state(&filed)?,
+            "evidence":{"class":"reported","reporter":"epa.ghgrp_hh_tt"},"knowledge":state(filed)?,
             "value":source_amount(reporter.capacity_t, "t", "as_received"),"valid_on":filed,
             "source":{"release":self.index.hh_sha256,"citation":reporter.capacity_source}}),
         ];
@@ -515,32 +591,15 @@ impl Study<'_> {
     /// Every site whose two ranges do not meet: disposal past the design capacity first, then the widest gap.
     fn conflicts(&self, state: Option<&str>) -> CoreResult<(Value, Vec<(String, Comparison)>)> {
         let mut found = Vec::new();
-        let mut compared = 0;
         let mut apart = DESIGN_ERRORS_BPS.map(|bps| (bps.to_string(), 0u32));
-        let mut left_out = BTreeMap::<&str, u32>::new();
-        for (key, reporter) in &self.index.hh {
-            if !self.cards.states.contains(&reporter.place.state)
-                || state.is_some_and(|s| s != reporter.place.state)
-            {
-                continue;
+        let cohort = self.cohort(state);
+        for (key, reporter, card) in &cohort.sites {
+            let c = self.compare(key, reporter, card)?;
+            for (bps, (_, count)) in DESIGN_ERRORS_BPS.iter().zip(&mut apart) {
+                *count += u32::from(c.design_error.is_none_or(|needed| needed > *bps));
             }
-            match self.known(key).last() {
-                None => *left_out.entry("not_yet_known").or_default() += 1,
-                Some(card) if !card.excluded_for.is_empty() => {
-                    for why in &card.excluded_for {
-                        *left_out.entry(why).or_default() += 1;
-                    }
-                }
-                Some(card) => {
-                    compared += 1;
-                    let c = self.compare(key, reporter, card)?;
-                    for (bps, (_, count)) in DESIGN_ERRORS_BPS.iter().zip(&mut apart) {
-                        *count += u32::from(c.design_error.is_none_or(|needed| needed > *bps));
-                    }
-                    if c.kind().is_some() {
-                        found.push((key.clone(), c));
-                    }
-                }
+            if c.kind().is_some() {
+                found.push(((*key).clone(), c));
             }
         }
         found.sort_by_key(|(key, c)| {
@@ -550,11 +609,70 @@ impl Study<'_> {
                 key.clone(),
             )
         });
-        let counts = json!({"compared":compared,"conflicts":found.len(),"left_out":left_out,
+        let counts = json!({"compared":cohort.sites.len(),"conflicts":found.len(),"left_out":cohort.left_out,
             "apart_if_design_is_off_by_bps":BTreeMap::from(apart),
             "design_band_bps":self.band.to_string(),
             "order":"disposal above design capacity first, then the gap in short tons"});
         Ok((counts, found))
+    }
+
+    /// Who a state's comparison covers and, unless only planning it, how the two sources compare across them.
+    ///
+    /// Each quartile is a range. A quartile of the low ends and one of the high ends bound it, because raising
+    /// any site's value can only raise a quartile.
+    fn bench(&self, state: &str, plan: bool) -> CoreResult<Value> {
+        let cohort = self.cohort(Some(state));
+        let mut grades = BTreeMap::<&str, u32>::new();
+        let mut ends = [Vec::new(), Vec::new()];
+        let mut volume = false;
+        let mut zero = 0;
+        for (_, reporter, card) in &cohort.sites {
+            let grade = card.grade.as_deref().unwrap_or("none");
+            *grades.entry(grade).or_default() += 1;
+            let filed = self.filed(reporter, card)?;
+            volume = filed.volume;
+            if filed.amount.is_zero() {
+                zero += 1;
+                continue;
+            }
+            let slack = self.slack(&filed)?;
+            let (low, high) = (
+                filed.federal[0].checked_sub(slack)?,
+                filed.federal[1].checked_add(slack)?,
+            );
+            ends[0].push(low.checked_div(filed.amount)?);
+            ends[1].push(high.checked_div(filed.amount)?);
+        }
+        let (measure, unit) = if volume {
+            ("density_that_would_reconcile_the_two", "st/cy")
+        } else {
+            ("federal_room_over_state_room", "ratio")
+        };
+        let mut out = json!({"state":state,"measure":measure,"unit":unit,
+            "planned":{"reporters":cohort.reporters,"open_2023":cohort.open},
+            "observed":{"compared":cohort.sites.len(),"by_grade":grades,"left_out":cohort.left_out,
+                "state_figure_is_zero":zero}});
+        if plan || ends[0].is_empty() {
+            return Ok(out);
+        }
+        let below = |values: &[Ratio], floor: Ratio| values.iter().filter(|v| **v < floor).count();
+        out["negative"] = json!({"certain":below(&ends[1], Ratio::ZERO),
+            "possible":below(&ends[0], Ratio::ZERO)});
+        if volume {
+            let [lo, hi] = self.cards.auf_st_per_cy;
+            let (least, most) = (Ratio::from_decimal(lo)?, Ratio::from_decimal(hi)?);
+            let pairs = ends[0].iter().zip(&ends[1]);
+            let apart = pairs.filter(|(a, b)| **a > most || **b < least).count();
+            out["outside_declared_density"] = json!({"sites":apart,"lo":lo,"hi":hi});
+        }
+        for values in &mut ends {
+            values.sort();
+        }
+        for (name, quarter) in [("p25", 1), ("p50", 2), ("p75", 3)] {
+            out[name] = json!({"lo":quartile(&ends[0], quarter)?.to_decimal(4, Rounding::Floor)?,
+                "hi":quartile(&ends[1], quarter)?.to_decimal(4, Rounding::Ceiling)?});
+        }
+        Ok(out)
     }
 
     /// What would settle one contradiction. It is unpriced: no cost or value is known for any of these.
@@ -817,6 +935,26 @@ impl Study<'_> {
                         "--state takes one of {}.",
                         self.cards.states.join(", ")
                     ));
+                }
+                if verb.starts_with("twin.bench") {
+                    if call.has("--province") {
+                        return bad(
+                            "These files hold no Canadian records. Select one of their states with --state.",
+                        );
+                    }
+                    let plan = verb == "twin.bench.plan";
+                    let asked = |s: &&String| state.as_ref().is_none_or(|w| w == *s);
+                    let states = self.cards.states.iter().filter(asked);
+                    let rows: CoreResult<Vec<_>> = states.map(|s| self.bench(s, plan)).collect();
+                    match rows {
+                        Ok(rows) => report["bench"] = json!(rows),
+                        Err(e) => return beyond(e),
+                    }
+                    report["coverage"] = json!({"states":self.cards.states,"national":false,
+                        "reporters_in_release":self.index.hh.len()});
+                    report["design_band_bps"] = json!(self.band.to_string());
+                    report["sources"] = json!(self.cards.sources);
+                    return done(report);
                 }
                 let (counts, found) = match self.conflicts(state.as_deref()) {
                     Ok(x) => x,
