@@ -307,6 +307,20 @@ def check_queue(work):
         answer = doc["result"]
         if name in ("scenario", "reopen"):
             price = answer.pop("lifetime_measurement")
+            stated = {
+                "cost_lo_usd": "10000",
+                "cost_hi_usd": "10000",
+                "delay_days": 3,
+                "net_reduction_cents": [516592952, 516592953],
+                "strict_improvement_at_low_cost": True,
+                "strict_improvement_at_high_cost": True,
+                "cost_completeness_verified": False,
+                "purchase_authorized": False,
+            }
+            require(
+                json.dumps(price["stated_cost_check"], sort_keys=True) == json.dumps(stated, sort_keys=True),
+                f"{name} lost the stated cost, net regret bounds or limits on the result",
+            )
             require(
                 price["value"] == value
                 and price["max_fee_cents"] == 517592952

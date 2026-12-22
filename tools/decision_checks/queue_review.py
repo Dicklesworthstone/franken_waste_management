@@ -3,16 +3,18 @@
 import json
 import subprocess
 from hashlib import sha256
+from math import ceil, floor
 
 import contradictions as audit
 import e124
+import measurement
 import texas
 import texas_review as reader
 from ghgrp import Refusal, verified
 from site_index import write_new
 
 
-def lifetime_measurement(profile, quote, task_id, error_years):
+def lifetime_measurement(profile, quote, task_id, error_years, *, queue=None, scenario=None):
     """Price one prospective observation from the same profile and checked simulation quote."""
     if (
         type(error_years) is not int
@@ -23,13 +25,15 @@ def lifetime_measurement(profile, quote, task_id, error_years):
         raise ValueError("supply a task ID, a simulation quote and a whole-year error from zero through six")
     if not quote:
         raise e124.QuoteMismatch("missing simulation quote for the lifetime measurement")
-    table = e124.analyze(profile, quote)
+    if queue is not None and scenario is not None:
+        raise ValueError("supply one queue or scenario")
+    table, _, _, lives, low, high, _ = e124.valuation(profile, quote)
     as_of = e124.document(quote)["as_of"]
     if as_of[:10] > audit.MIRROR_DATE:
         raise e124.QuoteMismatch("quote postdates the mirror simulation cut")
     observation = table["bounded_error"][str(error_years)]
     lo, hi = observation["reduction_cents"]
-    return {
+    result = {
         "task_id": task_id,
         "profile": table["profile"],
         "profile_sha256": table["profile_sha256"],
@@ -45,6 +49,45 @@ def lifetime_measurement(profile, quote, task_id, error_years):
         "execution_authorized": False,
         "waste_acceptance_determination": False,
         "action": None,
+    }
+    if queue is not None or scenario is not None:
+        original = measurement.cell_regret(low[lives[0]], high[lives[-1]])
+        residual, _ = measurement.bounded_lifetime_loss(low, high, error_years)
+        result["stated_cost_check"] = stated_cost_check(queue, scenario, result, original - residual)
+    return result
+
+
+def stated_cost_check(queue, scenario, price, reduction):
+    """Compare only the named task's stated range, without changing its gross rank input."""
+    try:
+        if scenario is not None:
+            tasks = audit.parse(scenario)["other_tasks"]
+        else:
+            tasks = audit.parse(queue)
+        task = bind_measurement(tasks, price, fill=scenario is not None)
+        lo, hi = (audit.decimal(task[k]) for k in ("cost_lo_usd", "cost_hi_usd"))
+        if not 0 <= lo <= hi or type(task["delay_days"]) is not int or not 0 <= task["delay_days"] < 2**32:
+            raise ValueError("invalid cost interval or delay")
+    except Refusal:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise Refusal(
+            531,
+            8,
+            "malformed queue or cost range for lifetime measurement",
+            "Check the original queue or scenario, unique keys, nonnegative cost bounds and delay in days.",
+        ) from exc
+    # Keep both calculations exact until after subtraction. At equality the
+    # original information is just as good. No dollar cost is imputed to a day.
+    return {
+        "cost_lo_usd": task["cost_lo_usd"],
+        "cost_hi_usd": task["cost_hi_usd"],
+        "delay_days": task["delay_days"],
+        "net_reduction_cents": [floor(100 * (reduction - hi)), ceil(100 * (reduction - lo))],
+        "strict_improvement_at_low_cost": reduction > lo,
+        "strict_improvement_at_high_cost": reduction > hi,
+        "cost_completeness_verified": False,
+        "purchase_authorized": False,
     }
 
 
@@ -85,6 +128,7 @@ def bind_measurement(items, measurement, *, fill=False):
             "queue task value differs from the checked lifetime loss bounds",
             "Compare the profile, quote and error bound. Use the exact regret interval in dollars.",
         )
+    return task
 
 
 def scenario_queue(source, raw, *, measurement=None):

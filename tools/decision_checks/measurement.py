@@ -60,6 +60,15 @@ def cents(value):
     return [floor(value * 100), ceil(value * 100)]
 
 
+def bounded_lifetime_loss(low, high, radius):
+    """Worst exact regret and report count for validated, ordered yearly payoff bounds."""
+    first, last = min(low), max(low)
+    reports = range(first - radius, last + radius + 1)
+    worst = max(cell_regret(low[max(first, r - radius)], high[min(last, r + radius)])
+                for r in reports)
+    return worst, len(reports)
+
+
 def lifetime_table(low, high):
     """Life reports never reveal AUF. Net rises with both life and AUF, so two corners
     certify the worst loss in each contiguous cell, including an error report outside the set.
@@ -81,7 +90,7 @@ def lifetime_table(low, high):
         # At break-even, keeping the original evidence costs no more. Do the
         # strict comparison before rounding, even for a sub-cent reduction.
         fee = ceil(reduction * 100) - 1 if reduction > 0 else None
-        return dict(regret_cents=cents(loss), reduction_cents=cents(reduction), max_fee_cents=fee)
+        return {"regret_cents": cents(loss), "reduction_cents": cents(reduction), "max_fee_cents": fee}
 
     cuts = {}
     separating = []
@@ -93,14 +102,17 @@ def lifetime_table(low, high):
             separating.append(cut)
     errors = {}
     for radius in range(7):
-        reports = range(first - radius, last + radius + 1)
-        worst = max(cell_regret(low[max(first, r - radius)], high[min(last, r + radius)])
-                    for r in reports)
-        errors[str(radius)] = dict(price(worst), reports=len(reports))
-    return dict(integer_life_only=True, no_information_cents=cents(baseline),
-                net_pv_cents={str(t): [floor(low[t] * 100), ceil(high[t] * 100)] for t in lives},
-                ambiguous_years=[t for t in lives if low[t] <= 0 <= high[t]],
-                separating_cuts=separating, cut_after_year=cuts, bounded_error=errors)
+        worst, count = bounded_lifetime_loss(low, high, radius)
+        errors[str(radius)] = dict(price(worst), reports=count)
+    return {
+        "integer_life_only": True,
+        "no_information_cents": cents(baseline),
+        "net_pv_cents": {str(t): [floor(low[t] * 100), ceil(high[t] * 100)] for t in lives},
+        "ambiguous_years": [t for t in lives if low[t] <= 0 <= high[t]],
+        "separating_cuts": separating,
+        "cut_after_year": cuts,
+        "bounded_error": errors,
+    }
 
 
 def joint_cells(bounds, columns, deadline, limit):

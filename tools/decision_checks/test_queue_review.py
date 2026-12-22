@@ -9,6 +9,7 @@ from copy import deepcopy
 from fractions import Fraction
 from hashlib import sha256
 from itertools import combinations
+from math import ceil, floor
 from pathlib import Path
 from random import Random
 
@@ -118,6 +119,72 @@ class Assembly(unittest.TestCase):
         no_benefit = bridge.lifetime_measurement(RAW, quote, task_id, 6)
         self.assertIsNone(no_benefit["max_fee_cents"])
         self.assertEqual(no_benefit["value"], {"kind": "regret_reduction", "lo_usd": "0.00", "hi_usd": "0.00"})
+
+    def test_stated_costs_are_subtracted_once_before_rounding_and_never_change_rank(self):
+        key = "task:example-e124"
+        quote = wire(dict(vector(), as_of="2026-12-02T00:00:00Z"))
+        # Enumerate the feasible reports directly, independently of the two-corner calculation.
+        discount = Fraction(100, 107)
+        offer = 4_000_000 * sum(discount**i for i in range(1, 6))
+        worlds = {year: offer - 40_000_000 * discount**year for year in range(8, 21)}
+
+        def loss(values):
+            return min(max(max(-v, 0) for v in values), max(max(v, 0) for v in values))
+
+        for radius in range(7):
+            residual = max(
+                loss([v for t, v in worlds.items() if abs(t - report) <= radius])
+                for report in range(8 - radius, 21 + radius)
+            )
+            gross = loss(worlds.values()) - residual
+            for lo, hi in (
+                ("0", "0"),
+                ("10000", "10000"),
+                ("5175929.528", "5175929.528"),
+                ("5175929.528", "5175929.529"),
+                ("5175929.529", "5175929.529"),
+                ("0.000000000000000001", "7000000.004"),
+            ):
+                with self.subTest(error=radius, cost=(lo, hi)):
+                    spec = deepcopy(self.spec)
+                    task = next(r["task"] for r in spec["other_tasks"] if r["task"]["id"] == key)
+                    task.pop("value")
+                    task.update(cost_lo_usd=lo, cost_hi_usd=hi)
+                    draft = wire(spec)
+                    priced = bridge.lifetime_measurement(RAW, quote, key, radius, scenario=draft)
+                    net = priced["stated_cost_check"]
+                    self.assertEqual((net["cost_lo_usd"], net["cost_hi_usd"], net["delay_days"]), (lo, hi, 3))
+                    self.assertEqual(
+                        net["net_reduction_cents"],
+                        [floor(100 * (gross - Fraction(hi))), ceil(100 * (gross - Fraction(lo)))],
+                    )
+                    self.assertIs(net["strict_improvement_at_low_cost"], gross > Fraction(lo))
+                    self.assertIs(net["strict_improvement_at_high_cost"], gross > Fraction(hi))
+                    self.assertIs(net["purchase_authorized"], False)
+                    self.assertIs(net["cost_completeness_verified"], False)
+                    self.assertIsNone(priced["action"])
+                    self.assertNotIn("value", task)
+                    queue = bridge.scenario_queue(self.source, draft, measurement=priced)
+                    supplied = bridge.lifetime_measurement(RAW, quote, key, radius, queue=queue)
+                    self.assertEqual(priced, supplied)
+                    item = next(r for r in audit.parse(queue) if r["task"]["id"] == key)
+                    self.assertEqual(item["task"]["value"], priced["value"])
+                    self.assertNotIn("stated_cost_check", item["task"])
+                    self.assertEqual(Fraction(item["task"]["value"]["lo_usd"]), Fraction(floor(100 * gross), 100))
+
+    def test_stated_costs_fail_closed_on_invalid_or_unbound_prices(self):
+        key = "task:example-e124"
+        quote = wire(dict(vector(), as_of="2026-12-02T00:00:00Z"))
+        for lo, hi in (("2", "1"), ("-0.01", "10"), (True, "1"), ("0.0000000000000000001", "1")):
+            spec = deepcopy(self.spec)
+            task = next(r["task"] for r in spec["other_tasks"] if r["task"]["id"] == key)
+            task.update(cost_lo_usd=lo, cost_hi_usd=hi)
+            with self.subTest(cost=(lo, hi)):
+                with self.assertRaises(bridge.Refusal) as mismatch:
+                    bridge.lifetime_measurement(RAW, quote, key, 1, scenario=wire(spec))
+                self.assertEqual((mismatch.exception.status, mismatch.exception.code), (8, 531))
+        with self.assertRaises(ValueError):
+            bridge.lifetime_measurement(RAW, quote, key, 1, scenario=wire(self.spec), queue=b"[]")
 
     def test_lifetime_never_turns_a_heuristic_or_a_wrong_quote_into_evidence(self):
         key = "task:example-e124"

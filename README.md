@@ -1396,7 +1396,15 @@ profile=tests/e2e/gate-decide-01-m0-arm/e124.json
 ```
 
 For this profile, a one-year error bound reduces worst-case regret by $5,175,929.52–$5,175,929.53.
-The interval is gross of the measurement cost. It carries no probability or purchase authority.
+The queue ranks the task with this gross interval. After the example's $10,000 fee, the reduction
+is $5,165,929.52–$5,165,929.53. The calculation gives no forecast of expected savings.
+
+`stated_cost_check` subtracts the high cost for the lower bound and the low cost for the upper
+bound, then rounds outward to cents. It tests for a strict gain at each cost before rounding.
+Breaking even does not count. The example allows three days for the measurement. The check
+reports that delay separately, assigns it no price, and cannot verify that the stated costs
+cover every expense. It authorizes no purchase.
+
 With `--scenario`, the checker can fill in an absent `task.value` for the named active acceptance
 task in `other_tasks`. Supplied values must already agree. It refuses a quote after the simulation
 date, a price that only breaks even when the counter promises a gain, or a conflicting task value.

@@ -216,21 +216,13 @@ def main():
             try:
                 queue = read_input(args.queue, contradictions.LIMIT) if args.queue else None
                 report = read_input(args.report, contradictions.LIMIT) if args.report else None
+                scenario = read_input(args.scenario, contradictions.LIMIT) if args.scenario else None
                 if args.lifetime_task:
                     price = queue_review.lifetime_measurement(read_input(args.profile, e124.LIMIT),
                                                               read_input(args.quote, e124.LIMIT),
-                                                              args.lifetime_task, args.error_years)
-                    if queue is not None:
-                        try:
-                            items = contradictions.parse(queue)
-                        except ValueError as exc:
-                            raise texas_source.ghgrp.Refusal(
-                                531, 8, "malformed queue for lifetime measurement",
-                                "Supply the original unfiltered queue as JSON with unique keys.",
-                            ) from exc
-                        queue_review.bind_measurement(items, price)
+                                                              args.lifetime_task, args.error_years,
+                                                              queue=queue, scenario=scenario)
                 if args.rank_in:
-                    scenario = read_input(args.scenario, contradictions.LIMIT) if args.scenario else None
                     ranking = partial(queue_review.rank, directory=args.rank_in, scenario=scenario,
                                       binary=args.mirror_binary or "fwaste-mirror", measurement=price)
                 if args.reviews:
