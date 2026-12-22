@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { clamp01, rng, smoothstep } from "./kit";
 import { slowly } from "./slowly";
 import { DISTANT, distant } from "./distant";
-import { type Forest, type Placement, prepareTrees, SPECIES, type Species, type Turf, turfing } from "./trees";
+import { type Forest, girth, type Placement, prepareTrees, SPECIES, type Species, type Turf, turfing } from "./trees";
 import { type Kind, kinds, needles } from "./woods";
 
 export interface Land {
@@ -234,11 +234,25 @@ export interface Crown {
   kind: Kind;
   /** The canopy's colour there in the photograph, 0 to 1. */
   tint: [number, number, number];
+  /** How bright it is there for a tree of its sort, leaves or needles. 1 is the middle of the photograph's canopy. */
+  shade: number;
+  /** Which way it is turned, radians. */
+  yaw: number;
+  /** What it was drawn in from afar, against its kind's own color. A tree one goes up to keeps it. */
+  color?: [number, number, number];
 }
 /**
+ * How much of the photograph's differences in brightness a drawn tree keeps: between one 15 m of canopy and the next, and
+ * between one crown and the canopy round it. In photographs of New York, Oregon and Louisiana the sunlit side of a crown
+ * varies by 0.45 to 0.63 (standard deviation of the natural logarithm) among its neighbours, and stands by 0.28 to 0.35.
+ * Much of the first is neighbours' shadow, which the drawn trees cast for themselves.
+ */
+const KEPT = { stand: 0.75, crown: 0.3 };
+/**
  * A tree on every patch of canopy, no more than `most` in all. Each crown is as wide as the canopy around it allows, up
- * to its species' own width, and neighbours touch and overlap the way they do in a closed stand. Where that would be too
- * many to draw, every tree is a little wider and there are fewer of them.
+ * to its species' own width, and neighbours touch and overlap the way they do in a closed stand. The widest come first and
+ * younger, shorter ones fill the gaps they leave. Where that would be too many to draw, every tree is a little wider and
+ * there are fewer of them.
  */
 export const crowns = (c: Cover, local: Kind[], across: number, most: number, seed = 5): Crown[] => finish(planting(c, local, across, most, seed));
 function* planting(c: Cover, local: Kind[], across: number, most: number, seed = 5): Generator<void, Crown[]> {
@@ -300,7 +314,8 @@ function* planting(c: Cover, local: Kind[], across: number, most: number, seed =
   const bin = 12 * wider;
   const cols = Math.ceil(across / bin);
   const bins: Crown[][] = Array.from({ length: cols * cols }, () => []);
-  const tries = Math.round((wooded * patch * patch) / (0.4 * usual * usual * wider * wider)) + 2000;
+  const tries = Math.round((wooded * patch * patch) / (0.2 * usual * usual * wider * wider)) + 2000;
+  const light = ([r, g, b]: [number, number, number]) => Math.log(0.02 + 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
   const canopy: number[] = [];
   for (let i = 0; i < room.length; i++) if (room[i]) canopy.push(i);
   if (!canopy.length) return out;
@@ -318,8 +333,8 @@ function* planting(c: Cover, local: Kind[], across: number, most: number, seed =
       draw -= k.share * (needles(k) ? 1.35 - pale : 0.35 + pale);
       if (draw <= 0) break;
     }
-    const grown = (0.72 + 0.4 * roll()) * wider;
-    const radius = Math.min(best.crown * grown, room[at]! * 0.85 + 1.1);
+    const least = 0.82 - 0.44 * (t / tries);
+    const radius = Math.min(best.crown * wider * (least + (1.14 - least) * roll()), room[at]! * 0.85 + 1.1);
     if (radius < 1.3) continue;
     const [cx, cz] = [Math.min(cols - 1, Math.floor(x / bin)), Math.min(cols - 1, Math.floor(z / bin))];
     let clear = true;
@@ -327,7 +342,7 @@ function* planting(c: Cover, local: Kind[], across: number, most: number, seed =
       for (let u = Math.max(0, cx - 1); clear && u <= Math.min(cols - 1, cx + 1); u++)
         for (const o of bins[v * cols + u]!) if ((o.x + across / 2 - x) ** 2 + (o.z + across / 2 - z) ** 2 < (0.74 * (o.radius + radius)) ** 2) { clear = false; break; }
     if (!clear) continue;
-    const size = Math.min(1, radius / (best.crown * grown));
+    const size = Math.min(1, radius / (best.crown * wider * 0.94));
     const tree: Crown = {
       x: x - across / 2,
       z: z - across / 2,
@@ -336,9 +351,19 @@ function* planting(c: Cover, local: Kind[], across: number, most: number, seed =
       height: best.height * (0.82 + 0.3 * roll()) * size ** 0.6,
       kind: best,
       tint: around(at),
+      shade: 0,
+      yaw: roll() * 6.283,
     };
+    const stand = light(tree.tint);
+    tree.shade = KEPT.stand * stand + KEPT.crown * (light([rgb[at * 3]!, rgb[at * 3 + 1]!, rgb[at * 3 + 2]!]) - stand);
     bins[cz * cols + cx]!.push(tree);
     out.push(tree);
+  }
+  // Needles stand where the canopy is dark and are drawn darker for it already, so each sort has a middle of its own.
+  for (const dark of [true, false]) {
+    const sort = out.filter((t) => needles(t.kind) === dark);
+    const middle = sort.reduce((a, t) => a + t.shade, 0) / Math.max(1, sort.length);
+    for (const t of sort) t.shade = Math.min(1.9, Math.max(0.45, Math.exp(t.shade - middle)));
   }
   return out;
 }
@@ -901,7 +926,7 @@ ${NOISE}`,
       grown = undefined;
     }
     if (!trees.length) return;
-    const forest = await o.grow!.trees(trees.map((t) => ({ species: t.kind.species, x: t.x, y: heightAt(ground.land, t.x, t.z), z: t.z, height: t.height, crown: t.radius })));
+    const forest = await o.grow!.trees(trees.map((t) => ({ species: t.kind.species, x: t.x, y: heightAt(ground.land, t.x, t.z), z: t.z, height: t.height, crown: t.radius, yaw: t.yaw, color: t.color })));
     if (list !== asked) return forest.dispose();
     grown = { forest, trees: new Set(trees) };
     metres.add(forest.group);
@@ -1019,21 +1044,22 @@ ${NOISE}`,
       const im = new THREE.InstancedMesh(g, lit, some.length);
       im.customDepthMaterial = depth;
       some.forEach((t, i) => {
-        const wide = () => (t.radius / s.crown) * (0.92 + roll() * 0.2);
-        im.setMatrixAt(i, m4.compose(new THREE.Vector3(t.x, heightAt(ground.land, t.x, t.z), t.z), q.setFromAxisAngle(above, roll() * 6.283), new THREE.Vector3(wide(), t.height / s.height, wide())));
+        const wide = girth(species, t.height, t.radius);
+        im.setMatrixAt(i, m4.compose(new THREE.Vector3(t.x, heightAt(ground.land, t.x, t.z), t.z), q.setFromAxisAngle(above, t.yaw), new THREE.Vector3(wide, t.height / s.height, wide)));
         // A tree leans toward the color its canopy has in the photograph, haze and shadow taken off, and all the way in
-        // fall. Trees of one kind differ in depth of green first and in warmth second.
+        // fall. It is as light or as dark for its kind as the canopy there is, and trees of one kind differ in warmth.
         const [r, gr, b] = t.tint.map(linear) as [number, number, number];
         const [x, y, z] = [r * 1.32, gr, b * 0.62];
         const [lr, lg, lb] = s.conifer ? [0.044, 0.08, 0.034] : [0.098, 0.172, 0.043];
         const lift = (lr + lg * 1.6 + lb) / Math.max(1e-4, x + y * 1.6 + z);
-        const far = autumn ? 0.8 : 0.35;
+        const far = autumn ? 0.8 : 0.6;
         // In leaf no crown is grey or brown: one that looks so stands over bare ground that the photograph shows beside it.
         const most = autumn ? 2.4 : 1.4;
         const toward = (v: number, own: number) => 1 + (Math.min(most, Math.max(0.5, (v * lift) / own)) - 1) * far;
-        const deep = 0.84 + roll() * 0.3;
+        const deep = t.shade * (0.94 + roll() * 0.12);
         const warm = (roll() - 0.5) * 0.16;
-        im.setColorAt(i, c.setRGB(toward(x, lr) * deep * (1 + warm), toward(y, lg) * deep, toward(z, lb) * deep * (1 - warm)));
+        t.color = [toward(x, lr) * deep * (1 + warm), toward(y, lg) * deep, toward(z, lb) * deep * (1 - warm)];
+        im.setColorAt(i, c.setRGB(...t.color));
       });
       im.castShadow = im.receiveShadow = true;
       im.frustumCulled = false;

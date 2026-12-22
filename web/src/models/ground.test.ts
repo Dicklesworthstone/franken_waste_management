@@ -125,6 +125,43 @@ describe("what a photograph shows", () => {
       expect(close).toBe(0);
     });
   }
+  for (const id of ["1005488", "1005384", "1002511"])
+    test.skipIf(!reader || !has(`${id}.webp`))(`the woods in ${byId(id).state} are light and dark where the photograph is`, () => {
+      const c = coverOf(id);
+      const trees = crowns(c, kinds(byId(id).state, place(byId(id)).at), ACROSS, 30_000);
+      // Squares of 50 m: how bright their canopy is in the photograph, against how bright their leafy trees are drawn.
+      const wide = 16;
+      const blocks = Math.floor(c.side / wide);
+      const drawn = Array.from({ length: blocks * blocks }, () => [] as number[]);
+      for (const t of trees) {
+        const [i, j] = [t.x, t.z].map((v) => Math.floor(((v / ACROSS + 0.5) * c.side) / wide)) as [number, number];
+        if (!needles(t.kind) && i < blocks && j < blocks) drawn[j * blocks + i]!.push(Math.log(t.shade));
+      }
+      const pairs: [photo: number, drawn: number][] = [];
+      drawn.forEach((own, k) => {
+        if (own.length < 6) return;
+        let [sum, n] = [0, 0];
+        for (let v = 0; v < wide; v++)
+          for (let u = 0; u < wide; u++) {
+            const at = (Math.floor(k / blocks) * wide + v) * c.side + (k % blocks) * wide + u;
+            if (c.trees[at]! <= 118) continue;
+            sum += c.rgb[at * 3 + 1]!;
+            n++;
+          }
+        pairs.push([sum / n, own.reduce((x, y) => x + y, 0) / own.length]);
+      });
+      expect(pairs.length).toBeGreaterThan(100);
+      const spread = (of: 0 | 1) => {
+        const mean = pairs.reduce((x, y) => x + y[of], 0) / pairs.length;
+        return { mean, sd: Math.sqrt(pairs.reduce((x, y) => x + (y[of] - mean) ** 2, 0) / pairs.length) };
+      };
+      const [photo, tree] = [spread(0), spread(1)];
+      const together = pairs.reduce((x, [p, d]) => x + (p - photo.mean) * (d - tree.mean), 0) / pairs.length / photo.sd / tree.sd;
+      expect(together).toBeGreaterThan(0.8);
+      // Stands in these photographs differ by 0.28 to 0.35.
+      expect(tree.sd).toBeGreaterThan(0.12);
+      expect(tree.sd).toBeLessThan(0.35);
+    });
   for (const [id, what, x, y] of POOLS)
     test.skipIf(!reader || !has(`${id}.webp`))(`${what} is water`, () => {
       const c = coverOf(id);
