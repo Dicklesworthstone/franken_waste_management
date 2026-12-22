@@ -1374,7 +1374,13 @@ Each optional review costs one unit by default. With `--review-costs FILE`, supp
 object mapping all 52 optional facility IDs to exact, nonnegative dollar strings. These are
 separate from the costs of queued tasks. Unequal or incomplete costs, or hitting the search
 limit, leave the queue, populations and mandatory checks visible with an `unavailable` reason.
-`--review-ms 0` exercises that path. A stale comparison or incomplete ranking fails verification.
+`--review-ms 0` exercises that path. An incomplete ranking fails verification. When you supply a
+saved comparison, the checker verifies the cut, cohort counts and cover even if the optional
+reviews have unequal costs or the search has no time left.
+
+The standalone `texas` and `texas-review` commands need a complete comparison. If either exits
+4 with a search timeout, rerun it when the host has more capacity. You can still check the
+original ranking with `contradictions --queue FILE --report FILE` while the search is unavailable.
 
 **Check a task against a quote.** The scenario includes a prospective measurement of remaining
 life for the J2 example. The following check uses the same simulation date as the mirror. The

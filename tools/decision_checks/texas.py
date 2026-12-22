@@ -74,17 +74,26 @@ def conflicts(values, percent):
         raise ValueError("invalid stress width")
     if not valid_balances(values) or any(g < 0 for _, g in values.values()):
         raise ValueError("the comparison requires exact balances after mandatory review exclusions")
-    # Scale the endpoints once per site, not once per comparison. Keep the
-    # common denominator of 100 implicit and ties out of the relation.
-    lo, hi = 100 - percent, 100 + percent
-    ends = {i: (lo*s, hi*s, lo*g, hi*g) for i, (s, g) in values.items()}
+    # Each endpoint has the common divisor 100 * percent.denominator.
+    # Cancel it once and keep each balance's own positive denominator.
+    scale = 100 * percent.denominator
+    lo, hi = scale - percent.numerator, scale + percent.numerator
 
-    def opposite(i, j):
-        a, b = ends[i], ends[j]
-        return a[1] < b[0] and a[2] > b[3]
+    def interval(x):
+        return lo * x.numerator, hi * x.numerator, x.denominator
 
-    return [(i, j) for i, j in combinations(sorted(values), 2)
-            if opposite(i, j) or opposite(j, i)]
+    def before(a, b):
+        # The upper end of a must be strictly below the lower end of b.
+        return a[1] * b[2] < b[0] * a[2]
+
+    ends = {i: (interval(s), interval(g)) for i, (s, g) in values.items()}
+    edges = []
+    for i, j in combinations(sorted(values), 2):
+        si, gi = ends[i]
+        sj, gj = ends[j]
+        if (before(si, sj) and before(gj, gi)) or (before(sj, si) and before(gi, gj)):
+            edges.append((i, j))
+    return edges
 
 
 def compare(values, percent=0, *, picks=3, costs=None, seconds=0.1, subset_cap=25_000):
