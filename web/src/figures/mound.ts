@@ -79,7 +79,7 @@ const SKID_AT = { x: FLARE_AT.x + 1.12, z: FLARE_AT.z - FLARE.gas.inlet + 3.4 + 
 const LEAD_AT = { x: SKID_AT.x + SKID.pot.z, z: SKID_AT.z + SKID.length / 2 + 2.6 };
 /** The cut's place in the scene. */
 const CUT = 12;
-const DUSK: Weather = { ...GOLDEN, elevation: 9, azimuth: 128, turbidity: 7, rayleigh: 2.4, sun: 3.4, sunColor: "#ffb27c", sky: 0.7, exposure: 0.7 };
+const DUSK: Weather = { ...GOLDEN, elevation: 14, azimuth: 128, turbidity: 6, rayleigh: 2, sun: 4.6, sunColor: "#ffc08c", sky: 0.95, exposure: 0.92 };
 const DAY: Weather = { ...GOLDEN, elevation: 31, azimuth: 122, turbidity: 3.2, rayleigh: 1.2, sun: 4.6, sunColor: "#ffe6c4", sky: 0.72, exposure: 0.66 };
 
 /* ---------- Machines seen from a few hundred metres ---------- */
@@ -587,6 +587,10 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
         if (working) face.follow(level);
       }
       block.set(level, working);
+      // Taken as open five days a week. The filings give the tonnes and not the days.
+      const years = f.tons.filter((x) => x > 0);
+      const placed = years.reduce((a, b) => a + b, 0) / Math.max(1, years.length);
+      block.pace(((placed / MIDDLE.density) * (1 + MIDDLE.soil / 100)) / 260);
       [pulse.uLevel.value, pulse.uLean.value] = [level, shape.lean];
       block.uniforms.uRest.value = working ? 0 : smoothstep(0, 3, t - ended);
 

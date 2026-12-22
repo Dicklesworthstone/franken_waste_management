@@ -485,9 +485,13 @@ grass *= 0.74 + 0.34 * small + 0.18 * fine_;
 // The way the trucks take across the deck.
 vec2 leg = uFace + vec2(${f1(FACE.x + FACE.high * FACE.run + 20)}, 4.0) - uGate;
 vec2 to = at - uGate;
-float off = length(to - leg * clamp(dot(to, leg) / max(1.0, dot(leg, leg)), 0.0, 1.0)) + 5.0 * (mid - 0.5);
-float wayRuts = smoothstep(1.3, 0.4, abs(off - 2.2));
-float wayOn = smoothstep(7.5, 4.0, off);
+float off = length(to - leg * clamp(dot(to, leg) / max(1.0, dot(leg, leg)), 0.0, 1.0)) + 5.0 * (gSoft(at * 0.035 + 7.0) - 0.5);
+// Where they turn and back up to the face, on ground packed as hard as the road.
+float turning = length((at - uGate - leg - vec2(6.0, -1.0)) / vec2(20.0, 18.0)) + 0.5 * (mid - 0.5);
+float wayRuts = max(smoothstep(1.5, 0.2, abs(off - 2.4)) * smoothstep(0.7, 1.1, turning), smoothstep(0.26, 0.0, abs(turning - 0.70)) * 0.7) * (0.45 + 0.8 * gSoft(at * 0.09 + 80.0));
+float wayOn = max(smoothstep(7.5, 4.0, off + 1.6 * (small - 0.5)), smoothstep(1.12, 0.86, turning + 0.2 * (small - 0.5)));
+// Crushed stone with the soil the wheels carry onto it.
+vec3 wayStone = mix(stone * vec3(0.80, 0.76, 0.70), soil * 1.15, 0.28 + 0.5 * smoothstep(0.4, 0.7, gSoft(at * 0.07 + 30.0)) + 0.3 * smoothstep(1.2, 0.7, turning)) * mix(1.0, 0.78, wayRuts);
 vec3 colour;
 float rough = 0.95;
 vec3 up = vNf;
@@ -528,7 +532,7 @@ if (outside) {
   float fresh = smoothstep(12.0, 1.0, lid - shown + 16.0 * (mid - 0.5) + 7.0 * (small - 0.5)) * (1.0 - uRest);
   vec3 straw = mix(soil, vec3(0.44, 0.36, 0.19), smoothstep(0.4, 0.7, small) * 0.5);
   colour = mix(colour, mix(straw, colour, 0.22), fresh);
-  colour = mix(colour, stone * vec3(0.80, 0.76, 0.70) * mix(1.0, 0.82, wayRuts), wayOn * 0.85 * (1.0 - uRest) * smoothstep(${f1(shape.run - 2)}, ${f1(shape.run + 3)}, vIn));
+  colour = mix(colour, wayStone, wayOn * 0.85 * (1.0 - uRest) * smoothstep(${f1(shape.run - 2)}, ${f1(shape.run + 3)}, vIn));
   // Thin places where water has run.
   colour = mix(colour, soil * 0.9, smoothstep(0.6, 0.72, gSoft(vec2(vAt.z * 0.35, vIn * 0.05) + 2.0)) * 0.55 * step(vNf.y, 0.985));
   float ruts_ = smoothstep(0.16, 0.05, abs(abs(vRoad - 0.42) - 0.16));
@@ -536,17 +540,43 @@ if (outside) {
   colour = mix(colour, mix(grass * 1.12, stone, 0.35), flat_ * 0.55);
   // Rock let-downs carry the benches' water to the ditch.
   float chute = gBand(mod(vAt.z + 9.0, 74.0) + 1.6 * (mid - 0.5), 37.0, 1.3 + 0.5 * small) * step(vIn, ${f1(shape.run + 2)});
-  colour = mix(colour, stone * (0.55 + 0.35 * small), chute * smoothstep(0.9, 1.3, vRoad) * 0.9);
+  colour = mix(colour, mix(stone * vec3(0.92, 0.88, 0.80), soil, 0.55 * mid) * (0.22 + 0.72 * gGrain(at + 3.0, 1.5)), chute * smoothstep(0.9, 1.3, vRoad) * (0.70 + 0.25 * small));
   colour = mix(colour, stone * (0.86 + 0.12 * mid) * (1.0 - 0.14 * ruts_), smoothstep(1.02, 0.88, vRoad + 0.16 * (small - 0.5)));
 } else {
   up = vNl;
-  // Cover soil, tracked in and graded, greening where nothing has been placed for a season.
+  // The face crosses the deck in lanes as wide as itself, one day's cell after another, and each evening the day's cell is
+  // covered. So the age of the cover anywhere follows from where the face is now and how far it goes in a day.
+  float lanes = (at.y - uFace.y) / ${f1(FACE.z * 2)} + 0.26 * (gSoft(at * 0.035 + 50.0) - 0.5) + 0.10 * (mid - 0.5) + 0.03 * (small - 0.5);
+  float lane = floor(lanes + 0.5);
+  // The middle of a face is pushed ahead of its sides, so each cell ends in a bow.
+  float bow = 4.0 * (lanes - lane) * (lanes - lane);
+  float ahead = (uFace.x - ${f1(FACE.x)} - at.x - 5.0 * bow + 9.0 * (gSoft(at * 0.05 + 60.0) - 0.5) + 2.0 * (small - 0.5)) / uPace;
+  // Lanes nearer the front were filled before this one in the same lift. Those behind it, and what lies ahead of the
+  // face, are the lift below, which is as many lanes older as the deck has.
+  float since = lane * uLane + ahead;
+  float below = step(since, 0.0);
+  since += below * ${f1(Math.max(3, Math.round((2 * (shape.half - shape.run)) / (FACE.z * 2))))} * uLane;
+  // A few truckloads of soil cover a day's cell, and no two are quite alike. The blade that spreads them runs one into
+  // the next along the lane.
+  float load = (gNoise(vec2(since * 0.8, lane * 7.3)) - 0.5) * 1.1 + (gNoise(vec2(since * 0.45, lanes * 3.4 + lane * 5.1)) - 0.5) * 0.9;
+  float kind = gNoise(vec2(since * 0.21 + 30.0, lane * 3.7 + 2.0));
   float track = gGrain(vec2(vAt.x * 0.09 + mid * 1.5, vAt.z * 0.9), 1.0);
-  colour = soil * (0.80 + 0.34 * track);
-  colour = mix(colour, soil * vec3(0.55, 0.53, 0.5), smoothstep(0.52, 0.68, gSoft(at * 0.034 + 21.0)) * 0.75);
-  float weeds = smoothstep(0.52, 0.66, gSoft(at * 0.05 + 40.0) + 0.3 * (small - 0.5)) * smoothstep(34.0, 80.0, distance(at, uFace));
-  colour = mix(colour, grass * 1.15, weeds * 0.6);
-  colour = mix(colour, stone * vec3(0.80, 0.76, 0.70) * mix(1.0, 0.82, wayRuts), wayOn * 0.85);
+  colour = soil * (1.0 + 0.30 * load) * mix(vec3(1.10, 0.98, 0.86), vec3(0.92, 0.98, 1.04), kind) * (0.80 + 0.36 * track);
+  // Dug damp and dark, it dries pale within a week, and stays darker where water stands after rain.
+  float days = since * 1.4;
+  colour *= mix(0.62, 1.04, smoothstep(0.0, 7.0, days));
+  colour *= 1.0 - 0.26 * smoothstep(0.56, 0.72, gSoft(at * vec2(0.03, 0.06) + 21.0));
+  // Along the joint between two lanes the surface dips, and stays damp.
+  colour *= 1.0 - 0.13 * smoothstep(2.6, 0.2, (0.5 - abs(lanes - lane)) * ${f1(FACE.z * 2)} + 1.2 * (small - 0.5));
+  // Weeds take hold in a season, in clumps that spread until they meet, and never on what packed hardest.
+  float grown = smoothstep(60.0, 480.0, days) * 0.60 - 0.12 * load;
+  float clump = gSoft(at * 0.16 + 40.0) * 0.45 + small * 0.3 + gSoft(at * 0.031 + 9.0) * 0.25;
+  float weeds = smoothstep(-0.09, 0.10, grown - clump);
+  // They are stripped with the old cover, for use again, a few days ahead of the face.
+  weeds *= 1.0 - below * smoothstep(9.0, 6.0, -ahead + 2.0 * (small - 0.5)) * smoothstep(0.75, 0.55, abs(lanes));
+  vec3 rank = mix(vec3(0.115, 0.135, 0.045), vec3(0.27, 0.235, 0.11), smoothstep(0.35, 0.7, gSoft(at * 0.075 + 70.0)));
+  colour = mix(colour, rank * (0.72 + 0.34 * small + 0.24 * fine_), weeds * 0.80);
+  colour = mix(colour, wayStone, wayOn * 0.88);
   bumpy = 0.24;
 }
 vec2 e_ = vec2(0.35, 0.0);
@@ -573,6 +603,8 @@ export interface Block {
   strata: THREE.DataTexture;
   /** How deep the block goes. */
   floor: number;
+  /** How much is buried in a working day, cubic metres, which sets how long ago each part of the deck was covered. */
+  pace(perDay: number): void;
   /** Where wells stand along the cut, as x, and how far apart, for the gas drawn in it. */
   wells(xs: number[], spacing: number): void;
   dispose(): void;
@@ -588,6 +620,9 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
     uWork: { value: 0 },
     uLean: { value: shape.lean },
     uRest: { value: 0 },
+    /** Metres the face goes in a working day, and the working days it takes to cross the deck. */
+    uPace: { value: 7 },
+    uLane: { value: 60 },
     uFlow: { value: 0 },
     uPull: { value: 0 },
     uTime: { value: 0 },
@@ -647,7 +682,7 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   onSurface(m, uniforms, {
     // Every site's own dimensions are written into its shader.
     key: code,
-    uniforms: { uRest: uniforms.uRest, uFace: face, uGate: uniforms.uGate },
+    uniforms: { uRest: uniforms.uRest, uPace: uniforms.uPace, uLane: uniforms.uLane, uFace: face, uGate: uniforms.uGate },
     varying: "attribute vec3 aNl; attribute vec3 aNb; attribute float aRoad;\nvarying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad;",
     vertex: "vNf = normal; vNl = aNl; vNb = aNb; vAt = transformed; vRoad = aRoad;",
     fragment: (s) =>
@@ -655,7 +690,7 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
         .replace(
           "#include <common>",
           `#include <common>
-uniform float uLevel; uniform float uWork; uniform float uLean; uniform float uRest; uniform vec2 uFace; uniform vec2 uGate; uniform mat3 normalMatrix;
+uniform float uLevel; uniform float uWork; uniform float uLean; uniform float uRest; uniform float uPace; uniform float uLane; uniform vec2 uFace; uniform vec2 uGate; uniform mat3 normalMatrix;
 varying vec4 vLevel; varying float vIn; varying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad;
 ${GROUND_GLSL}
 vec3 gUp; float gRough;`,
@@ -807,6 +842,11 @@ if (under > 0.0) {
       uniforms.uLevel.value = level;
       uniforms.uWork.value = working ? 1 : 0;
       uniforms.uGate.value.set(...shape.gateAt(level));
+    },
+    pace(perDay) {
+      const metres = Math.min(40, Math.max(2, perDay / (2 * FACE.z * FACE.high)));
+      uniforms.uPace.value = metres;
+      uniforms.uLane.value = Math.ceil((2 * (shape.half - shape.run)) / metres);
     },
     wells(xs, spacing) {
       wellAt.value.fill(1e6);
