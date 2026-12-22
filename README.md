@@ -22,6 +22,12 @@ review**](docs/capacity-review.md) to see why the state and federal records
 can put two sites in the opposite order. Choose three Texas files to check,
 widen the ranges and follow the figures to the original rows.
 
+In [**Truck shifts**](docs/intake-truck-shifts.md), try **Colorado**.
+Doubling the fleet moves more waste in the simulation, yet one origin
+loses 3,146,000 kg of service. Keep its original appointments and replay
+the day at the shared gate. Then try **Texas** to see when protecting
+the smaller fleet costs deliveries elsewhere.
+
 Try [**Shared haulage → Moreno Valley**](docs/shared-haulage.md). Three hypothetical
 cells compete for one receiving yard. On February 16, a second tanker uses the
 last booking by noon. The single tanker makes its last pickup at 17:00.
@@ -1147,8 +1153,16 @@ what happens when Azusa declines or the receiving radius changes. The
 results use reported locations and hypothetical limits. They cannot
 establish route feasibility, eligibility or spare capacity.
 
+Keep those assignments and [work through a truck shift](docs/intake-truck-shifts.md).
+Set the fleet, loading positions, receiving bays, hours, travel and service
+times. Inspect the backlog at each origin, individual round trips and
+the ceiling even a perfect booking order would face. Close a gate for
+one day and compare cancellation with rebooking. **Across 1,746 cases**
+tests the same three fleets on the fixed national set. All schedules
+are simulations. The reports supply annual quantities and coordinates.
+
 The first command checks the installation and reads both published studies.
-The second and third also reconstruct them from the retained EPA and SWIS
+The commands with `--replay` also reconstruct them from the retained EPA and SWIS
 archives. Keep all files private. The [upgrade guide](docs/us-waste-twin.md#add-the-capacity-studies)
 describes how to add these views to a verified earlier installation.
 
@@ -1156,6 +1170,8 @@ describes how to add these views to a verified earlier installation.
 python3 -I -B tools/decision_checks/capacity.py check
 python3 -I -B tools/decision_checks/capacity.py --replay review 1002514 1006465 1006817
 python3 -I -B tools/decision_checks/capacity.py --replay interrupt 1000046 1003918 --exclude 1007682
+python3 -I -B tools/decision_checks/capacity.py shifts 1003911 1006044 --trucks 32 --hold 16
+python3 -I -B tools/decision_checks/capacity.py timing 1000046 1003918 --gate 1007693
 ```
 
 ### Rebuild the Texas comparison

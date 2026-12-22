@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/decision_che
 import atlas_release as atlas
 import capacity_data
 import capacity_parity as parity
+import capacity_trucks as trucks
 import intake_flow
 from us_assets import canonical, payload, require, src
 
@@ -327,6 +328,9 @@ def run(args):
             checks = local(page, data["intake"], args.role)
             checks["survey_widths"] = survey(page, args.role)
             checks["history_widths"] = history(page, args.role)
+            checks["trucks"] = trucks.exercise(
+                page, data["intake"], args.role, args.full, text, resize, ready, reject
+            )
             checks.update(parity.compare_plans(page, data["intake"], args.full))
             checks.update(parity.compare_surveys(page, data["intake"], args.full))
             ready(page, args.role)

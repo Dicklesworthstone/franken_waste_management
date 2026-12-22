@@ -6,9 +6,10 @@ each could find enough alternatives on paper, do they both fit at once?
 The [local atlas](us-waste-twin.md#read-a-current-edition) uses EPA municipal
 landfill filings, reported coordinates and historical intake. You supply the
 interruption and the extra pace each possible receiver can sustain. The
-screen lets waste move in one-kilogram increments. It has no road network,
-vehicle schedule, queue at the gate, permit eligibility, material compatibility,
-ownership constraints, prices or service agreements. It cannot direct a load.
+screen lets waste move in one-kilogram increments. **Truck shifts**
+then tests those assignments with [whole trips and timed appointments](intake-truck-shifts.md).
+Both calculations lack a road network, permit eligibility, material
+compatibility, ownership constraints, prices and service agreements.
 Treat each candidate as a question for the next investigation.
 
 ## Follow a case on the page
@@ -38,6 +39,10 @@ Directly changing an origin or the radius clears local exclusions.
   El Sobrante and the gap grows from zero to 57,925,535 kg.
 * **Two IDs, 235 m apart** keeps both Wisconsin program IDs. **No neighbors
   on Kauai** leaves Kekaha without a candidate even at 150 km in this set.
+* **Truck shifts** keeps the routes you assigned. In the starting case
+  42,921,257 kg of assigned work remains after 30 days with 16 hypothetical
+  trucks per origin. This comes on top of the 52,246,954 kg without a
+  destination. [Follow a load and test the limits](intake-truck-shifts.md#follow-the-first-truck).
 * **Across the U.S.** starts with pairs that would fit if considered
   separately. Select a case to open its exact interruption. Individual
   exclusions apply only to the local calculation.

@@ -16,6 +16,13 @@ Withhold a receiver or change the priority. **Earlier filings** lets you
 test the underlying assumptions against a subsequent report. At Quarantine
 Road, revisions to 38 earlier years overwhelm a year of new disposal.
 
+**Truck shifts** sits inside **Intake interruptions**. Take the same
+assignment into a [daily truck and gate schedule](intake-truck-shifts.md).
+Compare 16 trucks per origin with two ways of using 32. Inspect the
+waiting material on day 19 at Mid-Valley. [Close El Sobrante for one
+day](intake-truck-shifts.md#close-one-gate-for-a-day) and see why
+keeping all unaffected bookings can outperform a new schedule.
+
 **Capacity review** links 191 reporters to the evidence available in Texas
 and California. In the [pair matrix](capacity-review.md#read-the-pair-matrix),
 hold the review list fixed and widen both ranges. Inspect the dates and
@@ -536,7 +543,10 @@ reconstructs eligibility, quantities, pair membership, maximum allocations
 and withdrawals. The [browser check](../tests/e2e/bd-231/capacity_browser.py)
 uses installed Chrome offline. It opens every reporter in the two-state
 comparison, exercises changed and stale links, and compares the browser
-arithmetic with the CLI. Run both checks on the test root and again with
+arithmetic with the CLI. The [trip audit](../tests/e2e/bd-231/truck_ledger.py)
+runs inside the source check. It uses a minute-by-minute occupancy mask
+for each truck, loader and bay. It compares the closure-date shortcut
+with a complete replay from day one. Run both checks on the test root and again with
 `target=data/atlas` and `role=CURRENT` after promotion. Use the same trusted
 release digest throughout.
 
@@ -555,7 +565,10 @@ step=(python3 -I -B tests/e2e/harness.py step --gate GATE-TWIN-06 --bead BD-231)
 Use the full run to compare all 23,478 lists of one to three files and
 all 192 combinations of duration, radius, share lost and extra pace.
 Both full checks should report the same digest over the ordered national
-sweeps. These are local checks. They cannot close a milestone.
+sweeps. Compare `trucks.fleet_rows_sha256` and `trucks.timing_sha256` in
+the source result with the same fields under `intake.trucks` in the
+browser result. The [worked guide](intake-truck-shifts.md#check-the-replay)
+explains the case counts. These are local checks. They cannot close a milestone.
 
 ### Stage, test and install
 

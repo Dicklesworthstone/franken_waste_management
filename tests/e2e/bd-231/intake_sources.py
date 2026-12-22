@@ -9,11 +9,13 @@ from itertools import combinations, product
 from math import ceil, floor
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/decision_checks"))
 import atlas_release as atlas
 import capacity_data
 import intake
 import intake_flow
+import truck_ledger
 from us_assets import canonical, meters, payload, require, src
 
 
@@ -192,7 +194,11 @@ def check_all(data, full):
                             check_plan(data, ids, mode, policy, r, expected, counts)
             require(seen == groups.keys(), "missing interruption")
             counts["settings"] += 1
-    return {"counts": counts, "sweep_sha256": fingerprint.hexdigest()}
+    return {
+        "counts": counts,
+        "sweep_sha256": fingerprint.hexdigest(),
+        "trucks": truck_ledger.run(data, observations, full),
+    }
 
 
 def run(opts):

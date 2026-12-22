@@ -88,14 +88,15 @@ const IntakeBoard=(()=>{
       jump("shiftOverview");
     }
     function show(z,params=null,key=""){
-      const signature=JSON.stringify([z.origins,Object.keys(db.defaults).map(k=>z.settings[k]),Object.keys(z.receivers).filter(k=>z.receivers[k].excluded)]);
-      const changed=signature!==caseKey;
+      const scenarioInputs=JSON.stringify([z.origins,Object.keys(db.defaults).map(k=>z.settings[k]),
+        Object.keys(z.receivers).filter(k=>z.receivers[k].excluded)]);
+      const changed=scenarioInputs!==caseKey;
       const o=params?parse(params):key?variant(key):changed?fresh():opts;
       plan=z;
       if(changed){
         reference=FleetModel.compare(db,z);
         cal.reset();
-        caseKey=signature;
+        caseKey=scenarioInputs;
       }
       refresh(o);
     }

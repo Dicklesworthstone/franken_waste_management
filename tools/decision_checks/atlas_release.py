@@ -114,7 +114,7 @@ def landing(views, water=None):
         i, c = views["intake"], views["capacity"]
         field = f"""<a href="intake.html"><small>EPA · Competing demand</small><h2>Intake interruptions ↗</h2>
 <b>{i['active']:,} origins · {i['pairs']:,} nearby pairs</b>
-<p>Close two gates at once. Watch the same space get counted twice, remove a receiver and compare earlier filings.</p>
+<p>Close two gates at once. Trace the shared space, test truck shifts and compare the assumptions with earlier filings.</p>
 <code>{i['known_from']} · {i['pin'][:12]}</code></a>
 <a href="capacity.html"><small>Texas and California · Source records</small><h2>Capacity review ↗</h2>
 <b>{c['records']:,} reporters · {c['conflicts']:,} opposite orders in Texas</b>
