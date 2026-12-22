@@ -586,8 +586,7 @@ pub fn gates_view(
     };
     // Every record under the directory, checked against the register; by (gate, class, rung, milestone), each with
     // its checkout.
-    let mut counting: BTreeMap<(String, String, String, String), Vec<(String, String)>> =
-        BTreeMap::new();
+    let mut counting: BTreeMap<[String; 4], Vec<(String, String)>> = BTreeMap::new();
     let mut not_counting = Vec::new();
     let mut rejected = Vec::new();
     if let Some((dir, trust)) = records {
@@ -613,12 +612,7 @@ pub fn gates_view(
             match verify_registered(&d, &field("gate"), &field("checkout"), trust) {
                 Ok(r) if r.counts && field("command") == format!("gate:{}", field("gate")) => {
                     counting
-                        .entry((
-                            field("gate"),
-                            field("class"),
-                            field("rung"),
-                            field("milestone"),
-                        ))
+                        .entry(["gate", "class", "rung", "milestone"].map(field))
                         .or_default()
                         .push((field("checkout"), r.record))
                 }
@@ -637,12 +631,7 @@ pub fn gates_view(
         }
     }
     let counted = |g: &fwaste_core::gates::GateDef| {
-        let key = (
-            g.id.to_string(),
-            g.class.to_string(),
-            g.rung.to_string(),
-            g.milestone.to_string(),
-        );
+        let key = [g.id, g.class, g.rung, g.milestone].map(str::to_string);
         counting.get(&key).map_or(&[][..], Vec::as_slice)
     };
     let rows: Vec<Value> = GATES

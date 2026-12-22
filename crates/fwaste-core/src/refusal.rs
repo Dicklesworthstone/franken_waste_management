@@ -129,6 +129,8 @@ pub enum RefCode {
     Ref705,
     /// An empty intersection of jointly valid set members, both sides shown (ADR-CLAIM-05; BD-013).
     Ref904,
+    /// Two records of one site whose points cannot both be right (BD-038).
+    Ref903,
     /// A joined-site error scale transferred to an unjoined or sub-threshold site without a coverage indicator and a widened prior (C021, INV-CLAIM-3; BD-013).
     Ref907,
     /// Read of sealed truth, a seed or a mark table (ADR-GYM-04; BD-020).
@@ -168,7 +170,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 75] = [
+    pub const ALL: [RefCode; 76] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -224,6 +226,7 @@ impl RefCode {
         RefCode::Ref232,
         RefCode::Ref705,
         RefCode::Ref904,
+        RefCode::Ref903,
         RefCode::Ref907,
         RefCode::Ref604,
         RefCode::Ref119,
@@ -316,6 +319,7 @@ impl RefCode {
             RefCode::Ref232 => 232,
             RefCode::Ref705 => 705,
             RefCode::Ref904 => 904,
+            RefCode::Ref903 => 903,
             RefCode::Ref907 => 907,
             RefCode::Ref604 => 604,
             RefCode::Ref119 => 119,
@@ -401,6 +405,7 @@ impl RefCode {
             RefCode::Ref232 => "FWASTE-REF-232",
             RefCode::Ref705 => "FWASTE-REF-705",
             RefCode::Ref904 => "FWASTE-REF-904",
+            RefCode::Ref903 => "FWASTE-REF-903",
             RefCode::Ref907 => "FWASTE-REF-907",
             RefCode::Ref604 => "FWASTE-REF-604",
             RefCode::Ref119 => "FWASTE-REF-119",
@@ -500,6 +505,7 @@ impl RefCode {
             | RefCode::Ref230
             | RefCode::Ref232
             | RefCode::Ref705
+            | RefCode::Ref903
             | RefCode::Ref904
             | RefCode::Ref907
             // The sealer's codes (BD-020).
