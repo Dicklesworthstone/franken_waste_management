@@ -369,6 +369,43 @@ permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_cy,remaining_yea
         next_actions: Vec::new(),
     });
 
+    // The site has buried more than this envelope holds. The card names the conflict and the evidence that
+    // would settle it, and it never prices that evidence.
+    let mut full = tx_env.clone();
+    full.base_capacity =
+        QuantityInterval::new(dec("10000000"), dec("12000000"), "st", "as_disposed").unwrap();
+    let overfull = compile_mvc0_twin_card(TwinCardInputs {
+        site: tx_site.clone(),
+        owners: &owners,
+        raw_owner_fallback: "City of Dallas",
+        envelope: &full,
+        ghgrp_hist: &tx_hist,
+        ghgrp_annual: AnnualTableInput::AnnualRows(&tx_ann),
+        ghgrp_submission_id: "ghgrp-2023-1002278",
+        ghgrp_snapshot: "snap:ghgrp-2023",
+        ghgrp_vintage_year: 2023,
+        extra_capacity_members: vec![tx_state_mem.clone(), tx_permit_mem.clone()],
+        annual_tons_st: tx_card.annual_tons.clone(),
+        density_prior_st_per_cy: tx_card.density_prior.clone(),
+        assumption_set: "mvc0-tx-2026",
+        source_freshness: &[],
+        as_of_valid: d_valid,
+        as_known_at: t_known,
+    })
+    .unwrap();
+    assert!(!overfull.contradictions.is_empty());
+    let named: Vec<_> = overfull.procurement_tasks.iter().map(|t| t.kind).collect();
+    let found: Vec<_> = overfull.contradictions.iter().map(|c| c.kind).collect();
+    assert_eq!(named, found);
+    for task in serde_json::to_value(&overfull.procurement_tasks)
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
+        let keys: Vec<_> = task.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["id", "kind", "resolver", "site"]);
+    }
+
     // ========================================================================
     // 2. Boundary context refusal FWASTE-REF-231: stale TX snapshot propagates unchanged!
     // ========================================================================

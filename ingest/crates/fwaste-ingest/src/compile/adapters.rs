@@ -27,10 +27,10 @@ use crate::compile::identity::{Country, GeoPoint, Site};
 use crate::compile::owners::{DatedOwnerEdge, OwnerAliasTable};
 use crate::compile::quantity_set::{
     CapacityEnvelope, CoverageTier, EnvelopeEvent, EnvelopeEventKind, EnvelopeSnapshot,
-    LineageClass, ProcurementTask, QuantitySet, SetInterpretation, SetMember, SetResult,
-    SetSemantics, TwinMeasurand, check_capacity_wording, compile_quantity_set_intersect,
+    LineageClass, QuantitySet, SetInterpretation, SetMember, SetResult, SetSemantics,
+    TwinMeasurand, check_capacity_wording, compile_quantity_set_intersect,
 };
-use crate::compile::{TaskValue, check_staleness_clock, ratio_to_decimal, tx_time_rfc3339};
+use crate::compile::{check_staleness_clock, ratio_to_decimal, tx_time_rfc3339};
 use crate::dialects::{parse_delimited, parse_swis_with_dialect, parse_tx_coord_with_dialect};
 use crate::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use fwaste_core::ratio::{Ratio, Rounding};
@@ -888,6 +888,19 @@ pub struct TwinCardInputs<'a> {
     pub as_known_at: TxTime,
 }
 
+/// A contradiction on a card and the evidence that would settle it (`ADR-TWIN-16`).
+///
+/// It carries no cost, delay or score, because compiling a card estimates none of them. Someone who has
+/// estimated them adds the task to the work queue as a [`ProcurementTask`](super::quantity_set::ProcurementTask).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenTask {
+    pub id: String,
+    pub kind: ContradictionKind,
+    pub site: String,
+    pub resolver: String,
+}
+
 /// Complete MVC-0 per-landfill twin card (`BD-043`, plan §37.1–§37.7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -908,7 +921,7 @@ pub struct TwinCard {
     pub density_prior: QuantityInterval,
     pub coverage_tier: CoverageTier,
     pub contradictions: Vec<TwinContradiction>,
-    pub procurement_tasks: Vec<ProcurementTask>,
+    pub procurement_tasks: Vec<OpenTask>,
     /// Disclosure-safe summary line checked against `FWASTE-REF-492`.
     pub summary_statement: String,
     /// Always `NoClaimFlags::NONE` (`capacity_disclosure_claim = false`, §37.7).
@@ -1078,7 +1091,7 @@ pub fn compile_mvc0_twin_card(inputs: TwinCardInputs<'_>) -> IngestResult<TwinCa
         SetResult::EmptyContradiction { .. } => None,
     };
 
-    // 6. Turn every typed contradiction into a work-queue ProcurementTask (ADR-TWIN-16).
+    // 6. Name the evidence that would settle each contradiction (ADR-TWIN-16).
     let mut procurement_tasks = Vec::with_capacity(contradictions.len());
     for (idx, c) in contradictions.iter().enumerate() {
         let resolver = match c.kind {
@@ -1091,21 +1104,12 @@ pub fn compile_mvc0_twin_card(inputs: TwinCardInputs<'_>) -> IngestResult<TwinCa
             ContradictionKind::CoordinateDefect => "verify_facility_footprint_geometry",
             ContradictionKind::OwnerMismatch => "check_sec_8k_and_doj_decree",
         };
-        let task = ProcurementTask {
+        procurement_tasks.push(OpenTask {
             id: format!("task:{}:{:02}", inputs.site.id, idx + 1),
             kind: c.kind,
-            sites: vec![inputs.site.id.clone()],
+            site: inputs.site.id.clone(),
             resolver: resolver.into(),
-            value: TaskValue::ProcurementPriority {
-                score: Decimal::new(100, 0).map_err(|e| IngestError::Usage(e.to_string()))?,
-            },
-            cost_lo_usd: Decimal::new(500, 0).map_err(|e| IngestError::Usage(e.to_string()))?,
-            cost_hi_usd: Decimal::new(2_500, 0).map_err(|e| IngestError::Usage(e.to_string()))?,
-            delay_days: 14,
-            deadline: None,
-        };
-        task.validate()?;
-        procurement_tasks.push(task);
+        });
     }
 
     let summary_statement = match &remaining_capacity.result {
