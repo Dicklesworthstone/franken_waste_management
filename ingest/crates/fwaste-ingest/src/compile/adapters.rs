@@ -610,100 +610,145 @@ pub fn diff_swis_snapshots(
     Ok(events)
 }
 
-/// One parsed disposal row from California CalRecycle `RDRS` (`BD-043`, short tons `st`).
+/// The material streams of CalRecycle's RDRS report 3, and whether each is disposal. The rest is
+/// material a landfill puts to use, as daily cover, in roads or on slopes, and is not disposal.
+const CA_RDRS_STREAMS: [(&str, bool); 14] = [
+    ("Landfill Disposal", true),
+    ("Disaster Debris Disposal", true),
+    ("Designated Waste Disposal", true),
+    ("Transformation Disposal", true),
+    ("EMSW Conversion Disposal", true),
+    ("Other Disposal", true),
+    ("Total Green Material ADC", false),
+    ("Total Green Material AIC", false),
+    ("Total Green Material Construction", false),
+    (
+        "Total Green Material Landscaping and Erosion Control",
+        false,
+    ),
+    ("Total Non-Green Material ADC", false),
+    ("Total Non-Green Material AIC", false),
+    ("Total Non-Green Material Construction", false),
+    (
+        "Total Non-Green Material Landscaping and Erosion Control",
+        false,
+    ),
+];
+
+/// One material stream at one facility over a year, from CalRecycle's RDRS report 3, "Disposal
+/// Facility Summary of Total Tons". The report knows a facility by its RDRS number and never gives
+/// a SWIS number.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CaRdrsDisposalRecord {
-    pub swis_number: String,
+pub struct CaRdrsRecord {
+    /// `RD` and the number, as in the facility's label.
+    pub rdrs_id: String,
+    pub facility: String,
+    pub stream: String,
+    pub is_disposal: bool,
     pub reporting_year: u16,
-    pub quarter: u8,
-    pub disposal_tons_st: Decimal,
-    pub valid_from: Date,
+    /// Short tons in each quarter. Nothing is there where nothing was reported, which is not zero.
+    pub quarters_st: [Option<Decimal>; 4],
     #[serde(with = "tx_time_rfc3339")]
     pub known_from: TxTime,
     pub source_snapshot: String,
 }
 
-/// Parse CalRecycle `RDRS` quarterly disposal CSV (`swis_number,reporting_year,quarter,disposal_tons_st`).
-pub fn parse_ca_rdrs_csv(
-    csv_text: &str,
+/// Reads RDRS report 3 as its Export To Excel button gives it by quarter, saved as CSV.
+///
+/// <https://www2.calrecycle.ca.gov/RecyclingDisposalReporting/Reports/DisposalFacilitesAllocationTons>
+pub fn parse_ca_rdrs_export(
+    export: &[u8],
     source_snapshot: &str,
-    valid_from: Date,
     known_from: TxTime,
-) -> IngestResult<Vec<CaRdrsDisposalRecord>> {
+) -> IngestResult<Vec<CaRdrsRecord>> {
     if source_snapshot.trim().is_empty() {
         return Err(IngestError::Usage(
             "source_snapshot must not be empty".into(),
         ));
     }
-    let table = parse_delimited(csv_text, ',')?;
-    if table.len() < 2 {
+    if export.starts_with(b"PK") {
         return Err(IngestError::Usage(
-            "CA RDRS CSV requires header + at least one row".into(),
+            "the CA RDRS export is still an Excel workbook: save its first sheet as CSV UTF-8"
+                .into(),
         ));
     }
-    let headers: BTreeMap<String, usize> = table[0]
-        .iter()
-        .enumerate()
-        .map(|(i, h)| (h.trim().to_ascii_lowercase(), i))
-        .collect();
-    let col = |name: &str| -> IngestResult<usize> {
-        headers.get(name).copied().ok_or_else(|| {
-            IngestRefusal::new(
-                codes::REF_QUARANTINED,
-                format!("CA RDRS CSV missing required column {name:?}"),
-            )
-            .into()
-        })
+    let text = std::str::from_utf8(export)
+        .map_err(|e| IngestError::Usage(format!("the CA RDRS export is not UTF-8: {e}")))?;
+    let quarantined = |why: String| -> IngestError {
+        IngestRefusal::new(codes::REF_QUARANTINED, format!("CA RDRS export {why}")).into()
     };
-    let i_swis = col("swis_number")?;
-    let i_yr = col("reporting_year")?;
-    let i_q = col("quarter")?;
-    let i_tons = col("disposal_tons_st")?;
+    let table = parse_delimited(text.trim_start_matches('\u{feff}'), ',')?;
+    let Some((header, rows)) = table.split_first().filter(|(_, rows)| !rows.is_empty()) else {
+        return Err(quarantined("holds no rows".into()));
+    };
+    let col = |name: &str| -> IngestResult<usize> {
+        header
+            .iter()
+            .position(|h| h.trim().eq_ignore_ascii_case(name))
+            .ok_or_else(|| quarantined(format!("has no column {name:?}")))
+    };
+    let label = col("Reporting Entity ( RDRS #)")?;
+    let stream = col("Total Tons by Material Stream")?;
+    let id = col("RDRSID")?;
+    let year = col("Year")?;
+    let quarters = [col("Q1")?, col("Q2")?, col("Q3")?, col("Q4")?];
 
-    let mut out = Vec::with_capacity(table.len() - 1);
-    for (idx, r) in table.iter().skip(1).enumerate() {
-        if r.len() != table[0].len() {
-            return Err(IngestRefusal::new(
-                codes::REF_QUARANTINED,
-                format!(
-                    "CA RDRS row {} has {} columns vs {} headers",
-                    idx + 1,
-                    r.len(),
-                    table[0].len()
-                ),
-            )
-            .into());
-        }
-        let swis_number = r[i_swis].trim().to_string();
-        if swis_number.is_empty() {
-            return Err(IngestError::Usage(format!(
-                "CA RDRS row {} has empty swis_number",
-                idx + 1
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::with_capacity(rows.len());
+    for (idx, r) in rows.iter().enumerate() {
+        let row = idx + 1;
+        if r.len() != header.len() {
+            return Err(quarantined(format!(
+                "row {row} has {} columns against {} in the header",
+                r.len(),
+                header.len()
             )));
         }
-        let reporting_year: u16 = r[i_yr].trim().parse().map_err(|e| {
-            IngestError::Usage(format!(
-                "CA RDRS row {} invalid reporting_year: {e}",
-                idx + 1
-            ))
-        })?;
-        let quarter: u8 = r[i_q].trim().parse().map_err(|e| {
-            IngestError::Usage(format!("CA RDRS row {} invalid quarter: {e}", idx + 1))
-        })?;
-        if !(1..=4).contains(&quarter) {
-            return Err(IngestError::Usage(format!(
-                "CA RDRS row {} quarter {quarter} must be in 1..=4",
-                idx + 1
+        let rdrs_id = format!("RD{}", r[id].trim());
+        // The label ends in the same number, which shows the columns still line up.
+        let facility = r[label]
+            .trim()
+            .strip_suffix(')')
+            .and_then(|l| l.strip_suffix(rdrs_id.as_str()))
+            .and_then(|l| l.strip_suffix('('))
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && rdrs_id.len() > 2)
+            .ok_or_else(|| {
+                quarantined(format!(
+                    "row {row} labels its facility {:?} but numbers it {:?}",
+                    r[label], r[id]
+                ))
+            })?;
+        let name = r[stream].trim();
+        let Some((_, is_disposal)) = CA_RDRS_STREAMS.iter().find(|(known, _)| *known == name)
+        else {
+            return Err(quarantined(format!(
+                "row {row} has a material stream not known to be disposal or reuse: {name:?}"
+            )));
+        };
+        let reporting_year: u16 = r[year]
+            .trim()
+            .parse()
+            .map_err(|e| quarantined(format!("row {row} has the year {:?}: {e}", r[year])))?;
+        if !seen.insert((rdrs_id.clone(), name.to_string(), reporting_year)) {
+            return Err(quarantined(format!(
+                "row {row} repeats {rdrs_id}, {name}, {reporting_year}, which would count its tons twice"
             )));
         }
-        let disposal_tons_st = parse_nonneg_decimal("disposal_tons_st", &r[i_tons])?;
-        out.push(CaRdrsDisposalRecord {
-            swis_number,
+        let mut quarters_st = [None; 4];
+        for (slot, &at) in quarters_st.iter_mut().zip(&quarters) {
+            if !r[at].trim().is_empty() {
+                *slot = Some(parse_nonneg_decimal(&header[at], &r[at])?);
+            }
+        }
+        out.push(CaRdrsRecord {
+            rdrs_id,
+            facility: facility.to_string(),
+            stream: name.to_string(),
+            is_disposal: *is_disposal,
             reporting_year,
-            quarter,
-            disposal_tons_st,
-            valid_from,
+            quarters_st,
             known_from,
             source_snapshot: source_snapshot.to_string(),
         });
@@ -711,34 +756,56 @@ pub fn parse_ca_rdrs_csv(
     Ok(out)
 }
 
-/// Aggregate RDRS quarterly disposal records to exact annual short-ton totals per `(swis_number, year)`.
-/// Rejects duplicate `(swis_number, reporting_year, quarter)` rows to prevent double-counting.
-pub fn aggregate_rdrs_annual_st(
-    rows: &[CaRdrsDisposalRecord],
-) -> IngestResult<BTreeMap<(String, u16), Decimal>> {
-    let mut seen_quarters = std::collections::BTreeSet::new();
-    let mut totals: BTreeMap<(String, u16), Ratio> = BTreeMap::new();
+/// What one facility reported over one year.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaRdrsYear {
+    pub facility: String,
+    /// Short tons disposed of, over every disposal stream.
+    pub disposal_st: Decimal,
+    /// Short tons put to use at the facility instead.
+    pub reused_st: Decimal,
+    /// Quarters with a disposal figure. Under four, `disposal_st` is less than a year's.
+    pub disposal_quarters: u8,
+}
+
+/// Adds each facility's streams up by year.
+pub fn ca_rdrs_years(rows: &[CaRdrsRecord]) -> IngestResult<BTreeMap<(String, u16), CaRdrsYear>> {
+    let mut by_year: BTreeMap<(String, u16), Vec<&CaRdrsRecord>> = BTreeMap::new();
     for r in rows {
-        if !seen_quarters.insert((r.swis_number.as_str(), r.reporting_year, r.quarter)) {
-            return Err(IngestError::Usage(format!(
-                "duplicate CA RDRS quarter ({}, {}, Q{}) would double-count disposal",
-                r.swis_number, r.reporting_year, r.quarter
-            )));
+        by_year
+            .entry((r.rdrs_id.clone(), r.reporting_year))
+            .or_default()
+            .push(r);
+    }
+    let total = |streams: &[&CaRdrsRecord], disposal: bool| -> IngestResult<Decimal> {
+        let mut sum = Ratio::ZERO;
+        for r in streams.iter().filter(|r| r.is_disposal == disposal) {
+            for st in r.quarters_st.iter().flatten() {
+                sum = Ratio::from_decimal(*st)
+                    .and_then(|st| sum.checked_add(st))
+                    .map_err(|e| IngestError::Usage(e.to_string()))?;
+            }
         }
-        let v = Ratio::from_decimal(r.disposal_tons_st)
-            .map_err(|e| IngestError::Usage(e.to_string()))?;
-        let entry = totals
-            .entry((r.swis_number.clone(), r.reporting_year))
-            .or_insert(Ratio::ZERO);
-        *entry = entry
-            .checked_add(v)
-            .map_err(|e| IngestError::Usage(e.to_string()))?;
-    }
-    let mut out = BTreeMap::new();
-    for (k, v) in totals {
-        out.insert(k, ratio_to_decimal(v, 2, Rounding::HalfEven)?);
-    }
-    Ok(out)
+        ratio_to_decimal(sum, 2, Rounding::HalfEven)
+    };
+    by_year
+        .into_iter()
+        .map(|(key, streams)| {
+            let reported = |q: &usize| {
+                streams
+                    .iter()
+                    .any(|r| r.is_disposal && r.quarters_st[*q].is_some())
+            };
+            let year = CaRdrsYear {
+                facility: streams[0].facility.clone(),
+                disposal_st: total(&streams, true)?,
+                reused_st: total(&streams, false)?,
+                disposal_quarters: (0..4).filter(reported).count() as u8,
+            };
+            Ok((key, year))
+        })
+        .collect()
 }
 
 // ============================================================================

@@ -232,6 +232,12 @@ fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value)
         Some(i64::from(code)),
         "step {step} envelope exit field must match process exit code"
     );
+    // No failure is a dead end: each says what to do next.
+    let steps = env["next_actions"].as_array().unwrap();
+    assert!(
+        code == 0 || steps.iter().any(|n| !n["why"].as_str().unwrap().is_empty()),
+        "step {step} failed with no next action: {env}"
+    );
 
     let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
     let mut h = Sha256::new();
@@ -1240,8 +1246,9 @@ fn cli_end_to_end_wp05_twin_subcommands() {
     let as187_path = tmp.path().join("as187.csv");
     fs::write(
         &as187_path,
-        "permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_cy,remaining_years,compaction_lb_per_cy,latitude,longitude,owner_name\n\
-         2278A,McCommas Bluff Landfill,Dallas,2024,1850000,28000000,15.1,1320,32.68,-96.74,City of Dallas\n",
+        "cog,permit,site_name,county,type,tons_fy2024_st,rem_cy,rate_lb_cy,rem_tons_st,rem_yrs,check_remtons,list_match,rn,list_lat,list_lon,list_status,list_name\n\
+         4,2278A,McCommas Bluff Landfill,Dallas,1,1850000.0,28000000.0,1320.0,18480000.0,15.1,0.0,exact,RN100000001,32.68,-96.74,ACTIVE,MCCOMMAS BLUFF\n\
+         4,99,No Minus Sign,Dallas,1,10.0,20.0,1000.0,10.0,,0.0,exact,RN100000002,32.68,96.74,ACTIVE,X\n",
     )
     .unwrap();
     let (c_tx, e_tx) = run_mirror(
@@ -1265,7 +1272,9 @@ fn cli_end_to_end_wp05_twin_subcommands() {
         ],
     );
     assert_eq!(c_tx, 0);
-    assert_eq!(e_tx["result"]["row_count"], 1);
+    assert_eq!(e_tx["result"]["row_count"], 2);
+    assert_eq!(e_tx["result"]["fiscal_year"], 2024);
+    assert_eq!(e_tx["result"]["without_location"], 1);
 
     let (c_tx_stale, e_tx_stale) = run_mirror(
         "BD-043",
@@ -1293,15 +1302,15 @@ fn cli_end_to_end_wp05_twin_subcommands() {
     // 5. twin-parse-ca (BD-043): UTF-16LE shifted-header SWIS (9 headers, 10 data cols after ZIP Code) + RDRS CSV!
     let swis_path = tmp.path().join("swis_utf16le.bin");
     let rdrs_path = tmp.path().join("rdrs.csv");
-    let swis_csv = "SWIS Number,Site Name,County,ZIP Code,Owner Name,Remaining Capacity,Latitude,Longitude\n\
-                    19-AA-2000,Sunshine Canyon Landfill,Los Angeles,91344,,Republic Services,15000000,34.3350,-118.5150\n";
+    let swis_csv = "SWIS Number,Site Name,Activity,Activity Category,Activity Operational Status,County,ZIP Code,EPA Federal RegistryID,Remaining Capacity,Remaining Capacity Date,Max Permit Capacity,Capacity UoM,Cease Operation,Cease Operation Type,Latitude,Longitude\n\
+                    19-AA-2000,Sunshine Canyon Landfill,Solid Waste Landfill,Disposal,Active,Los Angeles,91344,,110000000001,15000000,6/30/2025 12:00:00 AM,95000000,Cubic Yards,10/22/2037,Estimated,34.3350,-118.5150\n";
     let swis_utf16 = fwaste_ingest::dialects::encode_utf16le_no_bom(swis_csv);
     fs::write(&swis_path, swis_utf16).unwrap();
     fs::write(
         &rdrs_path,
-        "swis_number,reporting_year,quarter,disposal_tons_st\n\
-         19-AA-2000,2025,1,520000\n\
-         19-AA-2000,2025,2,540000\n",
+        "Reporting Entity ( RDRS #),Total Tons by Material Stream,RDRSID,Year,Q1,Q2,Q3,Q4\n\
+         Sunshine Canyon Landfill (RD10000),Landfill Disposal,10000,2025,520000,540000,,\n\
+         Sunshine Canyon Landfill (RD10000),Total Green Material ADC,10000,2025,900,,,\n",
     )
     .unwrap();
     let (c_ca, e_ca) = run_mirror(
@@ -1324,13 +1333,19 @@ fn cli_end_to_end_wp05_twin_subcommands() {
     );
     assert_eq!(c_ca, 0);
     assert_eq!(e_ca["result"]["swis_count"], 1);
+    assert_eq!(e_ca["result"]["with_capacity"], 1);
     assert_eq!(
         e_ca["result"]["swis_records"][0]["header_shift_repaired"],
         true
     );
     assert_eq!(
-        e_ca["result"]["rdrs_annual_st"]["19-AA-2000:2025"],
-        "1060000.00"
+        e_ca["result"]["rdrs_years"]["RD10000:2025"],
+        serde_json::json!({
+            "facility": "Sunshine Canyon Landfill",
+            "disposal_st": "1060000.00",
+            "reused_st": "900.00",
+            "disposal_quarters": 2,
+        })
     );
 
     // Partial staleness flag (--as-of without --max-age-days) must exit 2 (Usage), never silently ignored!

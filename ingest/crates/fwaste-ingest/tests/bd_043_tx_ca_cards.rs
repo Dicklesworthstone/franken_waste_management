@@ -6,9 +6,9 @@ use fwaste_core::ratio::{Ratio, Rounding};
 use fwaste_core::time::{Date, TxTime};
 use fwaste_ingest::compile::adapters::{
     CaBenchKa76Site, CaBenchKa76Summary, KaWst76Revision, SourceFreshness, TwinCard,
-    TwinCardInputs, aggregate_rdrs_annual_st, compile_mvc0_twin_card, diff_swis_snapshots,
+    TwinCardInputs, ca_rdrs_years, compile_mvc0_twin_card, diff_swis_snapshots,
     evaluate_ca_bench_ka76, metric_tonnes_to_short_tons, open_twin_1_default_auf_st_per_cy,
-    parse_ca_rdrs_csv, parse_ca_swis_export, parse_tx_as187_csv,
+    parse_ca_rdrs_export, parse_ca_swis_export, parse_tx_as187_csv,
 };
 use fwaste_ingest::compile::cumulative::{
     AnnualTableInput, DisposalTable, FacilityYearTotal, MethodMember, MethodScope,
@@ -689,27 +689,63 @@ fn bd_043_tx_as187_and_ca_swis_rdrs_mvc0_cards_and_boundary_ref_231() {
     assert_eq!(swis_events.len(), 1);
     assert_eq!(swis_events[0].delta_capacity.to_string(), "5000000.00");
 
-    // CA RDRS quarterly disposal -> aggregated exact annual short tons!
-    let rdrs_csv = "\
-swis_number,reporting_year,quarter,disposal_tons_st
-19-AA-2000,2025,1,520000
-19-AA-2000,2025,2,540000
-19-AA-2000,2025,3,560000
-19-AA-2000,2025,4,530000
+    // CA RDRS report 3: disposal adds up over the quarters, and cover does not count as disposal.
+    let rdrs = "\u{feff}Reporting Entity ( RDRS #),Total Tons by Material Stream,RDRSID,Year,Q1,Q2,Q3,Q4,%Change 1 to 2 qtr\r
+Sunshine Canyon Landfill (RD10000),Landfill Disposal,10000,2025,520000,540000.25,560000,529999.75,3.85\r
+Sunshine Canyon Landfill (RD10000),Total Non-Green Material ADC,10000,2025,30000,,31000,,N/A\r
+Pine (Upper) Landfill (RD10001),Landfill Disposal,10001,2025,,,1200.5,,N/A\r
+Pine (Upper) Landfill (RD10001),Total Green Material ADC,10001,2025,75,,,,N/A\r
 ";
-    let rdrs_rows = parse_ca_rdrs_csv(rdrs_csv, "snap:rdrs-2025", d_w2, t_known).unwrap();
-    let rdrs_ann = aggregate_rdrs_annual_st(&rdrs_rows).unwrap();
-    assert_eq!(
-        rdrs_ann
-            .get(&("19-AA-2000".into(), 2025))
-            .unwrap()
-            .to_string(),
-        "2150000.00"
+    let read = |text: &str| parse_ca_rdrs_export(text.as_bytes(), "snap:rdrs-2025", t_known);
+    let rows = read(rdrs).unwrap();
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[2].facility, "Pine (Upper) Landfill");
+    assert_eq!(rows[2].quarters_st[1], None);
+    let years = ca_rdrs_years(&rows).unwrap();
+    let canyon = &years[&("RD10000".to_string(), 2025)];
+    assert_eq!(canyon.disposal_st.to_string(), "2150000.00");
+    assert_eq!(canyon.reused_st.to_string(), "61000.00");
+    assert_eq!(canyon.disposal_quarters, 4);
+    // Its one disposal quarter is the third. The cover it took in the first does not make two.
+    let pine = &years[&("RD10001".to_string(), 2025)];
+    assert_eq!(pine.disposal_st.to_string(), "1200.50");
+    assert_eq!(pine.disposal_quarters, 1);
+
+    let (head, last) = rdrs.trim_end().rsplit_once('\n').unwrap();
+    for (broken, why) in [
+        (format!("{rdrs}{last}\n"), "repeats RD10001"),
+        (
+            rdrs.replace("Landfill Disposal", "Lagoon Disposal"),
+            "Lagoon Disposal",
+        ),
+        (
+            rdrs.replace("RDRSID", "SWIS Number"),
+            "no column \"RDRSID\"",
+        ),
+        // One cell too many pushes every number a column along.
+        (
+            rdrs.replace("Disposal,10000,", "Disposal,,10000,"),
+            "columns against",
+        ),
+        (rdrs.replace("(RD10001)", "(RD10002)"), "but numbers it"),
+        (
+            rdrs.replace(",2025,520000", ",FY25,520000"),
+            "the year \"FY25\"",
+        ),
+        (head.lines().next().unwrap().to_string(), "holds no rows"),
+    ] {
+        let refusal = read(&broken).unwrap_err();
+        assert_eq!(refusal.refusal().unwrap().code, codes::REF_QUARANTINED);
+        assert!(
+            refusal.to_string().contains(why),
+            "{refusal} should say {why}"
+        );
+    }
+    let workbook = parse_ca_rdrs_export(b"PK\x03\x04", "snap:rdrs-2025", t_known).unwrap_err();
+    assert!(
+        workbook.to_string().contains("save its first sheet as CSV"),
+        "{workbook}"
     );
-    // Duplicate RDRS quarter must be rejected to prevent double-counting!
-    let mut dup_rdrs = rdrs_rows;
-    dup_rdrs.push(dup_rdrs[0].clone());
-    assert!(aggregate_rdrs_annual_st(&dup_rdrs).is_err());
 
     // Compile full CA MVC-0 TwinCard using OPEN-TWIN-1 [0.40, 0.90] st/cy default AUF!
     let ca_site = Site {

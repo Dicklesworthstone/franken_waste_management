@@ -8,7 +8,7 @@
 
 use fwaste_core::time::{Date, TxTime};
 use fwaste_ingest::compile::adapters::{
-    aggregate_rdrs_annual_st, parse_ca_rdrs_csv, parse_ca_swis_export, parse_tx_as187_csv,
+    CaRdrsYear, ca_rdrs_years, parse_ca_rdrs_export, parse_ca_swis_export, parse_tx_as187_csv,
 };
 use fwaste_ingest::compile::check_staleness_clock;
 use fwaste_ingest::compile::cumulative::{
@@ -200,75 +200,35 @@ fn usage_envelope(verb: &str, msg: &str) -> (ExitCode, Envelope) {
 }
 
 fn err_envelope(verb: &str, as_of: &str, err: IngestError) -> (ExitCode, Envelope) {
-    match err {
-        IngestError::Refused(r) => {
-            let exit = r.exit();
-            (exit, r.envelope(verb, as_of))
-        }
+    let exit = err.exit();
+    let (msg, next) = match err {
+        IngestError::Refused(r) => return (exit, r.envelope(verb, as_of)),
         IngestError::Usage(msg) => (
-            ExitCode::Usage,
-            Envelope {
-                fmt: FmtEnv1,
-                ok: false,
-                exit: ExitCode::Usage,
-                verb: verb.to_string(),
-                world: World::Sim,
-                mandate: None,
-                principal: None,
-                plan_digest: None,
-                as_of: as_of.to_string(),
-                determinism: Determinism::Bitwise,
-                result: Some(json!({ "error": msg })),
-                refusals: Vec::new(),
-                next_actions: vec![NextAction::cmd(
-                    &["fwaste-mirror", "help"],
-                    "show valid fwaste-mirror flags and subcommands",
-                )],
-                receipts: Vec::new(),
-                no_claim: NoClaimFlags::NONE,
-            },
+            msg,
+            NextAction::cmd(
+                &["fwaste-mirror", "help"],
+                "show valid fwaste-mirror flags and subcommands",
+            ),
         ),
-        IngestError::Missing(msg) => (
-            ExitCode::MissingInput,
-            Envelope {
-                fmt: FmtEnv1,
-                ok: false,
-                exit: ExitCode::MissingInput,
-                verb: verb.to_string(),
-                world: World::Sim,
-                mandate: None,
-                principal: None,
-                plan_digest: None,
-                as_of: as_of.to_string(),
-                determinism: Determinism::Bitwise,
-                result: Some(json!({ "error": msg })),
-                refusals: Vec::new(),
-                next_actions: Vec::new(),
-                receipts: Vec::new(),
-                no_claim: NoClaimFlags::NONE,
-            },
-        ),
-        IngestError::Io(msg) => (
-            ExitCode::VerificationFailure,
-            Envelope {
-                fmt: FmtEnv1,
-                ok: false,
-                exit: ExitCode::VerificationFailure,
-                verb: verb.to_string(),
-                world: World::Sim,
-                mandate: None,
-                principal: None,
-                plan_digest: None,
-                as_of: as_of.to_string(),
-                determinism: Determinism::Bitwise,
-                result: Some(json!({ "error": msg })),
-                refusals: Vec::new(),
-                next_actions: Vec::new(),
-                receipts: Vec::new(),
-                no_claim: NoClaimFlags::NONE,
-            },
-        ),
-    }
+        IngestError::Missing(msg) => {
+            let next = NextAction::human(&format!(
+                "put the file or store where the call names it, or name where it is, then make the same call: {msg}"
+            ));
+            (msg, next)
+        }
+        IngestError::Io(msg) => {
+            let next = NextAction::human(&format!(
+                "nothing was confirmed as written: check the disk, its permissions and the store named here before \
+                 the same call: {msg}"
+            ));
+            (msg, next)
+        }
+    };
+    let (_, mut env) = ok_envelope(verb, as_of, json!({ "error": msg }));
+    env.ok = false;
+    env.exit = exit;
+    env.next_actions.push(next);
+    (exit, env)
 }
 
 // ============================================================================
@@ -1213,7 +1173,9 @@ fn cmd_twin_parse_tx(args: &[String]) -> IngestResult<(String, Value)> {
         known_from_s.to_string(),
         json!({
             "adapter": "tx.tceq_as187",
+            "fiscal_year": records.first().map(|r| r.fiscal_year),
             "row_count": records.len(),
+            "without_location": records.iter().filter(|r| r.location.is_none()).count(),
             "records": records,
         }),
     ))
@@ -1262,28 +1224,27 @@ fn cmd_twin_parse_ca(args: &[String]) -> IngestResult<(String, Value)> {
         .map_err(|e| IngestError::Missing(format!("{}: {e}", swis_path.display())))?;
     let swis_records = parse_ca_swis_export(&swis_bytes, snap, valid_from, known_from)?;
 
-    let rdrs_annual: Option<BTreeMap<String, String>> = if let Some(rdrs_p) = f.opt("rdrs") {
-        let rdrs_path = Path::new(rdrs_p);
-        let rdrs_text = fs::read_to_string(rdrs_path)
-            .map_err(|e| IngestError::Missing(format!("{}: {e}", rdrs_path.display())))?;
-        let rows = parse_ca_rdrs_csv(&rdrs_text, snap, valid_from, known_from)?;
-        let agg = aggregate_rdrs_annual_st(&rows)?;
-        Some(
-            agg.into_iter()
-                .map(|((swis, yr), tons)| (format!("{swis}:{yr}"), tons.to_string()))
-                .collect(),
-        )
-    } else {
-        None
-    };
+    let rdrs_years: Option<BTreeMap<String, CaRdrsYear>> = f
+        .opt("rdrs")
+        .map(|path| -> IngestResult<_> {
+            let export =
+                fs::read(path).map_err(|e| IngestError::Missing(format!("{path}: {e}")))?;
+            let years = ca_rdrs_years(&parse_ca_rdrs_export(&export, snap, known_from)?)?;
+            Ok(years
+                .into_iter()
+                .map(|((id, year), sums)| (format!("{id}:{year}"), sums))
+                .collect())
+        })
+        .transpose()?;
 
     Ok((
         known_from_s.to_string(),
         json!({
             "adapter": "ca.calrecycle_swis_rdrs",
             "swis_count": swis_records.len(),
+            "with_capacity": swis_records.iter().filter(|r| r.remaining_capacity_cy.is_some()).count(),
             "swis_records": swis_records,
-            "rdrs_annual_st": rdrs_annual,
+            "rdrs_years": rdrs_years,
         }),
     ))
 }
