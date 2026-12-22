@@ -12,6 +12,11 @@ from test_hourly import small
 
 
 class Checksums(unittest.TestCase):
+    def test_distinguish_review_code_from_calendar_calculation(self):
+        self.assertTrue(review.same_reviewer(review.reviewer_pin()))
+        for other in (None, False, [], "é"*64, "0"*64, timing.method(), model.pin()):
+            self.assertFalse(review.same_reviewer(other))
+
     def test_exact_names_without_using_paths_in_a_manifest(self):
         support = {"2024": {"hh:1": "missing", "hh:2": "complete"}, "2025": {"hh:1": "complete"}}
         first = b"a"*64+b"  my private folder/2024-2.json\n"
@@ -31,8 +36,9 @@ class Reconcile(unittest.TestCase):
         cls.data = small()
         cls.method = timing.method()
         cls.pin = "a"*64
-        cls.refs = {("a","2025",n,"outlet"): model.compare(cls.data,"a","2025",n,"outlet") for n in (1,2)}
-        # Only the wet-window case is simulated. Repeat it to construct a calendar-shaped validation input.
+        cls.refs = {("a", "2025", n, o): model.compare(cls.data, "a", "2025", n, o)
+                    for n in (1, 2) for o in ("none", "outlet")}
+        # Repeat the simulated wet-window case to construct a calendar-shaped validation input.
         first = timing.experiment(cls.data, "a", "2025", date(2025,1,1))
         rows = [dict(copy.deepcopy(first["rows"][0]), day=d) for d in range(362)]
         cls.doc = dict(format=timing.FORMAT, study=cls.pin, method=cls.method, model=model.pin(),
@@ -80,6 +86,51 @@ class Reconcile(unittest.TestCase):
         altered["counts"] = timing.summarize(altered["rows"])
         with self.assertRaisesRegex(payload.Refusal, "wet window replay changed"):
             self.check(altered)
+
+    def test_other_open_control_must_match_stations_service_and_fleet(self):
+        for change in (lambda c: c["inputs"][0].update(station="unrelated"),
+                       lambda c: c["settings"].update(loads=5),
+                       lambda c: c["settings"].update(fleet=1),
+                       lambda c: c["settings"].update(outage="outlet"),
+                       lambda c: c.update(wettest=True),
+                       lambda c: c["uniform"].update(queue_min=-1),
+                       lambda c: c["measured"].update(by_site_l=[8, 0, 0], deficit_l=0)):
+            refs = copy.deepcopy(self.refs)
+            change(refs["a", "2025", 2, "none"])
+            with self.assertRaises(payload.Refusal):
+                review.check_calendar(self.data, self.pin, self.method, "a", "2025", self.doc, refs)
+
+    def test_closure_disagreements_exclude_an_existing_shortfall_and_retain_sub_litre_failures(self):
+        ok = dict(feasible=True, deficit_l=0)
+        small_loss = dict(feasible=False, deficit_l=0)
+        loss = dict(feasible=False, deficit_l=5)
+        refs = {("a", "2024", 1, "none"): dict(uniform=ok, measured=small_loss),
+                ("a", "2024", 2, "none"): dict(uniform=ok, measured=ok)}
+        rows = [dict(day=0, uniform=[ok, ok], measured=[loss, ok]),
+                dict(day=59, uniform=[ok, small_loss], measured=[ok, ok]),
+                dict(day=60, uniform=[loss, ok], measured=[loss, loss])]
+        doc = dict(anchor="a", year="2024", rows=rows, settings=dict(start=59),
+                   inputs=[dict(id=k, station="same") for k in "abc"])
+        s = review.open_outlet([doc], refs)
+        self.assertEqual(s["controls"], dict(both=1, uniform_only=1, measured_only=0, neither=0))
+        self.assertEqual(s["matrix"]["uniform_only"], dict(both=1, uniform_only=1, measured_only=0, neither=1))
+        self.assertEqual(s["matrix"]["both"], dict(both=1, uniform_only=1, measured_only=1, neither=0))
+        self.assertEqual(s["disagreements_after_both_fit"], dict(group_years=1, point_sets=1, gauges=1, dates=[
+            dict(anchor="a", start="2024-02-29", trucks=2, wet_window=True, fits="measured_only",
+                 uniform_l=0, measured_l=0),
+            dict(anchor="a", start="2024-03-01", trucks=2, wet_window=False, fits="uniform_only",
+                 uniform_l=0, measured_l=5)]))
+
+    def test_all_sixteen_continuous_to_interrupted_outcomes_stay_distinct(self):
+        states = ("neither", "measured_only", "uniform_only", "both")
+        choices = [dict(uniform=dict(feasible=u, deficit_l=int(not u)), measured=dict(feasible=m, deficit_l=int(not m)))
+                   for u in (False, True) for m in (False, True)]
+        days = [dict(day=i, uniform=[c["uniform"]]*2, measured=[c["measured"]]*2) for i, c in enumerate(choices)]
+        refs = {(key, "2025", n, "none"): choices[2*i+n-1] for i, key in enumerate("ab") for n in (1, 2)}
+        docs = [dict(anchor=k, year="2025", rows=days, settings=dict(start=0), inputs=self.doc["inputs"]) for k in "ab"]
+        results = review.open_outlet(docs, refs)
+        self.assertEqual(results["matrix"], {x: {y: 1 for y in states} for x in states})
+        self.assertEqual(len(results["disagreements_after_both_fit"]["dates"]), 2)
 
     def test_tied_litres_can_have_distinct_feasibility(self):
         case = dict(deficit_l=0, by_site_l=[0]*3, trips=0, deferred=0, queue_min=0, feasible=True)

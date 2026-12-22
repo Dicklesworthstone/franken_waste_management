@@ -310,6 +310,149 @@ can differ in sum from a separately rounded total by one litre.
   recorded hours. Glencoe accounts for the remaining comparison. The
   all-dates experiment follows up that single reversal.
 
+## What changes across all shutdown dates?
+
+We followed up the Glencoe result by moving the start through every
+four-day window that fits inside its year. The 38 groups in 2024
+supply 363 starts each. The 33 in 2025 supply 362 each. That gives
+**25,740 group and date combinations**. Each runs a whole year with
+one or two trucks and uniform or recorded rain, for 102,960 runs.
+These include the 284 interrupted runs at the automatic start. No
+year starts with water from the previous year.
+
+### Does the second truck help?
+
+Compare two trucks with one by annual shortfall rounded to litres.
+Read across a row to see how the result under uniform rain changes
+when using recorded hours. A tie can include two large shortfalls.
+
+| With uniform rain | Recorded hours favor two | Recorded hours tie | Recorded hours favor one | Total starts |
+|---|---:|---:|---:|---:|
+| Two trucks do better | 3,244 | 1,037 | 0 | 4,281 |
+| Tie | 32 | 21,423 | 0 | 21,455 |
+| One truck does better | 1 | 3 | 0 | 4 |
+| All starts | 3,277 | 22,463 | 0 | 25,740 |
+
+**Glencoe on June 15 was the only strict reversal.** On another
+1,072 starts a tie replaced a difference or vice versa. Moving from
+one truck to two brought the whole group within storage on 30 starts
+under uniform rain and 11 with recorded hours. Those counts use the
+unrounded storage test. They say nothing about the price of a second
+truck, feasibility of a road route or ability to book receiving space.
+
+### Would storage have failed with the outlet open?
+
+Hold fleet size fixed to get 51,480 comparisons of the two rainfall
+schedules. There were 5,039 cases in which only uniform rain fit.
+**5,023 already had that disagreement with treatment available all
+year.** Counting each as a new failure caused by the shutdown would
+count the same underlying problem hundreds of times.
+
+Match each shutdown with the same anchor, year and fleet under
+continuous treatment. The second column counts those original pairs
+once. The other columns reuse them for every possible start. Each
+cell tells which rainfall schedules kept all three points within
+storage for the full year.
+
+| Fits with outlet open | Original pairs | Both fit after adding a shutdown | Only uniform fits | Only recorded fits | Neither fits |
+|---|---:|---:|---:|---:|---:|
+| Both | 56 | 20,225 | 16 | 0 | 59 |
+| Only uniform | 14 | 0 | 5,023 | 0 | 59 |
+| Only recorded | 0 | 0 | 0 | 0 | 0 |
+| Neither | 72 | 0 | 0 | 0 | 26,098 |
+| All | 142 | 20,225 | 5,039 | 0 | 26,216 |
+
+Of the 20,300 comparisons starting with two passing controls, both
+schedules failed on 59 starts. The **16 new disagreements** involved
+seven group-years, four sets of points and five gauges. In all 16
+only uniform rain fit. Three occurred at the automatic start.
+In two cases the entire shortfall occurred during the four days.
+Seven had shortfalls both during and after the shutdown. In the
+remaining seven storage first ran out **after treatment resumed**.
+
+The 5,039 disagreements span 14 group-years and seven sets. To see
+how reuse matters, take the first anchor per set in each year, then
+try a separate selection that avoids reusing points or gauges across
+groups. Use the [ID order described below](#move-the-shutdown-across-the-year).
+The last column restricts the preceding column to pairs whose controls
+both passed.
+
+| Year and selection | Groups | Starts | Fleet and date pairs | Timing disagreements | New disagreements |
+|---|---:|---:|---:|---:|---:|
+| 2024, all | 38 | 13,794 | 27,588 | 5,036 | 13 |
+| 2024, first per set | 22 | 7,986 | 15,972 | 2,162 | 7 |
+| 2024, no reuse | 12 | 4,356 | 8,712 | 1,436 | 7 |
+| 2025, all | 33 | 11,946 | 23,892 | 3 | 3 |
+| 2025, first per set | 20 | 7,240 | 14,480 | 2 | 2 |
+| 2025, no reuse | 10 | 3,620 | 7,240 | 0 | 0 |
+
+The no-reuse selection omits the Glencoe anchor. Its zero reversals
+therefore cannot refute the Glencoe example. Nearby dates overlap
+by up to three days, share the rest of the year's weather and repeat
+the same equipment assumptions. These are exploratory comparisons
+with no estimated probability of occurrence.
+
+### A shortfall nine days after reopening
+
+Choose **Denton**, 2024, **One** tanker. Set **First day without treatment**
+to May 24. Expand **Where did the water go during the shutdown?** The
+gauge records only 5.588 mm across those four days. At the end of May
+27 the three tanks and sumps hold 276.330 m³ under recorded rain. The
+outlet reopens on May 28. The gauge receives **174.752 mm** over the
+next nine days.
+
+| Treatment and rain | Held May 27, m³ | Held May 28, m³ | Held June 2, m³ | Held June 5, m³ | Held June 6, m³ | Annual shortfall, m³ |
+|---|---:|---:|---:|---:|---:|---:|
+| Open, uniform | 0.000 | 152.839 | 1,110.746 | 1,415.068 | 1,530.964 | 0.000 |
+| Closed May 24–27, uniform | 276.672 | 400.456 | 1,298.364 | 1,602.685 | 1,698.581 | 0.000 |
+| Open, recorded | 0.000 | 326.775 | 1,035.454 | 1,548.466 | 1,594.588 | 0.000 |
+| Closed May 24–27, recorded | 276.330 | 567.596 | 1,236.275 | 1,749.287 | 1,745.926 | 29.483 |
+
+Held volumes are end-of-day sums. In the last row only 50.713 m³
+remained across the three separate stores at the end of June 5.
+Choose **View hourly chart** and inspect June 6. C first runs short
+in the hour beginning at 01:00, A at 03:00 and B at 13:00 standard
+time. That day's only rain is 0.254 mm in the 06:00 hour. The tanker
+picks up at A at 07:00, C at 10:00, B at 14:00 and A again at 17:00.
+Earlier water keeps arriving while the truck is unavailable.
+
+During June 6, 346.122 m³ enters the sumps, the outlets treat 240.000 m³
+and the truck removes 80.000 m³. The remaining water accounts for the
+1,745.926 m³ still held and **29.483 m³** outside the model. The example
+was selected for its long delay among the 16 disagreements. It describes
+the hypothetical stocks and service rules. The gauge supplies no evidence
+of an actual failure.
+
+### How often is the wettest window the hardest?
+
+For each group-year, fleet and rainfall schedule, compare the automatic
+start with the largest annual shortfall over all starts. Keep every tie.
+
+| Rain timing | Trucks | Calendars | All starts tied | Automatic alone worst | Another start worse | Automatic fits | Automatic fits but some starts fail |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Uniform | 1 | 71 | 26 | 11 | 34 | 29 | 4 |
+| Uniform | 2 | 71 | 27 | 9 | 35 | 32 | 5 |
+| Recorded | 1 | 71 | 22 | 12 | 37 | 25 | 5 |
+| Recorded | 2 | 71 | 28 | 8 | 35 | 26 | 3 |
+| All | Both | 284 | 103 | 40 | 141 | 112 | 17 |
+
+In these calendars no automatic maximum tied with just some of the other
+starts. **17 of the 112 passing automatic cases** had at least one start
+that exceeded storage. The largest gap in annual shortfall was 674.438 m³
+at Denton with one truck and recorded hours. Compare April 8 with either
+June 1 or June 2 in the [Denton table](#a-drier-shutdown-can-leave-a-bigger-shortfall).
+The follow-up was motivated by the Denton result and uses the same records.
+
+## What happens below a single cell?
+
+The [drainage comparison](drainage.md#measured-hours-and-the-drainage-layer)
+uses all 173 point-years with a complete local gauge, including those
+without two matched neighbors. It keeps local pickups separate from
+shared haulage. At one placement the number of hours at or above the
+30 cm mark fell even as the available pore space ran out. The
+[Maryland Heights calculation](drainage.md#a-dry-hour-in-maryland-heights)
+shows how to reconcile the difference.
+
 ## Replay the comparison
 
 Run these Bash examples at the repository root. Use one
@@ -368,6 +511,10 @@ exit 8. The calendar command rejects starts outside January 1–December 28
 for that year. A single calendar date with `--trace` includes all four
 shift books. The annual paired comparison supplies the additional
 hour-by-hour chart data for the automatic or uninterrupted case.
+
+For the separate point calculation, keep the same shell and follow
+[Replay a placement](drainage.md#replay-a-placement). That command uses
+the same pinned hourly study and needs no calendar sweep.
 
 ### Check observations, bookings and the browser
 
@@ -458,3 +605,50 @@ January 1. Each reported gap is the largest rounded annual shortfall
 minus the rounded annual shortfall for that group's automatic date,
 holding rainfall schedule and fleet size fixed. The first largest gap
 in year and anchor order supplies an example if several tie.
+
+### Check the controls and the days after reopening
+
+The version 2 review identifies the review code separately from the
+model and calendar calculation. Its `open_outlet` report checks the
+continuous-treatment controls against the same three points, weather,
+service assumptions and number of trucks. Matrix rows are the open
+controls. Columns are the same cases with four days without treatment.
+The [browser replay](../tests/e2e/bd-140/hourly_calendar.py) also checks
+the original 568 runs, selects the new disagreements on screen and compares
+the daily ledgers with the browser's water balances. A version 1 review
+needs regenerating from the original calendars before that check.
+
+```bash
+jq '.combined.open_outlet' "$work/review.json"
+jq '.disagreements_after_both_fit[] |
+    [.anchor,.start,.trucks,.fits,.first_hour,
+    (.balances.measured | [.before,.during,.after,.annual])]' "$work/calendar-browser.json"
+```
+
+The first hour counts from midnight on January 1, starting at zero.
+A missing first hour is `null`. For the [May 24 example](#a-shortfall-nine-days-after-reopening),
+run the following in the same shell. In a one-date trace, `rows[0].day`
+is the requested start, while `settings.start` records the automatic start.
+The five day indices below select May 27, May 28, June 2, June 5 and June 6.
+Tickets use point indices 0–2 and minutes from local midnight.
+
+```bash
+timeout -k 10 300 "${py[@]}" "$tool/hourly.py" compare "${inputs[@]}" \
+  --id hh:1000372 --year 2024 --fleet 1 --outage none --trace \
+  --expect-model "$model" --require-feasible > "$work/continuous.json"
+timeout -k 10 300 "${py[@]}" "$tool/hourly_timing.py" "${inputs[@]}" \
+  --id hh:1000372 --year 2024 --date 2024-05-24 --trace \
+  --expect-method "$method" --out "$work/may.json"
+jq -s '
+  def ledger:
+    . as $op | {
+      held_m3: [147,148,153,156,157 | . as $d |
+        [$op.sites[].rows[$d] | .tank+.sump] | add],
+      first_hour: [.sites[].first],
+      june6: [.tickets[] | select(.day==157) | [.site,.pickup]],
+      annual_m3: .deficit};
+  . as $evidence | ["uniform","measured"][] as $m |
+  {rain:$m,open:($evidence[0][$m].operation | ledger),
+   interrupted:($evidence[1].rows[0][$m][0].operation | ledger)}
+' "$work/continuous.json" "$work/may.json"
+```

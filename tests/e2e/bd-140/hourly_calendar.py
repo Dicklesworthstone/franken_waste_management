@@ -5,7 +5,8 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from hourly_browser import atlas, assets, canonical, hourly, hourly_timing, offline, payload, require, src
+from hourly_browser import (atlas, assets, canonical, check_stocks, hourly, hourly_timing, offline, payload,
+                            require, selected, src, whole_years)
 import hourly_review
 
 
@@ -25,6 +26,35 @@ def exercise(page, key, year, rows, counts):
     return page.evaluate("a=>HourlyStudy.bounds(...a)", [key, year, values])
 
 
+def trace_controls(page, data, combined, counts):
+    """Follow each new disagreement in the UI. Locate loss before, during and after the four days."""
+    results = []
+    for item in combined["open_outlet"]["disagreements_after_both_fit"]["dates"]:
+        start, key, trucks = item["start"], item["anchor"], item["trucks"]
+        year = start[:4]
+        page.select_option("#year", year)
+        page.select_option("#anchor", key)
+        page.select_option("#trucks", str(trucks))
+        page.fill("#startDate", start)
+        current = selected(page)
+        require((current["key"], current["year"], current["trucks"], current["outage"]) ==
+                (key, year, trucks, "outlet") and page.input_value("#startDate") == start
+                and page.is_visible("#fourDays"), "wrong interruption in the browser")
+        case = check_stocks(page, data, counts)
+        balances = page.evaluate("HourlyStudy.balance(-1)")
+        first = {}
+        for mode in hourly_timing.MODES:
+            trial = case[mode][trucks-1]
+            require(trial["deficit_l"] == item[mode+"_l"] and trial["feasible"] == (item["fits"] == mode+"_only"),
+                    "different storage outcome in detailed replay")
+            first[mode] = min((s["first"] for s in trial["operation"]["sites"] if s["first"] is not None),
+                              default=None)
+            require(balances[mode]["before"] <= 1e-9, "shortfall before interruption despite feasible control")
+        results.append(dict(**item, first_hour=first, balances=balances))
+    require(counts["water_books"] == 8*len(results), "incomplete water ledgers")
+    return results
+
+
 def main():
     from playwright.sync_api import Error, sync_playwright
     parser = argparse.ArgumentParser(description=__doc__)
@@ -40,11 +70,13 @@ def main():
     view = edition["views"]["hourly"]
     data = hourly.load(folder/"hourly.json", view["pin"], view["known_from"])
     review = hourly_review.read(args.review, args.review_pin)
-    require(review["method"] == view["timing"] == hourly_timing.method()
+    require(review["format"] == hourly_review.FORMAT and hourly_review.same_reviewer(review.get("reviewer"))
+            and review["method"] == view["timing"] == hourly_timing.method()
             and review["study"] == view["pin"] and review["model"] == view["model"]
             and review["report"] == args.report_pin and review["manifest"] == args.manifest_pin,
             "wrong calendar review or edition")
-    errors, counts = [], Counter()
+    controls = hourly_review.read(args.report, args.report_pin)
+    errors, counts, annual, detailed = [], Counter(), Counter(), Counter()
     try:
         with sync_playwright() as pw:
             with pw.chromium.launch(channel="chrome", headless=True,
@@ -61,6 +93,10 @@ def main():
                 require(all(proof[field] == view[label] for field, label in
                             (("study", "pin"), ("model", "model"), ("timing", "timing"), ("receipt", "receipt"))),
                         "browser opened a different calendar")
+                # An annual failure can precede every simulated closure. Check continuous operation
+                # against the engines too, even when it is absent from all saved outage calendars.
+                whole_years(page, data, controls, annual)
+
                 def replay(k, y, r):
                     got = exercise(page, k, y, r, counts)
                     wet = hourly_review.model.prepare(data, k, y, 1, "outlet")[3]["start"]
@@ -71,17 +107,20 @@ def main():
 
                 rebuilt = hourly_review.review(data, view["pin"], args, replay)
                 require(canonical(rebuilt) == canonical(review), "review changed during replay")
+                windows = trace_controls(page, data, rebuilt["combined"], detailed)
                 require(counts["annual_cases"] == review["combined"]["annual_runs"]
                         and counts["starts"] == review["combined"]["starts"]
-                        and counts["group_years"] == review["combined"]["group_years"], "missing calendar comparisons")
+                        and counts["group_years"] == review["combined"]["group_years"]
+                        and annual["annual_cases"] == 8*counts["group_years"], "missing calendar comparisons")
                 require(not errors and page.is_hidden("#error")
                         and page.evaluate("document.documentElement.dataset.selectionState==='matched'"),
                         "stale selection, network request or calendar page error")
     except Error as exc:
         raise ValueError("offline calendar check failed "+str(exc)[:300]) from exc
     require(edition == atlas.verify(args.root, args.expect), "edition changed during calendar replay")
-    info = dict(release=args.expect, review=args.review_pin, study=view["pin"], method=view["timing"], checks=counts,
-                probability_model=False, **hourly.CLAIMS)
+    info = dict(release=args.expect, review=args.review_pin, study=view["pin"], method=view["timing"],
+                reviewer=review["reviewer"], checks=counts, annual_reference_checks=annual, stock_checks=detailed,
+                disagreements_after_both_fit=windows, probability_model=False, **hourly.CLAIMS)
     assets.private(args.out, canonical(info))
     return info
 

@@ -84,6 +84,7 @@ def check_stocks(page, data, counts):
                                 **{k: math.fsum(r[k] for r in closed) for k in ("inlet", "treated", "hauled")})
         offline.same(wanted, page.evaluate("i=>HourlyStudy.balance(i)", i), counts, f"{when}.water.{i}")
         counts["water_books"] += 2
+    return case
 
 
 def stress_controls(page, data, counts):

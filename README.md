@@ -29,7 +29,10 @@ With two trucks and four days without treatment, steady rain fits within storage
 When the water arrives at the recorded hours, storage falls short by 20.420 m³
 despite the same 167 trips. In [Glencoe](docs/hourly-precipitation.md#glencoe-minnesota-june-2024),
 check the one interruption date out of 363 when rainfall timing reverses
-which fleet leaves less water uncontained.
+which fleet leaves less water uncontained. Across [all 25,740 starts](docs/hourly-precipitation.md#what-changes-across-all-shutdown-dates),
+16 comparisons change from adequate storage with both rain schedules to a
+shortfall with recorded hours alone. In seven, storage first runs out
+[after treatment resumes](docs/hourly-precipitation.md#a-shortfall-nine-days-after-reopening).
 The weather and terrain come from public records.
 The vehicles, routes, receiving limits and outages are assumptions.
 
@@ -53,6 +56,10 @@ together, move the cell, trace a downhill path and inspect every day of the
 [water and tracer calculation](docs/storm-operations.md). These are scenarios.
 Open [the hourly drainage cutaway](docs/drainage.md) below the calendar to test
 how much water would stay upstream of the sump under four conductivity assumptions.
+The [single-cell replay](docs/drainage.md#measured-hours-and-the-drainage-layer)
+also works where two nearby points lack complete gauges. In the Kapolei
+example, moving the square 100 m north changes the modeled time at or above
+30 cm from 43 hours to zero. Moving it south gives 79 hours with the same rain.
 Select **Compare nationwide** for [4,378 direct links](docs/storm-operations.md#compare-locations-and-gauges-nationwide).
 In 2025, 2,392 links have two common gauges. Holding the outage dates fixed,
 changing gauges switches the storage outcome in 522 cases. Changing coordinates
@@ -369,6 +376,7 @@ tools/decision_checks/                               offline inventory readers, 
 docs/us-waste-twin.md                                the fourteen atlas views, their inputs, worked examples, replay and installation
 docs/shared-haulage.md                               shared tankers, shift books, timing, opening stocks and regional comparisons
 docs/hourly-precipitation.md                         NOAA gauge hours, station exclusions, paired shifts and outage calendars
+docs/drainage.md                                     storage under the cell, hourly gauges and 100 m placement tests
 web/                                                 franken-waste.com: a static site whose twins and calculators run this workspace's Rust as WebAssembly
 docs/upstream/, docs/field/                          upstream ask filings; owner drafts for field-data requests
 COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md   the plan (assembled from planning/plan_parts; do not hand-edit)

@@ -1,7 +1,8 @@
-"""Reconcile all outage calendars against the paired wet windows and measure dependence on shared inputs."""
+"""Compare complete outage calendars with continuous treatment and the wettest three-day windows."""
 import argparse
 from collections import Counter
 from datetime import date, timedelta
+from hmac import compare_digest
 from pathlib import Path
 import re
 import sys
@@ -12,9 +13,18 @@ import hourly_model as model
 import hourly_timing as timing
 from hourly import YEARS, assets, canonical, payload, require, rt, src
 
-FORMAT = "fwaste-hourly-calendar-review-v1"
+FORMAT = "fwaste-hourly-calendar-review-v2"
 FIELDS = ("deficit_l", "by_site_l", "trips", "deferred", "queue_min", "feasible")
 EFFECTS = ("lower", "tied", "higher")
+STORAGE = ("neither", "uniform_only", "measured_only", "both")
+
+
+def reviewer_pin():
+    return rt.digest(Path(__file__).read_bytes())
+
+
+def same_reviewer(recorded):
+    return isinstance(recorded, str) and recorded.isascii() and compare_digest(recorded, reviewer_pin())
 
 
 def index(raw, support):
@@ -109,6 +119,11 @@ def check_calendar(data, pin, method, key, year, doc, refs):
                 check_case(case, n, days, p)
     require(canonical(doc["counts"]) == canonical(timing.summarize(rows)), "wrong calendar counts")
     for n in (1, 2):
+        control = refs[key, year, n, "none"]
+        require(canonical([control["inputs"], control["settings"], control["wettest"]]) ==
+                canonical([inputs, dict(p, fleet=n, outage="none"), wet]), "different open outlet control")
+        for label in timing.MODES:
+            check_case({field: control[label][field] for field in FIELDS}, n, days, p)
         ref = refs[key, year, n, "outlet"]
         require(canonical([ref["inputs"], ref["settings"], ref["wettest"]]) ==
                 canonical([inputs, dict(p, fleet=n), wet]), "wet window uses different assumptions")
@@ -121,6 +136,45 @@ def check_calendar(data, pin, method, key, year, doc, refs):
 def effect(pair):
     a, b = [r["deficit_l"] for r in pair]
     return "lower" if b < a else "higher" if b > a else "tied"
+
+
+def storage(uniform, measured):
+    """Use the raw water tolerance, including shortfalls below half a litre."""
+    return STORAGE[int(uniform["feasible"]) + 2*int(measured["feasible"])]
+
+
+def open_outlet(cases, refs):
+    """Match each start to its own group, year and fleet with continuous treatment."""
+    matrix = {before: {after: 0 for after in STORAGE} for before in STORAGE}
+    controls = dict.fromkeys(STORAGE, 0)
+    dates = []
+    groups, sets, gauges = set(), set(), set()
+    for doc in cases:
+        key, year = doc["anchor"], doc["year"]
+        for i in (0, 1):
+            base = refs[key, year, i+1, "none"]
+            before = storage(base["uniform"], base["measured"])
+            controls[before] += 1
+            for row in doc["rows"]:
+                a, b = row["uniform"][i], row["measured"][i]
+                after = storage(a, b)
+                matrix[before][after] += 1
+                if before != "both" or a["feasible"] == b["feasible"]:
+                    continue
+                groups.add((key, year))
+                sets.add(tuple(sorted(p["id"] for p in doc["inputs"])))
+                gauges.update(p["station"] for p in doc["inputs"])
+                when = date(int(year), 1, 1) + timedelta(days=row["day"])
+                dates.append(dict(anchor=key, start=when.isoformat(), trucks=i+1,
+                                  wet_window=row["day"] == doc["settings"]["start"], fits=after,
+                                  uniform_l=a["deficit_l"], measured_l=b["deficit_l"]))
+    require(sum(controls.values()) == 2*len(cases)
+            and sum(sum(row.values()) for row in matrix.values()) == 2*sum(len(c["rows"]) for c in cases)
+            and len(dates) == matrix["both"]["uniform_only"] + matrix["both"]["measured_only"],
+            "incomplete comparisons with continuous treatment")
+    return dict(controls=controls, matrix=matrix,
+                disagreements_after_both_fit=dict(group_years=len(groups), point_sets=len(sets),
+                                                  gauges=len(gauges), dates=dates))
 
 
 def stress(rows, wet, n, mode):
@@ -234,6 +288,7 @@ def options(parser):
 
 def review(data, pin, args, replay=None):
     method = timing.method()
+    reviewer = reviewer_pin()
     refs = references(data, pin, read(args.report, args.report_pin))
     items = index(payload.verified(args.manifest, args.manifest_pin, 1 << 20), data["support"])
     cases = []
@@ -246,11 +301,14 @@ def review(data, pin, args, replay=None):
     by_year = {}
     for y in YEARS:
         samples = subsets([c for c in cases if c["year"] == y])
-        by_year[y] = {k: dict(selected=[v["anchor"] for v in sample], **summary(sample))
+        by_year[y] = {k: dict(selected=[v["anchor"] for v in sample], open_outlet=open_outlet(sample, refs),
+                              **summary(sample))
                       for k, sample in samples.items()}
-    require(method == timing.method(), "changed calendar method")
-    return dict(format=FORMAT, study=pin, model=model.pin(), method=method, probability_model=False,
-                report=args.report_pin, manifest=args.manifest_pin, combined=summary(cases), by_year=by_year,
+    combined = dict(open_outlet=open_outlet(cases, refs), **summary(cases))
+    require(method == timing.method() and same_reviewer(reviewer), "changed calendar method or review")
+    return dict(format=FORMAT, study=pin, model=model.pin(), method=method, reviewer=reviewer,
+                probability_model=False, report=args.report_pin, manifest=args.manifest_pin,
+                combined=combined, by_year=by_year,
                 **hourly.CLAIMS)
 
 
@@ -267,7 +325,7 @@ def main():
     require(len(raw) <= assets.LIMIT, "oversized review")
     assets.private(a.out, raw)
     counts = result["combined"]
-    return dict(pin=rt.digest(raw), study=a.pin, method=result["method"], **hourly.CLAIMS,
+    return dict(pin=rt.digest(raw), study=a.pin, method=result["method"], reviewer=result["reviewer"], **hourly.CLAIMS,
                 **{k: counts[k] for k in ("group_years", "starts", "annual_runs", "wet_window_runs", "counts")})
 
 
