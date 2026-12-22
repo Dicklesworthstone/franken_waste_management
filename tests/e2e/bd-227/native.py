@@ -1,0 +1,133 @@
+"""Run the installed mirror through the synthetic BD-227 permutations and boundary cases."""
+
+import json
+import shutil
+import sys
+from copy import deepcopy
+from hashlib import sha256
+from itertools import combinations
+from pathlib import Path
+from random import Random
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parents[2] / "tools/decision_checks"))
+import f3
+import harness
+
+
+def invoke(binary, rows, *, usage=False):
+    payload = json.dumps(rows, ensure_ascii=False).encode()
+    code, raw, err, expired = harness.run(
+        [binary, "twin-f3-eval", "--markets", "/dev/stdin"], 15, input_bytes=payload
+    )
+    if expired or code != (2 if usage else 0):
+        raise ValueError(f"unexpected mirror exit {code}, {err[-300:]!r}")
+    if usage:
+        env = f3.wire.parse(raw)
+        if (
+            env["ok"] is not False
+            or env["exit"] != 2
+            or not env["result"]["error"]
+            or not env["next_actions"]
+            or not all(harness.action_ok(a) for a in env["next_actions"])
+        ):
+            raise ValueError("missing usage error or recovery action")
+    return raw
+
+
+def reorderings(rows):
+    for k in range(20):
+        yield rows[k:] + rows[:k]
+    for i, j in combinations(range(20), 2):
+        swapped = rows.copy()
+        swapped[i], swapped[j] = swapped[j], swapped[i]
+        yield swapped
+    rng = Random(227)
+    for _ in range(16):
+        yield rng.sample(rows, len(rows))
+
+
+def boundaries(source):
+    rows = deepcopy(source)
+    for i, row in enumerate(rows):
+        row["twin_life"] = dict(row["twin_life"], lo=str(4 + 3 * i), hi=str(6 + 3 * i))
+    yield "perfect", rows
+    star = deepcopy(rows)
+    for i, row in enumerate(star[:5]):
+        row["twin_life"] = rows[(i - 1) % 5]["twin_life"]
+    yield "star", star
+    grouped = deepcopy(rows)
+    for i, row in enumerate(grouped):
+        row["twin_life"] = rows[10 * (i // 10)]["twin_life"]
+        if 5 <= i < 15:
+            row["holdout_scarcity_rank"] += 5 if i < 10 else -5
+    yield "tied_margin", grouped
+    changed = deepcopy(grouped)
+    for i, row in enumerate(changed):
+        row["holdout_scarcity_rank"] = i + 1
+    yield "changed_labels", changed
+    yield (
+        "equal_ranks",
+        [dict(r, holdout_scarcity_rank=1 if 3 <= i <= 11 else i + 1) for i, r in enumerate(source)],
+    )
+    yield "five_missing", [dict(r, twin_life=None) if 1 <= i <= 5 else r for i, r in enumerate(source)]
+    yield "empty", [dict(r, twin_life=None) for r in rows]
+    touch = deepcopy(source)
+    touch[0]["twin_life"]["lo"] = "6"
+    yield "touch", touch
+    yield "no_baseline", [dict(r, ghgrp_only_life=dict(r["ghgrp_only_life"], lo="0", hi="200")) for r in rows]
+    yield "non_ascii", [dict(r, market_id="é") if i == 0 else r for i, r in enumerate(source)]
+
+
+def invalid(source):
+    for first, second in (("01", "01"), ("e\u0301", "02"), ("e\u0301", "e\u0301"), (" ", "02")):
+        yield [dict(source[0], market_id=first), dict(source[1], market_id=second), *source[2:]]
+    yield [dict(r, is_holdout_state=False) for r in source]
+    yield [dict(source[0], is_publishing_state=False), *source[1:]]
+    yield [dict(source[0], twin_life=dict(source[0]["twin_life"], unit="st")), *source[1:]]
+
+
+def run(mirror):
+    binary = shutil.which(mirror)
+    if not binary:
+        raise ValueError("Set FWASTE_MIRROR to the installed fwaste-mirror")
+    rows = f3.wire.parse((HERE / "markets.json").read_bytes())
+    original = (HERE / "mirror.json").read_bytes()
+    before = sha256(Path(binary).read_bytes()).hexdigest()
+    count = 0
+    for count, order in enumerate(reorderings(rows), 1):
+        if invoke(binary, order) != original:
+            raise ValueError(f"native answer changed at permutation {count}")
+    checked = {}
+    for name, case in boundaries(rows):
+        native = invoke(binary, case)
+        reverse = list(reversed(case))
+        if invoke(binary, reverse) != native:
+            raise ValueError(f"native answer changed after reversing {name}")
+        result = f3.check(json.dumps(reverse).encode(), native)
+        checked[name] = [result["determinate_pairs"], len(result["wrong_pairs"]), result["wrong_robust_ub95"]]
+    rejected = 0
+    for bad in invalid(rows):
+        invoke(binary, bad, usage=True)
+        rejected += 1
+    if (count, len(checked), rejected) != (226, 10, 7):
+        raise ValueError("incomplete F3 controls")
+    if invoke(binary, rows) != original or sha256(Path(binary).read_bytes()).hexdigest() != before:
+        raise ValueError("lost the original verdict or the mirror changed during replay")
+    return {
+        "diagnostic_only": True,
+        "mirror_sha256": before,
+        "permutations": count,
+        "boundaries_in_both_orders": checked,
+        "usage_errors": rejected,
+        "recovered_sha256": sha256(original).hexdigest(),
+    }
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(run(sys.argv[1]), sort_keys=True))
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        print(f"F3 native replay failed. {exc}", file=sys.stderr)
+        sys.exit(8)

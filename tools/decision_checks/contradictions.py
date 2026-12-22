@@ -1,6 +1,5 @@
 """BD-044. Reconcile the P02 negative balances and unit anomaly to actual queue entries."""
 import csv
-import json
 import re
 from collections import Counter
 from datetime import date
@@ -8,15 +7,16 @@ from fractions import Fraction
 from hashlib import sha256
 
 import california as ca
-import e124
+import mirror_wire
 import texas_source as tx
 from ghgrp import Refusal, read_sites
-from texas_review import require, unique
+from mirror_wire import decimal, parse, success
+from texas_review import require
 
 P02 = tx.STATE.with_name("ghgrp_sites_TX_CA.csv")
 P02_SHA = "6900c3cdb2bebdfbdb8600ee6195c37b695d5f7de6fa9e71ca16f1584adc4ee7"
-LIMIT = 2 << 20
-MIRROR_DATE = "2026-12-02"
+LIMIT = mirror_wire.LIMIT
+MIRROR_DATE = mirror_wire.MIRROR_DATE
 KINDS = {"negative_remaining", "unit_as_rate_field", "duplicate_year_disagreement", "capacity_below_cumulative",
          "empty_intersection", "coordinate_defect", "owner_mismatch"}
 
@@ -114,44 +114,6 @@ def inventory(sites):
     }
 
 
-def parse(raw):
-    def integer(token):
-        if token == "-0" or len(token) > 20:
-            raise ValueError("invalid queue integer")
-        return int(token)
-
-    def reject(_):
-        raise ValueError("queue quantities must be decimal strings")
-
-    def check_depth(obj, depth):
-        # The deepest response path is result.tasks[].item.task.value.
-        # Python's JSON recursion limit differs between interpreter versions.
-        if isinstance(obj, (list, dict)):
-            if depth >= 8:
-                raise ValueError("unexpected nesting in queue input")
-            for child in obj.values() if isinstance(obj, dict) else obj:
-                check_depth(child, depth+1)
-
-    if len(raw) > LIMIT:
-        raise ValueError("queue input exceeds 2 MiB")
-    try:
-        obj = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_int=integer,
-                         parse_float=reject, parse_constant=reject)
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
-        raise ValueError("invalid queue JSON") from exc
-    check_depth(obj, 0)
-    return obj
-
-
-def decimal(value):
-    if not isinstance(value, str) or not re.fullmatch(r"-?(0|[1-9][0-9]{0,38})(\.[0-9]{1,18})?", value):
-        raise ValueError("invalid queue decimal")
-    n = int(value.replace(".", ""))
-    if not -2**127 <= n < 2**127 or (not n and value.startswith("-")):
-        raise ValueError("queue decimal outside the wire range")
-    return Fraction(value)
-
-
 def validate_item(item):
     task = item["task"]
     for row, field in ((item, "next_state_release"), (task, "deadline")):
@@ -222,23 +184,7 @@ def audit_queue(findings, raw, report):
         text = ("-" if n < 0 else "") + f"{abs(n)//10000}.{abs(n)%10000:04d}"
         ranked.append({"rank": rank, "tier": -tier, "ranking_score": text, "item": item})
         ranks[key] = rank
-    envelope = {
-        "fmt": "FMT-ENV-1",
-        "ok": True,
-        "exit": 0,
-        "verb": "mirror twin-tasks",
-        "world": "sim",
-        "mandate": None,
-        "principal": None,
-        "plan_digest": None,
-        "as_of": MIRROR_DATE,
-        "determinism": "bitwise",
-        "result": {"task_count": len(items), "tasks": ranked},
-        "refusals": [],
-        "next_actions": [],
-        "receipts": [],
-        "no_claim": dict.fromkeys(e124.FLAGS, False),
-    }
+    envelope = success("twin-tasks", {"task_count": len(items), "tasks": ranked})
     require(parse(report), envelope, "unfiltered mirror queue or rank")
     positions = {}
     for finding in findings:

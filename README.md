@@ -1434,6 +1434,30 @@ three refusals and their recovery actions. These digests identify the test fixtu
 offline verifies the v1 output lists and a partition of 20 distinct market IDs. Verifying the markets
 against a predeclared roster still requires BD-228.
 
+**Check an F3 verdict against its markets.** From the repository root, pipe the installed mirror's
+output to the Python reader. Both inputs are limited to 2 MiB each. The example uses synthetic
+markets. To replay the saved result, use `--report tests/e2e/bd-227/mirror.json` in place of
+`--report -` and omit the pipe and the mirror command.
+
+```bash
+markets=tests/e2e/bd-227/markets.json
+"${FWASTE_MIRROR:-fwaste-mirror}" twin-f3-eval --markets "$markets" |
+  python3 -I -B tools/decision_checks/check.py f3 --markets "$markets" --report - --exact-tail |
+  jq '.result | {wrong_pairs, wrong_robust_ub95, outcome: .gate_outcome.outcome, exact_diagnostic}'
+```
+
+Markets 01 and 02 reverse, as do 03 and 04, 05 and 06, and 07 and 08. The registered 200 draws
+give an upper bound of **3/58**, above the 5% limit. The fallback therefore withdraws two rankings.
+The optional `--exact-tail` calculation gives **1/20** and leaves that decision intact. It requires
+all pairs to be determinate and at most four reversals, either disjoint pairs or pairs sharing one
+market. When the exact calculation is unavailable the registered result stands.
+
+The reader counts repeated draws by market ID, checks the full risk curve and both fallback lists,
+and recomputes the fallback digest. A changed result is refused with `FWASTE-REF-531`. Matching
+arithmetic cannot establish when the holdout was chosen or authorize publication. Run
+`bash tests/e2e/bd-227/native.sh` with `FWASTE_MIRROR` set to the installed binary to exercise
+226 reorderings, invalid inputs, an altered bound and recovery.
+
 Run these offline checks from the repository root with Python 3.10 or later.
 
 ```bash

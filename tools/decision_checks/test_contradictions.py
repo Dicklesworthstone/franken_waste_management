@@ -72,7 +72,17 @@ class Queue(unittest.TestCase):
         return dict(fmt="FMT-ENV-1", ok=True, exit=0, verb="mirror twin-tasks", world="sim", mandate=None,
                     principal=None, plan_digest=None, as_of="2026-12-02", determinism="bitwise",
                     result=dict(task_count=len(rows), tasks=rows), refusals=[], next_actions=[], receipts=[],
-                    no_claim=dict.fromkeys(audit.e124.FLAGS, False))
+                    # Pin the wire contract independently of the reader under test.
+                    no_claim={
+                        "execution_authorized": False,
+                        "regulatory_compliance_claim": False,
+                        "engineering_signoff": False,
+                        "capacity_disclosure_claim": False,
+                        "emissions_report_claim": False,
+                        "waste_acceptance_determination": False,
+                        "competition_law_clearance_claim": False,
+                        "billing_entitlement_determination": False,
+                    })
 
     def check(self, report):
         return audit.audit_queue(self.findings, wire(self.items[::-1]), wire(report))

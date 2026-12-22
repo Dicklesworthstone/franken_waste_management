@@ -13,6 +13,7 @@ import bootstrap
 import california
 import contradictions
 import e124
+import f3
 import measurement
 import national
 import portfolio
@@ -68,7 +69,7 @@ def main():
                    "texas": texas.challenge}
     parser = argparse.ArgumentParser(description=__doc__)
     california_cases = ("california-source", "california-owners")
-    parser.add_argument("case", choices=[*diagnostics, "texas-review", "texas-source", *california_cases,
+    parser.add_argument("case", choices=[*diagnostics, "f3", "texas-review", "texas-source", *california_cases,
                                          "site", "national", "contradictions"])
     selector = parser.add_mutually_exclusive_group()
     selector.add_argument("--facility-id", action="append", help="seven-digit EPA ID, repeat for several sites")
@@ -94,7 +95,9 @@ def main():
     registry.add_argument("--echo-warc", dest="echo", type=Path,
                           help="compare registry IDs using another local copy of the pinned ECHO archive")
     parser.add_argument("--as-of", help="capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
-    parser.add_argument("--report", type=Path, help="saved texas or mirror twin-tasks output, or - for stdin")
+    parser.add_argument("--report", type=Path, help="Texas, mirror twin-tasks or twin-f3-eval output, or - for stdin")
+    parser.add_argument("--markets", type=Path, help="original twin-f3-eval market roster, or - for stdin")
+    parser.add_argument("--exact-tail", action="store_true", help="compare the separate exact F3 law when supported")
     task_input = parser.add_mutually_exclusive_group()
     task_input.add_argument("--queue", type=Path, help="original twin-tasks queue for contradictions")
     task_input.add_argument("--scenario", type=Path, help="assumptions for every P02 finding plus other tasks")
@@ -171,6 +174,11 @@ def main():
         parser.error("--texas-report, --review-costs and --review-ms require contradictions --reviews")
     if args.review_ms is not None and not 0 <= args.review_ms <= 100:
         parser.error("--review-ms must be between 0 and 100")
+    if name == "f3":
+        if args.markets is None or args.report is None or args.queue is not None:
+            parser.error("f3 requires --markets FILE and --report FILE without a task queue")
+    elif args.markets is not None or args.exact_tail:
+        parser.error("--markets and --exact-tail require f3")
     if args.rank_in is not None:
         if (name != "contradictions" or args.report is not None or not (args.queue or args.scenario)):
             parser.error("--rank-in requires contradictions with --queue or --scenario and no --report")
@@ -183,8 +191,8 @@ def main():
             parser.error("contradictions --reviews requires a complete queue and ranking")
     elif args.queue is not None:
         parser.error("--queue requires contradictions")
-    elif (name == "texas-review") != (args.report is not None):
-        parser.error("use texas-review --report FILE to verify a saved Texas comparison")
+    elif (name in ("texas-review", "f3")) != (args.report is not None):
+        parser.error("use --report FILE with texas-review, f3 or contradictions")
     if args.reviews is not None and name not in ("texas-review", "texas-source", "contradictions"):
         parser.error("--reviews requires texas-review, texas-source or a ranked contradictions queue")
     if args.reviews is None and (args.method is not None or args.stress_pct is not None):
@@ -203,11 +211,18 @@ def main():
         parser.error("--measurements requires a profile without an observed reading")
     if args.quote is not None and args.profile is None:
         parser.error("--quote requires --profile FILE")
-    if (args.profile, args.quote, args.measurements, args.queue, args.report, args.scenario,
+    if (args.profile, args.quote, args.measurements, args.queue, args.report, args.scenario, args.markets,
             args.texas_report, args.review_costs).count(Path("-")) > 1:
         parser.error("only one input may come from stdin")
     try:
-        if name == "texas-review":
+        if name == "f3":
+            try:
+                result = f3.check(read_input(args.markets, f3.wire.LIMIT), read_input(args.report, f3.wire.LIMIT),
+                                  exact=args.exact_tail)
+            except OSError as exc:
+                raise texas_source.ghgrp.Refusal(253, 5, "unreadable F3 inputs",
+                                                 "Supply readable markets and a complete mirror report.") from exc
+        elif name == "texas-review":
             report = read_input(args.report, texas_review.REPORT_LIMIT)
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
                             method=args.method or "optimal")
