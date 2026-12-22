@@ -107,23 +107,24 @@ const webp = async (page: Page, png: Buffer, quality: number) =>
   );
 
 /** The first frame of every scene on the home page, wide and tall: what shows until it runs, or where it can't. */
-const POSTERS: [file: string, id: string, wide: number, tall: number][] = [
+const POSTERS: [file: string, id: string, wide: number, tall: number, at?: string][] = [
   // The twins' cameras fit their scenes to the window's width, so a picture taller than any window lines up in all of them.
   ["atlas", "atlas", 1380, 432],
   ["storm", "storm", 1380, 529],
   ["pack", "pack", 1380, 529],
-  ["fill", "space", 1380, 529],
+  // In the last year filed with EPA, with waste coming in.
+  ["fill", "space", 1380, 529, "32"],
   ["gas", "gas", 1380, 529],
   ["flown", "lidar", 1380, 529],
   ["hero", "fig-hero", 1080, 466],
 ];
 async function posters() {
-  const jobs = POSTERS.filter(([file]) => wanted("posters") || only.includes(`posters/${file}`)).flatMap(([file, id, wide, tall]): [string, string, Shot["size"]][] => [
-    [file, id, [1920, wide, 1]],
-    [`${file}-tall`, id, [540, tall, 2]],
+  const jobs = POSTERS.filter(([file]) => wanted("posters") || only.includes(`posters/${file}`)).flatMap(([file, id, wide, tall, at]): [string, string, Shot][] => [
+    [file, id, { size: [1920, wide, 1], at }],
+    [`${file}-tall`, id, { size: [540, tall, 2], at }],
   ]);
-  await each(jobs, async ([file, id, size]) => {
-    const { page, png } = await scene(id, { size });
+  await each(jobs, async ([file, id, shot]) => {
+    const { page, png } = await scene(id, shot);
     save(join(media, `${file}.webp`), await webp(page, png, 0.8));
     await page.close();
   });
@@ -142,7 +143,7 @@ const SCENES: Record<string, [id: string, shot: Omit<Shot, "size">]> = {
   home: ["atlas", { camera: "-9 33 138 0 0 2 -0.19 -0.03", at: "2024", live: 900 }],
   storm: ["storm", { camera: "-0.2 -0.03", at: "wettest", press: ".lens", live: 6000 }],
   pack: ["pack", { camera: "66 12 22.5 1.5 1.7 -0.85 -0.2 0.05", press: '[data-toggle="inside"]' }],
-  space: ["space", { camera: "41 20 128 0 5 0 -0.2 -0.01" }],
+  space: ["space", { camera: "41 20 128 0 5 0 -0.2 -0.01", at: "32" }],
   gas: ["gas", { camera: "-0.2 0", at: "46", press: ".lens", live: 6000 }],
   lidar: ["lidar", { camera: "28 31 156 0 0 0 -0.2 -0.02" }],
   quote: ["fig-hero", { camera: "31 12.5 7.4 -1.6 7.6 0.6 -0.2 -0.07 170", press: ".lens", live: 3000 }],

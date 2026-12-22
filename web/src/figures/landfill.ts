@@ -68,7 +68,9 @@ function spread(x: number, z: number): number {
   const kept = smoothstep(0, 0.4, edge);
   if (!kept) return -0.4;
   const rolled = smoothstep(PASSES.from - 5, PASSES.from - 1, z);
-  const rough = 0.1 * bump.noise(x * 0.5, 0, z * 0.5) + mix(0.17, 0.07, rolled) * bump.noise(x * 1.3, 3, z * 1.3) + mix(0.1, 0.05, rolled) * bump.noise(x * 3.1, 5, z * 3.1);
+  // Nothing here is narrower than the mesh can follow, 0.42 m a step: finer bumps came out as facets, like shingles. The
+  // picture of the waste has the smaller things in it.
+  const rough = 0.12 * bump.noise(x * 0.4, 0, z * 0.4) + mix(0.2, 0.09, rolled) * bump.noise(x * 0.85, 3, z * 0.85);
   return (0.2 + rough) * kept - 0.4 * (1 - kept);
 }
 /** Ground under a wheel. */
@@ -399,7 +401,7 @@ void main() {
     }
     g.setAttribute("density", density);
     g.computeVertexNormals();
-    const mesh = new THREE.Mesh(g, flooded(wasteMaterial({ tint: "#eadcc4" }), flood, false));
+    const mesh = new THREE.Mesh(g, flooded(wasteMaterial(), flood, false));
     mesh.receiveShadow = mesh.castShadow = true;
     land.add(mesh);
     // The points under each heap, and their neighbors for the slope there.

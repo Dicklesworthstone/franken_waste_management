@@ -413,13 +413,15 @@ interface Thing {
   size: number;
   colour: THREE.Color;
 }
+/** Soil in the shade of a heap, and the dust of the cover soil as it dries in the sun on what was rolled into it. */
+const DAMP = new THREE.Color("#5d5140");
+const DUST = new THREE.Color("#8a7252");
 /** Which objects a heap holds, drawn by their shares. */
-function draw(count: number, seed: number, kinds: Partial<Record<LitterKind, number>>, dirt: number, scale = 1) {
+function draw(count: number, seed: number, kinds: Partial<Record<LitterKind, number>>, dirt: number, scale = 1, soil = DAMP) {
   const r = rng(seed);
   const share = LITTER.map((k) => kinds[k] ?? KINDS[k].share);
   const all = share.reduce((a, b) => a + b, 0);
   const n = Object.fromEntries(LITTER.map((k) => [k, 0])) as Record<LitterKind, number>;
-  const soil = new THREE.Color("#5d5140");
   const things: Thing[] = Array.from({ length: count }, () => {
     let at = r() * all;
     const kind = LITTER.find((_, i) => (at -= share[i]!) < 0) ?? "scrap";
@@ -617,7 +619,7 @@ const photo = (side: boolean) =>
   new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     vertexColors: true,
-    uniforms: { rough: { value: 0.6 }, fold: { value: new THREE.Vector2(0, 1) }, dirt: { value: 0.4 } },
+    uniforms: { rough: { value: 0.6 }, fold: { value: new THREE.Vector2(0, 1) }, dirt: { value: 0.4 }, soiled: { value: new THREE.Color(0.105, 0.08, 0.053) } },
     glslVersion: THREE.GLSL3,
     vertexShader: `out vec3 vN; out vec3 vC; out float vH; out vec3 vOwn; out vec3 vAt;
 void main() {
@@ -633,7 +635,7 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * p;
 }`,
     fragmentShader: `layout(location = 0) out vec4 oMap; layout(location = 1) out vec4 oForm;
-in vec3 vN; in vec3 vC; in float vH; in vec3 vOwn; in vec3 vAt; uniform float rough; uniform vec2 fold; uniform float dirt;
+in vec3 vN; in vec3 vC; in float vH; in vec3 vOwn; in vec3 vAt; uniform float rough; uniform vec2 fold; uniform float dirt; uniform vec3 soiled;
 ${WORN_GLSL}
 void main() {
   vec3 n = normalize(vN);
@@ -642,7 +644,7 @@ void main() {
   float d = dirt * smoothstep(0.58 - 0.3 * dirt, 0.86 - 0.3 * dirt, wornDirt(vOwn, dot(vC, vec3(91.0, 57.0, 33.0))));
   if (fold.x > 0.0) n = wornLean(n, vAt, vOwn, fold, 1.0);
   if (${side ? "n.z" : "n.y"} < 0.0) n = -n;
-  vec3 soil = vec3(0.105, 0.08, 0.053) * (0.6 + 0.8 * wornNoise(vOwn * 45.0));
+  vec3 soil = soiled * (0.6 + 0.8 * wornNoise(vOwn * 45.0));
   oMap = vec4(mix(vC, soil, d), clamp(vH / ${DEEP.toFixed(2)}, 0.0, 1.0));
   oForm = vec4(n.x * 0.5 + 0.5, ${side ? "n.y" : "n.z"} * 0.5 + 0.5, mix(rough, 0.95, d), 1.0);
 }`,
@@ -680,9 +682,9 @@ void main() {
 };
 
 /** Heaps objects over a tile, wrapping what hangs over an edge round to the other side, so that tiles join. */
-function* heap(o: { side: boolean; span: number; count: number; seed: number; dirt: number; kinds?: Partial<Record<LitterKind, number>>; place: (r: () => number, t: Thing, m: THREE.Matrix4, span: number) => [x: number, y: number] }): Generator<void, THREE.Scene> {
+function* heap(o: { side: boolean; span: number; count: number; seed: number; dirt: number; dusty?: boolean; kinds?: Partial<Record<LitterKind, number>>; place: (r: () => number, t: Thing, m: THREE.Matrix4, span: number) => [x: number, y: number] }): Generator<void, THREE.Scene> {
   const scene = new THREE.Scene();
-  const { things } = draw(o.count, o.seed, o.kinds ?? {}, o.dirt);
+  const { things } = draw(o.count, o.seed, o.kinds ?? {}, o.dirt, 1, o.dusty ? DUST : DAMP);
   const r = rng(o.seed + 7);
   const lists = new Map<LitterKind, [THREE.Matrix4, THREE.Color][]>();
   const m = new THREE.Matrix4();
@@ -704,6 +706,7 @@ function* heap(o: { side: boolean; span: number; count: number; seed: number; di
     const mat = photo(o.side);
     mat.uniforms.rough!.value = KINDS[kind].rough;
     mat.uniforms.dirt!.value = o.dirt;
+    if (o.dusty) mat.uniforms.soiled!.value = DUST;
     (mat.uniforms.fold!.value as THREE.Vector2).set(...(KINDS[kind].fold ?? [0, 1]));
     const im = new THREE.InstancedMesh(litterGeometry(kind, 1), mat, list.length);
     im.frustumCulled = false;
@@ -818,14 +821,19 @@ function* loose() {
   yield* bed(scene, false, SURFACE, 5, 0.1, 0.1, ["#4a4336", "#6d614c"]);
   return scene;
 }
-/** After the compactor: rolled flat, broken up, and pressed into its own fines. */
+/**
+ * After the compactor: rolled flat, broken up, and pressed into its own fines. Film and paper keep it pale. In the USDA's
+ * aerial photographs the open faces at Douglas County OR and at landfill 1003911 are 1.7 and 1.1 times as bright as the
+ * bare soil beside them, and grayer than it.
+ */
 function* tight() {
   const scene = yield* heap({
     side: false,
     span: SURFACE,
     count: 2300,
     seed: 42,
-    dirt: 0.85,
+    dirt: 0.8,
+    dusty: true,
     kinds: { bag: 5, torn: 22, scrap: 44, box: 1, card: 12, bottle: 4, pail: 0.4, tyre: 0.4, pallet: 0.15 },
     place(r, t, m, span) {
       const [x, z] = [r() * span, r() * span];
@@ -835,7 +843,7 @@ function* tight() {
       return [x, z];
     },
   });
-  yield* bed(scene, false, SURFACE, 6, 0.13, 0.055, ["#3c3529", "#5b4f3d"]);
+  yield* bed(scene, false, SURFACE, 6, 0.13, 0.055, ["#7a6a50", "#a59274"]);
   return scene;
 }
 /** A cut through old lifts: everything lies nearly level, thin, and brown with fines. */
@@ -1012,7 +1020,6 @@ vec4 wC = mix(wA, wB, wPacked);
 vec4 wF = mix(wFa, wFb, wPacked);
 // The loads differ: one is mostly brush, the next mostly bags.
 wC.rgb *= 0.78 + 0.44 * wasteNoise(vWasteAt.xz * 0.31 + 7.0);
-wC.rgb = mix(wC.rgb, wC.rgb * vec3(0.86, 0.8, 0.7), wPacked * 0.55);
 float wSpread = smoothstep(0.0, 1.0, wCover * 2.2 - wC.a * 1.7 + (wasteNoise(vWasteAt.xz * 2.6) - 0.5) * 0.5);
 vec3 wEarth = wSoil * (0.72 + 0.4 * wasteNoise(vWasteAt.xz * 7.0) + 0.2 * wasteNoise(vWasteAt.xz * 29.0));
 wC.rgb = mix(wC.rgb, wEarth, wSpread);

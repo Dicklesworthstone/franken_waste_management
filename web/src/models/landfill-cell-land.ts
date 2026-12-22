@@ -165,9 +165,11 @@ float in_ = vLie.x, deep = vLie.y, from = vLie.z, drop = vLie.w;
 float big = gSoft(at * 0.021), mid = gSoft(at * 0.13 + 3.0), small = gGrain(at, 0.9), fine_ = gGrain(at, 3.7);
 vec3 soil = mix(vec3(0.255, 0.172, 0.100), vec3(0.385, 0.285, 0.178), mid * 0.7 + small * 0.3) * (0.80 + 0.40 * fine_);
 vec3 stone = mix(vec3(0.34, 0.31, 0.27), vec3(0.52, 0.48, 0.42), gGrain(at, 2.6)) * (0.8 + 0.4 * fine_);
-vec3 grass = mix(vec3(0.085, 0.128, 0.036), vec3(0.205, 0.225, 0.075), clamp((mid - 0.5) * 1.7 + (big - 0.5) * 1.6 + 0.5, 0.0, 1.0));
-grass = mix(grass, vec3(0.30, 0.265, 0.13), smoothstep(0.52, 0.72, gSoft(at * 0.055 + 11.0)) * 0.5);
-grass *= 0.72 + 0.36 * small + 0.2 * fine_;
+// As even, as fine and as gray as in models/landfill-ground.ts.
+vec3 grass = mix(vec3(0.085, 0.128, 0.044), vec3(0.205, 0.225, 0.092), clamp((mid - 0.5) * 1.1 + (big - 0.5) * 0.9 + 0.5, 0.0, 1.0));
+grass = mix(grass, vec3(0.30, 0.265, 0.143), smoothstep(0.52, 0.72, gSoft(at * 0.055 + 11.0)) * 0.33);
+float sward = gSward(at);
+grass *= max(0.35, 0.09 + sward + 0.50 * fine_);
 vec3 up = normalize(vUp);
 float bumpy = 0.18, rough = 0.95;
 // Lanes: crushed stone, paler and smoother where the wheels run.
@@ -216,7 +218,7 @@ if (in_ <= 0.0) {
   // Mown grass on the finished slope. The top still wears the soil that keeps the rain off until its cap goes on.
   float stripe = sin((in_ + 0.5 * mid) * 2.2) * 0.5 + 0.5;
   float finished = smoothstep(0.35, 0.9, drop + 0.5 * (mid - 0.5));
-  float weeds = smoothstep(0.42, 0.62, mid * 0.6 + big * 0.5) * smoothstep(-26.0, -44.0, at.x + 10.0 * (mid - 0.5));
+  float weeds = smoothstep(0.42, 0.62, mid * 0.6 + big * 0.5 + (sward - 0.66) * 0.6) * smoothstep(-26.0, -44.0, at.x + 10.0 * (mid - 0.5));
   float track = gGrain(vec2(at.x * 0.16 + mid, at.y * 0.9), 1.0);
   colour = soil * (0.86 + 0.26 * track);
   colour = mix(colour, soil * vec3(0.56, 0.54, 0.51), smoothstep(0.52, 0.68, gSoft(at * 0.05 + 21.0)) * 0.6);

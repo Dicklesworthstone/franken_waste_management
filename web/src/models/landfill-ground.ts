@@ -517,6 +517,19 @@ float gGrain(vec2 p, float often) {
   if (fine > 1.0) return 0.5;
   return mix(gNoise(gTurn * p * often) * 0.62 + gNoise(p * often * 2.1 + 9.0) * 0.38, 0.5, smoothstep(0.35, 1.0, fine));
 }
+/**
+ * Tussocks and the clumps in them, 2.4, 1.1 and 0.5 m across: 0.66 on average. As with the grain below, each size is kept
+ * until it is finer than a pixel on average, so that they still show at a low angle.
+ */
+float gSward(vec2 p) {
+  const vec3 often = vec3(0.42, 0.9, 1.9);
+  vec3 left = (1.0 - smoothstep(vec3(0.3), vec3(0.9), sqrt(length(dFdx(p)) * length(dFdy(p))) * often)) * vec3(0.28, 0.71, 0.33);
+  float n = 0.66;
+  if (left.x > 0.0) n += left.x * (gNoise(gTurn * p * often.x) - 0.5);
+  if (left.y > 0.0) n += left.y * (gNoise(p * often.y + 9.0) - 0.5);
+  if (left.z > 0.0) n += left.z * (gNoise(gTurn * p * often.z + 4.0) - 0.5);
+  return n;
+}
 /** Grain on ground seen at a low angle, where a pixel covers far more of it one way than the other: kept until it is finer than a pixel on average. */
 float gSpeck(vec2 p, float often) {
   float fine = sqrt(length(dFdx(p)) * length(dFdy(p))) * often;
@@ -579,14 +592,16 @@ float onBench = mod(vRun, ${f1(shape.benches.every)}) - ${f1(shape.benches.lip)}
 float side = step(0.0, vIn) * step(vRun, ${f1(shape.run - 0.5)});
 float shelf = side * step(0.0, onBench);
 float swale = shelf * smoothstep(${f1(SWALE.half + 0.4)}, 0.3, abs(onBench - ${f1(SWALE.at)}));
-float dry = 0.5 + (mid - 0.5) * 1.5 + (big - 0.5) * 1.5 + side * (1.0 - shelf) * 0.34 * (smoothstep(${f1(-shape.benches.lip)}, 0.0, onBench) - 0.55) - 0.7 * swale;
-// Fescue and clover, greener where it is wetter, with seed heads in the drier patches.
-vec3 grass = mix(vec3(0.060, 0.098, 0.026), vec3(0.128, 0.160, 0.050), smoothstep(0.0, 0.5, dry));
-grass = mix(grass, vec3(0.225, 0.220, 0.088), smoothstep(0.45, 1.1, dry));
-grass = mix(grass, vec3(0.31, 0.262, 0.135), smoothstep(0.50, 0.74, gSoft(at * 0.055 + 11.0)) * 0.55 * smoothstep(0.1, 0.6, dry));
+float dry = 0.5 + (mid - 0.5) * 1.0 + (big - 0.5) * 0.8 + side * (1.0 - shelf) * 0.34 * (smoothstep(${f1(-shape.benches.lip)}, 0.0, onBench) - 0.55) - 0.7 * swale;
+// Fescue and clover, greener where it is wetter, with seed heads in the drier patches. In the USDA's aerial photographs
+// of eight finished slopes, at landfills 1003582, 1004042 and 1007615, brightness varies by 2 to 6% over 10 to 40 m and by
+// as much or more under 5 m, and green is 1.5 to 2.1 times blue.
+vec3 grass = mix(vec3(0.060, 0.098, 0.038), vec3(0.128, 0.160, 0.072), smoothstep(0.0, 0.5, dry));
+grass = mix(grass, vec3(0.225, 0.220, 0.118), smoothstep(0.45, 1.1, dry));
+grass = mix(grass, vec3(0.31, 0.262, 0.160), smoothstep(0.50, 0.74, gSoft(at * 0.055 + 11.0)) * 0.36 * smoothstep(0.1, 0.6, dry));
 // It grows in tussocks, each lit on one side.
-float tussock = gGrain(at, 0.42);
-grass *= max(0.35, 0.04 + 0.46 * tussock + 0.86 * small + 0.60 * fine_);
+float sward = gSward(at);
+grass *= max(0.35, 0.04 + sward + 0.60 * fine_);
 float wayRuts = 0.0, wayOn = 0.0;
 vec3 wayStone = stone;
 if (!outside && !lined && (!finished || (uRest < 1.0 && vRun > ${f1(shape.run - 3)}))) {
@@ -716,12 +731,12 @@ if (outside) {
   colour *= 1.0 - 0.13 * smoothstep(2.6, 0.2, (0.5 - abs(lanes - lane)) * ${f1(FACE.z * 2)} + 1.2 * (small - 0.5));
   // Weeds take hold in a season, in clumps that spread until they meet, and never on what packed hardest.
   float grown = smoothstep(60.0, 480.0, days) * 0.60 - 0.12 * load;
-  float clump = gSoft(at * 0.21 + 40.0) * 0.36 + small * 0.26 + fine_ * 0.16 + gSoft(at * 0.031 + 9.0) * 0.22;
+  float clump = 0.5 + (gSoft(at * 0.21 + 40.0) - 0.5) * 0.26 + (sward - 0.66) * 1.1 + (gSoft(at * 0.031 + 9.0) - 0.5) * 0.22;
   float weeds = smoothstep(-0.09, 0.10, grown - clump);
   // They are stripped with the old cover, for use again, a few days ahead of the face.
   weeds *= 1.0 - below * smoothstep(9.0, 6.0, -ahead + 2.0 * (small - 0.5)) * smoothstep(0.75, 0.55, abs(lanes));
-  vec3 rank = mix(vec3(0.115, 0.135, 0.045), vec3(0.27, 0.235, 0.11), smoothstep(0.35, 0.7, gSoft(at * 0.075 + 70.0)));
-  colour = mix(colour, rank * (0.72 + 0.34 * small + 0.24 * fine_), weeds * 0.80);
+  vec3 rank = mix(vec3(0.115, 0.135, 0.056), vec3(0.27, 0.235, 0.135), smoothstep(0.35, 0.7, gSoft(at * 0.075 + 70.0)) * 0.7);
+  colour = mix(colour, rank * max(0.4, 0.23 + sward + 0.24 * fine_), weeds * 0.80);
   colour = mix(colour, wayStone, wayOn * 0.88);
   bumpy = 0.24;
 }

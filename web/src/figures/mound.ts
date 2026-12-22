@@ -323,7 +323,8 @@ export function mound(root: HTMLElement, { tanker: tank, works, haulage }: Crew,
     const rise = (x: number, z: number) => {
       const loose = loads.reduce((s, [a, b, h]) => s + h * Math.exp(-(((x - a) / 2.6) ** 2 + ((z - b) / 2.9) ** 2)), 0);
       const packed = 1 - smoothstep(0.05, 0.7, loose);
-      const rough = 0.1 * n.noise(x * 0.5, 0, z * 0.5) + (0.07 + 0.22 * (1 - packed)) * n.noise(x * 1.3, 3, z * 1.3) + (0.05 + 0.12 * (1 - packed)) * n.noise(x * 3.1, 5, z * 3.1);
+      // Nothing narrower than the mesh can follow: see figures/landfill.ts.
+      const rough = 0.12 * n.noise(x * 0.4, 0, z * 0.4) + (0.09 + 0.26 * (1 - packed)) * n.noise(x * 0.85, 3, z * 0.85);
       // The waste ends in a ragged line, where the cover soil begins.
       const edge = Math.min((x - x0) / 5, (x1 - x) / 7, (z1 - z) / 7, z0 > 0.1 ? (z - z0) / 7 : 9) + 0.75 * n.noise(x * 0.2, 9, z * 0.2) + 0.3 * n.noise(x * 0.7, 11, z * 0.7);
       const kept = smoothstep(0, 0.35, edge);
