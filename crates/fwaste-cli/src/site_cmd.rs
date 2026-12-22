@@ -256,7 +256,7 @@ pub(crate) fn qualified(s: &str) -> String {
     }
 }
 
-pub(crate) fn tons(d: Decimal) -> Exact {
+fn tons(d: Decimal) -> Exact {
     let quantum = Decimal::new(1, d.scale()).expect("scale from validated decimal");
     Exact::new(d, quantum, "t", "as_disposed").expect("one decimal quantum")
 }
@@ -280,6 +280,17 @@ fn scenario(r: &Reporter, bps: u16) -> Option<Value> {
         "capacity_band_bps":bps,"lo":lo,"hi":hi,
         "entirely_negative":hi.amount().mantissa()<0,"includes_negative":lo.amount().mantissa()<0}),
     )
+}
+
+/// What a reporter filed, with the basis, evidence and knowledge state its amounts need to stand on their own.
+pub(crate) fn filing(index: &Index, key: &str, r: &Reporter) -> Value {
+    json!({"basis":{"mass":"as_disposed","year":"RY2023"},
+        "evidence":{"class":"derived","reporter":format!("hh:{key}"),"release":index.hh_sha256},
+        "knowledge":{"availability":if r.cumulative_t.is_some() {"reported_inputs"} else {"incomplete"},
+            "freshness":"historical","consistency":r.balance,"visibility":"internal_t1_lane","estimation":"conditional"},
+        "capacity_source":r.capacity_source,"design_capacity":tons(r.capacity_t),
+        "cumulative":r.cumulative_t.map(tons),"annual_2023":r.annual_t.map(tons),
+        "missing_years":r.missing_years,"repeated_rows":r.repeated_rows})
 }
 
 fn show(index: &Index, id: &str, call: &Call, band: Option<u16>) -> Option<Value> {
@@ -316,13 +327,8 @@ fn show(index: &Index, id: &str, call: &Call, band: Option<u16>) -> Option<Value
             card["remaining"] = json!({"status":"no_hh_reporter","members":[]});
             return Some(card);
         };
-        let mut member = json!({"method":"hh_hist_union_annual","basis":{"mass":"as_disposed","year":"RY2023"},
-            "evidence":{"class":"derived","reporter":format!("hh:{k}"),"release":index.hh_sha256},
-            "knowledge":{"availability":if r.cumulative_t.is_some() {"reported_inputs"} else {"incomplete"},
-            "freshness":"historical","consistency":r.balance,"visibility":"internal_t1_lane","estimation":"conditional"},
-            "capacity_source":r.capacity_source, "design_capacity":tons(r.capacity_t),
-            "cumulative":r.cumulative_t.map(tons),"annual_2023":r.annual_t.map(tons),
-            "missing_years":r.missing_years,"repeated_rows":r.repeated_rows});
+        let mut member = filing(index, k, r);
+        member["method"] = json!("hh_hist_union_annual");
         let status = match (band, r.cumulative_t) {
             (_, None) => "incomplete_history",
             (None, _) => "no_capacity_band",

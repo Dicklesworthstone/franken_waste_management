@@ -9,7 +9,7 @@
 //! new one. Only an export of the same site is ever replaced.
 use crate::grammar::Call;
 use crate::run::{envelope, usage};
-use crate::site_cmd::{qualified, tons};
+use crate::site_cmd::{filing, qualified};
 use crate::twin_cmd::Study;
 use fwaste_core::{RefCode, Refusal};
 use fwaste_wire::canonical::to_canonical_bytes;
@@ -55,15 +55,17 @@ impl Study<'_> {
             .flatten()
             .map(|(id, release)| json!({"id":id,"release":release,"fields":WITHHELD}))
             .collect();
+        let mut federal = filing(index, key, r);
+        federal["release"] = json!({"source":"epa.ghgrp_hh_tt","vintage":"RY2023","warc_sha256":index.hh_sha256,
+            "last_page_at":index.hh_at});
+        federal["balance"] = json!(r.balance);
+        federal["open_2023"] = json!(r.open_2023);
+        federal["frs_id"] = json!(r.frs_id);
+        federal["reported_parent"] = json!(r.reported_parent);
+        federal["dimension"] = json!(r.dimension);
         json!({"format":FORMAT,"scope":index.scope,"known_at":self.as_of,
             "site":{"id":format!("hh:{key}"),"place":r.place},
-            "federal":{
-                "release":{"source":"epa.ghgrp_hh_tt","vintage":"RY2023","warc_sha256":index.hh_sha256,
-                    "last_page_at":index.hh_at},
-                "design_capacity":tons(r.capacity_t),"cumulative":r.cumulative_t.map(tons),
-                "annual_2023":r.annual_t.map(tons),"balance":r.balance,"missing_years":r.missing_years,
-                "repeated_rows":r.repeated_rows,"open_2023":r.open_2023,"frs_id":r.frs_id,
-                "reported_parent":r.reported_parent,"capacity_source":r.capacity_source,"dimension":r.dimension},
+            "federal":federal,
             "listings":{
                 "release":{"source":"epa.lmop","vintage":"2024-09","warc_sha256":index.lmop_sha256,
                     "workbook_sha256":index.workbook_sha256,"captured_at":index.lmop_at},

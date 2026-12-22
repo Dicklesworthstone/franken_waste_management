@@ -149,7 +149,8 @@ fn the_verb_list_reports_every_verb_registered_by_a_milestone() {
     assert_eq!(get("owner.show")["built"], true);
     assert_eq!(get("twin.link.review")["built"], true);
     assert_eq!(get("twin.bench")["built"], true);
-    assert_eq!(get("twin.card.export")["built"], false);
+    assert_eq!(get("twin.card.export")["built"], true);
+    assert_eq!(get("twin.forecast.register")["built"], false);
     assert_eq!(r["built"].as_u64(), Some(fwaste_cli::BUILT.len() as u64));
     assert_eq!(
         get("decide.card"),

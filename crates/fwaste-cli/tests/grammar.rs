@@ -59,7 +59,7 @@ fn bare_fwaste_is_triage_and_longest_words_win() {
         "twin.bench.plan"
     );
     assert_eq!(
-        parse("twin bench --province on")
+        parse("twin bench --index i --pin p --cards c --cards-pin q --province on")
             .unwrap()
             .flag("--province"),
         Some("on")
