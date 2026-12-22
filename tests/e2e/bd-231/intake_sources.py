@@ -219,7 +219,8 @@ def run(opts):
         **result,
         release=opts.expect,
         study_pins={k: capacity_data.pin(v) for k, v in studies.items()},
-        installed=not opts.before_install,
+        edition=before["edition"],
+        embedded_studies_checked=not opts.before_install,
         decision_grade=False,
         export_authorized=False,
     )
