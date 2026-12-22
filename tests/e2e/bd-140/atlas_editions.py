@@ -15,6 +15,12 @@ def route(page, entry, views, label, *, historical=False):
     page.set_default_timeout(30000)
     page.set_default_navigation_timeout(90000)
     page.goto(entry.as_uri())
+    def marker():
+        if "dispatch" in views and label != "SNAPSHOT":
+            page.wait_for_function("document.documentElement.dataset.selectionState==='matched'", timeout=55000)
+            return page.evaluate("document.documentElement.dataset.selection")
+        return None
+    expected_marker = marker()
     require(page.inner_text("#edition") == label, "wrong landing label")
     # The first editions had a snapshot label and no separate archive banner.
     if historical:
@@ -32,15 +38,16 @@ def route(page, entry, views, label, *, historical=False):
         # A static snapshot placeholder is visible while the embedded 3D modules load.
         if name in READY:
             page.wait_for_selector(READY[name], timeout=55000)
-        if name in {"facilities", "storm", "georgia"}:
+        if name in {"facilities", "storm", "georgia", "dispatch"}:
             page.locator('body[data-ready="true"]').wait_for(state="attached", timeout=55000)
+        require(marker() == expected_marker, name+" has a different edition marker")
         token = "#stamp" if name in {"weather", "national", "massachusetts"} else "#edition"
         page.wait_for_function("s=>document.querySelector(s)?.textContent.trim().length>0", arg=token)
         actual = page.text_content(token).strip().split()[0].upper()
         require(actual == label, name+" shows "+actual+" instead of "+label)
         if name in {"national", "massachusetts", "weather", "plumes", "methane"}:
             require(views[name]["pin"][:8] in page.text_content(token), name+" stamp lost its input")
-        if name in {"facilities", "storm", "georgia"}:
+        if name in {"facilities", "storm", "georgia", "dispatch"}:
             require(page.is_visible("#archived") == (label != "CURRENT")
                     and views[name]["pin"][:12] in page.text_content("#pin"), name+" warning or digest")
             if label == "CANDIDATE":
