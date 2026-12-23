@@ -316,6 +316,8 @@ rung = "SC"
 milestone = "M1"
 pass = "Each ADR-DATA-03 dialect rule has a fixture that fails without it"
 fail = "Blocks M1"
+also_due = "M0"
+early_task = "BD-005"
 
 [[gate]]
 id = "GATE-STREAM-02"
@@ -576,6 +578,8 @@ rung = "KA"
 milestone = "M1.5"
 pass = "KAT-W2 exact in both bases; capping fixture moves leachate and tail PV in one run"
 fail = "Blocks M1.5"
+also_due = "M1"
+early_task = "BD-087"
 
 [[gate]]
 id = "GATE-OBL-01"
@@ -667,6 +671,8 @@ rung = "ST"
 milestone = "M1.5"
 pass = "300 planted non-public items over 4 channels: 0 admitted (< 1% at 95%)"
 fail = "Blocks M1.5"
+also_due = "M1"
+early_task = "BD-122"
 
 [[gate]]
 id = "GATE-FIELD-01"
