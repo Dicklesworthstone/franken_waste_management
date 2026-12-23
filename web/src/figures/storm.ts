@@ -230,7 +230,7 @@ export default async function (root: HTMLElement) {
     view: (aspect, width) => ({ ...whole(aspect, width), ...(closer && beside()) }),
     tick: (dt, clock) => tick(dt, clock),
     tired: () => {
-      year.play(false);
+      year.pauseAutoplay();
       rest();
     },
   });

@@ -31,6 +31,12 @@ export interface Packing {
 }
 /** The middle case in twin.rs, which the filed years are always read at. */
 export const MIDDLE: Packing = { density: 0.8, soil: 12, strain: 15 };
+/** Flare flow in cubic metres per second, approaching what the wells send. */
+export function flareFlow(flow: number, target: number, dt: number): number {
+  const gap = target - flow;
+  // At the end of the transition, run the burner at the actual set point.
+  return Math.abs(gap) > 0.002 ? flow + gap * (1 - Math.exp(-dt / 1.2)) : target;
+}
 export interface Fill {
   start: number;
   known: number;
@@ -89,6 +95,8 @@ export interface Mound {
   readonly sunk: Sunk | undefined;
   /** The flare as it burns now, once the combustion model has it. */
   readonly burning: Burning | undefined;
+  /** A rounded temperature or power reading can repeat before the flow has settled. */
+  readonly flareSettled: boolean;
   /** Where labels go, in the scene: on the deck, on the finished design, at the first loads, over the flare, at its flame and at the blower; and at the foot of the cut, on the first year, the liner and the drain. */
   spots: Record<"deck" | "design" | "first" | "flare" | "flame" | "blower" | "year" | "liner" | "drain", THREE.Vector3>;
   /** Metres of waste under the deck's label. */
@@ -884,6 +892,9 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     get burning() {
       return burning;
     },
+    get flareSettled() {
+      return !!burning && flow === sent();
+    },
     get sunk() {
       return sunk;
     },
@@ -963,9 +974,12 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
     const speed = blown(last[0] * last[1]) / (Math.PI * MAIN * MAIN * 0.9);
     pulse.uFlow.value = (pulse.uFlow.value + (go * clamp(speed, 0, 14)) / LAMBDA) % 1;
     block.uniforms.uFlow.value += go * 0.16 * clamp01(last[0] / Math.max(1, last[2]));
-    if (burners && Math.abs(sent() - flow) > 0.002) {
-      flow += (sent() - flow) * (1 - Math.exp(-go / 1.2));
-      fire();
+    if (burners) {
+      const next = flareFlow(flow, sent(), go);
+      if (flow !== next) {
+        flow = next;
+        fire();
+      }
     }
     for (const f of flares) f.tick(clock);
     if (beside && flow > 0.01) near?.blower.set({ shaft: (shaft = (shaft + go * SHAFT * SLOW) % (2 * Math.PI)) });
