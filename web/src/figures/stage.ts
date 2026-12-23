@@ -4,8 +4,8 @@
  */
 import * as THREE from "three";
 import { outdoors, type Outdoors, type Weather } from "../models/light";
+import { compiled } from "../models/shaders";
 import { clamp, fit, glide, loop, reduced } from "./lib";
-import { shadersReady, slowly } from "../models/slowly";
 import { dodge, overlaps, type Box } from "./labels";
 
 /** Whether the processor would draw the scene. Browsers don't always count that as the major caveat they're asked about. */
@@ -26,14 +26,6 @@ export function drawnInSoftware(gl: WebGLRenderingContext | WebGL2RenderingConte
  */
 export function unhurried(renderer: THREE.WebGLRenderer) {
   renderer.debug.checkShaderErrors = typeof location === "object" && new URLSearchParams(location.search).has("shaders");
-}
-/**
- * Starts the shaders a scene (or a part of one, lit by `lights`) needs, and resolves when it can be drawn without waiting
- * on them. Like three.js's `compileAsync`, but the graphics process is given time to catch up before it is asked
- * anything, and then it is asked about one shader at a time.
- */
-export function compiled(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera, lights: THREE.Scene | null = null): Promise<void> {
-  return slowly(shadersReady(renderer, renderer.compile(scene, camera, lights)));
 }
 
 export interface View {

@@ -14,6 +14,7 @@ import { makeForest, prepareTrees } from "../models/trees";
 import { Noise3 } from "../models/kit";
 import { makeLeachateTank, makeLoadingRack, RACK, TANK } from "../models/leachate";
 import { CLEAR, OVERCAST } from "../models/light";
+import { compiled } from "../models/shaders";
 import { makeRig } from "../models/truck";
 import { slowly } from "../models/slowly";
 import { prepareWaste, wasteMaterial } from "../models/waste";
@@ -285,7 +286,10 @@ export default async function (root: HTMLElement) {
         async trees(spots) {
           const like = { seed: 4, variants: 1, lod: "far", smooth: true, small: true, wind: WIND } as const;
           await prepareTrees(spots.map((s) => s.species), like);
-          return makeForest(spots, like);
+          const forest = makeForest(spots, like);
+          // Its shaders are made before it joins the scene, so that the first frame with it doesn't wait for them.
+          await compiled(renderer, forest.group, st.camera, scene).catch(() => {});
+          return forest;
         },
         done: () => st.poke(),
       },
@@ -753,6 +757,8 @@ void main() {
       const c = await slowly(farCompactor(0.13));
       const rig = makeRig("walking-floor", "#7a2f2a", "light");
       fuse(rig.group, new Set(), 0.12);
+      // Their shaders are made before they join the scene, so that the first frame with them doesn't wait for them.
+      await Promise.all([c.group, rig.group].map((g) => compiled(renderer, g, st.camera, scene).catch(() => {})));
       ground.metres.add(c.group, rig.group);
       const run = LIFT.high * 3;
       const round = rows({ low: run + 3, high: -3, from: -13, gauge: 2.6, count: 6 });

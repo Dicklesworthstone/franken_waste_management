@@ -5,9 +5,10 @@ import { load } from "../client/engine";
 import { LIVES, heroLine } from "../hero";
 import { count, E124, profile, tone, usd, WORD, type Offer } from "../model";
 import type { Card } from "../engine";
+import { compiled } from "../models/shaders";
 import { landfill } from "./landfill";
 import { $, clamp, fit, loop, mix, range, reduced, seg } from "./lib";
-import { compiled, drawnInSoftware, unhurried } from "./stage";
+import { drawnInSoftware, unhurried } from "./stage";
 
 /** Cubic yards of room in the drawing. The offer is drawn at its true share of it. */
 const ROOM = 2_500_000;

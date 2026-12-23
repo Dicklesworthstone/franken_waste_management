@@ -10,6 +10,7 @@
  */
 import * as THREE from "three";
 import { clamp01, rng, smoothstep } from "./kit";
+import { compiled } from "./shaders";
 import { slowly } from "./slowly";
 import { DISTANT, distant, prepareDistant } from "./distant";
 import { type Forest, girth, type Placement, prepareTrees, SPECIES, type Species, type Turf, turfing } from "./trees";
@@ -1147,6 +1148,10 @@ ${NOISE}`,
       tint: turfAt,
     });
     const fresh = await slowly(job);
+    // Its shaders are made before it is shown, so that the first frame with it doesn't wait for them.
+    let world: THREE.Object3D = metres;
+    while (world.parent) world = world.parent;
+    if (o.renderer && (world as THREE.Scene).isScene) await compiled(o.renderer, fresh.mesh, new THREE.PerspectiveCamera(), world as THREE.Scene).catch(() => {});
     // Another place, or other ground, was asked for meanwhile.
     if (key !== mown || !shot) return fresh.dispose();
     sward = fresh;

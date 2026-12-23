@@ -14,6 +14,7 @@ import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
 import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, YARD, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
 import { GOLDEN, type Weather } from "../models/light";
 import { makeEdge, STEP, type Edge, type Lift } from "../models/liner";
+import { compiled } from "../models/shaders";
 import { slowly } from "../models/slowly";
 import { makeForest, prepareTrees, type Forest, type Placement } from "../models/trees";
 import { type Kind, kinds, pick } from "../models/woods";
@@ -21,7 +22,7 @@ import { rigging } from "../models/truck";
 import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
 import { makeYard, PULL, tankerWay } from "../models/yard";
 import { clamp, mix, quiet, reduced } from "./lib";
-import { compiled, stage, type Options, type Stage, type View } from "./stage";
+import { stage, type Options, type Stage, type View } from "./stage";
 
 export interface Packing {
   density: number;
@@ -400,7 +401,11 @@ export function mound(root: HTMLElement, { tanker: tank, works, haulage }: Crew,
     const like = { seed: 3, variants: 1, lod: "far", smooth: true, small: true, wind: { speed: 5, toward: [0.8, -0.6] } } as const;
     await prepareTrees(list.map((t) => t.species), like);
     if (mine !== planting) return;
-    forest = makeForest(list.slice(0, 150), like);
+    const made = makeForest(list.slice(0, 150), like);
+    // Its shaders are made before it joins the scene, so that the first frame with it doesn't wait for them.
+    await compiled(renderer, made.group, st.camera, scene).catch(() => {});
+    if (mine !== planting) return made.dispose();
+    forest = made;
     add(forest.group);
     st.poke();
   };

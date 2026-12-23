@@ -142,12 +142,12 @@ function rest() {
 }
 
 /**
- * Waits, a frame at a time, until the shaders `renderer.compile` started for `materials` are ready, so that drawing
- * with them doesn't stop the page. Asking the graphics process anything makes the page wait until it has done all it
- * was asked before, so it is first given time to catch up: a fence, whose state changes between tasks and reading
- * which never waits. Run to its end at once, it doesn't wait at all.
+ * Waits, a frame at a time, until the shaders `renderer.compile` started for `materials`, and any other `programs`, are
+ * ready, so that drawing with them doesn't stop the page. Asking the graphics process anything makes the page wait
+ * until it has done all it was asked before, so it is first given time to catch up: a fence, whose state changes
+ * between tasks and reading which never waits. Run to its end at once, it doesn't wait at all.
  */
-export function* shadersReady(renderer: THREE.WebGLRenderer, materials: Iterable<THREE.Material>): Generator<void, void> {
+export function* shadersReady(renderer: THREE.WebGLRenderer, materials: Iterable<THREE.Material>, programs: Iterable<{ isReady(): boolean }> = []): Generator<void, void> {
   if (hurried) return;
   const gl = renderer.getContext();
   if ("fenceSync" in gl) {
@@ -159,11 +159,10 @@ export function* shadersReady(renderer: THREE.WebGLRenderer, materials: Iterable
     }
     if (fence) gl.deleteSync(fence);
   }
-  for (const m of materials) {
-    const { currentProgram: program } = renderer.properties.get(m) as { currentProgram?: { isReady(): boolean } };
+  const current = [...materials].map((m) => (renderer.properties.get(m) as { currentProgram?: { isReady(): boolean } }).currentProgram);
+  for (const program of [...current, ...programs])
     while (program && !gl.isContextLost() && !program.isReady()) {
       rest();
       yield;
     }
-  }
 }

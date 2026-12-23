@@ -6,7 +6,6 @@
  * models/landfill-cell.ts holds the shape and the traffic, in metres and seconds. Everything here moves in real time.
  */
 import * as THREE from "three";
-import { compiled } from "./stage";
 import { physics } from "../client/physics";
 import { COMPACTOR, compacting, farCompactor, type Compactor } from "../models/compactor";
 import { settle } from "../models/crawl";
@@ -20,6 +19,7 @@ import {
 } from "../models/landfill-cell";
 import { flooded, makeBores, makeLand, type Flood } from "../models/landfill-cell-land";
 import { GOLDEN, outdoors, type Weather } from "../models/light";
+import { compiled } from "../models/shaders";
 import { slowly } from "../models/slowly";
 import { makeForest, prepareTrees, SPECIES, type Placement, type Species } from "../models/trees";
 import { heaped, LOAD, makeRig, rigging, TRACTOR, TRAILER, type Rig } from "../models/truck";

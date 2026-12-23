@@ -1,0 +1,120 @@
+/**
+ * Shaders made before they are drawn. three.js compiles a shader the first time something is drawn with it, and then
+ * waits there until it is linked, which stops the page for a frame or several.
+ */
+import * as THREE from "three";
+import { shadersReady, slowly } from "./slowly";
+
+/**
+ * Starts the shaders a scene (or a part of one, lit by `lights`) needs, its shadows' included, and resolves when it can
+ * be drawn without waiting on them. Like three.js's `compileAsync`, but the graphics process is given time to catch up
+ * before it is asked anything, and then it is asked about one shader at a time.
+ */
+export function compiled(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera, lights: THREE.Scene | null = null): Promise<void> {
+  const materials = renderer.compile(scene, camera, lights);
+  return slowly(
+    (function* () {
+      // The shadows' in a turn of their own.
+      yield;
+      let shadows: Program[] = [];
+      try {
+        shadows = shadowShaders(renderer, scene, camera, lights ?? scene);
+      } catch (e) {
+        // They are then made when first drawn, as before. Logged as an error, so that the smoke test fails on it.
+        console.error("Shadow shaders not prepared:", e);
+      }
+      yield* shadersReady(renderer, materials, shadows);
+    })(),
+  );
+}
+
+type Program = { isReady(): boolean };
+/** A frustum that holds everything. */
+const everywhere = new THREE.Frustum(...Array.from({ length: 6 }, () => new THREE.Plane(new THREE.Vector3(1, 0, 0), Infinity)));
+/**
+ * Starts the shaders that the shadow pass will draw `scene` with. three.js makes those only when it first draws a
+ * shadow, and then waits for them there, and `renderer.compile` doesn't reach them. So the pass is run once with nothing
+ * drawn or cleared, to see which depth material it takes for each thing and in what state, and each of those is compiled
+ * as the pass will ask for it: into a shadow map, without fog. Afterwards the pass picks its shaders as it always has,
+ * and finds them made. Returns the programs started.
+ */
+function shadowShaders(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera, lit: THREE.Object3D): Program[] {
+  const pass = renderer.shadowMap;
+  if (!pass.enabled) return [];
+  const lights: THREE.Light[] = [];
+  lit.traverseVisible((o) => {
+    const l = o as THREE.Light & { isPointLight?: boolean };
+    if (l.isLight && l.castShadow && l.shadow && !l.isPointLight && l.layers.test(camera.layers)) lights.push(l);
+  });
+  if (!lights.length) return [];
+  /** Each depth material in each state it is drawn in, with one thing of each kind drawn with it so. */
+  const seen = new Map<string, { material: THREE.Material; state: Partial<THREE.MeshDepthMaterial>; things: Map<string, THREE.Mesh> }>();
+  const keep = { draw: renderer.renderBufferDirect, clear: renderer.clear, update: pass.needsUpdate, lights: lights.map((l) => l.shadow!.needsUpdate) };
+  renderer.renderBufferDirect = (_camera, _scene, geometry, material, object) => {
+    const m = material as THREE.MeshDepthMaterial;
+    const o = object as THREE.Mesh & Partial<Pick<THREE.InstancedMesh, "isInstancedMesh" | "instanceColor" | "morphTexture">> & { isSkinnedMesh?: boolean; isBatchedMesh?: boolean };
+    // The others are left for the pass to compile when it gets to them.
+    if (!o.isMesh || o.isSkinnedMesh || o.isBatchedMesh) return;
+    const state = { side: m.side, map: m.map, alphaMap: m.alphaMap, alphaTest: m.alphaTest, displacementMap: m.displacementMap, displacementScale: m.displacementScale, wireframe: m.wireframe };
+    const key = [m.uuid, m.side, m.map?.channel, m.alphaMap?.channel, m.alphaTest > 0, !!m.displacementMap && m.displacementScale !== 0, m.wireframe].join();
+    const kind = [o.isInstancedMesh, !!o.instanceColor, !!o.morphTexture, ...Object.entries(geometry.morphAttributes).map(([k, v]) => `${k}${v.length}`)].join();
+    let s = seen.get(key);
+    if (!s) seen.set(key, (s = { material: m, state, things: new Map() }));
+    if (!s.things.has(kind)) s.things.set(kind, o);
+  };
+  // Hidden things too, as `renderer.compile` takes them: most are hidden only until they are wanted, and some callers
+  // hide what they compiled until its shaders are ready.
+  const hidden: THREE.Object3D[] = [];
+  scene.traverse((o) => void (o.visible || hidden.push(o)));
+  for (const o of hidden) o.visible = true;
+  renderer.clear = () => {};
+  pass.needsUpdate = true;
+  for (const l of lights) {
+    l.shadow!.needsUpdate = true;
+    l.shadow!.getFrustum = () => everywhere;
+  }
+  try {
+    pass.render(lights, scene as THREE.Scene, camera);
+  } finally {
+    for (const o of hidden) o.visible = false;
+    renderer.renderBufferDirect = keep.draw;
+    renderer.clear = keep.clear;
+    pass.needsUpdate = keep.update;
+    lights.forEach((l, i) => {
+      l.shadow!.needsUpdate = keep.lights[i]!;
+      delete (l.shadow as Partial<THREE.LightShadow>).getFrustum;
+    });
+  }
+  const into = lights[0]!.shadow!.map;
+  if (!seen.size || !into) return [];
+  const started = new Set<Program>();
+  const [target, fog] = [renderer.getRenderTarget(), (lit as THREE.Scene).fog];
+  renderer.setRenderTarget(into);
+  if (fog) (lit as THREE.Scene).fog = null;
+  try {
+    for (const { material, state, things } of seen.values()) {
+      const m = material as THREE.MeshDepthMaterial;
+      const was = Object.fromEntries(Object.keys(state).map((k) => [k, m[k as keyof typeof state]]));
+      Object.assign(m, state);
+      const stand = new THREE.Group();
+      for (const o of things.values()) {
+        if (!(o as Partial<THREE.InstancedMesh>).isInstancedMesh) {
+          stand.add(new THREE.Mesh(o.geometry, m));
+          continue;
+        }
+        const [i, from] = [new THREE.InstancedMesh(o.geometry, m, 0), o as unknown as THREE.InstancedMesh];
+        [i.instanceColor, i.morphTexture] = [from.instanceColor, from.morphTexture];
+        stand.add(i);
+      }
+      renderer.compile(stand, camera, lit as THREE.Scene);
+      Object.assign(m, was);
+      // The pass then chooses a program for it afresh, as it would have.
+      m.needsUpdate = true;
+      for (const p of (renderer.properties.get(m) as { programs?: Map<string, Program> }).programs?.values() ?? []) started.add(p);
+    }
+  } finally {
+    renderer.setRenderTarget(target);
+    if (fog) (lit as THREE.Scene).fog = fog;
+  }
+  return [...started];
+}
