@@ -798,6 +798,11 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
             ],
             _ => Vec::new(),
         };
+        let (pairs, unmatched) = inputs.as_chunks::<2>();
+        assert!(
+            unmatched.is_empty(),
+            "{verb_id} has an input without a value"
+        );
         let template = c["next"]["template"].as_array().unwrap();
         assert_eq!(template[0], "fwaste");
         let argv: Vec<String> = template
@@ -821,8 +826,8 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
                 "<record>" => forecast_rec_str.clone(),
                 "<principal>" => "local-agent".to_string(),
                 "<mandate>" => mandate_str.clone(),
-                slot if slot.starts_with('<') => inputs
-                    .chunks_exact(2)
+                slot if slot.starts_with('<') => pairs
+                    .iter()
                     .find(|pair| slot == format!("<{}>", pair[0].trim_start_matches("--")))
                     .unwrap_or_else(|| panic!("{}: missing input {slot}", c["code"]))[1]
                     .clone(),

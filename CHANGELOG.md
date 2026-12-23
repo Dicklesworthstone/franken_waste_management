@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-23 UTC | BD-014 · [Refusal templates](crates/fwaste-cli/tests/cli.rs) | Require a value for every supplied flag before exercising the printed commands. Check the remainder when binding pairs. |
 | Unreleased | 2026-12-23 UTC | BD-240 · [Federal extract](web/src/extract.ts) | Reproduce the four reviewed files without writing. Apply the map bounds once to the stored coordinates. Verify bytes before decoding, reject swapped inputs even under approved names and check all 16,999 displayed points. |
 | Unreleased | 2026-12-23 UTC | BD-240 · [Decision engine rebuild](web/src/wasm.ts) | Include the source and toolchain digest in the compiled example. Ask the optimized module to confirm it before replacing the previous engine and again before release. Account for queue time and check a stale target, a different pricing rule and a forged record. |
 | Unreleased | 2026-12-23 UTC | BD-014 · [Offline review](README.md#check-a-saved-response-or-draft-wording) | Check a saved response or draft text with the standalone verifier. Distinguish a valid refusal from a successful operation. Reject nested flag changes and prevent a copied JSON Schema label from hiding an unsupported claim. Preserve original byte offsets in typeset text. |
