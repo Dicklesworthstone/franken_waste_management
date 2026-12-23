@@ -76,13 +76,29 @@ fn run_fwaste(
         Vec::new(),
         "{step}: GATE-CLAIM-01 claimcheck failed: {value}"
     );
+    // Quote the actual argv, including file names with spaces, so the log
+    // describes the same command a fresh CLI process was given.
+    let arguments = args
+        .iter()
+        .map(|arg| {
+            if !arg.is_empty()
+                && arg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
+            {
+                (*arg).to_string()
+            } else {
+                format!("'{}'", arg.replace('\'', "'\\''"))
+            }
+        })
+        .collect::<Vec<_>>();
     let line = json!({
         "log": "ADR-VER-04",
         "gate": gate,
         "bead": bead,
         "run_id": run_id,
         "step": step,
-        "command": format!("fwaste {}", args.join(" ")),
+        "command": format!("fwaste {}", arguments.join(" ")),
         "exit_code": exit,
         "envelope_digest": format!("sha256:{:x}", Sha256::digest(&out.stdout)),
         "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -90,7 +106,8 @@ fn run_fwaste(
         "next_actions": env.next_actions.iter().map(|n| serde_json::to_value(n).unwrap()).collect::<Vec<_>>(),
     })
     .to_string();
-    println!("{line}");
+    // Keep libtest's prefix off the first JSON line.
+    println!("\n{line}");
     log.push_str(&line);
     log.push('\n');
     (exit, env, value)
@@ -548,33 +565,44 @@ fn forecast_register_score_and_leaderboard_end_to_end() {
     let model_plan_digest = env.plan_digest.clone().expect("plan_digest set");
     let model_occ = v["result"]["occurrence"].as_str().unwrap().to_string();
 
-    // 4. Commit with wrong plan digest -> exit 2 usage error
-    let wrong_digest = format!("sha256:{}", "a".repeat(64));
-    let (exit, _, _) = run_fwaste(
-        "GATE-FCST-01",
-        "BD-016",
-        "forecast-register-bad-digest",
-        &[
-            "--principal",
-            "agent-fcst",
-            "--mandate",
-            &mandate,
-            "--commit",
-            &wrong_digest,
-            "forecast",
-            "register",
-            "--run",
-            ledger_s,
-            "--record",
-            model_rec_s,
-            "--occurrence",
-            &model_occ,
-        ],
-        &run_id,
-        &mut log,
-    );
+    // The malformed token never reaches the plan comparison. A different
+    // well-formed digest is an authorization refusal under the registry.
+    let bad_commit = |digest: &str, step: &str, log: &mut String| {
+        run_fwaste(
+            "GATE-FCST-01",
+            "BD-016",
+            step,
+            &[
+                "--principal",
+                "agent-fcst",
+                "--mandate",
+                &mandate,
+                "--commit",
+                digest,
+                "forecast",
+                "register",
+                "--run",
+                ledger_s,
+                "--record",
+                model_rec_s,
+                "--occurrence",
+                &model_occ,
+            ],
+            &run_id,
+            log,
+        )
+    };
+    let (exit, malformed, _) = bad_commit("sha256:bad", "forecast-register-malformed", &mut log);
     assert_eq!(exit, 2);
-
+    assert!(malformed.refusals.is_empty());
+    assert!(!ledger.exists());
+    let wrong_digest = format!("sha256:{}", "a".repeat(64));
+    let (exit, mismatch, _) = bad_commit(&wrong_digest, "forecast-register-bad-digest", &mut log);
+    assert_eq!(exit, 7);
+    assert_eq!(mismatch.refusals[0].code, "FWASTE-REF-539");
+    assert!(mismatch.next_actions[0].why.contains("--plan"));
+    assert!(mismatch.result.is_none() && mismatch.receipts.is_empty());
+    assert!(!ledger.exists());
     // 5. Commit model.alpha with matching plan digest -> exit 0, persisted to ledger
     let (exit, env, v) = run_fwaste(
         "GATE-FCST-01",
@@ -904,7 +932,7 @@ fn forecast_register_score_and_leaderboard_end_to_end() {
     assert_eq!(v_cut["result"]["count"], 0);
 
     let logged = check_steps(&log, &run_id).expect("every ADR-VER-04 line must pass check_steps");
-    assert_eq!(logged, 16);
+    assert_eq!(logged, 17);
 }
 
 /// A real ledger and both real readers. A competing baseline, a second
@@ -1038,6 +1066,14 @@ fn forecast_paired_readers_use_the_same_observations() {
         assert_eq!(obs.len(), values.iter().filter(|r| r.0 == "test").count());
         assert!(obs.iter().all(|o| o["excluded"] == json!(reason)));
         let status = &m["result"]["status"];
+        assert_eq!(
+            m["result"]["claim_policy"],
+            json!({
+                "read_only": true,
+                "demote_known_at_this_cut": name == "match",
+                "widen_intervals_at_this_cut": name == "match"
+            })
+        );
         assert_eq!(row["paired_with_baseline"], status["pairs"]);
         if reason.is_some() {
             assert_eq!(status, &json!({"state":"insufficient","pairs":0}));
@@ -1105,4 +1141,168 @@ fn forecast_paired_readers_use_the_same_observations() {
         }
     }
     assert_eq!(check_steps(&log, &run_id).unwrap(), 16);
+}
+
+/// Change the contents behind exactly the same path. Read the printed
+/// next action in a new process without silently injecting a mandate.
+#[test]
+fn forecast_follow_the_printed_preview_commit_and_retry() {
+    let dir = fresh("renewal");
+    let ledger = dir.0.join("run");
+    let run = ledger.to_str().unwrap();
+    let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "authority-local".into());
+    let mut log = String::new();
+    let grant = dir.0.join("renewed mandate.json");
+    let grant_for = |until| {
+        write_mandate(
+            &grant,
+            "agent-fcst",
+            &["forecast.register", "forecast.score"],
+            until,
+        )
+    };
+    let path = grant_for(4_102_444_800);
+    let profile = dir.0.join("prediction.json");
+    let record = |q: &str| {
+        let f = json!({
+            "estimand": "tonnage.monthly", "subject": "site.renewal",
+            "horizon_start":"2099-01-01", "horizon_end":"2099-02-01",
+            "cut":format!("sha256:{}", "0".repeat(64)),
+            "dist":{"kind":"quantiles","points":[{"level":"0.5","value":q}]},
+            "rule":{"kind":"crps"}, "resolution_source":"scale",
+            "publication_by":"2099-03-01", "target_vintage":{"kind":"first_release"},
+            "model":"test", "baseline":"base", "purpose":"prospective"
+        });
+        std::fs::write(&profile, to_canonical_bytes(&f).unwrap()).unwrap();
+    };
+    let mut send = |name: &str, args: &[&str], expected| {
+        let (rc, env, value) = run_fwaste("GATE-FCST-01", "BD-016", name, args, &run_id, &mut log);
+        assert_eq!(rc, expected, "{name}: {value}");
+        if expected == 7 {
+            assert_eq!(env.refusals.len(), 1);
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-539");
+            assert!(env.result.is_none() && env.receipts.is_empty());
+            assert!(env.next_actions[0].why.contains("--plan"));
+        }
+        // A code or path may appear in the envelope, never the grant.
+        let bytes = value.to_string();
+        assert!(!bytes.contains("policy.v1") && !bytes.contains("charter.lead"));
+        env
+    };
+    let next = |e: &Envelope| {
+        let command = e
+            .next_actions
+            .iter()
+            .find(|a| !a.argv.is_empty())
+            .expect("executable next action");
+        assert_eq!(command.argv[0], "fwaste");
+        let flags = &command.argv[1..];
+        for (k, v) in [
+            ("--world", "sim"),
+            ("--principal", "agent-fcst"),
+            ("--mandate", path.as_str()),
+        ] {
+            assert!(
+                flags.windows(2).any(|f| f[0] == k && f[1] == v),
+                "{flags:?}"
+            );
+        }
+        flags.to_vec()
+    };
+    let plan = [
+        "--world",
+        "sim",
+        "--principal",
+        "agent-fcst",
+        "--mandate",
+        &path,
+        "--plan",
+        "forecast",
+    ];
+    fn follow(a: &[String]) -> Vec<&str> {
+        a.iter().map(String::as_str).collect()
+    }
+    record("110");
+    let reg = [
+        &plan[..],
+        &[
+            "register",
+            "--run",
+            run,
+            "--record",
+            profile.to_str().unwrap(),
+        ],
+    ]
+    .concat();
+    let first = send("renew-plan", &reg, 0);
+    assert!(!ledger.exists());
+    let renew = next(&first);
+    assert!(renew.iter().any(|x| x == "--commit"));
+    // Still a valid grant with the same identifier and path, different expiry.
+    assert_eq!(grant_for(4_102_444_799), path);
+    let stale = send("renew-grant", &follow(&renew), 7);
+    assert!(!ledger.exists());
+    let again = next(&stale);
+    assert!(again.iter().any(|x| x == "--plan"));
+    let second = send("renew-replan", &follow(&again), 0);
+    assert_ne!(first.plan_digest, second.plan_digest);
+    record("111");
+    let changed = send("renew-record", &follow(&next(&second)), 7);
+    assert!(!ledger.exists());
+    let revised = send("renew-inputs", &follow(&next(&changed)), 0);
+    assert_ne!(second.plan_digest, revised.plan_digest);
+    assert!(!ledger.exists());
+    let put = next(&revised);
+    let saved = send("renew-admit", &follow(&put), 0);
+    let retry = send("renew-retry", &follow(&put), 0);
+    assert_eq!(saved.receipts.len(), 1);
+    assert_eq!(retry.receipts, saved.receipts);
+    let registration = saved.result.unwrap();
+    assert_eq!(registration["root"], retry.result.unwrap()["root"]);
+    assert_eq!(registration["may_back"]["public"]["allowed"], false);
+    let outcome = dir.0.join("outcome.json");
+    let resolution = |x: &str| {
+        let res = json!({
+            "forecast":registration["forecast"], "vintage":{"kind":"first_release"},
+            "outcome":{"kind":"value","value":x}, "published":4_075_000_000_i64, "retrieved":4_075_003_600_i64
+        });
+        std::fs::write(&outcome, to_canonical_bytes(&res).unwrap()).unwrap();
+    };
+    resolution("105");
+    let score = [
+        &plan[..],
+        &[
+            "score",
+            "--run",
+            run,
+            "--resolution",
+            outcome.to_str().unwrap(),
+        ],
+    ]
+    .concat();
+    let preview = send("renew-score", &score, 0);
+    assert_eq!(preview.result.as_ref().unwrap()["authority_bound"], true);
+    resolution("111");
+    let refused = send("renew-changed-score", &follow(&next(&preview)), 7);
+    let observed = send("renew-unresolved", &["forecast", "show", run], 0);
+    assert_eq!(
+        observed.result.unwrap()["forecasts"][0]["resolutions"],
+        json!([])
+    );
+    let rescore = send("renew-rescore", &follow(&next(&refused)), 0);
+    assert_ne!(preview.plan_digest, rescore.plan_digest);
+    let enact = next(&rescore);
+    let scored = send("renew-resolve", &follow(&enact), 0);
+    let retry = send("renew-resolve-again", &follow(&enact), 0);
+    assert_eq!(scored.receipts.len(), 1);
+    assert_eq!(scored.receipts, retry.receipts);
+    let census = send("renew-census", &["forecast", "show", run], 0)
+        .result
+        .unwrap();
+    assert_eq!(census["count"], 1);
+    let resolutions = census["forecasts"][0]["resolutions"].as_array().unwrap();
+    assert_eq!(resolutions.len(), 1);
+    assert_eq!(resolutions[0]["outcome"]["value"], "111");
+    assert_eq!(resolutions[0]["score"]["score"], "0.000000000000000000");
+    assert_eq!(check_steps(&log, &run_id).unwrap(), 14);
 }

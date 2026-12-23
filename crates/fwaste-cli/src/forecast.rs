@@ -9,6 +9,7 @@
 //!   [`register`] / [`resolve`].
 
 use fwaste_core::authz::Mandate;
+use fwaste_core::claim::{Estimation, KnowledgeStatus};
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::time::{Date, TxTime};
 use fwaste_core::{Ratio, Rounding};
@@ -123,20 +124,23 @@ pub fn show(run: &Path, cut: TxTime, only: Option<&EffectKey>) -> Result<Shown, 
 }
 
 /// `fwaste forecast monitor <run> --monitor <file>`: a declared monitor (ADR-FCST-03) evaluated over the forecasts the
-/// ledger held at `cut`. A breach demotes the model's claims to `Estimated` until it is recalibrated and registered
-/// anew. Sample forecasts are scored from the samples stored in the run's CAS.
+/// ledger held at `cut`. Report the policy triggered at this cut. This read cannot persist a demotion,
+/// widen intervals or clear an earlier breach. Sample forecasts are scored from the run's CAS.
 pub fn monitor(run: &Path, cut: TxTime, m: &Monitor) -> Result<Value, LedgerError> {
     let (status, comparisons) = m.report_in(run, &known_at(run, cut)?)?;
+    let demotion = status.demote(&KnowledgeStatus::observed(Estimation::Known));
     let consequence = match status {
         MonitorStatus::Incomparable => {
             "The eligible comparisons use different scoring bases. Review each group separately."
         }
         MonitorStatus::Breached { .. } => {
-            "breached: the model's claims are demoted to estimated until it is recalibrated and registered anew"
+            "Known claims from this model must be demoted to estimated with wider intervals until recalibration and registration. This read changes no claims."
         }
-        MonitorStatus::Within { .. } => "within: the model's claims keep their knowledge state",
+        MonitorStatus::Within { .. } => {
+            "Within the threshold at this cut. This read cannot clear a prior breach."
+        }
         MonitorStatus::Insufficient { .. } => {
-            "insufficient: fewer scored pairs than the monitor needs; nothing is demoted"
+            "Too few scored pairs to test the threshold. This read changes no claims."
         }
     };
     Ok(json!({
@@ -145,6 +149,11 @@ pub fn monitor(run: &Path, cut: TxTime, m: &Monitor) -> Result<Value, LedgerErro
         "status": status,
         "comparisons": comparisons,
         "consequence": consequence,
+        "claim_policy": {
+            "read_only": true,
+            "demote_known_at_this_cut": demotion.estimation == Estimation::Estimated,
+            "widen_intervals_at_this_cut": matches!(status, MonitorStatus::Breached { .. }),
+        },
     }))
 }
 

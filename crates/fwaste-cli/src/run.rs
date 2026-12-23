@@ -536,14 +536,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
                     principal_opt.map(str::to_string),
                 );
             }
-            let out = forecast_score(
-                &call,
-                &globals,
-                caller,
-                now,
-                &as_of,
-                Some(commit_digest),
-            );
+            let out = forecast_score(&call, &globals, caller, now, &as_of, Some(commit_digest));
             return stamp(out, world, principal_opt, mandate_id);
         }
         if matches!(action_class, ActionClass::SimCommit) {
@@ -583,14 +576,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
     }
     if globals.plan {
         if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
-            let out = forecast_register(
-                &call,
-                &globals,
-                caller,
-                now,
-                &as_of,
-                RegisterMode::Plan,
-            );
+            let out = forecast_register(&call, &globals, caller, now, &as_of, RegisterMode::Plan);
             return stamp(out, world, principal_opt, mandate_id);
         }
         if verb.id == "forecast.score" {
@@ -1587,10 +1573,13 @@ fn forecast_failure(
     error: LedgerError,
 ) -> Envelope {
     let mut out = ledger_failure(call.verb.id, as_of, error);
-    if out.refusals.iter().any(|r| r.code == RefCode::Ref539.code()) {
-        out.next_actions.push(forecast_action(
-            g, command, call.flag("--occurrence"), None,
-        ));
+    if out
+        .refusals
+        .iter()
+        .any(|r| r.code == RefCode::Ref539.code())
+    {
+        out.next_actions
+            .push(forecast_action(g, command, call.flag("--occurrence"), None));
     }
     out
 }
@@ -1773,7 +1762,10 @@ fn forecast_score(
             } else {
                 let occ_hex = out.occurrence.hex();
                 env.next_actions.push(forecast_action(
-                    g, &again, Some(&occ_hex), Some(&out.plan_digest),
+                    g,
+                    &again,
+                    Some(&occ_hex),
+                    Some(&out.plan_digest),
                 ));
             }
             env

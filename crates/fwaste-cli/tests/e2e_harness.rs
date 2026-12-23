@@ -40,7 +40,8 @@ fn harness(step: &str, expect: i32, timeout: &str, command: &[&str]) -> Output {
         .env("FWASTE_E2E_RUN_ID", run_id())
         .output()
         .expect("python3 runs tests/e2e/harness.py (the e2e scripts already require python3)");
-    print!("{}", String::from_utf8_lossy(&out.stdout));
+    // Keep libtest's progress prefix off the first JSON line.
+    print!("\n{}", String::from_utf8_lossy(&out.stdout));
     out
 }
 
@@ -163,6 +164,38 @@ fn an_expected_refusal_is_a_passing_step_and_logs_its_code() {
     assert_eq!(l["refusal_codes"], json!(["FWASTE-REF-535"]));
     assert!(!l["next_actions"].as_array().unwrap().is_empty(), "{l}");
     assert!(out.stderr.is_empty(), "a passing step is quiet");
+
+    // A shell reports the last process in this pipeline. cat preserves
+    // every byte of the real usage refusal but exits successfully.
+    let masked = harness(
+        "masked_refusal",
+        0,
+        "120",
+        &[
+            "sh",
+            "-c",
+            r#""$@" | cat"#,
+            "pipeline",
+            fwaste(),
+            "gym",
+            "baselines",
+            "--as-of",
+            AS_OF,
+        ],
+    );
+    let err = String::from_utf8_lossy(&masked.stderr);
+    assert_eq!(masked.status.code(), Some(8), "{err}");
+    assert!(err.contains("envelope exit 2"), "{err}");
+    assert!(err.contains("harness: last envelope:"), "{err}");
+    assert!(
+        err.contains("harness: next action: fwaste robot-docs"),
+        "{err}"
+    );
+    let m = line(&masked);
+    assert_eq!(m["exit_code"], 0, "preserve the actual child exit");
+    for field in ["refusal_codes", "next_actions", "envelope_digest"] {
+        assert_eq!(m[field], l[field], "{field}");
+    }
 }
 
 #[test]

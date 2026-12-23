@@ -52,6 +52,18 @@ impl Desk {
         env
     }
 
+    /// A printed action must run verbatim in a fresh process with no hidden prefix.
+    fn follow(&self, step: &str, args: &[&str]) -> Envelope {
+        assert!(args.windows(2).any(|a| a == ["--principal", "agent-twin"]));
+        assert!(
+            args.windows(2)
+                .any(|a| a == ["--mandate", self.mandate.as_str()])
+        );
+        let (exit, env) = fwaste(step, args);
+        assert_eq!(exit, 0, "{step}: {}", why(&env));
+        env
+    }
+
     fn plan(&self, step: &str, record: &str, expected: i32) -> Envelope {
         let index = flags();
         let mut argv = vec!["--plan", "twin", "forecast", "register"];
@@ -83,11 +95,11 @@ fn a_landfill_forecast_is_registered_once_across_a_lost_reply() {
     // The command it offers next is the commit, and it runs as given.
     let next = cmd_argvs(&planned);
     let commit = argv_of(&next[0]);
-    let first = desk.send("commit", &commit, 0).result.unwrap();
+    let first = desk.follow("commit", &commit).result.unwrap();
     assert_eq!(first["phase"], "committed");
     assert_eq!(first["site"], report["site"]);
     // The reply is lost, and the command is sent again.
-    let second = desk.send("commit-again", &commit, 0).result.unwrap();
+    let second = desk.follow("commit-again", &commit).result.unwrap();
     for field in ["forecast", "occurrence", "seq", "root"] {
         assert_eq!(first[field], second[field], "{field}");
     }
@@ -95,7 +107,7 @@ fn a_landfill_forecast_is_registered_once_across_a_lost_reply() {
     let general = ["forecast", "register", "--run", &desk.ledger, "--record"];
     let argv = [&["--plan"], &general[..], &[&record]].concat();
     let next = cmd_argvs(&desk.send("general-plan", &argv, 0));
-    let third = desk.send("general-commit", &argv_of(&next[0]), 0);
+    let third = desk.follow("general-commit", &argv_of(&next[0]));
     assert_eq!(third.result.unwrap()["forecast"], first["forecast"]);
 
     let held = desk.held();

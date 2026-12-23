@@ -121,7 +121,17 @@ fn gate_status_lists_the_register_and_one_milestones_rows() {
         .count();
     assert_eq!(r["rows"], json!(m0));
     assert_eq!(r["exit_rows"], json!(m0_exit_rows().len()));
-    assert_eq!(r["exit_rows"], json!(21), "M0 owes 21 exit gates");
+    assert_eq!(r["exit_rows"], json!(21), "§51 gives M0 21 nominal exits");
+    assert_eq!(r["due_exit_rows"], 22);
+    assert_eq!(r["early_exits"][0]["gate"], "GATE-DATA-03");
+    assert_eq!(r["early_exits"][0]["task"], "BD-005");
+    assert_eq!(r["early_exits"][0]["milestone"], "M0");
+    assert_eq!(r["early_exits"][0]["scheduled_rerun"], "M1");
+    assert_eq!(r["exit_assessment"], "inventory");
+    assert_eq!(
+        r["fixture_only"],
+        json!([{"task":"BD-018","gate":"GATE-DATA-02","exit_at":"M1","counts":false}])
+    );
     assert_eq!(r["exit_rows_with_record"], json!(0));
     let rows = r["gates"].as_array().unwrap();
     let surf = rows.iter().find(|g| g["gate"] == "GATE-SURF-01").unwrap();
