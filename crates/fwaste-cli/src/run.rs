@@ -462,6 +462,25 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         }
     }
 
+    let caller = forecast::Caller {
+        world,
+        principal: effective_principal,
+        mandate: loaded_mandate.as_ref(),
+    };
+    if verb.id == "forecast.score" && globals.as_of.is_some() {
+        return stamp(
+            usage(
+                verb.id,
+                &as_of,
+                "forecast score previews or commits a new resolution against the current ledger. For a historical score use forecast show <run> --as-known-at <t>.".to_owned(),
+                Vec::new(),
+            ),
+            world,
+            principal_opt,
+            mandate_id,
+        );
+    }
+
     if let Some(commit_digest) = &globals.commit {
         if !is_sha256_digest(commit_digest)
             && (matches!(
@@ -486,8 +505,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
             let out = forecast_register(
                 &call,
-                world,
-                effective_principal,
+                &globals,
+                caller,
                 now,
                 &as_of,
                 RegisterMode::Commit(commit_digest),
@@ -519,8 +538,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             }
             let out = forecast_score(
                 &call,
-                world,
-                effective_principal,
+                &globals,
+                caller,
                 now,
                 &as_of,
                 Some(commit_digest),
@@ -566,8 +585,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
             let out = forecast_register(
                 &call,
-                world,
-                effective_principal,
+                &globals,
+                caller,
                 now,
                 &as_of,
                 RegisterMode::Plan,
@@ -575,7 +594,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             return stamp(out, world, principal_opt, mandate_id);
         }
         if verb.id == "forecast.score" {
-            let out = forecast_score(&call, world, effective_principal, now, &as_of, None);
+            let out = forecast_score(&call, &globals, caller, now, &as_of, None);
             return stamp(out, world, principal_opt, mandate_id);
         }
         let plan = json!({"kind": "report", "plan": {"verbs": [verb.id], "effects": [], "admissions": []}});
@@ -634,13 +653,13 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "forecast.monitor" => forecast_monitor(&call, &globals, &as_of),
         "forecast.register" | "twin.forecast.register" => forecast_register(
             &call,
-            world,
-            effective_principal,
+            &globals,
+            caller,
             now,
             &as_of,
             RegisterMode::RequirePlanOrCommit,
         ),
-        "forecast.score" => forecast_score(&call, world, effective_principal, now, &as_of, None),
+        "forecast.score" => forecast_score(&call, &globals, caller, now, &as_of, None),
         "forecast.leaderboard" => forecast_leaderboard(&call, &globals, &as_of),
         "gate.status" => gate_status(&call, &as_of),
         "receipt.export" => receipt_export(&call, &as_of),
@@ -917,7 +936,7 @@ fn forecast_monitor(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
             return env;
         }
     };
-    let m: Monitor = match serde_json::from_str(&text) {
+    let m: Monitor = match from_strict_json(text.as_bytes()) {
         Ok(m) => m,
         Err(e) => {
             return usage(
@@ -1523,13 +1542,66 @@ fn parse_optional_occurrence(
     }
 }
 
+/// Carry the validated references needed by a new CLI process. The file is
+/// reopened there and reauthorized at its real clock. Never print the grant.
+fn forecast_action(
+    g: &Globals,
+    command: &[&str],
+    occurrence: Option<&str>,
+    digest: Option<&str>,
+) -> NextAction {
+    let mut args = vec!["fwaste"];
+    for (flag, value) in [
+        ("--world", g.world.as_deref()),
+        ("--principal", g.principal.as_deref()),
+        ("--mandate", g.mandate.as_deref()),
+    ] {
+        if let Some(value) = value {
+            args.extend([flag, value]);
+        }
+    }
+    let why = if let Some(digest) = digest {
+        if g.mandate.is_none() {
+            return NextAction::human(
+                "To persist this score, preview it with --plan, --principal and a valid --mandate.",
+            );
+        }
+        args.extend(["--commit", digest]);
+        "Commit the reviewed forecast plan after checking the authority and inputs."
+    } else {
+        args.push("--plan");
+        "Preview the current inputs and review the new digest before committing."
+    };
+    args.extend_from_slice(command);
+    if let Some(occurrence) = occurrence {
+        args.extend(["--occurrence", occurrence]);
+    }
+    NextAction::cmd(&args, why)
+}
+
+fn forecast_failure(
+    call: &Call,
+    g: &Globals,
+    as_of: &str,
+    command: &[&str],
+    error: LedgerError,
+) -> Envelope {
+    let mut out = ledger_failure(call.verb.id, as_of, error);
+    if out.refusals.iter().any(|r| r.code == RefCode::Ref539.code()) {
+        out.next_actions.push(forecast_action(
+            g, command, call.flag("--occurrence"), None,
+        ));
+    }
+    out
+}
+
 /// `fwaste [--plan | --commit <plan_digest>] --mandate <file> forecast register --run <dir> --record <file>`
 /// (plan §11.3; BD-016), and `twin forecast register`, which also takes the federal index the forecast is about
 /// ([`forecast::twin_site`]; plan §37.5).
 fn forecast_register(
     call: &Call,
-    world: World,
-    principal: &str,
+    g: &Globals,
+    caller: forecast::Caller<'_>,
     now: TxTime,
     as_of: &str,
     mode: RegisterMode<'_>,
@@ -1590,7 +1662,7 @@ fn forecast_register(
     let asked = forecast::Registration {
         verb: id,
         run: Path::new(&run),
-        world,
+        caller,
         rec: &rec,
         occurrence: occ,
     };
@@ -1606,30 +1678,21 @@ fn forecast_register(
             as_of,
             "forecast registration is a ledger effect: preview with --plan, then commit with --commit <plan_digest>"
                 .into(),
-            vec![NextAction::cmd(
-                &[&["fwaste", "--plan"], &again[..]].concat(),
-                "preview the canonical forecast registration plan and obtain its plan_digest",
-            )],
+            vec![forecast_action(g, &again, call.flag("--occurrence"), None)],
         ),
         RegisterMode::Plan => match forecast::plan_register(&asked, now) {
             Ok(out) => {
                 let mut env = envelope(id, as_of, ExitCode::Ok, told(out.result));
                 env.plan_digest = Some(out.plan_digest.clone());
                 let occ_hex = out.occurrence.hex();
-                env.next_actions.push(NextAction::cmd(
-                    &[
-                        &["fwaste", "--commit", &out.plan_digest],
-                        &again[..],
-                        &["--occurrence", &occ_hex],
-                    ]
-                    .concat(),
-                    "commit this planned forecast registration (pass the same --mandate and --world)",
+                env.next_actions.push(forecast_action(
+                    g, &again, Some(&occ_hex), Some(&out.plan_digest),
                 ));
                 env
             }
             Err(e) => ledger_failure(id, as_of, e),
         },
-        RegisterMode::Commit(digest) => match forecast::commit_register(&asked, principal, digest, now) {
+        RegisterMode::Commit(digest) => match forecast::commit_register(&asked, digest, now) {
             Ok(out) => {
                 let mut env = envelope(id, as_of, ExitCode::Ok, told(out.result));
                 env.plan_digest = Some(out.plan_digest);
@@ -1642,7 +1705,7 @@ fn forecast_register(
                 }
                 env
             }
-            Err(e) => ledger_failure(id, as_of, e),
+            Err(e) => forecast_failure(call, g, as_of, &again, e),
         },
     }
 }
@@ -1651,8 +1714,8 @@ fn forecast_register(
 /// pure read-only proper scoring preview, or with `--commit <plan_digest> --mandate <file>` persists the resolution.
 fn forecast_score(
     call: &Call,
-    world: World,
-    principal: &str,
+    g: &Globals,
+    caller: forecast::Caller<'_>,
     now: TxTime,
     as_of: &str,
     commit_digest: Option<&str>,
@@ -1695,9 +1758,10 @@ fn forecast_score(
             );
         }
     };
+    let again = ["forecast", "score", "--run", &run, "--resolution", res_path];
     let outcome = match commit_digest {
-        None => forecast::preview_score(Path::new(&run), world, &res, occ),
-        Some(d) => forecast::commit_score(Path::new(&run), world, principal, &res, occ, d, now),
+        None => forecast::preview_score(Path::new(&run), caller, &res, occ),
+        Some(d) => forecast::commit_score(Path::new(&run), caller, &res, occ, d, now),
     };
     match outcome {
         Ok(out) => {
@@ -1708,26 +1772,13 @@ fn forecast_score(
                 env.next_actions.push(show_action(&run));
             } else {
                 let occ_hex = out.occurrence.hex();
-                env.next_actions.push(NextAction::cmd(
-                    &[
-                        "fwaste",
-                        "--commit",
-                        &out.plan_digest,
-                        "forecast",
-                        "score",
-                        "--run",
-                        &run,
-                        "--resolution",
-                        res_path,
-                        "--occurrence",
-                        &occ_hex,
-                    ],
-                    "commit this scored resolution to the ledger (pass a valid --mandate)",
+                env.next_actions.push(forecast_action(
+                    g, &again, Some(&occ_hex), Some(&out.plan_digest),
                 ));
             }
             env
         }
-        Err(e) => ledger_failure(id, as_of, e),
+        Err(e) => forecast_failure(call, g, as_of, &again, e),
     }
 }
 

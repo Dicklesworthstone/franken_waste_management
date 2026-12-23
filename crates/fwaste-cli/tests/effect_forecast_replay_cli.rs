@@ -906,3 +906,203 @@ fn forecast_register_score_and_leaderboard_end_to_end() {
     let logged = check_steps(&log, &run_id).expect("every ADR-VER-04 line must pass check_steps");
     assert_eq!(logged, 16);
 }
+
+/// A real ledger and both real readers. A competing baseline, a second
+/// registration of the model or a different truth must never pick a winner.
+#[test]
+fn forecast_paired_readers_use_the_same_observations() {
+    use fwaste_ledger::forecast_registry::{ForecastRecord, ResolutionRecord, register, resolve};
+
+    let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "pairs-local".into());
+    let mut log = String::new();
+    let model = ("test", "110", "100");
+    let equal = ("base", "100", "100.00");
+    let bad = ("base", "130", "100");
+    let cases = [
+        ("match", vec![model, equal], None),
+        ("tie", vec![("test", "100", "100"), equal], None),
+        (
+            "forward",
+            vec![model, equal, bad],
+            Some("duplicate_baseline"),
+        ),
+        (
+            "reverse",
+            vec![bad, equal, model],
+            Some("duplicate_baseline"),
+        ),
+        (
+            "many",
+            vec![model, ("test", "107", "100"), equal],
+            Some("duplicate_model"),
+        ),
+        (
+            "truth",
+            vec![model, ("base", "100", "150")],
+            Some("different_observation"),
+        ),
+        ("missing", vec![model], Some("missing_compatible_baseline")),
+    ];
+    let at = 1_800_000_000_i64;
+    let published = at + 90 * 86400;
+    for (name, values, reason) in cases {
+        let dir = fresh(name);
+        let ledger = dir.0.join("run");
+        let run = ledger.to_str().unwrap();
+        let monitor = dir.0.join("monitor.json");
+        let cfg = json!({
+            "model":"test", "baseline":"base", "min_pairs":1, "threshold":"0",
+            "vintage":{"kind":"first_release"}
+        });
+        std::fs::write(&monitor, cfg.to_string()).unwrap();
+        let file = monitor.to_str().unwrap();
+        let (mut writer, _) =
+            Writer::open(&ledger, "w", TxTime::from_unix_seconds(at), 3600).unwrap();
+        let mut keys = Vec::new();
+        for (i, &(who, estimate, observed)) in values.iter().enumerate() {
+            let f: ForecastRecord = serde_json::from_value(json!({
+                "estimand": "tonnage.monthly", "subject": "test-only",
+                "horizon_start":"2027-02-01", "horizon_end":"2027-03-01",
+                "cut":format!("sha256:{}", "0".repeat(64)),
+                "dist":{"kind":"quantiles","points":[{
+                    "level": if who == "base" {"0.5"} else {"0.50"}, "value":estimate
+                }]},
+                "rule":{"kind":"crps"}, "resolution_source":"scale",
+                "publication_by":"2027-05-01", "target_vintage":{"kind":"first_release"},
+                "model":who, "baseline":if who == "test" {"base"} else {"naive"},
+                "purpose":"prospective"
+            }))
+            .unwrap();
+            let key = register(
+                &mut writer,
+                OccurrenceId::from_bytes([1 + i as u8; 16]),
+                World::Sim,
+                &f,
+                TxTime::from_unix_seconds(at),
+            )
+            .unwrap()
+            .forecast;
+            keys.push((key, observed));
+        }
+        for (i, (key, observed)) in keys.iter().enumerate() {
+            let resolution: ResolutionRecord = serde_json::from_value(json!({
+                "forecast":key.to_string(), "vintage":{"kind":"first_release"},
+                "outcome":{"kind":"value","value":observed}, "published":published,
+                "retrieved":published+60+i as i64
+            }))
+            .unwrap();
+            // A synthetic calendar may be committed before its simulated release.
+            resolve(
+                &mut writer,
+                OccurrenceId::from_bytes([11 + i as u8; 16]),
+                World::Sim,
+                &resolution,
+                TxTime::from_unix_seconds(at + 1),
+            )
+            .unwrap();
+            if i == 0 {
+                std::fs::write(
+                    dir.0.join("resolution.json"),
+                    to_canonical_bytes(&resolution).unwrap(),
+                )
+                .unwrap();
+            }
+        }
+        drop(writer);
+        let mut read = |label: &str, args: &[&str], expected| {
+            let (rc, _, v) = run_fwaste(
+                "GATE-FCST-01",
+                "BD-016",
+                &format!("{name}-{label}"),
+                args,
+                &run_id,
+                &mut log,
+            );
+            assert_eq!(rc, expected, "{v}");
+            v
+        };
+        let b = read(
+            "board",
+            &["forecast", "leaderboard", "--run", run, "--model", "test"],
+            0,
+        );
+        let m = read(
+            "monitor",
+            &["forecast", "monitor", run, "--monitor", file],
+            0,
+        );
+        assert_eq!(b["result"]["count"], 1);
+        let row = &b["result"]["rows"][0];
+        assert_eq!(m["result"]["comparisons"], json!([row["comparison"]]));
+        let obs = row["comparison"]["observations"].as_array().unwrap();
+        assert_eq!(obs.len(), values.iter().filter(|r| r.0 == "test").count());
+        assert!(obs.iter().all(|o| o["excluded"] == json!(reason)));
+        let status = &m["result"]["status"];
+        assert_eq!(row["paired_with_baseline"], status["pairs"]);
+        if reason.is_some() {
+            assert_eq!(status, &json!({"state":"insufficient","pairs":0}));
+            assert_eq!(row["mean_excess_over_baseline"], Value::Null);
+            assert!(obs.iter().all(|o| o["excess"].is_null()));
+        } else {
+            let mean = if name == "match" {
+                "10.000000000000000000"
+            } else {
+                "0.000000000000000000"
+            };
+            assert_eq!(status["pairs"], 1);
+            assert_eq!(
+                status["state"],
+                if name == "match" {
+                    "breached"
+                } else {
+                    "within"
+                }
+            );
+            assert_eq!(status["mean_excess"], mean);
+            assert_eq!(row["mean_excess_over_baseline"], mean);
+        }
+        if name == "match" {
+            let before = read(
+                "early",
+                &[
+                    "forecast",
+                    "leaderboard",
+                    "--run",
+                    run,
+                    "--model",
+                    "test",
+                    "--as-known-at",
+                    "2027-01-16T00:00:00Z",
+                ],
+                0,
+            );
+            let pending = &before["result"]["rows"][0];
+            assert_eq!(pending["paired_with_baseline"], 0);
+            assert_eq!(pending["unresolved"], 1);
+            assert!(pending["mean_score"].is_null());
+            let path = dir.0.join("resolution.json");
+            let refused = read(
+                "historical-preview",
+                &[
+                    "--as-of",
+                    "2000-01-01T00:00:00Z",
+                    "forecast",
+                    "score",
+                    "--run",
+                    run,
+                    "--resolution",
+                    path.to_str().unwrap(),
+                ],
+                2,
+            );
+            assert!(refused["result"].is_null());
+            assert!(
+                refused["next_actions"][0]["why"]
+                    .as_str()
+                    .unwrap()
+                    .contains("--as-known-at")
+            );
+        }
+    }
+    assert_eq!(check_steps(&log, &run_id).unwrap(), 16);
+}
