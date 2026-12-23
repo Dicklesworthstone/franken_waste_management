@@ -2039,8 +2039,21 @@ takes names to redraw some of them: `posters`, `home`, a chapter, `plan`, or `se
 Section cards aren't in git, and a build without them uses the plan's card.
 
 `web/data/` holds exactly the four files `bun src/extract.ts` cuts from the EPA, USGS, NOAA and Census studies.
+The build checks their compressed bytes against the reviewed set from `1c2294f` in
+[`release.ts`](web/src/release.ts) before opening a table. From `web/`, check a local edition without
+writing or copying any study files into the website.
+
+```bash
+bun src/extract.ts ../data/atlas/current ../data/atlas/current/storm.json --check
+```
+
+This repeats the extraction in memory and compares all four outputs byte for byte. A changed cut stops
+before any writes. Review its sources and fields before changing the accepted digests. The extract
+retains 17,009 rounded federal locations beyond the landfill list. The map draws the 16,999 inside
+its bounds.
+
 The optional `web/aerial/` supplies the national map, the two-flight survey and imagery for sites with terrain.
-The build checks file names and types. Check provenance separately before admitting any new bytes. The site
+The build checks aerial names and file types. Check provenance separately before admitting any new bytes. The site
 must never carry atlas files, their indexes, state records, documents released under FOIA or licensed data.
 
 ## How the plan was made

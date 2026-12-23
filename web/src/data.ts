@@ -3,37 +3,46 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { mapped } from "./geo";
+import { checkExtract, checkFederal, extractFiles, type ExtractFile } from "./release";
 import { GRID, pack, restore, unpack, type Atlas, type Fleet, type Flown, type Place, type Site } from "./twin";
 
 const dir = resolve(import.meta.dir, "..", "data");
-/** Refuse an unexpected input before reading it. Its name may itself be private. */
-export function checkExtract(folder: string) {
-  const expected = new Set(["fleet.json.br", "flown.json.br", "terrain.bin.br", "rain.bin.br"]);
-  const entries = lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(folder, { withFileTypes: true }) : [];
-  if (entries.length !== expected.size || entries.some((e) => !e.isFile() || !expected.has(e.name)))
-    throw Error("Use only the four regular files from src/extract.ts in web/data. Check the directory locally.");
-}
+export { checkExtract };
 
 /** Photographs and finer ground, where src/aerial.ts has fetched them. The site builds without any. */
 export const aerial = resolve(import.meta.dir, "..", "aerial");
 export const photographed = (id: string) => ["webp", "ground"].every((kind) => existsSync(join(aerial, `${id}.${kind}`)));
 export const lasered = (id: string) => photographed(id) && existsSync(join(aerial, `${id}.trees`));
-const open = (name: string) => brotliDecompressSync(readFileSync(join(dir, `${name}.br`)));
 const base64 = (raw: Uint8Array) => Buffer.from(raw).toString("base64");
 
-/** Bun's JSON error may quote input. Only the fixed public filename belongs in the build log. */
-export function readExtractTables(folder: string): { fleet: Fleet; flown: Flown } {
+/** Consume the same bytes we verified, even if a file is replaced while the build runs. */
+export function publicExtract(folder: string) {
   checkExtract(folder);
+  const bytes = {} as Record<ExtractFile, Buffer>;
+  for (const file of extractFiles) {
+    try {
+      bytes[file] = readFileSync(join(folder, file));
+    } catch {
+      throw Error(`Cannot read web/data/${file}. Restore the four public files together.`);
+    }
+  }
+  checkFederal(bytes);
+  return bytes;
+}
+
+/** Bun's JSON error may quote input. Only the fixed public filename belongs in the build log. */
+export function readExtractTables(bytes: Pick<Record<ExtractFile, Uint8Array>, "fleet.json.br" | "flown.json.br">): { fleet: Fleet; flown: Flown } {
   const read = (file: "fleet.json.br" | "flown.json.br") => {
     try {
-      return JSON.parse(brotliDecompressSync(readFileSync(join(folder, file))).toString());
+      return JSON.parse(brotliDecompressSync(bytes[file]).toString());
     } catch {
       throw Error(`Cannot read web/data/${file}. Rebuild the federal extract with bun src/extract.ts <studies folder> <storm.json>.`);
     }
   };
   return { fleet: read("fleet.json.br"), flown: read("flown.json.br") };
 }
-export const { fleet, flown } = readExtractTables(dir);
+const extract = publicExtract(dir);
+export const { fleet, flown } = readExtractTables(extract);
 const ids = new Set(fleet.sites.map((s) => s.id));
 if (ids.size !== fleet.sites.length || [...ids].some((id) => typeof id !== "string" || !/^\d+$/.test(id)))
   throw Error("The federal extract needs a distinct numeric EPA identifier for each site. Check src/extract.ts.");
@@ -71,8 +80,8 @@ function split(raw: Uint8Array) {
   }
   return parts;
 }
-const grids = split(open("terrain.bin"));
-const rain = split(open("rain.bin"));
+const grids = split(brotliDecompressSync(extract["terrain.bin.br"]));
+const rain = split(brotliDecompressSync(extract["rain.bin.br"]));
 
 /** Everything one landfill's twins need. */
 export function place(site: Site): Place {

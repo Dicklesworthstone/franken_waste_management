@@ -3,7 +3,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writ
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { brotliCompressSync } from "node:zlib";
-import { aerialFiles, checkExtract, fleet, readExtractTables } from "./data";
+import { aerialFiles, checkExtract, fleet, publicExtract, readExtractTables } from "./data";
+import { extractFiles, federal } from "./release";
 import { buildDigest, buildTimeout, engineInputs, engineSources, problems, recordEngine, recordLandfill, type EngineRecord } from "./engines";
 
 const repo = resolve(import.meta.dir, "../..");
@@ -55,27 +56,55 @@ test("the build accepts exactly the four extract files, withholding unknown name
   const dir = scratch();
   for (const file of ["fleet.json.br", "rain.bin.br", "terrain.bin.br"]) writeFileSync(join(dir, file), "");
   expect(() => checkExtract(dir)).toThrow(/four/);
+  expect(() => checkExtract(dir, "write")).not.toThrow();
   writeFileSync(join(dir, "flown.json.br"), "");
   expect(() => checkExtract(dir)).not.toThrow();
   writeFileSync(join(dir, "unlisted-diagnostic.txt"), "");
   expect(() => checkExtract(dir)).toThrow(/four/);
   expect(() => checkExtract(dir)).not.toThrow(/unlisted-diagnostic/);
+  expect(() => checkExtract(dir, "write")).toThrow(/four/);
+  expect(() => checkExtract(dir, "write")).not.toThrow(/unlisted-diagnostic/);
+  const crossed = scratch();
+  symlinkSync(join(dir, "unlisted-diagnostic.txt"), join(crossed, "rain.bin.br"));
+  expect(() => checkExtract(crossed, "write")).toThrow(/four/);
+  expect(() => checkExtract(crossed, "write")).not.toThrow(/unlisted-diagnostic/);
 });
 
 test("a malformed compressed table names the public file and remedy without quoting input", () => {
-  const dir = scratch();
-  for (const file of ["rain.bin.br", "terrain.bin.br"]) writeFileSync(join(dir, file), "");
-  const tables = ["fleet.json.br", "flown.json.br"];
   const valid = brotliCompressSync(Buffer.from("{}"));
-  for (const file of tables) writeFileSync(join(dir, file), valid);
+  const bytes = { "fleet.json.br": valid, "flown.json.br": valid };
   const malformed = brotliCompressSync(Buffer.from('{"sites":[PRIVATEEXTRACTMARKER]}'));
-  for (const file of tables) {
-    writeFileSync(join(dir, file), malformed);
-    expect(() => readExtractTables(dir)).toThrow(`web/data/${file}`);
-    expect(() => readExtractTables(dir)).toThrow("bun src/extract.ts");
-    expect(() => readExtractTables(dir)).not.toThrow("PRIVATEEXTRACTMARKER");
-    writeFileSync(join(dir, file), valid);
+  for (const file of ["fleet.json.br", "flown.json.br"] as const) {
+    const input = { ...bytes, [file]: malformed };
+    expect(() => readExtractTables(input)).toThrow(`web/data/${file}`);
+    expect(() => readExtractTables(input)).toThrow("bun src/extract.ts");
+    expect(() => readExtractTables(input)).not.toThrow("PRIVATEEXTRACTMARKER");
   }
+});
+
+test("a regular, well-formed file under an allowed name still needs the reviewed bytes", () => {
+  const dir = scratch();
+  const good = publicExtract(join(repo, "web", "data"));
+  for (const file of extractFiles) writeFileSync(join(dir, file), good[file]);
+  const before = publicExtract(dir);
+  for (const file of extractFiles) {
+    expect(new Bun.CryptoHasher("sha256").update(before[file]).digest("hex")).toBe(federal[file]);
+    const path = join(dir, file);
+    const changed = Buffer.from(good[file]);
+    for (const offset of [0, Math.floor(changed.length / 2), changed.length - 1]) {
+      changed[offset] = changed[offset]! ^ 1;
+      writeFileSync(path, changed);
+      expect(() => publicExtract(dir)).toThrow(`Unreviewed bytes for web/data/${file}`);
+      changed[offset] = changed[offset]! ^ 1;
+    }
+    writeFileSync(path, brotliCompressSync(Buffer.from('{"sites":[],"extra":"PRIVATEEXTRACTMARKER"}')));
+    expect(() => checkExtract(dir)).not.toThrow();
+    expect(() => publicExtract(dir)).toThrow("Unreviewed bytes");
+    expect(() => publicExtract(dir)).not.toThrow("PRIVATEEXTRACTMARKER");
+    writeFileSync(path, good[file]);
+    expect(before[file].equals(good[file])).toBe(true);
+  }
+  expect(publicExtract(dir)["fleet.json.br"].equals(before["fleet.json.br"])).toBe(true);
 });
 
 test("only the national map, survey and mapped site files can enter the aerial output", () => {

@@ -156,6 +156,10 @@ describe("the map", () => {
     const drawn = elsewhere(a);
     expect(drawn.filter(([lon, lat]) => !mapped(lon, lat))).toEqual([]);
     expect(drawn.length).toBeGreaterThan(fleet.dots.length / 2 - 20);
+    const places = Array.from({ length: fleet.dots.length / 2 }, (_, i): [number, number] => [fleet.dots[2 * i]! / 20, fleet.dots[2 * i + 1]! / 20]);
+    expect(places.length).toBe(17_009);
+    expect(drawn.length).toBe(16_999);
+    expect(drawn).toEqual(places.filter(([x, y]) => mapped(x, y)));
     for (const s of fleet.sites) expect(a.states[s.state] ?? s.state).toBeArray();
   });
 });

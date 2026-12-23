@@ -1,22 +1,30 @@
 /**
  * Cuts the small federal extract the digital twins run on, from the research studies this repository builds locally.
  *
- *   bun src/extract.ts <folder with national.json, airspace.json, methane.json, relief.json, lidar.json> <storm.json>
+ *   bun src/extract.ts <folder with national.json, airspace.json, methane.json, relief.json, lidar.json> <storm.json> [--check]
  *
  * It keeps works of the US government and nothing else: EPA's landfill filings (GHGRP subpart HH), USGS elevation and
  * lidar, NOAA daily rain, and Census outlines. The studies themselves stay private, as do state records, documents
  * released under FOIA and anything licensed. Rerun it when a study changes, then `bun test src` to compare the engine
  * with the numbers EPA published.
  */
+import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { brotliCompressSync, constants, inflateSync } from "node:zlib";
-import { mapped } from "./geo";
+import { checkExtract, checkFederal, extractFiles, type ExtractFile } from "./release";
 import { pack, predict, type Fleet, type Site } from "./twin";
 
-const [dir, stormPath] = process.argv.slice(2);
-if (!dir || !stormPath) throw Error("usage: bun src/extract.ts <studies folder> <storm.json>");
+const [dir, stormPath, check, ...extra] = process.argv.slice(2);
+if (!dir || !stormPath || (check !== undefined && check !== "--check") || extra.length)
+  throw Error("usage: bun src/extract.ts <studies folder> <storm.json> [--check]");
 const out = resolve(import.meta.dir, "..", "data");
-const read = async (name: string) => (await Bun.file(join(dir, name)).json()) as any;
+const read = async (name: string) => {
+  try {
+    return (await Bun.file(name === "storm.json" ? stormPath : join(dir, name)).json()) as any;
+  } catch {
+    throw Error(`Cannot read ${name}. Check the local study files.`);
+  }
+};
 const squeeze = (raw: Uint8Array) =>
   brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 24, [constants.BROTLI_PARAM_SIZE_HINT]: raw.length } });
 const int16 = (text: string) => {
@@ -25,7 +33,7 @@ const int16 = (text: string) => {
 };
 
 const [national, airspace, methane, relief, lidar] = await Promise.all(["national.json", "airspace.json", "methane.json", "relief.json", "lidar.json"].map(read));
-const storm = (await Bun.file(stormPath).json()) as any;
+const storm = await read("storm.json");
 const records = new Map<string, any>(national.records.filter((r: any) => r.source === "hh").map((r: any) => [r.id, r]));
 
 /** "CITY OF GRAND PRAIRIE LANDFILL" as a person would write it. */
@@ -54,6 +62,7 @@ const skipped: Record<string, number> = {};
 const skip = (why: string) => void (skipped[why] = (skipped[why] ?? 0) + 1);
 
 for (const [id, r] of Object.entries<any>(airspace.records)) {
+  if (!/^hh:\d+$/.test(id) || !records.has(id)) throw Error("Use matching federal HH studies for airspace and national records.");
   const f = r.reports.at(-1);
   const g = methane.records[id];
   // A filing whose years don't add up, or add up to more than its design, has no column to draw.
@@ -110,7 +119,7 @@ for (const [id, r] of Object.entries<any>(airspace.records)) {
   if (near) {
     const grid = relief.patches[s.grid];
     const z = int16(inflate(grid.heights));
-    if (z.length !== 65 * 65) throw Error(`${id}: not a 65 by 65 grid`);
+    if (z.length !== 65 * 65) throw Error("Check relief.json for a 65 by 65 grid at each mapped site.");
     site.low = grid.low_dm;
     site.grid = grids.length;
     grids.push(pack(predict(z, 65)));
@@ -161,8 +170,10 @@ for (const [state, rings] of Object.entries<any>(national.shapes)) {
     });
   outlines[state] = kept.map((ring) => ring.flatMap(([x, y]) => [Math.round(x * 100), Math.round(y * 100)]));
 }
+// The reviewed extract stores all rounded federal locations. atlas() applies the map
+// bounds once, to those same rounded points, when emitting the browser payload.
 const others = national.records
-  .filter((r: any) => ["ddrt", "lmop", "tt", "efom", "rimom", "eia", "rcra"].includes(r.source) && r.point && mapped(r.point[0], r.point[1]))
+  .filter((r: any) => ["ddrt", "lmop", "tt", "efom", "rimom", "eia", "rcra"].includes(r.source) && r.point)
   .map((r: any) => [Math.round(r.point[0] * 20), Math.round(r.point[1] * 20)].join());
 const dots = [...new Set<string>(others)].map((s) => s.split(",").map(Number)).sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!);
 
@@ -200,14 +211,25 @@ for (const g of grids) {
 }
 const days = rain.map((w) => pack(w.mm));
 const weather = Buffer.concat(days.flatMap((d) => [Uint8Array.of(d.length & 255, d.length >> 8), d]));
-const files: Record<string, Uint8Array> = {
+const files: Record<ExtractFile, Uint8Array> = {
   "fleet.json.br": squeeze(Buffer.from(JSON.stringify(fleet))),
   "terrain.bin.br": squeeze(terrain),
   "rain.bin.br": squeeze(weather),
   "flown.json.br": squeeze(Buffer.from(JSON.stringify(pair))),
 };
-for (const [name, raw] of Object.entries(files)) {
-  await Bun.write(join(out, name), raw);
+// Reject a changed cut before writing even one file. A check never repairs drift.
+checkFederal(files);
+checkExtract(out, check ? "read" : "write");
+if (!check && extractFiles.some((file) => (lstatSync(join(out, file), { throwIfNoEntry: false })?.nlink ?? 1) > 1))
+  throw Error("Use an independent copy of each public file in web/data.");
+for (const name of extractFiles) {
+  const raw = files[name];
+  const path = join(out, name);
+  const matches = lstatSync(path, { throwIfNoEntry: false })?.isFile() && readFileSync(path).equals(raw);
+  if (!matches) {
+    if (check) throw Error(`web/data/${name} differs from the verified extraction. Restore the reviewed cut.`);
+    await Bun.write(path, raw);
+  }
   console.log(name, `${(raw.length / 1024).toFixed(0)} KB`);
 }
 console.log(`${sites.length} landfills, ${sites.filter((s) => s.gas).length} with gas, ${grids.length} with terrain and rain, ${rain.length} gauges, ${dots.length} other places`);
