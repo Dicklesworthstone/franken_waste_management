@@ -21,8 +21,8 @@
 //! withhold the values once the outcome turns against it, which would leave the forecast unscored and its monitor
 //! blind.
 //!
-//! Not here yet: censored outcomes, the `fwaste forecast` verbs (BD-030), and any
-//! external anchor. Which anchor serves `IndependentlyWitnessedBefore` is OPEN-FCST-1 (LEDGER lead, due M1), so the
+//! Censored outcomes and an external anchor are still open. Which anchor serves
+//! `IndependentlyWitnessedBefore` is OPEN-FCST-1 (LEDGER lead, due M1), so the
 //! registry itself never yields a witness stronger than `LocalSequence`.
 
 use crate::cas::{Cas, CasRef};
@@ -60,6 +60,18 @@ pub enum VintageRule {
     FirstRelease,
     NamedVintage { name: String },
     FinalizationRule { rule: String },
+}
+
+impl VintageRule {
+    /// The observation this registration asks for. Later releases may be
+    /// inspected separately, without resolving an earlier target by accident.
+    pub fn declared(&self) -> Vintage {
+        match self {
+            Self::FirstRelease => Vintage::FirstRelease,
+            Self::NamedVintage { name } => Vintage::Named { name: name.clone() },
+            Self::FinalizationRule { .. } => Vintage::Final,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -465,8 +477,24 @@ pub fn sample_distribution(values: &[Decimal]) -> Result<Distribution, LedgerErr
 /// the distribution that registers it.
 pub fn store_sample(w: &Writer, values: &[Decimal]) -> Result<Distribution, LedgerError> {
     let bytes = sample_bytes(values)?;
-    w.cas().put(SAMPLE_KIND, &bytes)?;
-    sample_distribution(values)
+    let stored = w.put_sample(&bytes)?;
+    Ok(Distribution::Sample {
+        digest: stored.digest.to_string(),
+        n: values.len() as u64,
+    })
+}
+
+/// The only indirect CAS reference in a forecast. Decode the authenticated record, never an
+/// arbitrary payload containing a field named `digest`.
+pub(crate) fn registration_sample(payload: &[u8]) -> Result<Option<(Digest, u64)>, LedgerError> {
+    let record: ForecastRecord = from_canonical_json(payload)
+        .map_err(|e| usage(format!("forecast registration: {e}")))?;
+    record.check()?;
+    if let Distribution::Sample { digest, n } = record.dist {
+        Ok(Some((Digest::parse(&digest).map_err(usage)?, n)))
+    } else {
+        Ok(None)
+    }
 }
 
 /// A sample distribution's values, read back from the ledger's CAS and re-hashed. A sample that is missing, altered,
@@ -477,23 +505,31 @@ pub fn read_sample(ledger: &Path, dist: &Distribution) -> Result<Vec<Decimal>, L
         return Err(usage("only a sample distribution has stored values"));
     };
     let d = Digest::parse(digest).map_err(usage)?;
-    let cas = Cas::at(ledger);
-    // The registered digest fixes the content; the length is read only so the CAS can compare it.
-    let len = std::fs::metadata(cas.object_path(&d)).map_or(0, |m| m.len());
     let retention = Retention::load(ledger).map_err(LedgerError::Io)?;
+    read_draws(&Cas::at(ledger), &retention, d, *n)
+}
+
+pub(crate) fn read_draws(
+    cas: &Cas,
+    retention: &Retention,
+    digest: Digest,
+    n: u64,
+) -> Result<Vec<Decimal>, LedgerError> {
+    // The registered digest fixes the content; the length is read only so the CAS can compare it.
+    let len = std::fs::metadata(cas.object_path(&digest)).map_or(0, |m| m.len());
     let r = CasRef {
-        digest: d,
+        digest,
         kind: SAMPLE_KIND.to_string(),
         len,
     };
-    let bytes = cas.get(&r, &retention)?;
+    let bytes = cas.get(&r, retention)?;
     let values: Vec<Decimal> = from_canonical_json(&bytes).map_err(|e| {
         LedgerError::refused(
             RefCode::Ref530,
             format!("sample {digest} is not a canonical array of decimals: {e:?}"),
         )
     })?;
-    if values.len() as u64 != *n {
+    if n == 0 || values.len() as u64 != n {
         return Err(LedgerError::refused(
             RefCode::Ref530,
             format!(
@@ -506,8 +542,11 @@ pub fn read_sample(ledger: &Path, dist: &Distribution) -> Result<Vec<Decimal>, L
 }
 
 /// A sample forecast registers only once its values are in the ledger's CAS and match its digest and size.
-fn stored_for_registration(ledger: &Path, dist: &Distribution) -> Result<(), LedgerError> {
-    match read_sample(ledger, dist) {
+pub(crate) fn stored_for_registration(w: &Writer, payload: &[u8]) -> Result<(), LedgerError> {
+    let Some((digest, n)) = registration_sample(payload)? else {
+        return Ok(());
+    };
+    match read_draws(w.cas(), w.retention(), digest, n) {
         Ok(_) => Ok(()),
         Err(LedgerError::Refused(r)) if r.code == RefCode::Ref530 => Err(usage(format!(
             "a sample forecast registers only once its values are stored in this ledger's CAS (store_sample), so \
@@ -536,9 +575,6 @@ pub fn register(
         occurrence,
         payload: PayloadDigest::of(&payload),
     };
-    if w.committed(&key).is_none() && matches!(rec.dist, Distribution::Sample { .. }) {
-        stored_for_registration(w.root(), &rec.dist)?;
-    }
     if w.committed(&key).is_none() && rec.purpose == Purpose::Prospective {
         let at = w.commit_time(now);
         if rec.horizon_start.days_since_epoch() <= at.div_euclid(DAY) {

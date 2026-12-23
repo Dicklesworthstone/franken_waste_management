@@ -334,14 +334,6 @@ struct Target<'a> {
     registrations: BTreeMap<&'a str, Vec<&'a ForecastView>>,
 }
 
-fn declared(rule: &VintageRule) -> Vintage {
-    match rule {
-        VintageRule::FirstRelease => Vintage::FirstRelease,
-        VintageRule::NamedVintage { name } => Vintage::Named { name: name.clone() },
-        VintageRule::FinalizationRule { .. } => Vintage::Final,
-    }
-}
-
 /// Build one deterministic index over registrations, including those with
 /// no resolution at the cut. Keep revised vintages on their own rows.
 pub(super) fn compare_with(
@@ -392,7 +384,7 @@ pub(super) fn compare_with(
                 if let Some(wanted) = vintage {
                     vintages.insert(key(wanted)?, wanted.clone());
                 } else {
-                    let first = declared(&target.basis.target_vintage);
+                    let first = target.basis.target_vintage.declared();
                     vintages.insert(key(&first)?, first);
                     for s in &v.resolutions {
                         let actual = &s.record.vintage;
