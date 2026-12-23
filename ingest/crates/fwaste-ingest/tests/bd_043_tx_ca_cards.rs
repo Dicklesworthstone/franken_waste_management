@@ -576,25 +576,38 @@ fn bd_043_tx_as187_and_ca_swis_rdrs_mvc0_cards_and_boundary_ref_231() {
     let mut full = tx_env.clone();
     full.base_capacity =
         QuantityInterval::new(dec("10000000"), dec("12000000"), "st", "as_disposed").unwrap();
-    let overfull = compile_mvc0_twin_card(TwinCardInputs {
-        site: tx_site.clone(),
-        owners: &owners,
-        raw_owner_fallback: "City of Dallas",
-        envelope: &full,
-        ghgrp_hist: &tx_hist,
-        ghgrp_annual: AnnualTableInput::AnnualRows(&tx_ann),
-        ghgrp_submission_id: "ghgrp-2023-1002278",
-        ghgrp_snapshot: "snap:ghgrp-2023",
-        ghgrp_vintage_year: 2023,
-        extra_capacity_members: vec![tx_state_mem.clone(), tx_permit_mem.clone()],
-        annual_tons_st: tx_card.annual_tons.clone(),
-        density_prior_st_per_cy: tx_card.density_prior.clone(),
-        assumption_set: "mvc0-tx-2026",
-        source_freshness: &[],
-        as_of_valid: d_valid,
-        as_known_at: t_known,
-    })
-    .unwrap();
+    let overfull_card = |history: &[FacilityYearTotal], annual: &[FacilityYearTotal], vintage| {
+        compile_mvc0_twin_card(TwinCardInputs {
+            site: tx_site.clone(),
+            owners: &owners,
+            raw_owner_fallback: "City of Dallas",
+            envelope: &full,
+            ghgrp_hist: history,
+            ghgrp_annual: AnnualTableInput::AnnualRows(annual),
+            ghgrp_submission_id: "ghgrp-2023-1002278",
+            ghgrp_snapshot: "snap:ghgrp-2023",
+            ghgrp_vintage_year: vintage,
+            extra_capacity_members: vec![tx_state_mem.clone(), tx_permit_mem.clone()],
+            annual_tons_st: tx_card.annual_tons.clone(),
+            density_prior_st_per_cy: tx_card.density_prior.clone(),
+            assumption_set: "mvc0-tx-2026",
+            source_freshness: &[],
+            as_of_valid: d_valid,
+            as_known_at: t_known,
+        })
+    };
+    let wrong_release = overfull_card(&tx_hist, &tx_ann, 2022).unwrap_err();
+    assert_eq!(
+        wrong_release.refusal().unwrap().code,
+        codes::REF_SEMANTIC_DRIFT
+    );
+    let mut isolated = (tx_hist.clone(), tx_ann.clone());
+    for row in isolated.0.iter_mut().chain(&mut isolated.1) {
+        row.t3_isolated = true;
+    }
+    let wrong_tier = overfull_card(&isolated.0, &isolated.1, 2023).unwrap_err();
+    assert_eq!(wrong_tier.refusal().unwrap().code, codes::REF_T3_ISOLATED);
+    let overfull = overfull_card(&tx_hist, &tx_ann, 2023).unwrap();
     assert!(!overfull.contradictions.is_empty());
     let named: Vec<_> = overfull.procurement_tasks.iter().map(|t| t.kind).collect();
     let found: Vec<_> = overfull.contradictions.iter().map(|c| c.kind).collect();

@@ -1200,6 +1200,9 @@ pub fn compile_mvc0_twin_card(inputs: TwinCardInputs<'_>) -> IngestResult<TwinCa
     // 4. Compile cumulative disposal W(t) = hist ∪ annual (enforces FWASTE-REF-260 & duplicate quarantine!).
     let (cum_comp, w_metric_t) =
         compile_cumulative_disposal(&inputs.site.id, inputs.ghgrp_hist, inputs.ghgrp_annual)?;
+    cum_comp
+        .coverage
+        .require_t1_vintage(inputs.ghgrp_vintage_year)?;
     let w_st = RationalInterval::new(
         metric_tonnes_to_short_tons(w_metric_t.lo)?,
         metric_tonnes_to_short_tons(w_metric_t.hi)?,

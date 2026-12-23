@@ -50,7 +50,7 @@ use fwaste_ingest::licence::{IntendedUse, RightsRegistry, evaluate_use, lint_sto
 use fwaste_ingest::mirror::{
     DB_FILE, ExportLease, MirrorStore, SnapshotInput, StagedArchive, WarcImport,
 };
-use fwaste_ingest::refusals::{IngestError, IngestResult};
+use fwaste_ingest::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use fwaste_ingest::sentinel::{
     SubmissionProvenance, check_independent_validation, evaluate_sentinel, gate_data_04_fixtures,
 };
@@ -59,6 +59,7 @@ use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World};
 use fwaste_wire::noclaim::NoClaimFlags;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -85,6 +86,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                 "backup": "backup --store DIR --dest EMPTY_DIR [--lease-id ID --at UTC]",
                 "restore": "restore-drill --backup DIR --target EMPTY_DIR [--expected-prefix DIGEST] [--expected-manifest DIGEST]",
                 "staged_import": "import-warc accepts --staged-sha256 HEX --expected-responses N together to verify existing T1 objects before admission",
+                "disposal": "twin-cumulative --site ID --hist FILE (--annual FILE [--require-through YEAR] [--rows-sha256 HEX] | --closed-before YEAR)",
                 "subcommands": [
                     "put",
                     "import-warc",
@@ -1092,13 +1094,38 @@ fn cmd_twin_owner_resolve(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_twin_cumulative(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &["site", "hist", "annual", "closed-before"], &[])?;
+    let f = Flags::parse(
+        args,
+        &[
+            "site",
+            "hist",
+            "annual",
+            "closed-before",
+            "require-through",
+            "rows-sha256",
+        ],
+        &[],
+    )?;
     if f.opt("annual").is_some() && f.opt("closed-before").is_some() {
         return Err(IngestError::Usage(
             "--annual and --closed-before are mutually exclusive".into(),
         ));
     }
     let site_id = f.req("site")?;
+    let required = f
+        .opt("require-through")
+        .map(|value| {
+            value.parse::<u16>().map_err(|e| {
+                IngestError::Usage(format!("invalid --require-through {value:?}: {e}"))
+            })
+        })
+        .transpose()?;
+    let expected = f.opt("rows-sha256");
+    if (required.is_some() || expected.is_some()) && f.opt("annual").is_none() {
+        return Err(IngestError::Usage(
+            "--require-through and --rows-sha256 require --annual".into(),
+        ));
+    }
     let hist_path = Path::new(f.req("hist")?);
     let hist_bytes = fs::read(hist_path)
         .map_err(|e| IngestError::Missing(format!("{}: {e}", hist_path.display())))?;
@@ -1110,6 +1137,25 @@ fn cmd_twin_cumulative(args: &[String]) -> IngestResult<(String, Value)> {
         let ann_path = Path::new(ann_p);
         let ann_bytes = fs::read(ann_path)
             .map_err(|e| IngestError::Missing(format!("{}: {e}", ann_path.display())))?;
+        if let Some(pin) = expected {
+            if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(IngestError::Usage(
+                    "expected 64 hex digits for --rows-sha256".into(),
+                ));
+            }
+            // JSON cannot contain a literal NUL. Hash the same buffers we parse.
+            let actual = Sha256::new()
+                .chain_update(&hist_bytes)
+                .chain_update([0])
+                .chain_update(&ann_bytes)
+                .finalize();
+            if !pin.eq_ignore_ascii_case(&format!("{actual:x}")) {
+                return Err(IngestRefusal::new(
+                    codes::REF_SEMANTIC_DRIFT,
+                    "disposal files differ from the extracted pair. Re-extract both tables and use the new mirror_argv",
+                ).with_arg("<src>", "epa.ghgrp_hh_tt").into());
+            }
+        }
         annual_rows_owned = serde_json::from_slice(&ann_bytes)
             .map_err(|e| IngestError::Usage(format!("invalid --annual JSON: {e}")))?;
         AnnualTableInput::AnnualRows(&annual_rows_owned)
@@ -1123,6 +1169,9 @@ fn cmd_twin_cumulative(args: &[String]) -> IngestResult<(String, Value)> {
     };
 
     let (compilation, _w_int) = compile_cumulative_disposal(site_id, &hist, annual_input)?;
+    if let Some(vintage) = required {
+        compilation.coverage.require_through(vintage)?;
+    }
     let val = serde_json::to_value(&compilation)
         .map_err(|e| IngestError::Io(format!("encode CumulativeCompilation: {e}")))?;
     Ok((DEFAULT_AS_OF.to_string(), val))

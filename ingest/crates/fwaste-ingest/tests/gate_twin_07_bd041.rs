@@ -89,6 +89,137 @@ fn row(fac: &str, year: u16, tons: &str, method: &str, table: DisposalTable) -> 
 }
 
 #[test]
+fn disposal_checks_the_whole_submission_before_combining_years() {
+    let hist = [row("1000176", 2021, "60", "HH-2", DisposalTable::Historic)];
+    let annual = [
+        row("1000176", 2022, "10", "HH-1", DisposalTable::Annual),
+        row("1000176", 2023, "20", "HH-1", DisposalTable::Annual),
+    ];
+    let compile = |site: &str, h: &[FacilityYearTotal], a: &[FacilityYearTotal]| {
+        compile_cumulative_disposal(site, h, AnnualTableInput::AnnualRows(a))
+    };
+    for site in ["site:ghgrp-1000176", "hh:1000176", "1000176", "site:local"] {
+        let (comp, mass) = compile(site, &hist, &annual).unwrap();
+        assert_eq!(mass.lo, Ratio::int(90).unwrap());
+        assert_eq!(mass.hi, mass.lo);
+        assert_eq!(comp.coverage.facility_id, "1000176");
+        assert_eq!(comp.coverage.first_reported_year, 2021);
+        assert_eq!(comp.coverage.last_annual_year, Some(2023));
+        assert!(comp.coverage.missing_years.is_empty());
+        comp.coverage.require_through(2023).unwrap();
+        assert_eq!(
+            comp.coverage
+                .require_through(2022)
+                .unwrap_err()
+                .refusal()
+                .unwrap()
+                .code,
+            codes::REF_SEMANTIC_DRIFT
+        );
+    }
+    for site in ["site:ghgrp-1004993", "hh:1004993", "1004993"] {
+        assert_eq!(
+            compile(site, &hist, &annual)
+                .unwrap_err()
+                .refusal()
+                .unwrap()
+                .code,
+            codes::REF_SEMANTIC_DRIFT
+        );
+    }
+    let (recent, _) = compile("site:local", &[], &annual).unwrap();
+    recent.coverage.require_through(2023).unwrap();
+    assert_eq!(recent.coverage.first_reported_year, 2022);
+    for (slice, missing) in [(&annual[..1], 2023), (&annual[1..], 2022)] {
+        let (part, _) = compile("site:local", &hist, slice).unwrap();
+        assert_eq!(part.coverage.missing_years, [missing]);
+        assert_eq!(
+            part.coverage
+                .require_through(2023)
+                .unwrap_err()
+                .refusal()
+                .unwrap()
+                .code,
+            codes::REF_SEMANTIC_DRIFT
+        );
+    }
+    let mut altered = annual.clone();
+    altered[1].facility_id = "1004993".into();
+    for h in [&hist[..], &[]] {
+        assert_eq!(
+            compile("site:local", h, &altered)
+                .unwrap_err()
+                .refusal()
+                .unwrap()
+                .code,
+            codes::REF_SEMANTIC_DRIFT
+        );
+    }
+    for (year, vintage, isolated, expected) in [
+        (2022, 2022, false, codes::REF_SEMANTIC_DRIFT),
+        (2024, 2023, false, codes::REF_SEMANTIC_DRIFT),
+        (2009, 2023, false, codes::REF_SEMANTIC_DRIFT),
+        (2023, 2024, false, codes::REF_RESCINDED_VINTAGE),
+        (2023, 2023, true, codes::REF_T3_ISOLATED),
+    ] {
+        let mut changed = annual.clone();
+        changed[1].year = year;
+        changed[1].reporting_vintage = vintage;
+        changed[1].t3_isolated = isolated;
+        let err = compile("site:local", &hist, &changed).unwrap_err();
+        assert_eq!(err.refusal().unwrap().code, expected);
+    }
+    let err = compile_cumulative_disposal(
+        "site:local",
+        &hist,
+        AnnualTableInput::ClosedBeforeAnnualEra { closure_year: 2009 },
+    )
+    .unwrap_err();
+    assert_eq!(err.refusal().unwrap().code, codes::REF_SEMANTIC_DRIFT);
+}
+
+#[test]
+fn duplicate_witnesses_replay_identically_and_never_become_a_point_benchmark() {
+    let mut site = TxBenchSite {
+        site_id: "site:ghgrp-1000176".into(),
+        envelope_c_tons: dec("100"),
+        state_remaining_tons: dec("50"),
+        annual_rate_tons: dec("5"),
+        hist_rows: vec![
+            row("1000176", 2022, "20.0", "OTHER", DisposalTable::Historic),
+            row("1000176", 2022, "20", "OTHER", DisposalTable::Historic),
+            row("1000176", 2022, "60.00", "HH-2", DisposalTable::Historic),
+        ],
+        annual_rows: vec![row("1000176", 2023, "10", "HH-1", DisposalTable::Annual)],
+    };
+    let check = |s: &TxBenchSite| {
+        let (comp, mass) = compile_cumulative_disposal(
+            &s.site_id,
+            &s.hist_rows,
+            AnnualTableInput::AnnualRows(&s.annual_rows),
+        )
+        .unwrap();
+        assert_eq!(mass.lo, Ratio::int(30).unwrap());
+        assert_eq!(mass.hi, Ratio::int(70).unwrap());
+        assert_eq!(comp.quarantined_duplicates[0].observed.len(), 3);
+        assert_eq!(
+            evaluate_tx_joined_bench(std::slice::from_ref(s))
+                .unwrap_err()
+                .refusal()
+                .unwrap()
+                .code,
+            codes::REF_QUARANTINED
+        );
+        to_canonical_bytes(&comp).unwrap()
+    };
+    let initial = check(&site);
+    site.hist_rows.reverse();
+    assert_eq!(check(&site), initial);
+    site.hist_rows.rotate_left(1);
+    assert_eq!(check(&site), initial);
+}
+
+#[test]
 fn ka_wst_63_64_64b_64c_65_exact_known_answers() {
     let started = Instant::now();
     let as_of = "2026-12-03T00:00:00Z";

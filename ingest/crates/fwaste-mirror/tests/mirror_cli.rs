@@ -20,6 +20,88 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 mod fixture;
 
 #[test]
+fn cumulative_checks_every_row_and_the_original_extraction() {
+    let tmp = TempDir::new("paired-hh");
+    let hist = tmp.path().join("history.json");
+    let annual = tmp.path().join("annual.json");
+    let site = "site:ghgrp-1000176";
+    let invoke = |step: &str, label: &str, extra: &[&str]| {
+        let mut args = vec![
+            "twin-cumulative",
+            "--site",
+            label,
+            "--hist",
+            hist.to_str().unwrap(),
+            "--annual",
+            annual.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        run_mirror("GATE-TWIN-07", "BD-041", step, &args)
+    };
+    let write = |file: &Path, id: &str, table: &str, year: u16, amount: &str| {
+        let bytes = serde_json::to_vec(&serde_json::json!([{
+            "facility_id":id, "year":year, "tons":amount, "method":"HH-1", "table":table,
+            "reporting_vintage":2023, "t3_isolated":false
+        }]))
+        .unwrap();
+        fs::write(file, &bytes).unwrap();
+        bytes
+    };
+    let refused = |(code, env): (i32, Value)| {
+        assert_eq!(code, 4);
+        assert!(env["result"]["w_tons"].is_null());
+        assert_eq!(env["refusals"][0]["code"], "FWASTE-REF-257");
+        assert_eq!(
+            env["next_actions"][0]["argv"],
+            serde_json::json!(["fwaste", "source", "drift", "epa.ghgrp_hh_tt"])
+        );
+    };
+    // Planted amounts. At capacity 100, swapping annual tables exchanges
+    // +10 and -30 while conserving total mass and the count below zero.
+    for (id, amount, other, swapped, total) in [
+        ("1000176", "10", "1004993", "50", "90.000000"),
+        ("1004993", "50", "1000176", "10", "130.000000"),
+    ] {
+        let label = format!("site:ghgrp-{id}");
+        write(&hist, id, "historic", 2022, "80");
+        write(&annual, id, "annual", 2023, amount);
+        let (code, env) = invoke(&format!("hh-matched-{id}"), &label, &[]);
+        assert_eq!(code, 0);
+        assert_eq!(env["result"]["w_tons"]["lo"], total);
+        assert_eq!(env["result"]["w_tons"]["hi"], total);
+        assert_eq!(env["result"]["coverage"]["facility_id"], id);
+        write(&annual, other, "annual", 2023, swapped);
+        refused(invoke(&format!("hh-swapped-{id}"), &label, &[]));
+    }
+    let h = write(&hist, "1000176", "historic", 2022, "80");
+    let a = write(&annual, "1000176", "annual", 2023, "10");
+    let pin = format!(
+        "{:x}",
+        Sha256::digest([h.as_slice(), &[0], a.as_slice()].concat())
+    );
+    let guarded = ["--require-through", "2023", "--rows-sha256", pin.as_str()];
+    assert_eq!(invoke("hh-original", site, &guarded).0, 0);
+    refused(invoke("hh-wrong-label", "site:ghgrp-1004993", &guarded));
+    fs::write(&hist, b"[]").unwrap();
+    refused(invoke("hh-lost-prefix", site, &guarded));
+    let (code, env) = invoke(
+        "hh-started-in-release",
+        site,
+        &["--require-through", "2023"],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(env["result"]["coverage"]["first_reported_year"], 2023);
+    write(&hist, "1000176", "historic", 2021, "80");
+    refused(invoke("hh-gap", site, &["--require-through", "2023"]));
+    let (code, env) = invoke("hh-gap-diagnostic", site, &[]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        env["result"]["coverage"]["missing_years"],
+        serde_json::json!([2022])
+    );
+}
+
+#[test]
 fn source_catalog_handoff() {
     use fixture::*;
     let root = TempDir::new("handoff");

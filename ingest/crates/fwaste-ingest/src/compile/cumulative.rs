@@ -622,11 +622,75 @@ pub struct QuarantinedDuplicate {
     pub max_tons: Decimal,
 }
 
+/// The rows actually supplied for one reporter. A continuous run only establishes
+/// coverage since the first supplied year, never the opening date of a landfill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DisposalCoverage {
+    pub facility_id: String,
+    pub reporting_vintage: u16,
+    pub t3_isolated: bool,
+    pub first_reported_year: u16,
+    pub last_annual_year: Option<u16>,
+    pub missing_years: Vec<u16>,
+}
+
+fn hh_refusal(code: u16, detail: impl Into<String>) -> IngestRefusal {
+    IngestRefusal::new(code, detail).with_arg("<src>", "epa.ghgrp_hh_tt")
+}
+
+impl DisposalCoverage {
+    /// Require the declared public release before using these rows in a T1 lineage.
+    pub fn require_t1_vintage(&self, vintage: u16) -> IngestResult<()> {
+        if self.t3_isolated {
+            return Err(hh_refusal(
+                codes::REF_T3_ISOLATED,
+                "isolated disposal rows cannot establish a public GHGRP balance",
+            )
+            .into());
+        }
+        validate_ghgrp_vintage(vintage, false)?;
+        if self.reporting_vintage != vintage {
+            return Err(hh_refusal(
+                codes::REF_SEMANTIC_DRIFT,
+                format!(
+                    "expected GHGRP RY{vintage}, received RY{} for {}. Re-extract both tables from the same release",
+                    self.reporting_vintage, self.facility_id
+                ),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    /// The public filing path requires an annual observation in the release year
+    /// and no holes. A historic row in the final year cannot replace the annual.
+    pub fn require_through(&self, vintage: u16) -> IngestResult<()> {
+        self.require_t1_vintage(vintage)?;
+        if self.last_annual_year != Some(vintage) || !self.missing_years.is_empty() {
+            return Err(hh_refusal(
+                codes::REF_SEMANTIC_DRIFT,
+                format!(
+                    "incomplete disposal history for {} through RY{vintage}. Check the missing years and final annual filing",
+                    self.facility_id
+                ),
+            )
+            .with_evidence(format!(
+                "last_annual_year={:?}, missing_years={:?}",
+                self.last_annual_year, self.missing_years
+            ))
+            .into());
+        }
+        Ok(())
+    }
+}
+
 /// Compiled cumulative disposal `W(t) = hist ∪ annual` (`ADR-TWIN-13`, `BD-041`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CumulativeCompilation {
     pub site_id: String,
+    pub coverage: DisposalCoverage,
     /// Cumulative disposal interval `[w_lo, w_hi]` in metric tons (`t`, `as_disposed`).
     pub w_tons: QuantityInterval,
     pub unique_facility_years: u64,
@@ -645,6 +709,7 @@ pub struct CumulativeCompilation {
 /// Refuses:
 /// - `FWASTE-REF-260` (exit 3): if `annual_input` is [`AnnualTableInput::OmittedHistOnly`];
 /// - `FWASTE-REF-902` (exit 4): if any row cites a rescinded GHGRP HH RY2024+ vintage outside T3.
+/// - `FWASTE-REF-257` or `FWASTE-REF-252` for inconsistent reporter, release or tier.
 pub fn compile_cumulative_disposal(
     site_id: &str,
     hist: &[FacilityYearTotal],
@@ -699,40 +764,85 @@ pub fn compile_cumulative_disposal(
         AnnualTableInput::AnnualRows(rows) => rows,
     };
 
-    if hist.is_empty() && annual.is_empty() {
+    let Some(first) = hist.first().or_else(|| annual.first()) else {
         return Err(IngestError::Usage(format!(
             "site {site_id}: cannot compile cumulative disposal from zero historic and zero annual rows"
         )));
-    }
+    };
 
-    // Validate table tags so a caller cannot sneak Historic rows into the Annual slot or vice versa.
-    let mut grouped: BTreeMap<(String, u16), Vec<(&FacilityYearTotal, Ratio)>> = BTreeMap::new();
-    for row in hist {
-        if row.table != DisposalTable::Historic {
-            return Err(IngestError::Usage(format!(
-                "expected DisposalTable::Historic in hist slice, got {:?} for ({}, {})",
-                row.table, row.facility_id, row.year
-            )));
+    // A local site label supplies no crosswalk or authority to pool reporters.
+    // Explicit GHGRP selectors additionally bind the requested reporter.
+    let facility = site_id
+        .strip_prefix("site:ghgrp-")
+        .or_else(|| site_id.strip_prefix("hh:"))
+        .or_else(|| {
+            site_id
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+                .then_some(site_id)
+        })
+        .unwrap_or(&first.facility_id);
+    let through = match annual_input {
+        AnnualTableInput::ClosedBeforeAnnualEra { closure_year } => closure_year,
+        _ => first.reporting_vintage,
+    };
+    let mut grouped: BTreeMap<u16, Vec<(&FacilityYearTotal, Ratio)>> = BTreeMap::new();
+    for (table, input) in [
+        (DisposalTable::Historic, hist),
+        (DisposalTable::Annual, annual),
+    ] {
+        for row in input {
+            if row.table != table {
+                return Err(IngestError::Usage(format!(
+                    "expected {table:?} table, got {:?} for ({}, {})",
+                    row.table, row.facility_id, row.year
+                )));
+            }
+            let value = row.validate()?;
+            if row.t3_isolated != first.t3_isolated {
+                return Err(hh_refusal(
+                    codes::REF_T3_ISOLATED,
+                    "keep isolated GHGRP rows separate from public disposal totals",
+                )
+                .into());
+            }
+            if row.facility_id != facility
+                || row.reporting_vintage != first.reporting_vintage
+                || row.reporting_vintage > 2200
+                || (table == DisposalTable::Annual && row.year < 2010)
+                || row.year > row.reporting_vintage
+                || row.year > through
+            {
+                return Err(hh_refusal(
+                    codes::REF_SEMANTIC_DRIFT,
+                    format!(
+                        "site {site_id} requires one reporter and release through {through}. Re-extract both tables for {facility} from RY{}",
+                        first.reporting_vintage
+                    ),
+                )
+                .with_evidence(format!(
+                    "table={table:?}, facility_id={}, year={}, reporting_vintage={}",
+                    row.facility_id, row.year, row.reporting_vintage
+                ))
+                .into());
+            }
+            grouped.entry(row.year).or_default().push((row, value));
         }
-        let r = row.validate()?;
-        grouped
-            .entry((row.facility_id.clone(), row.year))
-            .or_default()
-            .push((row, r));
     }
-    for row in annual {
-        if row.table != DisposalTable::Annual {
-            return Err(IngestError::Usage(format!(
-                "expected DisposalTable::Annual in annual slice, got {:?} for ({}, {})",
-                row.table, row.facility_id, row.year
-            )));
-        }
-        let r = row.validate()?;
-        grouped
-            .entry((row.facility_id.clone(), row.year))
-            .or_default()
-            .push((row, r));
-    }
+    let first_reported_year = *grouped
+        .keys()
+        .next()
+        .ok_or_else(|| IngestError::Usage("no disposal years".into()))?;
+    let coverage = DisposalCoverage {
+        facility_id: facility.to_owned(),
+        reporting_vintage: first.reporting_vintage,
+        t3_isolated: first.t3_isolated,
+        first_reported_year,
+        last_annual_year: annual.iter().map(|row| row.year).max(),
+        missing_years: (first_reported_year..=through)
+            .filter(|year| !grouped.contains_key(year))
+            .collect(),
+    };
 
     let mut w_lo = Ratio::ZERO;
     let mut w_hi = Ratio::ZERO;
@@ -741,35 +851,22 @@ pub fn compile_cumulative_disposal(
     let mut quarantined = Vec::new();
     let mut contradictions = Vec::new();
 
-    for ((fac_id, year), rows) in &grouped {
-        let mut min_r = rows[0].1;
-        let mut max_r = rows[0].1;
-        let mut min_dec = rows[0].0.tons;
-        let mut max_dec = rows[0].0.tons;
-        let mut all_equal = true;
-        let mut all_backcast = true;
-
-        for (row, r) in rows {
-            if *r < min_r {
-                min_r = *r;
-                min_dec = row.tons;
-            }
-            if *r > max_r {
-                max_r = *r;
-                max_dec = row.tons;
-            }
-            if *r != rows[0].1 {
-                all_equal = false;
-            }
-            if !row.method.trim().eq_ignore_ascii_case("OTHER") {
-                all_backcast = false;
-            }
-        }
+    for (year, rows) in &mut grouped {
+        // Preserve all witnesses in a stable order, even for equal amounts at different scales.
+        rows.sort_unstable_by(|(a, x), (b, y)| {
+            (x, a.table, &a.method, a.tons.scale()).cmp(&(y, b.table, &b.method, b.tons.scale()))
+        });
+        let (min_row, min_r) = rows[0];
+        let (max_row, max_r) = rows[rows.len() - 1];
+        let all_backcast = rows
+            .iter()
+            .all(|(row, _)| row.method.trim().eq_ignore_ascii_case("OTHER"));
 
         if rows.len() > 1 {
-            if all_equal {
+            if min_r == max_r {
                 exact_dups += (rows.len() - 1) as u64;
             } else {
+                let (min_dec, max_dec) = (min_row.tons, max_row.tons);
                 // ADR-TWIN-13: disagreeing repeated totals are QUARANTINED, never resolved with max!
                 let observed: Vec<(DisposalTable, String, Decimal)> = rows
                     .iter()
@@ -779,13 +876,13 @@ pub fn compile_cumulative_disposal(
                     site_id: site_id.to_string(),
                     kind: ContradictionKind::DuplicateYearDisagreement,
                     detail: format!(
-                        "facility {fac_id} year {year}: {} disagreeing rows spanning [{min_dec}..{max_dec}] t \
+                        "facility {facility} year {year}: {} disagreeing rows spanning [{min_dec}..{max_dec}] t \
                          (quarantined, never resolved by max; E609)",
                         rows.len()
                     ),
                 });
                 quarantined.push(QuarantinedDuplicate {
-                    facility_id: fac_id.clone(),
+                    facility_id: facility.to_owned(),
                     year: *year,
                     observed,
                     min_tons: min_dec,
@@ -822,6 +919,7 @@ pub fn compile_cumulative_disposal(
 
     let compilation = CumulativeCompilation {
         site_id: site_id.to_string(),
+        coverage,
         w_tons,
         unique_facility_years: grouped.len() as u64,
         hist_rows_in: hist.len() as u64,
@@ -1062,6 +1160,17 @@ pub fn evaluate_tx_joined_bench(sites: &[TxBenchSite]) -> IngestResult<TxBenchSu
             &s.hist_rows,
             AnnualTableInput::AnnualRows(&s.annual_rows),
         )?;
+        // A point benchmark cannot use the first observed duplicate or the
+        // midpoint of an unresolved interval. Keep all rows in the diagnostic.
+        cum_comp.coverage.require_t1_vintage(2023)?;
+        if !cum_comp.quarantined_duplicates.is_empty() {
+            return Err(IngestRefusal::new(
+                codes::REF_QUARANTINED,
+                format!("site {} has conflicting disposal totals. Review the year intervals before computing point ratios", s.site_id),
+            )
+            .with_evidence(format!("disputed_years={:?}", cum_comp.quarantined_duplicates.iter().map(|d| d.year).collect::<Vec<_>>()))
+            .into());
+        }
         contradictions.extend(cum_comp.contradictions);
 
         // Diagnostic hist-only comparison (explicitly NEVER emitted as a valid card!).
