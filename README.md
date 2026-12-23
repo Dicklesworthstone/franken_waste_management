@@ -209,7 +209,7 @@ gaps and how to build and verify the current edition.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
 >   `fwaste quote special --profile <file>` prices a special-waste offer from a profile file: E124 in closed form, on
 >   one contribution basis, over an AUF interval and a remaining-life set. The answer is `robust` (accept or reject)
->   or `indeterminate` with its flip T* and the robust-accept price, never one action inside the flip. E124 as
+>   or `indeterminate` with no action. The card distinguishes break-even from a profitable counter. E124 as
 >   journey J2 states it is indeterminate over a life of 8–20 yr, with T* = 13.18 yr and accepting robust at $61.78/st
 >   or more. λ (the displaced $32/cy) is marked uncertified. KA-WST-60, 61, 61b, 61c and 62 run through it from the
 >   register. A profile with no determination (REF-808), mixed bases (REF-122) or a local-KPI objective (REF-174,
@@ -1656,8 +1656,26 @@ Both inputs are limited to 64 KiB each. The comparison checks the economic input
 human review boundary, verdict, tight cent bounds on both net values and the first whole-cent
 price with strictly positive worst-case value. It rejects a discrepancy with `FWASTE-REF-531`,
 including a wider interval or a counter at exact break-even. At zero discount in J2, $85.00/st
-is a tie and the first strictly positive price is $85.01/st. The current Rust ceiling can return
-the tie. The comparison does not authenticate a quote, certify λ or check approval records.
+is a tie and the first strictly positive price is $85.01/st. The comparison does not authenticate
+a quote, certify λ or check approval records.
+
+The [quote card](crates/fwaste-cli/src/special.rs) reports three whole-cent boundaries per short ton.
+
+| Field | Meaning | J2 at zero discount | J2 at 7% |
+|---|---|---:|---:|
+| `never_accept_at_or_below_per_st` | Highest positive price that still loses in the best case, or `null` if none exists | $84.99 | $30.21 |
+| `robust_accept_price_per_st` | First price at which the worst case is nonnegative, including a tie | $85.00 | $61.78 |
+| `first_profitable_price_per_st` | First price that earns a gain in the worst case | $85.01 | $61.78 |
+
+Use the last field to make a counter that promises a gain under the supplied assumptions. A displayed
+break-even year is approximate. Requote with the supported bounds before relying on a measurement.
+Older binaries can label the tie as profitable. To compare the native and browser calculations with
+an exact rational reference, rebuild the engine from the same checkout and run BD-238.
+
+```bash
+(cd web && bun run wasm)
+bash tests/e2e/bd-238/run.sh
+```
 
 ### Compare measurements before seeing the results
 
