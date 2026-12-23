@@ -1,0 +1,118 @@
+"""Reject missing, duplicated or damaged CLI test steps before forwarding a BD-016 log."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shlex
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from step_log import parse_step, step_candidate
+
+
+# Each Rust test also validates its own envelopes, claims, receipts and
+# results in the ledger. Keep the order within a test even if libtest
+# changes the order of the three tests.
+LIFECYCLE = [
+    "forecast-register-shadow-ref-300", "forecast-register-late-horizon-ref-206",
+    "forecast-register-plan-model", "forecast-register-malformed", "forecast-register-bad-digest",
+    "forecast-register-commit-model", "forecast-register-idempotent-retry",
+    "forecast-register-plan-base", "forecast-register-commit-base",
+    "forecast-score-early-pub-ref-206", "forecast-score-preview-model",
+    "forecast-score-commit-no-mandate-ref-301", "forecast-score-commit-model",
+    "forecast-score-preview-base", "forecast-score-commit-base",
+    "forecast-leaderboard-alpha", "forecast-leaderboard-early-cut",
+]
+PAIRING = ["match-board", "match-monitor", "match-early", "match-historical-preview"] + [
+    f"{name}-{reader}" for name in ("tie", "forward", "reverse", "many", "truth", "missing")
+    for reader in ("board", "monitor")
+]
+RENEW = ["renew-" + name for name in (
+    "plan", "grant", "replan", "record", "inputs", "admit", "retry", "score",
+    "changed-score", "unresolved", "rescore", "resolve", "resolve-again", "census",
+)]
+FAILURES = {
+    "forecast-register-shadow-ref-300": (7, 300),
+    "forecast-register-late-horizon-ref-206": (3, 206),
+    "forecast-register-malformed": (2, None),
+    "forecast-register-bad-digest": (7, 539),
+    "forecast-score-early-pub-ref-206": (3, 206),
+    "forecast-score-commit-no-mandate-ref-301": (7, 301),
+    "match-historical-preview": (2, None),
+    "renew-grant": (7, 539), "renew-record": (7, 539), "renew-changed-score": (7, 539),
+}
+GATES = {
+    "forecast-register-shadow-ref-300": "GATE-AUTH-01",
+    "forecast-score-commit-no-mandate-ref-301": "GATE-AUTH-01",
+    "forecast-leaderboard-early-cut": "GATE-DATA-02",
+}
+
+
+def valid_action(action):
+    if not isinstance(action, dict) or set(action) != {"kind", "why", "argv"}:
+        return False
+    why, argv = action["why"], action["argv"]
+    if (not isinstance(why, str) or not why.strip() or not isinstance(argv, list)
+            or not all(isinstance(v, str) for v in argv)):
+        return False
+    if action["kind"] == "human":
+        return not argv
+    return (action["kind"] == "cmd" and bool(argv)
+            and argv[0] in ("fwaste", "fwaste-verify", "fwaste-gaterun"))
+
+
+def check(raw, run, *, lifecycle_only=False):
+    if not run.strip():
+        raise ValueError("empty run id")
+    wanted = (LIFECYCLE,) if lifecycle_only else (LIFECYCLE, PAIRING, RENEW)
+    blocks = {block[0]: block for block in wanted}
+    expected = iter(())
+    result = []
+    for line in raw:
+        if not step_candidate(line):
+            continue
+        row = parse_step(line, "BD-016")
+        name = row.get("step")
+        step = next(expected, None)
+        if step is None:
+            if not isinstance(name, str) or name not in blocks:
+                raise ValueError(f"unexpected block starting at {name!r}")
+            expected = iter(blocks.pop(name))
+            step = next(expected)
+        if name != step:
+            raise ValueError(f"expected {step}, got {name!r}")
+        status, refusal = FAILURES.get(step, (0, None))
+        command = row.pop("command", "")
+        digest = row.pop("envelope_digest", "")
+        actions = row.pop("next_actions", None)
+        gate = GATES.get(step, "GATE-FCST-01")
+        argv = shlex.split(command) if isinstance(command, str) else []
+        if (row != dict(log="ADR-VER-04", gate=gate, bead="BD-016", run_id=run, step=step,
+                        exit_code=status, refusal_codes=[f"FWASTE-REF-{refusal}"] if refusal else [])
+                or argv[:1] != ["fwaste"] or "forecast" not in argv
+                or not isinstance(digest, str) or not re.fullmatch("sha256:[a-f0-9]{64}", digest)
+                or not isinstance(actions, list) or (status and not actions)
+                or not all(valid_action(a) for a in actions)):
+            raise ValueError(f"{step} has invalid command, run, result or remedy")
+        if refusal == 539:
+            commit = argv.index("--commit")
+            preview = argv[:commit] + ["--plan"] + argv[commit + 2:]
+            if not any(a["kind"] == "cmd" and a["argv"] == preview for a in actions):
+                raise ValueError(f"{step} lost the preview of its own inputs and authority")
+        result.append(line)
+    if blocks or next(expected, None) is not None:
+        raise ValueError(f"incomplete forecast transcript after {len(result)} steps")
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lifecycle-only", action="store_true")
+    args = parser.parse_args()
+    try:
+        lines = check(sys.stdin.read().splitlines(), os.environ["FWASTE_E2E_RUN_ID"],
+                      lifecycle_only=args.lifecycle_only)
+    except (KeyError, TypeError, ValueError) as error:
+        print(f"BD-016 verification failed. {error}. Re-run the complete CLI test.", file=sys.stderr)
+        sys.exit(8)
+    print(*lines, sep="\n")

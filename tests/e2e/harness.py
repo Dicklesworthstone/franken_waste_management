@@ -7,7 +7,8 @@ Runs COMMAND once and prints one ADR-VER-04 line on stdout: the run id (FWASTE_E
 step, the command, its exit code, the SHA-256 of its stdout (the envelope it printed), the duration, and the
 envelope's refusal codes and next actions as the envelope states them.
 
-The step requires the expected exit (default 0) and intact evidence. An expected refusal, e.g. --expect 3,
+The step requires the expected exit (default 0) and intact evidence. For FMT-ENV-1 the process status,
+exit and ok must agree, even through a pipeline. An expected refusal, e.g. --expect 3,
 must supply its code and next action. A failure explains itself on stderr with the exit, the last envelope the
 command printed, and each next action, a `cmd` one as a runnable shell line. The harness then exits 8.
 
@@ -28,7 +29,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from step_log import distinct
+from step_log import distinct, integer
 
 TIMED_OUT = 124
 
@@ -41,7 +42,7 @@ def envelope_of(stdout: bytes):
         if raw.startswith(b"{"):
             line = raw.decode("utf-8")
             try:
-                return json.loads(line, object_pairs_hook=distinct), line
+                return json.loads(line, object_pairs_hook=distinct, parse_int=integer), line
             except json.JSONDecodeError as exc:
                 raise ValueError(f"malformed envelope at column {exc.colno}") from exc
     return None, None
@@ -73,6 +74,21 @@ def evidence(env):
     # Python's decoder also accepts escaped unpaired surrogates. Rust strings cannot hold them.
     json.dumps([codes, actions], ensure_ascii=False).encode("utf-8")
     return codes, actions
+
+
+def status_error(env, code, refusals):
+    """Check before the step log replaces stdout with its digest. A wrapper may mask a failure."""
+    if env.get("fmt") == "FMT-ENV-1":
+        reported = env.get("exit")
+        if type(reported) is not int or reported not in {0, 2, 3, 4, 5, 6, 7, 8, 9}:
+            return f"invalid envelope exit {reported!r}"
+        if reported != code:
+            return f"envelope exit {reported} disagrees with process exit {code}"
+        if env.get("ok") is not (code == 0):
+            return f"envelope ok disagrees with exit {code}"
+    if code == 0 and refusals:
+        return "exit 0 carries a refusal"
+    return None
 
 
 def run(argv, timeout, *, input_bytes=None):
@@ -119,7 +135,8 @@ def step(a) -> int:
     try:
         env, printed = envelope_of(out)
         refusals, nexts = evidence(env or {})
-        if code == a.expect and 3 <= code <= 9 and not (refusals and nexts):
+        invalid = status_error(env or {}, code, refusals)
+        if invalid is None and code == a.expect and 3 <= code <= 9 and not (refusals and nexts):
             invalid = "expected refusal lacks a code or next action"
     except (ValueError, RecursionError):
         invalid = "malformed envelope, refusal or next action"
