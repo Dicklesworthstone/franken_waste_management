@@ -2,9 +2,9 @@ import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 import { host, origin } from "./layout";
+import { output as out } from "./release";
 
 const root = resolve(import.meta.dir, "..");
-const out = process.env.OUT_DIR ? resolve(process.env.OUT_DIR) : join(root, "out");
 const source = readFileSync(join(root, "../COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md"));
 assert(
   source.equals(readFileSync(join(out, "plan.md"))),

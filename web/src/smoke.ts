@@ -22,8 +22,21 @@ const errors: string[] = [];
 const opened = new AsyncLocalStorage<BrowserContext[]>();
 
 async function open(path: string, options: BrowserContextOptions = {}) {
-  const context = await browser.newContext({ baseURL: base, viewport: { width: 1440, height: 900 }, ...options });
+  const context = await browser.newContext({
+    baseURL: base,
+    viewport: { width: 1440, height: 900 },
+    ...options,
+    ...(!given && { serviceWorkers: "block" }),
+  });
   opened.getStore()!.push(context);
+  if (!given) {
+    await context.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === base || url.protocol === "data:") return route.continue();
+      errors.push("A local page attempted to fetch a resource outside the preview.");
+      return route.abort();
+    });
+  }
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   page.on("pageerror", (e) => errors.push(`${page.url()}: ${e.message}`));

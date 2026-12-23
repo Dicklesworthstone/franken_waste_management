@@ -1,8 +1,8 @@
 /** A local preview of out/: `bun run serve [port]`. Nothing is cached, so a rebuild shows on reload. */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, normalize, resolve } from "node:path";
+import { join, normalize } from "node:path";
+import { output as out } from "./release";
 
-const out = resolve(import.meta.dir, "../out");
 /** Old addresses, from the same file Cloudflare reads. */
 function moved(path: string) {
   const rules = join(out, "_redirects");

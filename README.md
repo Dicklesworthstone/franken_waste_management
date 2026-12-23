@@ -2027,7 +2027,19 @@ in addition to the compiler timeout. A positive `RCH_DAEMON_RESPONSE_TIMEOUT_SEC
 The separate machine check
 compares `landfill.js` and `landfill.wasm` with their recorded digests. A previously admitted pair may have no
 known source revision. Keep that distinction in release evidence. A local preview can run with a warning.
-The release check runs before the build replaces `out/`.
+The release check runs before the build replaces `out/`. For a local rehearsal, set `OUT_DIR` to
+a new directory under an existing writable parent. The build, link checker and local Chrome tests
+will use that same output. The builder refuses an existing destination. The local smoke test blocks
+requests outside its own server.
+
+```bash
+(
+  preview=$(mktemp -d) || exit 1
+  export OUT_DIR="$preview/site"
+  FWASTE_RELEASE=1 bun run build &&
+    LANES=1 bun run smoke
+)
+```
 
 `bun run physics` and the compactor geometry test use the same FrankenSim checkout. Set
 `FRANKENSIM` to its root if it is elsewhere. A missing explicit checkout fails both commands.
@@ -2055,6 +2067,8 @@ its bounds.
 The optional `web/aerial/` supplies the national map, the two-flight survey and imagery for sites with terrain.
 The build checks aerial names and file types. Check provenance separately before admitting any new bytes. The site
 must never carry atlas files, their indexes, state records, documents released under FOIA or licensed data.
+The builder copies only named pictures, chapter cards, plan cards and static assets. Unrelated files
+beside them stay out of the site.
 
 ## How the plan was made
 

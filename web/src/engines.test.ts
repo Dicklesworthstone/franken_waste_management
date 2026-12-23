@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 import { aerialFiles, checkExtract, fleet, publicExtract, readExtractTables } from "./data";
-import { extractFiles, federal } from "./release";
+import { extractFiles, federal, newOutput, siteAssets } from "./release";
 import { buildDigest, buildTimeout, engineInputs, engineSources, problems, recordEngine, recordLandfill, type EngineRecord } from "./engines";
 
 const repo = resolve(import.meta.dir, "../..");
@@ -20,6 +20,41 @@ afterAll(() => {
 const say = (found: { what: string }[]) => found.map((p) => p.what).join(" | ");
 // These cases run Git or another Bun process. Their deadlines cover process startup on a busy builder.
 const checkoutTest = (name: string, run: () => void) => test(name, run, 120_000);
+
+test("an isolated build never clears or merges a previous destination", () => {
+  const parent = scratch();
+  const out = join(parent, "new");
+  newOutput(out);
+  writeFileSync(join(out, "previous"), "important");
+  expect(() => newOutput(out)).toThrow(/OUT_DIR/);
+  const link = join(parent, "link");
+  symlinkSync(out, link);
+  expect(() => newOutput(link)).toThrow(/OUT_DIR/);
+  expect(readFileSync(join(out, "previous"), "utf8")).toBe("important");
+});
+
+test("only named site assets can be copied, even beside cached material", () => {
+  const root = scratch();
+  mkdirSync(join(root, "static"));
+  mkdirSync(join(root, "media/share/plan"), { recursive: true });
+  const regular = siteAssets(join(repo, "web"), ["quote"], []);
+  for (const [name, bytes] of regular) {
+    const dir = name.startsWith("/media/") ? root : join(root, "static");
+    writeFileSync(join(dir, name), bytes);
+  }
+  const publicCard = readFileSync(join(root, "media/share/home.jpg"));
+  writeFileSync(join(root, "media/share/plan/first.jpg"), publicCard);
+  for (const file of ["static/note.json", "media/review.webp", "media/share/plan/unrelated.jpg", "media/share/plan/another-wide.jpg"]) {
+    writeFileSync(join(root, file), "not part of this site");
+  }
+  const files = siteAssets(root, ["quote"], ["first"]);
+  expect([...files.keys()].sort()).toEqual([...regular.keys(), "/media/share/plan/first.jpg"].sort());
+  expect(files.get("/media/share/plan/first.jpg")!.equals(publicCard)).toBe(true);
+  symlinkSync(join(root, "static/note.json"), join(root, "media/share/plan/second.jpg"));
+  expect(() => siteAssets(root, [], ["second"])).toThrow(/regular site asset/);
+  expect(() => siteAssets(root, [], ["second"])).not.toThrow("note.json");
+  expect(() => siteAssets(root, ["../outside"], [])).toThrow(/Invalid public/);
+});
 
 test("a bounded queue wait is added once, using the setting read by RCH", () => {
   const wait = { RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS: " 21000 " };

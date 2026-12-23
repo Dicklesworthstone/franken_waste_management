@@ -2,7 +2,7 @@
  * Builds the whole site into out/: `bun run build`. Needs engine/, which `bun run wasm` and `bun run physics` fill.
  * `--without-machine` leaves out the compactor's chapter and its engine, to work on the rest without FrankenSim.
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { blurbs } from "./blurbs";
 import { chapterAlt, sectionAlt } from "./cards";
@@ -17,9 +17,9 @@ import { bytes, definitions, entries, ref, render, version, words as planWords }
 import { answer as lane, built as machineBuilt, files as machine } from "./physics-node";
 import { quotePage } from "./quotepage";
 import { library, missing, reader, readerDock, search } from "./reader";
+import { newOutput, output as out, siteAssets } from "./release";
 
 const root = resolve(import.meta.dir, "..");
-const out = join(root, "out");
 // Check both engines before instantiating Wasm or replacing any previous output.
 const partial = Bun.argv.includes("--without-machine");
 const release = process.env.FWASTE_RELEASE === "1";
@@ -30,9 +30,11 @@ const wasmFile = join(root, "engine/engine.wasm");
 if (!existsSync(wasmFile)) throw Error("The engine is not built: run `bun run wasm` first.");
 if (!partial && !machineBuilt()) throw Error("The machine's engine is not built: run `bun run physics` first.");
 const views = aerialFiles();
+const assets = siteAssets(root, CHAPTERS.map((c) => c.id), entries.map((e) => e.id));
 
-// Pagefind needs a clean directory. out/ holds nothing but this script's output.
-if (existsSync(out)) rmSync(out, { recursive: true, force: true });
+// Only the standard generated web/out is replaceable. Never remove an explicit OUT_DIR.
+if (process.env.OUT_DIR) newOutput(out);
+else if (existsSync(join(root, "out"))) rmSync(join(root, "out"), { recursive: true, force: true });
 
 function emit(path: string, data: string | Uint8Array) {
   const dest = join(out, path);
@@ -43,7 +45,7 @@ const hash = (data: string | Uint8Array) => Bun.hash(data).toString(16).padStart
 const versions = new Map<string, string>();
 /** A static file's address, with its content hash so that a deploy never mixes two versions. */
 function asset(file: string) {
-  if (!versions.has(file)) versions.set(file, `${file}?v=${hash(readFileSync(join(root, "static", file)))}`);
+  if (!versions.has(file)) versions.set(file, `${file}?v=${hash(assets.get(file)!)}`);
   return versions.get(file)!;
 }
 
@@ -107,8 +109,8 @@ const HOME_ALT =
 /** A page's share card, drawn by `bun run stills`. A page whose own card hasn't been drawn shows `instead`. */
 function share(id: string, alt: string, instead?: Shell["share"]): Shell["share"] {
   const file = (name: string) => {
-    const disk = join(root, `media/share/${name}.jpg`);
-    return existsSync(disk) ? `/media/share/${name}.jpg?v=${hash(readFileSync(disk))}` : undefined;
+    const path = `/media/share/${name}.jpg`;
+    return assets.has(path) ? asset(path) : undefined;
   };
   const src = file(id);
   if (src) return { src, wide: file(`${id}-wide`), alt };
@@ -121,8 +123,7 @@ const js = `<script>document.documentElement.classList.add("js")</script>`;
 const live = (name: string) =>
   `${js}<meta name="fwaste-engine" content="${engineUrl}"><link rel="stylesheet" href="${asset("/home.css")}"><link rel="modulepreload" href="${scripts[name]}"><script type="module" src="${scripts[name]}" onerror="document.documentElement.classList.remove('js')"></script>`;
 const still = (name: string) => {
-  const disk = join(root, "media", name);
-  return existsSync(disk) ? `/media/${name}?v=${hash(readFileSync(disk))}` : `/media/${name}`;
+  return asset(`/media/${name}`);
 };
 const homeBody = keep(await home(engine, ref, catalogUrl, partial ? undefined : await lane())).replace(/\/media\/([\w-]+\.webp)/g, (_, name) => still(name));
 const homeHead = `<meta name="fwaste-painter" content="${scripts.painter}"><meta name="fwaste-atlas" content="${atlasUrl}"><meta name="fwaste-places" content="${placesUrl}"><meta name="fwaste-flown" content="${flownUrl}">${physicsMeta}${views.length ? `<meta name="fwaste-aerial" content="${aerialUrl}">` : ""}${live("home")}<link rel="stylesheet" href="${asset("/stage.css")}">`;
@@ -189,9 +190,8 @@ const jumps = entries.flatMap((e) => [
   }),
 ]);
 emit("jump.json", JSON.stringify({ sections: jumps, ids: Object.fromEntries([...definitions].map(([id, d]) => [id, d.href])) }));
-cpSync(join(root, "static"), out, { recursive: true, filter: (from) => !from.endsWith("/fig") });
+for (const [path, bytes] of assets) emit(path, bytes);
 emit(engineUrl, wasm);
-if (existsSync(join(root, "media"))) cpSync(join(root, "media"), join(out, "media"), { recursive: true });
 for (const [font, pkg, file] of [
   ["inter-latin", "inter", "inter-latin-opsz-normal"],
   ["inter-greek", "inter", "inter-greek-opsz-normal"],

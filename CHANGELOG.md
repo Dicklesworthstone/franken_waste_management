@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-23 UTC | BD-240 · [Local site rehearsal](README.md#build-the-website) | Let the builder, link checker and local Chrome smoke use the same new OUT_DIR. Protect existing destinations. Copy only known assets and keep local page requests on the preview server. |
 | Unreleased | 2026-12-23 UTC | BD-240 · [Ticket verification](web/src/evidence.ts) | Write the journal v1 payload domain and UTF-8 byte lengths. The rebuilt verifier rejected even an untouched demonstration before this change. Show a finding only when it matches the edited object or receipts. Exercise all 68 slider and cover combinations and reject an unrelated journal error. |
 | Unreleased | 2026-12-23 UTC | BD-014 · [Refusal templates](crates/fwaste-cli/tests/cli.rs) | Require a value for every supplied flag before exercising the printed commands. Check the remainder when binding pairs. |
 | Unreleased | 2026-12-23 UTC | BD-240 · [Federal extract](web/src/extract.ts) | Reproduce the four reviewed files without writing. Apply the map bounds once to the stored coordinates. Verify bytes before decoding, reject swapped inputs even under approved names and check all 16,999 displayed points. |

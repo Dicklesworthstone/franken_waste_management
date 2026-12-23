@@ -1,4 +1,52 @@
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+/** Builder, link checker and local browser must use one tree. */
+export const output = process.env.OUT_DIR ? resolve(process.env.OUT_DIR) : resolve(import.meta.dir, "../out");
+
+/** Pagefind needs a new output. An explicit destination must never be cleared or merged. */
+export function newOutput(dir: string) {
+  try {
+    mkdirSync(dir);
+  } catch {
+    throw Error("Set OUT_DIR to a new directory under an existing writable parent.");
+  }
+}
+
+/** Collect only the named site assets. Never copy a directory tree from a developer's checkout. */
+export function siteAssets(root: string, chapters: string[], sections: string[]) {
+  const files = new Map<string, Buffer>();
+  const include = (source: string, url: string, required: boolean) => {
+    const names = source.split("/");
+    let path = root;
+    for (const [i, name] of names.entries()) {
+      if (!/^[a-zA-Z0-9_-]+(?:\.[a-z]+)?$/.test(name)) throw Error("Invalid public asset name. Check the chapter and plan identifiers.");
+      path = join(path, name);
+      const entry = lstatSync(path, { throwIfNoEntry: false });
+      if (!entry && !required) return;
+      if (i + 1 === names.length ? !entry?.isFile() : !entry?.isDirectory())
+        throw Error(`Restore the regular site asset web/${source} from the checkout or regenerate the pictures with bun run stills.`);
+    }
+    files.set(url, readFileSync(path));
+  };
+  for (const name of ["icon.svg", "home.css", "site.css", "site.js", "stage.css"]) include(`static/${name}`, `/${name}`, true);
+  const picture = (name: string, required = true) => include(`media/${name}`, `/media/${name}`, required);
+  picture("icon-180.png");
+  for (const id of ["atlas", "fill", "flown", "gas", "hero", "pack", "storm"]) {
+    picture(`${id}.webp`);
+    picture(`${id}-tall.webp`);
+  }
+  // Keep the old chapter cards available at their already shared addresses.
+  for (const id of new Set(["home", "plan", "records", "airspace", "status", ...chapters])) {
+    picture(`share/${id}.jpg`, id === "home");
+    picture(`share/${id}-wide.jpg`, false);
+  }
+  for (const id of sections) {
+    picture(`share/plan/${id}.jpg`, false);
+    picture(`share/plan/${id}-wide.jpg`, false);
+  }
+  return files;
+}
 
 /** The reviewed output of src/extract.ts in 1c2294f447f36c603988c6eacaec758d79f34200.
  * Changing the federal cut requires reviewing all four public outputs together. */
