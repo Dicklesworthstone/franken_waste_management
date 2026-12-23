@@ -1,6 +1,7 @@
 """Import the anchored public capture into a new native store and prove replay and recovery."""
 import argparse
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ sys.path[:0] = [str(ROOT / "tools/week1_capture"), str(ROOT / "tests/e2e")]
 import admission
 from admission import COUNTS, LAST_CAPTURE, canonical, require
 import ghgrp
+import lmop
 from mirror_steps import import_args, run_step
 import payload
 
@@ -64,6 +66,41 @@ def check_filing(call, work, rows):
     require(ref["row"] == 447 and filing["facility_id"] == "1000090" and filing["reporting_year"] == "2023"
             and ghgrp.decimal(filing["landfill_capacity"]) == site["capacity_t"] == "10768174",
             "Grand Prairie filing changed")
+
+
+def check_site_index(run, work, binary, rows):
+    """Rebuild from actual native reads and compare with the independent archive route."""
+    pages, index = work / "federal-pages", work / "federal.json"
+    source = work / "archive-index.json"
+    builder = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/site_index.py"]
+    cut = "2026-12-01T05:46:24Z"
+    for name, store, at in (("counts", work / "restored", cut),
+                            ("early", work / "store", "2026-12-01T05:46:23Z"),
+                            ("complete", work / "store", cut)):
+        args = [*builder, "--from-mirror", store, "--mirror-binary", binary, "--as-known-at", at,
+                "--pages", pages, "--out", index]
+        if name != "complete":
+            refusal = run_step(run, "index-" + name, args, mirror=False, bead="BD-001", expected=5, refusal=253)
+            require(not pages.exists() and not index.exists() and cut in refusal["next_actions"][0]["why"],
+                    f"{name} published a partial index or omitted the recovery cut")
+            continue
+        restored = run_step(run, "index-complete", args, mirror=False, bead="BD-001")
+    archive = run_step(run, "index-archive", [*builder, "--out", source], mirror=False, bead="BD-001")
+    inputs = [r for r in rows if r["url"] == lmop.URL]
+    wanted = set(ghgrp.page_inventory())
+    inputs.extend(r for r in rows if r["url"] in wanted)
+    require(len(inputs) == 98 and {p.name for p in pages.iterdir()} == {r["payload_sha256"] for r in inputs},
+            "wrong federal response set")
+    for row in inputs:
+        payload.verified(pages / row["payload_sha256"], row["payload_sha256"], row["byte_len"])
+    mirror = dict(as_known_at=cut, known_from=cut, pages=len(inputs),
+                  inventory_sha256=hashlib.sha256(canonical(inputs)).hexdigest())
+    raw = source.read_bytes()
+    require(index.read_bytes() == raw and archive["pin"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+            and archive["known_from"] == "2026-12-01T05:46:21Z" and archive["export_authorized"] is False
+            and (archive["hh"], archive["lmop"]) == (1125, 2641)
+            and canonical(restored) == canonical(archive | {"mirror": mirror}),
+            "the federal index or receipt changed between archive and native reads")
 
 
 def recover_counts(call, work, rows):
@@ -147,6 +184,7 @@ def replay(work, binary, counts_only, drill):
     read_page(call, work, "original-after-replay", expected[0])
     if not counts_only:
         check_filing(call, work, expected)
+        check_site_index(run, work, binary, expected)
     if drill:
         sys.path.insert(0, str(ROOT / "tests/e2e/bd-200"))
         import outage

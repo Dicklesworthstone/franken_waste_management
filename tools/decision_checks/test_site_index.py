@@ -1,6 +1,8 @@
 """Check the actual operator serialization against the synthetic Rust CLI input."""
 import hashlib
+import json
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -99,3 +101,59 @@ class Handoff(unittest.TestCase):
         self.assertEqual((caught.exception.code, caught.exception.status), (253, 5))
         self.assertIn(cut, caught.exception.remedy)
         self.assertIn(row["source"], caught.exception.remedy)
+
+        written = env | {"result": result | {"written_to": str(FIXTURE)}}
+        raw = index.admission.canonical(written) + b"\n"
+        index.check_read(raw, 0, row, cut, FIXTURE)
+        with self.assertRaises(index.ghgrp.Refusal):
+            index.check_read(raw, 0, row, cut, FIXTURE.with_name("different"))
+        with self.assertRaises(index.ghgrp.Refusal):
+            index.check_read(index.admission.canonical(env) + b"\n", 0, row, cut, FIXTURE)
+
+    def test_inventory_requires_each_url_once_at_the_requested_cut(self):
+        cut, source = index.MIRROR_CUT, "epa.lmop"
+        row = dict(url=index.lmop.URL, source=source)
+        other = dict(row, url="https://example.invalid/other")
+
+        def select(rows, **changes):
+            report = dict(as_known_at=cut, count=len(rows), snapshots=rows) | changes
+            return index.snapshot_rows(report, source, {index.lmop.URL}, cut)
+
+        self.assertEqual(select([other, row]), [row])
+        with self.assertRaises(index.ghgrp.Refusal) as absent:
+            select([other])
+        self.assertEqual((absent.exception.code, absent.exception.status), (253, 5))
+        self.assertIn(cut, absent.exception.remedy)
+        for rows, changes in (([row, row], {}), ([row], {"count": True}), ([row], {"count": 2}),
+                              ([dict(row, source="ca.swis")], {}), ([row], {"as_known_at": "2026-12-01"}),
+                              ([dict(row, url=[])], {}), ([None], {})):
+            with self.subTest(rows=rows, changes=changes), self.assertRaises(index.ghgrp.Refusal):
+                select(rows, **changes)
+        # A URL hit never suffices to admit a release, even with the right time.
+        with self.assertRaises(index.ghgrp.Refusal) as changed:
+            index.inventory_receipt([dict(row, known_from=cut)], cut)
+        self.assertEqual((changed.exception.code, changed.exception.status), (530, 8))
+
+    def test_http_and_cas_digests_are_both_required_before_decoding(self):
+        body = FIXTURE.read_bytes()
+        row = dict(source="epa.ghgrp_hh_tt", byte_len=len(body), payload_sha256=hashlib.sha256(body).hexdigest(),
+                   cas_digest="sha256:" + index.payload.cas_hex(body))
+        self.assertEqual(index.verified_body(FIXTURE, row), body)
+        for changes in (dict(payload_sha256="0" * 64), dict(cas_digest="sha256:" + row["payload_sha256"]),
+                        dict(byte_len=len(body) - 1), dict(byte_len=len(body) + 1)):
+            with self.subTest(changes=changes), self.assertRaises(index.ghgrp.Refusal) as caught:
+                index.verified_body(FIXTURE, row | changes)
+            self.assertEqual(caught.exception.status, 8)
+            self.assertTrue(caught.exception.remedy)
+
+    def test_mirror_mode_never_falls_back_to_archives(self):
+        missing = FIXTURE / "no-store"
+        command = [sys.executable, "-I", "-B", index.__file__, "--from-mirror", missing,
+                   "--as-known-at", index.MIRROR_CUT, "--out", FIXTURE / "no-output"]
+        pages = ["--pages", FIXTURE / "no-pages"]
+        for extra in ([], [*pages, "--warc", "x"], [*pages, "--lmop-warc", "x"], [*pages, "--stage", "x"]):
+            job = subprocess.run([*command, *extra], capture_output=True, timeout=30)
+            self.assertEqual((job.returncode, job.stdout), (2, b""))
+        job = subprocess.run([*command, *pages], capture_output=True, timeout=30)
+        self.assertEqual(job.returncode, 5)
+        self.assertEqual(json.loads(job.stdout)["refusals"][0]["code"], "FWASTE-REF-253")

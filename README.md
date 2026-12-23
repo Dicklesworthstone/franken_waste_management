@@ -573,7 +573,7 @@ inventory before opening the store. The offline stage checker refuses a native d
 
 Run the [BD-001 replay](tests/e2e/bd-001/admission.py) offline from the repository
 root with `fwaste-mirror` on `PATH` or pass `--binary PATH`. Choose a new private
-directory with at least 3 GiB free. The replay creates its own stage. For a small
+directory with at least 4 GiB free. The replay creates its own stage. For a small
 trial, add `--counts-only` to both Python commands and use a separate directory.
 
 For the full replay, use an optimized ingest build. The ECHO archive alone
@@ -603,7 +603,9 @@ digest and every snapshot field against the pinned WARC and CDX files, tests rea
 one second early, and restores the 21 GHGRP count responses into a separate store.
 It also checks that truncation, an omitted response and a changed pin publish no
 snapshots. The full run reopens Grand Prairie's original capacity filing at row 447.
-Keep the step log, store and `receipt.json` local.
+It also compares a [mirror-only site index](#rebuild-the-federal-index-from-a-restored-mirror)
+with the archive version byte for byte. Keep the step log, store, pages and
+`receipt.json` local.
 
 These snapshots describe HTTP observations. The valid date is the day observed.
 Each archive becomes visible at its last captured response. The BD-000 report
@@ -1014,6 +1016,35 @@ and Badlands with the [local state evidence](#check-whether-state-evidence-chang
 add `--compare-states` from the repository root. This needs the retained TX and CA
 archives, including restricted SWIS. It checks the second before capture and the
 first eligible second. Keep the JSON log local.
+
+#### Rebuild the federal index from a restored mirror
+
+If the public BD-001 store is available but the original WARCs and CDX files are
+elsewhere, use `--from-mirror`. The builder asks the native mirror for the 97 HH
+pages and the LMOP workbook by snapshot ID. It checks the selected inventory
+against the one derived from BD-000, then checks both digests on every returned
+file before parsing it. The mirror still enforces retention and fetch status.
+Set `store` to the complete store or its restored copy. Use a new private
+directory for the pages and a new file for the index.
+
+```bash
+store=data/bd001-public/store
+index=data/federal-restored.json
+receipt=$(python3 -I -B tools/decision_checks/site_index.py \
+  --from-mirror "$store" --as-known-at 2026-12-01T05:46:24Z \
+  --pages data/federal-pages --out "$index") &&
+pin=$(printf '%s\n' "$receipt" | jq -er .pin) &&
+cut=$(printf '%s\n' "$receipt" | jq -er .mirror.known_from) &&
+fwaste site show 1000090 --set --index "$index" --pin "$pin" --as-of "$cut"
+```
+
+Allow 450 MiB for the response files. Each filename is the HTTP payload SHA-256.
+They contain the complete federal responses and must stay private. An incomplete
+store or a cut earlier than 05:46:24 UTC cannot produce this index. On failure
+keep the diagnostic files and choose new output paths for the retry. The frozen
+index preserves the original capture times. Use the later `mirror.known_from`
+for a mirror-based lookup. Keep the WARCs and CDX files for a fresh import or
+an independent comparison using `--check-mirror`.
 
 ### Look up a landfill nationwide
 
