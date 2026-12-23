@@ -23,7 +23,15 @@ LIFECYCLE = [
     "forecast-score-preview-base", "forecast-score-commit-base",
     "forecast-leaderboard-alpha", "forecast-leaderboard-early-cut",
 ]
-PAIRING = ["match-board", "match-monitor", "match-early", "match-historical-preview"] + [
+FOLLOW = {
+    "match-early": "match-follow-board",
+    "match-early-monitor": "match-follow-monitor",
+    "match-missing-key": "match-follow-missing",
+    "match-malformed-key": "match-follow-malformed",
+    "match-historical-preview": "match-follow-preview",
+}
+PAIRING = ["match-board", "match-monitor", "match-early", "match-historical-preview",
+           "match-early-monitor", "match-missing-key", "match-malformed-key", *FOLLOW.values()] + [
     f"{name}-{reader}" for name in ("tie", "forward", "reverse", "many", "truth", "missing")
     for reader in ("board", "monitor")
 ]
@@ -39,6 +47,8 @@ FAILURES = {
     "forecast-score-early-pub-ref-206": (3, 206),
     "forecast-score-commit-no-mandate-ref-301": (7, 301),
     "match-historical-preview": (2, None),
+    "match-missing-key": (5, None),
+    "match-malformed-key": (2, None),
     "renew-grant": (7, 539), "renew-record": (7, 539), "renew-changed-score": (7, 539),
 }
 GATES = {
@@ -68,6 +78,7 @@ def check(raw, run, *, lifecycle_only=False):
     blocks = {block[0]: block for block in wanted}
     expected = iter(())
     result = []
+    follow = {}
     for line in raw:
         if not step_candidate(line):
             continue
@@ -94,6 +105,14 @@ def check(raw, run, *, lifecycle_only=False):
                 or not isinstance(actions, list) or (status and not actions)
                 or not all(valid_action(a) for a in actions)):
             raise ValueError(f"{step} has invalid command, run, result or remedy")
+        if step in FOLLOW:
+            cut = argv[argv.index("--as-known-at" if "--as-known-at" in argv else "--as-of") + 1]
+            commands = [a["argv"] for a in actions if a["kind"] == "cmd"]
+            if len(commands) != 1 or commands[0][-2:] != ["--as-known-at", cut]:
+                raise ValueError(f"{step} lost its observation cut")
+            follow[FOLLOW[step]] = commands[0]
+        if step in follow and argv != follow[step]:
+            raise ValueError(f"{step} did not execute the printed recovery command")
         if refusal == 539:
             commit = argv.index("--commit")
             preview = argv[:commit] + ["--plan"] + argv[commit + 2:]

@@ -10,7 +10,7 @@ import harness
 
 
 def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None, cause=None,
-             mirror=True, inventory=None, timeout=900):
+             mirror=True, inventory=None, timeout=900, evidence=None):
     argv = list(map(str, command))
     start = time.monotonic()
     code, out, _, expired = harness.run(argv, timeout)
@@ -20,13 +20,15 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
     codes, actions = harness.evidence(env)
     # Neither the snapshots envelope nor any HTTP metadata belongs in the transcript.
     gate = {"BD-001": "GATE-DATA-02", "BD-002": "GATE-DATA-02", "BD-004": "GATE-DATA-02",
-            "BD-200": "GATE-DATA-05"}[bead]
+            "BD-041": "GATE-TWIN-07", "BD-200": "GATE-DATA-05"}[bead]
     line = dict(log="ADR-VER-04", gate=gate, bead=bead, run_id=run, step=step,
                 command=shlex.join(argv), exit_code=code, duration_ms=elapsed,
                 envelope_digest="sha256:" + hashlib.sha256(out).hexdigest(),
                 refusal_codes=codes, next_actions=actions)
     if inventory:
         line["staged"] = {key: inventory[key] for key in ("warc_sha256", "inventory_sha256", "responses", "bytes")}
+    if evidence is not None:
+        line["evidence"] = evidence
     print(json.dumps(line, separators=(",", ":")), flush=True)
     if not mirror and code != expected and len(codes) == len(actions) == 1:
         from payload import Refusal
@@ -42,7 +44,7 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
             f"{step} envelope disagrees with command")
     if refusal:
         item = env["refusals"][0]
-        human = refusal in (208, 511)
+        human = refusal in (208, 260, 511)
         require(env["result"] is None and item["exit"] == code and actions == [item["next"]]
                 and actions[0]["why"].strip() and actions[0]["kind"] == ("human" if human else "cmd")
                 and bool(actions[0]["argv"]) is not human,
