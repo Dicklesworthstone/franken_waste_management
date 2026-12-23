@@ -1,0 +1,161 @@
+"""Compare the real special-waste card with rational corner values on both sides of each cent cut."""
+from fractions import Fraction
+from hashlib import sha256
+import json
+from math import ceil, floor
+import os
+from pathlib import Path
+import shlex
+import sys
+from time import monotonic_ns
+import uuid
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path[:0] = [str(HERE.parent), str(ROOT / "tools/decision_checks")]
+import e124
+import harness
+from step_log import parse_step, step_candidate
+
+CUT = "2026-12-19T00:00:00Z"
+INPUT = "python3 -I -B tests/e2e/bd-238/replay.py --input"
+CLI = ["fwaste", "quote", "special", "--profile", "/dev/stdin", "--as-of", CUT, "--json"]
+WASM = ["bun", "tests/e2e/bd-238/wasm.ts"]
+
+
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def cases():
+    base = json.loads((HERE.parent / "gate-decide-01-m0-arm/e124.json").read_bytes())
+    yield "e124", base, 0
+    # Change the horizon, density set, cost and discount independently.
+    for label, n, lo, hi, rate, high, cost, value in (
+            ("flat", 5, 8, 20, "0", "0.40", "5", "32"),
+            ("density", 5, 8, 20, "0", "0.80", "5", "32"),
+            ("normal", 5, 8, 20, "0.07", "0.40", "5", "32"),
+            ("common", 1, 1, 1, "0.07", "0.40", "5", "32"),
+            ("today", 1, 0, 10, "0.07", "0.40", "5", "32"),
+            ("term", 200, 0, 200, "0", "0.40", "5", "32"),
+            ("tail", 200, 0, 200, "0.25", "0.40", "5", "32"),
+            ("tiny", 5, 8, 20, "0", "0.40", "0", "0.001"),
+            ("wide", 3, 3, 12, "0.03", "0.85", "9.25", "17.5")):
+        p = dict(base, rate=rate, years=str(n), life_years=dict(lo=str(lo), hi=str(hi)),
+                 auf_st_per_cy=dict(lo="0.40", hi=high), variable_cost_per_st=cost,
+                 displaced_contribution_per_cy=value)
+        # Compute roots without rounded money, independently of the interval implementation.
+        def root(t, d):
+            b = 1 + Fraction(rate)
+            annuity_at_t = sum(b ** (t - k) for k in range(1, n + 1))
+            return 100 * (Fraction(cost) + n * Fraction(value) / (Fraction(d) * annuity_at_t))
+
+        worst, best = root(lo, "0.40"), root(hi, high)
+        cuts = ceil(worst), floor(worst) + 1, ceil(best)
+        probes = {price for cut in cuts for price in (cut-1, cut) if price > 0}
+        if label == "density":
+            probes.add(7000)
+        for price in sorted(probes):
+            yield f"{label}-{price}", dict(p, price_per_st=e124.money(price)), 0
+    yield "zero-value", dict(base, displaced_contribution_per_cy="0"), 2
+    yield "unapproved", {k: v for k, v in base.items() if k != "determination"}, 3
+    yield "restored", base, 0
+
+
+def check(name, profile, status, raw):
+    env, _ = harness.envelope_of(raw)
+    if raw not in (canonical(env), canonical(env) + b"\n"):
+        raise ValueError(f"{name} expected a single canonical envelope")
+    if (not env or type(env.get("exit")) is not int or env["exit"] != status
+            or env.get("ok") is not (status == 0) or env.get("verb") != "quote.special"
+            or set(env.get("no_claim", {})) != e124.FLAGS
+            or any(v is not False for v in env["no_claim"].values())):
+        raise ValueError(f"{name} invalid envelope")
+    codes, actions = harness.evidence(env)
+    if status:
+        if (env.get("result") is not None or not actions or
+                codes != (["FWASTE-REF-808"] if status == 3 else [])):
+            raise ValueError(f"{name} missing refusal, wrong code or no remedy")
+        return env
+    e124.analyze(canonical(profile), raw)
+    c = env["result"]
+    why = " ".join(action["why"] for action in actions)
+    price = c["first_profitable_price_per_st"]
+    if "cheapest" in why.lower() or (actions and f"${price}/st" not in actions[-1]["why"]):
+        raise ValueError(f"{name} unsupported ranking or wrong counter")
+    if Fraction(profile["rate"]) == 0 and c["flips"]:
+        raise ValueError(f"{name} a change of life cannot cross zero at a zero rate")
+    # The first action names a measurement. The counter's guarantee covers both axes.
+    if name == "density-7000" and ("density" not in actions[0]["why"] or "life" in actions[0]["why"]):
+        raise ValueError("the density-only offer needs a density check")
+    return env
+
+
+def record(kind, name, run_id, status, raw, env, ms):
+    command = CLI if kind == "cli" else WASM
+    codes, actions = harness.evidence(env)
+    return dict(log="ADR-VER-04", bead="BD-238", gate="GATE-DECIDE-01", run_id=run_id,
+                step=f"{kind}-{name}", command=f"{INPUT} {name} | {shlex.join(command)}",
+                exit_code=status, envelope_digest="sha256:" + sha256(raw).hexdigest(),
+                duration_ms=ms, refusal_codes=codes, next_actions=actions)
+
+
+def match_native(lines, expected):
+    rows = [line.strip() for line in lines if step_candidate(line)]
+    if not expected or len(rows) != len(expected):
+        raise ValueError(f"{len(rows)} CLI steps, expected {len(expected)}")
+    for line, goal in zip(rows, expected):
+        step = goal["step"]
+        if parse_step(line, step) != {k: v for k, v in goal.items() if k != "duration_ms"}:
+            raise ValueError(f"{step} native command, envelope, exit or remedy differs from the site")
+    return rows
+
+
+def exercise(kind, run_id):
+    if not run_id.strip():
+        raise ValueError("empty runner ID")
+    rows, expected = [], []
+    for name, profile, status in cases():
+        started = monotonic_ns()
+        rc, raw, err, expired = harness.run(CLI if kind == "cli" else WASM, 60, input_bytes=canonical(profile))
+        ms = (monotonic_ns() - started) // 1_000_000
+        try:
+            if expired or rc != status:
+                raise ValueError(f"{name} expected exit {status}, got {rc}")
+            env = check(name, profile, status, raw)
+        except (ValueError, KeyError, TypeError) as e:
+            print(f"{name} last envelope {raw.decode(errors='replace')}", file=sys.stderr)
+            print(err.decode(errors="replace")[-1024:], file=sys.stderr)
+            raise ValueError(f"{name} {e}") from e
+        rows.append(canonical(record(kind, name, run_id, rc, raw, env, ms)).decode())
+        # The native verb takes an explicit cut and emits canonical JSON plus LF.
+        # Only the clock differs from WASI. Keep the live WASI digest in its own row.
+        if kind == "wasm":
+            native = canonical(dict(env, as_of=CUT)) + b"\n"
+            expected.append(record("cli", name, run_id, rc, native, env, 0))
+    return rows, expected
+
+
+def main(args):
+    if len(args) == 2 and args[0] == "--input":
+        profiles = {key: p for key, p, _ in cases()}
+        sys.stdout.buffer.write(canonical(profiles[args[1]]))
+        return
+    if args not in (["--cli"], ["--wasm"], ["--both"]):
+        raise ValueError("use run.sh, or pass --cli or --wasm for one diagnostic")
+    run_id = os.environ.get("FWASTE_E2E_RUN_ID", f"bd238-{uuid.uuid4().hex}")
+    lines = sys.stdin.read().splitlines() if args == ["--both"] else []
+    rows, expected = exercise("cli" if args == ["--cli"] else "wasm", run_id)
+    if args == ["--both"]:
+        rows = match_native(lines, expected) + rows
+    print(*rows, sep="\n")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        print(json.dumps({"exit": 8, "refusals": [{"code": "FWASTE-REF-531", "cause": str(error)}],
+                          "next_actions": [{"kind": "human", "argv": [],
+                                            "why": "Check the first divergent profile and rebuild both consumers."}]}))
+        sys.exit(8)
