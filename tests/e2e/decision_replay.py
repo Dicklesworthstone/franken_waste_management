@@ -54,8 +54,19 @@ LOOKUPS = {
 }
 
 
+def decision_python():
+    """Apply the requested macOS scheduling policy to the timed child itself."""
+    # A busy Mac can deschedule a nested interpreter for more than the entire
+    # 100 ms budget. Keep the deadline and the single attempt. The prefix is
+    # part of the logged command, including when checking a saved transcript.
+    prefix = []
+    if sys.platform == "darwin" and os.environ.get("FWASTE_REPLAY_TASKPOLICY") == "1":
+        prefix = ["/usr/sbin/taskpolicy", "-a"]
+    return [*prefix, sys.executable, "-I", "-B"]
+
+
 def command(case, expected, *options):
-    return [sys.executable, "-I", "-B", "tools/decision_checks/check.py", case, *options,
+    return [*decision_python(), "tools/decision_checks/check.py", case, *options,
             "--expected-sha256", expected]
 
 

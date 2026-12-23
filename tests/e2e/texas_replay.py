@@ -16,12 +16,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness
-from decision_replay import CASES, PROFILE
+from decision_replay import CASES, PROFILE, decision_python
 from step_log import distinct, parse_step
 
 GATE = "GATE-TWIN-06"
 SCENARIO = Path("tests/e2e/bd-234/scenario.json")
-CLI = [sys.executable, "-I", "-B", "tools/decision_checks/check.py"]
+CLI = [*decision_python(), "tools/decision_checks/check.py"]
 MANDATORY = ["1007276", "1007894"]
 TRIPLE = ["1002514", "1006465", "1006817"]
 NEGATIVES = ["1002554", "1003198", "1003599", "1005482", "1005834", "1007276", "1007345", "1007894", "1011676"]
