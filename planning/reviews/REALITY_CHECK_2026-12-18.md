@@ -119,6 +119,23 @@ aerial files, `bun install --frozen-lockfile`, `/usr/sbin/taskpolicy -a bun run 
 first row of the expanded table, the chart tooltip, the refusal and the recovered offer.
 No candidate was deployed.
 
+**Browser and release boundary.** The assembled BD-238 tree used the browser source in
+`c13413d` plus the changes to the chart, table and smoke test recorded in `e798534`.
+`LANES=2 /usr/sbin/taskpolicy -a bun run smoke` passed 26 of 28 jobs. The machine stopped
+moving during a playback check, and clicking the evidence manifest exceeded ten seconds.
+Both jobs passed alone. `LANES=1 /usr/sbin/taskpolicy -a bun run smoke` passed all 28.
+`/usr/sbin/taskpolicy -a bun run test` passed 333 tests. Eight exceeded five seconds.
+`/usr/sbin/taskpolicy -a bun test src --timeout 600000` passed all 341. These results
+establish that the features ran in the tested assembly. They leave a timing risk under load.
+
+A concurrent change, `154967a`, added source records to the build. In `web/`,
+`/usr/sbin/taskpolicy -a bun test src/engines.test.ts --timeout 120000` passed five tests.
+`FWASTE_RELEASE=1 /usr/sbin/taskpolicy -a bun src/engines.ts` refused the earlier build
+with exit 1 and correctly requested a new Wasm build. The existing machine engine was
+admitted by digest. Its original FrankenSim revision and the versions of the tools that
+produced it are unknown. Checking the pair against that record can detect a subsequent
+substitution. It cannot prove reproducibility from source (BD-240 and BD-242).
+
 **2. One ledger can pick two winners.** In a synthetic Sim ledger I registered a median forecast
 of 110 for an outcome of 100. The comparator predicted 100, then 130, for the same target and
 vintage. With a breach threshold of zero and one pair required, I read the same ledger through
