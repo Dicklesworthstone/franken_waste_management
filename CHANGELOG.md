@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-23 UTC | BD-240 · [Decision engine rebuild](web/src/wasm.ts) | Include the source and toolchain digest in the compiled example. Ask the optimized module to confirm it before replacing the previous engine and again before release. Account for queue time and check a stale target, a different pricing rule and a forged record. |
 | Unreleased | 2026-12-23 UTC | BD-014 · [Offline review](README.md#check-a-saved-response-or-draft-wording) | Check a saved response or draft text with the standalone verifier. Distinguish a valid refusal from a successful operation. Reject nested flag changes and prevent a copied JSON Schema label from hiding an unsupported claim. Preserve original byte offsets in typeset text. |
 | Unreleased | 2026-12-23 UTC | BD-013 · [Claim recovery](README.md#follow-a-claim-refusal) | Bind follow-up commands to the store bytes, original cut and authority. Show missing fields, preserve both methods in a contradiction and trace shared evidence. Refuse duplicate identities and test absent rows against their applicability claim. |
 | Unreleased | 2026-12-23 UTC | BD-014 · [Recovery commands](tests/e2e/gate-core-02/recovery.py) | Offer complete templates alongside the Appendix I shorthand and report the human-action ceiling. Route an unapproved quote to an authorized reviewer. Check actual remedies from an empty directory. |

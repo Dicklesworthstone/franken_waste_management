@@ -2015,10 +2015,16 @@ bun run stills    # redraw every scene's first frame and every share card from t
 bun run deploy    # build, draw the section cards, test and publish with wrangler
 ```
 
-The decision engine's build record must name a clean Git revision and a toolchain for release. The build
-captures inputs before submitting the remote job. It refuses to write a new record if they changed by
-the time the module returns. The release check compares the source bytes with the recorded commit.
-Later unrelated commits are fine. The separate machine check
+The decision engine's build record names the source revision, toolchain, WASI target and optimizer.
+`bun run wasm` hashes the input paths and bytes, target and toolchain before submitting the job.
+It sends the digest to the compiler and asks the optimized module for it before replacing the previous
+engine. A stale target file or a source edit during the build stops the replacement. A release repeats
+the module check and compares the source bytes with the recorded commit. Later unrelated commits are fine.
+The digest catches a crossed build. It cannot attest to the remote worker.
+
+On a busy fleet, `RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS=3600 bun run wasm` allows an hour in the queue
+in addition to the compiler timeout. A positive `RCH_DAEMON_RESPONSE_TIMEOUT_SECS` takes precedence.
+The separate machine check
 compares `landfill.js` and `landfill.wasm` with their recorded digests. A previously admitted pair may have no
 known source revision. Keep that distinction in release evidence. A local preview can run with a warning.
 The release check runs before the build replaces `out/`.
