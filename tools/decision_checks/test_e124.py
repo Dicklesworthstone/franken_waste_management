@@ -208,6 +208,35 @@ def vector():
 
 
 class Quote(unittest.TestCase):
+    def test_both_strict_price_boundaries_exclude_a_tie(self):
+        raw = changed(rate="0", price_per_st="85")
+        env = vector()
+        card = env["result"]
+        card["inputs"].update(rate="0", price_per_st="85")
+        card.update(net_pv={k: dict(lo="0.00", hi="0.00") for k in ("worst", "best")},
+                    robust_accept_price_per_st="85.00", first_profitable_price_per_st="85.01",
+                    never_accept_at_or_below_per_st="84.99")
+        self.assertEqual(e124.analyze(raw, encode(env))["first_nonnegative_price_cents_per_st"], 8500)
+        for key, value in (("robust_accept_price_per_st", "85.01"),
+                           ("first_profitable_price_per_st", "85.00"),
+                           ("never_accept_at_or_below_per_st", "85.00"),
+                           ("never_accept_at_or_below_per_st", None)):
+            changed_card = {**card, key: value}
+            with self.subTest(field=key, value=value), self.assertRaises(e124.QuoteMismatch):
+                e124.analyze(raw, encode({**env, "result": changed_card}))
+        for key in ("robust_accept_price_per_st", "first_profitable_price_per_st",
+                    "never_accept_at_or_below_per_st"):
+            with self.subTest(missing=key), self.assertRaises(e124.QuoteMismatch):
+                e124.analyze(raw, encode({**env, "result": {k: v for k, v in card.items() if k != key}}))
+
+    def test_each_price_uses_its_own_corner(self):
+        env = vector()
+        env["result"].update(first_profitable_price_per_st="61.78", never_accept_at_or_below_per_st="30.21")
+        self.assertEqual(e124.analyze(RAW, encode(env))["first_strictly_positive_price_cents_per_st"], 6178)
+        env["result"]["never_accept_at_or_below_per_st"] = "61.77"
+        with self.assertRaisesRegex(e124.QuoteMismatch, "strictly negative"):
+            e124.analyze(RAW, encode(env))
+
     def test_strict_price_and_both_robust_verdicts_at_zero_rate(self):
         for price, action, net in (("45", "reject", "-20000000.00"), ("85", None, "0.00"),
                                    ("85.01", "accept", "5000.00")):

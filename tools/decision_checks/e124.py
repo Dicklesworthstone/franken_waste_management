@@ -120,7 +120,7 @@ def money(cents):
     return f"{sign}{abs(cents) // 100}.{abs(cents) % 100:02}"
 
 
-def compare_quote(raw, p, worst, best, strict_price):
+def compare_quote(raw, p, worst, best, prices, best_nonnegative):
     """Check only the fields consumed here. Do not authenticate the envelope or trust a stated flip."""
     try:
         env = document(raw)
@@ -174,8 +174,21 @@ def compare_quote(raw, p, worst, best, strict_price):
 
     if card.get("net_pv") != dict(worst=tight(worst), best=tight(best)):
         raise QuoteMismatch("quote net PV differs from tight outward cents")
-    if card.get("robust_accept_price_per_st") != money(strict_price):
+    strict_price = money(prices["first_strictly_positive_price_cents_per_st"])
+    nonnegative = money(prices["first_nonnegative_price_cents_per_st"])
+    explicit = "first_profitable_price_per_st" in card
+    # Historical quotes used one field for the counter. Still hold that
+    # counter to the strict test, including at exact-cent equality.
+    counter_key = "first_profitable_price_per_st" if explicit else "robust_accept_price_per_st"
+    if card.get(counter_key) != strict_price:
         raise QuoteMismatch("quote price differs from the first cent with strictly positive worst net PV")
+    if explicit and card.get("robust_accept_price_per_st") != nonnegative:
+        raise QuoteMismatch("quote price differs from the first cent with nonnegative worst net PV")
+    loss_key = "never_accept_at_or_below_per_st"
+    if explicit or loss_key in card:
+        last_loss = money(best_nonnegative - 1) if best_nonnegative > 1 else None
+        if loss_key not in card or card[loss_key] != last_loss:
+            raise QuoteMismatch("quote price differs from the last positive cent with strictly negative best net PV")
 
 
 def payoffs(q, lives, auf):
@@ -219,7 +232,8 @@ def valuation(raw, quote=None):
     pv_tons = q["tons_per_year"] * sum(discount**k for k in range(1, q["years"] + 1))
     prices = price_bounds(q, worst, pv_tons)
     if quote is not None:
-        compare_quote(quote, p, worst, best, prices["first_strictly_positive_price_cents_per_st"])
+        best_nonnegative = price_bounds(q, best, pv_tons)["first_nonnegative_price_cents_per_st"]
+        compare_quote(quote, p, worst, best, prices, best_nonnegative)
     result = dict(measurement.lifetime_table(low, high), profile=p["id"], profile_sha256=sha256(raw).hexdigest(),
                   quote_sha256=sha256(quote).hexdigest() if quote is not None else None,
                   worst_cents=measurement.cents(worst), best_cents=measurement.cents(best),
