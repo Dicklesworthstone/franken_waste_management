@@ -13,8 +13,8 @@
 //!
 //! The card is `robust_accept` when even the worst corner is positive, `robust_reject` when even the best is
 //! negative, and otherwise `indeterminate` (ADR-DECIDE-01): it never renders one action then. It reports where the
-//! sign flips (the life T* at each AUF end) and the **robust-accept price**, the lowest price at which accepting is
-//! positive at every corner (KA-WST-62: $61.78/st at T = 8 and 0.40 st/cy).
+//! sign flips and both cent thresholds. Appendix D.6's robust-accept price permits a tie. A counteroffer
+//! promising a gain requires a strictly positive worst case. Both are $61.78/st in KA-WST-62.
 //!
 //! **What the $/cy is.** `displaced_contribution_per_cy` is E124's $32/cy read as the displaced stream's
 //! contribution (E123; ADR-AIR-08). The closed form treats displacement as linear and values it as a finite change
@@ -38,6 +38,7 @@ use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_wire::envelope::NextAction;
 use fwaste_wire::exact::Decimal;
 use serde_json::{Map, Value, json};
+use std::cmp::Ordering;
 
 pub const FORMAT: &str = "fwaste.special_waste_profile.v1";
 /// The objective the card optimizes: the offer's contribution to the company score (§42).
@@ -100,7 +101,12 @@ fn text<'a>(o: &'a Map<String, Value>, k: &str) -> Result<&'a str, CardError> {
 }
 
 fn exact(s: &str, k: &str) -> Result<Ratio, CardError> {
-    let d = Decimal::parse(s).map_err(|_| usage(format!("{k:?} = {s:?} is not a decimal")))?;
+    let d = Decimal::parse(s).map_err(|e| {
+        usage(format!(
+            "{k:?} requires a decimal string with up to {} fractional digits. {e}",
+            Decimal::MAX_SCALE
+        ))
+    })?;
     Ratio::from_decimal(d).map_err(|e| usage(format!("{k:?} = {s:?}: {e:?}")))
 }
 
@@ -132,7 +138,7 @@ fn pair<'a>(o: &'a Map<String, Value>, k: &str) -> Result<(&'a str, &'a str), Ca
 /// Read a profile, applying the card's refusals in order: format and fields, the determination (REF-808), the
 /// objective (REF-174, REF-185) and the basis (REF-122).
 pub fn parse_profile(bytes: &[u8]) -> Result<Profile, CardError> {
-    let v: Value = serde_json::from_slice(bytes)
+    let v: Value = fwaste_wire::canonical::from_strict_json(bytes)
         .map_err(|e| usage(format!("the profile is not JSON: {e}")))?;
     let o = v
         .as_object()
@@ -296,7 +302,9 @@ fn snap(x: Ratio, r: Rounding) -> Result<Ratio, CardError> {
         .and_then(|v| v.checked_add(frac))
         .ok_or_else(|| overflow("an amount past 10²⁰"))?;
     if rem != 0 && r == Rounding::Ceiling {
-        m += 1;
+        m = m
+            .checked_add(1)
+            .ok_or_else(|| overflow("rounding an upper bound"))?;
     }
     Ratio::new(m, unit).map_err(overflow)
 }
@@ -372,12 +380,18 @@ impl Iv {
 
     /// Printed outward at `places` decimals.
     pub fn json(self, places: u8) -> Value {
-        let s = |x: Ratio, r| {
-            x.to_decimal(places, r)
-                .map(|d| d.to_string())
-                .unwrap_or_default()
-        };
-        json!({"lo": s(self.lo, Rounding::Floor), "hi": s(self.hi, Rounding::Ceiling)})
+        let s = |x: Ratio, r| x.to_decimal(places, r).map(|d| d.to_string()).ok();
+        match (s(self.lo, Rounding::Floor), s(self.hi, Rounding::Ceiling)) {
+            (Some(lo), Some(hi)) => json!({"lo": lo, "hi": hi}),
+            _ => Value::Null,
+        }
+    }
+
+    fn checked_json(self, places: u8) -> Result<Value, CardError> {
+        match self.json(places) {
+            Value::Null => Err(overflow("displaying an interval")),
+            bounds => Ok(bounds),
+        }
     }
 }
 
@@ -398,18 +412,141 @@ fn discount(rate: Ratio, n: u32) -> Result<Vec<Iv>, CardError> {
     Ok(out)
 }
 
+/// If the outward interval reaches zero, cancel the common discount factors
+/// before deciding the sign. For b = 1+r, compare (p-c)d Σ b^(T-k) to n v.
+/// Keep negative powers on the other side, so n=T=1 cancels at every rate.
+fn exact_sign(
+    p: &Profile,
+    price: Ratio,
+    auf: Ratio,
+    t: u32,
+    discount_at_t: Iv,
+) -> Result<Ordering, CardError> {
+    if price <= p.variable_cost_per_st {
+        return Ok(Ordering::Less);
+    }
+    let margin = price
+        .checked_sub(p.variable_cost_per_st)
+        .map_err(overflow)?;
+    let revenue = margin.checked_mul(auf).map_err(overflow)?;
+    if p.rate.is_zero() {
+        return Ok(revenue.cmp(&p.displaced_per_cy));
+    }
+    let mut right = p
+        .displaced_per_cy
+        .checked_mul(Ratio::int(i128::from(p.years)).map_err(overflow)?)
+        .map_err(overflow)?;
+    // Every finite annuity is strictly below 1/r. If even the perpetuity
+    // only ties a lower bound on displacement, a finite term loses. This
+    // covers tails too small to resolve at 10^-18 without forming b^200.
+    if right
+        .checked_mul(p.rate)
+        .and_then(|x| x.checked_mul(discount_at_t.lo))
+        .is_ok_and(|bound| revenue <= bound)
+    {
+        return Ok(Ordering::Less);
+    }
+    let b = Ratio::ONE.checked_add(p.rate).map_err(overflow)?;
+    let mut sum = Ratio::ONE;
+    for _ in 1..p.years {
+        sum = sum
+            .checked_mul(b)
+            .and_then(|x| x.checked_add(Ratio::ONE))
+            .map_err(overflow)?;
+    }
+    let mut left = revenue.checked_mul(sum).map_err(overflow)?;
+    for _ in p.years..t {
+        left = left.checked_mul(b).map_err(overflow)?;
+    }
+    for _ in t..p.years {
+        right = right.checked_mul(b).map_err(overflow)?;
+    }
+    Ok(left.cmp(&right))
+}
+
+/// Cent-grid cuts on one increasing line. The greatest strict loss is one
+/// cent below the first nonnegative price, if that price is above one cent.
+struct Prices {
+    nonnegative: i128,
+    profitable: i128,
+}
+
+fn prices(
+    p: &Profile,
+    threshold: Iv,
+    auf: Ratio,
+    t: u32,
+    discount_at_t: Iv,
+) -> Result<Prices, CardError> {
+    // If the interval contains no cent, both first prices are the same.
+    // Otherwise test the cent it contains, never a rounded dollar amount.
+    let first = threshold
+        .lo
+        .to_decimal(2, Rounding::Ceiling)
+        .map_err(overflow)?
+        .mantissa();
+    let last = threshold
+        .hi
+        .to_decimal(2, Rounding::Floor)
+        .map_err(overflow)?
+        .mantissa();
+    if first > last {
+        return Ok(Prices {
+            nonnegative: first,
+            profitable: first,
+        });
+    }
+    if first < last {
+        return Err(usage(
+            "the break-even interval spans multiple cents. Reduce the input precision before quoting",
+        ));
+    }
+    let sign = if threshold.lo == threshold.hi {
+        Ordering::Equal
+    } else {
+        exact_sign(
+            p,
+            Ratio::new(first, 100).map_err(overflow)?,
+            auf,
+            t,
+            discount_at_t,
+        )?
+    };
+    let next = first
+        .checked_add(1)
+        .ok_or_else(|| overflow("price increment"))?;
+    Ok(Prices {
+        nonnegative: if sign == Ordering::Less { next } else { first },
+        profitable: if sign == Ordering::Greater {
+            first
+        } else {
+            next
+        },
+    })
+}
+
+fn cents(amount: i128) -> Result<String, CardError> {
+    Ok(Decimal::new(amount, 2).map_err(overflow)?.to_string())
+}
+
 /// The card's numbers at one corner of the sets.
 struct Corner {
     net: Iv,
     displaced_pv: Iv,
+    sign: Ordering,
 }
 
 /// The E124 card for a profile, as the envelope's `result`, and its next actions.
 pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
     let n = p.years.max(p.life.1);
     let d = discount(p.rate, n)?;
-    let annuity =
+    let mut annuity =
         (1..=p.years as usize).try_fold(Iv::point(Ratio::ZERO), |acc, k| acc.add(d[k]))?;
+    if !p.rate.is_zero() {
+        // Tighten the upper endpoint when rounding the discounted tail
+        // would otherwise value this contract above a perpetuity.
+        annuity.hi = annuity.hi.min(p.rate.recip().map_err(overflow)?);
+    }
     let margin = p
         .price_per_st
         .checked_sub(p.variable_cost_per_st)
@@ -439,16 +576,37 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
     let corner = |auf_low: bool, t: u32| -> Result<Corner, CardError> {
         let value = Iv::point(if auf_low { displaced.hi } else { displaced.lo });
         let displaced_pv = value.mul(d[t as usize])?;
+        let net = offer_pv.sub(displaced_pv)?;
+        let sign = if net.is_positive() {
+            Ordering::Greater
+        } else if net.is_negative() {
+            Ordering::Less
+        } else if net.lo == net.hi {
+            Ordering::Equal
+        } else {
+            exact_sign(
+                p,
+                p.price_per_st,
+                if auf_low { p.auf.0 } else { p.auf.1 },
+                t,
+                d[t as usize],
+            )?
+        };
         Ok(Corner {
-            net: offer_pv.sub(displaced_pv)?,
+            net: if sign.is_eq() {
+                Iv::point(Ratio::ZERO)
+            } else {
+                net
+            },
             displaced_pv,
+            sign,
         })
     };
     let worst = corner(true, p.life.0)?;
     let best = corner(false, p.life.1)?;
-    let verdict = if worst.net.is_positive() {
+    let verdict = if worst.sign.is_gt() {
         "robust_accept"
-    } else if best.net.is_negative() {
+    } else if best.sign.is_lt() {
         "robust_reject"
     } else {
         "indeterminate"
@@ -458,37 +616,45 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
     let cost = Iv::point(p.variable_cost_per_st);
     let accept_price = cost.add(worst.displaced_pv.div_pos(per_ton)?)?;
     let reject_price = cost.add(best.displaced_pv.div_pos(per_ton)?)?;
-    let cents = |x: Ratio, r| x.to_decimal(2, r).map(|d| d.to_string()).map_err(overflow);
+    let worst_prices = prices(p, accept_price, p.auf.0, p.life.0, d[p.life.0 as usize])?;
+    let best_prices = prices(p, reject_price, p.auf.1, p.life.1, d[p.life.1 as usize])?;
+    let accept_at = cents(worst_prices.profitable)?;
+    let loss = best_prices
+        .nonnegative
+        .checked_sub(1)
+        .filter(|n| *n > 0)
+        .map(cents)
+        .transpose()?;
     // T*: where the offer's value equals the displaced value discounted to T, at each AUF end (display, f64).
     let f = |x: Ratio| x.num() as f64 / x.den() as f64;
     let mut flips = Vec::new();
-    for (auf, value) in [(p.auf.0, displaced.hi), (p.auf.1, displaced.lo)] {
-        if flips
-            .iter()
-            .any(|v: &Value| v["auf_st_per_cy"] == json!(auf_text(auf)))
-        {
+    for (is_low, auf, value) in [
+        (true, p.auf.0, displaced.hi),
+        (false, p.auf.1, displaced.lo),
+    ] {
+        if (!is_low && p.auf.0 == p.auf.1) || p.rate.is_zero() || margin <= Ratio::ZERO {
             continue;
         }
-        let (c, o) = (f(offer_pv.lo), f(value));
-        // No flip at r = 0 (the net does not depend on T), or when the offer never loses or never gains.
-        let t_star = if p.rate.is_zero() || c <= 0.0 || o <= c {
-            None
+        let low = corner(is_low, p.life.0)?.sign;
+        let high = corner(is_low, p.life.1)?.sign;
+        // A displayed root at an endpoint does not separate a strict gain from a strict loss.
+        let t_star = if low.is_eq() {
+            f64::from(p.life.0)
+        } else if high.is_eq() {
+            f64::from(p.life.1)
+        } else if offer_pv.lo <= Ratio::ZERO || corner(is_low, 0)?.sign.is_gt() {
+            continue;
         } else {
-            Some((o / c).ln() / (1.0 + f(p.rate)).ln())
-        };
-        let inside = {
-            let low = corner(auf == p.auf.0, p.life.0)?.net;
-            let high = corner(auf == p.auf.0, p.life.1)?.net;
-            !low.is_positive() && !high.is_negative()
+            (f(value) / f(offer_pv.lo)).ln() / f(p.rate).ln_1p()
         };
         flips.push(json!({
             "variable": "life_years",
             "auf_st_per_cy": auf_text(auf),
-            "t_star_years": t_star.map(|t| format!("{t:.2}")),
-            "inside_life_set": inside,
+            "t_star_years": format!("{t_star:.2}"),
+            "inside_life_set": low.is_lt() && high.is_gt(),
         }));
     }
-    let money = |x: Iv| x.json(2);
+    let money = |x: Iv| x.checked_json(2);
     let result = json!({
         "kind": if verdict == "indeterminate" { "indeterminate" } else { "robust" },
         "action": match verdict {
@@ -516,20 +682,20 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
             "rate": dec(p.rate),
             "life_years": {"lo": p.life.0.to_string(), "hi": p.life.1.to_string()},
         },
-        "annuity_factor": annuity.json(8),
-        "airspace_cy": airspace.json(2),
-        "offer_pv": money(offer_pv),
-        "displaced_value": money(displaced),
-        "net_pv": {"worst": money(worst.net), "best": money(best.net)},
+        "annuity_factor": annuity.checked_json(8)?,
+        "airspace_cy": airspace.checked_json(2)?,
+        "offer_pv": money(offer_pv)?,
+        "displaced_value": money(displaced)?,
+        "net_pv": {"worst": money(worst.net)?, "best": money(best.net)?},
         "flips": flips,
-        "robust_accept_price_per_st": cents(accept_price.hi, Rounding::Ceiling)?,
-        "never_accept_at_or_below_per_st": cents(reject_price.lo, Rounding::Floor)?,
+        "robust_accept_price_per_st": cents(worst_prices.nonnegative)?,
+        "first_profitable_price_per_st": accept_at,
+        "never_accept_at_or_below_per_st": loss,
         "notes": [
             "money is an outward interval to the cent; t_star_years is a display value computed in binary floating \
              point, while inside_life_set is decided exactly",
         ],
     });
-    let accept_at = cents(accept_price.hi, Rounding::Ceiling)?;
     let mut next = Vec::new();
     if verdict == "indeterminate" {
         let at: Vec<String> = flips
@@ -537,17 +703,29 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
             .filter(|v| v["inside_life_set"] == json!(true))
             .filter_map(|v| v["t_star_years"].as_str().map(|t| format!("T* = {t} yr")))
             .collect();
-        next.push(NextAction::human(&format!(
-            "the decision flips inside the remaining-life set [{}, {}] yr ({}): narrow that set, the cheapest \
-             separating evidence",
-            p.life.0,
-            p.life.1,
-            at.join(", ")
-        )));
+        let review = if worst.sign.is_eq() && best.sign.is_eq() {
+            "The offer breaks even throughout the stated ranges. Review the price before deciding."
+                .to_owned()
+        } else if worst.sign.is_eq() || best.sign.is_eq() {
+            "An endpoint breaks even. The stated range does not contain both a strict gain and a strict loss.".to_owned()
+        } else if p.auf.0 != p.auf.1 && (p.rate.is_zero() || p.life.0 == p.life.1) {
+            "The sign depends on placed density. Verify the tons per cubic yard and quote again."
+                .to_owned()
+        } else if p.auf.0 != p.auf.1 {
+            "Check placed density and remaining life together. Quote again with the supported bounds.".to_owned()
+        } else if at.is_empty() {
+            "Check remaining life and quote again with the supported bounds.".to_owned()
+        } else {
+            format!(
+                "Check remaining life against {}. The displayed threshold is rounded. Requote with the supported bounds.",
+                at.join(", ")
+            )
+        };
+        next.push(NextAction::human(&review));
     }
     if verdict != "robust_accept" {
         next.push(NextAction::human(&format!(
-            "counter at ${accept_at}/st or more: accepting is then positive over every life and AUF in the sets"
+            "Counter at ${accept_at}/st or more for positive net value across every stated life and density."
         )));
     }
     Ok((result, next))
