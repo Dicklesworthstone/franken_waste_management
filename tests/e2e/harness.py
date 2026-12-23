@@ -7,6 +7,10 @@ Runs COMMAND once and prints one ADR-VER-04 line on stdout: the run id (FWASTE_E
 step, the command, its exit code, the SHA-256 of its stdout (the envelope it printed), the duration, and the
 envelope's refusal codes and next actions as the envelope states them.
 
+For a registered run, FWASTE_E2E_CAPTURE points to the runner's private scratch directory. Reserve one
+file per step before starting it. The runner checks its original log line and stdout before signing.
+Neither the raw stdout nor its path goes in the public log.
+
 The step requires the expected exit (default 0) and intact evidence. For FMT-ENV-1 the process status,
 exit and ok must agree, even through a pipeline. An expected refusal, e.g. --expect 3,
 must supply its code and next action. A failure explains itself on stderr with the exit, the last envelope the
@@ -123,6 +127,25 @@ def step(a) -> int:
     if not a.command:
         print("harness: no command after --", file=sys.stderr)
         return 2
+    # A nested command cannot accidentally capture another step under the parent's registration.
+    folder = os.environ.pop("FWASTE_E2E_CAPTURE", None)
+    if folder is None:
+        return execute(a, run_id, None)
+    directory = Path(folder)
+    if not directory.is_absolute() or directory.is_symlink() or not directory.is_dir():
+        print("harness: provide a private absolute capture directory from the runner", file=sys.stderr)
+        return 5
+    try:
+        name = hashlib.sha256(a.step.encode("utf-8")).hexdigest()
+        fd = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as capture:
+            return execute(a, run_id, capture)
+    except OSError:
+        print("harness: cannot save step output. Use a fresh run and distinct step names.", file=sys.stderr)
+        return 8
+
+
+def execute(a, run_id, capture) -> int:
     started = time.monotonic()
     try:
         code, out, err, expired = run(a.command, a.timeout)
@@ -153,7 +176,12 @@ def step(a) -> int:
         "refusal_codes": refusals,
         "next_actions": nexts,
     }
-    print(json.dumps(line, separators=(",", ":")), flush=True)
+    encoded = json.dumps(line, separators=(",", ":"))
+    if capture is not None:
+        capture.write(encoded.encode("ascii") + b"\n")
+        capture.write(out)
+        capture.flush()
+    print(encoded, flush=True)
     if code == a.expect and not expired and invalid is None:
         return 0
     why = f"timed out after {a.timeout}s" if expired else invalid or f"exited {code}"
