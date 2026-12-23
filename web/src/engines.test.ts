@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 import { aerialFiles, checkExtract, fleet, readExtractTables } from "./data";
-import { engineInputs, engineSources, problems, recordEngine, recordLandfill, type EngineRecord } from "./engines";
+import { buildDigest, buildTimeout, engineInputs, engineSources, problems, recordEngine, recordLandfill, type EngineRecord } from "./engines";
 
 const repo = resolve(import.meta.dir, "../..");
 const made: string[] = [];
@@ -17,6 +17,31 @@ afterAll(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
 const say = (found: { what: string }[]) => found.map((p) => p.what).join(" | ");
+// These cases run Git or another Bun process. Their deadlines cover process startup on a busy builder.
+const checkoutTest = (name: string, run: () => void) => test(name, run, 120_000);
+
+test("a bounded queue wait is added once, using the setting read by RCH", () => {
+  const wait = { RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS: " 21000 " };
+  expect(buildTimeout(600_000, {})).toBe(600_000);
+  expect(buildTimeout(600_000, wait)).toBe(21_600_000);
+  expect(buildTimeout(600_000, { ...wait, RCH_DAEMON_RESPONSE_TIMEOUT_SECS: "60" })).toBe(660_000);
+  for (const bad of ["", "0", "-1", "100s", "1e6", "1.5", "0x40"]) {
+    expect(buildTimeout(600_000, { ...wait, RCH_DAEMON_RESPONSE_TIMEOUT_SECS: bad })).toBe(21_600_000);
+  }
+  expect(() => buildTimeout(600_000, { RCH_DAEMON_RESPONSE_TIMEOUT_SECS: "2147483" })).toThrow(/Shorten RCH/);
+});
+
+test("the digest binds paths, source bytes and the toolchain in a stable order", () => {
+  const key = (sources: Record<string, string>, compiler = "a") => buildDigest({ sources }, compiler);
+  const base = key({ x: "1", y: "2" });
+  expect(base).toMatch(/^[a-f0-9]{64}$/);
+  expect(key({ y: "2", x: "1" })).toBe(base);
+  expect(key({ x: "1", y: "2" }, "b")).not.toBe(base);
+  expect(key({ x: "1", y: "3" })).not.toBe(base);
+  expect(key({ x: "1", z: "2" })).not.toBe(base);
+  expect(key({ y: "2" })).not.toBe(base);
+});
+
 function sourceTree() {
   const tree = scratch();
   for (const f of engineSources(repo)) {
@@ -98,7 +123,7 @@ test("the decision engine's sources are its crates and the files they pull in, a
   expect(files.some((f) => f.startsWith("web/"))).toBe(false);
 });
 
-test("a decision engine matches its record until it, or a source it was built from, changes", () => {
+checkoutTest("a decision engine matches its record until it, or a source it was built from, changes", () => {
   const dir = scratch();
   writeFileSync(join(dir, "engine.wasm"), "not really an engine");
   const missing = problems(repo, dir, { machine: false });
@@ -122,7 +147,7 @@ test("a decision engine matches its record until it, or a source it was built fr
   expect(stale).toContain("crates/fwaste-cli/src/gone.rs");
 });
 
-test("the compactor comparison and the machine build honor an explicit missing checkout", () => {
+checkoutTest("the compactor comparison and the machine build honor an explicit missing checkout", () => {
   const absent = join(scratch(), "no-such-simulator");
   for (const args of [["test", "src/models/models.test.ts", "-t", "stands where FrankenSim"], ["src/landfill-engine.ts"]]) {
     const p = Bun.spawnSync([process.execPath, ...args], {
@@ -138,7 +163,7 @@ test("the compactor comparison and the machine build honor an explicit missing c
   }
 });
 
-test("the machine's script and module must be the pair recorded together", () => {
+checkoutTest("the machine's script and module must be the pair recorded together", () => {
   const dir = scratch();
   writeFileSync(join(dir, "engine.wasm"), "x");
   recordEngine(repo, dir, "test", engineInputs(repo));
@@ -154,7 +179,7 @@ test("the machine's script and module must be the pair recorded together", () =>
   expect(crossed[0]!.next).toContain("bun run physics");
 });
 
-test("a source export with no Git history can be previewed but cannot prove a release", () => {
+checkoutTest("a source export with no Git history can be previewed but cannot prove a release", () => {
   const tree = sourceTree();
   const dir = scratch();
   writeFileSync(join(dir, "engine.wasm"), "test");
@@ -180,20 +205,42 @@ test("an unreadable build record names the remedy without printing the contents"
   }
 });
 
+// These tests use inert bytes to isolate the Git and file checks. The full release check
+// must still reject them. engine.test.ts checks the compiled module itself.
+function expectCleanRecord(tree: string, dir: string) {
+  expect(problems(tree, dir, { machine: false, release: true })).toEqual([
+    { what: "the decision engine lacks a matching WASI build record", next: "rebuild it with `bun run wasm`, which also writes engine/engine.json" },
+  ]);
+}
+
 function committedTree() {
   const tree = sourceTree();
-  const git = (...a: string[]) => expect(Bun.spawnSync(["git", "-C", tree, ...a], { stderr: "ignore" }).exitCode).toBe(0);
+  const git = (...a: string[]) => expect(Bun.spawnSync(["git", "-C", tree, ...a], { stderr: "ignore", timeout: 30_000 }).exitCode).toBe(0);
   git("init", "-q");
   git("add", "-A");
   git("-c", "user.name=test", "-c", "user.email=test@invalid", "commit", "-qm", "sources");
   const dir = scratch();
   writeFileSync(join(dir, "engine.wasm"), "x");
   const clean = recordEngine(tree, dir, "test", engineInputs(tree));
-  expect(problems(tree, dir, { machine: false, release: true })).toEqual([]);
+  expectCleanRecord(tree, dir);
   return { tree, git, dir, clean };
 }
 
-test("a pricing edit during compilation cannot be attributed to the returned module", () => {
+checkoutTest("a false build record cannot vouch for an unrelated module or replace a previous pair", () => {
+  const { tree, dir, clean } = committedTree();
+  const inputs = buildDigest(clean, clean.toolchain);
+  const beforeOptimization = "9".repeat(64);
+  const optimizer = "wasm-opt test fixture";
+  const forged = { ...clean, build: { target: "wasm32-wasip1", inputs, optimizer, beforeOptimization } };
+  writeFileSync(join(dir, "engine.json"), JSON.stringify(forged));
+  expect(say(problems(tree, dir, { machine: false, release: true }))).toContain("does not confirm");
+  const bytes = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+  expect(() => recordEngine(tree, dir, "test", clean, { bytes, optimizer, beforeOptimization })).toThrow(/returned module/);
+  expect(readFileSync(join(dir, "engine.wasm"), "utf8")).toBe("x");
+  expect(JSON.parse(readFileSync(join(dir, "engine.json"), "utf8"))).toEqual(forged);
+});
+
+checkoutTest("a pricing edit during compilation cannot be attributed to the returned module", () => {
   const { tree, git, dir, clean } = committedTree();
   const special = join(tree, "crates/fwaste-cli/src/special.rs");
   writeFileSync(special, readFileSync(special, "utf8") + "\n// changed during build\n");
@@ -204,26 +251,28 @@ test("a pricing edit during compilation cannot be attributed to the returned mod
   expect(say(problems(tree, dir, { release: true, machine: false }))).toContain("other sources");
 });
 
-test("a later commit with identical decision inputs still passes", () => {
+checkoutTest("a later commit with identical decision inputs still passes", () => {
   const { tree, git, dir } = committedTree();
   const before = engineInputs(tree);
   // An unrelated commit leaves the recorded inputs reproducible.
   git("-c", "user.name=test", "-c", "user.email=test@invalid", "commit", "--allow-empty", "-qm", "unrelated");
   expect(recordEngine(tree, dir, "test", before).revision).toBe(before.revision);
-  expect(problems(tree, dir, { machine: false, release: true })).toEqual([]);
+  expectCleanRecord(tree, dir);
 });
 
-test("a release requires the actual build commit, clean inputs and a named toolchain", () => {
+checkoutTest("a release requires the actual build commit, clean inputs and a named toolchain", () => {
   const { tree, dir, clean } = committedTree();
   for (const change of [{ revision: null }, { revision: "0".repeat(40) }, { uncommitted: ["Cargo.lock"] }, { toolchain: "" }]) {
     writeFileSync(join(dir, "engine.json"), JSON.stringify({ ...clean, ...change }));
-    expect(problems(tree, dir, { machine: false, release: true }).length).toBeGreaterThan(0);
+    const found = problems(tree, dir, { machine: false, release: true });
+    expect(found.length).toBeGreaterThan(0);
+    expect(say(found)).toContain("revision" in change ? "build revision" : "uncommitted" in change ? "uncommitted" : "toolchain");
   }
   writeFileSync(join(dir, "engine.json"), JSON.stringify(clean));
-  expect(problems(tree, dir, { machine: false, release: true })).toEqual([]);
+  expectCleanRecord(tree, dir);
 });
 
-test("a release refuses sources with uncommitted changes; an ordinary build only compares them", () => {
+checkoutTest("a release refuses sources with uncommitted changes; an ordinary build only compares them", () => {
   const { tree, git, dir } = committedTree();
   // Changed after the engine was built: both builds say so, and only the release also names it uncommitted.
   const special = join(tree, "crates/fwaste-cli/src/special.rs");
@@ -242,7 +291,7 @@ test("a release refuses sources with uncommitted changes; an ordinary build only
   writeFileSync(join(dir, "engine.json"), JSON.stringify({ ...dirty, uncommitted: [] }));
   expect(say(problems(tree, dir, { machine: false, release: true }))).toContain("build revision");
   recordEngine(tree, dir, "test", engineInputs(tree));
-  expect(problems(tree, dir, { machine: false, release: true })).toEqual([]);
+  expectCleanRecord(tree, dir);
 });
 
 test("an export without the workspace's manifest says what is missing instead of failing", () => {

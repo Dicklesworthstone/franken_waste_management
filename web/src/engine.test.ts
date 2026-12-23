@@ -3,10 +3,29 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { bundle, chain, type Ticket } from "./bundle";
 import { Engine, type Profile } from "./engine";
+import { buildDigest, checkModule, engineInputs, problems, sha256, type EngineRecord } from "./engines";
 
 const root = resolve(import.meta.dir, "..");
 const engine = new Engine(new WebAssembly.Module(readFileSync(join(root, "engine/engine.wasm"))));
 const e124: Profile = JSON.parse(readFileSync(join(root, "../tests/e2e/gate-decide-01-m0-arm/e124.json"), "utf8"));
+
+test("the compiled WASI module identifies these input bytes and rejects a changed pricing rule", () => {
+  const dir = join(root, "engine");
+  const repo = resolve(root, "..");
+  const bytes = readFileSync(join(dir, "engine.wasm"));
+  const record: EngineRecord = JSON.parse(readFileSync(join(dir, "engine.json"), "utf8"));
+  const inputs = engineInputs(repo);
+  const expected = buildDigest(inputs, record.toolchain);
+  expect(record.build?.target).toBe("wasm32-wasip1");
+  expect(record.engine.sha256).toBe(sha256(bytes));
+  expect(record.build?.inputs).toBe(expected);
+  checkModule(bytes, expected);
+  if (inputs.revision && !inputs.uncommitted.length && record.revision && !record.uncommitted.length)
+    expect(problems(repo, dir, { release: true, machine: false })).toEqual([]);
+  const file = "crates/fwaste-cli/src/special.rs";
+  inputs.sources[file] = sha256(readFileSync(join(repo, file), "utf8") + "\n// altered\n");
+  expect(() => checkModule(bytes, buildDigest(inputs, record.toolchain))).toThrow(/requested sources/);
+}, 90_000);
 
 test("the special-waste card gives E124's known answers (KA-WST-60, 61, 62)", () => {
   const { result: r, exit } = engine.quote(e124);

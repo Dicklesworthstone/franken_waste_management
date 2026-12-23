@@ -18,6 +18,18 @@ import { dirname, join, normalize, relative, resolve } from "node:path";
 
 export const sha256 = (bytes: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 
+/** Leave the compiler its full budget after waiting for a worker. RCH reads the global setting first. */
+export function buildTimeout(compileMs: number, env: Record<string, string | undefined> = process.env): number {
+  for (const key of ["RCH_DAEMON_RESPONSE_TIMEOUT_SECS", "RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS"]) {
+    const value = env[key]?.trim();
+    if (!value || !/^\+?\d+$/.test(value) || Number(value) === 0) continue;
+    const total = compileMs + Number(value) * 1000;
+    if (!Number.isSafeInteger(total) || total > 2_147_483_647) throw Error(`Shorten ${key} to fit the build timer.`);
+    return total;
+  }
+  return compileMs;
+}
+
 /** The build and the model comparison must consult the same checkout. */
 export const frankensim = resolve(process.env.FRANKENSIM ?? resolve(import.meta.dir, "../../../frankensim"));
 export const machineManifest = "apps/landfill/engine-landfill/Cargo.toml";
@@ -29,6 +41,7 @@ export function checkMachineSource() {
 /** The decision engine's record. */
 export interface EngineRecord {
   engine: { file: "engine.wasm"; sha256: string };
+  build?: { target: "wasm32-wasip1"; inputs: string; optimizer: string; beforeOptimization: string };
   /** Every source file, from the repository's root, with its digest. */
   sources: Record<string, string>;
   toolchain: string;
@@ -146,6 +159,24 @@ function matchesRevision(repo: string, files: string[], revision: string | null)
 
 type EngineInputs = Pick<EngineRecord, "sources" | "revision" | "uncommitted">;
 
+/** Exclude commit metadata. Unrelated commits can land while the build is in the queue. */
+export function buildDigest({ sources }: Pick<EngineInputs, "sources">, toolchain: string): string {
+  const files = Object.keys(sources).sort().map((file) => [file, sources[file]]);
+  return sha256(JSON.stringify(["fwaste.site_engine.v1", "wasm32-wasip1", toolchain, files]));
+}
+
+/** Run the same WASI entry point as the site, with no files and a bounded lifetime. */
+export function checkModule(bytes: Uint8Array, expected: string) {
+  const p = Bun.spawnSync([process.execPath, import.meta.path, "read-inputs"], {
+    stdin: bytes,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 30_000,
+  });
+  if (p.exitCode !== 0 || p.stdout.toString() !== expected || !/^[a-f0-9]{64}$/.test(expected))
+    throw Error("The returned module does not identify the requested sources and toolchain. Run `bun run wasm` with a worker that returns the compiled example.");
+}
+
 /** Capture these before submitting the build. An unrelated commit can land while it is queued. */
 export function engineInputs(repo: string): EngineInputs {
   const files = engineSources(repo);
@@ -158,18 +189,31 @@ export function engineInputs(repo: string): EngineInputs {
 }
 
 /** Never stamp the output with a different checkout's inputs when the compiler returns. */
-export function recordEngine(repo: string, engineDir: string, toolchain: string, inputs: EngineInputs): EngineRecord {
+export function recordEngine(
+  repo: string,
+  engineDir: string,
+  toolchain: string,
+  inputs: EngineInputs,
+  candidate?: { bytes: Uint8Array; optimizer: string; beforeOptimization: string },
+): EngineRecord {
+  const digest = buildDigest(inputs, toolchain);
+  if (candidate) checkModule(candidate.bytes, digest);
   const now = engineSources(repo);
   if (now.length !== Object.keys(inputs.sources).length || now.some((f) => inputs.sources[f] !== sha256(readFileSync(join(repo, f)))))
     throw Error("The decision engine's sources changed during the build. Wait for a stable checkout and retry `bun run wasm`.");
+  const file = join(engineDir, "engine.wasm");
   const record: EngineRecord = {
-    engine: { file: "engine.wasm", sha256: sha256(readFileSync(join(engineDir, "engine.wasm"))) },
+    engine: { file: "engine.wasm", sha256: sha256(candidate?.bytes ?? readFileSync(file)) },
     sources: inputs.sources,
     toolchain,
     revision: inputs.revision,
     uncommitted: inputs.uncommitted,
     built: new Date().toISOString(),
   };
+  if (candidate) {
+    record.build = { target: "wasm32-wasip1", inputs: digest, optimizer: candidate.optimizer, beforeOptimization: candidate.beforeOptimization };
+    writeFileSync(file, candidate.bytes);
+  }
   writeFileSync(join(engineDir, "engine.json"), JSON.stringify(record, null, 1) + "\n");
   return record;
 }
@@ -189,7 +233,7 @@ export function recordLandfill(engineDir: string, source: LandfillRecord["source
 /** A tool's version line, or null where it isn't installed. */
 export function version(cmd: string[]): string | null {
   try {
-    const p = Bun.spawnSync(cmd, { stderr: "pipe" });
+    const p = Bun.spawnSync(cmd, { stderr: "pipe", timeout: 30_000 });
     return p.exitCode === 0 ? (p.stdout.toString() + p.stderr.toString()).trim().split("\n")[0]! : null;
   } catch {
     return null;
@@ -223,7 +267,8 @@ function decisionProblems(repo: string, engineDir: string, release: boolean): Pr
     const record = readRecord<EngineRecord>(join(engineDir, "engine.json"));
     if (record?.engine?.file !== "engine.wasm" || !record.sources || typeof record.sources !== "object" || Array.isArray(record.sources))
       return [{ what: "missing fields or unreadable engine/engine.json", next: rebuild }];
-    if (sha256(readFileSync(wasm)) !== record.engine.sha256)
+    const bytes = readFileSync(wasm);
+    if (sha256(bytes) !== record.engine.sha256)
       found.push({ what: "engine/engine.wasm is not the file its record describes: it was replaced after it was built", next: rebuild });
     let now: string[];
     try {
@@ -262,6 +307,25 @@ function decisionProblems(repo: string, engineDir: string, release: boolean): Pr
           what: "the recorded build revision is missing or cannot supply the decision engine's source bytes",
           next: "make the recorded commit available locally or " + rebuild,
         });
+      if (!found.length) {
+        const build = record.build;
+        if (
+          build?.target !== "wasm32-wasip1" ||
+          build.inputs !== buildDigest(record, record.toolchain) ||
+          typeof build.optimizer !== "string" ||
+          !build.optimizer.trim() ||
+          typeof build.beforeOptimization !== "string" ||
+          !/^[a-f0-9]{64}$/.test(build.beforeOptimization)
+        ) {
+          found.push({ what: "the decision engine lacks a matching WASI build record", next: rebuild });
+        } else {
+          try {
+            checkModule(bytes, build.inputs);
+          } catch {
+            found.push({ what: "the decision module does not confirm its recorded inputs", next: rebuild });
+          }
+        }
+      }
     }
   }
   return found;
@@ -297,6 +361,13 @@ export function problems(repo: string, engineDir: string, o: { release?: boolean
 }
 
 if (import.meta.main) {
+  if (process.argv[2] === "read-inputs") {
+    const { run } = await import("./wasi");
+    const result = run(new WebAssembly.Module(await Bun.stdin.arrayBuffer()), ["build-inputs"]);
+    if (result.code !== 0 || result.err || !/^[0-9a-f]{64}$/.test(result.out)) process.exit(1);
+    await Bun.write(Bun.stdout, result.out);
+    process.exit(0);
+  }
   const web = resolve(import.meta.dir, "..");
   const [repo, engineDir] = [resolve(web, ".."), join(web, "engine")];
   if (process.argv[2] === "admit-landfill") {
