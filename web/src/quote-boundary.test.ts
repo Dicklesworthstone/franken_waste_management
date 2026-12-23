@@ -6,7 +6,7 @@ import { Engine } from "./engine";
 import { TURNS } from "./session";
 import { advice, E124, flips, pack, problems, profile, sentence, unpack, type Offer } from "./model";
 import { edges, sweepPack } from "./pricemap";
-import { answer, dial } from "./workbench";
+import { answer, dial, quoteCommand, workbench } from "./workbench";
 
 // The module here is the same file shipped by the static build.
 const engine = new Engine(new WebAssembly.Module(readFileSync(join(import.meta.dir, "../engine/engine.wasm"))));
@@ -77,6 +77,17 @@ test("advice distinguishes density uncertainty from a rounded lifetime crossing"
   expect(flips(standard)).toEqual([13.18]);
   expect(sentence(E124, standard)).toContain("about 13.2 years");
   expect(advice(E124, standard).join(" ")).not.toMatch(/13\.2|rule out|cheapest/);
+});
+
+test("the printed quote command uses the downloaded filename and the displayed answer's time", () => {
+  expect(() => quoteCommand("2026-12-23T09:00:00Z extra")).toThrow(/UTC/);
+  for (const full of [true, false]) {
+    const page = workbench(engine, full);
+    const stamp = /&quot;as_of&quot;:\s*&quot;([^&]+)&quot;/.exec(page)?.[1];
+    expect(stamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(page.includes(`fwaste quote special --profile my-offer.json --as-of ${stamp} --json</code>`)).toBe(true);
+    expect(page.includes("prints this same envelope")).toBe(false);
+  }
 });
 
 test("the agent panel reads typed prices without parsing the wording of advice", () => {

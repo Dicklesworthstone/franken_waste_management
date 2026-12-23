@@ -134,9 +134,9 @@ export function loop(root: Element, draw: (dt: number, now: number) => void, run
 export function player(root: HTMLElement, what: string, o: { step: (dt: number) => void; rewind?: () => void; halt?: () => void; scene?: { play(on: boolean): void } }) {
   const button = $<HTMLButtonElement>(root, "[data-play]");
   const clock = o.scene ? undefined : loop(root, o.step, false);
-  let on = false;
-  const play = (v: boolean) => {
-    on = v;
+  let mode: "paused" | "auto" | "manual" = "paused";
+  const play = (v: boolean, byHand = false) => {
+    mode = v ? (byHand ? "manual" : "auto") : "paused";
     button.setAttribute("aria-pressed", String(!v));
     button.setAttribute("aria-label", `${v ? "Pause" : "Play"} ${what}`);
     if (clock) clock.running = v;
@@ -144,14 +144,18 @@ export function player(root: HTMLElement, what: string, o: { step: (dt: number) 
     if (!v) o.halt?.();
   };
   button.addEventListener("click", () => {
-    if (!on) o.rewind?.();
-    play(!on);
+    if (mode === "paused") o.rewind?.();
+    play(mode === "paused", true);
   });
   return {
     get on() {
-      return on;
+      return mode !== "paused";
     },
     play,
+    /** A slow scene can rest until someone presses Play. */
+    pauseAutoplay() {
+      if (mode === "auto") play(false);
+    },
     step: o.step,
   };
 }

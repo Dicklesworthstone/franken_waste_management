@@ -2,11 +2,11 @@
  * Builds the whole site into out/: `bun run build`. Needs engine/, which `bun run wasm` and `bun run physics` fill.
  * `--without-machine` leaves out the compactor's chapter and its engine, to work on the rest without FrankenSim.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { blurbs } from "./blurbs";
 import { chapterAlt, sectionAlt } from "./cards";
-import { aerial, atlas, fleet, flown, place } from "./data";
+import { aerial, aerialFiles, atlas, fleet, flown, place } from "./data";
 import { Engine } from "./engine";
 import { problems } from "./engines";
 import { areas, counts, EXITS, refusals } from "./facts";
@@ -14,12 +14,23 @@ import { CHAPTERS, home, homeNav, skyline } from "./home";
 import { keep } from "./html";
 import { origin, shell, type Shell } from "./layout";
 import { bytes, definitions, entries, ref, render, version, words as planWords } from "./plan";
-import { answer as lane, files as machine } from "./physics-node";
+import { answer as lane, built as machineBuilt, files as machine } from "./physics-node";
 import { quotePage } from "./quotepage";
 import { library, missing, reader, readerDock, search } from "./reader";
 
 const root = resolve(import.meta.dir, "..");
 const out = join(root, "out");
+// Check both engines before instantiating Wasm or replacing any previous output.
+const partial = Bun.argv.includes("--without-machine");
+const release = process.env.FWASTE_RELEASE === "1";
+const unmatched = problems(resolve(root, ".."), join(root, "engine"), { release, machine: !partial });
+for (const p of unmatched) console.warn(`Engine: ${p.what}. Next: ${p.next}.`);
+if (unmatched.length && release) throw Error("A release build needs engines that match their records (src/engines.ts).");
+const wasmFile = join(root, "engine/engine.wasm");
+if (!existsSync(wasmFile)) throw Error("The engine is not built: run `bun run wasm` first.");
+if (!partial && !machineBuilt()) throw Error("The machine's engine is not built: run `bun run physics` first.");
+const views = aerialFiles();
+
 // Pagefind needs a clean directory. out/ holds nothing but this script's output.
 if (existsSync(out)) rmSync(out, { recursive: true, force: true });
 
@@ -37,8 +48,6 @@ function asset(file: string) {
 }
 
 /* ---------- The engine ---------- */
-const wasmFile = join(root, "engine/engine.wasm");
-if (!existsSync(wasmFile)) throw Error("The engine is not built: run `bun run wasm` first.");
 const wasm = readFileSync(wasmFile);
 const engineUrl = `/assets/engine-${hash(wasm)}.wasm`;
 // Every number the pages start with comes from the same Rust the visitor will run.
@@ -62,12 +71,6 @@ for (const file of bundle.outputs) {
 }
 
 /* ---------- The machines' engine, from FrankenSim ---------- */
-const partial = Bun.argv.includes("--without-machine");
-// Engines that don't match what they were built from are named here, and stop a release build (src/engines.ts).
-const release = process.env.FWASTE_RELEASE === "1";
-const unmatched = problems(resolve(root, ".."), join(root, "engine"), { release, machine: !partial });
-for (const p of unmatched) console.warn(`Engine: ${p.what}. Next: ${p.next}.`);
-if (unmatched.length && release) throw Error("A release build needs engines that match their records (src/engines.ts).");
 function publishMachine() {
   const [door, solver] = [readFileSync(machine.script), readFileSync(machine.wasm)];
   const [doorUrl, solverUrl] = [`/assets/landfill-${hash(door)}.js`, `/assets/landfill-${hash(solver)}.wasm`];
@@ -95,7 +98,6 @@ const placesUrl = `/assets/twin-${hash(each.map(([, s]) => s).join(""))}/`;
 for (const [id, data] of each) emit(`${placesUrl}${id}.json`, data);
 
 /* ---------- What the ground looks like from the air ---------- */
-const views = existsSync(aerial) ? readdirSync(aerial).filter((f) => /\.(webp|ground|trees|json)$/.test(f)) : [];
 const aerialUrl = `/assets/aerial-${hash(views.map((f) => f + hash(readFileSync(join(aerial, f)))).join())}/`;
 for (const f of views) emit(aerialUrl + f, readFileSync(join(aerial, f)));
 

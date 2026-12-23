@@ -12,7 +12,7 @@ import { closing, columns, LATEST, standing } from "./figures/atlas";
 import { months, OPENING, PLAN as FILL, verdict } from "./figures/fill";
 import { capture } from "./figures/gas";
 import { amount, fmt } from "./figures/lib";
-import { heightOf, layers, MIDDLE, type Fill } from "./figures/mound";
+import { flareFlow, heightOf, layers, MIDDLE, type Fill } from "./figures/mound";
 import { OPENING as WET, PLAN as STORM, type Storm } from "./figures/storm";
 import { mapped } from "./geo";
 import { counts, matched } from "./stages";
@@ -188,6 +188,33 @@ test("each way a landfill's closing date can go has its own words", () => {
   expect(verdict(run(null, null), { ...s, open: false }, FILL).word).toBe("Closed in 2001");
   expect(verdict(run(null, null), { ...s, open: false, tons: [1, 1, 0] }, FILL).word).toBe("Closed in 2001");
   expect(verdict(run(null, null), { ...s, tons: [1, 1, 0] }, FILL).word).toBe("Idle since 2001");
+});
+test("the flare reaches the collection setting even when rounded readings repeat on the way", () => {
+  const s = byId(START);
+  const f = engine.twin<Fill>("landfill", { site: site(s, true), plan: { ...FILL, ...capture(s.gas!) } });
+  if (!f.gas) throw Error("The opening site's run must supply its methane series");
+  const perSecond = (f.gas.made[25]! * 1000) / 0.678 / 0.5 / 31_557_600;
+  const low = perSecond * 0.3;
+  const high = perSecond * 0.6;
+  expect(high).toBeLessThan(1.18);
+  expect(low).toBeGreaterThan(0.01);
+  for (const dt of [0.05, 1 / 60]) {
+    let flow = high;
+    for (const target of [low, high, 0]) {
+      const start = flow;
+      let plateau = false;
+      for (let i = 0; i < 600 && flow !== target; i++) {
+        const next = flareFlow(flow, target, dt);
+        if (next !== flow && next.toFixed(2) === flow.toFixed(2)) plateau = true;
+        expect(Math.abs(next - target)).toBeLessThan(Math.abs(flow - target));
+        if (i === 0) expect(next).toBeCloseTo(target + (start - target) * Math.exp(-dt / 1.2), 12);
+        flow = next;
+      }
+      expect(plateau).toBe(true);
+      expect(flow).toBe(target);
+      expect(flareFlow(flow, target, dt)).toBe(target);
+    }
+  }
 });
 test("a filing that says nothing was recovered starts at nothing", () => {
   const g = byId(START).gas!;

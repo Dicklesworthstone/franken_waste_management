@@ -1,11 +1,19 @@
 /** Unpacks the federal extract that src/extract.ts cut, for the build, the tests and the picture scripts. */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { mapped } from "./geo";
 import { GRID, pack, restore, unpack, type Atlas, type Fleet, type Flown, type Place, type Site } from "./twin";
 
 const dir = resolve(import.meta.dir, "..", "data");
+/** Refuse an unexpected input before reading it. Its name may itself be private. */
+export function checkExtract(folder: string) {
+  const expected = new Set(["fleet.json.br", "flown.json.br", "terrain.bin.br", "rain.bin.br"]);
+  const entries = lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(folder, { withFileTypes: true }) : [];
+  if (entries.length !== expected.size || entries.some((e) => !e.isFile() || !expected.has(e.name)))
+    throw Error("Use only the four regular files from src/extract.ts in web/data. Check the directory locally.");
+}
+
 /** Photographs and finer ground, where src/aerial.ts has fetched them. The site builds without any. */
 export const aerial = resolve(import.meta.dir, "..", "aerial");
 export const photographed = (id: string) => ["webp", "ground"].every((kind) => existsSync(join(aerial, `${id}.${kind}`)));
@@ -13,8 +21,45 @@ export const lasered = (id: string) => photographed(id) && existsSync(join(aeria
 const open = (name: string) => brotliDecompressSync(readFileSync(join(dir, `${name}.br`)));
 const base64 = (raw: Uint8Array) => Buffer.from(raw).toString("base64");
 
-export const fleet: Fleet = JSON.parse(open("fleet.json").toString());
-export const flown: Flown = JSON.parse(open("flown.json").toString());
+/** Bun's JSON error may quote input. Only the fixed public filename belongs in the build log. */
+export function readExtractTables(folder: string): { fleet: Fleet; flown: Flown } {
+  checkExtract(folder);
+  const read = (file: "fleet.json.br" | "flown.json.br") => {
+    try {
+      return JSON.parse(brotliDecompressSync(readFileSync(join(folder, file))).toString());
+    } catch {
+      throw Error(`Cannot read web/data/${file}. Rebuild the federal extract with bun src/extract.ts <studies folder> <storm.json>.`);
+    }
+  };
+  return { fleet: read("fleet.json.br"), flown: read("flown.json.br") };
+}
+export const { fleet, flown } = readExtractTables(dir);
+const ids = new Set(fleet.sites.map((s) => s.id));
+if (ids.size !== fleet.sites.length || [...ids].some((id) => typeof id !== "string" || !/^\d+$/.test(id)))
+  throw Error("The federal extract needs a distinct numeric EPA identifier for each site. Check src/extract.ts.");
+
+/** Only files produced by nation.ts and aerial.ts. Neither their caches nor arbitrary JSON belong in out/. */
+export function aerialFiles(folder = aerial): string[] {
+  const info = lstatSync(folder, { throwIfNoEntry: false });
+  if (!info) return [];
+  const message = "Unexpected aerial input. Check web/aerial locally against src/nation.ts and src/aerial.ts.";
+  if (!info.isDirectory()) throw Error(message);
+  const allowed = new Set([
+    "nation.ground", "nation.webp", "nation-small.webp", "nation.json",
+    "flown-before.ground", "flown-after.ground", "flown.webp", "flown.trees",
+  ]);
+  for (const site of fleet.sites) {
+    if (site.grid === undefined) continue;
+    for (const ext of ["webp", "ground", "trees"]) allowed.add(`${site.id}.${ext}`);
+  }
+  const files: string[] = [];
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (entry.isDirectory()) continue;
+    if (!entry.isFile() || !allowed.has(entry.name)) throw Error(message);
+    files.push(entry.name);
+  }
+  return files.sort();
+}
 
 /** A file of byte strings, each behind its length. */
 function split(raw: Uint8Array) {

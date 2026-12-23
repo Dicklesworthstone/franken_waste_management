@@ -170,7 +170,7 @@ export default async function (root: HTMLElement) {
     machine,
     view: (aspect, width) => ({ ...whole(aspect, width), ...(down && m!.edge(true, width >= 1000, aspect)) }),
     tick: (dt) => tick(dt),
-    tired: () => years.play(false),
+    tired: () => years.pauseAutoplay(),
   });
   const now = m?.st.pin("offer", "<b></b><i></i>");
   const full = m?.st.pin("land", "<b></b><i>permitted height</i>");

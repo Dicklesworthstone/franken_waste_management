@@ -279,8 +279,16 @@ const JOBS: Record<string, () => Promise<void>> = {
     const heat = async () => Number(/([\d.]+) MW/.exec((await flame.textContent())!)![1]);
     /** The flare's heat once it has stopped changing. */
     const settled = async () => {
-      // Three readings alike: a busy machine can go a second or two between frames.
+      // Require the actual flow to settle as well as three identical readings.
+      // On a slow machine the rounded number can repeat while the flame is still changing.
+      const started = performance.now();
       for (let was = -1, alike = 0; ; await page.waitForTimeout(1500)) {
+        assert.ok(performance.now() - started < 180_000, "the gas flow did not settle");
+        if (!(await flame.evaluate((e) => e.parentElement?.getAttribute("aria-busy") === "false"))) {
+          was = -1;
+          alike = 0;
+          continue;
+        }
         const now = await heat();
         alike = now === was ? alike + 1 : 0;
         if (alike === 2) return now;
@@ -336,6 +344,37 @@ const JOBS: Record<string, () => Promise<void>> = {
     await lens.click();
     assert.equal(await lens.textContent(), "Closer: the working face");
     await page.locator("#fig-hero .pin > span", { hasText: "Permitted outline" }).waitFor({ state: "visible" });
+  },
+  async "a slow scene keeps playing when the reader presses Play"() {
+    const page = await open("/", { reducedMotion: "no-preference" });
+    await stage(page, "space");
+    const slow = await page.context().newCDPSession(page);
+    const button = page.locator("#space [data-play]");
+    const strip = "#space [data-strip] input";
+    await slow.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    try {
+      await slide(page, strip, 2);
+      assert.equal(await button.getAttribute("aria-label"), "Play the years");
+      await button.click();
+      // Give the scene both 40-frame speed checks. The timeline starts well short of its last year.
+      const result = await page.locator(strip).evaluate(async (el) => {
+        const slider = el as HTMLInputElement;
+        const from = performance.now();
+        let frames = 0;
+        while (frames < 100 && performance.now() - from < 45_000) {
+          await new Promise((go) => requestAnimationFrame(() => setTimeout(go, 0)));
+          frames++;
+        }
+        return { frames, at: slider.valueAsNumber, end: Number(slider.max) };
+      });
+      assert.equal(result.frames, 100);
+      assert.ok(result.at > 2 && result.at < result.end, JSON.stringify(result));
+      assert.equal(await button.getAttribute("aria-label"), "Pause the years");
+      await button.click();
+      assert.equal(await button.getAttribute("aria-label"), "Play the years");
+    } finally {
+      await slow.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    }
   },
   async "a scene that rests on a slow machine moves again up close"() {
     const page = await open("/");
@@ -439,10 +478,28 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "the calculator answers, refuses and names a bad field"() {
     const page = await open("/quote/");
     await page.locator("#fig-quote[data-ready]").waitFor();
+    const download = async (approved: boolean) => {
+      const answer = JSON.parse((await page.locator("#fig-quote [data-json]").textContent())!);
+      assert.equal(answer.exit, approved ? 0 : 3);
+      const stamp = answer.as_of;
+      assert.equal(await page.locator("#fig-quote [data-command]").textContent(), `fwaste quote special --profile my-offer.json --as-of ${stamp} --json`);
+      const [file] = await Promise.all([page.waitForEvent("download"), page.locator("#fig-quote [data-do=profile]").click()]);
+      assert.equal(file.suggestedFilename(), "my-offer.json");
+      let body = "";
+      for await (const bytes of await file.createReadStream()) body += bytes;
+      const offer = JSON.parse(body);
+      assert.equal(!!offer.determination, approved);
+      assert.equal(Number(offer.price_per_st), Number(await page.locator('#fig-quote input[name="price"]').inputValue()));
+      return stamp;
+    };
     await page.locator('#fig-quote [data-preset="3"]').click();
     await until(page, "#fig-quote [data-word]", /^Decline$/);
+    const first = await download(true);
+    // Cross a clock second so that a stale command cannot match the new answer.
+    await page.waitForFunction((cut) => Date.now() >= Date.parse(cut) + 1000, first);
     await page.locator("#fig-quote [data-approved]").click();
     await until(page, "#fig-quote [data-refused]", /FWASTE-REF-808/);
+    assert.notEqual(await download(false), first);
     await page.locator("#fig-quote [data-approved]").click();
     await page.locator('#fig-quote input[name="tons"]').fill("lots");
     await until(page, "#fig-quote #err-tons", /plain number/);
@@ -465,6 +522,11 @@ const JOBS: Record<string, () => Promise<void>> = {
     assert.equal(await text(page, dial + " .no i"), "to $84.99");
     assert.equal(await text(page, dial + " .yes i"), "from $85.01");
     assert.match(await text(page, "#fig-quote [data-advice]"), /\$85\.01/);
+    assert.equal(await text(page, "#fig-quote [data-advice] strong"), "$85.01 a ton");
+    const facts = page.locator("#fig-quote [data-facts]");
+    assert.deepEqual(await facts.locator("dt").allTextContents(), ["Space it takes", "What the job earns", "What the space earns"]);
+    assert.equal(await facts.locator("dd").first().textContent(), "1,250,000 yd³");
+    assert.equal(await facts.locator(".note").first().textContent(), "for 500,000 short tons");
     for (const [price, verdict] of [[84.99, /^Decline$/], [85.01, /^Accept$/], [85, /^Break-even$/]] as const) {
       await slide(page, dial + " input", price);
       await until(page, "#fig-quote [data-word]", verdict);
@@ -473,6 +535,7 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.locator('#fig-quote input[name="aufHi"]').fill("0.80");
     await slide(page, dial + " input", 70);
     await until(page, "#fig-quote [data-advice]", /placed density/);
+    assert.equal(await facts.locator("dd").first().textContent(), "625,000–1,250,000 yd³");
     assert.equal(await text(page, dial + " .no i"), "to $44.99");
     assert.equal(await text(page, dial + " .yes i"), "from $85.01");
     const plot = page.locator("#fig-quote .plot svg.curve");

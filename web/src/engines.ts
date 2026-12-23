@@ -13,10 +13,18 @@
  *   bun src/engines.ts                       check, as the build does
  *   bun src/engines.ts admit-landfill NOTE   record the machine's engine as it stands, with a note of where it came from
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve } from "node:path";
 
 export const sha256 = (bytes: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+
+/** The build and the model comparison must consult the same checkout. */
+export const frankensim = resolve(process.env.FRANKENSIM ?? resolve(import.meta.dir, "../../../frankensim"));
+export const machineManifest = "apps/landfill/engine-landfill/Cargo.toml";
+export function checkMachineSource() {
+  if (!statSync(join(frankensim, machineManifest), { throwIfNoEntry: false })?.isFile())
+    throw Error(`The machine source is missing. Set FRANKENSIM to a checkout containing ${machineManifest}.`);
+}
 
 /** The decision engine's record. */
 export interface EngineRecord {
@@ -99,29 +107,67 @@ export function engineSources(repo: string): string[] {
   return [...files].sort();
 }
 
-/** The commit checked out, and which of `files` differ from it, or nulls where there is no git checkout. */
-function gitState(repo: string, files: string[]): { revision: string | null; uncommitted: string[] | null } {
-  const head = Bun.spawnSync(["git", "-C", repo, "rev-parse", "HEAD"], { stderr: "ignore" });
-  if (head.exitCode !== 0) return { revision: null, uncommitted: null };
-  const status = Bun.spawnSync(["git", "-C", repo, "status", "--porcelain", "--untracked-files=all", "--", ...files], { stderr: "ignore" });
-  const uncommitted = status.stdout
-    .toString()
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => l.slice(3));
-  return { revision: head.stdout.toString().trim(), uncommitted };
+function git(repo: string, ...args: string[]): string | null {
+  if (!Bun.which("git")) return null;
+  const p = Bun.spawnSync(["git", "--no-optional-locks", "--literal-pathspecs", "-C", repo, ...args], {
+    stderr: "ignore",
+    env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
+  });
+  return p.exitCode === 0 ? p.stdout.toString() : null;
 }
 
-/** Writes engine.json for an engine.wasm just built from the sources in `repo`. */
-export function recordEngine(repo: string, engineDir: string, toolchain: string): EngineRecord {
+/** An export inside a parent checkout must never inherit that parent's revision. */
+function gitState(repo: string, files: string[]): { revision: string | null; uncommitted: string[] | null } {
+  const head = git(repo, "rev-parse", "--show-prefix", "--verify", "HEAD^{commit}");
+  if (!head?.startsWith("\n")) return { revision: null, uncommitted: null };
+  const status = git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored", "--", ...files);
+  if (status === null) return { revision: null, uncommitted: null };
+  const uncommitted = status
+    .split("\0")
+    .filter(Boolean)
+    .map((l) => l.slice(3));
+  return { revision: head.trim(), uncommitted };
+}
+
+/** Compare the raw bytes with the blobs at the build commit. A later unrelated commit is fine. */
+function matchesRevision(repo: string, files: string[], revision: string | null): boolean {
+  if (typeof revision !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision)) return false;
+  const tree = git(repo, "ls-tree", "-z", revision + "^{commit}", "--", ...files);
+  if (!tree) return false;
+  const blobs = new Map<string, string>();
+  for (const entry of tree.split("\0")) {
+    const match = /^100[0-7]{3} blob ([a-f0-9]+)\t(.+)$/s.exec(entry);
+    if (match) blobs.set(match[2]!, match[1]!);
+  }
+  // Without -w, hash-object reads each file and prints its id without writing to the repository.
+  const ids = git(repo, "hash-object", "--no-filters", "--", ...files)?.trim().split("\n");
+  return ids?.length === files.length && files.every((file, i) => blobs.get(file) === ids[i]);
+}
+
+type EngineInputs = Pick<EngineRecord, "sources" | "revision" | "uncommitted">;
+
+/** Capture these before submitting the build. An unrelated commit can land while it is queued. */
+export function engineInputs(repo: string): EngineInputs {
   const files = engineSources(repo);
-  const git = gitState(repo, files);
+  const state = gitState(repo, files);
+  return {
+    sources: Object.fromEntries(files.map((f) => [f, sha256(readFileSync(join(repo, f)))])),
+    revision: state.revision,
+    uncommitted: state.uncommitted ?? [],
+  };
+}
+
+/** Never stamp the output with a different checkout's inputs when the compiler returns. */
+export function recordEngine(repo: string, engineDir: string, toolchain: string, inputs: EngineInputs): EngineRecord {
+  const now = engineSources(repo);
+  if (now.length !== Object.keys(inputs.sources).length || now.some((f) => inputs.sources[f] !== sha256(readFileSync(join(repo, f)))))
+    throw Error("The decision engine's sources changed during the build. Wait for a stable checkout and retry `bun run wasm`.");
   const record: EngineRecord = {
     engine: { file: "engine.wasm", sha256: sha256(readFileSync(join(engineDir, "engine.wasm"))) },
-    sources: Object.fromEntries(files.map((f) => [f, sha256(readFileSync(join(repo, f)))])),
+    sources: inputs.sources,
     toolchain,
-    revision: git.revision,
-    uncommitted: git.uncommitted ?? [],
+    revision: inputs.revision,
+    uncommitted: inputs.uncommitted,
     built: new Date().toISOString(),
   };
   writeFileSync(join(engineDir, "engine.json"), JSON.stringify(record, null, 1) + "\n");
@@ -157,12 +203,16 @@ export interface Problem {
   next: string;
 }
 
-/**
- * Compares the engines in `engineDir` with their records, and the decision engine's record with the sources in `repo`.
- * With `release`, sources that git says differ from the commit checked out are a problem too. `machine: false` leaves the
- * machine's engine out, as `bun run build --without-machine` does.
- */
-export function problems(repo: string, engineDir: string, o: { release?: boolean; machine?: boolean } = {}): Problem[] {
+function readRecord<T>(file: string): T | null {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as T;
+  } catch {
+    // The caller names the fixed record path and the command to rebuild it.
+    return null;
+  }
+}
+
+function decisionProblems(repo: string, engineDir: string, release: boolean): Problem[] {
   const found: Problem[] = [];
   const rebuild = "rebuild it with `bun run wasm`, which also writes engine/engine.json";
   const wasm = join(engineDir, "engine.wasm");
@@ -170,7 +220,9 @@ export function problems(repo: string, engineDir: string, o: { release?: boolean
   else if (!existsSync(join(engineDir, "engine.json")))
     found.push({ what: "engine/engine.wasm has no record of what it was built from (engine/engine.json)", next: rebuild });
   else {
-    const record = JSON.parse(readFileSync(join(engineDir, "engine.json"), "utf8")) as EngineRecord;
+    const record = readRecord<EngineRecord>(join(engineDir, "engine.json"));
+    if (record?.engine?.file !== "engine.wasm" || !record.sources || typeof record.sources !== "object" || Array.isArray(record.sources))
+      return [{ what: "missing fields or unreadable engine/engine.json", next: rebuild }];
     if (sha256(readFileSync(wasm)) !== record.engine.sha256)
       found.push({ what: "engine/engine.wasm is not the file its record describes: it was replaced after it was built", next: rebuild });
     let now: string[];
@@ -189,15 +241,38 @@ export function problems(repo: string, engineDir: string, o: { release?: boolean
         next: rebuild,
       });
     }
-    if (o.release) {
+    if (release) {
       const { uncommitted } = gitState(repo, now);
-      if (uncommitted?.length)
+      if (uncommitted === null)
+        found.push({
+          what: "cannot verify the decision engine's checkout",
+          next: "check the release from the root of a Git checkout with the build commit available",
+        });
+      else if (uncommitted.length)
         found.push({
           what: `the decision engine's sources have uncommitted changes: ${uncommitted.slice(0, 6).join(", ")}`,
           next: "commit them, or publish from a clean checkout of the commit wanted",
         });
+      if (!Array.isArray(record.uncommitted) || record.uncommitted.length)
+        found.push({ what: "the build record cannot rule out uncommitted source changes at build time", next: rebuild });
+      if (typeof record.toolchain !== "string" || !record.toolchain.trim())
+        found.push({ what: "the decision engine's toolchain is missing", next: rebuild });
+      if (!matchesRevision(repo, now, record.revision))
+        found.push({
+          what: "the recorded build revision is missing or cannot supply the decision engine's source bytes",
+          next: "make the recorded commit available locally or " + rebuild,
+        });
     }
   }
+  return found;
+}
+
+/**
+ * Check both engines even if one record is broken. A release also checks the decision sources against the
+ * build commit and requires a clean checkout. An explicit partial preview can omit the machine.
+ */
+export function problems(repo: string, engineDir: string, o: { release?: boolean; machine?: boolean } = {}): Problem[] {
+  const found = decisionProblems(repo, engineDir, o.release === true);
   if (o.machine !== false) {
     const physics = "run `bun run physics` with FrankenSim beside this repository (or FRANKENSIM=<path>), which writes engine/landfill.json";
     const [js, solver] = [join(engineDir, "landfill.js"), join(engineDir, "landfill.wasm")];
@@ -205,7 +280,11 @@ export function problems(repo: string, engineDir: string, o: { release?: boolean
     else if (!existsSync(join(engineDir, "landfill.json")))
       found.push({ what: "the machine's engine has no record of what it was built from (engine/landfill.json)", next: physics });
     else {
-      const record = JSON.parse(readFileSync(join(engineDir, "landfill.json"), "utf8")) as LandfillRecord;
+      const record = readRecord<LandfillRecord>(join(engineDir, "landfill.json"));
+      if (!record?.files || typeof record.files !== "object" || Array.isArray(record.files)) {
+        found.push({ what: "missing fields or unreadable engine/landfill.json", next: physics });
+        return found;
+      }
       const off = (["landfill.js", "landfill.wasm"] as const).filter((f) => sha256(readFileSync(join(engineDir, f))) !== record.files[f]);
       if (off.length)
         found.push({
@@ -229,7 +308,10 @@ if (import.meta.main) {
     const release = process.env.FWASTE_RELEASE === "1";
     const found = problems(repo, engineDir, { release });
     for (const p of found) console.log(`${p.what}. Next: ${p.next}.`);
-    if (!found.length) console.log(`Both engines match their records${release ? ", and their sources are committed" : ""}.`);
+    if (!found.length) {
+      console.log("Both engines match their file digests.");
+      if (release) console.log("Decision sources match the build commit. The machine check covers the recorded script and module pair.");
+    }
     if (found.length && release) process.exit(1);
   }
 }

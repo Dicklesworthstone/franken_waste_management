@@ -148,7 +148,7 @@ export default async function (root: HTMLElement) {
       if (change.on) change.step(dt);
     },
     tired: () => {
-      change.play(false);
+      change.pauseAutoplay();
       rest();
     },
   });

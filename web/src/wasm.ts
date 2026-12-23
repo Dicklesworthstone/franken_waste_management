@@ -11,13 +11,14 @@
  */
 import { mkdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { recordEngine } from "./engines";
+import { engineInputs, recordEngine } from "./engines";
 
 const root = resolve(import.meta.dir, "..");
 const repo = resolve(root, "..");
 const toolchain = process.env.FWASTE_WASM_TOOLCHAIN ?? "nightly-2026-08-31";
 const smaller = ["lto=true", "codegen-units=1", 'panic="abort"', "strip=true"].flatMap((o) => ["--config", `profile.release.${o}`]);
 
+const inputs = engineInputs(repo);
 const build = Bun.spawnSync(
   ["cargo", `+${toolchain}`, "build", "-j", "1", "--release", "--locked", "--target", "wasm32-wasip1", "-p", "fwaste-verify", "--example", "site_engine", ...smaller],
   { cwd: repo, env: { ...process.env, RCH_REQUIRE_REMOTE: "1" }, stdout: "inherit", stderr: "inherit", timeout: 600_000 },
@@ -35,5 +36,5 @@ const shrink = Bun.spawnSync(["wasm-opt", "-Oz", ...features.map((f) => `--enabl
 if (shrink.exitCode !== 0) throw Error(`wasm-opt exited ${shrink.exitCode}`);
 console.log(`engine.wasm: ${(statSync(to).size / 1024).toFixed(0)} KB, ${(Bun.gzipSync(await Bun.file(to).bytes()).length / 1024).toFixed(0)} KB gzipped`);
 // What it was built from, for the build to check it against (src/engines.ts).
-const record = recordEngine(repo, join(root, "engine"), toolchain);
+const record = recordEngine(repo, join(root, "engine"), toolchain, inputs);
 console.log(`engine.json: ${Object.keys(record.sources).length} source files at ${record.revision?.slice(0, 10) ?? "no commit"}${record.uncommitted.length ? `, ${record.uncommitted.length} of them uncommitted` : ""}`);

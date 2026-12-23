@@ -20,27 +20,41 @@ export function dial(o: Offer, c: Card) {
   return `<div class="dial" style="--a:${pc(no)};--b:${pc(yes)}"><input type="range" min="0.01" max="${top}" step="0.01" value="${Math.min(price, top)}" aria-label="Gate price" aria-valuetext="${escape(offerPrice(price))} a ton"><div class="zones" aria-hidden="true"><span class="no"${no > 0 ? "" : " hidden"}><b>Decline</b> <i>${no > 0 ? `to ${usd(no)}` : ""}</i></span><span class="yes"><b>Accept</b> <i>from ${usd(yes)}</i></span></div></div>`;
 }
 
-const row = (label: string, value: string, note: string) => `<div><dt>${label}</dt><dd>${value}</dd><dd class="note">${note}</dd></div>`;
+const row = (label: string, value: string, note: string) => `<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd><dd class="note">${escape(note)}</dd></div>`;
 function facts(o: Offer, c: Card) {
   const lo = Number(c.airspace_cy.lo);
   const hi = Number(c.airspace_cy.hi);
   const same = Math.round(lo) === Math.round(hi);
   const displaced = [Number(c.displaced_value.lo), Number(c.displaced_value.hi)] as const;
-  return (
-    row("Space it takes", `${same ? count(lo) : `${count(lo)}–${count(hi)}`} yd³`, `for ${count(Number(o.tons.replace(/,/g, "")) * Number(o.years))} short tons`) +
-    row("What the job earns", big(mid(c.offer_pv)), "in today’s money, after handling") +
-    row("What the space earns", same ? big(displaced[0]) : `${big(displaced[0])}–${big(displaced[1]).slice(1)}`, "by the time it’s full, before discounting")
-  );
+  return [
+    ["Space it takes", `${same ? count(lo) : `${count(lo)}–${count(hi)}`} yd³`, `for ${count(Number(o.tons.replace(/,/g, "")) * Number(o.years))} short tons`],
+    ["What the job earns", big(mid(c.offer_pv)), "in today’s money, after handling"],
+    ["What the space earns", same ? big(displaced[0]) : `${big(displaced[0])}–${big(displaced[1]).slice(1)}`, "by the time it’s full, before discounting"],
+  ] as const;
 }
 
 /** Everything in the answer that changes when the offer does. */
 export function answer(o: Offer, e: Envelope<Card>) {
   const c = e.result!;
   const t = tone(c);
-  return { tone: t, word: breaksEven(c) ? "Break-even" : WORD[t], sentence: sentence(o, c), advice: advice(o, c).map((s) => `<li>${copy(s)}</li>`).join(""), facts: facts(o, c) };
+  const lines = advice(o, c);
+  return {
+    tone: t,
+    word: breaksEven(c) ? "Break-even" : WORD[t],
+    sentence: sentence(o, c),
+    lines,
+    facts: facts(o, c),
+    get advice() {
+      return lines.map((s) => `<li>${copy(s)}</li>`).join("");
+    },
+  };
 }
 
-export const COMMAND = "fwaste quote special --profile my-offer.json";
+/** The quote is computed again on every edit. Carry that call's cut into the CLI. */
+export function quoteCommand(cut: string) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(cut)) throw Error("The quote has no valid UTC cut.");
+  return `fwaste quote special --profile my-offer.json --as-of ${cut} --json`;
+}
 
 export function workbench(engine: Engine, full: boolean) {
   const o = E124;
@@ -63,10 +77,10 @@ ${group("What the space earns otherwise", field(o, "margin", "Your usual margin"
 <div class="priced"><p class="price"><span>At</span> <b data-price>${offerPrice(Number(profile(o).price_per_st))}</b> <span>a ton</span></p><div data-dial>${dial(o, c)}</div></div>
 <ul class="advice" data-advice>${a.advice}</ul>
 <div class="chartbox" data-chart><p class="chart-title">What the job nets, by when the site fills up</p><div class="plot">${chart.svg}</div><div class="tipbox" hidden></div></div>
-<dl class="facts3" data-facts>${a.facts}</dl>
+<dl class="facts3" data-facts>${a.facts.map(([label, value, note]) => row(label, value, note)).join("")}</dl>
 </div>
 <div class="refused" data-refused hidden></div>
 <div class="bench-tools"><button type="button" class="btn sm" data-do="link">${icon("link")}<span>Copy link</span></button><button type="button" class="btn sm" data-do="profile">${icon("down")}<span>Save as a profile</span></button>${full ? "" : `<a class="btn sm" href="/quote/" data-open>Open full page${icon("right")}</a>`}</div>
-${full ? `<details class="raw"><summary>Read the chart as a table</summary><table class="numbers"><thead><tr><th scope="col">Years until full</th><th scope="col">Worst case</th><th scope="col">Best case</th></tr></thead><tbody data-table></tbody></table></details>` : ""}<details class="raw"><summary>See the engine’s full answer</summary><p>Save the profile and the command line prints this same envelope: <code>${COMMAND}</code></p><div class="code"><button type="button" class="copy">Copy</button><pre tabindex="0"><code data-json>${escape(JSON.stringify(e, null, 2))}</code></pre></div></details>
+${full ? `<details class="raw"><summary>Read the chart as a table</summary><table class="numbers"><thead><tr><th scope="col">Years until full</th><th scope="col">Worst case</th><th scope="col">Best case</th></tr></thead><tbody data-table></tbody></table></details>` : ""}<details class="raw"><summary>See the engine’s full answer</summary><p>Save the profile and use the matching CLI build to check the price or refusal at the same time. The CLI can add recovery advice.</p><p><code data-command>${escape(quoteCommand(e.as_of))}</code></p><div class="code"><button type="button" class="copy">Copy</button><pre tabindex="0"><code data-json>${escape(JSON.stringify(e, null, 2))}</code></pre></div></details>
 </div><p class="sr" role="status" data-live></p></div>`;
 }

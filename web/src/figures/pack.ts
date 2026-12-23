@@ -111,7 +111,7 @@ export default async function (root: HTMLElement) {
         return framing(aspect);
       },
       tick: (dt) => tick(dt),
-      tired: () => rolling.play(false),
+      tired: () => rolling.pauseAutoplay(),
     });
   if (st && compactor) {
     st.scene.add(compactor.group);

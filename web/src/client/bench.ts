@@ -1,7 +1,7 @@
 /** Makes the offer workbench live. The build has already drawn it complete for the starting offer. */
 import { $, $$, onWidth } from "../figures/lib";
 import { big, count, curve, E124, FIELDS, offerPrice, pack, points, PRESETS, problems, profile, sweep, unpack, usd, type Frame, type Key, type Offer, type Point } from "../model";
-import { answer } from "../workbench";
+import { answer, quoteCommand } from "../workbench";
 import type { Card, Envelope } from "../engine";
 import { dial } from "./dial";
 import { load } from "./engine";
@@ -81,6 +81,7 @@ export default async function bench(host: HTMLElement) {
     const e = engine.quote(profile(offer));
     last = e;
     $(root, "[data-json]").textContent = JSON.stringify(e, null, 2);
+    $(root, "[data-command]").textContent = quoteCommand(e.as_of);
     const c = e.result;
     answers.hidden = !c;
     refused.hidden = !!c;
@@ -112,8 +113,8 @@ export default async function bench(host: HTMLElement) {
     root.dataset.tone = a.tone;
     $(root, "[data-word]").textContent = a.word;
     $(root, "[data-why]").textContent = a.sentence;
-    $(root, "[data-advice]").innerHTML = a.advice;
-    $(root, "[data-facts]").innerHTML = a.facts;
+    $(root, "[data-advice]").replaceChildren(...a.lines.map(adviceLine));
+    $(root, "[data-facts]").replaceChildren(...a.facts.map(([label, value, note]) => fact(label, value, note)));
     $(root, "[data-price]").textContent = offerPrice(Number(profile(offer).price_per_st));
     price.show(c, Number(profile(offer).price_per_st));
     list = points(engine.quotes(sweep(offer)), offer);
@@ -241,6 +242,33 @@ export default async function bench(host: HTMLElement) {
   live.textContent = "";
   clearTimeout(spoken);
   soon();
+}
+
+/** The only formatting in a line of advice is the emphasis around a price. */
+function adviceLine(line: string) {
+  const li = document.createElement("li");
+  for (const [i, part] of line.split("**").entries()) {
+    if (i % 2 === 0) li.append(part);
+    else {
+      const price = document.createElement("strong");
+      price.textContent = part;
+      li.append(price);
+    }
+  }
+  return li;
+}
+
+function fact(label: string, value: string, note: string) {
+  const entry = document.createElement("div");
+  const title = document.createElement("dt");
+  const amount = document.createElement("dd");
+  const detail = document.createElement("dd");
+  title.textContent = label;
+  amount.textContent = value;
+  detail.className = "note";
+  detail.textContent = note;
+  entry.append(title, amount, detail);
+  return entry;
 }
 
 /** The chart's numbers, for anyone who would rather read them. */

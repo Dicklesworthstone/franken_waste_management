@@ -8,23 +8,24 @@
  * FrankenWaste's own crates never link FrankenSim. The site loads this one compiled module, and nothing else of it.
  */
 import { mkdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { recordLandfill, version } from "./engines";
+import { dirname, join, resolve } from "node:path";
+import { checkMachineSource, frankensim, machineManifest, recordLandfill, version } from "./engines";
 
 const root = resolve(import.meta.dir, "..");
-const frankensim = process.env.FRANKENSIM ?? resolve(root, "../../frankensim");
-const crate = join(frankensim, "apps/landfill/engine-landfill");
+const crate = join(frankensim, dirname(machineManifest));
 const run = (cmd: string[], o: { cwd?: string; env?: Record<string, string | undefined> } = {}) => {
   const p = Bun.spawnSync(cmd, { stdout: "inherit", stderr: "inherit", timeout: 3_600_000, ...o });
   if (p.exitCode !== 0) throw Error(`${cmd[0]} exited ${p.exitCode}`);
 };
 
 const given = process.argv[2];
-if (!given)
-  run(["cargo", "build", "-j", "2", "--release", "--locked", "--target", "wasm32-unknown-unknown", "--manifest-path", "apps/landfill/engine-landfill/Cargo.toml"], {
+if (!given) {
+  checkMachineSource();
+  run(["cargo", "build", "-j", "1", "--release", "--locked", "--target", "wasm32-unknown-unknown", "--manifest-path", machineManifest], {
     cwd: frankensim,
     env: { ...process.env, RCH_REQUIRE_REMOTE: "1" },
   });
+}
 const module = given ?? join(crate, "target/wasm32-unknown-unknown/release/fs_landfill.wasm");
 const out = join(root, "engine");
 mkdirSync(out, { recursive: true });

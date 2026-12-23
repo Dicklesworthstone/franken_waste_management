@@ -1,6 +1,9 @@
 /** The compactor's moving parts: what touches must touch, and what passes must clear. */
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import * as THREE from "three";
+import { checkMachineSource, frankensim } from "../engines";
 import { COMPACTOR, CROWN, FINAL } from "./compactor";
 import { PRESSURE_20, outline, planetPhase, radii, ringPhase, type GearSpec } from "./gears";
 import { BEVEL, COUNTER, CRANK_Y, GEARBOX, IDLER, INPUT, OUTPUT, jointsAlone, makePowertrain } from "./powertrain";
@@ -170,11 +173,14 @@ test("the wheels turn the shafts and the converter as the ratios say", () => {
   expect(input() - turned).toBeCloseTo((0.3 * ratio * (52 / 22)) / (57 / 23), 6);
 });
 
-test("the model stands where FrankenSim's machine puts it", async () => {
-  if (!(await Bun.file("/dp/frankensim/Cargo.toml").exists())) return console.log("skipped: FrankenSim is not on this machine");
+test.skipIf(process.env.FRANKENSIM === undefined && !existsSync(frankensim))("the model stands where FrankenSim's machine puts it", async () => {
+  checkMachineSource();
   // The machine began in the landfill app and moved into FrankenSim's own crates. Wherever it is, it must be found.
   const places = ["crates/fs-system/src/landfill/compactor.rs", "apps/landfill/engine-landfill/src/compactor.rs"];
-  const texts = await Promise.all(places.map(async (p) => ((await Bun.file(`/dp/frankensim/${p}`).exists()) ? Bun.file(`/dp/frankensim/${p}`).text() : "")));
+  const texts = await Promise.all(places.map(async (p) => {
+    const file = Bun.file(join(frankensim, p));
+    return (await file.exists()) ? file.text() : "";
+  }));
   const code = texts.find((t) => t.includes("const LIFT_TOWER:"));
   if (code === undefined) throw Error(`FrankenSim's compactor constants are in none of ${places.join(", ")}`);
   console.log(`compared with ${places[texts.indexOf(code)]}`);

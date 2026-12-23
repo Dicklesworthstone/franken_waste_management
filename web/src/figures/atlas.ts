@@ -186,7 +186,7 @@ export default async function (root: HTMLElement) {
         ? { az: -7, el: 39, back: 172 / clamp(aspect / 1.6, 0.86, 1.15), target: [0, 0, 1], shift: [-0.1, -0.135] }
         : { az: -4, el: 44, back: 258 / clamp(aspect, 0.6, 1.5), target: [-1, 0, 4] },
     tick: (dt) => tick(dt),
-    tired: () => years.play(false),
+    tired: () => years.pauseAutoplay(),
   });
 
   let shown = at;

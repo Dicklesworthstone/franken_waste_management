@@ -137,13 +137,14 @@ export default async function (root: HTMLElement) {
     gas: true,
     view: (aspect, width) => ({ ...whole(aspect, width), ...(stop && m!.plant(stop, width >= 1000, aspect)) }),
     tick: (dt) => tick(dt),
-    tired: () => decades.play(false),
+    tired: () => decades.pauseAutoplay(),
   });
   const now = m?.st.pin("offer", "<b></b><i>tonnes of methane a year</i>");
   const catches = m?.st.pin("tank", "<b></b><i>captured by the wells</i>");
   const flame = m?.st.pin("offer", "<b></b><i></i>");
   const blower = m?.st.pin("offer", `<b>${fmt(RPM)} rpm</b><i>shown ${SLOWED} times slower</i>`);
   let stale = true;
+  let queued = 0;
   let built = "";
   const moment = () => {
     const y = Math.min(years() - 1, Math.floor(at));
@@ -174,6 +175,7 @@ export default async function (root: HTMLElement) {
     flame!.show = stop === "flare" && !!b;
     blower!.show = stop === "blower";
     if (!b || stop !== "flare") return;
+    flame!.el.setAttribute("aria-busy", String(queued !== 0 || !m!.flareSettled));
     $(flame!.el, "b").textContent = `${fmt(Math.round((b.kelvin * 1.8 - 459.67) / 10) * 10)} °F`;
     $(flame!.el, "i").textContent = `${fmt(b.megawatts, 1)} MW, dampers ${fmt(b.opening * 100)}% open`;
   };
@@ -257,12 +259,13 @@ export default async function (root: HTMLElement) {
     if (!m || !m.st.running) moment();
     m?.st.poke();
   };
-  let queued = 0;
-  const soon = () =>
-    (queued ||= requestAnimationFrame(() => {
+  const soon = () => {
+    flame?.el.setAttribute("aria-busy", "true");
+    queued ||= requestAnimationFrame(() => {
       queued = 0;
       run();
-    }));
+    });
+  };
 
   /* ---------- Controls ---------- */
   scrub.addEventListener("input", () => {
