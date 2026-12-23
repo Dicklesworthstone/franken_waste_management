@@ -601,7 +601,8 @@ grass = mix(grass, vec3(0.225, 0.220, 0.118), smoothstep(0.45, 1.1, dry));
 grass = mix(grass, vec3(0.31, 0.262, 0.160), smoothstep(0.50, 0.74, gSoft(at * 0.055 + 11.0)) * 0.36 * smoothstep(0.1, 0.6, dry));
 // It grows in tussocks, each lit on one side.
 float sward = gSward(at);
-grass *= max(0.35, 0.04 + sward + 0.60 * fine_);
+float blades = max(0.35, 0.04 + sward + 0.60 * fine_) * (1.0 + 0.55 * gSpeck(at, 4.3) + 0.65 * gSpeck(at, 9.7) + 0.75 * gSpeck(at, 23.0));
+grass *= blades;
 float wayRuts = 0.0, wayOn = 0.0;
 vec3 wayStone = stone;
 if (!outside && !lined && (!finished || (uRest < 1.0 && vRun > ${f1(shape.run - 3)}))) {
@@ -625,7 +626,7 @@ if (outside) {
   float e = -vIn;
   colour = grass;
   // The drainage ditch: longer, wetter grass, and rock along its bottom.
-  colour = mix(colour, vec3(0.055, 0.088, 0.03) * (0.7 + 0.6 * small), gBand(e, 6.5, 3.4) * 0.8);
+  colour = mix(colour, vec3(0.058, 0.090, 0.036) * (0.7 + 0.6 * small) * blades, gBand(e, 6.5, 3.4) * 0.8);
   check_ = gBand(e, 6.5, 0.9 + 0.5 * mid) * smoothstep(0.40, 0.55, small * 0.6 + mid * 0.5);
   crushed = gBand(e + (mid - 0.5) * 0.9 + 0.7 * (small - 0.5), 16.0, 4.2);
   colour = mix(colour, gWay(at, e - 16.0, 2.05, stone, soil, small, mid), crushed);
@@ -682,7 +683,10 @@ if (outside) {
   colour = mix(colour, grass * vec3(0.72, 0.78, 0.70), missed * 0.8 * (1.0 - shelf));
   float fresh = smoothstep(12.0, 1.0, lid - shown + 16.0 * (mid - 0.5) + 7.0 * (small - 0.5)) * (1.0 - uRest);
   vec3 straw = mix(soil, vec3(0.44, 0.36, 0.19), smoothstep(0.4, 0.7, small) * 0.5);
-  colour = mix(colour, mix(straw, colour, 0.22), fresh);
+  // New grass comes up in clumps, through straw blown on in tufts.
+  straw *= 1.0 + 0.5 * gSpeck(at, 3.7) + 0.7 * gSpeck(at, 8.3) + 0.8 * gSpeck(at, 19.0);
+  float sprout = smoothstep(0.50, 0.86, sward + 0.35 * (small - 0.5) + 0.9 * gSpeck(at, 6.1));
+  colour = mix(colour, mix(straw, colour, 0.03 + 0.46 * sprout), fresh);
   colour = mix(colour, wayStone, wayOn * 0.85 * (1.0 - uRest) * smoothstep(${f1(shape.run - 2)}, ${f1(shape.run + 3)}, vIn));
   // Rills: water that found a way down the slope before the grass closed over it, from partway down to the bench below.
   float foot = -onBench / ${f1(shape.benches.lip)};
@@ -745,15 +749,22 @@ float across_ = abs(mod(at.y + ${f1(CHUTE.every / 2 - CHUTE.at)}, ${f1(CHUTE.eve
 float down = finished ? side * smoothstep(${f1(shape.run - 3)}, ${f1(shape.run - 5)}, vRun + 2.0 * mid) : outside ? smoothstep(-6.8, -6.2, vIn + small - 0.5) * ${shape.benches.count ? "1.0" : "0.0"} : 0.0;
 float rock = max(smoothstep(${f1(CHUTE.edge + 0.35)}, ${f1(CHUTE.edge - 0.1)}, across_) * down, check_) * smoothstep(1.0, 1.15, outside ? 9.0 : vRoad);
 if (rock > 0.01) {
-  vec2 q = at * 2.7 + 0.5 * vec2(small, fine_);
+  vec2 q = at * 2.7 + 0.16 * vec2(small, fine_);
   vec3 s = gStones(q);
   float near_ = smoothstep(1.0, 0.4, max(length(dFdx(at)), length(dFdy(at))) * 2.7);
-  vec3 riprap = mix(vec3(0.155, 0.15, 0.142), vec3(0.36, 0.345, 0.32), s.y * s.y) * mix(vec3(0.94, 0.98, 1.04), vec3(1.10, 0.98, 0.82), s.z) * (0.75 + 0.5 * fine_);
+  vec2 broken = vec2(0.5);
+  if (near_ > 0.01) {
+    // Quarried rock comes in every size, and the small lies in the gaps of the large. Each stone is broken into flat faces.
+    vec3 chip = gStones(q * 2.6 + 7.0);
+    if (s.x < 0.13 + 0.10 * chip.y) s = vec3(min(chip.x * 0.8, 0.30), chip.yz);
+    broken = mix(broken, gStones(q * 1.7 + 23.0 * s.yz).yz, near_);
+  }
+  vec3 riprap = mix(vec3(0.155, 0.15, 0.142), vec3(0.36, 0.345, 0.32), s.y * s.y) * mix(vec3(0.94, 0.98, 1.04), vec3(1.10, 0.98, 0.82), s.z) * (0.75 + 0.5 * fine_) * (0.78 + 0.44 * broken.x);
   // Dark between the stones, with silt and weeds caught in the quieter places.
   riprap *= mix(0.80, 0.22 + 0.85 * smoothstep(0.0, 0.34, s.x), near_);
   riprap = mix(riprap, mix(soil * 0.7, grass, smoothstep(0.45, 0.6, small)), smoothstep(0.50, 0.70, mid + 0.4 * (small - 0.5)) * 0.65);
   colour = mix(colour, riprap, rock);
-  up = normalize(up + vec3(s.y - 0.5, 0.0, s.z - 0.5) * 1.3 * rock * near_);
+  up = normalize(up + (vec3(s.y - 0.5, 0.0, s.z - 0.5) * 0.9 + vec3(broken.x - 0.5, 0.0, broken.y - 0.5) * 1.1) * rock * near_);
 }
 // Crushed stone an inch or two across. Where the camera is too far to tell one from the next, what is left is the speckle
 // of handfuls of it.
@@ -936,6 +947,21 @@ vec3 gUp; float gRough;`,
 varying vec4 vLevel; varying float vIn;
 uniform sampler2D uStrata; uniform vec2 uSpan; uniform float uLevel; uniform float uWork; uniform float uLean; uniform float uTime; uniform float uFlow; uniform float uPull;
 uniform float uWells[${WELLS}]; uniform float uSpread; uniform float uFloor; uniform float uNear;
+/** Noise drawn out along beds, "often" steps a metre along them and across. It is sheared, or its grid shows as upright streaks. */
+float beds(vec2 p, vec2 often) { return wasteNoise(vec2(p.x * often.x + p.y * often.y * 0.73, p.y * often.y)); }
+/** Lumps pressed together: how far a point is from the nearest join, and which lump it is in. */
+vec2 clods(vec2 p) {
+  vec2 i = floor(p), f = p - i;
+  float a = 8.0, b = 8.0, who = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 o = vec2(x, y);
+    float h = wasteHash(i + o);
+    vec2 r = o + vec2(0.1) + 0.8 * vec2(h, fract(h * 17.0)) - f;
+    float d = dot(r, r);
+    if (d < a) { b = a; a = d; who = h; } else if (d < b) b = d;
+  }
+  return vec2(sqrt(b) - sqrt(a), fract(who * 7.0));
+}
 /** Stones in a clay bank: a cell each, most of them empty. How far inside a stone a point is, and which one it is. */
 vec2 cobble(vec2 p) {
   vec2 i = floor(p), f = p - i;
@@ -984,7 +1010,7 @@ vec3 dirt = mix(vec3(0.20, 0.135, 0.078), vec3(0.31, 0.225, 0.135), blot) * (0.8
 if (under > 0.0) {
   // Native ground, down through loam and till to bedded shale.
   float y = at.y + 1.6 * (wasteNoise(vec2(at.x * 0.02, 1.0)) - 0.5) + 0.5 * (wasteNoise(vec2(at.x * 0.13, 4.0)) - 0.5);
-  float bed = wasteNoise(vec2(at.x * 0.03, y * 1.5)) * 0.6 + wasteNoise(vec2(at.x * 0.11, y * 4.3)) * 0.4;
+  float bed = beds(vec2(at.x, y), vec2(0.03, 1.5)) * 0.6 + beds(vec2(at.x, y), vec2(0.11, 4.3)) * 0.4;
   vec3 till = mix(vec3(0.235, 0.165, 0.098), vec3(0.33, 0.25, 0.155), blot) * (0.86 + 0.26 * grit);
   vec3 shale = mix(vec3(0.105, 0.10, 0.098), vec3(0.205, 0.195, 0.18), bed) * (0.9 + 0.2 * grit);
   float rock_ = smoothstep(-0.57, -0.59, y / abs(uFloor));
@@ -1004,14 +1030,19 @@ if (under > 0.0) {
     till = mix(till, close_, fine_);
     // Shale parts along its beds, some a finger thick and some a hand, and breaks off across them in short steps.
     float v_ = y + 0.05 * wasteNoise(vec2(at.x * 0.7, y * 2.0)) + 0.014 * wasteNoise(vec2(at.x * 5.0, y * 6.0));
-    float bed_ = v_ * 9.0 + 2.6 * wasteNoise(vec2(3.0, v_ * 3.1));
+    float bed_ = v_ * 17.0 + 5.0 * wasteNoise(vec2(3.0, v_ * 3.1)) + 1.6 * wasteNoise(vec2(9.0, v_ * 11.0));
     float plate_ = floor(bed_);
-    float leaf_ = wasteNoise(vec2(at.x * 0.9, v_ * 46.0)) * 0.6 + wasteNoise(vec2(at.x * 3.1, v_ * 110.0)) * 0.4;
+    float leaf_ = beds(vec2(at.x, v_), vec2(0.9, 46.0)) * 0.6 + beds(vec2(at.x, v_), vec2(3.1, 110.0)) * 0.4;
     // Where a bed has come away the one under it stands out in the light and the one over it throws a shadow.
     float gone_ = smoothstep(0.48, 0.54, wasteNoise(vec2(at.x * (0.5 + wasteHash(vec2(plate_, 2.0))) + plate_ * 13.0, plate_ * 3.0)));
     float edge_ = fract(bed_);
     float shade_ = mix(1.0, 0.55 + 0.45 * smoothstep(0.0, 0.5, 1.0 - edge_), gone_) * (1.0 + 0.22 * (1.0 - gone_) * smoothstep(0.75, 1.0, edge_));
-    shale *= mix(1.0, (0.55 + 0.62 * leaf_ + 0.3 * wasteHash(vec2(plate_, 7.0)) + 0.16 * grain_) * shade_, fine_);
+    // Upright joints break each bed into blocks, and stop where it does.
+    float along_ = (at.x + 0.03 * wasteNoise(at.yx * 9.0)) * (1.4 + 2.6 * wasteHash(vec2(plate_, 5.0))) + 31.0 * wasteHash(vec2(plate_, 6.0));
+    float block_ = wasteHash(vec2(plate_, floor(along_)));
+    float joint_ = smoothstep(0.012 + 3.0 * px, 0.004, fract(along_)) * step(0.62, block_);
+    float part_ = smoothstep(0.05 + 13.0 * px, 0.02, edge_) * wasteHash(vec2(plate_, 8.0)) * smoothstep(0.25, 0.6, beds(vec2(at.x, plate_), vec2(1.3, 1.0)));
+    shale *= mix(1.0, (0.42 + 0.56 * leaf_ + 0.20 * block_ + 0.34 * wasteHash(vec2(plate_, 7.0)) + 0.22 * grain_) * shade_ * (1.0 - 0.5 * max(joint_, part_)), fine_);
   }
   cut = mix(till, shale, rock_);
   // The waste's picture gives its slopes to everything on the cut. Soil has its own.
@@ -1023,15 +1054,26 @@ if (under > 0.0) {
     float sheet_ = max(0.09, px * 1.3) * (1.0 - uNear);
     vec3 clay = vec3(0.245, 0.17, 0.115) * (0.9 + 0.16 * grit) * mix(1.0, 0.86 + 0.28 * grain_, fine_);
     if (fine_ > 0.0) {
-      // Six lifts, each kneaded into the last by the feet of the roller, and the smears a bucket's teeth left down the face.
+      // Six lifts of clods no wider than three inches, kneaded together by the feet of the roller, with a little gravel no
+      // wider than one: the limits in Minnesota's guidance on soil construction, w-sw5-07.
       float deep_ = (under - 0.6 + 0.05 * (wasteNoise(vec2(at.x * 1.6, 9.0)) - 0.5) + 0.03 * (wasteNoise(vec2(at.x * 6.1, 3.0)) - 0.5)) / 0.15;
-      float lift_ = floor(deep_);
-      float knead_ = wasteNoise(vec2(at.x * 4.7 + lift_ * 17.0, fract(deep_) * 1.6 + lift_ * 5.0));
-      float teeth_ = wasteNoise(vec2((at.x + 0.12 * under) * 15.0, under * 0.9)) * 0.6 + wasteNoise(vec2((at.x + 0.12 * under) * 47.0, under * 1.7)) * 0.4;
-      float shade_ = (0.8 + 0.26 * wasteHash(vec2(lift_, 3.0))) * (0.74 + 0.5 * knead_) * (0.86 + 0.28 * teeth_) * (0.94 + 0.12 * smoothstep(0.0, 0.5, fract(deep_)));
+      float lift_ = floor(deep_), in_ = fract(deep_);
+      vec2 lump_ = vec2(at.x + 0.2 * under, under * 1.8) + 0.03 * vec2(wasteNoise(at.xy * 31.0), wasteNoise(at.yx * 29.0));
+      vec2 clod_ = clods(lump_ * 15.0), crumb_ = clods(lump_ * 37.0 + 3.0);
+      // Most joins closed under the roller.
+      float open_ = smoothstep(0.52, 0.74, wasteNoise(at.xy * vec2(3.7, 7.9) + 70.0));
+      vec2 grit_ = cobble(at.xy * 30.0 + 9.0);
+      float knead_ = wasteNoise(at.xy * vec2(4.7, 9.1) + 17.0 * lift_);
+      // Where one lift meets the next the clods are pressed flat, and here and there the join is open.
+      float join_ = smoothstep(0.07 + 7.0 * px, 0.02, min(in_, 1.0 - in_)) * smoothstep(0.38, 0.62, beds(at.xy, vec2(2.3, 3.1)));
+      // The smears a bucket's teeth left down the face, where it last came by.
+      float teeth_ = mix(0.5, wasteNoise(vec2((at.x + 0.12 * under) * 15.0, under * 0.9)) * 0.6 + wasteNoise(vec2((at.x + 0.12 * under) * 47.0, under * 1.7)) * 0.4, smoothstep(0.45, 0.62, wasteNoise(vec2(at.x * 0.8, 4.0))));
+      float shade_ = (0.88 + 0.18 * wasteHash(vec2(lift_, 3.0))) * (0.90 + 0.2 * knead_) * (0.90 + 0.13 * clod_.y + 0.10 * crumb_.y) * (1.0 - 0.17 * open_ * smoothstep(0.16, 0.0, clod_.x)) * (0.80 + 0.40 * wasteNoise(at.xy * 90.0)) * (0.93 + 0.14 * teeth_) * (1.0 - 0.34 * join_);
       clay *= mix(1.0, shade_, fine_);
-      clay = mix(clay, clay * vec3(1.08, 0.92, 0.78), fine_ * smoothstep(0.62, 0.85, wasteNoise(at.xy * vec2(1.3, 3.1) + 50.0)));
-      cF.xy += fine_ * vec2(0.34 * (teeth_ - 0.5), 0.2 * (knead_ - 0.5));
+      // Rust along old roots and cracks.
+      clay = mix(clay, clay * vec3(1.10, 0.92, 0.74), 0.6 * fine_ * smoothstep(0.62, 0.80, wasteNoise(at.xy * vec2(1.3, 3.1) + 50.0) + 0.22 * (clod_.y - 0.5) + 0.22 * (crumb_.y - 0.5)));
+      clay = mix(clay, mix(vec3(0.13, 0.12, 0.11), vec3(0.32, 0.29, 0.24), fract(grit_.y * 7.0)) * (0.8 + 0.4 * grain_), fine_ * step(0.72, grit_.y) * smoothstep(0.02, 0.10 + 15.0 * px, grit_.x));
+      cF.xy += fine_ * vec2(0.34 * (teeth_ - 0.5) + 0.12 * (clod_.y - 0.5) + 0.14 * (crumb_.y - 0.5), 0.16 * (knead_ - 0.5));
     }
     vec3 gravel = mix(vec3(0.30, 0.28, 0.25), vec3(0.56, 0.53, 0.47), smoothstep(0.25, 0.75, wasteNoise(at.xy * 7.0)));
     cut = mix(cut, clay, 1.0 - smoothstep(1.5, 1.5 + px, under));

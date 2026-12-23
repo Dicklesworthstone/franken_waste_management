@@ -6,7 +6,7 @@
  *  - Tank: 29 ft 8 5/8 in across in two rings of staves, 16 ft 1 in to the eave. That is the bolted size the API 12B
  *    tables and the Navy Steelworker manual give for tanks of a few thousand barrels; 20 staves a ring keeps the 4 2/3 ft
  *    stave of the 37-stave, 55 ft tank. It holds 316 m³, about 83,000 gallons.
- *  - Containment: sized here by the common rule of the whole tank and a tenth more. 17.5 m square inside and 1.2 m high
+ *  - Containment: sized here by the common rule of the whole tank and a tenth more. 17.5 m square inside and 1.2 m deep
  *    holds 367 m³, 116% of the tank. Wall thickness, slab and joints are ordinary practice, not from a drawing.
  *  - Riser: 18 in HDPE, the least Wisconsin NR 504 allows for a side-slope riser, SDR 17 as on the Pennsylvania plan set,
  *    on a 3 to 1 slope into a gravel sump. The pump rolls down it on wheels (SCS Engineers, 2019).
@@ -49,8 +49,10 @@ export const TANK = {
   base: 0.3,
   /** Rise of the roof from eave to middle, 1 in 12. */
   rise: 0.38,
-  containment: { half: 9, thick: 0.25, height: 1.2 },
+  /** `floor` is how far its floor stands above the yard, and `height` how far its walls do. */
+  containment: { half: 9, thick: 0.25, floor: 0.07, height: 1.27 },
 } as const;
+const SLAB = TANK.containment.floor;
 
 export interface LeachateTank {
   group: THREE.Group;
@@ -277,7 +279,8 @@ export function makeLeachateTank(o: { light?: boolean; containment?: boolean } =
       const slab = new THREE.Shape([[-h, -h], [h, -h], [h, h], [-h, h]].map(([x, y]) => new THREE.Vector2(x, y)));
       const [sx, sz, sw] = [-h + 1.1, h - 1.1, 0.35];
       slab.holes.push(new THREE.Path([[sx - sw, -sz - sw], [sx - sw, -sz + sw], [sx + sw, -sz + sw], [sx + sw, -sz - sw]].map(([x, y]) => new THREE.Vector2(x, y))));
-      const floor = new THREE.Mesh(new THREE.ExtrudeGeometry(slab, { depth: 0.2, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, -0.18, 0), coated);
+      // It stands a little above the yard, so that rain runs off and never in.
+      const floor = new THREE.Mesh(new THREE.ExtrudeGeometry(slab, { depth: 0.25, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, SLAB - 0.25, 0), coated);
       body.add(floor);
       const section: [number, number][] = [[h - thick, 0], [h, 0], [h, height - 0.02], [h - 0.02, height], [h - thick + 0.02, height], [h - thick, height - 0.02]];
       for (let i = 0; i < 4; i++) {
@@ -290,14 +293,14 @@ export function makeLeachateTank(o: { light?: boolean; containment?: boolean } =
         }
       }
       box(body, mats.black(), 2 * sw, 0.02, 2 * sw, sx, -0.16, sz, { r: 0 });
-      if (fine) for (let i = 0; i <= 16; i++) box(body, galv, 2 * sw, 0.03, 0.006, sx, 0.008, sz - sw + (i * 2 * sw) / 16, { r: 0 });
-      for (const s of [-1, 1]) box(body, galv, 0.03, 0.035, 2 * sw + 0.06, sx + s * (sw + 0.012), 0.012, sz, { r: 0 });
+      if (fine) for (let i = 0; i <= 16; i++) box(body, galv, 2 * sw, 0.03, 0.006, sx, SLAB - 0.012, sz - sw + (i * 2 * sw) / 16, { r: 0 });
+      for (const s of [-1, 1]) box(body, galv, 0.03, 0.035, 2 * sw + 0.06, sx + s * (sw + 0.012), SLAB - 0.008, sz, { r: 0 });
       // Stile near the foot of the ladder, on the +x wall.
       const sy = height + 0.12;
       box(body, mats.grate(), thick + 0.7, 0.04, 0.9, h - thick / 2, sy - 0.02, 1.6, { r: 0.003 });
       for (const s of [-1, 1]) {
         const x = h - thick / 2 + (s * (thick + 0.7)) / 2;
-        stairs(body, yellow, mats.grate(), yellow, v3(x + s * 1.25, 0.02, 1.6), v3(x, sy, 1.6), 0.8, { rise: 0.2 });
+        stairs(body, yellow, mats.grate(), yellow, v3(x + s * 1.25, s < 0 ? SLAB : 0.02, 1.6), v3(x, sy, 1.6), 0.8, { rise: 0.2 });
         rail(body, yellow, [v3(h - thick / 2 - (thick + 0.7) / 2, sy, 1.6 + s * 0.43), v3(h - thick / 2 + (thick + 0.7) / 2, sy, 1.6 + s * 0.43)], { h: 1.0, posts: 1.2 });
       }
     }

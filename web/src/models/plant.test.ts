@@ -28,10 +28,10 @@ const corners = (root: THREE.Object3D, each: (p: THREE.Vector3, mesh: THREE.Mesh
 
 describe("leachate tank", () => {
   test("the containment holds the whole tank and a tenth more", () => {
-    const { half, thick, height } = TANK.containment;
+    const { half, thick, floor, height } = TANK.containment;
     const tank = Math.PI * TANK.radius ** 2 * TANK.height;
     expect(tank).toBeGreaterThan(300);
-    expect((2 * (half - thick)) ** 2 * height).toBeGreaterThan(1.1 * tank);
+    expect((2 * (half - thick)) ** 2 * (height - floor)).toBeGreaterThan(1.1 * tank);
   });
 
   test("the target falls as the level rises, by the same share of its board", () => {

@@ -5,6 +5,7 @@
  *   bun run smoke                              # a fresh server over out/
  *   bun run smoke https://franken-waste.com    # a deployment
  *   bun run smoke http://127.0.0.1:8847 labels # only the jobs with this in their name
+ *   LANES=2 bun run smoke                      # two jobs at a time instead of four
  */
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -623,8 +624,11 @@ try {
   // Each job has its own pages, so they run side by side, four at a time.
   const queue = Object.entries(JOBS).filter(([name]) => name.includes(only));
   assert.ok(queue.length, `no job has "${only}" in its name`);
+  // Every page draws on the one graphics card. On a machine already busy with other work, four at once can hold a
+  // scene's start up past its time limit; fewer lanes take longer and wait less.
+  const lanes = Number(process.env.LANES) || 4;
   await Promise.all(
-    Array.from({ length: 4 }, async () => {
+    Array.from({ length: lanes }, async () => {
       for (let job = queue.shift(); job; job = queue.shift()) {
         const [name, run] = job;
         const from = performance.now();
