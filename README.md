@@ -482,26 +482,27 @@ the RY2023 submission for a GHGRP facility. The archive stays out of git. Pass `
 to read another local copy of the same bytes. The command verifies the SHA-256 before decoding
 and never fetches data.
 
-```bash
-python3 -I -B tools/week1_capture/ghgrp.py --facility-id 1005392 --out data/hh-1005392
-```
-
 Omit `--out` for stdout only. A new output directory gets two arrays in the Rust
-`FacilityYearTotal` format. Run the emitted `mirror_argv` with the original pair.
-Keep both files together. The mirror uses `--site` as a label and can add rows from
-different reporters. If you copied the arrays, check the reporter and vintage first.
+`FacilityYearTotal` format. Run the emitted `mirror_argv` with the original pair,
+or pass its checksum explicitly as below.
 
 ```bash
-dir=data/hh-1005392
 id=1005392
-jq -es --arg id "$id" '
-  if length == 2 and all(.[]; type == "array")
-    and all(.[][]; .facility_id == $id and .reporting_vintage == 2023)
-  then true else error("Re-extract both files for the same RY2023 reporter") end
-' "$dir/historic.json" "$dir/annual.json" >/dev/null &&
-  fwaste-mirror twin-cumulative --site "site:ghgrp-$id" \
-    --hist "$dir/historic.json" --annual "$dir/annual.json"
+dir="data/hh-$id"
+receipt=$(python3 -I -B tools/week1_capture/ghgrp.py --facility-id "$id" --out "$dir") &&
+pin=$(printf '%s\n' "$receipt" | jq -er .rows_sha256) &&
+fwaste-mirror twin-cumulative --site "site:ghgrp-$id" --require-through 2023 \
+  --hist "$dir/historic.json" --annual "$dir/annual.json" --rows-sha256 "$pin"
 ```
+
+The checksum covers the exact historic bytes, one zero byte and the annual bytes.
+It catches a lost prefix even when the remaining years have no gaps. Keep the original
+receipt. A new checksum computed from edited files cannot establish their origin.
+The mirror checks every row for the same reporter, vintage and isolation status.
+`--require-through 2023` requires the public release, continuous years since the first
+reported year and an annual total in 2023. Without that flag, `w_tons` covers only the
+supplied years. Read `coverage.missing_years` and `coverage.last_annual_year` before
+using the diagnostic. Conflicting totals stay visible as intervals and contradictions.
 
 The example has 18 historical and 26 annual rows. Twelve annual totals repeat across methods.
 The reader preserves both copies and their method labels for the compiler's duplicate checks.
@@ -1260,7 +1261,14 @@ python3 -I -B tools/decision_checks/check.py texas-source |
 python3 -I -B tools/decision_checks/check.py texas-source --reviews 3 --stress-pct 10 |
   jq '.result | {conflicts, changed_pairs, review_unavailable, review}'
 bash tests/e2e/gate-twin-07/source.sh
+python3 -I -B tests/e2e/gate-twin-07/filings.py data/tx-filings
 ```
+
+The last command needs a new private directory and `fwaste-mirror` on `PATH`
+or `--binary PATH`. It replays each filing through the native compiler and checks
+both rounded endpoints against that site's retained result. It also exchanges
+two permits that leave the median unchanged, swaps annual files and introduces
+a conflicting total. Keep the inputs and transcript local.
 
 Of 76 matches, 54 are open A/B sites without a shared permit. The 2023 union counts repeated
 facility-year totals once and refuses a point estimate on disagreement. The August 31, 2024 comparison
