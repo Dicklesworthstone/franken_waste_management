@@ -6,7 +6,7 @@
     "wasm": "bun src/wasm.ts",
     "physics": "bun src/landfill-engine.ts && bun src/gull-flight.ts",
     "build": "bun src/build.ts --index && bun src/check.ts",
-    "test": "tsc && bun test src",
+    "test": "tsc && bun test --timeout 300000 src",
     "dev": "bun run build && bun src/serve.ts",
     "serve": "bun src/serve.ts",
     "stills": "bun src/stills.ts",

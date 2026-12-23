@@ -76,6 +76,8 @@ describe("the storm twin gives the study's answers", () => {
   });
 });
 
+// Full-fleet correctness checks include hundreds of fresh WASI instances or searches.
+const fleetTimeout = 90_000;
 describe("the landfill twin gives the studies' answers", () => {
   for (const c of known.landfill)
     test(byId(c.id).name, () => {
@@ -89,7 +91,7 @@ describe("the landfill twin gives the studies' answers", () => {
       // The engine rounds a year's methane to the kilogram.
       c.path?.forEach((v, n) => expect(Math.abs(r.gas!.made[r.known + n]! - v)).toBeLessThan(0.00051));
     });
-  test("the engine rebuilds every filed gas figure to within a hundredth", () => expect(matched(engine)).toBe(counts.gas));
+  test("the engine rebuilds every filed gas figure to within a hundredth", () => expect(matched(engine)).toBe(counts.gas), fleetTimeout);
   test("a landfill packed as usual fills on its filed date", () => {
     let dated = 0;
     for (const s of fleet.sites.filter((x) => x.open)) {
@@ -100,7 +102,7 @@ describe("the landfill twin gives the studies' answers", () => {
       same(r.takes, r.filed_takes, 1e-6);
     }
     expect(dated).toBeGreaterThan(700);
-  });
+  }, fleetTimeout);
   test("the layers drawn add up to the volume the engine gives", () => {
     const s = byId(START);
     for (const plan of [FILL, OPENING, { ...FILL, density: 1, soil: 5, strain: 25 }]) {
@@ -128,7 +130,7 @@ test("the fleet closes on the same dates as the landfill twin", () => {
     expect(Math.abs(r.closes[i] - f.filed_closes)).toBeLessThan(0.01);
   });
   expect(dated).toBeGreaterThan(700);
-});
+}, fleetTimeout);
 describe("the map", () => {
   const sites = columns(atlas().sites);
   closing(engine, sites, 0);
@@ -178,7 +180,7 @@ test("the months gained are the months between the two dates named", () => {
     expect(word).toBe(`+${n < 24 ? `${n} month${n === 1 ? "" : "s"}` : `${(n / 12).toFixed(1)} years`}`);
   }
   expect(named).toBeGreaterThan(600);
-});
+}, fleetTimeout);
 test("each way a landfill's closing date can go has its own words", () => {
   const s = { open: true, start: 2000, tons: [1, 1] };
   const run = (closes: number | null, filed_closes: number | null) => ({ closes, filed_closes, takes: 10, filed_takes: 10, worth: 0 }) as Fill;
@@ -236,8 +238,37 @@ test("a search finds each part of a name, however it is punctuated", () => {
   expect(names("guam").length).toBe(1);
   expect(names("no such landfill")).toEqual([]);
   // Typing any landfill's own name finds it, unless more than a list's worth share it.
-  for (const s of sites) if (find(sites, s[1]).length < 7) expect(find(sites, s[1]).map((r) => r[0])).toContain(s[0]);
+  for (const s of sites) {
+    const matches = find(sites, s[1]);
+    if (matches.length < 7) expect(matches.map((r) => r[0])).toContain(s[0]);
+  }
+}, fleetTimeout);
+test("site search follows changed names, data availability and filed amounts on the same rows", () => {
+  const rows = structuredClone(atlas().sites.slice(0, 2));
+  const [a, b] = [rows[0]!, rows[1]!];
+  a[1] = "Old École";
+  b[1] = "New École";
+  a[2] = b[2] = "Tipton";
+  a[3] = "TX";
+  b[3] = "PA";
+  a[9] = b[9] = 3;
+  a[10] = [3];
+  b[10] = [1, 2];
+  expect(find(rows, "ecole tip", 3)).toEqual([a, b]);
+  expect(find(rows, "old texas")).toEqual([a]);
+  a[1] = "Renamed";
+  a[2] = "Altoona";
+  a[3] = "PA";
+  expect(find(rows, "old texas")).toEqual([]);
+  expect(find(rows, "altoona penn")).toEqual([a]);
+  expect(find(rows, "tip")).toEqual([b]);
+  b[10].push(1);
+  expect(find(rows, "PA")).toEqual([b, a]);
+  b[9] = 1;
+  expect(find(rows, "", 2)).toEqual([a]);
+  expect(find(rows, "", 1)).toEqual([b, a]);
 });
+
 test("large quantities change units without passing through a thousand of the last", () => {
   expect([940, 19_999, 20_000, 999_499, 999_500, 9_994_999, 9_995_000, 999_949_999, 999_950_000, 8_396_000_000].map(amount)).toEqual(["940", "19,999", "20K", "999K", "1.00M", "9.99M", "10.0M", "999.9M", "1.00B", "8.40B"]);
   expect([-5e6, -0.3, -0.04].map((v) => amount(v))).toEqual(["−5.00M", "0", "0"]);

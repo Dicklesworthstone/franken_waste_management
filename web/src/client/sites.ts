@@ -78,18 +78,30 @@ export const GAS = 1;
 export const GROUND = 2;
 /** Letters and figures only, with each part of a hyphenated name a word of its own: "salem" finds Winston-Salem. */
 const flat = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\p{M}.'’]/gu, "").replace(/[^a-z0-9]+/g, " ");
+// Typing another letter should not normalize every city and landfill a second time.
+const names = new WeakMap<Row, { name: string; city: string; state: string; key: string }>();
+function searchKey(row: Row) {
+  const [, name, city, state] = row;
+  const cached = names.get(row);
+  if (cached && cached.name === name && cached.city === city && cached.state === state) return cached.key;
+  const key = ` ${flat(`${name} ${city} ${state} ${STATES[state] ?? ""}`)}`;
+  names.set(row, { name, city, state, key });
+  return key;
+}
 /** Finds landfills by name, city or state, largest first. `needs` leaves out the ones a twin has no data for. */
 export function find(rows: Row[], text: string, needs = 0) {
-  const words = flat(text).split(/\s+/).filter(Boolean);
-  const total = (r: Row) => r[10].reduce((a, b) => a + b, 0);
+  const words = flat(text).split(/\s+/).filter(Boolean).map((word) => " " + word);
   return rows
-    .filter((r) => (r[9] & needs) === needs)
     .filter((r) => {
-      const hay = ` ${flat(`${r[1]} ${r[2]} ${r[3]} ${STATES[r[3]] ?? ""}`)}`;
-      return words.every((w) => hay.includes(` ${w}`));
+      if ((r[9] & needs) !== needs) return false;
+      if (!words.length) return true;
+      const hay = searchKey(r);
+      return words.every((word) => hay.includes(word));
     })
-    .sort((a, b) => total(b) - total(a))
-    .slice(0, 7);
+    .map((row) => ({ row, total: row[10].reduce((a, b) => a + b, 0) }))
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 7)
+    .map(({ row }) => row);
 }
 export function picker(root: HTMLElement, needs: number, pick: (id: string) => Promise<void>) {
   const input = root.querySelector("input")!;
