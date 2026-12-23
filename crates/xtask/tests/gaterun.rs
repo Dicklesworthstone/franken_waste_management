@@ -1163,6 +1163,148 @@ fn changed_inputs_stop_publication_and_leave_the_next_run_possible() {
 }
 
 #[test]
+fn the_approved_candidate_controls_execution_and_offline_acceptance() {
+    let started = Instant::now();
+    let d = scratch("approved");
+    let repo = d.join("repo");
+    let hd = d.join("home");
+    let marker = d.join("executions");
+    let checkout = repo_with(&repo, &[("input", "approved\n"), ("other", "approved\n")]);
+    let argv = [
+        "sh",
+        "-c",
+        "echo started >> \"$1\"; cat input",
+        "gate",
+        marker.to_str().unwrap(),
+    ];
+    let mut gate = entry(&format!("gate:{GATE}"), "exit", "KA", "M0", &argv);
+    gate["inputs"] = json!(["input"]);
+    let mut other = entry("ka:KA-dual", "exit", "KA", "M0", &argv);
+    other["inputs"] = json!(["input"]);
+    let key = home_with(&hd, vec![gate.clone(), other.clone()]);
+    let trust_path = d.join("approved.json");
+    let trust = json!({"commands":[format!("gate:{GATE}"),"ka:KA-dual"],"format":"fwaste.gate_trust.v1",
+        "runners":[{"from":"2000-01-01T00:00:00Z","until":"2100-01-01T00:00:00Z","runner":"gaterun-test",
+                    "key":key.iter().map(|b|format!("{b:02x}")).collect::<String>()}]});
+    std::fs::write(&trust_path, trust.to_string()).unwrap();
+    let call = |args: &[&str], expected: i32| {
+        let o = Command::new(env!("CARGO_BIN_EXE_fwaste-gaterun"))
+            .args(args)
+            .arg("--repo")
+            .arg(&repo)
+            .arg("--home")
+            .arg(&hd)
+            .arg("--commit")
+            .arg(&checkout)
+            .output()
+            .unwrap();
+        let e = fwaste_wire::envelope::Envelope::<Value>::decode(&o.stdout).unwrap();
+        assert_eq!(o.status.code(), Some(expected), "{e:?}");
+        assert_eq!(i32::from(e.exit.code()), expected);
+        e
+    };
+    let plan = call(&["gate", GATE, "--plan"], 0);
+    let pin = plan.plan_digest.unwrap();
+    let selected = plan.result.unwrap();
+    assert_eq!(selected["executed"], false);
+    assert_eq!(selected["candidate"]["command"], format!("gate:{GATE}"));
+    assert_eq!(
+        selected["input_files"],
+        json!([["input", fwaste_verify::digest(INPUT_KIND, b"approved\n")]])
+    );
+    assert_eq!(selected["key"], trust["runners"][0]["key"]);
+    assert_eq!(
+        selected["registration"],
+        fwaste_verify::digest("gate_commands", &std::fs::read(hd.join(COMMANDS)).unwrap())
+    );
+    assert_eq!(selected["candidate"]["inputs"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        call(&["gate", GATE, "--plan"], 0).plan_digest.as_ref(),
+        Some(&pin)
+    );
+    let alternate = call(&["ka", "run", "KA-dual", "--plan"], 0)
+        .plan_digest
+        .unwrap();
+    assert_ne!(alternate, pin);
+    let bad_out = d.join("denied");
+    let mismatch = call(
+        &[
+            "gate",
+            GATE,
+            "--candidate",
+            &alternate,
+            "--out",
+            bad_out.to_str().unwrap(),
+        ],
+        7,
+    );
+    assert_eq!(mismatch.refusals[0].code, "FWASTE-REF-539");
+    assert_eq!(mismatch.refusals[0].next, mismatch.next_actions[0]);
+    call(&["gate", GATE, "--candidate", &pin, "--plan"], 2);
+    assert!(!bad_out.exists());
+    assert!(
+        !marker.exists(),
+        "neither planning nor refusal may launch the command"
+    );
+
+    let out = d.join("approved");
+    let path = out.to_str().unwrap();
+    let run = call(&["gate", GATE, "--out", path, "--candidate", &pin], 0);
+    assert_eq!(run.plan_digest.as_ref(), Some(&pin));
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "started\n");
+    let offline = |chosen: &str| {
+        let args = [
+            "record",
+            path,
+            "--trust",
+            trust_path.to_str().unwrap(),
+            "--gate",
+            GATE,
+            "--checkout",
+            &checkout,
+            "--candidate",
+            chosen,
+        ]
+        .map(String::from);
+        let (e, n) = fwaste_verify::cli(&args);
+        e.check().unwrap();
+        (e, n)
+    };
+    let (ok, n) = offline(&pin);
+    assert_eq!(n, 0, "{ok:?}");
+    assert_eq!(ok.plan_digest.as_ref(), Some(&pin));
+    assert_eq!(ok.result.unwrap()["counts"], true);
+    let (denied, n) = offline(&alternate);
+    assert_eq!(n, 8);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-536");
+    assert_eq!(offline("bad").1, 2);
+
+    // Same bytes, different registered path. The plain set of input digests cannot tell them apart.
+    gate["inputs"] = json!(["other"]);
+    std::fs::write(
+        hd.join(COMMANDS),
+        json!({"format":"fwaste.gaterun_commands.v1","commands":[gate,other]}).to_string(),
+    )
+    .unwrap();
+    let replacement = call(&["gate", GATE, "--plan"], 0).plan_digest.unwrap();
+    assert_ne!(replacement, pin);
+    call(&["gate", GATE, "--candidate", &pin], 7);
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "started\n");
+    assert_eq!(offline(&replacement).1, 8);
+    assert_eq!(
+        offline(&pin).1,
+        0,
+        "an old approval still identifies its own record"
+    );
+    step(
+        "the_approved_candidate_controls_execution_and_offline_acceptance",
+        started,
+        0,
+        &std::fs::read(out.join(RECORD)).unwrap(),
+    );
+}
+
+#[test]
 fn monitors_and_the_ka_matrix_run_only_what_is_registered_for_them() {
     let started = Instant::now();
     let d = scratch("matrix");

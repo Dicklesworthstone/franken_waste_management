@@ -164,6 +164,7 @@ gaps and how to build and verify the current edition.
 >   from the clean checkout. Before signing it rechecks the checkout, lockfile, input paths and digests,
 >   and the runner's command file. A change leaves a log without a record. Rerun into a new output.
 >   An `e2e` script must supply the [complete registered sequence](#check-a-registered-step-sequence).
+>   For an individual run, [select the checkout, command and inputs in advance](#select-a-gate-run-in-advance).
 >   Production still needs registration in dsr and a separate account whose key the author cannot read.
 > - **BD-008** (the registry compiler, GATE-REG-01) is in progress. `registries/gates.toml` holds all 158 rows of
 >   the plan's §51 gate register, each with its class, rung, milestone and pass arithmetic. A test keeps it, and the
@@ -1957,6 +1958,41 @@ A conflicting pair exits 4 with `FWASTE-REF-904` and shows the supplied readings
 the feasible reports. A changed or incomplete comparison, an input mismatch or a review
 that runs out of time exits 8 with `FWASTE-REF-531`. The saved comparison may be up to
 512 KiB. Its digest identifies the reviewed bytes. Instrument authenticity requires separate evidence.
+
+### Select a gate run in advance
+
+Ask the independent runner for a plan. Use its private registration and a full commit ID.
+Planning inspects a fresh checkout and the toolchain. It runs no registered command and
+issues no signed record. This example assumes a runner home, a separate trusted public
+policy file and an empty destination for the record.
+
+```bash
+gate=GATE-VERIFY-01
+commit=$(git rev-parse HEAD)
+fwaste-gaterun gate "$gate" --home "$runner_home" --commit "$commit" --plan
+```
+
+Check `result.candidate` against the intended dependency lock and toolchain. Review each
+path and digest in `result.input_files`. Compare `result.key` with the trusted public key
+and `result.registration` with the reviewed command file's digest. For that digest, prefix
+the file's exact bytes with `fwaste\0gate_commands\0v1\0` (each `\0` is one NUL), then
+take SHA-256. Keep the approved `plan_digest` separately as `approved`. The runner
+binds the ordered input paths even when two files have identical bytes. A change to another
+entry in the same command file also requires a fresh plan.
+
+```bash
+fwaste-gaterun gate "$gate" --home "$runner_home" --commit "$commit" \
+  --candidate "$approved" --out "$record_dir"
+fwaste-verify record "$record_dir" --gate "$gate" --checkout "$commit" \
+  --trust "$trust_file" --candidate "$approved"
+```
+
+A mismatch before launch exits 7 with `FWASTE-REF-539`. Offline, a valid signature on a
+different candidate exits 8 with `FWASTE-REF-536`. The signed record also covers time,
+log and outcome. Check `result.counts` even after verification succeeds. An authentic
+failure verifies and earns no credit. Without `--candidate` the verifier checks the gate,
+checkout, registration in the trust file, signature and log without that extra comparison.
+Individual KA, e2e and monitor runs accept the same options. A KA matrix has multiple runs.
 
 ### Check a registered step sequence
 

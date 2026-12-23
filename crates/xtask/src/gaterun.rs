@@ -23,7 +23,9 @@
 //!   is never replaced.
 //! - `fwaste-gaterun key [--home <dir>]`: the runner id and public key, for the operator's trust file.
 //! - `fwaste-gaterun gate <gate id>`, `ka run <KA id>`, `e2e <name>` and `monitor <name>`, each taking
-//!   `[--repo <path>] [--commit <sha>] [--out <dir>] [--home <dir>]`:
+//!   `[--repo <path>] [--commit <sha>] [--out <dir>] [--home <dir>] [--plan | --candidate <digest>]`:
+//!   - `--plan` returns the candidate digest without launching the registered program or signing.
+//!     With `--candidate`, match it before starting. The offline verifier checks the same digest.
 //!   - clone `--repo` (default `.`) at `--commit` (default the repository's `HEAD`) into a fresh checkout under the
 //!     home, so uncommitted edits never reach it;
 //!   - hash the registered inputs from that checkout; one that is missing, not a regular file or reached through a
@@ -88,6 +90,8 @@ pub enum RunError {
     Usage(String),
     /// An input is missing: no home, no such commit, no lockfile (exit 5).
     Missing(String),
+    /// An approved plan has changed before execution or publication (REF-539).
+    Unapproved(String),
 }
 
 /// What a registered command is for. Its id is `<kind>:<arg>`, and each kind has its verb (ADR-VER-02).
@@ -574,23 +578,18 @@ pub fn run_registered(
     commit: Option<&str>,
     out: Option<&Path>,
 ) -> Result<Outcome, RunError> {
-    let (cmd, mut command) = home.command(id)?;
-    let commit = resolve_commit(repo, commit)?;
+    run_selected(home, id, repo, commit, out, None)
+}
+
+/// A plan and a run resolve their inputs through the same fresh checkout.
+fn with_checkout<T>(
+    home: &Home,
+    repo: &Path,
+    commit: &str,
+    id: &str,
+    visit: impl FnOnce(&Path) -> Result<T, RunError>,
+) -> Result<T, RunError> {
     let label = id.replace(':', "-");
-    let out = out.map_or_else(
-        || {
-            home.dir
-                .join("records")
-                .join(format!("{label}-{commit}-{}", nanos()))
-        },
-        Path::to_path_buf,
-    );
-    if out.exists() && std::fs::read_dir(&out).map_or(true, |mut d| d.next().is_some()) {
-        return Err(RunError::Usage(format!(
-            "{} is not empty; a record is never written over",
-            out.display()
-        )));
-    }
     // A clean checkout at the pinned commit, under the home: the repository's working tree never reaches it.
     let work = home.dir.join("work").join(format!("{label}-{}", nanos()));
     std::fs::create_dir_all(work.parent().expect("work has a parent"))
@@ -616,7 +615,7 @@ pub fn run_registered(
             ],
         )
         .map_err(|e| RunError::Missing(format!("cloning {}: {e}", repo.display())))?;
-        git(&work, &["checkout", "--quiet", "--detach", &commit]).map_err(|e| {
+        git(&work, &["checkout", "--quiet", "--detach", commit]).map_err(|e| {
             RunError::Missing(format!("{} holds no commit {commit}: {e}", repo.display()))
         })?;
         let head = git(&work, &["rev-parse", "HEAD"]).map_err(RunError::Missing)?;
@@ -625,36 +624,136 @@ pub fn run_registered(
                 "the checkout is at {head}, not {commit}"
             )));
         }
-        let lock = read_input(&work, "Cargo.lock").map_err(|e| {
-            RunError::Missing(format!("the checkout at {commit} has no Cargo.lock, so its dependency closure is unknown: {e}"))
-        })?;
-        let toolchain = toolchain(&work)?;
-        // Inputs are read from the checkout before anything is written: a missing one stops the run.
-        let manifest = input_manifest(cmd, &work, &commit)?;
-        let mut preamble = String::new();
-        for (path, digest) in &manifest {
-            preamble.push_str(&format!("input {path} {digest}\n"));
+        visit(&work)
+    })();
+    // The checkout is the runner's own scratch; the record and log are what it keeps.
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+#[derive(PartialEq)]
+struct Candidate {
+    body: serde_json::Map<String, Value>,
+    signer: String,
+    input_files: Value,
+    preamble: String,
+}
+
+impl Candidate {
+    fn id(&self) -> Result<String, RunError> {
+        gates::candidate_digest(&self.body, &self.signer).map_err(RunError::Usage)
+    }
+}
+
+fn candidate(
+    home: &Home,
+    cmd: &Registered,
+    work: &Path,
+    commit: &str,
+    bound: bool,
+) -> Result<Candidate, RunError> {
+    let lock = read_input(work, "Cargo.lock").map_err(|e| {
+        RunError::Missing(format!(
+            "the checkout at {commit} has no Cargo.lock, so its dependency closure is unknown: {e}"
+        ))
+    })?;
+    let policy = read_input(&home.dir, COMMANDS).map_err(RunError::Missing)?;
+    if digest("gate_commands", &policy) != home.registration {
+        return Err(RunError::Missing(
+            "The command registration changed. Reopen the runner home and select a fresh plan."
+                .into(),
+        ));
+    }
+    let manifest = input_manifest(cmd, work, commit)?;
+    let mut inputs = BTreeSet::new();
+    let mut preamble = String::new();
+    for (path, d) in &manifest {
+        preamble.push_str(&format!("input {path} {d}\n"));
+        inputs.insert(d.clone());
+    }
+    if bound || cmd.kind == Kind::E2e {
+        preamble.push_str(&format!("registration {}\n", home.registration));
+    }
+    // The v1 body carries a set of digests. Bind the ordered paths too, including repeated
+    // content and the independently owned command policy. The candidate binds the signer.
+    if bound {
+        let bytes = to_canonical_bytes(&json!({
+            "registration":home.registration, "files":manifest
+        }))
+        .map_err(|e| RunError::Usage(e.to_string()))?;
+        let named = digest("gate_input_manifest", &bytes);
+        preamble.push_str(&format!("manifest {named}\n"));
+        inputs.insert(named);
+    }
+    let body = json!({
+        "checkout": commit, "class": cmd.class, "closure": digest("cargo_lock", &lock),
+        "command": cmd.id, "format": gates::RECORD_FORMAT, "gate": cmd.gate,
+        "inputs": inputs, "milestone": cmd.milestone, "rung": cmd.rung,
+        "runner": home.runner, "toolchain": toolchain(work)?,
+    });
+    let Value::Object(body) = body else {
+        unreachable!("a fixed object")
+    };
+    Ok(Candidate {
+        body,
+        signer: hex(&home.public_key()),
+        input_files: json!(manifest),
+        preamble,
+    })
+}
+
+fn run_selected(
+    home: &Home,
+    id: &str,
+    repo: &Path,
+    commit: Option<&str>,
+    out: Option<&Path>,
+    expected: Option<&str>,
+) -> Result<Outcome, RunError> {
+    let (cmd, mut command) = home.command(id)?;
+    let commit = resolve_commit(repo, commit)?;
+    let label = id.replace(':', "-");
+    let out = out.map_or_else(
+        || {
+            home.dir
+                .join("records")
+                .join(format!("{label}-{commit}-{}", nanos()))
+        },
+        Path::to_path_buf,
+    );
+    if out.exists() && std::fs::read_dir(&out).map_or(true, |mut d| d.next().is_some()) {
+        return Err(RunError::Usage(format!(
+            "{} is not empty; a record is never written over",
+            out.display()
+        )));
+    }
+    with_checkout(home, repo, &commit, id, |work| {
+        let selected = candidate(home, cmd, work, &commit, expected.is_some())?;
+        if let Some(approved) = expected
+            && approved != selected.id()?
+        {
+            return Err(RunError::Unapproved("The selected checkout, runner, registration, toolchain or inputs differ from the approved plan. No command ran.".into()));
         }
+        let preamble = &selected.preamble;
         let run_id =
             (cmd.kind == Kind::E2e).then(|| format!("{label}-{}-{}", &commit[..12], nanos()));
         if run_id.is_some() {
-            steps::prepare(&work, &mut command)?;
-            preamble.push_str(&format!("registration {}\n", home.registration));
+            steps::prepare(work, &mut command)?;
         }
         std::fs::create_dir_all(&out)
             .map_err(|e| RunError::Usage(format!("{}: {e}", out.display())))?;
         let mut result = run_logged(
             command,
             cmd.timeout,
-            &work,
+            work,
             &out.join(LOG),
-            &preamble,
+            preamble,
             run_id.as_deref(),
         )?;
         let log =
             std::fs::read(out.join(LOG)).map_err(|e| RunError::Missing(format!("{LOG}: {e}")))?;
         let e2e = run_id.map(|r| {
-            let steps = steps::check(cmd, &work, &log, &preamble, &r);
+            let steps = steps::check(cmd, work, &log, preamble, &r);
             if result["kind"] == "pass"
                 && let Err(why) = &steps
             {
@@ -664,35 +763,18 @@ pub fn run_registered(
         });
         // Never attest a moving candidate. Keep the attempted log for diagnosis and leave the
         // record absent, so a new run can use a fresh output without replacing evidence.
-        if git(&work, &["rev-parse", "HEAD"]).as_deref() != Ok(commit.as_str())
-            || read_input(&work, "Cargo.lock").as_ref() != Ok(&lock)
-            || input_manifest(cmd, &work, &commit)? != manifest
-            || read_input(&home.dir, COMMANDS)
-                .map(|bytes| digest("gate_commands", &bytes))
-                .as_ref()
-                != Ok(&home.registration)
+        if git(work, &["rev-parse", "HEAD"]).as_deref() != Ok(commit.as_str())
+            || !log.starts_with(preamble.as_bytes())
+            || candidate(home, cmd, work, &commit, expected.is_some())? != selected
         {
-            return Err(RunError::Missing("The checkout, dependency lock, input manifest or command registration changed. Restore the approved inputs and run again with a fresh output.".into()));
+            return Err(RunError::Missing("The checkout, toolchain, dependency lock, input manifest or registration changed. Restore the approved inputs and run again with a fresh output.".into()));
         }
-        let inputs: BTreeSet<_> = manifest.into_iter().map(|(_, digest)| digest).collect();
         // Use the final outcome, including any failed step validation.
         let passed = result["kind"] == "pass";
-        let body = json!({
-            "at": utc_now(),
-            "checkout": commit,
-            "class": cmd.class,
-            "closure": digest("cargo_lock", &lock),
-            "command": cmd.id,
-            "format": gates::RECORD_FORMAT,
-            "gate": cmd.gate,
-            "inputs": inputs,
-            "log": digest(LOG_KIND, &log),
-            "milestone": cmd.milestone,
-            "result": result,
-            "rung": cmd.rung,
-            "runner": home.runner,
-            "toolchain": toolchain,
-        });
+        let mut body = Value::Object(selected.body);
+        body["at"] = json!(utc_now());
+        body["log"] = json!(digest(LOG_KIND, &log));
+        body["result"] = result;
         let msg = gates::signing_message(&body).map_err(RunError::Usage)?;
         let sig = home.key.sign(&msg);
         let record = json!({
@@ -709,10 +791,7 @@ pub fn run_registered(
             body: record["body"].clone(),
             e2e,
         })
-    })();
-    // The checkout is the runner's own scratch; the record and log are what it keeps.
-    let _ = std::fs::remove_dir_all(&work);
-    result
+    })
 }
 
 /// The toolchain the checkout selects (a `rust-toolchain.toml` in it applies): rustc's version line and host, and
@@ -875,7 +954,7 @@ fn envelope(
 
 pub const USAGE: &str = "usage: fwaste-gaterun init --runner <id> [--home <dir>] | key [--home <dir>] | \
                          gate <gate id> | ka run <KA id> | e2e <name> | monitor <name>, each with [--repo <path>] \
-                         [--commit <sha>] [--out <dir>] [--home <dir>] | \
+                         [--commit <sha>] [--plan | --candidate <digest>] [--out <dir>] [--home <dir>] | \
                          ka run --matrix <milestone> [--repo <path>] [--commit <sha>] [--home <dir>]";
 
 fn flags<'a>(
@@ -903,6 +982,13 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         let (exit, why) = match e {
             RunError::Usage(w) => (ExitCode::Usage, w),
             RunError::Missing(w) => (ExitCode::MissingInput, w),
+            RunError::Unapproved(why) => {
+                let refusal = fwaste_core::Refusal::new(fwaste_core::RefCode::Ref539, why);
+                return (
+                    refusal.envelope(verb, &utc_now()),
+                    i32::from(refusal.exit().code()),
+                );
+            }
         };
         (
             envelope(verb, false, exit, None, vec![NextAction::human(&why)]),
@@ -916,8 +1002,21 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
                 RunError::Usage(format!("{what}, not {id:?}; {USAGE}")),
             );
         }
-        match flags(rest, &["--repo", "--commit", "--out", "--home"]) {
-            Ok(f) => run_cli(verb, &id, &f).unwrap_or_else(|e| fail(verb, e)),
+        // Inspect flag positions only. A value that happens to equal --plan stays a value.
+        let mut args = rest.to_vec();
+        let plan = if let Some(pos) = rest.chunks(2).position(|pair| pair[0] == "--plan") {
+            args.remove(pos * 2);
+            true
+        } else {
+            false
+        };
+        let allowed: &[&str] = if plan {
+            &["--repo", "--commit", "--home"]
+        } else {
+            &["--repo", "--commit", "--out", "--home", "--candidate"]
+        };
+        match flags(&args, allowed) {
+            Ok(f) => run_cli(verb, &id, &f, plan).unwrap_or_else(|e| fail(verb, e)),
             Err(e) => fail(verb, RunError::Usage(e)),
         }
     };
@@ -1037,40 +1136,52 @@ fn run_cli(
     verb: &str,
     id: &str,
     f: &std::collections::BTreeMap<&str, &str>,
+    plan: bool,
 ) -> Result<(Envelope, i32), RunError> {
     let home = open_home(&home_dir(f)?)?;
     let repo = PathBuf::from(f.get("--repo").copied().unwrap_or("."));
-    let o = run_registered(
+    if plan {
+        let (cmd, _) = home.command(id)?;
+        let commit = resolve_commit(&repo, f.get("--commit").copied())?;
+        let selection = with_checkout(&home, &repo, &commit, id, |work| {
+            candidate(&home, cmd, work, &commit, true)
+        })?;
+        let digest = selection.id()?;
+        let result = json!({
+            "kind":"report", "report":"gate_plan", "candidate":selection.body,
+            "key":selection.signer, "registration":home.registration, "input_files":selection.input_files,
+            "steps":cmd.steps.len(), "executed":false
+        });
+        let mut env = envelope(verb, true, ExitCode::Ok, Some(result), Vec::new());
+        env.plan_digest = Some(digest);
+        return Ok((env, 0));
+    }
+    let expected = f.get("--candidate").copied();
+    let o = run_selected(
         &home,
         id,
         &repo,
         f.get("--commit").copied(),
         f.get("--out").map(Path::new),
+        expected,
     )?;
     let result = summary(&o);
-    if o.passed {
-        Ok((
-            envelope(verb, true, ExitCode::Ok, Some(result), Vec::new()),
-            0,
-        ))
+    let (exit, next) = if o.passed {
+        (ExitCode::Ok, Vec::new())
     } else {
         let why = format!(
             "{id} failed on {}; the signed record and its log are in {}",
             o.body["checkout"].as_str().unwrap_or(""),
             o.out.display()
         );
-        let exit = ExitCode::EvidenceInsufficient;
-        Ok((
-            envelope(
-                verb,
-                false,
-                exit,
-                Some(result),
-                vec![NextAction::human(&why)],
-            ),
-            i32::from(exit.code()),
-        ))
-    }
+        (
+            ExitCode::EvidenceInsufficient,
+            vec![NextAction::human(&why)],
+        )
+    };
+    let mut env = envelope(verb, o.passed, exit, Some(result), next);
+    env.plan_digest = expected.map(str::to_owned);
+    Ok((env, i32::from(exit.code())))
 }
 
 fn matrix_cli(

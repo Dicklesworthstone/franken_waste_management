@@ -857,7 +857,7 @@ pub fn envelope_with(
 
 pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwaste-verify census <manifest> \
                          [--as-of <t>] | fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> \
-                         [--as-of <t>] | fwaste-verify beads audit <issues.jsonl> [--root <dir>] \
+                         [--candidate <digest>] [--as-of <t>] | fwaste-verify beads audit <issues.jsonl> [--root <dir>] \
                          [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify gates [--milestone <m>] \
                          [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify plan check \
                          [--plan <file>] [--as-of <t>] | fwaste-verify envelope <file> [--as-of <t>] \
@@ -916,7 +916,7 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         _ => return usage(VERB, USAGE.to_string()),
     };
     let allowed: &[&str] = if verb == gates::VERB {
-        &["--as-of", "--gate", "--checkout", "--trust"]
+        &["--as-of", "--gate", "--checkout", "--trust", "--candidate"]
     } else if verb == beads::VERB {
         &["--as-of", "--root", "--records", "--trust"]
     } else {
@@ -981,12 +981,20 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         },
         Err(e) => return usage(verb, format!("--trust {trust}: {e}")),
     };
-    let outcome = gates::verify_registered(Path::new(path), gate, checkout, &trust);
-    envelope_with(
+    let expected = flags.get("--candidate").copied();
+    let outcome = match expected {
+        Some(id) => gates::verify_candidate(Path::new(path), gate, checkout, &trust, id),
+        None => gates::verify_registered(Path::new(path), gate, checkout, &trust),
+    };
+    let mut response = envelope_with(
         verb,
         outcome.as_ref().map(gates::RecordReport::to_json),
         &as_of,
-    )
+    );
+    if outcome.is_ok() {
+        response.0.plan_digest = expected.map(str::to_owned);
+    }
+    response
 }
 
 /// `fwaste-verify beads audit <issues.jsonl> [--root <dir>] [--records <dir> --trust <file>]`. The root defaults to

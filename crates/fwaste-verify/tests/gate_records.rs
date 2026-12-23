@@ -222,6 +222,93 @@ fn a_runner_signed_record_verifies_and_only_a_pass_counts() {
 }
 
 #[test]
+fn candidate_matches_the_selected_parameters_and_actual_signer_for_any_outcome() {
+    let start = Instant::now();
+    let d = fresh("selected");
+    // Construct the expectation from the registered run, before there is a record or log.
+    // No production field selection or candidate hashing code takes part in the expectation.
+    let plan = json!({
+        "key":public(RUNNER_SEED),
+        "candidate":{
+            "checkout":CHECKOUT, "class":"exit", "closure":digest("cargo_lock",b"the locked closure"),
+            "command":COMMAND, "format":"fwaste.gate_record.v1", "gate":GATE, "inputs":inputs(),
+            "milestone":"M0", "rung":"SC", "runner":RUNNER,
+            "toolchain":"rustc 1.95.0 (stable) x86_64-unknown-linux-gnu",
+        }
+    });
+    let mut hash = Sha256::new();
+    hash.update(b"fwaste\0gate_candidate\0v1\0");
+    hash.update(to_canonical_bytes(&plan).unwrap());
+    let expected = format!("sha256:{:x}", hash.finalize());
+    let policy = d.join("trust.json");
+    std::fs::write(&policy, trust_json().to_string()).unwrap();
+    let verify_plan = |code: i32| {
+        let invocation = std::process::Command::new(env!("CARGO_BIN_EXE_fwaste-verify"))
+            .arg("record")
+            .arg(&*d)
+            .args([
+                "--gate",
+                GATE,
+                "--checkout",
+                CHECKOUT,
+                "--candidate",
+                &expected,
+                "--trust",
+            ])
+            .arg(&policy)
+            .output()
+            .unwrap();
+        let e = fwaste_wire::envelope::Envelope::<Value>::decode(&invocation.stdout).unwrap();
+        assert_eq!(invocation.status.code(), Some(code), "{e:?}");
+        assert_eq!(i32::from(e.exit.code()), code);
+        e
+    };
+    write_signed(&d, &pass(), RUNNER_SEED, LOG_BYTES);
+    let ok = verify_plan(0);
+    assert_eq!(ok.plan_digest.as_ref(), Some(&expected));
+    assert_eq!(ok.result.unwrap()["counts"], true);
+    let log = b"gate failed\n";
+    let mut failure = body(json!({"kind":"fail","detail":"a failed test"}));
+    failure["log"] = json!(digest(LOG_KIND, log));
+    write_signed(&d, &failure, RUNNER_SEED, log);
+    assert_eq!(verify_plan(0).result.unwrap()["counts"], false);
+    // Signed by an authorized runner, on the same checkout, but for different inputs.
+    for (field, changed) in [
+        ("closure", json!(digest("cargo_lock", b"other"))),
+        ("inputs", json!([digest("input", b"a")])),
+        (
+            "toolchain",
+            json!("rustc 1.96.0 (stable) x86_64-unknown-linux-gnu"),
+        ),
+    ] {
+        let mut other = pass();
+        other[field] = changed;
+        write_signed(&d, &other, RUNNER_SEED, LOG_BYTES);
+        assert!(
+            gates::verify_registered(&d, GATE, CHECKOUT, &trust())
+                .unwrap()
+                .counts
+        );
+        assert_eq!(verify_plan(8).refusals[0].code, "FWASTE-REF-536");
+    }
+    let mut later = pass();
+    later["at"] = json!("2027-07-01T00:00:00Z");
+    write_signed(&d, &later, ROTATED_SEED, LOG_BYTES);
+    assert!(
+        gates::verify_registered(&d, GATE, CHECKOUT, &trust())
+            .unwrap()
+            .counts
+    );
+    assert_eq!(verify_plan(8).refusals[0].code, "FWASTE-REF-536");
+    step(
+        "candidate_matches_the_selected_parameters_and_actual_signer_for_any_outcome",
+        start,
+        &std::fs::read(d.join(RECORD)).unwrap(),
+        &[RefCode::Ref536],
+    );
+}
+
+#[test]
 fn a_forged_pass_is_refused() {
     let t = Instant::now();
     let d = fresh("forged");

@@ -212,6 +212,8 @@ pub struct RecordReport {
     pub record: String,
     /// The signed body.
     pub body: Map<String, Value>,
+    /// The actual attesting public key. A runner may rotate keys without changing its name.
+    pub signer: String,
     /// True only for a `pass` result.
     pub counts: bool,
 }
@@ -280,6 +282,7 @@ pub fn verify_record(
     Ok(RecordReport {
         record: digest(RECORD_KIND, &bytes),
         body: body.clone(),
+        signer: att["key"].as_str().expect("checked attestation").to_owned(),
         counts,
     })
 }
@@ -581,5 +584,7 @@ pub fn verify_registered(
 
 pub const GATES_VERB: &str = "verify.gates";
 
+mod candidate;
+pub use candidate::{candidate_digest, verify_candidate};
 mod status;
 pub use status::gates_view;
