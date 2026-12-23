@@ -148,13 +148,38 @@ glow += heatOf(vDensity) * 0.1 * uHeat;`,
     vertex: "vUnder = under;",
     declare: `varying float vUnder;\n${HEAT_GLSL}`,
     uniforms: { uHeat },
-    // Rolled layers a foot thick, and each evening's soil over seven of them.
-    shade: `float cAt = vUnder + 0.05 * (wasteNoise(at.xy * vec2(0.9, 0.0) + 3.0) - 0.5) + 0.03 * (wasteNoise(at.xy * vec2(4.0, 0.0)) - 0.5);
-float cDay = mod(cAt, 2.3);
-float cSeam = abs(fract(cDay / 0.31) - 0.5) * 0.31;
-cut *= vec3(0.86, 0.8, 0.72) * (0.72 + 0.28 * smoothstep(0.0, 0.035, 0.155 - cSeam));
-float cSoil = 1.0 - smoothstep(0.13, 0.17, cDay);
-cut = mix(cut, vec3(0.30, 0.225, 0.145) * (0.75 + 0.5 * wasteNoise(at.xy * 9.0)), cSoil);
+    // Rolled layers a foot thick, and each evening's soil over seven of them: six inches by rule (40 CFR 258.21), more or
+    // less as the dozer left it. Each layer is a patchwork of loads, and none of it lies quite level once it has settled.
+    shade: `float cPx = max(fwidth(at.y), 0.002);
+float cSag = 0.20 * (wasteNoise(vec2(at.x * 0.11, 2.0)) - 0.5) + 0.07 * (wasteNoise(vec2(at.x * 0.43, 5.0)) - 0.5);
+float cAt = vUnder + cSag * smoothstep(0.0, 0.5, vUnder);
+float cDayN = floor(cAt / 2.3), cDay = cAt - cDayN * 2.3;
+float cBlot = wasteNoise(at.xy * vec2(0.4, 1.6)) * 0.6 + wasteNoise(at.xy * vec2(1.9, 5.0)) * 0.4;
+vec3 cDirt = mix(vec3(0.150, 0.100, 0.058), vec3(0.265, 0.190, 0.115), cBlot) * (0.82 + 0.36 * wasteNoise(at.xy * 11.0));
+float cThick = 0.15 + 0.11 * (wasteNoise(vec2(at.x * 0.27, cDayN * 7.0 + 1.0)) - 0.45);
+float cRag = 0.045 * (wasteNoise(at.xy * vec2(2.3, 7.0)) - 0.5) + 0.02 * (wasteNoise(at.xy * vec2(9.0, 19.0)) - 0.5);
+float cSoil = 1.0 - smoothstep(cThick + cRag, cThick + cRag + max(cPx, 0.015), cDay);
+// Waste the next lift's drums pushed down into it, and soil smeared over the top of the layer below.
+cSoil *= 1.0 - 0.8 * smoothstep(0.62, 0.8, wasteNoise(at.xy * vec2(1.3, 3.0) + 9.0)) * smoothstep(cThick * 0.4, cThick, cDay);
+float cLay = (cDay - cThick) / 0.31 + 0.55 * (wasteNoise(at.xy * vec2(0.35, 1.1) + 3.0) - 0.5) + 0.2 * (wasteNoise(at.xy * vec2(1.4, 3.5) + 8.0) - 0.5);
+float cJoint = floor(cLay);
+// A dozer spreads each load as a wedge pushed forward, so one load runs out over the last on a slant.
+float cRun = (at.x + 3.5 * 0.31 * (cLay - cJoint) + 0.5 * (wasteNoise(vec2(at.y * 2.2, at.x * 0.6 + cJoint)) - 0.5)) / 2.6 + 3.0 * wasteHash(vec2(cJoint, cDayN + 5.0));
+float cN = floor(cRun), cIn = cRun - cN;
+vec2 cA = vec2(cN, cJoint + 31.0 * cDayN), cB = cA + vec2(cIn > 0.5 ? 1.0 : -1.0, 0.0);
+vec3 cOf = mix(vec3(wasteHash(cA), wasteHash(cA + 41.0), wasteHash(cA + 83.0)), vec3(wasteHash(cB), wasteHash(cB + 41.0), wasteHash(cB + 83.0)),
+  0.5 * smoothstep(0.075, 0.0, min(cIn, 1.0 - cIn)));
+// Loads finer than a pixel show their average.
+cOf = mix(cOf, vec3(0.5), smoothstep(0.08, 0.3, cPx));
+cut *= mix(0.76, 1.16, cOf.x) * mix(vec3(1.06, 0.98, 0.88), vec3(0.95, 0.98, 1.02), cOf.y);
+// Now and then a load is mostly soil, or wet and dark.
+cut = mix(cut, cDirt * 1.2, 0.55 * smoothstep(0.88, 0.93, cOf.z));
+cut *= 1.0 - 0.3 * smoothstep(0.08, 0.02, cOf.z);
+// The top of each rolled layer is where the cleats left fines, broken where a load rode over it.
+float cSeam = 1.0 - smoothstep(0.0, max(0.05, cPx * 1.5) / 0.31, fract(cLay));
+cSeam *= smoothstep(0.3, 0.55, wasteNoise(at.xy * vec2(0.5, 1.4) + 21.0)) * (1.0 - cSoil);
+cut = mix(cut, cDirt * 1.1, cSeam * 0.6);
+cut = mix(cut, cDirt, cSoil);
 cut *= 1.0 - 0.35 * uHeat;`,
   });
   const band = (into: THREE.Group, along: Float32Array, from: (i: number) => number, to: (i: number) => number, mat: THREE.Material): Band => {

@@ -171,9 +171,13 @@ test("the wheels turn the shafts and the converter as the ratios say", () => {
 });
 
 test("the model stands where FrankenSim's machine puts it", async () => {
-  const source = Bun.file("/dp/frankensim/apps/landfill/engine-landfill/src/compactor.rs");
-  if (!(await source.exists())) return console.log("skipped: FrankenSim is not on this machine");
-  const code = await source.text();
+  if (!(await Bun.file("/dp/frankensim/Cargo.toml").exists())) return console.log("skipped: FrankenSim is not on this machine");
+  // The machine began in the landfill app and moved into FrankenSim's own crates. Wherever it is, it must be found.
+  const places = ["crates/fs-system/src/landfill/compactor.rs", "apps/landfill/engine-landfill/src/compactor.rs"];
+  const texts = await Promise.all(places.map(async (p) => ((await Bun.file(`/dp/frankensim/${p}`).exists()) ? Bun.file(`/dp/frankensim/${p}`).text() : "")));
+  const code = texts.find((t) => t.includes("const LIFT_TOWER:"));
+  if (code === undefined) throw Error(`FrankenSim's compactor constants are in none of ${places.join(", ")}`);
+  console.log(`compared with ${places[texts.indexOf(code)]}`);
   /** The numbers a constant is made of, worked out where it is written as a sum. */
   const said = (name: string): number[] => {
     const text = new RegExp(`const ${name}: [^=]+=\\s*([^;]+);`).exec(code)![1]!.replaceAll("_", "").replace(/[[\]\s]/g, "");
