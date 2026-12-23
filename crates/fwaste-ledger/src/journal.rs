@@ -25,6 +25,9 @@
 use crate::cas::{Cas, CasRef, sync_dir, truncate_torn};
 use crate::digest::Digest;
 use crate::error::{Fault, Faults, LedgerError, Stage, SyncEvent, io};
+use crate::forecast_registry::{
+    SAMPLE_KIND, read_draws, registration_sample, stored_for_registration,
+};
 use crate::identity::{
     EffectKey, EffectKind, ExpectedState, OccurrenceId, PAYLOAD_KIND, PayloadDigest, StateRoot,
 };
@@ -306,6 +309,7 @@ pub struct ReplayReport {
     pub torn_tail_bytes: u64,
     /// Chain, sequence and identity failures (FWASTE-REF-531).
     pub mismatches: Vec<String>,
+    /// Effect payloads checked, plus each distinct sample checked once.
     pub payloads_verified: u64,
     /// Payloads that read `Expired` under their retention authority (not a failure).
     pub payloads_expired: u64,
@@ -346,6 +350,7 @@ pub fn replay(ledger: &Path, payloads: bool) -> Result<ReplayReport, LedgerError
     let cas = Cas::at(ledger);
     let retention = Retention::load(ledger).map_err(LedgerError::Io)?;
     let mut seen: HashSet<OccurrenceId> = HashSet::new();
+    let mut samples = HashMap::new();
     let mut verified = 0;
     let mut expired = 0;
     let mut failures = Vec::new();
@@ -355,7 +360,33 @@ pub fn replay(ledger: &Path, payloads: bool) -> Result<ReplayReport, LedgerError
         }
         if payloads {
             match cas.get(&b.payload, &retention) {
-                Ok(_) => verified += 1,
+                Ok(bytes) => {
+                    verified += 1;
+                    if b.kind != EffectKind::ForecastRegistration {
+                        return Ok(());
+                    }
+                    match registration_sample(&bytes) {
+                        Err(e) => failures.push(format!("seq {}: {e}", b.seq)),
+                        Ok(None) => {}
+                        Ok(Some((digest, n))) => {
+                            if let Some(prior) = samples.insert(digest, n) {
+                                if prior != n {
+                                    failures.push(format!(
+                                        "seq {}: sample {digest} registered with both {prior} and {n} draws", b.seq
+                                    ));
+                                }
+                                return Ok(());
+                            }
+                            match read_draws(&cas, &retention, digest, n) {
+                                Ok(_) => verified += 1,
+                                Err(e) if e.code() == Some(RefCode::Ref511) => expired += 1,
+                                Err(e) => {
+                                    failures.push(format!("seq {} sample {digest}: {e}", b.seq))
+                                }
+                            }
+                        }
+                    }
+                }
                 Err(e) if e.code() == Some(RefCode::Ref511) => expired += 1,
                 Err(e) => failures.push(format!("seq {}: {e}", b.seq)),
             }
@@ -987,6 +1018,10 @@ impl Writer {
         self.receipt(key.occurrence, key.payload)
     }
 
+    pub(crate) fn has_occurrence(&self, occurrence: OccurrenceId) -> bool {
+        self.index.contains_key(&occurrence)
+    }
+
     fn crashed(&mut self, e: LedgerError) -> LedgerError {
         if matches!(e, LedgerError::Crashed(_)) {
             self.poisoned = true;
@@ -1147,6 +1182,11 @@ impl Writer {
                 ),
             ));
         }
+        // A caller using the generic intent API must meet the same custody rule as register().
+        // Check under the fence, after retries have returned their existing receipt.
+        if it.kind == EffectKind::ForecastRegistration {
+            stored_for_registration(self, it.payload)?;
+        }
         self.faults.crash_at(Stage::Validated)?;
 
         // 4. Exactly one commit record.
@@ -1230,6 +1270,46 @@ impl Writer {
         })
     }
 
+    fn check_fence(&self) -> Result<(), LedgerError> {
+        match read_lease(&self.root)? {
+            Some(l) if l.token == self.token => self.check_len(),
+            _ => Err(LedgerError::refused(
+                RefCode::Ref510,
+                format!(
+                    "stale fenced writer: token {} no longer holds the lease",
+                    self.token
+                ),
+            )),
+        }
+    }
+
+    /// Store the draws under the same fence as expiry and collection. An independent file
+    /// handle releases the lock on drop, including when validation or the write fails.
+    pub(crate) fn put_sample(&self, bytes: &[u8]) -> Result<CasRef, LedgerError> {
+        if self.poisoned {
+            return Err(LedgerError::Poisoned);
+        }
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(self.root.join(LOCK))
+            .map_err(io(LOCK))?;
+        lock.lock().map_err(io("commit lock"))?;
+        self.check_fence()?;
+        let r = Cas::address(SAMPLE_KIND, bytes);
+        if self.retention.expired(&r.digest).is_some() {
+            return Err(LedgerError::refused(
+                RefCode::Ref511,
+                format!("sample {} has expired and cannot be stored again", r.digest),
+            ));
+        }
+        // A fresh registration must not hide damage to an existing forecast.
+        if self.cas.contains(&r.digest) {
+            self.cas.get(&r, &self.retention)?;
+        }
+        self.cas.put(SAMPLE_KIND, bytes)
+    }
+
     /// Check, under the commit lock, that this writer still holds the lease; then run `f`.
     fn fenced<T>(
         &mut self,
@@ -1239,17 +1319,7 @@ impl Writer {
             return Err(LedgerError::Poisoned);
         }
         self.lock.lock().map_err(io("commit lock"))?;
-        let out = match read_lease(&self.root) {
-            Ok(Some(l)) if l.token == self.token => self.check_len().and_then(|()| f(self)),
-            Ok(_) => Err(LedgerError::refused(
-                RefCode::Ref510,
-                format!(
-                    "stale fenced writer: token {} no longer holds the lease",
-                    self.token
-                ),
-            )),
-            Err(e) => Err(e),
-        };
+        let out = self.check_fence().and_then(|()| f(self));
         if self.lock.unlock().is_err() {
             self.poisoned = true;
         }
@@ -1260,7 +1330,14 @@ impl Writer {
     /// remove expired objects a crash left behind, and interrupted writes.
     pub fn gc(&mut self) -> Result<GcReport, LedgerError> {
         self.fenced(|w| {
-            let referenced: HashSet<Digest> = w.index.values().map(|i| i.payload.0).collect();
+            let (scan, referenced) =
+                reachable(&w.root.join(JOURNAL), w.journal_bytes, &w.cas, &w.retention)?;
+            if scan.valid_len != w.journal_bytes || scan.head != w.head {
+                return Err(LedgerError::refused(
+                    RefCode::Ref531,
+                    "the journal changed under the writer, so reachability is unknown",
+                ));
+            }
             let mut rep = GcReport::default();
             for d in w.cas.list()? {
                 if w.retention.expired(&d).is_some() {
@@ -1369,11 +1446,61 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), LedgerError> {
     f.sync_all().map_err(io(path.display()))
 }
 
-/// Copy a ledger's committed journal, retention and hold logs and CAS objects into `dest` (absent or empty), sync
+/// Walk only committed references. Finish the mark pass *before* touching any objects: if a live
+/// registration cannot be read, its draws could be anywhere in the CAS.
+fn reachable(
+    path: &Path,
+    len: u64,
+    cas: &Cas,
+    retention: &Retention,
+) -> Result<(Scan, HashSet<Digest>), LedgerError> {
+    let mut referenced = HashSet::new();
+    let mut forecasts = HashSet::new();
+    let scan = scan_prefix(path, Some(len), |b, _| {
+        if retention.expired(&b.payload.digest).is_none() {
+            referenced.insert(b.payload.digest);
+            if b.kind == EffectKind::ForecastRegistration {
+                forecasts.insert(b.payload.clone());
+            }
+        }
+        Ok(())
+    })?;
+    if !scan.mismatches.is_empty() {
+        return Err(mismatch_refusal(path, &scan.mismatches));
+    }
+    for payload in forecasts {
+        let bytes = cas.get(&payload, retention)?;
+        let sample = registration_sample(&bytes).map_err(|e| {
+            LedgerError::refused(RefCode::Ref530, format!("forecast {}: {e}", payload.digest))
+        })?;
+        if let Some((digest, _)) = sample
+            && retention.expired(&digest).is_none()
+        {
+            referenced.insert(digest);
+        }
+    }
+    Ok((scan, referenced))
+}
+
+/// Copy a ledger's committed journal, retention and hold logs and live or held CAS objects into `dest` (absent or empty), sync
 /// every file and directory written, then replay the copy with payload checks. A backup counts only once it is
 /// durable and verifies (ADR-LEDGER-08). The lease is not copied: a writer on the restored ledger takes a fencing
 /// token above every token its journal records.
 pub fn backup(ledger: &Path, dest: &Path) -> Result<ReplayReport, LedgerError> {
+    copy_ledger(ledger, dest, true)
+}
+
+/// Copy only objects reachable from the committed prefix for receipt export. A legal hold
+/// preserves uncommitted evidence for the custodian but does not make it part of a receipt.
+pub fn export_committed(ledger: &Path, dest: &Path) -> Result<ReplayReport, LedgerError> {
+    copy_ledger(ledger, dest, false)
+}
+
+fn copy_ledger(
+    ledger: &Path,
+    dest: &Path,
+    include_held: bool,
+) -> Result<ReplayReport, LedgerError> {
     let (path, len) = synced_prefix(ledger)?;
     if dest.exists()
         && fs::read_dir(dest)
@@ -1386,16 +1513,8 @@ pub fn backup(ledger: &Path, dest: &Path) -> Result<ReplayReport, LedgerError> {
             dest.display()
         )));
     }
-    let s = scan_prefix(&path, Some(len), |_, _| Ok(()))?;
     fs::create_dir_all(dest).map_err(io(dest.display()))?;
     let (src, dst) = (Cas::at(ledger), Cas::open(dest)?);
-    let mut journal = Vec::new();
-    File::open(&path)
-        .map_err(io(path.display()))?
-        .take(s.valid_len)
-        .read_to_end(&mut journal)
-        .map_err(io(path.display()))?;
-    write_synced(&dest.join(JOURNAL), &journal)?;
     for log in [RETENTION_LOG, HOLD_LOG] {
         match fs::read(ledger.join(log)) {
             Ok(b) => write_synced(&dest.join(log), &b)?,
@@ -1403,12 +1522,39 @@ pub fn backup(ledger: &Path, dest: &Path) -> Result<ReplayReport, LedgerError> {
             Err(e) => return Err(io(log)(e)),
         }
     }
+    // Use precisely the retention state the reader of this copy will see. A crash between
+    // logging expiry and unlinking the bytes must never bring those bytes back in a copy.
+    let retention = Retention::load(dest).map_err(LedgerError::Io)?;
+    let (s, mut objects) = reachable(&path, len, &src, &retention)?;
+    if include_held {
+        for d in src.list()? {
+            if retention.is_held(&d) && retention.expired(&d).is_none() {
+                objects.insert(d);
+            }
+        }
+    }
+    let mut journal = Vec::new();
+    File::open(&path)
+        .map_err(io(path.display()))?
+        .take(s.valid_len)
+        .read_to_end(&mut journal)
+        .map_err(io(path.display()))?;
+    write_synced(&dest.join(JOURNAL), &journal)?;
     let mut dirs = std::collections::BTreeSet::new();
-    for d in src.list()? {
+    for d in objects {
         let to = dst.object_path(&d);
         let shard = to.parent().expect("objects/<xx>").to_path_buf();
         fs::create_dir_all(&shard).map_err(io(shard.display()))?;
-        let bytes = fs::read(src.object_path(&d)).map_err(io(d))?;
+        let bytes = fs::read(src.object_path(&d)).map_err(|e| {
+            if e.kind() == ErrorKind::NotFound {
+                LedgerError::refused(
+                    RefCode::Ref530,
+                    format!("referenced CAS object {d} is missing"),
+                )
+            } else {
+                io(d)(e)
+            }
+        })?;
         write_synced(&to, &bytes)?;
         dirs.insert(shard);
     }
@@ -1419,6 +1565,12 @@ pub fn backup(ledger: &Path, dest: &Path) -> Result<ReplayReport, LedgerError> {
     }
     let rep = replay(dest, true)?;
     rep.check()?;
+    if rep.entries != s.entries || rep.head != s.head || rep.torn_tail_bytes != 0 {
+        return Err(LedgerError::refused(
+            RefCode::Ref531,
+            "the copy differs from the committed prefix",
+        ));
+    }
     Ok(rep)
 }
 

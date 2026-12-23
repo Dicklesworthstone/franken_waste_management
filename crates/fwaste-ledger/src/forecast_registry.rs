@@ -88,7 +88,7 @@ pub struct CategoryProbability {
 
 /// The forecast distribution: quantiles, categorical probabilities, or the digest of a stored sample.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Distribution {
     Quantiles {
         points: Vec<QuantilePoint>,
@@ -487,8 +487,8 @@ pub fn store_sample(w: &Writer, values: &[Decimal]) -> Result<Distribution, Ledg
 /// The only indirect CAS reference in a forecast. Decode the authenticated record, never an
 /// arbitrary payload containing a field named `digest`.
 pub(crate) fn registration_sample(payload: &[u8]) -> Result<Option<(Digest, u64)>, LedgerError> {
-    let record: ForecastRecord = from_canonical_json(payload)
-        .map_err(|e| usage(format!("forecast registration: {e}")))?;
+    let record: ForecastRecord =
+        from_canonical_json(payload).map_err(|e| usage(format!("forecast registration: {e}")))?;
     record.check()?;
     if let Distribution::Sample { digest, n } = record.dist {
         Ok(Some((Digest::parse(&digest).map_err(usage)?, n)))
@@ -569,6 +569,20 @@ pub fn register(
     rec: &ForecastRecord,
     now: TxTime,
 ) -> Result<Registered, LedgerError> {
+    register_with_draws(w, occurrence, world, rec, None, now)
+}
+
+/// Register a record and, when supplied, persist its exact draws before admitting the effect.
+/// The digest and count are part of the reviewed record. A retry must never rewrite a sample
+/// that has since expired or hide damage to a committed forecast.
+pub fn register_with_draws(
+    w: &mut Writer,
+    occurrence: OccurrenceId,
+    world: World,
+    rec: &ForecastRecord,
+    draws: Option<&[Decimal]>,
+    now: TxTime,
+) -> Result<Registered, LedgerError> {
     rec.check()?;
     let payload = to_canonical_bytes(rec).map_err(|e| usage(format!("forecast record: {e:?}")))?;
     let key = EffectKey {
@@ -587,6 +601,16 @@ pub fn register(
                 .with_evidence(format!("horizon [{}, {})", rec.horizon_start, rec.horizon_end))
                 .with_evidence(format!("registration time {}", civil(at))),
             ));
+        }
+    }
+    if let Some(values) = draws {
+        if sample_distribution(values)? != rec.dist {
+            return Err(usage(
+                "the draws differ from the sample in the forecast record",
+            ));
+        }
+        if !w.has_occurrence(occurrence) {
+            store_sample(w, values)?;
         }
     }
     let it = Intent {

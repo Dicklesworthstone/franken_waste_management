@@ -106,9 +106,14 @@ def check(raw, run, *, lifecycle_only=False):
                 or not all(valid_action(a) for a in actions)):
             raise ValueError(f"{step} has invalid command, run, result or remedy")
         if step in FOLLOW:
-            cut = argv[argv.index("--as-known-at" if "--as-known-at" in argv else "--as-of") + 1]
+            flag = "--as-of" if step == "match-historical-preview" else "--as-known-at"
+            if (argv.count(flag) != 1 or argv[-1] == flag
+                    or argv.count("--as-of") + argv.count("--as-known-at") != 1):
+                raise ValueError(f"{step} needs exactly one {flag} cut")
+            cut = argv[argv.index(flag) + 1]
             commands = [a["argv"] for a in actions if a["kind"] == "cmd"]
-            if len(commands) != 1 or commands[0][-2:] != ["--as-known-at", cut]:
+            if (len(commands) != 1 or commands[0][-2:] != ["--as-known-at", cut]
+                    or commands[0].count("--as-known-at") != 1 or "--as-of" in commands[0]):
                 raise ValueError(f"{step} lost its observation cut")
             follow[FOLLOW[step]] = commands[0]
         if step in follow and argv != follow[step]:

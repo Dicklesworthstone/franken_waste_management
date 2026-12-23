@@ -38,6 +38,7 @@ use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::time::Date;
 use fwaste_wire::canonical::from_canonical_json;
 use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World};
+use fwaste_wire::exact::Decimal;
 use fwaste_wire::noclaim::NoClaimFlags;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -111,7 +112,7 @@ pub struct Report {
     pub journal_entries: Option<u64>,
     /// The journal's head root (the genesis root for an empty journal).
     pub head: Option<String>,
-    /// Distinct payloads present whose bytes match their address.
+    /// Distinct effect payloads and forecast samples present whose bytes match their address.
     pub payloads_verified: u64,
     /// Distinct payloads absent because `retention.jsonl` records their expiry.
     pub payloads_expired: u64,
@@ -179,8 +180,9 @@ pub fn verify_bundle(bundle: &Path) -> Result<Report, VerifyError> {
     verify_bundle_with(bundle, |_, _| {})
 }
 
-/// Verify the bundle at `bundle`, handing each payload whose bytes match its address to `on_payload` (its digest and
-/// bytes) as it is checked. A payload handed over is not yet a verdict on the bundle: only `Ok` is.
+/// Verify the bundle at `bundle`, handing each distinct effect payload to `on_payload` (its digest and
+/// bytes). Forecast draws are checked separately. A payload handed over is not yet a verdict on the bundle:
+/// only `Ok` is.
 pub fn verify_bundle_with(
     bundle: &Path,
     mut on_payload: impl FnMut(&str, &[u8]),
@@ -418,12 +420,27 @@ fn read_expired(bundle: &Path, found: &BTreeSet<String>, f: &mut Findings) -> Ha
     }
     canonical_lines(bundle, RETENTION, f)
         .iter()
-        .filter_map(|v| match v.get("digest").and_then(Value::as_str) {
-            Some(d) if is_digest(d) => Some(d.to_string()),
-            _ => {
-                f.bad(format!("{RETENTION}: an expiry without a digest: {v}"));
-                None
+        .filter_map(|v| {
+            let Some(d) = v["digest"].as_str().filter(|d| is_digest(d)) else {
+                f.bad(format!("{RETENTION}: an expiry without a digest"));
+                return None;
+            };
+            if v.as_object().is_none_or(|o| o.len() != 4)
+                || v["at"].as_i64().is_none()
+                || ["authority", "reason"]
+                    .iter()
+                    .any(|&k| v[k].as_str().is_none_or(|s| s.trim().is_empty()))
+            {
+                f.bad(format!(
+                    "{RETENTION}: expiry for {d} needs authority, reason and time"
+                ));
             }
+            if found.contains(&object_path(d)) {
+                f.bad(format!(
+                    "{RETENTION}: expired object {d} is still in the bundle"
+                ));
+            }
+            Some(d.to_string())
         })
         .collect()
 }
@@ -474,7 +491,8 @@ struct Body {
     tx_time: i64,
     valid: (Date, Date),
     occurrence: String,
-    payload: (String, String, u64),
+    forecast: bool,
+    payload: (String, u64),
 }
 
 fn body_fields(v: &Value) -> Result<Body, String> {
@@ -492,16 +510,14 @@ fn body_fields(v: &Value) -> Result<Body, String> {
     if pk != ["digest", "kind", "len"] {
         return Err(format!("payload fields {pk:?} are not digest, kind, len"));
     }
+    if p["kind"] != "effect-payload" {
+        return Err("journal v1 requires payload kind effect-payload".into());
+    }
     let payload = (
         p["digest"]
             .as_str()
             .filter(|d| is_digest(d))
             .ok_or("payload digest is not sha256:<hex>")?
-            .to_string(),
-        p["kind"]
-            .as_str()
-            .filter(|k| !k.is_empty())
-            .ok_or("payload kind is not a name")?
             .to_string(),
         p["len"].as_u64().ok_or("payload len is not a count")?,
     );
@@ -521,6 +537,7 @@ fn body_fields(v: &Value) -> Result<Body, String> {
         tx_time: o["tx_time"].as_i64().ok_or("tx_time is not an integer")?,
         valid: (date("valid_start")?, date("valid_end")?),
         occurrence: occurrence.to_string(),
+        forecast: s("kind")? == "forecast_registration",
         payload,
     })
 }
@@ -561,7 +578,7 @@ fn verify_journal(
     let mut prior = digest("state-root", b"genesis");
     let mut last_tx = i64::MIN;
     let mut occurrences: HashSet<String> = HashSet::new();
-    let mut payloads_seen: HashSet<String> = HashSet::new();
+    let mut effects: BTreeMap<String, (u64, u64, bool)> = BTreeMap::new();
     let mut receipts_seen = 0u64;
     let mut n = 0u64;
     let mut line = Vec::new();
@@ -631,12 +648,14 @@ fn verify_journal(
                         b.occurrence
                     ));
                 }
-                let (pd, kind, len) = &b.payload;
-                if payloads_seen.insert(pd.clone()) {
-                    check_payload(
-                        bundle, found, expired, pd, kind, *len, no, f, report, on_payload,
-                    );
+                let (pd, len) = &b.payload;
+                let (prior_len, _, forecast) =
+                    effects.entry(pd.clone()).or_insert((*len, no, false));
+                if *prior_len != *len {
+                    f.bad(format!("{JOURNAL} line {no}: conflicting lengths for {pd}"));
                 }
+                // A reused address must be checked as a forecast even if another effect named it first.
+                *forecast |= b.forecast;
                 if let Some((key, root)) = receipts.get(&n) {
                     receipts_seen += 1;
                     let have = format!("{}:{pd}", b.occurrence);
@@ -653,6 +672,55 @@ fn verify_journal(
         prior = stated;
         n += 1;
     }
+    let objects = Objects {
+        bundle,
+        found,
+        expired,
+    };
+    let mut samples = BTreeMap::new();
+    for (pd, (len, no, forecast)) in effects {
+        let Some(bytes) = objects.read(&pd, Some(len), no, f, report) else {
+            continue;
+        };
+        let value = match from_canonical_json::<Value>(&bytes) {
+            Ok(value) => value,
+            Err(e) => {
+                f.bad(format!("{pd}: the payload is not canonical JSON: {e}"));
+                continue;
+            }
+        };
+        if forecast {
+            match forecast_sample(&value) {
+                Ok(Some((digest, count))) => {
+                    let (prior, _) = samples.entry(digest.to_string()).or_insert((count, no));
+                    if *prior != count {
+                        f.bad(format!(
+                            "{JOURNAL} line {no}: conflicting draw counts for sample {digest}"
+                        ));
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => f.bad(format!("{JOURNAL} line {no}: {e}")),
+            }
+        }
+        report.payloads_verified += 1;
+        on_payload(&pd, &bytes);
+    }
+    for (pd, (count, no)) in samples {
+        let Some(bytes) = objects.read(&pd, None, no, f, report) else {
+            continue;
+        };
+        match from_canonical_json::<Vec<Decimal>>(&bytes) {
+            Ok(values) if values.len() as u64 == count => report.payloads_verified += 1,
+            Ok(values) => f.bad(format!(
+                "sample {pd}: {} draws, expected {count}",
+                values.len()
+            )),
+            Err(e) => f.bad(format!(
+                "sample {pd}: expected a canonical array of decimals: {e}"
+            )),
+        }
+    }
     if receipts_seen < receipts.len() as u64 {
         for seq in receipts.keys().filter(|s| **s >= n) {
             f.receipts
@@ -663,50 +731,84 @@ fn verify_journal(
     report.head = Some(prior);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn check_payload(
-    bundle: &Path,
-    found: &BTreeSet<String>,
-    expired: &HashSet<String>,
-    pd: &str,
-    kind: &str,
-    len: u64,
-    no: u64,
-    f: &mut Findings,
-    report: &mut Report,
-    on_payload: &mut impl FnMut(&str, &[u8]),
-) {
+fn forecast_sample(record: &Value) -> Result<Option<(&str, u64)>, &'static str> {
+    let dist = &record["dist"];
+    match dist["kind"].as_str() {
+        Some("quantiles" | "categorical") => Ok(None),
+        Some("sample") => {
+            let digest = dist["digest"]
+                .as_str()
+                .filter(|d| is_digest(d))
+                .ok_or("invalid forecast sample digest")?;
+            let n = dist["n"]
+                .as_u64()
+                .filter(|n| *n > 0)
+                .ok_or("invalid forecast sample count")?;
+            if dist.as_object().is_none_or(|o| o.len() != 3) {
+                return Err("unexpected fields in a forecast sample reference");
+            }
+            Ok(Some((digest, n)))
+        }
+        _ => Err("missing or unknown forecast distribution"),
+    }
+}
+
+fn object_path(pd: &str) -> String {
     let hex = &pd["sha256:".len()..];
-    let rel = format!("{OBJECTS}/{}/{}", &hex[..2], &hex[2..]);
-    if !found.contains(&rel) {
-        if expired.contains(pd) {
+    format!("{OBJECTS}/{}/{}", &hex[..2], &hex[2..])
+}
+
+struct Objects<'a> {
+    bundle: &'a Path,
+    found: &'a BTreeSet<String>,
+    expired: &'a HashSet<String>,
+}
+
+impl Objects<'_> {
+    /// Only a direct effect has a journal byte length. A sample commits its draw count instead.
+    fn read(
+        &self,
+        pd: &str,
+        len: Option<u64>,
+        no: u64,
+        f: &mut Findings,
+        report: &mut Report,
+    ) -> Option<Vec<u8>> {
+        let rel = object_path(pd);
+        if self.expired.contains(pd) {
             report.payloads_expired += 1;
-        } else {
+            return None;
+        }
+        if !self.found.contains(&rel) {
             f.bad(format!(
                 "{JOURNAL} line {no}: payload {pd} is neither in the bundle nor recorded as expired"
             ));
+            return None;
         }
-        return;
+        let bytes = std::fs::read(self.bundle.join(&rel))
+            .map_err(|e| f.bad(format!("{rel}: {e}")))
+            .ok()?;
+        if let Some(len) = len
+            && bytes.len() as u64 != len
+        {
+            f.bad(format!(
+                "{rel}: {} bytes, the journal says {len}",
+                bytes.len()
+            ));
+            return None;
+        }
+        let kind = if len.is_some() {
+            "effect-payload"
+        } else {
+            "forecast_sample"
+        };
+        let got = digest(kind, &bytes);
+        if got != pd {
+            f.bad(format!("{rel}: the bytes address to {got}, not {pd}"));
+            return None;
+        }
+        Some(bytes)
     }
-    let bytes = match std::fs::read(bundle.join(&rel)) {
-        Ok(b) => b,
-        Err(e) => return f.bad(format!("{rel}: {e}")),
-    };
-    if bytes.len() as u64 != len {
-        return f.bad(format!(
-            "{rel}: {} bytes, the journal says {len}",
-            bytes.len()
-        ));
-    }
-    let got = digest(kind, &bytes);
-    if got != pd {
-        return f.bad(format!("{rel}: the bytes address to {got}, not {pd}"));
-    }
-    if let Err(e) = from_canonical_json::<Value>(&bytes) {
-        return f.bad(format!("{rel}: the payload is not canonical JSON: {e}"));
-    }
-    report.payloads_verified += 1;
-    on_payload(pd, &bytes);
 }
 
 /// The `FMT-ENV-1` envelope for a bundle verification outcome, and the process exit code it carries.

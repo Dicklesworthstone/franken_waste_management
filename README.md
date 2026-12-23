@@ -255,9 +255,11 @@ gaps and how to build and verify the current edition.
 >   vintages never reach an earlier cut. Each resolution is scored by its registered rule (CRPS, Brier, interval
 >   or log score). The leaderboard and monitor compare unique pairs on the same published outcome.
 >   A breach requires downgrading the model's known claims to `Estimated` and widening intervals until
->   recalibration. The read-only monitor reports that requirement. Applying it to claims remains open. A sample
->   forecast registers only once its values are stored in the ledger's CAS, so they cannot be withheld after the
->   outcome. It is scored by the exact CRPS of its empirical distribution and monitored like any other.
+>   recalibration. The read-only monitor reports that requirement. Applying it to claims remains open.
+>   [A sample forecast](#register-and-check-a-sample-forecast) stores its draws before registration.
+>   The score is the exact CRPS of its empirical distribution. Historical follow-up commands keep the
+>   observation cut. The triage list keeps a forecast pending until its declared vintage has one
+>   unambiguous observation.
 > - **BD-013** (claim model) is in progress. A claim cannot exist without an evidence class and a basis (REF-210),
 >   and its value is read only together with them and its five-dimension knowledge state. Quantity sets intersect
 >   only jointly valid members, return the set when asked for a point (REF-230), and show contradictions rather
@@ -447,6 +449,39 @@ bead polishing; they have been applied and do not run again.
 | A CLI result | [The registry](registries/verbs.toml) supplies the grammar. [Handlers](crates/fwaste-cli/src/run.rs) return a versioned envelope with the result or a refusal and next action. For a journaled run, follow the [ledger](crates/fwaste-ledger/) to the stored bytes and check the exported receipt with the [offline verifier](crates/fwaste-verify/). |
 | A private atlas scenario | [The publisher](tools/decision_checks/atlas_release.py) binds local studies and their pages to a release. [Compare the source calculation with offline Chrome](docs/us-waste-twin.md#check-the-two-capacity-pages) before trusting a changed installation. Annual reports fix the inputs. The trucks and closures are assumptions. |
 | The [public site](#build-the-website) | [The extractor](web/src/extract.ts) cuts federal data for the site. The [Rust engine](crates/fwaste-verify/examples/site_engine.rs) runs in WebAssembly. State records, private receipts and atlas files stay out of the site. |
+
+### Register and check a sample forecast
+
+In a forecast record with `"rule":{"kind":"crps"}`, give the draws as decimal strings in their
+original order. For example, the following is the value of `dist`.
+
+```json
+{"kind":"sample","values":["90.00","110"]}
+```
+
+Use an authorized mandate and a private run directory. Keep the complete record and mandate
+outside version control. The plan checks the input without writing the draws.
+
+```bash
+fwaste --principal "$principal" --mandate "$mandate" --plan forecast register \
+  --run "$run" --record "$record" |
+  jq '{plan_digest, distribution: .result.record.dist, next_actions}'
+```
+
+Review the count and digest, then run the commit command in `next_actions`. The digest binds the
+draw order and precision. Repeating the same commit returns the original receipt. To reuse an
+existing sample in the same run, supply the returned `kind`, `digest` and `n` in place of the
+inline distribution. A landfill forecast requires at least two different outcomes. The values
+`"5"` and `"5.00"` describe just one.
+
+A score preview reads the stored draws. Recording the resolution requires authority for
+`forecast.score`. Shadow and Replay refuse that write before opening the input files.
+For an observation of 100, the two draws above give a score of 5.
+
+Keep the receipt bundle private. It includes the actual draws for committed forecasts.
+Cleanup follows those references, and replay and offline verification check the bytes and
+count. A missing or altered sample fails verification (FWASTE-REF-530). An authorized expiry
+retains the commitment and prevents scoring from those draws (FWASTE-REF-511).
 
 ## Working with the plan and beads
 

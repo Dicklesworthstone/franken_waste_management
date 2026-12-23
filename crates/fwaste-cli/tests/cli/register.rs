@@ -121,6 +121,169 @@ fn a_landfill_forecast_is_registered_once_across_a_lost_reply() {
 }
 
 #[test]
+fn a_sample_is_reviewed_by_address_then_scored_from_the_exported_draws() {
+    use fwaste_ledger::forecast_registry::{Distribution, read_sample, sample_distribution};
+    use fwaste_wire::exact::Decimal;
+    use std::path::Path;
+
+    let desk = Desk::open("twin-draws");
+    let values = ["90.00", "110"].map(|s| Decimal::parse(s).unwrap());
+    let expected = sample_distribution(&values).unwrap();
+    let input = json!({"dist":{"kind":"sample", "values":values}});
+    let record = desk.record("draws", input.clone());
+    let plan = desk.plan("sample-plan", &record, 0);
+    let public = &plan.result.as_ref().unwrap()["record"]["dist"];
+    assert_eq!(public, &json!(expected));
+    assert!(public.get("values").is_none());
+    let commands = cmd_argvs(&plan);
+    let commit = argv_of(&commands[0]);
+    // Reordering the same draws leaves the empirical CDF unchanged but changes the reviewed bytes.
+    desk.record(
+        "draws",
+        json!({"dist":{"kind":"sample","values":["110","90.00"]}}),
+    );
+    let (exit, changed) = fwaste("sample-changed", &commit);
+    assert_eq!(exit, 7, "{}", why(&changed));
+    assert_eq!(changed.refusals[0].code, "FWASTE-REF-539");
+    assert!(!Path::new(&desk.ledger).exists());
+    desk.record("draws", input);
+    let first = desk.follow("sample-admit", &commit).result.unwrap();
+    let retry = desk.follow("sample-retry", &commit).result.unwrap();
+    assert_eq!(first["forecast"], retry["forecast"]);
+    assert_eq!(first["root"], retry["root"]);
+    assert_eq!(desk.held().len(), 1);
+
+    // A record using the stored digest is the same registration, with a different file name.
+    let digest_only = desk.record("pointer", json!({"dist":public}));
+    let pointer_plan = desk.plan("sample-pointer", &digest_only, 0);
+    assert_eq!(pointer_plan.plan_digest, plan.plan_digest);
+    let pointer_commands = cmd_argvs(&pointer_plan);
+    let pointer = desk.follow("sample-pointer-commit", &argv_of(&pointer_commands[0]));
+    assert_eq!(pointer.result.unwrap()["forecast"], first["forecast"]);
+    let bundle = desk.dir.0.join("receipt");
+    let exported = desk.send(
+        "sample-export",
+        &[
+            "receipt",
+            "export",
+            &desk.ledger,
+            "--out",
+            bundle.to_str().unwrap(),
+        ],
+        0,
+    );
+    let report = exported.result.unwrap();
+    assert_eq!(report["journal_entries"], 1);
+    assert_eq!(report["payloads_verified"], 2);
+    assert_eq!(
+        fwaste_verify::verify_bundle(&bundle)
+            .unwrap()
+            .payloads_verified,
+        2
+    );
+    assert_eq!(read_sample(&bundle, &expected).unwrap(), values);
+
+    let resolution = desk.dir.0.join("observation.json");
+    std::fs::write(
+        &resolution,
+        json!({
+            "forecast":first["forecast"], "vintage":{"kind":"first_release"},
+            "outcome":{"kind":"value","value":"100"},
+            "published":4_110_000_000_i64, "retrieved":4_110_000_060_i64
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for (name, run) in [
+        ("sample-score", desk.ledger.as_str()),
+        ("sample-restored-score", bundle.to_str().unwrap()),
+    ] {
+        let (exit, scored) = fwaste(
+            name,
+            &[
+                "forecast",
+                "score",
+                "--run",
+                run,
+                "--resolution",
+                resolution.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(exit, 0, "{}", why(&scored));
+        assert_eq!(
+            scored.result.unwrap()["score"],
+            json!({"kind":"value","score":"5.000000000000000000","exact":true})
+        );
+    }
+    let Distribution::Sample { digest, .. } = expected else {
+        unreachable!()
+    };
+    let path = fwaste_ledger::cas::Cas::at(Path::new(&desk.ledger))
+        .object_path(&fwaste_ledger::Digest::parse(&digest).unwrap());
+    std::fs::write(path, br#"["90.00","111"]"#).unwrap();
+    let damaged = desk.plan("sample-bad-pointer", &digest_only, 8);
+    assert_eq!(damaged.refusals[0].code, "FWASTE-REF-530");
+}
+
+#[test]
+fn a_twin_requires_actual_spread_in_a_sample_including_a_previously_stored_one() {
+    let desk = Desk::open("sample-range");
+    let same = desk.record(
+        "same",
+        json!({"dist":{"kind":"sample","values":["5","5.00","5.0"]}}),
+    );
+    let env = desk.plan("sample-flat", &same, 3);
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-230");
+    for (name, dist) in [
+        ("empty", json!({"kind":"sample","values":[]})),
+        ("numeric", json!({"kind":"sample","values":[1,2]})),
+        (
+            "mixed",
+            json!({"kind":"sample","values":["1","2"],"digest":flags()[3],"n":2}),
+        ),
+        (
+            "extra",
+            json!({"kind":"sample","values":["1","2"],"weight":"1"}),
+        ),
+        (
+            "wrong-kind",
+            json!({"kind":"quantiles","values":["1","2"],"points":[{"level":"0.5","value":"2"}]}),
+        ),
+    ] {
+        let bad = desk.record(name, json!({"dist":dist}));
+        desk.plan(name, &bad, 2);
+    }
+    let missing = desk.record(
+        "unavailable",
+        json!({"dist":{"kind":"sample","digest":flags()[3],"n":2}}),
+    );
+    let unavailable = desk.plan("sample-not-stored", &missing, 8);
+    assert_eq!(unavailable.refusals[0].code, "FWASTE-REF-530");
+    assert!(!std::path::Path::new(&desk.ledger).exists());
+
+    // A general empirical distribution may be degenerate. Reading it back by digest cannot
+    // turn a single value into a landfill range.
+    let general = desk.send(
+        "sample-general",
+        &[
+            "--plan",
+            "forecast",
+            "register",
+            "--run",
+            &desk.ledger,
+            "--record",
+            &same,
+        ],
+        0,
+    );
+    let commands = cmd_argvs(&general);
+    desk.follow("sample-general-commit", &argv_of(&commands[0]));
+    let stored = desk.record("stored", json!({"dist":desk.held()[0]["record"]["dist"]}));
+    let env = desk.plan("sample-flat-pointer", &stored, 3);
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-230");
+}
+
+#[test]
 fn a_twin_forecast_names_one_site_keeps_its_range_and_can_be_scored() {
     let desk = Desk::open("twin-register-refused");
     let one = json!([{"level":"0.50","value":"455000"}]);

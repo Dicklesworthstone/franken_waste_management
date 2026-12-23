@@ -31,7 +31,7 @@ use fwaste_core::authz::{
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::registry::{NextDef, REFUSALS};
 use fwaste_core::time::TxTime;
-use fwaste_ledger::forecast_registry::{ForecastRecord, ResolutionRecord};
+use fwaste_ledger::forecast_registry::ResolutionRecord;
 use fwaste_ledger::forecast_score::Monitor;
 use fwaste_ledger::journal;
 use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
@@ -1632,17 +1632,19 @@ fn forecast_register(
             return env;
         }
     };
-    let rec: ForecastRecord = match from_strict_json(&bytes) {
-        Ok(r) => r,
-        Err(e) => {
-            return usage(
-                id,
-                as_of,
-                format!("--record {record_path:?} is not a valid ForecastRecord JSON ({e:?})"),
-                Vec::new(),
-            );
-        }
-    };
+    let forecast::RecordInput { record: rec, draws } =
+        match forecast::record_input(&bytes, Path::new(&run)) {
+            Ok(r) => r,
+            Err(LedgerError::Usage(why)) => {
+                return usage(
+                    id,
+                    as_of,
+                    format!("--record {record_path:?}: {why}"),
+                    Vec::new(),
+                );
+            }
+            Err(e) => return ledger_failure(id, as_of, e),
+        };
     // The command again, from its own words on.
     let mut again = call.verb.words.to_vec();
     let mut site = None;
@@ -1651,7 +1653,7 @@ fn forecast_register(
             Ok(found) => found,
             Err(env) => return *env,
         };
-        match forecast::twin_site(&index, pin, &rec) {
+        match forecast::twin_site_with_draws(&index, pin, &rec, draws.as_deref()) {
             Ok(found) => site = Some(found),
             Err(e) => return ledger_failure(id, as_of, e),
         }
@@ -1691,7 +1693,7 @@ fn forecast_register(
             }
             Err(e) => ledger_failure(id, as_of, e),
         },
-        RegisterMode::Commit(digest) => match forecast::commit_register(&asked, digest, now) {
+        RegisterMode::Commit(digest) => match forecast::commit_register_with_draws(&asked, digest, now, draws.as_deref()) {
             Ok(out) => {
                 let mut env = envelope(id, as_of, ExitCode::Ok, told(out.result));
                 env.plan_digest = Some(out.plan_digest);

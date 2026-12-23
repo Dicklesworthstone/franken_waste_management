@@ -310,6 +310,133 @@ fn rechain(bundle: &Path, change: impl Fn(usize, &mut journal::CommitBody), extr
 }
 
 #[test]
+fn the_offline_reader_follows_sample_references_even_after_a_new_manifest() {
+    use fwaste_ledger::cas::Cas;
+    use fwaste_ledger::forecast_registry::{
+        ForecastRecord, SAMPLE_KIND, register, sample_bytes, store_sample,
+    };
+    let root = fresh("samples");
+    let ledger = root.join("ledger");
+    let (mut writer, _) = Writer::open(&ledger, "forecast", at(0), 3600).unwrap();
+    let draws = ["9.50", "10", "11"].map(|s| Decimal::parse(s).unwrap());
+    let bytes = sample_bytes(&draws).unwrap();
+    let sample = Cas::address(SAMPLE_KIND, &bytes);
+    let mut rec: ForecastRecord = serde_json::from_value(json!({
+        "estimand":"net_t", "subject":"site:analog-1",
+        "horizon_start":"2027-02-01", "horizon_end":"2027-03-01",
+        "cut":writer.head().0.to_string(), "dist":store_sample(&writer, &draws).unwrap(),
+        "rule":{"kind":"crps"}, "publication_by":"2027-04-01", "resolution_source":"scale",
+        "target_vintage":{"kind":"first_release"}, "purpose":"prospective",
+        "model":"monthly", "baseline":"seasonal"
+    }))
+    .unwrap();
+    let first = register(&mut writer, occ(1), World::Sim, &rec, at(1)).unwrap();
+    rec.model = "monthly-v2".into();
+    register(&mut writer, occ(2), World::Sim, &rec, at(2)).unwrap();
+    let good = root.join("good");
+    journal::export_committed(&ledger, &good).unwrap();
+    write_manifest(&good);
+    let mut handed_over = Vec::new();
+    let report = verify_bundle_with(&good, |d, _| handed_over.push(d.to_owned())).unwrap();
+    assert_eq!(
+        (report.journal_entries, report.payloads_verified),
+        (Some(2), 3)
+    );
+    assert_eq!(handed_over.len(), 2);
+    assert!(!handed_over.contains(&sample.digest.to_string()));
+
+    let reject = |dir: &Path, reason: &str| {
+        write_manifest(dir);
+        let refusal = check_refused(verify_bundle(dir), RefCode::Ref530);
+        assert!(
+            refusal.evidence.iter().any(|e| e.contains(reason)),
+            "{reason}: {refusal:?}"
+        );
+    };
+    // Copy only the journal and its direct payloads, as a broken exporter might.
+    let missing = root.join("missing");
+    let incomplete = Cas::open(&missing).unwrap();
+    std::fs::copy(good.join(journal::JOURNAL), missing.join(journal::JOURNAL)).unwrap();
+    for (body, _) in journal::records(&good).unwrap() {
+        let direct = journal::load_payload(&good, &body.payload).unwrap();
+        assert_eq!(
+            incomplete.put("effect-payload", &direct).unwrap(),
+            body.payload
+        );
+    }
+    reject(&missing, "neither in the bundle nor recorded as expired");
+    // A digest by itself is not an expiry.
+    std::fs::write(
+        missing.join("retention.jsonl"),
+        format!("{}\n", json!({"digest":sample.digest.to_string()})),
+    )
+    .unwrap();
+    reject(&missing, "needs authority, reason and time");
+    let changed = root.join("changed");
+    copy_dir(&good, &changed);
+    std::fs::write(
+        Cas::at(&changed).object_path(&sample.digest),
+        br#"["9.50","10","12"]"#,
+    )
+    .unwrap();
+    reject(&changed, "the bytes address to");
+
+    // Even a correctly re-chained, re-addressed registration must match the stored array.
+    for (name, n, reason) in [
+        ("count", 4, "draws, expected 4"),
+        ("conflict", 2, "conflicting draw counts"),
+        ("zero", 0, "invalid forecast sample count"),
+    ] {
+        let dir = root.join(name);
+        copy_dir(&good, &dir);
+        let mut altered = serde_json::to_value(&rec).unwrap();
+        altered["dist"]["n"] = json!(n);
+        let parent = Cas::at(&dir)
+            .put("effect-payload", &to_canonical_bytes(&altered).unwrap())
+            .unwrap();
+        rechain(
+            &dir,
+            |i, b| {
+                if i == 1 || name != "conflict" {
+                    b.payload = parent.clone();
+                }
+            },
+            None,
+        );
+        reject(&dir, reason);
+    }
+    let malformed = root.join("malformed");
+    copy_dir(&good, &malformed);
+    let values = Cas::at(&malformed).put(SAMPLE_KIND, b"[9,10,11]").unwrap();
+    let mut altered = serde_json::to_value(&rec).unwrap();
+    altered["dist"]["digest"] = json!(values.digest.to_string());
+    let parent = Cas::at(&malformed)
+        .put("effect-payload", &to_canonical_bytes(&altered).unwrap())
+        .unwrap();
+    rechain(
+        &malformed,
+        |_, b| {
+            if b.payload.digest == first.forecast.payload.0 {
+                b.payload = parent.clone();
+            }
+        },
+        None,
+    );
+    reject(&malformed, "canonical array of decimals");
+
+    writer
+        .expire(&sample.digest, "custodian", "term ended", at(3))
+        .unwrap();
+    let expired = root.join("expired");
+    journal::export_committed(&ledger, &expired).unwrap();
+    write_manifest(&expired);
+    let report = verify_bundle(&expired).unwrap();
+    assert_eq!((report.payloads_verified, report.payloads_expired), (2, 1));
+    Cas::at(&expired).put(SAMPLE_KIND, &bytes).unwrap();
+    reject(&expired, "is still in the bundle");
+}
+
+#[test]
 fn every_planted_defect_is_refused_for_its_own_reason() {
     let t = Instant::now();
     let good = export("plant-base");

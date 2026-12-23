@@ -15,6 +15,7 @@ use fwaste_ledger::forecast_registry::{
     sample_distribution, store_sample,
 };
 use fwaste_ledger::forecast_score::{Monitor, MonitorStatus, Score, score, score_in, score_sample};
+use fwaste_ledger::journal;
 use fwaste_ledger::{Digest, LedgerError, OccurrenceId, StateRoot, Writer};
 use fwaste_wire::envelope::World;
 use fwaste_wire::exact::Decimal;
@@ -718,6 +719,23 @@ fn a_sample_forecast_is_stored_scored_from_the_cas_and_monitored() {
     let s = monitor.evaluate_in(&dir.0, &views).unwrap();
     assert_eq!(breach(&s), (3, "1933.333333333333333333".to_string()));
 
+    // Six registrations reference only two arrays. Opening a writer runs GC, too.
+    w.gc().unwrap();
+    let (reopened, recovery) = Writer::open(&dir.0, "w", cut, 3600).unwrap();
+    assert_eq!(recovery.gc.removed, 0);
+    assert_eq!(reopened.head(), w.head());
+    assert_eq!(known_at(&dir.0, cut).unwrap(), views);
+    let restored = dir.0.join("restored");
+    let copy = journal::backup(&dir.0, &restored).unwrap();
+    assert_eq!(
+        (copy.entries, copy.payloads_verified, copy.payloads_expired),
+        (12, 14, 0)
+    );
+    assert_eq!(known_at(&restored, cut).unwrap(), views);
+    assert_eq!(monitor.evaluate_in(&restored, &views).unwrap(), s);
+    let stale = store_sample(&w, &around(10_001)).unwrap_err();
+    assert_eq!(stale.code(), Some(RefCode::Ref510));
+
     // Altering the stored sample is caught by every read that scores it (FWASTE-REF-530).
     let path = Cas::at(&dir.0).object_path(&Digest::parse(digest).unwrap());
     let altered = fwaste_wire::canonical::to_canonical_bytes(&around(10_001)).unwrap();
@@ -726,6 +744,114 @@ fn a_sample_forecast_is_stored_scored_from_the_cas_and_monitored() {
     assert!(is_530(read_sample(&dir.0, &model.record.dist).unwrap_err()));
     assert!(is_530(known_at(&dir.0, cut).unwrap_err()));
     assert!(is_530(monitor.evaluate_in(&dir.0, &views).unwrap_err()));
+    let replay = journal::replay(&dir.0, true).unwrap();
+    assert_eq!(replay.payload_failures.len(), 1);
+    assert!(replay.payload_failures[0].contains(digest));
+    assert_eq!(replay.check().unwrap_err().code, RefCode::Ref530);
+    assert!(is_530(
+        journal::backup(&dir.0, &dir.0.join("bad-copy")).unwrap_err()
+    ));
+    // The already verified copy is independent of the damaged source.
+    assert_eq!(monitor.evaluate_in(&restored, &views).unwrap(), s);
+}
+
+#[test]
+fn samples_obey_retention_and_only_committed_draws_travel_with_a_receipt() {
+    use fwaste_ledger::forecast_registry::{SAMPLE_KIND, sample_bytes};
+    use fwaste_ledger::{EffectKind, Intent};
+    let dir = Scratch(
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("forecast-score")
+            .join(format!("retention-{}", OccurrenceId::mint().hex())),
+    );
+    let ledger = dir.0.join("ledger");
+    let now = TxTime::from_unix_seconds(T0);
+    let (mut w, _) = Writer::open(&ledger, "w", now, 3600).unwrap();
+    let draws = [dec("95"), dec("100"), dec("107.50")];
+    let bytes = sample_bytes(&draws).unwrap();
+    let addr = Cas::address(SAMPLE_KIND, &bytes).digest;
+    let rec = feb(sample_distribution(&draws).unwrap(), ScoringRule::Crps);
+    let occ = OccurrenceId::from_bytes([9; 16]);
+    let payload = fwaste_wire::canonical::to_canonical_bytes(&rec).unwrap();
+    let it = Intent {
+        occurrence: occ,
+        kind: EffectKind::ForecastRegistration,
+        world: World::Sim,
+        cell: fwaste_ledger::forecast_registry::CELL,
+        payload: &payload,
+        parents: &[],
+        valid: rec.horizon().unwrap(),
+        expected: None,
+    };
+    assert_usage(w.admit(&it, now), "store_sample");
+    assert!(w.is_empty());
+    assert_eq!(store_sample(&w, &draws).unwrap(), rec.dist);
+    let reg = register(&mut w, occ, World::Sim, &rec, now).unwrap();
+    let held = w.cas().put(SAMPLE_KIND, br#"["80","90"]"#).unwrap().digest;
+    let stray = w.cas().put(SAMPLE_KIND, br#"["8","9"]"#).unwrap().digest;
+    w.hold(&held, "dispute", true, now).unwrap();
+    let backup = dir.0.join("backup");
+    let export = dir.0.join("export");
+    journal::backup(&ledger, &backup).unwrap();
+    journal::export_committed(&ledger, &export).unwrap();
+    for copy in [&backup, &export] {
+        assert_eq!(read_sample(copy, &rec.dist).unwrap(), draws);
+        assert!(!Cas::at(copy).contains(&stray));
+    }
+    assert!(Cas::at(&backup).contains(&held));
+    assert!(!Cas::at(&export).contains(&held));
+    assert_eq!(w.gc().unwrap().removed, 1);
+
+    w.hold(&addr, "dispute", true, now).unwrap();
+    assert!(matches!(
+        w.expire(&addr, "custodian", "term ended", now),
+        Err(LedgerError::Held { .. })
+    ));
+    w.hold(&addr, "dispute", false, now).unwrap();
+    w.expire(&addr, "custodian", "term ended", now).unwrap();
+    assert_eq!(
+        store_sample(&w, &draws).unwrap_err().code(),
+        Some(RefCode::Ref511)
+    );
+    assert!(!w.cas().contains(&addr));
+    assert_eq!(register(&mut w, occ, World::Sim, &rec, now).unwrap(), reg);
+    assert_eq!(
+        register(
+            &mut w,
+            OccurrenceId::from_bytes([10; 16]),
+            World::Sim,
+            &rec,
+            now
+        )
+        .unwrap_err()
+        .code(),
+        Some(RefCode::Ref511)
+    );
+    // Crash window: the retention log is durable but the expired bytes are still on disk.
+    w.cas().put(SAMPLE_KIND, &bytes).unwrap();
+    for name in ["without-expired", "receipt-without-expired"] {
+        let dest = dir.0.join(name);
+        let replay = if name == "without-expired" {
+            journal::backup(&ledger, &dest)
+        } else {
+            journal::export_committed(&ledger, &dest)
+        }
+        .unwrap();
+        assert_eq!((replay.payloads_verified, replay.payloads_expired), (1, 1));
+        assert!(!Cas::at(&dest).contains(&addr));
+        assert_eq!(
+            read_sample(&dest, &rec.dist).unwrap_err().code(),
+            Some(RefCode::Ref511)
+        );
+    }
+    assert_eq!(w.gc().unwrap().removed_expired, 1);
+    assert_eq!(w.len(), 1);
+
+    // When the live parent cannot be read, GC must stop before reclaiming any object.
+    let extra = w.cas().put(SAMPLE_KIND, br#"["3","4"]"#).unwrap();
+    std::fs::write(w.cas().object_path(&reg.forecast.payload.0), b"{}").unwrap();
+    assert_eq!(w.gc().unwrap_err().code(), Some(RefCode::Ref530));
+    assert!(w.cas().contains(&extra.digest));
 }
 
 // --------------------------------------------------------------------------------------- infinite scores

@@ -38,9 +38,9 @@ pub struct Basis {
     pub support: Support,
 }
 
-// Numeric identity without multiplying either mantissa. Keep the registered
-// precision unchanged in the ledger itself.
-fn normalized(x: Decimal) -> Decimal {
+/// Numeric identity without multiplying either mantissa. Keep the registered
+/// precision unchanged in the ledger itself.
+pub fn normalized(x: Decimal) -> Decimal {
     let (mut m, mut s) = (x.mantissa(), x.scale());
     while s > 0 && m % 10 == 0 {
         m /= 10;

@@ -16,14 +16,15 @@ use fwaste_core::{Ratio, Rounding};
 use fwaste_ledger::forecast_registry::{
     Audience, Distribution, ForecastRecord, ForecastView, Outcome, Purpose, ResolutionRecord,
     ResolutionView, ScoringRule, TimeWitness, Vintage, WitnessStrength, check_prospective_claim,
-    known_at, register as ledger_register, resolve as ledger_resolve,
+    known_at, read_sample, register_with_draws, resolve as ledger_resolve, sample_distribution,
 };
-use fwaste_ledger::forecast_score::comparison::comparisons_in;
+use fwaste_ledger::forecast_score::comparison::{comparisons_in, normalized};
 use fwaste_ledger::forecast_score::{Monitor, MonitorStatus, SCORE_SCALE, score_in};
 use fwaste_ledger::journal::Writer;
 use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
-use fwaste_wire::canonical::to_canonical_bytes;
+use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
 use fwaste_wire::envelope::World;
+use fwaste_wire::exact::Decimal;
 use fwaste_wire::site::Index;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -217,18 +218,64 @@ pub struct PlanOutcome {
     pub receipt_key: Option<String>,
 }
 
-/// Whether a forecast leaves one value possible.
-fn is_point(dist: &Distribution) -> bool {
+/// The CLI accepts draws in the record file. The ledger, plan, and receipt see only the
+/// content address and the count. Digest-only inputs must already be readable in this run.
+pub(crate) struct RecordInput {
+    pub record: ForecastRecord,
+    pub draws: Option<Vec<Decimal>>,
+}
+
+pub(crate) fn record_input(bytes: &[u8], run: &Path) -> Result<RecordInput, LedgerError> {
+    let mut raw: Value = from_strict_json(bytes)
+        .map_err(|e| LedgerError::Usage(format!("invalid forecast record JSON: {e}")))?;
+    let mut draws = None;
+    if raw["dist"]["kind"] == "sample" && raw["dist"].get("values").is_some() {
+        if raw["dist"].as_object().is_none_or(|o| o.len() != 2) {
+            return Err(LedgerError::Usage(
+                "a sample supplies either values or digest and n, never both".into(),
+            ));
+        }
+        let values: Vec<Decimal> =
+            serde_json::from_value(raw["dist"]["values"].take()).map_err(|_| {
+                LedgerError::Usage(
+                    "sample values must be an array of decimal strings in draw order".into(),
+                )
+            })?;
+        raw["dist"] = json!(sample_distribution(&values)?);
+        draws = Some(values);
+    }
+    let record: ForecastRecord = serde_json::from_value(raw)
+        .map_err(|e| LedgerError::Usage(format!("invalid ForecastRecord: {e}")))?;
+    record.check()?;
+    if draws.is_none() && matches!(record.dist, Distribution::Sample { .. }) {
+        draws = Some(read_sample(run, &record.dist)?);
+    }
+    Ok(RecordInput { record, draws })
+}
+
+/// Whether a forecast leaves one value possible. Decimal scale alone does not make a range.
+fn is_point(dist: &Distribution, draws: Option<&[Decimal]>) -> Result<bool, LedgerError> {
+    fn all_equal(values: impl Iterator<Item = Decimal>) -> bool {
+        let mut exact = values.map(normalized);
+        let first = exact.next();
+        exact.all(|v| Some(v) == first)
+    }
     match dist {
-        Distribution::Quantiles { points } => {
-            let mut values = points.iter().map(|p| Ratio::from_decimal(p.value).ok());
-            let first = values.next().flatten();
-            values.all(|v| v == first)
-        }
+        Distribution::Quantiles { points } => Ok(all_equal(points.iter().map(|p| p.value))),
         Distribution::Categorical { probabilities } => {
-            probabilities.iter().filter(|c| c.p.mantissa() != 0).count() < 2
+            Ok(probabilities.iter().filter(|c| c.p.mantissa() != 0).count() < 2)
         }
-        Distribution::Sample { n, .. } => *n < 2,
+        Distribution::Sample { .. } => {
+            let values = draws.ok_or_else(|| {
+                LedgerError::Usage("checking a sample's range needs its draws".into())
+            })?;
+            if sample_distribution(values)? != *dist {
+                return Err(LedgerError::Usage(
+                    "the sample does not match its draws".into(),
+                ));
+            }
+            Ok(all_equal(values.iter().copied()))
+        }
     }
 }
 
@@ -236,6 +283,15 @@ fn is_point(dist: &Distribution) -> bool {
 /// (plan section 37.5). It is about one site of the pinned federal index and was made from that index. It leaves a
 /// range (INV-TWIN-1). A release that EPA still publishes will score it (FWASTE-REF-902). Returns the site.
 pub fn twin_site(index: &Index, pin: &str, rec: &ForecastRecord) -> Result<Value, LedgerError> {
+    twin_site_with_draws(index, pin, rec, None)
+}
+
+pub(crate) fn twin_site_with_draws(
+    index: &Index,
+    pin: &str,
+    rec: &ForecastRecord,
+    draws: Option<&[Decimal]>,
+) -> Result<Value, LedgerError> {
     rec.check()?;
     let place = match rec.subject.split_once(':') {
         Some(("hh", id)) => index.hh.get(id).map(|r| &r.place),
@@ -254,7 +310,7 @@ pub fn twin_site(index: &Index, pin: &str, rec: &ForecastRecord) -> Result<Value
             rec.cut
         )));
     }
-    if is_point(&rec.dist) {
+    if is_point(&rec.dist, draws)? {
         return Err(LedgerError::Refused(
             Refusal::new(
                 RefCode::Ref230,
@@ -351,12 +407,21 @@ pub fn plan_register(asked: &Registration<'_>, now: TxTime) -> Result<PlanOutcom
     })
 }
 
-/// Commit a planned registration into its ledger via [`ledger_register`], after verifying
+/// Commit a planned registration into its ledger via [`register_with_draws`], after verifying
 /// `commit_digest` matches the canonical plan digest.
 pub fn commit_register(
     asked: &Registration<'_>,
     commit_digest: &str,
     now: TxTime,
+) -> Result<PlanOutcome, LedgerError> {
+    commit_register_with_draws(asked, commit_digest, now, None)
+}
+
+pub(crate) fn commit_register_with_draws(
+    asked: &Registration<'_>,
+    commit_digest: &str,
+    now: TxTime,
+    draws: Option<&[Decimal]>,
 ) -> Result<PlanOutcome, LedgerError> {
     let (occ, expected) = asked.plan()?;
     let (run, world, rec) = (asked.run, asked.caller.world, asked.rec);
@@ -369,7 +434,7 @@ pub fn commit_register(
         plan_register(asked, now)?;
     }
     let (mut writer, _rec) = Writer::open(run, asked.caller.principal, now, CLI_LEASE_SECS)?;
-    let reg = ledger_register(&mut writer, occ, world, rec, now)?;
+    let reg = register_with_draws(&mut writer, occ, world, rec, draws, now)?;
     let fv = ForecastView {
         forecast: reg.forecast,
         world,

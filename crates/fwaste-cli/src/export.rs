@@ -1,6 +1,6 @@
 //! `fwaste receipt export <run> --out <dir>` (§13.4, IW-10): a portable bundle an auditor checks offline with
 //! `fwaste-verify bundle <dir>`. The bundle holds:
-//! - the ledger's committed prefix, as `journal::backup` copies it: the journal, the CAS objects, and the retention
+//! - the ledger's committed prefix, as `journal::export_committed` copies it: the journal, the reachable CAS objects, and the retention
 //!   and hold logs;
 //! - `receipts.jsonl`, one receipt per committed effect: its key, sequence number and the state root after it;
 //! - `MANIFEST.sha256`, `shasum -a 256` lines over every other file, sorted by path.
@@ -31,7 +31,7 @@ pub enum ExportError {
 
 /// Write the bundle for the ledger at `ledger` into `dest` (absent or empty), then verify it.
 pub fn export(ledger: &Path, dest: &Path) -> Result<Report, ExportError> {
-    let copied = journal::backup(ledger, dest).map_err(ExportError::Ledger)?;
+    let copied = journal::export_committed(ledger, dest).map_err(ExportError::Ledger)?;
     // A writer may have committed since the backup; the bundle holds exactly the prefix the backup copied.
     let records = journal::records(ledger).map_err(ExportError::Ledger)?;
     let n = usize::try_from(copied.entries).map_err(|e| ExportError::Io(e.to_string()))?;
