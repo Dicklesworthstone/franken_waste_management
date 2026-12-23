@@ -7,6 +7,6 @@ export const LIVES: Record<string, [lo: string, hi: string]> = { short: ["5", "8
 
 /** Worst and best case, short enough for the console. */
 export function heroLine(c: Card) {
-  const money = (v: number) => `<b class="${v < 0 ? "neg" : "pos"}">${v < 0 ? "" : "+"}${big(v)}</b>`;
+  const money = (v: number) => v === 0 ? "<b>break-even</b>" : `<b class="${v < 0 ? "neg" : "pos"}">${v < 0 ? "" : "+"}${big(v)}</b>`;
   return `${money(mid(c.net_pv.worst))} at worst, ${money(mid(c.net_pv.best))} at best`;
 }

@@ -1,7 +1,7 @@
 /** Makes the offer workbench live. The build has already drawn it complete for the starting offer. */
 import { $, $$, onWidth } from "../figures/lib";
 import { escape } from "../html";
-import { big, count, curve, E124, FIELDS, pack, points, PRESETS, problems, profile, sweep, unpack, usd, type Frame, type Key, type Offer, type Point } from "../model";
+import { big, count, curve, E124, FIELDS, offerPrice, pack, points, PRESETS, problems, profile, sweep, unpack, usd, type Frame, type Key, type Offer, type Point } from "../model";
 import { answer } from "../workbench";
 import type { Card, Envelope } from "../engine";
 import { dial } from "./dial";
@@ -97,8 +97,8 @@ export default async function bench(host: HTMLElement) {
     $(root, "[data-why]").textContent = a.sentence;
     $(root, "[data-advice]").innerHTML = a.advice;
     $(root, "[data-facts]").innerHTML = a.facts;
-    $(root, "[data-price]").textContent = usd(Number(offer.price));
-    price.show(c, Number(offer.price));
+    $(root, "[data-price]").textContent = offerPrice(Number(profile(offer).price_per_st));
+    price.show(c, Number(profile(offer).price_per_st));
     list = points(engine.quotes(sweep(offer)), offer);
     draw();
     if (table) table.innerHTML = rows(list);

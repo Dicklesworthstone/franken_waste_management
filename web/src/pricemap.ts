@@ -1,6 +1,6 @@
 /**
  * Every price against every density: where the answer is accept, where it is decline, and the band between them. The
- * two edges are the engine's own `robust_accept_price_per_st` and `never_accept_at_or_below_per_st`, one quote for each
+ * two edges are the engine's own `first_profitable_price_per_st` and `never_accept_at_or_below_per_st`, one quote for each
  * density. Drawn the same way by the build, the page and the share cards.
  */
 import type { Card, Envelope, Profile } from "./engine";
@@ -28,8 +28,9 @@ export function sweepPack(life: readonly [string, string], margin: string, o: Of
 export const edges = (list: Envelope<Card>[]): Edge[] =>
   list.map((e, i) => ({
     pack: PACK[0] + i * STEP,
-    no: Number(e.result!.never_accept_at_or_below_per_st),
-    yes: Number(e.result!.robust_accept_price_per_st),
+    // Zero is outside the map and outside the allowed positive price grid.
+    no: Number(e.result!.never_accept_at_or_below_per_st ?? 0),
+    yes: Number(e.result!.first_profitable_price_per_st),
   }));
 
 export interface MapFrame {

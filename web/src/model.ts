@@ -133,9 +133,12 @@ export function unpack(hash: string): Offer | undefined {
 export const mid = (s: Span) => (Number(s.lo) + Number(s.hi)) / 2;
 export const usd = (v: number, digits = 2) =>
   `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+/** Keep a typed subcent quote distinct from the adjacent whole-cent prices. */
+export const offerPrice = (price: number) => usd(price, Math.max(2, price.toString().split(".")[1]?.length ?? 0));
 /** $6.9M, $640K, $85. */
 export function big(v: number) {
   const a = Math.abs(v);
+  if (a > 0 && a < 1) return a < 0.01 ? (v < 0 ? "−under $0.01" : "under $0.01") : usd(v);
   const s =
     a >= 999_500_000
       ? `$${(a / 1e9).toFixed(2)}B`
@@ -160,6 +163,12 @@ export const flips = (c: Card) =>
 const yr = (t: number) => t.toFixed(1);
 const spread = (at: number[]) => at.length > 1 && yr(at[0]!) !== yr(at.at(-1)!);
 
+// Only an exact zero at both ends of an outward interval establishes a tie.
+const tie = (s: Span) => s.lo === "0.00" && s.hi === "0.00";
+const varies = (a: string, b: string) => Number(plain(a)) !== Number(plain(b));
+const densityOnly = (o: Offer) => !Number(plain(o.rate)) || !varies(o.lifeLo, o.lifeHi);
+export const breaksEven = (c: Card) => tie(c.net_pv.worst) && tie(c.net_pv.best);
+
 /** The verdict as a sentence. */
 export function sentence(o: Offer, c: Card) {
   const worst = mid(c.net_pv.worst);
@@ -167,35 +176,43 @@ export function sentence(o: Offer, c: Card) {
   const span = (a: number, b: number) => (big(a) === big(b) ? big(a) : `${big(a)} to ${big(b)}`);
   if (tone(c) === "yes") return `The job is worth ${span(worst, best)} more than the space it uses, in every case you entered.`;
   if (tone(c) === "no") return `The space is worth ${span(-best, -worst)} more than the job, in every case you entered.`;
+  if (breaksEven(c)) return "The job and the space it uses have equal value in every case you entered.";
+  if (tie(c.net_pv.worst)) return `At worst the job breaks even. At best it makes ${big(best)}.`;
+  if (tie(c.net_pv.best)) return `At worst the job costs you ${big(-worst)}. At best it breaks even.`;
+  const range = `At worst the job costs you ${big(-worst)}. At best it makes ${big(best)}.`;
+  if (densityOnly(o)) return `${range} The answer depends on how tightly the load packs.`;
+  if (varies(o.aufLo, o.aufHi)) return `${range} Both the packing density and the site's remaining life affect the value.`;
   const at = flips(c);
-  const tail = spread(at)
-    ? ` It breaks even somewhere between ${yr(at[0]!)} and ${yr(at.at(-1)!)} years, depending on how tightly the load packs.`
-    : at.length
-      ? ` It breaks even at ${yr(at[0]!)} years.`
-      : " Which way it goes turns on how tightly the load packs.";
-  return `At worst the job costs you ${big(-worst)}, if the site fills in ${plain(o.lifeLo)} years. At best it makes ${big(best)}, if the site lasts ${plain(o.lifeHi)}.${tail}`;
+  return at.length ? `${range} It breaks even at about ${yr(at[0]!)} years.` : range;
 }
-/** The engine's own next steps are written for the envelope; these say the same thing across a table. */
+/** The engine's own next steps are written for the envelope. These say the same thing across a table. */
 export function advice(o: Offer, c: Card): string[] {
-  const counter = usd(Number(c.robust_accept_price_per_st));
-  const at = flips(c);
-  if (tone(c) === "yes") return [`You could come down to **${counter} a ton** and it would still pay in every case you entered.`];
+  const counter = usd(Number(c.first_profitable_price_per_st));
+  if (tone(c) === "yes") return [`**${counter} a ton** is the lowest whole-cent price that pays in every case you entered.`];
   const list = [`Counter at **${counter} a ton** or more. The job then pays in every case you entered.`];
   if (tone(c) === "no") {
-    list.push(`At **${usd(Number(c.never_accept_at_or_below_per_st))} a ton** or less it loses in every case, so don’t settle there.`);
-    return list;
+    if (c.never_accept_at_or_below_per_st !== null) {
+      list.push(`At **${usd(Number(c.never_accept_at_or_below_per_st))} a ton** or less it loses in every case, so don’t settle there.`);
+    }
+  } else if (breaksEven(c)) {
+    list.push("The current price breaks even across the full range.");
+  } else if (tie(c.net_pv.worst) || tie(c.net_pv.best)) {
+    list.push("One end of the range breaks even. A tie leaves the choice open.");
+  } else if (densityOnly(o)) {
+    list.push("Check the placed density and quote again. A more precise closing date can’t settle this offer.");
+  } else if (varies(o.aufLo, o.aufHi)) {
+    list.push("Check the placed density and remaining life together. Quote again with the ranges you can support.");
+  } else {
+    list.push("Check how long the site has left and quote again. The chart rounds the break-even year for display.");
   }
-  if (at.length) list.push(`Find out how long the site really has. If you can rule out anything under **${yr(at.at(-1)!)} years**, today’s price already works.`);
-  if (Number(plain(o.aufHi)) > Number(plain(o.aufLo))) list.push("Place a test load and survey it. A tighter density range narrows the answer too.");
   return list;
 }
 /** The most a price dial needs to reach. */
-export const ceiling = (c: Card) => {
-  const top = Math.max(Number(c.robust_accept_price_per_st) * 1.55, 20);
+export const ceiling = (c: Card, price = 0) => {
+  const top = Math.max(Number(c.first_profitable_price_per_st) * 1.55, price, 20);
   const step = top > 400 ? 100 : top > 160 ? 40 : 20;
-  return Math.ceil(top / step) * step;
+  return Math.min(FIELDS.price.max, Math.ceil(top / step) * step);
 };
-
 /* ---------- The curve: what the job nets for each year the site might close ---------- */
 export interface Point {
   t: number;

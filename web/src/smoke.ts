@@ -457,6 +457,25 @@ const JOBS: Record<string, () => Promise<void>> = {
     await until(next, "[data-word]", /^Accept$/);
     assert.equal(await next.locator('input[name="price"]').inputValue(), "62");
   },
+  async "a shared quote keeps both strict cents on the live dial"() {
+    const page = await open("/quote/#t=100000&p=85.00&r=0");
+    await page.locator("#fig-quote[data-ready]").waitFor();
+    const dial = "#fig-quote .dial";
+    await until(page, "#fig-quote [data-word]", /^Break-even$/);
+    assert.equal(await text(page, dial + " .no i"), "to $84.99");
+    assert.equal(await text(page, dial + " .yes i"), "from $85.01");
+    assert.match(await text(page, "#fig-quote [data-advice]"), /\$85\.01/);
+    for (const [price, verdict] of [[84.99, /^Decline$/], [85.01, /^Accept$/], [85, /^Break-even$/]] as const) {
+      await slide(page, dial + " input", price);
+      await until(page, "#fig-quote [data-word]", verdict);
+      assert.equal(await page.locator('#fig-quote input[name="price"]').inputValue(), price.toFixed(2));
+    }
+    await page.locator('#fig-quote input[name="aufHi"]').fill("0.80");
+    await slide(page, dial + " input", 70);
+    await until(page, "#fig-quote [data-advice]", /placed density/);
+    assert.equal(await text(page, dial + " .no i"), "to $44.99");
+    assert.equal(await text(page, dial + " .yes i"), "from $85.01");
+  },
   async "a chapter's address opens the page at the chapter"() {
     for (const id of ["storm", "gas", "agents"]) {
       const page = await open(`/${id}/`);

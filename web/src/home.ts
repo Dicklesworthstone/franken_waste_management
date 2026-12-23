@@ -647,7 +647,7 @@ const closing = `<section class="closing"><div class="wrap reveal"><h2 class="d2
 export async function home(engine: Engine, ref: Refs, book: string, lane?: Run) {
   const c = engine.quote(profile(E124)).result!;
   const no = Number(c.never_accept_at_or_below_per_st);
-  const yes = Number(c.robust_accept_price_per_st);
+  const yes = Number(c.first_profitable_price_per_st);
   return [
     atlas(engine),
     stats(engine),

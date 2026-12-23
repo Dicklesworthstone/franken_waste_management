@@ -37,7 +37,10 @@ export interface Card {
   net_pv: { worst: Span; best: Span };
   flips: { t_star_years: string | null; inside_life_set: boolean; auf_st_per_cy: string }[];
   robust_accept_price_per_st: string;
-  never_accept_at_or_below_per_st: string;
+  /** The first cent that earns a strict gain even at the worst corner. */
+  first_profitable_price_per_st: string;
+  /** No positive price on the cent grid guarantees a loss when this is null. */
+  never_accept_at_or_below_per_st: string | null;
 }
 export interface Profile {
   format: "fwaste.special_waste_profile.v1";

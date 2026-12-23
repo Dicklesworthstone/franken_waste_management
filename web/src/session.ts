@@ -23,8 +23,8 @@ const refused = (e: Envelope) => {
 const priced = (e: Envelope<Card>) => {
   const c = e.result!;
   const word = { robust_accept: "Accept", robust_reject: "Decline", indeterminate: "It depends" }[c.verdict];
-  const next = e.next_actions.find((n) => n.why.startsWith("counter"));
-  return `<p class="${c.verdict === "robust_accept" ? "yes" : "maybe"}"><b>${word}</b> <span>exit ${e.exit}</span></p>${line("net_pv", `${usd(c.net_pv.worst.lo).replace("$-", "−$")} … ${usd(c.net_pv.best.hi).replace("$-", "−$")}`)}${line("accept_from", `${usd(c.robust_accept_price_per_st)} a ton`)}${next ? line("next", `<strong>${escape(next.why)}</strong>`) : ""}`;
+  const next = e.next_actions.at(-1);
+  return `<p class="${c.verdict === "robust_accept" ? "yes" : "maybe"}"><b>${word}</b> <span>exit ${e.exit}</span></p>${line("net_pv", `${usd(c.net_pv.worst.lo).replace("$-", "−$")} … ${usd(c.net_pv.best.hi).replace("$-", "−$")}`)}${line("accept_from", `${usd(c.first_profitable_price_per_st)} a ton`)}${next ? line("next", `<strong>${escape(next.why)}</strong>`) : ""}`;
 };
 
 export const TURNS: Turn[] = [

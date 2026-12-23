@@ -1,0 +1,103 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { replyPanel } from "./art";
+import { Engine } from "./engine";
+import { TURNS } from "./session";
+import { advice, E124, flips, pack, problems, profile, sentence, unpack, type Offer } from "./model";
+import { edges, sweepPack } from "./pricemap";
+import { answer, dial } from "./workbench";
+
+// The module here is the same file shipped by the static build.
+const engine = new Engine(new WebAssembly.Module(readFileSync(join(import.meta.dir, "../engine/engine.wasm"))));
+const flat = { ...E124, rate: "0", price: "85.00" };
+const quote = (o: Offer) => {
+  const round = unpack(pack(o))!;
+  expect(round).toEqual(o);
+  expect(problems(round)).toEqual({});
+  const p = profile(round);
+  const e = engine.quote(p);
+  expect(e.exit).toBe(0);
+  expect(Object.values(e.no_claim)).toEqual(Array(8).fill(false));
+  const batch = engine.quotes([p])[0]!;
+  // The two invocations can straddle a UTC second.
+  expect(batch.as_of).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  expect({ ...batch, as_of: e.as_of }).toEqual(e);
+  return e;
+};
+
+test("a shared offer and its static dial put the tie between two strict prices", () => {
+  for (const [price, word, net] of [
+    ["84.99", "Decline", "-5000.00"],
+    ["85.00", "Break-even", "0.00"],
+    ["85.01", "Accept", "5000.00"],
+  ] as const) {
+    const o = { ...flat, price };
+    const e = quote(o);
+    const c = e.result!;
+    expect(c.net_pv.worst).toEqual({ lo: net, hi: net });
+    expect(c.net_pv.best).toEqual(c.net_pv.worst);
+    expect(c.robust_accept_price_per_st).toBe("85.00");
+    expect(c.first_profitable_price_per_st).toBe("85.01");
+    expect(c.never_accept_at_or_below_per_st).toBe("84.99");
+    expect(answer(o, e).word).toBe(word);
+    expect(answer(o, e).advice).toContain("$85.01");
+    expect(dial(o, c)).toContain('step="0.01"');
+    expect(dial(o, c)).toContain("to $84.99");
+    expect(dial(o, c)).toContain("from $85.01");
+    expect(c.flips).toEqual([]);
+  }
+});
+
+test("a nonzero common discount still leaves the exact tie open", () => {
+  const o = { ...flat, years: "1", lifeLo: "1", lifeHi: "1", rate: "7" };
+  const e = quote(o);
+  expect(answer(o, e).word).toBe("Break-even");
+  expect(e.result!.net_pv.worst).toEqual({ lo: "0.00", hi: "0.00" });
+  expect(e.result!.first_profitable_price_per_st).toBe("85.01");
+  expect(flips(e.result!)).toEqual([]);
+  const endpoint = { ...o, price: "90.60", lifeLo: "0", lifeHi: "10" };
+  const c = quote(endpoint).result!;
+  expect(flips(c)).toEqual([]);
+  expect(c.first_profitable_price_per_st).toBe("90.61");
+  expect(sentence(endpoint, c)).toContain("At worst the job breaks even");
+  expect(advice(endpoint, c).join(" ")).not.toMatch(/rule out|more years|closing date/);
+});
+
+test("advice distinguishes density uncertainty from a rounded lifetime crossing", () => {
+  const mixed = { ...flat, aufHi: "0.80", price: "70" };
+  const c = quote(mixed).result!;
+  expect(c.verdict).toBe("indeterminate");
+  expect(c.never_accept_at_or_below_per_st).toBe("44.99");
+  expect(advice(mixed, c).join(" ")).toContain("density");
+  expect(sentence(mixed, c)).not.toMatch(/years|fills/);
+  const standard = quote(E124).result!;
+  expect(standard.first_profitable_price_per_st).toBe("61.78");
+  expect(standard.never_accept_at_or_below_per_st).toBe("30.21");
+  expect(flips(standard)).toEqual([13.18]);
+  expect(sentence(E124, standard)).toContain("about 13.2 years");
+  expect(advice(E124, standard).join(" ")).not.toMatch(/13\.2|rule out|cheapest/);
+});
+
+test("the agent panel reads typed prices without parsing the wording of advice", () => {
+  const e = quote(flat);
+  const panel = replyPanel(e, 1);
+  expect(panel.body).toContain("85.01");
+  expect(panel.body).toContain("human");
+  const turn = TURNS.find((t) => t.command.includes("quote special"))!;
+  expect(turn.show(e)).toContain("$85.01/st");
+  const accepted = quote({ ...flat, price: "85.01" });
+  expect(replyPanel(accepted, 1).body).toContain("85.01");
+});
+
+test("the price map excludes equality on both sides and the dial can omit loss entirely", () => {
+  const list = edges(engine.quotes(sweepPack(["8", "20"], "32", flat)));
+  const row = list.find((e) => Math.abs(e.pack - 0.4) < 1e-9)!;
+  expect([row.no, row.yes]).toEqual([84.99, 85.01]);
+  const tiny = { ...flat, cost: "0", margin: "0.01", aufLo: "2", aufHi: "2", price: "0.01" };
+  const c = quote(tiny).result!;
+  expect(c.never_accept_at_or_below_per_st).toBeNull();
+  expect(c.first_profitable_price_per_st).toBe("0.01");
+  expect(dial(tiny, c)).toContain('class="no" hidden');
+  expect(dial(tiny, c)).not.toContain("to $0.00");
+});

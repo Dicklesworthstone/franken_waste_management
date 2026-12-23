@@ -98,11 +98,11 @@ export function replyPanel(e: Envelope<Card>, built: number): Panel {
   const c = e.result!;
   const val = (v: unknown) => `<b class="${typeof v === "string" ? "s" : "n"}">${escape(JSON.stringify(v))}</b>`;
   const row = (deep: number, key: string, v: string, end = ",") => `<span style="--in:${deep}"><i>"${key}"</i>: ${v}${end}</span>`;
-  const next = e.next_actions.find((n) => n.why.startsWith("counter"))!.why.split(":")[0]!;
+  const kinds = e.next_actions.map((n) => val(n.kind)).join(", ");
   return {
     name: "$ fwaste quote special",
     source: "exit 0",
-    body: `<div class="json"><span>{</span>${row(1, "ok", val(e.ok))}${row(1, "exit", val(e.exit))}${row(1, "verb", val(e.verb))}${row(1, "result", "{", "")}${row(2, "verdict", val(c.verdict))}${row(2, "net_pv_worst", val(c.net_pv.worst.lo))}${row(2, "net_pv_best", val(c.net_pv.best.hi))}${row(2, "robust_accept_price_per_st", val(c.robust_accept_price_per_st), "")}<span style="--in:1">},</span>${row(1, "next_actions", `[${val(next)}]`)}${row(1, "refusals", "[]", "")}<span>}</span></div>`,
+    body: `<div class="json"><span>{</span>${row(1, "ok", val(e.ok))}${row(1, "exit", val(e.exit))}${row(1, "verb", val(e.verb))}${row(1, "result", "{", "")}${row(2, "verdict", val(c.verdict))}${row(2, "net_pv_worst", val(c.net_pv.worst.lo))}${row(2, "net_pv_best", val(c.net_pv.best.hi))}${row(2, "first_profitable_price_per_st", val(c.first_profitable_price_per_st), "")}<span style="--in:1">},</span>${row(1, "next_action_kinds", `[${kinds}]`)}${row(1, "refusals", "[]", "")}<span>}</span></div>`,
     key: k("on", "commands answer in this shape", String(built)),
   };
 }

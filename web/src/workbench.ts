@@ -1,7 +1,7 @@
 /** The offer workbench: the form on one side, the answer on the other. Drawn complete by the build. */
 import type { Card, Engine, Envelope } from "./engine";
 import { escape } from "./html";
-import { advice, big, ceiling, count, curve, E124, FIELDS, mid, points, PRESETS, profile, sentence, sweep, tone, usd, WORD, type Key, type Offer } from "./model";
+import { advice, big, breaksEven, ceiling, count, curve, E124, FIELDS, mid, offerPrice, points, PRESETS, profile, sentence, sweep, tone, usd, WORD, type Key, type Offer } from "./model";
 import { copy, icon } from "./parts";
 
 const field = (o: Offer, key: Key, label = FIELDS[key].label) =>
@@ -12,12 +12,12 @@ const group = (legend: string, body: string) => `<fieldset class="group"><legend
 
 /** The price dial, whose track shows where the answer changes. */
 export function dial(o: Offer, c: Card) {
-  const top = ceiling(c);
+  const top = ceiling(c, Number(profile(o).price_per_st));
   const no = Math.max(0, Number(c.never_accept_at_or_below_per_st));
-  const yes = Number(c.robust_accept_price_per_st);
+  const yes = Number(c.first_profitable_price_per_st);
   const pc = (v: number) => Math.min(1, Math.max(0, v / top)).toFixed(4);
-  const price = Number(o.price) || 0;
-  return `<div class="dial" style="--a:${pc(no)};--b:${pc(yes)}"><input type="range" min="0.5" max="${top}" step="0.5" value="${Math.min(price, top)}" aria-label="Gate price" aria-valuetext="${escape(usd(price))} a ton"><div class="zones" aria-hidden="true"><span class="no"><b>Decline</b> <i>to ${usd(no)}</i></span><span class="yes"><b>Accept</b> <i>from ${usd(yes)}</i></span></div></div>`;
+  const price = Number(profile(o).price_per_st) || 0;
+  return `<div class="dial" style="--a:${pc(no)};--b:${pc(yes)}"><input type="range" min="0.01" max="${top}" step="0.01" value="${Math.min(price, top)}" aria-label="Gate price" aria-valuetext="${escape(offerPrice(price))} a ton"><div class="zones" aria-hidden="true"><span class="no"${no > 0 ? "" : " hidden"}><b>Decline</b> <i>${no > 0 ? `to ${usd(no)}` : ""}</i></span><span class="yes"><b>Accept</b> <i>from ${usd(yes)}</i></span></div></div>`;
 }
 
 const row = (label: string, value: string, note: string) => `<div><dt>${label}</dt><dd>${value}</dd><dd class="note">${note}</dd></div>`;
@@ -37,7 +37,7 @@ function facts(o: Offer, c: Card) {
 export function answer(o: Offer, e: Envelope<Card>) {
   const c = e.result!;
   const t = tone(c);
-  return { tone: t, word: WORD[t], sentence: sentence(o, c), advice: advice(o, c).map((s) => `<li>${copy(s)}</li>`).join(""), facts: facts(o, c) };
+  return { tone: t, word: breaksEven(c) ? "Break-even" : WORD[t], sentence: sentence(o, c), advice: advice(o, c).map((s) => `<li>${copy(s)}</li>`).join(""), facts: facts(o, c) };
 }
 
 export const COMMAND = "fwaste quote special --profile my-offer.json";
@@ -60,7 +60,7 @@ ${group("What the space earns otherwise", field(o, "margin", "Your usual margin"
 <div class="bench-out">
 <div class="call"><p class="word" data-word>${a.word}</p><p class="why" data-why>${escape(a.sentence)}</p></div>
 <div data-answers>
-<div class="priced"><p class="price"><span>At</span> <b data-price>${usd(Number(o.price))}</b> <span>a ton</span></p><div data-dial>${dial(o, c)}</div></div>
+<div class="priced"><p class="price"><span>At</span> <b data-price>${offerPrice(Number(profile(o).price_per_st))}</b> <span>a ton</span></p><div data-dial>${dial(o, c)}</div></div>
 <ul class="advice" data-advice>${a.advice}</ul>
 <div class="chartbox" data-chart><p class="chart-title">What the job nets, by when the site fills up</p><div class="plot">${chart.svg}</div><div class="tipbox" hidden></div></div>
 <dl class="facts3" data-facts>${a.facts}</dl>
