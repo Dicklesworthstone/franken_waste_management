@@ -8,6 +8,17 @@ import replay
 
 
 class ProbeSet(unittest.TestCase):
+    def test_unprofiled_needs_one_consistent_review_and_no_admission(self):
+        good = dict(exit=3, next_actions=[replay.REVIEW], refusals=[dict(next=replay.REVIEW)],
+                    receipts=[], plan_digest=None)
+        self.assertEqual(replay.native_expectation(good), dict(good, as_of=replay.CUT))
+        absent = dict(kind="cmd", argv=["fwaste", "accept", "screen", "--profile"], why="approval")
+        for change in (dict(next_actions=[absent]), dict(refusals=[dict(next=absent)]),
+                       dict(next_actions=[replay.REVIEW, absent]), dict(plan_digest="admit"),
+                       dict(receipts=["issued"]), dict(next_actions=[dict(replay.REVIEW, why="proceed")])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                replay.native_expectation(dict(good, **change))
+
     def test_every_counter_and_predecessor_is_exercised(self):
         data = list(replay.cases())
         self.assertEqual(len(data), len({name for name, _, _ in data}))

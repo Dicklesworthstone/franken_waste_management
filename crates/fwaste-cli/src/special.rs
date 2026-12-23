@@ -35,7 +35,7 @@
 
 use fwaste_core::ratio::{Ratio, Rounding};
 use fwaste_core::refusal::{RefCode, Refusal};
-use fwaste_wire::envelope::NextAction;
+use fwaste_wire::envelope::{Envelope, NextAction};
 use fwaste_wire::exact::Decimal;
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
@@ -45,6 +45,20 @@ pub const FORMAT: &str = "fwaste.special_waste_profile.v1";
 pub const OBJECTIVE: &str = "company_score";
 const SCALE: u8 = 18;
 const MAX_YEARS: u32 = 200;
+
+/// Pricing cannot supply an acceptance determination. Both native and browser callers
+/// need the profile review before they can use a price.
+pub fn refusal(r: &Refusal, as_of: &str) -> Envelope {
+    let mut env = r.envelope("quote.special", as_of);
+    if r.code == RefCode::Ref808 {
+        let review = NextAction::human(
+            "Ask the authorized waste acceptance reviewer for a determination on this profile. Only if approved, enter the approval reference in determination and request a new quote. A quote cannot approve waste.",
+        );
+        env.refusals[0].next = review.clone();
+        env.next_actions = vec![review];
+    }
+    env
+}
 
 /// Why a profile produced no card.
 #[derive(Debug, Clone, PartialEq, Eq)]

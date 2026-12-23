@@ -54,7 +54,12 @@ pub fn wastedb_paths() -> (PathBuf, PathBuf) {
 /// Compile the active W0 `WasteMaterialBundle` once from [`wastedb_paths`].
 pub fn load_bundle() -> Result<WasteMaterialBundle, WastedbRefusal> {
     let (packs, sidecar) = wastedb_paths();
-    compile_bundle_once(&packs, &sidecar)
+    checked(compile_bundle_once(&packs, &sidecar)?)
+}
+
+fn load_twice() -> Result<WasteMaterialBundle, WastedbRefusal> {
+    let (packs, sidecar) = wastedb_paths();
+    checked(compile_bundle_twice(&packs, &sidecar)?)
 }
 
 fn recompute_bundle_digest(bundle: &WasteMaterialBundle) -> String {
@@ -81,8 +86,7 @@ fn family_counts(bundle: &WasteMaterialBundle) -> BTreeMap<String, usize> {
 }
 
 pub fn pack() -> Result<Value, WastedbRefusal> {
-    let (packs, sidecar) = wastedb_paths();
-    let bundle = compile_bundle_once(&packs, &sidecar)?;
+    let bundle = load_bundle()?;
     Ok(json!({
         "kind": "report",
         "schema_version": bundle.schema_version,
@@ -99,8 +103,7 @@ pub fn pack() -> Result<Value, WastedbRefusal> {
 }
 
 pub fn parity() -> Result<Value, WastedbRefusal> {
-    let (packs, sidecar) = wastedb_paths();
-    let bundle = compile_bundle_twice(&packs, &sidecar)?;
+    let bundle = load_twice()?;
     Ok(json!({
         "kind": "report",
         "deterministic": true,
@@ -113,21 +116,36 @@ pub fn parity() -> Result<Value, WastedbRefusal> {
     }))
 }
 
-pub fn bundle_check() -> Result<Value, WastedbRefusal> {
-    let (packs, sidecar) = wastedb_paths();
-    let bundle = compile_bundle_twice(&packs, &sidecar)?;
+fn expected(name: &str, default: &str) -> Result<String, WastedbRefusal> {
+    match std::env::var(name) {
+        Ok(value) if !value.trim().is_empty() => Ok(value),
+        Err(std::env::VarError::NotPresent) => Ok(default.to_string()),
+        _ => Err(WastedbRefusal::new(
+            codes::REF_BUNDLE_MISMATCH,
+            format!("{name} is set but does not contain a digest"),
+        )),
+    }
+}
 
-    // Independently recompute the inseparable bundle digest from its constituent roots and optional pins.
-    let recomputed = recompute_bundle_digest(&bundle);
-    let expected_bundle = std::env::var("FWASTE_WASTEDB_EXPECTED_BUNDLE")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| recomputed.clone());
-    let expected_sidecar = std::env::var("FWASTE_WASTEDB_EXPECTED_SIDECAR")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| bundle.sidecar_root_digest.clone());
-    bundle.verify_binding(&expected_bundle, &expected_sidecar)?;
+/// Every consumer checks both optional pins, including unit conversion and bare triage.
+pub fn check_pins(bundle: &WasteMaterialBundle) -> Result<(), WastedbRefusal> {
+    let expected_bundle = expected("FWASTE_WASTEDB_EXPECTED_BUNDLE", &bundle.bundle_digest)?;
+    let expected_sidecar = expected(
+        "FWASTE_WASTEDB_EXPECTED_SIDECAR",
+        &bundle.sidecar_root_digest,
+    )?;
+    bundle.verify_binding(&expected_bundle, &expected_sidecar)
+}
+
+fn checked(bundle: WasteMaterialBundle) -> Result<WasteMaterialBundle, WastedbRefusal> {
+    check_pins(&bundle)?;
+    check_integrity(&bundle)?;
+    Ok(bundle)
+}
+
+/// Verify intrinsic integrity separately from whether this is the operator's requested release.
+pub fn check_integrity(bundle: &WasteMaterialBundle) -> Result<(), WastedbRefusal> {
+    let recomputed = recompute_bundle_digest(bundle);
     if bundle.bundle_digest != recomputed {
         return Err(WastedbRefusal::new(
             codes::REF_BUNDLE_MISMATCH,
@@ -139,7 +157,9 @@ pub fn bundle_check() -> Result<Value, WastedbRefusal> {
     }
 
     // Fail closed if sidecar share exceeds the 40% W0 ceiling (ADR-MAT-02 / GATE-MAT-03).
-    if bundle.sidecar_share_bps > MAX_W0_SIDECAR_SHARE_BPS {
+    if u128::from(bundle.total_sidecar_items) * 10_000
+        > u128::from(bundle.total_claims) * u128::from(MAX_W0_SIDECAR_SHARE_BPS)
+    {
         return Err(WastedbRefusal::new(
             codes::REF_BUNDLE_MISMATCH,
             format!(
@@ -149,7 +169,15 @@ pub fn bundle_check() -> Result<Value, WastedbRefusal> {
         ));
     }
 
-    Ok(json!({
+    Ok(())
+}
+
+pub fn bundle_check() -> Result<Value, WastedbRefusal> {
+    Ok(binding_report(&load_twice()?))
+}
+
+pub fn binding_report(bundle: &WasteMaterialBundle) -> Value {
+    json!({
         "kind": "report",
         "binding_verified": true,
         "deterministic": true,
@@ -163,12 +191,11 @@ pub fn bundle_check() -> Result<Value, WastedbRefusal> {
         "sidecar_share_bps": bundle.sidecar_share_bps,
         "max_w0_sidecar_share_bps": MAX_W0_SIDECAR_SHARE_BPS,
         "within_sidecar_cap": true,
-    }))
+    })
 }
 
 pub fn sidecar_share() -> Result<Value, WastedbRefusal> {
-    let (packs, sidecar) = wastedb_paths();
-    let bundle = compile_bundle_once(&packs, &sidecar)?;
+    let bundle = load_bundle()?;
     Ok(json!({
         "kind": "report",
         "total_claims": bundle.total_claims,
@@ -181,8 +208,7 @@ pub fn sidecar_share() -> Result<Value, WastedbRefusal> {
 }
 
 pub fn links() -> Result<Value, WastedbRefusal> {
-    let (packs, sidecar) = wastedb_paths();
-    let bundle = compile_bundle_once(&packs, &sidecar)?;
+    let bundle = load_bundle()?;
     let link_entries: Vec<Value> = bundle
         .sidecar
         .entries
@@ -208,8 +234,7 @@ pub fn links() -> Result<Value, WastedbRefusal> {
 }
 
 pub fn query(closure: bool) -> Result<Value, WastedbRefusal> {
-    let (packs, sidecar) = wastedb_paths();
-    let bundle = compile_bundle_once(&packs, &sidecar)?;
+    let bundle = load_bundle()?;
     if closure {
         let mut groups = Vec::with_capacity(bundle.sidecar.closure_groups.len());
         for g in &bundle.sidecar.closure_groups {
@@ -307,8 +332,7 @@ pub fn query(closure: bool) -> Result<Value, WastedbRefusal> {
 }
 
 pub fn upstream_diff() -> Result<Value, WastedbRefusal> {
-    let (packs, sidecar) = wastedb_paths();
-    let bundle = compile_bundle_twice(&packs, &sidecar)?;
+    let bundle = load_twice()?;
     Ok(json!({
         "kind": "report",
         "schema_conformance": "matdb-tsv-13col-si-only",

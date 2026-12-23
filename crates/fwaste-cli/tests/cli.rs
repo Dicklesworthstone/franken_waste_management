@@ -53,11 +53,22 @@ fn fresh(name: &str) -> Scratch {
 
 /// Run `fwaste args…`; return its exit and its decoded, checked envelope.
 fn fwaste(step: &str, args: &[&str]) -> (i32, Envelope) {
+    fwaste_in(step, args, None)
+}
+
+fn fwaste_in(step: &str, args: &[&str], cwd: Option<&Path>) -> (i32, Envelope) {
     let started = Instant::now();
-    let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))
-        .args(args)
-        .output()
-        .expect("run fwaste");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fwaste"));
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir)
+            .env("HOME", dir)
+            .env("FWASTE_WASTEDB_ROOT", dir.join("missing"))
+            .env_remove("FWASTE_WASTEDB_EXPECTED_BUNDLE")
+            .env_remove("FWASTE_WASTEDB_EXPECTED_SIDECAR")
+            .env_remove("FWASTE_CLAIM_STORE")
+            .env_remove("FWASTE_RUN");
+    }
+    let out = cmd.args(args).output().expect("run fwaste");
     let exit = out.status.code().unwrap_or(-1);
     let env = Envelope::<Value>::decode(out.stdout.trim_ascii_end()).unwrap_or_else(|e| {
         panic!(
@@ -758,77 +769,78 @@ fn the_refusal_list_names_every_code_and_runs_each_next_action_this_build_can() 
         r["runnable_next_actions"].as_u64(),
         Some(runnable.len() as u64)
     );
-    assert!(!runnable.is_empty());
+    let empty = fresh("refusal-template-cwd");
+    assert_eq!(runnable.len(), 32);
+    assert_eq!(r["cmd_next_actions"], 85);
+    assert_eq!(r["human_next_actions"], 163);
+    assert_eq!(r["human_limit"], 62);
+    assert_eq!(r["within_human_limit"], false);
+    assert!(
+        codes
+            .iter()
+            .all(|c| c["next"]["built"] == true || c["next"]["template"].is_null())
+    );
     for c in runnable {
-        let verb_id = c["next"]["verb"].as_str().unwrap_or("");
-        let mut argv: Vec<String> = Vec::new();
-        if verb_id == "forecast.register" {
-            argv.extend(["--mandate".into(), mandate_str.clone(), "--plan".into()]);
-        }
-        argv.extend(
-            c["next"]["argv"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .skip(1)
-                .map(|a| match a.as_str().unwrap() {
-                    "<m>" => MILESTONE.to_string(),
-                    "<key>" => committed_key.clone(),
-                    "<d>" => "gross".to_string(),
-                    "<id>" if verb_id == "site.show" => "hh:1000001".to_string(),
-                    "<id>" if verb_id == "twin.conflict.show" => state::TEXAS.to_string(),
-                    "<id>" => "claim.ref-test-1".to_string(),
-                    "<edge>" => links::CLEAN.to_string(),
-                    "<r>" => "union".to_string(),
-                    "<src>" => source_fixture::PUBLIC.to_string(),
-                    "<u>" => "internal_t1_lane".to_string(),
-                    other => {
-                        assert!(!other.starts_with('<'), "{}: bind {other} here", c["code"]);
-                        other.to_string()
-                    }
-                }),
-        );
-        match verb_id {
-            "airspace.auf" | "airspace.status" => argv.extend(airspace::flags()),
-            "market.catchment.show" => {
-                argv.push("north-landfill".into());
-                argv.extend(geo::flags());
-            }
-            "site.show" | "twin.link.review" => argv.extend(site::flags()),
-            "twin.conflict.show" | "twin.bench.plan" => argv.extend(state::flags()),
-            "source.status" | "source.rights" | "source.drift" => argv.extend([
+        let verb_id = c["next"]["verb"].as_str().unwrap();
+        // Bind only named slots. Supplying a missing flag here would mask an unusable template.
+        let inputs = match verb_id {
+            "airspace.auf" | "airspace.status" => airspace::flags().to_vec(),
+            "market.catchment.show" => geo::flags(),
+            "site.show" | "twin.link.review" => site::flags().to_vec(),
+            "twin.conflict.show" | "twin.bench.plan" => state::flags(),
+            "source.status" | "source.rights" | "source.drift" => vec![
                 "--catalog".into(),
                 fx.0.to_str().unwrap().into(),
                 "--pin".into(),
                 source_fixture::digest(&catalog_bytes),
                 "--as-of".into(),
                 source_fixture::CUT.into(),
-            ]),
-            "effect.status" => argv.extend(["--run".into(), ledger_str.clone()]),
-            "replay.diff" => argv.extend([
-                "--a".into(),
-                ledger_str.clone(),
-                "--b".into(),
-                ledger_str.clone(),
-            ]),
-            "claim.why" | "claim.fuse" | "claim.lineage" => {
-                argv.extend(["--store".into(), claim_store_str.clone()]);
-            }
-            "forecast.register" => {
-                argv.extend([
-                    "--run".into(),
-                    ledger_str.clone(),
-                    "--record".into(),
-                    forecast_rec_str.clone(),
-                ]);
-            }
-            _ => {}
-        }
+            ],
+            _ => Vec::new(),
+        };
+        let template = c["next"]["template"].as_array().unwrap();
+        assert_eq!(template[0], "fwaste");
+        let argv: Vec<String> = template
+            .iter()
+            .skip(1)
+            .map(|a| match a.as_str().unwrap() {
+                "<m>" => MILESTONE.to_string(),
+                "<key>" => committed_key.clone(),
+                "<d>" => "gross".to_string(),
+                "<id>" if verb_id == "site.show" => "hh:1000001".to_string(),
+                "<id>" if verb_id == "twin.conflict.show" => state::TEXAS.to_string(),
+                "<id>" => "claim.ref-test-1".to_string(),
+                "<edge>" => links::CLEAN.to_string(),
+                "<r>" => "union".to_string(),
+                "<set>" => "set.ref-test-1".to_string(),
+                "<node>" => "north-landfill".to_string(),
+                "<src>" => source_fixture::PUBLIC.to_string(),
+                "<u>" => "internal_t1_lane".to_string(),
+                "<run>" | "<a>" | "<b>" => ledger_str.clone(),
+                "<store>" => claim_store_str.clone(),
+                "<record>" => forecast_rec_str.clone(),
+                "<principal>" => "local-agent".to_string(),
+                "<mandate>" => mandate_str.clone(),
+                slot if slot.starts_with('<') => inputs
+                    .chunks_exact(2)
+                    .find(|pair| slot == format!("<{}>", pair[0].trim_start_matches("--")))
+                    .unwrap_or_else(|| panic!("{}: missing input {slot}", c["code"]))[1]
+                    .clone(),
+                other => other.to_string(),
+            })
+            .collect();
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
         let step = format!("next-action-of-{}", c["code"].as_str().unwrap());
-        let (exit, env) = fwaste(&step, &args);
+        let (exit, env) = fwaste_in(&step, &args, Some(&empty.0));
         assert_eq!(exit, 0, "{step}: {}", why(&env));
+        assert!(env.refusals.is_empty(), "{step}");
+        if verb_id.starts_with("wastedb.") {
+            assert_eq!(env.result.unwrap()["source"], "packaged_w0_reference");
+        } else {
+            assert_eq!(env.verb, verb_id, "{step}");
+        }
     }
+    assert_eq!(std::fs::read_dir(&empty.0).unwrap().count(), 0);
 }
 
 /// Run `fwaste units convert --from <from> --to <to> [extra…]`; the result must pass GATE-CLAIM-01's check.

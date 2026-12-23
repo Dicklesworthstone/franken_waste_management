@@ -11,6 +11,9 @@
 //!
 //! Every outcome is one `FMT-ENV-1` envelope (ADR-SURF-02 rule 9); its `exit` is the process exit code.
 
+mod recovery;
+pub(crate) mod w0;
+
 use crate::claim_cmd::{self, ClaimCmdError};
 use crate::docs;
 use crate::effect_cmd::{self, DiffError};
@@ -558,7 +561,13 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             mandate_id,
         );
     }
-    if globals.plan && verb.id != "quote.special" {
+    let reference = verb.id == "wastedb.bundle.check" && call.has("--reference");
+    if verb.id == "wastedb.bundle.check" && call.has("--out") && !reference {
+        return stamp(usage(verb.id, &as_of,
+            "--out extracts a verified W0 reference into a new directory and requires --reference".into(),
+            vec![w0::action(&globals, &as_of)]), world, principal_opt, mandate_id);
+    }
+    if globals.plan && verb.id != "quote.special" && !reference {
         if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
             let out = forecast_register(&call, &globals, caller, now, &as_of, RegisterMode::Plan);
             return stamp(out, world, principal_opt, mandate_id);
@@ -575,7 +584,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             mandate_id,
         );
     }
-    let out = match verb.id {
+    let mut out = match verb.id {
         "triage" => triage::triage(world, loaded_mandate.as_ref(), &globals, &as_of),
         "doctor" => triage::doctor(world, &as_of),
         "robot-docs" => robot_docs_index(&call, &as_of),
@@ -614,11 +623,9 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         | "geo.time"
         | "market.paths"
         | "market.catchment.show" => crate::geo_cmd::read(&call, &as_of),
-        "claim.show" => claim_show_cmd(&call, &as_of),
-        "claim.why" => claim_why_cmd(&call, &as_of),
-        "claim.lineage" => claim_lineage_cmd(&call, &as_of),
-        "claim.diff" => claim_diff_cmd(&call, &as_of),
-        "claim.fuse" => claim_fuse_cmd(&call, &as_of),
+        "claim.show" | "claim.why" | "claim.lineage" | "claim.diff" | "claim.fuse" => {
+            claim_read(&call, &globals, loaded_mandate.as_ref(), &as_of)
+        }
         "forecast.show" => forecast_show(&call, &globals, &as_of),
         "forecast.monitor" => forecast_monitor(&call, &globals, &as_of),
         "forecast.register" | "twin.forecast.register" => forecast_register(
@@ -638,6 +645,11 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
         "wastedb.pack" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::pack()),
         "wastedb.parity" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::parity()),
+        "wastedb.bundle.check" if reference => wastedb_result(
+            call.verb.id,
+            &as_of,
+            w0::reference(call.flag("--out"), globals.plan),
+        ),
         "wastedb.bundle.check" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::bundle_check()),
         "wastedb.sidecar-share" => {
             wastedb_result(call.verb.id, &as_of, wastedb_cmd::sidecar_share())
@@ -653,6 +665,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         }
         other => unreachable!("{other} is in BUILT without a handler"),
     };
+    w0::bind_recovery(&mut out, &globals, reference);
     stamp(out, world, principal_opt, mandate_id)
 }
 
@@ -803,7 +816,7 @@ fn known_at_cut(
     }
 }
 
-fn forecast_argv(g: &Globals) -> Vec<&str> {
+fn context_argv(g: &Globals) -> Vec<&str> {
     let mut args = vec!["fwaste"];
     for (flag, value) in [
         ("--world", g.world.as_deref()),
@@ -819,7 +832,7 @@ fn forecast_argv(g: &Globals) -> Vec<&str> {
 
 /// A recovery read must not advance the caller's observation time.
 pub(crate) fn show_action(g: &Globals, run: &str, at: Option<&str>) -> NextAction {
-    let mut args = forecast_argv(g);
+    let mut args = context_argv(g);
     args.extend(["forecast", "show", run]);
     if let Some(cut) = at {
         args.extend(["--as-known-at", cut]);
@@ -1031,16 +1044,18 @@ fn refusals(call: &Call, as_of: &str) -> Envelope {
                     let verb = match argv.split_first() {
                         Some((&"fwaste", rest)) => {
                             let rest: Vec<String> = rest.iter().map(|a| a.to_string()).collect();
-                            grammar::resolve(&rest).ok().map(|(v, _)| v.id)
+                            grammar::resolve(&rest).ok().map(|(v, _)| v)
                         }
                         _ => None,
                     };
+                    let built = verb.filter(|v| BUILT.contains(&v.id));
                     json!({
                         "kind": "cmd",
                         "argv": argv,
                         "text": text,
-                        "verb": verb,
-                        "built": verb.is_some_and(|v| BUILT.contains(&v)),
+                        "verb": verb.map(|v| v.id),
+                        "built": built.is_some(),
+                        "template": built.map(|v| recovery::template(r.code, v, argv)),
                     })
                 }
             };
@@ -1053,12 +1068,21 @@ fn refusals(call: &Call, as_of: &str) -> Envelope {
             })
         })
         .collect();
-    let runnable = codes.iter().filter(|c| c["next"]["built"] == true).count();
+    let built = codes.iter().filter(|c| c["next"]["built"] == true).count();
+    let human = codes
+        .iter()
+        .filter(|c| c["next"]["kind"] == "human")
+        .count();
     let result = json!({
         "kind": "report",
         "registered": codes.len(),
         "cmd_next_actions": codes.iter().filter(|c| c["next"]["kind"] == "cmd").count(),
-        "runnable_next_actions": runnable,
+        "human_next_actions": human,
+        "human_limit": codes.len() / 4,
+        "within_human_limit": human <= codes.len() / 4,
+        // Preserve the original field for clients. Only executing a real incident earns gate credit.
+        "runnable_next_actions": built,
+        "runnable_next_actions_scope": "Registered command actions whose verb has a handler. Bind each <input> in next.template. This count does not measure successful recoveries.",
         "refusals": codes,
     });
     envelope(call.verb.id, as_of, ExitCode::Ok, Some(result))
@@ -1163,7 +1187,7 @@ fn quote_special(call: &Call, as_of: &str, plan: bool) -> Envelope {
             env.next_actions = next;
             env
         }
-        Err(special::CardError::Refused(r)) => r.envelope(id, as_of),
+        Err(special::CardError::Refused(r)) => special::refusal(&r, as_of),
         Err(special::CardError::Usage(why)) => usage(id, as_of, why, Vec::new()),
     }
 }
@@ -1444,84 +1468,46 @@ fn claim_outcome(verb: &str, as_of: &str, res: Result<Value, ClaimCmdError>) -> 
     }
 }
 
-/// `fwaste claim show <id> [--store <file>] [--require-known] [--cite-as-measured]` (plan §8.6).
-fn claim_show_cmd(call: &Call, as_of: &str) -> Envelope {
-    let store = match resolve_claim_store(call, as_of) {
+fn claim_read(call: &Call, globals: &Globals, mandate: Option<&Mandate>, as_of: &str) -> Envelope {
+    let verb = call.verb.id;
+    let path = match resolve_claim_store(call, as_of) {
         Ok(s) => s,
         Err(env) => return *env,
     };
-    claim_outcome(
-        call.verb.id,
-        as_of,
-        claim_cmd::show(
-            Path::new(&store),
-            &call.args[0],
-            call.has("--require-known"),
-            call.has("--cite-as-measured"),
-        ),
-    )
-}
-
-/// `fwaste claim why <id> [--store <file>]` (plan §8.6).
-fn claim_why_cmd(call: &Call, as_of: &str) -> Envelope {
-    let store = match resolve_claim_store(call, as_of) {
-        Ok(s) => s,
-        Err(env) => return *env,
+    let Ok(cut) = TxTime::parse(as_of) else {
+        return usage(
+            verb,
+            as_of,
+            "invalid claim observation cut".into(),
+            Vec::new(),
+        );
     };
-    claim_outcome(
-        call.verb.id,
-        as_of,
-        claim_cmd::why(Path::new(&store), &call.args[0]),
-    )
-}
-
-/// `fwaste claim lineage <id> [--store <file>] [--against <id>]` (plan §8.6).
-fn claim_lineage_cmd(call: &Call, as_of: &str) -> Envelope {
-    let store = match resolve_claim_store(call, as_of) {
-        Ok(s) => s,
-        Err(env) => return *env,
+    let store = match claim_cmd::open(Path::new(&path), call.flag("--pin"), Some(cut)) {
+        Ok(store) => store,
+        Err(e) => {
+            let mut env = claim_outcome(verb, as_of, Err(e));
+            if let Some(r) = env
+                .refusals
+                .first_mut()
+                .filter(|r| r.code == "FWASTE-REF-530")
+            {
+                r.next = NextAction::human(
+                    "Restore the reviewed claim store matching --pin. Do not adopt a replacement digest without reviewing the new evidence.",
+                );
+                env.next_actions = vec![r.next.clone()];
+            }
+            return env;
+        }
     };
-    claim_outcome(
-        call.verb.id,
-        as_of,
-        claim_cmd::lineage(Path::new(&store), &call.args[0], call.flag("--against")),
-    )
-}
-
-/// `fwaste claim diff <a> <b> [--store <file>] [--assume-independent]` (plan §8.6).
-fn claim_diff_cmd(call: &Call, as_of: &str) -> Envelope {
-    let store = match resolve_claim_store(call, as_of) {
-        Ok(s) => s,
-        Err(env) => return *env,
-    };
-    claim_outcome(
-        call.verb.id,
-        as_of,
-        claim_cmd::diff(
-            Path::new(&store),
-            &call.args[0],
-            &call.args[1],
-            call.has("--assume-independent"),
-        ),
-    )
-}
-
-/// `fwaste claim fuse [--rule <r>] [--store <file>] [--set <id>] [--point]` (plan §8.6).
-fn claim_fuse_cmd(call: &Call, as_of: &str) -> Envelope {
-    let store = match resolve_claim_store(call, as_of) {
-        Ok(s) => s,
-        Err(env) => return *env,
-    };
-    claim_outcome(
-        call.verb.id,
-        as_of,
-        claim_cmd::fuse(
-            Path::new(&store),
-            call.flag("--rule"),
-            call.flag("--set"),
-            call.has("--point"),
-        ),
-    )
+    let pin = store.pin.clone();
+    let mut env = claim_outcome(verb, as_of, store.query(call));
+    if let Some(r) = env.refusals.first_mut()
+        && let Some(action) = recovery::claim_action(call, globals, mandate, as_of, &path, &pin, r)
+    {
+        r.next = action.clone();
+        env.next_actions = vec![action];
+    }
+    env
 }
 
 enum RegisterMode<'a> {
@@ -1555,7 +1541,7 @@ fn forecast_action(
     occurrence: Option<&str>,
     digest: Option<&str>,
 ) -> NextAction {
-    let mut args = forecast_argv(g);
+    let mut args = context_argv(g);
     let why = if let Some(digest) = digest {
         if g.mandate.is_none() {
             return NextAction::human(

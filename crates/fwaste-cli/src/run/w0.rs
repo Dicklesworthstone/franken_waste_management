@@ -1,0 +1,129 @@
+//! Recovery from a missing or rejected W0 installation. Use only the reference release
+//! compiled into this binary. Operational reads always go through the selected root.
+
+use super::{Globals, context_argv};
+use crate::wastedb_cmd::{binding_report, check_integrity, check_pins};
+use fwaste_core::wastedb::{WastedbRefusal, codes, compile_bundle_twice, compile_packaged_twice};
+use fwaste_wire::envelope::{Envelope, NextAction};
+use serde_json::{Value, json};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+macro_rules! pack {
+    ($name:literal) => {
+        (
+            $name,
+            include_str!(concat!("../../../../wastedb/packs/waste-v1/", $name)),
+        )
+    };
+}
+
+const PACKS: &[(&str, &str)] = &[
+    pack!("bulk_density_by_state.tsv"),
+    pack!("ferrous_grades.tsv"),
+    pack!("market_index_links.tsv"),
+    pack!("msw_composition_2018.tsv"),
+    pack!("paper_occ_grades.tsv"),
+];
+const SIDECAR: &[u8] = include_bytes!("../../../../wastedb/sidecar/wastedb-ext.json");
+
+/// Never open an existing destination for writing, even if its files appear to be identical.
+fn write_new(root: &Path) -> std::io::Result<()> {
+    fs::create_dir(root)?;
+    fs::create_dir(root.join("packs"))?;
+    fs::create_dir(root.join("packs/waste-v1"))?;
+    fs::create_dir(root.join("sidecar"))?;
+    let write = |path, bytes: &[u8]| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    };
+    for &(name, text) in PACKS {
+        write(root.join("packs/waste-v1").join(name), text.as_bytes())?;
+    }
+    write(root.join("sidecar/wastedb-ext.json"), SIDECAR)
+}
+
+pub(super) fn reference(out: Option<&str>, plan: bool) -> Result<Value, WastedbRefusal> {
+    let bundle = compile_packaged_twice(PACKS, SIDECAR)?;
+    check_integrity(&bundle)?;
+    let pins = check_pins(&bundle);
+    let mut report = binding_report(&bundle);
+    report["source"] = json!("packaged_w0_reference");
+    report["active_root_checked"] = json!(false);
+    report["matches_configured_pins"] = json!(pins.is_ok());
+    report["root_variable"] = json!("FWASTE_WASTEDB_ROOT");
+    report["pack_directory"] = json!("packs/waste-v1");
+    report["sidecar_file"] = json!("sidecar/wastedb-ext.json");
+    report["written_root"] = Value::Null;
+    report["recovery"] = if pins.is_ok() {
+        json!(
+            "Set FWASTE_WASTEDB_ROOT to the directory containing packs and sidecar. To extract this release, repeat this reference check with --out and a new directory. Check the selected root before retrying."
+        )
+    } else {
+        json!(
+            "This release differs from the configured pins. Obtain the matching packs and sidecar from the release owner. Keep the original pins."
+        )
+    };
+    if let Some(dir) = out {
+        pins?;
+        let path = Path::new(dir);
+        if !plan {
+            write_new(path).map_err(|e| WastedbRefusal::new(
+                codes::REF_BUNDLE_MISMATCH,
+                format!("cannot extract the reference to {dir:?}: {e}. Use a new directory and do not use a partial copy"),
+            ))?;
+            let copied = compile_bundle_twice(
+                &path.join("packs/waste-v1"),
+                &path.join("sidecar/wastedb-ext.json"),
+            )?;
+            copied.verify_binding(&bundle.bundle_digest, &bundle.sidecar_root_digest)?;
+            check_integrity(&copied)?;
+            report["written_root"] = json!(dir);
+        }
+    }
+    if plan {
+        report["plan"] = json!({"verbs":["wastedb.bundle.check"],"effects":[],"admissions":[],
+            "reference_output":out,"commit_supported":false});
+    }
+    Ok(report)
+}
+
+pub(super) const REFERENCE: &[&str] = &["wastedb", "bundle", "check", "--reference"];
+
+pub(crate) fn action(g: &Globals, as_of: &str) -> NextAction {
+    let mut argv = context_argv(g);
+    argv.extend(["--as-of", as_of]);
+    argv.extend_from_slice(REFERENCE);
+    NextAction::cmd(
+        &argv,
+        "Verify the packaged W0 reference and compare the configured pins. Set FWASTE_WASTEDB_ROOT to the verified directory containing packs and sidecar before retrying.",
+    )
+}
+
+/// Keep the refusal's own action and the top-level recovery list in agreement. In particular,
+/// doctor must not send the caller back to a check of the same missing files.
+pub(super) fn bind_recovery(env: &mut Envelope, g: &Globals, checking_reference: bool) {
+    for refusal in &mut env.refusals {
+        if !matches!(
+            refusal.code.as_str(),
+            "FWASTE-REF-105" | "FWASTE-REF-205" | "FWASTE-REF-513"
+        ) {
+            continue;
+        }
+        let next = if checking_reference {
+            NextAction::human(
+                "Check the configured pins with the release owner. Use a new output directory only for a matching, verified release.",
+            )
+        } else {
+            action(g, &env.as_of)
+        };
+        for candidate in &mut env.next_actions {
+            if candidate == &refusal.next {
+                *candidate = next.clone();
+            }
+        }
+        refusal.next = next;
+    }
+}

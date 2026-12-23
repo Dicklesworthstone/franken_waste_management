@@ -272,14 +272,40 @@ pub struct AbsenceRecord {
 }
 
 impl AbsenceRecord {
-    fn check(&self) -> CoreResult<()> {
+    fn check(&self, id: &ClaimId, availability: &Availability) -> CoreResult<()> {
         match self.class {
-            AbsenceClass::A2 if self.effort.is_none() || self.expires.is_none() => Err(invalid(
-                "an A2 absence is a conditional negative: it needs its search effort and an expiry",
-            )),
-            AbsenceClass::A3 if self.applicability.is_none() => Err(invalid(
-                "an A3 absence needs the claim carrying its applicability evidence; without it the row is A5",
-            )),
+            AbsenceClass::A2
+                if self.effort.as_deref().is_none_or(|s| s.trim().is_empty())
+                    || self.expires.is_none() =>
+            {
+                Err(invalid(
+                    "an A2 absence is a conditional negative: it needs its search effort and an expiry",
+                ))
+            }
+            AbsenceClass::A3 => match availability {
+                Availability::ConfirmedCensored { applicability }
+                    if Some(applicability) == self.applicability.as_ref()
+                        && applicability != id =>
+                {
+                    Ok(())
+                }
+                _ => Err(invalid(
+                    "an A3 absence and its ConfirmedCensored status must name the same distinct applicability claim",
+                )),
+            },
+            AbsenceClass::A5
+                if !matches!(
+                    availability,
+                    Availability::MissingUnknown | Availability::Unmatched
+                ) || self.applicability.is_some() =>
+            {
+                Err(invalid(
+                    "an A5 absence is MissingUnknown or Unmatched and has no applicability evidence",
+                ))
+            }
+            _ if matches!(availability, Availability::ConfirmedCensored { .. }) => {
+                Err(invalid("only an A3 absence can be ConfirmedCensored"))
+            }
             _ => Ok(()),
         }
     }
@@ -465,7 +491,9 @@ impl ClaimRecord {
         check_as_of(&d.as_of)?;
         match &d.value {
             Representation::Interval { lo, hi, .. } => check_bounds(lo, hi)?,
-            Representation::Absent { absence } => absence.check()?,
+            Representation::Absent { absence } => {
+                absence.check(&d.id, &d.knowledge.availability)?
+            }
             Representation::Category { category } if category.trim().is_empty() => {
                 return Err(invalid("a category is a non-empty label"));
             }
@@ -555,6 +583,40 @@ impl ClaimRecord {
 
     pub fn supersedes(&self) -> Option<&ClaimId> {
         self.supersedes.as_ref()
+    }
+
+    /// Resolve a declared absence in a particular evidence cut. The supporting observation
+    /// must already have existed and cover the period of the absent row. This checks the
+    /// reference and its scope, not the underlying reporting threshold.
+    pub fn check_absence_reading(
+        &self,
+        reading: AbsentReading,
+        evidence: Option<&ClaimRecord>,
+    ) -> CoreResult<()> {
+        let Representation::Absent { absence } = &self.value else {
+            return Err(invalid("an absence reading needs an absent row"));
+        };
+        read_absent(absence, reading)?;
+        if let Some(e) = evidence
+            && Some(&e.id) == absence.applicability.as_ref()
+            && e.subject == self.subject
+            && e.world == self.world
+            && e.as_of <= self.as_of
+            && e.valid_from <= self.valid_from
+            && e.valid_to >= self.valid_to
+            && !matches!(e.value, Representation::Absent { .. })
+            && matches!(e.knowledge.availability, Availability::Observed)
+            && matches!(e.knowledge.freshness, Freshness::Current)
+            && matches!(e.knowledge.consistency, Consistency::Consistent)
+            && matches!(e.knowledge.visibility, Visibility::Visible)
+            && e.knowledge.estimation == Estimation::Known
+        {
+            return Ok(());
+        }
+        Err(Refusal::new(
+            RefCode::Ref217,
+            "the applicability claim must resolve to current, visible, consistent evidence for the same site, world and period at the original cut",
+        ).with_evidence(format!("absence claim {}", self.id)).into())
     }
 
     /// For a consumer whose ceiling admits only `Known` values: an `Estimated` value is refused (REF-201, procure an
@@ -686,7 +748,7 @@ pub fn read_absent(rec: &AbsenceRecord, reading: AbsentReading) -> CoreResult<()
     Err(Refusal::new(
         RefCode::Ref217,
         format!(
-            "an absent {} row ({:?}) read as {what} without applicability evidence",
+            "an absent {} row ({:?}) does not support a reading of {what}",
             rec.source, rec.class
         ),
     )

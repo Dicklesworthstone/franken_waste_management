@@ -229,25 +229,25 @@ fn each_refusal_reaches_the_envelope_with_its_code_and_next_action() {
         assert_eq!((got, env.refusals.len()), (exit, 1), "{step}");
         assert_eq!(env.refusals[0].code, code, "{step}");
         assert!(env.result.is_none(), "{step}: a refused card has no result");
-        // REF-808 points at an M1 command, so a second line says that this build has no such command.
-        let lines = if code == "FWASTE-REF-808" { 2 } else { 1 };
-        assert_eq!(env.next_actions.len(), lines, "{step}");
+        assert_eq!(env.next_actions.len(), 1, "{step}");
+        assert_eq!(env.refusals[0].next, env.next_actions[0], "{step}");
     }
     let mut p = e124();
     p.as_object_mut().unwrap().remove("determination");
     let (_, env, _) = quote("unprofiled_next", &d, &p, &[]);
-    assert_eq!(env.next_actions[0].kind, NextActionKind::Cmd);
+    // The Appendix I entry is an M1 screen. The actual incident requires a human decision.
     assert_eq!(
-        env.next_actions[0].argv,
+        fwaste_core::refusal::RefCode::Ref808.next().argv,
         ["fwaste", "accept", "screen", "--profile"]
     );
+    assert_eq!(env.next_actions[0].kind, NextActionKind::Human);
+    assert!(env.next_actions[0].argv.is_empty());
     assert_eq!(
-        (env.next_actions[1].kind, env.next_actions[1].why.as_str()),
-        (
-            NextActionKind::Human,
-            "`fwaste accept screen` comes with M1 and this build does not run it yet: work from the refusal's cause"
-        )
+        env.next_actions[0].why,
+        "Ask the authorized waste acceptance reviewer for a determination on this profile. Only if approved, enter the approval reference in determination and request a new quote. A quote cannot approve waste."
     );
+    assert!(env.receipts.is_empty());
+    assert!(env.plan_digest.is_none());
 }
 
 #[test]

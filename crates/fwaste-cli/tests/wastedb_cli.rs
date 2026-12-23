@@ -14,6 +14,207 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+struct PackRun(PathBuf);
+
+impl PackRun {
+    fn new() -> Self {
+        std::fs::create_dir_all(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("W0 test {}", fwaste_ledger::OccurrenceId::mint()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn call(&self, root: &Path, pins: &[(&str, &str)], args: &[&str], want: i32) -> Envelope {
+        let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))
+            .args(args)
+            .current_dir(&self.0)
+            .env("FWASTE_WASTEDB_ROOT", root)
+            .env_remove("FWASTE_WASTEDB_EXPECTED_BUNDLE")
+            .env_remove("FWASTE_WASTEDB_EXPECTED_SIDECAR")
+            .env_remove("FWASTE_TRIAGE_LEDGER")
+            .env_remove("FWASTE_MIRROR_ROOT")
+            .env_remove("FWASTE_SEALER_URL")
+            .envs(pins.iter().copied())
+            .output()
+            .unwrap();
+        let env = Envelope::<Value>::decode(out.stdout.trim_ascii_end())
+            .unwrap_or_else(|e| panic!("{args:?}: {e:?} {}", String::from_utf8_lossy(&out.stdout)));
+        assert_eq!(out.status.code(), Some(want), "{args:?}: {env:?}");
+        assert_eq!(i32::from(env.exit.code()), want);
+        assert_eq!(env.ok, want == 0);
+        env
+    }
+}
+
+impl Drop for PackRun {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn follow_emitted_remedies_in_an_empty_directory() {
+    let scratch = PackRun::new();
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local-bd014".into());
+    let out = Command::new("timeout")
+        .current_dir(repo_root())
+        .env("FWASTE_E2E_RUN_ID", &run)
+        .args(["-k", "10", "300", "python3", "-I", "-B"])
+        .arg("tests/e2e/gate-core-02/recovery.py")
+        .arg(scratch.0.join("incident"))
+        .args(["--binary", env!("CARGO_BIN_EXE_fwaste")])
+        .output()
+        .unwrap();
+    let log = String::from_utf8(out.stdout).unwrap();
+    println!("\n{log}");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(log.lines().count(), 28);
+    assert_eq!(fwaste_verify::e2e::check_steps(&log, &run), Ok(28));
+}
+
+const REFERENCE: &[&str] = &["wastedb", "bundle", "check", "--reference"];
+const DENSITY: &[&str] = &[
+    "units",
+    "convert",
+    "--from",
+    "133.5 kg",
+    "--to",
+    "m3 loose",
+    "--density",
+    "bd.msw.loose",
+];
+
+#[test]
+fn follow_a_missing_pack_refusal_without_changing_its_world_or_cut() {
+    let t = PackRun::new();
+    let missing = t.0.join("missing");
+    let context = [
+        "--world",
+        "shadow",
+        "--principal",
+        "reviewer",
+        "--as-of",
+        "2026-12-02T00:00:00Z",
+    ];
+    for call in [
+        &["doctor"][..],
+        &["wastedb", "bundle", "check"],
+        &["wastedb", "parity"],
+        DENSITY,
+    ] {
+        let env = t.call(&missing, &[], &[context.as_slice(), call].concat(), 8);
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-205", "{call:?}");
+        let step = &env.refusals[0].next;
+        assert!(env.next_actions.contains(step));
+        let argv: Vec<_> = step.argv.iter().map(String::as_str).collect();
+        assert_eq!(argv, [&["fwaste"][..], &context, REFERENCE].concat());
+        let next = t.call(&missing, &[], &argv[1..], 0);
+        assert_eq!(
+            (&next.as_of, next.world, &next.principal),
+            (&env.as_of, env.world, &env.principal)
+        );
+        let r = next.result.unwrap();
+        assert_eq!(r["source"], "packaged_w0_reference");
+        assert_eq!(r["active_root_checked"], false);
+        assert_eq!(r["matches_configured_pins"], true);
+        assert!(r["written_root"].is_null());
+    }
+    assert!(!missing.exists());
+    let new = t.0.join("fresh W0");
+    let path = new.to_str().unwrap();
+    let extract = [REFERENCE, &["--out", path]].concat();
+    let planned = t.call(&missing, &[], &[&["--plan"][..], &extract].concat(), 0);
+    assert!(planned.result.unwrap()["written_root"].is_null());
+    assert!(!new.exists());
+    t.call(
+        &missing,
+        &[],
+        &["wastedb", "bundle", "check", "--out", path],
+        2,
+    );
+    assert!(!new.exists());
+    let report = t.call(&missing, &[], &extract, 0).result.unwrap();
+    assert_eq!(report["written_root"], path);
+    let check = &["wastedb", "bundle", "check"];
+    let original = t
+        .call(&repo_root().join("wastedb"), &[], check, 0)
+        .result
+        .unwrap();
+    let copy = t.call(&new, &[], check, 0).result.unwrap();
+    assert_eq!(copy, original);
+    assert_eq!(copy["bundle_digest"], report["bundle_digest"]);
+    assert_eq!(copy["pack_files"], report["pack_files"]);
+    assert_eq!(
+        t.call(&new, &[], DENSITY, 0).result.unwrap()["representation"]["value"]["amount"],
+        "1"
+    );
+    // Never overwrite a previous extraction, even after its contents change.
+    let sidecar = new.join("sidecar/wastedb-ext.json");
+    std::fs::write(&sidecar, b"personal edit").unwrap();
+    let blocked = t.call(&missing, &[], &extract, 8);
+    assert_eq!(blocked.refusals[0].code, "FWASTE-REF-513");
+    assert_eq!(std::fs::read(&sidecar).unwrap(), b"personal edit");
+    assert_eq!(
+        t.call(&new, &[], DENSITY, 8).refusals[0].code,
+        "FWASTE-REF-513"
+    );
+}
+
+#[test]
+fn a_rejected_pin_blocks_every_material_consumer_including_density() {
+    let t = PackRun::new();
+    let active = repo_root().join("wastedb");
+    let bad = format!("sha256:{}", "0".repeat(64));
+    for key in [
+        "FWASTE_WASTEDB_EXPECTED_BUNDLE",
+        "FWASTE_WASTEDB_EXPECTED_SIDECAR",
+    ] {
+        let pins = [(key, bad.as_str())];
+        for args in [
+            DENSITY,
+            &[],
+            &["doctor"],
+            &["wastedb", "parity"],
+            &["wastedb", "pack"],
+            &["wastedb", "bundle", "check"],
+            &["wastedb", "links"],
+            &["wastedb", "sidecar-share"],
+            &["wastedb", "query"],
+            &["wastedb", "query", "--closure"],
+            &["wastedb", "upstream-diff"],
+        ] {
+            let env = t.call(&active, &pins, args, 8);
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-513", "{args:?}");
+            if args != ["doctor"] {
+                assert!(env.result.is_none(), "{args:?}");
+            }
+            let next = &env.refusals[0].next;
+            assert!(env.next_actions.contains(next));
+            let argv: Vec<_> = next.argv.iter().map(String::as_str).collect();
+            assert_eq!(
+                argv,
+                [&["fwaste", "--as-of", &env.as_of][..], REFERENCE].concat()
+            );
+            let r = t.call(&active, &pins, &argv[1..], 0).result.unwrap();
+            assert_eq!(r["matches_configured_pins"], false);
+            assert_eq!(r["active_root_checked"], false);
+        }
+        let new = t.0.join("wrong pack");
+        t.call(
+            &active,
+            &pins,
+            &[REFERENCE, &["--out", new.to_str().unwrap()]].concat(),
+            8,
+        );
+        assert!(!new.exists());
+    }
+}
+
 fn run_fwaste(step: &str, cwd: &Path, args: &[&str]) -> (i32, Envelope, Value) {
     let started = Instant::now();
     let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))

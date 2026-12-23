@@ -183,7 +183,9 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
     }
 
     // 2. Fast W0 `wastedb` health check (compiled once, ~2-5 ms).
-    let explicit_wastedb = std::env::var_os("FWASTE_WASTEDB_ROOT").is_some_and(|v| !v.is_empty());
+    let explicit_wastedb = std::env::var_os("FWASTE_WASTEDB_ROOT").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("FWASTE_WASTEDB_EXPECTED_BUNDLE").is_some()
+        || std::env::var_os("FWASTE_WASTEDB_EXPECTED_SIDECAR").is_some();
     let (packs_path, sidecar_path) = wastedb_cmd::wastedb_paths();
     let mut holds: Vec<Value> = Vec::new();
     let wastedb_status = if !explicit_wastedb && (!packs_path.is_dir() || !sidecar_path.is_file()) {
@@ -194,29 +196,18 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
     } else {
         match wastedb_cmd::load_bundle() {
             Ok(bundle) => {
-                let within_cap = bundle.sidecar_share_bps <= MAX_W0_SIDECAR_SHARE_BPS;
-                if !within_cap {
-                    holds.push(json!({
-                        "kind": "wastedb_sidecar_cap",
-                        "code": "FWASTE-REF-513",
-                        "detail": format!(
-                            "sidecar share {} bps exceeds W0 cap {} bps",
-                            bundle.sidecar_share_bps, MAX_W0_SIDECAR_SHARE_BPS
-                        ),
-                    }));
-                }
                 json!({
-                    "status": if within_cap { "ok" } else { "hold" },
+                    "status": "ok",
                     "bundle_digest": bundle.bundle_digest,
                     "total_claims": bundle.total_claims,
                     "sidecar_share_bps": bundle.sidecar_share_bps,
                     "max_w0_sidecar_share_bps": MAX_W0_SIDECAR_SHARE_BPS,
-                    "within_sidecar_cap": within_cap,
+                    "within_sidecar_cap": bundle.sidecar_share_bps <= MAX_W0_SIDECAR_SHARE_BPS,
                 })
             }
             Err(refusal) => {
                 if explicit_wastedb {
-                    // Explicit broken fixture -> propagate typed refusal unchanged.
+                    // An explicit request for a root or pins must fail closed.
                     return refusal.envelope("triage", as_of);
                 }
                 let code_str = format!("FWASTE-REF-{:03}", refusal.code);
@@ -258,14 +249,9 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
         }
     };
 
+    let needs_pack = wastedb_status["status"] != "ok";
     if !holds.is_empty() {
-        push_unique(
-            NextAction::cmd(
-                &["fwaste", "wastedb", "bundle", "check"],
-                "ProcurementPriority #1 (heuristic): diagnose active WasteMaterialBundle hold",
-            ),
-            "active_hold",
-        );
+        push_unique(crate::run::w0::action(globals, as_of), "active_hold");
     }
     if !forecasts_awaiting.is_empty()
         && let Some(act) = forecast_action(
@@ -274,20 +260,34 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
     {
         push_unique(act, "unresolved_prospective_forecasts");
     }
-    push_unique(
-        NextAction::cmd(
-            &["fwaste", "doctor"],
-            "ProcurementPriority (heuristic): verify install, pins, wastedb parity, and runtime obligations",
-        ),
-        "baseline_health_check",
-    );
-    push_unique(
-        NextAction::cmd(
-            &["fwaste", "wastedb", "bundle", "check"],
-            "ProcurementPriority (heuristic): verify inseparable W0 WasteMaterialBundle binding and 40% sidecar cap",
-        ),
-        "material_bundle_integrity",
-    );
+    if needs_pack {
+        push_unique(
+            crate::run::w0::action(globals, as_of),
+            "material_bundle_recovery",
+        );
+        push_unique(
+            NextAction::cmd(
+                &["fwaste", "robot-docs", "units"],
+                "Check the supported units and material states before retrying a conversion.",
+            ),
+            "material_units",
+        );
+    } else {
+        push_unique(
+            NextAction::cmd(
+                &["fwaste", "doctor"],
+                "ProcurementPriority (heuristic): verify install, pins, wastedb parity, and runtime obligations",
+            ),
+            "baseline_health_check",
+        );
+        push_unique(
+            NextAction::cmd(
+                &["fwaste", "wastedb", "bundle", "check"],
+                "ProcurementPriority (heuristic): verify inseparable W0 WasteMaterialBundle binding and 40% sidecar cap",
+            ),
+            "material_bundle_integrity",
+        );
+    }
     push_unique(
         NextAction::cmd(
             &["fwaste", "robot-docs", "tour"],
@@ -403,10 +403,7 @@ pub fn doctor(world: World, as_of: &str) -> Envelope {
             let cause = refusal.cause.clone();
             let ref_env = refusal.envelope("doctor", as_of);
             refusals.extend(ref_env.refusals);
-            recovery_actions.push(NextAction::cmd(
-                &["fwaste", "wastedb", "bundle", "check"],
-                "inspect the failing WasteMaterialBundle check directly",
-            ));
+            recovery_actions.extend(ref_env.next_actions);
             json!({
                 "ok": false,
                 "refusal_code": code,

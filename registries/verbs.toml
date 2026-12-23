@@ -258,14 +258,14 @@ words = ["claim", "diff"]
 milestone = "M0"
 section = "8.6"
 args = ["a", "b"]
-flags = ["--store <file>", "--assume-independent"]
+flags = ["--store <file>", "--pin <digest>", "--assume-independent"]
 
 [[verb]]
 id = "claim.fuse"
 words = ["claim", "fuse"]
 milestone = "M0"
 section = "8.6"
-flags = ["--rule <r>", "--store <file>", "--set <id>", "--point"]
+flags = ["--rule <r>", "--store <file>", "--pin <digest>", "--set <id>", "--point"]
 
 [[verb]]
 id = "claim.lineage"
@@ -273,7 +273,7 @@ words = ["claim", "lineage"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
-flags = ["--store <file>", "--against <id>"]
+flags = ["--store <file>", "--pin <digest>", "--against <id>"]
 
 [[verb]]
 id = "claim.show"
@@ -281,7 +281,7 @@ words = ["claim", "show"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
-flags = ["--store <file>", "--require-known", "--cite-as-measured"]
+flags = ["--store <file>", "--pin <digest>", "--require-known", "--cite-as-measured", "--read-absence <reading>"]
 
 [[verb]]
 id = "claim.why"
@@ -289,7 +289,7 @@ words = ["claim", "why"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
-flags = ["--store <file>"]
+flags = ["--store <file>", "--pin <digest>", "--check-fields"]
 
 [[verb]]
 id = "close.quantities"
@@ -1625,6 +1625,7 @@ id = "wastedb.bundle.check"
 words = ["wastedb", "bundle", "check"]
 milestone = "M0"
 section = "47.6"
+flags = ["--reference", "--out <dir>"]
 
 [[verb]]
 id = "wastedb.links"

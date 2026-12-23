@@ -6,7 +6,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT" || exit 5
 RUN_ID="${FWASTE_E2E_RUN_ID:-bd-013-cli-$(date -u +%Y%m%dT%H%M%SZ)}"
-STEPS=14
+STEPS=48
 TOOLCHAIN="${FWASTE_CARGO_TOOLCHAIN:-}"
 
 OUT="$(FWASTE_E2E_RUN_ID="$RUN_ID" RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID \
@@ -17,7 +17,7 @@ rc=$?
 LINES="$(printf '%s\n' "$OUT" | grep '"log":"ADR-VER-04"' | grep '"bead":"BD-013"' || true)"
 printf '%s\n' "$LINES"
 n="$(printf '%s\n' "$LINES" | grep -c "\"run_id\":\"$RUN_ID\"" || true)"
-if [ "$rc" -ne 0 ] || [ "$n" -lt "$STEPS" ]; then
+if [ "$rc" -ne 0 ] || [ "$n" -ne "$STEPS" ]; then
   printf '%s\n' "$OUT" | tail -40 >&2
   echo "bd-013-cli: cargo exit $rc, $n of $STEPS steps logged under $RUN_ID" >&2
   exit 8

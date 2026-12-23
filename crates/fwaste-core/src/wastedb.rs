@@ -316,9 +316,17 @@ pub fn compile_bundle_twice(
 ) -> WastedbResult<WasteMaterialBundle> {
     let pass1 = compile_bundle_once(packs_dir, sidecar_path)?;
     let pass2 = compile_bundle_once(packs_dir, sidecar_path)?;
+    matching_builds(pass1, pass2)
+}
+
+fn matching_builds(
+    pass1: WasteMaterialBundle,
+    pass2: WasteMaterialBundle,
+) -> WastedbResult<WasteMaterialBundle> {
     if pass1.bundle_digest != pass2.bundle_digest
         || pass1.pack_root_digest != pass2.pack_root_digest
         || pass1.sidecar_root_digest != pass2.sidecar_root_digest
+        || pass1.pack_files != pass2.pack_files
     {
         return Err(WastedbRefusal::new(
             codes::REF_PARITY_OR_JSON_MANIFEST,
@@ -382,22 +390,71 @@ pub fn compile_bundle_once(
         ));
     }
 
-    let mut claims: BTreeMap<String, PackClaim> = BTreeMap::new();
-    let mut pack_files = Vec::with_capacity(tsv_paths.len());
-    let mut pack_hasher = Sha256::new();
-
-    for path in &tsv_paths {
-        let fname = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
+    let files = tsv_paths.iter().map(|path| {
+        let fname = path.file_name().and_then(|s| s.to_str()).ok_or_else(|| {
+            WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                "a pack name must be UTF-8",
+            )
+        })?;
         let text = fs::read_to_string(path).map_err(|e| {
             WastedbRefusal::new(
                 codes::REF_PARITY_OR_JSON_MANIFEST,
                 format!("cannot read pack {}: {e}", path.display()),
             )
         })?;
+        Ok((fname.to_owned(), text))
+    });
+    compile_sources(files, packs_dir, sidecar_path, || {
+        fs::read(sidecar_path).map_err(|e| {
+            WastedbRefusal::new(
+                codes::REF_BUNDLE_MISMATCH,
+                format!("missing sidecar {}: {e}", sidecar_path.display()),
+            )
+        })
+    })
+}
+
+/// Rebuild a packaged W0 release without staging files on the reader's machine. The same
+/// parser, closure tests, foreign keys and digest computation run on both sources.
+pub fn compile_packaged_twice(
+    packs: &[(&str, &str)],
+    sidecar: &[u8],
+) -> WastedbResult<WasteMaterialBundle> {
+    if !packs.windows(2).all(|w| w[0].0 < w[1].0)
+        || packs
+            .iter()
+            .any(|(name, _)| !name.ends_with(".tsv") || name.contains(['/', '\\']))
+    {
+        return Err(WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            "packaged W0 files must be unique sorted TSV names",
+        ));
+    }
+    let build = || {
+        compile_sources(
+            packs
+                .iter()
+                .map(|&(name, text)| Ok((name.to_owned(), text.to_owned()))),
+            Path::new("packs/waste-v1"),
+            Path::new("sidecar/wastedb-ext.json"),
+            || Ok(sidecar.to_vec()),
+        )
+    };
+    matching_builds(build()?, build()?)
+}
+
+fn compile_sources(
+    files: impl Iterator<Item = WastedbResult<(String, String)>>,
+    packs_dir: &Path,
+    sidecar_path: &Path,
+    read_sidecar: impl FnOnce() -> WastedbResult<Vec<u8>>,
+) -> WastedbResult<WasteMaterialBundle> {
+    let mut claims: BTreeMap<String, PackClaim> = BTreeMap::new();
+    let mut pack_files = Vec::new();
+    let mut pack_hasher = Sha256::new();
+    for file in files {
+        let (fname, text) = file?;
         let mut lines = text.lines();
         let header_line = lines.next().ok_or_else(|| {
             WastedbRefusal::new(
@@ -468,12 +525,7 @@ pub fn compile_bundle_once(
     }
 
     // Load & bind sidecar (`ADR-MAT-02`, `FWASTE-REF-513`) via strict JSON (rejects duplicate keys & non-NFC).
-    let sidecar_bytes = fs::read(sidecar_path).map_err(|e| {
-        WastedbRefusal::new(
-            codes::REF_BUNDLE_MISMATCH,
-            format!("missing sidecar {}: {e}", sidecar_path.display()),
-        )
-    })?;
+    let sidecar_bytes = read_sidecar()?;
     let sidecar: WastedbSidecar = from_strict_json(&sidecar_bytes).map_err(|e| {
         WastedbRefusal::new(
             codes::REF_BUNDLE_MISMATCH,

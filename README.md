@@ -224,6 +224,10 @@ gaps and how to build and verify the current edition.
 >   or more. λ (the displaced $32/cy) is marked uncertified. KA-WST-60, 61, 61b, 61c and 62 run through it from the
 >   register. A profile with no determination (REF-808), mixed bases (REF-122) or a local-KPI objective (REF-174,
 >   REF-185) is refused. The λ-certified card and `--site` are BD-084's, at M1.
+>   With `--plan`, the command reads the same profile and returns the same decision and uncertainties.
+>   Check `result.plan.profile_sha256` against the file you reviewed. Preparing this quote creates
+>   no admission or commit token. REF-808 directs you to the authorized waste acceptance reviewer.
+>   Enter a determination reference only after the reviewer approves that profile.
 > - **BD-027** (the M0 thin trace, GATE-SCOPE-02) is in progress. A test fixture runs one scale ticket through the
 >   real crates to a receipt that `fwaste-verify` checks offline:
 >   - the ticket, a conserved custody move of 20 st;
@@ -265,6 +269,8 @@ gaps and how to build and verify the current edition.
 >   only jointly valid members, return the set when asked for a point (REF-230), and show contradictions rather
 >   than averaging them (REF-904). Synthetic and Shadow data stay out of the twin. `xtask check-envelopes` runs
 >   GATE-CLAIM-01's check: no bare numbers, and basis, evidence class and knowledge state on every claim.
+>   [Follow a claim refusal](#follow-a-claim-refusal) to inspect the missing input, examine shared
+>   evidence or read the same set without asking for a point.
 > - **BD-009** (the safety and supply-chain policy, GATE-SUB-SAFE-01 and GATE-SUB-QUAL-01) is in progress.
 >   `cargo xtask check-safety-policy` fails when a crate of an admitted closure stops inheriting
 >   `unsafe_code = "forbid"`, when a `.github/workflows` file exists, or when a natively built dependency or a
@@ -302,10 +308,12 @@ gaps and how to build and verify the current edition.
 >   - [Five offline source operations](#inspect-a-mirror-publication-offline) for status, snapshot history,
 >     release rights, sentinel outcomes and changes since the previous publication.
 >   - [Federal site search and detail](#search-a-pinned-federal-index) by ID, name, alias or distance.
->   - `fwaste robot-docs refusals` lists each refusal and its next action. For a command,
->     `next.built` reports whether the verb has a handler. The command template can still need a pinned
->     input, a ledger path or a mandate. For example, outside the checkout, point `FWASTE_WASTEDB_ROOT`
->     at the checkout's `wastedb` directory before retrying `fwaste wastedb parity` for FWASTE-REF-205.
+>   - `fwaste robot-docs refusals` lists the Appendix I actions. `next.argv` preserves the registry
+>     shorthand. For a built command, fill the named inputs in `next.template`. For an actual refusal,
+>     use the action in that response, which can include the original paths, pins and mandate.
+>     `next.built` and the legacy count `runnable_next_actions` tell you which verbs have handlers.
+>     Only a successful retry that addresses the original problem counts toward the recovery gate.
+>     The registry still has 163 human actions in 248 entries, above the limit of 62.
 >   - `fwaste robot-docs schema [--verb <id>]`, the JSON Schema of `FMT-ENV-1` and of every verb's input, with an
 >     example call. With `--json`, every one of the 252 verbs prints exactly one envelope that fits that schema;
 >   - `fwaste units convert --from <q> --to <basis>`, an exact conversion returned as a checked claim (a point, or
@@ -321,6 +329,7 @@ gaps and how to build and verify the current edition.
 >   - The other handlers cover bare triage, doctor, gate status, effect status, replay diff, five claim
 >     operations, forecast registration, scoring and leaderboard, and seven W0 material operations.
 >     Local W0 digest equality is separate from parity with the pinned upstream tool.
+>     [Check or restore the bundled release](#restore-the-w0-material-tables) from outside the checkout.
 >
 >   A test parses every `fwaste …` command in the plan, docs, refusal next actions and e2e scripts against the
 >   registry, so a synonym fails it.
@@ -468,6 +477,72 @@ establish origin or verify a calculation. Use the receipt bundle to check the le
 
 `wording` returns exit 3 for a guarded phrase, with its byte offsets and a suggested
 rewrite. Review the draft again after each edit. A clean scan confers no authority.
+
+### Restore the W0 material tables
+
+If a material query, density conversion or doctor check reports FWASTE-REF-105, 205 or 513,
+run the printed reference check. It compiles the five tables and extension sidecar packaged
+with this binary twice. It leaves the selected installation alone.
+
+```bash
+fwaste wastedb bundle check --reference |
+  jq '.result | {source, bundle_digest, sidecar_root_digest, active_root_checked, matches_configured_pins, recovery}'
+```
+
+Use the release owner's `FWASTE_WASTEDB_EXPECTED_BUNDLE` and `FWASTE_WASTEDB_EXPECTED_SIDECAR`
+pins when available. A successful reference check can report a mismatch. Keep the pins
+and obtain the matching release. Without pins, the check establishes internal consistency
+only. Every operational read, including a density conversion, checks any configured pins.
+
+To extract a matching copy, choose a **new** directory. The command refuses an existing
+directory, even if it looks empty. Set the root to the parent of `packs` and `sidecar`.
+
+```bash
+copy="$PWD/w0-release"
+fwaste wastedb bundle check --reference --out "$copy" &&
+  export FWASTE_WASTEDB_ROOT="$copy" &&
+  fwaste wastedb bundle check &&
+  fwaste wastedb query --closure
+```
+
+Check the selected release's digest, then retry the original operation. The example below
+converts 133.5 kg to one cubic meter of loose MSW using the packaged density claim.
+
+```bash
+fwaste units convert --from "133.5 kg" --to "m3 loose" --density bd.msw.loose
+```
+
+### Follow a claim refusal
+
+Keep the store and any mandate private. The response can contain paths to both. For example,
+when two methods disagree, inspect the set and both methods before using a single value.
+
+```bash
+fwaste claim fuse --store "$store" --set "$set_id" --rule intersect --point
+```
+
+The response to a point request includes the set. The next command keeps the same set,
+rule and observation cut, with a SHA-256 pin on the store. It leaves out `--point`.
+An empty intersection stays visible. If the methods cannot be intersected, FWASTE-REF-213
+offers their union. A request for independence that fails takes you to the comparison
+with shared evidence visible.
+
+Run a returned command as an argument array. The CLI checks the referenced mandate again.
+A change to the store bytes blocks the retry with FWASTE-REF-530. Review the new evidence
+before starting a fresh query. Duplicate JSON keys, duplicate claim IDs and duplicate set
+IDs are invalid. The observation cut applies to dated claims. A set has no independent
+publication clock in this store format.
+
+```bash
+fwaste claim why "$claim_id" --store "$store" --check-fields
+fwaste claim show "$claim_id" --store "$store" --read-absence censored
+```
+
+The first command lists missing evidence and basis fields without exposing the draft's
+value. The second checks an absent row. Only a documented A3 absence can support censoring
+on generation. Its applicability claim must resolve for the same site, world and period at
+the original cut. This check cannot independently verify the threshold or bound capacity.
+No absence can be read as zero. FWASTE-REF-217 points back to the search and evidence.
 
 ### Register and check a sample forecast
 

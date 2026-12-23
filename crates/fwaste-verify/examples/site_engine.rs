@@ -79,7 +79,7 @@ fn quote(profile: &[u8], as_of: &str) -> Envelope {
             env.next_actions = next;
             env
         }
-        Err(special::CardError::Refused(r)) => r.envelope(QUOTE, as_of),
+        Err(special::CardError::Refused(r)) => special::refusal(&r, as_of),
         Err(special::CardError::Usage(why)) => usage(QUOTE, as_of, &why),
     }
 }

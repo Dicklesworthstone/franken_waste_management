@@ -395,6 +395,106 @@ fn ref_217_an_absent_row_is_not_a_censored_value_or_a_zero() {
 }
 
 #[test]
+fn confirmed_absence_checks_the_link_period_and_knowledge_at_the_original_cut() {
+    let mut a = draft("missing-row");
+    let rec = |class, link: Option<&str>| Representation::Absent {
+        absence: AbsenceRecord {
+            class,
+            source: SourceId::new("epa.ghgrp_hh").unwrap(),
+            effort: None,
+            expires: None,
+            applicability: link.map(cid),
+        },
+    };
+    let confirmed = |id| Availability::ConfirmedCensored {
+        applicability: cid(id),
+    };
+    a.value = rec(AbsenceClass::A3, Some("threshold"));
+    a.knowledge.estimation = Estimation::Unknown;
+    for state in [
+        Availability::Observed,
+        Availability::MissingUnknown,
+        confirmed("unrelated"),
+    ] {
+        a.knowledge.availability = state;
+        invalid(ClaimRecord::new(a.clone()).map(|_| ()));
+    }
+    a.knowledge.availability = confirmed("threshold");
+    let row = ClaimRecord::new(a.clone()).unwrap();
+    let mut proof = draft("threshold");
+    proof.measurand.id = MeasurandId::new("generation.applicability").unwrap();
+    proof.value = Representation::Category {
+        category: "below_threshold".into(),
+    };
+    let good = ClaimRecord::new(proof.clone()).unwrap();
+    row.check_absence_reading(AbsentReading::Censored, Some(&good))
+        .unwrap();
+    refused(
+        RefCode::Ref217,
+        row.check_absence_reading(AbsentReading::Zero, Some(&good))
+            .unwrap_err(),
+    );
+    refused(
+        RefCode::Ref217,
+        row.check_absence_reading(AbsentReading::Censored, None)
+            .unwrap_err(),
+    );
+    for i in 0..10 {
+        let mut wrong = proof.clone();
+        match i {
+            0 => wrong.id = cid("other"),
+            1 => wrong.world = World::Shadow,
+            2 => wrong.subject = rid("site.lf-b"),
+            3 => wrong.as_of = "2026-03-02T08:00:01Z".into(),
+            4 => {
+                wrong.valid_from = Date::new(2026, 2, 28).unwrap();
+                wrong.valid_to = a.valid_from;
+            }
+            5 => wrong.knowledge.estimation = Estimation::Estimated,
+            6 => {
+                wrong.knowledge.freshness = Freshness::Stale {
+                    clock: rid("annual"),
+                }
+            }
+            7 => {
+                wrong.knowledge.visibility = Visibility::Redacted {
+                    scope: rid("tenant"),
+                }
+            }
+            8 => {
+                wrong.knowledge.consistency = Consistency::Conflicted {
+                    contradiction: rid("two"),
+                }
+            }
+            _ => wrong.knowledge.availability = Availability::Unmatched,
+        }
+        let wrong = ClaimRecord::new(wrong).unwrap();
+        refused(
+            RefCode::Ref217,
+            row.check_absence_reading(AbsentReading::Censored, Some(&wrong))
+                .unwrap_err(),
+        );
+    }
+    a.knowledge.availability = confirmed("missing-row");
+    a.value = rec(AbsenceClass::A3, Some("missing-row"));
+    invalid(ClaimRecord::new(a.clone()).map(|_| ()));
+    a.value = rec(AbsenceClass::A5, None);
+    invalid(ClaimRecord::new(a.clone()).map(|_| ()));
+    for state in [Availability::MissingUnknown, Availability::Unmatched] {
+        a.knowledge.availability = state;
+        let unknown = ClaimRecord::new(a.clone()).unwrap();
+        refused(
+            RefCode::Ref217,
+            unknown
+                .check_absence_reading(AbsentReading::Censored, Some(&good))
+                .unwrap_err(),
+        );
+    }
+    a.value = rec(AbsenceClass::A5, Some("threshold"));
+    invalid(ClaimRecord::new(a).map(|_| ()));
+}
+
+#[test]
 fn ref_230_a_point_of_a_set_only_quantity_returns_the_set() {
     use SetInterpretation::*;
     let s = set(

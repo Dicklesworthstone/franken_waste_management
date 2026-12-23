@@ -35,9 +35,12 @@ fn fresh(name: &str) -> Scratch {
 }
 
 fn run_fwaste(step: &str, args: &[&str], run_id: &str, log: &mut String) -> (i32, Envelope, Value) {
+    let cwd = fresh("empty");
     let started = Instant::now();
     let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))
         .args(args)
+        .current_dir(&cwd.0)
+        .env_remove("FWASTE_CLAIM_STORE")
         .output()
         .expect("run fwaste");
     let exit = out.status.code().unwrap_or(-1);
@@ -68,7 +71,13 @@ fn run_fwaste(step: &str, args: &[&str], run_id: &str, log: &mut String) -> (i32
         "bead": "BD-013",
         "run_id": run_id,
         "step": step,
-        "command": format!("fwaste {}", args.join(" ")),
+        "command": format!("fwaste {}", args.iter().map(|s| {
+            if s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b)) {
+                s.to_string()
+            } else {
+                format!("'{}'", s.replace('\'', "'\\''"))
+            }
+        }).collect::<Vec<_>>().join(" ")),
         "exit_code": exit,
         "envelope_digest": format!("sha256:{:x}", Sha256::digest(&out.stdout)),
         "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -76,10 +85,45 @@ fn run_fwaste(step: &str, args: &[&str], run_id: &str, log: &mut String) -> (i32
         "next_actions": env.next_actions.iter().map(|n| serde_json::to_value(n).unwrap()).collect::<Vec<_>>(),
     })
     .to_string();
-    println!("{line}");
+    println!("\n{line}");
     log.push_str(&line);
     log.push('\n');
     (exit, env, value)
+}
+
+fn follow(
+    step: &str,
+    env: &Envelope,
+    store: &str,
+    command: &[&str],
+    run: &str,
+    log: &mut String,
+) -> Value {
+    assert_eq!(env.refusals.len(), 1);
+    let action = &env.refusals[0].next;
+    assert_eq!(env.next_actions.as_slice(), std::slice::from_ref(action));
+    assert!(!action.why.is_empty());
+    let pin = format!("sha256:{:x}", Sha256::digest(std::fs::read(store).unwrap()));
+    let mut expected = vec!["fwaste"];
+    if env.world == fwaste_wire::envelope::World::Shadow {
+        expected.extend(["--world", "shadow"]);
+    }
+    if let Some(principal) = env.principal.as_deref() {
+        expected.extend(["--principal", principal]);
+    }
+    expected.extend(["--as-of", &env.as_of, "claim"]);
+    expected.extend_from_slice(command);
+    expected.extend(["--store", store, "--pin", &pin]);
+    let argv: Vec<_> = action.argv.iter().map(String::as_str).collect();
+    assert_eq!(argv, expected);
+    let (exit, next, _) = run_fwaste(step, &argv[1..], run, log);
+    assert_eq!(exit, 0, "{step}: {next:?}");
+    assert_eq!(next.world, env.world);
+    assert_eq!(next.principal, env.principal);
+    assert_eq!(next.as_of, env.as_of);
+    assert_eq!(next.mandate, env.mandate);
+    assert!(next.refusals.is_empty());
+    next.result.unwrap()
 }
 
 fn mass_basis() -> Value {
@@ -474,6 +518,16 @@ fn claim_verbs_end_to_end_show_why_lineage_diff_fuse_and_refusals() {
     );
     assert_eq!(exit, 3);
     assert_eq!(env.refusals[0].code, "FWASTE-REF-210");
+    let fields = follow(
+        "claim-missing-fields",
+        &env,
+        &store,
+        &["why", "claim.missing-evidence", "--check-fields"],
+        &run_id,
+        &mut log,
+    );
+    assert_eq!(fields["missing_fields"], json!(["evidence"]));
+    assert!(fields.get("claim").is_none() && fields.get("value").is_none());
 
     // 3. claim show --require-known on Estimated -> FWASTE-REF-201 (exit 3)
     let (exit, env, _) = run_fwaste(
@@ -491,6 +545,15 @@ fn claim_verbs_end_to_end_show_why_lineage_diff_fuse_and_refusals() {
     );
     assert_eq!(exit, 3);
     assert_eq!(env.refusals[0].code, "FWASTE-REF-201");
+    let detail = follow(
+        "claim-inspect-estimate",
+        &env,
+        &store,
+        &["why", "claim.estimated-2"],
+        &run_id,
+        &mut log,
+    );
+    assert_eq!(detail["claim"]["knowledge"]["estimation"], "estimated");
 
     // 4. claim show --cite-as-measured on derived claim with back-cast ancestor -> FWASTE-REF-232 (exit 4)
     let (exit, env, _) = run_fwaste(
@@ -508,6 +571,15 @@ fn claim_verbs_end_to_end_show_why_lineage_diff_fuse_and_refusals() {
     );
     assert_eq!(exit, 4);
     assert_eq!(env.refusals[0].code, "FWASTE-REF-232");
+    let detail = follow(
+        "claim-inspect-source",
+        &env,
+        &store,
+        &["why", "claim.backcast-derived"],
+        &run_id,
+        &mut log,
+    );
+    assert_eq!(detail["back_cast_in_ancestry"], true);
 
     // 5. claim why flags back-cast & staleness warnings
     let (exit, _, v) = run_fwaste(
@@ -561,6 +633,20 @@ fn claim_verbs_end_to_end_show_why_lineage_diff_fuse_and_refusals() {
     );
     assert_eq!(exit, 3);
     assert_eq!(env.refusals[0].code, "FWASTE-REF-214");
+    let compared = follow(
+        "claim-compare-lineage",
+        &env,
+        &store,
+        &["diff", "claim.estimated-2", "claim.measured-1"],
+        &run_id,
+        &mut log,
+    );
+    assert_eq!(compared["independent"], false);
+    assert_eq!(
+        compared["shared_lineage_evidence"],
+        json!(env.refusals[0].evidence)
+    );
+    assert!(!env.refusals[0].evidence.is_empty());
 
     // 7. claim diff computes exact point delta and refuses --assume-independent on shared lineage
     let (exit, _, v) = run_fwaste(
@@ -596,6 +682,15 @@ fn claim_verbs_end_to_end_show_why_lineage_diff_fuse_and_refusals() {
     );
     assert_eq!(exit, 3);
     assert_eq!(env.refusals[0].code, "FWASTE-REF-214");
+    let compared = follow(
+        "claim-compare-dependence",
+        &env,
+        &store,
+        &["diff", "claim.measured-1", "claim.estimated-2"],
+        &run_id,
+        &mut log,
+    );
+    assert_eq!(compared, v["result"]);
 
     // 8. claim fuse: intersect overlapping certified enclosures -> [120.00, 140.00]
     let (exit, _, v) = run_fwaste(
@@ -636,29 +731,16 @@ fn claim_verbs_end_to_end_show_why_lineage_diff_fuse_and_refusals() {
     );
     assert_eq!(exit, 3);
     assert_eq!(env.refusals[0].code, "FWASTE-REF-213");
-    assert_eq!(
-        env.refusals[0].next.argv,
-        vec!["fwaste", "claim", "fuse", "--rule", "union"]
-    );
-
-    let (exit, _, v) = run_fwaste(
+    let union = follow(
         "claim-fuse-union-ok",
-        &[
-            "claim",
-            "fuse",
-            "--rule",
-            "union",
-            "--store",
-            &store,
-            "--set",
-            "set.statistical",
-        ],
+        &env,
+        &store,
+        &["fuse", "--rule", "union", "--set", "set.statistical"],
         &run_id,
         &mut log,
     );
-    assert_eq!(exit, 0);
-    assert_eq!(v["result"]["combined"]["lo"]["amount"], "100.00");
-    assert_eq!(v["result"]["combined"]["hi"]["amount"], "170.00");
+    assert_eq!(union["combined"]["lo"]["amount"], "100.00");
+    assert_eq!(union["combined"]["hi"]["amount"], "170.00");
 
     // 10. claim fuse --point on overlapping set -> FWASTE-REF-230 (exit 3) returning set
     let (exit, env, v) = run_fwaste(
@@ -680,6 +762,17 @@ fn claim_verbs_end_to_end_show_why_lineage_diff_fuse_and_refusals() {
     assert_eq!(exit, 3);
     assert_eq!(env.refusals[0].code, "FWASTE-REF-230");
     assert_eq!(v["result"]["set"]["id"], "set.overlap");
+    let set = follow(
+        "claim-fuse-keep-set",
+        &env,
+        &store,
+        &["fuse", "--rule", "intersect", "--set", "set.overlap"],
+        &run_id,
+        &mut log,
+    );
+    assert_eq!(set["set"], v["result"]["set"]);
+    assert_eq!(set["combined"], v["result"]["combined"]);
+    assert_eq!(set["contradiction"], false);
 
     // 11. claim fuse --point on disjoint set -> FWASTE-REF-904 (exit 4) returning contradiction with both members
     let (exit, env, v) = run_fwaste(
@@ -709,6 +802,325 @@ fn claim_verbs_end_to_end_show_why_lineage_diff_fuse_and_refusals() {
         2
     );
 
+    let conflict = follow(
+        "claim-fuse-keep-contradiction",
+        &env,
+        &store,
+        &["fuse", "--rule", "intersect", "--set", "set.contradiction"],
+        &run_id,
+        &mut log,
+    );
+    assert_eq!(conflict["set"], v["result"]["set"]);
+    assert_eq!(conflict["combined"], v["result"]["combined"]);
+    assert_eq!(conflict["contradiction"], true);
     let logged = check_steps(&log, &run_id).expect("every ADR-VER-04 line must pass check_steps");
-    assert_eq!(logged, 14);
+    assert_eq!(logged, 21);
+}
+
+#[test]
+fn absence_needs_applicability_at_the_original_cut_and_never_means_zero() {
+    let dir = fresh("absence and evidence");
+    let store = write_claim_store(&dir.0);
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "claim-absence".into());
+    let mut log = String::new();
+    let mut input: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+    let mut threshold = input["claims"][0].clone();
+    threshold["id"] = json!("claim.threshold");
+    threshold["measurand"]["id"] = json!("generation.applicability");
+    threshold["value"] = json!({"kind":"category","category":"below_threshold"});
+    let mut absent = threshold.clone();
+    absent["id"] = json!("claim.absent");
+    absent["measurand"]["id"] = json!("generation.mass");
+    absent["value"] = json!({"kind":"absent","absence":{"class":"a3","source":"epa.ghgrp_hh",
+        "effort":null,"expires":null,"applicability":"claim.threshold"}});
+    absent["knowledge"]["availability"] =
+        json!({"state":"confirmed_censored","applicability":"claim.threshold"});
+    absent["knowledge"]["estimation"] = json!("unknown");
+    let mut unknown = absent.clone();
+    unknown["id"] = json!("claim.unmatched");
+    unknown["value"]["absence"]["class"] = json!("a5");
+    unknown["value"]["absence"]["applicability"] = Value::Null;
+    unknown["knowledge"]["availability"] = json!({"state":"unmatched"});
+    input["claims"] = json!([absent, unknown, threshold]);
+    let save =
+        |data: &Value| std::fs::write(&store, serde_json::to_vec_pretty(data).unwrap()).unwrap();
+    save(&input);
+    let read = |name: &str, id: &str, reading: &str, log: &mut String| {
+        run_fwaste(
+            name,
+            &[
+                "--world",
+                "shadow",
+                "--principal",
+                "inspector",
+                "--as-of",
+                "2026-12-02T00:00:00Z",
+                "claim",
+                "show",
+                id,
+                "--store",
+                &store,
+                "--read-absence",
+                reading,
+            ],
+            &run,
+            log,
+        )
+    };
+    let (exit, _, data) = read("censor-generation", "claim.absent", "censored", &mut log);
+    assert_eq!(exit, 0);
+    assert_eq!(data["result"]["reading"], "censored");
+    assert_eq!(data["result"]["scope"], "generation");
+    assert_eq!(data["result"]["threshold_independently_verified"], false);
+    assert_eq!(data["result"].get("capacity_bound"), Some(&Value::Null));
+    for (name, id, reading, class) in [
+        ("no-zero-a3", "claim.absent", "zero", "a3"),
+        ("no-zero-a5", "claim.unmatched", "zero", "a5"),
+        ("no-censor-a5", "claim.unmatched", "censored", "a5"),
+    ] {
+        let (exit, env, _) = read(name, id, reading, &mut log);
+        assert_eq!(exit, 3);
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-217");
+        assert!(env.result.is_none());
+        let next = follow(
+            &format!("{name}-why"),
+            &env,
+            &store,
+            &["why", id],
+            &run,
+            &mut log,
+        );
+        assert_eq!(next["absence"]["class"], class);
+        assert_eq!(next["claim"]["value"]["kind"], "absent");
+        assert_eq!(next["claim"]["knowledge"]["estimation"], "unknown");
+    }
+    // Reject a record from another site, a later answer, and a dangling pointer.
+    for (name, field, new) in [
+        ("wrong-site", "subject", "site.tx-2"),
+        ("late-applicability", "as_of", "2026-01-02T00:00:01Z"),
+        ("missing-applicability", "id", "claim.unrelated"),
+    ] {
+        let mut changed = input.clone();
+        changed["claims"][2][field] = json!(new);
+        save(&changed);
+        let (exit, env, _) = read(name, "claim.absent", "censored", &mut log);
+        assert_eq!(exit, 3);
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-217");
+        let next = follow(
+            &format!("{name}-why"),
+            &env,
+            &store,
+            &["why", "claim.absent"],
+            &run,
+            &mut log,
+        );
+        assert_eq!(next["absence"]["applicability"], "claim.threshold");
+    }
+    assert_eq!(check_steps(&log, &run), Ok(13));
+}
+
+#[test]
+fn follow_the_faulting_operand_reject_replacement_and_ambiguous_rows() {
+    let dir = fresh("store with spaces");
+    let store = write_claim_store(&dir.0);
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "claim-identity".into());
+    let mut log = String::new();
+    let mut input: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+    input["claims"][4].as_object_mut().unwrap().remove("basis");
+    let bytes = serde_json::to_vec(&input).unwrap();
+    std::fs::write(&store, &bytes).unwrap();
+    let (exit, env, _) = run_fwaste(
+        "second-operand",
+        &[
+            "--as-of",
+            "2026-01-02T00:00:00Z",
+            "claim",
+            "diff",
+            "claim.measured-1",
+            "claim.missing-evidence",
+            "--store",
+            &store,
+        ],
+        &run,
+        &mut log,
+    );
+    assert_eq!(exit, 3);
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-210");
+    let next = follow(
+        "inventory-missing",
+        &env,
+        &store,
+        &["why", "claim.missing-evidence", "--check-fields"],
+        &run,
+        &mut log,
+    );
+    assert_eq!(next["missing_fields"], json!(["evidence", "basis"]));
+    assert!(next.get("claim").is_none() && next.get("value").is_none());
+    // Even a semantically harmless byte change requires an explicit new review.
+    std::fs::write(&store, serde_json::to_vec_pretty(&input).unwrap()).unwrap();
+    let argv = env.next_actions[0].argv[1..]
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let (exit, wrong, _) = run_fwaste("replaced-file", &argv, &run, &mut log);
+    assert_eq!(exit, 8);
+    assert_eq!(wrong.refusals[0].code, "FWASTE-REF-530");
+    assert!(wrong.result.is_none());
+    assert!(wrong.next_actions[0].argv.is_empty());
+    let (exit, hidden, _) = run_fwaste(
+        "before-observation",
+        &[
+            "--as-of",
+            "2026-01-01T23:59:59Z",
+            "claim",
+            "show",
+            "claim.measured-1",
+            "--store",
+            &store,
+        ],
+        &run,
+        &mut log,
+    );
+    assert_eq!(exit, 5);
+    assert!(hidden.result.is_none());
+    for (array, name) in [("claims", "duplicate-claim"), ("sets", "duplicate-set")] {
+        let mut changed = input.clone();
+        let mut other = changed[array][0].clone();
+        other["subject"] = json!("site.tx-2");
+        changed[array].as_array_mut().unwrap().push(other);
+        std::fs::write(&store, serde_json::to_vec(&changed).unwrap()).unwrap();
+        for verb in ["show", "lineage"] {
+            let (exit, bad, _) = run_fwaste(
+                &format!("{name}-{verb}"),
+                &["claim", verb, "claim.measured-1", "--store", &store],
+                &run,
+                &mut log,
+            );
+            assert_eq!(exit, 2);
+            assert!(bad.result.is_none());
+            assert!(bad.next_actions[0].why.contains("duplicate"));
+        }
+    }
+    let duplicate = String::from_utf8(bytes).unwrap().replacen(
+        r#""evidence":"#,
+        r#""evidence":null,"evidence":"#,
+        1,
+    );
+    std::fs::write(&store, duplicate).unwrap();
+    let (exit, bad, _) = run_fwaste(
+        "duplicate-key",
+        &["claim", "show", "claim.measured-1", "--store", &store],
+        &run,
+        &mut log,
+    );
+    assert_eq!(exit, 2);
+    assert!(bad.result.is_none());
+    assert_eq!(check_steps(&log, &run), Ok(9));
+}
+
+#[test]
+fn a_remedy_neither_drops_the_grant_nor_escapes_quarantine() {
+    let dir = fresh("mandate and claims");
+    let store = write_claim_store(&dir.0);
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "claim-grant".into());
+    let mut log = String::new();
+    let file = dir.0.join("mandate.json");
+    let write = |verbs: &[&str], quarantine, owner: &str| {
+        let grant = json!({
+            "id":"mandate.inspection", "world":"shadow", "principal":"reviewer",
+            "desk":"disposal", "granted_by":owner, "policy_id":"policy.inspection",
+            "policy_quarantined":quarantine, "expires_at_secs":4_102_444_800i64,
+            "allowed_verbs":verbs, "exposure_limits":[],
+        });
+        std::fs::write(&file, serde_json::to_vec(&grant).unwrap()).unwrap();
+    };
+    let context = [
+        "--world",
+        "shadow",
+        "--principal",
+        "reviewer",
+        "--mandate",
+        file.to_str().unwrap(),
+        "--as-of",
+        "2026-01-02T00:00:00Z",
+    ];
+    let request = [
+        context.as_slice(),
+        &[
+            "claim",
+            "show",
+            "claim.estimated-2",
+            "--require-known",
+            "--store",
+            &store,
+        ],
+    ]
+    .concat();
+    write(&["claim.show"], false, "charter.lead");
+    let (code, restricted, _) = run_fwaste("why-needs-grant", &request, &run, &mut log);
+    assert_eq!(code, 3);
+    assert_eq!(restricted.refusals[0].code, "FWASTE-REF-201");
+    assert_eq!(restricted.refusals[0].next, restricted.next_actions[0]);
+    assert!(restricted.next_actions[0].argv.is_empty());
+    assert!(restricted.next_actions[0].why.contains("claim.why"));
+    let verbs = &["claim.show", "claim.why"];
+    write(verbs, false, "charter.lead");
+    let (code, env, _) = run_fwaste("why-with-grant", &request, &run, &mut log);
+    assert_eq!(code, 3);
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-201");
+    let argv: Vec<_> = env.next_actions[0]
+        .argv
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let digest = format!(
+        "sha256:{:x}",
+        Sha256::digest(std::fs::read(&store).unwrap())
+    );
+    assert_eq!(
+        argv,
+        [
+            &["fwaste"][..],
+            &context,
+            &[
+                "claim",
+                "why",
+                "claim.estimated-2",
+                "--store",
+                &store,
+                "--pin",
+                &digest
+            ]
+        ]
+        .concat()
+    );
+    let (code, detail, _) = run_fwaste("inspect-under-grant", &argv[1..], &run, &mut log);
+    assert_eq!(code, 0);
+    assert_eq!(detail.mandate.as_deref(), Some("mandate.inspection"));
+    assert_eq!(detail.principal, env.principal);
+    assert_eq!(detail.world, env.world);
+    assert_eq!(detail.as_of, env.as_of);
+    for (name, quarantine, owner, refusal) in [
+        (
+            "quarantined-between-reads",
+            true,
+            "charter.lead",
+            "FWASTE-REF-306",
+        ),
+        (
+            "self-granted-between-reads",
+            false,
+            "reviewer",
+            "FWASTE-REF-305",
+        ),
+    ] {
+        write(verbs, quarantine, owner);
+        let (code, denied, _) = run_fwaste(name, &argv[1..], &run, &mut log);
+        assert_eq!(code, 7);
+        assert_eq!(denied.refusals[0].code, refusal);
+        assert!(denied.result.is_none());
+        assert_eq!(denied.world, env.world);
+        assert_eq!(denied.mandate, env.mandate);
+    }
+    assert_eq!(check_steps(&log, &run), Ok(5));
 }

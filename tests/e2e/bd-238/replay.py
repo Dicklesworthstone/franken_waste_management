@@ -21,6 +21,11 @@ CUT = "2026-12-19T00:00:00Z"
 INPUT = "python3 -I -B tests/e2e/bd-238/replay.py --input"
 CLI = ["fwaste", "quote", "special", "--profile", "/dev/stdin", "--as-of", CUT, "--json"]
 WASM = ["bun", "tests/e2e/bd-238/wasm.ts"]
+REVIEW = dict(kind="human", argv=[], why=(
+    "Ask the authorized waste acceptance reviewer for a determination on this profile. "
+    "Only if approved, enter the approval reference in determination and request a new quote. "
+    "A quote cannot approve waste."
+))
 
 
 def canonical(obj):
@@ -76,6 +81,8 @@ def check(name, profile, status, raw):
         if (env.get("result") is not None or not actions or
                 codes != (["FWASTE-REF-808"] if status == 3 else [])):
             raise ValueError(f"{name} missing refusal, wrong code or no remedy")
+        if status == 3:
+            check_review(env)
         return env
     e124.analyze(canonical(profile), raw)
     c = env["result"]
@@ -111,17 +118,18 @@ def match_native(lines, expected):
     return rows
 
 
+def check_review(env):
+    if (env.get("next_actions") != [REVIEW] or len(env.get("refusals", [])) != 1
+            or env["refusals"][0].get("next") != REVIEW
+            or env.get("receipts") != [] or env.get("plan_digest") is not None):
+        raise ValueError("wrong unapproved profile remedy")
+
+
 def native_expectation(env):
-    # The CLI stamps an explicit cut and adds availability guidance for
-    # registered commands outside M0 (run.rs, say_what_is_missing).
-    stamped = dict(env, as_of=CUT)
+    # The CLI stamps an explicit cut. Both surfaces must give the identical review step.
     if env["exit"] == 3:
-        if [a["argv"] for a in env["next_actions"]] != [["fwaste", "accept", "screen", "--profile"]]:
-            raise ValueError("wrong unapproved profile remedy")
-        stamped["next_actions"] = [*env["next_actions"], dict(
-            kind="human", argv=[],
-            why="`fwaste accept screen` comes with M1 and this build does not run it yet: work from the refusal's cause")]
-    return stamped
+        check_review(env)
+    return dict(env, as_of=CUT)
 
 
 def exercise(kind, run_id):
