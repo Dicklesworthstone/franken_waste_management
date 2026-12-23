@@ -1,4 +1,5 @@
 """Check the real diagnostic step logs and the single-threaded Rust log parser."""
+import hashlib
 import json
 import os
 import re
@@ -67,7 +68,8 @@ class Replay(unittest.TestCase):
         self.assertIn(b"harness: next action: fwaste site search 'two words'", proc.stderr)
 
     def test_runner_cannot_pass_or_silently_drop_broken_evidence(self):
-        for raw in (b'{"next_actions":null}', b'{"refusals":[{"code":1}]}',
+        for raw in (b'{"fmt":"FMT-ENV-1","exit":-0,"ok":true}',
+                    b'{"next_actions":null}', b'{"refusals":[{"code":1}]}',
                     b'{"refusals":[{"code":"typo"}]}', br'{"next_actions":["\ud800"]}',
                     b'{"next_actions":["fwaste gate status",false]}', b'{"refusals":[{}]}',
                     b'{"next_actions":[{"kind":"cmd","argv":[]}]}',
@@ -82,6 +84,36 @@ class Replay(unittest.TestCase):
                 self.assertEqual(proc.returncode, 8, proc.stderr)
                 self.assertEqual(self.event(proc)["exit_code"], 0)
                 self.assertNotIn(b"Traceback", proc.stderr)
+
+    def test_runner_checks_the_reported_status_before_accepting_a_step(self):
+        # These are transport controls. Only the status and advice fields
+        # matter here. The e2e_harness integration test runs the actual CLI.
+        refusal = {"code": "FWASTE-REF-205"}
+        failed = dict(fmt="FMT-ENV-1", ok=False, exit=8, refusals=[refusal],
+                      next_actions=[dict(kind="cmd", argv=["fwaste", "wastedb", "parity"])])
+        passed = dict(fmt="FMT-ENV-1", ok=True, exit=0, refusals=[], next_actions=[])
+        for response, code, expect in (
+                (passed, 0, 0), (failed, 8, 0),
+                (failed, 0, 8), (dict(failed, exit=7), 8, 8),
+                (dict(failed, ok=True), 8, 8), (dict(passed, ok=False), 0, 8),
+                (dict(passed, ok=1), 0, 8), (dict(passed, exit=False), 0, 8),
+                (dict(passed, exit=0.0), 0, 8), (dict(passed, exit="0"), 0, 8),
+                (dict(passed, refusals=[refusal]), 0, 8),
+                ({"refusals": [refusal]}, 0, 8),
+                ({k: v for k, v in passed.items() if k != "exit"}, 0, 8),
+                ({k: v for k, v in passed.items() if k != "ok"}, 0, 8)):
+            with self.subTest(response=response, code=code):
+                raw = json.dumps(response).encode()
+                proc = self.step("--expect", str(code), command=("sh", "-c", 'cat && exit "$1"',
+                                                                  "test-status", str(code)), data=raw)
+                self.assertEqual(proc.returncode, expect, proc.stderr)
+                event = self.event(proc)
+                self.assertEqual(event["exit_code"], code)
+                self.assertEqual(event["refusal_codes"], [r["code"] for r in response["refusals"]])
+                self.assertEqual(event["next_actions"], response.get("next_actions", []))
+                if expect:
+                    self.assertIn(raw, proc.stderr)
+                    self.assertNotIn(b"Traceback", proc.stderr)
 
     def test_runner_deadline_cannot_satisfy_an_expected_exit(self):
         for deadline in ("0", "-1", "nan", "inf"):
@@ -108,6 +140,41 @@ class Replay(unittest.TestCase):
         event = self.event(passed)
         self.assertEqual(event["refusal_codes"], ["FWASTE-REF-253"])
         self.assertTrue(event["next_actions"][0]["why"])
+
+    def test_step_runner_inventory_requires_both_views_of_the_same_refusal(self):
+        check = runpy.run_path(str(E2E / "gate-verify-03" / "check.py"))["check"]
+        # Parser fixtures only. The integration test produces the live evidence.
+        cli = "/bin with space/fwaste"
+        cut = ["--as-of", "2026-12-01T00:00:00Z"]
+        listing = ["fwaste", "robot-docs", "verb", "list"]
+        gym = [cli, "gym", "baselines", *cut]
+        action = [listing + ["--milestone", "M0"]]
+        refused = ["FWASTE-REF-535"]
+        lines = []
+        for step, command, status, codes, advice in (
+                ("verb_list", [cli, *listing[1:], *cut], 0, [], []),
+                ("planted_typo", [cli, "gate", "stats", *cut], 2, [], [[], ["fwaste", "gate", "status"], listing]),
+                ("expected_refusal", gym, 2, refused, action),
+                ("masked_refusal", ["sh", "-c", '"$@" | cat', "pipeline", *gym], 0, refused, action),
+                ("deadline", ["sleep", "30"], 124, [], [])):
+            digest = hashlib.sha256(b"" if step == "deadline" else b"parser fixture").hexdigest()
+            lines.append(json.dumps(dict(
+                log="ADR-VER-04", gate="GATE-VERIFY-03", bead="BD-023", run_id="suite", step=step,
+                command=shlex.join(command), exit_code=status, duration_ms=10, refusal_codes=codes,
+                envelope_digest="sha256:" + digest,
+                next_actions=[dict(kind="cmd" if a else "human", argv=a, why="recover") for a in advice])))
+        self.assertEqual(check(["running tests", *lines, "ok"], "suite"), lines)
+        for changed in (lines[:-1], lines + lines[:1], lines[:3] + [lines[2], lines[4]],
+                        lines + [r'{"\u0073tep":"extra"'], lines + [lines[1][:-1]]):
+            with self.assertRaises(ValueError):
+                check(changed, "suite")
+        for old, new in (("suite", "stale"), ("pipeline", "direct"), ("recover", "lost"),
+                         ("sha256:", "sha256:1"), ("bin with space", "other"), ("535", "500"),
+                         ("--milestone", "--missing")):
+            changed = lines.copy()
+            changed[3] = changed[3].replace(old, new, 1)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check(changed, "suite")
 
     def test_gate_step_sequence(self):
         suite = runpy.run_path(str(E2E / "bd-227" / "replay.py"))
