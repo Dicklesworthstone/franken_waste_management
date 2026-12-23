@@ -1,0 +1,234 @@
+//! Binding a run to the runner's independently selected step inventory. Checking the line schema
+//! alone cannot tell whether a script lost its last step or substituted a different successful command.
+
+use super::check_steps;
+use fwaste_core::registry;
+use fwaste_wire::canonical::from_strict_json;
+use fwaste_wire::envelope::{ExitCode, NextAction};
+use serde_json::Value;
+use sha2::{Digest as _, Sha256};
+use std::collections::BTreeSet;
+
+/// All invariant step fields, plus the verb of a single FMT-ENV-1 response. A null verb is for
+/// successful tools with plain stdout. The script cannot select the output type at run time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedStep {
+    name: String,
+    fields: Value,
+    verb: Option<String>,
+}
+
+/// Parse the ordered steps supplied by the runner, before starting the approved program.
+pub fn expectations(value: &Value) -> Result<Vec<ExpectedStep>, String> {
+    let rows = value
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or("expected a nonempty array")?;
+    let mut names = BTreeSet::new();
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let step =
+                ExpectedStep::parse(row).map_err(|why| format!("step {}: {why}", index + 1))?;
+            if !names.insert(step.name.clone()) {
+                return Err(format!("step {} repeats a name", index + 1));
+            }
+            Ok(step)
+        })
+        .collect()
+}
+
+impl ExpectedStep {
+    fn parse(row: &Value) -> Result<Self, String> {
+        let mut fields = row.as_object().ok_or("step must be an object")?.clone();
+        let verb = match fields.remove("verb") {
+            Some(Value::Null) => None,
+            Some(Value::String(s)) if !s.trim().is_empty() && !s.chars().any(char::is_control) => {
+                Some(s)
+            }
+            _ => return Err("provide a verb or explicit null for plain output".into()),
+        };
+        let keys: BTreeSet<_> = fields.keys().map(String::as_str).collect();
+        if keys
+            != BTreeSet::from([
+                "bead",
+                "step",
+                "command",
+                "exit_code",
+                "refusal_codes",
+                "next_actions",
+            ])
+        {
+            return Err("missing or unexpected registration fields".into());
+        }
+        let text = |key: &str| {
+            fields
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+                .ok_or_else(|| format!("provide a nonblank {key}"))
+        };
+        let name = text("step")?.to_owned();
+        let bead = text("bead")?.strip_prefix("BD-").unwrap_or("");
+        if bead.len() < 3
+            || !bead.as_bytes()[..3].iter().all(u8::is_ascii_digit)
+            || !bead.as_bytes()[3..].iter().all(u8::is_ascii_lowercase)
+        {
+            return Err("provide a BD task id".into());
+        }
+        text("command")?;
+        let code = fields
+            .get("exit_code")
+            .and_then(Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok())
+            .and_then(ExitCode::from_code)
+            .ok_or("provide a project exit code")?;
+        let codes = fields
+            .get("refusal_codes")
+            .and_then(Value::as_array)
+            .ok_or("missing refusal_codes")?;
+        let next: Vec<NextAction> = serde_json::from_value(
+            fields
+                .get("next_actions")
+                .ok_or("missing next_actions")?
+                .clone(),
+        )
+        .map_err(|_| "provide typed next actions")?;
+        if next.iter().any(|a| {
+            a.check().is_err()
+                || a.argv
+                    .iter()
+                    .any(|arg| arg.is_empty() || arg.contains('\0'))
+        }) {
+            return Err("resolve every recovery action before registration".into());
+        }
+        if verb.is_none() && (code != ExitCode::Ok || !next.is_empty())
+            || (code == ExitCode::Ok) != codes.is_empty()
+            || !codes.is_empty() && next.is_empty()
+        {
+            return Err(
+                "require success without refusals or an expected typed refusal and action".into(),
+            );
+        }
+        for refusal in codes {
+            let digits = refusal
+                .as_str()
+                .and_then(|s| s.strip_prefix("FWASTE-REF-"))
+                .unwrap_or("");
+            if digits.len() != 3
+                || !digits.bytes().all(|b| b.is_ascii_digit())
+                || digits
+                    .parse()
+                    .ok()
+                    .and_then(registry::lookup)
+                    .is_none_or(|r| r.exit != code.code())
+            {
+                return Err("unknown refusal or wrong exit".into());
+            }
+        }
+        Ok(ExpectedStep {
+            name,
+            fields: Value::Object(fields),
+            verb,
+        })
+    }
+}
+
+/// Check the complete registered stream before a PASS. Each private capture is the exact line the
+/// harness wrote, a line feed, and the child's original stdout. Diagnostics never echo those bytes.
+pub fn check_registered(
+    stream: &str,
+    run: &str,
+    gate: &str,
+    steps: &[ExpectedStep],
+    mut read_capture: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<usize, String> {
+    if run.trim().is_empty() || gate.trim().is_empty() || steps.is_empty() {
+        return Err("missing run, gate or registered steps".into());
+    }
+    let count = check_steps(stream, run)?;
+    if count != steps.len() {
+        return Err(format!(
+            "expected {} registered steps, got {count}",
+            steps.len()
+        ));
+    }
+    let mut actual = stream.split_terminator('\n');
+    for (i, expected) in steps.iter().enumerate() {
+        let line = actual.next().ok_or("missing registered step")?;
+        let mut row: Value = from_strict_json(line.as_bytes())
+            .map_err(|_| format!("malformed step line {}", i + 1))?;
+        let obj = row.as_object_mut().ok_or("expected a step object")?;
+        if obj.remove("log").as_ref().and_then(Value::as_str) != Some("ADR-VER-04")
+            || obj.remove("gate").as_ref().and_then(Value::as_str) != Some(gate)
+            || obj.remove("run_id").as_ref().and_then(Value::as_str) != Some(run)
+            || obj.remove("duration_ms").is_none_or(|v| !v.is_u64())
+        {
+            return Err(format!(
+                "step {} has the wrong log, gate, run or duration",
+                i + 1
+            ));
+        }
+        let digest = obj
+            .remove("envelope_digest")
+            .ok_or("missing envelope_digest")?;
+        if row != expected.fields {
+            return Err(format!(
+                "step {} differs from the registered task, order, command, status or recovery",
+                i + 1
+            ));
+        }
+        let captured = read_capture(&expected.name)?;
+        let output = captured
+            .strip_prefix(line.as_bytes())
+            .and_then(|s| s.strip_prefix(b"\n"))
+            .filter(|s| !s.is_empty())
+            .ok_or("step log differs from its capture or has no payload")?;
+        if digest != format!("sha256:{:x}", Sha256::digest(output)) {
+            return Err(format!(
+                "step {} envelope_digest does not match stdout",
+                i + 1
+            ));
+        }
+        expected
+            .check_output(output)
+            .map_err(|why| format!("step {}: {why}", i + 1))?;
+    }
+    if actual.next().is_some() {
+        return Err("unexpected output after the registered steps".into());
+    }
+    Ok(count)
+}
+
+impl ExpectedStep {
+    fn check_output(&self, output: &[u8]) -> Result<(), &'static str> {
+        let Some(verb) = self.verb.as_deref() else {
+            // A refusal wrapped in an apparently successful pipe is still a refusal.
+            let text = std::str::from_utf8(output).map_err(|_| "expected textual output")?;
+            if text.trim().is_empty()
+                || text.contains("FMT-ENV-1")
+                || text.lines().any(|line| {
+                    line.trim_start().starts_with('{')
+                        && !from_strict_json::<Value>(line.as_bytes())
+                            .is_ok_and(|v| v.get("fmt").is_none() && v.get("refusals").is_none())
+                })
+            {
+                return Err(
+                    "expected plain output from a successful tool, not a response envelope",
+                );
+            }
+            return Ok(());
+        };
+        let env = crate::presentation::checked_envelope(output)
+            .map_err(|_| "invalid FMT-ENV-1 response")?;
+        let codes: Vec<_> = env.refusals.iter().map(|r| &r.code).collect();
+        if env.verb != verb
+            || self.fields["exit_code"] != env.exit.code()
+            || self.fields["refusal_codes"] != serde_json::json!(codes)
+            || self.fields["next_actions"] != serde_json::json!(env.next_actions)
+        {
+            return Err("captured verb, status or recovery differs from the registered result");
+        }
+        Ok(())
+    }
+}

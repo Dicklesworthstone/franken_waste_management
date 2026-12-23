@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-23 UTC | BD-028 · [Registered steps](crates/fwaste-verify/src/e2e/registered.rs) | Check the runner's full ordered task list and the actual stdout behind each log digest, including expected refusals. Recheck input paths, lock and registration before signing. A [two-step control](tests/e2e/gate-verify-01/registered.sh) exercises the CLI, harness and offline checker. Independent production registration remains open. |
 | Unreleased | 2026-12-23 UTC | BD-240 · [Site output](web/src/site-proof.ts) | Check the two pages' engine references, rendered ticket verdict and offer. Compare generated files with their inputs. An older build passed its link scan despite a broken ticket exercise. A separate read-only comparison found a different decision module on the public site. |
 | Unreleased | 2026-12-23 UTC | BD-240 · [Landfill search](web/src/client/sites.ts) | Normalize each site's searchable text once and sum its tonnage once per match. Invalidate renamed entries and rank by the current series. All 3,608 search results matched the prior order. Allow full-dataset and simulation checks to finish on a busy host, retaining the frame-time assertions. |
 | Unreleased | 2026-12-23 UTC | BD-240 · [Local site rehearsal](README.md#build-the-website) | Let the builder, link checker and local Chrome smoke use the same new OUT_DIR. Protect existing destinations. Copy only known assets and keep local page requests on the preview server. |

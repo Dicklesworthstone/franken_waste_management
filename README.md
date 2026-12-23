@@ -161,9 +161,10 @@ gaps and how to build and verify the current edition.
 >   then signs a `GateRecord` over the result, log digest, `Cargo.lock` digest and toolchain, and
 >   `fwaste-verify record` accepts that record. `ka run <id>`, `ka run --matrix <milestone>`, `e2e <name>` and
 >   `monitor <name>` run their own registered kinds the same way. A record binds its registered inputs, hashed
->   from the clean checkout, and an `e2e` script passes only if it logs well-formed ADR-VER-04 steps under the
->   run id it was given. Not yet: registration in dsr (the owner's release registry), and an account the code's
->   author cannot read.
+>   from the clean checkout. Before signing it rechecks the checkout, lockfile, input paths and digests,
+>   and the runner's command file. A change leaves a log without a record. Rerun into a new output.
+>   An `e2e` script must supply the [complete registered sequence](#check-a-registered-step-sequence).
+>   Production still needs registration in dsr and a separate account whose key the author cannot read.
 > - **BD-008** (the registry compiler, GATE-REG-01) is in progress. `registries/gates.toml` holds all 158 rows of
 >   the plan's §51 gate register, each with its class, rung, milestone and pass arithmetic. A test keeps it, and the
 >   table compiled into `fwaste-core`, equal to the plan. `fwaste-verify record` and `beads audit` hold every record
@@ -199,7 +200,8 @@ gaps and how to build and verify the current edition.
 >   deadline and prints one ADR-VER-04 line. A failed step returns 8 and prints the last envelope and its next
 >   actions. The runner checks that `FMT-ENV-1` exit and ok agree with the child process, including a pipeline
 >   that masks a refusal. Check the runner's exit even when the log parses. `fwaste_verify::e2e::check_steps`
->   checks the log structure for `fwaste-gaterun e2e`. The log stores a digest of stdout.
+>   checks the log structure. The log stores a digest of stdout. `fwaste_verify::e2e::check_registered`
+>   also compares each line with the approved sequence and the actual stdout retained for that run.
 > - **BD-024** (the known-answer register) is in progress. `registries/ka.toml` holds all 94 KA rows of Appendix K
 >   and their 121 revisions, each word for word: a correction is a new revision citing its ruling, and the old one
 >   stays. `registries/ka.lock` is append-only, and editing or removing a locked revision, fixture or note is refused
@@ -1955,6 +1957,32 @@ A conflicting pair exits 4 with `FWASTE-REF-904` and shows the supplied readings
 the feasible reports. A changed or incomplete comparison, an input mismatch or a review
 that runs out of time exits 8 with `FWASTE-REF-531`. The saved comparison may be up to
 512 KiB. Its digest identifies the reviewed bytes. Instrument authenticity requires separate evidence.
+
+### Check a registered step sequence
+
+Use the runner's private `commands.json` to select the step list before a run. The M0 control
+in [registered.sh](tests/e2e/gate-verify-01/registered.sh) exercises a successful list and a
+later-milestone refusal. It needs a reviewed M0 binary on `PATH`. Run the control directly
+to check the CLI and Python harness without signing anything.
+
+```bash
+FWASTE_E2E_RUN_ID=local-check bash tests/e2e/gate-verify-01/registered.sh
+```
+
+The [integration test](crates/fwaste-cli/tests/registered_steps.rs) shows the two expected
+rows in `plan()`. An independent operator reviews those expectations and registers them as
+the command's ordered `steps` array. Each step needs `bead`, a distinct `step` name, the exact
+`command` string, `verb`, `exit_code`, `refusal_codes` and typed `next_actions`. The command
+is compared as text. Only the registered top-level `argv` is launched by the runner. A null
+`verb` is for successful tools with ordinary text output. A refusal needs its exact code,
+exit and action, including the human reason or resolved arguments. An older registration
+without steps stays readable but cannot run an end-to-end command.
+
+On a runner invocation, the harness reserves a private file for each step before starting it.
+The runner compares the exact log line, hashes the original stdout and checks the response
+against the wire format and refusal catalog. Print only the step lines on a successful run.
+Missing or extra steps, reordered output and unannounced refusals fail. The private captures
+expire with the scratch checkout. Registration checks cannot establish who controls the runner.
 
 ### Rebuild the task graph
 
