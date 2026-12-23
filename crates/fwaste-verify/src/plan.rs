@@ -47,6 +47,15 @@ pub const RUNGS: [&str; 7] = ["KA", "OR", "SC", "FI", "ST", "PF", "AS"];
 /// Milestones in order; a `standing` gate has no milestone exit.
 pub const MILESTONES: [&str; 8] = ["Week 1", "M0", "M1", "M1.5", "M2", "M3", "M4", "standing"];
 
+/// Additional whole-gate runs in §55.3, by task, gate and earlier deadline.
+/// §51 still requires a separate run at the registered milestone. The BD-018
+/// exercise at M0 is a fixture only and has no entry here.
+pub const EARLY_EXITS: [(&str, &str, &str); 3] = [
+    ("BD-005", "GATE-DATA-03", "M0"),
+    ("BD-087", "GATE-CLOSE-01", "M1"),
+    ("BD-122", "GATE-WALL-01", "M1"),
+];
+
 /// One register row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gate {
@@ -756,6 +765,50 @@ fn first_difference(a: &Gate, b: &Gate) -> Option<&'static str> {
     .map(|(field, _)| field)
 }
 
+/// Read §55.3's deadline sentence, including a shared deadline for several
+/// named tasks. A mention in another section cannot establish a deadline.
+fn check_early_exits(plan: &str, register: &[Gate], findings: &mut Vec<Finding>) {
+    let rule = plan
+        .lines()
+        .skip_while(|l| !l.starts_with("### 55.3 "))
+        .skip(1)
+        .take_while(|l| !l.starts_with('#'))
+        .skip_while(|l| !l.starts_with("- A gate's milestone"))
+        .take_while(|l| !l.is_empty())
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>();
+    let mut found = Vec::new();
+    let mut pending = Vec::new();
+    for w in rule.windows(3) {
+        if w[0].starts_with("BD-") {
+            pending.push((w[0], w[1].trim_matches(['(', ')', ','])));
+        }
+        if matches!(w[0], "pass" | "passes") && w[1] == "by" {
+            let due = w[2].trim_end_matches([',', '.']);
+            found.extend(pending.drain(..).map(|(b, g)| (b, g, due)));
+        }
+    }
+    found.sort_unstable();
+    if !pending.is_empty() || found != EARLY_EXITS {
+        findings.push(Finding {
+            arm: "milestone",
+            detail: format!("§55.3 early exits {found:?} with undated {pending:?} differ from the compiled deadlines {EARLY_EXITS:?}"),
+        });
+    }
+    for (_, id, due) in EARLY_EXITS {
+        let rows: Vec<_> = register.iter().filter(|g| g.id == id).collect();
+        if !matches!(rows.as_slice(), [g] if g.class == "exit" && g.arm.is_none() && rank(due) < rank(&g.milestone))
+        {
+            findings.push(Finding {
+                arm: "milestone",
+                detail: format!(
+                    "§55.3 requires {id} by {due} and one later whole-gate exit in §51"
+                ),
+            });
+        }
+    }
+}
+
 /// Check `plan`: its §51 register against the compiled one, every row that blocks a milestone against that
 /// milestone, and every id it names against the registry that defines it. When §51 does not parse, the compiled
 /// register stands in for it to check gate references.
@@ -799,6 +852,7 @@ pub fn check(plan: &str) -> PlanReport {
             compiled
         }
     };
+    check_early_exits(plan, &register, &mut findings);
     // §55.3 and FWASTE-REF-540: a row that blocks a milestone is an `exit` gate (ADR-VER-08: a cap gate never blocks
     // its milestone, and a review or monitor entry is never its prerequisite) due by that milestone.
     for g in &register {

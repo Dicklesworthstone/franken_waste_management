@@ -212,6 +212,16 @@ fn each_planted_defect_is_reported() {
     );
 
     // §55.3: a row that blocks a milestone earlier than its own, and a cap gate that blocks one.
+    let delayed = text.replacen(
+        "(GATE-DATA-03) passes by M0",
+        "(GATE-DATA-03) passes by M1",
+        1,
+    );
+    assert_ne!(delayed, text);
+    let (exit, v) = run("lost-dialect-deadline", &delayed);
+    assert_eq!(exit, 8, "{v}");
+    assert_eq!(codes(&v), ["FWASTE-REF-540"], "{v}");
+    assert!(evidence(&v).contains("§55.3 early exits"), "{v}");
     let early = with_row(&text, "| GATE-SURF-01 |", |l| {
         l.replacen("| Blocks M0 |", "| Blocks Week 1 |", 1)
     });

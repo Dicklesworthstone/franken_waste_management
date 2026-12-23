@@ -328,8 +328,10 @@ fn a_milestone_closes_on_one_checkout_and_never_on_an_empty_list() {
     assert_eq!(
         v["candidates"],
         json!([
-            {"checkout": one, "exit_rows_with_record": 1, "missing": [m3[1]]},
-            {"checkout": two, "exit_rows_with_record": 1, "missing": [m3[0]]},
+            {"checkout": one, "exit_rows_with_record": 1, "missing": [m3[1]],
+             "closure":digest("cargo_lock", b"the locked closure"),"toolchain":"rustc 1.95.0 (stable) x86_64-unknown-linux-gnu","due_exit_rows_with_record":1},
+            {"checkout": two, "exit_rows_with_record": 1, "missing": [m3[0]],
+             "closure":digest("cargo_lock", b"the locked closure"),"toolchain":"rustc 1.95.0 (stable) x86_64-unknown-linux-gnu","due_exit_rows_with_record":1},
         ])
     );
     // One known answer under the gate's name is not a run of the gate.
@@ -407,6 +409,9 @@ fn the_gates_view_shows_which_of_a_milestones_exit_gates_have_a_record_that_coun
         .count();
     assert_eq!(v["rows"], json!(m0));
     assert_eq!(v["exit_rows"], json!(21));
+    assert_eq!(v["due_exit_rows"], 22);
+    assert_eq!(v["early_exits"][0]["gate"], "GATE-DATA-03");
+    assert_eq!(v["exit_assessment"], "inventory");
     assert_eq!(v["records_checked"], json!(false));
     assert_eq!(v["closable"], json!(false));
     assert!(

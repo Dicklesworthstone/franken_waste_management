@@ -23,7 +23,7 @@ use fwaste_core::refusal::RefCode;
 use fwaste_wire::canonical::{from_canonical_json, from_strict_json, to_canonical_bytes};
 use fwaste_wire::envelope::check_as_of;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub const RECORD_FORMAT: &str = "fwaste.gate_record.v1";
@@ -498,13 +498,34 @@ fn check_log(dir: &Path, body: &Map<String, Value>, f: &mut Vec<String>) {
     }
 }
 
+/// The runner and verifier accept the same signed dates. Only the whole
+/// gate command may use the §55.3 date. A fixture at that date remains a
+/// fixture. The later run signs its own, distinct milestone.
+pub fn record_rows<'a>(
+    gate: &'a str,
+    command: &str,
+) -> impl Iterator<Item = fwaste_core::gates::GateDef> + 'a {
+    let whole = command.strip_prefix("gate:") == Some(gate);
+    fwaste_core::gates::rows(gate)
+        .copied()
+        .flat_map(move |row| {
+            let early = crate::plan::EARLY_EXITS
+                .into_iter()
+                .find(|(_, id, _)| {
+                    whole && row.id == *id && row.class == "exit" && row.arm.is_none()
+                })
+                .map(|(_, _, milestone)| fwaste_core::gates::GateDef { milestone, ..row });
+            std::iter::once(row).chain(early)
+        })
+}
+
 /// The gate register's verdict on a record body (BD-008; `fwaste_core::gates`): a finding when its gate is not
 /// registered, or when no register row for that gate has its class, rung and milestone. A record names no arm; those
 /// three fields select it, since no two rows of one gate share all three.
 pub fn register_findings(body: &Map<String, Value>) -> Vec<String> {
     let s = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("");
     let (gate, class, rung, milestone) = (s("gate"), s("class"), s("rung"), s("milestone"));
-    let rows: Vec<_> = fwaste_core::gates::rows(gate).collect();
+    let rows: Vec<_> = record_rows(gate, s("command")).collect();
     if rows.is_empty() {
         return vec![format!(
             "{gate} is not in the gate register (registries/gates.toml)"
@@ -560,138 +581,5 @@ pub fn verify_registered(
 
 pub const GATES_VERB: &str = "verify.gates";
 
-/// `fwaste-verify gates [--milestone <m>] [--records <dir> --trust <file>]`: the gate register, or one milestone's
-/// rows (`M0` includes `Week 1`, which sits inside M0's record), and with records, which rows have a record that
-/// counts. Every record under `<dir>` is checked by [`verify_registered`] at the gate and checkout it names; one that
-/// does not verify is listed with why and never counts, and neither does a run of anything but the whole gate. A
-/// milestone can close when one checkout has a record that counts for each of its `exit` rows (ADR-VER-02, M0's
-/// acceptance in §55). `candidates` lists what each checkout still lacks. A milestone with no `exit` row (M4) closes
-/// on a decision §55.2 describes, which no record here can show, so it is never `closable`.
-pub fn gates_view(
-    milestone: Option<&str>,
-    records: Option<(&Path, &Trust)>,
-) -> Result<Value, VerifyError> {
-    use fwaste_core::gates::{GATES, MILESTONES};
-    if let Some(m) = milestone
-        && !MILESTONES.contains(&m)
-    {
-        return Err(VerifyError::Usage(format!(
-            "--milestone takes one of {MILESTONES:?}, not {m:?}"
-        )));
-    }
-    let in_view = |m: &str| match milestone {
-        None => true,
-        Some("M0") => m == "M0" || m == "Week 1",
-        Some(want) => m == want,
-    };
-    // Every record under the directory, checked against the register; by (gate, class, rung, milestone), each with
-    // its checkout.
-    let mut counting: BTreeMap<[String; 4], Vec<(String, String)>> = BTreeMap::new();
-    let mut not_counting = Vec::new();
-    let mut rejected = Vec::new();
-    if let Some((dir, trust)) = records {
-        let rd = std::fs::read_dir(dir)
-            .map_err(|e| VerifyError::Usage(format!("--records {}: {e}", dir.display())))?;
-        let mut dirs: Vec<_> = rd
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
-            .collect();
-        dirs.sort();
-        for d in dirs {
-            let name = d
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let body = std::fs::read(d.join(RECORD))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                .map(|v| v["body"].clone())
-                .unwrap_or(Value::Null);
-            let field = |k: &str| body[k].as_str().unwrap_or("").to_string();
-            match verify_registered(&d, &field("gate"), &field("checkout"), trust) {
-                Ok(r) if r.counts && field("command") == format!("gate:{}", field("gate")) => {
-                    counting
-                        .entry(["gate", "class", "rung", "milestone"].map(field))
-                        .or_default()
-                        .push((field("checkout"), r.record))
-                }
-                Ok(r) => not_counting.push(json!({
-                    "dir": name,
-                    "record": r.record,
-                    "gate": field("gate"),
-                    "command": field("command"),
-                    "result": body["result"]["kind"],
-                })),
-                Err(VerifyError::Refused(r)) => {
-                    rejected.push(json!({"dir": name, "why": r.cause, "findings": r.evidence}))
-                }
-                Err(VerifyError::Usage(why)) => rejected.push(json!({"dir": name, "why": why})),
-            }
-        }
-    }
-    let counted = |g: &fwaste_core::gates::GateDef| {
-        let key = [g.id, g.class, g.rung, g.milestone].map(str::to_string);
-        counting.get(&key).map_or(&[][..], Vec::as_slice)
-    };
-    let rows: Vec<Value> = GATES
-        .iter()
-        .filter(|g| in_view(g.milestone))
-        .map(|g| {
-            json!({
-                "gate": g.id,
-                "arm": g.arm,
-                "section": g.section,
-                "class": g.class,
-                "rung": g.rung,
-                "milestone": g.milestone,
-                "pass": g.pass,
-                "fail": g.fail,
-                "records": counted(g).iter().map(|(_, id)| id).collect::<Vec<_>>(),
-            })
-        })
-        .collect();
-    let exit_rows: Vec<&Value> = rows.iter().filter(|r| r["class"] == "exit").collect();
-    let exit_passed = exit_rows
-        .iter()
-        .filter(|r| r["records"].as_array().is_some_and(|a| !a.is_empty()))
-        .count();
-    // Results from different checkouts are never added together.
-    let owed: Vec<_> = GATES
-        .iter()
-        .filter(|g| milestone.is_some() && in_view(g.milestone) && g.class == "exit")
-        .collect();
-    let checkouts: BTreeSet<&str> = owed
-        .iter()
-        .flat_map(|g| counted(g))
-        .map(|(checkout, _)| checkout.as_str())
-        .collect();
-    let candidates: Vec<(&str, Vec<&str>)> = checkouts
-        .into_iter()
-        .map(|c| {
-            let lacks =
-                |g: &&&fwaste_core::gates::GateDef| !counted(g).iter().any(|(at, _)| at == c);
-            (c, owed.iter().filter(lacks).map(|g| g.id).collect())
-        })
-        .collect();
-    Ok(json!({
-        "kind": "report",
-        "report": "gates",
-        "milestone": milestone,
-        "rows": rows.len(),
-        "exit_rows": exit_rows.len(),
-        "exit_rows_with_record": exit_passed,
-        "records_checked": records.is_some(),
-        "closable": candidates.iter().any(|(_, missing)| missing.is_empty()),
-        "candidates": candidates.iter().map(|(checkout, missing)| json!({
-            "checkout": checkout,
-            "exit_rows_with_record": owed.len() - missing.len(),
-            "missing": missing,
-        })).collect::<Vec<_>>(),
-        "needs_decision": milestone.filter(|_| owed.is_empty())
-            .map(|m| format!("no exit gate is registered for {m}. Plan §55.2 states the decision it closes on")),
-        "not_counting": not_counting,
-        "rejected": rejected,
-        "gates": rows,
-    }))
-}
+mod status;
+pub use status::gates_view;
