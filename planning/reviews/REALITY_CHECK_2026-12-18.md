@@ -149,6 +149,28 @@ Those counts overlap and say nothing about hours. They explain why a user can in
 truck calendar while a commercial policy still has no season to run. Spend the next operating
 increment on the discontinuity between one dump and two.
 
+**A first operating test.** The new [two-stop reference](../../tests/e2e/bd-239/insertion.py)
+enumerates one original route and four insertions. It tries both orders, with and without
+an intermediate unload. Every complete day starts and ends empty. The truck holds 9 st
+or 32 cy at 0.30 st/cy, whichever binds first. A ticket debits cell 1 at 0.50 st/cy.
+Both alternatives pay for the original service. The lift earns $38 once, costs $9 to
+dispose and changes paid time at an assumed $110 per hour.
+
+| Synthetic change | Extra paid minutes | Best feasible lift contribution | Decision |
+|---|---:|---:|---|
+| 8.850 st mandatory plus 0.150 st | 5 | $19.8333 | Accept at exactly 9 st |
+| An extra 15 minutes of approach | 20 | −$7.6667 | Decline |
+| 8.851 st mandatory in both alternatives | 50 | −$62.6667 | Decline, both orders need a second dump |
+| Same heavier day, close at 09:39 | — | No feasible insertion | Keep the original service |
+| Original weights, body reduced to 29.999 cy | 50 | −$62.6667 | Decline on volume alone |
+| Original day with an internal charge of $99/st | 5 | $19.8333 | Same consolidated decision |
+
+The second unload ends at 09:40 and the truck returns at 10:00. One minute matters.
+The deterministic extra dump costs $82.50. Averaging that cost over payload would assign
+only $1.375 to the lift. A real route still needs the legal limits, driver agreement,
+reservations, travel, customer response and counterfactual paid time. The synthetic result
+does not measure collections or qualify the production insertion method.
+
 **What to count at the architecture review.** Give each of the integrated, collection-first
 and landfill-first versions the same options, observations and shocks. Test the paid stop, a
 special load crossing a cell limit, competition between an internal load and a third-party
@@ -363,6 +385,17 @@ python3 -I -B tests/e2e/harness.py step --gate GATE-TWIN-06 --bead BD-231 \
   --role CANDIDATE --report "$report"
 ```
 
+For BD-239, `python3 -I -B -m unittest discover -s tests/e2e/bd-239 -v` and the same
+invocation with `python3.11` passed ten tests each, including 459 combinations of weight,
+volume, approach time and closing. `bash tests/e2e/bd-239/run.sh --reference-only`
+logged all six steps in order, including FWASTE-REF-815 and recovery. The six
+`python3 -I -B tests/e2e/bd-239/insertion.py "$day" --require-lift` outputs each hashed
+identically under Python 3.11, 3.14 and 3.15. `cargo check -j 1 --locked -p fwaste-verify --test paid_stop`
+passed remotely. The first two `bash tests/e2e/bd-239/run.sh` attempts exited 8 at remote
+admission. Selection remained unconfirmed on a third attempt. The wrapper had no owner, worker
+or build ID. The native test for the 20 complete alternatives, including the repeated controls,
+has no passing execution here. The independent runner is outside the checkout.
+
 **Graph checks.** I revised this review in place, ran three rounds of challenges and four rounds of
 task review under §56.3. I tested arithmetic, replay and release boundaries, then checked every
 task against its prerequisites and acceptance text. The final pass found no additional structural
@@ -408,6 +441,12 @@ inputs. `bun install --frozen-lockfile` and `/usr/sbin/taskpolicy -a bun run bui
 74 indexed entries, 7,081 internal references and the exact Markdown download. I also checked
 the rendered external address and the review file at the remote revision. This does not prove
 that the untracked build inputs are reproducible.
+On that assembly `LANES=2 /usr/sbin/taskpolicy -a bun run smoke` passed. The preceding assembly
+ran 336 tests under `/usr/sbin/taskpolicy -a bun run test` with six five-second timeouts.
+`/usr/sbin/taskpolicy -a bun test src --timeout 600000` passed all 336 on the corrected build.
+The longer run establishes functional results only. A wind simulation took over ten seconds.
+A repeat with the original `/usr/sbin/taskpolicy -a bun run test` on the corrected assembly
+passed 334. The wind simulation and the machine standing on waste exceeded five seconds.
 
 The assembler emitted 29 unclosed-file warnings under
 `python3 -I -B -W always::ResourceWarning planning/plan_tools/assemble.py`. Reading each part

@@ -1578,6 +1578,30 @@ and the smallest leads after widening. The site index retains all 76 identities 
 Capacity and cumulative amounts are metric tons. Fields ending in `_st` are short tons. Brackets round
 outward to whole short tons for display. Negative federal balances stay outside the optional comparison.
 
+### Does a $38 lift pay for the extra trip?
+
+Run the [synthetic two-account day](tests/e2e/bd-239/insertion.py). Both accounts share an address.
+The truck holds 9 short tons and 32 cubic yards. Keep the mandatory pickup on the route in both
+comparisons. The lift adds 0.150 st, five minutes of paid work and $9 in external disposal cost.
+
+```bash
+for day in fit detour heavy early volume transfer; do
+  python3 -I -B tests/e2e/bd-239/insertion.py "$day" |
+    jq '{decision, delta_minutes, display_usd, orders: [.routes[] | {order, minutes, code}]}'
+done
+bash tests/e2e/bd-239/run.sh --reference-only
+```
+
+With 8.850 st already scheduled, the lift earns $19.8333. With 8.851 st it forces a second
+dump and loses $62.6667. A 09:39 gate close prevents either order from unloading on time.
+`early --require-lift` returns FWASTE-REF-815 and exit 7. The mandatory route remains feasible.
+The two controls change only body volume or the internal transfer price.
+
+Each complete route includes a clock, synthetic weight tickets and the debit to cell 1. The
+reference runs without a fleet model. `bash tests/e2e/bd-239/run.sh` also requires a Rust build
+to check custody and retry the occurrences in fresh journals. Neither run authorizes service
+or shows that a customer paid.
+
 ### Price a lifetime measurement for an offer
 
 The offline calculation accepts the same profile as `fwaste quote special`. Start with the
