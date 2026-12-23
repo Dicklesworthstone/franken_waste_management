@@ -94,6 +94,12 @@ def check_deadlines(milestones):
     regs = tomllib.loads(Path(HERE, '../../registries/gates.toml').read_text(encoding='utf-8'))['gate']
     # §55.3's three explicit early exits. The M0 BD-018 fixture is not the M1 DATA-02 gate.
     early = {'M0': {'GATE-DATA-03'}, 'M1': {'GATE-CLOSE-01', 'GATE-WALL-01'}}
+    expected = {('GATE-DATA-03', 'M0', 'BD-005'), ('GATE-CLOSE-01', 'M1', 'BD-087'),
+                ('GATE-WALL-01', 'M1', 'BD-122')}
+    actual = [(g['id'], g.get('also_due'), g.get('early_task')) for g in regs
+              if 'also_due' in g or 'early_task' in g]
+    if len(actual) != len(expected) or set(actual) != expected:
+        raise ValueError(f'§55.3 dates or tasks differ in the gate register: {actual}')
     for m in milestones:
         key = m['id']
         due = [g for g in regs if g['milestone'] == key or
