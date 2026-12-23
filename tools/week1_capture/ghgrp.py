@@ -1,6 +1,7 @@
 """Read the public RY2023 Subpart HH submission from BD-000 for twin-cumulative."""
 import argparse
 from collections import Counter, defaultdict
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -185,13 +186,19 @@ def extract(sites, key, out=None):
                   unit="metric_tons", tier="T1", source_only=True)
     if out is not None:
         out.mkdir(mode=0o700)
-        argv = ["fwaste-mirror", "twin-cumulative", "--site", f"site:ghgrp-{key}"]
+        argv = ["fwaste-mirror", "twin-cumulative", "--site", f"site:ghgrp-{key}", "--require-through", "2023"]
+        pair = hashlib.sha256()
         for tag, flag in (("historic", "--hist"), ("annual", "--annual")):
             path = out / (tag + ".json")
-            with path.open("x", encoding="utf-8") as output:
-                json.dump(result[tag], output, sort_keys=True)
+            raw = json.dumps(result[tag], sort_keys=True).encode("utf-8")
+            with path.open("xb") as output:
+                output.write(raw)
+            if tag == "annual":
+                pair.update(b"\0")
+            pair.update(raw)
             argv.extend([flag, str(path)])
-        result["mirror_argv"] = argv
+        result["rows_sha256"] = pair.hexdigest()
+        result["mirror_argv"] = argv + ["--rows-sha256", result["rows_sha256"]]
     return result
 
 

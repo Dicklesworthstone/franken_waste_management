@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -74,6 +75,23 @@ class Extraction(unittest.TestCase):
         for value in (None, "01", ".", "-1", "1e8", "NaN", "1 2", "1." + "1"*19, str(2**127)):
             with self.assertRaises(ValueError):
                 ghgrp.decimal(value)
+
+    def test_extracted_command_binds_both_arrays_and_public_release(self):
+        key = "1005392"
+        annual = dict(facility_id=key, year=2023, tons="118853", method="OTHER",
+                      table="annual", reporting_vintage=2023, t3_isolated=False)
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "one filing"
+            result = ghgrp.extract({key: dict(historic=[], annual=[annual])}, key, folder)
+            hist, yearly = folder / "historic.json", folder / "annual.json"
+            self.assertEqual(hist.read_bytes(), b"[]")
+            self.assertEqual(yearly.read_bytes(), json.dumps([annual], sort_keys=True).encode("utf-8"))
+            pair = hashlib.sha256(hist.read_bytes() + b"\0" + yearly.read_bytes()).hexdigest()
+            self.assertEqual(result["rows_sha256"], pair)
+            self.assertEqual(result["mirror_argv"], [
+                "fwaste-mirror", "twin-cumulative", "--site", "site:ghgrp-1005392",
+                "--require-through", "2023", "--hist", str(hist), "--annual", str(yearly),
+                "--rows-sha256", pair])
 
     def test_missing_annual_or_site_refuses(self):
         for key, code in (("A", 260), ("B", 253)):
