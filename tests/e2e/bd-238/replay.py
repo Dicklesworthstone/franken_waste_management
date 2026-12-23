@@ -111,6 +111,19 @@ def match_native(lines, expected):
     return rows
 
 
+def native_expectation(env):
+    # The CLI stamps an explicit cut and adds availability guidance for
+    # registered commands outside M0 (run.rs, say_what_is_missing).
+    stamped = dict(env, as_of=CUT)
+    if env["exit"] == 3:
+        if [a["argv"] for a in env["next_actions"]] != [["fwaste", "accept", "screen", "--profile"]]:
+            raise ValueError("wrong unapproved profile remedy")
+        stamped["next_actions"] = [*env["next_actions"], dict(
+            kind="human", argv=[],
+            why="`fwaste accept screen` comes with M1 and this build does not run it yet: work from the refusal's cause")]
+    return stamped
+
+
 def exercise(kind, run_id):
     if not run_id.strip():
         raise ValueError("empty runner ID")
@@ -121,18 +134,18 @@ def exercise(kind, run_id):
         ms = (monotonic_ns() - started) // 1_000_000
         try:
             if expired or rc != status:
-                raise ValueError(f"{name} expected exit {status}, got {rc}")
+                raise ValueError(f"expected exit {status}, got {rc}")
             env = check(name, profile, status, raw)
         except (ValueError, KeyError, TypeError) as e:
             print(f"{name} last envelope {raw.decode(errors='replace')}", file=sys.stderr)
             print(err.decode(errors="replace")[-1024:], file=sys.stderr)
             raise ValueError(f"{name} {e}") from e
         rows.append(canonical(record(kind, name, run_id, rc, raw, env, ms)).decode())
-        # The native verb takes an explicit cut and emits canonical JSON plus LF.
-        # Only the clock differs from WASI. Keep the live WASI digest in its own row.
+        # Compare the native digest to the exact expected CLI bytes.
+        # Keep the unmodified WASI bytes and digest in their own row.
         if kind == "wasm":
-            native = canonical(dict(env, as_of=CUT)) + b"\n"
-            expected.append(record("cli", name, run_id, rc, native, env, 0))
+            native = native_expectation(env)
+            expected.append(record("cli", name, run_id, rc, canonical(native) + b"\n", native, 0))
     return rows, expected
 
 
