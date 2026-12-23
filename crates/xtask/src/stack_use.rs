@@ -1,17 +1,19 @@
 //! `check-stack-use` (BD-017; ADR-SUB-03, GATE-SUB-ADMIT-01; the package-id arm of GATE-SUB-STABLE-01): is the
 //! asupersync Consume row admitted? ADR-SUB-03 admits it only when all six conditions are proven:
 //!
-//! 1. `one-runtime-package-id`: each closure's lockfile holds at most one asupersync package, the main closure exactly
+//! 1. `one-runtime-package-id`: each present closure's lockfile holds one asupersync package, the main closure exactly
 //!    one, at the version `registries/scope.toml` pins, and `fwaste-runtime` is its only direct dependent. A lockfile
 //!    is the resolve `cargo metadata` reports, for every target at once.
-//! 2. `cx-call-site-reached`: `fwaste-runtime`'s non-test source calls into `asupersync::`, and a product binary (a
-//!    workspace package with a `main`, other than xtask) depends on `fwaste-runtime`.
+//! 2. `cx-call-site-reached`: a product entry point invokes run_checked and the runtime checks the
+//!    current Cx. The recorded CLI test also exercises that entry point.
 //! 3. to 6. `one-durable-event-through-retry`, `native-timeout-and-reap`, `exact-retry-after-lost-ack` and
 //!    `lab-determinism`: these need runtime evidence (test runs recorded by `fwaste-gaterun`, BD-028). This check
-//!    cannot see a run, so it reports them `unproven`, never `pass`.
+//!    reports them `unproven` unless the caller supplies a trusted, preselected run on this checkout.
 //!
 //! The row is admitted only when all six pass, so until BD-028 records those runs the check refuses (exit 3).
 
+mod record;
+pub use record::check_record;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -103,6 +105,7 @@ fn package_ids(root: &Path, scope: &toml::Value) -> Result<Condition, String> {
         .ok_or("registries/scope.toml lists no closures")?;
     let mut problems = Vec::new();
     let mut seen = Vec::new();
+    let mut declared = BTreeSet::new();
     for c in closures {
         let name = c.get("name").and_then(toml::Value::as_str).unwrap_or("?");
         let manifest = c
@@ -110,10 +113,13 @@ fn package_ids(root: &Path, scope: &toml::Value) -> Result<Condition, String> {
             .and_then(toml::Value::as_str)
             .unwrap_or("");
         let lock = root.join(manifest).with_file_name("Cargo.lock");
+        if !declared.insert(name) {
+            problems.push(format!("duplicate closure {name}"));
+        }
         if !lock.is_file() {
-            if name == "main" {
+            if matches!(name, "main" | "ingest") || root.join(manifest).is_file() {
                 problems.push(format!(
-                    "the main closure has no lockfile at {}",
+                    "the {name} closure has no lockfile at {}",
                     lock.display()
                 ));
             }
@@ -122,7 +128,7 @@ fn package_ids(root: &Path, scope: &toml::Value) -> Result<Condition, String> {
         let pkgs = lock_packages(&read_toml(&lock)?);
         let runtimes: Vec<&Locked> = pkgs.iter().filter(|p| p.name == RUNTIME).collect();
         seen.push(format!("{name}: {}", runtimes.len()));
-        if runtimes.len() > 1 {
+        if runtimes.len() != 1 {
             let vs: Vec<&str> = runtimes.iter().map(|p| p.version.as_str()).collect();
             problems.push(format!(
                 "closure {name} resolves {} asupersync packages ({vs:?})",
@@ -131,7 +137,6 @@ fn package_ids(root: &Path, scope: &toml::Value) -> Result<Condition, String> {
         }
         if name == "main" {
             match runtimes.as_slice() {
-                [] => problems.push("the main closure resolves no asupersync package".into()),
                 [one] if one.version != want => problems.push(format!(
                     "the main closure resolves asupersync {}; registries/scope.toml pins ={want}",
                     one.version
@@ -148,6 +153,11 @@ fn package_ids(root: &Path, scope: &toml::Value) -> Result<Condition, String> {
                     "asupersync's direct dependents are {users:?}; only {OWNER} may be"
                 ));
             }
+        }
+    }
+    for required in ["main", "ingest"] {
+        if !declared.contains(required) {
+            problems.push(format!("missing {required} closure"));
         }
     }
     Ok(Condition {
@@ -168,26 +178,41 @@ fn package_ids(root: &Path, scope: &toml::Value) -> Result<Condition, String> {
     })
 }
 
-/// Lines of `src/**/*.rs` before any `#[cfg(test)]` that name `asupersync::`.
-fn call_sites(src: &Path) -> Result<usize, String> {
-    let mut n = 0;
-    let mut stack = vec![src.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))? {
-            let p = e.map_err(|e| e.to_string())?.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "rs") {
-                let s = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-                n += s
-                    .lines()
-                    .take_while(|l| !l.trim_start().starts_with("#[cfg(test)]"))
-                    .filter(|l| !l.trim_start().starts_with("//") && l.contains("asupersync::"))
-                    .count();
+/// Check the specific production boundary in this workspace. Counting imports would admit
+/// an unused dependency. This structural check complements the executed CLI case.
+fn production(path: &Path) -> Result<String, String> {
+    let src = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut code = String::new();
+    let mut block = 0usize;
+    for line in src.lines() {
+        let mut chars = line.chars().peekable();
+        let mut quoted = false;
+        while let Some(c) = chars.next() {
+            if quoted {
+                if c == '\\' {
+                    chars.next();
+                } else if c == '"' {
+                    quoted = false;
+                }
+            } else if c == '/' && chars.next_if_eq(&'*').is_some() {
+                block += 1;
+            } else if block > 0 {
+                if c == '*' && chars.next_if_eq(&'/').is_some() {
+                    block -= 1;
+                }
+            } else if c == '/' && chars.next_if_eq(&'/').is_some() {
+                break;
+            } else if c == '"' {
+                quoted = true;
+            } else if !c.is_whitespace() {
+                code.push(c);
             }
         }
     }
-    Ok(n)
+    if let Some(test) = code.find("#[cfg(test)]") {
+        code.truncate(test);
+    }
+    Ok(code)
 }
 
 fn reached(root: &Path) -> Result<Condition, String> {
@@ -221,7 +246,15 @@ fn reached(root: &Path) -> Result<Condition, String> {
             detail: format!("{OWNER} is not a workspace member"),
         });
     };
-    let sites = call_sites(&root.join(owner_dir).join("src"))?;
+    let runtime = production(&root.join(owner_dir).join("src/lib.rs"))?;
+    let checked = runtime.contains("useasupersync::cx::Cx;")
+        && runtime
+            .split_once("fnrun_checked")
+            .and_then(|(_, tail)| {
+                let implementation = tail.split("fn").next()?;
+                implementation.split_once("Cx::current()")
+            })
+            .is_some_and(|(_, after)| after.contains("cx.checkpoint()"));
     // Who reaches the owner, through the lockfile's dependency graph.
     let lock = root.join("Cargo.lock");
     let pkgs = if lock.is_file() {
@@ -246,26 +279,27 @@ fn reached(root: &Path) -> Result<Condition, String> {
         }
         false
     };
-    let commands: Vec<&String> = dir_of
-        .iter()
-        .filter(|(name, dir)| {
-            name.as_str() != "xtask"
-                && name.as_str() != OWNER
-                && (root.join(dir).join("src/main.rs").is_file()
-                    || root.join(dir).join("src/bin").is_dir())
-                && reaches(name)
-        })
-        .map(|(name, _)| name)
-        .collect();
+    let mut commands = Vec::new();
+    for (name, dir) in &dir_of {
+        let entry = root.join(dir).join("src/main.rs");
+        if name != "xtask" && name != OWNER && entry.is_file() && reaches(name) {
+            let code = production(&entry)?;
+            if code.split_once("fnmain()").is_some_and(|(_, main)| {
+                main.contains("fwaste_runtime::Runtime::new()") && main.contains(".run_checked(")
+            }) {
+                commands.push(name);
+            }
+        }
+    }
     let mut problems = Vec::new();
-    if sites == 0 {
+    if !checked {
         problems.push(format!(
-            "{OWNER}'s non-test source has no asupersync:: call site"
+            "{OWNER} does not checkpoint the current Cx in run_checked"
         ));
     }
     if commands.is_empty() {
         problems.push(format!(
-            "no product binary depends on {OWNER}, so no normal command reaches a Cx"
+            "no product entry point reaches {OWNER} through run_checked"
         ));
     }
     Ok(Condition {
@@ -276,12 +310,9 @@ fn reached(root: &Path) -> Result<Condition, String> {
             Status::Fail
         },
         detail: if problems.is_empty() {
-            format!("{sites} non-test asupersync:: lines in {OWNER}; reached from {commands:?}")
+            format!("{OWNER} checks Cx::current() in run_checked for {commands:?}")
         } else {
-            format!(
-                "{} ({sites} non-test asupersync:: lines in {OWNER})",
-                problems.join("; ")
-            )
+            problems.join("; ")
         },
     })
 }

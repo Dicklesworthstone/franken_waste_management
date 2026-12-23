@@ -14,7 +14,7 @@ const USAGE: &str = "usage: cargo xtask check-allowlist [--root DIR] [--mileston
        cargo xtask check-envelopes PATH...
        cargo xtask check-safety-policy [--root DIR]
        cargo xtask check-stack-lock [--root DIR]
-       cargo xtask check-stack-use [--root DIR]
+  cargo xtask check-stack-use [--root DIR] [--record DIR --trust FILE --candidate DIGEST]
 
   check-allowlist   refuse a crate, closure, dependency or verb not allowed at the current milestone
                     (registries/scope.toml; ADR-SCOPE-04; GATE-SCOPE-01). Prints one JSON report on stdout.
@@ -52,9 +52,12 @@ const USAGE: &str = "usage: cargo xtask check-allowlist [--root DIR] [--mileston
 
   check-stack-use   ADR-SUB-03 (GATE-SUB-ADMIT-01): is asupersync admitted? Checks one package id per closure at
                     the pinned version with fwaste-runtime its only user, and a non-test call site a product
-                    binary reaches; the four conditions that need recorded runs are reported unproven (BD-017).
+                    binary reaches. Without a selected record four conditions stay unproven (BD-017).
                     Prints one JSON report on stdout; exit 0 only when all six pass.
     --root DIR          repository root (default: nearest ancestor holding registries/scope.toml)
+    --record DIR        signed e2e:bd-017-admit record and log, outside the clean checkout
+    --trust FILE        independent gate trust policy
+    --candidate DIGEST  plan_digest approved before the run
 
 exit: 0 pass, 2 usage, 3 violations (refused by rule), 5 missing input, 8 a checked command failed";
 
@@ -145,18 +148,67 @@ fn check_stack_lock(args: &[String]) -> ExitCode {
 }
 
 fn check_stack_use(args: &[String]) -> ExitCode {
-    let root = match args {
-        [] => std::env::current_dir()
+    let mut opts = std::collections::BTreeMap::new();
+    for pair in args.chunks(2) {
+        let [flag, value] = pair else {
+            return usage("check-stack-use needs a value for each option");
+        };
+        if !matches!(
+            flag.as_str(),
+            "--root" | "--record" | "--trust" | "--candidate"
+        ) || value.is_empty()
+            || opts.insert(flag.as_str(), value.as_str()).is_some()
+        {
+            return usage("unknown, empty or duplicate check-stack-use option");
+        }
+    }
+    let root = opts.get("--root").map(PathBuf::from).or_else(|| {
+        std::env::current_dir()
             .ok()
-            .and_then(|d| allowlist::find_root(&d)),
-        [flag, dir] if flag == "--root" => Some(PathBuf::from(dir)),
-        _ => return usage("check-stack-use takes only --root DIR"),
-    };
+            .and_then(|d| allowlist::find_root(&d))
+    });
     let Some(root) = root else {
         eprintln!("xtask: check-stack-use: no registries/scope.toml above the current directory");
         return ExitCode::from(5);
     };
-    match xtask::stack_use::check(&root) {
+    let result = match (
+        opts.get("--record"),
+        opts.get("--trust"),
+        opts.get("--candidate"),
+    ) {
+        (None, None, None) => xtask::stack_use::check(&root),
+        (Some(dir), Some(policy), Some(approved)) => {
+            let bytes = match std::fs::read(policy) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    eprintln!("xtask: --trust {policy}: {e}");
+                    return ExitCode::from(5);
+                }
+            };
+            let trust = match fwaste_verify::gates::Trust::parse(&bytes) {
+                Ok(t) => t,
+                Err(e) => return usage(&format!("invalid --trust: {e}")),
+            };
+            match xtask::stack_use::check_record(&root, std::path::Path::new(dir), &trust, approved)
+            {
+                Ok(report) => Ok(report),
+                Err(e) => {
+                    let (env, code) = fwaste_verify::envelope_with(
+                        "xtask.check-stack-use",
+                        Err(&e),
+                        &fwaste_verify::utc_now(),
+                    );
+                    println!(
+                        "{}",
+                        serde_json::to_string(&env).expect("the check envelope serializes")
+                    );
+                    return ExitCode::from(code as u8);
+                }
+            }
+        }
+        _ => return usage("supply --record, --trust and --candidate together"),
+    };
+    match result {
         Ok(report) => {
             println!(
                 "{}",

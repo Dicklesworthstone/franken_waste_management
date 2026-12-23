@@ -103,7 +103,7 @@ fn plant(name: &str, p: &Plant) -> Planted {
         } else {
             "crates/fwaste-cli/src/lib.rs"
         },
-        "fn main() {}\n",
+        include_str!("../../fwaste-cli/src/main.rs"),
     );
     w("crates/xtask/Cargo.toml", "[package]\nname = \"xtask\"\n");
     w("crates/xtask/src/main.rs", "fn main() {}\n");
@@ -114,7 +114,7 @@ fn plant(name: &str, p: &Plant) -> Planted {
     Planted(root)
 }
 
-const RUNTIME_SRC: &str = "use asupersync::cx::Cx;\npub fn f() {}\n";
+const RUNTIME_SRC: &str = include_str!("../../fwaste-runtime/src/lib.rs");
 
 fn good() -> Plant<'static> {
     Plant {
@@ -124,7 +124,10 @@ fn good() -> Plant<'static> {
             ("fwaste-cli", "0.1.0", vec!["fwaste-runtime"]),
             ("xtask", "0.1.0", vec![]),
         ],
-        ingest_lock: Some(vec![("fsqlite", "0.5.1", vec![])]),
+        ingest_lock: Some(vec![
+            ("fsqlite", "0.5.1", vec!["asupersync"]),
+            ("asupersync", "0.6.2", vec![]),
+        ]),
         runtime_src: RUNTIME_SRC,
         cli_main: true,
     }
@@ -163,6 +166,16 @@ fn every_planted_package_id_violation_fails() {
             p.lock[0].2.clear();
             p
         }),
+        ("absent from ingest", {
+            let mut p = good();
+            p.ingest_lock = Some(vec![("fsqlite", "0.5.1", vec![])]);
+            p
+        }),
+        ("no ingest lock", {
+            let mut p = good();
+            p.ingest_lock = None;
+            p
+        }),
         ("two in the ingest closure", {
             let mut p = good();
             p.ingest_lock = Some(vec![
@@ -192,10 +205,14 @@ fn a_call_site_only_in_tests_or_no_command_reaching_it_fails() {
     no_binary.cli_main = false;
     let mut not_linked = good();
     not_linked.lock[2].2.clear();
+    let mut import_only = good();
+    import_only.runtime_src =
+        "use asupersync::cx::Cx;\npub fn run_checked() { /* Cx::current(); cx.checkpoint(); */ }\n";
     for (name, p) in [
         ("only-tests", only_tests),
         ("no-binary", no_binary),
         ("not-linked", not_linked),
+        ("import-only", import_only),
     ] {
         let dir = plant(name, &p);
         let r = check(&dir.0).unwrap();
@@ -205,5 +222,14 @@ fn a_call_site_only_in_tests_or_no_command_reaching_it_fails() {
             "{name}: {r:?}"
         );
         assert_eq!(status(&r, "one-runtime-package-id"), Status::Pass, "{name}");
+    }
+    let planted = plant("unreached", &good());
+    let main = include_str!("../../fwaste-cli/src/main.rs");
+    for replacement in ["/* .run_checked( */.other(", r#".other(".run_checked(", "#] {
+        let edited = main.replace(".run_checked(", replacement);
+        assert_ne!(edited, main);
+        std::fs::write(planted.0.join("crates/fwaste-cli/src/main.rs"), edited).unwrap();
+        let report = check(&planted.0).unwrap();
+        assert_eq!(status(&report, "cx-call-site-reached"), Status::Fail);
     }
 }

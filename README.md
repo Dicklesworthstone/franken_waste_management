@@ -288,8 +288,8 @@ gaps and how to build and verify the current edition.
 >   environment and a native deadline. At the deadline the whole group is killed and reaped. `Runtime::admit`
 >   submits a ledger intent exactly once: through crashes, lost acknowledgements and unknown commit outcomes it
 >   reopens the writer and resubmits on the runtime's timer, and it never retries a refusal.
->   `cargo xtask check-stack-use` reports ADR-SUB-03's six admission conditions; it does not admit asupersync
->   yet. The CLI's doctor exercises the lab runtime. Qualification still needs recorded runs (BD-028).
+>   `cargo xtask check-stack-use` reports ADR-SUB-03's six admission conditions. The CLI's doctor exercises
+>   the lab runtime. Four conditions stay unproven without a [selected runtime run](#check-runtime-admission).
 > - **BD-020** (sealer) is in progress. `fwaste-sealer` keeps an evaluator key in a store of mode 0700 and draws
 >   seed blocks when a request is committed: never chosen by the agent, never reused within a family, the same
 >   block on a retry. Each receipt carries a commitment to its seed, which the sealer re-derives and checks on
@@ -2019,6 +2019,47 @@ The runner compares the exact log line, hashes the original stdout and checks th
 against the wire format and refusal catalog. Print only the step lines on a successful run.
 Missing or extra steps, reordered output and unannounced refusals fail. The private captures
 expire with the scratch checkout. Registration checks cannot establish who controls the runner.
+
+### Check runtime admission
+
+The two BD-017 scripts have different jobs. From a checkout with Python 3.11 or later, run
+`bash tests/e2e/gate-sub-stable-01/bd-017.sh` to inspect the stable compiler, both locked
+Cargo dependency graphs and the actual binary targets produced by a workspace build.
+Run `bash tests/e2e/gate-sub-admit-01/bd-017.sh` to exercise the CLI, retry, lost
+acknowledgement, timeout, reaping and lab checks. It verifies five complete Rust test
+suites and prints one step whose digest covers the [observed cases](tests/e2e/gate-sub-admit-01/cases.txt).
+An empty or filtered Cargo run earns no credit. Running the scripts by hand issues no signed record.
+
+For admission the independent operator reviews this entry for the runner's `commands` array.
+The runner already binds the main lockfile. The additional input binds the ingest lockfile.
+
+```json
+{
+  "id": "e2e:bd-017-admit", "gate": "GATE-SUB-ADMIT-01", "milestone": "M0",
+  "class": "cap", "rung": "FI", "timeout_secs": 3800,
+  "argv": ["bash", "tests/e2e/gate-sub-admit-01/bd-017.sh"],
+  "inputs": ["ingest/Cargo.lock"],
+  "steps": [{
+    "bead": "BD-017", "step": "runtime-tests", "verb": null, "exit_code": 0,
+    "command": "python3 -I tests/e2e/gate-sub-admit-01/admission.py",
+    "refusal_codes": [], "next_actions": []
+  }]
+}
+```
+
+Use the [advance selection procedure](#select-a-gate-run-in-advance) with
+`fwaste-gaterun e2e bd-017-admit`. Keep the trust file and signed output outside the
+clean source checkout. Verify with a prebuilt `xtask` from the selected revision.
+
+```bash
+xtask check-stack-use --root "$checkout_dir" --record "$record_dir" \
+  --trust "$trust_file" --candidate "$approved"
+```
+
+The checker recomputes both lock digests, the input manifest and the required test digest.
+It checks the signed step's command, gate, run ID, bead and outcome. The static checks still
+have to pass on that checkout. A signed failed run leaves the four execution conditions
+unproven. A mismatched run or changed source exits 8 with `FWASTE-REF-536`.
 
 ### Rebuild the task graph
 
