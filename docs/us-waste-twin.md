@@ -274,6 +274,48 @@ the expected value from the pointer under investigation. Keep the receipt,
 reopen the installed path, and compare the observed digest with the recorded
 one. If a snapshot fails its check, keep the original bytes for diagnosis.
 
+### Reopen with the approved reader
+
+An evaluator change can cause `FWASTE-REF-531` even when the study inputs match. Keep the
+installation receipt, the approved full Git commit, a trusted local copy of its objects and the
+Python version and dependency pins together in the private installation record. Obtain that
+record independently of the release under review. Never load code or choose a revision from
+an untrusted data archive. If the pins are missing, withhold the view and ask the installer
+for the approved pair.
+
+In the recorded environment, set `APPROVED_READER` from that record. From the trusted repository
+root, this offline check uses a fresh private directory for the reader. It verifies the original
+`data/atlas/installed.receipt` and the currently selected files together. It leaves both the saved
+reader and the selection in place.
+
+```bash
+(
+set -euo pipefail
+umask 077
+reader=${APPROVED_READER:?Supply the full locally trusted git commit from the installation record}
+[[ "$reader" =~ ^[a-f0-9]{40}$ ]]
+test "$(git rev-parse --verify "$reader^{commit}")" = "$reader"
+saved=$(mktemp -d data/approved-reader.XXXXXXXX)
+git archive "$reader" -- tools/decision_checks tools/week1_capture | tar -xf - -C "$saved"
+timeout -k 10 300 python3 -I -B - "$saved/tools/decision_checks" <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(sys.argv[1]).resolve(strict=True)))
+import atlas_release
+raise SystemExit(atlas_release.payload.run(lambda: atlas_release.bookmark(Path.cwd())))
+PY
+)
+```
+
+Open the returned URL only on success and while the same edition is still selected. If any
+check fails, keep the original receipt and both editions for investigation. Do not switch
+the pointer or issue a new receipt to make the old one match.
+
+For a new candidate, run the [capacity check](../tests/e2e/bd-231/capacity_audit.py) before
+selection. The truck check waits for the ledger table to render, checks all 12 fields of
+each trip against the Python schedule, closes and reopens the ledger, then checks an empty
+day and a gate interruption. A different number of trips after rendering is a failure.
+
 ### Follow a receipt
 
 Choose **Landfill receipts**, **From PA** and **OK**. Open the receiver. The table gives the

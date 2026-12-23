@@ -26,9 +26,56 @@ def verify(page, data, ids=ledger.HOME, ignored=(), settings=None, **opts):
     plan = intake_flow.compare(data, ids, excluded=ignored, **(settings or {}))
     parity.equal(get(page, "IntakeStudy.selected()"), plan, "truck assignment")
     record = get(page, "IntakeStudy.book()")
-    parity.equal(record, intake_shifts.schedule(plan, **opts), "shift " + str(ids) + " " + str(opts))
+    expected = intake_shifts.schedule(plan, **opts)
+    parity.equal(record, expected, "shift " + str(ids) + " " + str(opts))
     require(page.locator("#loadTally tbody tr").count() == len(record["lanes"]), "lost a displayed route")
-    return record
+    return expected
+
+
+def check_rows(rows, book, sites):
+    """Compare the visible day to the source schedule, including order and repeated trucks."""
+    detail = book["detail"]
+    day = detail["day"]
+    trips = detail["trips"]
+    require(len(rows) == len(trips), f"day {day} shows {len(rows)} trips, expected {len(trips)}")
+
+    def clock(minutes):
+        return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+    for n, (cells, t) in enumerate(zip(rows, trips), 1):
+        lane = book["lanes"][t["lane"]]
+        expected = [
+            "AB"[lane["origin"]] + str(t["truck"]),
+            sites[lane["receiver"]]["name"].casefold(),
+            f"{t['kg']:,}",
+            str(t["since"]),
+            str(t["loader"]),
+            clock(t["start"]),
+            clock(t["arrive"]),
+            str(t["unload"] - t["arrive"]),
+            str(t["bay"]),
+            clock(t["unload"]),
+            clock(t["return"]),
+            "Yes" if t["truck"] <= book["hold"] else "No",
+        ]
+        require(len(cells) == len(expected), f"day {day} trip {n} has missing or extra columns")
+        for i, (value, wanted) in enumerate(zip(cells, expected), 1):
+            # All-capital source names are displayed in title case.
+            actual = value.casefold() if i == 2 else value
+            require(actual == wanted, f"day {day} trip {n} disagrees with the schedule in column {i}")
+
+
+def check_ledger(page, book, data):
+    # The details element fires toggle asynchronously. Wait for its table, never
+    # for a desired count. A completed empty table must be checked too.
+    table = page.locator("#tripList table")
+    table.wait_for(state="visible")
+    day = book["detail"]["day"]
+    require(table.locator("caption").inner_text().startswith(f"Day {day} ·"), "wrong ledger day")
+    rows = table.locator("tbody tr").evaluate_all(
+        "rows => rows.map(r => Array.from(r.cells, c => c.textContent))"
+    )
+    check_rows(rows, book, data["sites"])
 
 
 def timing(page, data, full, text, resize, role):
@@ -105,6 +152,11 @@ def exercise(page, data, role, full, text, resize, ready, reject):
     page.select_option("#resource", GATE)
     text(page, "#journey", "El Sobrante", "Bay")
     page.click("#bookingLedger summary")
+    check_ledger(page, base, data)
+    page.click("#bookingLedger summary")
+    page.locator("#tripList table").wait_for(state="detached")
+    page.click("#bookingLedger summary")
+    check_ledger(page, base, data)
     require(page.locator("#tripList tbody tr").count() == len(base["detail"]["trips"]) == 100, "missing trip")
     page.locator("#tripList button").first.click()
     require(page.input_value("#resource") == "0" and page.input_value("#trip") == "0", "ledger lost selection")
@@ -116,8 +168,12 @@ def exercise(page, data, role, full, text, resize, ready, reject):
         page.keyboard.press("ArrowRight")
     text(page, "#dayLabel", "Day 7", "Off")
     require(page.is_disabled("#trip") and page.is_hidden("#journey"), "old truck after day off")
+    off = verify(page, data, day=7)
+    require(not off["detail"]["trips"], "a booking ran on the day off")
+    check_ledger(page, off, data)
     page.click("#tryClosure")
-    verify(page, data, day=8, closed=GATE, lost_day=8)
+    disrupted = verify(page, data, day=8, closed=GATE, lost_day=8)
+    check_ledger(page, disrupted, data)
     page.click("#shiftReset")
     checks = timing(page, data, full, text, resize, role)
     page.select_option("#t-hold", "16")

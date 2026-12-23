@@ -12,6 +12,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/e2e/bd-231"))
 import capacity_audit as audit
+from capacity_trucks import check_rows
 
 RELEASE = "a" * 64
 
@@ -58,6 +59,35 @@ def observations(role):
         },
     }
     return source, browser
+
+
+class BookingRows(unittest.TestCase):
+    def test_every_booking_field_and_the_empty_day(self):
+        sites = {"g": {"name": "TEST GATE"}}
+        trip = {
+            "lane": 0, "truck": 2, "kg": 10500, "since": 3, "loader": 1,
+            "start": 48, "arrive": 67, "unload": 70, "bay": 4, "return": 125,
+        }
+        book = {
+            "detail": {"day": 4, "trips": [trip, dict(trip, truck=3)]},
+            "hold": 2,
+            "lanes": [{"origin": 1, "receiver": "g"}],
+        }
+        first = ["B2", "Test Gate", "10,500", "3", "1", "00:48", "01:07", "3", "4", "01:10", "02:05", "Yes"]
+        second = ["B3", *first[1:-1], "No"]
+        check_rows([first, second], book, sites)
+        for bad in ([], [first], [second, first], [first, first], [first, second, second], [first[:-1], second]):
+            with self.subTest(length=len(bad)), self.assertRaises(audit.payload.Refusal):
+                check_rows(bad, book, sites)
+        for column in range(len(first)):
+            changed = first.copy()
+            changed[column] = "wrong"
+            with self.subTest(column=column), self.assertRaises(audit.payload.Refusal):
+                check_rows([changed, second], book, sites)
+        book["detail"] = {"day": 7, "trips": []}
+        check_rows([], book, sites)
+        with self.assertRaises(audit.payload.Refusal):
+            check_rows([first], book, sites)
 
 
 class CapacityAudit(unittest.TestCase):

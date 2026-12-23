@@ -251,6 +251,15 @@ flows, rights and capital. A published study covers only the mechanism it actual
   `texas_review.py` changed the evaluator fingerprint and correctly stopped verification with
   FWASTE-REF-531. Starting with the prior 14 views I rebuilt the two capacity views in a separate
   candidate and matched all 16 study pins. The user's installed selection was left in place.
+  The [offline check](../../docs/us-waste-twin.md#reopen-with-the-approved-reader) with the
+  intake reader reproduced the saved bookmark byte for byte. The changed reader verified the
+  candidate and the earlier one refused it. This checks compatibility. An operator still has
+  to retain an independently approved reader, dependencies and receipt.
+* **Truck ledger.** The first candidate check reported a missing trip. In 21 of 32 opens
+  Chrome exposed no rows immediately after the click. All 32 had 100 when the table rendered.
+  The revised check compared all 12 fields in order against a separate Python schedule.
+  It saw zero trips on day seven and 120 on the interrupted day. Removing one rendered row
+  produced a refusal for 119 instead of 120. No trip count is used as a wait condition.
 
 ### Capacity and order of work
 
@@ -338,6 +347,21 @@ State, operator and atlas inputs never belong in a public test bundle.
 | `python3 -I -B -m unittest discover -s tests/e2e/bd-152` and `python3 -I -B tests/e2e/bd-152/check.py` | Eight tests passed. The filing itself returned 8. |
 | In `web/`, `bun run smoke https://franken-waste.com`, then in the assembled archive `bun install --frozen-lockfile`, `bun run build` and `bun run smoke` | Live and local smoke passed. Seven native and Wasm price probes agreed, including the defect. The two builds differed in supplied assets as described above. |
 | `python3 -I -B tools/decision_checks/atlas_release.py verify`, `python3 -I -B tools/decision_checks/capacity.py check` | Both refused the installed release in the modified tree. Verification succeeded using the matching reader. I ran `atlas_release.py capacity --root "$O/atlas-rehearsal" --base "$prior"` on a separate root and verified the candidate. |
+
+For BD-241, `python3 -I -B -m unittest discover -s tools/decision_checks -p test_capacity_audit.py -v`
+passed four tests. The same command with `-p 'test_intake*.py'` passed 32. After the ledger fix
+one candidate run hit the Texas search limit. The following retry under macOS scheduling policy
+passed in 228 seconds with the original search budget. The ADR-VER-04 step digest matched the
+saved report. This was a private rehearsal against a staged candidate, with no promotion or gate
+credit.
+
+```bash
+python3 -I -B tests/e2e/harness.py step --gate GATE-TWIN-06 --bead BD-231 \
+  --step capacity-CANDIDATE --timeout 2400 -- \
+  uv run --no-project --python 3.11 --with playwright==1.66.1 /usr/sbin/taskpolicy -a python -I -B \
+  tests/e2e/bd-231/capacity_audit.py --root "$candidate" --expect "$release" \
+  --role CANDIDATE --report "$report"
+```
 
 **Graph checks.** I revised this review in place, ran three rounds of challenges and four rounds of
 task review under §56.3. I tested arithmetic, replay and release boundaries, then checked every
