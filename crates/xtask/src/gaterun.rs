@@ -33,7 +33,8 @@
 //!   - sign the record into `--out` (default `<home>/records/<kind>-<arg>-<commit>-<nanoseconds since the epoch>`).
 //!
 //!   `e2e` gives the script a fresh run id in `FWASTE_E2E_RUN_ID`. The script passes only if it exits 0 and logs at
-//!   least one ADR-VER-04 step under that run id, with every step line well formed ([`check_steps`]).
+//!   exactly the registered `steps` under that run id, with checked stdout from each step. The step
+//!   harness saves those bytes under the scratch checkout's private Git directory until signing.
 //!
 //!   Exit 0 when the command passes, 4 when it fails (the record is still written and signed), 2 for usage, 5 for
 //!   missing input.
@@ -64,6 +65,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+mod steps;
 
 pub const COMMANDS_FORMAT: &str = "fwaste.gaterun_commands.v1";
 pub const KEY: &str = "key";
@@ -150,6 +153,8 @@ pub struct Registered {
     pub timeout: Duration,
     /// Paths inside the checkout whose digests the record's `inputs` binds, in registration order.
     pub inputs: Vec<String>,
+    /// A legacy entry remains readable, but cannot run an e2e script without its independent expectations.
+    pub steps: Vec<fwaste_verify::e2e::ExpectedStep>,
 }
 
 /// A checked invocation borrows its program and arguments together from
@@ -182,6 +187,7 @@ pub struct Home {
     pub dir: PathBuf,
     pub runner: String,
     commands: Vec<Registered>,
+    registration: String,
     key: SigningKey,
 }
 
@@ -272,7 +278,7 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
             .ok_or_else(|| format!("commands[{i}] is not an object"))?;
         let keys: BTreeSet<&str> = c.keys().map(String::as_str).collect();
         let required = BTreeSet::from(["argv", "class", "gate", "id", "milestone", "rung"]);
-        let optional = BTreeSet::from(["inputs", "timeout_secs"]);
+        let optional = BTreeSet::from(["inputs", "timeout_secs", "steps"]);
         if !required.is_subset(&keys)
             || !keys.is_subset(&required.union(&optional).copied().collect())
         {
@@ -379,6 +385,14 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
         if out.iter().any(|r| r.id == id) {
             return Err(format!("{id} is registered twice"));
         }
+        let steps = match c.get("steps") {
+            None => Vec::new(),
+            Some(_) if kind != Kind::E2e => {
+                return Err(format!("commands[{i}]: steps belong to e2e commands"));
+            }
+            Some(value) => fwaste_verify::e2e::expectations(value)
+                .map_err(|why| format!("commands[{i}].steps: {why}"))?,
+        };
         out.push(Registered {
             id: id.into(),
             kind,
@@ -389,6 +403,7 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
             argv,
             timeout: Duration::from_secs(timeout),
             inputs,
+            steps,
         });
     }
     Ok(out)
@@ -421,12 +436,14 @@ pub fn open_home(dir: &Path) -> Result<Home, RunError> {
             dir.join(RUNNER).display()
         )));
     }
-    let commands = parse_commands(&read(COMMANDS)?)
+    let raw = read(COMMANDS)?;
+    let commands = parse_commands(&raw)
         .map_err(|e| RunError::Usage(format!("{}: {e}", dir.join(COMMANDS).display())))?;
     Ok(Home {
         dir: dir.to_path_buf(),
         runner,
         commands,
+        registration: digest("gate_commands", &raw),
         key: SigningKey::from_bytes(&seed),
     })
 }
@@ -449,6 +466,11 @@ impl Home {
                 self.dir.join(COMMANDS).display()
             )));
         };
+        if cmd.kind == Kind::E2e && cmd.steps.is_empty() {
+            return Err(RunError::Usage(format!(
+                "{id} has no registered steps. Register the ordered ADR-VER-04 expectations in the runner home."
+            )));
+        }
         let approved = registered_argv(&cmd.argv)
             .map_err(|why| RunError::Usage(format!("{}: {why}", cmd.id)))?;
         let mut command = Command::new(approved.executable);
@@ -552,7 +574,7 @@ pub fn run_registered(
     commit: Option<&str>,
     out: Option<&Path>,
 ) -> Result<Outcome, RunError> {
-    let (cmd, command) = home.command(id)?;
+    let (cmd, mut command) = home.command(id)?;
     let commit = resolve_commit(repo, commit)?;
     let label = id.replace(':', "-");
     let out = out.map_or_else(
@@ -603,23 +625,22 @@ pub fn run_registered(
                 "the checkout is at {head}, not {commit}"
             )));
         }
-        let lock = std::fs::read(work.join("Cargo.lock")).map_err(|e| {
+        let lock = read_input(&work, "Cargo.lock").map_err(|e| {
             RunError::Missing(format!("the checkout at {commit} has no Cargo.lock, so its dependency closure is unknown: {e}"))
         })?;
         let toolchain = toolchain(&work)?;
         // Inputs are read from the checkout before anything is written: a missing one stops the run.
+        let manifest = input_manifest(cmd, &work, &commit)?;
         let mut preamble = String::new();
-        let mut inputs = BTreeSet::new();
-        for p in &cmd.inputs {
-            let bytes = read_input(&work, p).map_err(|e| {
-                RunError::Missing(format!("input {p} in the checkout at {commit}: {e}"))
-            })?;
-            let d = digest(INPUT_KIND, &bytes);
-            preamble.push_str(&format!("input {p} {d}\n"));
-            inputs.insert(d);
+        for (path, digest) in &manifest {
+            preamble.push_str(&format!("input {path} {digest}\n"));
         }
         let run_id =
             (cmd.kind == Kind::E2e).then(|| format!("{label}-{}-{}", &commit[..12], nanos()));
+        if run_id.is_some() {
+            steps::prepare(&work, &mut command)?;
+            preamble.push_str(&format!("registration {}\n", home.registration));
+        }
         std::fs::create_dir_all(&out)
             .map_err(|e| RunError::Usage(format!("{}: {e}", out.display())))?;
         let mut result = run_logged(
@@ -633,7 +654,7 @@ pub fn run_registered(
         let log =
             std::fs::read(out.join(LOG)).map_err(|e| RunError::Missing(format!("{LOG}: {e}")))?;
         let e2e = run_id.map(|r| {
-            let steps = check_steps(&String::from_utf8_lossy(&log), &r);
+            let steps = steps::check(cmd, &work, &log, &preamble, &r);
             if result["kind"] == "pass"
                 && let Err(why) = &steps
             {
@@ -641,6 +662,19 @@ pub fn run_registered(
             }
             (r, steps.unwrap_or(0))
         });
+        // Never attest a moving candidate. Keep the attempted log for diagnosis and leave the
+        // record absent, so a new run can use a fresh output without replacing evidence.
+        if git(&work, &["rev-parse", "HEAD"]).as_deref() != Ok(commit.as_str())
+            || read_input(&work, "Cargo.lock").as_ref() != Ok(&lock)
+            || input_manifest(cmd, &work, &commit)? != manifest
+            || read_input(&home.dir, COMMANDS)
+                .map(|bytes| digest("gate_commands", &bytes))
+                .as_ref()
+                != Ok(&home.registration)
+        {
+            return Err(RunError::Missing("The checkout, dependency lock, input manifest or command registration changed. Restore the approved inputs and run again with a fresh output.".into()));
+        }
+        let inputs: BTreeSet<_> = manifest.into_iter().map(|(_, digest)| digest).collect();
         // Use the final outcome, including any failed step validation.
         let passed = result["kind"] == "pass";
         let body = json!({
@@ -717,6 +751,22 @@ fn toolchain(dir: &Path) -> Result<String, RunError> {
         )));
     }
     Ok(t)
+}
+
+fn input_manifest<'a>(
+    cmd: &'a Registered,
+    work: &Path,
+    commit: &str,
+) -> Result<Vec<(&'a str, String)>, RunError> {
+    cmd.inputs
+        .iter()
+        .map(|path| {
+            let bytes = read_input(work, path).map_err(|e| {
+                RunError::Missing(format!("input {path} in the checkout at {commit}: {e}"))
+            })?;
+            Ok((path.as_str(), digest(INPUT_KIND, &bytes)))
+        })
+        .collect()
 }
 
 /// A registered input's bytes from the checkout. No component may be a symbolic link, so an input never leaves it.

@@ -803,7 +803,26 @@ fn an_input_missing_from_the_checkout_or_behind_a_link_stops_the_run() {
     );
 }
 
-/// A shell script printing one ADR-VER-04 step line under `run_id` (a shell expression) with `digest`, then `tail`.
+const HARNESS_FILES: [(&str, &str); 2] = [
+    ("harness.py", include_str!("../../../tests/e2e/harness.py")),
+    (
+        "step_log.py",
+        include_str!("../../../tests/e2e/step_log.py"),
+    ),
+];
+
+fn logged(name: &str) -> String {
+    format!(
+        "python3 -I -B harness.py step --gate {GATE} --bead BD-028 --step {name} -- echo {name}"
+    )
+}
+
+fn expected(name: &str) -> Value {
+    json!({"bead":"BD-028","step":name,"command":format!("echo {name}"),"exit_code":0,
+           "verb":null,"refusal_codes":[],"next_actions":[]})
+}
+
+/// Fault injection only. A syntactically plausible line with no captured payload cannot pass.
 fn step_script(run_id: &str, digest: &str, tail: &str) -> String {
     format!(
         "printf '{{\"log\":\"ADR-VER-04\",\"run_id\":\"%s\",\"step\":\"one\",\"command\":\"true\",\"exit_code\":0,\
@@ -816,10 +835,10 @@ fn step_script(run_id: &str, digest: &str, tail: &str) -> String {
 fn an_e2e_script_passes_only_with_well_formed_steps_under_its_own_run_id() {
     let started = Instant::now();
     let d = scratch("e2e");
-    let commit = repo_with(&d.join("repo"), &[]);
+    let commit = repo_with(&d.join("repo"), &HARNESS_FILES);
     let good = format!("sha256:{}", "a".repeat(64));
     let scripts = [
-        ("good", step_script("$FWASTE_E2E_RUN_ID", &good, "exit 0")),
+        ("good", logged("one")),
         ("silent", "echo all good".to_string()),
         (
             "stale",
@@ -837,13 +856,15 @@ fn an_e2e_script_passes_only_with_well_formed_steps_under_its_own_run_id() {
     let entries = scripts
         .iter()
         .map(|(n, s)| {
-            entry(
+            let mut command = entry(
                 &format!("e2e:{n}"),
                 "exit",
                 "SC",
                 "M0",
                 &["sh", "-c", s.as_str()],
-            )
+            );
+            command["steps"] = json!([expected("one")]);
+            command
         })
         .collect();
     let key = home_with(&d.join("home"), entries);
@@ -979,6 +1000,165 @@ fn an_e2e_script_passes_only_with_well_formed_steps_under_its_own_run_id() {
         started,
         0,
         &std::fs::read(d.join("out-good").join(RECORD)).unwrap(),
+    );
+}
+
+#[test]
+fn a_runner_attests_only_the_complete_selected_script() {
+    let started = Instant::now();
+    let d = scratch("registered");
+    let repo = d.join("repo");
+    let commit = repo_with(&repo, &HARNESS_FILES);
+    let first = logged("one");
+    let second = logged("two");
+    let both = format!("{first} && {second}");
+    let mut borrowed = expected("two");
+    borrowed["bead"] = json!("BD-027");
+    let correct = json!([expected("one"), expected("two")]);
+    let cases = [
+        ("complete", both.clone(), correct.clone()),
+        ("abbreviated", first.clone(), correct.clone()),
+        ("reordered", format!("{second} && {first}"), correct.clone()),
+        ("borrowed", both.clone(), json!([expected("one"), borrowed])),
+        ("truncated", format!("{both} && echo '{{'"), correct.clone()),
+        (
+            "missing",
+            format!("{first} | cat && printf '%s\n' 'partial'"),
+            correct.clone(),
+        ),
+        (
+            "hidden",
+            format!("{both} && {} >/dev/null", logged("extra")),
+            correct.clone(),
+        ),
+        ("last-error", format!("{both} && exit 8"), correct),
+        // Replay valid lines alone without exposing the runner's capture directory to either step.
+        (
+            "no-bytes",
+            format!("unset FWASTE_E2E_CAPTURE; {first}"),
+            json!([expected("one")]),
+        ),
+    ];
+    let mut commands = Vec::new();
+    for (name, script, steps) in &cases {
+        let mut cmd = entry(
+            &format!("e2e:{name}"),
+            "exit",
+            "SC",
+            "M0",
+            &["sh", "-c", script],
+        );
+        cmd["steps"] = steps.clone();
+        commands.push(cmd);
+    }
+    commands.push(entry("e2e:legacy", "exit", "SC", "M0", &["true"]));
+    let key = home_with(&d.join("home"), commands);
+    let h = open_home(&d.join("home")).unwrap();
+    let missing = run_registered(&h, "e2e:legacy", &repo, Some(&commit), None).unwrap_err();
+    assert!(matches!(missing, RunError::Usage(why) if why.contains("no registered steps")));
+    let mut evidence = Vec::new();
+    for (name, _, _) in &cases {
+        let out = d.join(name);
+        let id = format!("e2e:{name}");
+        let result = run_registered(&h, &id, &repo, Some(&commit), Some(&out)).unwrap();
+        assert_eq!(
+            result.passed,
+            *name == "complete",
+            "{name}: {:?}",
+            result.body
+        );
+        let report = verify_record(&out, GATE, &commit, &trust_for(&key, &[&id])).unwrap();
+        assert_eq!(report.counts, *name == "complete", "{name}");
+        assert_eq!(
+            result.e2e.unwrap().1,
+            if *name == "complete" || *name == "last-error" {
+                2
+            } else {
+                0
+            },
+            "{name}"
+        );
+        assert!(
+            std::fs::read_to_string(out.join(LOG))
+                .unwrap()
+                .starts_with("registration ")
+        );
+        evidence.extend_from_slice(&std::fs::read(out.join(RECORD)).unwrap());
+    }
+    step(
+        "a_runner_attests_only_the_complete_selected_script",
+        started,
+        0,
+        &evidence,
+    );
+}
+
+#[test]
+fn changed_inputs_stop_publication_and_leave_the_next_run_possible() {
+    let started = Instant::now();
+    let d = scratch("moving");
+    let repo = d.join("repo");
+    let commit = repo_with(
+        &repo,
+        &[
+            ("capture.manifest", "original"),
+            ("other.manifest", "second"),
+        ],
+    );
+    let mut cmds = Vec::new();
+    for (name, program) in [
+        ("input", "echo changed >> capture.manifest"),
+        (
+            "swapped",
+            "printf second > capture.manifest; printf original > other.manifest",
+        ),
+        ("lock", "echo changed >> Cargo.lock"),
+        ("steady", "cat capture.manifest"),
+        ("policy", "printf '\\n' >> ../../commands.json"),
+    ] {
+        let mut c = entry(
+            &format!("ka:KA-{name}"),
+            "exit",
+            "KA",
+            "M0",
+            &["sh", "-c", program],
+        );
+        c["inputs"] = json!(["capture.manifest", "other.manifest"]);
+        cmds.push(c);
+    }
+    let key = home_with(&d.join("home"), cmds);
+    let h = open_home(&d.join("home")).unwrap();
+    for name in ["input", "swapped", "lock", "policy"] {
+        let out = d.join(name);
+        let err = run_registered(
+            &h,
+            &format!("ka:KA-{name}"),
+            &repo,
+            Some(&commit),
+            Some(&out),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, RunError::Missing(ref why) if why.contains("changed")),
+            "{name} {err:?}"
+        );
+        assert!(out.join(LOG).is_file());
+        assert!(!out.join(RECORD).exists());
+    }
+    let fresh = open_home(&d.join("home")).unwrap();
+    let out = d.join("new-run");
+    let ok = run_registered(&fresh, "ka:KA-steady", &repo, Some(&commit), Some(&out)).unwrap();
+    assert!(ok.passed);
+    assert!(
+        verify_record(&out, GATE, &commit, &trust_for(&key, &["ka:KA-steady"]))
+            .unwrap()
+            .counts
+    );
+    step(
+        "changed_inputs_stop_publication_and_leave_the_next_run_possible",
+        started,
+        0,
+        &std::fs::read(out.join(RECORD)).unwrap(),
     );
 }
 
