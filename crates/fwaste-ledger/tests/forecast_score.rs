@@ -820,3 +820,178 @@ fn a_monitor_refuses_an_infinite_score_and_registration_refuses_its_cause() {
         other => panic!("expected a usage error, got {other:?}"),
     }
 }
+
+/// These unit checks vary the view of a real, resolved pair. Separate CLI
+/// tests register both orders of genuinely distinct competing forecasts.
+#[test]
+fn comparison_identity_includes_support_clock_and_numeric_truth() {
+    use fwaste_ledger::forecast_score::comparison::Exclusion;
+
+    let dir = Scratch(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(
+        format!("pair-{}-{}",std::process::id(),std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()),
+    ));
+    let at = TxTime::from_unix_seconds(T0);
+    let (mut writer, _) = Writer::open(&dir.0, "pair-test", at, 3600).unwrap();
+    let mut rows = Vec::new();
+    for (i, (name, baseline, upper)) in [
+        ("model", "reference", "0.000000000000000001"),
+        ("reference", "other", "0"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dist = Distribution::Quantiles {
+            points: [("0.10", "0"), ("0.50", "0"), ("0.90", upper)]
+                .into_iter()
+                .map(|(q, x)| QuantilePoint {
+                    level: dec(q),
+                    value: dec(x),
+                })
+                .collect(),
+        };
+        let rec = record(
+            Date::new(2027, 2, 1).unwrap(),
+            name,
+            baseline,
+            dist,
+            ScoringRule::Crps,
+        );
+        let key = register(
+            &mut writer,
+            OccurrenceId::from_bytes([1 + i as u8; 16]),
+            World::Sim,
+            &rec,
+            at,
+        )
+        .unwrap()
+        .forecast;
+        rows.push(ResolutionRecord {
+            forecast: key.to_string(),
+            vintage: Vintage::FirstRelease,
+            outcome: value(if i == 0 { "0" } else { "0.00" }),
+            published: T0 + 60 * DAY,
+            retrieved: T0 + 61 * DAY + i as i64,
+        });
+    }
+    for (i, x) in rows.iter().enumerate() {
+        resolve(
+            &mut writer,
+            OccurrenceId::from_bytes([3 + i as u8; 16]),
+            World::Sim,
+            x,
+            TxTime::from_unix_seconds(T0 + 10),
+        )
+        .unwrap();
+    }
+    drop(writer);
+    let monitor = Monitor {
+        model: "model".into(),
+        baseline: "reference".into(),
+        threshold: dec("0"),
+        min_pairs: 1,
+        vintage: Vintage::FirstRelease,
+    };
+    let partial = known_at(&dir.0, TxTime::from_unix_seconds(T0 + 61 * DAY)).unwrap();
+    assert_eq!(partial[0].resolutions.len(), 1);
+    assert!(partial[1].resolutions.is_empty());
+    assert_eq!(
+        monitor.evaluate(&partial).unwrap(),
+        MonitorStatus::Insufficient { pairs: 0 }
+    );
+    let views = known_at(&dir.0, TxTime::from_unix_seconds(T0 + 62 * DAY)).unwrap();
+    let (status, groups) = monitor.report_in(&dir.0, &views).unwrap();
+    // 2/3 × 0.1 × 10^-18 > 0. Both displayed scores round to zero.
+    assert_eq!(
+        status,
+        MonitorStatus::Breached {
+            pairs: 1,
+            mean_excess: dec("0.000000000000000000")
+        }
+    );
+    assert_eq!(
+        groups[0].mean_excess,
+        Some(Ratio::new(1, 15_000_000_000_000_000_000).unwrap())
+    );
+    let mut reversed = views.clone();
+    reversed.reverse();
+    assert_eq!(
+        monitor.report_in(&dir.0, &reversed).unwrap(),
+        (status, groups)
+    );
+
+    let excluded = |v: &[fwaste_ledger::forecast_registry::ForecastView], reason: Exclusion| {
+        let (s, g) = monitor.report_in(&dir.0, v).unwrap();
+        assert_eq!(s, MonitorStatus::Insufficient { pairs: 0 });
+        assert_eq!(g[0].observations[0].excluded, Some(reason));
+        assert_eq!(g[0].mean_excess, None);
+    };
+    for change in 0..10 {
+        let mut pair = views.clone();
+        let b = &mut pair[1];
+        match change {
+            0 => b.world = World::Replay,
+            1 => b.record.estimand = "tonnage.kilograms".into(),
+            2 => b.record.subject = "site:other".into(),
+            3 => b.record.horizon_end = Date::new(2027, 3, 2).unwrap(),
+            4 => b.record.cut = format!("sha256:{}", "9".repeat(64)),
+            5 => b.record.purpose = Purpose::Backtest,
+            6 => b.record.resolution_source = "other-source".into(),
+            7 => {
+                b.record.target_vintage = VintageRule::NamedVintage {
+                    name: "revised".into(),
+                }
+            }
+            8 => b.record.publication_by = Date::new(2027, 12, 30).unwrap(),
+            _ => b.record.dist = quantiles(),
+        }
+        excluded(&pair, Exclusion::MissingCompatibleBaseline);
+    }
+    let mut pair = views.clone();
+    pair[1].resolutions[0].record.published += 1;
+    excluded(&pair, Exclusion::DifferentPublication);
+    pair[1].resolutions[0].record.vintage = Vintage::Final;
+    excluded(&pair, Exclusion::MissingBaselineResolution);
+    let mut pair = views.clone();
+    pair[0].resolutions[0].record.outcome = Outcome::Unresolved {
+        reason: "censored".into(),
+    };
+    excluded(&pair, Exclusion::CensoredModel);
+    let mut pair = views.clone();
+    let original = pair[1].resolutions[0].clone();
+    pair[1].resolutions.push(original);
+    excluded(&pair, Exclusion::DuplicateBaselineResolution);
+
+    let mut pair = views.clone();
+    for (i, v) in pair.iter_mut().enumerate() {
+        v.record.rule = ScoringRule::IntervalScore {
+            alpha: dec(if i == 0 { "0.20" } else { "0.2" }),
+        };
+        v.record.dist = Distribution::Quantiles {
+            points: ["0.1", "0.9"]
+                .iter()
+                .map(|x| QuantilePoint {
+                    level: dec(x),
+                    value: dec("0"),
+                })
+                .collect(),
+        };
+    }
+    assert!(matches!(
+        monitor.evaluate(&pair).unwrap(),
+        MonitorStatus::Within { pairs: 1, .. }
+    ));
+    pair[0].record.rule = ScoringRule::IntervalScore { alpha: dec("0.1") };
+    excluded(&pair, Exclusion::MissingCompatibleBaseline);
+
+    let mut mixed = views.clone();
+    let mut other = views.clone();
+    for v in &mut other {
+        v.record.estimand = "price.per-ton".into();
+    }
+    mixed.extend(other);
+    let (status, rows) = monitor.report_in(&dir.0, &mixed).unwrap();
+    assert_eq!(status, MonitorStatus::Incomparable);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|g| g.pairs == 1));
+}

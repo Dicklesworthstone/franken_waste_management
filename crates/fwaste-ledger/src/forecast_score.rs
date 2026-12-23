@@ -19,8 +19,8 @@
 //!   [`score`] has no ledger, so a sample's score there is [`Score::NotComputable`].
 //! - An unresolved outcome has no score.
 //!
-//! A [`Monitor`] (ADR-FCST-03) compares a model's scores with its declared baseline's on paired forecasts (same
-//! estimand, subject, horizon and vintage). When the mean excess over at least `min_pairs` pairs is above the
+//! A [`Monitor`] (ADR-FCST-03) and the leaderboard use [`comparison`] to pair one registration on each side
+//! on the same target, publication and observation. When the mean excess over at least `min_pairs` pairs is above the
 //! threshold, the monitor is breached, and the model's claims are demoted to `Estimated` until it is recalibrated
 //! and registered anew. [`Monitor::evaluate_in`] scores sample forecasts from the ledger's CAS. [`Monitor::evaluate`]
 //! has no ledger, so it refuses a pair it cannot score rather than leave it out.
@@ -35,8 +35,10 @@ use fwaste_core::refusal::RefCode;
 use fwaste_core::{Ratio, Rounding};
 use fwaste_wire::exact::Decimal;
 use serde::{Deserialize, Serialize};
-use std::cmp::Ordering;
 use std::path::Path;
+
+pub mod comparison;
+use comparison::Comparison;
 
 /// The scale exact scores are written at.
 pub const SCORE_SCALE: u8 = 18;
@@ -341,6 +343,7 @@ pub fn neg_ln(p: Ratio) -> Result<Decimal, LedgerError> {
 
 /// A running comparison of a model with its declared baseline (ADR-FCST-03).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Monitor {
     pub model: String,
     pub baseline: String,
@@ -356,6 +359,8 @@ pub struct Monitor {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum MonitorStatus {
+    /// Pairs exist on two or more incompatible scoring bases.
+    Incomparable,
     /// Fewer than `min_pairs` scored pairs.
     Insufficient {
         pairs: u32,
@@ -382,63 +387,34 @@ impl MonitorStatus {
     }
 }
 
-fn same_target(a: &ForecastRecord, b: &ForecastRecord) -> bool {
-    a.estimand == b.estimand
-        && a.subject == b.subject
-        && a.horizon_start == b.horizon_start
-        && a.horizon_end == b.horizon_end
-}
-
-/// How a monitor scores one forecast against one outcome.
+/// How to score a forecast with or without access to the stored samples.
 type RawOf<'a> = dyn Fn(&ForecastRecord, &Outcome) -> Result<Option<Raw>, LedgerError> + 'a;
 
-fn scored(
-    v: &ForecastView,
-    vintage: &Vintage,
-    raw_of: &RawOf<'_>,
-) -> Result<Option<Ratio>, LedgerError> {
-    let Some(res) = v
-        .resolutions
-        .iter()
-        .rev()
-        .find(|x| x.record.vintage == *vintage)
-    else {
-        return Ok(None);
-    };
-    match raw_of(&v.record, &res.record.outcome)? {
-        Some(Raw::Exact(x)) => Ok(Some(x)),
-        Some(Raw::Log(d)) => Ok(Some(r(&d)?)),
-        Some(Raw::NotComputable(why)) => Err(usage(format!(
-            "forecast {} cannot be scored here ({why}); evaluate the monitor with evaluate_in, which reads the \
-             ledger's CAS",
-            v.forecast
-        ))),
-        Some(Raw::Infinite) => Err(usage(format!(
-            "forecast {} has an infinite score (it gave the outcome probability 0), which no mean can carry; a \
-             monitor refuses it rather than leave the model's worst miss out",
-            v.forecast
-        ))),
-        None => Ok(None),
-    }
-}
-
 impl Monitor {
-    /// Evaluate the monitor over forecasts known at a cut, on exact scores (the log score at its written scale). A model forecast pairs with the baseline forecast of the
-    /// same estimand, subject and horizon; a pair counts when both have a finite score at the monitor's vintage.
-    /// A forecast this call cannot score is refused rather than left out: a sample (it has no ledger to read the
-    /// values from; use [`Monitor::evaluate_in`]) or an infinite score.
+    /// Evaluate the declared comparison at one cut. Compare the unrounded
+    /// mean with the threshold, writing a decimal only for the display.
+    /// Samples require [Self::evaluate_in] to read the registered values.
     pub fn evaluate(&self, views: &[ForecastView]) -> Result<MonitorStatus, LedgerError> {
-        self.evaluate_with(views, &raw)
+        self.evaluate_with(views, &raw).map(|(status, _)| status)
     }
 
-    /// As [`Monitor::evaluate`], scoring each sample forecast from its values in the CAS of the ledger at `ledger`, so
-    /// a model that registers samples is monitored like any other. A sample that is missing, altered or expired fails
-    /// the evaluation; it is never left out.
+    /// Score samples from their values in the ledger's CAS. An infinite
+    /// score or a missing, expired or altered sample fails the comparison.
     pub fn evaluate_in(
         &self,
         ledger: &Path,
         views: &[ForecastView],
     ) -> Result<MonitorStatus, LedgerError> {
+        self.report_in(ledger, views).map(|(status, _)| status)
+    }
+
+    /// Include the registration keys, resolution sequences and exclusion
+    /// reasons used by the leaderboard for the same cut.
+    pub fn report_in(
+        &self,
+        ledger: &Path,
+        views: &[ForecastView],
+    ) -> Result<(MonitorStatus, Vec<Comparison>), LedgerError> {
         self.evaluate_with(views, &|rec, o| raw_in(ledger, rec, o))
     }
 
@@ -446,46 +422,49 @@ impl Monitor {
         &self,
         views: &[ForecastView],
         raw_of: &RawOf<'_>,
-    ) -> Result<MonitorStatus, LedgerError> {
-        let mut pairs: u32 = 0;
-        let mut excess = Ratio::int(0).map_err(arith)?;
-        for m in views
-            .iter()
-            .filter(|v| v.record.model == self.model && v.record.baseline == self.baseline)
+    ) -> Result<(MonitorStatus, Vec<Comparison>), LedgerError> {
+        if self.model.trim().is_empty()
+            || self.baseline.trim().is_empty()
+            || self.model == self.baseline
         {
-            let Some(b) = views
-                .iter()
-                .find(|v| v.record.model == self.baseline && same_target(&v.record, &m.record))
-            else {
-                continue;
-            };
-            if let (Some(sm), Some(sb)) = (
-                scored(m, &self.vintage, raw_of)?,
-                scored(b, &self.vintage, raw_of)?,
-            ) {
-                excess = excess
-                    .checked_add(sm.checked_sub(sb).map_err(arith)?)
+            return Err(usage("name a model and a distinct baseline"));
+        }
+        let groups = comparison::compare_with(
+            views,
+            Some(&self.model),
+            Some(&self.baseline),
+            Some(&self.vintage),
+            raw_of,
+        )?;
+        if groups
+            .iter()
+            .any(|g| g.infinite > 0 || g.not_computable > 0)
+        {
+            return Err(usage(
+                "an infinite score or missing sample prevents a finite comparison",
+            ));
+        }
+        let mut eligible = groups.iter().filter(|g| g.pairs > 0);
+        let status = match eligible.next() {
+            None => MonitorStatus::Insufficient { pairs: 0 },
+            Some(_) if eligible.next().is_some() => MonitorStatus::Incomparable,
+            Some(g) if g.pairs < self.min_pairs => MonitorStatus::Insufficient { pairs: g.pairs },
+            Some(g) => {
+                let pairs = g.pairs;
+                let mean = g.mean_excess.ok_or_else(|| usage("missing paired mean"))?;
+                let mean_excess = mean
+                    .to_decimal(SCORE_SCALE, Rounding::HalfEven)
                     .map_err(arith)?;
-                pairs += 1;
+                if mean > r(&self.threshold)? {
+                    MonitorStatus::Breached { pairs, mean_excess }
+                } else {
+                    MonitorStatus::Within { pairs, mean_excess }
+                }
             }
-        }
-        if pairs < self.min_pairs.max(1) {
-            return Ok(MonitorStatus::Insufficient { pairs });
-        }
-        let mean = excess
-            .checked_div(Ratio::int(i128::from(pairs)).map_err(arith)?)
-            .map_err(arith)?;
-        let mean_excess = mean
-            .to_decimal(SCORE_SCALE, Rounding::HalfEven)
-            .map_err(arith)?;
-        Ok(if mean.cmp(&r(&self.threshold)?) == Ordering::Greater {
-            MonitorStatus::Breached { pairs, mean_excess }
-        } else {
-            MonitorStatus::Within { pairs, mean_excess }
-        })
+        };
+        Ok((status, groups))
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -103,6 +103,7 @@ pub enum ScoringRule {
 
 /// What is registered (ADR-FCST-01). Its canonical JSON is the registration's payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ForecastRecord {
     pub estimand: String,
     pub subject: String,
@@ -591,6 +592,7 @@ pub enum Outcome {
 
 /// A resolution of one forecast at one vintage. First-release and later-vintage resolutions are separate records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ResolutionRecord {
     /// The forecast's registration key.
     pub forecast: String,
@@ -640,6 +642,9 @@ pub fn resolve(
     let payload =
         to_canonical_bytes(res).map_err(|e| usage(format!("resolution record: {e:?}")))?;
     let (reg, rec) = registration(w.root(), &key)?;
+    if reg.world != world {
+        return Err(usage("resolve the forecast in its registration world"));
+    }
     if res.retrieved < res.published {
         return Err(usage(format!(
             "retrieved at {} before it was published at {}",
@@ -731,8 +736,16 @@ pub fn known_at(ledger: &Path, cut: TxTime) -> Result<Vec<ForecastView>, LedgerE
             }),
             EffectKind::Resolution => {
                 let record: ResolutionRecord = read_payload(ledger, b)?;
+                // Sim can admit a whole future calendar. A historical read
+                // must also respect the publication and retrieval clocks.
+                if record.published > cut.unix_seconds() || record.retrieved > cut.unix_seconds() {
+                    continue;
+                }
                 let parent = b.parents.first().copied();
                 if let Some(f) = out.iter_mut().find(|f| Some(f.forecast) == parent) {
+                    if b.world != f.world || record.forecast != f.forecast.to_string() {
+                        return Err(usage("resolution does not match its parent and world"));
+                    }
                     let score =
                         crate::forecast_score::score_in(ledger, &f.record, &record.outcome)?;
                     f.resolutions.push(ResolutionView {
