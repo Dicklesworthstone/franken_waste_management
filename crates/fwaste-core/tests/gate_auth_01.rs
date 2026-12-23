@@ -9,7 +9,6 @@ use fwaste_core::authz::{
 };
 use fwaste_wire::envelope::World;
 use proptest::prelude::*;
-use sha2::{Digest as _, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -61,25 +60,6 @@ fn valid_sim_mandate(verb: &str) -> Mandate {
     }
 }
 
-fn log_adr_ver_04(step: &str, exit_code: i32, codes: &[&str], payload: &str) {
-    let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
-    let digest = format!("sha256:{:x}", Sha256::digest(payload.as_bytes()));
-    let line = serde_json::json!({
-        "log": "ADR-VER-04",
-        "gate": "GATE-AUTH-01",
-        "bead": "BD-033",
-        "run_id": run_id,
-        "step": step,
-        "command": format!("cargo test -p fwaste-core --test gate_auth_01 {step}"),
-        "exit_code": exit_code,
-        "envelope_digest": digest,
-        "duration_ms": 0,
-        "refusal_codes": codes,
-        "next_actions": [],
-    });
-    println!("{line}");
-}
-
 #[test]
 fn gate_auth_01_every_registered_verb_classified_and_zero_non_sim_effects_in_shadow_or_reality() {
     let verbs = load_registered_verbs();
@@ -89,7 +69,7 @@ fn gate_auth_01_every_registered_verb_classified_and_zero_non_sim_effects_in_sha
     );
 
     let mut unclassified = Vec::new();
-    let mut sim_commit_admitted_outside_sim = 0u64;
+    let mut forbidden_admissions = 0u64;
 
     for verb in &verbs {
         let Some(cls_prepare) = classify_verb(verb, false) else {
@@ -100,14 +80,19 @@ fn gate_auth_01_every_registered_verb_classified_and_zero_non_sim_effects_in_sha
             unclassified.push(verb.clone());
             continue;
         };
-        let _ = cls_prepare;
+        if verb == "forecast.score" {
+            assert_eq!(cls_prepare, ActionClass::Read);
+            assert_eq!(cls_commit, ActionClass::ForecastRegister);
+        }
 
         // Planted attempt: try to execute EVERY verb with commit=true in Shadow, Reality, and Replay.
         for world in [World::Shadow, World::Reality, World::Replay] {
             if matches!(
                 cls_commit,
                 ActionClass::SimCommit | ActionClass::Admin { .. }
-            ) {
+            ) || (matches!(cls_commit, ActionClass::ForecastRegister)
+                && matches!(world, World::Replay | World::Shadow))
+            {
                 let mut m = valid_sim_mandate(verb);
                 m.world = world;
                 let res = authorize(&AuthzRequest {
@@ -123,7 +108,7 @@ fn gate_auth_01_every_registered_verb_classified_and_zero_non_sim_effects_in_sha
                     receipt_world_for_reality_guard: None,
                 });
                 match res {
-                    Ok(_) => sim_commit_admitted_outside_sim += 1,
+                    Ok(_) => forbidden_admissions += 1,
                     Err(r) => {
                         assert_eq!(r.code_str(), "FWASTE-REF-300");
                         assert_eq!(r.exit().code(), 7);
@@ -138,16 +123,10 @@ fn gate_auth_01_every_registered_verb_classified_and_zero_non_sim_effects_in_sha
         "unclassified verbs in registries/verbs.toml: {unclassified:?}"
     );
     assert_eq!(
-        sim_commit_admitted_outside_sim, 0,
+        forbidden_admissions, 0,
         "GATE-AUTH-01: 0 non-Sim effects may admit in Shadow, Reality or Replay"
     );
-
-    log_adr_ver_04(
-        "all_verbs_classified_zero_non_sim_effects",
-        0,
-        &["FWASTE-REF-300"],
-        &format!("verbs={}", verbs.len()),
-    );
+    assert!(verbs.iter().any(|verb| verb == "forecast.score"));
 }
 
 #[test]
@@ -303,18 +282,27 @@ fn all_five_authz_refusals_300_301_304_305_306_trigger_with_exit_7_and_next_acti
     assert_eq!(env.refusals[0].code, "FWASTE-REF-306");
     assert_eq!(env.exit.code(), 7);
 
-    log_adr_ver_04(
-        "five_authz_refusals_verified",
-        0,
-        &[
-            "FWASTE-REF-300",
-            "FWASTE-REF-301",
-            "FWASTE-REF-304",
-            "FWASTE-REF-305",
-            "FWASTE-REF-306",
-        ],
-        "REF-300/301/304/305/306 verified",
-    );
+    // Exercise the wire path for each refusal. Only the CLI suite emits step
+    // logs, with the real command status, elapsed time and stdout digest.
+    for (refusal, id, world) in [
+        (&e300_shadow, verb, World::Shadow),
+        (&e300_receipt, "forecast.register", World::Reality),
+        (&e301_exp, verb, World::Sim),
+        (&e304, verb, World::Sim),
+        (&e305, verb, World::Sim),
+        (&e306, verb, World::Sim),
+    ] {
+        let env = refusal.envelope(id, world, "2026-12-02T00:00:00Z");
+        assert_eq!(env.exit.code(), 7);
+        assert_eq!(env.refusals, [refusal.to_wire()]);
+        assert_eq!(env.next_actions, [refusal.next()]);
+        assert!(!env.next_actions[0].why.is_empty());
+        let bytes = fwaste_wire::canonical::to_canonical_bytes(&env).unwrap();
+        assert_eq!(
+            fwaste_wire::envelope::Envelope::decode(&bytes).unwrap(),
+            env
+        );
+    }
 }
 
 proptest! {

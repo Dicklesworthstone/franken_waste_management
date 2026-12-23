@@ -497,6 +497,15 @@ fn is_valid_sha256_digest(digest: &str) -> bool {
 /// `commit` is `true` when the caller passes `--commit` on a two-phase prepare/commit verb (`quote.special`,
 /// `route.rebalance`, `plan.propose`, etc.). Every verb in `registries/verbs.toml` MUST resolve to `Some(...)`.
 pub fn classify_verb(verb_id: &str, commit: bool) -> Option<ActionClass> {
+    // A score preview reads the ledger. Committing the same resolution appends
+    // to it, so the world and mandate checks must precede all input reads.
+    if verb_id == "forecast.score" {
+        return Some(if commit {
+            ActionClass::ForecastRegister
+        } else {
+            ActionClass::Read
+        });
+    }
     // 1. Forecast registration (append-only Reality/Sim write; ADR-AUTH-02).
     if matches!(
         verb_id,
@@ -651,7 +660,6 @@ pub fn classify_verb(verb_id: &str, commit: bool) -> Option<ActionClass> {
         | "fleet.tco"
         | "forecast.leaderboard"
         | "forecast.monitor"
-        | "forecast.score"
         | "forecast.show"
         | "gate.status"
         | "geo.snapshot.list"
