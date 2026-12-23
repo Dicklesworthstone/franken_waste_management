@@ -487,8 +487,24 @@ interface Detail {
   armRings: number;
   armRound: number;
 }
-const HERO: Detail = { coverts: true, primaries: 10, secondaries: 18, tertials: 7, tail: 12, armRings: 18, armRound: 14 };
-const FLOCK: Detail = { coverts: false, primaries: 8, secondaries: 7, tertials: 1, tail: 5, armRings: 7, armRound: 7 };
+// The joints move, but the spacing of the quills and the airfoil section are shared
+// by every wing at the same level of detail. Sample them once at full precision.
+function profile(d: Detail) {
+  const rings = Array.from({ length: d.armRings }, (_, i) => {
+    const t = i / (d.armRings - 1);
+    return { onHand: clamp01((t - 0.7) / 0.3), onArm: Math.min(1, t / 0.7), thickness: lerp(0.0135, 0.0035, t ** 0.8) };
+  });
+  const section = Array.from({ length: d.armRound }, (_, k) => {
+    // Round from the back over the top to the front, and back underneath.
+    const a = (k / (d.armRound - 1)) * TAU;
+    const q = (1 + Math.cos(a)) / 2;
+    return { q, height: Math.sin(a) * Math.sqrt(1 - q * 0.92) * (a < Math.PI ? 1 : 0.55) };
+  });
+  return { ...d, rings, section };
+}
+const spread = PRIMARY.map((_, i) => (i / 9) ** 0.74);
+const HERO = profile({ coverts: true, primaries: 10, secondaries: 18, tertials: 7, tail: 12, armRings: 18, armRound: 14 });
+const FLOCK = profile({ coverts: false, primaries: 8, secondaries: 7, tertials: 1, tail: 5, armRings: 7, armRound: 7 });
 
 const one = (p: Pair, i: number) => (typeof p === "number" ? p : p[i]!);
 const [S, E, W, D, O, F, N, HO, HN, A, B, P, Q, L] = Array.from({ length: 14 }, () => v3()) as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
@@ -497,7 +513,7 @@ const [S, E, W, D, O, F, N, HO, HN, A, B, P, Q, L] = Array.from({ length: 14 }, 
 const closed = (elbow: number) => smoothstep(1.3, 0.3, elbow);
 
 /** Lays out one wing: quills into `out`, coverts into `small`. `which` is 0 for the left and 1 for the right. `at` places the bird in a flock. */
-function wing(out: Plumage, small: Plumage, arm: Sleeve, sleeve: number, which: 0 | 1, pose: GullPose, d: Detail, at?: THREE.Matrix4) {
+function wing(out: Plumage, small: Plumage, arm: Sleeve, sleeve: number, which: 0 | 1, pose: GullPose, d: ReturnType<typeof profile>, at?: THREE.Matrix4) {
   const side = which ? -1 : 1;
   const [lift, elbow, wrist, droop, twist, flex] = [one(pose.elevation, which), one(pose.elbow, which), one(pose.wrist, which), one(pose.droop, which), one(pose.twist, which), one(pose.flex, which)];
   // A shut wing also turns in at the back to lie along the body.
@@ -526,17 +542,18 @@ function wing(out: Plumage, small: Plumage, arm: Sleeve, sleeve: number, which: 
     const span = g < 1 ? 0 : 1;
     const o = span ? HO : O;
     const turn = twist * (0.35 + 0.65 * Math.min(1, g / 2));
-    A.copy(o).multiplyScalar(Math.cos(angle)).addScaledVector(F, Math.sin(angle));
+    const sin = Math.sin(angle);
+    A.copy(o).multiplyScalar(Math.cos(angle)).addScaledVector(F, sin);
     Q.copy(span ? HN : N);
     // Twist: the trailing side drops when the nose goes up.
-    A.addScaledVector(Q, Math.sin(angle) * turn);
+    A.addScaledVector(Q, sin * turn);
     Q.addScaledVector(F, -turn);
   };
   // Secondaries point back whatever the arm does; from the first primary to the last the hand carries them round.
   const inner = rear + lerp(-0.1, 0.05, shut);
   const outer = rear + lerp(0.14, 0.03, shut);
   const last = Math.max(hand - 0.03, rear - 0.05);
-  const fan = (i: number) => lerp(outer, last, (i / 9) ** 0.74);
+  const fan = (i: number) => lerp(outer, last, spread[i]!);
 
   for (let j = 0; j < d.primaries; j++) {
     const i = d.primaries === 10 ? j : Math.round((j * 9) / (d.primaries - 1));
@@ -610,9 +627,7 @@ function wing(out: Plumage, small: Plumage, arm: Sleeve, sleeve: number, which: 
 
   // Muscle and skin over the bones, an aerofoil from leading edge to just behind them.
   for (let i = 0; i < d.armRings; i++) {
-    const t = i / (d.armRings - 1);
-    const onHand = clamp01((t - 0.7) / 0.3);
-    const onArm = Math.min(1, t / 0.7);
+    const { onHand, onArm, thickness } = d.rings[i]!;
     if (onHand > 0) {
       L.lerpVectors(W, D, onHand).addScaledVector(F, 0.004 * (1 - onHand));
       B.lerpVectors(W, D, onHand);
@@ -625,12 +640,10 @@ function wing(out: Plumage, small: Plumage, arm: Sleeve, sleeve: number, which: 
     // Without coverts the arm itself has to reach back over the quills.
     const back = d.coverts ? 0.012 : 0.05;
     B.addScaledVector(F, -back * (1 - 0.6 * onHand) * (1 - 0.7 * shut));
-    const thick = lerp(0.0135, 0.0035, t ** 0.8) * (1 - 0.35 * shut);
+    const thick = thickness * (1 - 0.35 * shut);
     for (let k = 0; k < d.armRound; k++) {
-      const a = (k / (d.armRound - 1)) * TAU;
-      // Round from the back over the top to the front, and back underneath.
-      const q = (1 + Math.cos(a)) / 2;
-      const y = Math.sin(a) * Math.sqrt(1 - q * 0.92) * (a < Math.PI ? 1 : 0.55) * thick * 1.3 + (d.coverts ? 0.002 : 0.004);
+      const { q, height } = d.section[k]!;
+      const y = height * thick * 1.3 + (d.coverts ? 0.002 : 0.004);
       P.lerpVectors(L, B, q).addScaledVector(Q, y);
       if (at) P.applyMatrix4(at);
       // Rings run the other way on the right, to keep faces outward.

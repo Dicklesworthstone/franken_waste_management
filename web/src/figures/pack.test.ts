@@ -16,18 +16,28 @@ const roll = (engine: Physics, lane: Lane): Run => {
   }
 };
 let engine: Physics;
-let level: Run;
-let opening: Run;
-let thick: Run;
 beforeAll(async () => {
   engine = await physics();
-  opening = roll(engine, OPENING);
-  level = roll(engine, { lift: OPENING.lift, grade: 0 });
-  thick = roll(engine, { lift: 0.9, grade: OPENING.grade });
 }, 120_000);
 
-test("every pass packs the lane tighter, and the early ones do most of it", () => {
-  for (const run of [opening, level, thick]) {
+// Run a lane only when a test uses it. A focused gearbox or steering check need not
+// roll 24 passes first. Finish each real simulation once, even with shuffled tests.
+const lane = (spec: Lane) => {
+  let completed: Run | undefined;
+  return () => (completed ??= roll(engine, spec));
+};
+const lanes = {
+  opening: lane(OPENING),
+  level: lane({ lift: OPENING.lift, grade: 0 }),
+  thick: lane({ lift: 0.9, grade: OPENING.grade }),
+};
+// Wall-clock allowance for a full lane on a shared host. work() separately bounds
+// each pass at 90 simulated seconds, regardless of scheduling.
+const laneTimeout = 900_000;
+
+for (const [name, simulate] of Object.entries(lanes)) {
+  test(`${name}: every pass packs the lane tighter, and the early ones do most of it`, () => {
+    const run = simulate();
     const density = [run.loose, ...run.laps.map((l) => l.density)];
     const gain = density.slice(1).map((d, i) => d - density[i]!);
     console.log(`lift ${run.lift} m, grade ${run.grade}: ${density.map((d) => d.toFixed(0)).join(" ")} kg/m³`);
@@ -35,25 +45,29 @@ test("every pass packs the lane tighter, and the early ones do most of it", () =
     for (const g of gain) expect(g).toBeGreaterThanOrEqual(0);
     expect(gain[0]!).toBeGreaterThan(gain[1]!);
     expect(gain[0]! + gain[1]! + gain[2]! + gain[3]!).toBeGreaterThan(0.7 * (density.at(-1)! - run.loose));
-  }
-});
+  }, laneTimeout);
+}
 
 test("a thick lift packs less, and a slope burns more than level ground", () => {
+  const opening = lanes.opening();
+  const level = lanes.level();
+  const thick = lanes.thick();
   const litres = (r: Run) => r.laps.reduce((a, l) => a + l.litres / l.metres, 0);
   expect(thick.laps[3]!.density).toBeLessThan(opening.laps[3]!.density);
   expect(litres(opening)).toBeGreaterThan(litres(level));
   // Climbing is the half that costs: forward passes go up.
   expect(opening.laps[2]!.litres).toBeGreaterThan(opening.laps[3]!.litres);
-});
+}, 3 * laneTimeout);
 
 test("what the machine burns is what an engine of its size burns", () => {
+  const opening = lanes.opening();
   const hours = opening.laps.reduce((a, l) => a + l.seconds, 0) / 3600;
   const perHour = opening.laps.reduce((a, l) => a + l.litres, 0) / hours;
   console.log(`${perHour.toFixed(0)} L/h`);
   // 419 kW gross at full load is about 105 L/h; idling is about 10.
   expect(perHour).toBeGreaterThan(15);
   expect(perHour).toBeLessThan(110);
-});
+}, laneTimeout);
 
 test("it stands on the waste with its own weight, in the lane it was given", () => {
   const m = engine.machine({ lift: 0.6, grade: 0, passes: 4, cell: 0.1, seed: 7 });
@@ -119,6 +133,7 @@ test("stepping in slow motion ends where full speed does", () => {
 });
 
 test("an answer given before every pass is worked is the one the whole job gives", () => {
+  const opening = lanes.opening();
   for (const passes of [1, 2, 4, 6, 8])
     for (const hours of [1, 3, 6, 12]) {
       const plan = { ...OPENING, passes, hours };
@@ -126,9 +141,10 @@ test("an answer given before every pass is worked is the one the whole job gives
       expect(first).toBeGreaterThanOrEqual(passes);
       expect(verdict({ ...opening, laps: opening.laps.slice(0, first) }, plan)).toEqual(verdict(opening, plan));
     }
-});
+}, laneTimeout);
 
 test("the answer never contradicts the hours it is given", () => {
+  const opening = lanes.opening();
   for (const passes of [1, 2, 4, 6, 8])
     for (const hours of [1, 3, 6, 12]) {
       const plan = { ...OPENING, passes, hours };
@@ -137,7 +153,7 @@ test("the answer never contradicts the hours it is given", () => {
       expect(tone === "no").toBe(days[passes - 1]!.hours > hours);
       if (tone === "maybe") expect(days[passes]!.hours).toBeLessThanOrEqual(hours);
     }
-});
+}, laneTimeout);
 
 test("the teeth drawn are the involutes FrankenSim's gear crate cuts", () => {
   const all: GearSpec[] = [
