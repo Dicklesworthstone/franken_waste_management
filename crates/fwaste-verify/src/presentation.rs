@@ -37,7 +37,8 @@ pub(super) fn check(verb: &str, path: &Path) -> Result<Value, VerifyError> {
     Ok(report)
 }
 
-fn inspect(bytes: &[u8]) -> Result<Value, VerifyError> {
+/// One wire check for the offline CLI and the runner's captured e2e responses.
+pub(crate) fn checked_envelope(bytes: &[u8]) -> Result<Envelope, VerifyError> {
     let env = Envelope::<Value>::decode(bytes)
         .map_err(|e| VerifyError::Usage(format!("Supply one valid FMT-ENV-1 response ({e}).")))?;
     for r in &env.refusals {
@@ -67,6 +68,11 @@ fn inspect(bytes: &[u8]) -> Result<Value, VerifyError> {
             )));
         }
     }
+    Ok(env)
+}
+
+fn inspect(bytes: &[u8]) -> Result<Value, VerifyError> {
+    let env = checked_envelope(bytes)?;
     Ok(json!({
         "kind":"report", "checked_verb":env.verb, "checked_world":env.world,
         "checked_as_of":env.as_of, "operation_succeeded":env.ok, "operation_exit":env.exit.code(),

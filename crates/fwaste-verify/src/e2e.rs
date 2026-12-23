@@ -7,6 +7,9 @@
 
 use serde_json::Value;
 
+mod registered;
+pub use registered::{ExpectedStep, check_registered, expectations};
+
 /// One logged next action: the command line as one non-empty string, or the envelope's own form, an object with
 /// `kind` `cmd` and a non-empty `argv` of strings, or `kind` `human` with an `argv` of strings (empty in practice),
 /// and optionally `why` as a string. Both forms are in use: steps that relay an `FMT-ENV-1` envelope log its next
