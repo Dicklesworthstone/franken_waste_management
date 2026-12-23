@@ -81,11 +81,43 @@ suggested narrowing life when no life could change the result. Widening density 
 at $70 isolates the second error. Only density changes the sign. The ordinary 7% controls at
 $61.77 and $61.78 straddle zero as expected.
 
-In [the card](../../crates/fwaste-cli/src/special.rs), keep the first nonnegative cent required
-by Appendix D.6. Prove the boundaries for strict gain and loss separately, including exact ties
-at nonzero rates. Separate the question that could resolve an ambiguity from a claim that measuring
-it is cheapest. Check all consumers of the field, including the browser. BD-238 feeds BD-084a,
-BD-203 and BD-242.
+**Follow-through on BD-238.** The [shared card](../../crates/fwaste-cli/src/special.rs) now keeps
+the first nonnegative cent required by Appendix D.6 and checks strict gain and loss separately.
+At zero discount the last loss, first nonnegative and first profitable prices are $84.99, $85.00
+and $85.01. A one-year offer with one year of life and a 7% discount also ties at $85.00.
+The two one-year discount factors cancel. A life threshold rounded for display cannot authorize
+an offer. The card identifies what varies and makes no assertion about the cheapest measurement.
+BD-238 feeds BD-084a, BD-203 and BD-242.
+
+The first rebuilt site module (`c596a669`) passed 33 rational comparisons. A build failed when the
+homepage parsed a word from human advice. After switching to structured fields, 26 engine and
+page tests passed and Chrome opened the shared offer, moved the dial through all three verdicts
+and showed the density-only case. A larger test across 294 families and 927 prices produced
+906 complete matches, 16 arithmetic refusals and five unnecessarily wide money intervals.
+The signs and price thresholds agreed in all 911 returned answers. The [replay](../../tests/e2e/bd-238/replay.py)
+now includes the failing long-term case. At 25% over 200 years, a $4,005 offer with $5 cost
+and immediate displacement only covers the displaced value if the job lasts forever. Any finite
+term loses at that cent. The next cent earns a strict gain. The previous module failed this
+test at the first long-term probe with exit 2. The source now applies the strict upper bound
+of one divided by the discount rate to the finite annuity.
+
+With that correction, `cd web && bun run wasm` built the pinned WASI target on a Linux worker.
+The optimized module `e7354746` passed all 927 probes, including the two outward cent bounds
+on both dollar ranges. Reproduce the test with
+`/usr/sbin/taskpolicy -a python3 -I -B tests/e2e/bd-238/sweep.py -v`. It crosses eight terms, seven rates and three
+life scenarios, then draws 126 additional profiles with seed 124. These are synthetic cases.
+They test the stated pricing model. They establish neither a site's remaining life nor the
+marginal value of its airspace.
+
+`bash tests/e2e/bd-238/run.sh --wasm` passed 37 steps, including a missing determination
+and recovery. `python3 -I -B -m unittest discover -s tests/e2e/bd-238 -v` passed four tests.
+The decision suite below ran 520 tests with six skips and no errors. In `web/`,
+`/usr/sbin/taskpolicy -a bun test src/engine.test.ts src/quote-boundary.test.ts src/page.test.ts --timeout 300000`
+passed 26 tests. In an empty output tree with the separately supplied companion engine and
+aerial files, `bun install --frozen-lockfile`, `/usr/sbin/taskpolicy -a bun run build` and
+`LANES=1 /usr/sbin/taskpolicy -a bun run smoke "" "shared quote"` passed. Chrome read the
+first row of the expanded table, the chart tooltip, the refusal and the recovered offer.
+No candidate was deployed.
 
 **2. One ledger can pick two winners.** In a synthetic Sim ledger I registered a median forecast
 of 110 for an outcome of 100. The comparator predicted 100, then 130, for the same target and
@@ -396,6 +428,13 @@ admission. Selection remained unconfirmed on a third attempt. The wrapper had no
 or build ID. The native test for the 20 complete alternatives, including the repeated controls,
 has no passing execution here. The independent runner is outside the checkout.
 
+On the later quote revision, `cargo clippy --workspace --all-targets -j 1 -- -D warnings`
+passed remotely. Both format checks passed again. The workspace test, ingest test and ingest
+Clippy commands below returned 103 again. `bash tests/e2e/bd-238/run.sh` exited 8 before
+the native test ran. The earlier installed CLI reproduced the original error. Its refusal
+envelopes also confirmed the CLI's extra availability guidance on FWASTE-REF-808. Require a
+passing comparison on newly built native and site binaries before closing BD-238.
+
 **Graph checks.** I revised this review in place, ran three rounds of challenges and four rounds of
 task review under §56.3. I tested arithmetic, replay and release boundaries, then checked every
 task against its prerequisites and acceptance text. The final pass found no additional structural
@@ -411,7 +450,7 @@ change. This is the stopping point for plan polishing. Run the decisions next.
 
 **Limits on this run.** Both `cargo fmt --all --check` and
 `cargo fmt --manifest-path ingest/Cargo.toml --all --check` passed. The following commands
-on the revised graph exited 103 at remote admission. No compile or test result follows from
+on the initial graph revision exited 103 at remote admission. No compile or test result follows from
 that exit. Previous attempts also included unconfirmed worker selection. The three wrapper
 records inspected had no assigned worker or build. No local compilation was substituted.
 
