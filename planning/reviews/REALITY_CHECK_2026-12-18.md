@@ -395,10 +395,30 @@ At intake the same capacity problem blocked `bash tests/e2e/bd-027/run.sh`,
 and `bash tests/e2e/bd-050/run.sh`. The first script completed its independent arithmetic leg.
 The assembled intake archive's `bun run test` returned 1 with 308 passing and 19 failures.
 A diagnostic `bun test src --timeout 600000` passed 326 of 327. Setup for `pack.test.ts`
-exceeded its own 120-second timeout. On the changing worktree,
-`FWASTE_REPLAY_TASKPOLICY=1 python3 -I -B -m unittest discover -s tools/decision_checks` last
-ran 517 tests with two Texas search errors and six skips. These runs cannot establish a green
-checkout.
+exceeded its own 120-second timeout. The isolated `/usr/sbin/taskpolicy -a bun test src/figures/pack.test.ts`
+then passed all ten tests. A later `/usr/sbin/taskpolicy -a bun run test` there had 324 passes,
+two timeouts and one failure reading compactor constants that moved in the sibling checkout.
+At `2b29f2f` the reader followed the move and `/usr/sbin/taskpolicy -a bun test src/models/models.test.ts`
+passed 17 tests. This is direct evidence that an unpinned sibling can change a test result.
+
+The initial `bun run build` on the assembled `2b29f2f` archive found a new broken link. The
+GitHub-relative review path resolved under `/plan/part-0/`. After fixing the link in the plan
+template, I regenerated the plan and built in a fresh directory with the same engine and aerial
+inputs. `bun install --frozen-lockfile` and `/usr/sbin/taskpolicy -a bun run build` passed, including
+74 indexed entries, 7,081 internal references and the exact Markdown download. I also checked
+the rendered external address and the review file at the remote revision. This does not prove
+that the untracked build inputs are reproducible.
+
+The assembler emitted 29 unclosed-file warnings under
+`python3 -I -B -W always::ResourceWarning planning/plan_tools/assemble.py`. Reading each part
+once and closing the files removed all 29. The SHA-256 digests of Part 0 and the assembled
+plan were identical before and after that change. `python3 -I -B planning/plan_tools/check12.py`
+and `fwaste-verify plan check` still passed.
+
+On the changing worktree, `FWASTE_REPLAY_TASKPOLICY=1 python3 -I -B -m unittest discover -s tools/decision_checks`
+ran 517 tests with two Texas search errors and six skips. After the new ledger test,
+`FWASTE_REPLAY_TASKPOLICY=1 /usr/sbin/taskpolicy -a python3 -I -B -m unittest discover -s tools/decision_checks`
+ran 518 with six skips and no errors. No time limit was changed for that retry.
 
 ## 18 December 2026 · Historical assessment
 

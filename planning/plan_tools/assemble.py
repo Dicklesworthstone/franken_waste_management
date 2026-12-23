@@ -1,15 +1,20 @@
-import re, glob, json, os
+import json
+import os
+import re
 from collections import Counter
+from pathlib import Path
 
-S = os.path.dirname(os.path.abspath(__file__)) + '/'
-ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')) + '/'
-P = ROOT + 'planning/plan_parts/'
-cfg = json.load(open(S + 'part0_fill.json'))
+S = Path(__file__).resolve().parent
+ROOT = S.parent.parent
+P = ROOT / 'planning/plan_parts'
+cfg = json.loads((S / 'part0_fill.json').read_text(encoding='utf-8'))
 
+# The index and the body must describe the same bytes, even if a part changes during assembly.
+parts = [f.read_text(encoding='utf-8') for f in sorted(P.glob('[1-9]*.md'))]
 defs = {}
-for f in sorted(glob.glob(P + '[1-9]*.md')):
+for part in parts:
     sec = '?'
-    for l in open(f):
+    for l in part.splitlines():
         m = re.match(r'^##+ (\d+)(?:\.\d+)?', l)
         if m:
             sec = m.group(1)
@@ -25,17 +30,16 @@ def key(k):
 
 
 idx = '\n'.join(f'| {k} | §{v[0]} | {v[1]} |' for k, v in sorted(defs.items(), key=lambda x: key(x[0])))
-p0 = open(S + 'part0_template.md').read().replace('{{ADR_INDEX}}', idx)
+p0 = (S / 'part0_template.md').read_text(encoding='utf-8').replace('{{ADR_INDEX}}', idx)
 for k, v in cfg.items():
     p0 = p0.replace('{{' + k + '}}', v)
 assert '{{' not in p0, re.findall(r'\{\{\w+\}\}', p0)
-open(P + '00_part_0.md', 'w').write(p0)
+(P / '00_part_0.md').write_text(p0, encoding='utf-8')
 
-parts = [P + '00_part_0.md'] + sorted(glob.glob(P + '[1-9]*.md'))
-doc = '\n\n'.join(open(f).read().rstrip('\n') for f in parts) + '\n'
+doc = '\n\n'.join(part.rstrip('\n') for part in [p0, *parts]) + '\n'
 doc = doc.replace(os.path.expanduser('~') + '/', '~/')
 doc = re.sub(r'\n{3,}', '\n\n', doc)
-open(ROOT + 'COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md', 'w').write(doc)
+(ROOT / 'COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md').write_text(doc, encoding='utf-8')
 
 L = doc.split('\n')
 code = False
