@@ -170,9 +170,16 @@ gaps and how to build and verify the current edition.
 >   to it, so a runner record that mislabels a gate's class, rung or milestone is refused (REF-536).
 >   `fwaste-verify gates --milestone M0 [--records <dir> --trust <file>]` lists a milestone's gates and, with
 >   records, which exit gates have one that counts. `fwaste gate status` is the same view on the agent surface.
->   The top-level `exit_rows_with_record` counts gates across checkouts. Inspect `candidates` for the gaps at
->   each checkout. `closable` requires one checkout to cover every exit gate in the milestone view. For a
->   milestone without exit gates, `needs_decision` points to the decision in §55.2.
+>   Read `exit_rows` for the §51 schedule and `due_exit_rows` for the total with §55.3 deadlines.
+>   M0 has 21 scheduled exits and also needs DATA-03. M1 has 44 and needs CLOSE-01 and WALL-01 early.
+>   Run each early gate with the earlier `milestone` in the runner's registration. Register it again
+>   at its scheduled date for the rerun. The M0 DATA-02 fixture carries no exit credit.
+>   Check `records_checked` first. Without a records directory this is only an inventory. Counts at
+>   the top combine builds. Inspect `candidates` for the missing gates on each one. `closable` requires
+>   all due exits on one checkout, dependency lock and toolchain. Within the directory the latest
+>   verified whole-gate result applies. A conflict in the same second withholds credit. Supply the
+>   full history, including failures. The reader cannot detect an omitted run. For a milestone without
+>   exit gates, `needs_decision` points to the decision in §55.2.
 >   `fwaste-verify plan check [--plan <file>]` checks the plan offline: §51 equals the compiled register, every row
 >   that blocks a milestone is an `exit` gate due by it, and every gate, refusal code, KA row and bead the plan
 >   names is defined (exit 8 with FWASTE-REF-541 or 540, naming each finding). `fwaste-gaterun`
@@ -180,16 +187,19 @@ gaps and how to build and verify the current edition.
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
 >   `fwaste-verify beads audit .beads/issues.jsonl [--records <dir> --trust <file>]` checks that every closed bead
->   cites recognized evidence. For a task, trusted passing records at one checkout must cover every required
->   gate arm and known answer. A `pass_self_verified` record never counts. Eligible tasks can use their own
+>   cites recognized evidence. The current reader infers requirements from the first line under
+>   “Done when”. That can miss a required arm or mistake an example for an obligation. Complete
+>   coverage of each task's gates and known answers remains open. A `pass_self_verified` record never
+>   counts. Eligible tasks can use their own
 >   bootstrap bundle provisionally. The verifier checks its manifest, lists it under `awaiting_gate_record`
 >   and rejects it if the latest supplied runner result for a required check failed. An epic needs children
 >   and all must be closed. REF-537 names each unsupported closure and why.
 > - **BD-023** (the e2e harness and log schema, GATE-VERIFY-03) is in progress. `python3 -I tests/e2e/harness.py step
 >   --gate … --bead … --step … [--expect N] [--timeout S] -- COMMAND…` runs one step in its own process group with a
->   deadline and prints one ADR-VER-04 line. A step that fails prints its last envelope and each next action as a
->   shell line, and exits 8. `fwaste_verify::e2e::check_steps` is the one log-schema check, used by `fwaste-gaterun
->   e2e`; it accepts next actions as command strings or in the envelope's `{kind, argv}` form.
+>   deadline and prints one ADR-VER-04 line. A failed step returns 8 and prints the last envelope and its next
+>   actions. The runner checks that `FMT-ENV-1` exit and ok agree with the child process, including a pipeline
+>   that masks a refusal. Check the runner's exit even when the log parses. `fwaste_verify::e2e::check_steps`
+>   checks the log structure for `fwaste-gaterun e2e`. The log stores a digest of stdout.
 > - **BD-024** (the known-answer register) is in progress. `registries/ka.toml` holds all 94 KA rows of Appendix K
 >   and their 121 revisions, each word for word: a correction is a new revision citing its ruling, and the old one
 >   stays. `registries/ka.lock` is append-only, and editing or removing a locked revision, fixture or note is refused
@@ -243,7 +253,9 @@ gaps and how to build and verify the current edition.
 >   resolve. A late registration or an early resolution is refused (REF-206). Every witness is `LocalSequence`
 >   (OPEN-FCST-1's default), so a public prospective claim is refused without an external anchor (REF-216). Later
 >   vintages never reach an earlier cut. Each resolution is scored by its registered rule (CRPS, Brier, interval
->   or log score), and a monitor demotes a model that trails its declared baseline to `Estimated`. A sample
+>   or log score). The leaderboard and monitor compare unique pairs on the same published outcome.
+>   A breach requires downgrading the model's known claims to `Estimated` and widening intervals until
+>   recalibration. The read-only monitor reports that requirement. Applying it to claims remains open. A sample
 >   forecast registers only once its values are stored in the ledger's CAS, so they cannot be withheld after the
 >   outcome. It is scored by the exact CRPS of its empirical distribution and monitored like any other.
 > - **BD-013** (claim model) is in progress. A claim cannot exist without an evidence class and a basis (REF-210),
@@ -288,7 +300,10 @@ gaps and how to build and verify the current edition.
 >   - [Five offline source operations](#inspect-a-mirror-publication-offline) for status, snapshot history,
 >     release rights, sentinel outcomes and changes since the previous publication.
 >   - [Federal site search and detail](#search-a-pinned-federal-index) by ID, name, alias or distance.
->   - `fwaste robot-docs refusals`, which lists every refusal code and whether this build runs its next action;
+>   - `fwaste robot-docs refusals` lists each refusal and its next action. For a command,
+>     `next.built` reports whether the verb has a handler. The command template can still need a pinned
+>     input, a ledger path or a mandate. For example, outside the checkout, point `FWASTE_WASTEDB_ROOT`
+>     at the checkout's `wastedb` directory before retrying `fwaste wastedb parity` for FWASTE-REF-205.
 >   - `fwaste robot-docs schema [--verb <id>]`, the JSON Schema of `FMT-ENV-1` and of every verb's input, with an
 >     example call. With `--json`, every one of the 252 verbs prints exactly one envelope that fits that schema;
 >   - `fwaste units convert --from <q> --to <basis>`, an exact conversion returned as a checked claim (a point, or
@@ -472,11 +487,20 @@ python3 -I -B tools/week1_capture/ghgrp.py --facility-id 1005392 --out data/hh-1
 ```
 
 Omit `--out` for stdout only. A new output directory gets two arrays in the Rust
-`FacilityYearTotal` format. With a built mirror, run the emitted `mirror_argv` for the union.
+`FacilityYearTotal` format. Run the emitted `mirror_argv` with the original pair.
+Keep both files together. The mirror uses `--site` as a label and can add rows from
+different reporters. If you copied the arrays, check the reporter and vintage first.
 
 ```bash
-fwaste-mirror twin-cumulative --site site:ghgrp-1005392 \
-  --hist data/hh-1005392/historic.json --annual data/hh-1005392/annual.json
+dir=data/hh-1005392
+id=1005392
+jq -es --arg id "$id" '
+  if length == 2 and all(.[]; type == "array")
+    and all(.[][]; .facility_id == $id and .reporting_vintage == 2023)
+  then true else error("Re-extract both files for the same RY2023 reporter") end
+' "$dir/historic.json" "$dir/annual.json" >/dev/null &&
+  fwaste-mirror twin-cumulative --site "site:ghgrp-$id" \
+    --hist "$dir/historic.json" --annual "$dir/annual.json"
 ```
 
 The example has 18 historical and 26 annual rows. Twelve annual totals repeat across methods.
@@ -1812,8 +1836,10 @@ those Python calculators gave ([`twin.reference.json`](web/src/twin.reference.js
 
 ```bash
 cd web
-bun install
+bun install --frozen-lockfile
 bun run wasm      # compile the engine on a remote worker; needed once, and after any change to the Rust it calls
+bun run physics   # build the separate machine pair from a sibling FrankenSim checkout or FRANKENSIM
+FWASTE_RELEASE=1 bun src/engines.ts  # check local engine records without building pages or publishing
 bun run build     # write out/, index the plan for search and check every link and share card
 bun run test      # types, the engine's and the twins' known answers, and the figures quoted from the plan and registries
 bun run smoke     # drive the built site in Chrome; add a URL to check a deployment
@@ -1821,13 +1847,27 @@ bun run stills    # redraw every scene's first frame and every share card from t
 bun run deploy    # build, draw the section cards, test and publish with wrangler
 ```
 
+The decision engine's build record must name a clean Git revision and a toolchain for release. The build
+captures inputs before submitting the remote job. It refuses to write a new record if they changed by
+the time the module returns. The release check compares the source bytes with the recorded commit.
+Later unrelated commits are fine. The separate machine check
+compares `landfill.js` and `landfill.wasm` with their recorded digests. A previously admitted pair may have no
+known source revision. Keep that distinction in release evidence. A local preview can run with a warning.
+The release check runs before the build replaces `out/`.
+
+`bun run physics` and the compactor geometry test use the same FrankenSim checkout. Set
+`FRANKENSIM` to its root if it is elsewhere. A missing explicit checkout fails both commands.
+With no setting and no sibling, Bun reports the source comparison as skipped. A successful
+run of the admitted machine pair alone cannot establish that source comparison.
+
 The home page has ten chapters. Each has an address to share, such as `/storm/`, with its own card. `bun run stills`
 takes names to redraw some of them: `posters`, `home`, a chapter, `plan`, or `sections` for the plan's 74 sections.
 Section cards aren't in git, and a build without them uses the plan's card.
 
-`web/data/` holds the extract the twins run on: EPA, USGS, NOAA and Census data, all works of the US government.
-`bun src/extract.ts` cuts it from the local studies. The site must never carry the atlas files, their indexes, state
-records, documents released under FOIA or licensed data.
+`web/data/` holds exactly the four files `bun src/extract.ts` cuts from the EPA, USGS, NOAA and Census studies.
+The optional `web/aerial/` supplies the national map, the two-flight survey and imagery for sites with terrain.
+The build checks file names and types. Check provenance separately before admitting any new bytes. The site
+must never carry atlas files, their indexes, state records, documents released under FOIA or licensed data.
 
 ## How the plan was made
 
