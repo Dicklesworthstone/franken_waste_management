@@ -36,6 +36,37 @@ lane becomes visible does the report refuse the conflict. The dates and loads ar
 synthetic. Receipt dates cannot establish the lift, cell, role or placement time
 needed for a settlement or gas model.
 
+## Which load entered the cell?
+
+Use [`reconcile_cell_entries_at`](../crates/fwaste-core/src/stream/parcels/entries.rs)
+for directly weighed, whole loads. Supply a receiving site, the date and knowledge
+cut, effective scale tickets, the site's cell-entry movements and the corresponding
+parcels. The movements select the loads. A receipt with no movement cannot establish
+a placement. With no visible movement the function returns `None`.
+
+The [year-boundary test](../crates/fwaste-core/tests/gate_stream_01/entries.rs)
+uses two tiny amounts so that every microgram is visible. Both tickets are dated
+December 31, 2024. The arrivals are on different days in 2025.
+
+| Evidence available | All placed (µg) | Waste only (µg) |
+|---|---:|---:|
+| January 1 entry | 10 | 10 |
+| Both entries | 40 | 40 |
+| Both entries and the first load's approved cover role | 40 | 30 |
+
+Each returned entry names its movement, scale ticket, parcel and original placement.
+The effective role can change after approval. The receipt date, amount, source,
+material and gate treatment remain fixed. `placed` groups **all** roles by placement
+day and year. `waste_only` applies the role filter at the requested date and cut.
+
+Use separate evidence for a split, rehandle or blend. This reader rejects a second
+movement that tries to reuse a ticket or parcel, even under a new movement ID.
+Scale, lane, tare, ticket observation, source axes, receiving cell and dates must
+agree. It compares all three weights on each load before adding any of them.
+Two opposite discrepancies still fail with FWASTE-REF-146. The evidence identifies
+the first affected movement, ticket and parcel in movement-ID order. This check
+cannot establish that every movement was supplied.
+
 ## Facility and cell boundaries
 
 Pass `external_custody_at` the movements, the node names inside the boundary, a

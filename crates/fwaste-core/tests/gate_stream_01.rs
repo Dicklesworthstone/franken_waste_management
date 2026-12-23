@@ -16,6 +16,8 @@ use std::time::Instant;
 
 #[path = "gate_stream_01/custody.rs"]
 mod custody;
+#[path = "gate_stream_01/entries.rs"]
+mod entries;
 
 const SEED: u64 = 60;
 const COUNT: u64 = 1_000_000;

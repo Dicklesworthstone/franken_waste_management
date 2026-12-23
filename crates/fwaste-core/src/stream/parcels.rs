@@ -17,6 +17,9 @@ use fwaste_wire::exact::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod entries;
+pub use entries::{CellEntries, CellEntry, reconcile_cell_entries_at};
+
 /// Multi-support parcel grain (`ADR-STREAM-03`). Custody sums are exact across every support.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -831,6 +834,38 @@ pub struct ScaleTicket {
 }
 
 impl ScaleTicket {
+    /// Mass that can enter an exact receipt or placement account. A valid scale-house
+    /// record may still describe an estimate or use a different measurement basis.
+    pub fn custody_net(&self) -> CoreResult<CustodyMass> {
+        self.validate()?;
+        if self.basis != MassBasis::AsReceived {
+            return Err(Refusal::new(
+                RefCode::Ref103,
+                format!(
+                    "ticket {} requires as-received mass, got {}",
+                    self.id,
+                    self.basis.as_str()
+                ),
+            )
+            .into());
+        }
+        if !self
+            .scale_class
+            .is_some_and(TicketScaleClass::is_conservation_grade)
+            || self.tare_source == Some(TicketTareSource::Estimated)
+        {
+            return Err(Refusal::new(
+                RefCode::Ref109,
+                format!(
+                    "ticket {} lacks a conservation-grade scale or has estimated tare",
+                    self.id
+                ),
+            )
+            .into());
+        }
+        Ok(self.net)
+    }
+
     /// Validate ticket integrity (`G-TICKET-1` quarantine `REF-254`, special-waste profile boundary
     /// `REF-808`, and exact `gross - tare == net` conservation `REF-146`).
     pub fn validate(&self) -> CoreResult<()> {
@@ -1105,35 +1140,7 @@ pub fn rollup_scale_tickets_at(
     rollup_unique(
         visible,
         |&t| t.id.as_str(),
-        |&t| {
-            t.validate()?;
-            if t.basis != MassBasis::AsReceived {
-                return Err(Refusal::new(
-                    RefCode::Ref103,
-                    format!(
-                        "ticket {} requires as-received mass, got {}",
-                        t.id,
-                        t.basis.as_str()
-                    ),
-                )
-                .into());
-            }
-            if !t
-                .scale_class
-                .is_some_and(TicketScaleClass::is_conservation_grade)
-                || t.tare_source == Some(TicketTareSource::Estimated)
-            {
-                return Err(Refusal::new(
-                    RefCode::Ref109,
-                    format!(
-                        "ticket {} lacks a conservation-grade scale or has estimated tare",
-                        t.id
-                    ),
-                )
-                .into());
-            }
-            Ok((t.at, t.net, None))
-        },
+        |&t| Ok((t.at, t.custody_net()?, None)),
     )
     .map(Some)
 }
