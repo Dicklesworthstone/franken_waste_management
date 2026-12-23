@@ -297,7 +297,8 @@ gaps and how to build and verify the current edition.
 >   sealer refuses with FWASTE-REF-604; `fwaste-sealer witness` is that account's evidence. Sealed truth
 >   (`fwaste_sealer::truth::TruthParcel`) holds a parcel's exact dry mass by component, water and degradable
 >   carbon. Splits, merges and water removal conserve every component exactly, and a breach is FWASTE-REF-119. A
->   world's truth is sealed in the store under a digest and read back only under it.
+>   world's truth is sealed in the store under a digest and read back only under it. The sealer can also
+>   [seal and replay a terminal valuation](#seal-and-replay-a-terminal-valuation) for a drawn block.
 > - **BD-030** (CLI) is closed on its bootstrap bundle. `registries/verbs.toml` registers all 252 verbs the plan and docs name, and
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
 >   later milestone is refused with FWASTE-REF-535. The [dispatcher](crates/fwaste-cli/src/run.rs) lists all
@@ -579,6 +580,39 @@ Keep the receipt bundle private. It includes the actual draws for committed fore
 Cleanup follows those references, and replay and offline verification check the bytes and
 count. A missing or altered sample fails verification (FWASTE-REF-530). An authorized expiry
 retains the commitment and prevents scoring from those draws (FWASTE-REF-511).
+
+### Seal and replay a terminal valuation
+
+Run these commands under the sealer account. Keep the store and evaluator input outside
+the checkout. The evaluator supplies a joint continuation value for each state and belief
+it covers. The sealer checks that airspace, book, fleet, liability tail, other value and
+their interaction add exactly to that value. Each amount is a signed string of whole
+micro-units under a single valuation convention. The
+[working example](tests/e2e/gate-seal-01/marks.py) builds a private input from an actual
+draw and runs two fault checks with synthetic amounts.
+
+Use an existing store and the `receipt` returned by `fwaste-sealer draw` as the input's
+`block`. Give the evaluator file mode 0600. Choose a new receipt directory outside
+the store. Retain the returned `receipt_digest` separately.
+
+```bash
+fwaste-sealer seal-marks --store "$store" --input "$private_table" --out "$bundle"
+fwaste-verify bundle "$bundle"
+fwaste-sealer replay-marks --store "$store" --bundle "$bundle" --receipt "$receipt_digest"
+```
+
+Only the block receipt and a digest of the salted private file go in `marks.json`.
+The offline verifier checks these public bytes against the manifest. The last command
+also checks the saved pin, original draw, private file and all allocations. A mismatch
+returns FWASTE-REF-605. The public check can still pass when a pin or store is wrong.
+Retrying an identical import gives the same receipt. A different table cannot replace it.
+
+The private [lookup](crates/fwaste-sealer/src/marks/table.rs) returns the joint PV only
+for the recorded environment, evaluator, objective, state and belief. Importing a table
+does not certify its evaluator, score a policy or authorize a release. To try the local
+replay checks, run `python3 -I -B tests/e2e/gate-seal-01/marks.py "$new_private_dir"`
+with both binaries on PATH. GATE-SEAL-01 still needs the deployed agent account's
+denied-read witness and equivalent timing traces.
 
 ## Working with the plan and beads
 

@@ -9,12 +9,13 @@
 //! inside the directory is refused before any name is resolved. Either way the denial comes from the kernel. The
 //! witness from the deployed agent account is still an install-time step.
 
+mod marks;
 use fwaste_sealer::SealerError;
 use fwaste_sealer::seeds::{SeedBlock, StreamKey};
-use fwaste_sealer::store::{DRAWS, KEY, SealedStore, TRUTH};
+use fwaste_sealer::store::{DRAWS, KEY, MARKS, SealedStore, TRUTH};
 use fwaste_sealer::truth::TruthParcel;
 use fwaste_sealer::witness::witness;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -67,6 +68,30 @@ fn req(n: u8) -> String {
 
 fn mode(p: &Path, m: u32) {
     fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+}
+
+fn mark_table(block: &SeedBlock) -> Value {
+    let row = |belief: u8, joint: &str| {
+        json!({
+            "state": req(3), "belief": req(belief), "joint_micros": joint,
+            "allocation_micros": {
+                "airspace": joint,"book":"500","fleet":"250","liability_tail":"-650",
+                "other":"-25","interaction":"-75"
+            }
+        })
+    };
+    json!({
+        "format":"fwaste.terminal_marks.v1", "block":block,
+        "reference_environment":req(5),"evaluator":req(6),
+        "objective":{"currency":"USD","level":{"kind":"real","base_year":2026},
+           "price_date":"2026-01-01","valued_at":"2026-01-01","curve":"curve-1","boundary":"enterprise"},
+        "rows":[row(7,"-148"),row(4,"9007199254740993")]
+    })
+}
+
+fn evaluator_file(path: &Path, doc: &Value) {
+    fs::write(path, serde_json::to_vec_pretty(doc).unwrap()).unwrap();
+    mode(path, 0o600);
 }
 
 fn lines(store: &Path) -> usize {
@@ -270,6 +295,10 @@ fn sealer(args: &[&str]) -> (Value, i32) {
 
 fn output(cmd: &mut Command, args: &[&str]) -> (Value, i32) {
     let out = cmd.output().unwrap();
+    assert!(
+        out.stderr.is_empty(),
+        "sealer diagnostics belong in the JSON response"
+    );
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
         panic!(
             "{args:?}: {e}: {} {}",
@@ -323,7 +352,11 @@ fn as_other(s: &Scratch, hidden: bool, args: &[&str]) -> (Value, i32) {
 fn another_account_is_denied_every_read_alike_and_refused_with_604() {
     let s = fresh("witness");
     let st = SealedStore::init(&s.store).unwrap();
-    st.draw("fl-1", &req(1)).unwrap();
+    let block = st.draw("fl-1", &req(1)).unwrap();
+    let input = s.root.join("private.json");
+    let bundle = s.root.join("public");
+    evaluator_file(&input, &mark_table(&block));
+    let pin = st.seal_marks(&input, &bundle).unwrap();
     st.put_truth("w-1", &[truth("p1", 100, 40, 30)]).unwrap();
     drop(st);
     let store = s.store.to_str().unwrap();
@@ -350,17 +383,20 @@ fn another_account_is_denied_every_read_alike_and_refused_with_604() {
                 "read".into(),
                 "read".into(),
                 "read".into(),
+                "read".into(),
                 "missing".into()
             ]
         )
     );
 
-    // From the other account: the store is visible, and the listing, the key, the log, the sealed truth and an item
+    // From the other account: the store is visible, and the listing, key, log, truth, marks and an item
     // that does not exist are all denied alike.
     let (w, code) = as_other(&s, false, &["witness", "--store", store]);
     assert_eq!(code, 0, "{w}");
     assert_eq!(w["witness"]["reachable"], true);
-    assert_eq!(answers(&w), ["denied"; 5]);
+    assert_eq!(answers(&w), ["denied"; 6]);
+    assert_eq!(w["witness"]["probes"][4]["item"], MARKS);
+    assert_eq!(w["witness"]["probes"][5]["item"], "absent-control");
     // The control: an account that cannot even see the store learns nothing about the store's own mode, so its
     // witness does not report it sealed.
     let (w, code) = as_other(&s, true, &["witness", "--store", store]);
@@ -397,7 +433,53 @@ fn another_account_is_denied_every_read_alike_and_refused_with_604() {
     let (a, b) = (replay("0"), replay("7"));
     assert_eq!(a.1, 7);
     assert_eq!(a.0["refusals"], b.0["refusals"]);
+    for path in [&bundle, &s.root.join("absent")] {
+        let (refused, code) = as_other(
+            &s,
+            false,
+            &[
+                "replay-marks",
+                "--store",
+                store,
+                "--bundle",
+                path.to_str().unwrap(),
+                "--receipt",
+                &pin.receipt_digest,
+            ],
+        );
+        assert_eq!(code, 7);
+        assert_eq!(refused["refusals"], r["refusals"]);
+        assert_eq!(refused["next_actions"], r["next_actions"]);
+    }
+    for path in [&input, &s.root.join("absent")] {
+        let (refused, code) = as_other(
+            &s,
+            false,
+            &[
+                "seal-marks",
+                "--store",
+                store,
+                "--input",
+                path.to_str().unwrap(),
+                "--out",
+                bundle.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(code, 7);
+        assert_eq!(refused["refusals"], r["refusals"]);
+    }
     assert_eq!(fs::read(s.store.join(DRAWS)).unwrap(), log);
+}
+
+#[test]
+fn a_store_with_a_planted_witness_control_is_invalid() {
+    let s = fresh("planted");
+    SealedStore::init(&s.store).unwrap();
+    std::os::unix::fs::symlink("missing", s.store.join("absent-control")).unwrap();
+    assert!(matches!(
+        SealedStore::open(&s.store),
+        Err(SealerError::Corrupt(_))
+    ));
 }
 
 #[test]

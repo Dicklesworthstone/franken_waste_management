@@ -3,6 +3,7 @@
 //! - `draws.log`, one canonical-JSON [`SeedBlock`] per line, appended and synced under an exclusive lock (0600);
 //! - `truth/` (0700), one canonical-JSON file per world holding its sealed [`TruthParcel`]s (0600). A receipt
 //!   commits to the file's digest, and every read checks it, then checks INV-STREAM-2 (FWASTE-REF-119).
+//! - `marks/` (0700), immutable private tables bound to individual seed blocks (0600).
 //!
 //! Opening checks the modes first: a store any other account could read is refused, never used. From an account
 //! that cannot read the store, opening is refused with FWASTE-REF-604. Every load re-derives each recorded block's
@@ -24,6 +25,9 @@ use std::path::{Path, PathBuf};
 pub const KEY: &str = "sealer.key";
 pub const DRAWS: &str = "draws.log";
 pub const TRUTH: &str = "truth";
+pub const MARKS: &str = "marks";
+/// Reserved negative control. No valid store has this entry, even as a dangling link.
+pub(crate) const ABSENT: &str = "absent-control";
 
 /// FWASTE-REF-604. The cause is the same whatever was asked for, so a refusal says nothing about what the store
 /// holds.
@@ -41,7 +45,7 @@ pub(crate) fn io_err(path: &Path, what: &str, e: std::io::Error) -> SealerError 
     SealerError::Io(format!("{what} {}: {e}", path.display()))
 }
 
-fn private(path: &Path, md: &fs::Metadata) -> Result<(), SealerError> {
+pub(crate) fn private(path: &Path, md: &fs::Metadata) -> Result<(), SealerError> {
     let mode = md.mode() & 0o7777;
     if mode & 0o077 != 0 {
         return Err(SealerError::Exposed {
@@ -61,7 +65,7 @@ fn check_world(world: &str) -> Result<(), SealerError> {
     })
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(crate) fn sha256(bytes: &[u8]) -> String {
     format!("sha256:{}", crate::hex(&Sha256::digest(bytes)))
 }
 
@@ -111,7 +115,7 @@ impl SealedStore {
     /// Open the store at `dir`: FWASTE-REF-604 from an account that cannot read it; refused if any other account
     /// could.
     pub fn open(dir: &Path) -> Result<SealedStore, SealerError> {
-        let md = fs::metadata(dir).map_err(|e| {
+        let md = fs::symlink_metadata(dir).map_err(|e| {
             if e.kind() == ErrorKind::NotFound {
                 SealerError::Missing(dir.to_path_buf())
             } else {
@@ -123,6 +127,15 @@ impl SealedStore {
                 "{} is not a directory",
                 dir.display()
             )));
+        }
+        match fs::symlink_metadata(dir.join(ABSENT)) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(io_err(dir, "check control", e)),
+            Ok(_) => {
+                return Err(SealerError::Corrupt(
+                    "the absent witness control is present".into(),
+                ));
+            }
         }
         let kp = dir.join(KEY);
         let mut f = File::open(&kp).map_err(|e| match e.kind() {
@@ -149,7 +162,7 @@ impl SealedStore {
         &self.dir
     }
 
-    fn log(&self) -> Result<(File, PathBuf), SealerError> {
+    pub(crate) fn log(&self) -> Result<(File, PathBuf), SealerError> {
         let p = self.dir.join(DRAWS);
         let f = OpenOptions::new()
             .read(true)

@@ -14,6 +14,7 @@ use std::fmt;
 
 /// The receipt of a drawn block: everything about it that leaves the sealer. The seed itself never does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SeedBlock {
     /// The principal family whose blocks are never reused.
     pub family: String,
@@ -53,6 +54,12 @@ impl fmt::Debug for BlockSeed {
 }
 
 impl BlockSeed {
+    /// A separate private domain for the persisted mark commitment. Ordinary draws
+    /// and the public seed commitment never reveal these bytes.
+    pub(crate) fn mark_salt(&self) -> String {
+        hex(&hmac_sha256(&self.0, &[b"fwaste-sealer/terminal-marks/1"]))
+    }
+
     pub(crate) fn derive(key: &[u8; 32], family: &str, index: u64) -> BlockSeed {
         BlockSeed(hmac_sha256(
             key,

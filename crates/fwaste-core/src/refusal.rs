@@ -143,6 +143,8 @@ pub enum RefCode {
     Ref907,
     /// Read of sealed truth, a seed or a mark table (ADR-GYM-04; BD-020).
     Ref604,
+    /// A private terminal mark table or its receipt differs from the pinned commitment.
+    Ref605,
     /// Sim truth component breach: a kernel bug, and the run is quarantined (INV-STREAM-2; BD-020).
     Ref119,
     /// Composition not closed on one basis (BD-062; GATE-STREAM-02).
@@ -178,7 +180,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 80] = [
+    pub const ALL: [RefCode; 81] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -241,6 +243,7 @@ impl RefCode {
         RefCode::Ref165,
         RefCode::Ref907,
         RefCode::Ref604,
+        RefCode::Ref605,
         RefCode::Ref119,
         RefCode::Ref105,
         RefCode::Ref108,
@@ -338,6 +341,7 @@ impl RefCode {
             RefCode::Ref165 => 165,
             RefCode::Ref907 => 907,
             RefCode::Ref604 => 604,
+            RefCode::Ref605 => 605,
             RefCode::Ref119 => 119,
             RefCode::Ref105 => 105,
             RefCode::Ref108 => 108,
@@ -428,6 +432,7 @@ impl RefCode {
             RefCode::Ref165 => "FWASTE-REF-165",
             RefCode::Ref907 => "FWASTE-REF-907",
             RefCode::Ref604 => "FWASTE-REF-604",
+            RefCode::Ref605 => "FWASTE-REF-605",
             RefCode::Ref119 => "FWASTE-REF-119",
             RefCode::Ref105 => "FWASTE-REF-105",
             RefCode::Ref108 => "FWASTE-REF-108",
@@ -535,6 +540,7 @@ impl RefCode {
             | RefCode::Ref165
             // The sealer's codes (BD-020).
             | RefCode::Ref604
+            | RefCode::Ref605
             | RefCode::Ref119
             // The thin trace's airspace codes (BD-027), owned by the M1 airspace beads (BD-083, BD-083b).
             | RefCode::Ref124
@@ -611,6 +617,7 @@ impl RetryClass {
             | RefCode::Ref530
             | RefCode::Ref531
             | RefCode::Ref604
+            | RefCode::Ref605
             | RefCode::Ref119 => RetryClass::Never,
             _ => RetryClass::AfterInputChange,
         }

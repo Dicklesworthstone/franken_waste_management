@@ -15,6 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const USAGE: &str = "usage: fwaste-sealer init --store DIR
        fwaste-sealer draw --store DIR --family F --request sha256:HEX
        fwaste-sealer replay --store DIR --family F --index N
+       fwaste-sealer seal-marks --store DIR --input PRIVATE_FILE --out RECEIPT_DIR
+       fwaste-sealer replay-marks --store DIR --bundle RECEIPT_DIR --receipt sha256:HEX
        fwaste-sealer witness --store DIR";
 
 type Flags = BTreeMap<String, String>;
@@ -44,6 +46,8 @@ fn run(verb: &str, flags: &Flags) -> Result<(Value, u8), SealerError> {
         "init" | "witness" => &["store"],
         "draw" => &["store", "family", "request"],
         "replay" => &["store", "family", "index"],
+        "seal-marks" => &["store", "input", "out"],
+        "replay-marks" => &["store", "bundle", "receipt"],
         _ => {
             return Err(SealerError::Usage(format!(
                 "unknown verb {verb:?}\n{USAGE}"
@@ -70,6 +74,19 @@ fn run(verb: &str, flags: &Flags) -> Result<(Value, u8), SealerError> {
         "draw" => {
             let b = SealedStore::open(&store)?.draw(get("family")?, get("request")?)?;
             (json!({"ok": true, "block": b.id(), "receipt": b}), 0)
+        }
+        "seal-marks" | "replay-marks" => {
+            // Establish access before looking up any evaluator file, receipt or block.
+            let s = SealedStore::open(&store)?;
+            let pin = if verb == "seal-marks" {
+                s.seal_marks(get("input")?.as_ref(), get("out")?.as_ref())?
+            } else {
+                s.replay_marks(get("bundle")?.as_ref(), get("receipt")?)?.0
+            };
+            (
+                json!({"ok":true,"block":pin.block,"receipt_digest":pin.receipt_digest}),
+                0,
+            )
         }
         "replay" => {
             let s = SealedStore::open(&store)?;

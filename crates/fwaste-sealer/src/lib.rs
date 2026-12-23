@@ -12,14 +12,16 @@
 //!   degradable carbon; splits, merges and removals conserve every component exactly, and a breach is FWASTE-REF-119
 //!   (INV-STREAM-2). [`store::SealedStore::put_truth`] seals a world's parcels in the store and returns the digest a
 //!   receipt commits to; [`store::SealedStore::truth`] reads them back against it.
+//! - [`marks`]: one immutable terminal table per drawn block. Only its public commitment leaves the store.
 //! - [`witness`]: the denied-read witness, run from the agent account. Every read of the store, of an item that
 //!   exists or of one that does not, must be denied by the operating system in the same way.
 //!
-//! Not here yet (BD-020 stays open): the observation operators through which truth reaches agents, the mark tables,
+//! Still open on BD-020 are the observation operators through which truth reaches agents,
 //! opening a world from a block, the sealer's OS user (an install step), and the GATE-SEAL-01 run under
 //! `fwaste-gaterun` (BD-028).
 
 pub mod hmac;
+pub mod marks;
 pub mod seeds;
 pub mod store;
 pub mod truth;
