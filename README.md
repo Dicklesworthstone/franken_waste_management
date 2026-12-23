@@ -2037,9 +2037,21 @@ requests outside its own server.
   preview=$(mktemp -d) || exit 1
   export OUT_DIR="$preview/site"
   FWASTE_RELEASE=1 bun run build &&
+    bun src/site-proof.ts &&
     LANES=1 bun run smoke
 )
 ```
+
+The release build follows the asset names in the home and quote pages. It compares the installed engines,
+map, survey, site files and any aerial files against the inputs. It checks that the first four tickets
+verify and that the opening offer says “It depends” with a profitable counter at $61.78 a ton.
+`bun src/site-proof.ts` repeats those checks and prints the digests. A null `images` field means
+the build used the level map. A null `machineRevision` means the external source revision is unknown.
+
+To compare the local candidate with the public site, run `bun src/site-proof.ts --published`.
+It downloads the two pages and compares five assets by digest without executing them. Exit 8 names
+the differences in `changed`. This read-only check covers the decision module, machine script and
+module, map and survey. Run the local check separately to verify the site files and images.
 
 `bun run physics` and the compactor geometry test use the same FrankenSim checkout. Set
 `FRANKENSIM` to its root if it is elsewhere. A missing explicit checkout fails both commands.

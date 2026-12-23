@@ -85,6 +85,11 @@ for (const [sourcePath, { links }] of pages) {
 const search = JSON.parse(readFileSync(join(out, "pagefind/pagefind-entry.json"), "utf8"));
 assert.equal(search.languages.en.page_count, chapters, "Search missed reader entries.");
 assert(chapters >= 70, "Review chapter coverage for this plan edition.");
+if (process.env.FWASTE_RELEASE === "1") {
+  const { checkSite } = await import("./site-proof");
+  const checkedSite = await checkSite(out);
+  console.log(`Verified both engines, ${checkedSite.places.count} landfill files and ${checkedSite.images?.count ?? 0} aerial assets against the build inputs.`);
+}
 console.log(
   "Checked " +
     chapters +

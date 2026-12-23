@@ -1,0 +1,146 @@
+/** Check what the two pages actually load. An optional deployment comparison never executes remote code. */
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { aerial, aerialFiles, atlas, fleet, flown, place } from "./data";
+import { problems, sha256, type EngineRecord, type LandfillRecord } from "./engines";
+import { origin } from "./layout";
+import { federal, output } from "./release";
+
+const web = resolve(import.meta.dir, "..");
+const engines = join(web, "engine");
+const keys = ["decision", "machine", "script", "atlas", "survey"] as const;
+type Key = (typeof keys)[number];
+type Digests = Record<Key, string>;
+const byKey = <T>(get: (key: Key) => T) => Object.fromEntries(keys.map((key) => [key, get(key)])) as Record<Key, T>;
+
+/** Accept only the builder's own asset names, including when reading untrusted HTML. */
+export async function references(home: string, quote: string) {
+  const meta = async (html: string) => {
+    const tags = new Map<string, string>();
+    let duplicate = false;
+    const page = new HTMLRewriter().on("meta[name]", { element(el) {
+      const name = el.getAttribute("name")!;
+      if (!name.startsWith("fwaste-")) return;
+      if (tags.has(name)) duplicate = true;
+      tags.set(name, el.getAttribute("content") ?? "");
+    } }).transform(new Response(html));
+    await page.text();
+    if (duplicate) throw Error("Duplicate site metadata. Rebuild the affected page.");
+    return (name: string) => tags.get("fwaste-" + name) ?? "";
+  };
+  const root = await meta(home);
+  const offer = await meta(quote);
+  const decision = root("engine");
+  if (decision !== offer("engine")) throw Error("The home and quote pages load different decision engines.");
+  const [script = "", machine = "", packer = "", ...extra] = root("physics").split(" ");
+  const atlas = root("atlas"), survey = root("flown"), places = root("places"), views = root("aerial");
+  if (extra.length || !/^\/assets\/engine-[a-f0-9]{10}\.wasm$/.test(decision) ||
+    !/^\/assets\/landfill-[a-f0-9]{10}\.js$/.test(script) || !/^\/assets\/landfill-[a-f0-9]{10}\.wasm$/.test(machine) ||
+    !/^\/assets\/packer-[a-z0-9]+\.js$/.test(packer) || !/^\/assets\/atlas-[a-f0-9]{10}\.json$/.test(atlas) ||
+    !/^\/assets\/lidar-[a-f0-9]{10}\.json$/.test(survey) || !/^\/assets\/twin-[a-f0-9]{10}\/$/.test(places) ||
+    (views && !/^\/assets\/aerial-[a-f0-9]{10}\/$/.test(views)))
+    throw Error("Incomplete or invalid site assets. Build the full site with both engines.");
+  return { decision, machine, script, packer, atlas, survey, places, views };
+}
+
+function candidate(): Digests {
+  return {
+    decision: sha256(readFileSync(join(engines, "engine.wasm"))),
+    machine: sha256(readFileSync(join(engines, "landfill.wasm"))),
+    script: sha256(readFileSync(join(engines, "landfill.js"))),
+    atlas: sha256(JSON.stringify(atlas())),
+    survey: sha256(JSON.stringify(flown)),
+  };
+}
+
+const differences = (expected: Digests, actual: Digests) => keys.filter((key) => expected[key] !== actual[key]);
+
+/** The server-rendered answer must be correct even before a browser loads the scripts. */
+export async function checkRendered(home: string, quote: string) {
+  async function text(html: string, selector: string) {
+    let hits = 0;
+    let value = "";
+    const result = new HTMLRewriter().on(selector, {
+      element() { hits++; },
+      text(chunk) { value += chunk.text; },
+    }).transform(new Response(html));
+    await result.text();
+    if (hits !== 1) throw Error("The page must show one unambiguous answer for the example.");
+    return value.trim();
+  }
+  const ruling = "#fig-evidence [data-ruling]";
+  await text(home, ruling);
+  if (await text(home, ruling + " b") !== "Verified" ||
+    await text(home, ruling + " .exit") !== "exit 0" ||
+    await text(home, ruling + " strong") !== "Nothing to report.")
+    throw Error("The initial four-ticket example did not verify. Rebuild with a compatible journal and engine.");
+  const decision = await text(quote, "#fig-quote [data-word]");
+  const advice = await text(quote, "#fig-quote [data-advice]");
+  if (decision !== "It depends" || !advice.startsWith("Counter at $61.78 a ton or more."))
+    throw Error("The displayed E124 quote disagrees with the pricing example. Check the card and the WASI engine.");
+}
+
+/** Only fixed, known filenames appear in failures. Unknown entries may be private. */
+function collection(dir: string, names: string[], source: (name: string) => string | Uint8Array) {
+  const entries = readdirSync(dir, { withFileTypes: true });
+  const expected = new Set(names);
+  if (entries.length !== expected.size || entries.some((entry) => !entry.isFile() || !expected.has(entry.name)))
+    throw Error("The generated data directory contains missing or unlisted files. Rebuild into a new OUT_DIR.");
+  const rows = names.sort().map((name) => {
+    const digest = sha256(readFileSync(join(dir, name)));
+    if (digest !== sha256(source(name))) throw Error("A generated site file differs from its source. Rebuild into a new OUT_DIR.");
+    return [name, digest];
+  });
+  return { count: rows.length, sha256: sha256(JSON.stringify(rows)) };
+}
+
+export async function checkSite(out: string) {
+  const errors = problems(resolve(web, ".."), engines, { release: true });
+  if (errors.length) throw Error(errors.map(({ what, next }) => `${what}. Next: ${next}.`).join("\n"));
+  const home = readFileSync(join(out, "index.html"), "utf8");
+  const quote = readFileSync(join(out, "quote/index.html"), "utf8");
+  const refs = await references(home, quote);
+  const built = byKey((key) => sha256(readFileSync(join(out, refs[key]))));
+  const wrong = differences(candidate(), built);
+  if (wrong.length) throw Error(`Output and input bytes differ for ${wrong.join(", ")}. Rebuild into a new OUT_DIR.`);
+  if (!lstatSync(join(out, refs.packer), { throwIfNoEntry: false })?.isFile()) throw Error("Missing machine worker. Rebuild the site.");
+  const sites = new Map(fleet.sites.map((s) => [s.id + ".json", s]));
+  const places = collection(join(out, refs.places), [...sites.keys()], (name) => JSON.stringify(place(sites.get(name)!)));
+  const views = aerialFiles();
+  if (!!views.length !== !!refs.views) throw Error("The page and the build inputs disagree on aerial coverage.");
+  const images = refs.views ? collection(join(out, refs.views), views, (name) => readFileSync(join(aerial, name))) : null;
+  await checkRendered(home, quote);
+  const record: EngineRecord = JSON.parse(readFileSync(join(engines, "engine.json"), "utf8"));
+  const machine: LandfillRecord = JSON.parse(readFileSync(join(engines, "landfill.json"), "utf8"));
+  return { built, federal, places, images, decisionRevision: record.revision, inputs: record.build!.inputs,
+    toolchain: record.toolchain, target: record.build!.target, optimizer: record.build!.optimizer,
+    pages: { home: sha256(home), quote: sha256(quote) }, worker: sha256(readFileSync(join(out, refs.packer))),
+    machineRevision: machine.source?.revision ?? null, machineTools: machine.tools, flightTable: sha256(readFileSync(join(web, "src/models/gull-flight.json"))) };
+}
+
+async function deployed(path: string) {
+  const response = await fetch(origin + path, { redirect: "error", credentials: "omit", signal: AbortSignal.timeout(30_000) });
+  if (!response.ok) throw Error(`Public site returned HTTP ${response.status}. Retry the read-only comparison later.`);
+  return response;
+}
+
+export async function compareDeployment() {
+  const refs = await references(await (await deployed("/")).text(), await (await deployed("/quote/")).text());
+  const local = candidate();
+  const served = {} as Digests;
+  for (const key of keys) served[key] = sha256(await (await deployed(refs[key])).bytes());
+  return { local, served, changed: differences(local, served) };
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  if (!args.length) console.log(JSON.stringify(await checkSite(output)));
+  else if (args.length === 1 && args[0] === "--published") {
+    const comparison = await compareDeployment();
+    console.log(JSON.stringify(comparison));
+    if (comparison.changed.length) process.exitCode = 8;
+  } else {
+    console.error("usage: bun src/site-proof.ts [--published]");
+    process.exitCode = 2;
+  }
+}

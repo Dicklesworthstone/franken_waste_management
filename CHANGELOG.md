@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-23 UTC | BD-240 · [Site output](web/src/site-proof.ts) | Check the two pages' engine references, rendered ticket verdict and offer. Compare generated files with their inputs. An older build passed its link scan despite a broken ticket exercise. A separate read-only comparison found a different decision module on the public site. |
 | Unreleased | 2026-12-23 UTC | BD-240 · [Landfill search](web/src/client/sites.ts) | Normalize each site's searchable text once and sum its tonnage once per match. Invalidate renamed entries and rank by the current series. All 3,608 search results matched the prior order. Allow full-dataset and simulation checks to finish on a busy host, retaining the frame-time assertions. |
 | Unreleased | 2026-12-23 UTC | BD-240 · [Local site rehearsal](README.md#build-the-website) | Let the builder, link checker and local Chrome smoke use the same new OUT_DIR. Protect existing destinations. Copy only known assets and keep local page requests on the preview server. |
 | Unreleased | 2026-12-23 UTC | BD-240 · [Ticket verification](web/src/evidence.ts) | Write the journal v1 payload domain and UTF-8 byte lengths. The rebuilt verifier rejected even an untouched demonstration before this change. Show a finding only when it matches the edited object or receipts. Exercise all 68 slider and cover combinations and reject an unrelated journal error. |
