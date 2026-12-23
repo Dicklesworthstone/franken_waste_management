@@ -11,6 +11,7 @@
 //!   replays that month at a cut.
 //! - `refusal <code>` prints one row of the refusal registry.
 //! - `verify <args>` is `fwaste-verify <args>`.
+//! - `build-inputs` prints the compile-time site input digest when the builder supplied one.
 //! - `twin <name>` reads one JSON request on stdin and runs a digital twin: `terrain`, `storm`, `sweep`, `landfill`,
 //!   `fleet` or `surveys` (see `site_engine/twin.rs`).
 //!
@@ -44,7 +45,7 @@ const QUOTE: &str = "quote.special";
 const UNITS: &str = "units.convert";
 const TICKETS: &str = "sim.ticket-month";
 const USAGE: &str = "usage: site_engine quote | quotes | units <from> <to> | month | tickets <as-of> | \
-                     refusal <code> | verify <fwaste-verify args> | twin <name>";
+                     refusal <code> | verify <fwaste-verify args> | twin <name> | build-inputs";
 
 fn envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> Envelope {
     Envelope {
@@ -149,6 +150,17 @@ fn stdin() -> Vec<u8> {
     raw
 }
 
+// The builder compares this with its own digest before replacing a working module.
+// Never echo an arbitrary environment value from a build into the public response.
+fn build_inputs(digest: Option<&str>) -> Option<(Vec<u8>, i32)> {
+    let digest = digest?;
+    (digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    .then(|| (digest.as_bytes().to_vec(), 0))
+}
+
 fn run(args: &[String], as_of: &str) -> Option<(Vec<u8>, i32)> {
     let one = |env: Envelope| {
         let code = i32::from(env.exit.code());
@@ -156,6 +168,7 @@ fn run(args: &[String], as_of: &str) -> Option<(Vec<u8>, i32)> {
     };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
+        ["build-inputs"] => build_inputs(option_env!("FWASTE_ENGINE_INPUTS_SHA256")),
         ["quote"] => one(quote(&stdin(), as_of)),
         ["quotes"] => {
             let profiles: Vec<Value> = serde_json::from_slice(&stdin()).ok()?;
@@ -196,4 +209,27 @@ fn main() -> Status {
         return Status::from(ExitCode::VerificationFailure.code());
     }
     Status::from(u8::try_from(code).unwrap_or(1))
+}
+
+#[test]
+fn only_a_canonical_compiled_digest_can_identify_the_module() {
+    let digest = "0123456789abcdef".repeat(4);
+    assert_eq!(
+        build_inputs(Some(&digest)),
+        Some((digest.clone().into_bytes(), 0))
+    );
+    assert_eq!(build_inputs(None), None);
+    for wrong in [
+        digest.to_uppercase(),
+        digest[..63].to_string(),
+        "x".repeat(64),
+        format!("{digest}\n"),
+    ] {
+        assert_eq!(build_inputs(Some(&wrong)), None);
+    }
+    assert_eq!(
+        run(&["build-inputs".into()], ""),
+        build_inputs(option_env!("FWASTE_ENGINE_INPUTS_SHA256"))
+    );
+    assert_eq!(run(&["build-inputs".into(), digest], ""), None);
 }
