@@ -22,7 +22,7 @@ use fwaste_core::registry::REFUSALS;
 use fwaste_core::time::TxTime;
 use fwaste_core::wastedb::MAX_W0_SIDECAR_SHARE_BPS;
 use fwaste_ledger::LedgerError;
-use fwaste_ledger::forecast_registry::{Purpose, known_at};
+use fwaste_ledger::forecast_registry::{Outcome, Purpose, known_at};
 use fwaste_runtime::lab::{check_lab_detects_planted_obligation_leak, run_lab_protocol};
 use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World};
 use fwaste_wire::noclaim::NoClaimFlags;
@@ -122,16 +122,34 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
         let cut = match &globals.as_of {
             Some(ts) => match TxTime::parse(ts) {
                 Ok(t) => t,
-                Err(_) => forecast::HEAD,
+                Err(error) => {
+                    return crate::run::usage("triage", as_of, error.to_string(), Vec::new());
+                }
             },
             None => forecast::HEAD,
         };
         match known_at(Path::new(ledger_str), cut) {
             Ok(views) => {
                 for v in &views {
-                    if v.record.purpose == Purpose::Prospective && v.resolutions.is_empty() {
+                    if v.record.purpose == Purpose::Prospective {
+                        let target = v.record.target_vintage.declared();
+                        let mut matches =
+                            v.resolutions.iter().filter(|r| r.record.vintage == target);
+                        let reason = match (matches.next(), matches.next()) {
+                            (None, _) if v.resolutions.is_empty() => "no_resolution",
+                            (None, _) => "other_vintage_only",
+                            (Some(_), Some(_)) => "ambiguous_resolutions",
+                            (Some(r), None)
+                                if matches!(r.record.outcome, Outcome::Unresolved { .. }) =>
+                            {
+                                "unresolved"
+                            }
+                            (Some(_), None) => continue,
+                        };
                         forecasts_awaiting.push(json!({
                             "forecast": v.forecast.to_string(),
+                            "target_vintage": target,
+                            "reason": reason,
                             "world": v.world,
                             "estimand": v.record.estimand,
                             "subject": v.record.subject,
@@ -224,24 +242,9 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
     //    `--as-known-at` when `--as-of` was requested, INV-P13); remaining slots fill with distinct runnable checks.
     let forecast_action = |why: &str| -> Option<NextAction> {
         let ledger_str = ledger_env.as_deref()?;
-        if let Some(cut) = globals.as_of.as_deref() {
-            Some(NextAction::cmd(
-                &[
-                    "fwaste",
-                    "forecast",
-                    "show",
-                    ledger_str,
-                    "--as-known-at",
-                    cut,
-                ],
-                why,
-            ))
-        } else {
-            Some(NextAction::cmd(
-                &["fwaste", "forecast", "show", ledger_str],
-                why,
-            ))
-        }
+        let mut action = crate::run::show_action(globals, ledger_str, globals.as_of.as_deref());
+        action.why = why.to_owned();
+        Some(action)
     };
     let mut actions: Vec<(u8, NextAction, &'static str)> = Vec::with_capacity(3);
     let mut push_unique = |act: NextAction, rationale: &'static str| {

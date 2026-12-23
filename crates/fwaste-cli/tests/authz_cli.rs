@@ -80,7 +80,7 @@ fn run_fwaste(step: &str, cwd: &Path, args: &[&str]) -> (i32, Envelope, Value) {
             "envelope_digest": format!("sha256:{:x}", Sha256::digest(&out.stdout)),
             "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "refusal_codes": env.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>(),
-            "next_actions": env.next_actions.iter().map(|n| json!({"kind": n.kind, "argv": n.argv})).collect::<Vec<_>>(),
+            "next_actions": env.next_actions,
         })
     );
     (exit, env, value)
@@ -88,6 +88,99 @@ fn run_fwaste(step: &str, cwd: &Path, args: &[&str]) -> (i32, Envelope, Value) {
 
 fn write_mandate(path: &Path, m: &Mandate) {
     fs::write(path, serde_json::to_vec_pretty(m).unwrap()).unwrap();
+}
+
+#[test]
+fn resolution_commit_checks_its_world_before_opening_any_inputs() {
+    let d = fresh("forecast-world");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    for world in ["replay", "shadow"] {
+        let (exit, env, _) = run_fwaste(
+            &format!("deny-resolution-before-files-{world}"),
+            &d.0,
+            &[
+                "--world",
+                world,
+                "--mandate",
+                "absent.json",
+                "--commit",
+                &digest,
+                "forecast",
+                "score",
+                "--run",
+                "missing-run",
+                "--resolution",
+                "absent-resolution.json",
+            ],
+        );
+        assert_eq!(exit, 7);
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-300");
+        assert!(env.refusals[0].cause.contains("ForecastRegister"));
+        assert!(env.mandate.is_none());
+        assert_eq!(
+            env.next_actions[0].argv,
+            ["fwaste", "robot-docs", "verb", "plan"]
+        );
+    }
+    for world in ["sim", "reality"] {
+        let (exit, env, _) = run_fwaste(
+            &format!("deny-resolution-without-grant-{world}"),
+            &d.0,
+            &[
+                "--world",
+                world,
+                "--commit",
+                &digest,
+                "forecast",
+                "score",
+                "--run",
+                "missing-run",
+                "--resolution",
+                "absent-resolution.json",
+            ],
+        );
+        assert_eq!(exit, 7);
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-301");
+        assert_eq!(env.next_actions[0].argv, ["fwaste", "mandate", "show"]);
+    }
+    assert_eq!(fs::read_dir(&d.0).unwrap().count(), 0);
+}
+
+#[test]
+fn quote_preparation_validates_the_evidence_and_preserves_the_verdict() {
+    let d = fresh("quote-preparation");
+    let args = ["quote", "special", "--profile", "offer.json"];
+    let mut plan = args.to_vec();
+    plan.push("--plan");
+    let (exit, env, _) = run_fwaste("quote-plan-missing", &d.0, &plan);
+    assert_eq!(exit, 5);
+    assert!(env.plan_digest.is_none() && env.result.is_none());
+    assert!(env.next_actions[0].why.contains("offer.json"));
+    let path = d.0.join("offer.json");
+    let bytes = include_bytes!("../../../tests/e2e/gate-decide-01-m0-arm/e124.json");
+    fs::write(&path, bytes).unwrap();
+    let (exit, direct, _) = run_fwaste("quote-direct", &d.0, &args);
+    assert_eq!(exit, 0);
+    let (exit, preview, _) = run_fwaste("quote-plan-preview", &d.0, &plan);
+    assert_eq!(exit, 0);
+    assert!(preview.plan_digest.is_none());
+    assert_eq!(preview.next_actions, direct.next_actions);
+    let mut result = preview.result.unwrap();
+    assert_eq!(result["kind"], "indeterminate");
+    assert_eq!(
+        result.as_object_mut().unwrap().remove("plan").unwrap(),
+        json!({
+            "verbs": ["quote.special"], "effects": [], "admissions": [], "commit_supported": false,
+            "profile_sha256": format!("sha256:{:x}", Sha256::digest(bytes)),
+        })
+    );
+    assert_eq!(Some(result), direct.result);
+    assert_eq!(fs::read(&path).unwrap(), bytes.as_slice());
+    assert_eq!(fs::read_dir(&d.0).unwrap().count(), 1);
+    plan.extend(["--site", "unavailable"]);
+    let (exit, env, _) = run_fwaste("quote-plan-unsupported-site", &d.0, &plan);
+    assert_eq!(exit, 2);
+    assert!(env.next_actions[0].why.contains("--site"));
 }
 
 #[test]

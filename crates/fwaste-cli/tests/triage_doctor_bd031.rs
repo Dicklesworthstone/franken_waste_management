@@ -261,18 +261,93 @@ fn triage_respects_bitemporal_cuts_inv_p13_over_live_forecast_ledger() {
         )
         .unwrap();
     }
+    // Four more forecasts arrive after the original five cuts. An unrelated
+    // release, a censored value and two first releases all still need review.
+    let registered = TxTime::parse("2027-05-02T00:00:00Z").unwrap();
+    let named = Vintage::Named {
+        name: "second".into(),
+    };
+    let mut keys = Vec::new();
+    for (i, target_vintage) in [
+        VintageRule::NamedVintage {
+            name: "second".into(),
+        },
+        VintageRule::FirstRelease,
+        VintageRule::FirstRelease,
+        VintageRule::FinalizationRule {
+            rule: "final".into(),
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rec = ForecastRecord {
+            target_vintage,
+            ..mk_rec(6 + i as u8)
+        };
+        let key = register(
+            &mut w,
+            OccurrenceId::from_bytes([5 + i as u8; 16]),
+            World::Sim,
+            &rec,
+            registered,
+        )
+        .unwrap()
+        .forecast;
+        keys.push(key.to_string());
+    }
+    let at = TxTime::parse("2027-10-02T00:00:00Z").unwrap();
+    let value = || Outcome::Value {
+        value: Decimal::new(10000, 0).unwrap(),
+    };
+    for (i, (key, vintage, outcome, delay)) in [
+        (0, Vintage::FirstRelease, value(), 0),
+        (
+            1,
+            Vintage::FirstRelease,
+            Outcome::Unresolved {
+                reason: "not published".into(),
+            },
+            0,
+        ),
+        (2, Vintage::FirstRelease, value(), 0),
+        (2, Vintage::FirstRelease, value(), 0),
+        (3, Vintage::Final, value(), 0),
+        (0, named, value(), 60),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let resolution = ResolutionRecord {
+            forecast: keys[key].clone(),
+            vintage,
+            outcome,
+            published: at.unix_seconds(),
+            retrieved: at.unix_seconds() + delay,
+        };
+        resolve(
+            &mut w,
+            OccurrenceId::from_bytes([10 + i as u8; 16]),
+            World::Sim,
+            &resolution,
+            at,
+        )
+        .unwrap();
+    }
     drop(w);
 
     let ledger_str = ledger_dir.to_str().unwrap();
     let envs = [("FWASTE_TRIAGE_LEDGER", ledger_str)];
 
-    // Verify INV-P13 across 5 chronological cuts: later registrations & resolutions NEVER leak into earlier cuts!
+    // Later registrations and resolutions cannot leak into earlier cuts.
     for (step, cut, want_total, want_awaiting) in [
         ("triage-cut-before-all", "2027-01-09T00:00:00Z", 0u64, 0u64),
         ("triage-cut-after-f1", "2027-01-10T00:30:00Z", 1, 1),
         ("triage-cut-after-both-reg", "2027-02-01T00:00:00Z", 2, 2),
         ("triage-cut-after-res1", "2027-03-10T00:00:00Z", 2, 1),
         ("triage-cut-after-res2", "2027-05-01T00:00:00Z", 2, 0),
+        ("triage-before-target", "2027-10-02T00:00:59Z", 6, 3),
+        ("triage-target-retrieved", "2027-10-02T00:01:00Z", 6, 2),
     ] {
         let (exit, env, val, _, _) = run_fwaste_env(step, &repo_root(), &["--as-of", cut], &envs);
         assert_eq!(exit, 0, "{step}");
@@ -289,6 +364,23 @@ fn triage_respects_bitemporal_cuts_inv_p13_over_live_forecast_ledger() {
             want_awaiting,
             "{step}"
         );
+        if want_total == 6 {
+            let waiting = val["result"]["forecasts_awaiting_resolution"]
+                .as_array()
+                .unwrap();
+            for (i, reason) in ["other_vintage_only", "unresolved", "ambiguous_resolutions"]
+                .into_iter()
+                .enumerate()
+            {
+                let item = waiting.iter().find(|r| r["forecast"] == keys[i]);
+                if i == 0 && want_awaiting == 2 {
+                    assert!(item.is_none());
+                } else {
+                    assert_eq!(item.unwrap()["reason"], reason);
+                }
+            }
+            assert!(!waiting.iter().any(|r| r["forecast"] == keys[3]));
+        }
         if want_awaiting > 0 {
             assert_eq!(
                 env.next_actions[0].argv,
@@ -306,9 +398,22 @@ fn triage_respects_bitemporal_cuts_inv_p13_over_live_forecast_ledger() {
                 .iter()
                 .map(String::as_str)
                 .collect();
-            let (c, _, _, _, _) =
+            let (c, _, shown, _, _) =
                 run_fwaste_env(&format!("{step}-follow-next"), &repo_root(), &args, &[]);
             assert_eq!(c, 0);
+            assert_eq!(shown["result"]["count"], want_total);
+            if want_total == 6 {
+                let target = shown["result"]["forecasts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["forecast"] == keys[0])
+                    .unwrap();
+                assert_eq!(
+                    target["resolutions"].as_array().unwrap().len(),
+                    if want_awaiting == 3 { 1 } else { 2 }
+                );
+            }
         }
     }
 }

@@ -1138,9 +1138,87 @@ fn forecast_paired_readers_use_the_same_observations() {
                     .unwrap()
                     .contains("--as-known-at")
             );
+            let early = "2027-01-16T00:00:00Z";
+            let prior = "2000-01-01T00:00:00Z";
+            let monitor = read(
+                "early-monitor",
+                &[
+                    "--world",
+                    "shadow",
+                    "--principal",
+                    "reviewer",
+                    "forecast",
+                    "monitor",
+                    run,
+                    "--monitor",
+                    file,
+                    "--as-known-at",
+                    early,
+                ],
+                0,
+            );
+            let missing = read(
+                "missing-key",
+                &[
+                    "forecast",
+                    "show",
+                    run,
+                    "--forecast",
+                    &keys[0].0.to_string(),
+                    "--as-known-at",
+                    prior,
+                ],
+                5,
+            );
+            let malformed = read(
+                "malformed-key",
+                &[
+                    "forecast",
+                    "show",
+                    run,
+                    "--forecast",
+                    "bad-key",
+                    "--as-known-at",
+                    prior,
+                ],
+                2,
+            );
+            for (step, env, cut, count) in [
+                ("follow-board", &before, early, 2),
+                ("follow-monitor", &monitor, early, 2),
+                ("follow-missing", &missing, prior, 0),
+                ("follow-malformed", &malformed, prior, 0),
+                ("follow-preview", &refused, prior, 0),
+            ] {
+                let actions: Vec<_> = env["next_actions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|action| action["kind"] == "cmd")
+                    .collect();
+                assert_eq!(actions.len(), 1, "{step}");
+                let argv: Vec<_> = actions[0]["argv"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|part| part.as_str().unwrap())
+                    .collect();
+                assert_eq!(argv[0], "fwaste");
+                assert!(argv.ends_with(&["forecast", "show", run, "--as-known-at", cut]));
+                let shown = read(step, &argv[1..], 0);
+                assert_eq!(shown["world"], env["world"]);
+                assert_eq!(shown["principal"], env["principal"]);
+                assert_eq!(shown["result"]["count"], count);
+                let forecasts = shown["result"]["forecasts"].as_array().unwrap();
+                assert_eq!(forecasts.len(), count);
+                assert!(
+                    forecasts.iter().all(|v| v["resolutions"] == json!([])),
+                    "{step}"
+                );
+            }
         }
     }
-    assert_eq!(check_steps(&log, &run_id).unwrap(), 16);
+    assert_eq!(check_steps(&log, &run_id).unwrap(), 24);
 }
 
 /// Change the contents behind exactly the same path. Read the printed

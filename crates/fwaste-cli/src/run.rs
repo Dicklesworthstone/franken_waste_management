@@ -42,6 +42,7 @@ use fwaste_wire::envelope::{
 };
 use fwaste_wire::noclaim::NoClaimFlags;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use std::path::Path;
 
 /// The verbs this build implements, by id.
@@ -468,12 +469,17 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         mandate: loaded_mandate.as_ref(),
     };
     if verb.id == "forecast.score" && globals.as_of.is_some() {
+        let next = resolve_run_dir(&call, &as_of)
+            .ok()
+            .map(|run| show_action(&globals, &run, Some(&as_of)))
+            .into_iter()
+            .collect();
         return stamp(
             usage(
                 verb.id,
                 &as_of,
                 "forecast score previews or commits a new resolution against the current ledger. For a historical score use forecast show <run> --as-known-at <t>.".to_owned(),
-                Vec::new(),
+                next,
             ),
             world,
             principal_opt,
@@ -483,10 +489,10 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
 
     if let Some(commit_digest) = &globals.commit {
         if !is_sha256_digest(commit_digest)
-            && (matches!(
+            && matches!(
                 action_class,
                 ActionClass::SimCommit | ActionClass::ForecastRegister
-            ) || verb.id == "forecast.score")
+            )
         {
             return stamp(
                 usage(
@@ -514,28 +520,6 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             return stamp(out, world, principal_opt, mandate_id);
         }
         if verb.id == "forecast.score" {
-            // Committing a resolution mutates the ledger: enforce ForecastRegister world & mandate authz.
-            let req = AuthzRequest {
-                verb: verb.id,
-                world,
-                action_class: ActionClass::ForecastRegister,
-                principal: effective_principal,
-                mandate: loaded_mandate.as_ref(),
-                authority_basis: AuthorityBasis::CharterMandate,
-                prepared_by: None,
-                requested_exposure: None,
-                now_secs: effective_now_secs,
-                receipt_world_for_reality_guard: None,
-            };
-            if let Err(refusal) = authorize(&req) {
-                return refusal.envelope_with_context(
-                    verb.id,
-                    world,
-                    &as_of,
-                    mandate_id.map(str::to_string),
-                    principal_opt.map(str::to_string),
-                );
-            }
             let out = forecast_score(&call, &globals, caller, now, &as_of, Some(commit_digest));
             return stamp(out, world, principal_opt, mandate_id);
         }
@@ -574,7 +558,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             mandate_id,
         );
     }
-    if globals.plan {
+    if globals.plan && verb.id != "quote.special" {
         if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
             let out = forecast_register(&call, &globals, caller, now, &as_of, RegisterMode::Plan);
             return stamp(out, world, principal_opt, mandate_id);
@@ -650,7 +634,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "gate.status" => gate_status(&call, &as_of),
         "receipt.export" => receipt_export(&call, &as_of),
         "units.convert" => units_convert(&call, &as_of),
-        "quote.special" => quote_special(&call, &as_of),
+        "quote.special" => quote_special(&call, &as_of, globals.plan),
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
         "wastedb.pack" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::pack()),
         "wastedb.parity" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::parity()),
@@ -819,10 +803,30 @@ fn known_at_cut(
     }
 }
 
-fn show_action(run: &str) -> NextAction {
+fn forecast_argv(g: &Globals) -> Vec<&str> {
+    let mut args = vec!["fwaste"];
+    for (flag, value) in [
+        ("--world", g.world.as_deref()),
+        ("--principal", g.principal.as_deref()),
+        ("--mandate", g.mandate.as_deref()),
+    ] {
+        if let Some(value) = value {
+            args.extend([flag, value]);
+        }
+    }
+    args
+}
+
+/// A recovery read must not advance the caller's observation time.
+pub(crate) fn show_action(g: &Globals, run: &str, at: Option<&str>) -> NextAction {
+    let mut args = forecast_argv(g);
+    args.extend(["forecast", "show", run]);
+    if let Some(cut) = at {
+        args.extend(["--as-known-at", cut]);
+    }
     NextAction::cmd(
-        &["fwaste", "forecast", "show", run],
-        "every forecast the ledger holds, with its resolutions and scores",
+        &args,
+        "List the forecasts, resolutions and scores visible at this cut.",
     )
 }
 
@@ -840,7 +844,11 @@ fn forecast_show(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
                 id,
                 as_of,
                 format!("--forecast takes a registration key, <occurrence>:sha256:<hex>: {e}"),
-                vec![show_action(&call.args[0])],
+                vec![show_action(
+                    globals,
+                    &call.args[0],
+                    call.flag("--as-known-at"),
+                )],
             );
         }
     };
@@ -849,10 +857,9 @@ fn forecast_show(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         Ok(Shown::Report(r)) => envelope(id, as_of, ExitCode::Ok, Some(r)),
         Ok(Shown::NoSuchForecast(k)) => {
             let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
-            env.next_actions.push(NextAction::cmd(
-                &["fwaste", "forecast", "show", call.args[0].as_str()],
-                &format!("the ledger holds no forecast {k} at this cut; list the ones it holds"),
-            ));
+            let mut next = show_action(globals, &call.args[0], call.flag("--as-known-at"));
+            next.why = format!("No forecast {k} at this cut. List the forecasts visible then.");
+            env.next_actions.push(next);
             env
         }
     }
@@ -939,7 +946,11 @@ fn forecast_monitor(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         Err(e) => ledger_failure(id, as_of, e),
         Ok(r) => {
             let mut env = envelope(id, as_of, ExitCode::Ok, Some(r));
-            env.next_actions.push(show_action(&call.args[0]));
+            env.next_actions.push(show_action(
+                globals,
+                &call.args[0],
+                call.flag("--as-known-at"),
+            ));
             env
         }
     }
@@ -1113,7 +1124,7 @@ fn units_convert(call: &Call, as_of: &str) -> Envelope {
 /// `fwaste quote special --profile <file>` (§4.3 J2; BD-084a): the E124 special-waste card in closed form, from a
 /// profile file. `--site` names a site whose AUF set and λ are read from the twin at M1 (BD-084); at M0 the profile
 /// carries them.
-fn quote_special(call: &Call, as_of: &str) -> Envelope {
+fn quote_special(call: &Call, as_of: &str, plan: bool) -> Envelope {
     let id = call.verb.id;
     if call.has("--site") {
         return usage(
@@ -1139,7 +1150,15 @@ fn quote_special(call: &Call, as_of: &str) -> Envelope {
         }
     };
     match special::parse_profile(&bytes).and_then(|p| special::card(&p)) {
-        Ok((result, next)) => {
+        Ok((mut result, next)) => {
+            if plan {
+                // Preparation has the same evidence requirements and set-valued
+                // verdict as the card. No effect or commit token exists at M0.
+                result["plan"] = json!({
+                    "verbs": [id], "effects": [], "admissions": [], "commit_supported": false,
+                    "profile_sha256": format!("sha256:{:x}", Sha256::digest(&bytes)),
+                });
+            }
             let mut env = envelope(id, as_of, ExitCode::Ok, Some(result));
             env.next_actions = next;
             env
@@ -1536,16 +1555,7 @@ fn forecast_action(
     occurrence: Option<&str>,
     digest: Option<&str>,
 ) -> NextAction {
-    let mut args = vec!["fwaste"];
-    for (flag, value) in [
-        ("--world", g.world.as_deref()),
-        ("--principal", g.principal.as_deref()),
-        ("--mandate", g.mandate.as_deref()),
-    ] {
-        if let Some(value) = value {
-            args.extend([flag, value]);
-        }
-    }
+    let mut args = forecast_argv(g);
     let why = if let Some(digest) = digest {
         if g.mandate.is_none() {
             return NextAction::human(
@@ -1758,7 +1768,7 @@ fn forecast_score(
             env.plan_digest = Some(out.plan_digest.clone());
             if let Some(key) = out.receipt_key {
                 env.receipts.push(format!("cas:{key}"));
-                env.next_actions.push(show_action(&run));
+                env.next_actions.push(show_action(g, &run, None));
             } else {
                 let occ_hex = out.occurrence.hex();
                 env.next_actions.push(forecast_action(
@@ -1796,7 +1806,8 @@ fn forecast_leaderboard(call: &Call, globals: &Globals, as_of: &str) -> Envelope
     match forecast::leaderboard(Path::new(&run), cut, call.flag("--model"), vintage.as_ref()) {
         Ok(r) => {
             let mut env = envelope(id, as_of, ExitCode::Ok, Some(r));
-            env.next_actions.push(show_action(&run));
+            env.next_actions
+                .push(show_action(globals, &run, call.flag("--as-known-at")));
             env
         }
         Err(e) => ledger_failure(id, as_of, e),
