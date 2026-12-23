@@ -21,24 +21,107 @@ export function calm(): Promise<void> {
   });
 }
 
-/** Runs one a few milliseconds at a time, so the page never catches on it, and none while the page is scrolling. */
-export async function slowly<T>(job: Generator<void, T>): Promise<T> {
-  await calm();
-  for (;;) {
-    const from = performance.now();
-    let pause = 0;
-    while (performance.now() - from < 9) {
-      const r = job.next();
-      if (r.done) return r.value;
-      if (resting) {
-        resting = false;
-        pause = 16;
-        break;
-      }
-    }
-    await new Promise((go) => setTimeout(go, pause));
-    await calm();
+interface Job {
+  steps: Generator<void, unknown>;
+  done(value: unknown): void;
+  failed(error: unknown): void;
+}
+/** Every job under way, the next to go first. They share one allowance of time a frame between them. */
+let jobs: Job[] = [];
+let booked = false;
+/** When a scroll began to hold the jobs back. */
+let held = 0;
+
+/**
+ * Runs one a few milliseconds at a time, so the page never catches on it, and none while the page is scrolling. All
+ * the jobs under way share the time the browser has spare between frames: each of them yielding to the page on its
+ * own, several would run one after another before the next frame was drawn.
+ */
+export function slowly<T>(steps: Generator<void, T>): Promise<T> {
+  return new Promise<T>((done, failed) => {
+    jobs.push({ steps, done: done as (value: unknown) => void, failed });
+    // One started while the page is still, before the jobs have had their share of this frame, goes straight after the
+    // code that started it: a scene put together by many short jobs, one after another, doesn't wait a frame for each.
+    if (!booked && performance.now() - scrolled > 180 && share() > 1) {
+      booked = true;
+      queueMicrotask(() => turn(performance.now() + share()));
+    } else book();
+  });
+}
+/** The jobs' time in the current stretch of a frame's length, and what is left of their share of it. */
+let stretch = -Infinity;
+let spent = 0;
+function share() {
+  const now = performance.now();
+  if (now - stretch > 16) [stretch, spent] = [now, 0];
+  return 6 - spent;
+}
+/** Asks for a turn, if none is asked for yet. */
+function book(after = 0) {
+  if (booked || !jobs.length) return;
+  booked = true;
+  setTimeout(when, after);
+}
+/** Gives the jobs their turn when the page has time for them. */
+function when() {
+  const now = performance.now();
+  if (now - scrolled < 180) {
+    held ||= now;
+    // A long scroll still lets them creep on.
+    if (now - held < 1000) return void setTimeout(when, 60);
+    held = 0;
+    return turn(now + 4);
   }
+  held = 0;
+  if (typeof requestIdleCallback === "function")
+    requestIdleCallback(
+      (idle) => {
+        if (performance.now() - scrolled < 180) return void setTimeout(when, 60);
+        // Between frames, what is left of this one. A longer spell means no frame is due: nothing on the page is
+        // moving, and the jobs can have most of it.
+        const left = idle.timeRemaining();
+        turn(performance.now() + (idle.didTimeout ? 5 : Math.min(left, left > 17 ? 45 : 10)));
+      },
+      { timeout: 120 },
+    );
+  // Without idle callbacks, the turn comes just after a frame is drawn.
+  else if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(() => turn(performance.now() + 8), 0));
+  else turn(now + 9);
+}
+/** Steps the jobs in order until `end`. Those that had a go wait behind those that didn't. */
+function turn(end: number) {
+  booked = false;
+  share();
+  const start = performance.now();
+  const round = jobs;
+  jobs = [];
+  const went: Job[] = [];
+  let k = 0;
+  let worked = false;
+  for (; k < round.length && performance.now() < end; k++) {
+    const job = round[k]!;
+    try {
+      let r = job.steps.next();
+      while (!r.done && !resting && performance.now() < end) r = job.steps.next();
+      if (r.done) {
+        job.done(r.value);
+        worked = true;
+        continue;
+      }
+      // One that is waiting on the graphics process rests until the next turn.
+      if (resting) resting = false;
+      else worked = true;
+      went.push(job);
+    } catch (error) {
+      resting = false;
+      job.failed(error);
+    }
+  }
+  spent += performance.now() - start;
+  // Jobs started meanwhile come last.
+  jobs = [...round.slice(k), ...went, ...jobs];
+  // Only waiting: look again a frame later.
+  book(worked ? 0 : 16);
 }
 /** Runs one to its end, for a caller that can't wait. */
 export function atOnce<T>(job: Generator<void, T>): T {

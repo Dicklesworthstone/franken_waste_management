@@ -55,6 +55,11 @@ export interface Loop {
   running: boolean;
   /** Draws one frame soon, whether or not the loop is running. */
   poke(): void;
+  /**
+   * Runs about ten times a second instead of every frame, for a scene whose still picture is showing. A frame always
+   * due would leave the page no spare time between frames to build the scene in.
+   */
+  sparing: boolean;
 }
 
 /** Calls draw on every frame while `root` is on screen and the page is visible. */
@@ -63,13 +68,21 @@ export function loop(root: Element, draw: (dt: number, now: number) => void, run
   let last = 0;
   let shown = false;
   let once = false;
+  let sparing = false;
+  let later = 0;
   const tick = (now: number) => {
     raf = 0;
     once = false;
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
     draw(dt, now);
-    if (running) wake();
+    if (!running) return;
+    if (!sparing) wake();
+    else
+      later ||= window.setTimeout(() => {
+        later = 0;
+        wake();
+      }, 100);
   };
   const wake = () => {
     if (raf || document.hidden || !shown || !(running || once)) return;
@@ -99,6 +112,16 @@ export function loop(root: Element, draw: (dt: number, now: number) => void, run
     },
     poke() {
       once = true;
+      wake();
+    },
+    get sparing() {
+      return sparing;
+    },
+    set sparing(v) {
+      sparing = v;
+      if (v || !later) return;
+      clearTimeout(later);
+      later = 0;
       wake();
     },
   };

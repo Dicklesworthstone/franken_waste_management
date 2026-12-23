@@ -290,8 +290,11 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     .catch((error) => console.warn("The landfill was not built.", error))
     .then(() => {
       built = true;
+      turning.sparing = false;
       turning.poke();
     });
+  // Until then the still picture shows, and the page's spare time between frames goes to building it.
+  turning.sparing = true;
 
   let settle = 0;
   return {

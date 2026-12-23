@@ -281,6 +281,7 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     // The shaders are built off the page's own thread. Asking for the first frame without waiting would stop the page.
     await compiled(renderer, scene, camera).catch(() => {});
     shown = true;
+    turning.sparing = false;
     move(0);
     draw(0);
     root.dataset.live = "";
@@ -329,6 +330,8 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     // Whatever is still on its way after a few seconds in view can arrive in the scene itself.
     else if (set) late ||= window.setTimeout(() => void open(), 7000);
   });
+  // Until the scene takes over, its still picture shows, and nothing needs drawing every frame.
+  turning.sparing = true;
   fit(
     canvas,
     (w, h, r) => {

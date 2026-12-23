@@ -30,7 +30,6 @@ const LIFTS = 4;
 const HEAD_START = 8;
 const LB = 1 / 4.4482216;
 const { trackX, axleY, axleZ, drumR, tipR } = COMPACTOR;
-const pause = () => new Promise<void>((done) => setTimeout(done, 0));
 
 export default async function (root: HTMLElement) {
   const plan = { ...OPENING };
@@ -246,14 +245,16 @@ export default async function (root: HTMLElement) {
     const mine = ++job;
     const next = mirrored(engine.machine({ lift: plan.lift, grade: plan.grade, passes: plan.passes, cell: 0.1, seed: SEED }));
     const [h, d] = [next.heights().slice(), next.densities().slice()];
-    let from = performance.now();
-    for (let t = 0; t < ahead; t += 0.1) {
-      next.step(0.1);
-      if (performance.now() - from < 12) continue;
-      await pause();
-      from = performance.now();
-      if (mine !== job) return next.free();
-    }
+    // The work done before, a few steps a frame, in the time the page has spare.
+    const caught = function* () {
+      for (let t = 0; t < ahead; t += 0.1) {
+        next.step(0.1);
+        yield;
+        if (mine !== job) return false;
+      }
+      return true;
+    };
+    if (ahead > 0 && !(await slowly(caught()))) return next.free();
     m?.free();
     m = next;
     const { nx, ny, cell, x0 } = m.grid;
