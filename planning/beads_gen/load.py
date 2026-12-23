@@ -7,7 +7,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
 sys.path.insert(0, HERE)
-from tracker import ISSUE_ID, blockers, live_graph
+from tracker import ISSUE_ID, blockers, command_timeout, live_graph
 
 PROJ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 try:
@@ -21,7 +21,7 @@ fails = []
 
 
 def br(*args):
-    p = subprocess.run(['br', *args], cwd=PROJ, capture_output=True, text=True, timeout=90)
+    p = subprocess.run(['br', *args], cwd=PROJ, capture_output=True, text=True, timeout=command_timeout(args))
     if p.returncode != 0:
         if args[0] == 'create':
             sys.exit('br create failed. Check the external reference before retrying. ' + p.stderr.strip()[-300:])

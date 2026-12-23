@@ -6,6 +6,15 @@ import re
 ISSUE_ID = re.compile(r'[a-zA-Z0-9]+-[a-zA-Z0-9]+(?:\.\d+)*')
 
 
+def command_timeout(args):
+    """Allow the single graph read to scale without extending a write's timeout."""
+    # The preflight reads all descriptions and comments in one call. On a busy
+    # host the 243-issue snapshot already took more than 90 seconds.
+    if tuple(args[:4]) == ('--no-auto-import', '--no-auto-flush', 'show', '--json'):
+        return min(600, max(90, 2 * (len(args) - 4)))
+    return 90
+
+
 def blockers(spec):
     items = spec['beads'] + spec['milestones']
     return ({(b['id'], dep) for b in items for dep in b['deps']}

@@ -1,7 +1,7 @@
 //! BD-008, GATE-REG-01: `fwaste-verify plan check [--plan <file>]` runs the plan's registry checks offline.
 //!
 //! - The plan passes. Its §51 equals the compiled gate register row for row, and every gate, refusal code, KA row and
-//!   bead it names is defined: 158 gate rows, 248 refusal codes, 94 KA rows, 218 beads.
+//!   bead it names is defined: 158 gate rows, 248 refusal codes, 94 KA rows, 223 beads.
 //! - Each planted defect is reported, by the real binary on a copy of the plan:
 //!   - an undefined refusal code, KA row, bead and gate (FWASTE-REF-541);
 //!   - a §51 row edited away from the compiled register, the case of a hand-edited generated table
@@ -136,7 +136,7 @@ fn the_plan_passes_its_own_check() {
     assert_eq!(res["gate_rows"], json!(158));
     assert_eq!(res["refusal_codes"], json!(248));
     assert_eq!(res["ka_rows"], json!(94));
-    assert_eq!(res["beads"], json!(218));
+    assert_eq!(res["beads"], json!(223));
     assert_eq!(res["findings"], json!([]));
     // Run from the repository root, the plan needs no flag.
     let (exit, v) = verify("plan-default", &r, &["plan", "check", "--as-of", AS_OF]);
@@ -176,6 +176,14 @@ fn each_planted_defect_is_reported() {
         assert_eq!(e.matches(&format!("{id} ")).count(), 1, "{id} once: {e}");
     }
     assert!(e.contains("4 finding(s)"), "{e}");
+
+    // Keep the table size constant. The quote and release checks still need the
+    // missing producer, even if another valid id takes its place.
+    let missing = with_row(&text, "| BD-238 |", |l| l.replacen("BD-238", "BD-998", 1));
+    let (exit, v) = run("missing-quote-producer", &missing);
+    assert_eq!(exit, 8, "{v}");
+    assert_eq!(codes(&v), ["FWASTE-REF-541"], "{v}");
+    assert_eq!(evidence(&v).matches("BD-238 ").count(), 1, "{v}");
 
     // A §51 row that no longer matches the compiled register: the generated table is stale or was edited by hand.
     let edited = with_row(&text, "| GATE-SURF-01 |", |l| {

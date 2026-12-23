@@ -9,6 +9,21 @@ from tempfile import mkdtemp
 import unittest
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tracker import command_timeout
+
+
+class GraphRead(unittest.TestCase):
+    def test_only_the_read_only_snapshot_has_a_larger_bounded_timeout(self):
+        ids = [f"fw-abc.{i}" for i in range(248)]
+        args = ["--no-auto-import", "--no-auto-flush", "show", "--json"]
+        self.assertEqual(command_timeout(args + ids[:1]), 90)
+        self.assertEqual(command_timeout(args + ids), 496)
+        self.assertEqual(command_timeout(args + ids * 10), 600)
+        for verb in ("create", "update", "dep", "count"):
+            self.assertEqual(command_timeout([verb, *ids]), 90)
+
+
 class Tracker(unittest.TestCase):
     def setUp(self):
         self.root = Path(mkdtemp(prefix="fwaste-sync-")).resolve()

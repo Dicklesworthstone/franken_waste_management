@@ -122,7 +122,7 @@ Each decision class in Part III is a gym task family.
 | Diesel, wages | EIA diesel, OEWS wages | E221, E113 | M2 |
 | Shocks | PFAS rule, GHGRP end, methane rule, incident drills (IW-06) | E128, E203 | M2 |
 | Reference external environment | Sealed rules, rival conduct and world parameters; own assets valued as built (review E07) | ADJ §6 X-C2 | M1 |
-| Weather and disruption field | One correlated `ScenarioField` across subsystems, with an independent ablation (review P30) | §41 | M2 |
+| Weather and disruption field | One correlated `ScenarioField` across subsystems, with an independent ablation (review P30) | §41 | M1 storm and ablation, extended at M2 |
 
   - Public data cannot identify these (E015). The gym varies them as world-level latents, drawn once per world
     and observed only through operators; policies are nonanticipative `DecisionRule`s (ADR-TWIN-22, review E11).
@@ -145,9 +145,13 @@ Each decision class in Part III is a gym task family.
     date, cash-flow boundary and discount curve D(0, t) (ADR-CORE-12). Values already in present-value form are
     typed `PvMoney` and are never discounted twice (FWASTE-REF-123).
   - **The score** of policy π over horizon H is
-    S_H^π = Σ_{0<t≤H} D(0,t) · FCF_t^π + D(0,H) · V_H(X_H^π, B_H^π),
+    S_H^π = Σ_{0≤t≤H} D(0,t) · FCF_t^π + D(0,H) · V_H(X_H^π, B_H^π),
     where X_H is the full terminal enterprise state, B_H the belief state, and V_H the joint continuation value
     (ADR-AIR-06) under the sealed reference external environment.
+    Measure the opening state immediately before the first action. D(0,0) = 1. Include each charter cash
+    flow at t = 0 once. Do not book the opening balance as income. Use the state after the events at H,
+    including obligations they created. Continuation includes only subsequent flows. When splicing two
+    runs at H, the first owns all events at H and the second opens from that post-event state.
   - **Cash-flow boundary by charter (review E02).** The two conventions are never combined:
     - *Enterprise value.* FCF_t = operating plus investing cash after cash tax (IAS 7 categories). Debt and equity
       issuance, principal repayment and distributions are excluded; V_H values operating assets and obligations
@@ -659,7 +663,8 @@ This section owns:
 - The eight `no_claim` members serialize as the JSON literal `false` through a hand-written serializer (a derived
   unit-struct serializer would emit `null`; review A03), are pinned by `const: false` in the schema, and cannot be
   set true (§12).
-- `result.kind` ∈ {`robust`, `indeterminate`, `value`, `set`, `report`}.
+- `result.kind` ∈ {`robust`, `indeterminate`, `value`, `set`, `report`, `job`}. A job returns the id
+  needed by `job status` and `job wait` (§44.3). Only its terminal result can supply the requested answer.
 
 **Agent-legible nouns.** Each is defined in `robot-docs` with units, support and the verbs that act on it:
 

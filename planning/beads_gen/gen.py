@@ -583,11 +583,10 @@ CURATED_NOTES.update({
                'BD-103b compares the scorer with them. The planted-exploit suite belongs to BD-105 and the incident '
                'drills to BD-112; neither is a closing condition here. The 7% real reruns use the dated cash flows '
                'in Appendix K.6 ("Timing for the 7% real reruns").',
-    'BD-136a': 'Two checked records, independent of the M1 JoinReport (BD-136): the consent request, dated on or '
-               'before 2027-01-15, and the receipt of a consented, minimized sample with real join multiplicities, '
-               'dated on or before 2027-04-11. Before BD-028 and BD-021 close, both use the ADR-VER-05 Records and '
-               'bootstrap routes. A missed date is recorded with its actual date, never hidden; KILL-WEDGE-DATA is '
-               'decided at M1 by BD-136.',
+    'BD-136a': 'Check both signed outcomes separately from the M1 JoinReport. A pass requires a sent request '
+               'by 2027-01-15 and receipt of a consented, minimized sample with real join multiplicities by '
+               '2027-04-11. Record each missed checkpoint as a miss with its actual date. BD-136 can then '
+               'decide KILL-WEDGE-DATA at M1. Keep proof of a miss separate from authorization or a pass.',
     'BD-136': 'Two closing routes. Success: the JoinReport, the decision-specific data contract and a first useful '
               'decision result (ADR-FIELD-02). No consented sample by M1: the KILL-WEDGE-DATA disposition is recorded '
               '(FL-1 Shadow to M3; real-world claims narrow to synthetic + public) and the bead closes on that '
@@ -679,6 +678,10 @@ for _b in BEADS:
     _q = re.search(r'\barms?\b|harness|dry run|first pass|checkpoint|on the M\d|decision recorded', _b['done'])
     if _ann:
         MS[_k], HOW[_k] = min(_ann, key=ORDER.index), 'explicit'
+        # An explicit early date does not cancel §55.3. Keep both checks,
+        # including the rerun at the register date. A fixture is not a gate.
+        if _gm and not _q and ORDER.index(MS[_k]) < min(map(ORDER.index, _gm)):
+            PULLED[_k] = min(_gm, key=ORDER.index)
     elif _gm and all(x == 'Week 1' for x in _gm):
         MS[_k], HOW[_k] = 'Week 1', 'gate'
     elif _gm and not _q:
@@ -877,7 +880,9 @@ def integration_body(b):
               '', SUBSEC['57.22'][1], '', '## Consumers']
     for child in sorted(dependents.get(key, [])):
         lines.append(f"- {child} {BID[child]['title']}")
-    if key not in dependents:
+    if key == 'BD-242':
+        lines.append('The release owner checks public and private reproducibility claims separately from milestones.')
+    elif key not in dependents:
         lines.append('Dated review only.' if 'nonblocking follow-up' in b['done'] else MS[key] + ' exit review.')
     return '\n'.join(lines) + '\n', refs(''), refs(''), MS[key], [wp], [], []
 
@@ -998,6 +1003,12 @@ def bead_body(b):
                    'ready, close it through them as usual. Otherwise: ' % (
                        ', '.join('%s (%s)' % (t, TOOLS[t]) for t in boot),
                        'that tool' if len(boot) == 1 else 'those tools') + bundle)
+    elif b['id'] in NOCODE:
+        out.append('')
+        out.append('**Records (ADR-VER-05).** Verify the dated, signed record with its registered command. '
+                   'Before BD-028 and BD-021 close, the provisional route also requires the bootstrap bundle '
+                   'and a later independent rerun. Do not close on an unsigned record, a self-check or a '
+                   'manifest alone. Keep private evidence in the authorized compartment.')
     elif pre:
         out.append('')
         out.append('Closing prerequisites outside the blocking graph: %s. Work may start before they close; this '
@@ -1275,14 +1286,16 @@ def tests_section(b, r, r0, body=''):
     kind = NOCODE.get(b['id'])
     slug = b['id'].lower()
     if kind == 'capture':
-        out += ['- An independent inventory, `tests/e2e/%s/inventory.toml`, is committed before the capture runs: '
+        out += ['- An independent inventory, `tools/week1_capture/inventory.toml`, is committed before the capture runs: '
                 'every source and query on the enumerated list, every GHGRP HH/TT table-year 2010–2023 with its '
-                'expected row count, LMOP files and history, EIP RY2024, EFOM, RIMOM, SWIS and ECHO.' % slug,
-                '- `tests/e2e/%s/verify_manifest.sh` checks the capture against that inventory, not against its own '
+                'expected row count, LMOP files and history, EIP RY2024, EFOM, RIMOM, SWIS and ECHO. Compare the '
+                'capture revision with the pinned `evidence/bootstrap/BD-000/inventory.toml`.',
+                '- `bash tests/e2e/gate-data-01/bd-000.sh week1-20261201` must check the capture against that '
+                'inventory, not against its own '
                 'file list: every inventory item is present; every WARC re-hashes to the SHA-256 manifest; every '
                 'response parses offline with a success status, its declared length and the expected row count; '
                 'the external anchor (signed tag or RFC 3161 token) verifies; every timestamp is ≤ 2026-12-31. It '
-                'never re-fetches.' % slug,
+                'never re-fetches.',
                 '- Negative controls that must fail: an omitted table-year, a truncated response, a manifest entry '
                 'whose hash does not match, and a timestamp after 2026-12-31.',
                 '- Logs: each step emits the ADR-VER-04 fields (run id, step, command, exit code, envelope digest, '
@@ -1292,15 +1305,16 @@ def tests_section(b, r, r0, body=''):
         out += [('- Owner work, no product code. Evidence is the filing itself: a dated, signed record with the '
                  'upstream filing reference, committed beside the plan; a response or checkpoint alone does not '
                  'close this bead.' if b['id'] == 'BD-152' else
-                 '- Owner work, no product code. Evidence is a dated record (request sent, response, checkpoint) '
-                 'committed beside the plan; `fwaste-verify` checks the record exists and is signed off.'),
+                 '- Owner work, no product code. Verify both signed checkpoint outcomes with `fwaste-verify` '
+                 'under authorization. Keep each private record out of git and build syncs.'),
                 *(['- The filing record lists UA-FA-WM-01..18, all 18 present exactly once, each with its '
                    'upstream cross-reference (mining FD-FA-nn, aggregates UA-FA-n/UA-AGG-n); a check fails on a '
                    'missing, duplicated or unreferenced ask.'] if b['id'] == 'BD-152' else []),
                 '- Any code it triggers lands in the dependent beads with their own tests.']
     elif kind == 'docs':
-        out += ['- `xtask check-agents-md` parses AGENTS.md and README.md, runs every fenced command they name on a '
-                'clean checkout under `fwaste-gaterun`, and logs one ADR-VER-04 line per command.',
+        out += ['- `xtask check-agents-md` parses AGENTS.md and README.md and runs all `sh check` commands on a '
+                'clean checkout under `fwaste-gaterun`. Exercise the other commands through the tests in §57.71. '
+                'Log one ADR-VER-04 line per command.',
                 '- A planted broken command, or a command missing from a crate that exists, must fail the check '
                 'with a runnable next action.']
     elif kind == 'decision':
@@ -1564,7 +1578,7 @@ def context_blocks(b, r, body):
     hs = [h for h in CURATED_H.get(b['id'], []) if h in APPX_H]
     if hs:
         out += ['## Registry schema (Appendix H, DESIGN)'] + [APPX_H[h] for h in hs] + ['']
-    if b['id'] == 'BD-024' and 'K.5' in KINTRO:
+    if b['id'] in {'BD-024', 'BD-025', 'BD-114'} and 'K.5' in KINTRO:
         out += ['## The M1 KA-to-module matrix (Appendix K.5)', KINTRO['K.5'], '']
     return ('\n'.join(out) + '\n') if out else ''
 
@@ -1748,8 +1762,13 @@ for msn, date in [('M0', '2027-02-28'), ('M1', '2027-05-31'), ('M1.5', '2027-08-
                     'the gate must pass by this milestone: §55.3 deadline rule)' % (
                         x, a['arith'], ', '.join(cl), m, ', '.join(cl)))
     if not exits and not pulls:
-        body.append('None. This milestone closes once every cap gate below has been evaluated: passed, or failed '
-                    'with its kill or degraded behaviour recorded.')
+        body.append('No §51 exit rows. The §55.2 decision still requires evidence.')
+    acceptance = MS_ACCEPT.copy()
+    if msn == 'M4':
+        books = ('Verify the pinned posting and receipts, or the recorded KILL-FA-BRIDGE decision with '
+                 'signed workpaper bundles. Only the first supports a posting claim.')
+        body.append(books)
+        acceptance.append(books)
     if caps:
         body += ['', '## Cap gates (ADR-VER-08: evaluated at this milestone and never blocking it; a failure '
                  'invokes the named kill when the kill\'s own trigger is met, or the register\'s degraded behaviour, '
@@ -1792,7 +1811,8 @@ for msn, date in [('M0', '2027-02-28'), ('M1', '2027-05-31'), ('M1.5', '2027-08-
                  'expires 2026-12-31.']
     Path(OUT + 'desc/%s.md' % msn).write_text('\n'.join(body) + '\n', encoding="utf-8")
     spec['milestones'].append(dict(id=msn, title='Milestone %s exit (%s)' % (msn, date), deps=sorted(set(closers) | set(own)),
-                                   prev=prev, exits=exits, caps=caps, acceptance=MS_ACCEPT))
+                                   prev=prev, exits=exits, early_exits=[p[0] for p in pulls], caps=caps,
+                                   acceptance=acceptance))
     prev = msn
 
 Path(OUT + 'spec.json').write_text(json.dumps(spec, indent=1), encoding="utf-8")
@@ -1806,6 +1826,7 @@ print('gates w/o reg', sorted({g for g, _ in gate_closer if g not in REG}))
 print('exit/cap arms w/o closer', sorted((g, a['label']) for g, al in REGARM.items() for a in al
                                           if a['cls'] in ('exit', 'cap') and not gate_closer.get((g, arm_ms(g, a)))))
 print('milestone exits', {m['id']: len(m['exits']) for m in spec['milestones']})
+print('additional §55.3 exits', {m['id']: m['early_exits'] for m in spec['milestones'] if m['early_exits']})
 print('invariants without an owner', sorted(k for k in DEF if k.startswith('INV-') and k not in INV_OWNER))
 print('refusal codes without an owner', sorted(c for c in set(REFUSAL) | set(REF_SECS)
                                                if not any(c in v for v in REF_OWNED.values())))

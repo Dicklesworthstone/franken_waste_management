@@ -477,3 +477,13 @@ gate defined, registered and closed by a bead, and prose lines of at most 118 co
     kill triggers, OPEN defaults and known answers are unchanged.
   - v1.2 integration review (2026-12-18). §§57.21–57.52 assign pilot operations and cross-component
     acceptance runs to the integration reserve. The original package estimates remain intact.
+  - v1.2 implementation review (2026-12-23 UTC). The examples at K.6 charge the survey and incident
+    at t = 0. An open lower endpoint drops both. §§1.4, 42.5 and D.15 now include those flows once
+    (ADR-GYM-09, OR-WST-04/05/07/08). Apply the charter boundary to PX-WST-46. Its legacy net-debt
+    treatment is a negative control under enterprise value. §44.4 admits the job required by ADR-SURF-02.
+    §§57.7–57.21 and 57.64–57.72 assign the comparisons, early route test and release work from the
+    [implementation review](planning/reviews/REALITY_CHECK_2026-12-18.md) at `2c6ad75`.
+    The inputs for BD-084, 113, 114, 150, 153 and 179 now include the producers of their tested
+    decisions. BD-025, 087, 123 and 150 identify the early K.5 obligations. §42.4 distinguishes
+    the M1 storm test from the M2 extensions. §2.3 T4 follows the external tax boundary in §30.7.
+    No known answer, gate arithmetic, kill trigger, OPEN default or milestone date changes.

@@ -8,7 +8,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
 sys.path.insert(0, HERE)
-from tracker import blockers, live_graph
+from tracker import blockers, command_timeout, live_graph
 
 PROJ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 try:
@@ -25,7 +25,7 @@ forced = []
 
 
 def br(*args):
-    p = subprocess.run(['br', *args], cwd=PROJ, capture_output=True, text=True, timeout=90)
+    p = subprocess.run(['br', *args], cwd=PROJ, capture_output=True, text=True, timeout=command_timeout(args))
     if p.returncode != 0 and 'without --force' in p.stderr and args[0] == 'update':
         # shrink guard: intended when polishing removes irrelevant verbatim text; the new text is the reviewed one
         p = subprocess.run(['br', *args, '--force'], cwd=PROJ, capture_output=True, text=True, timeout=90)

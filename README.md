@@ -114,12 +114,12 @@ The [national twin guide](docs/us-waste-twin.md) explains the evidence, remainin
 gaps and how to build and verify the current edition.
 
 > **M0 is in progress.** The [December reality check](planning/reviews/REALITY_CHECK_2026-12-18.md) covers the
-> executable examples, failed checks and missing evidence as of December 18. The ticket trace is a fixture.
+> executable examples, failed checks and missing evidence as of December 23 UTC. The ticket trace is a fixture.
 > The CLI now reads [Texas and California cards](docs/state-records.md). The commercial season and independent
 > qualification of the pilot and milestone are still ahead.
 >
-> The repository holds the design plan (v1.2, about 11,200 lines), the
-> evidence it rests on, the full review record and a bead graph of 218 tasks. Implementation began on 2026-12-01:
+> The repository holds the design plan (v1.2), the
+> evidence it rests on, the full review record and a bead graph of 223 tasks. Implementation began on 2026-12-01:
 > - **BD-000** (the day-1 web-archive capture of at-risk public data) is captured, verified and anchored with RFC 3161
 >   timestamps ([`evidence/bootstrap/BD-000/`](evidence/bootstrap/BD-000/)).
 > - The ask set for franken_accounting (**BD-152**) is filed as
@@ -201,8 +201,10 @@ gaps and how to build and verify the current edition.
 >   but the active short-ton calculation changes the median and the set of comparable pairs. The original
 >   November 30 B4 source bytes still need authentication.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
->   `registries/ka.toml` must equal Appendix K.5's assignment (87 rows: 76 at M1, 11 at M2), and the test plants
->   each kind of drift. `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
+>   `registries/ka.toml` must equal Appendix K.5's assignment for its base number. The 87 assigned base numbers
+>   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. At the December 23 review
+>   only 16 of the 80 had a declared runner, including the unresolved case 76.
+>   `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
 >   run id.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
 >   `fwaste quote special --profile <file>` prices a special-waste offer from a profile file: E124 in closed form, on
@@ -441,18 +443,21 @@ bv --robot-triage        # graph-aware triage (never run bare `bv`; it opens a T
 br show <id> --json      # one bead: deliverable, closing evidence, governing decisions, tests, dependencies
 ```
 
-The graph has 218 task beads, 19 work-package epics and 6 milestone beads, with 855 blocking edges and no
+The graph has 223 task beads, 19 work-package epics and 6 milestone beads, with 888 blocking edges and no
 cycles. Each bead quotes the plan text it needs verbatim, so an engineer can work from the bead alone. Closure
 requires a `GateRecord` or known-answer run id that `fwaste-verify` checks offline (ADR-VER-05). Eligible bootstrap
 tasks can close provisionally on a hash-addressed bundle. All require independent reruns before M0 can close.
 
-The 41 tasks in §57.21 use 756 of the 880 integration hours in §56.1a. BD-037–039 and BD-043 cover the
-25 pilot operations missing at the [December 18 review](planning/reviews/REALITY_CHECK_2026-12-18.md).
+The 46 tasks in §57.21 use 796 of the 880 integration hours in §56.1a. All 25 pilot operations
+missing on December 18 now have handlers. BD-037–039 and BD-043 still need their qualifying evidence.
 BD-200–226 test work across components. Start at [BD-205](planning/beads_gen/desc/BD-205.md) for the clean
 M0 demonstration or [BD-226](planning/beads_gen/desc/BD-226.md) for the full service-to-books run.
 BD-227–237 cover [F3 replay](planning/beads_gen/desc/BD-233.md),
 [Texas review choices](planning/beads_gen/desc/BD-234.md) and
 [the value of joint measurements](planning/beads_gen/desc/BD-237.md).
+BD-238 and BD-239 test [the first profitable cent](planning/beads_gen/desc/BD-238.md) and
+[a paying stop that forces a second dump](planning/beads_gen/desc/BD-239.md).
+BD-240–242 cover the public build and private atlas restore separately from milestone admission.
 These are acceptance requirements. A task or test plan alone supplies no evidence of delivery.
 
 ### Read a facility from the public capture

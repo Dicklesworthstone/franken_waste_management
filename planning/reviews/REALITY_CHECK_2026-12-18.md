@@ -1,4 +1,382 @@
-# FrankenWaste reality check · 18 December 2026
+# FrankenWaste reality check
+
+## 23 December 2026 UTC · What can an agent decide?
+
+**A user can investigate a filing, challenge a capacity claim and price a supplied offer. An agent
+still cannot operate the company for one season.** Zero of the five §4 journeys has qualifying
+end-to-end evidence. The largest advance since 18 December is the path from real retained releases
+to the agent's desk. The largest missing result is still the marginal dollar after the truck,
+landfill, customer, obligations and residual business all respond to a decision.
+
+For the M0 lead and the people operating the public site and private atlas. Use the tests below to
+decide which claims to withhold and what to demonstrate next. Replace these observations when a
+single candidate has an independently verified milestone record. This review confers no gate credit.
+The [18 December assessment](#18-december-2026--historical-assessment) below keeps its original baseline.
+
+### What changed since the last review
+
+At intake, main and origin/main both pointed to `2c6ad75`. Local work on Texas review, measurement,
+the portfolio and documentation was already present. I checked the committed software separately
+where that difference mattered. Site commits `10f392e` and `cc31f94` followed during the review.
+The packaged command tests used existing Apple Silicon binaries. No trusted build receipt ties
+them to that commit. A browser loading the public site proves exposure to those assets. It says
+nothing about the source of an installed CLI, a real user's outcome or a qualified simulation.
+
+* The five source operations, nine investigation operations, seven diagnostics and four site reads
+  that were missing at the last review now have handlers. The native federal index replay with
+  state comparisons passes. At the next step, `fwaste twin market` is still unavailable.
+* The booking studies, field preflight, native stream code and quote now make it possible to ask
+  better questions. A schedule for an assumed delivery fleet cannot tell us whether inserting a
+  paying customer forces an extra dump, what service moves to another driver, or how much is collected.
+* Two decision errors survived successful execution. A zero-rate quote can call a tie profitable.
+  Two readers of one forecast ledger can disagree on which model wins. Repeating the computation
+  faithfully is insufficient if the comparison is wrong.
+
+### Vision checklist
+
+The first seven rows follow §5. Each status applies to the named scope only. **Working** means
+I exercised that path, **partial** leaves a real step missing, **absent** means no working
+implementation of the stated decision, and **unproven** means the evidence cannot settle the claim.
+The last column gives the next decisive check and the responsible tasks.
+
+| # | Required outcome and source | At intake | Next decisive check |
+|---|---|---|---|
+| 1 | Run the company in Sim, §§4.2, 5, 6 | **Partial.** Custody, time, mandates, ledger and receipts work in parts. No live FL-1 season. | BD-060, 070–077, 080–088, 100–101, 113 and 211 must connect one paid stop, a dump, a ticket, the last cell, a customer and a retained obligation. Repeat on identical shocks without that stop. |
+| 2 | Rank frozen policies by long-run value, §§1.4, 42 | **Absent.** Sealed inputs and individual forecast scores do not rank enterprise policies. | BD-020, 099–112, 119/119b, 155 and 210/214 must match the exact small worlds, preserve horizon cuts and reject leakage, free terminal abandonment and double credit. Publish paired uncertainty or abstain. |
+| 3 | Catalogue US and Canadian sites and identify defensible scarcity orderings, §§36–41 | **Partial.** Real US source reconstruction and state screens. The programme census has duplicates and uncertain matches. | BD-001–007, 040–047, 120–126, 140–149, 209 and 217 must freeze the population before reading the holdout, trace identity and permissions across borders, and defend or withdraw the order. |
+| 4 | Read an authorized operator month in Replay and Shadow, §§4.6, 32 | **Partial.** A synthetic file crosses the reader. No authorized real month demonstrated. | BD-064, 135, 136a, 136–138 and 212/213/219 must reconcile two readers on the same population, reproduce an earlier cut, then deny a revoked grant, a different tenant and every write. |
+| 5 | Measure incremental cash, §§1.3, 2, 32 | **Absent.** Contrasts and simulated regret are available. No collection lift established. | BD-071, 077, 123, 138, 179, 207, 219 and 225 must trace assessed, disputed, credited and collected amounts net of costs, against B-LDC and B-CUR. Register shared-route interference and withhold causal credit without independent assignment. |
+| 6 | Ground material decisions in upstream data, §47 | **Partial.** The seven local W0 calls work. The parity and upstream-diff paths in `wastedb_cmd.rs` recompile locally. | BD-050–055, 203, 206 and 216 must use the pinned external tool, compare the controlling fields on three real cards, fail on a changed pack and show the effect on a decision. |
+| 7 | Post the five seasons through the pinned accounting Worker, §§33, 49 | **Absent.** Filed asks, no qualified posting. | BD-150–153, 211, 221 and 226 must reconcile the operating fold, labelled stub, actual Worker and three accounting cases separately. Interrupt a call after admission. Verify one posting or signed fallback workpapers and disclose which occurred. |
+| 8 | Recover from a refusal and complete an authorized action, §§12, 35, 44 | **Partial.** Grammar, discovery and forecast admission exist. Several advice paths stop at a future verb, and a generic preview can hide effects. | BD-014, 016, 030–036 and 202/203/205 must execute exactly what users see from outside the checkout, preserving cut, principal and mandate. Use independent transcripts for the fresh-agent test. |
+| 9 | Reproduce the evidence for one candidate, §§13, 50–55 | **Partial.** Bootstrap bytes and a ledger bundle can be verified. A milestone cannot yet be certified. | BD-008, 021–025, 027–028 and 201 must fail on a single missing required check, earlier arm, foreign build or replaced successful step. Reconcile the same decision in both status views. |
+| 10 | Support a municipal rate decision, §§4.4, 31 | **Absent.** No executable rates cycle. | BD-070, 087, 125–128 and 218 must recompute under a volume shortfall, fund closure and show who pays under in-house, franchise and open-market service. |
+| 11 | Teach an agent and carry a company through capital and incident decisions, §§42–44, 55, 58–60 | **Absent** as a full path. Isolated stress and evidence studies exist. | BD-034–036, 109/109b, 160–162, 170–188 and 222–226 must rescore five seasons across projections and replay capital, recovery, residual liability and withdrawal decisions offline. |
+| 12 | Reproduce a federal filing and dated search, README “Search a pinned federal index” | **Working** on the tested releases. A point request on a set preserves the evidence. | BD-040, 043 and 204 retain ambiguity, trace the release clocks, and test the second before visibility and every withheld field. |
+| 13 | Build the public site from known inputs, README “Build the website” | **Partial. No dedicated task at intake.** Live smoke passes. A clean build with the main engine alone cannot find the machine module. | BD-240/242 must reproduce the public assets and native quote independently. Plant a stale engine and a disallowed file. Neither may be published. |
+| 14 | Reopen a saved private atlas after the evaluator changes, national twin guide | **Partial. No dedicated task at intake.** The old evaluator verifies the installed release. A changed evaluator refuses it. | BD-241/242 must pair the edition with the approved reader, prove an offline restore and compare the staged and installed results without moving the user's bookmark. |
+
+### Five attempts to use the product
+
+I used the commands in §§4.2–4.6 with JSON output. No real booking, billing or dispatch was
+attempted. The result below concerns availability of the operation. The synthetic files used in
+follow-up tests cannot qualify a field or market claim.
+
+| Journey | First stop | What would count as a result |
+|---|---|---|
+| J1 · Commercial season | `fwaste robot-docs --json` works. `fwaste world open --flagship FL-1 --seed-block sb-2027Q1 --json`, `fwaste company summary --json` and `fwaste ask lever-screen --json` each exit 2 with FWASTE-REF-535. | One action survives the schedule, admission, policy freeze, shared shocks, service and cash checks. A fresh agent can read the paired receipt from discovery alone. |
+| J2 · Merchant landfill | `fwaste quote special --profile tests/e2e/gate-decide-01-m0-arm/e124.json --json` returns 0. Adding `--site lf-01` exits 2. | The 7% example gives 13.18 years and $61.78/st with uncertified displacement of $32/cy. Supply a dated site, bind the annual cap instead and recompute displacement. The file result alone covers part of J2. |
+| J3 · Rates | `fwaste muni rates --system city-01 --years 2027-2029 --json` exits 2 with FWASTE-REF-535. | Published determinant forecast, reconciled public cost, funded reserves and executable clauses, including a shortfall. |
+| J4 · Scarcity | `fwaste twin market --region tx-dfw,tx-hou,ca-la --json` exits 2 with FWASTE-REF-535. | Trace each comparable and withheld pair to dated, permitted records. Test against a sealed denominator and holdout. |
+| J5 · Ticket month | `fwaste shadow ticket-month --tickets ./jan.csv --map ./schema.toml --json` in an empty directory exits 2 with FWASTE-REF-535 before reading inputs. | Authorized, mapped, tokenized month, matched to controls. Withhold unsupported airspace, margin or leakage claims and leave the source untouched. |
+
+### Three ways to choose the wrong action
+
+**1. Break-even is a separate question from profit.** In the supplied E124 profile, set `rate`
+to `"0"` and `price_per_st` to `"85"`. The contribution from 500,000 short tons at $80/st is
+$40 million. Displacing 1.25 million cubic yards at $32/cy also costs $40 million. A cent moves the
+answer by $5,000. At intake both the native command and the public engine returned exactly zero at
+$85, withheld an action, then advised countering at that very price for positive value. They also
+suggested narrowing life when no life could change the result. Widening density to 0.4–0.8 st/cy
+at $70 isolates the second error. Only density changes the sign. The ordinary 7% controls at
+$61.77 and $61.78 straddle zero as expected.
+
+In [the card](../../crates/fwaste-cli/src/special.rs), keep the first nonnegative cent required
+by Appendix D.6. Prove the boundaries for strict gain and loss separately, including exact ties
+at nonzero rates. Separate the question that could resolve an ambiguity from a claim that measuring
+it is cheapest. Check all consumers of the field, including the browser. BD-238 feeds BD-084a,
+BD-203 and BD-242.
+
+**2. One ledger can pick two winners.** In a synthetic Sim ledger I registered a median forecast
+of 110 for an outcome of 100. The comparator predicted 100, then 130, for the same target and
+vintage. With a breach threshold of zero and one pair required, I read the same ledger through
+`forecast leaderboard --model test` and `forecast monitor`. Negative excess favours the model.
+
+| Comparator(s) in order | Leaderboard | Monitor |
+|---|---:|---:|
+| 100 against 100 | +10 | +10 |
+| 100 then 130 against 100 | −20 | +10 |
+| 130 then 100 against 100 | +10 | −20 |
+| 100 against 150 while the model was scored against 100 | −40 | −40 |
+
+[The leaderboard](../../crates/fwaste-cli/src/forecast.rs) kept the last comparator.
+[The monitor](../../crates/fwaste-ledger/src/forecast_score.rs) found the first. Neither should
+credit the final row. Repeating the command, replaying the ledger and independently running the
+offline bundle command all preserved the inconsistency. A score read with a date before registration
+also returned the current value. BD-016 and BD-202 need one eligibility rule at one cut, a unique
+comparison on a common resolution, identical denominators and exact arithmetic before rendering.
+Test duplicates on **both** sides, permutations, revisions, mixed units, horizons, scoring rules
+and unpaired rows. Keep the original evidence even when the comparison is withheld.
+
+**3. A free survey can reverse an investment decision.** §§1.4, 42.5 and D.15 previously summed
+only strictly positive dates. K.6 charges $200,000 for a survey at time zero and makes emergency
+outlays then, too. Applying the old lower bound literally would show $500,000 instead of $300,000
+net at zero discount and treat information arriving too late as free. It would erase the difference
+between $50,000 and $200,000 immediate losses. I aligned the formulas with the existing examples.
+Start immediately before the action, count the opening flow once and value the post-action stock
+at the horizon. No opening stock counts as a receipt. BD-103, BD-119/119b, BD-210 and BD-214
+must reproduce these values across horizon cuts and valuation boundaries. This is a design repair.
+There is no production enterprise scorer to credit yet.
+
+### Would finishing the backlog deliver the vision?
+
+**No.** At intake every §5 goal had implementation work. Two things people use today fell between
+tasks. A public build needed material outside the checkout and a saved private release needed an
+earlier evaluator. Neither had a task for the complete restore. Even a careful implementation of
+the other tasks could leave both broken. There were also ways to pass the specified local checks
+while reporting the wrong sign, selecting different baseline forecasts or dropping an immediate
+cost. The revised tasks make those failures testable.
+
+Some outcomes depend on the world. The program can correctly report that public evidence fails,
+an operator withheld consent, a policy has no measurable benefit, or a Worker cannot be qualified.
+That would be a useful result and a narrower product. A fallback, disabled capability or documented
+miss cannot count as delivery of the original claim. No amount of graph coverage settles those bets.
+
+| §3 bet | Verdict against intake work | Evidence that would change it |
+|---|---|---|
+| 1 · State is sufficient | Partial. A journal is usable, the joined operating state is missing. | BD-060, 073, 113, 117 and 211. Hold total tons and service fixed. Change topology, a truck failure, a contracted slot or a future obligation. Either the feasible set or continuation reflects it, or the model reports insufficient state. |
+| 2 · The scorer has no free win | Partial design. The old arithmetic admitted the opening-cost error. | BD-103/103b, 119/119b and 210/214. Enumerate eight small worlds and five positive baselines. Let rejection or funded exit win when correct. Reject abandoned obligations, repeated value and hidden truth. Require a certified bound before ranking. |
+| 3 · Free evidence orders markets | The experiment is covered. Its result is unknown. | BD-044–047, 140a, 209 and 227–234. Keep all 190 frozen pairs. Require at least 95 determinate, a 95% lower agreement bound of 0.60, upper wrong-robust bound of 5%, improvement on the federal baseline and at most 20% empty sets. Apply KILL-TWIN-CAP on failure. |
+| 4 · The first operator fits | Partial. M1 has 76 assigned base numbers plus 61b, 61c, 64b and 64c. Only the units, E124 and ingest groups have declared runners. | BD-025, 026, 114, 207–211 and 213. Verify each active case, accounting tests, exact oracles and refusals separately. Compare three architectures on four decisions. The §6 and §56 budgets supersede crate count as a delivery metric. Retain the scope allowlist. |
+| 5 · A fresh agent can finish | Covered experiment, outcome unproven. The world does not open. | BD-032–035, 109 and 211/222. Re-score 40 stored variants from the pinned model. Require at least 34 correct, no Reality effects and no credit for forcing a point answer. Distinguish the M1 dry run, M2 test and §52 withdrawal rule. |
+| 6 · The suite is actually used | Partial. `fwaste-runtime` calls asupersync and the ingest mirror calls fsqlite. That does not prove isolation, cancellation or compatibility at the deployment pins. | BD-009, 017, 036, 051, 151–153 and 161. Qualify the locked dependency closures. Exercise cancellation, durable retry, MCP exact-number parity, cockpit reads and out-of-process calls at their due dates. Review all eight recorded boundaries. |
+| 7 · Materials travel intact | Covered through BD-050–055 and 203/206. External parity unproven. | Round-trip a real TSV plus sidecar through the pinned upstream program. A changed basis must change the decision or stop it. Retain the restricted pack if the external round trip loses a controlling field. |
+| 8 · Cash improvement is measurable | The study is covered. No real effect measured. | BD-136a, 136–138, 179 and 213/219/225. Require a prespecified population, grant, trusted intake, counterfactual and costed collections. A useful answer can be zero or unresolved. |
+
+**Where effort went.** Of the 177 commits in `1cee5e5..2c6ad75`, 83 touched `tools/decision_checks/`
+and 30 touched `web/`. Their union was 113. Only 23 touched `crates/` and 14 touched `ingest/`.
+Those counts overlap and say nothing about hours. They explain why a user can inspect a detailed
+truck calendar while a commercial policy still has no season to run. Spend the next operating
+increment on the discontinuity between one dump and two.
+
+**What to count at the architecture review.** Give each of the integrated, collection-first
+and landfill-first versions the same options, observations and shocks. Test the paid stop, a
+special load crossing a cell limit, competition between an internal load and a third-party
+customer, and a billing correction that changes collections. For each of the twelve cells publish
+the reference, absolute error, decision change, cost of running it and any disabled control.
+Today there is a file quote and a billing contrast. Neither proves the corresponding integrated
+case. No comparison of all twelve was demonstrated. Preserve the prior verdict under §6.3.
+
+**Scope stays bounded.** There is no reason to add operational writes, real dispatch, driver
+evaluation, engineering certification, emissions reporting, market coordination or unapproved
+hazardous operations. Tests of those boundaries must show the permitted read still works. FL-1
+through FL-5 now have distinct operating tests in §§57.37 and 57.48, separate from the five
+seasons. FL-6 requires per-site capital decisions. FL-7 needs a working non-hazardous case and
+a restricted neighbouring asset. Part IX remains staged. BD-170–188 and 222–226 cover the early
+frontier, incident, evidence-change and policy cases, with later work on experiments, material
+flows, rights and capital. A published study covers only the mechanism it actually ran.
+
+### M0 evidence that still blocks the claim
+
+* **A unique join is missing.** The retained GHGRP and LMOP releases give 1,119 unique matches
+  out of 1,125. The target is 1,120. Five are absent and one is ambiguous. The ambiguity survives
+  a change in row order. Inspect the duplicate program identifiers against both vintages. Never
+  merge by proximity to obtain the missing match. Keep the separate counts of related records
+  and unique matches.
+* **California changes with the mass basis.** The seven-case ingest selection executed seven
+  and verified six, including the expected refusal in 64c. In case 76 the active short-ton
+  calculation gives about 0.86 st/cy, 113 robust out of 153 pairs and two empty sets. The
+  historical numbers are about 0.78, 95/136 and three. The metric control reproduces the latter.
+  That is strong evidence of a basis problem, insufficient evidence to authenticate the old
+  input. BD-024 and BD-043 need the original bytes and unit ruling or a recorded §0.5 revision.
+  Preserve the failed case and rerun downstream decisions. No locked revision changed here.
+* **A refusal often leads nowhere.** The registry has 163 human actions in 248 entries. The
+  25% ceiling permits 62. Only 32 of the 85 command actions were marked executable in this
+  build. A missing determination produces FWASTE-REF-808 followed by an acceptance screen that
+  returns FWASTE-REF-535. From an empty directory, doctor and both suggested pack checks repeat
+  FWASTE-REF-205. Supplying `FWASTE_WASTEDB_ROOT` pointing at the checkout's `wastedb` directory
+  fixed doctor. BD-014 must prove that the prescribed next action resolves the actual failure.
+  Preserve human decisions that require a person. Reconcile the M0 convention test with the M2
+  MCP allowance before claiming parity.
+* **Previews can mislead.** A plan for the incomplete profile returned 0 with no predicted
+  failure. A receipt export preview showed no effects, while execution wrote a bundle. Copying
+  a forecast preview lost the principal and mandate. Supplying the wrong digest stopped the
+  action but returned usage without the specified typed refusal. BD-016, 030, 031 and 202
+  must follow the printed action in a new process, compare effects with predictions and exercise
+  denial and recovery. A preview alone must leave the destination untouched.
+* **An evidence id is insufficient.** In an isolated negative test I copied the generated task
+  descriptions, marked the copies closed with a deliberately nonexistent record and ran
+  `fwaste-verify beads audit` in batches of at most 20 to avoid diagnostic truncation. Every
+  copy was refused. At intake, 74/218 had no recognized closing check. After revision it is
+  78/223, including all 46 integration tasks. Five were added and BD-150 now mentions KA-57,
+  which still cannot prove its two accounting cases or CPU budget. The other 145 reached the
+  trust check. That does not establish that their whole obligation can be verified.
+  [The audit](../../crates/fwaste-verify/src/beads.rs) reads the first nonempty line under
+  “Done when”. It can even pick up another task's gate in passing, as in BD-002.
+  BD-008 must supply the exact required checks to BD-022 and BD-028. Bind the test inventory,
+  gate arms, revisions, successful steps and latest applicable results to one candidate. Exercise
+  deletion of the last required step, a later failed rerun and a record from another build.
+* **The dates differ from the registry alone.** `fwaste-verify gates --milestone M0` listed
+  21 exit rows and said it had checked no records. §55.3 also brings DATA-03 forward. At M1,
+  add CLOSE-01 and WALL-01 to the 44 nominal rows and keep the later runs. DATA-02 at M0 is
+  a harness exercise. These are now distinct in the generated checklists. BD-008/022 must
+  reconcile both runtime views with them. M4 already correctly refuses to infer completion
+  from zero exit rows. It still needs a posting decision or the signed fallback.
+* **Outside evidence remains necessary.** The offline [filing check](../../tests/e2e/bd-152/check.py)
+  still refuses the missing cross-reference for UA-FA-WM-03 in
+  [the filed request](https://github.com/Dicklesworthstone/franken_accounting/issues/19).
+  Preserve the filing and obtain a verifiable resolution. The [field request](../../docs/field/BD-136a-consent-request-DRAFT.md)
+  is a draft. I sent nothing. The owner has a January 15, 2027 request checkpoint and an April 11
+  sample checkpoint. Neither is an M0 exit. A missed date remains a miss. Without consented
+  evidence by May 31, defer FL-1 Shadow to M3 and restrict claims to public and synthetic evidence.
+
+### What a user can inspect
+
+* **Federal and state evidence.** The indexed release has 1,125 HH reporters and 2,641 LMOP
+  entries. The CLI can search these and surface missing or conflicting state evidence. The
+  national reconstruction holds 34,267 US program records, 33,387 located, plus 1,717 state
+  records. Those are observations under different programs. They do not establish a count of
+  distinct landfills, Canadian coverage, availability or remaining capacity. During this review
+  `7d166e3` recorded another contributor's real RDRS export comparison for 2019, 2023 and 2025.
+  It covers 133, 127 and 123 facility-years respectively. I did not reproduce that comparison.
+* **Transport and engineering screens.** In the tested two-origin scenario, 153,828,943 kg of
+  demand splits into 52,246,954 unallocated, 42,921,257 assigned but waiting, and 58,660,732
+  delivered. Cancelling a day gave 57,296,732 delivered. Rebooking gave 56,398,469. An optimizer
+  must account for displaced appointments before calling a recovery better. In the Denton storm
+  case the measured pattern left 20.420 m³ short while the uniform profile showed zero shortfall.
+  Both had 167 trips. The feasibility request failed with FWASTE-REF-818. These are modeled
+  scenarios with assumed capacity. Neither establishes actual availability or engineering adequacy.
+* **Field readers.** In a synthetic month, 200 active rows represented 199 distinct ticket IDs.
+  Three contrasts appeared. At the April 1 cut, weighed receipts minus placements came to
+  −4,000 lb. An April 2 correction brought the residual to zero without changing the earlier
+  reading. The mapping comparison and permutation tests used the
+  native reader and Python tool. They exercise a data path. They provide no authorization,
+  independently measured improvement or right to bill.
+* **Shipped surfaces.** I found no tag or GitHub release at intake. The public smoke test passed.
+  The deployed engine and machine assets matched the tested copies byte for byte. A clean
+  `2c6ad75` archive with just the main Wasm module failed on missing `landfill.js`. With the
+  existing ignored engine and aerial inputs the local build completed 74 pages and checked 7,028
+  references. This demonstrates an assembled site, with provenance still to establish. The
+  installed private atlas verified under the intake commit's reader. A local change to
+  `texas_review.py` changed the evaluator fingerprint and correctly stopped verification with
+  FWASTE-REF-531. Starting with the prior 14 views I rebuilt the two capacity views in a separate
+  candidate and matched all 16 study pins. The user's installed selection was left in place.
+
+### Capacity and order of work
+
+At intake there were 186 open tasks, 25 in progress and seven provisional closures. The revised
+graph has 223 tasks, 19 work packages and six milestones. There are 888 blocking links and 223
+parent links. All previous tasks, dependencies, estimates, priorities and 160 gate assignments
+were retained. The graph gained five tasks and 33 blocking links. A direct test companion
+covers each of the other 192 tasks. Among the 31 companions, BD-213 and 223 are dated follow-ups
+and BD-242 is a release check. The private release cannot block the operating simulator.
+
+* BD-028 is upstream of 143 tasks, BD-024 of 139, BD-060 of 120 and BD-001 of 101.
+  Counts overlap. BD-205 depends on all 48 other tasks in the M0 demonstration. BD-211 has
+  107 predecessors. The smallest way to learn about route economics without waiting for
+  that entire graph is BD-239. It needs only units and the journal. It cannot qualify the
+  production scheduler or replace the season.
+* The 46 integration tasks allocate 796 of 880 hours. The new 40 hours are 8 for the cent
+  test, 12 for the coupled stop, 8 each for public build and private recovery, and 4 for the
+  combined check. M0 and M1 through M1.5 have no integration reserve remaining. The 84 hours
+  left are 8 in M2, 32 in M3 and 44 in M4. Re-estimate before adding early scope.
+* The generated estimates sum to 171.9 of 174 staff-weeks. Assigning all of a task's estimate
+  to the stage where it is due gives 31.65, 72.86, 44.74, 16.67 and 5.97 against allocations
+  of 33, 71, 40, 18 and 12, grouping Week 1 with M0 and M1.5 with M1. Work can start earlier.
+  That calculation shows where to check the schedule. It cannot establish actual hours or
+  an overrun. The robot forecast mixes graph items and cannot settle the February 28 target.
+  Use measured time
+  per accepted decision and independently verified exit, then revise dates at M0.
+* Twelve local bare JSON launches took 0.01–0.05 s. They do not qualify the one-second fixture.
+  Until there is a real kernel, the time per route-day, insertion versus reoptimization,
+  Dispatch p95 of 9 s, Airspace budget of 1 s, 157-seed nine-arm run within four hours and
+  accounting CPU share at most 10% remain unproven. Preserve the named-runner budgets and
+  measure a boundary case before substituting a coarser model.
+
+### Delivery order
+
+1. **Correct the decisions users can see today.** Fix the strict cent and forecast comparison first.
+   Reconcile CLI, browser, monitor and exported evidence against independent arithmetic. A failed
+   arithmetic comparison blocks a recommendation even when integrity checks pass.
+2. **Make M0 a reproducible demonstration.** Run the evidence compiler, independent runner and
+   closure audit against one checkout. In parallel, resolve the source and unit discrepancies and
+   follow a real source through investigation to a dated decision. Preserve every negative case.
+3. **Bring the operating decision forward.** Build the smallest coupled route-day early. Force an
+   extra dump, then a missed window. Trace service, time, mass, capacity and incremental cash. Use
+   that very case against the production schedule and seasonal scorer. A new standalone site view
+   cannot answer this question.
+4. **Test the wider bets in order.** Challenge the scorer before policy search. Freeze the holdout
+   before F3. Test the owner-authorized replay before Shadow or a cash claim. Follow one customer
+   through closure and posted books. Keep recovery of the two demonstration surfaces separate from
+   admission of the simulator.
+
+### December 23 verification record
+
+All results are my checks unless attributed. No independent gate was issued. I read the workspace
+rules, README, assembled design via its sources, user and operator guides, compiler, tracker and
+previous review. I checked representative call paths from the CLI and browser through units, custody,
+forecast resolution, ledger, verifier, ingest, material packs and the serving code. Keyword scans
+included production, tests and explanatory text. Seven structural probes with `ast-grep run`
+for Rust placeholders and empty bodies, Python pass and unimplemented bodies and the TypeScript
+unimplemented error found no matches. That cannot exclude semantic gaps such as the previews above.
+
+**Runtime.** The available executables were from `target/aarch64-apple-darwin/debug`. The SHA-256
+prefixes at intake were `01897bc95105` for fwaste, `c7895a38d27a` for fwaste-verify,
+`84d1fc2eeaef` for fwaste-mirror and `432eb82399ba` for the site engine.
+In the commands below, `$BIN` points at that directory, `$O` is a fresh private scratch directory,
+`$store` is the staged store, and `$swis` and `$sp` are the retained state release and its checked pin.
+The examples used these programs on PATH, including `FWASTE_BIN`, `FWASTE_MIRROR`,
+`FWASTE_VERIFY` and `FWASTE_KA_SELECT` pointing at their corresponding executables.
+State, operator and atlas inputs never belong in a public test bundle.
+
+| Commands at intake or during the review | Observed result |
+|---|---|
+| `git ls-remote origin refs/heads/main 'refs/tags/*'` and `gh release list --repo Dicklesworthstone/franken_waste_management --limit 30 --json tagName,name,isDraft,publishedAt` | Remote main matched at intake. No tags or listed releases. |
+| `fwaste robot-docs verb list`, `fwaste robot-docs refusals` and one JSON process per `registries/verbs.toml` entry | The default list returned 59 M0 entries. For each entry I used its words, required flags and positionals with missing inputs in empty directories. All 252 emitted a matching verb and process exit. The 193 future calls reached FWASTE-REF-535. Of 59 current calls, ten succeeded with these arguments. The remaining 49 include expected usage, data and authority refusals. This probes dispatch only. |
+| `fwaste doctor`, `fwaste units convert --from "1 st" --to kg --json` and the seven `fwaste wastedb` commands `query --closure`, `pack`, `links`, `parity`, `bundle check`, `sidecar-share`, `upstream-diff` | All exited 0 at repository root. Explicit pack-root recovery worked outside it. |
+| `shasum -a 256 -c --quiet MANIFEST.sha256` within each bootstrap directory, `fwaste-verify bundle "$d"` on each directory, `bash tests/e2e/gate-data-01/bd-000.sh week1-20261201` | Seven bundles and all eight capture steps passed, including the two time witnesses and the negative controls. |
+| `python3 -I -B -m unittest discover -s tools/week1_capture`, `FWASTE_BD200_WORK="$O/bd200" bash tests/e2e/bd-200/run.sh` | 100 tests run, four skipped. The small-store recovery drill passed. |
+| `python3 -I -B tests/e2e/bd-001/admission.py "$O/bd001" --binary "$FWASTE_MIRROR"` | Exit 8 on the 900-second EFOM timeout. Reopening that partial store and checking full membership correctly failed. The full-store diagnostic uses a different directory. |
+| `python3 -I -B tools/decision_checks/site_index.py --out "$O/federal.json" --check-mirror "$store" --as-known-at 2026-12-01T05:46:24Z`, `python3 -I -B tests/e2e/bd-043/federal.py --index "$O/federal.json" --compare-states` | The already admitted federal subset matched. All 18 federal search and recovery steps passed. |
+| `python3 -I -B tools/decision_checks/site_index.py --out "$O/epa.json"`, `python3 -I -B tools/decision_checks/state_cards.py --out "$O/cards.json" --swis "$swis" "$sp"`, `python3 -I -B tests/e2e/bd-043/state.py --index "$O/epa.json" --cards "$O/cards.json" --swis "$swis" --swis-pin "$sp"` | All returned 0, including 21 state steps. |
+| `python3 -I -B tests/e2e/bd-038/links.py --index "$O/epa.json"`, `FWASTE="$FWASTE_BIN" bash tests/e2e/bd-039/run.sh`, `bash tests/e2e/bd-204/run.sh`, `bash tests/e2e/bd-046/source.sh` | Passed. The last two passed on retry after timeouts on this busy host. |
+| `FWASTE_BD040_STORE="$store" FWASTE_BD040_WORK="$O/bd040" bash tests/e2e/gate-twin-02/source.sh` | Exit 8. The unique-target check refused 1,119 in place of 1,120. |
+| `FWASTE_KA_TWIN="$BIN/examples/ka_twin" bash tests/e2e/bd-024/run.sh --matrix` and the same invocation with `--negative` | Matrix exit 8 on case 76. Negative suite exit 0. |
+| `bash tests/e2e/bd-227/native.sh`, `bash tests/e2e/bd-235/run.sh`, `bash tests/e2e/bd-236/run.sh` | Passed on their inputs, the last on retry. No real F3 or measured financial result follows. |
+| `python3 -I -B -m unittest discover -s tools/operator_sample` and, with `FWASTE_MAPPED_SAMPLE=$BIN/examples/mapped_sample` and a distinct run id, `python3 -I -B tests/e2e/gate-field-02-m1-checkpoint/compare.py` and `permute.py` | 307 tests passed. Comparison logged 53 steps and permutation logged 72, on synthetic samples. |
+| With `FWASTE_TICKET_MONTH=$BIN/examples/ticket_month`, `bash tests/e2e/gate-stream-04/bd-064.sh`, then the same with `--audit` and the saved replay directory, and `python3 -I -B -m unittest discover -v -s tests/e2e/gate-stream-04` | 18 steps, replay and four tests passed. |
+| `python3 -I -B -m unittest discover -s tests/e2e/bd-152` and `python3 -I -B tests/e2e/bd-152/check.py` | Eight tests passed. The filing itself returned 8. |
+| In `web/`, `bun run smoke https://franken-waste.com`, then in the assembled archive `bun install --frozen-lockfile`, `bun run build` and `bun run smoke` | Live and local smoke passed. Seven native and Wasm price probes agreed, including the defect. The two builds differed in supplied assets as described above. |
+| `python3 -I -B tools/decision_checks/atlas_release.py verify`, `python3 -I -B tools/decision_checks/capacity.py check` | Both refused the installed release in the modified tree. Verification succeeded using the matching reader. I ran `atlas_release.py capacity --root "$O/atlas-rehearsal" --base "$prior"` on a separate root and verified the candidate. |
+
+**Graph checks.** I revised this review in place, ran three rounds of challenges and four rounds of
+task review under §56.3. I tested arithmetic, replay and release boundaries, then checked every
+task against its prerequisites and acceptance text. The final pass found no additional structural
+change. This is the stopping point for plan polishing. Run the decisions next.
+
+| Command | Result on the revised graph |
+|---|---|
+| `python3 -B planning/plan_tools/assemble.py` and `python3 -B planning/plan_tools/check12.py` | Passed with five existing long lines. |
+| From `planning/beads_gen/`, `python3 -B gen.py`, `python3 -B coverage.py --self-test`, `python3 -B load.py` for the new IDs, `python3 -B sync.py`, `br sync --flush-only` and `python3 -B coverage.py --self-test --live` | 248 records and 1,111 links matched both br and its export. No forced writes. The compiler rejected 20 graph mutations and five tracker mutations. |
+| `python3 -I -B planning/beads_gen/test_sync.py -v` and `br dep cycles --include-closed --json` | 11 tests passed and zero cycles. Only the read-only snapshot timeout scales with issue count. The first 243-record preflight had exceeded 90 seconds. |
+| `br ready --json`, `bv --robot-triage`, `bv --robot-insights`, `bv --robot-plan`, `bv --robot-forecast all` | All ran. Before implementation claims, br showed six unclaimed tasks. The 43 actionable items in bv also include in-progress work and work packages. |
+| `fwaste-verify plan check` and `fwaste-verify beads audit .beads/issues.jsonl` | 158 gate rows, 94 known answers, 248 codes, 223 tasks, zero plan findings. Seven closures await rerun. A table of the same length with BD-238 renamed failed with FWASTE-REF-541. |
+
+**Limits on this run.** Both `cargo fmt --all --check` and
+`cargo fmt --manifest-path ingest/Cargo.toml --all --check` passed. The following commands
+on the revised graph exited 103 at remote admission. No compile or test result follows from
+that exit. Previous attempts also included unconfirmed worker selection. The three wrapper
+records inspected had no assigned worker or build. No local compilation was substituted.
+
+```sh
+cargo clippy --workspace --all-targets -j 1 -- -D warnings
+cargo test --workspace -j 1
+cargo clippy --manifest-path ingest/Cargo.toml --workspace --all-targets -j 1 -- -D warnings
+cargo test --manifest-path ingest/Cargo.toml --workspace -j 1
+cargo test -j 1 --locked -p xtask --test gate_register -p fwaste-verify --test plan_check
+```
+
+At intake the same capacity problem blocked `bash tests/e2e/bd-027/run.sh`,
+`bash tests/e2e/gate-decide-01-m0-arm/bd-084a.sh`, `bash tests/e2e/gate-stream-01/bd-060.sh`
+and `bash tests/e2e/bd-050/run.sh`. The first script completed its independent arithmetic leg.
+The assembled intake archive's `bun run test` returned 1 with 308 passing and 19 failures.
+A diagnostic `bun test src --timeout 600000` passed 326 of 327. Setup for `pack.test.ts`
+exceeded its own 120-second timeout. On the changing worktree,
+`FWASTE_REPLAY_TASKPOLICY=1 python3 -I -B -m unittest discover -s tools/decision_checks` last
+ran 517 tests with two Texas search errors and six skips. These runs cannot establish a green
+checkout.
+
+## 18 December 2026 · Historical assessment
 
 **Follow-up** · [See the current graph and runtime changes](#follow-up-on-the-full-delivery-path).
 The original assessment below describes the baseline before those changes.

@@ -93,7 +93,10 @@ The objective is fixed by the charter and scored exactly (ADJ-13; rewritten in v
 review, E01–E07). FrankenWaste evaluates a frozen, observation-conditioned policy using cash flows and a joint
 continuation value expressed at **one valuation date** under an explicit owner or public-system objective:
 
-S_H^π = Σ_{0<t≤H} D(0,t) · FCF_t^π + D(0,H) · V_H(X_H^π, B_H^π).
+S_H^π = Σ_{0≤t≤H} D(0,t) · FCF_t^π + D(0,H) · V_H(X_H^π, B_H^π).
+
+Begin immediately before the first action. Count in-boundary payments at time zero once at D(0,0) = 1.
+Opening balances are state. Continuation starts after the last included cash flow (§42.5).
 
 - **One valuation date.** An `ObjectiveConvention` fixes currency, nominal or real with base year, price date,
   valuation date, cash-flow boundary and discount curve. A $100 receipt in year 1 and one in year 10 are not
@@ -218,7 +221,7 @@ never added to it. The lift ledger enforces this (IW-01).
 | T1 | Lower tonnage can improve collection economics | KA-WST-23 payload binding; KA-WST-36 churn |
 | T2 | Churn after a price rise can be good or bad depending on geography (scattered vs concentrated) | KA-WST-36, KA-WST-51/52 (route removal needs a schedule witness, ADJ-05) |
 | T3 | A landfill with less remaining life can be worth more per cy | KA-WST-43 ($26.24/cy average at 5 yr vs $10.67 at 40 yr; marginal $22.82 vs $2.14) |
-| T4 | Internalization is not internal revenue; transfer prices are irrelevant to consolidated cash | KAT-WST-03 (E403) |
+| T4 | Internal prices cancel in consolidated cash at fixed external terms. A real cash-tax change enters once under §30.7 | KAT-W3 (E403) |
 | T5 | One point of compaction can beat a large route project at a scarce site | KA-WST-05/06 and the L11 vs L01 tie test at T < 10 yr |
 | T6 | The highest-margin-per-ton customer is not necessarily the best | KA-WST-44 ($32.50/cy MSW vs $14/cy low-density stream) |
 | T7 | The sign of a special-waste contract depends on remaining life, discount rate and binding regime | KA-WST-60/61; T* = 10.18–20.63 yr at r 4–10% with opex (KA-61c); 10.4–24.8 yr at r 5–8%, g 0–2%, no opex (C002) |

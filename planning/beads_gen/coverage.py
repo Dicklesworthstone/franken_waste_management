@@ -6,10 +6,15 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from graphlib import TopologicalSorter
+from functools import cache
 
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
+sys.path.insert(0, HERE)
+from tracker import command_timeout
+
 plan = Path(HERE + '../../COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md').read_text(encoding="utf-8")
 txt = ''.join(Path(f).read_text(encoding="utf-8") for f in glob.glob(HERE + 'desc/*.md'))
 gaps = 0
@@ -61,11 +66,62 @@ def require_set(name, actual, expected):
         raise ValueError(f'{name} missing {sorted(expected - actual)}, extra {sorted(actual - expected)}')
 
 
-def check_graph(spec):
+@cache
+def scenarios():
+    """Keep acceptance tests intact in the individual task that cites them."""
+    sections = {}
+    # The final scenario ends at the part heading, before the next numbered section.
+    boundaries = [i for i, line in enumerate(L) if re.match(r'^#{1,3} ', line)]
+    for a, z in zip(boundaries, boundaries[1:] + [len(L)]):
+        match = re.match(r'^### (57\.\d+) ', L[a])
+        if match and int(match[1][3:]) >= 7 and match[1] != '57.21':
+            if match[1] in sections:
+                raise ValueError('duplicate scenario §' + match[1])
+            sections[match[1]] = '\n'.join(L[a + 1:z]).strip()
+    return sections
+
+
+@cache
+def matrix():
+    """Read the source of the delivery budget independently of the compiler."""
+    start = next(i for i, line in enumerate(L) if line.startswith('### K.5 '))
+    end = next(i for i, line in enumerate(L) if i > start and line.startswith('### K.6 '))
+    return '\n'.join(L[start + 1:end]).strip()
+
+
+def check_deadlines(milestones):
+    """Check the human and machine lists independently of the date inference in gen.py."""
+    regs = tomllib.loads(Path(HERE, '../../registries/gates.toml').read_text(encoding='utf-8'))['gate']
+    # §55.3's three explicit early exits. The M0 BD-018 fixture is not the M1 DATA-02 gate.
+    early = {'M0': {'GATE-DATA-03'}, 'M1': {'GATE-CLOSE-01', 'GATE-WALL-01'}}
+    for m in milestones:
+        key = m['id']
+        due = [g for g in regs if g['milestone'] == key or
+               (key == 'M0' and g['milestone'] == 'Week 1')]
+        for kind in ('exit', 'cap'):
+            names = {g['id'] + (f" ({g['arm']})" if g.get('arm') else '')
+                     for g in due if g['class'] == kind}
+            require_set(f'{key} registered {kind} gates', set(m[kind + 's']), names)
+        require_set(key + ' early exits', set(m['early_exits']), early.get(key, set()))
+        body = Path(HERE, 'desc', key + '.md').read_text(encoding='utf-8')
+        checklist = body.partition('## Exit gates (')[2].partition('\n## ')[0]
+        listed = re.findall(r'^- (GATE-\S+(?: \([^)]+\))?) —', checklist, re.M)
+        if sorted(listed) != sorted(m['exits'] + m['early_exits']):
+            raise ValueError(key + ' exit checklist differs from milestone data')
+        if key == 'M4' and not any('signed workpaper bundles' in text and 'KILL-FA-BRIDGE' in text
+                                   for text in m['acceptance']):
+            raise ValueError('M4 lacks the books decision')
+
+
+def check_graph(spec, *, descriptions=None):
     tasks = {b['id']: b for b in spec['beads']}
     companions = {k for k, b in tasks.items() if 'integration-test' in b['labels']}
     reserve = companions | {k for k, b in tasks.items() if 'integration' in b['labels']}
     reviews = {'BD-213', 'BD-223'}
+    # The public and private releases have a separate reviewer. Do not gate a
+    # company simulation on access to a private atlas, or exempt any other task.
+    releases = {'BD-240', 'BD-241', 'BD-242'}
+    followups = reviews | releases
     stages = ['Week 1', 'M0', 'M1', 'M1.5', 'M2', 'M3', 'M4']
     edges = {k: set(b['deps']) for k, b in tasks.items()}
     for m in spec['milestones']:
@@ -81,6 +137,12 @@ def check_graph(spec):
     require_set('§57 tasks', set(tasks), {k for k, _, _ in rows})
     if len(rows) != len(tasks) or len(spec['beads']) != len(tasks):
         raise ValueError('duplicate §57 task or generated ID')
+    require_set('nonblocking work', {k for k, _, done in rows if 'nonblocking follow-up' in done},
+                followups)
+    check_deadlines(spec['milestones'])
+    sections = scenarios()
+    cited = {k: set(re.findall(r'§(57\.\d+)', done)) for k, _, done in rows}
+    require_set('§57 scenarios with a consumer', set().union(*cited.values()), set(sections))
     # These two rows explicitly mention someone else's closing evidence.
     references = {'BD-002': {'GATE-DATA-01'}, 'BD-111': {'GATE-GYM-05'}}
     for k, prerequisites, done in rows:
@@ -108,12 +170,20 @@ def check_graph(spec):
     require_set('§51 gates with closing tasks', set(assignments), registered)
     require_set('tasks with companion tests', set(tasks) - companions,
                 set().union(*(edges[k] for k in companions)) - companions)
-    require_set('final journey', ancestors['BD-226'] & companions, companions - reviews - {'BD-226'})
+    require_set('release companions', releases & companions, {'BD-242'})
+    require_set('release review inputs', edges['BD-242'], {'BD-238', 'BD-240', 'BD-241'})
+    require_set('final journey', ancestors['BD-226'] & companions, companions - followups - {'BD-226'})
     for m in spec['milestones']:
         require_set(m['id'] + ' integration scope', ancestors[m['id']] & reserve,
-                    {k for k in reserve - reviews if stages.index(tasks[k]['ms']) <= stages.index(m['id'])})
+                    {k for k in reserve - followups if stages.index(tasks[k]['ms']) <= stages.index(m['id'])})
     for k, b in tasks.items():
-        body = Path(HERE + 'desc/' + k + '.md').read_text(encoding="utf-8")
+        body = (descriptions[k] if descriptions is not None else
+                Path(HERE, 'desc', k + '.md').read_text(encoding='utf-8'))
+        for ref in sorted(cited[k]):
+            if not sections[ref] or sections[ref] not in body:
+                raise ValueError(f'{k} lacks complete scenario §{ref}')
+        if k in {'BD-024', 'BD-025', 'BD-114'} and (not matrix() or matrix() not in body):
+            raise ValueError(f'{k} lacks complete K.5 matrix')
         needed = ['## Tests (required before closing)']
         needed += ['### ' + g + ' —' for g in b['gates']]
         if k in reserve:
@@ -126,7 +196,7 @@ def check_graph(spec):
                 raise ValueError(f'{k} requires later work {dep}')
     return (f'{len(registered)} gates in {len(assignments)} closing assignments, '
             f'{len(tasks) - len(companions)} tasks covered by {len(companions)} companions, '
-            f'{len(reviews)} dated follow-ups outside milestone admission')
+            f'{len(reviews)} dated follow-ups and {len(releases)} release tasks outside milestone admission')
 
 
 def test_graph():
@@ -135,6 +205,13 @@ def test_graph():
     from graphlib import CycleError
 
     for case, diagnostic in [
+        ('partial matrix', 'BD-114 lacks complete K.5 matrix'),
+        ('lost comparison', 'BD-016 lacks complete scenario §57.69'),
+        ('lost last step', 'BD-239 lacks complete scenario §57.65'),
+        ('early exit', 'M1 early exits'),
+        ('missing rerun', 'M1.5 registered exit gates'),
+        ('fixture as gate', 'M0 early exits'),
+        ('books decision', 'M4 lacks the books decision'),
         ('prerequisite', 'direct prerequisites differ from §57 for BD-047'),
         ('estimate', 'integration estimate differs from §57.21 for BD-230'),
         ('priority', 'priority differs from §57.21 for BD-227'),
@@ -146,10 +223,30 @@ def test_graph():
         ('duplicate', 'duplicate §57 task'),
         ('cycle', None),
         ('dated review', 'M1 integration scope'),
+        ('release in milestone', 'M1 integration scope'),
+        ('detached release', 'direct prerequisites differ from §57 for BD-242'),
     ]:
         candidate = deepcopy(spec)
         tasks = {b['id']: b for b in candidate['beads']}
-        if case == 'prerequisite':
+        milestones = {m['id']: m for m in candidate['milestones']}
+        descriptions = None
+        if case == 'partial matrix':
+            descriptions = {k: Path(HERE, 'desc', k + '.md').read_text(encoding='utf-8') for k in tasks}
+            descriptions['BD-114'] = descriptions['BD-114'].replace(matrix(), matrix().rsplit('\n', 1)[0])
+        elif case in ('lost comparison', 'lost last step'):
+            key, ref = ('BD-016', '57.69') if case == 'lost comparison' else ('BD-239', '57.65')
+            descriptions = {k: Path(HERE, 'desc', k + '.md').read_text(encoding='utf-8') for k in tasks}
+            text = scenarios()[ref]
+            descriptions[key] = descriptions[key].replace(text, text.rsplit('\n', 1)[0])
+        elif case == 'early exit':
+            milestones['M1']['early_exits'].remove('GATE-CLOSE-01')
+        elif case == 'missing rerun':
+            milestones['M1.5']['exits'].remove('GATE-CLOSE-01')
+        elif case == 'fixture as gate':
+            milestones['M0']['early_exits'].append('GATE-DATA-02')
+        elif case == 'books decision':
+            milestones['M4']['acceptance'] = milestones['M0']['acceptance']
+        elif case == 'prerequisite':
             tasks['BD-047']['deps'].remove('BD-228')
         elif case == 'estimate':
             tasks['BD-230']['est'] -= 1
@@ -169,10 +266,14 @@ def test_graph():
             candidate['beads'].append(tasks['BD-236'])
         elif case == 'cycle':
             tasks['BD-227']['deps'].append('BD-047')
+        elif case == 'release in milestone':
+            next(m for m in candidate['milestones'] if m['id'] == 'M1')['deps'].append('BD-242')
+        elif case == 'detached release':
+            tasks['BD-242']['deps'].remove('BD-241')
         else:
             next(m for m in candidate['milestones'] if m['id'] == 'M1')['deps'].append('BD-213')
         try:
-            check_graph(candidate)
+            check_graph(candidate, descriptions=descriptions)
         except CycleError:
             if case != 'cycle':
                 raise
@@ -241,9 +342,10 @@ def check_live(self_test):
     except json.JSONDecodeError as exc:
         sys.exit(f'Invalid idmap.json at line {exc.lineno}, column {exc.colno}')
     def read_br(*args):
-        return json.loads(subprocess.run(['br', '--no-auto-import', '--no-auto-flush', *args],
+        argv = ['--no-auto-import', '--no-auto-flush', *args]
+        return json.loads(subprocess.run(['br', *argv],
                                         cwd=root, text=True, stdout=subprocess.PIPE,
-                                        check=True, timeout=90).stdout)
+                                        check=True, timeout=command_timeout(argv)).stdout)
 
     try:
         # A lookup by generated ID alone cannot see an unexported extra issue.

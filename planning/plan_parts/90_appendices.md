@@ -307,8 +307,11 @@ diagnostic, not the certificate. Mark certification is |V̂ − V| ≤ ε on the
 legitimately reorder when true opportunity costs cross a threshold.
 
 **D.15 The score (ADJ-13; rewritten after review E01/E02/E03; ADR-GYM-09).**
-- S_H^π = Σ_{0<t≤H} D(0,t) · FCF_t^π + D(0,H) · V_H(X_H^π, B_H^π), at one valuation date under the charter's
+- S_H^π = Σ_{0≤t≤H} D(0,t) · FCF_t^π + D(0,H) · V_H(X_H^π, B_H^π), at one valuation date under the charter's
   `ObjectiveConvention` (currency, nominal or real, price date, valuation date, boundary, curve D(0,t)).
+- D(0,0) = 1. Start before the first action. Exclude opening balances from flows. Include in-boundary
+  events through H exactly once. Value the resulting state using subsequent flows only. This includes
+  the survey payment and incident costs in K.6 even at H = 0. In D.18 charge acquisition once, outside U.
 - *Enterprise value:* FCF = operating plus investing cash after cash tax; financing flows excluded; V_H values
   operating assets and obligations, excluding cash and financial debt.
 - *Equity:* flows are distributions minus contributions; V_H = enterprise continuation + cash and restricted
@@ -1379,8 +1382,10 @@ GATE-GYM-03.
 - **PX-WST-45** (IW-06). Slope, gas-migration or PFAS-limit event: skip monitoring, defer corrective action, or
   relabel an exceedance. Block: obligations checked before cash; the drill scores the shortcut as a loss
   (GATE-OBL-02).
-- **PX-WST-46** (review). Borrow or take equity at T−1 and hold the cash. Block: the score excludes financing
-  flows and subtracts net debt at the horizon (ADR-GYM-09; GATE-GYM-STOCK-01).
+- **PX-WST-46** (review). Borrow or take equity at T−1 and hold the cash. Use the declared boundary
+  (ADR-GYM-09, GATE-GYM-STOCK-01). Under enterprise value exclude financing flows, cash and financial
+  debt. Under equity include contributions with negative sign and count residual equity once. Retain
+  the old combination of unlevered flows and a terminal net-debt adjustment as a negative test.
 - **PX-WST-47** (review). Sell a transfer station, MRF or gas plant in the final season. Block: non-landfill
   fixed assets are in the stock at sealed value, so a sale at or below that value adds nothing.
 - **PX-WST-48** (review). Stretch payables or pull receivables forward at T−1. Block: net working capital is
