@@ -233,7 +233,7 @@ gaps and how to build and verify the current edition.
 >   Enter a determination reference only after the reviewer approves that profile.
 > - **BD-027** (the M0 thin trace, GATE-SCOPE-02) is in progress. A test fixture runs one scale ticket through the
 >   real crates to a receipt that `fwaste-verify` checks offline:
->   - the ticket, a conserved custody move of 20 st;
+>   - the ticket, movement and recorded load reconciled to a waste placement of 20 st;
 >   - an airspace debit at the measured AUF interval, [47.61, 52.64] cy rounded outward;
 >   - an uncertified λ interval of $0–$32/cy;
 >   - the E124 special-waste card, `indeterminate`: revenue of $17.10–$18.90/cy against that λ, with accepting
@@ -242,7 +242,8 @@ gaps and how to build and verify the current edition.
 >   The card refuses λ × ΔK as an opportunity cost (REF-124), a point answer inside the flip (REF-400) and λ per ton
 >   without a density (REF-170). The bundle replays byte for byte. A node implementation recomputes the card
 >   independently (`bash tests/e2e/bd-027/run.sh`). The script checks the nine-step transcript, including a
->   typed next action for each of four refusals. The M1 airspace modules replace the fixture.
+>   typed next action for each of four refusals. The [registered run](#check-the-ticket-to-receipt-trace)
+>   also checks the original outputs. The M1 airspace modules replace the fixture.
 > - **BD-060** now [reconciles scale tickets](docs/ticket-custody.md) by site, day and year in
 >   `fwaste-core::stream`. Each load counts once. The same ticket ID with a different payload stops
 >   the report. `bash tests/e2e/gate-stream-01/bd-060.sh` exercises a million seeded tickets and
@@ -2053,6 +2054,29 @@ The runner compares the exact log line, hashes the original stdout and checks th
 against the wire format and refusal catalog. Print only the step lines on a successful run.
 Missing or extra steps, reordered output and unannounced refusals fail. The private captures
 expire with the scratch checkout. Registration checks cannot establish who controls the runner.
+
+### Check the ticket-to-receipt trace
+
+Run `bash tests/e2e/bd-027/run.sh` with Node and Python 3.11 or later. The Rust fixture
+records the synthetic scale ticket, custody movement, measured load and placement
+in the journal. Replay reads those records back from the exported bundle and checks
+their dates, receiving cell, ticket and weight before recomputing the debit. The
+[wrong-cell control](crates/fwaste-verify/tests/thin_trace.rs) shows why the link
+matters. A receipt can accurately reproduce a record that belongs to the wrong cell.
+
+Before a registered run, review the entry produced by
+`python3 -I -B tests/e2e/bd-027/check_trace.py --registration`. It derives the
+expected steps from the known card and refusal registry before any test runs.
+The operator can include it in the runner's `commands` and use
+`fwaste-gaterun e2e bd-027` with [advance selection](#select-a-gate-run-in-advance).
+The driver checks the eight original Rust outputs against their step digests and
+the card against the Node calculation. It also compares the deterministic journal
+head with the head verified offline. Only the nine step lines go to the runner log.
+
+For a local transcript, pass the saved stdout as stdin to
+`python3 -I -B tests/e2e/bd-027/test_trace.py`. This checks the reader and its
+negative controls. A saved transcript alone lacks the private step outputs needed
+to run the gate. GATE-SCOPE-02 also requires the KA-to-module matrix.
 
 ### Check runtime admission
 

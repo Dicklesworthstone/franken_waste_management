@@ -30,9 +30,11 @@ OUT="$(FWASTE_E2E_RUN_ID="$RUN_ID" FWASTE_E2E_CARD_STEP="$CARD" \
   RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID,FWASTE_E2E_CARD_STEP \
   timeout -k 10 1800 cargo test -j 1 --locked -p fwaste-verify --test thin_trace -- --nocapture --test-threads 1 2>&1)"
 rc=$?
-if [ "$rc" -ne 0 ] || ! printf '%s\n' "$OUT" | python3 -I "$HERE/check_trace.py" "$RUN_ID" "$CARD"; then
-  printf '%s\n' "$OUT" | tail -40 >&2
+if [ "$rc" -ne 0 ] || ! printf '%s\n' "$OUT" | python3 -I "$HERE/check_trace.py" "$RUN_ID" "$CARD" --worker; then
+  printf '%s\n' "$OUT" | grep -v '^BD027-OUTPUT ' | tail -40 >&2
   echo "bd-027: cargo exit $rc, trace verification failed under $RUN_ID" >&2
   exit 8
 fi
-echo "bd-027: all nine steps verified under $RUN_ID"
+if [ -z "${FWASTE_E2E_CAPTURE:-}" ]; then
+  echo "bd-027: all nine steps verified under $RUN_ID"
+fi

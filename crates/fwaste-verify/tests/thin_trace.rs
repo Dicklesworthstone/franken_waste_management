@@ -1,5 +1,5 @@
 //! BD-027: the M0 thin trace, GATE-SCOPE-02's one ticket-to-verifier run (S2 → S3 → S7 → E124 card → receipt →
-//! `fwaste-verify`). It is a fixture: the M1 stream, disposal and `lambda` modules replace it.
+//! `fwaste-verify`). The M0 fixture uses the stream reader. M1 replaces its synthetic inputs and economics.
 //!
 //! - **S2.** A scale ticket weighed gross and tare on a certified-static scale. The truck's custody move is conserved,
 //!   and its net mass is what the cell receives (`CustodyMove`).
@@ -22,13 +22,18 @@
 //! (`tests/e2e/bd-027/card_check.js`, BigInt rationals in node). Discounting, the life set and KA-WST-60..62's robust
 //! price are BD-084a's; this card is undiscounted and per cubic yard.
 
-use fwaste_core::ids::ClaimId;
+use fwaste_core::ids::{ClaimId, SiteId};
 use fwaste_core::ratio::{Ratio, Rounding};
 use fwaste_core::refusal::{RefCode, Refusal};
+use fwaste_core::stream::parcels::{
+    CommercialTreatment, CustodyMovement, CustodyParcel, ParcelMeasurement, ParcelSupport,
+    Placement, PlacementRole, ScaleTicket, SourceClass, TicketScaleClass, TicketTareSource,
+    reconcile_cell_entries_at,
+};
 use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_core::units::{
-    AufKind, CoverInclusion, DensityClaim, MassBasis, MassMeasurement, Movement, ScaleClass,
-    SourceQuantity, TareSource, UG_PER_ST, Volume, VolumeState, cm3_per_cy, parse_literal,
+    AufKind, CoverInclusion, CustodyMass, DensityClaim, MassBasis, MassMeasurement, Movement,
+    SourceQuantity, UG_PER_ST, Volume, VolumeState, cm3_per_cy, parse_literal,
 };
 use fwaste_ledger::cas::Cas;
 use fwaste_ledger::journal::{self, Receipt};
@@ -46,7 +51,8 @@ use std::time::Instant;
 
 const T0: i64 = 1_800_000_000;
 const AS_OF: &str = "2027-01-15T08:00:00Z";
-const CELL: &str = "cell-1";
+const COMPANY: &str = "trace-company";
+const DISPOSAL_CELL: &str = "cell-1";
 const TRACE: &str = "bd-027";
 
 fn at(s: i64) -> TxTime {
@@ -111,6 +117,13 @@ fn step(test: &str, started: Instant, artifact: &[u8], refusal: Option<&Refusal>
     // Only the end-to-end invocation supplies the independent Node result. Emit that
     // ninth step only after the runner's own schema accepts the entire transcript.
     if let Ok(independent) = std::env::var("FWASTE_E2E_CARD_STEP") {
+        // RCH runs this test on another machine. Relay the actual bytes separately
+        // from the public log. Only the local driver can access the runner's scratch.
+        let encoded = artifact
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        println!("BD027-OUTPUT {test} {encoded}");
         static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
         let mut log = LOG.lock().unwrap();
         log.push(text);
@@ -289,35 +302,162 @@ fn canonical(v: &Value) -> Vec<u8> {
     to_canonical_bytes(v).expect("a payload encodes canonically")
 }
 
-/// S2: the ticket. Gross and tare are weighed on a certified-static scale, so the truck's move from gross to tare is
-/// a conserved custody move whose residual is minus the net mass the cell receives.
+/// S2. Preserve both scale literals and the evidence of actual placement.
+fn weighed(lit: &str) -> Result<CustodyMass, Refusal> {
+    SourceQuantity::parse(lit, "st")
+        .and_then(|s| s.custody())
+        .map_err(as_refusal)
+}
+
+fn as_refusal(e: fwaste_core::CoreError) -> Refusal {
+    e.refusal()
+        .cloned()
+        .unwrap_or_else(|| Refusal::new(RefCode::Ref254, e.to_string()))
+}
+
+fn site() -> SiteId {
+    SiteId::new("e124").unwrap()
+}
+
 fn ticket_payload(i: &Inputs) -> Result<(Value, i128), Refusal> {
-    let weigh = |lit: &str| -> Result<MassMeasurement, Refusal> {
-        let mass = SourceQuantity::parse(lit, "st")
-            .and_then(|s| s.custody())
-            .map_err(|e| e.refusal().cloned().expect("a refusal"))?;
+    let gross = weighed(&i.gross_st)?;
+    let tare = weighed(&i.tare_st)?;
+    let net = gross.checked_sub(tare).map_err(as_refusal)?;
+    let day = valid().start();
+    let scale = TicketScaleClass::CertifiedStatic;
+    let source = TicketTareSource::Weighed;
+    let ticket = ScaleTicket {
+        id: i.ticket.clone(),
+        site_id: site(),
+        lane_id: "lane-1".into(),
+        scale_class: Some(scale),
+        tare_source: Some(source),
+        basis: MassBasis::AsReceived,
+        gross,
+        tare,
+        net,
+        account_token: format!("{TRACE}:account"),
+        vehicle_id: "fixture-truck".into(),
+        material_id: "fixture-special".into(),
+        source_class: SourceClass::Special,
+        commercial_treatment: CommercialTreatment::GateFeePaid,
+        profile_id: Some("fixture-profile".into()),
+        price_lines: vec![],
+        at: day,
+        known_from: at(1),
+    };
+    let mut load = CustodyParcel {
+        id: "load-1".into(),
+        support: ParcelSupport::Load,
+        material_id: ticket.material_id.clone(),
+        source_class: ticket.source_class,
+        commercial_treatment: ticket.commercial_treatment,
+        measurement: ParcelMeasurement::Unmeasured,
+        claims: vec![],
+        created_at: at(0),
+        cohort: Some(Placement {
+            cell_id: DISPOSAL_CELL.into(),
+            zone_id: "open-1".into(),
+            lift_id: "lift-1".into(),
+            placed_on: day,
+            known_from: at(2),
+            role: PlacementRole::Waste,
+        }),
+        role_events: vec![],
+    };
+    load.link_later_observation(&ticket.id, net, at(1))
+        .map_err(as_refusal)?;
+    let movement = CustodyMovement::scaled(
+        "entry-1",
+        "scale-house",
+        DISPOSAL_CELL,
+        &load.id,
+        &ticket.id,
+        scale,
+        source,
+        &ticket.lane_id,
+        net,
+        day,
+        at(2),
+        false,
+    )
+    .map_err(as_refusal)?;
+    let doc = json!({"trace":TRACE,"ticket":i.ticket,"scale":"certified_static",
+        "gross_st":i.gross_st,"tare_st":i.tare_st,"net_ug":net.ug().to_string(),
+        "scale_ticket":ticket,"movement":movement,"parcel":load});
+    let placed = placed_mass(&doc, day, at(2))?;
+    Ok((doc, placed))
+}
+
+/// The debit uses the weighed waste received by the named cell. Neither the
+/// convenient net field nor a signed ledger receipt alone establishes that fact.
+fn placed_mass(doc: &Value, day: Date, cut: TxTime) -> Result<i128, Refusal> {
+    let malformed =
+        |_: serde_json::Error| Refusal::new(RefCode::Ref254, "invalid typed custody evidence");
+    let ticket: ScaleTicket =
+        serde_json::from_value(doc["scale_ticket"].clone()).map_err(malformed)?;
+    let movement: CustodyMovement =
+        serde_json::from_value(doc["movement"].clone()).map_err(malformed)?;
+    let load: CustodyParcel = serde_json::from_value(doc["parcel"].clone()).map_err(malformed)?;
+    let wrong = || {
+        Refusal::new(
+            RefCode::Ref254,
+            "ticket or placement outside the E124 trace",
+        )
+    };
+    if doc["trace"] != TRACE
+        || doc["ticket"] != ticket.id
+        || doc["scale"] != "certified_static"
+        || ticket.scale_class != Some(TicketScaleClass::CertifiedStatic)
+        || ticket.tare_source != Some(TicketTareSource::Weighed)
+        || movement.at != day
+        || movement.to_node != DISPOSAL_CELL
+    {
+        return Err(wrong());
+    }
+    let report = reconcile_cell_entries_at(
+        &site(),
+        day,
+        cut,
+        std::slice::from_ref(&ticket),
+        &[movement],
+        &[load],
+    )
+    .map_err(as_refusal)?
+    .ok_or_else(wrong)?;
+    if report.entries[0].effective_role != PlacementRole::Waste {
+        return Err(Refusal::new(
+            RefCode::Ref101,
+            "cannot mix cover into a waste-only volume",
+        ));
+    }
+    let measure = |value: &Value| -> Result<MassMeasurement, Refusal> {
         Ok(MassMeasurement {
-            mass,
-            basis: MassBasis::AsReceived,
-            scale: ScaleClass::CertifiedStatic,
-            tare: TareSource::Weighed,
+            mass: weighed(value.as_str().ok_or_else(wrong)?)?,
+            basis: ticket.basis,
+            scale: ticket.scale_class.ok_or_else(wrong)?.to_core_scale_class(),
+            tare: ticket.tare_source.ok_or_else(wrong)?.to_core(),
             instrument: None,
         })
     };
-    let (gross, tare) = (weigh(&i.gross_st)?, weigh(&i.tare_st)?);
-    let Movement::Conserved { residual } = gross
-        .movement_to(&tare)
-        .map_err(|e| e.refusal().cloned().unwrap())?
-    else {
-        unreachable!("both sides are certified static");
+    let (gross, tare) = (measure(&doc["gross_st"])?, measure(&doc["tare_st"])?);
+    let Movement::Conserved { residual } = gross.movement_to(&tare).map_err(as_refusal)? else {
+        return Err(Refusal::new(RefCode::Ref109, "no conserved scale movement"));
     };
-    let net = -residual.ug();
-    assert!(net > 0, "a ticket's net mass is positive");
-    Ok((
-        json!({"trace": TRACE, "ticket": i.ticket, "scale": "certified_static",
-               "gross_st": i.gross_st, "tare_st": i.tare_st, "net_ug": net.to_string()}),
-        net,
-    ))
+    let placed = report.waste_only.ug();
+    if gross.mass != ticket.gross
+        || tare.mass != ticket.tare
+        || doc["net_ug"] != placed.to_string()
+        || placed <= 0
+        || residual.ug() != -placed
+        || report.placed.cohort_year_total_ug != placed
+    {
+        return Err(Refusal::new(
+            RefCode::Ref146,
+            "scale literals, ticket and placed mass disagree",
+        ));
+    }
+    Ok(placed)
 }
 
 /// S3: the airspace the net mass occupies, in cy, over the AUF interval and rounded outward.
@@ -457,7 +597,7 @@ fn admit(
         occurrence: occ(n),
         kind,
         world: World::Sim,
-        cell: CELL,
+        cell: COMPANY,
         payload,
         parents: &parents,
         valid: valid(),
@@ -582,9 +722,9 @@ fn the_trace_runs_from_ticket_to_a_verified_receipt() {
     );
     // INV-LEDGER-1: the placement's consumption is a committed debit; the ticket alone is not one (FWASTE-REF-111).
     let ledger = d.join("ledger");
-    journal::check_airspace_debits(&ledger, CELL, &[t.receipts[1].key])
+    journal::check_airspace_debits(&ledger, COMPANY, &[t.receipts[1].key])
         .expect("the debit covers the placement");
-    let e = journal::check_airspace_debits(&ledger, CELL, &[t.receipts[0].key]).unwrap_err();
+    let e = journal::check_airspace_debits(&ledger, COMPANY, &[t.receipts[0].key]).unwrap_err();
     assert_eq!(e.code(), Some(RefCode::Ref111));
     // Receipts: each holds in the ledger, and the exported bundle verifies offline.
     for r in &t.receipts {
@@ -594,6 +734,17 @@ fn the_trace_runs_from_ticket_to_a_verified_receipt() {
     let report = verify_bundle(&d.join("bundle"));
     let (env, code) = envelope(&report, AS_OF);
     assert_eq!(code, 0, "{:?}", env.refusals);
+    let report = report.as_ref().unwrap();
+    assert_eq!(report.journal_entries, Some(3));
+    assert_eq!(report.head, Some(t.head.0.to_string()));
+    assert_eq!(
+        (
+            report.receipts,
+            report.payloads_verified,
+            report.payloads_expired
+        ),
+        (3, 3, 0)
+    );
     step(
         "the_trace_runs_from_ticket_to_a_verified_receipt",
         started,
@@ -666,7 +817,16 @@ fn the_trace_replays_from_the_bundle_alone() {
         lambda: Lambda::from_json(&card["lambda"]),
         offer: Offer::from_json(&card["offer"]),
     };
-    let (again, net) = ticket_payload(&i).unwrap();
+    let body = &records[0].0;
+    assert_eq!(body.cell, COMPANY);
+    let net = placed_mass(
+        &ticket,
+        body.valid_start,
+        TxTime::from_unix_seconds(body.tx_time),
+    )
+    .unwrap();
+    let (again, expected_net) = ticket_payload(&i).unwrap();
+    assert_eq!(net, expected_net);
     assert_eq!(canonical(&again), t.payloads[0]);
     assert_eq!(
         canonical(&debit_payload(net, &i.auf).unwrap()),
@@ -724,6 +884,61 @@ fn the_trace_is_bitwise_deterministic() {
         a.head.0.to_string().as_bytes(),
         None,
     );
+}
+
+#[test]
+fn a_verifiable_receipt_does_not_certify_a_cell_entry() {
+    let (clean, net) = ticket_payload(&e124()).unwrap();
+    let check = |doc: &Value| placed_mass(doc, valid().start(), at(2));
+    assert_eq!(check(&clean), Ok(net));
+    for (field, bad, code) in [
+        ("/gross_st", json!("35.999"), RefCode::Ref146),
+        ("/net_ug", json!((net + 1).to_string()), RefCode::Ref146),
+        (
+            "/movement/exact",
+            json!((net - 1).to_string()),
+            RefCode::Ref146,
+        ),
+        (
+            "/parcel/measurement/observation_ticket_id",
+            json!("E124-T9999"),
+            RefCode::Ref254,
+        ),
+        ("/parcel/cohort", Value::Null, RefCode::Ref118),
+        ("/parcel/cohort/role", json!("daily_cover"), RefCode::Ref101),
+        ("/scale_ticket/profile_id", Value::Null, RefCode::Ref808),
+    ] {
+        let mut doc = clean.clone();
+        *doc.pointer_mut(field).unwrap() = bad;
+        let r = check(&doc).unwrap_err();
+        assert_eq!(r.code, code, "{field}");
+        r.next().check().unwrap();
+    }
+    let mut wrong = clean;
+    wrong["parcel"]["cohort"]["cell_id"] = json!("cell-2");
+    let d = fresh("wrong-cell");
+    let ledger = d.join("ledger");
+    let bundle = d.join("export");
+    let (mut writer, _) = Writer::open(&ledger, "trace", at(1), 3600).unwrap();
+    let receipt = admit(
+        &mut writer,
+        1,
+        EffectKind::CustodyMove,
+        &canonical(&wrong),
+        &[],
+        at(2),
+    )
+    .unwrap();
+    drop(writer);
+    export(&ledger, &bundle, &[receipt]);
+    assert_eq!(envelope(&verify_bundle(&bundle), AS_OF).1, 0);
+    let body = &journal::records(&bundle).unwrap()[0].0;
+    let bytes = Cas::at(&bundle)
+        .get(&body.payload, &Retention::load(&bundle).unwrap())
+        .unwrap();
+    let committed: Value = from_canonical_json(&bytes).unwrap();
+    assert_eq!(wrong, committed);
+    assert_eq!(check(&committed).unwrap_err().code, RefCode::Ref254);
 }
 
 /// A refusal crosses the wire with its registry exit and next action.

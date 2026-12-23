@@ -25,11 +25,13 @@ def main():
     command = next(i for i, line in enumerate(lines) if "FWASTE-REF-124" in line)
     bundle = next(i for i, line in enumerate(lines) if "the_trace_replays_from_the_bundle_alone" in line)
 
-    def replay(name, case, expected=8):
+    def replay(name, case, expected=8, *, worker=False):
         args = [sys.executable, "-I", str(here.parent / "harness.py"), "step",
                 "--gate", "GATE-VERIFY-03", "--bead", "BD-023", "--step", name,
                 "--run-id", run_id, "--expect", str(expected), "--timeout", "10",
                 "--", sys.executable, "-I", str(here / "check_trace.py"), run_id, independent]
+        if worker:
+            args.append("--worker")
         proc = subprocess.run(args, input="\n".join(case) + "\n", text=True, stdout=subprocess.PIPE,
                               timeout=20, check=False)
         print(proc.stdout, end="", flush=True)
@@ -72,6 +74,11 @@ def main():
     replay("negative_zero_duration", negative_zero)
     replay("escaped_stale_step", lines + [r'{"st\u0065p":"foreign","run\u005fid":"old"}'])
     replay("truncated_before_run_id", lines + ['{"bead":"BD-027","command":'])
+    replay("unexpected_result_field", change(human, approved=True))
+    replay("missing_private_outputs", lines, worker=True)
+    replay("unknown_private_output", lines + ["BD027-OUTPUT unknown 61"], worker=True)
+    raw = "BD027-OUTPUT " + decode(lines[bundle])["step"] + " 61"
+    replay("duplicate_private_output", lines + [raw, raw], worker=True)
 
 
 if __name__ == "__main__":
