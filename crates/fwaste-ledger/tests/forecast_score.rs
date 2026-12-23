@@ -98,12 +98,37 @@ fn category(s: &str) -> Outcome {
     }
 }
 
-/// The score as a string and its exactness flag.
-fn written(s: Option<Score>) -> (String, bool) {
+/// Tests for real amounts require the finite variant and retain the exactness flag.
+#[track_caller]
+fn finite(s: Option<Score>) -> (Decimal, bool) {
     match s {
-        Some(Score::Value { score, exact }) => (score.to_string(), exact),
-        other => panic!("expected a value, got {other:?}"),
+        Some(Score::Value { score, exact }) => Ok((score, exact)),
+        other => Err(other),
     }
+    .expect("expected a finite score")
+}
+
+fn written(s: Option<Score>) -> (String, bool) {
+    let (amount, exact) = finite(s);
+    (amount.to_string(), exact)
+}
+
+#[track_caller]
+fn assert_usage<T: std::fmt::Debug>(outcome: Result<T, LedgerError>, message: &str) {
+    let err = outcome.expect_err("expected a usage error");
+    assert!(
+        matches!(&err, LedgerError::Usage(m) if m.contains(message)),
+        "expected a usage error containing {message:?}, got {err:?}"
+    );
+}
+
+#[track_caller]
+fn breach(status: &MonitorStatus) -> (u32, String) {
+    match status {
+        MonitorStatus::Breached { pairs, mean_excess } => Ok((*pairs, mean_excess.to_string())),
+        other => Err(other),
+    }
+    .expect("expected a breach")
 }
 
 #[test]
@@ -246,9 +271,7 @@ fn expected_brier(q: [i64; 3], p: [i64; 3]) -> i128 {
         .iter()
         .zip(p)
         .map(|(c, w)| {
-            let Some(Score::Value { score, exact }) = score(&f, &category(c)).unwrap() else {
-                panic!("Brier scores are finite");
-            };
+            let (score, exact) = finite(score(&f, &category(c)).unwrap());
             assert!(exact, "a Brier score of two-decimal probabilities is exact");
             assert_eq!(score.scale(), 18);
             score.mantissa() * i128::from(w)
@@ -276,7 +299,7 @@ proptest! {
     fn the_log_score_is_monotone(a in 1i64..=99, b in 1i64..=99) {
         let s = |x: i64| {
             let f = feb(hundredths([x, 100 - x, 0]), ScoringRule::Log);
-            let Some(Score::Value { score, .. }) = score(&f, &category("a")).unwrap() else { panic!() };
+            let (score, _) = finite(score(&f, &category("a")).unwrap());
             score.mantissa()
         };
         prop_assert_eq!(a.cmp(&b), s(b).cmp(&s(a)));
@@ -391,15 +414,14 @@ fn a_monitor_breaches_when_the_model_trails_its_baseline() {
     let s = monitor(3, "100", Vintage::FirstRelease)
         .evaluate(&views)
         .unwrap();
-    let MonitorStatus::Breached { pairs, mean_excess } = &s else {
-        panic!("expected a breach, got {s:?}");
-    };
-    assert_eq!(
-        (*pairs, mean_excess.to_string()),
-        (3, "1933.333333333333333333".to_string())
-    );
+    assert_eq!(breach(&s), (3, "1933.333333333333333333".to_string()));
     let demoted = s.demote(&KnowledgeStatus::observed(Estimation::Known));
     assert_eq!(demoted.estimation, Estimation::Estimated);
+    assert_eq!(demoted, KnowledgeStatus::observed(Estimation::Estimated));
+    for estimation in [Estimation::Estimated, Estimation::Unknown] {
+        let prior = KnowledgeStatus::observed(estimation);
+        assert_eq!(s.demote(&prior), prior);
+    }
 
     assert!(matches!(
         monitor(3, "5000", Vintage::FirstRelease)
@@ -494,10 +516,11 @@ fn crps_from_a_sample_is_the_crps_of_its_empirical_distribution() {
         draws(&["1", "2", "3"]),
         draws(&["1", "2", "3", "5"]),
     ] {
-        match score_sample(&rec, &value("2.5"), &other) {
-            Err(LedgerError::Refused(r)) => assert_eq!(r.code, RefCode::Ref530, "{other:?}"),
-            x => panic!("{other:?}: expected REF-530, got {x:?}"),
-        }
+        let error = score_sample(&rec, &value("2.5"), &other).unwrap_err();
+        assert!(
+            matches!(&error, LedgerError::Refused(r) if r.code == RefCode::Ref530),
+            "{other:?}: expected REF-530, got {error:?}"
+        );
     }
     assert!(matches!(
         score_sample(&rec, &category("a"), &values),
@@ -582,16 +605,16 @@ fn a_sample_forecast_is_stored_scored_from_the_cas_and_monitored() {
         dist.clone(),
         ScoringRule::Crps,
     );
-    match register(
-        &mut w,
-        OccurrenceId::from_bytes([200; 16]),
-        World::Sim,
-        &unstored,
-        TxTime::from_unix_seconds(T0),
-    ) {
-        Err(LedgerError::Usage(m)) => assert!(m.contains("store_sample"), "{m}"),
-        other => panic!("expected a usage error, got {other:?}"),
-    }
+    assert_usage(
+        register(
+            &mut w,
+            OccurrenceId::from_bytes([200; 16]),
+            World::Sim,
+            &unstored,
+            TxTime::from_unix_seconds(T0),
+        ),
+        "store_sample",
+    );
     // Stored, it is the same distribution. Registered with another size, it is still refused.
     assert_eq!(store_sample(&w, &around(10_000)).unwrap(), dist);
     let Distribution::Sample { digest, .. } = &dist else {
@@ -607,16 +630,16 @@ fn a_sample_forecast_is_stored_scored_from_the_cas_and_monitored() {
         },
         ScoringRule::Crps,
     );
-    match register(
-        &mut w,
-        OccurrenceId::from_bytes([201; 16]),
-        World::Sim,
-        &wrong_size,
-        TxTime::from_unix_seconds(T0),
-    ) {
-        Err(LedgerError::Usage(m)) => assert!(m.contains("registered with 4"), "{m}"),
-        other => panic!("expected a usage error, got {other:?}"),
-    }
+    assert_usage(
+        register(
+            &mut w,
+            OccurrenceId::from_bytes([201; 16]),
+            World::Sim,
+            &wrong_size,
+            TxTime::from_unix_seconds(T0),
+        ),
+        "registered with 4",
+    );
     assert_eq!(w.len(), 0);
 
     // Three months of model and baseline samples: the model centres on 10000, the baseline on the outcome, 12000.
@@ -690,19 +713,10 @@ fn a_sample_forecast_is_stored_scored_from_the_cas_and_monitored() {
         threshold: dec("100"),
     };
     // Without the ledger the monitor cannot score a sample, and refuses rather than leave the pairs out.
-    match monitor.evaluate(&views) {
-        Err(LedgerError::Usage(m)) => assert!(m.contains("evaluate_in"), "{m}"),
-        other => panic!("expected a usage error, got {other:?}"),
-    }
+    assert_usage(monitor.evaluate(&views), "evaluate_in");
     // With it, the mean excess is 17600/9 − 200/9 = 5800/3 over three pairs: breached.
     let s = monitor.evaluate_in(&dir.0, &views).unwrap();
-    let MonitorStatus::Breached { pairs, mean_excess } = &s else {
-        panic!("expected a breach, got {s:?}");
-    };
-    assert_eq!(
-        (*pairs, mean_excess.to_string()),
-        (3, "1933.333333333333333333".to_string())
-    );
+    assert_eq!(breach(&s), (3, "1933.333333333333333333".to_string()));
 
     // Altering the stored sample is caught by every read that scores it (FWASTE-REF-530).
     let path = Cas::at(&dir.0).object_path(&Digest::parse(digest).unwrap());
@@ -737,16 +751,16 @@ fn a_monitor_refuses_an_infinite_score_and_registration_refuses_its_cause() {
         sure_b(),
         ScoringRule::Log,
     );
-    match register(
-        &mut w,
-        OccurrenceId::from_bytes([1; 16]),
-        World::Sim,
-        &zero,
-        at,
-    ) {
-        Err(LedgerError::Usage(m)) => assert!(m.contains("positive probability"), "{m}"),
-        other => panic!("expected a usage error, got {other:?}"),
-    }
+    assert_usage(
+        register(
+            &mut w,
+            OccurrenceId::from_bytes([1; 16]),
+            World::Sim,
+            &zero,
+            at,
+        ),
+        "positive probability",
+    );
     assert_eq!(w.len(), 0);
 
     // Under the Brier score the same forecast registers: its worst score is a finite 2.
@@ -801,13 +815,7 @@ fn a_monitor_refuses_an_infinite_score_and_registration_refuses_its_cause() {
     };
     // Brier: the model scores (0 − 1)² + (1 − 0)² = 2, the baseline 1/4 + 1/4 = 1/2. Excess 3/2 over one pair.
     let s = monitor.evaluate(&views).unwrap();
-    let MonitorStatus::Breached { pairs, mean_excess } = &s else {
-        panic!("expected a breach, got {s:?}");
-    };
-    assert_eq!(
-        (*pairs, mean_excess.to_string()),
-        (1, "1.500000000000000000".to_string())
-    );
+    assert_eq!(breach(&s), (1, "1.500000000000000000".to_string()));
 
     // Read under the log rule, the model's score is infinite. The monitor refuses the pair rather than leave the
     // model's worst miss out of its mean.
@@ -815,10 +823,7 @@ fn a_monitor_refuses_an_infinite_score_and_registration_refuses_its_cause() {
     for v in &mut as_log {
         v.record.rule = ScoringRule::Log;
     }
-    match monitor.evaluate(&as_log) {
-        Err(LedgerError::Usage(m)) => assert!(m.contains("infinite score"), "{m}"),
-        other => panic!("expected a usage error, got {other:?}"),
-    }
+    assert_usage(monitor.evaluate(&as_log), "infinite score");
 }
 
 /// These unit checks vary the view of a real, resolved pair. Separate CLI
@@ -962,26 +967,40 @@ fn comparison_identity_includes_support_clock_and_numeric_truth() {
     pair[1].resolutions.push(original);
     excluded(&pair, Exclusion::DuplicateBaselineResolution);
 
+    let interval = |levels: &[&str]| Distribution::Quantiles {
+        points: levels
+            .iter()
+            .map(|x| QuantilePoint {
+                level: dec(x),
+                value: dec("0"),
+            })
+            .collect(),
+    };
     let mut pair = views.clone();
     for (i, v) in pair.iter_mut().enumerate() {
         v.record.rule = ScoringRule::IntervalScore {
             alpha: dec(if i == 0 { "0.20" } else { "0.2" }),
         };
-        v.record.dist = Distribution::Quantiles {
-            points: ["0.1", "0.9"]
-                .iter()
-                .map(|x| QuantilePoint {
-                    level: dec(x),
-                    value: dec("0"),
-                })
-                .collect(),
-        };
+        v.record.dist = interval(&["0.1", "0.9"]);
     }
     assert!(matches!(
         monitor.evaluate(&pair).unwrap(),
         MonitorStatus::Within { pairs: 1, .. }
     ));
     pair[0].record.rule = ScoringRule::IntervalScore { alpha: dec("0.1") };
+    // Changing alpha alone leaves an invalid interval. Both missing tails
+    // must be refused before there can be a meaningful comparison.
+    assert_usage(monitor.report_in(&dir.0, &pair), "level 1/20");
+    pair[0].record.dist = interval(&["0.05", "0.1", "0.9"]);
+    assert_usage(monitor.report_in(&dir.0, &pair), "level 19/20");
+    // Hold the support fixed and score each forecast. The only difference
+    // in their comparison bases is now the interval's coverage.
+    for v in &mut pair {
+        v.record.dist = interval(&["0.05", "0.1", "0.9", "0.95"]);
+        let (amount, exact) = finite(score(&v.record, &value("0")).unwrap());
+        assert_eq!(amount.mantissa(), 0);
+        assert!(exact);
+    }
     excluded(&pair, Exclusion::MissingCompatibleBaseline);
 
     let mut mixed = views.clone();

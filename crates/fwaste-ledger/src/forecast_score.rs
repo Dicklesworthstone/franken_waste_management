@@ -21,8 +21,8 @@
 //!
 //! A [`Monitor`] (ADR-FCST-03) and the leaderboard use [`comparison`] to pair one registration on each side
 //! on the same target, publication and observation. When the mean excess over at least `min_pairs` pairs is above the
-//! threshold, the monitor is breached, and the model's claims are demoted to `Estimated` until it is recalibrated
-//! and registered anew. [`Monitor::evaluate_in`] scores sample forecasts from the ledger's CAS. [`Monitor::evaluate`]
+//! threshold, callers must apply [`MonitorStatus::demote`] and widen intervals until recalibration
+//! and a new registration. [`Monitor::evaluate_in`] scores sample forecasts from the ledger's CAS. [`Monitor::evaluate`]
 //! has no ledger, so it refuses a pair it cannot score rather than leave it out.
 
 use crate::error::LedgerError;
@@ -377,7 +377,7 @@ pub enum MonitorStatus {
 }
 
 impl MonitorStatus {
-    /// The knowledge state a breached model's claims carry: `Estimated`, whatever they claimed.
+    /// On breach, downgrade Known to Estimated. Never promote Unknown or change other dimensions.
     pub fn demote(&self, k: &KnowledgeStatus) -> KnowledgeStatus {
         let mut k = k.clone();
         if matches!(self, MonitorStatus::Breached { .. }) && k.estimation == Estimation::Known {
