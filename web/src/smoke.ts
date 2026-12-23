@@ -475,6 +475,17 @@ const JOBS: Record<string, () => Promise<void>> = {
     await until(page, "#fig-quote [data-advice]", /placed density/);
     assert.equal(await text(page, dial + " .no i"), "to $44.99");
     assert.equal(await text(page, dial + " .yes i"), "from $85.01");
+    const plot = page.locator("#fig-quote .plot svg.curve");
+    await plot.hover();
+    await until(page, "#fig-quote .tipbox", /Full in .*years?/);
+    await page.locator("#fig-quote details:has([data-table]) > summary").click();
+    await page.locator("#fig-quote [data-table] tr:first-child").waitFor({ state: "visible" });
+    assert.equal(await text(page, "#fig-quote [data-table] tr:first-child th"), "0");
+    assert.equal(await text(page, "#fig-quote [data-table] tr:first-child td:last-child"), "$12,500,000");
+    await page.locator("#fig-quote [data-approved]").click();
+    await until(page, "#fig-quote [data-refused]", /FWASTE-REF-808.*exit 3/);
+    await page.locator("#fig-quote [data-approved]").click();
+    await until(page, "#fig-quote [data-advice]", /placed density/);
   },
   async "a chapter's address opens the page at the chapter"() {
     for (const id of ["storm", "gas", "agents"]) {

@@ -1,6 +1,5 @@
 /** Makes the offer workbench live. The build has already drawn it complete for the starting offer. */
 import { $, $$, onWidth } from "../figures/lib";
-import { escape } from "../html";
 import { big, count, curve, E124, FIELDS, offerPrice, pack, points, PRESETS, problems, profile, sweep, unpack, usd, type Frame, type Key, type Offer, type Point } from "../model";
 import { answer } from "../workbench";
 import type { Card, Envelope } from "../engine";
@@ -57,7 +56,11 @@ export default async function bench(host: HTMLElement) {
   const draw = () => {
     if (!last?.result || !size[0]) return;
     const drawn = curve(list, offer, last.result, ...size);
-    plot.innerHTML = drawn.svg;
+    // The same self-contained SVG is used by the static page. Parse it
+    // separately so an invalid chart cannot replace the surrounding HTML.
+    const svg = new DOMParser().parseFromString(drawn.svg, "image/svg+xml").documentElement;
+    if (!(svg instanceof SVGSVGElement)) throw Error("The quote chart is not valid SVG.");
+    plot.replaceChildren(document.importNode(svg, true));
     frame = drawn.frame;
   };
   const say = (text: string) => {
@@ -86,8 +89,22 @@ export default async function bench(host: HTMLElement) {
       root.dataset.tone = "none";
       $(root, "[data-word]").textContent = "Not yet";
       $(root, "[data-why]").textContent = offer.approved ? (r?.cause ?? "The engine can’t price this offer.") : "It won’t price a load that has no waste approval on file.";
-      const next = offer.approved ? escape(r?.next.why ?? e.next_actions[0]?.why ?? "Check the numbers and try again.") : APPROVE;
-      refused.innerHTML = `${r ? `<p class="head no"><b>${escape(r.code)}</b><span class="exit">exit ${r.exit}</span></p>` : ""}<p>${next}</p>`;
+      const next = offer.approved ? (r?.next.why ?? e.next_actions[0]?.why ?? "Check the numbers and try again.") : APPROVE;
+      refused.replaceChildren();
+      if (r) {
+        const head = document.createElement("p");
+        head.className = "head no";
+        const code = document.createElement("b");
+        code.textContent = r.code;
+        const exit = document.createElement("span");
+        exit.className = "exit";
+        exit.textContent = `exit ${r.exit}`;
+        head.append(code, exit);
+        refused.append(head);
+      }
+      const action = document.createElement("p");
+      action.textContent = next;
+      refused.append(action);
       say(`Not yet. ${$(root, "[data-why]").textContent}`);
       return;
     }
@@ -101,7 +118,7 @@ export default async function bench(host: HTMLElement) {
     price.show(c, Number(profile(offer).price_per_st));
     list = points(engine.quotes(sweep(offer)), offer);
     draw();
-    if (table) table.innerHTML = rows(list);
+    if (table) table.replaceChildren(...rows(list));
     say(`${a.word}. ${a.sentence}`);
   };
   let queued = 0;
@@ -165,7 +182,9 @@ export default async function bench(host: HTMLElement) {
     g.querySelector("circle")!.setAttribute("transform", `translate(${px} ${frame.y(mid)})`);
     tip.hidden = false;
     const value = big(p.worst) === big(p.best) ? big(p.best) : `${big(p.worst)} to ${big(p.best)}`;
-    tip.innerHTML = `Full in ${p.t} ${p.t === 1 ? "year" : "years"}<b>${value}</b>`;
+    const amount = document.createElement("b");
+    amount.textContent = value;
+    tip.replaceChildren(`Full in ${p.t} ${p.t === 1 ? "year" : "years"}`, amount);
     const share = px / size[0];
     tip.style.left = `${share * 100}%`;
     tip.style.translate = `${share > 0.72 ? "-100%" : share < 0.28 ? "0" : "-50%"} 0`;
@@ -228,5 +247,13 @@ export default async function bench(host: HTMLElement) {
 const rows = (list: Point[]) =>
   list
     .filter((_, i) => i % 2 === 0)
-    .map((p) => `<tr><th scope="row">${p.t}</th><td>${usd(p.worst, 0)}</td><td>${usd(p.best, 0)}</td></tr>`)
-    .join("");
+    .map((p) => {
+      const row = document.createElement("tr");
+      const year = document.createElement("th");
+      year.scope = "row";
+      year.textContent = String(p.t);
+      row.append(year);
+      row.insertCell().textContent = usd(p.worst, 0);
+      row.insertCell().textContent = usd(p.best, 0);
+      return row;
+    });
