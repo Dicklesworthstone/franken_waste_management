@@ -247,11 +247,14 @@ export default async function (root: HTMLElement) {
     const [h, d] = [next.heights().slice(), next.densities().slice()];
     // The work done before, a few steps a frame, in the time the page has spare.
     const caught = function* () {
-      for (let t = 0; t < ahead; t += 0.1) {
-        next.step(0.1);
-        yield;
-        if (mine !== job) return false;
-      }
+      for (let t = 0; t < ahead; t += 0.1)
+        // A tenth of a second in quarters, a page's turn between them. The engine works in 240ths either way and comes
+        // to the same state bit for bit (pack-catchup.test.ts).
+        for (let i = 0; i < 4; i++) {
+          next.step(0.1 / 4);
+          yield;
+          if (mine !== job) return false;
+        }
       return true;
     };
     if (ahead > 0 && !(await slowly(caught()))) return next.free();

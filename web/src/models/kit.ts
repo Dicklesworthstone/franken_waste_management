@@ -524,6 +524,52 @@ export function bake(root: THREE.Object3D, wear: Wear = {}, frame?: THREE.Matrix
   return out;
 }
 
+/**
+ * three.js's `computeVertexNormals`, a few thousand triangles at a time, for a job that runs a step between frames.
+ * It does the same arithmetic in the same order (each face's normal, unnormalised, added to its corners in Float32
+ * storage, then each normal scaled by one over its length), so the normals come out bit for bit the same. An attribute
+ * laid out otherwise (interleaved, normalised or not three-wide) gets three.js's own, in one step.
+ */
+export function* vertexNormals(g: THREE.BufferGeometry, every = 4000): Generator<void, void> {
+  const P = g.getAttribute("position") as THREE.BufferAttribute | undefined;
+  if (!P) return;
+  let N = g.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const plain = (a: THREE.BufferAttribute | undefined) => !a || (!(a as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && !a.normalized && a.itemSize === 3);
+  if (!plain(P) || !plain(N) || !(P.array instanceof Float32Array) || (N && !(N.array instanceof Float32Array))) return g.computeVertexNormals();
+  if (!N) {
+    N = new THREE.BufferAttribute(new Float32Array(P.count * 3), 3);
+    g.setAttribute("normal", N);
+  } else N.array.fill(0, 0, N.count * 3);
+  const p = P.array as Float32Array;
+  const n = N.array as Float32Array;
+  const index = g.index;
+  const faces = (index ? index.count : P.count) / 3;
+  const corner = index ? (i: number) => index.getX(i) : (i: number) => i;
+  for (let f = 0; f < faces; f++) {
+    if (f && f % every === 0) yield;
+    const [a, b, c] = [corner(f * 3) * 3, corner(f * 3 + 1) * 3, corner(f * 3 + 2) * 3];
+    const [cbx, cby, cbz] = [p[c]! - p[b]!, p[c + 1]! - p[b + 1]!, p[c + 2]! - p[b + 2]!];
+    const [abx, aby, abz] = [p[a]! - p[b]!, p[a + 1]! - p[b + 1]!, p[a + 2]! - p[b + 2]!];
+    const x = cby * abz - cbz * aby;
+    const y = cbz * abx - cbx * abz;
+    const z = cbx * aby - cby * abx;
+    if (index) {
+      // All three read before any is written, as three.js does, so that a corner named twice comes out the same.
+      const [ax, ay, az, bx, by, bz, cx, cy, cz] = [n[a]!, n[a + 1]!, n[a + 2]!, n[b]!, n[b + 1]!, n[b + 2]!, n[c]!, n[c + 1]!, n[c + 2]!];
+      [n[a], n[a + 1], n[a + 2]] = [ax + x, ay + y, az + z];
+      [n[b], n[b + 1], n[b + 2]] = [bx + x, by + y, bz + z];
+      [n[c], n[c + 1], n[c + 2]] = [cx + x, cy + y, cz + z];
+    } else for (const k of [a, b, c]) [n[k], n[k + 1], n[k + 2]] = [x, y, z];
+  }
+  for (let i = 0; i < N.count; i++) {
+    if (i && i % (every * 4) === 0) yield;
+    const [x, y, z] = [n[i * 3]!, n[i * 3 + 1]!, n[i * 3 + 2]!];
+    const s = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    [n[i * 3], n[i * 3 + 1], n[i * 3 + 2]] = [x * s, y * s, z * s];
+  }
+  N.needsUpdate = true;
+}
+
 /** Disposes the temporary source geometries of a part tree after baking. */
 export function discard(root: THREE.Object3D) {
   root.traverse((o) => {

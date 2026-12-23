@@ -581,7 +581,7 @@ function growCedar(s: Spec, h: Cord, r: () => number): Skeleton {
 }
 
 /** Broadleaves: twigs grow toward open space inside the crown's outline (space colonisation, Runions and others 2007). */
-function growBroad(s: Spec, h: Broad, r: () => number): Skeleton {
+function* growBroad(s: Spec, h: Broad, r: () => number): Generator<void, Skeleton> {
   const nodes: Node[] = [];
   const live = h.great ?? false;
   const { step, climb } = h;
@@ -656,6 +656,7 @@ function growBroad(s: Spec, h: Broad, r: () => number): Skeleton {
     }
   };
   look(0);
+  yield;
   const kill = (step * 1.25) ** 2;
   const pull = new THREE.Vector3();
   for (let pass = 0; pass < 90; pass++) {
@@ -687,6 +688,7 @@ function growBroad(s: Spec, h: Broad, r: () => number): Skeleton {
       nodes.push({ p: n.p.clone().addScaledVector(d.normalize(), step), parent: i, r: 0, stem: false, join: n.stem ? n.p.y : n.join, out: n.out + step });
     }
     look(before);
+    yield;
   }
   // Pipe model: a limb's girth follows from the shoots it feeds.
   const kids: number[][] = nodes.map(() => []);
@@ -740,7 +742,7 @@ function growBroad(s: Spec, h: Broad, r: () => number): Skeleton {
 }
 
 /** How much sky each spray can see, from the leaves between it and six directions of light. */
-function light(sk: Skeleton) {
+function* light(sk: Skeleton): Generator<void, void> {
   const cell = 0.9;
   const grid = new Map<number, number>();
   const key = (x: number, y: number, z: number) => (Math.floor(x / cell) + 512) * 1048576 + (Math.floor(y / cell) + 512) * 1024 + Math.floor(z / cell) + 512;
@@ -750,7 +752,8 @@ function light(sk: Skeleton) {
   const thick = 0.62 / (total / grid.size);
   const rays = [v3(0, 1, 0), v3(0.7, 0.7, 0), v3(-0.7, 0.7, 0), v3(0, 0.7, 0.7), v3(0, 0.7, -0.7)];
   const q = new THREE.Vector3();
-  for (const s of sk.sprays) {
+  for (const [i, s] of sk.sprays.entries()) {
+    if (i % 1500 === 1499) yield;
     let sum = 0;
     const out = v3(s.p.x, 0.25 * sk.reach, s.p.z).normalize();
     for (const ray of [...rays, out]) {
@@ -769,15 +772,17 @@ function light(sk: Skeleton) {
 }
 
 const skeletons = new Map<string, Skeleton>();
-function skeleton(species: Species, seed: number): Skeleton {
+function* skeleton(species: Species, seed: number): Generator<void, Skeleton> {
   const id = `${species}:${seed}`;
   let sk = skeletons.get(id);
   if (!sk) {
     const s = SPECIES[species];
     const r = rng(seed * 2654435 + species.charCodeAt(1) * 97);
     const h = s.habit;
-    sk = h.kind === "pine" ? growPine(s, h, r) : h.kind === "tier" ? growTier(s, h, r) : h.kind === "cord" ? growCedar(s, h, r) : growBroad(s, h, r);
-    light(sk);
+    const grown = h.kind === "pine" ? growPine(s, h, r) : h.kind === "tier" ? growTier(s, h, r) : h.kind === "cord" ? growCedar(s, h, r) : yield* growBroad(s, h, r);
+    yield* light(grown);
+    // Another job may have grown the same one meanwhile.
+    sk = skeletons.get(id) ?? grown;
     skeletons.set(id, sk);
   }
   return sk;
@@ -965,7 +970,7 @@ function gather(sprays: Spray[], want: number): Spray[] {
   });
 }
 
-function leafGeometry(species: Species, sk: Skeleton, lod: Lod, seed: number): THREE.BufferGeometry {
+function* leafGeometry(species: Species, sk: Skeleton, lod: Lod, seed: number): Generator<void, THREE.BufferGeometry> {
   const s = SPECIES[species];
   const { habit } = s;
   const r = rng(seed + 99);
@@ -1000,7 +1005,8 @@ function leafGeometry(species: Species, sk: Skeleton, lod: Lod, seed: number): T
     }
     index.push(start, start + 1, start + 2, start, start + 2, start + 3);
   };
-  for (const sp of list) {
+  for (const [i, sp] of list.entries()) {
+    if (i % 600 === 599) yield;
     O.subVectors(sp.p, mid);
     O.y *= s.crown / ((s.height * (1 - s.base)) / 2);
     O.normalize();
@@ -1131,11 +1137,11 @@ function* shaping(species: Species, seed: number, lod: Lod): Generator<void, { w
   const id = `${species}:${seed}:${lod}`;
   const had = shapes.get(id);
   if (had) return had;
-  const sk = skeleton(species, seed);
+  const sk = yield* skeleton(species, seed);
   yield;
   const wood = woodGeometry(species, sk, lod, seed);
   yield;
-  const leaf = leafGeometry(species, sk, lod, seed);
+  const leaf = yield* leafGeometry(species, sk, lod, seed);
   // Another job may have grown the same tree meanwhile.
   const g = shapes.get(id) ?? { wood, leaf };
   shapes.set(id, g);

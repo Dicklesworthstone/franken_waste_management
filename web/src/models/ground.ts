@@ -223,21 +223,25 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
   {
     const was = trees.slice();
     const [reach, least] = autumn ? [2, 9] : [1, 3];
-    for (let j = 0; j < side; j++)
+    for (let j = 0; j < side; j++) {
+      if (j % 32 === 0) yield;
       for (let i = 0; i < side; i++) {
         let sum = 0;
         for (let v = Math.max(0, j - reach); v <= Math.min(side - 1, j + reach); v++) for (let u = Math.max(0, i - reach); u <= Math.min(side - 1, i + reach); u++) if (was[v * side + u]! > 127) sum++;
         if (sum < least) trees[j * side + i] = 0;
       }
+    }
   }
   // One dark square is a parked car or a shadow. Water comes in patches.
   const pools = new Uint8Array(water.length);
-  for (let j = 2; j < side - 2; j++)
+  for (let j = 2; j < side - 2; j++) {
+    if (j % 32 === 0) yield;
     for (let i = 2; i < side - 2; i++) {
       let sum = 0;
       for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) sum += water[(j + v) * side + i + u]!;
       pools[j * side + i] = smoothstep(110, 190, sum / 25) * 255;
     }
+  }
   yield;
   // A field of corn is dark and smooth too, and in Illinois it is level to the decimetre for a hundred metres at a time.
   // But the survey gives each pond one height from bank to bank, and no field has that. A river falls as it goes, so a
@@ -278,6 +282,7 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
     const level = green > 0.1 && !autumn ? one >= 0.985 && blue > -0.75 && all.length * patch * patch > 1500 : one >= (autumn ? 0.6 : 0.97) && (green > -0.25 || one === 1);
     wet.push(deep || level);
   }
+  yield;
   for (let j = 0; j < side; j++)
     for (let i = 0; i < side; i++) {
       const at = j * side + i;
@@ -295,13 +300,18 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
   // ground is less green than it is both red and blue, so that end is lowered until 19 parts in 20 aren't, and the
   // rest, such as a black pond with a violet sheen, is drawn grey.
   const dark = black.map((v) => Math.min(90, v)) as typeof black;
-  const most: number[] = [];
+  yield;
+  // Sorted as numbers without a call per comparison: at 1,600 pixels a side that was 38 ms in one go.
+  const greens = new Float64Array(Math.ceil((size * size) / 16));
+  let n = 0;
   for (let i = 0; i < size * size * 4; i += 64) {
     const least = Math.min((pixels[i]! - dark[0]) / (white[0] - dark[0]), (pixels[i + 2]! - dark[2]) / (white[2] - dark[2]));
-    if (least > 0.1 && least < 0.85) most.push((pixels[i + 1]! - least * white[1]) / (1 - least));
+    if (least > 0.1 && least < 0.85) greens[n++] = (pixels[i + 1]! - least * white[1]) / (1 - least);
   }
-  most.sort((a, b) => a - b);
+  yield;
+  const most = greens.subarray(0, n).sort();
   if (most.length) dark[1] = Math.max(0, Math.min(dark[1], most[Math.floor(most.length / 20)]!));
+  yield;
   for (let i = 0; i < rgb.length; i++) {
     const c = i % 3;
     rgb[i] = (black[c]! + rgb[i]! * (white[c]! - black[c]!) - dark[c]!) / (white[c]! - dark[c]!);

@@ -12,7 +12,7 @@
  * and gloss. So a surface seen from far off and the objects lying on it close up are the same waste.
  */
 import * as THREE from "three";
-import { Noise3, clamp01, rng, smoothstep, v3 } from "./kit";
+import { Noise3, clamp01, rng, smoothstep, v3, vertexNormals } from "./kit";
 import { atOnce, shadersReady, slowly } from "./slowly";
 
 const TAU = Math.PI * 2;
@@ -740,7 +740,7 @@ function* bed(scene: THREE.Scene, side: boolean, span: number, seed: number, low
     c.lerpColors(a, b, clamp01(0.5 + 0.9 * loop(u, v, 2.3, 21) + 0.35 * loop(u, v, 16, 8))).toArray(col, i * 3);
   }
   g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-  g.computeVertexNormals();
+  yield* vertexNormals(g);
   const mat = photo(side);
   mat.uniforms.rough!.value = 0.97;
   mat.uniforms.dirt!.value = 0;
