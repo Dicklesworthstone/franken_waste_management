@@ -152,11 +152,36 @@ pub struct Registered {
     pub inputs: Vec<String>,
 }
 
+/// A checked invocation borrows its program and arguments together from
+/// one registration. Neither comes from the caller's command id.
+struct Invocation<'a> {
+    executable: &'a Path,
+    arguments: &'a [String],
+}
+
+/// Empty arguments are valid. The OS cannot launch an empty program or
+/// pass embedded NULs. Preserve all other argument boundaries verbatim.
+fn registered_argv(argv: &[String]) -> Result<Invocation<'_>, &'static str> {
+    let Some((program, arguments)) = argv.split_first() else {
+        return Err("missing executable");
+    };
+    if program.is_empty() {
+        return Err("empty executable");
+    }
+    if argv.iter().any(|arg| arg.contains('\0')) {
+        return Err("NUL in program or argument");
+    }
+    Ok(Invocation {
+        executable: Path::new(program),
+        arguments,
+    })
+}
+
 /// An opened runner home.
 pub struct Home {
     pub dir: PathBuf,
     pub runner: String,
-    pub commands: Vec<Registered>,
+    commands: Vec<Registered>,
     key: SigningKey,
 }
 
@@ -291,10 +316,10 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
         // milestone are a row of the gate register (`fwaste-verify`'s `verify_registered`, REF-536). Refuse a
         // command that could only sign records that never count.
         if kind == Kind::Gate
-            && !fwaste_core::gates::rows(gate)
+            && !gates::record_rows(gate, id)
                 .any(|r| (r.class, r.rung, r.milestone) == (class, rung, milestone))
         {
-            let rows: Vec<String> = fwaste_core::gates::rows(gate)
+            let rows: Vec<String> = gates::record_rows(gate, id)
                 .map(|r| format!("{} {} {}", r.class, r.rung, r.milestone))
                 .collect();
             return Err(if rows.is_empty() {
@@ -343,6 +368,7 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
                     .ok_or_else(|| format!("commands[{i}].argv holds a non-string"))
             })
             .collect::<Result<_, _>>()?;
+        registered_argv(&argv).map_err(|why| format!("commands[{i}].argv: {why}"))?;
         let timeout = match c.get("timeout_secs") {
             None => DEFAULT_TIMEOUT,
             Some(t) => t
@@ -408,6 +434,26 @@ pub fn open_home(dir: &Path) -> Result<Home, RunError> {
 impl Home {
     pub fn public_key(&self) -> [u8; 32] {
         self.key.verifying_key().to_bytes()
+    }
+
+    /// The approved registrations are immutable after opening the private
+    /// runner home. A caller can select an id but supplies no program or flags.
+    pub fn commands(&self) -> &[Registered] {
+        &self.commands
+    }
+
+    fn command(&self, id: &str) -> Result<(&Registered, Command), RunError> {
+        let Some(cmd) = self.commands().iter().find(|c| c.id == id) else {
+            return Err(RunError::Usage(format!(
+                "{id} is not registered in {}; the runner runs registered commands only, never one a checkout supplies",
+                self.dir.join(COMMANDS).display()
+            )));
+        };
+        let approved = registered_argv(&cmd.argv)
+            .map_err(|why| RunError::Usage(format!("{}: {why}", cmd.id)))?;
+        let mut command = Command::new(approved.executable);
+        command.args(approved.arguments);
+        Ok((cmd, command))
     }
 }
 
@@ -506,12 +552,7 @@ pub fn run_registered(
     commit: Option<&str>,
     out: Option<&Path>,
 ) -> Result<Outcome, RunError> {
-    let Some(cmd) = home.commands.iter().find(|c| c.id == id) else {
-        return Err(RunError::Usage(format!(
-            "{id} is not registered in {}; the runner runs registered commands only, never one a checkout supplies",
-            home.dir.join(COMMANDS).display()
-        )));
-    };
+    let (cmd, command) = home.command(id)?;
     let commit = resolve_commit(repo, commit)?;
     let label = id.replace(':', "-");
     let out = out.map_or_else(
@@ -581,7 +622,14 @@ pub fn run_registered(
             (cmd.kind == Kind::E2e).then(|| format!("{label}-{}-{}", &commit[..12], nanos()));
         std::fs::create_dir_all(&out)
             .map_err(|e| RunError::Usage(format!("{}: {e}", out.display())))?;
-        let mut result = run_logged(cmd, &work, &out.join(LOG), &preamble, run_id.as_deref())?;
+        let mut result = run_logged(
+            command,
+            cmd.timeout,
+            &work,
+            &out.join(LOG),
+            &preamble,
+            run_id.as_deref(),
+        )?;
         let log =
             std::fs::read(out.join(LOG)).map_err(|e| RunError::Missing(format!("{LOG}: {e}")))?;
         let e2e = run_id.map(|r| {
@@ -593,6 +641,8 @@ pub fn run_registered(
             }
             (r, steps.unwrap_or(0))
         });
+        // Use the final outcome, including any failed step validation.
+        let passed = result["kind"] == "pass";
         let body = json!({
             "at": utc_now(),
             "checkout": commit,
@@ -621,7 +671,7 @@ pub fn run_registered(
         Ok(Outcome {
             out: out.clone(),
             record: digest(RECORD_KIND, &bytes),
-            passed: record["body"]["result"]["kind"] == "pass",
+            passed,
             body: record["body"].clone(),
             e2e,
         })
@@ -694,12 +744,14 @@ pub use fwaste_verify::e2e::{check_steps, next_action_ok};
 /// Run `cmd` in `dir` with `preamble` and then its stdout and stderr written to `log`, killing it at its timeout.
 /// An `e2e` script gets `run_id` in `FWASTE_E2E_RUN_ID`. The command's result.
 fn run_logged(
-    cmd: &Registered,
+    mut command: Command,
+    timeout: Duration,
     dir: &Path,
     log: &Path,
     preamble: &str,
     run_id: Option<&str>,
 ) -> Result<Value, RunError> {
+    let program = command.get_program().to_string_lossy().into_owned();
     let mut file = std::fs::File::create(log)
         .map_err(|e| RunError::Usage(format!("{}: {e}", log.display())))?;
     file.write_all(preamble.as_bytes())
@@ -707,9 +759,7 @@ fn run_logged(
     let err = file
         .try_clone()
         .map_err(|e| RunError::Usage(format!("{}: {e}", log.display())))?;
-    let mut command = Command::new(&cmd.argv[0]);
     command
-        .args(&cmd.argv[1..])
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
@@ -719,7 +769,7 @@ fn run_logged(
     }
     let mut child = command
         .spawn()
-        .map_err(|e| RunError::Missing(format!("{}: {e}", cmd.argv[0])))?;
+        .map_err(|e| RunError::Missing(format!("{program}: {e}")))?;
     let started = Instant::now();
     loop {
         match child.try_wait() {
@@ -730,21 +780,18 @@ fn run_logged(
                     None => json!({"kind": "fail", "detail": "terminated by a signal"}),
                 });
             }
-            Ok(None) if started.elapsed() >= cmd.timeout => {
+            Ok(None) if started.elapsed() >= timeout => {
                 // Only the child this runner started is signalled.
                 let _ = child.kill();
                 let _ = child.wait();
                 return Ok(json!({
                     "kind": "fail",
-                    "detail": format!("timed out after {} s and was stopped", cmd.timeout.as_secs()),
+                    "detail": format!("timed out after {} s and was stopped", timeout.as_secs()),
                 }));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => {
-                return Err(RunError::Missing(format!(
-                    "waiting for {}: {e}",
-                    cmd.argv[0]
-                )));
+                return Err(RunError::Missing(format!("waiting for {program}: {e}")));
             }
         }
     }

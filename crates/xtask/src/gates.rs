@@ -58,6 +58,15 @@ pub fn render_toml(gates: &[Gate]) -> String {
         ] {
             out.push_str(&format!("{k} = {}\n", q(v)));
         }
+        for (bead, gate, due) in fwaste_verify::plan::EARLY_EXITS {
+            if gate == g.id {
+                out.push_str(&format!(
+                    "also_due = {}\nearly_task = {}\n",
+                    q(due),
+                    q(bead)
+                ));
+            }
+        }
     }
     out
 }

@@ -80,7 +80,18 @@ fn write_trust(path: &Path, seed: [u8; 32]) -> String {
 
 /// Sign a record for `gate` as `def` registers it, except `class`, into `dir/<name>/`.
 fn record(dir: &Path, name: &str, def: &GateDef, class: &str, result: Value) {
-    let body = json!({
+    record_with(dir, name, def, class, result, |_| {});
+}
+
+fn record_with(
+    dir: &Path,
+    name: &str,
+    def: &GateDef,
+    class: &str,
+    result: Value,
+    edit: impl FnOnce(&mut Value),
+) {
+    let mut body = json!({
         "at": "2027-01-15T08:00:00Z",
         "checkout": CHECKOUT,
         "class": class,
@@ -96,6 +107,7 @@ fn record(dir: &Path, name: &str, def: &GateDef, class: &str, result: Value) {
         "runner": RUNNER,
         "toolchain": "rustc 1.95.0 (stable) x86_64-unknown-linux-gnu",
     });
+    edit(&mut body);
     let sig = SigningKey::from_bytes(&SEED).sign(&gates::signing_message(&body).unwrap());
     let rec = json!({
         "attestation": {"alg": "ed25519", "key": public(SEED), "sig": hex(&sig.to_bytes())},
@@ -157,8 +169,13 @@ fn status(step: &str, milestone: &str, records: &Path, trust: &str) -> (u8, Valu
         .to_canonical_bytes()
         .expect("the envelope passes its own check");
     let exit = env.exit.code();
+    let mut verify_args = vec!["gates".to_string()];
+    verify_args.extend_from_slice(&argv[2..argv.len() - 1]);
+    let (offline, rc) = fwaste_verify::cli(&verify_args);
+    assert_eq!(rc, i32::from(exit), "{step}");
+    assert_eq!(offline.result, env.result, "{step}");
     println!(
-        "{}",
+        "\n{}",
         json!({
             "log": "ADR-VER-04",
             "gate": "GATE-REG-01",
@@ -170,7 +187,7 @@ fn status(step: &str, milestone: &str, records: &Path, trust: &str) -> (u8, Valu
             "envelope_digest": format!("sha256:{:x}", Sha256::digest(&bytes)),
             "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "refusal_codes": env.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>(),
-            "next_actions": env.next_actions.iter().map(|n| json!({"kind": n.kind, "argv": n.argv})).collect::<Vec<_>>(),
+            "next_actions": env.next_actions.iter().map(|n| json!({"kind": n.kind, "why":n.why, "argv": n.argv})).collect::<Vec<_>>(),
         })
     );
     (exit, serde_json::from_slice(&bytes).unwrap())
@@ -182,11 +199,40 @@ fn a_milestone_is_closable_only_when_every_exit_row_has_a_record_that_counts() {
     let tf = write_trust(&d.0.join("trust.json"), SEED);
     let skip = "GATE-CORE-02";
     assert!(m0_exit_rows().iter().any(|g| g.id == skip));
-    assert_eq!(m0_exit_rows().len(), 21, "M0 owes 21 exit gates");
+    assert_eq!(m0_exit_rows().len(), 21, "§51 lists 21 nominal M0 exits");
+
+    let dialect = GateDef {
+        milestone: "M0",
+        ..*GATES.iter().find(|g| g.id == "GATE-DATA-03").unwrap()
+    };
+    let nominal = d.0.join("nominal");
+    m0_records(&nominal, "", None);
+    let (exit, v) = status("only-early-missing", "M0", &nominal, &tf);
+    assert_eq!(exit, 0);
+    let r = &v["result"];
+    assert_eq!(r["exit_rows_with_record"], 21);
+    assert_eq!(r["due_exit_rows"], 22);
+    assert_eq!(r["due_exit_rows_with_record"], 21);
+    assert_eq!(r["candidates"][0]["missing"], json!(["GATE-DATA-03"]));
+    assert_eq!(r["closable"], false);
+    assert_eq!(r["exit_assessment"], "incomplete");
+    record_with(
+        &nominal,
+        "different-checkout",
+        &dialect,
+        "exit",
+        json!({"kind":"pass"}),
+        |b| b["checkout"] = json!("b".repeat(40)),
+    );
+    let (exit, v) = status("early-elsewhere", "M0", &nominal, &tf);
+    assert_eq!(exit, 0);
+    assert_eq!(v["result"]["due_exit_rows_with_record"], 22);
+    assert_eq!(v["result"]["closable"], false);
 
     // Every M0 exit row passes, and one extra record mislabels GATE-SURF-01 as a cap gate.
     let all = d.0.join("all");
     m0_records(&all, "", None);
+    record(&all, "early", &dialect, "exit", json!({"kind":"pass"}));
     let surf = GATES.iter().find(|g| g.id == "GATE-SURF-01").unwrap();
     record(&all, "zz-surf-as-cap", surf, "cap", json!({"kind": "pass"}));
     let (exit, v) = status("closable", "M0", &all, &tf);
@@ -194,6 +240,8 @@ fn a_milestone_is_closable_only_when_every_exit_row_has_a_record_that_counts() {
     let r = &v["result"];
     assert_eq!(r["records_checked"], json!(true));
     assert_eq!(r["exit_rows_with_record"], json!(21), "{r}");
+    assert_eq!(r["due_exit_rows_with_record"], 22);
+    assert_eq!(r["exit_assessment"], "complete");
     assert_eq!(r["closable"], json!(true), "{r}");
     let rejected = r["rejected"].as_array().unwrap();
     assert_eq!(rejected.len(), 1, "{r}");
@@ -205,6 +253,7 @@ fn a_milestone_is_closable_only_when_every_exit_row_has_a_record_that_counts() {
     let (exit, v) = status("m1-not-closable", "M1", &all, &tf);
     assert_eq!(exit, 0, "{v}");
     assert_eq!(v["result"]["exit_rows_with_record"], json!(0));
+    assert_eq!(v["result"]["due_exit_rows"], 46);
     assert_eq!(v["result"]["closable"], json!(false));
 
     // One exit row failed: its record verifies but does not count, and M0 is not closable.
@@ -214,6 +263,7 @@ fn a_milestone_is_closable_only_when_every_exit_row_has_a_record_that_counts() {
         skip,
         Some(json!({"kind": "fail", "detail": "human next actions over 25%"})),
     );
+    record(&failed, "early", &dialect, "exit", json!({"kind":"pass"}));
     let (exit, v) = status("one-failed", "M0", &failed, &tf);
     assert_eq!(exit, 0, "{v}");
     let r = &v["result"];
@@ -233,6 +283,7 @@ fn a_milestone_is_closable_only_when_every_exit_row_has_a_record_that_counts() {
     // One exit row has no record at all.
     let missing = d.0.join("missing");
     m0_records(&missing, skip, None);
+    record(&missing, "early", &dialect, "exit", json!({"kind":"pass"}));
     let (exit, v) = status("one-missing", "M0", &missing, &tf);
     assert_eq!(exit, 0, "{v}");
     assert_eq!(v["result"]["exit_rows_with_record"], json!(20));
@@ -243,6 +294,136 @@ fn a_milestone_is_closable_only_when_every_exit_row_has_a_record_that_counts() {
     let (exit, v) = status("untrusted-key", "M0", &all, &stranger);
     assert_eq!(exit, 0, "{v}");
     assert_eq!(v["result"]["exit_rows_with_record"], json!(0));
-    assert_eq!(v["result"]["rejected"].as_array().unwrap().len(), 22);
+    let rejected = v["result"]["rejected"].as_array().unwrap();
+    assert_eq!(rejected.iter().filter(|r| r["dir"] != "early").count(), 22);
+    assert_eq!(rejected.len(), 23);
+    assert_eq!(v["result"]["due_exit_rows_with_record"], 0);
     assert_eq!(v["result"]["closable"], json!(false));
+}
+
+#[test]
+fn both_m1_deadlines_are_extra_and_do_not_authorize_the_later_runs() {
+    let d = fresh("m1");
+    let tf = write_trust(&d.0.join("trust.json"), SEED);
+    let dir = d.0.join("records");
+    std::fs::create_dir_all(&dir).unwrap();
+    let read = |step: &str, m: &str| {
+        let (rc, v) = status(step, m, &dir, &tf);
+        assert_eq!(rc, 0);
+        assert_eq!(v["result"]["rejected"], json!([]));
+        v["result"].clone()
+    };
+    let empty = read("m1-empty", "M1");
+    assert_eq!(empty["exit_assessment"], "incomplete");
+    assert_eq!(empty["records_checked"], true);
+    assert_eq!(empty["candidates"], json!([]));
+    assert_eq!(empty["closable"], false);
+    for g in GATES
+        .iter()
+        .filter(|g| g.class == "exit" && g.milestone == "M1")
+    {
+        record(&dir, g.id, g, g.class, json!({"kind":"pass"}));
+    }
+    let rows = read("m1-nominal", "M1");
+    assert_eq!(rows["exit_rows_with_record"], 44);
+    assert_eq!(rows["due_exit_rows"], 46);
+    assert_eq!(
+        rows["candidates"][0]["missing"],
+        json!(["GATE-CLOSE-01", "GATE-WALL-01"])
+    );
+    assert_eq!(rows["closable"], false);
+    let early = |gate: &str| GateDef {
+        milestone: "M1",
+        ..*GATES.iter().find(|g| g.id == gate).unwrap()
+    };
+    record(
+        &dir,
+        "early-close",
+        &early("GATE-CLOSE-01"),
+        "exit",
+        json!({"kind":"pass"}),
+    );
+    let partial = read("m1-without-wall", "M1");
+    assert_eq!(partial["candidates"][0]["missing"], json!(["GATE-WALL-01"]));
+    assert_eq!(partial["closable"], false);
+    record(
+        &dir,
+        "early-wall",
+        &early("GATE-WALL-01"),
+        "exit",
+        json!({"kind":"pass"}),
+    );
+    let complete = read("m1-due", "M1");
+    assert_eq!(complete["due_exit_rows_with_record"], 46);
+    assert_eq!(complete["closable"], true);
+    assert_eq!(read("m1-must-rerun", "M1.5")["exit_rows_with_record"], 0);
+    assert_eq!(read("m1-not-m0", "M0")["due_exit_rows_with_record"], 0);
+}
+
+#[test]
+fn a_later_failure_supersedes_a_pass_only_on_the_same_build() {
+    // M3 has just two exit rows. Hold the commit fixed in every case.
+    let d = fresh("rerun");
+    let tf = write_trust(&d.0.join("trust.json"), SEED);
+    let dir = d.0.join("records");
+    let rows: Vec<_> = GATES
+        .iter()
+        .filter(|g| g.class == "exit" && g.milestone == "M3")
+        .collect();
+    assert_eq!(rows.len(), 2);
+    let (a, b) = (rows[0], rows[1]);
+    let check = |step: &str, expected: bool| {
+        let (rc, v) = status(step, "M3", &dir, &tf);
+        assert_eq!(rc, 0);
+        let r = &v["result"];
+        assert_eq!(r["rejected"], json!([]));
+        assert_eq!(r["closable"], expected, "{step}: {r}");
+        r.clone()
+    };
+    let pass = json!({"kind":"pass"});
+    let fail = json!({"kind":"fail","detail":"synthetic test failure"});
+    record(&dir, "one", a, "exit", pass.clone());
+    for (key, value) in [
+        ("closure", digest("cargo_lock", b"different dependency set")),
+        ("toolchain", "a different compiler".to_string()),
+    ] {
+        record_with(&dir, key, b, "exit", pass.clone(), |r| {
+            r[key] = json!(value)
+        });
+    }
+    let split = check("m3-split", false);
+    assert_eq!(split["candidates"].as_array().unwrap().len(), 3);
+    assert_eq!(split["exit_rows_with_record"], 2);
+    record(&dir, "two", b, "exit", pass.clone());
+    check("m3-same-build", true);
+    // Deliberately sort the later failure first and the older success last.
+    let at = |name: &str, second: u8, result: Value| {
+        record_with(&dir, name, a, "exit", result, |r| {
+            r["at"] = json!(format!("2027-01-15T08:00:{second:02}Z"))
+        });
+    };
+    at("a-fail", 2, fail.clone());
+    at("zz-pass", 1, pass.clone());
+    let stale = check("m3-superseded", false);
+    assert_eq!(stale["not_counting"].as_array().unwrap().len(), 3);
+    assert_eq!(stale["exit_rows_with_record"], 1);
+    at("tied", 2, pass.clone());
+    check("m3-equal-time", false);
+    at("repaired", 3, pass.clone());
+    check("m3-repaired", true);
+    record_with(&dir, "foreign", a, "exit", fail, |r| {
+        r["closure"] = json!(digest("cargo_lock", b"unrelated build"));
+        r["at"] = json!("2027-01-15T08:00:04Z");
+    });
+    check("m3-other-failure", true);
+    at("self", 5, json!({"kind":"pass_self_verified"}));
+    check("m3-self", false);
+    at("real", 6, pass);
+    check("m3-verified", true);
+    at(
+        "pending",
+        7,
+        json!({"kind":"pending","reason":"FWASTE-REF-536"}),
+    );
+    check("m3-pending", false);
 }

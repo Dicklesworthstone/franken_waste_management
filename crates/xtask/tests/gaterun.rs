@@ -407,6 +407,10 @@ fn malformed_registrations_are_refused() {
         parse_commands(wrap(good.clone()).as_bytes()).unwrap().len(),
         1
     );
+    let mut args = good.clone();
+    args["argv"] = json!(["registered-program", "", "one argument"]);
+    let parsed = parse_commands(wrap(args).as_bytes()).unwrap();
+    assert_eq!(parsed[0].argv, ["registered-program", "", "one argument"]);
     let mut bad: Vec<(&str, Value)> = Vec::new();
     for (k, v) in [
         ("id", json!("gate:GATE-OTHER-02")),
@@ -419,6 +423,9 @@ fn malformed_registrations_are_refused() {
         ("class", json!("vibes")),
         ("rung", json!("ZZ")),
         ("argv", json!([])),
+        ("argv", json!([""])),
+        ("argv", json!(["invalid\0name"])),
+        ("argv", json!(["true", "bad\0argument"])),
         ("argv", json!(["sh", 1])),
         ("timeout_secs", json!(0)),
         ("timeout_secs", json!(86_401)),
@@ -475,6 +482,12 @@ fn malformed_registrations_are_refused() {
     // Every register milestone can be registered: M1.5, Week 1 and standing gates have commands too.
     for (gate, class, rung, milestone) in [
         ("GATE-KILL-01", "exit", "FI", "M1.5"),
+        ("GATE-DATA-03", "exit", "SC", "M0"),
+        ("GATE-DATA-03", "exit", "SC", "M1"),
+        ("GATE-CLOSE-01", "exit", "KA", "M1"),
+        ("GATE-CLOSE-01", "exit", "KA", "M1.5"),
+        ("GATE-WALL-01", "exit", "ST", "M1"),
+        ("GATE-WALL-01", "exit", "ST", "M1.5"),
         ("GATE-DATA-01", "cap", "SC", "Week 1"),
         ("GATE-FIELD-02", "monitor", "SC", "standing"),
     ] {
@@ -482,6 +495,17 @@ fn malformed_registrations_are_refused() {
             "milestone": milestone, "rung": rung});
         let r = parse_commands(wrap(c).as_bytes()).unwrap_or_else(|e| panic!("{gate}: {e}"));
         assert_eq!(r[0].milestone, milestone);
+    }
+    for (gate, rung, milestone) in [
+        ("GATE-DATA-02", "FI", "M0"),
+        ("GATE-DATA-03", "SC", "Week 1"),
+        ("GATE-CLOSE-01", "KA", "M0"),
+        ("GATE-WALL-01", "KA", "M1"),
+    ] {
+        let c = json!({"argv":["true"], "class":"exit", "gate":gate, "id":format!("gate:{gate}"),
+            "milestone":milestone, "rung":rung});
+        let err = parse_commands(wrap(c).as_bytes()).expect_err("not an authorized deadline");
+        assert!(err.contains("registered as"), "{err}");
     }
     step(
         "malformed_registrations_are_refused",
