@@ -1,9 +1,10 @@
 """Compare joint, hypothetical measurements on one E124 offer. No purchasing authority."""
+import re
+from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 from hashlib import sha256
 from math import ceil, floor, isfinite
-import re
 from time import monotonic
 
 import e124
@@ -112,8 +113,21 @@ def compare(bounds, readings, costs, deadline):
     return dict(states=len(bounds), alternatives=rows, budgets=budgets)
 
 
-def analyze(profile, raw, quote=None, *, seconds=0.1):
-    card, q, auf, lives, low, high, _ = e124.valuation(profile, quote)
+@dataclass(frozen=True)
+class Scenario:
+    metadata: dict
+    models: dict[str, str]
+    costs: dict[str, Fraction]
+    boundary: Fraction | None
+    shift: int
+
+    @property
+    def radius(self):
+        return self.metadata["bias_radius_years"]
+
+
+def scenario(profile, raw, quote, auf):
+    """Bind the dated inputs for both the forward search and the saved-report reader."""
     spec = e124.document(raw)
     required = {"format", "profile_sha256", "as_of", "bias_radius_years", "instruments"}
     if set(spec) - {"auf_band"} != required or spec["format"] != "fwaste.measurement_scenario.v1":
@@ -130,18 +144,25 @@ def analyze(profile, raw, quote=None, *, seconds=0.1):
     boundary, shift = split_auf(spec, auf)
     if "composition_band" in models.values() and auf[0] != auf[1] and boundary is None:
         raise ValueError("a composition report on uncertain AUF requires a declared band")
-    result = dict(scenario_sha256=sha256(raw).hexdigest(), as_of=spec["as_of"], excluded=excluded,
-                  purchase_authorized=False, bias_radius_years=radius, auf_band=spec.get("auf_band"))
+    metadata = {"scenario_sha256": sha256(raw).hexdigest(), "as_of": spec["as_of"], "excluded": excluded,
+                "purchase_authorized": False, "bias_radius_years": radius, "auf_band": spec.get("auf_band")}
+    return Scenario(metadata, models, costs, boundary, shift)
+
+
+def analyze(profile, raw, quote=None, *, seconds=0.1):
+    card, q, auf, lives, low, high, _ = e124.valuation(profile, quote)
+    spec = scenario(profile, raw, quote, auf)
+    result = dict(spec.metadata)
     if not isfinite(seconds):
         raise ValueError("measurement time limit must be finite")
     deadline = monotonic() + min(0.1, seconds)
     try:
         bands = [(low, high)]
-        if boundary is not None:
-            middle = e124.payoffs(q, lives, boundary)
+        if spec.boundary is not None:
+            middle = e124.payoffs(q, lives, spec.boundary)
             bands = [(low, middle), (middle, high)]
-        bounds, readings = worlds(lives, bands, radius, shift, models)
-        result.update(compare(bounds, readings, costs, deadline))
+        bounds, readings = worlds(lives, bands, spec.radius, spec.shift, spec.models)
+        result.update(compare(bounds, readings, spec.costs, deadline))
     except TimeoutError as exc:
         result["unavailable"] = str(exc)
     card["measurements"] = result

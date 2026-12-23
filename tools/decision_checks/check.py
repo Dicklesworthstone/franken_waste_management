@@ -17,6 +17,7 @@ import f3
 import measurement
 import national
 import portfolio
+import portfolio_review
 import queue_review
 import site_card
 import texas
@@ -29,6 +30,20 @@ def mismatch(name, digest):
                       "refusals": [{"code": "FWASTE-REF-530"}],
                       "next_actions": [{"kind": "cmd", "argv": ["fwaste-verify", "bundle"],
                                         "why": "Quarantine the run and check the original bundle."}]}))
+    return 8
+
+
+def incomplete_measurement(reason, result=None):
+    """A pin verifies a complete comparison. An unavailable search has no such digest."""
+    action = ("Keep the quote. Check that the scenario fits within 1,024 joint states and "
+              "1,024 report cells. For a timeout, retry the same inputs with the full 100 ms budget."
+              if result is not None else "Rerun the measurement example when resources permit.")
+    event = {"case": "measurement", "diagnostic_only": True,
+             "refusals": [{"code": "FWASTE-REF-531", "why": reason}],
+             "next_actions": [{"kind": "human", "argv": [], "why": action}]}
+    if result is not None:
+        event["result"] = result
+    print(json.dumps(event, sort_keys=True))
     return 8
 
 
@@ -94,7 +109,7 @@ def main():
     registry.add_argument("--echo-warc", dest="echo", type=Path,
                           help="compare registry IDs using another local copy of the pinned ECHO archive")
     parser.add_argument("--as-of", help="capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
-    parser.add_argument("--report", type=Path, help="Texas, mirror twin-tasks or twin-f3-eval output, or - for stdin")
+    parser.add_argument("--report", type=Path, help="saved measurement, Texas, twin-tasks or twin-f3-eval output, or -")
     parser.add_argument("--markets", type=Path, help="original twin-f3-eval market roster, or - for stdin")
     parser.add_argument("--exact-tail", action="store_true", help="compare the separate exact F3 law when supported")
     task_input = parser.add_mutually_exclusive_group()
@@ -117,6 +132,9 @@ def main():
     parser.add_argument("--reading-years", type=int, help="reported remaining life in whole years")
     parser.add_argument("--error-years", type=int, choices=range(7), help="maximum absolute error of the reading")
     parser.add_argument("--measurements", type=Path, help="compare a dated measurement scenario before any reading")
+    parser.add_argument("--measurement-ms", type=int, help="lower the joint measurement search limit to 0–100 ms")
+    parser.add_argument("--observed", action="append", default=[], metavar="ID=INTEGER",
+                        help="condition a verified measurement report on one or two readings")
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     args = parser.parse_args()
     name = args.case
@@ -193,8 +211,13 @@ def main():
             parser.error("contradictions --reviews requires a complete queue and ranking")
     elif args.queue is not None:
         parser.error("--queue requires contradictions")
+    elif name == "measurement" and args.report is not None:
+        if args.measurements is None:
+            parser.error("measurement --report requires --profile and --measurements")
     elif (name in ("texas-review", "f3")) != (args.report is not None):
-        parser.error("use --report FILE with texas-review, f3 or contradictions")
+        parser.error("use --report FILE with texas-review, f3, contradictions or measurement")
+    if args.observed and (name != "measurement" or args.report is None):
+        parser.error("--observed requires a saved measurement --report")
     if args.reviews is not None and name not in ("texas-review", "texas-source", "contradictions"):
         parser.error("--reviews requires texas-review, texas-source or a ranked contradictions queue")
     if args.reviews is None and (args.method is not None or args.stress_pct is not None):
@@ -211,6 +234,8 @@ def main():
         parser.error("use --reading-years and --error-years together with a measurement --profile")
     if args.measurements is not None and (args.profile is None or args.reading_years is not None):
         parser.error("--measurements requires a profile without an observed reading")
+    if args.measurement_ms is not None and (args.measurements is None or not 0 <= args.measurement_ms <= 100):
+        parser.error("--measurement-ms requires --measurements and a limit between 0 and 100")
     if args.quote is not None and args.profile is None:
         parser.error("--quote requires --profile FILE")
     if (args.profile, args.quote, args.measurements, args.queue, args.report, args.scenario, args.markets,
@@ -283,7 +308,26 @@ def main():
             profile = read_input(args.profile, e124.LIMIT)
             quote = read_input(args.quote, e124.LIMIT) if args.quote else None
             if args.measurements is not None:
-                result = portfolio.analyze(profile, read_input(args.measurements, e124.LIMIT), quote)
+                limit = 100 if args.measurement_ms is None else args.measurement_ms
+                instruments = read_input(args.measurements, e124.LIMIT)
+                if args.report is not None:
+                    report = read_input(args.report, portfolio_review.REPORT_LIMIT)
+                    result = portfolio_review.verify(profile, instruments, report, quote,
+                                                     observed=args.observed, seconds=limit / 1000)
+                    unavailable = result["measurement_review"].get("unavailable")
+                else:
+                    result = portfolio.analyze(profile, instruments, quote, seconds=limit / 1000)
+                    unavailable = result["measurements"].get("unavailable")
+                    if not unavailable and args.expected_sha256 is not None:
+                        # A pinned result must also agree with a reverse reconstruction
+                        # of the reports. Never retry or replace a withdrawn search.
+                        saved = (payload(name, result) + "\n").encode()
+                        reviewed = portfolio_review.verify(profile, instruments, saved, quote,
+                                                           seconds=limit / 1000)
+                        if "unavailable" in reviewed["measurement_review"]:
+                            return incomplete_measurement(reviewed["measurement_review"]["unavailable"], reviewed)
+                if unavailable and (args.report is not None or args.expected_sha256 is not None):
+                    return incomplete_measurement(unavailable, result)
             else:
                 result = e124.analyze(profile, quote, reading=args.reading_years, error=args.error_years)
         else:
@@ -302,6 +346,8 @@ def main():
         print(json.dumps({"case": name, "unavailable": why}))
         return 5
     except TimeoutError as exc:
+        if name == "measurement" and args.expected_sha256 is not None:
+            return incomplete_measurement(str(exc))
         event = {"case": name, "unavailable": str(exc)}
         if name in ("texas", "texas-review"):
             event["next_actions"] = [{"kind": "human", "argv": [],
@@ -313,6 +359,12 @@ def main():
                 print(json.dumps(event))
                 return 8
         print(json.dumps(event))
+        return 4
+    except portfolio_review.Conflict as exc:
+        print(json.dumps({"case": name, "diagnostic_only": True, "observed": exc.observed,
+                          "possible": exc.possible, "refusals": [{"code": "FWASTE-REF-904", "why": str(exc)}],
+                          "next_actions": [{"kind": "human", "argv": [],
+                                            "why": "Reconcile the readings with the dated scenario before repricing."}]}))
         return 4
     except e124.ConflictingLife as exc:
         print(json.dumps({"case": name, "profile_years": exc.profile, "reported_years": exc.observation,

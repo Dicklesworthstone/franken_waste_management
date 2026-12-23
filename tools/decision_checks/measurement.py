@@ -1,6 +1,6 @@
 """Offline E124 counterexamples for the plan. No purchasing or acceptance authority."""
 from fractions import Fraction
-from itertools import combinations, product
+from itertools import combinations, groupby, product, repeat
 from math import ceil, floor, isfinite
 from time import monotonic
 
@@ -118,34 +118,56 @@ def lifetime_table(low, high):
 def joint_cells(bounds, columns, deadline, limit):
     """Group worlds by what is observable. No action may use the hidden bias or AUF."""
     cells = {}
-    for pos, (lo, hi) in enumerate(bounds):
+    reports = zip(*columns, strict=True) if columns else repeat((), len(bounds))
+    for pos, (pair, report) in enumerate(zip(bounds, reports, strict=True)):
         if pos % 64 == 0 and monotonic() >= deadline:
             raise TimeoutError("measurement search exceeded its time budget")
-        report = tuple(column[pos] for column in columns)
-        if report in cells:
-            left, right = cells[report]
-            cells[report] = min(left, lo), max(right, hi)
-        else:
+        prior = cells.get(report)
+        if prior is None:
             if len(cells) >= limit:
                 raise TimeoutError("measurement search exceeded its cell budget")
-            cells[report] = lo, hi
+            cells[report] = pair
+        else:
+            cells[report] = min(prior[0], pair[0]), max(prior[1], pair[1])
     return cells
+
+
+def payoff_ranks(bounds):
+    """Order exact payoffs once. Bias changes reports but repeats the same yearly bounds."""
+    runs = [(pair, sum(1 for _ in group)) for pair, group in groupby(bounds)]
+    # A signed rank preserves order, zero and negation. Those are the only
+    # operations in the cell extrema and minimax loss. Keep one slot per world.
+    amounts = sorted({0} | {abs(x) for pair, _ in runs for x in pair})
+    values = {i: x for i, x in enumerate(amounts)}
+    values.update({-i: -x for i, x in enumerate(amounts) if i})
+    rank = {x: i for i, x in values.items()}
+    indexed = []
+    for (lo, hi), count in runs:
+        indexed.extend([(rank[lo], rank[hi])] * count)
+    return indexed, values
 
 
 def alternatives(bounds, readings, costs, budget, deadline):
     """One pass over the empty, singleton and pair portfolios, in stable tie order."""
+    if monotonic() >= deadline:
+        raise TimeoutError("measurement search exceeded its time budget")
+    indexed, values = payoff_ranks(bounds)
     remaining = 1024
     for size in range(budget + 1):
         for subset in combinations(sorted(readings), size):
             columns = [readings[i] for i in subset]
-            cells = joint_cells(bounds, columns, deadline, remaining)
+            cells = joint_cells(indexed, columns, deadline, remaining)
             remaining -= len(cells)
             # A cell has one decision. Its two extreme payoffs bound the regret
             # of each choice even if intermediate payoffs are not enumerated.
-            loss, report = max((cell_regret(*pair), outcome) for outcome, pair in cells.items())
+            worst, report = max((cell_regret(*pair), outcome) for outcome, pair in cells.items())
+            # Restore exact amounts before charging costs or comparing portfolios.
+            loss = values[worst]
+            lo, hi = cells[report]
+            choice = loss + sum(costs[i] for i in subset), size, subset
             if monotonic() >= deadline:
                 raise TimeoutError("measurement search exceeded its time budget")
-            yield (loss + sum(costs[i] for i in subset), size, subset), loss, len(cells), report, cells[report]
+            yield choice, loss, len(cells), report, (values[lo], values[hi])
 
 
 def portfolio(net, signals, costs, budget, *, seconds=0.1):

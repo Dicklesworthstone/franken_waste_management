@@ -1,14 +1,14 @@
 """Check the real diagnostic step logs and the single-threaded Rust log parser."""
 import json
 import os
-from pathlib import Path
 import re
 import runpy
+import shlex
 import subprocess
 import sys
 import unittest
 import uuid
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 E2E = ROOT / "tests" / "e2e"
@@ -184,6 +184,9 @@ class Replay(unittest.TestCase):
     def test_real_steps_reject_log_mutations(self):
         script = E2E / "decision_replay.py"
         check = runpy.run_path(str(script))["check_step"]
+        prefix = [sys.executable, "-I", "-B", "tools/decision_checks/check.py"]
+        if sys.platform == "darwin" and os.environ.get("FWASTE_REPLAY_TASKPOLICY") == "1":
+            prefix[0:0] = ["/usr/sbin/taskpolicy", "-a"]
         for bead in ("BD-230", "BD-231", "BD-235", "BD-236"):
             run = "recheck-" + uuid.uuid4().hex
             proc = subprocess.run([sys.executable, "-I", "-B", str(script), bead], cwd=ROOT,
@@ -199,6 +202,7 @@ class Replay(unittest.TestCase):
                     event = json.loads(raw)
                 except json.JSONDecodeError as exc:
                     self.fail(f"invalid step {exc}")
+                self.assertEqual(shlex.split(event["command"])[:len(prefix)], prefix)
                 for key, change in (("command", "other"), ("step", "foreign"), ("run_id", "stale"),
                                     ("duration_ms", -1), ("duration_ms", 2**64), ("exit_code", float(code)),
                                     ("envelope_digest", "sha256:" + "0"*64)):

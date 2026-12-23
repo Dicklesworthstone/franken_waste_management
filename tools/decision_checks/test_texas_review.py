@@ -1,7 +1,6 @@
 """Checks at the boundary between the retained Texas join and a saved comparison."""
 import csv
 import json
-import runpy
 import subprocess
 import sys
 import unittest
@@ -10,8 +9,10 @@ from itertools import combinations
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/e2e"))
 import texas
 import texas_review
+from decision_replay import check_step, decision_python, step_command
 
 
 class Population(unittest.TestCase):
@@ -94,6 +95,31 @@ class Review(unittest.TestCase):
         with self.assertRaisesRegex(TimeoutError, "subset limit"):
             texas_review.choices(list(range(55)), ids, set())
 
+    def test_all_large_subset_scores_match_direct_edge_unions(self):
+        # At 54 sites there are 24,804 triples. Dense graphs have scores
+        # above 127. Isolates can yield zero next to a high-scoring pair.
+        ids = list(range(54))
+        pairs = set(combinations(ids, 2))
+        for edges in (pairs, {(a, b) for a, b in pairs if (a+3*b) % 17 < 4},
+                      {(a, b) for a, b in pairs if a in (0, 26) or b == 53}):
+            incident = {i: {e for e in edges if i in e} for i in ids}
+            rows, first = texas_review.choices(ids[::-1], ids[::-1], edges)
+            for k, row in enumerate(rows, 1):
+                scores = {p: len(set().union(*(incident[i] for i in p))) for p in combinations(ids, k)}
+                best = max(scores.values())
+                winners = [p for p, score in scores.items() if score == best]
+                self.assertEqual(row["optimal"], {"ids": list(winners[0]), "reached": best})
+                self.assertEqual(row["co_optimal"], len(winners))
+                self.assertEqual(row["subsets"], len(scores))
+                if k == 1:
+                    self.assertEqual(first, [one for one, in winners])
+
+    def test_incidence_requires_a_simple_graph(self):
+        for ids, edges in (([1, 1, 2], []), ([1, 2, 3], [(1, 1)]),
+                           ([1, 2, 3], [(0, 1)]), ([1, 2, 3], [(1, 2), (2, 1)])):
+            with self.subTest(ids=ids, edges=edges), self.assertRaises(ValueError):
+                texas_review.choices(ids, ids, edges)
+
     def test_reject_stale_cut_and_forged_report_then_recover(self):
         original = self.report
         cover = original["witness"]["cover"]
@@ -138,7 +164,7 @@ class Review(unittest.TestCase):
             for pin in ([], ["--expected-sha256", "0" * 64]):
                 with self.subTest(words=words, pinned=bool(pin)):
                     step = subprocess.run(
-                        [sys.executable, "-I", "-B", str(script), *words, "--review-ms", "0", *pin],
+                        [*decision_python(), str(script), *words, "--review-ms", "0", *pin],
                         input=raw, capture_output=True, check=False, timeout=15,
                     )
                     self.assertEqual(step.returncode, 8 if pin else 4, step.stdout + step.stderr)
@@ -157,7 +183,7 @@ class Review(unittest.TestCase):
                       ["bootstrap", "--review-ms", "0"], ["texas", "--review-costs", "prices"],
                       ["texas", "--texas-report", "saved"]):
             with self.subTest(words=words):
-                step = subprocess.run([sys.executable, "-I", "-B", str(script), *words],
+                step = subprocess.run([*decision_python(), str(script), *words],
                                       input=b"", capture_output=True, check=False, timeout=15)
                 self.assertEqual(step.returncode, 2, step.stderr)
                 self.assertIn(words[-2].encode(), step.stderr.splitlines()[-1])
@@ -165,9 +191,8 @@ class Review(unittest.TestCase):
 
     def test_timeout_cannot_stand_in_for_wrong_digest(self):
         root = Path(__file__).resolve().parents[2]
-        replay = runpy.run_path(str(root / "tests/e2e/decision_replay.py"))
         run = "texas-zero-budget"
-        command = replay["step_command"]("BD-231", 8, "wrong-digest")
+        command = step_command("BD-231", 8, "wrong-digest")
         proc = subprocess.run(
             [sys.executable, "-I", "-B", "tests/e2e/harness.py", "step", "--gate", "GATE-TWIN-06",
              "--bead", "BD-231", "--step", "wrong-digest", "--run-id", run, "--expect", "8",
@@ -177,17 +202,17 @@ class Review(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.envelope(proc.stdout)["exit_code"], 8)
         with self.assertRaisesRegex(ValueError, "FWASTE-REF-530.*FWASTE-REF-531.*same cut"):
-            replay["check_step"](proc.stdout, "BD-231", run, "wrong-digest", 8)
+            check_step(proc.stdout, "BD-231", run, "wrong-digest", 8)
 
     def test_saved_report_cli_round_trip(self):
         script = Path(__file__).with_name("check.py")
-        args = [sys.executable, "-I", "-B", str(script)]
+        args = [*decision_python(), str(script)]
 
         def run(*words, data=None):
             return subprocess.run([*args, *words], input=data, capture_output=True, check=False, timeout=15)
 
         saved = run("texas")
-        self.assertEqual(saved.returncode, 0, saved.stderr)
+        self.assertEqual(saved.returncode, 0, saved.stdout + saved.stderr)
         for expected, report in ((0, saved.stdout), (8, saved.stdout.replace(b"22100", b"22099")),
                                  (8, saved.stdout[:-3]), (0, saved.stdout)):
             step = run("texas-review", "--report", "-", data=report)

@@ -1,19 +1,21 @@
 """Independent small enumerations and regression cases for the decision diagnostics."""
+import json
+import subprocess
+import sys
+import unittest
 from collections import Counter
 from fractions import Fraction
 from itertools import combinations, permutations, product
-import json
 from pathlib import Path
-import subprocess
-import sys
 from time import monotonic
-import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/e2e"))
 import bootstrap
 import bootstrap_reference
 import measurement
 import texas
+from decision_replay import decision_python
 
 
 class Bootstrap(unittest.TestCase):
@@ -286,7 +288,7 @@ class Measurement(unittest.TestCase):
 class Replay(unittest.TestCase):
     def test_explicit_empty_pin_fails_closed(self):
         cli = Path(__file__).with_name("check.py")
-        run = subprocess.run([sys.executable, "-I", "-B", str(cli), "measurement",
+        run = subprocess.run([*decision_python(), str(cli), "measurement",
                               "--expected-sha256", ""], capture_output=True, timeout=10, check=False)
         self.assertEqual(run.returncode, 8, run.stderr)
         try:

@@ -1,17 +1,19 @@
 """Follow selected comparisons back to the retained source, including both ends of every pair."""
 import csv
-from fractions import Fraction
 import json
-from math import ceil, floor
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import unittest
+from fractions import Fraction
+from math import ceil, floor
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/e2e"))
 import texas
 import texas_review
+from decision_replay import decision_python
 
 
 def bounds(x):
@@ -87,7 +89,7 @@ class Sites(unittest.TestCase):
 
     def test_saved_choices_cli_checks_unselected_width_and_recovers(self):
         def invoke(args, **source):
-            return subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).with_name("check.py")), *args],
+            return subprocess.run([*decision_python(), str(Path(__file__).with_name("check.py")), *args],
                                   **source, capture_output=True, check=False, timeout=15)
 
         base = ["texas-review", "--report", "-"]

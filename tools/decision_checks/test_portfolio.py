@@ -1,21 +1,24 @@
 """BD-236. Check the joint search with a separate exhaustive report table."""
+import json
+import subprocess
+import sys
+import unittest
 from collections import defaultdict
 from contextlib import nullcontext
 from fractions import Fraction
 from hashlib import sha256
 from itertools import combinations, product
-import json
 from math import ceil, floor
 from pathlib import Path
-import subprocess
-import sys
+from random import Random
 from time import monotonic
-import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/e2e"))
 import e124
 import measurement
 import portfolio
+from decision_replay import check_step, decision_python, step_command
 from test_e124 import PROFILE, RAW, bounds, changed, encode, vector
 
 SCENARIO = PROFILE.parents[1] / "bd-236/instruments.json"
@@ -45,6 +48,51 @@ def oracle(ids, radius, shift):
 
 
 class Joint(unittest.TestCase):
+    def test_payoff_order_preserves_exact_losses_costs_and_witnesses(self):
+        # Repeat and scramble worlds. Some opposite signs differ by less
+        # than a float can resolve, and costs need not share the payoff scale.
+        rng = Random(236)
+        epsilon = Fraction(1, 10**45)
+        amounts = [-10000, -1-epsilon, -1, -epsilon, 0, epsilon, 1, 1+epsilon, 10000]
+        costs = {"a": Fraction(1, 3), "b": epsilon, "c": 0}
+        for _ in range(80):
+            worlds = []
+            for _ in range(rng.randint(1, 15)):
+                pair = tuple(sorted(rng.choices(amounts, k=2)))
+                worlds.extend([pair] * rng.randint(1, 5))
+            readings = {name: [rng.randrange(4) for _ in worlds] for name in costs}
+            expected = []
+            for n in range(3):
+                for names in combinations(costs, n):
+                    cells = defaultdict(list)
+                    for pos, pair in enumerate(worlds):
+                        cells[tuple(readings[k][pos] for k in names)].extend(pair)
+                    # Either accept in every world of the cell or reject in all of them.
+                    loss, witness = max((min(max(0, -min(v)), max(0, max(v))), key)
+                                        for key, v in cells.items())
+                    net = loss + sum(costs[k] for k in names)
+                    expected.append(((net, n, names), loss, len(cells), witness,
+                                     (min(cells[witness]), max(cells[witness]))))
+            actual = list(measurement.alternatives(worlds, readings, costs, 2, monotonic()+0.1))
+            self.assertEqual(actual, expected)
+
+    def test_distinct_report_limit_includes_the_empty_portfolio(self):
+        # Identical payoffs still have distinct reports. Indexing amounts
+        # cannot reduce the number of observations charged to the search.
+        worlds = [(-1, 2)] * 1024
+        for n in (1023, 1024):
+            with self.subTest(n=n):
+                rows = measurement.alternatives(worlds[:n], {"a": range(n)}, {"a": 0}, 1, monotonic()+0.1)
+                self.assertEqual(next(rows)[2], 1)
+                if n == 1023:
+                    self.assertEqual(next(rows)[2:4], (1023, (1022,)))
+                else:
+                    with self.assertRaisesRegex(TimeoutError, "cell budget"):
+                        next(rows)
+        for length in (1, 3):
+            with self.assertRaises(ValueError):
+                measurement.joint_cells(worlds[:2], [range(length)], monotonic()+0.1, 1024)
+
     def test_every_cell_and_subset(self):
         for shift, radius in ((None, 6), (0, 6), (3, 0), (-4, 1), (6, 2)):
             raw = RAW if shift is None else changed(auf_st_per_cy=dict(lo="0.35", hi="0.45"))
@@ -191,21 +239,75 @@ raw = changed(auf_st_per_cy=dict(lo="0.35", hi="0.45"))
 spec = encode(scenario(raw, auf_band=band(4)))
 tracemalloc.start()
 result = portfolio.analyze(raw, spec)
+if "unavailable" in result["measurements"]:
+    raise AssertionError(result["measurements"]["unavailable"])
 print(len(result["measurements"]["budgets"]), tracemalloc.get_traced_memory()[1])
 """
-        proc = subprocess.run([sys.executable, "-I", "-B", "-c", measure, Path(__file__).resolve().parent],
+        proc = subprocess.run([*decision_python(), "-c", measure, Path(__file__).resolve().parent],
                               capture_output=True, timeout=15, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         budgets, peak = map(int, proc.stdout.split())
         self.assertEqual(budgets, 3)
         self.assertLess(peak, 4 << 20)
 
+    def envelope(self, raw):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as exc:
+            self.fail(f"invalid measurement envelope at column {exc.colno}")
+
+    def test_incomplete_measurement_cannot_verify_even_its_own_pin(self):
+        script = Path(__file__).with_name("check.py")
+        base = [*decision_python(), script, "measurement", "--profile", PROFILE, "--measurements", "-"]
+
+        def run(raw, args, *options):
+            return subprocess.run([*base, *args, *options], input=raw, capture_output=True,
+                                  timeout=15, check=False)
+
+        spec = scenario()
+        spec["instruments"].extend(dict(spec["instruments"][0], id=f"extra-{i}") for i in range(5))
+        for raw, args, reason in ((encode(spec), [], "cell"),
+                                  (SCENARIO.read_bytes(), ["--measurement-ms", "0"], "time")):
+            with self.subTest(reason=reason):
+                partial = run(raw, args)
+                self.assertEqual(partial.returncode, 0, partial.stderr)
+                result = self.envelope(partial.stdout)["result"]
+                report = result["measurements"]
+                self.assertIn(reason, report["unavailable"])
+                self.assertFalse(report["purchase_authorized"])
+                self.assertNotIn("budgets", report)
+                self.assertNotIn("alternatives", report)
+                self.assertEqual({k: v for k, v in result.items() if k != "measurements"}, e124.analyze(RAW))
+                for pin in (sha256(partial.stdout).hexdigest(), "0" * 64):
+                    rejected = run(raw, args, "--expected-sha256", pin)
+                    self.assertEqual(rejected.returncode, 8, rejected.stdout + rejected.stderr)
+                    reply = self.envelope(rejected.stdout)
+                    self.assertEqual(reply["refusals"][0]["code"], "FWASTE-REF-531")
+                    self.assertNotIn("observed_sha256", reply)
+                    self.assertEqual(reply["result"], result)
+                    self.assertIn("Keep the quote", reply["next_actions"][0]["why"])
+
+    def test_pinned_timeout_is_not_the_wrong_digest_step(self):
+        root = Path(__file__).resolve().parents[2]
+        run = "withdraw-measurement"
+        command = step_command("BD-236", 8, "wrong-digest")
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", "tests/e2e/harness.py", "step", "--gate", "GATE-MEASURE-01",
+             "--bead", "BD-236", "--step", "wrong-digest", "--run-id", run, "--expect", "8",
+             "--timeout", "15", "--", *command, "--measurement-ms", "0"],
+            cwd=root, text=True, capture_output=True, check=False, timeout=25,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.envelope(proc.stdout)["exit_code"], 8)
+        with self.assertRaisesRegex(ValueError, "FWASTE-REF-530.*FWASTE-REF-531.*Keep the quote"):
+            check_step(proc.stdout, "BD-236", run, "wrong-digest", 8)
+
     def test_command_and_recovery(self):
         def invoke(spec, status, *args):
             # Invalid flag combinations must exit before reading stdin. Redirect
             # their real input file so the parent never blocks writing an unread pipe.
             with spec.open("rb") if isinstance(spec, Path) else nullcontext() as stream:
-                proc = subprocess.run([sys.executable, "-I", "-B", Path(__file__).with_name("check.py"),
+                proc = subprocess.run([*decision_python(), Path(__file__).with_name("check.py"),
                                        "measurement", "--profile", PROFILE, "--measurements", "-", *args],
                                       stdin=stream, input=None if stream else spec,
                                       capture_output=True, timeout=15, check=False)
@@ -213,10 +315,7 @@ print(len(result["measurements"]["budgets"]), tracemalloc.get_traced_memory()[1]
             if status == 2:
                 self.assertFalse(proc.stdout)
                 return
-            try:
-                return json.loads(proc.stdout)
-            except json.JSONDecodeError as exc:
-                self.fail(str(exc))
+            return self.envelope(proc.stdout)
 
         spec = SCENARIO.read_bytes()
         first = invoke(spec, 0)
@@ -229,4 +328,12 @@ print(len(result["measurements"]["budgets"]), tracemalloc.get_traced_memory()[1]
             invoke(raw, 2)
         invoke(SCENARIO, 2, "--reading-years", "14", "--error-years", "1")
         invoke(SCENARIO, 2, "--quote", "-")
+        for limit in ("-1", "101"):
+            invoke(SCENARIO, 2, "--measurement-ms", limit)
+        no_scenario = subprocess.run([*decision_python(), Path(__file__).with_name("check.py"),
+                                      "measurement", "--profile", PROFILE, "--measurement-ms", "1"],
+                                     capture_output=True, check=False, timeout=15)
+        self.assertEqual((no_scenario.returncode, no_scenario.stdout), (2, b""))
+        self.assertIn(b"--measurement-ms requires --measurements", no_scenario.stderr)
+        self.assertEqual(invoke(spec, 0, "--measurement-ms", "100"), first)
         self.assertEqual(invoke(spec, 0), first)

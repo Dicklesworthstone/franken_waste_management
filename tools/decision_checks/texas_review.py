@@ -152,25 +152,69 @@ def verify_witness(pool, edges, witness):
         raise ValueError("minimum cover does not meet the clique bound or misses an edge")
 
 
+def optima(ids, neighbors, degree, deadline):
+    """Enumerate every subset in ID order. Return count, ties, first winner and reach."""
+    if monotonic() >= deadline:
+        raise TimeoutError("Texas replay search timed out")
+    best = max(degree.values())
+    first = [i for i in ids if degree[i] == best]
+    yield len(ids), len(first), first[:1], best
+
+    pairs = list(combinations(ids, 2))
+    scores = bytearray(len(pairs))
+    hits = {i: bytearray(len(pairs)) for i in ids}
+    for pos, (a, b) in enumerate(pairs):
+        if pos % 64 == 0 and monotonic() >= deadline:
+            raise TimeoutError("Texas replay search timed out")
+        hits[a][pos] = hits[b][pos] = 1
+        scores[pos] = degree[a] + degree[b] - (b in neighbors[a])
+    best = max(scores)
+    yield len(pairs), scores.count(best), pairs[scores.index(best)], best
+
+    # One byte per pair, in the same order as pairs. Adding i contributes
+    # degree[i] minus one for each endpoint adjacent to i. Sum these endpoint
+    # counts across the entire table at once. No carries (at most two per
+    # pair), no borrows (each counted edge was reached by the pair), and
+    # pair reach is at most 2 * 63. The degree of i is added after unpacking.
+    packed = int.from_bytes(scores, "little")
+    membership = {i: int.from_bytes(row, "little") for i, row in hits.items()}
+    best, count, ties, start = -1, 0, 0, 0
+    for pos, i in enumerate(ids[:-2]):
+        if monotonic() >= deadline:
+            raise TimeoutError("Texas replay search timed out")
+        # Drop pairs whose first ID is at or before i. Each remaining
+        # pair scores exactly one triple with i as its smallest ID.
+        start += len(ids) - pos - 1
+        overlap = sum(membership[j] for j in neighbors[i])
+        block = (packed - overlap).to_bytes(len(pairs), "little")[start:]
+        count += len(block)
+        peak = max(block)
+        score = degree[i] + peak
+        if score > best:
+            winner = (i, *pairs[start + block.index(peak)])
+            best, ties = score, block.count(peak)
+        elif score == best:
+            ties += block.count(peak)
+    yield count, ties, winner, best
+
+
 def choices(ids, gap, edges, *, seconds=0.1):
     if not isfinite(seconds):
         raise ValueError("invalid replay deadline")
     deadline = monotonic() + min(0.1, seconds)
     if not 3 <= len(ids) <= 64 or comb(len(ids), 3) > 25_000:
         raise TimeoutError("Texas replay exceeds the subset limit")
+    ids = sorted(ids)
+    if len(set(ids)) != len(ids):
+        raise ValueError("duplicate Texas candidate")
     neighbors = {i: set() for i in ids}
     for a, b in edges:
+        if a == b or a not in neighbors or b not in neighbors or b in neighbors[a]:
+            raise ValueError("expected distinct pairs of Texas candidates")
         neighbors[a].add(b)
         neighbors[b].add(a)
     degree = {i: len(neighbors[i]) for i in ids}
     static = sorted(ids, key=lambda i: (-degree[i], i))
-    # Adding site c covers degree[c] new edges minus one for each selected
-    # neighbor. Reuse that first subtraction across every pair and triple.
-    n = len(ids)
-    degrees = [degree[i] for i in ids]
-    adjacent = [[j in neighbors[i] for j in ids] for i in ids]
-    gains = [[d - hit for d, hit in zip(degrees, row, strict=True)] for row in adjacent]
-    zeros = [0] * n
 
     def reach(selected):
         return sum(not selected.isdisjoint(edge) for edge in edges)
@@ -180,29 +224,9 @@ def choices(ids, gap, edges, *, seconds=0.1):
 
     greedy = []
     rows = []
-    for k in (1, 2, 3):
+    for k, (count, ties, winner, best) in enumerate(optima(ids, neighbors, degree, deadline), 1):
         greedy.append(max((i for i in ids if i not in greedy), key=lambda i: len(neighbors[i].difference(greedy))))
-        best, count = -1, 0
-        # Complete each prefix in ID order. Each block has at most 64
-        # candidates, so the wall clock is checked even on small graphs.
-        for prefix in combinations(range(n-1), k-1):
-            if monotonic() >= deadline:
-                raise TimeoutError("Texas replay search timed out")
-            start = prefix[-1]+1 if prefix else 0
-            base = degrees[prefix[0]] if prefix else 0
-            gain = gains[prefix[0]] if prefix else degrees
-            subtract = zeros
-            if k == 3:
-                base += gain[prefix[1]]
-                subtract = adjacent[prefix[1]]
-            count += n - start
-            for c in range(start, n):
-                score = base + gain[c] - subtract[c]
-                if score > best:
-                    winner, best, ties = [ids[j] for j in (*prefix, c)], score, 1
-                elif score == best:
-                    ties += 1
-        require(count, comb(n, k), f"budget {k} subset count")
+        require(count, comb(len(ids), k), f"budget {k} subset count")
         optimum = record(winner)
         require(best, optimum["reached"], f"budget {k} edge count")
         rows.append(
