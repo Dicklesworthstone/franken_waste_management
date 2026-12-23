@@ -1539,6 +1539,12 @@ python3 -I tools/decision_checks/check.py measurement
 python3 -I -B -m unittest discover -s tools/decision_checks
 ```
 
+On a busy Mac, a child process can spend the entire 100 ms search window waiting for
+CPU time. Set `FWASTE_REPLAY_TASKPOLICY=1` for the tests or the decision replay scripts
+to run the timed Python children under `/usr/sbin/taskpolicy -a`. The step log records
+that prefix, so use the same setting when checking the transcript. The deadline still
+uses elapsed time and each search runs once. Other operating systems ignore the setting.
+
 In the bootstrap example, both synthetic rankings get 186 of 190 comparisons right. What changes
 is where the four errors fall. With four disjoint pairs, the 95th percentile of the error rate is
 1/20. When all four errors involve one market, it rises to 1/15. Drawing that market repeatedly
@@ -1694,7 +1700,51 @@ Both relationships are scenario assumptions. Identical instruments share the sam
 The comparison uses exact amounts and breaks ties by fewer readings, then ID. The search allows
 eight candidates, two purchases, 1,024 joint states and 1,024 report cells across subsets.
 If it reaches a limit or exceeds 100 ms, the original quote analysis remains available and
-`measurements.unavailable` replaces the choices.
+`measurements.unavailable` replaces the choices. The unpinned command exits 0 in this case.
+Check for `unavailable` before using a budget row.
+
+To reproduce a timeout, add `--measurement-ms 0` to the example with `--measurements`.
+Omit the option to restore 100 ms. With `--expected-sha256`, an incomplete search exits 8
+with `FWASTE-REF-531` and preserves the quote. Even the digest of that incomplete result
+cannot verify a comparison. A completed comparison with a different digest exits 8 with
+`FWASTE-REF-530`.
+
+### Check a saved comparison and interpret readings
+
+Use `--report` to check a saved comparison before interpreting a survey or calibration.
+The example pipes the original comparison into a second calculation. To replay a file,
+replace `--report -` with its path and run only the second command with the same inputs.
+If the comparison used `--quote`, supply that same quote on both commands.
+
+```bash
+profile=tests/e2e/gate-decide-01-m0-arm/e124.json
+instruments=tests/e2e/bd-236/instruments.json
+python3 -I -B tools/decision_checks/check.py measurement --profile "$profile" --measurements "$instruments" |
+  python3 -I -B tools/decision_checks/check.py measurement --profile "$profile" --measurements "$instruments" \
+    --report - --observed survey=15 --observed scale=1 |
+  jq '.result.measurement_review | {states, subsets, cells, conditional}'
+```
+
+The reader works backward from each possible report to the years and biases that could
+produce it. It checks all seven subsets, including no purchase, and reconstructs 247
+report cells from 169 states. It checks the saved counts, worst reports, costs, losses and
+budget choices. Pinned comparisons also run this check. Both calculations share the quote
+and scenario readers. The results are diagnostic and confer no purchase or acceptance authority.
+
+Omit both `--observed` flags to check the comparison alone. Supply up to two eligible
+instrument IDs to inspect a particular report. In J2, survey 15 minus calibration 1 gives
+14 years and a positive net present value of about $888,100. At 0.35–0.45 st/cy with
+the upper-band shift of three years, the same readings allow 14 years in the lower band
+or 11 in the upper band. Net present value can now range from a loss of about $2.60
+million to a gain of $888,100. `conditional.ranges` keeps the two cases separate. A survey
+fixes `life_plus_bias_years` within a band, so the year and bias ranges cannot vary
+independently. `infimum_attained` tells you whether the exact lower net value is possible
+before rounding to cents. Observations leave the original budget comparison unchanged.
+
+A conflicting pair exits 4 with `FWASTE-REF-904` and shows the supplied readings and
+the feasible reports. A changed or incomplete comparison, an input mismatch or a review
+that runs out of time exits 8 with `FWASTE-REF-531`. The saved comparison may be up to
+512 KiB. Its digest identifies the reviewed bytes. Instrument authenticity requires separate evidence.
 
 ### Rebuild the task graph
 
