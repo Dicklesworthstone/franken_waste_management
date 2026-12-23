@@ -6,6 +6,8 @@
 import type { Files } from "./wasi";
 
 const utf8 = new TextEncoder();
+// Journal v1 uses one domain for effect bytes, regardless of the kind of ticket.
+const payloadKind = "effect-payload";
 const hex = (raw: ArrayBuffer) => [...new Uint8Array(raw)].map((b) => b.toString(16).padStart(2, "0")).join("");
 const sha256 = async (bytes: Uint8Array) => hex(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
 /** The ledger's digest names what was hashed, so a payload can never pass for a record. */
@@ -32,14 +34,14 @@ export async function chain(tickets: Ticket[]): Promise<Link[]> {
   for (const [seq, ticket] of tickets.entries()) {
     const payload = JSON.stringify({ net_lb: String(ticket.net_lb), ticket: ticket.id, vehicle: ticket.vehicle });
     const occurrence = (await sha256(utf8.encode(ticket.id))).slice(0, 32);
-    const at = await digest("scale-ticket", payload);
+    const at = await digest(payloadKind, payload);
     const body = JSON.stringify({
       cell: "cell-04",
       fence: 1,
       kind: "ticket.weighed",
       occurrence,
       parents: [],
-      payload: { digest: at, kind: "scale-ticket", len: payload.length },
+      payload: { digest: at, kind: payloadKind, len: utf8.encode(payload).byteLength },
       prior,
       seq,
       tx_time: 1_804_550_400 + seq * 2100,
@@ -54,7 +56,7 @@ export async function chain(tickets: Ticket[]): Promise<Link[]> {
   return links;
 }
 
-const object = (l: Link) => `cas/objects/${l.digest.slice(7, 9)}/${l.digest.slice(9)}`;
+export const object = (l: Link) => `cas/objects/${l.digest.slice(7, 9)}/${l.digest.slice(9)}`;
 const line = (l: Link) => `{"body":${l.body},"root":"${l.root}"}\n`;
 const receipt = (l: Link, seq: number) => `{"key":"${l.occurrence}:${l.digest}","root":"${l.root}","seq":${seq}}\n`;
 

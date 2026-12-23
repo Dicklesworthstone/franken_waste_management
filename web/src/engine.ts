@@ -65,7 +65,10 @@ export class Engine {
   private json<T>(args: string[], stdin?: string, files?: Files): T {
     const r = run(this.module, args, stdin, files);
     if (!r.out) throw Error(r.err || `the engine printed nothing (exit ${r.code})`);
-    return JSON.parse(r.out);
+    const value = JSON.parse(r.out);
+    if (["verify", "quote", "units", "tickets"].includes(args[0]!) && (value?.exit !== r.code || value?.ok !== (r.code === 0)))
+      throw Error("The engine's exit status disagrees with its response.");
+    return value;
   }
   quote = (p: Profile) => this.json<Envelope<Card>>(["quote"], JSON.stringify(p));
   quotes = (ps: Profile[]) => this.json<Envelope<Card>[]>(["quotes"], JSON.stringify(ps));

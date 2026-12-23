@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { bundle, chain, type Ticket } from "./bundle";
 import { Engine, type Profile } from "./engine";
+import { confirms } from "./evidence";
 import { buildDigest, checkModule, engineInputs, problems, sha256, type EngineRecord } from "./engines";
 
 const root = resolve(import.meta.dir, "..");
@@ -44,6 +45,8 @@ test("a load with no determination is refused with REF-808", () => {
   const e = engine.quote(rest as Profile);
   expect(e.exit).not.toBe(0);
   expect(e.refusals[0]!.code).toBe("FWASTE-REF-808");
+  expect(e.refusals[0]!.next.kind).toBe("human");
+  expect(e.refusals[0]!.next.why).toContain("authorized");
 });
 test("a batch answers each profile as a single quote would", () => {
   const one = { ...e124, life_years: { lo: "10", hi: "10" } };
@@ -76,4 +79,24 @@ test("the offline verifier accepts an honest bundle and catches each partial cov
   // Everything rewritten except the copy the hauler holds.
   expect((await verify(now, true, true, false)).refusals[0]!.code).toBe("FWASTE-REF-531");
   expect((await verify(now, true, true, true)).ok).toBe(true);
+});
+
+test("the verifier counts UTF-8 bytes and rejects a wrong journal kind even with the right cover-up code", async () => {
+  const was = await chain(loads.map((l) => ({ ...l, vehicle: "camión-" + l.vehicle })));
+  const now = await chain(was.map((l, i) => (i === 2 ? { ...l.ticket, net_lb: 14500 } : l.ticket)));
+  const cover = { manifest: true, journal: false, receipts: false };
+  const intact = engine.verify(await bundle(was, was, cover));
+  expect(intact.ok).toBe(true);
+  expect(confirms(intact, was, was, cover)).toBe(true);
+  expect(confirms(intact, was, now, cover)).toBe(false);
+  const files = await bundle(was, now, cover);
+  const altered = engine.verify(files);
+  expect(altered.refusals[0]!.code).toBe("FWASTE-REF-530");
+  expect(confirms(altered, was, now, cover)).toBe(true);
+  const journal = new TextDecoder().decode(files.get("journal.jsonl")!);
+  files.set("journal.jsonl", new TextEncoder().encode(journal.replace("effect-payload", "scale-ticket")));
+  const wrong = engine.verify(files);
+  expect(wrong.refusals[0]!.code).toBe("FWASTE-REF-530");
+  expect(wrong.refusals[0]!.evidence.join(" ")).toContain("requires payload kind effect-payload");
+  expect(confirms(wrong, was, now, cover)).toBe(false);
 });

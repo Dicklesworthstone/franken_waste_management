@@ -77,6 +77,15 @@ test("each cover-up gets the answer the copy describes", async () => {
   for (const [net, done] of [[HONEST, 0], [14_500, 0], [14_500, 1], [14_500, 2], [14_500, 3]] as const) states.push((await attempt(engine, net, done)).state);
   expect(states).toEqual(["clean", "caught", "caught", "caught", "missed"]);
 });
+test("each weight on the slider yields the specific finding the page explains", async () => {
+  for (let net = 10_500; net <= HONEST; net += 500) {
+    for (const done of [0, 1, 2, 3]) {
+      const { state, code } = await attempt(engine, net, done);
+      expect(state).toBe(net === HONEST ? "clean" : done === 3 ? "missed" : "caught");
+      expect(code).toBe(net === HONEST || done === 3 ? undefined : done === 2 ? "FWASTE-REF-531" : "FWASTE-REF-530");
+    }
+  }
+}, 60_000);
 test("the density and airspace examples are KA-WST-05 and KA-WST-43", () => {
   const list = density(0.65, 120, 90);
   expect(list.map((r) => r.life.toFixed(2))).toEqual(["11.25", "12.51", "13.00"]);

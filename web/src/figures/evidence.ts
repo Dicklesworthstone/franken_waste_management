@@ -18,11 +18,18 @@ export default async function figure(root: HTMLElement) {
       b.disabled = !changed || i > done;
       b.closest("li")!.classList.toggle("later", b.disabled);
     });
-    const a = await attempt(engine, weight.value, done);
-    if (mine !== turn) return;
-    links.innerHTML = a.links;
-    ruling.innerHTML = a.ruling;
-    ruling.className = `ruling ${a.state}`;
+    try {
+      const a = await attempt(engine, weight.value, done);
+      if (mine !== turn) return;
+      links.innerHTML = a.links;
+      ruling.innerHTML = a.ruling;
+      ruling.className = `ruling ${a.state}`;
+    } catch {
+      if (mine !== turn) return;
+      links.replaceChildren();
+      ruling.className = "ruling";
+      ruling.textContent = "The verifier could not check this example. Reload the page to get a matching engine.";
+    }
   };
   const weight = range(root, "weight", (v) => `${fmt(v)} lb`, (v) => {
     if (v === HONEST) done = 0;
