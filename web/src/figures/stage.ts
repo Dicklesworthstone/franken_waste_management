@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { outdoors, type Outdoors, type Weather } from "../models/light";
 import { clamp, fit, glide, loop, reduced } from "./lib";
+import { shadersReady, slowly } from "../models/slowly";
 import { dodge, overlaps, type Box } from "./labels";
 
 /** Whether the processor would draw the scene. Browsers don't always count that as the major caveat they're asked about. */
@@ -14,6 +15,25 @@ export function drawnInSoftware(gl: WebGLRenderingContext | WebGL2RenderingConte
   const more = name === "WebKit WebGL" && gl.getExtension("WEBGL_debug_renderer_info");
   if (more) name = String(gl.getParameter(more.UNMASKED_RENDERER_WEBGL));
   return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+}
+
+/* ---------- Shaders without stalls ---------- */
+/**
+ * Asking the graphics process anything makes the page wait until it has done everything asked of it before, and on a page
+ * of several scenes that can take a large part of a second. three.js asks for every new shader's error logs the first
+ * time it is drawn, so here it doesn't: a broken shader still shows, as WebGL's warning that its program is not valid.
+ * Add `?shaders` to the address to have three.js print the logs again.
+ */
+export function unhurried(renderer: THREE.WebGLRenderer) {
+  renderer.debug.checkShaderErrors = typeof location === "object" && new URLSearchParams(location.search).has("shaders");
+}
+/**
+ * Starts the shaders a scene (or a part of one, lit by `lights`) needs, and resolves when it can be drawn without waiting
+ * on them. Like three.js's `compileAsync`, but the graphics process is given time to catch up before it is asked
+ * anything, and then it is asked about one shader at a time.
+ */
+export function compiled(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera, lights: THREE.Scene | null = null): Promise<void> {
+  return slowly(shadersReady(renderer, renderer.compile(scene, camera, lights)));
 }
 
 export interface View {
@@ -96,6 +116,7 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     root.dataset.flat = "";
     return undefined;
   }
+  unhurried(renderer);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = o.exposure ?? 1.1;
   renderer.shadowMap.enabled = !!o.shadows;
@@ -258,7 +279,7 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     opening = true;
     await sized;
     // The shaders are built off the page's own thread. Asking for the first frame without waiting would stop the page.
-    await renderer.compileAsync(scene, camera).catch(() => {});
+    await compiled(renderer, scene, camera).catch(() => {});
     shown = true;
     move(0);
     draw(0);
@@ -318,6 +339,11 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
       Object.assign(goal, { az: home.az, el: home.el, back: home.back, x: home.target[0], y: home.target[1], z: home.target[2] });
       if (!shown || !turning.running) Object.assign(now, goal);
       resize();
+      // A canvas is cleared when it changes size. Drawn again at once, it never shows blank.
+      if (shown) {
+        place(0);
+        draw(0);
+      }
       measured();
       turning.poke();
     },

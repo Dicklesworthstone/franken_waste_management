@@ -60,20 +60,22 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  transition: opacity 0.9s;
 }
 .site3d img {
   object-fit: cover;
 }
 .site3d canvas {
   opacity: 0;
+  transition: opacity 0.9s;
   touch-action: pan-y;
 }
 [data-live] .site3d canvas {
   opacity: 1;
 }
+/* As for the other scenes (stage.css): the picture goes once the scene has faded in over it. */
 [data-live] .site3d img {
   opacity: 0;
+  transition: opacity 0s 0.9s;
 }
 .site3d::after {
   content: "";

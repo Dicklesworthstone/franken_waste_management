@@ -11,7 +11,7 @@
 import * as THREE from "three";
 import { clamp01, rng, smoothstep } from "./kit";
 import { slowly } from "./slowly";
-import { DISTANT, distant } from "./distant";
+import { DISTANT, distant, prepareDistant } from "./distant";
 import { type Forest, girth, type Placement, prepareTrees, SPECIES, type Species, type Turf, turfing } from "./trees";
 import { type Kind, kinds, needles } from "./woods";
 import { type Found, unpackTrees } from "../twin";
@@ -59,7 +59,10 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
   const [black, white] = [[0, 0, 0], [0, 0, 0]] as [[number, number, number], [number, number, number]];
   for (let c = 0; c < 3; c++) {
     const count = new Uint32Array(256);
-    for (let i = c; i < size * size * 4; i += 12) count[pixels[i]!]!++;
+    for (let i = c; i < size * size * 4; i += 12) {
+      count[pixels[i]!]!++;
+      if (i % 786_432 === c) yield;
+    }
     const all = count.reduce((a, b) => a + b, 0);
     const at = (share: number) => {
       let sum = 0;
@@ -1356,6 +1359,7 @@ ${NOISE}`,
         await prepareTrees(all, DISTANT);
         for (const species of all) {
           if (mine !== turn) return false;
+          await prepareDistant(o.renderer, species, o.coarse ? 64 : 128);
           draw(o.renderer, species);
           await new Promise((go) => setTimeout(go, 0));
         }

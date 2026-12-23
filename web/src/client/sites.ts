@@ -1,5 +1,6 @@
 /** Which landfill the page is about: the list of them, the search box that picks one, and each one's own file. */
 import { escape } from "../html";
+import { calm } from "../models/slowly";
 import { START, unpack, bytes, type Atlas, type Place, type Row } from "../twin";
 
 let atlas: Promise<Atlas> | undefined;
@@ -55,6 +56,8 @@ export async function follow(fn: Listener, needs?: "gas" | "ground") {
   listen(give);
   const id = current;
   const p = await place(id);
+  // A twin sets itself up on its first landfill, which can wait for the page to stop scrolling.
+  await calm();
   // One picked while this was loading has been handed over already.
   if (id === current) give(p);
   if (given) return;

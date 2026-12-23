@@ -6,6 +6,7 @@
  * models/landfill-cell.ts holds the shape and the traffic, in metres and seconds. Everything here moves in real time.
  */
 import * as THREE from "three";
+import { compiled } from "./stage";
 import { physics } from "../client/physics";
 import { COMPACTOR, compacting, farCompactor, type Compactor } from "../models/compactor";
 import { settle } from "../models/crawl";
@@ -612,7 +613,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
       land.add(group);
       // Its shaders are made ready while the other one still stands there.
       group.visible = true;
-      const made = renderer.compileAsync(group, new THREE.PerspectiveCamera(), scene);
+      const made = compiled(renderer, group, new THREE.PerspectiveCamera(), scene);
       group.visible = false;
       await made;
     };

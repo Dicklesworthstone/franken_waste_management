@@ -36,13 +36,13 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  transition: opacity 0.9s;
 }
 .scene img {
   object-fit: cover;
 }
 .scene canvas {
   opacity: 0;
+  transition: opacity 0.9s;
   touch-action: pan-y;
   cursor: grab;
   outline: none;
@@ -53,8 +53,11 @@
 [data-live] > .scene canvas {
   opacity: 1;
 }
+/* The picture stays whole under the scene until the scene has faded in over it. Two pictures fading at once would let
+   the dark behind them show through halfway. Should the scene be lost, the picture is back at once. */
 [data-live] > .scene img {
   opacity: 0;
+  transition: opacity 0s 0.9s;
 }
 [data-grab] .scene canvas {
   cursor: grabbing;

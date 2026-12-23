@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { chromium, type BrowserContext, type BrowserContextOptions, type Page } from "playwright-core";
+import { chromium, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page } from "playwright-core";
 import { serve } from "./serve";
 
 const [given, only = ""] = process.argv.slice(2);
@@ -27,7 +27,10 @@ async function open(path: string, options: BrowserContextOptions = {}) {
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
   page.on("pageerror", (e) => errors.push(`${page.url()}: ${e.message}`));
-  page.on("console", (m) => m.type() === "error" && !m.location().url.includes("no-such-page") && errors.push(`${page.url()}: ${m.text()}`));
+  // three.js doesn't read back shader logs on the site (src/figures/stage.ts), so a shader that fails to build shows
+  // as WebGL's warning that its program is not valid.
+  const broken = (m: ConsoleMessage) => m.type() === "error" || /^WebGL: INVALID/.test(m.text());
+  page.on("console", (m) => broken(m) && !m.location().url.includes("no-such-page") && errors.push(`${page.url()}: ${m.text()}`));
   page.on("response", (r) => r.status() >= 400 && !r.url().includes("no-such-page") && errors.push(`${r.status()} ${r.url()}`));
   await page.goto(path, { waitUntil: "load" });
   return page;

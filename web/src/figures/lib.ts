@@ -1,8 +1,10 @@
 /** Small shared pieces for the figures: a frame loop that sleeps off screen, canvases that fit, and controls. */
+import { calm } from "../models/slowly";
 
 // The figures are also imported by tests and by the stills script, where there is no window.
-/** Resolves when the page has a moment to spare, or after three seconds without one. */
-export const quiet = () => new Promise<void>((go) => ("requestIdleCallback" in window ? requestIdleCallback(() => go(), { timeout: 3000 }) : setTimeout(go, 300)));
+/** Resolves when the page has a moment to spare and isn't scrolling, or after a few seconds without one. */
+export const quiet = () =>
+  calm().then(() => new Promise<void>((go) => ("requestIdleCallback" in window ? requestIdleCallback(() => go(), { timeout: 3000 }) : setTimeout(go, 300))));
 export const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export const $ = <T extends Element = HTMLElement>(root: ParentNode, selector: string): T => {

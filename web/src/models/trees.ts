@@ -1124,13 +1124,21 @@ export function model(species: Species, o: ForestOptions) {
   return { ...shape(species, seedOf(o, 0), o.lod ?? "far"), clump: l.leaf.clump.lit.map!, map: l.wood.map!, bark: l.bark };
 }
 function shape(species: Species, seed: number, lod: Lod) {
+  return atOnce(shaping(species, seed, lod));
+}
+/** Grows a tree in three steps, its branches, its wood and its leaves, for a job that runs between frames. */
+function* shaping(species: Species, seed: number, lod: Lod): Generator<void, { wood: THREE.BufferGeometry; leaf: THREE.BufferGeometry }> {
   const id = `${species}:${seed}:${lod}`;
-  let g = shapes.get(id);
-  if (!g) {
-    const sk = skeleton(species, seed);
-    g = { wood: woodGeometry(species, sk, lod, seed), leaf: leafGeometry(species, sk, lod, seed) };
-    shapes.set(id, g);
-  }
+  const had = shapes.get(id);
+  if (had) return had;
+  const sk = skeleton(species, seed);
+  yield;
+  const wood = woodGeometry(species, sk, lod, seed);
+  yield;
+  const leaf = leafGeometry(species, sk, lod, seed);
+  // Another job may have grown the same tree meanwhile.
+  const g = shapes.get(id) ?? { wood, leaf };
+  shapes.set(id, g);
   return g;
 }
 
@@ -1215,7 +1223,7 @@ export function prepareTrees(species: Iterable<Species>, o: ForestOptions = {}):
   const grow = function* () {
     for (const s of kinds)
       for (let v = 0; v < (o.variants ?? 2); v++) {
-        shape(s, seedOf(o, v), o.lod ?? "far");
+        yield* shaping(s, seedOf(o, v), o.lod ?? "far");
         yield;
       }
   };

@@ -21,7 +21,7 @@ import { rigging } from "../models/truck";
 import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
 import { makeYard, PULL, tankerWay } from "../models/yard";
 import { clamp, mix, quiet, reduced } from "./lib";
-import { stage, type Options, type Stage, type View } from "./stage";
+import { compiled, stage, type Options, type Stage, type View } from "./stage";
 
 export interface Packing {
   density: number;
@@ -436,7 +436,7 @@ export function mound(root: HTMLElement, { tanker: tank, works, haulage }: Crew,
     put(spots.liner, aside, shape.base(aside, 0) - 0.58, -STEP.seam);
     put(spots.drain, made.x, shape.base(made.x, 0) - 0.2, -1.25);
     made.lay(lifts);
-    await renderer.compileAsync(made.group, st.camera, scene).catch(() => {});
+    await compiled(renderer, made.group, st.camera, scene).catch(() => {});
     draw();
     for (const go of waiting.splice(0)) go();
   };
@@ -641,7 +641,7 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       make();
     }
     open();
-    for (const x of [made.flare!, made.blower!]) await renderer.compileAsync(x.group, st.camera, scene).catch(() => {});
+    for (const x of [made.flare!, made.blower!]) await compiled(renderer, x.group, st.camera, scene).catch(() => {});
   };
   /** The same two machines with every part, opened as for a visitor: a side off the flare, and the blower and its motor cut through. */
   const open = () => {

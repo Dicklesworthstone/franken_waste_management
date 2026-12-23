@@ -7,7 +7,7 @@ import { count, E124, profile, tone, usd, WORD, type Offer } from "../model";
 import type { Card } from "../engine";
 import { landfill } from "./landfill";
 import { $, clamp, fit, loop, mix, range, reduced, seg } from "./lib";
-import { drawnInSoftware } from "./stage";
+import { compiled, drawnInSoftware, unhurried } from "./stage";
 
 /** Cubic yards of room in the drawing. The offer is drawn at its true share of it. */
 const ROOM = 2_500_000;
@@ -109,6 +109,7 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     renderer.dispose();
     throw Error("WebGL is drawn in software");
   }
+  unhurried(renderer);
   renderer.setClearAlpha(0);
   const camera = new THREE.PerspectiveCamera(24, 1, 10, 900);
   const wide = matchMedia("(min-width: 1000px)");
@@ -261,6 +262,8 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
       // Leaves and wire are finer than a pixel of an ordinary screen, so it is drawn larger there and shrunk.
       ratio = wide.matches ? Math.max(1.5, r) : r;
       resize();
+      // A canvas is cleared when it changes size. Drawn again at once, it never shows blank.
+      if (started) frame(0);
       turning.poke();
     },
     wide.matches ? 1.75 : 2,
@@ -283,7 +286,7 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
 
   // It is put together a part at a time, so the page answers in between, and drawn once its shaders are ready.
   void site.ready
-    .then(() => renderer.compileAsync(site.scene, camera))
+    .then(() => compiled(renderer, site.scene, camera))
     .catch((error) => console.warn("The landfill was not built.", error))
     .then(() => {
       built = true;

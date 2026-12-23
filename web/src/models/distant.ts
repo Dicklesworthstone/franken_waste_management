@@ -10,6 +10,7 @@
 import * as THREE from "three";
 import { SPECIES, type Species } from "./species";
 import { type ForestOptions, leafLight, makeTree, model } from "./trees";
+import { atOnce, shadersReady, slowly } from "./slowly";
 
 /** Views along one side of the sheet, and how far above the horizon the lowest are taken from. */
 const FRAMES = 8;
@@ -34,7 +35,7 @@ interface Pictures {
   size: THREE.Vector4;
 }
 
-function photograph(renderer: THREE.WebGLRenderer, species: Species, px: number): Pictures {
+function* picturing(renderer: THREE.WebGLRenderer, species: Species, px: number): Generator<void, Pictures> {
   const tree = model(species, DISTANT);
   const size = new THREE.Vector4();
   {
@@ -138,6 +139,18 @@ void main() {
   sheet.frustumCulled = false;
   const flat = new THREE.Scene().add(sheet);
   const cam = new THREE.Camera();
+  {
+    // Its shaders are built, each for the picture it draws into, before anything is drawn with them.
+    const was = { target: renderer.getRenderTarget(), tone: renderer.toneMapping };
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setRenderTarget(raw);
+    const started = renderer.compile(scene, cam);
+    renderer.setRenderTarget(done);
+    for (const m of renderer.compile(flat, cam)) started.add(m);
+    renderer.setRenderTarget(was.target);
+    renderer.toneMapping = was.tone;
+    yield* shadersReady(renderer, started);
+  }
   const was = {
     target: renderer.getRenderTarget(), auto: renderer.shadowMap.autoUpdate, tone: renderer.toneMapping, clear: renderer.autoClear,
     colour: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(),
@@ -167,6 +180,32 @@ void main() {
   return { colour: done.textures[0]!, form: done.textures[1]!, size };
 }
 const albums = new WeakMap<THREE.WebGLRenderer, Map<string, Pictures>>();
+const albumOf = (renderer: THREE.WebGLRenderer) => {
+  let album = albums.get(renderer);
+  if (!album) albums.set(renderer, (album = new Map()));
+  return album;
+};
+const taking = new WeakMap<THREE.WebGLRenderer, Map<string, Promise<void>>>();
+/** Takes one species' pictures between frames, for a wood that will want them at `px` pixels a view. */
+export function prepareDistant(renderer: THREE.WebGLRenderer, species: Species, px: number): Promise<void> {
+  const id = `${species}:${px}`;
+  if (albumOf(renderer).has(id)) return Promise.resolve();
+  let jobs = taking.get(renderer);
+  if (!jobs) taking.set(renderer, (jobs = new Map()));
+  let job = jobs.get(id);
+  if (!job)
+    jobs.set(
+      id,
+      (job = slowly(picturing(renderer, species, px)).then((pictures) => {
+        jobs.delete(id);
+        const album = albumOf(renderer);
+        // Taken meanwhile by a wood that couldn't wait.
+        if (album.has(id)) for (const t of [pictures.colour, pictures.form]) t.dispose();
+        else album.set(id, pictures);
+      })),
+    );
+  return job;
+}
 
 /** What a wood adds: how far each tree has come up, 0 to 1, and what happens to its color. */
 export interface Distance {
@@ -187,11 +226,10 @@ export interface Distance {
  * species' own size.
  */
 export function distant(renderer: THREE.WebGLRenderer, species: Species, o: Distance): { geometry: THREE.BufferGeometry; lit: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial } {
-  let album = albums.get(renderer);
-  if (!album) albums.set(renderer, (album = new Map()));
+  const album = albumOf(renderer);
   const id = `${species}:${o.px}`;
   let pictures = album.get(id);
-  if (!pictures) album.set(id, (pictures = photograph(renderer, species, o.px)));
+  if (!pictures) album.set(id, (pictures = atOnce(picturing(renderer, species, o.px))));
   const s = SPECIES[species];
   const uniforms = { uTree: { value: pictures.size }, uColour: { value: pictures.colour }, uForm: { value: pictures.form }, ...o.uniforms };
   const [riseNeeds, rise] = o.rise ?? ["", "1."];

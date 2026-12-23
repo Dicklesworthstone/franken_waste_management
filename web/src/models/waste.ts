@@ -13,7 +13,7 @@
  */
 import * as THREE from "three";
 import { Noise3, clamp01, rng, smoothstep, v3 } from "./kit";
-import { atOnce, slowly } from "./slowly";
+import { atOnce, shadersReady, slowly } from "./slowly";
 
 const TAU = Math.PI * 2;
 const pick = <T>(list: readonly T[], r: () => number) => list[Math.floor(r() * list.length)]!;
@@ -751,7 +751,7 @@ function* bed(scene: THREE.Scene, side: boolean, span: number, seed: number, low
   scene.add(im);
 }
 
-function shoot(renderer: THREE.WebGLRenderer, scene: THREE.Scene, side: boolean, span: number, px: number): Tile {
+function* shooting(renderer: THREE.WebGLRenderer, scene: THREE.Scene, side: boolean, span: number, px: number): Generator<void, Tile> {
   // Taken at twice the size, so that edges come out smooth.
   const target = (mips: boolean) => {
     const w = mips ? px : px * 2;
@@ -768,13 +768,6 @@ function shoot(renderer: THREE.WebGLRenderer, scene: THREE.Scene, side: boolean,
     cam.up.set(0, 0, -1);
     cam.lookAt(0, 0, 0);
   }
-  const was = { target: renderer.getRenderTarget(), auto: renderer.shadowMap.autoUpdate, xr: renderer.xr.enabled, tone: renderer.toneMapping, clear: renderer.autoClear };
-  renderer.shadowMap.autoUpdate = false;
-  renderer.xr.enabled = false;
-  renderer.toneMapping = THREE.NoToneMapping;
-  renderer.autoClear = true;
-  renderer.setRenderTarget(raw);
-  renderer.render(scene, cam);
   const { mesh, m } = quad();
   m.uniforms.map!.value = raw.textures[0];
   m.uniforms.form!.value = raw.textures[1];
@@ -782,13 +775,29 @@ function shoot(renderer: THREE.WebGLRenderer, scene: THREE.Scene, side: boolean,
   m.uniforms.dig!.value = DEEP / span;
   const flat = new THREE.Scene();
   flat.add(mesh);
-  renderer.setRenderTarget(done);
-  renderer.render(flat, cam);
-  renderer.setRenderTarget(was.target);
-  renderer.shadowMap.autoUpdate = was.auto;
-  renderer.xr.enabled = was.xr;
-  renderer.toneMapping = was.tone;
-  renderer.autoClear = was.clear;
+  /** Sets the renderer up for the pictures (or for drawing into each, with `draw`), and puts it back as it was. */
+  const pictures = (draw: boolean) => {
+    const was = { target: renderer.getRenderTarget(), auto: renderer.shadowMap.autoUpdate, xr: renderer.xr.enabled, tone: renderer.toneMapping, clear: renderer.autoClear };
+    renderer.shadowMap.autoUpdate = false;
+    renderer.xr.enabled = false;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.autoClear = true;
+    const started: THREE.Material[] = [];
+    for (const [into, what] of [[raw, scene], [done, flat]] as const) {
+      renderer.setRenderTarget(into);
+      if (draw) renderer.render(what, cam);
+      else started.push(...renderer.compile(what, cam));
+    }
+    renderer.setRenderTarget(was.target);
+    renderer.shadowMap.autoUpdate = was.auto;
+    renderer.xr.enabled = was.xr;
+    renderer.toneMapping = was.tone;
+    renderer.autoClear = was.clear;
+    return started;
+  };
+  // Its shaders are built, each for the picture it draws into, before anything is drawn with them.
+  yield* shadersReady(renderer, pictures(false));
+  pictures(true);
   raw.dispose();
   m.dispose();
   mesh.geometry.dispose();
@@ -878,7 +887,7 @@ function* photographing(renderer: THREE.WebGLRenderer): Generator<void, Tiles> {
   for (const [name, lay, side, span] of [["loose", loose, false, SURFACE], ["tight", tight, false, SURFACE], ["cut", cutting, true, CUT]] as const) {
     const scene = (heaps[name] ??= yield* lay());
     yield;
-    t[name] = shoot(renderer, scene, side, span, px);
+    t[name] = yield* shooting(renderer, scene, side, span, px);
     yield;
   }
   baked.set(renderer, t as Tiles);

@@ -1,3 +1,5 @@
+import { calm } from "../models/slowly";
+
 /** Mounts figures as they come near, and brings sections in as they are reached. */
 type Figure = { default: (root: HTMLElement) => void | Promise<void> };
 
@@ -29,6 +31,8 @@ export function mountAll(figures: Record<string, () => Promise<Figure>>) {
       };
       const next = [...scenes].reduce((a, b) => (away(b) < away(a) ? b : a));
       scenes.delete(next);
+      // Building one takes the page's attention, so it waits for the page to stop scrolling.
+      await calm();
       // One that is slow to arrive, or waits to be seen, doesn't hold up the rest.
       await Promise.race([mount(next), new Promise((go) => setTimeout(go, 3000))]);
     }
