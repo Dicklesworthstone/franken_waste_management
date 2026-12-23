@@ -11,6 +11,7 @@
  */
 import { mkdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { recordEngine } from "./engines";
 
 const root = resolve(import.meta.dir, "..");
 const repo = resolve(root, "..");
@@ -33,3 +34,6 @@ const shrink = Bun.spawnSync(["wasm-opt", "-Oz", ...features.map((f) => `--enabl
 });
 if (shrink.exitCode !== 0) throw Error(`wasm-opt exited ${shrink.exitCode}`);
 console.log(`engine.wasm: ${(statSync(to).size / 1024).toFixed(0)} KB, ${(Bun.gzipSync(await Bun.file(to).bytes()).length / 1024).toFixed(0)} KB gzipped`);
+// What it was built from, for the build to check it against (src/engines.ts).
+const record = recordEngine(repo, join(root, "engine"), toolchain);
+console.log(`engine.json: ${Object.keys(record.sources).length} source files at ${record.revision?.slice(0, 10) ?? "no commit"}${record.uncommitted.length ? `, ${record.uncommitted.length} of them uncommitted` : ""}`);

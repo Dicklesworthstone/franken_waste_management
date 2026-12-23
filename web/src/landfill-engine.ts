@@ -9,6 +9,7 @@
  */
 import { mkdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { recordLandfill, version } from "./engines";
 
 const root = resolve(import.meta.dir, "..");
 const frankensim = process.env.FRANKENSIM ?? resolve(root, "../../frankensim");
@@ -31,3 +32,18 @@ run(["wasm-bindgen", module, "--target", "web", "--no-typescript", "--out-dir", 
 const wasm = join(out, "landfill.wasm");
 run(["wasm-opt", "-O3", "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue", "--strip-debug", "--strip-producers", join(out, "landfill_bg.wasm"), "-o", wasm]);
 console.log(`landfill.wasm: ${(statSync(wasm).size / 1024).toFixed(0)} KB, ${(Bun.gzipSync(await Bun.file(wasm).bytes()).length / 1024).toFixed(0)} KB gzipped`);
+// What the pair came from, for the build to check it against (src/engines.ts).
+const git = (...a: string[]) => {
+  const p = Bun.spawnSync(["git", "-C", frankensim, ...a], { stderr: "ignore" });
+  return p.exitCode === 0 ? p.stdout.toString().trim() : null;
+};
+const revision = given ? null : git("rev-parse", "HEAD");
+recordLandfill(
+  out,
+  {
+    revision,
+    uncommitted: revision === null ? null : git("status", "--porcelain", "--", "apps/landfill", "crates") !== "",
+    note: given ? `built by hand from ${given}` : `apps/landfill/engine-landfill in ${frankensim}`,
+  },
+  { "wasm-bindgen": version(["wasm-bindgen", "--version"]), "wasm-opt": version(["wasm-opt", "--version"]) },
+);

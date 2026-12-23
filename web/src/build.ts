@@ -8,6 +8,7 @@ import { blurbs } from "./blurbs";
 import { chapterAlt, sectionAlt } from "./cards";
 import { aerial, atlas, fleet, flown, place } from "./data";
 import { Engine } from "./engine";
+import { problems } from "./engines";
 import { areas, counts, EXITS, refusals } from "./facts";
 import { CHAPTERS, home, homeNav, skyline } from "./home";
 import { keep } from "./html";
@@ -62,6 +63,11 @@ for (const file of bundle.outputs) {
 
 /* ---------- The machines' engine, from FrankenSim ---------- */
 const partial = Bun.argv.includes("--without-machine");
+// Engines that don't match what they were built from are named here, and stop a release build (src/engines.ts).
+const release = process.env.FWASTE_RELEASE === "1";
+const unmatched = problems(resolve(root, ".."), join(root, "engine"), { release, machine: !partial });
+for (const p of unmatched) console.warn(`Engine: ${p.what}. Next: ${p.next}.`);
+if (unmatched.length && release) throw Error("A release build needs engines that match their records (src/engines.ts).");
 function publishMachine() {
   const [door, solver] = [readFileSync(machine.script), readFileSync(machine.wasm)];
   const [doorUrl, solverUrl] = [`/assets/landfill-${hash(door)}.js`, `/assets/landfill-${hash(solver)}.wasm`];
