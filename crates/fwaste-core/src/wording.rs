@@ -115,6 +115,10 @@ const RULES: &[Rule] = &[
     },
     Rule {
         code: RefCode::Ref494,
+        pattern: &[Word("non"), Word("hazardous")],
+    },
+    Rule {
+        code: RefCode::Ref494,
         pattern: &[
             Any(&["acceptable", "approved"]),
             Word("for"),
@@ -207,6 +211,8 @@ struct Token {
     norm: String,
     start: usize,
     end: usize,
+    /// A disclaimer can reach an adjacent phrase, never the next sentence or line.
+    follows_word: bool,
 }
 
 /// Words joined by an inner `-` or `'`, and numbers with inner `.` or `,` ("non-hazardous", "3,100,000").
@@ -214,6 +220,7 @@ fn tokens(text: &str) -> Vec<Token> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut out = Vec::new();
     let mut i = 0;
+    let mut previous_end = 0;
     while i < chars.len() {
         if !chars[i].1.is_alphanumeric() {
             i += 1;
@@ -226,7 +233,7 @@ fn tokens(text: &str) -> Vec<Token> {
             let next_alnum = chars.get(j + 1).is_some_and(|&(_, n)| n.is_alphanumeric());
             let joins = match c {
                 c if c.is_alphanumeric() => true,
-                '-' | '\'' | '’' => next_alnum,
+                '-' | '‐' | '‑' | '\'' | '’' => next_alnum,
                 '.' | ',' => {
                     chars[j - 1].1.is_ascii_digit()
                         && chars.get(j + 1).is_some_and(|&(_, n)| n.is_ascii_digit())
@@ -240,10 +247,15 @@ fn tokens(text: &str) -> Vec<Token> {
         }
         let end = chars.get(j).map_or(text.len(), |&(b, _)| b);
         out.push(Token {
-            norm: text[start..end].to_lowercase(),
+            norm: text[start..end].to_lowercase().replace(['‐', '‑'], "-"),
             start,
             end,
+            follows_word: previous_end != 0
+                && text[previous_end..start]
+                    .chars()
+                    .all(|c| matches!(c, ' ' | '\t' | '\u{a0}' | '\u{202f}')),
         });
+        previous_end = end;
         i = j;
     }
     out
@@ -259,7 +271,11 @@ fn matches(p: Pat, t: &Token) -> bool {
 
 fn disclaimed(toks: &[Token], i: usize) -> bool {
     let prev = |k: usize| i.checked_sub(k).map(|j| toks[j].norm.as_str());
-    prev(1) == Some("no") || (prev(2) == Some("not") && matches!(prev(1), Some("a" | "an")))
+    toks[i].follows_word
+        && (prev(1) == Some("no")
+            || (prev(2) == Some("not")
+                && matches!(prev(1), Some("a" | "an"))
+                && toks[i - 1].follows_word))
 }
 
 /// Whether `rule` matches the tokens starting at `i`, outside a disclaimer.
@@ -279,6 +295,8 @@ pub fn scan_codes(text: &str, codes: &[RefCode]) -> Vec<GuardHit> {
     let toks = tokens(text);
     let mut hits: Vec<GuardHit> = Vec::new();
     for i in 0..toks.len() {
+        // Only this token can have duplicate hits at the current byte offset.
+        let first_here = hits.len();
         for rule in RULES.iter().filter(|r| codes.contains(&r.code)) {
             if rule_matches_at(rule, &toks, i) {
                 let hit = GuardHit {
@@ -286,10 +304,7 @@ pub fn scan_codes(text: &str, codes: &[RefCode]) -> Vec<GuardHit> {
                     start: toks[i].start,
                     end: toks[i + rule.pattern.len() - 1].end,
                 };
-                if !hits
-                    .iter()
-                    .any(|h| h.code == hit.code && h.start == hit.start)
-                {
+                if !hits[first_here..].iter().any(|h| h.code == hit.code) {
                     hits.push(hit);
                 }
             }
@@ -346,12 +361,33 @@ mod tests {
         let h = scan("The cell is not in compliance with its permit.");
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].code, RefCode::Ref490);
+        for prefix in ["No. ", "No! ", "No\n", "No: ", "Not an. "] {
+            assert_eq!(
+                scan(&format!("{prefix}Emissions report."))[0].code,
+                RefCode::Ref493
+            );
+        }
+        assert!(scan("Not an\u{a0}emissions report.").is_empty());
+    }
+
+    #[test]
+    fn typeset_hyphens_preserve_the_original_span_and_repeated_hits() {
+        for phrase in ["NON‑HAZARDOUS", "non‐hazardous", "non hazardous"] {
+            let text = format!("À: {phrase}. {phrase}.");
+            let hits = scan(&text);
+            assert_eq!(hits.len(), 2);
+            for h in hits {
+                assert_eq!(h.code, RefCode::Ref494);
+                assert_eq!(h.phrase(&text), phrase);
+            }
+        }
     }
 
     /// Labelled sentences for the rules the M0 corpus leaves unexercised.
     const EXTRA: &[(u16, &str)] = &[
         (492, "Remaining capacity is about 4 million cy."),
         (493, "We reported total emissions of 41,000 tCO2e."),
+        (494, "This material is non hazardous."),
         (497, "Tonnage will be 1.3 million tons in 2028."),
     ];
 

@@ -52,6 +52,7 @@ pub mod census;
 pub mod e2e;
 pub mod gates;
 pub mod plan;
+mod presentation;
 
 pub const MANIFEST: &str = "MANIFEST.sha256";
 pub const JOURNAL: &str = "journal.jsonl";
@@ -859,7 +860,8 @@ pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwas
                          [--as-of <t>] | fwaste-verify beads audit <issues.jsonl> [--root <dir>] \
                          [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify gates [--milestone <m>] \
                          [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify plan check \
-                         [--plan <file>] [--as-of <t>]";
+                         [--plan <file>] [--as-of <t>] | fwaste-verify envelope <file> [--as-of <t>] \
+                         | fwaste-verify wording <file> [--as-of <t>]";
 
 /// `<path>` then `--flag value` pairs, each flag from `allowed` and at most once.
 fn parse_args<'a>(
@@ -905,6 +907,8 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         Some((v, rest)) if v == "bundle" => (VERB, rest),
         Some((v, rest)) if v == "record" => (gates::VERB, rest),
         Some((v, rest)) if v == "census" => (census::VERB, rest),
+        Some((v, rest)) if v == "envelope" => (presentation::ENVELOPE, rest),
+        Some((v, rest)) if v == "wording" => (presentation::WORDING, rest),
         Some((v, rest)) if v == "beads" => match rest.split_first() {
             Some((a, rest)) if a == "audit" => (beads::VERB, rest),
             _ => return usage(beads::VERB, format!("beads takes `audit`; {USAGE}")),
@@ -932,6 +936,10 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
     if verb == VERB {
         let outcome = verify_bundle(Path::new(path));
         return envelope_with(verb, outcome.as_ref().map(Report::to_json), &as_of);
+    }
+    if matches!(verb, presentation::ENVELOPE | presentation::WORDING) {
+        let outcome = presentation::check(verb, Path::new(path));
+        return envelope_with(verb, outcome.as_ref().cloned(), &as_of);
     }
     if verb == beads::VERB {
         return beads_audit(path, &flags, &as_of);

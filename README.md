@@ -450,6 +450,25 @@ bead polishing; they have been applied and do not run again.
 | A private atlas scenario | [The publisher](tools/decision_checks/atlas_release.py) binds local studies and their pages to a release. [Compare the source calculation with offline Chrome](docs/us-waste-twin.md#check-the-two-capacity-pages) before trusting a changed installation. Annual reports fix the inputs. The trucks and closures are assumptions. |
 | The [public site](#build-the-website) | [The extractor](web/src/extract.ts) cuts federal data for the site. The [Rust engine](crates/fwaste-verify/examples/site_engine.rs) runs in WebAssembly. State records, private receipts and atlas files stay out of the site. |
 
+### Check a saved response or draft wording
+
+Use the offline verifier on one saved `FMT-ENV-1` response. For example, run these
+checks on a private response file and on a separate UTF-8 text draft.
+
+```bash
+fwaste-verify envelope "$response"
+fwaste-verify wording "$draft"
+```
+
+`envelope` checks the frame, the eight false flags, claim fields and the action attached
+to each refusal. A valid refusal passes this check. Read `result.operation_exit` and
+`result.operation_succeeded` for the outcome of the original operation. The verifier
+reports the digest of the input bytes, including any final newline. A valid shape cannot
+establish origin or verify a calculation. Use the receipt bundle to check the ledger.
+
+`wording` returns exit 3 for a guarded phrase, with its byte offsets and a suggested
+rewrite. Review the draft again after each edit. A clean scan confers no authority.
+
 ### Register and check a sample forecast
 
 In a forecast record with `"rule":{"kind":"crps"}`, give the draws as decimal strings in their

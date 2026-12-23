@@ -67,6 +67,14 @@ pub fn check_result(result: &Value) -> Vec<Violation> {
     out
 }
 
+/// Only the published FMT-ENV-1 schema describes fields such as `evidence` and `no_claim`.
+/// A dialect or an identifier supplied by the input alone cannot exempt an arbitrary subtree.
+pub fn is_envelope_schema(value: &Value) -> bool {
+    static SCHEMA: std::sync::LazyLock<Value> =
+        std::sync::LazyLock::new(crate::schema::envelope_schema);
+    value.get("$schema").is_some() && value == &*SCHEMA
+}
+
 fn is_claim(o: &serde_json::Map<String, Value>) -> bool {
     o.contains_key("measurand") || o.get("evidence").is_some_and(Value::is_object)
 }
@@ -111,11 +119,7 @@ fn walk(
             // A draft 2020-12 JSON Schema embedded inside a `report` / `job` envelope (such as `robot-docs schema`)
             // describes wire types (e.g. WireRefusal's `evidence` array property), not domain claims. Claim results
             // (`claims == true`) never skip `$schema` objects.
-            if !claims
-                && o.get("$schema")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| s == crate::schema::DIALECT)
-            {
+            if !claims && is_envelope_schema(v) {
                 return;
             }
             let claim = is_claim(o);
@@ -279,6 +283,20 @@ mod tests {
             "envelope": crate::schema::envelope_schema(),
         });
         assert_eq!(check_result(&report_with_schema), Vec::new());
+        for kind in ["report", "job"] {
+            let mut fake = crate::schema::envelope_schema();
+            fake["extra"] = json!({"measurand":"unbacked"});
+            let violations = check_result(&json!({"kind":kind,"nested":[fake]}));
+            for rule in [NO_BASIS, NO_EVIDENCE, NO_KNOWLEDGE] {
+                assert!(
+                    violations
+                        .iter()
+                        .any(|v| v.rule == rule && v.path == "$.nested[0].extra")
+                );
+            }
+            let hidden = json!({"kind":kind,"$schema":crate::schema::DIALECT,"mass":exact("2.5")});
+            assert_eq!(rules(&hidden), [EXACT_OUTSIDE_CLAIM]);
+        }
 
         // A spoofed `$schema` inside a claim result (`kind: "value"`) MUST NOT bypass bare-number or claim checks.
         let spoofed = json!({
