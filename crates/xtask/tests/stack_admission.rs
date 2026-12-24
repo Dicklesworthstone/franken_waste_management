@@ -68,10 +68,9 @@ fn tree() -> TestTree {
     ] {
         copy(path);
     }
-    let manifest: toml::Value = std::fs::read_to_string(src.join("Cargo.toml"))
-        .unwrap()
-        .parse()
-        .unwrap();
+    // Parse the whole workspace document. Value::from_str expects an inline TOML value.
+    let text = std::fs::read_to_string(src.join("Cargo.toml")).unwrap();
+    let manifest: toml::Value = toml::from_str(&text).unwrap();
     for member in manifest["workspace"]["members"].as_array().unwrap() {
         copy(&format!("{}/Cargo.toml", member.as_str().unwrap()));
     }
