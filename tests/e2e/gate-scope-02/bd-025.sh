@@ -13,10 +13,11 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT" || exit 5
+source tests/e2e/bd-027/cargo_wait.sh || exit 5
 RUN_ID="${FWASTE_E2E_RUN_ID:-bd-025-$(date -u +%Y%m%dT%H%M%SZ)}"
 export FWASTE_E2E_RUN_ID="$RUN_ID"
 
-OUT="$(RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID timeout -k 10 1800 cargo test -j 1 --locked -p xtask --test ka_register \
+OUT="$(RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID timeout -k 10 "$(fwaste_trace_cargo_seconds)" cargo test -j 1 --locked -p xtask --test ka_register \
   the_register_carries_the_k5_ka_to_module_matrix -- --nocapture --test-threads 1 2>&1)"
 rc=$?
 if [ "$rc" -ne 0 ]; then

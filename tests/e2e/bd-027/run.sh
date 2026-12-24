@@ -15,6 +15,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT" || exit 5
+source tests/e2e/bd-027/cargo_wait.sh || exit 5
 RUN_ID="${FWASTE_E2E_RUN_ID:-bd-027-$(date -u +%Y%m%dT%H%M%SZ)}"
 GOLDEN=crates/fwaste-verify/tests/golden/thin_trace_card.json
 for tool in node python3; do
@@ -28,7 +29,7 @@ CARD="$(timeout -k 10 30 node "$HERE/card_check.js" check "$GOLDEN" "$RUN_ID")" 
 
 OUT="$(FWASTE_E2E_RUN_ID="$RUN_ID" FWASTE_E2E_CARD_STEP="$CARD" \
   RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID,FWASTE_E2E_CARD_STEP \
-  timeout -k 10 1800 cargo test -j 1 --locked -p fwaste-verify --test thin_trace -- --nocapture --test-threads 1 2>&1)"
+  timeout -k 10 "$(fwaste_trace_cargo_seconds)" cargo test -j 1 --locked -p fwaste-verify --test thin_trace -- --nocapture --test-threads 1 2>&1)"
 rc=$?
 if [ "$rc" -ne 0 ] || ! printf '%s\n' "$OUT" | python3 -I "$HERE/check_trace.py" "$RUN_ID" "$CARD" --worker; then
   printf '%s\n' "$OUT" | grep -v '^BD027-OUTPUT ' | tail -40 >&2

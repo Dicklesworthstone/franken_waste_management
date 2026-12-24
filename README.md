@@ -2350,8 +2350,16 @@ cases, five exact oracles and one refusal per registered verb separately. It che
 execution evidence. The [seven landfill cases](docs/twin-known-answers.md) still use
 their own calculator and the California discrepancy remains open.
 
-To check the matrix and the trace together, use a fresh private capture directory.
+### Check the M0 assignment table and ticket trace
+
+The M0 exercise checks the assignment table and runs one end-to-end trace. It requires no runner
+registration. Use a fresh private capture directory.
 The reader checks the original matrix bytes against the local register before saving them.
+
+For direct runs of BD-023, BD-025 and BD-027, the shell allows 30 minutes for each Cargo command
+plus the configured RCH wait for a worker. It takes the first positive whole number of seconds
+up to 86,400 from `RCH_DAEMON_RESPONSE_TIMEOUT_SECS` or `RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS`.
+The independent runner still enforces its registered deadline for the complete command.
 
 ```bash
 set -eu
@@ -2359,7 +2367,10 @@ umask 077
 dir=$(mktemp -d "${TMPDIR:?Set a private scratch directory}/assignments.XXXXXXXX")
 mkdir "$dir/outputs"
 export FWASTE_E2E_RUN_ID="local-$(python3 -I -B -c 'import uuid; print(uuid.uuid4().hex)')"
-FWASTE_E2E_CAPTURE="$dir/outputs" timeout -k 10 4340 bash tests/e2e/gate-scope-02/bd-025.sh > "$dir/steps.jsonl"
+source tests/e2e/bd-027/cargo_wait.sh
+seconds=$(fwaste_trace_cargo_seconds)
+FWASTE_E2E_CAPTURE="$dir/outputs" timeout -k 10 "$((2 * seconds + 740))" \
+  bash tests/e2e/gate-scope-02/bd-025.sh > "$dir/steps.jsonl"
 timeout -k 10 90 ka_select --check-steps "$FWASTE_E2E_RUN_ID" < "$dir/steps.jsonl"
 key=$(printf k5_matrix | shasum -a 256 | cut -d' ' -f1)
 timeout -k 10 90 python3 -I -B tests/e2e/gate-scope-02/test_matrix.py "$FWASTE_E2E_RUN_ID" < "$dir/outputs/$key"

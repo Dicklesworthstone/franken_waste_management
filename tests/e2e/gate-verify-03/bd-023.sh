@@ -12,10 +12,12 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT" || exit 5
+source tests/e2e/bd-027/cargo_wait.sh || exit 5
+cargo_seconds="$(fwaste_trace_cargo_seconds)" || exit 5
 export FWASTE_E2E_RUN_ID="${FWASTE_E2E_RUN_ID:-bd-023-$(python3 -I -B -c 'import uuid; print(uuid.uuid4().hex)')}"
 
 OUT="$(RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID \
-  timeout -k 10 1800 cargo test -j 1 --locked -p fwaste-cli --test e2e_harness -- --nocapture --test-threads 1 2>&1)"
+  timeout -k 10 "$cargo_seconds" cargo test -j 1 --locked -p fwaste-cli --test e2e_harness -- --nocapture --test-threads 1 2>&1)"
 rc=$?
 if [ "$rc" -ne 0 ] || ! printf '%s\n' "$OUT" | timeout -k 10 60 python3 -I -B "$HERE/check.py"; then
   printf '%s\n' "$OUT" | tail -40 >&2
@@ -23,7 +25,7 @@ if [ "$rc" -ne 0 ] || ! printf '%s\n' "$OUT" | timeout -k 10 60 python3 -I -B "$
   exit 8
 fi
 
-TRACE="$(timeout -k 10 1930 bash "$ROOT/tests/e2e/bd-027/run.sh")"
+TRACE="$(timeout -k 10 "$((cargo_seconds + 130))" bash "$ROOT/tests/e2e/bd-027/run.sh")"
 rc=$?
 if [ "$rc" -ne 0 ]; then
   echo "bd-023: the ticket and receipt trace failed under $FWASTE_E2E_RUN_ID (exit $rc)" >&2
