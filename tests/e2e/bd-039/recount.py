@@ -3,39 +3,109 @@
 Runs the seven commands on the two worked files beside this script, then on random files. Local files only.
 """
 import argparse
+from contextlib import contextmanager
 from fractions import Fraction as Q
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import random
 import shlex
+import shutil
 import sys
 import tempfile
-import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import harness
+from step_log import parse_step
 
 RUN_ID = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
 BINARY = "fwaste"
+CUT = "2026-07-01T00:00:00Z"
+
+
+@contextmanager
+def chdir(directory):
+    # contextlib.chdir is absent on Python 3.9 and 3.10 workers.
+    start = Path.cwd()
+    os.chdir(directory)
+    try:
+        yield
+    finally:
+        os.chdir(start)
+
+
+def invoke(step, argv, exit_code=0, refusal=None):
+    assert argv[0] == "fwaste" and argv.count("--as-of") == 1
+    args = argparse.Namespace(run_id=RUN_ID, step=step, gate="GATE-SURF-01", bead="BD-039",
+                              command=[BINARY, *argv[1:]], timeout=45, expect=exit_code)
+    folder = os.environ.get("FWASTE_E2E_CAPTURE")
+    if folder is None:
+        capture = io.BytesIO()
+        if status := harness.execute(args, RUN_ID, capture):
+            raise SystemExit(status)
+        raw = capture.getvalue()
+    else:
+        # The harness reserves the output before the read and hides the runner's
+        # directory from the child. Each invocation needs the original setting.
+        try:
+            status = harness.step(args)
+        finally:
+            os.environ["FWASTE_E2E_CAPTURE"] = folder
+        if status:
+            raise SystemExit(status)
+        raw = (Path(folder) / hashlib.sha256(step.encode()).hexdigest()).read_bytes()
+    header, _, stdout = raw.partition(b"\n")
+    row = parse_step(header.decode(), step)
+    assert (row["run_id"], row["step"], row["command"]) == (RUN_ID, step, shlex.join(args.command)), step
+    assert row["envelope_digest"] == "sha256:" + hashlib.sha256(stdout).hexdigest(), step
+    code = row["exit_code"]
+    env, _ = harness.envelope_of(stdout)
+    assert env, f"{step} gave no envelope, exit {code}"
+    codes, actions = harness.evidence(env)
+    assert row["refusal_codes"] == codes and row["next_actions"] == actions, step
+    assert env["fmt"] == "FMT-ENV-1" and env["as_of"] == argv[argv.index("--as-of") + 1], step
+    assert harness.status_error(env, code, codes) is None, step
+    assert code == env["exit"] == exit_code and codes == ([refusal] if refusal else []), (step, code, codes, actions)
+    return env
+
+
+def pinned(words, option, path, cut=CUT):
+    pin = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    return ["fwaste", *words, option, str(path), "--pin", pin, "--as-of", cut]
 
 
 def run(step, words, option, path, exit_code=0, refusal=None):
-    pin = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
-    argv, start = ["fwaste", *words, option, str(path), "--pin", pin], time.monotonic()
-    code, stdout, stderr, late = harness.run([BINARY, *argv[1:]], 45)
-    env, _ = harness.envelope_of(stdout)
-    assert env and not late, f"{step} gave no envelope, exit {code}, stderr {stderr[-300:]!r}"
-    codes, actions = harness.evidence(env)
-    print(json.dumps(dict(log="ADR-VER-04", gate="GATE-SURF-01", bead="BD-039", run_id=RUN_ID, step=step,
-                          command=shlex.join(argv), exit_code=code, duration_ms=int((time.monotonic() - start) * 1000),
-                          envelope_digest="sha256:" + hashlib.sha256(stdout).hexdigest(), refusal_codes=codes,
-                          next_actions=actions), separators=(",", ":")), flush=True)
-    assert code == env["exit"] == exit_code and codes == ([refusal] if refusal else []), (step, code, codes, actions)
-    return env["result"]
+    return invoke(step, pinned(words, option, path), exit_code, refusal)["result"]
+
+
+def check_dates(path):
+    """The price date follows the road date. Follow the exact offered recovery under the earlier cut."""
+    prices = ["market", "paths", "--origin", "cell-17"]
+    no_roads = pinned(["geo", "snapshot", "list"], "--network", path, "2026-06-29T23:59:59Z")
+    prior = invoke("before-roads", no_roads, 5, "FWASTE-REF-253")
+    assert prior["result"] is None and "roads-2026-06" not in json.dumps(prior)
+    cut = "2026-06-30T23:59:59Z"
+    words = pinned(prices, "--network", path, cut)
+    blocked = invoke("before-pricing", words, 5, "FWASTE-REF-253")
+    plan = invoke("before-pricing-preview", [*words, "--plan"], 5, "FWASTE-REF-253")
+    assert blocked["result"] is plan["result"] is None and blocked["refusals"] == plan["refusals"]
+    remedy = blocked["refusals"][0]["next"]
+    assert remedy in blocked["next_actions"] and remedy["kind"] == "cmd"
+    assert remedy["argv"] == pinned(["geo", "snapshot", "list"], "--network", path, cut)
+    roads = invoke("roads-without-prices", remedy["argv"])
+    [row] = roads["result"]["snapshots"]
+    assert row["as_of"] == "2026-06-30" and row["id"] == "roads-2026-06"
+    open_plan = invoke("pricing-preview", [*pinned(prices, "--network", path), "--plan"])
+    assert open_plan["result"]["plan"]["ready"] is True and "paths" not in open_plan["result"]
+    [read] = open_plan["next_actions"]
+    assert read["kind"] == "cmd" and "--plan" not in read["argv"]
+    result = invoke("read-as-planned", read["argv"])["result"]
+    assert result["snapshot"] == row and result["priced_on"] == "2026-07-01"
+    assert result["paths"][0]["usd_per_st"] == {"lo": "52.80", "hi": "61.07"}
 
 
 def span(filed):
@@ -117,6 +187,7 @@ def check_network(name, path):
     assert shown["snapshot"] == listed and shown["legs"] == snapshot["legs"]
     assert listed["digest"] == f["path_set"]["snapshot_digest"] and listed["as_of"] == snapshot["as_of"]
     report = run(f"{name}-paths", ["market", "paths", "--origin", "cell-17"], "--network", path)
+    assert report["priced_on"] == f["path_set"]["priced_on"] and report["snapshot"] == listed
     assert [p["path"] for p in report["paths"]] == list(rows)
     for p in report["paths"]:
         cost = rows[p["path"]]["cost"]
@@ -132,6 +203,7 @@ def check_network(name, path):
             least[row["node"]] = min(old[0], row["cost"][0]), min(old[1], row["cost"][1])
     for node in ("north-landfill", "south-landfill"):
         report = run(f"{name}-time-{node}", ["geo", "time", "--from", "cell-17", "--to", node], "--network", path)
+        assert [p["path"] for p in report["paths"]] == [key for key, r in rows.items() if r["node"] == node]
         for p in report["paths"]:
             row = rows[p["path"]]
             assert (p["status"] == "answered") == (row["minutes"] is not None), p["path"]
@@ -193,11 +265,24 @@ def main():
     parser.add_argument("--random", type=int, default=20, help="random files of each kind")
     parser.add_argument("--seed", type=int, default=39)
     options = parser.parse_args()
-    BINARY = options.binary
-    check_survey("survey", HERE / "survey.json")
-    check_network("network", HERE / "network.json")
-    with tempfile.TemporaryDirectory() as scratch:
-        path = Path(scratch) / "case.json"
+    located = shutil.which(options.binary)
+    if not located:
+        parser.error("supply a built fwaste executable")
+    binary = Path(located).absolute()
+    os.environ["PATH"] = os.pathsep.join([str(binary.parent), os.environ.get("PATH", os.defpath)])
+    BINARY = binary.name
+    if shutil.which(BINARY) != str(binary):
+        parser.error("could not select the supplied fwaste executable")
+    # The logged commands and every emitted action should be the same on a
+    # second machine. Keep checkout and scratch paths out of the evidence.
+    root = HERE.parents[2]
+    files = HERE.relative_to(root)
+    with chdir(root):
+        check_dates(files / "network.json")
+        check_survey("survey", files / "survey.json")
+        check_network("network", files / "network.json")
+    with tempfile.TemporaryDirectory() as scratch, chdir(scratch):
+        path = Path("case.json")
         put = lambda f: path.write_text(json.dumps(f))
         # Surveys on two datums, and older paths on a snapshot dated a day later with every distance the same.
         f = json.loads((HERE / "survey.json").read_text())
@@ -218,7 +303,7 @@ def main():
             put(random_network(rng))
             check_network(f"random-{i}", path)
     print(f"bd-039: every answer matches exact fractions, on the worked files and {options.random} random pairs "
-          f"(seed {options.seed}), under {RUN_ID}")
+          f"(seed {options.seed}), under {RUN_ID}", file=sys.stderr if "FWASTE_E2E_CAPTURE" in os.environ else sys.stdout)
 
 
 if __name__ == "__main__":
