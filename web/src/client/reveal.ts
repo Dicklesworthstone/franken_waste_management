@@ -1,4 +1,4 @@
-import { calm } from "../models/slowly";
+import { afterFrame, calm } from "../models/slowly";
 
 /** Mounts figures as they come near, and brings sections in as they are reached. */
 type Figure = { default: (root: HTMLElement) => void | Promise<void> };
@@ -9,12 +9,8 @@ export function mountAll(figures: Record<string, () => Promise<Figure>>) {
     if (!load) return;
     try {
       const figure = await load();
-      // Its module has just run. The figure starts after the next frame is drawn, so that the two don't make one long
-      // frame; in a tab that isn't drawing, after a tenth of a second.
-      await new Promise((go) => {
-        requestAnimationFrame(() => setTimeout(go, 0));
-        setTimeout(go, 100);
-      });
+      // Its module has just run. The figure starts after the next frame is drawn, so that the two don't make one long frame.
+      await afterFrame();
       await figure.default(el);
       el.dataset.ready = "";
     } catch (error) {

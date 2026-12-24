@@ -6,6 +6,7 @@ import { LIVES, heroLine } from "../hero";
 import { count, E124, profile, tone, usd, WORD, type Offer } from "../model";
 import type { Card } from "../engine";
 import { compiled } from "../models/shaders";
+import { afterFrame } from "../models/slowly";
 import { landfill } from "./landfill";
 import { $, clamp, fit, loop, mix, range, reduced, seg } from "./lib";
 import { drawnInSoftware, unhurried } from "./stage";
@@ -20,7 +21,7 @@ export default async function hero(root: HTMLElement) {
   const pins = $(box, ".pins");
   const console = $(root, ".console");
   const live = $(root, "[data-live]");
-  let scene: ReturnType<typeof view> | undefined;
+  let scene: Awaited<ReturnType<typeof view>> | undefined;
 
   /* ---------- The console ---------- */
   const engine = await load();
@@ -62,7 +63,7 @@ export default async function hero(root: HTMLElement) {
   /* ---------- The picture ---------- */
   show(price(), true);
   try {
-    scene = view(box, canvas, pins);
+    scene = await view(box, canvas, pins);
   } catch {
     // No WebGL, or only a software one: the still picture stays, and the console works without it.
     $(root, ".console-pause").hidden = true;
@@ -104,7 +105,8 @@ export default async function hero(root: HTMLElement) {
   root.dataset.live = "";
 }
 
-function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
+/** Set up over three frames: the renderer, the scene, and then the first resize and the rest. */
+async function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance", failIfMajorPerformanceCaveat: true });
   if (drawnInSoftware(renderer.getContext())) {
     renderer.dispose();
@@ -114,6 +116,7 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
   renderer.setClearAlpha(0);
   const camera = new THREE.PerspectiveCamera(24, 1, 10, 900);
   const wide = matchMedia("(min-width: 1000px)");
+  await afterFrame();
   const site = landfill(renderer, !wide.matches);
   // Nothing in it moves a shadow by much in a frame, so they are drawn every third.
   renderer.shadowMap.autoUpdate = false;
@@ -246,6 +249,7 @@ function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLElement) {
     }
   };
   let built = false;
+  await afterFrame();
   const turning = loop(box, (dt) => {
     if (!built) return;
     renderer.shadowMap.needsUpdate = !turning.running || drawnFrames++ % shade === 0;

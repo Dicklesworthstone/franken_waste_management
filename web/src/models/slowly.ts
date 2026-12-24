@@ -17,6 +17,13 @@ let wheeled = -Infinity;
 if (typeof addEventListener === "function") addEventListener("wheel", () => (wheeled = performance.now()), { capture: true, passive: true });
 /** Whether the page scrolled, or a wheel turned, a moment ago. What slides under a pointer that stays put then was not pointed at. */
 export const scrolling = () => performance.now() - Math.max(scrolled, wheeled) < 180;
+/** Resolves in a task after the next frame has been drawn, so that work before and after it don't make one long frame;
+ * in a tab that isn't drawing, after a tenth of a second. */
+export const afterFrame = () =>
+  new Promise<void>((go) => {
+    requestAnimationFrame(() => setTimeout(go, 0));
+    setTimeout(go, 100);
+  });
 /** Resolves once the page has been still for a moment, or after two seconds of scrolling without one. */
 export function calm(): Promise<void> {
   const until = performance.now() + 2000;

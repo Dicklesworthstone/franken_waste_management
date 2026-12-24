@@ -15,7 +15,7 @@ import { FLIGHTS, radius, Undulating } from "../models/gull-flight";
 import { feathering, GLIDE, makeFlock, STAND, STANDING_HEIGHT } from "../models/gulls";
 import { bar, beam, box, clamp01, cyl, mats, Noise3, paint, rng, smoothstep, v3 } from "../models/kit";
 import {
-  BACK, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, lifted, OPEN, PASSES, REACH, RIGHT, room, ROUND, SCALE, SLOTS, surface, today, topOf, TRIPS, WELLS,
+  BACK, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, lifted, OPEN, PASSES, REACH, RIGHT, room, type Room, ROUND, SCALE, SLOTS, surface, today, topOf, TRIPS, WELLS,
 } from "../models/landfill-cell";
 import { flooded, makeBores, makeLand, type Flood } from "../models/landfill-cell-land";
 import { GOLDEN, outdoors, type Weather } from "../models/light";
@@ -174,7 +174,8 @@ export function landfill(renderer: THREE.WebGLRenderer, small = false): Landfill
 
   const tint = { value: new THREE.Color("#cdef35") };
   const flood: Flood = { uLevel: { value: FACE.floor as number }, uTint: tint, uFlood: { value: 1 } };
-  const space = room(small ? 2 : 1.25);
+  /** Found when the first offer comes, which is not in the same task as the rest of the setup. */
+  let space: Room | undefined;
 
   /* The offer and the permitted outline. */
   const points = { offer: new THREE.Vector3(), outline: new THREE.Vector3(), gas: new THREE.Vector3(), work: new THREE.Vector3() };
@@ -913,6 +914,8 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
   };
 
   const build = async () => {
+    // Called as the scene is set up, it starts in a task of its own.
+    await pause();
     overlay();
     fill(level);
     await pause();
@@ -938,7 +941,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
       if (on) building ??= bring().catch((error) => console.warn("The machines stay as they are from afar.", error));
     },
     offer(share, colour, now = false) {
-      goal = space.level(clamp(share, 0.004, 1));
+      goal = (space ??= room(small ? 2 : 1.25)).level(clamp(share, 0.004, 1));
       hue.set(colour);
       if (!now) return;
       tint.value.copy(hue);
