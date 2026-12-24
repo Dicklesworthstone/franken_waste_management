@@ -9,13 +9,13 @@ import { physics, type Burning, type Physics } from "../client/physics";
 import type { Compactor } from "../models/compactor";
 import { rows, settle } from "../models/crawl";
 import { FLARE, makeBlowerSkid, makeFlare, makeWellhead, pipe, plantMats, SKID, type BlowerSkid, type Flare } from "../models/gasplant";
-import { fuse, fusing, movers } from "../models/fuse";
+import { fusing, movers } from "../models/fuse";
 import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
 import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, YARD, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
 import { GOLDEN, type Weather } from "../models/light";
 import { makeEdge, STEP, type Edge, type Lift } from "../models/liner";
 import { compiled } from "../models/shaders";
-import { slowly } from "../models/slowly";
+import { atOnce, slowly } from "../models/slowly";
 import { makeForest, prepareTrees, type Forest, type Placement } from "../models/trees";
 import { type Kind, kinds, pick } from "../models/woods";
 import { rigging } from "../models/truck";
@@ -111,6 +111,8 @@ const ACROSS = 90;
 const FLARE_AT = { x: 32, z: 17 };
 const SKID_AT = { x: FLARE_AT.x + 1.12, z: FLARE_AT.z - FLARE.gas.inlet + 3.4 + SKID.length / 2 + 0.2 };
 const LEAD_AT = { x: SKID_AT.x + SKID.pot.z, z: SKID_AT.z + SKID.length / 2 + 2.6 };
+/** The gas main's radius, metres. */
+const MAIN = 0.23;
 /** The cut's place in the scene. */
 const CUT = 12;
 const DUSK: Weather = { ...GOLDEN, elevation: 14, azimuth: 128, turbidity: 6, rayleigh: 2, sun: 4.6, sunColor: "#ffc08c", sky: 0.95, exposure: 0.92 };
@@ -140,11 +142,40 @@ function* rig(kind: "walking-floor" | "tanker", colour: string): Generator<void,
   return { group, trailer: group.getObjectByName("trailer")! };
 }
 
+/** The gas plant seen from a few hundred metres: the blower skid with its pipes, and the flare. Every landfill has the same; only the height of the pad differs. */
+interface Pad {
+  plumbing: THREE.Object3D;
+  blower: THREE.Object3D;
+  flare: Flare;
+}
+function* padding(): Generator<void, Pad> {
+  const skid = makeBlowerSkid({ light: true });
+  skid.group.position.set(SKID_AT.x, 0, SKID_AT.z);
+  skid.group.rotation.y = Math.PI / 2;
+  skid.group.updateMatrixWorld(true);
+  const [suction, pressure] = [skid.ports.inlet.at, skid.ports.outlet.at].map((v) => v.clone().applyMatrix4(skid.group.matrix));
+  yield;
+  // The header rises to the skid's knock-out pot, and the blower pushes the gas on to the flare.
+  const plumbing = new THREE.Group();
+  const at = (x: number, h: number, z: number) => new THREE.Vector3(x, h, z);
+  pipe(plumbing, plantMats.hdpe(), [at(LEAD_AT.x - 5.2, MAIN * 1.3, LEAD_AT.z), at(LEAD_AT.x, MAIN * 1.3, LEAD_AT.z), at(LEAD_AT.x, suction!.y, LEAD_AT.z), at(LEAD_AT.x, suction!.y, suction!.z)], SKID.main, { weld: false });
+  pipe(plumbing, plantMats.gasPipe(), [pressure!, at(FLARE_AT.x, pressure!.y, FLARE_AT.z - FLARE.gas.inlet)], FLARE.gas.radius);
+  yield* fusing(plumbing, new Set(), 0.05);
+  const blower = new THREE.Group();
+  blower.add(skid.group);
+  yield* fusing(blower, new Set(), 0.05);
+  const flare = makeFlare({ light: true });
+  flare.group.rotation.y = Math.PI / 2;
+  return { plumbing, blower, flare };
+}
+
 /** What works at the landfill: the tanker and the yard it loads in, and where waste still comes in, the rigs that bring it. */
 export interface Crew {
   tanker: Rolling;
   works: ReturnType<typeof makeYard>;
   haulage?: { tipping: Rolling; hauler: Rolling; second: Rolling };
+  /** At a landfill that burns its gas. */
+  pad?: Pad;
 }
 /** Builds them in steps, before the stage is there. */
 export function* muster(gas = false): Generator<void, Crew> {
@@ -155,7 +186,7 @@ export function* muster(gas = false): Generator<void, Crew> {
   // Nothing here works in the dirt, and rain washes a tank's wall.
   yield* fusing(works.works, movers(works.works, () => works.set({ arm: 0.7 }), 0.1), 0.05, { dust: 0.02 });
   works.set({ arm: 0 });
-  if (gas) return { tanker, works };
+  if (gas) return { tanker, works, pad: yield* padding() };
   return { tanker, works, haulage: { tipping: yield* rig("walking-floor", "#7a2f2a"), hauler: yield* rig("walking-floor", "#1f5a4c"), second: yield* rig("walking-floor", "#274a72") } };
 }
 
@@ -263,7 +294,7 @@ const turn = (to: number, from: number) => Math.atan2(Math.sin(to - from), Math.
 
 /* ---------- The scene ---------- */
 
-export function mound(root: HTMLElement, { tanker: tank, works, haulage }: Crew, o: { gas?: boolean; /** Works the open face, if there is one. */ machine?: Compactor } & Pick<Options, "view" | "tick" | "tired">): Mound | undefined {
+export function mound(root: HTMLElement, { tanker: tank, works, haulage, pad }: Crew, o: { gas?: boolean; /** Works the open face, if there is one. */ machine?: Compactor } & Pick<Options, "view" | "tick" | "tired">): Mound | undefined {
   const st = stage(root, { fov: 27, sway: 6, shadows: true, weather: o.gas ? DUSK : DAY, view: o.view, tick: (dt, clock) => tick(dt, clock), tired: o.tired });
   if (!st) return undefined;
   const { scene, renderer } = st;
@@ -481,7 +512,7 @@ export function mound(root: HTMLElement, { tanker: tank, works, haulage }: Crew,
   const black = new THREE.MeshStandardMaterial({ color: "#17181a", roughness: 0.45 });
   /** Gas in the pipes, brighter where there is more of it, and moving at the speed it has in the main. */
   const stream = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: pulse });
-  const [LAMBDA, MAIN] = [22, 0.23];
+  const LAMBDA = 22;
   /** A well filed for every so many square metres stands in a triangular grid, with one row along the cut. */
   const drill = (count: number) => {
     const s = clamp(Math.sqrt(shape.area / count / 0.866), 26, 130);
@@ -615,27 +646,13 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
   const plantPad = () => {
     flares = [];
     const y = shape.final(FLARE_AT.x, FLARE_AT.z);
-    const skid = makeBlowerSkid({ light: true });
-    skid.group.position.set(SKID_AT.x, 0, SKID_AT.z);
-    skid.group.rotation.y = Math.PI / 2;
-    skid.group.updateMatrixWorld(true);
-    const [suction, pressure] = [skid.ports.inlet.at, skid.ports.outlet.at].map((v) => v.clone().applyMatrix4(skid.group.matrix));
-    // The header rises to the skid's knock-out pot, and the blower pushes the gas on to the flare.
-    const plumbing = new THREE.Group();
-    const at = (x: number, h: number, z: number) => new THREE.Vector3(x, h, z);
-    pipe(plumbing, plantMats.hdpe(), [at(LEAD_AT.x - 5.2, MAIN * 1.3, LEAD_AT.z), at(LEAD_AT.x, MAIN * 1.3, LEAD_AT.z), at(LEAD_AT.x, suction!.y, LEAD_AT.z), at(LEAD_AT.x, suction!.y, suction!.z)], SKID.main, { weld: false });
-    pipe(plumbing, plantMats.gasPipe(), [pressure!, at(FLARE_AT.x, pressure!.y, FLARE_AT.z - FLARE.gas.inlet)], FLARE.gas.radius);
-    fuse(plumbing, new Set(), 0.05);
+    // Made in steps with the rest of the crew, and moved from one landfill to the next.
+    const { plumbing, blower, flare } = (pad ??= atOnce(padding()));
     plumbing.position.y = y;
     add(plumbing);
-    const blower = new THREE.Group();
-    blower.add(skid.group);
-    fuse(blower, new Set(), 0.05);
     blower.position.y = y;
     add(blower);
-    const flare = makeFlare({ light: true });
     flare.group.position.set(FLARE_AT.x, y, FLARE_AT.z);
-    flare.group.rotation.y = Math.PI / 2;
     // No flame until the combustion model says what it is.
     flare.set({ dampers: 0, valve: 0, burn: { height: 0, kelvin: 300, flow: 0, speed: 0 } });
     flares.push(flare);
