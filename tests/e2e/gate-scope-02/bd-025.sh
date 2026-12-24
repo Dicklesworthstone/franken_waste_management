@@ -19,14 +19,12 @@ export FWASTE_E2E_RUN_ID="$RUN_ID"
 OUT="$(RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID timeout -k 10 1800 cargo test -j 1 --locked -p xtask --test ka_register \
   the_register_carries_the_k5_ka_to_module_matrix -- --nocapture --test-threads 1 2>&1)"
 rc=$?
-LINES="$(printf '%s\n' "$OUT" | grep '"log":"ADR-VER-04"' | grep '"bead":"BD-025"' || true)"
-printf '%s\n' "$LINES"
-n="$(printf '%s\n' "$LINES" | grep -c "\"run_id\":\"$RUN_ID\"" || true)"
-if [ "$rc" -ne 0 ] || [ "$n" -lt 1 ]; then
-  printf '%s\n' "$OUT" | tail -40 >&2
-  echo "bd-025: the matrix leg failed: cargo exit $rc, $n step(s) logged under $RUN_ID" >&2
+if [ "$rc" -ne 0 ]; then
+  printf '%s\n' "$OUT" | grep -v 'BD025-OUTPUT' | tail -40 >&2
+  echo "bd-025: the matrix leg failed (cargo exit $rc). Check the worker and rerun the matrix." >&2
   exit 8
 fi
+printf '%s\n' "$OUT" | timeout -k 10 65 python3 -I -B "$HERE/check.py" || exit 8
 
 bash "$ROOT/tests/e2e/bd-027/run.sh"
 trace=$?
@@ -34,4 +32,6 @@ if [ "$trace" -ne 0 ]; then
   echo "bd-025: the ticket-to-verifier trace failed (tests/e2e/bd-027/run.sh exit $trace)" >&2
   exit 8
 fi
-echo "bd-025: the K.5 matrix matches the register and the trace ran under $RUN_ID"
+if [ -z "${FWASTE_E2E_CAPTURE:-}" ]; then
+  echo "bd-025: the K.5 matrix matches the register and the trace ran under $RUN_ID"
+fi
