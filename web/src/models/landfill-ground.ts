@@ -114,6 +114,50 @@ const tri = (v: number) => 1 - 2 * Math.abs(v - Math.floor(v) - 0.5);
 /** Designs already made. The twins on a page ask for the same landfill's, each in turn, and a design takes a while.
  *  A design is shared, so it is frozen: whatever draws it cannot change it under another. */
 const designs = new Map<string, Shape>();
+/** Which half of a float's bits comes first in memory: the low one, on every platform in use. */
+const LOW = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1 ? 0 : 1;
+/**
+ * Where the first n values go in ascending order, equal ones in the order given: what a stable sort by value would give,
+ * without a call back for every comparison. A float's bits sort as an unsigned number's do once its sign bit is turned
+ * over, and a negative one's other bits as well. Sorted 11 bits at a time, from the lowest; a digit every key shares
+ * leaves the order as it is.
+ */
+export function ascending(values: Float64Array, n: number): Uint32Array {
+  const keys = new Float64Array(n);
+  // -0 and 0 are the same to a sort.
+  for (let i = 0; i < n; i++) keys[i] = values[i]! + 0;
+  const bits = new Uint32Array(keys.buffer);
+  const HIGH = 1 - LOW;
+  for (let i = 0; i < n; i++) {
+    const hi = bits[2 * i + HIGH]!;
+    if (hi >>> 31) {
+      bits[2 * i + HIGH] = ~hi;
+      bits[2 * i + LOW] = ~bits[2 * i + LOW]!;
+    } else bits[2 * i + HIGH] = hi | 0x80000000;
+  }
+  let order = new Uint32Array(n);
+  for (let i = 0; i < n; i++) order[i] = i;
+  let next = new Uint32Array(n);
+  const counts = new Uint32Array(0x801);
+  // The 64 bits as six digits: 0-10, 11-21 and 22-31 of the low half, then the same of the high one.
+  for (const [half, shift] of [[LOW, 0], [LOW, 11], [LOW, 22], [HIGH, 0], [HIGH, 11], [HIGH, 22]]) {
+    counts.fill(0);
+    for (let i = 0; i < n; i++) {
+      const digit = (bits[2 * i + half!]! >>> shift!) & 0x7ff;
+      counts[digit + 1] = counts[digit + 1]! + 1;
+    }
+    if (counts.includes(n)) continue;
+    for (let k = 1; k <= 0x800; k++) counts[k] = counts[k]! + counts[k - 1]!;
+    for (let i = 0; i < n; i++) {
+      const j = order[i]!;
+      const digit = (bits[2 * j + half!]! >>> shift!) & 0x7ff;
+      next[counts[digit]!] = j;
+      counts[digit] = counts[digit]! + 1;
+    }
+    [order, next] = [next, order];
+  }
+  return order;
+}
 export function shapeOf(site: Site): Shape {
   const key = `${site.area} ${site.volume}`;
   let shape = designs.get(key);
@@ -133,14 +177,16 @@ function design(site: Site): Shape {
   let half = 0;
   let corner = 0;
   const inward = (x: number, z: number) => {
-    const [u, v] = [half - Math.abs(x + half), half - Math.abs(z)];
+    const u = half - Math.abs(x + half);
+    const v = half - Math.abs(z);
     const apart = u - v;
     if (Math.abs(apart) < corner) {
       // Contours keep their corners' radius all the way up, as graded slopes do, so that a road can follow them round.
       const d = (u + v + Math.sqrt(2 * corner * corner - apart * apart)) / 2 - corner;
       if (d > 0) return d;
     }
-    const [qu, qv] = [corner - u, corner - v];
+    const qu = corner - u;
+    const qv = corner - v;
     return qu > 0 && qv > 0 ? Math.min(corner - Math.hypot(qu, qv), Math.min(u, v)) : Math.min(u, v);
   };
   const hill = new Noise3(17);
@@ -176,11 +222,24 @@ function design(site: Site): Shape {
    * its own frame: `a` metres out from the middle of the footprint and `t` along the side, the way the road goes down.
    */
   const FRAMES = [
-    { from: (x: number, z: number) => [x + half, z], to: (a: number, t: number) => [a - half, t] },
-    { from: (x: number, z: number) => [z, -x - half], to: (a: number, t: number) => [-t - half, a] },
-    { from: (x: number, z: number) => [-x - half, -z], to: (a: number, t: number) => [-a - half, -t] },
-    { from: (x: number, z: number) => [-z, x + half], to: (a: number, t: number) => [t - half, -a] },
-  ] as { from(x: number, z: number): [number, number]; to(a: number, t: number): [number, number] }[];
+    { to: (a: number, t: number) => [a - half, t] },
+    { to: (a: number, t: number) => [-t - half, a] },
+    { to: (a: number, t: number) => [-a - half, -t] },
+    { to: (a: number, t: number) => [t - half, -a] },
+  ] as { to(a: number, t: number): [number, number] }[];
+  /** The other way: a spot's `a` in side k's frame is axis(k), and its `t` is axis(k + 1). */
+  const axis = (k: number, x: number, z: number) => {
+    switch (k & 3) {
+      case 0:
+        return x + half;
+      case 1:
+        return z;
+      case 2:
+        return -x - half;
+      default:
+        return -z;
+    }
+  };
   const wide = (h: number) => ROAD * smoothstep(0, 3, h);
   /** How far in the road's outer edge is at a height: it moves over a bench gradually. */
   const edge = (h: number) => {
@@ -201,16 +260,20 @@ function design(site: Site): Shape {
       [t, h] = [middle(after) + corner - half, after];
     }
   };
-  /** The road's height and width on the way in from the edge past a spot. */
-  const road = (x: number, z: number, d: number): [h: number, w: number] => {
-    const [X, Z] = [x + half, z];
-    let k = Math.abs(X) >= Math.abs(Z) ? (X >= 0 ? 0 : 2) : Z >= 0 ? 1 : 3;
-    let [a, t] = FRAMES[k]!.from(x, z);
+  /** The road's width where road() last looked. */
+  let width = 0;
+  /** The road's height on the way in from the edge past a spot, and in `width` how wide it is there. */
+  const road = (x: number, z: number, d: number): number => {
+    const X = x + half;
+    let k = Math.abs(X) >= Math.abs(z) ? (X >= 0 ? 0 : 2) : z >= 0 ? 1 : 3;
+    let a = axis(k, x, z);
+    let t = axis(k + 1, x, z);
     let h = 0;
     if (a - Math.abs(t) < corner && d > 0) {
       if (t < 0) {
         k = (k + 3) % 4;
-        [a, t] = FRAMES[k]!.from(x, z);
+        a = axis(k, x, z);
+        t = axis(k + 1, x, z);
       }
       const leg = legs[k];
       const at = half - corner - d;
@@ -219,8 +282,8 @@ function design(site: Site): Shape {
       const leg = legs[k];
       if (leg) h = Math.min(leg.h, leg.h - GRADE * (t - leg.t));
     }
-    if (h <= 0) return [0, 0];
-    return [h, wide(h) * (k ? 1 : smoothstep(zTop - 12, zTop + 4, t))];
+    width = h <= 0 ? 0 : wide(h) * (k ? 1 : smoothstep(zTop - 12, zTop + 4, t));
+    return h <= 0 ? 0 : h;
   };
   const ground = (x: number, z: number, e: number) => {
     // A yard, level and drained, where the gas plant stands and trucks turn.
@@ -232,7 +295,8 @@ function design(site: Site): Shape {
   };
   const finished = (x: number, z: number, d: number) => {
     if (d <= 0) return ground(x, z, -d);
-    const [h, w] = road(x, z, d);
+    const h = road(x, z, d);
+    const w = width;
     const at = edge(h);
     if (w > 0.01 && d > at && d < at + w) return stretch * h;
     const t = w > 0.01 && d > at ? d - w : d;
@@ -247,8 +311,9 @@ function design(site: Site): Shape {
     return stretch * -pit + settle * (DECK * (d - toe) + (DECK * FOLD * tri(x / FOLD)) / 2);
   };
 
-  /* The whole footprint on a grid, for its volume. */
-  let spots: [x: number, z: number, d: number][] = [];
+  /* The whole footprint on a grid, for its volume: where each spot is, and how far in. */
+  let [xs, zs, ds] = [new Float64Array(0), new Float64Array(0), new Float64Array(0)];
+  let count = 0;
   let each = 0;
   const lay = (N: number) => {
     // Rounded enough for the road, and no more than the smallest footprints have room for.
@@ -256,15 +321,20 @@ function design(site: Site): Shape {
     corner = Math.min(45, half / 4);
     half = Math.sqrt((area + (4 - Math.PI) * corner * corner) / 4);
     const cell = (2 * half) / N;
-    spots = [];
+    if (xs.length < N * N) [xs, zs, ds] = [new Float64Array(N * N), new Float64Array(N * N), new Float64Array(N * N)];
+    count = 0;
     for (let j = 0; j < N; j++)
       for (let i = 0; i < N; i++) {
-        const [x, z] = [-2 * half + (i + 0.5) * cell, -half + (j + 0.5) * cell];
+        const x = -2 * half + (i + 0.5) * cell;
+        const z = -half + (j + 0.5) * cell;
         const d = inward(x, z);
-        if (d > 0) spots.push([x, z, d]);
+        if (d <= 0) continue;
+        xs[count] = x;
+        zs[count] = z;
+        ds[count++] = d;
       }
     // The grid's own count of the area is a fraction of a percent off, and so would its volumes be.
-    each = area / spots.length;
+    each = area / count;
   };
   const aim = (h: number) => {
     crest = h;
@@ -272,7 +342,11 @@ function design(site: Site): Shape {
     zTop = Math.min(40, half * 0.15);
     wind();
   };
-  const holds = () => spots.reduce((sum, [x, z, d]) => sum + Math.max(0, finished(x, z, d) - bottom(x, z, d)), 0) * each;
+  const holds = () => {
+    let sum = 0;
+    for (let i = 0; i < count; i++) sum += Math.max(0, finished(xs[i]!, zs[i]!, ds[i]!) - bottom(xs[i]!, zs[i]!, ds[i]!));
+    return sum * each;
+  };
   /** The highest it can go before its benches meet in the middle. */
   const peak = () => ((half - 0.3 * corner) * RISE) / (slope * RISE + BENCH);
   // A deeper pit first, then steeper sides. The area a site files is the ground with waste on it so far, and a design
@@ -309,7 +383,36 @@ function design(site: Site): Shape {
   }
   // The last fraction of a percent, measured on a finer grid, goes into the heights.
   lay(190);
-  for (let i = 0; i < 3; i++) stretch *= site.volume / holds();
+  // From here on only the scale of the heights changes. Every height is that scale times a part that doesn't, less or
+  // plus a part that doesn't, so each spot's parts are worked out once.
+  const foot = pit * pitRun;
+  const [onRoad, rise, cut, inPit, floor] = [new Uint8Array(count), new Float64Array(count), new Float64Array(count), new Uint8Array(count), new Float64Array(count)];
+  for (let i = 0; i < count; i++) {
+    const x = xs[i]!;
+    const z = zs[i]!;
+    const d = ds[i]!;
+    // As finished() and bottom() have them.
+    const h = road(x, z, d);
+    const w = width;
+    const at = edge(h);
+    if (w > 0.01 && d > at && d < at + w) {
+      onRoad[i] = 1;
+      rise[i] = h;
+    } else {
+      const t = w > 0.01 && d > at ? d - w : d;
+      rise[i] = stepped(t);
+      cut[i] = Math.max(swale(t), chute(x, z, t));
+    }
+    if (d < foot) inPit[i] = 1;
+    else floor[i] = smoothstep(foot, foot + 15, d) * (DECK * (d - foot) + (DECK * FOLD * tri(x / FOLD)) / 2);
+  }
+  const fin = (i: number) => (onRoad[i] ? stretch * rise[i]! : stretch * rise[i]! - cut[i]!);
+  const bot = (i: number) => (inPit[i] ? (-stretch * ds[i]!) / pitRun : stretch * -pit + floor[i]!);
+  for (let i = 0; i < 3; i++) {
+    let sum = 0;
+    for (let j = 0; j < count; j++) sum += Math.max(0, fin(j) - bot(j));
+    stretch *= site.volume / (sum * each);
+  }
 
   // The level at which a deck lies on the floor, and the one at which it is the crown.
   const [lowest, highest] = [-stretch * pit - DECK * pit * pitRun, stretch * (crest - CROWN * run)];
@@ -322,25 +425,25 @@ function design(site: Site): Shape {
   const base = (x: number, z: number) => bottom(x, z, inward(x, z));
 
   /* What lies under each level: every column starts to fill at one level and is full at another. */
-  const starts: [level: number, rate: number][] = [];
-  const ends: [level: number, rate: number][] = [];
-  for (const [x, z, d] of spots) {
-    const [a, b] = [bottom(x, z, d), finished(x, z, d)];
-    const rate = (1 + lean * d) * each;
-    starts.push([levelOf(a, d), rate]);
-    ends.push([levelOf(Math.max(a, b), d), rate]);
+  const [starts, ends, rates] = [new Float64Array(count), new Float64Array(count), new Float64Array(count)];
+  for (let i = 0; i < count; i++) {
+    const d = ds[i]!;
+    const [a, b] = [bot(i), fin(i)];
+    rates[i] = (1 + lean * d) * each;
+    starts[i] = levelOf(a, d);
+    ends[i] = levelOf(Math.max(a, b), d);
   }
-  for (const list of [starts, ends]) list.sort((a, b) => a[0] - b[0]);
-  const low = starts[0]![0];
-  const high = ends.at(-1)![0];
+  const [byStart, byEnd] = [ascending(starts, count), ascending(ends, count)];
+  const low = starts[byStart[0]!]!;
+  const high = ends[byEnd[count - 1]!]!;
   const LEVELS = 1200;
   const below = new Float64Array(LEVELS + 1);
   {
     let [a, b, rising, held] = [0, 0, 0, 0];
     for (let k = 0; k <= LEVELS; k++) {
       const level = low + ((high - low) * k) / LEVELS;
-      for (; a < starts.length && starts[a]![0] <= level; a++) (rising += starts[a]![1]), (held -= starts[a]![0] * starts[a]![1]);
-      for (; b < ends.length && ends[b]![0] <= level; b++) (rising -= ends[b]![1]), (held += ends[b]![0] * ends[b]![1]);
+      for (let i = byStart[a]!; a < count && starts[i]! <= level; i = byStart[++a]!) (rising += rates[i]!), (held -= starts[i]! * rates[i]!);
+      for (let i = byEnd[b]!; b < count && ends[i]! <= level; i = byEnd[++b]!) (rising -= rates[i]!), (held += ends[i]! * rates[i]!);
       below[k] = level * rising + held;
     }
   }
@@ -414,7 +517,8 @@ function design(site: Site): Shape {
     run,
     terrace(x, z) {
       const d = inward(x, z);
-      const [h, w] = road(x, z, d);
+      const h = road(x, z, d);
+      const w = width;
       return w > 0.01 && d > edge(h) ? Math.max(edge(h), d - w) : d;
     },
     benches: { every: slope * RISE + BENCH, lip: slope * RISE, count: Math.floor(Math.max(0, crest - 1e-6) / RISE) },
@@ -430,7 +534,8 @@ function design(site: Site): Shape {
     bump,
     haul(x, z) {
       const d = inward(x, z);
-      const [h, w] = road(x, z, d);
+      const h = road(x, z, d);
+      const w = width;
       return d > 0 && w > 1 ? Math.min(9, Math.abs(d - edge(h) - w / 2) / (w / 2)) : 9;
     },
     climb,

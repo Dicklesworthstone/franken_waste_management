@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
-import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, type Shape } from "./landfill-ground";
+import { ascending, FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, type Shape } from "./landfill-ground";
 
 /** Footprints and design volumes of the kinds EPA's filings hold: the one the page opens on, then shallow, deep, small and very large. */
 const SITES = {
@@ -73,6 +73,22 @@ test("a landfill's design is made once and shared, unchangeable, by the twins th
   for (const change of [() => ((first as { run: number }).run = 0), () => (first.face.x = 0), () => (first.benches.count = 0), () => first.climb.pop(), () => (first.climb[0]![1] = 0)])
     expect(change).toThrow(TypeError);
   expect(shapeOf(site).run).toBe(first.run);
+});
+
+test("the levels under a design are put in the order a stable sort gives, ties, signs and zeros included", () => {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // Clustered as a design's levels are, with repeats, both zeros, negatives, tiny and huge values, and a short tail.
+  const values = new Float64Array(30_000);
+  for (let i = 0; i < values.length; i++) {
+    const r = rnd();
+    values[i] = r < 0.2 ? Math.round(rnd() * 8) - 4 : r < 0.25 ? (rnd() < 0.5 ? 0 : -0) : r < 0.3 ? (rnd() - 0.5) * 1e-300 : r < 0.32 ? (rnd() - 0.5) * 1e300 : 40 + rnd() * 1e-3;
+  }
+  const n = values.length - 7;
+  const want = Array.from({ length: n }, (_, i) => i).sort((a, b) => values[a]! - values[b]!);
+  expect(Array.from(ascending(values, n))).toEqual(want);
+  // Every key alike: the order stays as given.
+  expect(Array.from(ascending(new Float64Array(5).fill(-2.5), 5))).toEqual([0, 1, 2, 3, 4]);
 });
 
 test("the sides run 3 to 1 between benches, and the crown sheds water", () => {
