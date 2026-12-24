@@ -7,16 +7,16 @@
 //! Every invocation verifies `FMT-ENV-1`, `envelope_schema()`, `GATE-CLAIM-01` (`claimcheck`), and emits a
 //! canonical `ADR-VER-04` line validated by `fwaste_verify::e2e::check_steps`.
 
+#[path = "support/cli_step.rs"]
+mod cli_step;
+
 use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_ledger::journal::{Intent, Writer};
 use fwaste_ledger::{EffectKey, EffectKind, OccurrenceId, PayloadDigest};
 use fwaste_verify::e2e::check_steps;
 use fwaste_wire::canonical::to_canonical_bytes;
-use fwaste_wire::claimcheck;
 use fwaste_wire::envelope::{Envelope, World};
-use fwaste_wire::schema::{envelope_schema, validate};
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -54,60 +54,7 @@ fn run_fwaste(
         .args(args)
         .output()
         .expect("run fwaste");
-    let exit = out.status.code().unwrap_or(-1);
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(
-        text.lines().count(),
-        1,
-        "{step}: stdout not one line: {text}\nstderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let env = Envelope::<Value>::decode(out.stdout.trim_ascii_end())
-        .unwrap_or_else(|e| panic!("{step}: invalid FMT-ENV-1 ({e:?}): {text}"));
-    assert_eq!(exit, i32::from(env.exit.code()), "{step}: exit mismatch");
-    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        validate(&envelope_schema(), &value),
-        Vec::<String>::new(),
-        "{step}: schema validation failed: {value}"
-    );
-    assert_eq!(
-        claimcheck::check_envelope(out.stdout.trim_ascii_end()).unwrap(),
-        Vec::new(),
-        "{step}: GATE-CLAIM-01 claimcheck failed: {value}"
-    );
-    // Quote the actual argv, including file names with spaces, so the log
-    // describes the same command a fresh CLI process was given.
-    let arguments = args
-        .iter()
-        .map(|arg| {
-            if !arg.is_empty()
-                && arg
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
-            {
-                (*arg).to_string()
-            } else {
-                format!("'{}'", arg.replace('\'', "'\\''"))
-            }
-        })
-        .collect::<Vec<_>>();
-    let line = json!({
-        "log": "ADR-VER-04",
-        "gate": gate,
-        "bead": bead,
-        "run_id": run_id,
-        "step": step,
-        "command": format!("fwaste {}", arguments.join(" ")),
-        "exit_code": exit,
-        "envelope_digest": format!("sha256:{:x}", Sha256::digest(&out.stdout)),
-        "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        "refusal_codes": env.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>(),
-        "next_actions": env.next_actions.iter().map(|n| serde_json::to_value(n).unwrap()).collect::<Vec<_>>(),
-    })
-    .to_string();
-    // Keep libtest's prefix off the first JSON line.
-    println!("\n{line}");
+    let (exit, env, value, line) = cli_step::checked(gate, bead, step, args, run_id, started, &out);
     log.push_str(&line);
     log.push('\n');
     (exit, env, value)

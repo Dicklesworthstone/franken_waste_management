@@ -192,6 +192,10 @@ fn malformed_or_overflowing_input_cannot_produce_a_price() {
 
 #[test]
 fn replay_cli_against_the_fraction_reference() {
+    use fwaste_verify::e2e::{check_registered, expectations};
+    use std::collections::BTreeMap;
+    use std::fmt::Write;
+
     let run = env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local-bd238".into());
     let bin = Path::new(env!("CARGO_BIN_EXE_fwaste")).parent().unwrap();
     let previous = env::var_os("PATH").unwrap();
@@ -209,20 +213,115 @@ fn replay_cli_against_the_fraction_reference() {
             "-I",
             "-B",
             "tests/e2e/bd-238/replay.py",
-            "--cli",
+            "--cli-packet",
         ])
         .output()
         .unwrap();
-    let transcript = String::from_utf8(output.stdout).unwrap();
+    let response = String::from_utf8(output.stdout).unwrap();
     assert!(
         output.status.success(),
-        "{transcript}\n{}",
+        "{response}\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let packet: Value = fwaste_wire::canonical::from_strict_json(response.as_bytes()).unwrap();
+    let steps = expectations(&packet["steps"]).unwrap();
+    let lines: Vec<&str> = packet["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    let outputs = packet["outputs"].as_array().unwrap();
+    assert_eq!(steps.len(), 37);
+    assert_eq!(outputs.len(), 37);
+    let transcript = lines.join("\n");
     assert_eq!(transcript.lines().count(), 37);
     assert_eq!(
         fwaste_verify::e2e::check_steps(&transcript, &run).unwrap(),
         37
     );
-    println!("\n{transcript}");
+    let mut captures = BTreeMap::new();
+    let mut relay = String::new();
+    for (line, output) in lines.iter().zip(outputs) {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let name = row["step"].as_str().unwrap();
+        let raw = output.as_str().unwrap().as_bytes();
+        let bytes = [line.as_bytes(), b"\n", raw].concat();
+        assert!(captures.insert(name.to_owned(), bytes).is_none());
+        write!(relay, "BD238-OUTPUT {name} ").unwrap();
+        for byte in raw {
+            write!(relay, "{byte:02x}").unwrap();
+        }
+        relay.push('\n');
+    }
+    let checked = check_registered(&transcript, &run, "GATE-DECIDE-01", &steps, |name| {
+        captures
+            .remove(name)
+            .ok_or_else(|| format!("missing {name}"))
+    });
+    assert_eq!(checked, Ok(37));
+    assert!(captures.is_empty());
+    reject_changed_responses(&packet, &run);
+    println!("\n{transcript}\n{relay}");
+}
+
+/// Corrupt original CLI outputs and give each edit a fresh, matching digest.
+/// The wire check alone permits a result or receipt on some nonzero exits.
+fn reject_changed_responses(packet: &Value, run: &str) {
+    use fwaste_verify::e2e::{check_registered, expectations};
+    use sha2::{Digest as _, Sha256};
+
+    for (name, field, value, reason) in [
+        (
+            "cli-zero-value",
+            "result",
+            json!({"kind":"report"}),
+            "usage error",
+        ),
+        (
+            "cli-zero-value",
+            "plan_digest",
+            json!("proposed"),
+            "usage error",
+        ),
+        (
+            "cli-zero-value",
+            "receipts",
+            json!(["cas:issued"]),
+            "usage error",
+        ),
+        (
+            "cli-unapproved",
+            "result",
+            json!({"kind":"report"}),
+            "read-only",
+        ),
+        ("cli-e124", "result", Value::Null, "read-only"),
+        ("cli-e124", "principal", json!("operator"), "read-only"),
+        (
+            "cli-e124",
+            "as_of",
+            json!("2026-12-20T00:00:00Z"),
+            "native cut",
+        ),
+    ] {
+        let i = packet["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|entry| entry["step"] == name)
+            .unwrap();
+        let expected = expectations(&json!([packet["steps"][i]])).unwrap();
+        let mut row: Value = serde_json::from_str(packet["lines"][i].as_str().unwrap()).unwrap();
+        let mut response: Value =
+            serde_json::from_str(packet["outputs"][i].as_str().unwrap()).unwrap();
+        response[field] = value;
+        let body = format!("{response}\n");
+        row["envelope_digest"] = json!(format!("sha256:{:x}", Sha256::digest(body.as_bytes())));
+        let check = check_registered(&row.to_string(), run, "GATE-DECIDE-01", &expected, |_| {
+            Ok(format!("{row}\n{body}").into_bytes())
+        });
+        let found = check.unwrap_err();
+        assert!(found.contains(reason), "{name} {field}: {found}");
+    }
 }

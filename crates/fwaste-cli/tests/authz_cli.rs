@@ -7,10 +7,11 @@
 //! - `FWASTE-REF-306` (exit 7) on quarantined policy mandate;
 //! - Read-only verbs succeed in all 4 worlds with the exact `world`, `principal`, and `mandate` stamped on `FMT-ENV-1`.
 
+#[path = "support/cli_step.rs"]
+mod cli_step;
+
 use fwaste_core::authz::{DeskKind, ExposureLimit, Mandate};
-use fwaste_wire::claimcheck;
 use fwaste_wire::envelope::{Envelope, World};
-use fwaste_wire::schema::{envelope_schema, validate};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::fs;
@@ -45,44 +46,9 @@ fn run_fwaste(step: &str, cwd: &Path, args: &[&str]) -> (i32, Envelope, Value) {
         .current_dir(cwd)
         .output()
         .expect("run fwaste");
-    let exit = out.status.code().unwrap_or(-1);
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(
-        text.lines().count(),
-        1,
-        "{step}: stdout not one line: {text}\nstderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let env = Envelope::<Value>::decode(out.stdout.trim_ascii_end())
-        .unwrap_or_else(|e| panic!("{step}: invalid FMT-ENV-1 ({e:?}): {text}"));
-    assert_eq!(exit, i32::from(env.exit.code()), "{step}: exit mismatch");
-    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        validate(&envelope_schema(), &value),
-        Vec::<String>::new(),
-        "{step}: envelope failed schema validation: {value}"
-    );
-    assert_eq!(
-        claimcheck::check_envelope(out.stdout.trim_ascii_end()).unwrap(),
-        Vec::new(),
-        "{step}: GATE-CLAIM-01 claim check failed: {value}"
-    );
-    println!(
-        "{}",
-        json!({
-            "log": "ADR-VER-04",
-            "gate": "GATE-AUTH-01",
-            "bead": "BD-033",
-            "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into()),
-            "step": step,
-            "command": format!("fwaste {}", args.join(" ")),
-            "exit_code": exit,
-            "envelope_digest": format!("sha256:{:x}", Sha256::digest(&out.stdout)),
-            "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            "refusal_codes": env.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>(),
-            "next_actions": env.next_actions,
-        })
-    );
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
+    let (exit, env, value, _) =
+        cli_step::checked("GATE-AUTH-01", "BD-033", step, args, &run, started, &out);
     (exit, env, value)
 }
 
@@ -311,7 +277,7 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
             "--principal",
             "agent-approver",
             "--mandate",
-            q_path.to_str().unwrap(),
+            "quarantined.json",
             "--as-of",
             "2026-12-03T00:00:00Z",
             "robot-docs",
@@ -348,7 +314,7 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
             "--principal",
             "agent-approver",
             "--mandate",
-            sg_path.to_str().unwrap(),
+            "self_granted.json",
             "--as-of",
             "2026-12-03T00:00:00Z",
             "quote",
@@ -388,7 +354,7 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
             "--principal",
             "agent-approver",
             "--mandate",
-            exp_path.to_str().unwrap(),
+            "expired.json",
             "--as-of",
             "2026-12-03T00:00:00Z",
             "quote",
@@ -412,7 +378,7 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
             "--principal",
             "agent-approver",
             "--mandate",
-            exp_path.to_str().unwrap(),
+            "expired.json",
             "--as-of",
             "2023-01-01T00:00:00Z",
             "quote",
@@ -462,16 +428,11 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
             .contains("give --plan or --commit, not both")
     );
 
-    let missing_mandate = d.0.join("does-not-exist.json");
+    let missing_mandate = "does-not-exist.json";
     let (exit, env, _) = run_fwaste(
         "reject-missing-mandate-file",
         &d.0,
-        &[
-            "--mandate",
-            missing_mandate.to_str().unwrap(),
-            "robot-docs",
-            "units",
-        ],
+        &["--mandate", missing_mandate, "robot-docs", "units"],
     );
     assert_eq!(exit, 5);
     assert_eq!(
@@ -484,12 +445,7 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
     let (exit, env, _) = run_fwaste(
         "reject-malformed-mandate-json",
         &d.0,
-        &[
-            "--mandate",
-            bad_mandate.to_str().unwrap(),
-            "robot-docs",
-            "units",
-        ],
+        &["--mandate", "malformed.json", "robot-docs", "units"],
     );
     assert_eq!(exit, 2);
     assert_eq!(
@@ -505,7 +461,7 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
             "--world",
             "shadow",
             "--mandate",
-            missing_mandate.to_str().unwrap(),
+            missing_mandate,
             "quote",
             "special",
             "--commit",
@@ -544,7 +500,7 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
             "--principal",
             "agent-approver",
             "--mandate",
-            ok_path.to_str().unwrap(),
+            "valid_sim.json",
             "--as-of",
             "2026-12-03T00:00:00Z",
             "quote",
@@ -568,7 +524,7 @@ fn gate_auth_01_cli_enforces_world_boundaries_and_mandates_live() {
             "--principal",
             "agent-approver",
             "--mandate",
-            ok_path.to_str().unwrap(),
+            "valid_sim.json",
             "--as-of",
             "2026-12-03T00:00:00Z",
             "quote",

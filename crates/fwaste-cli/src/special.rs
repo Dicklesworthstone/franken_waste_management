@@ -669,7 +669,7 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
         }));
     }
     let money = |x: Iv| x.checked_json(2);
-    let result = json!({
+    let mut result = json!({
         "kind": if verdict == "indeterminate" { "indeterminate" } else { "robust" },
         "action": match verdict {
             "robust_accept" => Value::from("accept"),
@@ -710,6 +710,8 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
              point, while inside_life_set is decided exactly",
         ],
     });
+    result["quantity_claims"] = fwaste_wire::claimcheck::quote_claims(&result)
+        .map_err(|e| usage(format!("check the quote's displayed quantities ({e})")))?;
     let mut next = Vec::new();
     if verdict == "indeterminate" {
         let at: Vec<String> = flips

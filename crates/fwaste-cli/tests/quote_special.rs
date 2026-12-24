@@ -5,9 +5,14 @@
 //! The known-answer rows KA-WST-60, 61, 61b, 61c and 62 run from their register fixtures in
 //! `crates/xtask/tests/ka_register.rs`; this file drives the verb, its refusals and its malformed inputs.
 
+#[path = "support/cli_step.rs"]
+mod cli_step;
+
+use fwaste_core::claim::{Estimation, EvidenceClass, KnowledgeStatus};
+use fwaste_wire::claimcheck;
 use fwaste_wire::envelope::{Envelope, NextActionKind};
+use fwaste_wire::exact::Exact;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -53,48 +58,23 @@ fn e124() -> Value {
 
 /// Run `fwaste quote special --profile <profile>` plus `extra`; return the exit, the envelope and its raw bytes.
 fn quote(step: &str, dir: &Scratch, profile: &Value, extra: &[&str]) -> (i32, Envelope, Vec<u8>) {
-    let path = dir.0.join(format!("{step}.json"));
-    std::fs::write(&path, profile.to_string()).unwrap();
-    let path = path.to_str().unwrap().to_string();
+    let path = format!("{step}.json");
+    std::fs::write(dir.0.join(&path), profile.to_string()).unwrap();
     let mut args = vec!["quote", "special", "--profile", path.as_str()];
     args.extend(extra);
-    run(step, &args)
+    run(step, dir, &args)
 }
 
-fn run(step: &str, args: &[&str]) -> (i32, Envelope, Vec<u8>) {
+fn run(step: &str, dir: &Scratch, args: &[&str]) -> (i32, Envelope, Vec<u8>) {
     let started = Instant::now();
     let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))
         .args(args)
+        .current_dir(&dir.0)
         .output()
         .expect("run fwaste");
-    let exit = out.status.code().unwrap_or(-1);
-    let env = Envelope::<Value>::decode(out.stdout.trim_ascii_end()).unwrap_or_else(|e| {
-        panic!(
-            "{step}: not a checked envelope ({e:?}): {}",
-            String::from_utf8_lossy(&out.stdout)
-        )
-    });
-    assert_eq!(
-        exit,
-        i32::from(env.exit.code()),
-        "{step}: process exit and envelope exit differ"
-    );
-    println!(
-        "{}",
-        json!({
-            "log": "ADR-VER-04",
-            "gate": "GATE-DECIDE-01",
-            "bead": "BD-084a",
-            "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into()),
-            "step": step,
-            "command": format!("fwaste {}", args.join(" ")),
-            "exit_code": exit,
-            "envelope_digest": format!("sha256:{:x}", Sha256::digest(&out.stdout)),
-            "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            "refusal_codes": env.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>(),
-            "next_actions": env.next_actions.iter().map(|n| json!({"kind": n.kind, "argv": n.argv})).collect::<Vec<_>>(),
-        })
-    );
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
+    let (exit, env, _, _) =
+        cli_step::checked("GATE-DECIDE-01", "BD-084a", step, args, &run, started, &out);
     (exit, env, out.stdout)
 }
 
@@ -161,6 +141,91 @@ fn e124_over_life_8_to_20_is_indeterminate_with_its_flip_and_robust_accept_price
     let (_, again, _) = quote("e124_again", &d, &e124(), &[]);
     assert_eq!(again.result, env.result);
     assert!(!bytes.is_empty());
+}
+
+#[test]
+fn quote_displays_are_bound_to_their_exact_claims() {
+    let d = fresh("claim");
+    let mut p = e124();
+    p["id"] = json!("0091");
+    let (exit, env, _) = quote("quantity-claims", &d, &p, &["--plan"]);
+    assert_eq!(exit, 0);
+    let r = env.result.unwrap();
+    let claims = &r["quantity_claims"];
+    assert_eq!(claims["subject"], "profile:0091");
+    for (group, class, count) in [
+        ("inputs", "assumed", 11),
+        ("derived", "derived", 15),
+        ("display", "modelled_uncalibrated", 1),
+    ] {
+        let claim = &claims[group];
+        let evidence: EvidenceClass = serde_json::from_value(claim["evidence"].clone()).unwrap();
+        assert_eq!(evidence.name(), class);
+        let state: KnowledgeStatus = serde_json::from_value(claim["knowledge"].clone()).unwrap();
+        assert_eq!(state, KnowledgeStatus::observed(Estimation::Estimated));
+        let values = claim["values"].as_object().unwrap();
+        assert_eq!(values.len(), count);
+        for (path, v) in values {
+            let q: Exact = serde_json::from_value(v.clone()).unwrap();
+            assert_eq!(r.pointer(path).unwrap(), &json!(q.amount().to_string()));
+            let mut bad = r.clone();
+            *bad.pointer_mut(path).unwrap() = json!("9999");
+            assert!(!claimcheck::check_result(&bad).is_empty(), "{path}");
+        }
+    }
+    assert_eq!(
+        claims["derived"]["values"]["/first_profitable_price_per_st"],
+        json!({"amount":"61.78", "quantum":"0.01", "unit":"USD/st", "basis":"offer"})
+    );
+    for (path, change) in [
+        ("/quantity_claims", Value::Null),
+        ("/quantity_claims/inputs/evidence/class", json!("measured")),
+        (
+            "/quantity_claims/display/knowledge/estimation",
+            json!("known"),
+        ),
+        (
+            "/quantity_claims/derived/values/~1offer_pv~1lo/unit",
+            json!("cy"),
+        ),
+        (
+            "/quantity_claims/derived/values/~1net_pv~1worst~1lo/quantum",
+            json!("0.1"),
+        ),
+        (
+            "/quantity_claims/derived/values/~1airspace_cy~1hi/basis",
+            json!("bank"),
+        ),
+        (
+            "/quantity_claims/derived/values/~1first_profitable_price_per_st/amount",
+            json!("61.77"),
+        ),
+        ("/profile", json!("91")),
+        ("/inputs/years", json!(5)),
+        ("/inputs/rate", json!("0.07e0")),
+        ("/lambda/certified", json!(true)),
+        ("/basis", json!("Gross")),
+        ("/kind", json!("report")),
+    ] {
+        let mut bad = r.clone();
+        *bad.pointer_mut(path).unwrap() = change;
+        assert!(!claimcheck::check_result(&bad).is_empty(), "{path}");
+    }
+    // Neither an extra field nor a key that looks like a legitimate path has a binding.
+    for key in ["other", "inputs.rate", "/inputs/rate"] {
+        let mut bad = r.clone();
+        bad[key] = json!("0.07");
+        assert!(
+            claimcheck::check_result(&bad)
+                .iter()
+                .any(|e| e.rule == claimcheck::BARE_NUMBER)
+        );
+    }
+    let mut injected = r;
+    injected["plan"]["effects"] = json!([1]);
+    injected["quantity_claims"]["derived"]["values"]["/plan/effects/0"] =
+        injected["quantity_claims"]["inputs"]["values"]["/inputs/years"].clone();
+    assert!(!claimcheck::check_result(&injected).is_empty());
 }
 
 #[test]
@@ -253,12 +318,12 @@ fn each_refusal_reaches_the_envelope_with_its_code_and_next_action() {
 #[test]
 fn malformed_calls_and_profiles_are_usage_errors() {
     let d = fresh("usage");
-    let (exit, _, _) = run("no_profile", &["quote", "special"]);
+    let (exit, _, _) = run("no_profile", &d, &["quote", "special"]);
     assert_eq!(exit, 2);
-    let missing = d.0.join("absent.json");
     let (exit, _, _) = run(
         "absent_profile",
-        &["quote", "special", "--profile", missing.to_str().unwrap()],
+        &d,
+        &["quote", "special", "--profile", "absent.json"],
     );
     assert_eq!(exit, 5, "an unreadable profile is a missing input");
     let (exit, env, _) = quote("site_at_m0", &d, &e124(), &["--site", "lf-01"]);
