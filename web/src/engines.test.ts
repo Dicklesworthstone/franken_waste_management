@@ -303,11 +303,20 @@ checkoutTest("a false build record cannot vouch for an unrelated module or repla
   const beforeOptimization = "9".repeat(64);
   const optimizer = "wasm-opt test fixture";
   const forged = { ...clean, build: { target: "wasm32-wasip1", profile: decisionProfile, inputs, optimizer, beforeOptimization } };
-  for (const profile of [undefined, ["-Ztrim-paths"], [...decisionProfile, "--verbose"], [...decisionProfile].reverse()]) {
+  for (const profile of [
+    undefined,
+    ["-Ztrim-paths"],
+    [...decisionProfile, "--verbose"],
+    [...decisionProfile].reverse(),
+    decisionProfile.map((arg) => arg.replace("trim-paths=true", "trim-paths=false")),
+  ]) {
     writeFileSync(join(dir, "engine.json"), JSON.stringify({ ...forged, build: { ...forged.build, profile } }));
+    // The quote comparison uses this check without requiring Git metadata from the builder.
+    expect(say(problems(tree, dir, { machine: false }))).toContain("lacks a matching WASI build record");
     expect(say(problems(tree, dir, { machine: false, release: true }))).toContain("lacks a matching WASI build record");
   }
   writeFileSync(join(dir, "engine.json"), JSON.stringify(forged));
+  expect(problems(tree, dir, { machine: false })).toEqual([]);
   expect(say(problems(tree, dir, { machine: false, release: true }))).toContain("does not confirm");
   const bytes = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
   expect(() => recordEngine(tree, dir, "test", clean, { bytes, optimizer, beforeOptimization })).toThrow(/returned module/);

@@ -324,26 +324,28 @@ function decisionProblems(repo: string, engineDir: string, release: boolean): Pr
           what: "the recorded build revision is missing or cannot supply the decision engine's source bytes",
           next: "make the recorded commit available locally or " + rebuild,
         });
-      if (!found.length) {
-        const build = record.build;
-        if (
-          build?.target !== "wasm32-wasip1" ||
-          !Array.isArray(build.profile) ||
-          build.profile.length !== decisionProfile.length ||
-          !decisionProfile.every((arg, i) => build.profile[i] === arg) ||
-          build.inputs !== buildDigest(record, record.toolchain) ||
-          typeof build.optimizer !== "string" ||
-          !build.optimizer.trim() ||
-          typeof build.beforeOptimization !== "string" ||
-          !/^[a-f0-9]{64}$/.test(build.beforeOptimization)
-        ) {
-          found.push({ what: "the decision engine lacks a matching WASI build record", next: rebuild });
-        } else {
-          try {
-            checkModule(bytes, build.inputs);
-          } catch {
-            found.push({ what: "the decision module does not confirm its recorded inputs", next: rebuild });
-          }
+    }
+    // A source export may omit the build record for preview. Where one is
+    // present, check the same arguments for the quote comparison and release.
+    const build = record.build;
+    if (!found.length && (release || build !== undefined)) {
+      if (
+        build?.target !== "wasm32-wasip1" ||
+        !Array.isArray(build.profile) ||
+        build.profile.length !== decisionProfile.length ||
+        !decisionProfile.every((arg, i) => build.profile[i] === arg) ||
+        build.inputs !== buildDigest(record, record.toolchain) ||
+        typeof build.optimizer !== "string" ||
+        !build.optimizer.trim() ||
+        typeof build.beforeOptimization !== "string" ||
+        !/^[a-f0-9]{64}$/.test(build.beforeOptimization)
+      ) {
+        found.push({ what: "the decision engine lacks a matching WASI build record", next: rebuild });
+      } else if (release) {
+        try {
+          checkModule(bytes, build.inputs);
+        } catch {
+          found.push({ what: "the decision module does not confirm its recorded inputs", next: rebuild });
         }
       }
     }
