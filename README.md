@@ -341,8 +341,12 @@ gaps and how to build and verify the current edition.
 >     basis or a mass ↔ volume conversion without a density is refused. `fwaste robot-docs units` lists the units,
 >     qualifiers and examples;
 >   - `fwaste replay <run> [--as-known-at <t>]`;
->   - `fwaste receipt export <run> --out <dir>`, which writes a portable bundle, checks it with the offline verifier,
->     and hands the auditor `fwaste-verify bundle <dir>` (IW-10);
+>   - `fwaste receipt export <run> --out <dir> --plan` checks the committed journal and payloads, then shows the
+>     destination, head, receipt count, expired payloads and any torn tail without creating a directory. Choose an
+>     absent or empty directory outside the run. Drop `--plan` to export the current committed prefix and have it
+>     checked by the offline verifier. Compare the returned head with the preview before handing an auditor the
+>     bundle and `fwaste-verify bundle <dir>` (IW-10). The preview reserves nothing. For a historical read use
+>     `fwaste replay <run> --as-known-at <t>`. An export cannot take a historical cutoff.
 >   - `fwaste forecast show <run>` and `fwaste forecast monitor <run> --monitor <file>`, reads of BD-016's registry
 >     at an `--as-known-at` cut: each forecast's record, witness, scored resolutions and whether it may back an
 >     internal or public prospective claim, and a declared monitor's state.
@@ -469,6 +473,37 @@ planning/
 The bead bodies in `planning/beads_gen/desc/` are the same text as `.beads/issues.jsonl`, rendered as markdown so
 they can be read on GitHub. The `patchNN.py` scripts beside `gen.py` record how the compiler was changed during
 bead polishing; they have been applied and do not run again.
+
+### Try two decisions with just the installed CLI
+
+Run `fwaste robot-docs tour` from any directory. Its `examples` contain two synthetic input files with
+their SHA-256 digests. The tour's commands use the same readers and calculations as local files. The
+examples are separate scenarios. The quote uses the density and remaining life in its own profile.
+
+```bash
+fwaste quote special --profile fwaste:example/e124 --plan |
+  jq '.result | {example, verdict, flips, first_profitable_price_per_st, plan}'
+
+pin="$(fwaste robot-docs tour | jq -r '.result.examples.loads.sha256')"
+fwaste airspace status --survey fwaste:example/loads --pin "$pin" \
+  --def net_apparent --as-of 2026-01-03T10:00:00Z |
+  jq '.result | {scope, custody, holds: .airspace.holds}'
+```
+
+The quote changes sign at about 13.18 years. The [three-load survey](docs/airspace.md#follow-placed-loads-back-to-the-scale)
+shows 40 to 60 short tons of remaining capacity. Run it one second earlier to see how a late approval changes that range.
+
+To review or vary the quote, save the exact bytes to a new file. The example approval covers only this synthetic
+exercise. A real profile requires its own approval. `jq -j` preserves the original final newline without adding one.
+
+```bash
+(set -C && fwaste robot-docs tour | jq -j '.result.examples.e124.text' > 'reviewed offer.json') &&
+  fwaste quote special --profile 'reviewed offer.json' --plan
+```
+
+The two `fwaste:example/` names above select packaged inputs explicitly. Prefix a local path with `./` if it
+has the same name. An unreadable local file still fails. If `doctor` reports missing material tables, follow
+[the W0 restoration steps](#restore-the-w0-material-tables) before checking the installation again.
 
 ### Trace a result
 
