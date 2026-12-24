@@ -1348,6 +1348,185 @@ fn the_approved_candidate_controls_execution_and_offline_acceptance() {
 }
 
 #[test]
+fn a_passing_subset_is_not_the_m1_matrix() {
+    let started = Instant::now();
+    let d = scratch("m1-subset");
+    let repo = d.join("repo");
+    let home = d.join("home");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let files = [
+        xtask::ka::REGISTER,
+        xtask::ka::LOCK,
+        xtask::verbs::SCOPE_PATH,
+        xtask::verbs::TOML_PATH,
+        "COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md",
+    ]
+    .map(|path| (path, std::fs::read_to_string(root.join(path)).unwrap()));
+    let original = repo_with(
+        &repo,
+        &files.each_ref().map(|(name, text)| (*name, text.as_str())),
+    );
+    // A later commit breaks a locked part. The requested revision must control
+    // both the run and the comparison, even when the working copy looks valid.
+    let text = &files[0].1;
+    let changed = text.replace(
+        "units = \"MMBtu, USD/MMBtu, USD\"\n",
+        "units = \"MMBtu, USD/MMBtu\"\n",
+    );
+    assert_ne!(text, &changed);
+    std::fs::write(repo.join(xtask::ka::REGISTER), changed).unwrap();
+    git(&repo, &["commit", "-q", "-am", "alter the units"]);
+    let bad = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(repo.join(xtask::ka::REGISTER), text).unwrap();
+
+    // Recompute the two balances independently. This checks one committed
+    // fixture. Its valid record cannot speak for a second assignment.
+    let balance_check = [
+        "sh",
+        "-c",
+        r#"grep -Fq "stock_change_st = \"$((100 - 10 - 5))\", stock_change_st_c = \"$((18 - 2))\"" registries/ka.toml"#,
+    ];
+    let unit_check = [
+        "sh",
+        "-c",
+        r#"grep -Fq "ug_per_st = \"$((453592370 * 2000))\"" registries/ka.toml"#,
+    ];
+    let one = "ka:KA-WST-80";
+    let gate = "GATE-STREAM-03";
+    let mut balance = entry(one, "exit", "KA", "M1", &balance_check);
+    balance["gate"] = json!(gate);
+    balance["inputs"] = json!([xtask::ka::REGISTER, xtask::ka::LOCK]);
+    let key = home_with(
+        &home,
+        vec![
+            balance.clone(),
+            entry("ka:KA-TEST-03", "exit", "KA", "M0", &unit_check),
+        ],
+    );
+    let run = |milestone: &str, revision: &str, selected: &Path| {
+        cli_run(&[
+            "ka",
+            "run",
+            "--matrix",
+            milestone,
+            "--commit",
+            revision,
+            "--repo",
+            repo.to_str().unwrap(),
+            "--home",
+            selected.to_str().unwrap(),
+        ])
+    };
+    let (env, code) = run("M1", &original, &home);
+    assert_eq!(code, 8, "{env}");
+    assert_eq!(env["refusals"][0]["code"], "FWASTE-REF-541");
+    assert_eq!(env["next_actions"][0], env["refusals"][0]["next"]);
+    let remedy = &env["next_actions"][0];
+    assert_eq!(remedy["kind"], "human");
+    assert_eq!(remedy["argv"], json!([]));
+    assert!(remedy["why"].as_str().unwrap().contains(original.as_str()));
+    assert_eq!(env["ok"], false);
+    let result = &env["result"];
+    assert_eq!(result["passed"], 1);
+    assert_eq!(result["failed"], 0);
+    let record = &result["records"][0];
+    assert_eq!(record["command"], one);
+    assert_eq!(record["checkout"], original);
+    let directory = Path::new(record["out"].as_str().unwrap());
+    assert!(
+        verify_record(directory, gate, &original, &trust_for(&key, &[one]))
+            .unwrap()
+            .counts
+    );
+    assert!(
+        fwaste_verify::gates::verify_registered(
+            directory,
+            gate,
+            &original,
+            &trust_for(&key, &[one])
+        )
+        .unwrap()
+        .counts
+    );
+    let coverage = &result["coverage"];
+    assert_eq!(coverage["required"], 80);
+    assert_eq!(coverage["registered"], 1);
+    assert_eq!(coverage["offline_verified"], false);
+    assert_eq!(coverage["unexpected"], json!([]));
+    assert_eq!(coverage["failed"], json!([]));
+    assert_eq!(coverage["without_runner"].as_array().unwrap().len(), 61);
+    let missing = coverage["missing"].as_array().unwrap();
+    assert_eq!(missing.len(), 79);
+    for omitted in ["KA-WST-61b", "KA-WST-61c", "KA-WST-64b", "KA-WST-64c"] {
+        assert!(missing.contains(&json!(omitted)));
+    }
+    assert!(missing.contains(&json!("KA-WST-01")));
+    for absent in ["KA-WST-80", "KA-WST-77", "KA-WST-14"] {
+        assert!(!missing.contains(&json!(absent)));
+    }
+    let other = &coverage["other_m1_requirements"];
+    for (family, count) in [
+        ("accounting", 3),
+        ("exact_oracles", 5),
+        ("verb_refusals", 252),
+    ] {
+        assert_eq!(other[family].as_array().unwrap().len(), count);
+    }
+
+    let (damaged, code) = run("M1", &bad, &home);
+    assert_eq!(code, 8, "{damaged}");
+    assert_eq!(damaged["result"]["records"][0]["checkout"], bad);
+    assert_eq!(damaged["refusals"][0]["code"], "FWASTE-REF-538");
+    let errors = damaged["refusals"][0]["evidence"].as_array().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].as_str().unwrap().contains("KA-WST-77 r1.units"));
+
+    let (m0, code) = run("M0", &original, &home);
+    assert_eq!(code, 0, "{m0}");
+    assert_eq!(m0["result"]["records"][0]["command"], "ka:KA-TEST-03");
+    assert!(m0["result"].get("coverage").is_none());
+
+    let mixed = d.join("mixed");
+    home_with(
+        &mixed,
+        vec![
+            balance,
+            entry(
+                "ka:KA-WST-77",
+                "exit",
+                "KA",
+                "M1",
+                &[
+                    "grep",
+                    "-Fq",
+                    "missing input for a negative control",
+                    xtask::ka::REGISTER,
+                ],
+            ),
+        ],
+    );
+    let (failed, code) = run("M1", &original, &mixed);
+    assert_eq!(code, 4, "{failed}");
+    assert_eq!(failed["result"]["records"].as_array().unwrap().len(), 2);
+    assert_eq!(failed["result"]["coverage"]["missing"], coverage["missing"]);
+    assert_eq!(
+        failed["result"]["coverage"]["unexpected"],
+        json!(["KA-WST-77"])
+    );
+    assert_eq!(failed["result"]["coverage"]["failed"], json!(["KA-WST-77"]));
+    assert_eq!(
+        failed["result"]["assignment_error"]["code"],
+        "FWASTE-REF-541"
+    );
+    step(
+        "a_passing_subset_is_not_the_m1_matrix",
+        started,
+        0,
+        &std::fs::read(directory.join(RECORD)).unwrap(),
+    );
+}
+
+#[test]
 fn monitors_and_the_ka_matrix_run_only_what_is_registered_for_them() {
     let started = Instant::now();
     let d = scratch("matrix");

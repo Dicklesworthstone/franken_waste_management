@@ -41,8 +41,9 @@
 //!   Exit 0 when the command passes, 4 when it fails (the record is still written and signed), 2 for usage, 5 for
 //!   missing input.
 //! - `fwaste-gaterun ka run --matrix <milestone> [--repo <path>] [--commit <sha>] [--home <dir>]`: every KA row
-//!   registered for the milestone, in id order, at one commit, one record each (GATE-SCOPE-03's form). Exit 0 when
-//!   all pass, 4 when any fails, 5 when none is registered.
+//!   registered for the milestone, in id order, at one commit, one record each. Exit 4 for failed commands or
+//!   outstanding evidence, 5 for no registrations. M1 also checks the assignments at that same commit.
+//!   A passing subset with missing K.5 registrations gives exit 8. A report cannot grant offline verification.
 //!
 //! The record's toolchain is the one the checkout selects: `rustc -vV`'s version and host, and `cargo --version`.
 //!
@@ -69,6 +70,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod matrix;
 mod steps;
 
 pub const COMMANDS_FORMAT: &str = "fwaste.gaterun_commands.v1";
@@ -1226,7 +1228,7 @@ fn matrix_cli(
         .filter(|o| !o.passed)
         .map(|o| o.body["command"].as_str().unwrap_or(""))
         .collect();
-    let result = json!({
+    let mut result = json!({
         "kind": "report",
         "report": "ka_matrix",
         "milestone": milestone,
@@ -1234,7 +1236,49 @@ fn matrix_cli(
         "passed": rows.len() - failed.len(),
         "failed": failed.len(),
     });
-    if failed.is_empty() {
+    let mut separate_requirements = false;
+    if milestone == "M1" {
+        // HEAD can move while the rows run. Read K.5 from the exact revision they ran on.
+        let commit = rows
+            .first()
+            .and_then(|r| r.body["checkout"].as_str())
+            .ok_or_else(|| RunError::Missing("no recorded matrix checkout".into()))?;
+        let assessment = with_checkout(&home, &repo, commit, "matrix-M1", |work| {
+            Ok(matrix::m1(work, &rows))
+        })?;
+        let problem = match assessment {
+            Ok(coverage) => {
+                result["coverage"] = coverage.report;
+                separate_requirements = coverage.separate_requirements;
+                coverage.mismatch
+            }
+            Err(r) => Some(r),
+        };
+        if let Some(r) = problem {
+            let mut issue = r.to_wire();
+            // A valid plan alone says nothing about registrations in this home.
+            if r.code == fwaste_core::RefCode::Ref541 {
+                issue.next = NextAction::human(&format!(
+                    "Have the runner operator compare the M1 registrations with K.5 and the active KA register at {commit}. Resolve the listed differences before rerunning the matrix."
+                ));
+            }
+            // A failed command still returns 4 with all the signed outcomes. If all
+            // commands passed, a broken or incomplete assignment stops the aggregate.
+            if failed.is_empty() {
+                let mut env = envelope(
+                    "gaterun.ka.matrix",
+                    false,
+                    r.exit(),
+                    Some(result),
+                    vec![issue.next.clone()],
+                );
+                env.refusals.push(issue);
+                return Ok((env, i32::from(r.exit().code())));
+            }
+            result["assignment_error"] = json!(issue);
+        }
+    }
+    if failed.is_empty() && !separate_requirements {
         return Ok((
             envelope(
                 "gaterun.ka.matrix",
@@ -1246,11 +1290,15 @@ fn matrix_cli(
             0,
         ));
     }
-    let why = format!(
-        "{} failed; each signed record and its log are under {}",
-        failed.join(", "),
-        home.dir.join("records").display()
-    );
+    let why = if failed.is_empty() {
+        "Review the separate accounting, oracle and per-verb assignments in K.5 and obtain their verified records before claiming M1.".to_string()
+    } else {
+        format!(
+            "{} failed. Check each signed record and log under {} and rerun the failed rows.",
+            failed.join(", "),
+            home.dir.join("records").display()
+        )
+    };
     let exit = ExitCode::EvidenceInsufficient;
     Ok((
         envelope(

@@ -325,6 +325,20 @@ fn an_edit_in_place_or_a_removal_is_refused_with_ref_538() {
             once(&reg, "st_a = \"1.10231131\"", "st_a = \"1.1023113\""),
             "KA-WST-66 r1.fixture was edited",
         ),
+        (
+            "California switched back to metric tons",
+            once(
+                &reg,
+                "units = \"st/cy, pairs, empty intersections\"",
+                "units = \"t/cy, pairs, empty intersections\"",
+            ),
+            "KA-WST-76 r2.units was edited",
+        ),
+        (
+            "independent carbon account dropped",
+            once(&reg, "units = \"st wet mass, st C\"\n", ""),
+            "KA-WST-80 r1.units is locked but gone",
+        ),
         // A ruling rewritten.
         (
             "ruling",
@@ -367,16 +381,41 @@ fn an_edit_in_place_or_a_removal_is_refused_with_ref_538() {
             .any(|e| e
                 == "KA-WST-05 r4 is locked but gone from registries/ka.toml; a revision stays")
     );
-    // A whole row removed.
+    // A single removed attachment must identify only that part.
     let start = reg.find("[[ka]]\nid = \"KA-WST-77\"").unwrap();
     let end = start + reg[start..].find("\n[[ka]]").unwrap() + 1;
-    let r = Register::parse(&format!("{}{}", &reg[..start], &reg[end..]), &lock).unwrap_err();
+    let summary = reg[start..end]
+        .lines()
+        .find(|s| s.starts_with("units = "))
+        .unwrap();
+    let stripped = format!(
+        "{}{}{}",
+        &reg[..start],
+        reg[start..end].replacen(summary, "", 1),
+        &reg[end..]
+    );
+    let r = Register::parse(&stripped, &lock).unwrap_err();
     assert_eq!(
         (r.code, r.evidence.len()),
         (RefCode::Ref538, 1),
         "{}",
         shown(&r)
     );
+    let missing_units =
+        "KA-WST-77 r1.units is locked but gone from registries/ka.toml; a revision stays";
+    assert_eq!(r.evidence, [missing_units]);
+    digests.push(r.evidence.join("\n"));
+    // A whole row now loses two independently locked parts. Require both, once each.
+    let r = Register::parse(&format!("{}{}", &reg[..start], &reg[end..]), &lock).unwrap_err();
+    assert_eq!(r.code, RefCode::Ref538, "{}", shown(&r));
+    assert_eq!(
+        r.evidence,
+        [
+            "KA-WST-77 r1 is locked but gone from registries/ka.toml; a revision stays",
+            missing_units,
+        ],
+    );
+    digests.push(r.evidence.join("\n"));
     // The envelope: exit 8, the code, and the registered next action.
     let env = envelope(&r);
     assert_eq!(env["exit"], json!(8));
@@ -943,6 +982,62 @@ fn ka_wst_62() {
 #[path = "ka_register/stream.rs"]
 mod stream;
 
+#[test]
+fn k5_keeps_the_full_appendix_separate_from_the_executable_subset() {
+    let start = Instant::now();
+    let plan =
+        std::fs::read_to_string(root().join("COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md"))
+            .unwrap();
+    let surface = xtask::verbs::parse(
+        &std::fs::read_to_string(root().join(xtask::verbs::TOML_PATH)).unwrap(),
+        &std::fs::read_to_string(root().join(xtask::verbs::SCOPE_PATH)).unwrap(),
+    )
+    .unwrap();
+    let reg = register();
+    let (raw, lock) = texts();
+    // A shortened register and matching shortened lock are self-consistent. K.5
+    // still needs the lettered row in the independently read plan.
+    let start_case = raw.find("[[ka]]\nid = \"KA-WST-64b\"").unwrap();
+    let end_case = raw.find("[[ka]]\nid = \"KA-WST-64c\"").unwrap();
+    let shortened = format!("{}{}", &raw[..start_case], &raw[end_case..]);
+    let partial = lock
+        .lines()
+        .filter(|l| !l.starts_with("KA-WST-64b "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let cropped = Register::parse(&shortened, &partial).unwrap();
+    assert_eq!(
+        cropped.assignments(&plan, &surface).unwrap_err().code,
+        RefCode::Ref541
+    );
+    for drift in [
+        once(&plan, "| M1 | 6 | 2027-05-31 |", "| M1 | 6 | 2027-02-30 |"),
+        once(
+            &plan,
+            "| One refusal KA per verb |",
+            "| One refusal example |",
+        ),
+        once(&plan, "| 57, KAT-W1, KAT-W3 |", "| 57, KAT-W1 |"),
+        once(
+            &plan,
+            "| OR-WST-01..05 (K.6; 06..08 at M1.5) |",
+            "| OR-WST-01..04 (K.6) |",
+        ),
+        once(&plan, "| 01, 02, 03, 66 |", "| 01, 02, 03 |"),
+    ] {
+        assert_eq!(
+            reg.assignments(&drift, &surface).unwrap_err().code,
+            RefCode::Ref541
+        );
+    }
+    step(
+        "k5_keeps_the_full_appendix_separate_from_the_executable_subset",
+        start,
+        &serde_json::to_vec(&reg.assignments(&plan, &surface).unwrap()).unwrap(),
+        &[],
+    );
+}
+
 // GATE-SCOPE-02 (BD-025): the KA-to-module matrix is version-controlled. Each row's `module` and `milestone` in
 // registries/ka.toml are Appendix K.5's assignment of its base row, and each K.5 row is in the register.
 #[test]
@@ -993,6 +1088,68 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     let reg = register();
     let findings = matrix_findings(reg.rows(), &matrix);
     assert!(findings.is_empty(), "{findings:#?}");
+    let inventory = reg.assignments_at(&root()).unwrap();
+    assert_eq!(inventory["M1"]["base_numbers"], 76);
+    assert_eq!(inventory["M1"]["cases"], 80);
+    assert_eq!(inventory["M1"]["declared"], 19);
+    assert_eq!(
+        inventory["M1"]["without_runner"].as_array().unwrap().len(),
+        61
+    );
+    assert_eq!(inventory["M1"]["without_module"], json!([]));
+    assert_eq!(inventory["M1"]["milestone_target"], "2027-05-31");
+    assert_eq!(inventory["M2"]["cases"], 11);
+    assert_eq!(inventory["M2"]["declared"], 0);
+    assert_eq!(
+        inventory["M2"]["without_module"].as_array().unwrap().len(),
+        8
+    );
+    assert_eq!(inventory["M2"]["milestone_target"], "2027-11-30");
+    assert_eq!(
+        inventory["outside_k5"],
+        json!(["KA-WST-14", "KA-WST-15", "KA-WST-50"])
+    );
+    let separate = &inventory["other_m1_requirements"];
+    assert_eq!(separate["accounting"].as_array().unwrap().len(), 3);
+    assert_eq!(separate["exact_oracles"].as_array().unwrap().len(), 5);
+    assert_eq!(separate["verb_refusals"].as_array().unwrap().len(), 252);
+    assert_eq!(inventory["execution_evidence_checked"], false);
+    assert_eq!(inventory["signed"], false);
+    let rows = inventory["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), reg.rows().len());
+    for (entry, row) in rows.iter().zip(reg.rows()) {
+        assert_eq!(entry["id"], row.id);
+        assert_eq!(entry["revision"], row.active().revision);
+        assert_eq!(entry["module"], json!(row.module));
+        assert_eq!(entry["declared_runner"], json!(row.active().runner));
+        assert!(!entry["units"].as_str().unwrap().is_empty());
+    }
+    let assigned = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap();
+    for id in ["KA-WST-61b", "KA-WST-61c", "KA-WST-64b", "KA-WST-64c"] {
+        assert_eq!(assigned(id)["milestone"], "M1");
+        assert_eq!(assigned(id)["revision"], 1);
+    }
+    assert_eq!(assigned("KA-WST-76")["revision"], 2);
+    assert_eq!(assigned("KA-WST-76")["outstanding_provider"], json!(null));
+    assert_eq!(
+        assigned("KA-WST-04")["outstanding_provider"],
+        "fwaste-disposal::{airspace,cell}"
+    );
+    assert_eq!(assigned("KA-WST-04")["milestone_target"], "2027-05-31");
+    assert_eq!(assigned("KA-WST-87")["outstanding_provider"], json!(null));
+    assert_eq!(assigned("KA-WST-14")["milestone_target"], json!(null));
+    assert!(
+        assigned("KA-WST-76")["units"]
+            .as_str()
+            .unwrap()
+            .starts_with("st/cy")
+    );
+    assert!(
+        assigned("KA-WST-80")["units"]
+            .as_str()
+            .unwrap()
+            .contains("st C")
+    );
     // Lettered rows take their base row's assignment.
     let card = reg.row("KA-WST-61b").unwrap();
     assert_eq!(card.module.as_deref(), Some("E124 card (lambda + cli)"));
@@ -1045,12 +1202,18 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     ] {
         assert!(k5_matrix(&once(&plan, old, new)).is_err(), "{what}");
     }
+    let bytes = serde_json::to_vec(&inventory).unwrap();
+    if std::env::var_os("FWASTE_E2E_RUN_ID").is_some() {
+        // The local reader checks and retains the precise bytes produced on the worker.
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        println!("\nBD025-OUTPUT k5_matrix {hex}");
+    }
     println!(
-        "{}",
+        "\n{}",
         json!({"log": "ADR-VER-04", "bead": "BD-025", "gate": "GATE-SCOPE-02", "step": "k5_matrix",
-            "command": "cargo test -p xtask --test ka_register the_register_carries_the_k5_ka_to_module_matrix",
+            "command": "cargo test -j 1 --locked -p xtask --test ka_register the_register_carries_the_k5_ka_to_module_matrix -- --nocapture --test-threads 1",
             "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_default(),
-            "envelope_digest": format!("sha256:{:x}", Sha256::digest(format!("{matrix:?}").as_bytes())),
+            "envelope_digest": format!("sha256:{:x}", Sha256::digest(&bytes)),
             "duration_ms": u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX),
             "exit_code": 0, "refusal_codes": [], "next_actions": []})
     );
