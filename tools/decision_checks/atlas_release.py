@@ -454,6 +454,24 @@ def current(root):
     return path.split("/")[1]
 
 
+def snapshot_state(root, release):
+    """Track replacements during a read. Only inspect() can establish the file hashes."""
+    folder = root / "releases" / release
+    require(re.fullmatch(HEX, release) and not root.is_symlink() and not folder.parent.is_symlink()
+            and not folder.is_symlink() and folder.is_dir(), "missing or linked atlas snapshot")
+    # The study directory is flat. Never follow a new entry while recording its identity.
+    def state(path):
+        s = path.lstat()
+        return s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+    return state(folder), {p.name: state(p) for p in folder.iterdir()}
+
+
+def unchanged(root, release, before):
+    if snapshot_state(root, release) != before:
+        raise payload.Refusal(530, 8, "atlas files changed during verification",
+                              "Keep the saved pins. Verify the original snapshot again before opening it.")
+
+
 def verify_software(m, folder):
     studies.check_software(m["views"])
     def page_digest(page):
@@ -528,8 +546,10 @@ def verify(root, expected=None):
     release = current(root)
     if expected is not None and release != expected:
         raise payload.Refusal(530, 8, "unexpected release", "Compare the release with the saved promotion receipt.")
+    before = snapshot_state(root, release)
     m = inspect(root, release)
     verify_software(m, root / "releases" / release)
+    unchanged(root, release, before)
     require(current(root) == release, "edition changed during verification")
     entry = root / "current/index.html"
     return dict(release=release, views=m["views"], entry=str(entry), edition=edition_label(entry), export_authorized=False)
@@ -575,8 +595,13 @@ def match_receipt(workspace, saved, selected):
 def bookmark(workspace, receipt=None):
     """Return only the installed URL for this checkout, never a staging path or a digest directory."""
     root = workspace.resolve() / "data/atlas"
-    saved, _ = read_receipt(root, receipt if receipt is not None else root / "installed.receipt")
-    return match_receipt(workspace, saved, verify(root, saved["release"]))
+    path = receipt if receipt is not None else root / "installed.receipt"
+    saved, raw = read_receipt(root, path)
+    result = match_receipt(workspace, saved, verify(root, saved["release"]))
+    if read_receipt(root, path)[1] != raw or current(root) != saved["release"]:
+        raise payload.Refusal(530, 8, "receipt or selection changed during verification",
+                              "Check the current selection and the confirmed receipt again.")
+    return result
 
 
 def check_saved_snapshot(workspace, root, saved):
@@ -615,9 +640,13 @@ def restore_default(workspace, receipt, expected):
             raise payload.Refusal(530, 8, "expected a different unconfirmed installation over this default", remedy)
         # The attempted software may already have been corrected. Only the edition
         # we intend to serve must agree with the running publisher's templates.
+        before_attempt = snapshot_state(root, attempt["release"])
+        before_default = snapshot_state(root, expected)
         check_saved_snapshot(workspace, root, attempt)
         confirmed = check_saved_snapshot(workspace, root, saved)
         verify_software(confirmed, root / "releases" / expected)
+        unchanged(root, attempt["release"], before_attempt)
+        unchanged(root, expected, before_default)
         if (read_receipt(root, default)[1] != original or read_receipt(root, receipt)[1] != raw
                 or current(root) != attempt["release"]):
             raise payload.Refusal(530, 8, "receipt or selection changed before restoration", remedy)
@@ -641,8 +670,11 @@ def confirm(workspace, receipt, expected, replace=None):
             raise payload.Refusal(530, 8, "receipt differs from the tested release", remedy)
         if default.exists() and default.samefile(receipt):
             raise payload.Refusal(531, 8, "expected a separate promotion receipt", remedy)
+        before = snapshot_state(root, expected)
         selected = verify(root, expected)
         result = match_receipt(workspace, saved, selected)
+        if read_receipt(root, receipt)[1] != raw:
+            raise payload.Refusal(530, 8, "promotion receipt changed during verification", remedy)
         if default.exists():
             old, original = read_receipt(root, default)
             prior = old["release"]
@@ -663,8 +695,9 @@ def confirm(workspace, receipt, expected, replace=None):
                 raise payload.Refusal(530, 8, "default changed while preserving the previous receipt", remedy)
         elif replace is not None:
             raise payload.Refusal(530, 8, "no previous default for --replace", remedy)
-        if current(root) != expected:
-            raise payload.Refusal(530, 8, "selection changed before confirmation", remedy)
+        unchanged(root, expected, before)
+        if current(root) != expected or read_receipt(root, receipt)[1] != raw:
+            raise payload.Refusal(530, 8, "selection or receipt changed before confirmation", remedy)
         pending = root / (".confirming-" + uuid.uuid4().hex)
         assets.private(pending, raw)
         os.replace(pending, default)
@@ -745,10 +778,10 @@ def install(root, manifest, write, *, expect_current, expect_release):
     with (root / ".publish.lock").open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         pointer = root / "current"
+        old = current(root) if pointer.is_symlink() or pointer.exists() else None
         if expect_current is not None:
-            require(compare_digest(current(root), expect_current), "current edition changed before promotion")
-        if pointer.is_symlink() or pointer.exists():
-            old = current(root)
+            require(old == expect_current, "current edition changed before promotion")
+        if old is not None:
             previous = inspect(root, old)
             if compare_digest(old, target):
                 return verify(root, target)
@@ -766,7 +799,11 @@ def install(root, manifest, write, *, expect_current, expect_release):
             write(stage)
             assets.private(stage / "manifest.json", manifest)
             stage.rename(folder)
+        before = snapshot_state(root, target)
         verify_software(inspect(root, target), folder)
+        unchanged(root, target, before)
+        now = current(root) if pointer.is_symlink() or pointer.exists() else None
+        require(now == old, "current edition changed during preparation")
         select_release(root, target)
         return verify(root, target)
 
@@ -818,6 +855,10 @@ def main():
     check = sub.add_parser("verify")
     locate = sub.add_parser("bookmark", help="verify this checkout against its saved receipt and return one local URL")
     locate.add_argument("--receipt", type=Path, help="separately saved installation receipt (default data/atlas/installed.receipt)")
+    reopen = sub.add_parser("reopen", help="verify a retained snapshot with an independently selected local Git reader")
+    reopen.add_argument("--reader", required=True, help="full trusted reader commit from the installation record")
+    reopen.add_argument("--expect", required=True, help="independently recorded release SHA-256")
+    reopen.add_argument("--receipt", type=Path, help="saved CURRENT receipt for that edition (default installed.receipt)")
     approve = sub.add_parser("confirm", help="make a tested installation receipt the default for bookmark")
     approve.add_argument("--receipt", type=Path, required=True, help="separate CURRENT receipt from publication")
     approve.add_argument("--expect", required=True, help="SHA-256 of the tested candidate")
@@ -879,6 +920,9 @@ def main():
     opts = parser.parse_args()
     if opts.action == "bookmark":
         return bookmark(Path(__file__).resolve().parents[2], opts.receipt)
+    if opts.action == "reopen":
+        import atlas_reader
+        return atlas_reader.reopen(Path(__file__).resolve().parents[2], opts.reader, opts.expect, opts.receipt)
     if opts.action == "confirm":
         return confirm(Path(__file__).resolve().parents[2], opts.receipt, opts.expect, opts.replace)
     if opts.action == "restore-default":

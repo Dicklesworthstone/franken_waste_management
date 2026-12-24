@@ -1,12 +1,13 @@
 """Exercise the local edition switch with synthetic, source-separated inventories."""
 import base64
-from hmac import compare_digest
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from hmac import compare_digest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import atlas_reader as reader
 import atlas_release as release
 from atlas_release import assets, canonical, payload
 
@@ -67,6 +68,110 @@ class Editions(unittest.TestCase):
         self.assertEqual(release.edition_label("data/atlas/archive/current/index.html"), "CANDIDATE")
         self.assertEqual(release.edition_label("current/releases/old/national.html"), "SNAPSHOT")
         self.assertEqual(release.edition_label("data/atlas/releases/old/index.html"), "SNAPSHOT")
+
+    def test_reopen_uses_the_selected_commit_and_a_digest_specific_entry(self):
+        workspace = self.path / "saved project"
+        root = workspace / "data/atlas"
+        original = release.publish(root, self.inputs, CUT)
+        saved = workspace / "saved receipt"
+        assets.private(saved, canonical(original))
+        pin = original["release"]
+        release.confirm(workspace, saved, pin)
+        # No module from the data directory may take part in verification.
+        assets.private(root / "atlas_release.py", b"not a reader")
+        revision = reader.git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+        opened = reader.reopen(workspace, revision, pin)
+        entry = root / "releases" / pin / "index.html"
+        self.assertEqual(opened["url"], entry.resolve().as_uri())
+        self.assertEqual(opened["edition"], "SNAPSHOT")
+        self.assertEqual(opened["reader"], revision)
+        self.assertIs(opened["export_authorized"], False)
+        self.assertEqual(opened["views"], {k: v["pin"] for k, v in original["views"].items()})
+        self.assertEqual(release.current(root), pin)
+        self.assertEqual((root / "installed.receipt").read_bytes(), saved.read_bytes())
+
+        newer = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        selected = release.publish(root, newer, LATER)
+        with self.assertRaises(payload.Refusal) as mismatch:
+            reader.reopen(workspace, revision, pin)
+        self.assertEqual(mismatch.exception.code, 530)
+        # An explicit historical receipt permits only its own snapshot.
+        prior = reader.reopen(workspace, revision, pin, saved)
+        self.assertEqual(prior["url"], opened["url"])
+        self.assertEqual(prior["views"], opened["views"])
+        self.assertNotEqual(prior["reader_directory"], opened["reader_directory"])
+        self.assertEqual(release.current(root), selected["release"])
+        for bad in ["HEAD", revision[:8], str(workspace), revision + "\n", "a" * 39 + "z"]:
+            with self.assertRaises(payload.Refusal) as invalid:
+                reader.reopen(workspace, bad, pin, saved)
+            self.assertEqual(invalid.exception.code, 531)
+        with self.assertRaises(payload.Refusal) as changed:
+            reader.reopen(workspace, revision, selected["release"], saved)
+        self.assertEqual(changed.exception.code, 530)
+        retained = entry.parent / "national.html"
+        retained.write_bytes(retained.read_bytes() + b" ")
+        with self.assertRaises(payload.Refusal):
+            reader.reopen(workspace, revision, pin, saved)
+        self.assertEqual(release.verify(root), selected)
+
+    def test_snapshot_changed_after_inspection_detects_even_identical_replacement(self):
+        info = release.publish(self.root, self.inputs, CUT)
+        pin = info["release"]
+        before = release.snapshot_state(self.root, pin)
+        release.inspect(self.root, pin)
+        path = self.root / "releases" / pin / "index.html"
+        same = self.path / "replacement"
+        assets.private(same, path.read_bytes())
+        path.rename(self.path / "kept-original")
+        same.rename(path)
+        with self.assertRaises(payload.Refusal) as error:
+            release.unchanged(self.root, pin, before)
+        self.assertEqual(error.exception.code, 530)
+        self.assertEqual(release.verify(self.root), info)
+
+    def test_install_rechecks_the_expected_selection_after_preparation(self):
+        original = release.publish(self.root, self.inputs, CUT)
+        later = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        next_files, manifest = release.package(later, LATER)
+        third = dict(self.inputs, massachusetts=self.save(fixture("massachusetts", LATER)))
+        other = release.publish(self.root, third, LATER)
+        release.select_release(self.root, original["release"])
+
+        def prepare(stage):
+            for name, content in next_files.items():
+                assets.private(stage / name, content)
+            # A pointer change outside the publisher lock must not be overwritten.
+            release.select_release(self.root, other["release"])
+
+        with self.assertRaises(payload.Refusal) as error:
+            release.install(self.root, manifest, prepare, expect_current=original["release"],
+                            expect_release=release.digest(manifest))
+        self.assertIn("during preparation", str(error.exception))
+        self.assertEqual(release.verify(self.root), other)
+        release.inspect(self.root, original["release"])
+        release.inspect(self.root, release.digest(manifest))
+
+    def test_a_first_publish_cannot_displace_an_intervening_installation(self):
+        root = self.path / "fresh"
+        files, manifest = release.package(self.inputs, CUT)
+        later = dict(self.inputs, national=self.save(fixture("national", LATER)))
+        other = release.publish(self.root, later, LATER)
+
+        def prepare(stage):
+            for name, content in files.items():
+                assets.private(stage / name, content)
+            # An independent installer just populated what was an empty root.
+            target = root / "releases" / other["release"]
+            target.mkdir()
+            for path in (self.root / "releases" / other["release"]).iterdir():
+                assets.private(target / path.name, path.read_bytes())
+            release.select_release(root, other["release"])
+
+        with self.assertRaises(payload.Refusal) as error:
+            release.install(root, manifest, prepare, expect_current=None, expect_release=None)
+        self.assertIn("during preparation", str(error.exception))
+        self.assertEqual(release.verify(root)["release"], other["release"])
+        release.inspect(root, release.digest(manifest))
 
     def test_editions_names_one_entry_and_checks_old_bytes_without_promoting_them(self):
         earlier = release.publish(self.root, self.inputs, CUT)
