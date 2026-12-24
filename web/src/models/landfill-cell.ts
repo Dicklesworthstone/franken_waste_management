@@ -231,9 +231,10 @@ function trip(slot: number, docks: number): Trip {
     { turn: -swing, r: 14, ease: 5 }, { go: 3 }, { turn: swing, r: 14, ease: 5 }, { go: 0.5 },
   ];
   const start = { x: SCALE.x, z: FRONT + 26, yaw: -2 * QUARTER };
+  // Straights only slide what follows them, so each can be read off a path without any. The first corner comes before
+  // the swing.
+  const corner = end(lay(start, way(0, [0, 0, 0]).slice(0, 2)));
   const reach = (swing: number) => {
-    // Straights only slide what follows them, so each can be read off a path without any.
-    const corner = end(lay(start, way(swing, [0, 0, 0]).slice(0, 2)));
     const last = end(lay(start, way(swing, [0, 0, 0])));
     const down = corner.z - ROAD.in;
     return lay(start, way(swing, [down, last.x - mark.x, mark.z - (last.z - down)]));

@@ -28,13 +28,16 @@ export function lay(start: Omit<Spot, "bend">, parts: Part[]): Spot[] {
   const run = (length: number, bend: (s: number) => number) => {
     const n = Math.max(1, Math.round(length / STEP));
     const h = length / n;
+    // Each step starts with the bend the last one ended with.
+    let a = bend(0 * h);
     for (let i = 0; i < n; i++) {
-      const [a, b] = [bend(i * h), bend((i + 1) * h)];
+      const b = bend((i + 1) * h);
       const mid = yaw + (h * (3 * a + b)) / 8;
       x += Math.sin(mid) * h;
       z += Math.cos(mid) * h;
       yaw += (h * (a + b)) / 2;
       out.push({ x, z, yaw, bend: b });
+      a = b;
     }
   };
   for (const p of parts) {
@@ -56,17 +59,24 @@ export const TOW = -TRAILER.tandem;
 /** Yaw of a trailer pulled along a path: its wheels roll and do not slide, so only the kingpin's sideways motion turns it. */
 export function pulled(path: Spot[], from: number): number[] {
   const out = [from];
+  if (path.length < 2) return out;
+  // Where the kingpin is: each step starts where the last one ended.
+  const pin = path[0]!;
+  let [ax, az] = [pin.x + Math.sin(pin.yaw) * TRACTOR.kingpinZ, pin.z + Math.cos(pin.yaw) * TRACTOR.kingpinZ];
   for (let i = 1; i < path.length; i++) {
-    const [a, b] = [path[i - 1]!, path[i]!];
-    const pin = (p: Spot): [number, number] => [p.x + Math.sin(p.yaw) * TRACTOR.kingpinZ, p.z + Math.cos(p.yaw) * TRACTOR.kingpinZ];
-    const [[ax, az], [bx, bz]] = [pin(a), pin(b)];
+    const b = path[i]!;
+    const bx = b.x + Math.sin(b.yaw) * TRACTOR.kingpinZ;
+    const bz = b.z + Math.cos(b.yaw) * TRACTOR.kingpinZ;
     // Halfway through the step, so that it runs the same backwards.
-    let t = out[i - 1]!;
+    const from = out[i - 1]!;
+    let t = from;
     for (let k = 0; k < 3; k++) {
-      const m = (out[i - 1]! + t) / 2;
-      t = out[i - 1]! + ((bx - ax) * Math.cos(m) - (bz - az) * Math.sin(m)) / TOW;
+      const m = (from + t) / 2;
+      t = from + ((bx - ax) * Math.cos(m) - (bz - az) * Math.sin(m)) / TOW;
     }
     out.push(t);
+    ax = bx;
+    az = bz;
   }
   return out;
 }
