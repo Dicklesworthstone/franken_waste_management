@@ -1925,6 +1925,11 @@ The [quote card](crates/fwaste-cli/src/special.rs) reports three whole-cent boun
 
 Use the last field to make a counter that promises a gain under the supplied assumptions. A displayed
 break-even year is approximate. Requote with the supported bounds before relying on a measurement.
+For a one-year offer at $85/st, the $80 contribution per ton at 0.40 st/cy exactly
+matches $32/cy when both cash flows occur in year one. This remains true at a tiny
+positive discount rate. A positive value smaller than one cent can print as $0.00 to
+$0.01. It still counts as a gain. Only an exact tie has both ends at $0.00.
+
 Older binaries can label the tie as profitable. BD-238 compares both consumers with an exact
 rational reference. It checks the price at the boundary and one cent below it, including
 cases where the displayed break-even year rounds to an endpoint.
