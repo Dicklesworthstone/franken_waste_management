@@ -74,13 +74,16 @@ def public_source(repo, work):
     dest = work / "source"
     require(not os.path.lexists(dest), "Use a new build directory.")
     git("clone", "--sparse", "--local", "--no-hardlinks", "--no-tags", str(repo), str(dest), cwd=work)
-    git("sparse-checkout", "set", "--cone", "web", "crates", "registries", "tests/e2e",
+    git("sparse-checkout", "set", "--cone", "web", "crates", "docs", "registries", "tests/e2e",
         "tools/decision_checks", cwd=dest)
     require(git("rev-parse", "HEAD", cwd=dest) == revision == git("rev-parse", "HEAD", cwd=repo)
             and not git("status", "--porcelain", cwd=dest)
             and not git("ls-files", "--others", "-z", cwd=dest), "Public source revision changed.")
     for path in (dest / ".mor", dest / "data", dest.parent / "frankensim"):
         require(not os.path.lexists(path), "Public builds must be isolated from research inputs.")
+    # page.test.ts compares the public inventory with both committed descriptions.
+    for document in ("README.md", "docs/us-waste-twin.md"):
+        require(regular(dest, document), "Missing public inventory documentation.")
     return dest, revision.decode("ascii")
 
 

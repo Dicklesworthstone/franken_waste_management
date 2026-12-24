@@ -34,12 +34,13 @@ class Selection(unittest.TestCase):
             repo.mkdir()
             work.mkdir()
             git("init", "--initial-branch=main", cwd=repo)
-            for rel in ("web/package.json", ".mor/repro/record.csv", "tests/e2e/bd-240/run.sh"):
+            for rel in ("web/package.json", ".mor/repro/record.csv", "tests/e2e/bd-240/run.sh",
+                        "README.md", "docs/us-waste-twin.md"):
                 file = repo / rel
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(rel)
             (repo / ".gitignore").write_text("*.local\n")
-            git("add", ".gitignore", ".mor", "web", "tests", cwd=repo)
+            git("add", ".gitignore", ".mor", "web", "tests", "README.md", "docs", cwd=repo)
             git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Inputs", cwd=repo)
             revision = git("rev-parse", "HEAD", cwd=repo).decode("ascii")
             source, selected = public_source(repo, work)
@@ -47,6 +48,8 @@ class Selection(unittest.TestCase):
             self.assertEqual(git("rev-parse", "HEAD", cwd=source).decode("ascii"), revision)
             self.assertEqual((source / "web/package.json").read_text(), "web/package.json")
             self.assertTrue((source / "tests/e2e/bd-240/run.sh").is_file())
+            self.assertEqual((source / "docs/us-waste-twin.md").read_bytes(),
+                             (repo / "docs/us-waste-twin.md").read_bytes())
             self.assertFalse((source / ".mor").exists())
             self.assertTrue((repo / ".mor/repro/record.csv").is_file())
             self.assertFalse(git("status", "--porcelain", cwd=repo))
