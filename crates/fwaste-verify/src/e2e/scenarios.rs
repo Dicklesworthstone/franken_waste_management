@@ -7,7 +7,9 @@ use fwaste_core::registry::{self, NextDef};
 use fwaste_wire::canonical::from_strict_json;
 use serde_json::{Value, json};
 
+pub(super) mod paid_stop;
 pub(super) mod quotes;
+pub(super) mod trace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Scenario {
@@ -158,7 +160,7 @@ impl Scenario {
 
 fn paid_stop() -> Vec<Value> {
     let mut steps = Vec::new();
-    for name in ["fit", "detour", "volume", "transfer", "early", "heavy"] {
+    for name in paid_stop::CASES {
         let mut step = json!({
             "bead":"BD-239", "step":name, "verb":"reference.paid-stop",
             "command":format!("python3 -I -B {CASES} {name} --require-lift --wire"),
@@ -182,8 +184,7 @@ fn paid_stop() -> Vec<Value> {
 }
 
 fn thin_trace() -> Result<Vec<Value>, String> {
-    let card: Value = from_strict_json(include_bytes!("../../tests/golden/thin_trace_card.json"))
-        .map_err(|_| "invalid BD-027 card")?;
+    let card: Value = from_strict_json(trace::GOLDEN).map_err(|_| "invalid BD-027 card")?;
     let endpoint = |k: &str| {
         card["airspace_cy"][k]
             .as_str()
@@ -201,7 +202,7 @@ fn thin_trace() -> Result<Vec<Value>, String> {
             None,
             None,
         ),
-        ("the_trace_is_bitwise_deterministic", None, None),
+        (trace::ROOT, None, None),
         ("the_trace_replays_from_the_bundle_alone", None, None),
         (
             "the_trace_runs_from_ticket_to_a_verified_receipt",

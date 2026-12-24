@@ -706,12 +706,90 @@ fn the_trace_runs_from_ticket_to_a_verified_receipt() {
         ),
         (3, 3, 0)
     );
+    check_trace_receipt(&t, &env);
     step(
         "the_trace_runs_from_ticket_to_a_verified_receipt",
         started,
         &env.to_canonical_bytes().unwrap(),
         None,
     );
+}
+
+/// Replay the three related outputs with the registered commands, keeping
+/// both the log and its private copy internally consistent after each edit.
+fn check_trace_receipt(t: &Trace, env: &fwaste_wire::envelope::Envelope) {
+    use fwaste_verify::e2e::{check_registered, expectations};
+    let spec = std::process::Command::new("timeout")
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .args([
+            "-k",
+            "10",
+            "30",
+            "python3",
+            "-I",
+            "-B",
+            "tests/e2e/bd-027/check_trace.py",
+            "--registration",
+        ])
+        .output()
+        .unwrap();
+    assert!(spec.status.success(), "{:?}", spec.stderr);
+    let spec: Value = serde_json::from_slice(&spec.stdout).unwrap();
+    let rows = &spec["steps"].as_array().unwrap()[2..5];
+    let steps = expectations(&json!(rows)).unwrap();
+    let run = "trace-receipt-control";
+    let check = |head: &str, card: &[u8], response: &[u8]| {
+        let mut log = String::new();
+        let mut captures = std::collections::BTreeMap::new();
+        for (row, output) in rows.iter().zip([head.as_bytes(), card, response]) {
+            let mut line = row.clone();
+            line.as_object_mut().unwrap().remove("verb");
+            line["run_id"] = json!(run);
+            line["gate"] = spec["gate"].clone();
+            line["log"] = json!("ADR-VER-04");
+            line["duration_ms"] = json!(0);
+            line["envelope_digest"] = json!(format!("sha256:{:x}", Sha256::digest(output)));
+            let text = format!("{line}\n");
+            log.push_str(&text);
+            captures.insert(
+                row["step"].as_str().unwrap(),
+                [text.as_bytes(), output].concat(),
+            );
+        }
+        check_registered(&log, run, "GATE-SCOPE-02", &steps, |name| {
+            captures
+                .remove(name)
+                .ok_or_else(|| format!("missing {name}"))
+        })
+    };
+    let head = t.head.0.to_string();
+    let card = &t.payloads[2];
+    let body = env.to_canonical_bytes().unwrap();
+    assert_eq!(check(&head, card, &body), Ok(3));
+    for other in ["wrong".to_owned(), format!("sha256:{}", "a".repeat(64))] {
+        assert!(
+            check(&other, card, &body)
+                .unwrap_err()
+                .contains("trace root")
+        );
+    }
+    assert!(
+        check(&head, b"{}", &body)
+            .unwrap_err()
+            .contains("reviewed trace card")
+    );
+    for (field, value) in [
+        ("receipts", json!(2)),
+        ("journal_entries", json!(4)),
+        ("payloads_verified", json!(2)),
+        ("payloads_expired", json!(1)),
+        ("unattested", json!(["extra"])),
+    ] {
+        let mut edited: Value = serde_json::from_slice(&body).unwrap();
+        edited["result"][field] = value;
+        let error = check(&head, card, &to_canonical_bytes(&edited).unwrap()).unwrap_err();
+        assert!(error.contains("receipt counts"), "{field}: {error}");
+    }
 }
 
 #[test]

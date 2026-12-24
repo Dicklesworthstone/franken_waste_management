@@ -98,7 +98,7 @@ impl Case {
         }
         candidate["inputs"] = json!(inputs);
         let mut steps = spec["steps"].as_array().unwrap().clone();
-        for row in &mut steps {
+        for (index, row) in steps.iter_mut().enumerate() {
             row.as_object_mut().unwrap().remove("verb");
             row.as_object_mut().unwrap().remove("usage_error");
             row["log"] = json!("ADR-VER-04");
@@ -109,10 +109,12 @@ impl Case {
                 &CHECKOUT[..12]
             ));
             row["duration_ms"] = json!(10);
-            row["envelope_digest"] = json!(format!(
-                "sha256:{:x}",
+            let hash = if task == "BD-027" && matches!(index, 0 | 1 | 3) {
+                Sha256::digest(include_bytes!("../golden/thin_trace_card.json"))
+            } else {
                 Sha256::digest(row.to_string().as_bytes())
-            ));
+            };
+            row["envelope_digest"] = json!(format!("sha256:{hash:x}"));
         }
         Self {
             p,
@@ -292,6 +294,29 @@ fn selected_scenarios_require_their_own_signed_run_and_verified_prerequisites() 
         refused(
             c.run("borrowed-prerequisite", &log, &deps, true),
             "lacks verified prerequisites",
+        );
+    }
+}
+
+#[test]
+fn a_signed_trace_log_must_reproduce_the_public_card_three_times() {
+    let c = Case::new("tests/e2e/bd-027/check_trace.py");
+    for i in [0, 1, 3] {
+        let mut changed = c.steps.clone();
+        changed[i]["envelope_digest"] = json!(format!("sha256:{:x}", Sha256::digest(b"{}")));
+        let label = format!("substituted-card-{i}");
+        refused(
+            c.run(&label, &c.log(&changed), &c.prerequisites, true),
+            "reviewed trace card",
+        );
+        let (exit, env) = c.check_record(&label);
+        assert_eq!(exit, 8);
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-536");
+        assert!(
+            env.refusals[0]
+                .evidence
+                .join(" ")
+                .contains("reviewed trace card")
         );
     }
 }

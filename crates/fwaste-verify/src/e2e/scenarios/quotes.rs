@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 
+mod amounts;
+
 #[derive(Clone, Copy)]
 enum Advice {
     Accept,
@@ -125,14 +127,6 @@ impl QuotePairs {
             return Err("expected a read-only Sim quote or an error without a card");
         }
         if let Some(card) = &env.result {
-            let cents = match name {
-                "e124" | "restored" => 4500,
-                _ => name
-                    .split_once('-')
-                    .and_then(|(_, n)| n.parse::<u32>().ok())
-                    .ok_or("invalid offer price")?,
-            };
-            let offer = format!("{}.{:02}", cents / 100, cents % 100);
             let (verdict, action) = match advice {
                 Accept => ("robust_accept", Some("accept")),
                 Counter => ("robust_reject", Some("reject")),
@@ -140,14 +134,20 @@ impl QuotePairs {
             };
             if card["card"] != "special_waste_acceptance"
                 || card["profile"] != "prof-0091"
-                || card["inputs"]["price_per_st"]
-                    != offer.trim_end_matches('0').trim_end_matches('.')
                 || card["verdict"] != verdict
+                || card["kind"]
+                    != if action.is_some() {
+                        "robust"
+                    } else {
+                        "indeterminate"
+                    }
+                || card["criterion"] != "UniformlyDominant"
                 || card.get("action") != Some(&json!(action))
                 || (!price.is_empty() && card["first_profitable_price_per_st"] != price)
             {
                 return Err("quote card, verdict, action or profitable counter differs");
             }
+            amounts::check(name, advice, card)?;
         }
         // WASI reads its wall clock. Replace just that validated field for
         // comparison. Each original byte digest was already checked separately.

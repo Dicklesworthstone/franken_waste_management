@@ -2,7 +2,7 @@
 //! alone cannot tell whether a script lost its last step or substituted a different successful command.
 
 use super::check_steps;
-use super::scenarios::quotes::QuotePairs;
+use super::scenarios::{paid_stop::PaidStop, quotes::QuotePairs, trace};
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
 use fwaste_wire::envelope::{ExitCode, NextAction};
@@ -187,7 +187,7 @@ pub fn check_registered(
     mut read_capture: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<usize, String> {
     let lines = checked_lines(stream, run, gate, steps)?;
-    let mut quotes = QuotePairs::default();
+    let mut outputs = Outputs::default();
     for (i, (expected, (line, digest))) in steps.iter().zip(lines).enumerate() {
         let captured = read_capture(&expected.name)?;
         let output = captured
@@ -202,7 +202,7 @@ pub fn check_registered(
             ));
         }
         expected
-            .check_output(output, &mut quotes)
+            .check_output(output, &mut outputs)
             .map_err(|why| format!("step {}: {why}", i + 1))?;
     }
     Ok(steps.len())
@@ -252,6 +252,16 @@ pub(super) fn checked_lines<'a>(
                 i + 1
             ));
         }
+        // The public card is available even when only a signed log survives.
+        if row["bead"] == "BD-027"
+            && trace::is_card(&expected.name)
+            && digest != format!("sha256:{:x}", Sha256::digest(trace::GOLDEN))
+        {
+            return Err(format!(
+                "step {} differs from the reviewed trace card",
+                i + 1
+            ));
+        }
         lines.push((line, digest));
     }
     if actual.next().is_some() {
@@ -260,9 +270,22 @@ pub(super) fn checked_lines<'a>(
     Ok(lines)
 }
 
+#[derive(Default)]
+struct Outputs {
+    quotes: QuotePairs,
+    paid: PaidStop,
+    trace: trace::Trace,
+}
+
 impl ExpectedStep {
-    fn check_output(&self, output: &[u8], quotes: &mut QuotePairs) -> Result<(), &'static str> {
+    fn check_output(&self, output: &[u8], outputs: &mut Outputs) -> Result<(), &'static str> {
         let Some(verb) = self.verb.as_deref() else {
+            if self.fields["bead"] == "BD-239" && self.name == "custody" {
+                return outputs.paid.custody(output);
+            }
+            if self.fields["bead"] == "BD-027" {
+                return outputs.trace.plain(&self.name, output);
+            }
             // A refusal wrapped in an apparently successful pipe is still a refusal.
             let text = std::str::from_utf8(output).map_err(|_| "expected textual output")?;
             if text.trim().is_empty()
@@ -294,8 +317,13 @@ impl ExpectedStep {
         {
             return Err("captured verb, status or recovery differs from the registered result");
         }
-        if self.fields["bead"] == "BD-238" && verb == "quote.special" {
-            quotes.check(&self.name, env)?;
+        match (self.fields["bead"].as_str(), verb) {
+            (Some("BD-238"), "quote.special") => outputs.quotes.check(&self.name, env)?,
+            (Some("BD-239"), "reference.paid-stop") => {
+                outputs.paid.report(&self.name, output, env)?
+            }
+            (Some("BD-027"), _) => outputs.trace.response(env)?,
+            _ => {}
         }
         Ok(())
     }

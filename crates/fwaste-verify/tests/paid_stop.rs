@@ -20,6 +20,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 mod placement;
 #[path = "support/receipts.rs"]
 mod receipts;
+#[path = "paid_stop/replay.rs"]
+mod replay_checks;
 
 struct Scratch(PathBuf);
 
@@ -274,6 +276,7 @@ fn retry_each_complete_route_without_another_fee_or_debit() {
     });
     transcript.push_str(&receipt.to_string());
     assert_eq!(check_steps(&transcript, &run), Ok(7));
+    replay_checks::challenge(&transcript, &run, &outputs);
     // Exercise the actual relay even in a workspace test without an external runner.
     let mut frames = Vec::new();
     for (name, bytes) in outputs {
