@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 import { aerialFiles, checkExtract, fleet, publicExtract, readExtractTables } from "./data";
-import { browserScripts, extractFiles, federal, fontAssets, newOutput, siteAssets, siteTools } from "./release";
+import { aerialInputs, browserScripts, checkAerial, extractFiles, federal, fontAssets, newOutput, siteAssets, siteTools } from "./release";
 import { checkAssets, checkIndex, checkScriptLinks } from "./site-proof";
 import { buildDigest, buildTimeout, checkMachineSnapshot, decisionProfile, engineInputs, engineSources, inspectEngines, machineInputs, machineManifest, problems, recordEngine, recordLandfill, sha256, type EngineRecord } from "./engines";
 import { compilerOf } from "./landfill-engine";
@@ -254,6 +254,38 @@ test("a regular, well-formed file under an allowed name still needs the reviewed
     expect(before[file].equals(good[file])).toBe(true);
   }
   expect(publicExtract(dir)["fleet.json.br"].equals(before["fleet.json.br"])).toBe(true);
+});
+
+test("a level map needs no photos, but an explicit aerial selection cannot silently fall back", () => {
+  const empty = aerialInputs(scratch(), []);
+  expect(empty.record).toBeNull();
+  expect(empty.url).toBe("");
+  checkAerial(empty.record);
+  for (const pin of ["", "missing", "aa".repeat(32)]) expect(() => checkAerial(empty.record, pin)).toThrow(/--aerial/);
+});
+
+test("the aerial selection covers sorted names and bytes, including changes between preflight and copy", () => {
+  const dir = scratch();
+  const files = ["nation.json", "nation.ground", "nation.webp"];
+  for (const name of files) writeFileSync(join(dir, name), name);
+  const set = aerialInputs(dir, aerialFiles(dir));
+  const pin = sha256(JSON.stringify([...files].sort().map((name) => [name, sha256(name)])));
+  expect(set.record).toEqual({ count: 3, sha256: pin });
+  expect(aerialInputs(dir, [...files].reverse()).url).toBe(set.url);
+  expect(() => checkAerial(set.record)).toThrow(/FWASTE_AERIAL_SHA256/);
+  checkAerial(set.record, pin);
+  expect(() => checkAerial(aerialInputs(dir, files.slice(1)).record, pin)).toThrow(/aerial/);
+  expect(() => set.bytes("unlisted")).toThrow(/^Unlisted aerial input/);
+  for (const name of files) {
+    expect(set.bytes(name).toString()).toBe(name);
+    writeFileSync(join(dir, name), "PRIVATEINPUT");
+    const changed = aerialInputs(dir, aerialFiles(dir));
+    expect(changed.url).not.toBe(set.url);
+    expect(() => checkAerial(changed.record, pin)).toThrow(/aerial/);
+    expect(() => checkAerial(changed.record, pin)).not.toThrow("PRIVATEINPUT");
+    expect(() => set.bytes(name)).toThrow(/^Aerial input changed/);
+    writeFileSync(join(dir, name), name);
+  }
 });
 
 test("only the national map, survey and mapped site files can enter the aerial output", () => {

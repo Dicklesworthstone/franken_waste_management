@@ -2502,8 +2502,17 @@ retains 17,009 rounded federal locations beyond the landfill list. The map draws
 its bounds.
 
 The optional `web/aerial/` supplies the national map, the two-flight survey and imagery for sites with terrain.
-The build checks aerial names and file types. Check provenance separately before admitting any new bytes. The site
-must never carry atlas files, their indexes, state records, documents released under FOIA or licensed data.
+Without those inputs the site uses the level map. The December 24 illustrated edition has 1,464 files.
+Run `bun src/site-proof.ts --aerial` in `web/` to inspect the count and SHA-256 of the sorted names
+and content digests. It prints `{"images":null}` for the level map. A release checks the selection
+before creating output and checks the bytes again as it copies them. To require an illustrated
+build, set `FWASTE_AERIAL_SHA256` to the expected digest for both the build and the local check.
+This prevents a missing directory from silently producing a level map.
+
+For a new edition, check the inputs to [nation.ts](web/src/nation.ts) and [aerial.ts](web/src/aerial.ts)
+and review the resulting files before selecting their digest. A digest identifies the files.
+It cannot establish publication rights. The site must never carry atlas files, their indexes,
+state records, documents released under FOIA or licensed data.
 The builder copies only named pictures, chapter cards, plan cards and static assets. Unrelated files
 beside them stay out of the site.
 

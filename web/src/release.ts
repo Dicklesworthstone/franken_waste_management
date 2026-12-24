@@ -17,6 +17,45 @@ const install = "Run bun install --frozen-lockfile in web/ with the checked-in p
 const sha256 = (data: Uint8Array) => Bun.SHA256.hash(data, "hex");
 export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(16).padStart(16, "0").slice(0, 10);
 
+// The illustrated set from nation.ts and aerial.ts on December 24. Hash the
+// sorted public names and digests, independent of filesystem enumeration order.
+const illustrated = "de3cdd24b2c2c2aac5aa4d863a1a8940d27a44a6060a83a6e4f253fc22466d08";
+
+/** Take only names returned by aerialFiles. Check bytes again when copying so
+ * that a long render does not mix two editions or hold all the photos in RAM. */
+export function aerialInputs(folder: string, names: string[]) {
+  const files = [...names].sort();
+  const digests = new Map<string, string>();
+  const read = (name: string) => {
+    const file = join(folder, name);
+    try {
+      if (lstatSync(folder).isDirectory() && lstatSync(file).isFile()) return readFileSync(file);
+    } catch {
+      // Do not print local paths or unknown file contents.
+    }
+    throw Error("Missing regular aerial input. Restore the selected edition and retry.");
+  };
+  const versions = files.map((name) => {
+    const bytes = read(name);
+    digests.set(name, sha256(bytes));
+    return name + assetHash(bytes);
+  });
+  const record = files.length ? { count: files.length, sha256: sha256(Buffer.from(JSON.stringify([...digests]))) } : null;
+  const url = record ? `/assets/aerial-${assetHash(versions.join())}/` : "";
+  return { files, record, url, bytes(name: string) {
+    if (!digests.has(name)) throw Error("Unlisted aerial input. Recheck web/aerial locally.");
+    const bytes = read(name);
+    if (sha256(bytes) !== digests.get(name)) throw Error("Aerial input changed. Retry with a stable edition.");
+    return bytes;
+  } };
+}
+
+export function checkAerial(record: ReturnType<typeof aerialInputs>["record"], pin?: string) {
+  if (!record && pin === undefined) return;
+  if (!record || record.sha256 !== (pin ?? illustrated))
+    throw Error("Missing or changed aerial edition. Restore the selected set or review a new set with bun src/site-proof.ts --aerial before setting FWASTE_AERIAL_SHA256.");
+}
+
 /** The builder and the standalone check each bundle the browser code from source.
  * Keep the selected flight table in memory even if a physics build starts in between. */
 export async function browserScripts(root: string, flight?: Uint8Array) {

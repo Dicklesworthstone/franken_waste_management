@@ -17,7 +17,7 @@ import { bytes, definitions, entries, ref, render, version, words as planWords }
 import { answer as lane, built as machineBuilt, files as machine } from "./physics-node";
 import { quotePage } from "./quotepage";
 import { library, missing, reader, readerDock, search } from "./reader";
-import { assetHash as hash, browserScripts, fontAssets, newOutput, output as out, siteAssets, siteTools } from "./release";
+import { aerialInputs, assetHash as hash, browserScripts, checkAerial, fontAssets, newOutput, output as out, siteAssets, siteTools } from "./release";
 
 const root = resolve(import.meta.dir, "..");
 // Check both engines before instantiating Wasm or replacing any previous output.
@@ -30,7 +30,8 @@ if (release && (unmatched.length || !selected || !decision)) throw Error("A rele
 const wasmFile = join(root, "engine/engine.wasm");
 if (!decision && !existsSync(wasmFile)) throw Error("The engine is not built: run `bun run wasm` first.");
 if (!partial && !selected && !machineBuilt()) throw Error("The machine's engine is not built: run `bun run physics` first.");
-const views = aerialFiles();
+const views = aerialInputs(aerial, aerialFiles());
+if (release) checkAerial(views.record, process.env.FWASTE_AERIAL_SHA256);
 const searchTools = process.argv.includes("--index") ? siteTools(root) : undefined;
 const assets = siteAssets(root, CHAPTERS.map((c) => c.id), entries.map((e) => e.id));
 for (const [path, bytes] of fontAssets(root)) assets.set(path, bytes);
@@ -91,8 +92,7 @@ const placesUrl = `/assets/twin-${hash(each.map(([, s]) => s).join(""))}/`;
 for (const [id, data] of each) emit(`${placesUrl}${id}.json`, data);
 
 /* ---------- What the ground looks like from the air ---------- */
-const aerialUrl = `/assets/aerial-${hash(views.map((f) => f + hash(readFileSync(join(aerial, f)))).join())}/`;
-for (const f of views) emit(aerialUrl + f, readFileSync(join(aerial, f)));
+for (const f of views.files) emit(views.url + f, views.bytes(f));
 
 /* ---------- Pages ---------- */
 const HOME_ALT =
@@ -117,7 +117,7 @@ const still = (name: string) => {
   return asset(`/media/${name}`);
 };
 const homeBody = keep(await home(engine, ref, catalogUrl, partial ? undefined : await lane(selected))).replace(/\/media\/([\w-]+\.webp)/g, (_, name) => still(name));
-const homeHead = `<meta name="fwaste-painter" content="${scripts.painter}"><meta name="fwaste-atlas" content="${atlasUrl}"><meta name="fwaste-places" content="${placesUrl}"><meta name="fwaste-flown" content="${flownUrl}">${physicsMeta}${views.length ? `<meta name="fwaste-aerial" content="${aerialUrl}">` : ""}${live("home")}<link rel="stylesheet" href="${asset("/stage.css")}">`;
+const homeHead = `<meta name="fwaste-painter" content="${scripts.painter}"><meta name="fwaste-atlas" content="${atlasUrl}"><meta name="fwaste-places" content="${placesUrl}"><meta name="fwaste-flown" content="${flownUrl}">${physicsMeta}${views.url ? `<meta name="fwaste-aerial" content="${views.url}">` : ""}${live("home")}<link rel="stylesheet" href="${asset("/stage.css")}">`;
 page({ path: "/", share: share("home", HOME_ALT), title: "FrankenWaste · Run your landfill before you fill it", body: homeBody, nav: homeNav, head: homeHead });
 // Each chapter has an address of its own, /<id>/, so that a shared link previews the chapter. It is the home page with
 // the chapter's title and card in its head. The first script turns the address into /#<id> before anything is drawn,

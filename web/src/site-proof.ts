@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { aerial, aerialFiles, atlas, fleet, flown, place } from "./data";
 import { inspectEngines, sha256, type LandfillRecord } from "./engines";
 import { origin } from "./layout";
-import { assetHash, browserScripts, federal, fontAssets, output, siteAssets, siteTools } from "./release";
+import { aerialInputs, assetHash, browserScripts, checkAerial, federal, fontAssets, output, siteAssets, siteTools } from "./release";
 
 const web = resolve(import.meta.dir, "..");
 const engines = join(web, "engine");
@@ -202,11 +202,12 @@ export async function checkSite(out: string) {
   }
   const browser = checkAssets(out, bundle, [refs.places, refs.views]);
   const built = byKey((key) => sha256(inputs[key]));
+  const views = aerialInputs(aerial, aerialFiles());
+  checkAerial(views.record, process.env.FWASTE_AERIAL_SHA256);
+  if (refs.views !== views.url) throw Error("The page and the build inputs disagree on aerial coverage.");
+  const images = refs.views ? collection(join(out, refs.views), views.files, views.bytes) : null;
   const sites = new Map(fleet.sites.map((s) => [s.id + ".json", s]));
   const places = collection(join(out, refs.places), [...sites.keys()], (name) => JSON.stringify(place(sites.get(name)!)));
-  const views = aerialFiles();
-  if (!!views.length !== !!refs.views) throw Error("The page and the build inputs disagree on aerial coverage.");
-  const images = refs.views ? collection(join(out, refs.views), views, (name) => readFileSync(join(aerial, name))) : null;
   await checkRendered(home, quote);
   return { built, federal, packages, assets, browser, places, images, decisionRevision: record.revision, inputs: build.inputs,
     toolchain: record.toolchain, target: build.target, profile: build.profile, optimizer: build.optimizer,
@@ -232,12 +233,14 @@ export async function compareDeployment() {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   if (!args.length) console.log(JSON.stringify(await checkSite(output)));
+  else if (args.length === 1 && args[0] === "--aerial")
+    console.log(JSON.stringify({ images: aerialInputs(aerial, aerialFiles()).record }));
   else if (args.length === 1 && args[0] === "--published") {
     const comparison = await compareDeployment();
     console.log(JSON.stringify(comparison));
     if (comparison.changed.length) process.exitCode = 8;
   } else {
-    console.error("usage: bun src/site-proof.ts [--published]");
+    console.error("usage: bun src/site-proof.ts [--published|--aerial]");
     process.exitCode = 2;
   }
 }
