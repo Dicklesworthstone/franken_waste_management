@@ -36,24 +36,25 @@ export function place(id: string) {
 
 /* ---------- The one in hand ---------- */
 type Listener = (p: Place) => void;
-const listeners = new Set<Listener>();
+/** Each twin's call, with the figure it shows in. */
+const listeners = new Map<Listener, Element | undefined>();
 let current = START;
 let picks = 0;
 export const chosen = () => current;
-/** Calls back whenever another landfill is picked. */
-export const listen = (fn: Listener) => void listeners.add(fn);
+/** Calls back whenever another landfill is picked. `near` is where it shows, so that the one being read goes first. */
+export const listen = (fn: Listener, near?: Element) => void listeners.set(fn, near);
 /**
  * The same, and once at the start with the one in hand. Not every landfill has everything on file: a twin names what it
  * needs, passes over a landfill without it, and starts with the default one if that is all there is to start with.
  */
-export async function follow(fn: Listener, needs?: "gas" | "ground") {
+export async function follow(fn: Listener, needs?: "gas" | "ground", near?: Element) {
   let given = false;
   const give = (p: Place) => {
     if (needs && !p[needs]) return;
     given = true;
     fn(p);
   };
-  listen(give);
+  listen(give, near);
   const id = current;
   const p = await place(id);
   // A twin sets itself up on its first landfill, which can wait for the page to stop scrolling.
@@ -70,7 +71,20 @@ export async function choose(id: string) {
   const p = await place(id);
   if (mine !== picks || id === current) return;
   current = id;
-  for (const fn of listeners) fn(p);
+  // A twin can take a good part of a second to set itself up for another landfill on a slow machine. Each does it in a
+  // task of its own, the one nearest the middle of the screen first, and the page draws its frames in between.
+  const away = (el?: Element) => {
+    if (!el) return 1e9;
+    const r = el.getBoundingClientRect();
+    return Math.max(0, r.top - innerHeight / 2, innerHeight / 2 - r.bottom);
+  };
+  const order = [...listeners].map(([fn, near]) => ({ fn, away: away(near) })).sort((a, b) => a.away - b.away);
+  for (const { fn } of order) {
+    // One picked since then has been handed to the rest.
+    if (current !== id) return;
+    fn(p);
+    await new Promise((go) => setTimeout(go, 0));
+  }
 }
 
 /* ---------- The search box ---------- */

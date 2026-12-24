@@ -287,6 +287,6 @@ export default async function (root: HTMLElement) {
     later.set(plan.better);
     at = Math.max(0, p.tons.length * (decades.on ? 0.5 : 1) - 1);
     run();
-  }, "gas");
+  }, "gas", root);
   await m?.st.ready();
 }

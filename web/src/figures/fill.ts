@@ -310,6 +310,6 @@ export default async function (root: HTMLElement) {
     // Opens with half of it already in the ground.
     at = years.on ? p.tons.length * 0.5 : 1e9;
     run();
-  });
+  }, undefined, root);
   await m?.st.ready();
 }

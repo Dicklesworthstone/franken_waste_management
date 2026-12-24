@@ -172,7 +172,7 @@ export default async function (root: HTMLElement) {
   listen((p) => {
     const i = index(p.id);
     if (i >= 0 && i !== held) hold(i);
-  });
+  }, root);
 
   /* ---------- The map ---------- */
   const land = new THREE.Group();

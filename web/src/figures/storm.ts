@@ -1388,7 +1388,7 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     day = eve(out);
     today();
     calendar();
-  }, "ground");
+  }, "ground", root);
   await st?.ready();
   await muster();
   st?.poke();
