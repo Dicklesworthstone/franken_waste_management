@@ -66,7 +66,13 @@ export interface Loop {
 export function loop(root: Element, draw: (dt: number, now: number) => void, running = !reduced): Loop {
   let raf = 0;
   let last = 0;
-  let shown = false;
+  /** Within a few lines of the screen, where a frame asked for is drawn, so that what scrolls in is up to date. */
+  let near = false;
+  /**
+   * On the screen itself, where a running loop draws every frame. On a wide screen the scenes a section away are a
+   * pixel out of sight, and drew every frame for nobody.
+   */
+  let seen = false;
   let once = false;
   let sparing = false;
   let later = 0;
@@ -85,22 +91,28 @@ export function loop(root: Element, draw: (dt: number, now: number) => void, run
       }, 100);
   };
   const wake = () => {
-    if (raf || document.hidden || !shown || !(running || once)) return;
+    if (raf || document.hidden || !near || !((running && seen) || once)) return;
     if (!last || performance.now() - last > 100) last = performance.now() - 16;
     raf = requestAnimationFrame(tick);
   };
   new IntersectionObserver(
     (entries) => {
       // Several changes can arrive together, oldest first.
-      shown = entries.at(-1)!.isIntersecting;
-      if (!shown && raf) {
+      near = entries.at(-1)!.isIntersecting;
+      if (!near && raf) {
         cancelAnimationFrame(raf);
         raf = 0;
       }
+      // Its state moves only in its frames: one drawn now is the one it shows when it comes into sight.
+      if (near && running) once = true;
       wake();
     },
     { rootMargin: "60px" },
   ).observe(root);
+  new IntersectionObserver((entries) => {
+    seen = entries.at(-1)!.isIntersecting;
+    wake();
+  }).observe(root);
   document.addEventListener("visibilitychange", wake);
   return {
     get running() {
