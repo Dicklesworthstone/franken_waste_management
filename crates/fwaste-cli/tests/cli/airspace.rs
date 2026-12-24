@@ -334,10 +334,8 @@ fn a_late_approval_moves_two_tons_out_of_waste_without_erasing_them() {
             let result = auf.result.as_ref().unwrap();
             assert_eq!(check_result(result), vec![]);
             assert_eq!(result["custody"], env.result.as_ref().unwrap()["custody"]);
-            assert_eq!(
-                result["auf"]["definition"],
-                ["gross", "net_apparent", "waste_only"][i]
-            );
+            let definition = ["gross", "net_apparent", "waste_only"][i];
+            assert_eq!(result["auf"]["definition"], definition);
             let (lo, hi) = expected[i];
             assert_eq!(
                 result["auf"]["st_per_yd3"],
@@ -348,10 +346,26 @@ fn a_late_approval_moves_two_tons_out_of_waste_without_erasing_them() {
             let (exit, again) = fwaste("placed-again", &argv_of(&back[0]));
             assert_eq!(exit, 0);
             assert_eq!(again.as_of, cut);
-            assert_eq!(
-                again.result.unwrap()["airspace"],
-                env.result.as_ref().unwrap()["airspace"]
+            // Every return trip must match a direct status request with this
+            // definition and cut, including all zones and every custody row.
+            let direct = ask(
+                "placed-direct",
+                &["status", "--def", definition, "--zones", "--as-of", cut],
+                &flags,
+                0,
             );
+            assert_eq!(again, direct);
+            // The room is unchanged. Only net apparent use supports a tonnage
+            // estimate. Neither of the other two may inherit that answer.
+            let mut room = env.result.as_ref().unwrap()["airspace"].clone();
+            if definition != "net_apparent" {
+                room["holds"] = json!({
+                    "definition":definition, "status":"unsupported",
+                    "needs":["future_cover","future_settlement"],
+                    "why":"this definition leaves out cover or settlement that the remaining room will also have"
+                });
+            }
+            assert_eq!(again.result.unwrap()["airspace"], room);
         }
     }
 }

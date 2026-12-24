@@ -7,9 +7,7 @@ mod cli_step;
 
 use fwaste_cli::grammar;
 use fwaste_cli::verbs::VERBS;
-use fwaste_wire::claimcheck;
 use fwaste_wire::envelope::Envelope;
-use fwaste_wire::schema::{envelope_schema, validate};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::fs;
@@ -48,39 +46,13 @@ fn run_fwaste(step: &str, cwd: &Path, args: &[String]) -> (i32, Envelope, Value)
         .current_dir(cwd)
         .output()
         .expect("run fwaste");
-    let exit = out.status.code().unwrap_or(-1);
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(text.lines().count(), 1, "{step}: stdout not 1 line: {text}");
-    let env = Envelope::<Value>::decode(out.stdout.trim_ascii_end())
-        .unwrap_or_else(|e| panic!("{step}: invalid envelope ({e:?}): {text}"));
-    assert_eq!(exit, i32::from(env.exit.code()), "{step}: exit mismatch");
-    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(
-        validate(&envelope_schema(), &value),
-        Vec::<String>::new(),
-        "{step}: envelope schema mismatch: {value}"
-    );
-    assert_eq!(
-        claimcheck::check_envelope(out.stdout.trim_ascii_end()).unwrap(),
-        Vec::new(),
-        "{step}: GATE-CLAIM-01 claim check failed: {value}"
-    );
-    println!(
-        "{}",
-        json!({
-            "log": "ADR-VER-04",
-            "gate": "BD-032",
-            "bead": "BD-032",
-            "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into()),
-            "step": step,
-            "command": format!("fwaste {}", args.join(" ")),
-            "exit_code": exit,
-            "envelope_digest": format!("sha256:{:x}", Sha256::digest(&out.stdout)),
-            "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            "refusal_codes": env.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>(),
-            "next_actions": env.next_actions.iter().map(|n| json!({"kind": n.kind, "argv": n.argv})).collect::<Vec<_>>(),
-        })
-    );
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
+    let argv: Vec<_> = args.iter().map(String::as_str).collect();
+    let (exit, env, value, line) =
+        cli_step::checked("GATE-SURF-01", "BD-032", step, &argv, &run, started, &out);
+    let logged: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(logged["gate"], "GATE-SURF-01");
+    assert_eq!(logged["next_actions"], value["next_actions"]);
     (exit, env, value)
 }
 
