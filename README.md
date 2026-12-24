@@ -481,9 +481,11 @@ The bead bodies in `planning/beads_gen/desc/` are the same text as `.beads/issue
 they can be read on GitHub. The `patchNN.py` scripts beside `gen.py` record how the compiler was changed during
 bead polishing; they have been applied and do not run again.
 
-### Try two decisions with just the installed CLI
+<a id="try-two-decisions-with-just-the-installed-cli"></a>
 
-Run `fwaste robot-docs tour` from any directory. Its `examples` contain two synthetic input files with
+### Try the installed CLI from any directory
+
+Run `fwaste robot-docs tour` from any directory. Its `examples` contain three synthetic input files with
 their SHA-256 digests. The tour's commands use the same readers and calculations as local files. The
 examples are separate scenarios. The quote uses the density and remaining life in its own profile.
 
@@ -500,6 +502,17 @@ fwaste airspace status --survey fwaste:example/loads --pin "$pin" \
 The quote changes sign at about 13.18 years. The [three-load survey](docs/airspace.md#follow-placed-loads-back-to-the-scale)
 shows 40 to 60 short tons of remaining capacity. Run it one second earlier to see how a late approval changes that range.
 
+The [haul example](docs/haul-paths.md) follows one origin to two landfills. The roads are dated June 30.
+The prices and the recorded paths first appear on July 1. The direct trip north costs $52.80 to $61.07
+per short ton delivered. Flow control rules out the transfer to the same landfill.
+
+```bash
+pin="$(fwaste robot-docs tour | jq -er '.result.examples.network.sha256')"
+fwaste market paths --origin cell-17 --network fwaste:example/network --pin "$pin" \
+  --as-of 2026-07-01T00:00:00Z |
+  jq '.result | {priced_on, roads: .snapshot.as_of, paths: [.paths[] | {path, usd_per_st, stopped_by}]}'
+```
+
 To review or vary the quote, save the exact bytes to a new file. The example approval covers only this synthetic
 exercise. A real profile requires its own approval. `jq -j` preserves the original final newline without adding one.
 
@@ -508,7 +521,7 @@ exercise. A real profile requires its own approval. `jq -j` preserves the origin
   fwaste quote special --profile 'reviewed offer.json' --plan
 ```
 
-The two `fwaste:example/` names above select packaged inputs explicitly. Prefix a local path with `./` if it
+The `fwaste:example/` names above select packaged inputs explicitly. Prefix a local path with `./` if it
 has the same name. An unreadable local file still fails. If `doctor` reports missing material tables, follow
 [the W0 restoration steps](#restore-the-w0-material-tables) before checking the installation again.
 
