@@ -1,6 +1,8 @@
 """Relay complete BD-033 and BD-084a CLI runs. The Rust tests check each original response."""
+import json
 from pathlib import Path
 import re
+import shlex
 import sys
 import tomllib
 
@@ -95,6 +97,10 @@ def valid_action(a):
             and (a["kind"] == "human" and not args or a["kind"] == "cmd" and args[:1] == ["fwaste"]))
 
 
+def argv(command):
+    return ["fwaste", *shlex.split(command)]
+
+
 def checked(lines, bead, run):
     """Allow libtest to reorder tests. Require every call within each test in its original order."""
     if bead not in SUITES or not run.strip():
@@ -121,7 +127,7 @@ def checked(lines, bead, run):
         digest = row.pop("envelope_digest", None)
         actions = row.pop("next_actions", None)
         if (row != dict(log="ADR-VER-04", bead=bead, gate=gate, run_id=run, step=name,
-                        command=f"fwaste {command}", exit_code=status,
+                        command=shlex.join(argv(command)), exit_code=status,
                         refusal_codes=[f"FWASTE-REF-{refusal}"] if refusal else [])
                 or not isinstance(digest, str) or not re.fullmatch("sha256:[0-9a-f]{64}", digest)
                 or not isinstance(actions, list) or not all(map(valid_action, actions))
@@ -142,6 +148,11 @@ def checked(lines, bead, run):
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["--calls"]:
+            # Let the documentation gate parse every concrete invocation.
+            print(json.dumps([(name, argv(command)) for _, suite in SUITES.values()
+                              for block in suite() for name, command, _, _ in block]))
+            sys.exit(0)
         if len(sys.argv) != 3:
             raise ValueError("expected a suite and its run id")
         print(*checked(sys.stdin, *sys.argv[1:]), sep="\n")
