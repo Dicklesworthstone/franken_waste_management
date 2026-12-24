@@ -6,9 +6,12 @@
 //! - **`gate_record:sha256:<hex>`**, a record id (`digest("gate_record", record.json)`, as `fwaste-verify record`
 //!   prints it). With `--records <dir> --trust <file>`, the record is found among the directories under `<dir>` and
 //!   checked by [`crate::gates::verify_registered`] at the checkout it names, so it must also agree with the gate
-//!   register. The closure stands when passing records at one checkout cover every gate arm (`gate:<id>`) and every
-//!   known answer (`ka:<id>`) the bead closes on. One known answer never stands in for its gate, records from two
-//!   checkouts are never added together, and a `pass_self_verified` result never counts.
+//!   register. Cited passes must cover every gate arm and known answer on one checkout, dependency
+//!   lock and toolchain. For each command and arm, only passes at the latest verified instant count,
+//!   and any tied non-pass withholds credit. Supply the complete directory, including failed runs.
+//!   One known answer never stands in for its gate. A `pass_self_verified` result never counts.
+//!   With `--plans`, every closed task must also match the plans approved by the caller. This
+//!   stricter check accepts no provisional bundles and requires one build across those tasks.
 //! - **`evidence/bootstrap/BD-xxx/`**, a bootstrap bundle. It is accepted only for a bead whose own text grants the
 //!   bootstrap route (ADR-VER-05 as amended), only when it is the bead's own bundle, and only when every line of its
 //!   `MANIFEST.sha256` matches and the manifest lists `command.txt` and `source_revision.txt`. Such a closure is
@@ -24,14 +27,19 @@
 //! the check), that a bundle holds no file beyond its manifest, or that a record's checkout is the commit the bead's
 //! work landed in.
 
-use crate::gates::{self, RECORD, RECORD_KIND, Trust};
-use crate::{VerifyError, digest, refusal};
+use crate::gates::history::History;
+use crate::gates::{RecordReport, Trust};
+use crate::{VerifyError, refusal};
 use fwaste_core::gates::GateDef;
 use fwaste_core::refusal::RefCode;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Component, Path};
+
+mod plans;
+mod records;
+use records::RecordIndex;
 
 pub const VERB: &str = "verify.beads.audit";
 /// The bead text that grants the bootstrap route (the generator writes it into those beads only).
@@ -48,9 +56,11 @@ const KA_REGISTER: &str = include_str!("../../../registries/ka.toml");
 /// How one closure stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing {
-    /// Verified, passing records at one checkout for every check the bead closes on: `(check, record id)`.
+    /// Current, passing records on one build for every required check: `(check, record id)`.
     Record {
         checkout: String,
+        closure: String,
+        toolchain: String,
         records: Vec<(String, String)>,
     },
     /// A verified bootstrap bundle: provisional until its `GateRecord` exists.
@@ -108,12 +118,13 @@ impl Audit {
             .iter()
             .map(|a| {
                 let mut v = match &a.standing {
-                    Standing::Record { checkout, records } => {
+                    Standing::Record { checkout, closure, toolchain, records } => {
                         let records: Vec<Value> = records
                             .iter()
                             .map(|(check, id)| json!({"check": check, "record": id}))
                             .collect();
-                        json!({"standing": "record", "checkout": checkout, "records": records})
+                        json!({"standing": "record", "checkout": checkout, "closure": closure,
+                               "toolchain": toolchain, "records": records})
                     }
                     Standing::Bootstrap {
                         bundle,
@@ -243,18 +254,20 @@ impl Check {
     }
 
     /// A run of the whole gate at this arm's milestone, or of exactly this known answer.
-    fn is_run_by(&self, r: &Cited) -> bool {
+    fn is_run_by(&self, r: &RecordReport) -> bool {
+        let command = r.field("command");
         match self {
             Check::Gate(g) => {
-                r.gate == g.id
-                    && r.milestone == g.milestone
-                    && r.command.strip_prefix("gate:") == Some(g.id)
+                r.field("gate") == g.id
+                    && r.field("class") == g.class
+                    && r.field("rung") == g.rung
+                    && r.field("milestone") == g.milestone
+                    && command.strip_prefix("gate:") == Some(g.id)
             }
-            Check::Ka(id) => r.command.strip_prefix("ka:") == Some(*id),
+            Check::Ka(id) => command.strip_prefix("ka:") == Some(*id),
         }
     }
 }
-
 /// The number and letter of a known answer: `64b` is `(64, "b")`.
 fn ka_number(s: &str) -> Option<(u32, &str)> {
     let digits = s.bytes().take_while(u8::is_ascii_digit).count();
@@ -390,168 +403,6 @@ fn cited_bundles(reason: &str) -> Vec<String> {
         .collect()
 }
 
-/// Every record under `dir`, by id.
-fn index_records(dir: &Path) -> Result<BTreeMap<String, std::path::PathBuf>, String> {
-    let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut out = BTreeMap::new();
-    for e in rd.flatten() {
-        let p = e.path();
-        let is_dir = std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir());
-        if !is_dir {
-            continue;
-        }
-        if let Ok(bytes) = std::fs::read(p.join(RECORD)) {
-            out.insert(digest(RECORD_KIND, &bytes), p);
-        }
-    }
-    Ok(out)
-}
-
-/// A record that verifies, reduced to what a closure compares.
-#[derive(Debug, Clone)]
-struct Cited {
-    id: String,
-    gate: String,
-    milestone: String,
-    command: String,
-    checkout: String,
-    at: String,
-    result: String,
-}
-
-fn verified(id: &str, dir: &Path, trust: &Trust) -> Result<Cited, String> {
-    let body = std::fs::read(dir.join(RECORD))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .map(|v| v["body"].clone())
-        .unwrap_or(Value::Null);
-    let field = |k: &str| body[k].as_str().unwrap_or("").to_string();
-    match gates::verify_registered(dir, &field("gate"), &field("checkout"), trust) {
-        Ok(_) => Ok(Cited {
-            id: id.to_string(),
-            gate: field("gate"),
-            milestone: field("milestone"),
-            command: field("command"),
-            checkout: field("checkout"),
-            at: field("at"),
-            result: body["result"]["kind"].as_str().unwrap_or("").to_string(),
-        }),
-        Err(VerifyError::Refused(r)) => Err(format!(
-            "record {id} does not verify: {} ({})",
-            r.cause,
-            r.evidence.join("; ")
-        )),
-        Err(e) => Err(format!("record {id} does not verify: {e:?}")),
-    }
-}
-
-/// Judge the records a close reason cites, together: one checkout must cover every check.
-fn judge_records(
-    ids: &[String],
-    checks: &Result<Vec<Check>, String>,
-    records: Option<&Records>,
-    index: &BTreeMap<String, std::path::PathBuf>,
-) -> Standing {
-    let checks = match checks {
-        Ok(c) => c,
-        Err(why) => return Standing::Unsupported { why: why.clone() },
-    };
-    let Some(rec) = records else {
-        return Standing::Unsupported {
-            why: format!(
-                "cites {RECORD_CITE}{}, but no --records and --trust were given to check it",
-                ids[0]
-            ),
-        };
-    };
-    let mut why = Vec::new();
-    let mut self_verified = None;
-    let mut by_checkout = BTreeMap::<String, BTreeMap<String, String>>::new();
-    for id in ids {
-        let Some(dir) = index.get(id) else {
-            why.push(format!(
-                "cites {RECORD_CITE}{id}, which no record under {} has",
-                rec.dir.display()
-            ));
-            continue;
-        };
-        let r = match verified(id, dir, rec.trust) {
-            Ok(r) => r,
-            Err(e) => {
-                why.push(e);
-                continue;
-            }
-        };
-        let ours: Vec<String> = checks
-            .iter()
-            .filter(|c| c.is_run_by(&r))
-            .map(Check::name)
-            .collect();
-        if ours.is_empty() {
-            why.push(format!(
-                "record {id} is for {} at {} ({}), not a gate or KA row this bead closes on",
-                r.gate, r.milestone, r.command
-            ));
-        } else if r.result == "pass_self_verified" {
-            self_verified = Some(r.id);
-        } else if r.result != "pass" {
-            why.push(format!(
-                "record {id} verifies but its result is {}, which does not count",
-                r.result
-            ));
-        } else {
-            let found = by_checkout.entry(r.checkout).or_default();
-            for check in ours {
-                found.insert(check, r.id.clone());
-            }
-        }
-    }
-    let missing = |found: &BTreeMap<String, String>| -> Vec<String> {
-        let names = checks.iter().map(Check::name);
-        names.filter(|n| !found.contains_key(n)).collect()
-    };
-    if let Some((checkout, found)) = by_checkout.iter().find(|(_, f)| missing(f).is_empty()) {
-        return Standing::Record {
-            checkout: checkout.clone(),
-            records: found
-                .iter()
-                .map(|(c, id)| (c.clone(), id.clone()))
-                .collect(),
-        };
-    }
-    if let Some(record) = self_verified {
-        return Standing::PassSelfVerified { record };
-    }
-    for (checkout, found) in &by_checkout {
-        why.push(format!(
-            "at checkout {checkout} no passing record is cited for {}",
-            missing(found).join(", ")
-        ));
-    }
-    Standing::Unsupported {
-        why: why.join("; "),
-    }
-}
-
-/// The latest record of a check that is not a pass. A bundle cannot outlive the runner's own rerun.
-fn failed_rerun(checks: &[Check], runs: &[Cited]) -> Option<String> {
-    checks.iter().find_map(|c| {
-        let last = runs
-            .iter()
-            .filter(|r| c.is_run_by(r))
-            .max_by(|a, b| (&a.at, &a.id).cmp(&(&b.at, &b.id)))?;
-        (last.result != "pass").then(|| {
-            format!(
-                "the runner's latest record of {} ({} at {}) is {}, not a pass",
-                c.name(),
-                last.id,
-                last.at,
-                last.result
-            )
-        })
-    })
-}
-
 /// Check a bootstrap bundle's manifest. The number of files it lists, and the revision its source file names.
 pub fn check_bundle(dir: &Path) -> Result<(usize, Option<String>), String> {
     let is_dir = std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir());
@@ -629,17 +480,29 @@ fn judge_bundle(name: &str, bead: &Bead, root: &Path) -> Standing {
 
 /// Audit every closed bead in `issues`, reading bootstrap bundles under `root` and, when given, gate records.
 pub fn audit(issues: &Path, root: &Path, records: Option<Records>) -> Result<Audit, VerifyError> {
+    audit_with_plans(issues, root, records, None)
+}
+
+pub(crate) fn audit_with_plans(
+    issues: &Path,
+    root: &Path,
+    records: Option<Records>,
+    plan_file: Option<&Path>,
+) -> Result<Audit, VerifyError> {
     let beads = parse(issues)?;
-    let index = match &records {
-        Some(r) => index_records(r.dir).map_err(VerifyError::Usage)?,
-        None => BTreeMap::new(),
+    if plan_file.is_some() && records.is_none() {
+        return Err(VerifyError::Usage(
+            "--plans requires --records and --trust".into(),
+        ));
+    }
+    let selected = plan_file
+        .map(|file| plans::read(file, &beads))
+        .transpose()?;
+    let history = match records {
+        Some(r) => History::read(r.dir, r.trust)?,
+        None => History::default(),
     };
-    let runs: Vec<Cited> = records.as_ref().map_or_else(Vec::new, |r| {
-        index
-            .iter()
-            .filter_map(|(id, dir)| verified(id, dir, r.trust).ok())
-            .collect()
-    });
+    let index = RecordIndex::new(&history);
     let mut closed = Vec::new();
     for b in beads.iter().filter(|b| b.status == "closed") {
         let standing = if b.epic {
@@ -665,13 +528,23 @@ pub fn audit(issues: &Path, root: &Path, records: Option<Records>) -> Result<Aud
                     why: format!("an epic closed with open children: {}", open.join(", ")),
                 }
             }
+        } else if let Some(plans) = &selected {
+            let checks = closes_on(&b.description);
+            let id = plan_id(&b.title).unwrap_or_default();
+            let ids = cited_records(&b.close_reason);
+            match plans.get(&id) {
+                Some(pins) => index.judge(&ids, &checks, records.map(|r| r.dir), Some(pins)),
+                None => Standing::Unsupported {
+                    why: format!("no approved plans supplied for {id}"),
+                },
+            }
         } else {
             let checks = closes_on(&b.description);
             let mut tried = Vec::new();
             let mut found = None;
             let cited = cited_records(&b.close_reason);
             if !cited.is_empty() {
-                let s = judge_records(&cited, &checks, records.as_ref(), &index);
+                let s = index.judge(&cited, &checks, records.map(|r| r.dir), None);
                 if s.stands() {
                     found = Some(s);
                 } else {
@@ -679,7 +552,7 @@ pub fn audit(issues: &Path, root: &Path, records: Option<Records>) -> Result<Aud
                 }
             }
             if found.is_none() {
-                let rerun = checks.as_ref().ok().and_then(|c| failed_rerun(c, &runs));
+                let rerun = checks.as_ref().ok().and_then(|c| index.failed_rerun(c));
                 for name in cited_bundles(&b.close_reason) {
                     let s = match &rerun {
                         Some(why) => Standing::Unsupported { why: why.clone() },
@@ -723,6 +596,9 @@ pub fn audit(issues: &Path, root: &Path, records: Option<Records>) -> Result<Aud
             plan_id: plan_id(&b.title),
             standing,
         });
+    }
+    if selected.is_some() {
+        plans::require_one_build(&mut closed);
     }
     Ok(Audit {
         beads: beads.len(),

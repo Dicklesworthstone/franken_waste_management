@@ -6,14 +6,20 @@ use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_core::units::{CustodyMass, SourceQuantity, UG_PER_ST};
 use fwaste_ledger::journal::{self, Receipt};
 use fwaste_ledger::{EffectKind, Intent, OccurrenceId, Writer};
-use fwaste_verify::e2e::check_steps;
+use fwaste_verify::e2e::{check_registered, check_steps, expectations};
 use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
 use fwaste_wire::envelope::World;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+#[path = "paid_stop/placement.rs"]
+mod placement;
+#[path = "support/receipts.rs"]
+mod receipts;
 
 struct Scratch(PathBuf);
 
@@ -49,6 +55,7 @@ fn events(route: &Value, day: &Value) -> Vec<(EffectKind, Value)> {
     let mut truck = CustodyMass::ZERO;
     let mut placed = CustodyMass::ZERO;
     let mut fee = 0;
+    let mut dumps = 0;
     let mut effects = Vec::new();
     for leg in route["legs"].as_array().unwrap() {
         assert_eq!(truck, mass(&leg["before"]));
@@ -68,22 +75,14 @@ fn events(route: &Value, day: &Value) -> Vec<(EffectKind, Value)> {
                 }
             }
             "gate-1" => {
-                let ticket = &leg["ticket"];
-                let net = mass(&ticket["gross"])
-                    .checked_sub(mass(&ticket["tare"]))
-                    .unwrap();
-                assert_eq!(net, truck);
-                assert_eq!(net.ug(), i128::from(ticket["net_ug"].as_u64().unwrap()));
-                assert_eq!(ticket["cell"], "cell-1");
-                let cy = ticket["debit_cy"].as_str().unwrap();
-                let (n, d) = cy.split_once('/').unwrap_or((cy, "1"));
-                let (n, d) = (n.parse::<i128>().unwrap(), d.parse::<i128>().unwrap());
-                assert!(n > 0 && d > 0);
-                assert_eq!(n * UG_PER_ST, 2 * d * net.ug());
-                placed = placed.checked_add(net).unwrap();
-                truck = truck.checked_sub(net).unwrap();
-                effects.push((EffectKind::CustodyMove, leg.clone()));
-                effects.push((EffectKind::AirspaceDebit, ticket.clone()));
+                assert!(truck > CustodyMass::ZERO);
+                assert!(leg["finish"].as_u64().unwrap() <= day["gate_closes"].as_u64().unwrap());
+                dumps += 1;
+                let (unload, debit) = placement::unload(leg, dumps, truck);
+                placed = placed.checked_add(truck).unwrap();
+                truck = CustodyMass::ZERO;
+                effects.push((EffectKind::CustodyMove, unload));
+                effects.push((EffectKind::AirspaceDebit, debit));
             }
             other => {
                 assert_eq!(other, "yard");
@@ -107,12 +106,8 @@ fn events(route: &Value, day: &Value) -> Vec<(EffectKind, Value)> {
     effects
 }
 
-fn replay(path: &Path, effects: &[(EffectKind, Value)]) {
-    let valid = TimeInterval::new(
-        Date::new(2026, 12, 1).unwrap(),
-        Date::new(2026, 12, 2).unwrap(),
-    )
-    .unwrap();
+fn replay(path: &Path, bundle: &Path, effects: &[(EffectKind, Value)]) {
+    let valid = TimeInterval::new(placement::day(), Date::new(2026, 12, 2).unwrap()).unwrap();
     let mut receipts: Vec<Receipt> = Vec::new();
     // Reopen after all acknowledgements. Every retry must return its original receipt.
     for attempt in 0..2 {
@@ -125,7 +120,7 @@ fn replay(path: &Path, effects: &[(EffectKind, Value)]) {
                 occurrence: OccurrenceId::from_bytes(((i + 1) as u128).to_be_bytes()),
                 kind: *kind,
                 world: World::Sim,
-                cell: "cell-1",
+                cell: placement::COMPANY,
                 payload: &payload,
                 parents: parents.as_slice(),
                 valid,
@@ -136,8 +131,14 @@ fn replay(path: &Path, effects: &[(EffectKind, Value)]) {
                 receipts.push(receipt);
             } else {
                 assert_eq!(receipt, receipts[i]);
-                if *kind == EffectKind::ServiceEvent {
-                    let changed = to_canonical_bytes(&json!({"stop":"lift","fee_usd":39})).unwrap();
+                if matches!(kind, EffectKind::ServiceEvent | EffectKind::AirspaceDebit) {
+                    let mut altered = value.clone();
+                    if *kind == EffectKind::ServiceEvent {
+                        altered["fee_usd"] = json!(39);
+                    } else {
+                        altered["entry"]["placement"]["cell_id"] = json!("cell-2");
+                    }
+                    let changed = to_canonical_bytes(&altered).unwrap();
                     let error = writer
                         .admit(
                             &Intent {
@@ -160,9 +161,29 @@ fn replay(path: &Path, effects: &[(EffectKind, Value)]) {
     assert_eq!(report.head, receipts.last().unwrap().root);
     assert_eq!(report.entries, effects.len() as u64);
     assert_eq!(report.payloads_verified, report.entries);
-    for receipt in receipts {
-        journal::verify_receipt(path, &receipt).unwrap();
+    for receipt in &receipts {
+        journal::verify_receipt(path, receipt).unwrap();
     }
+    // Acknowledgements for distinct unloads must point to distinct committed debits.
+    // Repeating a valid receipt cannot account for unloading the truck twice.
+    let mut debits: Vec<_> = effects
+        .iter()
+        .zip(&receipts)
+        .filter(|((kind, _), _)| *kind == EffectKind::AirspaceDebit)
+        .map(|(_, receipt)| receipt.key)
+        .collect();
+    journal::check_airspace_debits(path, placement::COMPANY, &debits).unwrap();
+    debits.push(debits[0]);
+    let reused = journal::check_airspace_debits(path, placement::COMPANY, &debits).unwrap_err();
+    assert_eq!(reused.code(), Some(RefCode::Ref111));
+
+    receipts::export(path, bundle, &receipts);
+    let checked = fwaste_verify::verify_bundle(bundle).unwrap();
+    assert_eq!(checked.head, Some(report.head.0.to_string()));
+    assert_eq!(checked.journal_entries, Some(report.entries));
+    assert_eq!(checked.receipts, report.entries);
+    assert_eq!(checked.payloads_verified, report.entries);
+    assert_eq!(checked.payloads_expired, 0);
 }
 
 #[test]
@@ -196,7 +217,8 @@ fn retry_each_complete_route_without_another_fee_or_debit() {
     let dir = scratch();
     let mut transcript = String::new();
     let mut source = Sha256::new();
-    let mut total = 0;
+    let mut census = vec![];
+    let mut outputs = vec![];
     let expected = [
         ("fit", Some("119/6"), 1),
         ("detour", Some("-23/3"), 0),
@@ -214,8 +236,11 @@ fn retry_each_complete_route_without_another_fee_or_debit() {
             step["envelope_digest"],
             format!("sha256:{:x}", Sha256::digest(raw))
         );
-        let report: Value = from_strict_json(raw).unwrap();
+        let envelope: Value = from_strict_json(raw).unwrap();
+        assert_eq!(envelope["world"], "sim");
+        let report = &envelope["result"];
         assert_eq!(report["synthetic"], true);
+        assert_eq!(report["truck"], placement::TRUCK);
         assert_eq!(report["delta_usd"].as_str(), margin);
         assert_eq!(report["selected"], selected);
         for (j, route) in report["routes"].as_array().unwrap().iter().enumerate() {
@@ -224,23 +249,102 @@ fn retry_each_complete_route_without_another_fee_or_debit() {
                 continue;
             }
             let path = dir.0.join(format!("{name}-{j}"));
-            replay(&path, &events(route, &report["day"]));
-            total += 1;
+            let bundle = dir.0.join(format!("{name}-{j}-bundle"));
+            replay(&path, &bundle, &events(route, &report["day"]));
+            census.push(placement::census(&bundle, name, j));
         }
         source.update(raw);
+        outputs.push((name, raw));
         transcript.push_str(line);
         transcript.push('\n');
     }
-    assert_eq!(total, 20);
+    assert_eq!(census.len(), 20);
+    let custody = to_canonical_bytes(&json!({
+        "source":format!("sha256:{:x}",source.finalize()),"routes":census
+    }))
+    .unwrap();
+    outputs.push(("custody", &custody));
     let receipt = json!({
         "log":"ADR-VER-04", "gate":"GATE-ROUTE-01", "bead":"BD-239",
         "run_id":run, "step":"custody",
         "command":"cargo test -j 1 --locked -p fwaste-verify --test paid_stop -- --nocapture --test-threads 1",
-        "exit_code":0, "envelope_digest":format!("sha256:{:x}", source.finalize()),
+        "exit_code":0, "envelope_digest":format!("sha256:{:x}", Sha256::digest(&custody)),
         "duration_ms":u64::try_from(started.elapsed().as_millis()).unwrap(),
         "refusal_codes":[], "next_actions":[],
     });
     transcript.push_str(&receipt.to_string());
     assert_eq!(check_steps(&transcript, &run), Ok(7));
+    // Exercise the actual relay even in a workspace test without an external runner.
+    let mut frames = Vec::new();
+    for (name, bytes) in outputs {
+        let mut frame = format!("BD239-OUTPUT {name} ");
+        for byte in bytes {
+            write!(frame, "{byte:02x}").unwrap();
+        }
+        frames.push(frame);
+    }
+    let captures = dir.0.join("captures");
+    std::fs::create_dir(&captures).unwrap();
+    let relay = |case: &str, frames: &[String]| {
+        let input = dir.0.join(case);
+        std::fs::write(&input, format!("{transcript}\n{}\n", frames.join("\n"))).unwrap();
+        Command::new("timeout")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .env("FWASTE_E2E_RUN_ID", &run)
+            .env("FWASTE_E2E_CAPTURE", &captures)
+            .stdin(std::fs::File::open(input).unwrap())
+            .args([
+                "-k",
+                "10",
+                "30",
+                "python3",
+                "-I",
+                "-B",
+                "tests/e2e/bd-239/replay.py",
+                "--check-native",
+            ])
+            .output()
+            .unwrap()
+    };
+    let mut reordered = frames.clone();
+    reordered.swap(0, 1);
+    let mut altered = frames.clone();
+    altered.last_mut().unwrap().push_str("20");
+    for (case, bad) in [
+        ("missing", &frames[..6]),
+        ("reordered", &reordered[..]),
+        ("altered", &altered[..]),
+    ] {
+        let rejected = relay(case, bad);
+        assert_eq!(rejected.status.code(), Some(8), "{case}");
+        let failure: Value = from_strict_json(&rejected.stdout).unwrap();
+        assert_eq!(failure["refusals"][0]["code"], "FWASTE-REF-531");
+        assert!(
+            !failure["next_actions"][0]["why"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(std::fs::read_dir(&captures).unwrap().count(), 0);
+    }
+    let accepted = relay("original", &frames);
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    assert_eq!(accepted.stdout, format!("{transcript}\n").as_bytes());
+    let steps = expectations(&feed["steps"]).unwrap();
+    assert_eq!(std::fs::read_dir(&captures).unwrap().count(), 7);
+    assert_eq!(
+        check_registered(&transcript, &run, "GATE-ROUTE-01", &steps, |name| {
+            let file = format!("{:x}", Sha256::digest(name.as_bytes()));
+            std::fs::read(captures.join(file)).map_err(|e| e.to_string())
+        }),
+        Ok(7)
+    );
     println!("{transcript}");
+    if std::env::var_os("FWASTE_E2E_RUN_ID").is_some() {
+        println!("{}", frames.join("\n"));
+    }
 }

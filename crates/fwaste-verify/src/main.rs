@@ -6,7 +6,7 @@
 //! - `fwaste-verify bundle <path> [--as-of <YYYY-MM-DDTHH:MM:SSZ>]`: a bundle's manifest, journal, CAS and receipts.
 //! - `fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> [--candidate <digest>] [--as-of <t>]`: a gate runner's
 //!   signed `GateRecord` (ADR-VER-02).
-//! - `fwaste-verify beads audit <issues.jsonl> [--root <dir>] [--records <dir> --trust <file>]`: every closed bead
+//! - `fwaste-verify beads audit <issues.jsonl> [--root <dir>] [--records <dir> --trust <file> [--plans <file>]]`: every closed bead
 //!   cites a gate record or its bootstrap bundle, and the evidence checks (ADR-VER-05; GATE-VERIFY-02).
 //! - `fwaste-verify gates [--milestone <m>] [--records <dir> --trust <file>]`: the gate register, and which rows have
 //!   a record that counts (BD-008).

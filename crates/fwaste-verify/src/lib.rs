@@ -13,6 +13,9 @@
 //! - optionally `receipts.jsonl`: `{"key":"<occurrence>:sha256:<hex>","root":"sha256:<hex>","seq":<n>}` per line;
 //! - optionally folds, census manifests and inclusion proofs under `folds/`, `census/` and `proofs/` ([`census`]).
 //!
+//! Each parent must be the exact occurrence and payload digest of an earlier
+//! commit. The journal preserves that link even if the parent payload expired.
+//!
 //! Every file this tool reads (the journal, receipts, retention log and CAS objects) must be in the manifest. Any
 //! other file outside it is reported as unattested: present, not checked, and not to be relied on. Attestations
 //! written after the manifest, such as RFC 3161 tokens over it, are necessarily outside it.
@@ -42,7 +45,7 @@ use fwaste_wire::exact::Decimal;
 use fwaste_wire::noclaim::NoClaimFlags;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -490,13 +493,14 @@ struct Body {
     seq: u64,
     prior: String,
     tx_time: i64,
+    fence: u64,
     valid: (Date, Date),
     occurrence: String,
     forecast: bool,
     payload: (String, u64),
 }
 
-fn body_fields(v: &Value) -> Result<Body, String> {
+fn body_fields(v: &Value, committed: &HashMap<String, String>) -> Result<Body, String> {
     let o = v.as_object().ok_or("the body is not an object")?;
     let keys: Vec<&str> = o.keys().map(String::as_str).collect();
     if keys != BODY_FIELDS {
@@ -526,19 +530,39 @@ fn body_fields(v: &Value) -> Result<Body, String> {
     if !is_hex(occurrence, 32) {
         return Err(format!("occurrence {occurrence:?} is not 32 hex digits"));
     }
-    if !o["parents"]
+    if s("cell")?.trim().is_empty() {
+        return Err("blank company cell".into());
+    }
+    serde_json::from_value::<World>(o["world"].clone()).map_err(|e| format!("world: {e}"))?;
+    // The verifier cannot link the writer. These are the journal v1 wire names.
+    let forecast = match s("kind")? {
+        "forecast_registration" => true,
+        "custody_move" | "estimated_movement" | "transformation" | "airspace_debit"
+        | "survey_epoch" | "admission" | "service_event" | "invoice" | "payment"
+        | "contract_event" | "liability_accrual" | "score_receipt" | "ingest_snapshot"
+        | "resolution" => false,
+        kind => return Err(format!("unknown journal v1 effect kind {kind:?}")),
+    };
+    for value in o["parents"]
         .as_array()
-        .is_some_and(|a| a.iter().all(Value::is_string))
+        .ok_or("parents is not a list of keys")?
     {
-        return Err("parents is not a list of keys".into());
+        let parent = value.as_str().ok_or("parent is not a key")?;
+        let (id, digest) = parent.split_once(':').ok_or("invalid parent key")?;
+        if committed.get(id).map(String::as_str) != Some(digest) {
+            return Err(format!(
+                "parent {parent} is not an earlier committed effect"
+            ));
+        }
     }
     Ok(Body {
         seq: o["seq"].as_u64().ok_or("seq is not a count")?,
         prior: s("prior")?.to_string(),
         tx_time: o["tx_time"].as_i64().ok_or("tx_time is not an integer")?,
+        fence: o["fence"].as_u64().ok_or("fence is not a count")?,
         valid: (date("valid_start")?, date("valid_end")?),
         occurrence: occurrence.to_string(),
-        forecast: s("kind")? == "forecast_registration",
+        forecast,
         payload,
     })
 }
@@ -578,7 +602,8 @@ fn verify_journal(
     let mut reader = BufReader::new(file);
     let mut prior = digest("state-root", b"genesis");
     let mut last_tx = i64::MIN;
-    let mut occurrences: HashSet<String> = HashSet::new();
+    let mut last_fence = 0;
+    let mut occurrences = HashMap::new();
     let mut effects: BTreeMap<String, (u64, u64, bool)> = BTreeMap::new();
     let mut receipts_seen = 0u64;
     let mut n = 0u64;
@@ -614,7 +639,7 @@ fn verify_journal(
         }
         match from_canonical_json::<Value>(body)
             .map_err(|e| e.to_string())
-            .and_then(|v| body_fields(&v))
+            .and_then(|v| body_fields(&v, &occurrences))
         {
             Err(e) => f.bad(format!("{JOURNAL} line {no}: {e}")),
             Ok(b) => {
@@ -643,7 +668,17 @@ fn verify_journal(
                         b.valid.0, b.valid.1
                     ));
                 }
-                if !occurrences.insert(b.occurrence.clone()) {
+                if b.fence == 0 || b.fence < last_fence {
+                    f.bad(format!(
+                        "{JOURNAL} line {no}: invalid writer fence {} after {last_fence}",
+                        b.fence
+                    ));
+                }
+                last_fence = last_fence.max(b.fence);
+                if occurrences
+                    .insert(b.occurrence.clone(), b.payload.0.clone())
+                    .is_some()
+                {
                     f.bad(format!(
                         "{JOURNAL} line {no}: occurrence {} is committed twice",
                         b.occurrence
@@ -858,7 +893,7 @@ pub fn envelope_with(
 pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwaste-verify census <manifest> \
                          [--as-of <t>] | fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> \
                          [--candidate <digest>] [--as-of <t>] | fwaste-verify beads audit <issues.jsonl> [--root <dir>] \
-                         [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify gates [--milestone <m>] \
+                         [--records <dir> --trust <file> [--plans <file>]] [--as-of <t>] | fwaste-verify gates [--milestone <m>] \
                          [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify plan check \
                          [--plan <file>] [--as-of <t>] | fwaste-verify envelope <file> [--as-of <t>] \
                          | fwaste-verify wording <file> [--as-of <t>]";
@@ -918,7 +953,7 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
     let allowed: &[&str] = if verb == gates::VERB {
         &["--as-of", "--gate", "--checkout", "--trust", "--candidate"]
     } else if verb == beads::VERB {
-        &["--as-of", "--root", "--records", "--trust"]
+        &["--as-of", "--root", "--records", "--trust", "--plans"]
     } else {
         &["--as-of"]
     };
@@ -997,7 +1032,7 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
     response
 }
 
-/// `fwaste-verify beads audit <issues.jsonl> [--root <dir>] [--records <dir> --trust <file>]`. The root defaults to
+/// `fwaste-verify beads audit <issues.jsonl> [--root <dir>] [--records <dir> --trust <file> [--plans <file>]]`. The root defaults to
 /// the directory that holds the export's `.beads/` directory.
 fn beads_audit(path: &str, flags: &BTreeMap<&str, &str>, as_of: &str) -> (Envelope, i32) {
     let usage = |why: String| envelope_with(beads::VERB, Err(&VerifyError::Usage(why)), as_of);
@@ -1023,7 +1058,12 @@ fn beads_audit(path: &str, flags: &BTreeMap<&str, &str>, as_of: &str) -> (Envelo
     let records = trust
         .as_ref()
         .map(|(dir, t)| beads::Records { dir, trust: t });
-    let outcome = beads::audit(issues, &root, records).and_then(|a| beads::outcome(&a));
+    let plans = flags.get("--plans").map(Path::new);
+    let outcome = beads::audit_with_plans(issues, &root, records, plans).and_then(|a| {
+        let mut report = beads::outcome(&a)?;
+        report["plans_checked"] = serde_json::json!(plans.is_some());
+        Ok(report)
+    });
     envelope_with(beads::VERB, outcome.as_ref().cloned(), as_of)
 }
 

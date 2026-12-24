@@ -1,44 +1,30 @@
 //! One gate inventory and one effective deadline check for both status commands.
 //! Scope is the caller's record directory. This cannot detect an omitted rerun.
-use super::{RECORD, RecordReport, Trust, VerifyError, record_rows, verify_registered};
+use super::history::{Attempt, Build, History, Row, latest};
+use super::{Trust, VerifyError, record_rows};
 use crate::plan::EARLY_EXITS;
 use fwaste_core::gates::{GATES, GateDef, MILESTONES};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-// Two rows of a gate cannot share class, rung and milestone. Gate inputs
-// differ from gate to gate, but the build under test must stay the same.
-type Row = [String; 4];
-type Build = [String; 3];
-
 fn key(g: &GateDef) -> Row {
     [g.id, g.class, g.rung, g.milestone].map(str::to_owned)
 }
 
-struct Attempt {
-    dir: String,
-    result: RecordReport,
-}
-
 impl Attempt {
-    fn field(&self, k: &str) -> &str {
-        self.result.body[k].as_str().expect("verified record field")
-    }
-
-    fn withheld(&self, why: &str) -> Value {
+    fn rejected_row(&self, why: &str) -> Value {
         json!({
             "dir": self.dir,
             "record": self.result.record,
-            "gate": self.field("gate"),
-            "command": self.field("command"),
+            "gate": self.result.field("gate"),
+            "command": self.result.field("command"),
             "result": self.result.body["result"]["kind"],
-            "at": self.field("at"),
+            "at": self.result.field("at"),
             "why": why,
         })
     }
 }
-
 #[derive(Default)]
 struct Evidence {
     // A key with no passing ids identifies an attempted but missing gate.
@@ -49,88 +35,37 @@ struct Evidence {
 
 impl Evidence {
     fn read(dir: &Path, trust: &Trust) -> Result<Self, VerifyError> {
-        let unreadable = |e| VerifyError::Usage(format!("{}: {e}", dir.display()));
-        let mut dirs = Vec::new();
-        for entry in std::fs::read_dir(dir).map_err(unreadable)? {
-            let entry = entry.map_err(unreadable)?;
-            if entry.file_type().map_err(unreadable)?.is_dir() {
-                dirs.push(entry.path());
-            }
-        }
-        dirs.sort();
+        let history = History::read(dir, trust)?;
         let mut evidence = Self::default();
-        let mut attempts: BTreeMap<(Row, Build), Vec<Attempt>> = BTreeMap::new();
-        for d in dirs {
-            let name = d
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            // The initial read provides only the expected gate and checkout.
-            // Classify exclusively from the body returned by verification.
-            let hint = std::fs::read(d.join(RECORD))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                .unwrap_or(Value::Null);
-            let expected = |k: &str| hint["body"][k].as_str().unwrap_or("");
-            let record = match verify_registered(&d, expected("gate"), expected("checkout"), trust)
-            {
-                Ok(r) => r,
-                Err(VerifyError::Refused(r)) => {
-                    evidence
-                        .rejected
-                        .push(json!({"dir": name, "why": r.cause, "findings": r.evidence}));
-                    continue;
+        for rejected in history.rejected {
+            let name = rejected.dir;
+            evidence.rejected.push(match rejected.error {
+                VerifyError::Refused(r) => {
+                    json!({"dir": name, "why": r.cause, "findings": r.evidence})
                 }
-                Err(VerifyError::Usage(why)) => {
-                    evidence.rejected.push(json!({"dir": name, "why": why}));
-                    continue;
-                }
-            };
-            let attempt = Attempt {
-                dir: name,
-                result: record,
-            };
-            if attempt.field("command").strip_prefix("gate:") != Some(attempt.field("gate")) {
+                VerifyError::Usage(why) => json!({"dir": name, "why": why}),
+            });
+        }
+        for ((row, build, command), group) in history.groups {
+            if command.strip_prefix("gate:") != Some(row[0].as_str()) {
                 evidence
                     .not_counting
-                    .push(attempt.withheld("not a whole-gate run"));
+                    .extend(group.iter().map(|a| a.rejected_row("not a whole-gate run")));
                 continue;
             }
-            let value = |k| attempt.field(k).to_owned();
-            let row = ["gate", "class", "rung", "milestone"].map(value);
-            let build = ["checkout", "closure", "toolchain"].map(value);
-            attempts.entry((row, build)).or_default().push(attempt);
-        }
-        // check_as_of requires fixed-width UTC down to the second. If two
-        // results tie at the latest instant, every one must be a pass.
-        for ((row, build), group) in attempts {
             let ids = evidence
                 .by_row
                 .entry(row)
                 .or_default()
                 .entry(build)
                 .or_default();
-            let latest = group
-                .iter()
-                .map(|a| a.field("at"))
-                .max()
-                .expect("nonempty group");
-            let blocked = group
-                .iter()
-                .any(|a| a.field("at") == latest && !a.result.counts);
+            let last = latest(group.iter().map(|a| &a.result)).expect("nonempty group");
             for a in &group {
-                let why = if a.field("at") != latest {
-                    "superseded by a later verified run"
-                } else if !a.result.counts {
-                    "latest result is not a pass"
-                } else if blocked {
-                    "another result at this instant is not a pass"
+                if let Some(why) = a.result.withheld(last) {
+                    evidence.not_counting.push(a.rejected_row(why));
                 } else {
                     ids.insert(a.result.record.clone());
-                    continue;
-                };
-                evidence.not_counting.push(a.withheld(why));
+                }
             }
         }
         evidence

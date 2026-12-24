@@ -49,6 +49,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
+#[path = "support/receipts.rs"]
+mod receipts;
+use receipts::export;
+
 const T0: i64 = 1_800_000_000;
 const AS_OF: &str = "2027-01-15T08:00:00Z";
 const COMPANY: &str = "trace-company";
@@ -635,49 +639,6 @@ fn run_trace(ledger: &Path, i: &Inputs) -> Result<Trace, Refusal> {
         payloads: [ticket, debit, card],
         head: w.head(),
     })
-}
-
-/// Export the ledger as `fwaste-verify` reads it: the journal backup, the receipts and a SHA-256 manifest.
-fn export(ledger: &Path, bundle: &Path, receipts: &[Receipt]) {
-    journal::backup(ledger, bundle).unwrap();
-    let mut lines = Vec::new();
-    for r in receipts {
-        lines.extend(canonical(
-            &json!({"key": r.key.to_string(), "root": r.root.0.to_string(), "seq": r.seq}),
-        ));
-        lines.push(b'\n');
-    }
-    std::fs::write(bundle.join(fwaste_verify::RECEIPTS), lines).unwrap();
-    let mut files = Vec::new();
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else {
-                out.push(
-                    p.strip_prefix(root)
-                        .unwrap()
-                        .to_str()
-                        .unwrap()
-                        .replace('\\', "/"),
-                );
-            }
-        }
-    }
-    walk(bundle, bundle, &mut files);
-    files.sort();
-    let mut m = String::new();
-    for f in files
-        .iter()
-        .filter(|f| f.as_str() != fwaste_verify::MANIFEST)
-    {
-        m.push_str(&format!(
-            "{:x}  {f}\n",
-            Sha256::digest(std::fs::read(bundle.join(f)).unwrap())
-        ));
-    }
-    std::fs::write(bundle.join(fwaste_verify::MANIFEST), m).unwrap();
 }
 
 fn golden() -> Vec<u8> {

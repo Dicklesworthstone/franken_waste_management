@@ -20,6 +20,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "beads_audit/history.rs"]
+mod history;
+#[path = "beads_audit/selection.rs"]
+mod selection;
+
 const RUNNER: &str = "gaterun-1";
 const RUNNER_SEED: [u8; 32] = [7; 32];
 const AUTHOR_SEED: [u8; 32] = [9; 32];
@@ -198,6 +203,10 @@ fn record_at(
         "runner": RUNNER,
         "toolchain": "rustc 1.95.0 (stable) x86_64-unknown-linux-gnu",
     });
+    signed(records, name, body, seed)
+}
+
+fn signed(records: &Path, name: &str, body: Value, seed: [u8; 32]) -> String {
     let sig = SigningKey::from_bytes(&seed).sign(&gates::signing_message(&body).unwrap());
     let rec = json!({
         "attestation": {"alg": "ed25519", "key": public(seed), "sig": hex(&sig.to_bytes())},
@@ -290,13 +299,16 @@ fn planted() -> Planted {
         json!({"kind": "pass"}),
         RUNNER_SEED,
     );
-    let selfp = record(
+    // These independent controls must not supersede the passing run above.
+    // Conflicting outcomes on the same build are exercised in history.rs.
+    let selfp = record_at(
         &records,
         "self",
         "GATE-VERIFY-02",
         "gate:GATE-VERIFY-02",
         json!({"kind": "pass_self_verified"}),
         RUNNER_SEED,
+        (CHECKOUT, "2027-01-15T07:59:59Z"),
     );
     let author = record(
         &records,
@@ -306,13 +318,14 @@ fn planted() -> Planted {
         json!({"kind": "pass"}),
         AUTHOR_SEED,
     );
-    let failed = record(
+    let failed = record_at(
         &records,
         "failed",
         "GATE-VERIFY-02",
         "gate:GATE-VERIFY-02",
         json!({"kind": "fail", "detail": "2 failed"}),
         RUNNER_SEED,
+        (CHECKOUT, "2027-01-15T07:59:58Z"),
     );
     let ka = record(
         &records,
@@ -702,8 +715,22 @@ fn a_closure_needs_every_check_at_one_checkout() {
     ];
     let found = judge(&p, &rows);
     let full = |id: &str| match &found[id] {
-        Standing::Record { checkout, records } => {
+        Standing::Record {
+            checkout,
+            closure,
+            toolchain,
+            records,
+        } => {
             assert_eq!(checkout, CHECKOUT, "{id}");
+            assert_eq!(
+                closure,
+                &digest("cargo_lock", b"the locked closure"),
+                "{id}"
+            );
+            assert_eq!(
+                toolchain, "rustc 1.95.0 (stable) x86_64-unknown-linux-gnu",
+                "{id}"
+            );
             records.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>()
         }
         other => panic!("{id}: {other:?}"),

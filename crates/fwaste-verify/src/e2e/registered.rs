@@ -39,6 +39,28 @@ pub fn expectations(value: &Value) -> Result<Vec<ExpectedStep>, String> {
 }
 
 impl ExpectedStep {
+    /// Show exactly the expectations that will be compared with the log and capture.
+    /// A plain tool's explicit null verb is part of its registration too.
+    pub fn to_json(&self) -> Value {
+        let mut row = self.fields.clone();
+        row["verb"] = serde_json::json!(self.verb);
+        row
+    }
+
+    /// A task-specific invocation may include prerequisite steps, but a list
+    /// consisting entirely of another task's steps cannot test the named task.
+    pub fn check_task(command: &str, steps: &[Self]) -> Result<(), String> {
+        if let Some(id) = command.strip_prefix("e2e:bd-")
+            && let Some(suffix) = id.split('-').next().filter(|s| task_number(s))
+        {
+            let bead = format!("BD-{suffix}");
+            if !steps.iter().any(|step| step.fields["bead"] == bead) {
+                return Err(format!("{command} has no registered step for {bead}"));
+            }
+        }
+        Ok(())
+    }
+
     fn parse(row: &Value) -> Result<Self, String> {
         let mut fields = row.as_object().ok_or("step must be an object")?.clone();
         let verb = match fields.remove("verb") {
@@ -70,10 +92,7 @@ impl ExpectedStep {
         };
         let name = text("step")?.to_owned();
         let bead = text("bead")?.strip_prefix("BD-").unwrap_or("");
-        if bead.len() < 3
-            || !bead.as_bytes()[..3].iter().all(u8::is_ascii_digit)
-            || !bead.as_bytes()[3..].iter().all(u8::is_ascii_lowercase)
-        {
+        if !task_number(bead) {
             return Err("provide a BD task id".into());
         }
         text("command")?;
@@ -132,6 +151,12 @@ impl ExpectedStep {
             verb,
         })
     }
+}
+
+fn task_number(s: &str) -> bool {
+    s.len() >= 3
+        && s.as_bytes()[..3].iter().all(u8::is_ascii_digit)
+        && s.as_bytes()[3..].iter().all(u8::is_ascii_lowercase)
 }
 
 /// Check the complete registered stream before a PASS. Each private capture is the exact line the
