@@ -111,7 +111,23 @@ export interface Shape {
 
 const tri = (v: number) => 1 - 2 * Math.abs(v - Math.floor(v) - 0.5);
 
+/** Designs already made. The twins on a page ask for the same landfill's, each in turn, and a design takes a while.
+ *  A design is shared, so it is frozen: whatever draws it cannot change it under another. */
+const designs = new Map<string, Shape>();
 export function shapeOf(site: Site): Shape {
+  const key = `${site.area} ${site.volume}`;
+  let shape = designs.get(key);
+  if (!shape) {
+    shape = design(site);
+    for (const p of shape.climb) Object.freeze(p);
+    for (const part of [shape.climb, shape.benches, shape.face, shape]) Object.freeze(part);
+    designs.set(key, shape);
+    // A few are kept: the one in hand, the last few picked, and the fixed ones some scenes are drawn on.
+    if (designs.size > 6) designs.delete(designs.keys().next().value!);
+  }
+  return shape;
+}
+function design(site: Site): Shape {
   // A square with round corners, of exactly the area asked for.
   let area = site.area;
   let half = 0;

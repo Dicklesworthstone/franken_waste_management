@@ -62,6 +62,19 @@ test("a footprint is kept as filed unless no safe slope could hold the design on
   expect(under(tight, tight.final, tight.half / 151) / 12_000_000).toBeCloseTo(1, 2);
 });
 
+test("a landfill's design is made once and shared, unchangeable, by the twins that show it; another landfill gets its own", () => {
+  const site = { area: 123_456, volume: 2_345_678 };
+  const first = shapeOf(site);
+  expect(shapeOf({ ...site })).toBe(first);
+  const fuller = shapeOf({ ...site, volume: site.volume * 1.25 });
+  expect(fuller).not.toBe(first);
+  expect(fuller.volume).toBeGreaterThan(first.volume);
+  // Whatever draws a shared design cannot move its working face, benches or haul road under another.
+  for (const change of [() => ((first as { run: number }).run = 0), () => (first.face.x = 0), () => (first.benches.count = 0), () => first.climb.pop(), () => (first.climb[0]![1] = 0)])
+    expect(change).toThrow(TypeError);
+  expect(shapeOf(site).run).toBe(first.run);
+});
+
 test("the sides run 3 to 1 between benches, and the crown sheds water", () => {
   const s = shapes[0]!.shape;
   expect(s.slope).toBeCloseTo(3, 1);
