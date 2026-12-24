@@ -49,35 +49,57 @@ def read_report(raw):
         raise SelectionError("Invalid build record.") from exc
 
 
-def bun(*args, timeout=180, status=0):
-    run = subprocess.run(["bun", *args], cwd=WEB, stdin=subprocess.DEVNULL, timeout=timeout,
+def bun(*args, timeout=180, status=0, cwd=WEB):
+    run = subprocess.run(["bun", *args], cwd=cwd, stdin=subprocess.DEVNULL, timeout=timeout,
                          capture_output=True, check=False)
     require(run.returncode == status, "Unexpected Bun exit. Check the frozen installation and the named step.")
     return run.stdout, run.stderr
 
 
-def git(*args):
-    return subprocess.check_output(["git", *args], cwd=REPO, timeout=60, stderr=subprocess.DEVNULL).strip()
+def git(*args, cwd=REPO):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_ALLOW_PROTOCOL="file", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
+    return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=cwd, env=env,
+                                   timeout=180, stderr=subprocess.DEVNULL).strip()
 
 
-def inputs():
+def public_source(repo, work):
+    """The runner's full checkout contains tracked .mor research. Never give that tree to Bun."""
+    for path in (repo / "data", repo.parent / "frankensim", repo / "web/engine", repo / "web/aerial",
+                 repo / "web/media/share/plan", repo / "web/out", repo / "web/node_modules"):
+        require(not os.path.lexists(path), "Use a fresh checkout with no sibling or ignored assets.")
+    require(not git("status", "--porcelain", cwd=repo) and not git("ls-files", "--others", "-z", cwd=repo),
+            "The builder needs a clean checkout without local files.")
+    revision = git("rev-parse", "HEAD", cwd=repo)
+    dest = work / "source"
+    require(not os.path.lexists(dest), "Use a new build directory.")
+    git("clone", "--sparse", "--local", "--no-hardlinks", "--no-tags", str(repo), str(dest), cwd=work)
+    git("sparse-checkout", "set", "--cone", "web", "crates", "registries", "tests/e2e",
+        "tools/decision_checks", cwd=dest)
+    require(git("rev-parse", "HEAD", cwd=dest) == revision == git("rev-parse", "HEAD", cwd=repo)
+            and not git("status", "--porcelain", cwd=dest)
+            and not git("ls-files", "--others", "-z", cwd=dest), "Public source revision changed.")
+    for path in (dest / ".mor", dest / "data", dest.parent / "frankensim"):
+        require(not os.path.lexists(path), "Public builds must be isolated from research inputs.")
+    return dest, revision.decode("ascii")
+
+
+def inputs(work):
     kit = selected()
     aerial = need("FWASTE_AERIAL_SHA256")
     require(re.fullmatch(HEX, aerial), "Supply the separate aerial selection.")
-    for path in (REPO / ".mor", REPO / "data", REPO.parent / "frankensim",
-                 WEB / "engine", WEB / "aerial", WEB / "media/share/plan", WEB / "out", WEB / "node_modules"):
-        require(not os.path.lexists(path), "Use a fresh checkout with no sibling or ignored assets.")
-    require(not git("status", "--porcelain") and not git("ls-files", "--others", "-z", "--", "web/"),
-            "The builder needs a clean checkout.")
-    require({p.name for p in (WEB / "data").iterdir()} == set(FEDERAL), "Unexpected public inputs.")
+    require(not kit.root.is_relative_to(REPO), "Keep the selected kit outside the checkout.")
+    repo, revision = public_source(REPO, work)
+    web = repo / "web"
+    require({p.name for p in (web / "data").iterdir()} == set(FEDERAL), "Unexpected public inputs.")
     kit.check()
     source = read_report(kit.read("decision/engine.json"))
     require(source["engine"]["sha256"] == kit.files["decision/engine.wasm"], "Crossed decision pair.")
-    federal = {name: sha256(regular(WEB, "data/" + name)).hexdigest() for name in FEDERAL}
-    packages = {name: sha256(regular(WEB, name)).hexdigest() for name in ("package.json", "bun.lock")}
-    bun("install", "--frozen-lockfile", timeout=600)
+    federal = {name: sha256(regular(web, "data/" + name)).hexdigest() for name in FEDERAL}
+    packages = {name: sha256(regular(web, name)).hexdigest() for name in ("package.json", "bun.lock")}
+    bun("install", "--frozen-lockfile", timeout=600, cwd=web)
     return {
-        "revision": git("rev-parse", "HEAD").decode("ascii"), "kit": kit.pin, "count": len(kit.files),
+        "revision": revision, "kit": kit.pin, "count": len(kit.files),
         "aerial": aerial, "federal": federal, "packages": packages, "decisionRevision": source["revision"],
         "inputs": source["build"]["inputs"], "engines": {n: kit.files[n] for n in DECISION + MACHINE},
     }
@@ -196,7 +218,7 @@ def step(name):
             reject(name, work)
             return refusal(*NEGATIVE[name])
         if name == "inputs":
-            result = inputs()
+            result = inputs(work)
         elif name == "recover":
             result = recover(work)
         elif name == "pictures":

@@ -2530,8 +2530,12 @@ The [BD-240 script](tests/e2e/bd-240/run.sh) builds a level map and an illustrat
 the same inputs. Use a clean checkout with no sibling FrankenSim, private data, installed
 packages or generated website files. It needs Git, Python 3.11 or later, Bun, Chrome,
 `timeout`, and the candidate's `fwaste` and [`replay_steps`](crates/fwaste-verify/examples/replay_steps.rs)
-on `PATH`. Give `TMPDIR` a private, writable directory outside the checkout. The script
-retains both builds and prints their parent directory at startup. Nothing gets deployed.
+on `PATH`. Give `TMPDIR` a private, writable directory outside the checkout. A normal
+clone includes the tracked research files in `.mor/`. The script checks for local changes
+and ignored files, then makes a sparse checkout of that same commit under `TMPDIR`.
+Only the sparse checkout runs Bun. It excludes `.mor/` and `data/`. The original checkout
+stays clean. Local runs print the directory containing `source/`, `level/` and `illustrated/`
+at startup. The gate runner keeps paths out of its step log. Nothing gets deployed.
 
 Obtain the following files and two expected digests from the release reviewer. Keep the
 kit outside the checkout. The first digest selects `MANIFEST.sha256`, which has one line

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import harness
-from rebuild import CUT, NEGATIVE, REPO, WEB, require
+from rebuild import CUT, NEGATIVE, REPO, require
 from step_log import parse_step
 
 GATE = "GATE-TWIN-08"
@@ -62,12 +62,14 @@ def registration():
 def exercise():
     work = Path(tempfile.mkdtemp(prefix="site-check.")).resolve(strict=True)
     require(not work.is_relative_to(REPO), "Set TMPDIR outside the source checkout.")
-    print(f"Public site checks in {work}", file=sys.stderr, flush=True)
+    run_id = os.environ.get("FWASTE_E2E_RUN_ID") or "local-" + uuid.uuid4().hex
+    # The gate runner combines stdout and stderr in the signed step stream.
+    if run_id.startswith("local-"):
+        print(f"Public site checks in {work}", file=sys.stderr, flush=True)
     if "FWASTE_E2E_CAPTURE" not in os.environ:
         (work / "outputs").mkdir(mode=0o700)
         os.environ["FWASTE_E2E_CAPTURE"] = str(work / "outputs")
     folder = Path(os.environ["FWASTE_E2E_CAPTURE"])
-    run_id = os.environ.get("FWASTE_E2E_RUN_ID") or "local-" + uuid.uuid4().hex
     for var in ("FRANKENSIM", "FWASTE_MACHINE_PIN", "OUT_DIR"):
         os.environ.pop(var, None)
     os.environ.update(FWASTE_SITE_WORK=str(work), FWASTE_RELEASE="1", LANES="1")
@@ -85,7 +87,8 @@ def exercise():
         step = SimpleNamespace(gate=GATE, bead="BD-240", run_id=run_id, step=name, command=command(name),
                                timeout=limit, expect=spec["exit_code"])
         os.environ["FWASTE_E2E_CAPTURE"] = str(folder)
-        os.chdir(WEB if "-" in name else REPO)
+        root = REPO if name == "inputs" else work / "source"
+        os.chdir(root / "web" if "-" in name else root)
         with redirect_stdout(io.StringIO()) as captured:
             status = harness.step(step)
         line = captured.getvalue()

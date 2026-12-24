@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kit import DECISION, MACHINE, Kit, SelectionError, inventory
-from rebuild import read_report
+from rebuild import REPO, git, public_source, read_report
 
 
 def sha(data):
@@ -25,6 +25,47 @@ def rows():
 
 
 class Selection(unittest.TestCase):
+    def test_full_checkout_keeps_research_out_and_rejects_local_inputs(self):
+        parent = Path(os.environ.get("CARGO_TARGET_TMPDIR", REPO / "target/tmp"))
+        parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=parent) as tmp:
+            base = Path(tmp).resolve()
+            repo, work = base / "full", base / "build"
+            repo.mkdir()
+            work.mkdir()
+            git("init", "--initial-branch=main", cwd=repo)
+            for rel in ("web/package.json", ".mor/repro/record.csv", "tests/e2e/bd-240/run.sh"):
+                file = repo / rel
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(rel)
+            (repo / ".gitignore").write_text("*.local\n")
+            git("add", ".gitignore", ".mor", "web", "tests", cwd=repo)
+            git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Inputs", cwd=repo)
+            revision = git("rev-parse", "HEAD", cwd=repo).decode("ascii")
+            source, selected = public_source(repo, work)
+            self.assertEqual(selected, revision)
+            self.assertEqual(git("rev-parse", "HEAD", cwd=source).decode("ascii"), revision)
+            self.assertEqual((source / "web/package.json").read_text(), "web/package.json")
+            self.assertTrue((source / "tests/e2e/bd-240/run.sh").is_file())
+            self.assertFalse((source / ".mor").exists())
+            self.assertTrue((repo / ".mor/repro/record.csv").is_file())
+            self.assertFalse(git("status", "--porcelain", cwd=repo))
+            with self.assertRaisesRegex(SelectionError, "new build directory"):
+                public_source(repo, work)
+            for name in (".mor/unreviewed.local", "web/package.json", "data/private"):
+                with self.subTest(name=name):
+                    other = base / ("dirty-" + Path(name).name)
+                    git("clone", "--local", "--no-hardlinks", str(repo), str(other), cwd=base)
+                    extra = other / name
+                    extra.parent.mkdir(parents=True, exist_ok=True)
+                    extra.write_text("synthetic")
+                    failed = base / extra.name
+                    failed.mkdir()
+                    with self.assertRaises(SelectionError) as caught:
+                        public_source(other, failed)
+                    self.assertNotIn(name, str(caught.exception))
+                    self.assertFalse((failed / "source").exists())
+
     def test_ambiguous_or_invalid_records_do_not_disclose_the_bad_key(self):
         for raw in (b'{"a":{"private":0,"private":1}}', b'{"private":}', b'\xffprivate'):
             with self.assertRaises(SelectionError) as caught:
@@ -40,6 +81,7 @@ class Selection(unittest.TestCase):
                 capture_output=True, timeout=60, check=False,
             )
             self.assertEqual(result.returncode, 8, result.stderr)
+            self.assertNotIn(str(scratch), result.stderr.decode())
             row = json.loads(result.stdout)
             self.assertEqual((row["run_id"], row["step"], row["exit_code"]), ("no-public-input", "inputs", 5))
             self.assertEqual(row["refusal_codes"], ["FWASTE-REF-253"])

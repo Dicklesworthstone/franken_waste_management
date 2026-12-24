@@ -86,14 +86,16 @@ def exercise():
     parent.mkdir(mode=0o700, exist_ok=True)
     work = reader.export_reader(parent, pins["NEW_READER"])
     os.environ.update(FWASTE_ATLAS_TRIAL=str(work), UV_OFFLINE="1")
-    print(f"Private atlas exercise in {work}", file=sys.stderr, flush=True)
+    run_id = os.environ.get("FWASTE_E2E_RUN_ID") or "local-" + uuid.uuid4().hex
+    # The gate runner combines stdout and stderr in the signed step stream.
+    if run_id.startswith("local-"):
+        print(f"Private atlas exercise in {work}", file=sys.stderr, flush=True)
     # Copy the reviewed tests from this checkout. Never load a test from a retained edition.
     for rel in ["bd-241/audit.py", *("bd-231/" + name for name in AUDIT)]:
         out = work / "tests/e2e" / rel
         out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         atlas.capacity_publish.clone(HERE.parent / rel, out)
     rehearse.captures(source, work)
-    run_id = os.environ.get("FWASTE_E2E_RUN_ID") or "local-" + uuid.uuid4().hex
     if "FWASTE_E2E_CAPTURE" not in os.environ:
         (work / "outputs").mkdir(mode=0o700)
         os.environ["FWASTE_E2E_CAPTURE"] = str(work / "outputs")

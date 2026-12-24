@@ -351,8 +351,9 @@ link, damaged input and both crossed reader pairs must fail. The final step rest
 original selection and verifies both **SNAPSHOT** addresses. The verifier checks the ten
 lines against the original outputs, including the truck schedules and both retained
 reader and release pairs. Expect `checked_steps` to be 10 and `signed` to be false.
-Keep the logs, reports and the private checkout printed at startup together. A local
-exercise cannot approve the installation or authorize export.
+Keep the logs, reports and the private checkout together. Local runs with a `local-` ID
+print its location at startup. The gate runner keeps that path out of its step log.
+A local exercise cannot approve the installation or authorize export.
 
 If the Texas search exceeds 100 ms, retain the existing queue. Retry the same pins
 in a fresh directory on a less busy machine. On macOS the optional setting
