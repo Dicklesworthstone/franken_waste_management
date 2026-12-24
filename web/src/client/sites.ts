@@ -81,6 +81,8 @@ export async function choose(id: string) {
     return Math.max(0, r.top - innerHeight / 2, innerHeight / 2 - r.bottom);
   };
   const order = [...listeners].map(([fn, near]) => ({ fn, away: away(near) })).sort((a, b) => a.away - b.away);
+  // The pick itself is drawn first: a landfill that loads at once would otherwise hold back the frame that shows it.
+  await new Promise((go) => requestAnimationFrame(() => setTimeout(go, 0)));
   for (const { fn } of order) {
     // One picked since then has been handed to the rest.
     if (current !== id) return;
