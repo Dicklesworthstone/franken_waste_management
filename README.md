@@ -523,6 +523,23 @@ arguments, including any spaces in a filename. The CLI checks the grant again at
 An earlier `--as-of` cannot revive an expired grant. A quarantined policy requires an independent
 rerun, so the action is `human` and has no command.
 
+Spelling suggestions check the corrected operation and the fallback listing separately. If
+you mistype `status` as `stats` in `fwaste gate status`, a grant limited to the verb list
+permits that list and withholds the corrected status read. Only the misspelled word changes. A file or ID
+with the same spelling keeps its original value. An export suggestion includes `--plan`
+even if the mistyped request omitted it. Review the preview before deciding to write a copy.
+
+The same rule applies after a refusal. For example, converting `10 t` to `cy loose` without
+a density claim returns `FWASTE-REF-906`. A grant limited to `units.convert` gets a human
+action. If it also permits `robot-docs.units`, the command opens the units guide with the
+original caller, grant and cutoff. The CLI checks the grant again when you run the command.
+
+After a successful receipt export, `result.bundle` names the copy that was verified. The
+check command prefixes a leading dash with `./` so the verifier reads a path. For a name
+such as `record <batch1>`, the response gives a human action because the wire format
+reserves angle brackets for placeholders. Pass the path as one argument to
+`fwaste-verify bundle`. The copy already exists.
+
 To check this against a matching M0 binary on your path, run from the repository root with Python 3.11 or newer.
 
 ```bash
@@ -2349,6 +2366,34 @@ Cases 14, 15 and 50 have no K.5 assignment. The report counts the three accounti
 cases, five exact oracles and one refusal per registered verb separately. It checks no
 execution evidence. The [seven landfill cases](docs/twin-known-answers.md) still use
 their own calculator and the California discrepancy remains open.
+
+### Read an M1 matrix result
+
+`fwaste-gaterun ka run --matrix M1` executes only the commands in the selected runner home.
+It reads the plan, KA register and lock, verb registry and scope at the commit recorded by the
+commands. Check `result.records` for each outcome. The `passed` and `failed` counts describe
+those commands. The `coverage` section compares their IDs with all 80 M1 assignments.
+
+- `missing` lists assignments absent from this registration. `unexpected` lists registrations
+  outside M1, even if they passed. `without_runner` lists missing declarations in the source
+  register. One case can appear in both `missing` and `without_runner`.
+- If every command passes but the lists disagree, the matrix exits 8 with `FWASTE-REF-541`.
+  For example, running just cases 80, 81 and 91 can yield three passing records and 77 missing
+  cases. Editing locked text or units in place gives `FWASTE-REF-538`. Compare the recorded commit and runner home
+  before changing the registration.
+- A failed command keeps exit 4. Its signed record remains available, along with any
+  `assignment_error`. If the home has no rows for the milestone, the command exits 5.
+
+The accounting cases, exact oracles and per-verb refusals are separate obligations.
+The current KA commands cannot establish them. Even a full set of numerical cases would
+leave that evidence outstanding. Use `fwaste-verify record` with the operator's trust file
+for each record. A matrix report alone cannot establish GATE-SCOPE-03.
+
+For an approved individual run, [select its candidate](#select-a-gate-run-in-advance)
+and run the same case with `--candidate`. Use that digest when verifying the individual record.
+A matrix runs the registered commands without selecting individual plans. Passing the digest
+from an individual plan to a matrix record check gives `FWASTE-REF-536`, even for the same
+case and checkout. Keep both records when you need to show coverage and prior approval.
 
 ### Check the M0 assignment table and ticket trace
 
