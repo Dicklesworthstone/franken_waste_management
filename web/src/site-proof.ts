@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { aerial, aerialFiles, atlas, fleet, flown, place } from "./data";
 import { inspectEngines, sha256, type LandfillRecord } from "./engines";
 import { origin } from "./layout";
-import { federal, output } from "./release";
+import { federal, fontAssets, output, siteAssets, siteTools } from "./release";
 
 const web = resolve(import.meta.dir, "..");
 const engines = join(web, "engine");
@@ -54,6 +54,44 @@ function candidate(checked?: { decision: Uint8Array; files: LandfillRecord["file
 }
 
 const differences = (expected: Digests, actual: Digests) => keys.filter((key) => expected[key] !== actual[key]);
+
+/** The files independently selected from web/static, web/media and the installed fonts.
+ * Check the bytes, including the licenses, even for URLs that still resolve. */
+export function checkAssets(out: string, expected: Map<string, Buffer>) {
+  const dirs = new Set<string>();
+  const rows = [...expected.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, source]) => {
+    const parts = name.split("/").slice(1);
+    let path = "";
+    for (const [i, part] of parts.entries()) {
+      path += "/" + part;
+      if (dirs.has(path)) continue;
+      const entry = lstatSync(join(out, path), { throwIfNoEntry: false });
+      if (i + 1 === parts.length ? !entry?.isFile() : !entry?.isDirectory())
+        throw Error(`Missing regular site asset ${name}. Rebuild into a new OUT_DIR.`);
+      if (entry?.isDirectory()) dirs.add(path);
+    }
+    const hash = sha256(readFileSync(join(out, name)));
+    if (hash !== sha256(source)) throw Error(`Site asset ${name} differs from its source. Rebuild into a new OUT_DIR.`);
+    return [name, hash];
+  });
+  for (const dir of dirs) {
+    for (const child of readdirSync(join(out, dir))) {
+      if (!expected.has(dir + "/" + child) && !dirs.has(dir + "/" + child))
+        throw Error("Unlisted media or font file. Rebuild into a new OUT_DIR.");
+    }
+  }
+  return { count: rows.length, sha256: sha256(JSON.stringify(rows)) };
+}
+
+export function checkIndex(out: string, version: string) {
+  try {
+    const entry = join(out, "pagefind/pagefind-entry.json");
+    if (lstatSync(entry).isFile() && JSON.parse(readFileSync(entry, "utf8"))?.version === version) return;
+  } catch {
+    // Never echo malformed file contents.
+  }
+  throw Error("Missing or mismatched Pagefind index. Rebuild into a new OUT_DIR.");
+}
 
 /** The server-rendered answer must be correct even before a browser loads the scripts. */
 export async function checkRendered(home: string, quote: string) {
@@ -111,6 +149,13 @@ export async function checkSite(out: string) {
   const { record } = decision;
   const build = decision.record.build;
   const { selection } = machine;
+  const { CHAPTERS } = await import("./home");
+  const { entries } = await import("./plan");
+  const { record: packages } = siteTools(web);
+  const files = siteAssets(web, CHAPTERS.map((c) => c.id), entries.map((e) => e.id));
+  for (const [name, bytes] of fontAssets(web)) files.set(name, bytes);
+  const assets = checkAssets(out, files);
+  checkIndex(out, packages.versions.pagefind!);
   const home = readFileSync(join(out, "index.html"), "utf8");
   const quote = readFileSync(join(out, "quote/index.html"), "utf8");
   const refs = await references(home, quote);
@@ -124,7 +169,7 @@ export async function checkSite(out: string) {
   if (!!views.length !== !!refs.views) throw Error("The page and the build inputs disagree on aerial coverage.");
   const images = refs.views ? collection(join(out, refs.views), views, (name) => readFileSync(join(aerial, name))) : null;
   await checkRendered(home, quote);
-  return { built, federal, places, images, decisionRevision: record.revision, inputs: build.inputs,
+  return { built, federal, packages, assets, places, images, decisionRevision: record.revision, inputs: build.inputs,
     toolchain: record.toolchain, target: build.target, profile: build.profile, optimizer: build.optimizer,
     pages: { home: sha256(home), quote: sha256(quote) }, worker: sha256(readFileSync(join(out, refs.packer))),
     ...machineSource(selection.source), machineTools: selection.tools, machineBuild: selection.build, machineSourceReceipt: selection.sourceReceipt,

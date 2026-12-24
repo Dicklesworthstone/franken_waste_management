@@ -2431,6 +2431,11 @@ table before writing pages. A local preview can run with a warning.
 
 #### Check a local release
 
+The indexed build checks that `package.json` and `bun.lock` agree on the direct dependencies.
+It checks the installed versions of the packages used to render the pages and run Pagefind,
+then reads the fonts and licenses before writing output. It runs the platform's installed
+Pagefind binary directly. Restore missing packages with `bun install --frozen-lockfile`.
+
 The release check runs before the build replaces `out/`. For a local rehearsal, set `OUT_DIR` to
 a new directory under an existing writable parent. The build, link checker and local Chrome tests
 will use that same output. The builder refuses an existing destination. The local smoke test blocks
@@ -2447,8 +2452,9 @@ requests outside its own server.
 ```
 
 The release build follows the asset names in the home and quote pages. It compares the installed engines,
-map, survey, site files and any aerial files against the inputs. It checks that the first four tickets
-verify and that the opening offer says “It depends” with a profitable counter at $61.78 a ton.
+map, survey, site files, pictures, fonts, licenses, styles and any aerial files against the inputs.
+It checks the Pagefind version recorded in the index, the verification result for the first four
+tickets and the opening offer of “It depends” with a profitable counter at $61.78 a ton.
 `bun src/site-proof.ts` repeats those checks and prints the digests. A null `images` field means
 the build used the level map. The check reports `machineRevision` only when the machine record
 supplies a full commit ID and says the checkout was clean. Otherwise it reports `null`.
@@ -2456,6 +2462,9 @@ supplies a full commit ID and says the checkout was clean. Otherwise it reports 
 builds, `machineBuild` includes the raw and intermediate digests, the target, and the compiler,
 Git tree and Cargo.lock digest when known. These fields describe what the external builder
 recorded. The local check verifies the files and reports their selection in `machinePin`.
+The `packages` field reports the local Bun version, installed build package versions and SHA-256
+digests of the manifest, lockfile and Pagefind executable. The `assets` digest covers the sorted
+public paths and content hashes of the static files, including any generated plan cards.
 
 To compare the local candidate with the public site, run `bun src/site-proof.ts --published`.
 It downloads the two pages and compares five assets by digest without executing them. Exit 8 names

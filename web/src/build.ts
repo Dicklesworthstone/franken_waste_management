@@ -17,7 +17,7 @@ import { bytes, definitions, entries, ref, render, version, words as planWords }
 import { answer as lane, built as machineBuilt, files as machine } from "./physics-node";
 import { quotePage } from "./quotepage";
 import { library, missing, reader, readerDock, search } from "./reader";
-import { newOutput, output as out, siteAssets } from "./release";
+import { fontAssets, newOutput, output as out, siteAssets, siteTools } from "./release";
 
 const root = resolve(import.meta.dir, "..");
 // Check both engines before instantiating Wasm or replacing any previous output.
@@ -31,7 +31,9 @@ const wasmFile = join(root, "engine/engine.wasm");
 if (!decision && !existsSync(wasmFile)) throw Error("The engine is not built: run `bun run wasm` first.");
 if (!partial && !selected && !machineBuilt()) throw Error("The machine's engine is not built: run `bun run physics` first.");
 const views = aerialFiles();
+const searchTools = process.argv.includes("--index") ? siteTools(root) : undefined;
 const assets = siteAssets(root, CHAPTERS.map((c) => c.id), entries.map((e) => e.id));
+for (const [path, bytes] of fontAssets(root)) assets.set(path, bytes);
 if (release && selected) await (await import("./gull-flight")).checkFlights(selected);
 
 // Only the standard generated web/out is replaceable. Never remove an explicit OUT_DIR.
@@ -202,16 +204,6 @@ const jumps = entries.flatMap((e) => [
 emit("jump.json", JSON.stringify({ sections: jumps, ids: Object.fromEntries([...definitions].map(([id, d]) => [id, d.href])) }));
 for (const [path, bytes] of assets) emit(path, bytes);
 emit(engineUrl, wasm);
-for (const [font, pkg, file] of [
-  ["inter-latin", "inter", "inter-latin-opsz-normal"],
-  ["inter-greek", "inter", "inter-greek-opsz-normal"],
-  ["mono-latin", "jetbrains-mono", "jetbrains-mono-latin-wght-normal"],
-  ["mono-greek", "jetbrains-mono", "jetbrains-mono-greek-wght-normal"],
-] as const) {
-  const dir = join(root, "node_modules/@fontsource-variable", pkg);
-  emit(`fonts/${font}.woff2`, readFileSync(join(dir, "files", `${file}.woff2`)));
-  if (!existsSync(join(out, `fonts/${pkg}-license.txt`))) emit(`fonts/${pkg}-license.txt`, readFileSync(join(dir, "LICENSE")));
-}
 const urls = ["/", "/quote/", "/plan/", "/search/", ...entries.map((e) => e.url)].map((p) => `<url><loc>${origin}${p}</loc></url>`);
 emit("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`);
 emit("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
@@ -229,4 +221,7 @@ emit(
 `,
 );
 console.log(`Built plan ${version}: ${entries.length} entries, ${planWords.toLocaleString("en-US")} words, ${definitions.size} linked identifiers; ${counts.built} of ${counts.verbs} verbs, ${counts.refusals} refusals.`);
-if (process.argv.includes("--index")) await Bun.$`bunx pagefind --site ${out} --quiet`;
+if (searchTools) {
+  const search = Bun.spawnSync([searchTools.indexer, "--site", out, "--quiet"], { stdout: "inherit", stderr: "inherit", timeout: 300_000 });
+  if (search.exitCode !== 0) throw Error("Pagefind could not index the site. Check the local installation and rebuild into a new OUT_DIR.");
+}

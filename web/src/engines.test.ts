@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 import { aerialFiles, checkExtract, fleet, publicExtract, readExtractTables } from "./data";
-import { extractFiles, federal, newOutput, siteAssets } from "./release";
+import { extractFiles, federal, fontAssets, newOutput, siteAssets, siteTools } from "./release";
+import { checkAssets, checkIndex } from "./site-proof";
 import { buildDigest, buildTimeout, checkMachineSnapshot, decisionProfile, engineInputs, engineSources, inspectEngines, machineInputs, machineManifest, problems, recordEngine, recordLandfill, sha256, type EngineRecord } from "./engines";
 import { compilerOf } from "./landfill-engine";
 import { machineCandidate, restoreMachine, selectedMachine, type MachineBuild } from "./machine";
@@ -56,6 +57,70 @@ test("only named site assets can be copied, even beside cached material", () => 
   expect(() => siteAssets(root, [], ["second"])).toThrow(/regular site asset/);
   expect(() => siteAssets(root, [], ["second"])).not.toThrow("note.json");
   expect(() => siteAssets(root, ["../outside"], [])).toThrow(/Invalid public/);
+});
+
+test("the output must contain the original pictures, styles, font bytes and licenses", () => {
+  const root = join(repo, "web");
+  const assets = siteAssets(root, ["quote"], []);
+  const fonts = fontAssets(root);
+  expect(fonts.size).toBe(6);
+  const names = ["/home.css", "/media/share/home.jpg", "/fonts/inter-latin.woff2", "/fonts/jetbrains-mono-license.txt"];
+  const files = new Map(names.map((name) => [name, (assets.get(name) ?? fonts.get(name))!]));
+  const out = scratch();
+  expect(() => checkAssets(out, files)).toThrow(/Missing regular site asset/);
+  for (const [name, bytes] of files) {
+    const path = join(out, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, bytes);
+  }
+  const checked = checkAssets(out, files);
+  expect(checked.count).toBe(names.length);
+  expect(checkAssets(out, new Map([...files].reverse()))).toEqual(checked);
+  for (const [name, bytes] of files) {
+    writeFileSync(join(out, name), "private file contents");
+    expect(() => checkAssets(out, files)).toThrow(`Site asset ${name} differs from its source. Rebuild into a new OUT_DIR.`);
+    writeFileSync(join(out, name), bytes);
+  }
+  writeFileSync(join(out, "media/share/private.txt"), "unlisted");
+  expect(() => checkAssets(out, files)).toThrow(/^Unlisted media or font file\. Rebuild into a new OUT_DIR\.$/);
+  const linked = scratch();
+  symlinkSync(join(out, "fonts"), join(linked, "fonts"));
+  expect(() => checkAssets(linked, files)).toThrow(/Missing regular site asset \/fonts\//);
+  expect(() => fontAssets(linked)).toThrow(/bun install --frozen-lockfile/);
+});
+
+test("the build uses installed packages at the versions selected by the lockfile", () => {
+  const web = join(repo, "web");
+  const { record, indexer } = siteTools(web);
+  expect(record.lock).toBe(sha256(readFileSync(join(web, "bun.lock"))));
+  expect(record.indexer).toBe(sha256(readFileSync(indexer)));
+  const root = scratch();
+  const version = record.versions.pagefind!;
+  const entry = join(root, "pagefind/pagefind-entry.json");
+  mkdirSync(dirname(entry));
+  expect(() => checkIndex(root, version)).toThrow(/Pagefind index/);
+  writeFileSync(entry, JSON.stringify({ version }));
+  checkIndex(root, version);
+  expect(() => checkIndex(root, "0.0.0")).toThrow(/Pagefind index/);
+  writeFileSync(entry, "private malformed input");
+  expect(() => checkIndex(root, version)).toThrow(/^Missing or mismatched Pagefind index\. Rebuild into a new OUT_DIR\.$/);
+  const lock = readFileSync(join(web, "bun.lock"), "utf8");
+  cpSync(join(web, "package.json"), join(root, "package.json"));
+  writeFileSync(join(root, "bun.lock"), lock);
+  expect(() => siteTools(root)).toThrow(/bun install --frozen-lockfile/);
+  symlinkSync(join(web, "node_modules"), join(root, "node_modules"));
+  expect(siteTools(root).record).toEqual(record);
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const versions = { ...manifest.dependencies, ...manifest.devDependencies, ...record.versions };
+  for (const name of Object.keys(versions)) {
+    const resolved = JSON.stringify(name + "@" + versions[name]);
+    expect(lock).toContain(resolved);
+    writeFileSync(join(root, "bun.lock"), lock.replace(resolved, JSON.stringify(name + "@0.0.0")));
+    expect(() => siteTools(root)).toThrow(/bun install --frozen-lockfile/);
+  }
+  writeFileSync(join(root, "bun.lock"), "private malformed input");
+  expect(() => siteTools(root)).not.toThrow("private malformed input");
+  expect(() => siteTools(root)).toThrow(/bun install --frozen-lockfile/);
 });
 
 test("a bounded queue wait is added once, using the setting read by RCH", () => {

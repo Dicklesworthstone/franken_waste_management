@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 /** Builder, link checker and local browser must use one tree. */
@@ -10,6 +10,52 @@ export function newOutput(dir: string) {
     mkdirSync(dir);
   } catch {
     throw Error("Set OUT_DIR to a new directory under an existing writable parent.");
+  }
+}
+
+const install = "Run bun install --frozen-lockfile in web/ with the checked-in package.json and bun.lock.";
+const sha256 = (data: Uint8Array) => Bun.SHA256.hash(data, "hex");
+
+/** Check the packages that build pages and the local search executable. Do
+ * not let a missing package trigger a download halfway through a release. */
+export function siteTools(root: string) {
+  const platform = process.platform === "win32" ? "windows" : process.platform;
+  const native = `@pagefind/${platform}-${process.arch}`;
+  const modules = join(root, "node_modules");
+  try {
+    const manifest = readFileSync(join(root, "package.json"));
+    const lock = readFileSync(join(root, "bun.lock"));
+    const declared = JSON.parse(manifest.toString());
+    const locked = Bun.JSONC.parse(lock.toString()) as {
+      workspaces: Record<string, Record<string, Record<string, string>>>;
+      packages: Record<string, [string]>;
+    };
+    const workspace = locked.workspaces[""];
+    for (const group of ["dependencies", "devDependencies"]) {
+      const expected = declared[group] as Record<string, string>;
+      const selected = workspace?.[group];
+      if (!selected || Object.keys(selected).length !== Object.keys(expected).length ||
+          !Object.entries(expected).every(([name, v]) => selected[name] === v && locked.packages[name]?.[0] === `${name}@${v}`))
+        throw Error("Manifest and lockfile disagree");
+    }
+    const versions: Record<string, string> = {};
+    for (const name of ["@fontsource-variable/inter", "@fontsource-variable/jetbrains-mono", "markdown-it", "three", "pagefind", native]) {
+      const tool = name === native ? "pagefind" : name;
+      const group = tool === "pagefind" ? "devDependencies" : "dependencies";
+      const expected = declared[group][tool];
+      const actual = JSON.parse(readFileSync(join(modules, name, "package.json"), "utf8"));
+      if (typeof expected !== "string" || actual.name !== name || actual.version !== expected || locked.packages[name]?.[0] !== `${name}@${expected}`)
+        throw Error("Package mismatch");
+      versions[name] = expected;
+    }
+    const bin = join(modules, native, "bin");
+    const indexer = ["pagefind_extended", "pagefind"].map((name) => join(bin, platform === "windows" ? name + ".exe" : name))
+      .find((file) => lstatSync(file, { throwIfNoEntry: false })?.isFile());
+    if (!indexer) throw Error("Missing search binary");
+    accessSync(indexer, constants.X_OK);
+    return { indexer, record: { bun: Bun.version, manifest: sha256(manifest), lock: sha256(lock), versions, indexer: sha256(readFileSync(indexer)) } };
+  } catch {
+    throw Error("Missing or mismatched locked website packages or Pagefind binary. " + install);
   }
 }
 
@@ -48,6 +94,31 @@ export function siteAssets(root: string, chapters: string[], sections: string[])
   return files;
 }
 
+/** Read all font files and their licenses before the first output write. */
+export function fontAssets(root: string) {
+  const files = new Map<string, Buffer>();
+  for (const [font, pkg, file] of [
+    ["inter-latin", "inter", "inter-latin-opsz-normal"],
+    ["inter-greek", "inter", "inter-greek-opsz-normal"],
+    ["mono-latin", "jetbrains-mono", "jetbrains-mono-latin-wght-normal"],
+    ["mono-greek", "jetbrains-mono", "jetbrains-mono-greek-wght-normal"],
+  ] as const) {
+    const dir = join(root, "node_modules/@fontsource-variable", pkg);
+    const read = (path: string) => {
+      try {
+        if (lstatSync(path).isFile()) return readFileSync(path);
+      } catch {
+        // Keep local paths out of the diagnostic.
+      }
+      throw Error(`Missing regular site font or license for ${pkg}. ${install}`);
+    };
+    files.set(`/fonts/${font}.woff2`, read(join(dir, "files", file + ".woff2")));
+    const license = `/fonts/${pkg}-license.txt`;
+    if (!files.has(license)) files.set(license, read(join(dir, "LICENSE")));
+  }
+  return files;
+}
+
 /** The reviewed output of src/extract.ts in 1c2294f447f36c603988c6eacaec758d79f34200.
  * Changing the federal cut requires reviewing all four public outputs together. */
 export const federal = {
@@ -71,7 +142,7 @@ export function checkExtract(folder: string, mode: "read" | "write" = "read") {
 /** A filename and valid Brotli encoding alone cannot establish publication rights. */
 export function checkFederal(files: Record<ExtractFile, Uint8Array>) {
   for (const file of extractFiles) {
-    if (new Bun.CryptoHasher("sha256").update(files[file]).digest("hex") !== federal[file])
+    if (sha256(files[file]) !== federal[file])
       throw Error(`Unreviewed bytes for web/data/${file}. Restore the four public files together or check the studies locally with bun src/extract.ts <studies folder> <storm.json> --check.`);
   }
 }
