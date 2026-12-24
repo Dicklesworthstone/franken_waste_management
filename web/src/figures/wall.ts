@@ -1,5 +1,6 @@
 /** All the refusals in the registry as one grid. Point at one, or move with the arrow keys, to read it. */
 import type { Refused } from "../facts";
+import { scrolling } from "../models/slowly";
 import { $, $$ } from "./lib";
 
 interface Book {
@@ -36,11 +37,15 @@ export default async function (root: HTMLElement) {
     next!.textContent = row.next;
   };
   const index = (target: EventTarget | null) => tiles.indexOf((target as Element).closest?.("button") as HTMLButtonElement);
-  grid.addEventListener("pointerover", (event) => {
-    if (event.pointerType !== "mouse") return;
+  // Scrolled past a pointer left over the wall, the card would flick through every tile that went by under it; the
+  // tile the pointer comes to rest on is shown once it moves again.
+  const point = (event: PointerEvent) => {
+    if (event.pointerType !== "mouse" || scrolling()) return;
     const i = index(event.target);
-    if (i >= 0) show(i);
-  });
+    if (i >= 0 && i !== on) show(i);
+  };
+  grid.addEventListener("pointerover", point);
+  grid.addEventListener("pointermove", point);
   grid.addEventListener("click", (event) => {
     const i = index(event.target);
     if (i >= 0) show(i);

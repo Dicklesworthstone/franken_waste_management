@@ -12,6 +12,11 @@ let hurried = 0;
  */
 let scrolled = -Infinity;
 if (typeof addEventListener === "function") addEventListener("scroll", () => (scrolled = performance.now()), { capture: true, passive: true });
+/** When a wheel last turned. The browser moves what is under the pointer as the wheel turns, before the scroll it starts is told. */
+let wheeled = -Infinity;
+if (typeof addEventListener === "function") addEventListener("wheel", () => (wheeled = performance.now()), { capture: true, passive: true });
+/** Whether the page scrolled, or a wheel turned, a moment ago. What slides under a pointer that stays put then was not pointed at. */
+export const scrolling = () => performance.now() - Math.max(scrolled, wheeled) < 180;
 /** Resolves once the page has been still for a moment, or after two seconds of scrolling without one. */
 export function calm(): Promise<void> {
   const until = performance.now() + 2000;
