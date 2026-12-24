@@ -9,7 +9,7 @@
 //! [`fwaste_core::authz::classify_verb`], and [`fwaste_core::registry::REFUSALS`] so nothing drifts from the
 //! registries (ADR-SURF-01).
 
-use crate::examples::{LOADS, PROFILE};
+use crate::examples::{LOADS, NETWORK, PROFILE};
 use crate::grammar;
 use crate::run::BUILT;
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
@@ -86,6 +86,7 @@ pub fn tour() -> Value {
         "examples": {
             "loads": LOADS.description(),
             "e124": PROFILE.description(),
+            "network": NETWORK.description(),
         },
         "steps": [
             {
@@ -156,6 +157,12 @@ pub fn tour() -> Value {
             },
             {
                 "step": 12,
+                "title": "Compare the recorded haul paths to two landfills",
+                "argv": ["fwaste", "market", "paths", "--origin", "cell-17", "--network", NETWORK.name, "--pin", NETWORK.pin(), "--as-of", "2026-07-01T00:00:00Z"],
+                "why": "Compare delivered costs and see which transfer has no price under flow control. One second earlier only the road snapshot is available."
+            },
+            {
+                "step": 13,
                 "title": "Study the flight-school discipline and no-claims rules",
                 "argv": ["fwaste", "robot-docs", "study"],
                 "why": "Review Indeterminate refusals, world isolation, and verification rules before running tasks."

@@ -594,6 +594,17 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         let out = crate::airspace_cmd::read(&call, &globals, loaded_mandate.as_ref(), &as_of);
         return stamp(out, world, principal_opt, mandate_id);
     }
+    if matches!(
+        verb.id,
+        "geo.snapshot.list"
+            | "geo.snapshot.show"
+            | "geo.time"
+            | "market.paths"
+            | "market.catchment.show"
+    ) {
+        let out = crate::geo_cmd::read(&call, context);
+        return stamp(out, world, principal_opt, mandate_id);
+    }
     let reference = verb.id == "wastedb.bundle.check" && call.has("--reference");
     if verb.id == "wastedb.bundle.check" && call.has("--out") && !reference {
         return stamp(usage(verb.id, &as_of,
@@ -667,11 +678,6 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             now,
             &as_of,
         ),
-        "geo.snapshot.list"
-        | "geo.snapshot.show"
-        | "geo.time"
-        | "market.paths"
-        | "market.catchment.show" => context.finish(crate::geo_cmd::read(&call, &as_of)),
         "claim.show" | "claim.why" | "claim.lineage" | "claim.diff" | "claim.fuse" => {
             claim_read(&call, &globals, loaded_mandate.as_ref(), &as_of)
         }

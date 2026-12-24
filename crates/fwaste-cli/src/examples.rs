@@ -1,7 +1,9 @@
-//! Named, read-only inputs for the installed tour. Both verbs parse the original
+//! Named, read-only inputs for the installed tour. The verbs parse the original
 //! file bytes through their normal entry points. No answer is embedded here.
+use crate::source_cmd::pinned;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use std::path::Path;
 
 pub(crate) struct Example {
     pub name: &'static str,
@@ -18,6 +20,11 @@ pub(crate) const LOADS: Example = Example {
     text: include_str!("../../../tests/e2e/bd-039/loads.json"),
 };
 
+pub(crate) const NETWORK: Example = Example {
+    name: "fwaste:example/network",
+    text: include_str!("../../../tests/e2e/bd-039/network.json"),
+};
+
 impl Example {
     pub fn pin(&self) -> String {
         format!("sha256:{:x}", Sha256::digest(self.text.as_bytes()))
@@ -25,5 +32,14 @@ impl Example {
 
     pub fn description(&self) -> Value {
         json!({"name": self.name, "scope": "synthetic", "sha256": self.pin(), "text": self.text})
+    }
+
+    /// A local file and a named example both need the caller's exact pin.
+    pub fn read(&self, path: &str, pin: &str) -> Option<Vec<u8>> {
+        if path == self.name {
+            (pin == self.pin()).then(|| self.text.as_bytes().to_vec())
+        } else {
+            pinned(Path::new(path), pin)
+        }
     }
 }

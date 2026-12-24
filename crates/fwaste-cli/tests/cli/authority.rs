@@ -151,6 +151,58 @@ fn federal_links_and_travel_paths_use_their_original_pins_and_cut() {
 }
 
 #[test]
+fn a_travel_preview_and_its_recovery_recheck_the_original_grant() {
+    let scratch = fresh("price-dates");
+    let dir = &scratch.0;
+    let mut words = [
+        "market",
+        "paths",
+        "--origin",
+        "cell-17",
+        "--as-of",
+        "2026-06-30T23:59:59Z",
+        "--plan",
+    ];
+    let network = geo::flags();
+    permit(dir, &["market.paths"]);
+    let limited = ask(dir, "no-list", &words, &network, 5);
+    assert_eq!(limited.refusals[0].code, "FWASTE-REF-253");
+    assert!(cmd_argvs(&limited).is_empty() && why(&limited).contains("geo.snapshot.list"));
+    permit(dir, &["market.paths", "geo.snapshot.list"]);
+    let early = ask(dir, "prior-roads", &words, &network, 5);
+    let action = &early.refusals[0].next;
+    let roads = follow(dir, "inspect-roads", action, &early, 0);
+    assert_eq!(roads.verb, "geo.snapshot.list");
+    assert!(cmd_argvs(&roads).is_empty());
+    permit(dir, &["market.paths"]);
+    let (exit, denied) = checked_in(
+        "GATE-AUTH-01",
+        "BD-033",
+        "lost-list",
+        &argv_of(&action.argv),
+        Some(dir),
+    );
+    assert_eq!(exit, 7);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-301");
+    words[5] = "2026-07-01T00:00:00Z";
+    let ready = ask(dir, "price-plan", &words, &network, 0);
+    let read = &ready.next_actions[0];
+    let prices = follow(dir, "read-prices", read, &ready, 0);
+    assert_eq!(prices.verb, "market.paths");
+    assert!(cmd_argvs(&prices).is_empty() && why(&prices).contains("geo.time"));
+    permit(dir, &["geo.snapshot.list"]);
+    let (exit, denied) = checked_in(
+        "GATE-AUTH-01",
+        "BD-033",
+        "lost-prices",
+        &argv_of(&read.argv),
+        Some(dir),
+    );
+    assert_eq!(exit, 7);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-301");
+}
+
+#[test]
 fn a_card_preview_rechecks_authority_and_predicts_the_exact_redacted_file() {
     let scratch = fresh("card-review");
     let dir = &scratch.0;

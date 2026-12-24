@@ -5,9 +5,9 @@
 //! under the same id and with the same distances, every answer that rests on both is refused (FWASTE-REF-231).
 
 use crate::airspace_cmd::span;
+use crate::examples::NETWORK;
 use crate::grammar::Call;
-use crate::run::{envelope, usage};
-use crate::source_cmd::pinned;
+use crate::run::{ReadContext, envelope, repeat_action, usage};
 use fwaste_core::airspace::Span;
 use fwaste_core::geo::{Haul, Law, Leg, PathKind, Stage, Standing, along, drive, least, standing};
 use fwaste_core::money::PriceBasis;
@@ -21,7 +21,6 @@ use fwaste_wire::envelope::{Envelope, ExitCode, NextAction};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 const FORMAT: &str = "fwaste-travel-v1";
 
@@ -139,6 +138,17 @@ fn printed(s: Span, places: u8) -> CoreResult<Value> {
 }
 
 impl File {
+    /// Even loaded minutes depend on the recorded path, not just the road legs.
+    /// Snapshots have already been restricted to those visible on this UTC date.
+    fn path_snapshot(&self, day: Date) -> Option<&Snapshot> {
+        if self.path_set.priced_on > day {
+            return None;
+        }
+        self.snapshots
+            .iter()
+            .find(|s| s.id == self.path_set.snapshot)
+    }
+
     fn check(&self) -> CoreResult<()> {
         if self.format != FORMAT || !matches!(self.scope.as_str(), "synthetic" | "pilot") {
             return invalid(format!(
@@ -163,10 +173,13 @@ impl File {
         Ok(())
     }
 
-    fn join<'a>(&'a self, pin: &'a str) -> CoreResult<Joined<'a>> {
+    fn join<'a>(&'a self, pin: &'a str, day: Date) -> CoreResult<Joined<'a>> {
         let set = &self.path_set;
-        let Some(snapshot) = self.snapshots.iter().find(|s| s.id == set.snapshot) else {
-            return invalid(format!("path set {} names no snapshot in the file", set.id));
+        let Some(snapshot) = self.path_snapshot(day) else {
+            return Err(Refusal::new(
+                RefCode::Ref253,
+                "The requested cut needs both a travel snapshot and paths priced on it by that date.",
+            ).into());
         };
         let digest = canonical_digest(snapshot)?;
         if digest != set.snapshot_digest || set.priced_on < snapshot.as_of {
@@ -275,7 +288,8 @@ impl Joined<'_> {
     fn claim(&self, measurand: &str, basis: Value) -> Value {
         json!({"measurand": measurand, "basis": basis,
             "evidence": {"class": if self.file.scope == "synthetic" {"synthetic"} else {"assumed"},
-                "file": self.pin, "snapshot": self.snapshot.id, "path_set": self.file.path_set.id},
+                "file": self.pin, "snapshot": self.snapshot.id, "path_set": self.file.path_set.id,
+                "priced_on": self.file.path_set.priced_on},
             "knowledge": {"availability": "recorded_paths", "freshness": self.snapshot.as_of,
                 "consistency": "one_snapshot", "visibility": "internal", "estimation": "interval"}})
     }
@@ -391,8 +405,15 @@ impl Joined<'_> {
     }
 }
 
-fn answer(call: &Call, file: &File, pin: &str) -> CoreResult<Value> {
+fn answer(call: &Call, file: &File, pin: &str, day: Date) -> CoreResult<Value> {
     file.check()?;
+    if file.snapshots.is_empty() {
+        return Err(Refusal::new(
+            RefCode::Ref253,
+            "No travel snapshot is available at the requested cut.",
+        )
+        .into());
+    }
     let mut report = json!({"kind": "report", "scope": file.scope, "decision_grade": false});
     let snapshot = |id: &str| file.snapshots.iter().find(|s| s.id == id);
     match call.verb.id {
@@ -415,7 +436,7 @@ fn answer(call: &Call, file: &File, pin: &str) -> CoreResult<Value> {
             report["legs"] = json!(s.legs);
         }
         "geo.time" => {
-            let joined = file.join(pin)?;
+            let joined = file.join(pin, day)?;
             let (from, to) = (
                 call.flag("--from").unwrap_or(""),
                 call.flag("--to").unwrap_or(""),
@@ -430,18 +451,17 @@ fn answer(call: &Call, file: &File, pin: &str) -> CoreResult<Value> {
             report["paths"] = Value::Array(rows.collect::<CoreResult<Vec<Value>>>()?);
         }
         "market.paths" => {
-            let joined = file.join(pin)?;
+            let joined = file.join(pin, day)?;
             let origin = call.flag("--origin").unwrap_or("");
             joined.known(origin, Place::Origin)?;
             let hauls = joined.between(Some(origin), None);
             report["snapshot"] = head(joined.snapshot)?;
             report["origin"] = json!(origin);
-            report["path_set"] = json!(file.path_set.id);
             let rows = hauls.iter().map(|(h, f)| joined.cost(h, f));
             report["paths"] = Value::Array(rows.collect::<CoreResult<Vec<Value>>>()?);
         }
         _ => {
-            let joined = file.join(pin)?;
+            let joined = file.join(pin, day)?;
             let node = call.args.first().map_or("", String::as_str);
             report["snapshot"] = head(joined.snapshot)?;
             report["catchment"] = joined.catchment(node)?;
@@ -452,22 +472,43 @@ fn answer(call: &Call, file: &File, pin: &str) -> CoreResult<Value> {
             }
         }
     }
+    if !matches!(call.verb.id, "geo.snapshot.list" | "geo.snapshot.show") {
+        report["path_set"] = json!(file.path_set.id);
+        report["priced_on"] = json!(file.path_set.priced_on);
+    }
     Ok(report)
 }
 
 /// The commands that follow, on the same file.
-fn next(call: &Call, file: &File, path: &str, pin: &str) -> Vec<NextAction> {
+fn next(
+    call: &Call,
+    file: &File,
+    path: &str,
+    pin: &str,
+    day: Date,
+    context: ReadContext<'_>,
+) -> Vec<NextAction> {
     let step = |words: &[&str], why: &str| {
         let mut argv = vec!["fwaste"];
         argv.extend_from_slice(words);
         argv.extend(["--network", path, "--pin", pin]);
-        NextAction::cmd(&argv, why)
+        context.action(&argv, why)
     };
-    let places = file
-        .snapshots
-        .iter()
-        .find(|s| s.id == file.path_set.snapshot)
-        .map(|s| &s.places);
+    let snapshot = file.path_snapshot(day);
+    // Do not recommend pricing an unrelated snapshot or send a stale-path
+    // recovery straight back to the same refusal.
+    if call.verb.id == "geo.snapshot.show"
+        && !snapshot.is_some_and(|s| {
+            call.args.first() == Some(&s.id)
+                && s.as_of <= file.path_set.priced_on
+                && canonical_digest(s).is_ok_and(|d| d == file.path_set.snapshot_digest)
+        })
+    {
+        return vec![NextAction::human(
+            "Use paths priced by this cut and bound to this exact snapshot before comparing delivered costs.",
+        )];
+    }
+    let places = snapshot.map(|s| &s.places);
     let of = |kind: Place| {
         let all = places.into_iter().flatten();
         all.filter(move |(_, k)| **k == kind)
@@ -518,45 +559,79 @@ fn next(call: &Call, file: &File, path: &str, pin: &str) -> Vec<NextAction> {
     }
 }
 
-pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
+fn refused(verb: &str, as_of: &str, refusal: &Refusal, remedy: NextAction) -> Envelope {
+    let mut env = refusal.envelope(verb, as_of);
+    env.refusals[0].next = remedy.clone();
+    env.next_actions = vec![remedy];
+    env
+}
+
+pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
+    let as_of = context.as_of;
     let verb = call.verb.id;
     let bad = |why: String| usage(verb, as_of, why, Vec::new());
     let (Some(path), Some(pin)) = (call.flag("--network"), call.flag("--pin")) else {
         return bad("Supply --network FILE and its --pin sha256:…".into());
     };
-    let Some(bytes) = pinned(Path::new(path), pin) else {
+    let Ok(day) = Date::parse(as_of.get(..10).unwrap_or_default()) else {
+        return bad("Supply a UTC observation time between years 0001 and 9999.".into());
+    };
+    let Some(bytes) = NETWORK.read(path, pin) else {
         let why = "The travel file is missing or is not the one the pin names.";
-        let mut env = Refusal::new(RefCode::Ref530, why).envelope(verb, as_of);
-        env.next_actions.push(NextAction::human(why));
-        return env;
+        return refused(
+            verb,
+            as_of,
+            &Refusal::new(RefCode::Ref530, why),
+            NextAction::human(
+                "Restore the reviewed travel file and compare its SHA-256 with the original pin before retrying.",
+            ),
+        );
     };
-    let file: File = match from_strict_json(&bytes) {
+    let mut file: File = match from_strict_json(&bytes) {
         Ok(file) => file,
-        Err(e) => return bad(format!("--network {path:?} is not a {FORMAT} file ({e})")),
+        Err(_) => return bad(format!("--network {path:?} is not a {FORMAT} file")),
     };
-    match answer(call, &file, pin) {
+    // Filter before validating links, listing IDs in errors or suggesting a read.
+    file.snapshots.retain(|s| s.as_of <= day);
+    match answer(call, &file, pin, day) {
+        Ok(_) if context.globals.plan => {
+            let report = json!({"kind":"report","scope":file.scope,"decision_grade":false,
+                "plan":{"verbs":[verb],"effects":[],"admissions":[],"commit_supported":false,
+                    "network":path,"pin":pin,"ready":true,"expected_exit":0,"expected_refusals":[]}});
+            let mut env = envelope(verb, as_of, ExitCode::Ok, Some(report));
+            env.next_actions.push(repeat_action(
+                call,
+                context.globals,
+                Some(as_of),
+                false,
+                "Recheck this pinned network and read the result at the same cut.",
+            ));
+            env
+        }
         Ok(report) => {
             let mut env = envelope(verb, as_of, ExitCode::Ok, Some(report));
-            env.next_actions = next(call, &file, path, pin);
+            env.next_actions = next(call, &file, path, pin, day, context);
             env
         }
         Err(CoreError::Refused(refusal)) => {
-            let mut env = refusal.envelope(verb, as_of);
-            env.next_actions.push(NextAction::human(&refusal.cause));
-            let show = [
-                "fwaste",
-                "geo",
-                "snapshot",
-                "show",
-                &file.path_set.snapshot,
-                "--network",
-                path,
-                "--pin",
-                pin,
-            ];
-            env.next_actions
-                .push(NextAction::cmd(&show, "the snapshot to work the paths on"));
-            env
+            let remedy = match refusal.code {
+                RefCode::Ref253 if file.snapshots.is_empty() => NextAction::human(
+                    "Obtain a reviewed travel snapshot available by the requested cut and its original pin.",
+                ),
+                RefCode::Ref253 => context.action(
+                    &["fwaste", "geo", "snapshot", "list", "--network", path, "--pin", pin],
+                    "Inspect the road snapshots available at this cut before obtaining a matching path set.",
+                ),
+                RefCode::Ref231 => context.action(
+                    &[
+                        "fwaste", "geo", "snapshot", "show", &file.path_set.snapshot,
+                        "--network", path, "--pin", pin,
+                    ],
+                    "Inspect the snapshot on which the paths must be recomputed.",
+                ),
+                _ => NextAction::human(&refusal.cause),
+            };
+            refused(verb, as_of, &refusal, remedy)
         }
         Err(e) => bad(format!("--network {path:?}: {e}")),
     }

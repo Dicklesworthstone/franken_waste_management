@@ -7,7 +7,6 @@
 use crate::examples::LOADS;
 use crate::grammar::{Call, Globals};
 use crate::run::{context_action, envelope, usage};
-use crate::source_cmd::pinned;
 use crate::units::state_name;
 use fwaste_core::airspace::{Auf, Construction, Cover, Period, Placement, Quotient, Span, Zone};
 use fwaste_core::authz::Mandate;
@@ -21,7 +20,6 @@ use fwaste_wire::envelope::{Envelope, ExitCode, NextAction};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::path::Path;
 
 mod loads;
 mod review;
@@ -430,12 +428,7 @@ pub(crate) fn read(
             ));
         }
     };
-    let input = if path == LOADS.name {
-        (pin == LOADS.pin()).then(|| LOADS.text.as_bytes().to_vec())
-    } else {
-        pinned(Path::new(path), pin)
-    };
-    let Some(bytes) = input else {
+    let Some(bytes) = LOADS.read(path, pin) else {
         let why = "The survey file is missing or is not the one the pin names.";
         let mut env = Refusal::new(RefCode::Ref530, why).envelope(verb, as_of);
         review::remedy(

@@ -107,6 +107,10 @@ fn portable_examples_run_the_same_calculations_as_reviewed_files() {
     let examples = &page["examples"];
     let inputs = [
         (
+            "network",
+            include_str!("../../../tests/e2e/bd-039/network.json"),
+        ),
+        (
             "loads",
             include_str!("../../../tests/e2e/bd-039/loads.json"),
         ),
@@ -206,6 +210,41 @@ fn portable_examples_run_the_same_calculations_as_reviewed_files() {
             copied.result.as_ref().unwrap()["custody"]
         );
     }
+
+    let network = args_for("network");
+    let mut args: Vec<_> = network[1..].iter().map(String::as_str).collect();
+    let pin = args.iter().position(|&a| a == "--pin").unwrap() + 1;
+    assert_eq!(examples["network"]["sha256"], args[pin]);
+    let packaged = run("packaged-paths", &args, 0);
+    let result = packaged.result.as_ref().unwrap();
+    assert_eq!(result["scope"], "synthetic");
+    assert_eq!(result["decision_grade"], false);
+    assert_eq!(result["paths"][0]["usd_per_st"]["hi"], "61.07");
+    assert!(result["paths"][1]["usd_per_st"].is_null());
+    assert_eq!(result["paths"][2]["usd_per_st"]["lo"], "45.88");
+    assert_eq!(packaged.next_actions.len(), 2);
+    for (i, action) in packaged.next_actions.iter().enumerate() {
+        let args: Vec<_> = action.argv[1..].iter().map(String::as_str).collect();
+        assert!(args.contains(&"fwaste:example/network"));
+        let travel = run(&format!("packaged-time-{i}"), &args, 0);
+        assert_eq!(travel.verb, "geo.time");
+        assert_eq!(travel.as_of, packaged.as_of);
+    }
+    let original = args[pin];
+    args[pin] = examples["loads"]["sha256"].as_str().unwrap();
+    let mismatch = run("wrong-network-pin", &args, 8);
+    assert_eq!(mismatch.refusals[0].code, "FWASTE-REF-530");
+    args[pin] = original;
+    let path = args.iter().position(|&a| a == "--network").unwrap() + 1;
+    args[path] = "local network.json";
+    run("missing-roads", &args, 8);
+    fs::write(
+        dir.0.join(args[path]),
+        examples["network"]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    let from_file = run("file-prices", &args, 0);
+    assert_eq!(from_file.result, packaged.result);
 }
 
 #[test]

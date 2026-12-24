@@ -53,6 +53,163 @@ fn altered(name: &str, rework: bool, change: impl Fn(&mut Value)) -> (super::Scr
 
 const PATHS: [&str; 4] = ["market", "paths", "--origin", "cell-17"];
 
+#[test]
+fn roads_and_priced_paths_have_separate_observation_dates() {
+    let list = ["geo", "snapshot", "list"];
+    let show = ["geo", "snapshot", "show", "roads-2026-06"];
+    let time = ["geo", "time", "--from", "cell-17", "--to", "north-landfill"];
+    let catchment = ["market", "catchment", "show", "south-landfill", "--paths"];
+    let network = flags();
+    let commands: [&[&str]; 5] = [&list, &show, &time, &PATHS, &catchment];
+    for (index, words) in commands.iter().enumerate() {
+        let read = |tag: &str, at: &str, preview: bool, code| {
+            let mut args = words.to_vec();
+            args.extend(["--as-of", at]);
+            if preview {
+                args.push("--plan");
+            }
+            let env = ask(
+                &format!("dated-{index}-{tag}-{preview}"),
+                &args,
+                &network,
+                code,
+            );
+            assert_eq!(env.as_of, at);
+            assert!(env.plan_digest.is_none() && env.receipts.is_empty());
+            env
+        };
+        for preview in [false, true] {
+            let missing = read("no-roads", "2026-06-29T23:59:59Z", preview, 5);
+            assert_eq!(missing.refusals[0].code, "FWASTE-REF-253");
+            assert!(missing.result.is_none() && cmd_argvs(&missing).is_empty());
+            assert_eq!(missing.refusals[0].next, missing.next_actions[0]);
+            let raw = serde_json::to_string(&missing).unwrap();
+            for hidden in [
+                "roads-2026-06",
+                "example.roads",
+                "pilot-1",
+                "north-direct",
+                "2026-06-30",
+                "2026-07-01",
+            ] {
+                assert!(!raw.contains(hidden), "{raw}");
+            }
+        }
+        let visible = if index < 2 {
+            "2026-06-30T00:00:00Z"
+        } else {
+            let unavailable = read("no-prices", "2026-06-30T23:59:59Z", false, 5);
+            let preview = read("no-prices", "2026-06-30T23:59:59Z", true, 5);
+            assert_eq!(unavailable.refusals, preview.refusals);
+            assert_eq!(unavailable.refusals[0].code, "FWASTE-REF-253");
+            assert!(unavailable.result.is_none() && preview.result.is_none());
+            for env in [&unavailable, &preview] {
+                let raw = serde_json::to_string(env).unwrap();
+                for hidden in ["pilot-1", "north-direct", "52.80", "2026-07-01"] {
+                    assert!(!raw.contains(hidden), "{raw}");
+                }
+                let (exit, roads) = fwaste("available-roads", &argv_of(&env.refusals[0].next.argv));
+                assert_eq!(exit, 0);
+                assert_eq!(roads.as_of, env.as_of);
+                assert_eq!(roads.verb, "geo.snapshot.list");
+                assert_eq!(roads.result.unwrap()["snapshots"][0]["as_of"], "2026-06-30");
+            }
+            "2026-07-01T00:00:00Z"
+        };
+        let open = read("visible", visible, false, 0);
+        if index == 1 {
+            assert!(cmd_argvs(&open).is_empty(), "no price before July 1");
+        } else if index >= 2 {
+            let result = open.result.as_ref().unwrap();
+            assert_eq!(result["priced_on"], "2026-07-01");
+            assert_eq!(result["path_set"], "pilot-1");
+            assert_eq!(result["snapshot"]["as_of"], "2026-06-30");
+            assert_eq!(result["paths"][0]["evidence"]["priced_on"], "2026-07-01");
+        }
+        let preview = read("visible", visible, true, 0);
+        let report = preview.result.as_ref().unwrap();
+        assert!(report.get("paths").is_none() && report.get("legs").is_none());
+        assert_eq!(report["plan"]["ready"], true);
+        assert_eq!(report["plan"]["pin"], network[3]);
+        assert_eq!(report["plan"]["effects"], json!([]));
+        let actions = cmd_argvs(&preview);
+        assert_eq!(actions.len(), 1);
+        let (exit, actual) = fwaste("read-as-planned", &argv_of(&actions[0]));
+        assert_eq!(exit, 0);
+        assert_eq!(actual.as_of, visible);
+        assert_eq!(actual.result, open.result);
+        assert_eq!(actual.next_actions, open.next_actions);
+    }
+}
+
+#[test]
+fn later_snapshot_names_and_routes_stay_out_of_earlier_reads() {
+    let (_d, network) = altered("two-vintages", false, |v| {
+        let mut old = v["snapshots"][0].clone();
+        old["id"] = json!("older");
+        old["as_of"] = json!("2025-02-01");
+        old["legs"] = json!([]);
+        old["places"] = json!({});
+        v["snapshots"].as_array_mut().unwrap().push(old);
+    });
+    let at = "2025-02-01T00:00:00Z";
+    let found = ask(
+        "visible-only",
+        &["geo", "snapshot", "list", "--as-of", at],
+        &network,
+        0,
+    );
+    let actions = cmd_argvs(&found);
+    assert_eq!(actions.len(), 1);
+    let (exit, shown) = fwaste("visible-only-shown", &argv_of(&actions[0]));
+    assert_eq!(exit, 0);
+    assert!(cmd_argvs(&shown).is_empty());
+    let unknown = ask(
+        "other-id",
+        &["geo", "snapshot", "show", "missing", "--as-of", at],
+        &network,
+        2,
+    );
+    assert!(why(&unknown).contains("older"));
+    let withheld = ask(
+        "withheld",
+        &["market", "paths", "--origin", "cell-17", "--as-of", at],
+        &network,
+        5,
+    );
+    let (exit, again) = fwaste("inspect-older", &argv_of(&withheld.refusals[0].next.argv));
+    assert_eq!(exit, 0);
+    assert_eq!(found.result, again.result);
+    for env in [found, shown, unknown, withheld, again] {
+        assert_eq!(env.as_of, at);
+        let raw = serde_json::to_string(&env).unwrap();
+        for hidden in [
+            "roads-2026-06",
+            "2026-06-30",
+            "2026-07-01",
+            "north-landfill",
+            "pilot-1",
+        ] {
+            assert!(!raw.contains(hidden), "{raw}");
+        }
+    }
+    // The newer roads are visible now, but still belong to another snapshot.
+    let old = ask(
+        "unrelated",
+        &[
+            "geo",
+            "snapshot",
+            "show",
+            "older",
+            "--as-of",
+            "2026-07-01T00:00:00Z",
+        ],
+        &network,
+        0,
+    );
+    assert!(cmd_argvs(&old).is_empty());
+}
+
 /// Each path from the origin: its id, and its cost if it can be used.
 fn costs(network: &[String]) -> Vec<(String, Value)> {
     let report = ask("paths", &PATHS, network, 0).result.unwrap();
@@ -216,10 +373,20 @@ fn older_paths_on_a_newer_snapshot_are_refused_even_at_the_same_distance() {
         let env = ask("stale", args, &mixed, 4);
         assert_eq!(env.refusals[0].code, "FWASTE-REF-231");
         assert!(env.result.is_none());
+        let mut preview = args.to_vec();
+        preview.push("--plan");
+        preview.extend(["--as-of", &env.as_of]);
+        let planned = ask("stale-preview", &preview, &mixed, 4);
+        assert_eq!(planned.refusals, env.refusals);
+        assert!(planned.result.is_none());
         // It offers the snapshot the paths must be worked on, and that runs.
         let show = cmd_argvs(&env).into_iter().find(|a| a[1] == "geo").unwrap();
         let (exit, env) = fwaste("show", &argv_of(&show));
         assert_eq!(exit, 0, "{}", why(&env));
+        assert!(
+            cmd_argvs(&env).is_empty(),
+            "the stale paths still need reworking"
+        );
     }
     // Worked again on that snapshot, the same distances give the same answers under the new date.
     let (_dir, reworked) = altered("reworked", true, newer);
@@ -231,6 +398,14 @@ fn older_paths_on_a_newer_snapshot_are_refused_even_at_the_same_distance() {
     other[3] = format!("sha256:{}", "0".repeat(64));
     let env = ask("pin", &["geo", "snapshot", "list"], &other, 8);
     assert_eq!(env.refusals[0].code, "FWASTE-REF-530");
+    let plan = ask(
+        "wrong-pin-preview",
+        &["geo", "snapshot", "list", "--plan"],
+        &other,
+        8,
+    );
+    assert_eq!(env.refusals, plan.refusals);
+    assert!(plan.result.is_none() && cmd_argvs(&plan).is_empty());
 }
 
 /// The seven airspace, geo and market commands, held to a second calculation in Python's exact fractions.
