@@ -1229,6 +1229,9 @@ ruling = []
 text = [
   "**KA-WST-80** (ADJ-01). 100 st in, 10 st water out and 5 st gas out leaves 85 st. Wet-mass and carbon oracles close independently; removing gas carbon alone does not balance the wet-mass budget.",
 ]
+inputs = { in_st = "100", water_out_st = "10", gas_out_st = "5", carbon_in_st_c = "18", gas_out_st_c = "2" }
+expected = { stock_change_st = "85", stock_change_st_c = "16", wet_residual_ug = "0", carbon_residual_ug = "0", missing_wet_gas = "FWASTE-REF-146", missing_gas_carbon = "FWASTE-REF-131", carbon_substituted_for_wet_gas = "FWASTE-REF-158" }
+runner = "fwaste-gaterun ka run KA-WST-80"
 
 [[ka]]
 id = "KA-WST-81"
@@ -1241,6 +1244,9 @@ ruling = []
 text = [
   "**KA-WST-81** (ADJ-01). 10 vs 12 loose cy at $20/cy bills $200 vs $240. Mass follows only from an independently weighed disposition.",
 ]
+inputs = { first_loose_cy = "10", second_loose_cy = "12", usd_micros_per_loose_cy = "20000000" }
+expected = { first_usd = "200.00", second_usd = "240.00", mass_claimed = "false", first_unweighed = "FWASTE-REF-157", second_unweighed = "FWASTE-REF-157" }
+runner = "fwaste-gaterun ka run KA-WST-81"
 
 [[ka]]
 id = "KA-WST-82"
@@ -1360,6 +1366,9 @@ ruling = []
 text = [
   "**KA-WST-91** (IW-04). A 200-ticket month with 3 planted leakages and 1 negative-residual day: all 3 are recovered, and the day is a monitor event, not a plug.",
 ]
+inputs = { site = "sim-91", month = "2027-03", deliveries = "200", first_cut = "2027-04-01T00:00:00Z", corrected_cut = "2027-04-02T00:00:00Z", corrected_ticket = "T-202703-0140" }
+expected = { unique_tickets = "199", leakages = "3", duplicate = "T-202703-0044", unbilled = "T-202703-0103", tare_drift = "T-202703-0158", monitor_date = "2027-03-14", residual_lb = "-4000", corrected_residual_lb = "0", corrected_monitors = "0", visible_after = "201", corrections = "1" }
+runner = "fwaste-gaterun ka run KA-WST-91"
 
 [[ka]]
 id = "KA-WST-92"
