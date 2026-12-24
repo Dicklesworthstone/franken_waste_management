@@ -189,7 +189,10 @@ gaps and how to build and verify the current edition.
 >   that blocks a milestone is an `exit` gate due by it, and every gate, refusal code, KA row and bead the plan
 >   names is defined (exit 8 with FWASTE-REF-541 or 540, naming each finding). It derives the four evidence
 >   tools and their prerequisites from §57, adds the day-one capture and checks these 11 tasks against
->   the offline verifier's list. See `result.bootstrap_tasks` for their IDs. `fwaste-gaterun`
+>   the offline verifier's list. See `result.bootstrap_tasks` for their IDs. The checker pairs
+>   all 46 integration rows in §57.21 with their scenario sections and required commands.
+>   `result.scenario_commands` lists the assignments. `result.scenarios_without_steps` lists
+>   the 44 still lacking a compiled step inventory. `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
@@ -197,9 +200,10 @@ gaps and how to build and verify the current edition.
 >   cites recognized evidence. The audit and gate status use the same verified run history.
 >   One task needs a single checkout, lock and toolchain. Include all failed reruns in the directory.
 >   [Approve a specific set of plans](#check-the-approved-runs-for-a-set-of-tasks) to hold every
->   selected task to the same build. The current reader infers requirements from the first line under
->   “Done when”. That can miss a required arm or mistake an example for an obligation. Complete
->   coverage of each task's gates and known answers remains open. A `pass_self_verified` record never
+>   selected task to the same build. The [scenario checks](#audit-a-quote-a-paid-stop-or-a-ticket-trace) and
+>   the cases in §57.11 have fixed requirements. Other tasks still use the first line under
+>   “Done when”, which can miss a required arm or mistake an example for an obligation. Complete
+>   coverage of gates and known answers remains open. A `pass_self_verified` record never
 >   counts. Until the export shows both BD-021 and BD-028 closed, an eligible task can cite its own
 >   bootstrap bundle provisionally. A heading alone cannot authorize one. Its manifest must cover a
 >   command, a source revision and an ADR-VER-04 log for that task under one run ID. The verifier
@@ -238,6 +242,7 @@ gaps and how to build and verify the current edition.
 >   register. A profile with no determination (REF-808), mixed bases (REF-122) or a local-KPI objective (REF-174,
 >   REF-185) is refused. The λ-certified card and `--site` are BD-084's, at M1.
 >   With `--plan`, the command reads the same profile and returns the same decision and uncertainties.
+>   Direct and prepared quotes carry [the same quantity claims](#check-the-amounts-on-a-quote).
 >   Check `result.plan.profile_sha256` against the file you reviewed. Preparing this quote creates
 >   no admission or commit token. REF-808 directs you to the authorized waste acceptance reviewer.
 >   Enter a determination reference only after the reviewer approves that profile.
@@ -1920,13 +1925,62 @@ The [quote card](crates/fwaste-cli/src/special.rs) reports three whole-cent boun
 
 Use the last field to make a counter that promises a gain under the supplied assumptions. A displayed
 break-even year is approximate. Requote with the supported bounds before relying on a measurement.
-Older binaries can label the tie as profitable. To compare the native and browser calculations with
-an exact rational reference, rebuild the engine from the same checkout and run BD-238.
+Older binaries can label the tie as profitable. BD-238 compares both consumers with an exact
+rational reference. It checks the price at the boundary and one cent below it, including
+cases where the displayed break-even year rounds to an endpoint.
 
 ```bash
-(cd web && bun run wasm)
 bash tests/e2e/bd-238/run.sh
 ```
+
+The script checks the browser module against the checkout, the pinned WASI toolchain and
+the module's own build identifier. If missing or stale, it builds the engine with Bun,
+Binaryen and the remote Rust worker. All 37 browser calls must use those same bytes.
+`run.sh --wasm` checks only the browser and requires a current build. The full run also
+checks the original 37 CLI responses. Only the timestamp can differ, and the native call
+must use the requested cutoff. A malformed zero displacement gets a correction at exit 2.
+An unapproved profile gets REF-808 at exit 3. Neither response can issue a card or receipt.
+
+To challenge the actual outputs, keep a private copy outside the repository for this run.
+The test changes one side at a time and checks that a fresh digest cannot conceal a change.
+
+```bash
+capture=$(mktemp -d)
+steps=$(mktemp)
+run_id="quote-$(date -u +%Y%m%dT%H%M%SZ)"
+FWASTE_E2E_CAPTURE="$capture" FWASTE_E2E_RUN_ID="$run_id" bash tests/e2e/bd-238/run.sh > "$steps"
+python3 -I -B tests/e2e/bd-238/test_captures.py "$capture" "$run_id" < "$steps"
+```
+
+The [Rust replay example](crates/fwaste-verify/examples/replay_steps.rs) reads the same files.
+With the example binary on your path, run
+`replay_steps e2e:bd-238 "$run_id" "$capture" < "$steps"`. It checks the compiled inventory
+and the original responses without a signing key. For a broader pricing sweep, run
+`python3 -I -B tests/e2e/bd-238/sweep.py` against a current browser module.
+
+### Check the amounts on a quote
+
+Save the whole response and run both checks against the same profile.
+
+```bash
+profile=tests/e2e/gate-decide-01-m0-arm/e124.json
+quote=$(mktemp)
+fwaste quote special --profile "$profile" --plan --json > "$quote"
+fwaste-verify envelope "$quote"
+jq '.result.quantity_claims.derived.values["/first_profitable_price_per_st"]' "$quote"
+python3 -I tools/decision_checks/check.py measurement --profile "$profile" --quote "$quote"
+```
+
+Each key in a claim's `values` is a JSON Pointer into `result`. For the J2 counter,
+the corresponding amount is `61.78`, the quantum is `0.01` and the unit is `USD/st`.
+The quantum records the last displayed place. It says nothing about the accuracy of
+a site measurement. The `inputs` group records profile assumptions, `derived` covers
+the interval calculations and prices, and `display` appears only for rounded break-even
+years. The decision uses the signs at the endpoints.
+
+`fwaste-verify envelope` checks the displayed quantities, units, bases, evidence and
+knowledge states together. The Python comparison recomputes the economics from the
+profile. Neither check authenticates a determination or authorizes execution.
 
 ### Compare measurements before seeing the results
 
@@ -2073,7 +2127,7 @@ The result lists the matched records, checkout, dependency lock and toolchain. C
 
 With `--plans`, a bootstrap bundle cannot substitute for a record. A missing check or
 different build gives REF-537. An invalid plan file exits 2. Selection cannot recover an
-omitted failure or a requirement missing from the task description. Try the signed test
+omitted failure. For tasks that still depend on prose, it can miss an omitted requirement. Try the signed test
 cases with `bash tests/e2e/gate-verify-02/bd-022.sh`. Append `--registration` to inspect the
 seven expected commands and outcomes before running them. The test compares both orders of
 the two citations and checks why each negative case failed. It also rewrites nine responses,
@@ -2083,6 +2137,40 @@ use the original seven-line log and the private capture directory from the same 
 ```bash
 python3 -I -B tests/e2e/gate-verify-02/test_audit.py "$capture" < steps.jsonl
 ```
+
+### Audit a quote, a paid stop or a ticket trace
+
+Run `fwaste-verify plan check` to see which §57.22 tasks have a command and which still
+need a step list. For BD-239, use `fwaste-gaterun e2e bd-239 --plan` with the runner home
+and commit as above. Review the six route comparisons and the custody step. If
+`result.scenario_mismatch` is present, correct the registration and plan again. The runner
+refuses an incomplete paid-stop run with REF-539 whether or not a digest was supplied.
+
+For the audit, include each prerequisite as its own closed task with its own record
+citation in the selected export. The three plans for BD-239 must use the same checkout,
+lock and toolchain. Use the digests saved before execution.
+
+```bash
+jq -en --slurpfile c core-plan.json --slurpfile l ledger-plan.json --slurpfile p paid-plan.json \
+  '{"BD-012":{"GATE-CORE-01":$c[0].plan_digest},
+    "BD-015":{"GATE-LEDGER-01":$l[0].plan_digest},
+    "BD-239":{"e2e:bd-239":$p[0].plan_digest}}' > paid-approved.json
+fwaste-verify beads audit paid.jsonl --records "$records" --trust "$trust_file" --plans paid-approved.json
+```
+
+For the 74-step BD-238 quote comparison, use `e2e:bd-238` on the M0 arm of
+`GATE-DECIDE-01`. Review the proposal with
+`python3 -I -B tests/e2e/bd-238/replay.py --registration`. Its two prerequisites are
+BD-012 with `GATE-CORE-01` and BD-030 with `GATE-SURF-01`. Each needs its own
+approved plan and passing record. A run of only one consumer leaves the task open.
+
+For the nine-step BD-027 trace, keep BD-012 and BD-015, include BD-021 with
+`GATE-VERIFY-01` and use `e2e:bd-027` for BD-027. The runner checks the original private
+outputs before signing. The offline reader checks the signed log against the approved
+registration digest, ordered input paths and hashes, checkout, task, run ID, commands,
+exits, refusals and recovery actions. A scenario can earn credit only for its own task.
+It grants no whole-gate credit. The [signed controls](crates/fwaste-verify/tests/beads_audit/scenarios.rs)
+use test keys and synthetic records. Keep the independent run and its trust file separate.
 
 ### Check a registered step sequence
 
@@ -2101,7 +2189,10 @@ the command's ordered `steps` array. Each step needs `bead`, a distinct `step` n
 `command` string, `verb`, `exit_code`, `refusal_codes` and typed `next_actions`. The command
 is compared as text. Only the registered top-level `argv` is launched by the runner. A null
 `verb` is for successful tools with ordinary text output. A refusal needs its exact code,
-exit and action, including the human reason or resolved arguments. An older registration
+exit and action, including the human reason or resolved arguments. A malformed request
+that expects a correction without a refusal must explicitly set `"usage_error": true`.
+It requires exit 2, a verb, an empty code list and a typed remedy. The response must
+have no result, plan digest or receipts. An older registration
 without steps stays readable but cannot run an end-to-end command.
 
 Review `result.expected_steps` in `fwaste-gaterun e2e <name> --plan`. Compare the order,
@@ -2112,6 +2203,8 @@ their own task IDs. The count alone cannot tell you whether the last step checks
 Changing a step invalidates the original approval.
 
 On a runner invocation, the harness reserves a private file for each step before starting it.
+Scripts relaying remote outputs first match the entire sequence to the original bytes,
+then create one private file per step without overwriting existing captures.
 The runner compares the exact log line, hashes the original stdout and checks the response
 against the wire format and refusal catalog. Print only the step lines on a successful run.
 Missing or extra steps, reordered output and unannounced refusals fail. The private captures
