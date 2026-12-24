@@ -4,7 +4,8 @@
 //!
 //! The check reads an envelope's `result`:
 //! - In a claim result (`kind` `robust`, `indeterminate`, `value` or `set`), a JSON number anywhere is a bare
-//!   number, and so is a numeric string other than an exact quantity's `amount` or `quantum`.
+//!   number. Numeric strings must be an exact quantity's `amount` or `quantum`, or a checked display of
+//!   a typed value on the E124 card (see [`quote_claims`]).
 //! - In any result, an exact quantity (an object with `amount` and `quantum`) sits inside a claim.
 //! - A claim is an object with a `measurand` key or an `evidence` object. It carries a `basis` object stating at
 //!   least one basis, an `evidence` object with a `class`, and a `knowledge` object with all five dimensions
@@ -17,6 +18,9 @@ use crate::WireError;
 use crate::envelope::Envelope;
 use serde_json::Value;
 use std::fmt;
+
+mod quote;
+pub use quote::quote_claims;
 
 /// The result kinds that carry claims about the world.
 pub const CLAIM_KINDS: [&str; 4] = ["robust", "indeterminate", "value", "set"];
@@ -63,6 +67,24 @@ pub fn check_result(result: &Value) -> Vec<Violation> {
         .and_then(Value::as_str)
         .is_some_and(|k| CLAIM_KINDS.contains(&k));
     let mut out = Vec::new();
+    let resolved;
+    let result = if result["card"] == quote::CARD || result.get("quantity_claims").is_some() {
+        match quote::resolve(result) {
+            Ok(view) => {
+                resolved = view;
+                &resolved
+            }
+            Err(_) => {
+                out.push(Violation {
+                    path: "$.quantity_claims".to_owned(),
+                    rule: "quote display without matching quantity claims",
+                });
+                result
+            }
+        }
+    } else {
+        result
+    };
     walk(result, "$".to_string(), claims, false, false, &mut out);
     out
 }
