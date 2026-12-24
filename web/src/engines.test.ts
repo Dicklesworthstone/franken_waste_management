@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 import { aerialFiles, checkExtract, fleet, publicExtract, readExtractTables } from "./data";
-import { extractFiles, federal, fontAssets, newOutput, siteAssets, siteTools } from "./release";
-import { checkAssets, checkIndex } from "./site-proof";
+import { browserScripts, extractFiles, federal, fontAssets, newOutput, siteAssets, siteTools } from "./release";
+import { checkAssets, checkIndex, checkScriptLinks } from "./site-proof";
 import { buildDigest, buildTimeout, checkMachineSnapshot, decisionProfile, engineInputs, engineSources, inspectEngines, machineInputs, machineManifest, problems, recordEngine, recordLandfill, sha256, type EngineRecord } from "./engines";
 import { compilerOf } from "./landfill-engine";
 import { machineCandidate, restoreMachine, selectedMachine, type MachineBuild } from "./machine";
@@ -87,6 +87,46 @@ test("the output must contain the original pictures, styles, font bytes and lice
   symlinkSync(join(out, "fonts"), join(linked, "fonts"));
   expect(() => checkAssets(linked, files)).toThrow(/Missing regular site asset \/fonts\//);
   expect(() => fontAssets(linked)).toThrow(/bun install --frozen-lockfile/);
+});
+
+test("a second bundle checks the workers and lazy chunks and refuses extra data without printing its name", async () => {
+  const root = join(repo, "web");
+  const flight = readFileSync(join(root, "src/models/gull-flight.json"));
+  const { scripts, files } = await browserScripts(root, flight);
+  const out = scratch();
+  const sites = "/assets/twin-0000000001/";
+  mkdirSync(join(out, sites), { recursive: true });
+  for (const [name, bytes] of files) writeFileSync(join(out, name), bytes);
+  const second = await browserScripts(root, flight);
+  expect(Object.keys(scripts).sort()).toEqual(["home", "packer", "painter", "quote"]);
+  expect(second.scripts).toEqual(scripts);
+  expect(checkAssets(out, second.files, [sites]).count).toBe(files.size);
+  const chunk = [...files.keys()].find((name) => !Object.values(scripts).includes(name));
+  expect(chunk).toBeDefined();
+  for (const name of [...Object.values(scripts), chunk!]) {
+    const changed = Buffer.from(files.get(name)!);
+    changed[0] = changed[0]! ^ 1;
+    writeFileSync(join(out, name), changed);
+    expect(() => checkAssets(out, second.files, [sites])).toThrow(`Site asset ${name} differs from its source.`);
+    writeFileSync(join(out, name), files.get(name)!);
+  }
+  writeFileSync(join(out, "assets/private-file.json"), "private bytes");
+  expect(() => checkAssets(out, second.files, [sites])).toThrow(/^Unlisted browser asset\. Rebuild into a new OUT_DIR\.$/);
+});
+
+test("a crossed worker, catalog or entry point cannot hide behind valid files", async () => {
+  const scripts = { home: "/assets/home-abcd.js", quote: "/assets/quote-bcde.js", painter: "/assets/painter-defg.js" };
+  const site = "/site.js?v=1234567890", catalog = "/assets/refusals-0123456789.json";
+  const tags = (entry: string) => `<link rel="modulepreload" href="${entry}"><script type="module" src="${entry}"></script><script type="module" src="${site}"></script>`;
+  const home = `${tags(scripts.home)}<meta name="fwaste-painter" content="${scripts.painter}"><div data-wall="${catalog}"></div>`;
+  const quote = tags(scripts.quote);
+  await checkScriptLinks(home, quote, scripts, site, catalog);
+  for (const address of [scripts.home, scripts.painter, site, catalog]) {
+    await expect(checkScriptLinks(home.replace(address, scripts.quote), quote, scripts, site, catalog)).rejects.toThrow(/home page/);
+  }
+  for (const wrong of [tags(scripts.home), quote.replace("module", "other"), quote + '<script src="/another.js"></script>', ""]) {
+    await expect(checkScriptLinks(home, wrong, scripts, site, catalog)).rejects.toThrow(/quote page/);
+  }
 });
 
 test("the build uses installed packages at the versions selected by the lockfile", () => {

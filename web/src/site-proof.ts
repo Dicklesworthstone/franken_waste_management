@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { aerial, aerialFiles, atlas, fleet, flown, place } from "./data";
 import { inspectEngines, sha256, type LandfillRecord } from "./engines";
 import { origin } from "./layout";
-import { federal, fontAssets, output, siteAssets, siteTools } from "./release";
+import { assetHash, browserScripts, federal, fontAssets, output, siteAssets, siteTools } from "./release";
 
 const web = resolve(import.meta.dir, "..");
 const engines = join(web, "engine");
@@ -43,11 +43,11 @@ export async function references(home: string, quote: string) {
   return { decision, machine, script, packer, atlas, survey, places, views };
 }
 
-function candidate(checked?: { decision: Uint8Array; files: LandfillRecord["files"] }): Digests {
+function candidate(): Digests {
   return {
-    decision: sha256(checked?.decision ?? readFileSync(join(engines, "engine.wasm"))),
-    machine: checked?.files["landfill.wasm"] ?? sha256(readFileSync(join(engines, "landfill.wasm"))),
-    script: checked?.files["landfill.js"] ?? sha256(readFileSync(join(engines, "landfill.js"))),
+    decision: sha256(readFileSync(join(engines, "engine.wasm"))),
+    machine: sha256(readFileSync(join(engines, "landfill.wasm"))),
+    script: sha256(readFileSync(join(engines, "landfill.js"))),
     atlas: sha256(JSON.stringify(atlas())),
     survey: sha256(JSON.stringify(flown)),
   };
@@ -55,9 +55,9 @@ function candidate(checked?: { decision: Uint8Array; files: LandfillRecord["file
 
 const differences = (expected: Digests, actual: Digests) => keys.filter((key) => expected[key] !== actual[key]);
 
-/** The files independently selected from web/static, web/media and the installed fonts.
- * Check the bytes, including the licenses, even for URLs that still resolve. */
-export function checkAssets(out: string, expected: Map<string, Buffer>) {
+/** Check the bytes even for URLs that still resolve. Only the two data collections
+ * may have separate inventories, checked below against the public extract. */
+export function checkAssets(out: string, expected: ReadonlyMap<string, Uint8Array>, collections: string[] = []) {
   const dirs = new Set<string>();
   const rows = [...expected.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, source]) => {
     const parts = name.split("/").slice(1);
@@ -76,11 +76,35 @@ export function checkAssets(out: string, expected: Map<string, Buffer>) {
   });
   for (const dir of dirs) {
     for (const child of readdirSync(join(out, dir))) {
-      if (!expected.has(dir + "/" + child) && !dirs.has(dir + "/" + child))
-        throw Error("Unlisted media or font file. Rebuild into a new OUT_DIR.");
+      const path = dir + "/" + child;
+      if (expected.has(path) || dirs.has(path) || collections.includes(path + "/")) continue;
+      if (dir === "/assets") throw Error("Unlisted browser asset. Rebuild into a new OUT_DIR.");
+      throw Error("Unlisted media or font file. Rebuild into a new OUT_DIR.");
     }
   }
   return { count: rows.length, sha256: sha256(JSON.stringify(rows)) };
+}
+
+/** A correct bundle elsewhere in assets/ cannot cover a page that loads a different script. */
+export async function checkScriptLinks(home: string, quote: string, scripts: Record<string, string>, site: string, catalog: string) {
+  for (const [name, html] of [["home", home], ["quote", quote]] as const) {
+    const entry = scripts[name];
+    const modules: string[] = [];
+    const preload: string[] = [];
+    const painter: string[] = [];
+    const book: string[] = [];
+    const page = new HTMLRewriter()
+      .on("script[src]", { element(el) { modules.push(el.getAttribute("type") === "module" ? el.getAttribute("src")! : ""); } })
+      .on('link[rel="modulepreload"]', { element(el) { preload.push(el.getAttribute("href") ?? ""); } })
+      .on('meta[name="fwaste-painter"]', { element(el) { painter.push(el.getAttribute("content") ?? ""); } })
+      .on("[data-wall]", { element(el) { book.push(el.getAttribute("data-wall")!); } })
+      .transform(new Response(html));
+    await page.text();
+    if (!entry || modules.length !== 2 || modules[0] !== entry || modules[1] !== site ||
+        preload.length !== 1 || preload[0] !== entry ||
+        (name === "home" && (painter.length !== 1 || painter[0] !== scripts.painter || book.length !== 1 || book[0] !== catalog)))
+      throw Error(`The ${name} page loads different assets. Rebuild from the same source checkout.`);
+  }
 }
 
 export function checkIndex(out: string, version: string) {
@@ -120,6 +144,8 @@ export async function checkRendered(home: string, quote: string) {
 
 /** Only fixed, known filenames appear in failures. Unknown entries may be private. */
 function collection(dir: string, names: string[], source: (name: string) => string | Uint8Array) {
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory())
+    throw Error("Missing regular site data directory. Rebuild into a new OUT_DIR.");
   const entries = readdirSync(dir, { withFileTypes: true });
   const expected = new Set(names);
   if (entries.length !== expected.size || entries.some((entry) => !entry.isFile() || !expected.has(entry.name)))
@@ -159,19 +185,32 @@ export async function checkSite(out: string) {
   const home = readFileSync(join(out, "index.html"), "utf8");
   const quote = readFileSync(join(out, "quote/index.html"), "utf8");
   const refs = await references(home, quote);
-  const built = byKey((key) => sha256(readFileSync(join(out, refs[key]))));
-  const wrong = differences(candidate({ decision: decision.bytes, files: selection.files }), built);
-  if (wrong.length) throw Error(`Output and input bytes differ for ${wrong.join(", ")}. Rebuild into a new OUT_DIR.`);
-  if (!lstatSync(join(out, refs.packer), { throwIfNoEntry: false })?.isFile()) throw Error("Missing machine worker. Rebuild the site.");
+  const { scripts, files: bundle } = await browserScripts(web, machine.flight);
+  if (refs.packer !== scripts.packer) throw Error("The page loads a different machine worker. Rebuild from the same source checkout.");
+  const { areas, EXITS, refusals } = await import("./facts");
+  const catalog = Buffer.from(JSON.stringify({ areas: areas.map((a) => a.name), exits: EXITS, rows: refusals }));
+  const book = `/assets/refusals-${assetHash(catalog)}.json`;
+  await checkScriptLinks(home, quote, scripts, `/site.js?v=${assetHash(files.get("/site.js")!)}`, book);
+  bundle.set(book, catalog);
+  const inputs: Record<Key, Uint8Array> = {
+    decision: decision.bytes, script: machine.script, machine: machine.wasm,
+    atlas: Buffer.from(JSON.stringify(atlas())), survey: Buffer.from(JSON.stringify(flown)),
+  };
+  for (const key of keys) {
+    if (!refs[key].includes(`-${assetHash(inputs[key])}.`)) throw Error(`Incorrect ${key} address. Rebuild into a new OUT_DIR.`);
+    bundle.set(refs[key], inputs[key]);
+  }
+  const browser = checkAssets(out, bundle, [refs.places, refs.views]);
+  const built = byKey((key) => sha256(inputs[key]));
   const sites = new Map(fleet.sites.map((s) => [s.id + ".json", s]));
   const places = collection(join(out, refs.places), [...sites.keys()], (name) => JSON.stringify(place(sites.get(name)!)));
   const views = aerialFiles();
   if (!!views.length !== !!refs.views) throw Error("The page and the build inputs disagree on aerial coverage.");
   const images = refs.views ? collection(join(out, refs.views), views, (name) => readFileSync(join(aerial, name))) : null;
   await checkRendered(home, quote);
-  return { built, federal, packages, assets, places, images, decisionRevision: record.revision, inputs: build.inputs,
+  return { built, federal, packages, assets, browser, places, images, decisionRevision: record.revision, inputs: build.inputs,
     toolchain: record.toolchain, target: build.target, profile: build.profile, optimizer: build.optimizer,
-    pages: { home: sha256(home), quote: sha256(quote) }, worker: sha256(readFileSync(join(out, refs.packer))),
+    pages: { home: sha256(home), quote: sha256(quote) }, worker: sha256(bundle.get(refs.packer)!),
     ...machineSource(selection.source), machineTools: selection.tools, machineBuild: selection.build, machineSourceReceipt: selection.sourceReceipt,
     flightTable: selection.flightTable, machinePin: selection.pin };
 }

@@ -2455,6 +2455,11 @@ The release build follows the asset names in the home and quote pages. It compar
 map, survey, site files, pictures, fonts, licenses, styles and any aerial files against the inputs.
 It checks the Pagefind version recorded in the index, the verification result for the first four
 tickets and the opening offer of “It depends” with a profitable counter at $61.78 a ton.
+The check bundles the browser scripts again from the checkout, including the workers and the
+chunks that load on demand. It checks the home and quote pages' script addresses and the
+refusal catalog, then compares every file in `assets/` with its expected bytes. Extra files
+in that directory fail the check. Use the same source checkout, installed packages and optional
+images as the build.
 `bun src/site-proof.ts` repeats those checks and prints the digests. A null `images` field means
 the build used the level map. The check reports `machineRevision` only when the machine record
 supplies a full commit ID and says the checkout was clean. Otherwise it reports `null`.
@@ -2464,7 +2469,9 @@ Git tree and Cargo.lock digest when known. These fields describe what the extern
 recorded. The local check verifies the files and reports their selection in `machinePin`.
 The `packages` field reports the local Bun version, installed build package versions and SHA-256
 digests of the manifest, lockfile and Pagefind executable. The `assets` digest covers the sorted
-public paths and content hashes of the static files, including any generated plan cards.
+public paths and content hashes of the static files, including any generated plan cards. The
+`browser` digest covers the files directly under `assets/`. The two subdirectories have
+separate digests in `places` and `images`.
 
 To compare the local candidate with the public site, run `bun src/site-proof.ts --published`.
 It downloads the two pages and compares five assets by digest without executing them. Exit 8 names

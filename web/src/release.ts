@@ -15,6 +15,42 @@ export function newOutput(dir: string) {
 
 const install = "Run bun install --frozen-lockfile in web/ with the checked-in package.json and bun.lock.";
 const sha256 = (data: Uint8Array) => Bun.SHA256.hash(data, "hex");
+export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(16).padStart(16, "0").slice(0, 10);
+
+/** The builder and the standalone check each bundle the browser code from source.
+ * Keep the selected flight table in memory even if a physics build starts in between. */
+export async function browserScripts(root: string, flight?: Uint8Array) {
+  const names = ["home", "quote", "packer", "painter"] as const;
+  const bundle = await Bun.build({
+    entrypoints: names.map((entry) => join(root, `src/client/${entry}.ts`)),
+    target: "browser",
+    format: "esm",
+    splitting: true,
+    minify: true,
+    plugins: flight ? [{
+      name: "selected-flight-table",
+      setup(build) {
+        build.onLoad({ filter: /\/models\/gull-flight\.json$/ }, () => ({ contents: flight, loader: "json" }));
+      },
+    }] : [],
+    naming: { entry: "[name]-[hash].[ext]", chunk: "[name]-[hash].[ext]" },
+  });
+  if (!bundle.success) throw new AggregateError(bundle.logs, "The scripts did not bundle");
+  const scripts: Record<string, string> = {};
+  const files = new Map<string, Uint8Array>();
+  for (const file of bundle.outputs) {
+    const path = `/assets/${file.path.replace(/^\.?\//, "")}`;
+    if (!/^\/assets\/[\w-]+\.js$/.test(path) || files.has(path)) throw Error("Unexpected browser bundle. Check the Bun installation.");
+    if (file.kind === "entry-point") {
+      const name = names.find((id) => path.startsWith(`/assets/${id}-`));
+      if (!name || scripts[name]) throw Error("Unexpected browser entry point. Check src/client.");
+      scripts[name] = path;
+    }
+    files.set(path, new Uint8Array(await file.arrayBuffer()));
+  }
+  if (!names.every((name) => scripts[name])) throw Error("Missing browser entry point. Check src/client.");
+  return { scripts, files };
+}
 
 /** Check the packages that build pages and the local search executable. Do
  * not let a missing package trigger a download halfway through a release. */

@@ -17,7 +17,7 @@ import { bytes, definitions, entries, ref, render, version, words as planWords }
 import { answer as lane, built as machineBuilt, files as machine } from "./physics-node";
 import { quotePage } from "./quotepage";
 import { library, missing, reader, readerDock, search } from "./reader";
-import { fontAssets, newOutput, output as out, siteAssets, siteTools } from "./release";
+import { assetHash as hash, browserScripts, fontAssets, newOutput, output as out, siteAssets, siteTools } from "./release";
 
 const root = resolve(import.meta.dir, "..");
 // Check both engines before instantiating Wasm or replacing any previous output.
@@ -35,6 +35,7 @@ const searchTools = process.argv.includes("--index") ? siteTools(root) : undefin
 const assets = siteAssets(root, CHAPTERS.map((c) => c.id), entries.map((e) => e.id));
 for (const [path, bytes] of fontAssets(root)) assets.set(path, bytes);
 if (release && selected) await (await import("./gull-flight")).checkFlights(selected);
+const { scripts, files: browser } = await browserScripts(root, selected?.flight);
 
 // Only the standard generated web/out is replaceable. Never remove an explicit OUT_DIR.
 if (process.env.OUT_DIR) newOutput(out);
@@ -45,7 +46,6 @@ function emit(path: string, data: string | Uint8Array) {
   mkdirSync(dirname(dest), { recursive: true });
   writeFileSync(dest, data);
 }
-const hash = (data: string | Uint8Array) => Bun.hash(data).toString(16).padStart(16, "0").slice(0, 10);
 const versions = new Map<string, string>();
 /** A static file's address, with its content hash so that a deploy never mixes two versions. */
 function asset(file: string) {
@@ -60,28 +60,7 @@ const engineUrl = `/assets/engine-${hash(wasm)}.wasm`;
 const engine = new Engine(new WebAssembly.Module(wasm));
 
 /* ---------- Scripts ---------- */
-const bundle = await Bun.build({
-  entrypoints: ["home", "quote", "packer", "painter"].map((entry) => join(root, `src/client/${entry}.ts`)),
-  target: "browser",
-  format: "esm",
-  splitting: true,
-  minify: true,
-  // Bundle the selected table even if the next physics build has already started.
-  plugins: selected ? [{
-    name: "selected-flight-table",
-    setup(build) {
-      build.onLoad({ filter: /\/models\/gull-flight\.json$/ }, () => ({ contents: selected.flight, loader: "json" }));
-    },
-  }] : [],
-  naming: { entry: "[name]-[hash].[ext]", chunk: "[name]-[hash].[ext]" },
-});
-if (!bundle.success) throw new AggregateError(bundle.logs, "The scripts did not bundle");
-const scripts: Record<string, string> = {};
-for (const file of bundle.outputs) {
-  const path = `/assets/${file.path.replace(/^\.?\//, "")}`;
-  if (file.kind === "entry-point") scripts[path.match(/\/(home|quote|packer|painter)-/)![1]!] = path;
-  emit(path, new Uint8Array(await file.arrayBuffer()));
-}
+for (const [path, bytes] of browser) emit(path, bytes);
 
 /* ---------- The machines' engine, from FrankenSim ---------- */
 function publishMachine() {
