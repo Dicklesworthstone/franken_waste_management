@@ -12,6 +12,9 @@
 //!   One known answer never stands in for its gate. A `pass_self_verified` result never counts.
 //!   With `--plans`, every closed task must also match the plans approved by the caller. This
 //!   stricter check accepts no provisional bundles and requires one build across those tasks.
+//! - **Scenario commands** (§57.22) belong to one named task. Require the approved
+//!   command, signed inputs, complete ordered steps and its verified prerequisites.
+//!   A pass on the underlying gate cannot replace the scenario or vice versa.
 //! - **`evidence/bootstrap/BD-xxx/`**, a provisional bundle. Until BD-028 and BD-021 close,
 //!   a task in the compiled §57 bootstrap set can cite its own bundle. Its manifest must cover
 //!   the command, source revision and ADR-VER-04 step log for this task. It is listed as awaiting
@@ -27,6 +30,7 @@
 //! the check), that a bundle holds no file beyond its manifest, or that a record's checkout is the commit the bead's
 //! work landed in.
 
+use crate::e2e::scenarios::{REVIEWED, Scenario};
 use crate::gates::history::History;
 use crate::gates::{RecordReport, Trust};
 use crate::{VerifyError, refusal};
@@ -241,6 +245,7 @@ fn plan_id(title: &str) -> Option<String> {
 enum Check {
     Gate(&'static GateDef),
     Ka(&'static str),
+    Scenario(&'static Scenario),
 }
 
 impl Check {
@@ -251,6 +256,7 @@ impl Check {
                 None => g.id.to_string(),
             },
             Check::Ka(id) => (*id).to_string(),
+            Check::Scenario(s) => s.command.to_string(),
         }
     }
 
@@ -266,6 +272,11 @@ impl Check {
                     && command.strip_prefix("gate:") == Some(g.id)
             }
             Check::Ka(id) => command.strip_prefix("ka:") == Some(*id),
+            Check::Scenario(s) => {
+                command == s.command
+                    && r.field("gate") == s.gate
+                    && r.field("milestone") == s.milestone
+            }
         }
     }
 }
@@ -331,7 +342,8 @@ fn known_answers(line: &str) -> Result<Vec<&'static str>, String> {
     Ok(out)
 }
 
-/// Every check a bead closes on, from its "Done when" line. A gate with several arms must say which one.
+/// Legacy descriptions without a compiled route. Never grant a scenario or
+/// a dated filing through a gate mentioned in an editable description.
 fn closes_on(description: &str) -> Result<Vec<Check>, String> {
     let line = description
         .split_once("## Done when")
@@ -456,7 +468,7 @@ pub(crate) fn audit_with_plans(
                 }
             }
         } else if let Some(plans) = &selected {
-            let checks = closes_on(&b.description);
+            let checks = plans::requirements(b, true);
             let id = plan_id(&b.title).unwrap_or_default();
             let ids = cited_records(&b.close_reason);
             match plans.get(&id) {
@@ -466,7 +478,7 @@ pub(crate) fn audit_with_plans(
                 },
             }
         } else {
-            let checks = closes_on(&b.description);
+            let checks = plans::requirements(b, false);
             let mut tried = Vec::new();
             let mut found = None;
             let cited = cited_records(&b.close_reason);
@@ -526,6 +538,7 @@ pub(crate) fn audit_with_plans(
     }
     if selected.is_some() {
         plans::require_one_build(&mut closed);
+        plans::require_prerequisites(&mut closed);
     }
     Ok(Audit {
         beads: beads.len(),

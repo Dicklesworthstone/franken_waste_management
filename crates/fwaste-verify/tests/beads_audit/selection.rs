@@ -5,7 +5,7 @@ use super::*;
 use fwaste_verify::e2e::{check_registered, expectations};
 use fwaste_wire::canonical::from_strict_json;
 
-fn pin(p: &Planted, name: &str) -> String {
+pub(super) fn pin(p: &Planted, name: &str) -> String {
     let mut b = body(p, name);
     for field in ["at", "log", "result"] {
         b.as_object_mut().unwrap().remove(field).unwrap();

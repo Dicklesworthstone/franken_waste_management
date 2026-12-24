@@ -53,5 +53,15 @@ pub fn verify_candidate(
             .with_arg("<id>", gate),
         ));
     }
+    report.check_selected_log(dir).map_err(|why| {
+        VerifyError::Refused(
+            refusal(
+                RefCode::Ref536,
+                "the selected scenario log does not meet the closing requirements".into(),
+                vec![why],
+            )
+            .with_arg("<id>", gate),
+        )
+    })?;
     Ok(report)
 }

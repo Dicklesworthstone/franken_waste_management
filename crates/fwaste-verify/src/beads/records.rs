@@ -3,7 +3,7 @@
 use super::plans::Pins;
 use super::{Check, RECORD_CITE, Standing};
 use crate::VerifyError;
-use crate::gates::history::{Build, History, latest};
+use crate::gates::history::{Attempt, Build, History, latest};
 use crate::gates::{RecordReport, candidate_digest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -11,7 +11,7 @@ use std::path::Path;
 #[derive(Default)]
 pub(super) struct RecordIndex<'a> {
     // Record id -> (the cited run, the effective run of its command, arm and build).
-    verified: BTreeMap<&'a str, (&'a RecordReport, &'a RecordReport)>,
+    verified: BTreeMap<&'a str, (&'a Attempt, &'a RecordReport)>,
     rejected: BTreeMap<&'a str, String>,
 }
 
@@ -22,7 +22,7 @@ impl<'a> RecordIndex<'a> {
             let last = latest(group.iter().map(|a| &a.result)).expect("nonempty group");
             for attempt in group {
                 let r = &attempt.result;
-                index.verified.insert(&r.record, (r, last));
+                index.verified.insert(&r.record, (attempt, last));
             }
         }
         for rejected in &history.rejected {
@@ -81,7 +81,7 @@ impl<'a> RecordIndex<'a> {
         let mut self_verified = None;
         let mut by_build = BTreeMap::<Build, BTreeMap<String, String>>::new();
         for id in ids.iter().map(String::as_str).collect::<BTreeSet<_>>() {
-            let Some(&(r, last)) = self.verified.get(id) else {
+            let Some(&(attempt, last)) = self.verified.get(id) else {
                 why.push(match self.rejected.get(id) {
                     Some(error) => format!("record {id} does not verify: {error}"),
                     None => format!(
@@ -91,6 +91,7 @@ impl<'a> RecordIndex<'a> {
                 });
                 continue;
             };
+            let r = &attempt.result;
             let ours: Vec<_> = checks
                 .iter()
                 .filter(|c| c.is_run_by(r))
@@ -98,10 +99,11 @@ impl<'a> RecordIndex<'a> {
                 .collect();
             if ours.is_empty() {
                 why.push(format!(
-                    "record {id} is for {} at {} ({}), not a gate or KA row this bead closes on",
+                    "record {id} is for {} at {} ({}), not a gate or KA row this bead closes on or its required scenario {:?}",
                     r.field("gate"),
                     r.field("milestone"),
-                    r.field("command")
+                    r.field("command"),
+                    checks.iter().map(Check::name).collect::<Vec<_>>()
                 ));
             } else if r.body["result"]["kind"] == "pass_self_verified" {
                 self_verified = Some(r.record.clone());
@@ -134,6 +136,12 @@ impl<'a> RecordIndex<'a> {
                         && &pins[&check] != actual
                     {
                         why.push(format!("{check} record {id} differs from the approved plan. Expected {}, verified {actual}", pins[&check]));
+                        continue;
+                    }
+                    if pins.is_some()
+                        && let Err(reason) = r.check_selected_log(&dir.join(&attempt.dir))
+                    {
+                        why.push(format!("{check} record {id}: {reason}"));
                         continue;
                     }
                     let found = by_build.entry(r.build()).or_default();
@@ -172,7 +180,7 @@ impl<'a> RecordIndex<'a> {
     /// check takes precedence, including a failure tied with a pass.
     pub(super) fn failed_rerun(&self, checks: &[Check]) -> Option<String> {
         checks.iter().find_map(|c| {
-            let runs = self.verified.values().map(|&(r, _)| r);
+            let runs = self.verified.values().map(|&(attempt, _)| &attempt.result);
             let last = latest(runs.filter(|r| c.is_run_by(r)))?;
             (!last.counts).then(|| {
                 format!(

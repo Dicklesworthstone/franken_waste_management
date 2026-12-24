@@ -1,0 +1,391 @@
+//! Test-only trust, signatures and run ids. A signed synthetic log exercises
+//! the offline verifier. Actual script captures are checked by the runner.
+use super::history::{body, pass};
+use super::selection::pin;
+use super::*;
+use std::collections::BTreeSet;
+
+struct Case {
+    p: Planted,
+    task: String,
+    spec: Value,
+    candidate: Value,
+    header: String,
+    steps: Vec<Value>,
+    approvals: Value,
+    prerequisites: Vec<Value>,
+}
+
+impl Case {
+    fn new(script: &str) -> Self {
+        let p = planted();
+        let out = Command::new("timeout")
+            .args([
+                "-k",
+                "10",
+                "30",
+                "python3",
+                "-I",
+                "-B",
+                script,
+                "--registration",
+            ])
+            .current_dir(root())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        let spec: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let command = spec["id"].as_str().unwrap();
+        let task = command.strip_prefix("e2e:").unwrap().to_uppercase();
+        let mut approvals = json!({});
+        let mut prerequisites = Vec::new();
+        let mut commands = vec![command.to_string()];
+        let deps: &[(&str, &str)] = match task.as_str() {
+            "BD-238" => &[("BD-012", "GATE-CORE-01"), ("BD-030", "GATE-SURF-01")],
+            "BD-239" => &[("BD-012", "GATE-CORE-01"), ("BD-015", "GATE-LEDGER-01")],
+            "BD-027" => &[
+                ("BD-012", "GATE-CORE-01"),
+                ("BD-015", "GATE-LEDGER-01"),
+                ("BD-021", "GATE-VERIFY-01"),
+            ],
+            _ => panic!("unexpected scenario {task}"),
+        };
+        for &(id, gate) in deps {
+            commands.push(format!("gate:{gate}"));
+            let reason = pass(&p, id, gate);
+            approvals[id] = json!({(gate):pin(&p,id)});
+            prerequisites.push(bead(id, id, "closed", gate, false, &reason, None));
+        }
+        let trust = json!({
+            "format":gates::TRUST_FORMAT,
+            "runners":[{"runner":RUNNER, "key":public(RUNNER_SEED), "from":"2026-12-01T00:00:00Z", "until":"2027-06-01T00:00:00Z"}],
+            "commands":commands,
+        });
+        std::fs::write(&p.trust_file, to_canonical_bytes(&trust).unwrap()).unwrap();
+
+        let mut header = String::new();
+        let mut files = Vec::new();
+        let mut inputs = BTreeSet::new();
+        for path in spec["inputs"].as_array().unwrap() {
+            let path = path.as_str().unwrap();
+            let d = digest("gate_input", &std::fs::read(root().join(path)).unwrap());
+            header.push_str(&format!("input {path} {d}\n"));
+            inputs.insert(d.clone());
+            files.push((path, d));
+        }
+        let policy = json!({"format":"fwaste.gaterun_commands.v1","commands":[spec]});
+        let registration = digest("gate_commands", &to_canonical_bytes(&policy).unwrap());
+        let manifest = json!({"registration":registration,"files":files});
+        let named = digest(
+            "gate_input_manifest",
+            &to_canonical_bytes(&manifest).unwrap(),
+        );
+        header.push_str(&format!("registration {registration}\nmanifest {named}\n"));
+        inputs.insert(named);
+        let mut candidate = body(&p, "BD-012");
+        candidate["command"] = json!(command);
+        for k in ["gate", "class", "rung", "milestone"] {
+            candidate[k] = spec[k].clone();
+        }
+        candidate["inputs"] = json!(inputs);
+        let mut steps = spec["steps"].as_array().unwrap().clone();
+        for row in &mut steps {
+            row.as_object_mut().unwrap().remove("verb");
+            row.as_object_mut().unwrap().remove("usage_error");
+            row["log"] = json!("ADR-VER-04");
+            row["gate"] = spec["gate"].clone();
+            row["run_id"] = json!(format!(
+                "{}-{}-42",
+                command.replace(':', "-"),
+                &CHECKOUT[..12]
+            ));
+            row["duration_ms"] = json!(10);
+            row["envelope_digest"] = json!(format!(
+                "sha256:{:x}",
+                Sha256::digest(row.to_string().as_bytes())
+            ));
+        }
+        Self {
+            p,
+            task,
+            spec,
+            candidate,
+            header,
+            steps,
+            approvals,
+            prerequisites,
+        }
+    }
+
+    fn log(&self, rows: &[Value]) -> String {
+        let mut text = self.header.clone();
+        for row in rows {
+            text.push_str(&row.to_string());
+            text.push('\n');
+        }
+        text
+    }
+
+    fn run(&self, name: &str, log: &str, deps: &[Value], selected: bool) -> (i32, Envelope) {
+        let mut b = self.candidate.clone();
+        b["log"] = json!(digest(LOG_KIND, log.as_bytes()));
+        let id = signed_with_log(&self.p.records, name, b, RUNNER_SEED, log.as_bytes());
+        let approved = pin(&self.p, name);
+        let command = self.spec["id"].as_str().unwrap();
+        let mut approvals = self.approvals.clone();
+        approvals[&self.task] = json!({(command):approved});
+        let mut tasks = vec![bead(
+            &self.task,
+            &self.task,
+            "closed",
+            "GATE-VERIFY-02",
+            false,
+            &format!("gate_record:{id}"),
+            None,
+        )];
+        tasks.extend_from_slice(deps);
+        approvals
+            .as_object_mut()
+            .unwrap()
+            .retain(|key, _| tasks.iter().any(|b| b["id"] == *key));
+        let pins = self.p.root.join("approved.json");
+        std::fs::write(&pins, to_canonical_bytes(&approvals).unwrap()).unwrap();
+        std::fs::write(
+            &self.p.issues,
+            tasks
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+        let mut args = vec![
+            "beads",
+            "audit",
+            s(&self.p.issues),
+            "--records",
+            s(&self.p.records),
+            "--trust",
+            s(&self.p.trust_file),
+        ];
+        if selected {
+            args.extend(["--plans", s(&pins)]);
+        }
+        verify(name, &args)
+    }
+
+    fn check_record(&self, name: &str) -> (i32, Envelope) {
+        verify(
+            &format!("{name}-record"),
+            &[
+                "record",
+                s(&self.p.records.join(name)),
+                "--gate",
+                self.spec["gate"].as_str().unwrap(),
+                "--checkout",
+                CHECKOUT,
+                "--trust",
+                s(&self.p.trust_file),
+                "--candidate",
+                &pin(&self.p, name),
+            ],
+        )
+    }
+}
+
+#[track_caller]
+fn refused((exit, env): (i32, Envelope), reason: &str) {
+    assert_eq!(exit, 8, "{env:?}");
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-537");
+    assert!(
+        env.refusals[0].evidence.join(" ").contains(reason),
+        "{reason}: {env:?}"
+    );
+    assert!(!env.next_actions.is_empty());
+}
+
+#[test]
+fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
+    let p = planted();
+    let cited = pass(&p, "quality", "GATE-SUB-QUAL-01");
+    let pin = pin(&p, "quality");
+    for (task, why) in [
+        ("BD-009", "GATE-SUB-SAFE-01"),
+        ("BD-084", "GATE-DECIDE-01 (M1 arm)"),
+        ("BD-024", "KA-WST-64c"),
+        ("BD-152", "dated signed record"),
+        ("BD-238", "e2e:bd-238"),
+        ("BD-239", "e2e:bd-239"),
+    ] {
+        let claim = bead(
+            task,
+            task,
+            "closed",
+            "GATE-SUB-QUAL-01",
+            false,
+            &cited,
+            None,
+        );
+        std::fs::write(&p.issues, claim.to_string()).unwrap();
+        let plans = p.root.join("chosen.json");
+        std::fs::write(&plans, json!({(task):{"GATE-SUB-QUAL-01":pin}}).to_string()).unwrap();
+        refused(
+            verify(
+                &format!("substitution-{task}"),
+                &[
+                    "beads",
+                    "audit",
+                    s(&p.issues),
+                    "--records",
+                    s(&p.records),
+                    "--trust",
+                    s(&p.trust_file),
+                    "--plans",
+                    s(&plans),
+                ],
+            ),
+            why,
+        );
+    }
+}
+
+#[test]
+fn selected_scenarios_require_their_own_signed_run_and_verified_prerequisites() {
+    for script in [
+        "tests/e2e/bd-238/replay.py",
+        "tests/e2e/bd-239/replay.py",
+        "tests/e2e/bd-027/check_trace.py",
+    ] {
+        let c = Case::new(script);
+        let log = c.log(&c.steps);
+        let (exit, env) = c.run("all-checks", &log, &c.prerequisites, true);
+        assert_eq!(exit, 0, "{env:?}");
+        let report = env.result.unwrap();
+        assert_eq!(report["plans_checked"], true);
+        assert_eq!(report["standing"], c.prerequisites.len() + 1);
+        assert_eq!(report["closures"][0]["records"][0]["check"], c.spec["id"]);
+        assert_eq!(c.check_record("all-checks").0, 0);
+        refused(
+            c.run("no-selection", &log, &c.prerequisites, false),
+            "--plans",
+        );
+        for i in 0..c.prerequisites.len() {
+            let mut deps = c.prerequisites.clone();
+            let missing = deps.remove(i);
+            refused(
+                c.run(&format!("without-{i}"), &log, &deps, true),
+                missing["id"].as_str().unwrap(),
+            );
+        }
+        let mut deps = c.prerequisites.clone();
+        deps[0]["close_reason"] = deps[1]["close_reason"].clone();
+        deps[0]["description"] = deps[1]["description"].clone();
+        refused(
+            c.run("borrowed-prerequisite", &log, &deps, true),
+            "lacks verified prerequisites",
+        );
+    }
+}
+
+#[test]
+fn a_quote_needs_both_consumers_and_the_m0_gate_arm() {
+    let mut c = Case::new("tests/e2e/bd-238/replay.py");
+    assert_eq!(c.steps.len(), 74);
+    for (name, partial) in [
+        ("native-only", &c.steps[..37]),
+        ("browser-only", &c.steps[37..]),
+    ] {
+        refused(
+            c.run(name, &c.log(partial), &c.prerequisites, true),
+            "expected 74",
+        );
+    }
+    let mut wrong = c.steps.clone();
+    wrong[37] = wrong[0].clone();
+    refused(
+        c.run("crossed", &c.log(&wrong), &c.prerequisites, true),
+        "step 38",
+    );
+    c.candidate["milestone"] = json!("M1");
+    let (exit, env) = c.run("later-arm", &c.log(&c.steps), &c.prerequisites, true);
+    assert_eq!(exit, 8, "{env:?}");
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-537");
+    let (exit, env) = c.check_record("later-arm");
+    assert_eq!(exit, 8, "{env:?}");
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-536");
+}
+
+#[test]
+fn fresh_signatures_do_not_excuse_changed_steps_or_crossed_input_headers() {
+    let c = Case::new("tests/e2e/bd-239/replay.py");
+    let log = c.log(&c.steps);
+    let reject = |name: &str, changed: String, why: &str| {
+        assert_ne!(log, changed);
+        refused(c.run(name, &changed, &c.prerequisites, true), why);
+        let (exit, env) = c.check_record(name);
+        assert_eq!(exit, 8, "{name}: {env:?}");
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-536");
+        assert!(
+            env.refusals[0].evidence.join(" ").contains(why),
+            "{name}: {env:?}"
+        );
+    };
+    reject(
+        "without-custody",
+        c.log(&c.steps[..6]),
+        "7 registered steps",
+    );
+    let mut reordered = c.steps.clone();
+    reordered.swap(0, 1);
+    reject("shuffled", c.log(&reordered), "step 1");
+    for (name, field, value, why) in [
+        (
+            "other-run",
+            "run_id",
+            json!("e2e-bd-239-0123456789ab-100"),
+            "run id",
+        ),
+        ("other-bead", "bead", json!("BD-027"), "step 5"),
+        ("other-gate", "gate", json!("GATE-SCOPE-02"), "wrong log"),
+        (
+            "wrong-command",
+            "command",
+            json!("cargo test -j 1"),
+            "step 5",
+        ),
+        ("lost-refusal", "refusal_codes", json!([]), "step 5"),
+        ("lost-recovery", "next_actions", json!([]), "step 5"),
+        ("wrong-exit", "exit_code", json!(0), "step 5"),
+    ] {
+        let mut rows = c.steps.clone();
+        rows[4][field] = value;
+        reject(name, c.log(&rows), why);
+    }
+    reject(
+        "other-checkout",
+        log.replace("e2e-bd-239-0123456789ab-", "e2e-bd-239-ffffffffffff-"),
+        "run id",
+    );
+    reject(
+        "wrong-input",
+        log.replacen("insertion.py", "replay.py", 1),
+        "insertion.py",
+    );
+    reject(
+        "unbound",
+        log.lines()
+            .filter(|l| !l.starts_with("manifest "))
+            .map(|l| format!("{l}\n"))
+            .collect(),
+        "manifest",
+    );
+    let registered = log
+        .lines()
+        .find_map(|l| l.strip_prefix("registration "))
+        .unwrap();
+    reject(
+        "different-registration",
+        log.replacen(registered, &digest("gate_commands", b"other policy"), 1),
+        "approved manifest",
+    );
+}

@@ -39,6 +39,7 @@
 use std::collections::BTreeSet;
 
 mod bootstrap;
+pub(crate) mod scenarios;
 pub(crate) use bootstrap::ELIGIBLE as BOOTSTRAP_TASKS;
 
 // ---- §51: the gate register --------------------------------------------------------------------------------
@@ -696,6 +697,8 @@ impl PlanReport {
             "ka_rows": self.ka_rows,
             "beads": self.beads,
             "bootstrap_tasks": BOOTSTRAP_TASKS,
+            "scenario_commands": scenarios::inventory(),
+            "scenarios_without_steps": scenarios::unmatched(),
             "findings": self
                 .findings
                 .iter()
@@ -857,7 +860,10 @@ pub fn check(plan: &str) -> PlanReport {
         }
     };
     check_early_exits(plan, &register, &mut findings);
-    if let Err(detail) = bootstrap::check(plan) {
+    for detail in [bootstrap::check(plan), scenarios::check(plan)]
+        .into_iter()
+        .filter_map(Result::err)
+    {
         findings.push(Finding {
             arm: "register",
             detail,

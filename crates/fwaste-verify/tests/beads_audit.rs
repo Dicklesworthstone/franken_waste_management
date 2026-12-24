@@ -24,6 +24,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 mod bootstrap;
 #[path = "beads_audit/history.rs"]
 mod history;
+#[path = "beads_audit/scenarios.rs"]
+mod scenarios;
 #[path = "beads_audit/selection.rs"]
 mod selection;
 
@@ -209,6 +211,10 @@ fn record_at(
 }
 
 fn signed(records: &Path, name: &str, body: Value, seed: [u8; 32]) -> String {
+    signed_with_log(records, name, body, seed, LOG_BYTES)
+}
+
+fn signed_with_log(records: &Path, name: &str, body: Value, seed: [u8; 32], log: &[u8]) -> String {
     let sig = SigningKey::from_bytes(&seed).sign(&gates::signing_message(&body).unwrap());
     let rec = json!({
         "attestation": {"alg": "ed25519", "key": public(seed), "sig": hex(&sig.to_bytes())},
@@ -218,7 +224,7 @@ fn signed(records: &Path, name: &str, body: Value, seed: [u8; 32]) -> String {
     std::fs::create_dir_all(&dir).unwrap();
     let bytes = to_canonical_bytes(&rec).unwrap();
     std::fs::write(dir.join(RECORD), &bytes).unwrap();
-    std::fs::write(dir.join(LOG), LOG_BYTES).unwrap();
+    std::fs::write(dir.join(LOG), log).unwrap();
     digest(RECORD_KIND, &bytes)
 }
 

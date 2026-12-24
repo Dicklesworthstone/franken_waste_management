@@ -8,6 +8,7 @@
 use serde_json::Value;
 
 mod registered;
+pub mod scenarios;
 pub use registered::{ExpectedStep, check_registered, expectations};
 
 /// One logged next action: the command line as one non-empty string, or the envelope's own form, an object with

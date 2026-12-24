@@ -137,6 +137,16 @@ fn the_plan_passes_its_own_check() {
     assert_eq!(res["refusal_codes"], json!(248));
     assert_eq!(res["ka_rows"], json!(94));
     assert_eq!(res["beads"], json!(223));
+    let commands = res["scenario_commands"].as_object().unwrap();
+    assert_eq!(commands.len(), 46);
+    for (task, command) in commands {
+        assert_eq!(command, &format!("e2e:{}", task.to_ascii_lowercase()));
+    }
+    let unmatched = res["scenarios_without_steps"].as_array().unwrap();
+    assert_eq!(unmatched.len(), 44);
+    assert!(!unmatched.contains(&json!("BD-239")));
+    assert!(!unmatched.contains(&json!("BD-238")));
+    assert!(unmatched.contains(&json!("BD-237")));
     assert_eq!(
         res["bootstrap_tasks"],
         json!([
@@ -148,6 +158,7 @@ fn the_plan_passes_its_own_check() {
     // Run from the repository root, the plan needs no flag.
     let (exit, v) = verify("plan-default", &r, &["plan", "check", "--as-of", AS_OF]);
     assert_eq!(exit, 0, "{v}");
+    assert_eq!(v["result"], *res);
 }
 
 #[test]
@@ -191,6 +202,44 @@ fn each_planted_defect_is_reported() {
     assert_eq!(exit, 8, "{v}");
     assert_eq!(codes(&v), ["FWASTE-REF-541"], "{v}");
     assert_eq!(evidence(&v).matches("BD-238 ").count(), 1, "{v}");
+
+    for (step, prefix, old, new, text_in_error) in [
+        ("lost-scenario", "| BD-239 |", "§57.65", "§57.64", "§57.65"),
+        (
+            "borrowed-scenario",
+            "### 57.65 ",
+            "BD-239",
+            "BD-238",
+            "§57.65",
+        ),
+        (
+            "lost-prerequisite",
+            "| BD-239 |",
+            "BD-012, BD-015",
+            "BD-012",
+            "BD-015",
+        ),
+        (
+            "extra-prerequisite",
+            "| BD-027 |",
+            "BD-012, BD-015",
+            "BD-012, BD-015, BD-028",
+            "BD-028",
+        ),
+        (
+            "missing-command",
+            "| BD-239 |",
+            "BD-239",
+            "BD-004a",
+            "no required e2e command",
+        ),
+    ] {
+        let changed = with_row(&text, prefix, |line| line.replacen(old, new, 1));
+        let (exit, v) = run(step, &changed);
+        assert_eq!(exit, 8, "{step}: {v}");
+        assert_eq!(codes(&v), ["FWASTE-REF-541"]);
+        assert!(evidence(&v).contains(text_in_error), "{step}: {v}");
+    }
 
     // Move one real edge without introducing any unknown task ids. A changed
     // grant, a lost prerequisite and a circular dependency all have to fail.

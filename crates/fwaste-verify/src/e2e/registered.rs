@@ -2,6 +2,7 @@
 //! alone cannot tell whether a script lost its last step or substituted a different successful command.
 
 use super::check_steps;
+use super::scenarios::quotes::QuotePairs;
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
 use fwaste_wire::envelope::{ExitCode, NextAction};
@@ -16,6 +17,8 @@ pub struct ExpectedStep {
     name: String,
     fields: Value,
     verb: Option<String>,
+    /// Explicitly expect a malformed request with a remedy, no refusal and no effects.
+    usage_error: bool,
 }
 
 /// Parse the ordered steps supplied by the runner, before starting the approved program.
@@ -44,6 +47,9 @@ impl ExpectedStep {
     pub fn to_json(&self) -> Value {
         let mut row = self.fields.clone();
         row["verb"] = serde_json::json!(self.verb);
+        if self.usage_error {
+            row["usage_error"] = Value::Bool(true);
+        }
         row
     }
 
@@ -63,6 +69,11 @@ impl ExpectedStep {
 
     fn parse(row: &Value) -> Result<Self, String> {
         let mut fields = row.as_object().ok_or("step must be an object")?.clone();
+        let usage_error = match fields.remove("usage_error") {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            _ => return Err("omit usage_error or explicitly set it to true".into()),
+        };
         let verb = match fields.remove("verb") {
             Some(Value::Null) => None,
             Some(Value::String(s)) if !s.trim().is_empty() && !s.chars().any(char::is_control) => {
@@ -121,7 +132,13 @@ impl ExpectedStep {
         }) {
             return Err("resolve every recovery action before registration".into());
         }
-        if verb.is_none() && (code != ExitCode::Ok || !next.is_empty())
+        if usage_error {
+            if verb.is_none() || code != ExitCode::Usage || !codes.is_empty() || next.is_empty() {
+                return Err(
+                    "usage_error needs a verb, exit 2, no refusal codes and a remedy".into(),
+                );
+            }
+        } else if verb.is_none() && (code != ExitCode::Ok || !next.is_empty())
             || (code == ExitCode::Ok) != codes.is_empty()
             || !codes.is_empty() && next.is_empty()
         {
@@ -149,6 +166,7 @@ impl ExpectedStep {
             name,
             fields: Value::Object(fields),
             verb,
+            usage_error,
         })
     }
 }
@@ -168,6 +186,36 @@ pub fn check_registered(
     steps: &[ExpectedStep],
     mut read_capture: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<usize, String> {
+    let lines = checked_lines(stream, run, gate, steps)?;
+    let mut quotes = QuotePairs::default();
+    for (i, (expected, (line, digest))) in steps.iter().zip(lines).enumerate() {
+        let captured = read_capture(&expected.name)?;
+        let output = captured
+            .strip_prefix(line.as_bytes())
+            .and_then(|s| s.strip_prefix(b"\n"))
+            .filter(|s| !s.is_empty())
+            .ok_or("step log differs from its capture or has no payload")?;
+        if digest != format!("sha256:{:x}", Sha256::digest(output)) {
+            return Err(format!(
+                "step {} envelope_digest does not match stdout",
+                i + 1
+            ));
+        }
+        expected
+            .check_output(output, &mut quotes)
+            .map_err(|why| format!("step {}: {why}", i + 1))?;
+    }
+    Ok(steps.len())
+}
+
+/// The runner checks each original output before signing. A reader of its
+/// signed log can repeat the inventory check without the private captures.
+pub(super) fn checked_lines<'a>(
+    stream: &'a str,
+    run: &str,
+    gate: &str,
+    steps: &[ExpectedStep],
+) -> Result<Vec<(&'a str, Value)>, String> {
     if run.trim().is_empty() || gate.trim().is_empty() || steps.is_empty() {
         return Err("missing run, gate or registered steps".into());
     }
@@ -179,6 +227,7 @@ pub fn check_registered(
         ));
     }
     let mut actual = stream.split_terminator('\n');
+    let mut lines = Vec::with_capacity(count);
     for (i, expected) in steps.iter().enumerate() {
         let line = actual.next().ok_or("missing registered step")?;
         let mut row: Value = from_strict_json(line.as_bytes())
@@ -203,30 +252,16 @@ pub fn check_registered(
                 i + 1
             ));
         }
-        let captured = read_capture(&expected.name)?;
-        let output = captured
-            .strip_prefix(line.as_bytes())
-            .and_then(|s| s.strip_prefix(b"\n"))
-            .filter(|s| !s.is_empty())
-            .ok_or("step log differs from its capture or has no payload")?;
-        if digest != format!("sha256:{:x}", Sha256::digest(output)) {
-            return Err(format!(
-                "step {} envelope_digest does not match stdout",
-                i + 1
-            ));
-        }
-        expected
-            .check_output(output)
-            .map_err(|why| format!("step {}: {why}", i + 1))?;
+        lines.push((line, digest));
     }
     if actual.next().is_some() {
         return Err("unexpected output after the registered steps".into());
     }
-    Ok(count)
+    Ok(lines)
 }
 
 impl ExpectedStep {
-    fn check_output(&self, output: &[u8]) -> Result<(), &'static str> {
+    fn check_output(&self, output: &[u8], quotes: &mut QuotePairs) -> Result<(), &'static str> {
         let Some(verb) = self.verb.as_deref() else {
             // A refusal wrapped in an apparently successful pipe is still a refusal.
             let text = std::str::from_utf8(output).map_err(|_| "expected textual output")?;
@@ -246,6 +281,11 @@ impl ExpectedStep {
         };
         let env = crate::presentation::checked_envelope(output)
             .map_err(|_| "invalid FMT-ENV-1 response")?;
+        if self.usage_error
+            && (env.result.is_some() || env.plan_digest.is_some() || !env.receipts.is_empty())
+        {
+            return Err("a usage error cannot supply a result, plan digest or receipt");
+        }
         let codes: Vec<_> = env.refusals.iter().map(|r| &r.code).collect();
         if env.verb != verb
             || self.fields["exit_code"] != env.exit.code()
@@ -253,6 +293,9 @@ impl ExpectedStep {
             || self.fields["next_actions"] != serde_json::json!(env.next_actions)
         {
             return Err("captured verb, status or recovery differs from the registered result");
+        }
+        if self.fields["bead"] == "BD-238" && verb == "quote.special" {
+            quotes.check(&self.name, env)?;
         }
         Ok(())
     }
