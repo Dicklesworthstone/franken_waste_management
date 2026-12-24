@@ -8,7 +8,14 @@ export function mountAll(figures: Record<string, () => Promise<Figure>>) {
     const load = figures[el.dataset.fig!];
     if (!load) return;
     try {
-      await (await load()).default(el);
+      const figure = await load();
+      // Its module has just run. The figure starts after the next frame is drawn, so that the two don't make one long
+      // frame; in a tab that isn't drawing, after a tenth of a second.
+      await new Promise((go) => {
+        requestAnimationFrame(() => setTimeout(go, 0));
+        setTimeout(go, 100);
+      });
+      await figure.default(el);
       el.dataset.ready = "";
     } catch (error) {
       console.error(`Figure ${el.dataset.fig} did not start`, error);
