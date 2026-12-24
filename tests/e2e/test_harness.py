@@ -16,6 +16,13 @@ def wire(row):
     return (json.dumps(row) + "\n").encode()
 
 
+def decode(raw):
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise AssertionError(f"invalid harness JSON at column {exc.colno}") from exc
+
+
 def relay(body):
     return subprocess.run(
         [sys.executable, "-I", "-B", HARNESS, "step", "--run-id", "outer", "--step", "relay",
@@ -29,12 +36,12 @@ class Transcript(unittest.TestCase):
         # Use a real harness line, including its digest, exit code and nested action.
         self.child = relay(wire({"next_actions": [ACTION]}))
         self.assertEqual(self.child.returncode, 0, self.child.stderr)
-        self.assertEqual(json.loads(self.child.stdout)["next_actions"], [ACTION])
+        self.assertEqual(decode(self.child.stdout)["next_actions"], [ACTION])
 
     def test_relay_keeps_the_full_digest_without_inheriting_a_nested_action(self):
         parent = relay(self.child.stdout)
         self.assertEqual(parent.returncode, 0, parent.stderr)
-        report = json.loads(parent.stdout)
+        report = decode(parent.stdout)
         self.assertEqual(report["envelope_digest"], "sha256:" + sha256(self.child.stdout).hexdigest())
         self.assertEqual((report["refusal_codes"], report["next_actions"]), ([], []))
 
@@ -46,10 +53,10 @@ class Transcript(unittest.TestCase):
             self.assertEqual(parent.returncode, 8)
             self.assertIn(b"envelope exit 8 disagrees with process exit 0", parent.stderr)
             self.assertIn(ACTION["why"].encode(), parent.stderr)
-            self.assertEqual(json.loads(parent.stdout)["refusal_codes"], ["FWASTE-REF-531"])
+            self.assertEqual(decode(parent.stdout)["refusal_codes"], ["FWASTE-REF-531"])
 
     def test_damaged_final_step_cannot_fall_back_to_an_earlier_success(self):
-        child = json.loads(self.child.stdout)
+        child = decode(self.child.stdout)
         for bad in (dict(child, next_actions=[""]), dict(child, extra=True), {"log": "ADR-VER-04"}):
             parent = relay(wire({"next_actions": [ACTION]}) + wire(bad))
             self.assertEqual(parent.returncode, 8)

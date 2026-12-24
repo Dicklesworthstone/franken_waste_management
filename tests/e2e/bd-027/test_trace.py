@@ -33,7 +33,10 @@ def main():
         raise ValueError("expected no arguments or --include-trace and the initiating run id")
     here = Path(__file__).resolve().parent
     lines = sys.stdin.read().splitlines()
-    run_id = sys.argv[2] if sys.argv[1:] else decode(lines[0])["run_id"]
+    run_id = decode(lines[0])["run_id"]
+    if (not isinstance(run_id, str) or not run_id.strip() or any(c in run_id for c in "\0\r\n")
+            or (sys.argv[1:] and sys.argv[2] != run_id)):
+        raise ValueError("expected the initiating run id on the independent card")
     lines = transcript(lines, run_id)
     independent = lines[0]
     if sys.argv[1:]:
@@ -43,13 +46,13 @@ def main():
     bundle = next(i for i, line in enumerate(lines) if "the_trace_replays_from_the_bundle_alone" in line)
 
     def replay(name, case, expected=8, *, worker=False):
-        args = [sys.executable, "-I", str(here.parent / "harness.py"), "step",
+        args = ["-I", "-B", str(here.parent / "harness.py"), "step",
                 "--gate", "GATE-VERIFY-03", "--bead", "BD-023", "--step", name,
-                "--run-id", run_id, "--expect", str(expected), "--timeout", "10",
-                "--", sys.executable, "-I", str(here / "check_trace.py"), run_id, independent]
+                "--run-id=" + run_id, "--expect", str(expected), "--timeout", "10",
+                "--", sys.executable, "-I", "-B", str(here / "check_trace.py"), run_id, independent]
         if worker:
             args.append("--worker")
-        proc = subprocess.run(args, input="\n".join(case) + "\n", text=True, stdout=subprocess.PIPE,
+        proc = subprocess.run([sys.executable, *args], input="\n".join(case) + "\n", text=True, stdout=subprocess.PIPE,
                               timeout=20, check=False)
         print(proc.stdout, end="", flush=True)
         if proc.returncode:

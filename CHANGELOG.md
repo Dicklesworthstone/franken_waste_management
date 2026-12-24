@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-24 UTC | BD-023 · [Bind a replay to its card](tests/e2e/bd-027/test_trace.py) | The replay takes its run ID from the independent card, checks the caller supplied the same ID and passes it as one option value. Ten damaged transcripts failed before they could emit any steps. |
 | Unreleased | 2026-12-24 UTC | BD-023 · [Run the harness against a real receipt trace](tests/e2e/gate-verify-03/bd-023.sh) | One command runs the five CLI controls, the independent E124 calculation and ledger trace, then checks the exact transcript and 24 alterations. A nested step cannot donate its remedy to a successful reader or hide a preceding refusal. |
 | Unreleased | 2026-12-24 UTC | BD-240 · [Keep the inventory comparison runnable](tests/e2e/bd-240/test_kit.py) | The sparse build now includes the committed documentation. It checks for both files used by the atlas-count test before installing dependencies. |
 | Unreleased | 2026-12-24 UTC | BD-240, BD-241 · [Run from a full checkout](tests/e2e/bd-240/rebuild.py) | The site script checks the original checkout and gives Bun a sparse copy of the same commit without the tracked research files. Both scripts reserve scratch paths for local diagnostics so the gate runner can check its combined output line by line. |
