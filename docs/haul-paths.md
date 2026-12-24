@@ -16,6 +16,35 @@ fwaste market catchment show north-landfill --network "$FILE" --pin "$PIN" --pat
 
 That file is a worked example with one origin and two landfills, and every report on it says `"scope": "synthetic"`.
 
+## Which roads and prices were available
+
+An installed CLI carries the same example. Run these commands in any directory. The first read shows the
+roads. The second stops with `FWASTE-REF-253` and exit 5. There is no price or recorded itinerary at that
+cut. The suggested command lists the roads visible to the caller if the grant allows it.
+
+```bash
+FILE=fwaste:example/network
+PIN="$(fwaste robot-docs tour | jq -er '.result.examples.network.sha256')"
+fwaste geo snapshot list --network "$FILE" --pin "$PIN" --as-of 2026-06-30T00:00:00Z
+fwaste market paths --origin cell-17 --network "$FILE" --pin "$PIN" --as-of 2026-06-30T23:59:59Z
+```
+
+One second later both inputs are available. Preview the same read and inspect the result.
+
+```bash
+fwaste market paths --origin cell-17 --network "$FILE" --pin "$PIN" --as-of 2026-07-01T00:00:00Z --plan
+fwaste market paths --origin cell-17 --network "$FILE" --pin "$PIN" --as-of 2026-07-01T00:00:00Z
+```
+
+The direct northern path costs $52.80–$61.07 per short ton. The southern transfer costs $45.88–$57.39.
+The ranges overlap. Flow control stops the northern transfer. Changing a price cannot make it admissible.
+
+The v1 file gives dates, with no time of day for publication. A snapshot enters the list on its `as_of`
+date in UTC. Path reports require that snapshot and the path set's `priced_on` date. Even `geo time`
+uses the set to choose its recorded legs. These date checks cannot establish the actual hour of receipt.
+A preview checks the same selection, file pin and route inputs. Following it checks the grant and file
+again. A missing file or mismatched pin gives `FWASTE-REF-530` in either mode.
+
 ## What each answer rests on
 
 - **A leg runs one way.** A path needs every leg of its loaded way and its way home. Take one away and the path that used it
@@ -49,5 +78,7 @@ reply names both digests and the command that shows the snapshot to work from.
 
 ## Check it
 
-`FWASTE=path/to/fwaste bash tests/e2e/bd-039/run.sh` works every answer again in exact fractions, for these commands and for
-[`fwaste airspace`](airspace.md), on the worked files and on random ones.
+`FWASTE=path/to/fwaste bash tests/e2e/bd-039/run.sh` checks the date boundaries, follows the exact recovery
+and repeats the calculations in exact fractions for these commands and for [`fwaste airspace`](airspace.md).
+The default uses the worked files and 20 random pairs with seed 39. When the runner supplies a private
+`FWASTE_E2E_CAPTURE` directory, it keeps the original output of each step there.
