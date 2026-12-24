@@ -159,14 +159,16 @@ test("the block on the GPU has the same surface, and the waste in it is the shar
   b.dispose();
 });
 
+/** The shader three.js would build from `lib` for `m`, and the uniforms it would give it. */
+const compile = (m: THREE.Material, lib: { vertexShader: string; fragmentShader: string }) => {
+  const shader = { uniforms: {}, vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader } as unknown as THREE.WebGLProgramParametersWithUniforms;
+  m.onBeforeCompile(shader, undefined as never);
+  return shader;
+};
+
 test("three's own shaders still have the lines this code hooks into", () => {
   const s = shapes[0]!.shape;
   const b = makeBlock(s, { gas: true });
-  const compile = (m: THREE.Material, lib: { vertexShader: string; fragmentShader: string }) => {
-    const shader = { uniforms: {}, vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader } as unknown as THREE.WebGLProgramParametersWithUniforms;
-    m.onBeforeCompile(shader, undefined as never);
-    return shader;
-  };
   const top = b.group.getObjectByName("surface") as THREE.Mesh;
   const land = compile(top.material as THREE.Material, THREE.ShaderLib.physical);
   expect(land.vertexShader).toContain("transformed.y += shownAt();");
@@ -181,6 +183,30 @@ test("three's own shaders still have the lines this code hooks into", () => {
   expect(line.fragmentShader).toContain("discard");
   expect(compile(onSurface(new THREE.MeshStandardMaterial(), b.uniforms, { vertex: "// here" }), THREE.ShaderLib.physical).vertexShader).toContain("// here");
   b.dispose();
+});
+
+test("every landfill's block draws with the same shaders, given its own dimensions, so another one picked starts at once", () => {
+  for (const gas of [true, false]) {
+    const programs = shapes.map(({ name, shape }) => {
+      const b = makeBlock(shape, { gas });
+      const [top, cut] = ["surface", "cut"].map((n) => (b.group.getObjectByName(n) as THREE.Mesh).material as THREE.Material);
+      const land = compile(top!, THREE.ShaderLib.physical);
+      const section = compile(cut!, THREE.ShaderLib.physical);
+      // What used to be written into the code arrives as uniforms, to the centimetre.
+      const cm = (v: number) => Number(v.toFixed(2));
+      const u = land.uniforms;
+      expect([u.uEvery, u.uLip, u.uRun, u.uPit].map((x) => x!.value), name).toEqual([cm(shape.benches.every), cm(shape.benches.lip), cm(shape.run), cm(shape.pit * shape.slope)]);
+      expect(u.uLanes!.value, name).toBe(Math.max(3, Math.round((2 * (shape.half - shape.run)) / (FACE.z * 2))));
+      expect(u.uBenched!.value, name).toBe(shape.benches.count ? 1 : 0);
+      expect(section.uniforms.uFloor!.value, name).toBe(b.floor);
+      expect(section.uniforms.uPipes!.value, name).toBe(Number((shape.pit * shape.slope + 4).toFixed(1)));
+      const text = [top!, cut!].map((m, i) => `${m.customProgramCacheKey()}\n${[land, section][i]!.vertexShader}\n${[land, section][i]!.fragmentShader}`);
+      b.dispose();
+      return text;
+    });
+    // three.js keeps one program for each key, so the same key must mean the same code.
+    for (const p of programs.slice(1)) expect(p).toEqual(programs[0]!);
+  }
 });
 
 test("a pipe lies on the ground, counts down to the plant and gathers gas on its way", () => {

@@ -743,7 +743,7 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       dug = false;
       face?.litter.dispose();
       face = undefined;
-      block?.dispose();
+      const old = block;
       burners?.free();
       burners = undefined;
       shape = shapeOf({ area, volume });
@@ -755,6 +755,12 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       ground.position.set(CUT, 0, ACROSS / 2 - OUTSIDE * s);
       ground.updateMatrix();
       add(block.group);
+      // Every block draws with the same shaders. Taken up by this one before the last one lets go of them, they are not
+      // made again, and the first frame of it doesn't wait on them.
+      if (old) {
+        renderer.compile(block.group, st.camera, scene);
+        old.dispose();
+      }
       // The permitted shape, in outline.
       add(own(outline(shape, block.uniforms, { color: o.gas ? "#b8a7ff" : "#d4f53c", opacity: o.gas ? 0.24 : 0.5 })));
       void plant(kinds(where.state, where.at)).finally(there);

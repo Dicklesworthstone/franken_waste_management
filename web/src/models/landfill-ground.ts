@@ -588,11 +588,11 @@ vec3 soil = mix(vec3(0.235, 0.165, 0.098), vec3(0.36, 0.27, 0.17), mid * 0.7 + s
 vec3 stone = mix(vec3(0.33, 0.30, 0.26), vec3(0.50, 0.46, 0.40), gGrain(at, 2.6)) * (0.8 + 0.4 * fine_);
 // How dry a spot is. On the finished side the lips of the benches shed their water, and the swales and the foot of each
 // slope below them take it.
-float onBench = mod(vRun, ${f1(shape.benches.every)}) - ${f1(shape.benches.lip)};
-float side = step(0.0, vIn) * step(vRun, ${f1(shape.run - 0.5)});
+float onBench = mod(vRun, uEvery) - uLip;
+float side = step(0.0, vIn) * step(vRun, uRun - 0.5);
 float shelf = side * step(0.0, onBench);
 float swale = shelf * smoothstep(${f1(SWALE.half + 0.4)}, 0.3, abs(onBench - ${f1(SWALE.at)}));
-float dry = 0.5 + (mid - 0.5) * 1.0 + (big - 0.5) * 0.8 + side * (1.0 - shelf) * 0.34 * (smoothstep(${f1(-shape.benches.lip)}, 0.0, onBench) - 0.55) - 0.7 * swale;
+float dry = 0.5 + (mid - 0.5) * 1.0 + (big - 0.5) * 0.8 + side * (1.0 - shelf) * 0.34 * (smoothstep(-uLip, 0.0, onBench) - 0.55) - 0.7 * swale;
 // Fescue and clover, greener where it is wetter, with seed heads in the drier patches. In the USDA's aerial photographs
 // of eight finished slopes, at landfills 1003582, 1004042 and 1007615, brightness varies by 2 to 6% over 10 to 40 m and by
 // as much or more under 5 m, and green is 1.5 to 2.1 times blue.
@@ -605,7 +605,7 @@ float blades = max(0.35, 0.04 + sward + 0.60 * fine_) * (1.0 + 0.55 * gSpeck(at,
 grass *= blades;
 float wayRuts = 0.0, wayOn = 0.0;
 vec3 wayStone = stone;
-if (!outside && !lined && (!finished || (uRest < 1.0 && vRun > ${f1(shape.run - 3)}))) {
+if (!outside && !lined && (!finished || (uRest < 1.0 && vRun > uRun - 3.0))) {
   // The way the trucks take across the deck.
   vec2 leg = uFace + vec2(${f1(FACE.x + FACE.high * FACE.run + 20)}, 4.0) - uGate;
   vec2 to = at - uGate;
@@ -660,7 +660,7 @@ if (outside) {
   crushed = max(crushed, pad * (1.0 - weedy));
 } else if (lined) {
   up = vNb;
-  float floor_ = smoothstep(${f1(shape.pit * shape.slope + 1)}, ${f1(shape.pit * shape.slope + 4)}, vIn);
+  float floor_ = smoothstep(uPit + 1.0, uPit + 4.0, vIn);
   // Sheets of black geomembrane, welded down the slope every 6.9 m, under a blanket of drainage gravel on the floor.
   float weld = gBand(mod(vAt.z, 6.9), 3.45, 0.12);
   colour = mix(vec3(0.016, 0.017, 0.019) * (0.8 + 0.6 * mid), vec3(0.06), weld * 0.6);
@@ -687,9 +687,9 @@ if (outside) {
   straw *= 1.0 + 0.5 * gSpeck(at, 3.7) + 0.7 * gSpeck(at, 8.3) + 0.8 * gSpeck(at, 19.0);
   float sprout = smoothstep(0.50, 0.86, sward + 0.35 * (small - 0.5) + 0.9 * gSpeck(at, 6.1));
   colour = mix(colour, mix(straw, colour, 0.03 + 0.46 * sprout), fresh);
-  colour = mix(colour, wayStone, wayOn * 0.85 * (1.0 - uRest) * smoothstep(${f1(shape.run - 2)}, ${f1(shape.run + 3)}, vIn));
+  colour = mix(colour, wayStone, wayOn * 0.85 * (1.0 - uRest) * smoothstep(uRun - 2.0, uRun + 3.0, vIn));
   // Rills: water that found a way down the slope before the grass closed over it, from partway down to the bench below.
-  float foot = -onBench / ${f1(shape.benches.lip)};
+  float foot = -onBench / uLip;
   float rill = 1.0 - abs(2.0 * gNoise(vec2(at.y * 0.21 + 0.9 * (gSoft(at * 0.045 + 23.0) - 0.5), vRun * 0.018 + 6.0)) - 1.0);
   float worn = side * (1.0 - shelf) * smoothstep(0.55, 0.66, gSoft(at * vec2(0.016, 0.03) + 33.0)) * smoothstep(1.0, 0.55, foot + 0.4 * (mid - 0.5));
   colour = mix(colour, soil * 0.82, smoothstep(0.955, 0.99, rill + 0.03 * (small - 0.5)) * worn * 0.8);
@@ -713,7 +713,7 @@ if (outside) {
   // face, are the lift below, which is as many lanes older as the deck has.
   float since = lane * uLane + ahead;
   float below = step(since, 0.0);
-  since += below * ${f1(Math.max(3, Math.round((2 * (shape.half - shape.run)) / (FACE.z * 2))))} * uLane;
+  since += below * uLanes * uLane;
   // A few truckloads of soil cover a day's cell, and no two are quite alike. The blade that spreads them runs one into
   // the next along the lane.
   float load = (gNoise(vec2(since * 0.8, lane * 7.3)) - 0.5) * 1.1 + (gNoise(vec2(since * 0.45, lanes * 3.4 + lane * 5.1)) - 0.5) * 0.9;
@@ -746,7 +746,7 @@ if (outside) {
 }
 // Rock channels carry the swales' water down the side, over an apron at the toe and into the ditch.
 float across_ = abs(mod(at.y + ${f1(CHUTE.every / 2 - CHUTE.at)}, ${f1(CHUTE.every)}) - ${f1(CHUTE.every / 2)}) + 1.3 * (small - 0.5) + 0.5 * (mid - 0.5);
-float down = finished ? side * smoothstep(${f1(shape.run - 3)}, ${f1(shape.run - 5)}, vRun + 2.0 * mid) : outside ? smoothstep(-6.8, -6.2, vIn + small - 0.5) * ${shape.benches.count ? "1.0" : "0.0"} : 0.0;
+float down = finished ? side * smoothstep(uRun - 3.0, uRun - 5.0, vRun + 2.0 * mid) : outside ? smoothstep(-6.8, -6.2, vIn + small - 0.5) * uBenched : 0.0;
 float rock = max(smoothstep(${f1(CHUTE.edge + 0.35)}, ${f1(CHUTE.edge - 0.1)}, across_) * down, check_) * smoothstep(1.0, 1.15, outside ? 9.0 : vRoad);
 if (rock > 0.01) {
   vec2 q = at * 2.7 + 0.16 * vec2(small, fine_);
@@ -783,7 +783,18 @@ vec2 lean = 2.0 * vec2(gGrain(at + e_.xy, 0.9) - small, gGrain(at + e_.yx, 0.9) 
 gUp = normalize(normalize(up) - vec3(lean.x, 0.0, lean.y) * bumpy * 2.0);
 gRough = rough;
 diffuseColor.rgb *= colour;`;
-  return { m, code };
+  // The site's own dimensions, to the centimetre as they were written into the code before, are given to it here, so that
+  // every landfill draws with the one shader and another one picked starts without waiting for one to be made.
+  const cm = (v: number) => ({ value: Number(f1(v)) });
+  const site = {
+    uEvery: cm(shape.benches.every),
+    uLip: cm(shape.benches.lip),
+    uRun: cm(shape.run),
+    uPit: cm(shape.pit * shape.slope),
+    uLanes: { value: Math.max(3, Math.round((2 * (shape.half - shape.run)) / (FACE.z * 2))) },
+    uBenched: { value: shape.benches.count ? 1 : 0 },
+  };
+  return { m, code, site };
 }
 
 export interface BlockOptions {
@@ -905,12 +916,12 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   g.setAttribute("aIn", new THREE.BufferAttribute(ins, 1));
   g.setAttribute("aWay", new THREE.BufferAttribute(way, 2));
   g.setIndex(index);
-  const { m, code } = surfaceMaterial(shape, uniforms, !!o.gas);
+  const { m, code, site } = surfaceMaterial(shape, uniforms, !!o.gas);
   const face = { value: new THREE.Vector2(shape.face.x, shape.face.z) };
   onSurface(m, uniforms, {
-    // Every site's own dimensions are written into its shader.
+    // The same for every site: its own dimensions are uniforms.
     key: code,
-    uniforms: { uRest: uniforms.uRest, uPace: uniforms.uPace, uLane: uniforms.uLane, uFace: face, uGate: uniforms.uGate },
+    uniforms: { uRest: uniforms.uRest, uPace: uniforms.uPace, uLane: uniforms.uLane, uFace: face, uGate: uniforms.uGate, ...site },
     varying: "attribute vec3 aNl; attribute vec3 aNb; attribute vec2 aWay; attribute vec2 aTip;\nvarying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad; varying float vRun;",
     vertex: "vNf = normal; vNl = normalize(vec3(aNl.x / aNl.y - aTip.x * uWork, 1.0, aNl.z / aNl.y - aTip.y * uWork)); vNb = aNb; vAt = transformed; vRoad = aWay.x; vRun = aWay.y;",
     fragment: (s) =>
@@ -919,6 +930,7 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
           "#include <common>",
           `#include <common>
 uniform float uLevel; uniform float uWork; uniform float uLean; uniform float uRest; uniform float uPace; uniform float uLane; uniform vec2 uFace; uniform vec2 uGate; uniform mat3 normalMatrix;
+uniform float uEvery; uniform float uLip; uniform float uRun; uniform float uPit; uniform float uLanes; uniform float uBenched;
 varying vec4 vLevel; varying float vIn; varying vec3 vNf; varying vec3 vNl; varying vec3 vNb; varying vec3 vAt; varying float vRoad; varying float vRun;
 ${GROUND_GLSL}
 ${WAY_GLSL}
@@ -946,7 +958,7 @@ vec3 gUp; float gRough;`,
   const declare = `
 varying vec4 vLevel; varying float vIn;
 uniform sampler2D uStrata; uniform vec2 uSpan; uniform float uLevel; uniform float uWork; uniform float uLean; uniform float uTime; uniform float uFlow; uniform float uPull;
-uniform float uWells[${WELLS}]; uniform float uSpread; uniform float uFloor; uniform float uNear;
+uniform float uWells[${WELLS}]; uniform float uSpread; uniform float uFloor; uniform float uNear; uniform float uPipes;
 /** Noise drawn out along beds, "often" steps a metre along them and across. It is sheared, or its grid shows as upright streaks. */
 float beds(vec2 p, vec2 often) { return wasteNoise(vec2(p.x * often.x + p.y * often.y * 0.73, p.y * often.y)); }
 /** Lumps pressed together: how far a point is from the nearest join, and which lump it is in. */
@@ -993,10 +1005,14 @@ float gBand(float v, float at, float half_) { return smoothstep(half_ + 0.35, ha
     : "";
   const cut = cutMaterial({
     declare,
-    uniforms: { ...uniforms, uStrata: { value: strata }, uSpan: { value: new THREE.Vector2(shape.low, 1 / (shape.high - shape.low)) }, uWells: wellAt, uSpread: spread, uFloor: { value: floor }, uNear: near },
-    vertexDeclare: LEVEL_GLSL,
+    uniforms: { ...uniforms, uStrata: { value: strata }, uSpan: { value: new THREE.Vector2(shape.low, 1 / (shape.high - shape.low)) }, uWells: wellAt, uSpread: spread, uFloor: { value: floor }, uNear: near,
+      // How far in the drainage pipes on the floor begin, to the decimetre as it was written into the code before.
+      uPipes: { value: Number((shape.pit * shape.slope + 4).toFixed(1)) },
+    },
+    // The site's own numbers are uniforms, here as in the fragment shader, so that the shader is the same for every site.
+    vertexDeclare: `${LEVEL_GLSL}\nuniform float uFloor;`,
     // A column of two: its foot stands on the block's floor and its head on the surface, or at 2 where the steps of models/liner.ts begin.
-    vertex: `transformed.y = position.y > 1.5 ? aLevel.x : position.y > 0.5 ? shownAt() : ${floor.toFixed(3)};\nvLevel = aLevel;\nvIn = aIn;`,
+    vertex: "transformed.y = position.y > 1.5 ? aLevel.x : position.y > 0.5 ? shownAt() : uFloor;\nvLevel = aLevel;\nvIn = aIn;",
     aged: "texture2D(uStrata, vec2(0.75, ((vCutAt.y - vLevel.y) / (1.0 + uLean * max(0.0, vIn)) - uSpan.x) * uSpan.y)).r * 100.0",
     shade: `
 float px = max(fwidth(at.y), 0.001);
@@ -1081,7 +1097,7 @@ if (under > 0.0) {
     cut = mix(cut, gravel, 1.0 - smoothstep(0.6, 0.6 + px * 0.5, under));
     // Perforated pipe at the bottom of each fold.
     vec2 toPipe = vec2(abs(mod(at.x + ${(FOLD / 2).toFixed(1)}, ${FOLD.toFixed(1)}) - ${(FOLD / 2).toFixed(1)}), under - 0.3);
-    cut = mix(cut, vec3(0.012), smoothstep(0.2 + px * 0.5, 0.2, length(toPipe)) * step(${(shape.pit * shape.slope + 4).toFixed(1)}, vIn));
+    cut = mix(cut, vec3(0.012), smoothstep(0.2 + px * 0.5, 0.2, length(toPipe)) * step(uPipes, vIn));
   }
   old = 0.0;
 } else {
