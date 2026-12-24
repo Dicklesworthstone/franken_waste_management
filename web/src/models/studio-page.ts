@@ -64,6 +64,7 @@ async function studio(o: Order): Promise<string> {
   sheet.height = ch * rows;
   const g = sheet.getContext("2d")!;
   const camera = new THREE.PerspectiveCamera(30, o.w / o.h, 0.05, 20000);
+  await rig.lit;
   o.shots.forEach(([az = 30, el = 12, dist = 12, x = 0, y = 1.5, z = 0, fov = 30], i) => {
     camera.fov = fov;
     camera.updateProjectionMatrix();

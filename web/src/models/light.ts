@@ -78,6 +78,11 @@ export interface Outdoors {
   /** Shadows cover a square of this half-width round a point. */
   shadowAt(x: number, y: number, z: number, half: number): void;
   set(weather: Weather): void;
+  /**
+   * Resolves once the reflections of the last weather set are made. They are made in a task of their own, the scene's
+   * `userData.lit` until then, which `compiled()` (models/shaders.ts) waits for: its shaders depend on them.
+   */
+  readonly lit: Promise<void>;
   dispose(): void;
 }
 
@@ -110,6 +115,8 @@ export function outdoors(renderer: THREE.WebGLRenderer, scene: THREE.Scene, weat
   const centre = new THREE.Vector3();
   let half = 30;
   let env: THREE.WebGLRenderTarget | undefined;
+  let lit = Promise.resolve();
+  let gone = false;
 
   const place = () => {
     const c = sun.shadow.camera;
@@ -134,7 +141,19 @@ export function outdoors(renderer: THREE.WebGLRenderer, scene: THREE.Scene, weat
     renderer.toneMappingExposure = w.exposure;
     sun.color.set(w.sunColor);
     sun.intensity = w.sun;
-    // The reflections come from the sky above and earth below, at the light's own brightness.
+    scene.environmentIntensity = w.sky;
+    u.dome!.value = w.dome;
+    place();
+    // Drawing them takes a large part of a frame where the scene is being made, so they come in a task of their own.
+    lit = scene.userData.lit = lit
+      .then(() => new Promise((go) => setTimeout(go, 0)))
+      .then(() => reflect(w))
+      .catch((error) => console.error("The sky's reflections were not made.", error));
+  };
+  /** The reflections come from the sky above and earth below, at the light's own brightness. */
+  const reflect = (w: Weather) => {
+    if (gone) return;
+    const el = THREE.MathUtils.degToRad(w.elevation);
     u.dome!.value = 1;
     const studio = new THREE.Scene();
     const dome = sky.clone();
@@ -152,9 +171,7 @@ export function outdoors(renderer: THREE.WebGLRenderer, scene: THREE.Scene, weat
     earth.geometry.dispose();
     earth.material.dispose();
     scene.environment = env.texture;
-    scene.environmentIntensity = w.sky;
     u.dome!.value = w.dome;
-    place();
   };
   set(weather);
 
@@ -168,7 +185,11 @@ export function outdoors(renderer: THREE.WebGLRenderer, scene: THREE.Scene, weat
       place();
     },
     set,
+    get lit() {
+      return lit;
+    },
     dispose() {
+      gone = true;
       env?.dispose();
       sky.geometry.dispose();
       m.dispose();

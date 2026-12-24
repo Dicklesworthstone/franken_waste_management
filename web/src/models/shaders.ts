@@ -11,6 +11,14 @@ import { shadersReady, slowly } from "./slowly";
  * before it is asked anything, and then it is asked about one shader at a time.
  */
 export function compiled(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera, lights: THREE.Scene | null = null): Promise<void> {
+  // An outdoor scene's reflections come in a task of their own (models/light.ts), and a shader made before them is made
+  // again when first drawn.
+  const lit = (lights ?? scene).userData.lit as Promise<void> | undefined;
+  if (lit) return lit.then(() => make(renderer, scene, camera, lights));
+  return make(renderer, scene, camera, lights);
+}
+
+function make(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera, lights: THREE.Scene | null): Promise<void> {
   const materials = renderer.compile(scene, camera, lights);
   return slowly(
     (function* () {
