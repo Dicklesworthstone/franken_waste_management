@@ -147,7 +147,10 @@ gaps and how to build and verify the current edition.
 >   BD-028 closes.
 > - **BD-021** (`fwaste-verify`) is closed on its bootstrap bundle. `fwaste-verify bundle <dir>` checks a bundle offline without
 >   linking the ledger: the `MANIFEST.sha256`, hostile paths and links, the journal chain, CAS payloads, expiries
->   and receipts. It prints an `FMT-ENV-1` envelope and refuses with REF-530 or REF-531. The committed bootstrap
+>   and receipts. Every parent key must match the occurrence and payload digest of one earlier commit.
+>   That link survives payload expiry. Replay and recovery also check the effect kind, world, company
+>   cell and writer fence. A fence starts above zero and cannot go backwards.
+>   The verifier prints an `FMT-ENV-1` envelope and refuses with REF-530 or REF-531. The committed bootstrap
 >   bundles verify with it. `fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file>` checks a
 >   runner's Ed25519-signed `GateRecord` against an operator-held trust file. A forged PASS, an altered log,
 >   another checkout, a command in the record, stale authorization and self-signed evidence are each refused
@@ -189,7 +192,10 @@ gaps and how to build and verify the current edition.
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
 >   `fwaste-verify beads audit .beads/issues.jsonl [--records <dir> --trust <file>]` checks that every closed bead
->   cites recognized evidence. The current reader infers requirements from the first line under
+>   cites recognized evidence. The audit and gate status use the same verified run history.
+>   One task needs a single checkout, lock and toolchain. Include all failed reruns in the directory.
+>   [Approve a specific set of plans](#check-the-approved-runs-for-a-set-of-tasks) to hold every
+>   selected task to the same build. The current reader infers requirements from the first line under
 >   “Done when”. That can miss a required arm or mistake an example for an obligation. Complete
 >   coverage of each task's gates and known answers remains open. A `pass_self_verified` record never
 >   counts. Eligible tasks can use their own
@@ -1826,6 +1832,8 @@ for day in fit detour heavy early volume transfer; do
     jq '{decision, delta_minutes, display_usd, orders: [.routes[] | {order, minutes, code}]}'
 done
 bash tests/e2e/bd-239/run.sh --reference-only
+python3 -I -B tests/e2e/bd-239/replay.py --registration
+bash tests/e2e/bd-239/run.sh
 ```
 
 With 8.850 st already scheduled, the lift earns $19.8333. With 8.851 st it forces a second
@@ -1833,10 +1841,19 @@ dump and loses $62.6667. A 09:39 gate close prevents either order from unloading
 `early --require-lift` returns FWASTE-REF-815 and exit 7. The mandatory route remains feasible.
 The two controls change only body volume or the internal transfer price.
 
-Each complete route includes a clock, synthetic weight tickets and the debit to cell 1. The
-reference runs without a fleet model. `bash tests/e2e/bd-239/run.sh` also requires a Rust build
-to check custody and retry the occurrences in fresh journals. Neither run authorizes service
-or shows that a customer paid.
+The reference emits six ordered steps. `--registration` prints the proposed seven-step
+`e2e:bd-239` run, including the expected refusal. The full run needs Rust for step seven.
+It replays all 20 feasible alternatives in separate journals, including those the hauler
+would decline. They are mutually exclusive days. Each ticket weighs the whole truckload.
+Only a recorded placement in cell 1 earns a debit. The test retries the service and debit
+occurrences, checks the original receipts against an exported journal and compares every
+unload in order with the reference. Neither run authorizes service or shows that a customer paid.
+
+The [gate-opening test](tests/e2e/bd-239/test_insertion.py) uses the heavier load, a $120
+lift, a 15-minute detour, a 09:55 close and a 10:15 return deadline. With the lift first,
+the truck reaches the scale at 08:50. Opening at 08:49 saves a minute only on the route
+without the lift, so the lift loses $0.8333. At 08:50 it earns $1. At 08:51 the last
+unload finishes one minute too late.
 
 ### Price a lifetime measurement for an offer
 
@@ -2029,6 +2046,33 @@ failure verifies and earns no credit. Without `--candidate` the verifier checks 
 checkout, registration in the trust file, signature and log without that extra comparison.
 Individual KA, e2e and monitor runs accept the same options. A KA matrix has multiple runs.
 
+### Check the approved runs for a set of tasks
+
+Keep the approved plan digests outside the runner's output directory. Supply one entry for
+each closed task in the export and a distinct plan digest for each check. Name each check
+as it appears in the audit, including the arm
+for a multi-arm gate and the full ID for a known answer. For example, an export containing
+only BD-009 needs both substrate gates. After reviewing and saving the two plans, run
+
+```bash
+jq -en --slurpfile q qual-plan.json --slurpfile s safe-plan.json \
+  '{"BD-009": {"GATE-SUB-QUAL-01": $q[0].plan_digest,
+               "GATE-SUB-SAFE-01": $s[0].plan_digest}}' > approved.json
+fwaste-verify beads audit selected.jsonl --records "$records" --trust "$trust_file" --plans approved.json
+```
+
+Each check must have a citation that matches its approved run. The verifier recomputes the
+candidate digest from the signed body and signer. A later verified run supersedes the old
+citation for that command, arm and build. A non-pass at the same second withholds credit.
+The result lists the matched records, checkout, dependency lock and toolchain. Check
+`plans_checked` to distinguish a selected run from a historical audit.
+
+With `--plans`, a bootstrap bundle cannot substitute for a record. A missing check or
+different build gives REF-537. An invalid plan file exits 2. Selection cannot recover an
+omitted failure or a requirement missing from the task description. Try the signed test
+cases with `bash tests/e2e/gate-verify-02/bd-022.sh`. Append `--registration` to inspect the
+seven expected commands and outcomes before running them.
+
 ### Check a registered step sequence
 
 Use the runner's private `commands.json` to select the step list before a run. The M0 control
@@ -2048,6 +2092,13 @@ is compared as text. Only the registered top-level `argv` is launched by the run
 `verb` is for successful tools with ordinary text output. A refusal needs its exact code,
 exit and action, including the human reason or resolved arguments. An older registration
 without steps stays readable but cannot run an end-to-end command.
+
+Review `result.expected_steps` in `fwaste-gaterun e2e <name> --plan`. Compare the order,
+tasks, commands, verbs, exits, refusals and recovery actions with the scenario before
+approving its digest. A command named for a task, such as `e2e:bd-239` or
+`e2e:bd-017-admit`, must have at least one step for that task. Prerequisites can keep
+their own task IDs. The count alone cannot tell you whether the last step checks custody.
+Changing a step invalidates the original approval.
 
 On a runner invocation, the harness reserves a private file for each step before starting it.
 The runner compares the exact log line, hashes the original stdout and checks the response
