@@ -2459,10 +2459,12 @@ timeout -k 10 4340 bash tests/e2e/gate-verify-03/bd-023.sh > "$dir/steps.jsonl"
 timeout -k 10 90 ka_select --check-steps "$FWASTE_E2E_RUN_ID" < "$dir/steps.jsonl"
 ```
 
-Expect 39 steps under one run ID. Five controls cover the real CLI and step timeout.
-Nine steps include the independent card calculation and bundle replay. The last 25
-check the original transcript and 24 alterations. A successful replay preserves the
-digest of all nine lines. The final refusal's remedy belongs to its own step.
+Expect 40 steps under one run ID. Five controls cover the real CLI and step timeout.
+Nine steps include the independent card calculation and bundle replay. The last 26
+check the original transcript and 25 alterations. One repeats the first card before
+a long tail of unread steps. The checker must return the refusal promptly even when
+it stops reading early. A successful replay preserves the digest of all nine lines.
+The final refusal's remedy belongs to its own step.
 Check the script exit before using the log. A local run cannot authorize closure.
 
 ### Check runtime admission

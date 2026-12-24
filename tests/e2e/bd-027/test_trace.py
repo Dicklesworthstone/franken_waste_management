@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -52,8 +53,14 @@ def main():
                 "--", sys.executable, "-I", "-B", str(here / "check_trace.py"), run_id, independent]
         if worker:
             args.append("--worker")
-        proc = subprocess.run([sys.executable, *args], input="\n".join(case) + "\n", text=True, stdout=subprocess.PIPE,
-                              timeout=20, check=False)
+        # The checker can reject the first lines without reading the rest. The
+        # harness still holds stdin while it writes its result. Finish the input
+        # before starting either process so the two writes cannot block each other.
+        with tempfile.TemporaryFile() as request:
+            request.write(("\n".join(case) + "\n").encode())
+            request.seek(0)
+            proc = subprocess.run([sys.executable, *args], stdin=request, text=True, stdout=subprocess.PIPE,
+                                  timeout=20, check=False)
         print(proc.stdout, end="", flush=True)
         if proc.returncode:
             raise ValueError(f"{name} failed the step runner")
@@ -87,6 +94,8 @@ def main():
     replay("wrong_gate", change(command, gate="GATE-VERIFY-03"))
     replay("missing_card", lines[1:])
     replay("repeated_step", lines[:-1] + [lines[1]])
+    # The second card must fail even with more than a pipe's worth of unread steps.
+    replay("early_duplicate_with_unread_tail", [independent] + lines * 64)
     replay("truncated_nested_action", lines + [lines[human][:-3]])
     replay("duplicate_field", lines[:human] + ['{"exit_code":4,' + lines[human][1:]] + lines[human + 1:])
     replay("substituted_digest", change(1, envelope_digest="sha256:" + "0" * 64))
