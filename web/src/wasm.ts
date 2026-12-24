@@ -5,18 +5,16 @@
  *
  *   bun run wasm
  *
- * Cargo is the repository's rch shim, so the compile runs on a remote worker. The toolchain is a pinned nightly only
- * because that is the one a worker has the WASI target for; the code needs nothing from it. FWASTE_WASM_TOOLCHAIN
- * names another.
+ * Cargo is the repository's rch shim. The pinned nightly has the WASI target and can trim local paths from the
+ * public module. FWASTE_WASM_TOOLCHAIN can name another nightly with both capabilities.
  */
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { buildDigest, buildTimeout, engineInputs, recordEngine, sha256, version } from "./engines";
+import { buildDigest, buildTimeout, decisionProfile, engineInputs, recordEngine, sha256, version } from "./engines";
 
 const root = resolve(import.meta.dir, "..");
 const repo = resolve(root, "..");
 const toolchain = process.env.FWASTE_WASM_TOOLCHAIN ?? "nightly-2026-08-31";
-const smaller = ["lto=true", "codegen-units=1", 'panic="abort"', "strip=true"].flatMap((o) => ["--config", `profile.release.${o}`]);
 
 const inputs = engineInputs(repo);
 const optimizer = version(["wasm-opt", "--version"]);
@@ -28,7 +26,7 @@ const env = {
   FWASTE_ENGINE_INPUTS_SHA256: buildDigest(inputs, toolchain),
 };
 const build = Bun.spawnSync(
-  ["cargo", `+${toolchain}`, "build", "-j", "1", "--release", "--locked", "--target", "wasm32-wasip1", "-p", "fwaste-verify", "--example", "site_engine", ...smaller],
+  ["cargo", `+${toolchain}`, "build", "-j", "1", "--release", "--locked", "--target", "wasm32-wasip1", "-p", "fwaste-verify", "--example", "site_engine", ...decisionProfile],
   { cwd: repo, env, stdout: "inherit", stderr: "inherit", timeout: buildTimeout(600_000) },
 );
 if (build.exitCode !== 0) throw Error(`cargo exited ${build.exitCode}`);

@@ -4,7 +4,8 @@ import { join, resolve } from "node:path";
 import { bundle, chain, type Ticket } from "./bundle";
 import { Engine, type Profile } from "./engine";
 import { confirms } from "./evidence";
-import { buildDigest, checkModule, engineInputs, problems, sha256, type EngineRecord } from "./engines";
+import { buildDigest, checkModule, decisionProfile, engineInputs, problems, sha256, type EngineRecord } from "./engines";
+import { run } from "./wasi";
 
 const root = resolve(import.meta.dir, "..");
 const engine = new Engine(new WebAssembly.Module(readFileSync(join(root, "engine/engine.wasm"))));
@@ -18,6 +19,7 @@ test("the compiled WASI module identifies these input bytes and rejects a change
   const inputs = engineInputs(repo);
   const expected = buildDigest(inputs, record.toolchain);
   expect(record.build?.target).toBe("wasm32-wasip1");
+  expect(record.build?.profile).toEqual(decisionProfile);
   expect(record.engine.sha256).toBe(sha256(bytes));
   expect(record.build?.inputs).toBe(expected);
   checkModule(bytes, expected);
@@ -26,6 +28,32 @@ test("the compiled WASI module identifies these input bytes and rejects a change
   const file = "crates/fwaste-cli/src/special.rs";
   inputs.sources[file] = sha256(readFileSync(join(repo, file), "utf8") + "\n// altered\n");
   expect(() => checkModule(bytes, buildDigest(inputs, record.toolchain))).toThrow(/requested sources/);
+}, 90_000);
+
+test("a matching decision module cannot publish a worker path in a custom section", () => {
+  const original = readFileSync(join(root, "engine/engine.wasm"));
+  const { build }: EngineRecord = JSON.parse(readFileSync(join(root, "engine/engine.json"), "utf8"));
+  const expected = build!.inputs;
+  // A custom section changes the bytes without changing the program. Its
+  // one-byte name and payload fit a one-byte unsigned LEB128 length.
+  for (const path of [
+    "/data/tmp/rch-cargo-cache-example/registry/src/example.rs",
+    "/root/.rustup/toolchains/example/library/core/src/example.rs",
+    "/opt/build/.cargo/registry/src/example.rs",
+    "/Users/fixture/checkout/main.rs",
+    "/home/fixture/checkout/main.rs",
+  ]) {
+    const section = new TextEncoder().encode(path);
+    expect(section.length + 2).toBeLessThan(128);
+    const changed = new Uint8Array(original.length + section.length + 4);
+    changed.set(original);
+    changed.set([0, section.length + 2, 1, 120], original.length);
+    changed.set(section, original.length + 4);
+    const reply = run(new WebAssembly.Module(changed), ["build-inputs"]);
+    expect(reply.code).toBe(0);
+    expect(reply.out).toBe(expected);
+    expect(() => checkModule(changed, expected)).toThrow(/^The decision module contains a build path\. Run `bun run wasm` with the pinned nightly toolchain\.$/);
+  }
 }, 90_000);
 
 test("the special-waste card gives E124's known answers (KA-WST-60, 61, 62)", () => {

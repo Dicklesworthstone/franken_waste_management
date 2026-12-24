@@ -13,6 +13,7 @@
  *   bun src/engines.ts                       check, as the build does
  *   bun src/engines.ts admit-landfill NOTE   record the machine's engine as it stands, with a note of where it came from
  */
+import { Buffer } from "node:buffer";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve } from "node:path";
 
@@ -41,7 +42,7 @@ export function checkMachineSource() {
 /** The decision engine's record. */
 export interface EngineRecord {
   engine: { file: "engine.wasm"; sha256: string };
-  build?: { target: "wasm32-wasip1"; inputs: string; optimizer: string; beforeOptimization: string };
+  build?: { target: "wasm32-wasip1"; profile: readonly string[]; inputs: string; optimizer: string; beforeOptimization: string };
   /** Every source file, from the repository's root, with its digest. */
   sources: Record<string, string>;
   toolchain: string;
@@ -159,14 +160,29 @@ function matchesRevision(repo: string, files: string[], revision: string | null)
 
 type EngineInputs = Pick<EngineRecord, "sources" | "revision" | "uncommitted">;
 
+// Keep the arguments in the input digest and the actual Cargo invocation together.
+// Even stripped release binaries can retain absolute paths in panic locations.
+export const decisionProfile = Object.freeze([
+  "-Ztrim-paths",
+  ...["lto=true", "codegen-units=1", 'panic="abort"', "strip=true", "trim-paths=true"].flatMap((setting) => ["--config", `profile.release.${setting}`]),
+]);
+
 /** Exclude commit metadata. Unrelated commits can land while the build is in the queue. */
 export function buildDigest({ sources }: Pick<EngineInputs, "sources">, toolchain: string): string {
   const files = Object.keys(sources).sort().map((file) => [file, sources[file]]);
-  return sha256(JSON.stringify(["fwaste.site_engine.v1", "wasm32-wasip1", toolchain, files]));
+  return sha256(JSON.stringify(["fwaste.site_engine.v2", "wasm32-wasip1", toolchain, decisionProfile, files]));
+}
+
+// Check the bytes that would reach the browser, including any custom sections.
+// Never print a machine path or the surrounding bytes in a diagnostic.
+function containsBuildPath(bytes: Uint8Array): boolean {
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return ["rch-cargo-cache-", "/.rustup/toolchains/", "/.cargo/registry/", "/Users/", "/home/"].some((path) => data.includes(path));
 }
 
 /** Run the same WASI entry point as the site, with no files and a bounded lifetime. */
 export function checkModule(bytes: Uint8Array, expected: string) {
+  if (containsBuildPath(bytes)) throw Error("The decision module contains a build path. Run `bun run wasm` with the pinned nightly toolchain.");
   const p = Bun.spawnSync([process.execPath, import.meta.path, "read-inputs"], {
     stdin: bytes,
     stdout: "pipe",
@@ -211,7 +227,7 @@ export function recordEngine(
     built: new Date().toISOString(),
   };
   if (candidate) {
-    record.build = { target: "wasm32-wasip1", inputs: digest, optimizer: candidate.optimizer, beforeOptimization: candidate.beforeOptimization };
+    record.build = { target: "wasm32-wasip1", profile: decisionProfile, inputs: digest, optimizer: candidate.optimizer, beforeOptimization: candidate.beforeOptimization };
     writeFileSync(file, candidate.bytes);
   }
   writeFileSync(join(engineDir, "engine.json"), JSON.stringify(record, null, 1) + "\n");
@@ -268,6 +284,7 @@ function decisionProblems(repo: string, engineDir: string, release: boolean): Pr
     if (record?.engine?.file !== "engine.wasm" || !record.sources || typeof record.sources !== "object" || Array.isArray(record.sources))
       return [{ what: "missing fields or unreadable engine/engine.json", next: rebuild }];
     const bytes = readFileSync(wasm);
+    if (containsBuildPath(bytes)) found.push({ what: "the decision module contains a build path", next: rebuild });
     if (sha256(bytes) !== record.engine.sha256)
       found.push({ what: "engine/engine.wasm is not the file its record describes: it was replaced after it was built", next: rebuild });
     let now: string[];
@@ -311,6 +328,9 @@ function decisionProblems(repo: string, engineDir: string, release: boolean): Pr
         const build = record.build;
         if (
           build?.target !== "wasm32-wasip1" ||
+          !Array.isArray(build.profile) ||
+          build.profile.length !== decisionProfile.length ||
+          !decisionProfile.every((arg, i) => build.profile[i] === arg) ||
           build.inputs !== buildDigest(record, record.toolchain) ||
           typeof build.optimizer !== "string" ||
           !build.optimizer.trim() ||

@@ -113,7 +113,7 @@ export async function checkSite(out: string) {
   const record: EngineRecord = JSON.parse(readFileSync(join(engines, "engine.json"), "utf8"));
   const machine: LandfillRecord = JSON.parse(readFileSync(join(engines, "landfill.json"), "utf8"));
   return { built, federal, places, images, decisionRevision: record.revision, inputs: record.build!.inputs,
-    toolchain: record.toolchain, target: record.build!.target, optimizer: record.build!.optimizer,
+    toolchain: record.toolchain, target: record.build!.target, profile: record.build!.profile, optimizer: record.build!.optimizer,
     pages: { home: sha256(home), quote: sha256(quote) }, worker: sha256(readFileSync(join(out, refs.packer))),
     machineRevision: machine.source?.revision ?? null, machineTools: machine.tools, flightTable: sha256(readFileSync(join(web, "src/models/gull-flight.json"))) };
 }

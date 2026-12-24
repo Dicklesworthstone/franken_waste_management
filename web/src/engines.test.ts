@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 import { aerialFiles, checkExtract, fleet, publicExtract, readExtractTables } from "./data";
 import { extractFiles, federal, newOutput, siteAssets } from "./release";
-import { buildDigest, buildTimeout, engineInputs, engineSources, problems, recordEngine, recordLandfill, type EngineRecord } from "./engines";
+import { buildDigest, buildTimeout, decisionProfile, engineInputs, engineSources, problems, recordEngine, recordLandfill, sha256, type EngineRecord } from "./engines";
 
 const repo = resolve(import.meta.dir, "../..");
 const made: string[] = [];
@@ -71,6 +71,13 @@ test("the digest binds paths, source bytes and the toolchain in a stable order",
   const key = (sources: Record<string, string>, compiler = "a") => buildDigest({ sources }, compiler);
   const base = key({ x: "1", y: "2" });
   expect(base).toMatch(/^[a-f0-9]{64}$/);
+  expect(decisionProfile).toContain("-Ztrim-paths");
+  expect(decisionProfile).toContain("profile.release.trim-paths=true");
+  const files = [["x", "1"], ["y", "2"]];
+  const identity = (profile: readonly string[]) => sha256(JSON.stringify(["fwaste.site_engine.v2", "wasm32-wasip1", "a", profile, files]));
+  expect(base).toBe(identity(decisionProfile));
+  expect(base).not.toBe(identity(decisionProfile.map((arg) => arg.replace("trim-paths=true", "trim-paths=false"))));
+  expect(base).not.toBe(sha256(JSON.stringify(["fwaste.site_engine.v1", "wasm32-wasip1", "a", files])));
   expect(key({ y: "2", x: "1" })).toBe(base);
   expect(key({ x: "1", y: "2" }, "b")).not.toBe(base);
   expect(key({ x: "1", y: "3" })).not.toBe(base);
@@ -295,7 +302,11 @@ checkoutTest("a false build record cannot vouch for an unrelated module or repla
   const inputs = buildDigest(clean, clean.toolchain);
   const beforeOptimization = "9".repeat(64);
   const optimizer = "wasm-opt test fixture";
-  const forged = { ...clean, build: { target: "wasm32-wasip1", inputs, optimizer, beforeOptimization } };
+  const forged = { ...clean, build: { target: "wasm32-wasip1", profile: decisionProfile, inputs, optimizer, beforeOptimization } };
+  for (const profile of [undefined, ["-Ztrim-paths"], [...decisionProfile, "--verbose"], [...decisionProfile].reverse()]) {
+    writeFileSync(join(dir, "engine.json"), JSON.stringify({ ...forged, build: { ...forged.build, profile } }));
+    expect(say(problems(tree, dir, { machine: false, release: true }))).toContain("lacks a matching WASI build record");
+  }
   writeFileSync(join(dir, "engine.json"), JSON.stringify(forged));
   expect(say(problems(tree, dir, { machine: false, release: true }))).toContain("does not confirm");
   const bytes = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
