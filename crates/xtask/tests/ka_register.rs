@@ -9,6 +9,7 @@
 //!
 //! - The ingest fixtures cross the process boundary through the same selector as
 //!   the §57.12 matrix. Their execution belongs to tests/e2e/bd-024.
+//! - KA-WST-80, 81 and 91 exercise separate mass and carbon accounts, volume billing and a synthetic ticket replay.
 //!
 //! Each test prints one ADR-VER-04 step line.
 
@@ -189,7 +190,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         revisions += row.revision.len();
         fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
     }
-    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 16));
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 19));
     let mut executable = reg
         .rows()
         .iter()
@@ -215,6 +216,9 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-65",
             "KA-WST-66",
             "KA-WST-76",
+            "KA-WST-80",
+            "KA-WST-81",
+            "KA-WST-91",
             "KA-WST-92",
         ]
     );
@@ -935,6 +939,9 @@ fn ka_wst_62() {
     }
     step("ka_wst_62", started, log.join(" ").as_bytes(), &[]);
 }
+
+#[path = "ka_register/stream.rs"]
+mod stream;
 
 // GATE-SCOPE-02 (BD-025): the KA-to-module matrix is version-controlled. Each row's `module` and `milestone` in
 // registries/ka.toml are Appendix K.5's assignment of its base row, and each K.5 row is in the register.
