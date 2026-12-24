@@ -51,6 +51,60 @@ fn run(dir: &Path, name: &str, argv: &[&str], wanted: i32) -> Envelope {
 }
 
 #[test]
+fn a_spelling_correction_can_only_preview_the_export() {
+    let s = fresh("receipt-spelling");
+    let dir = &s.0;
+    let head = ledger(&dir.join(RUN));
+    permit(dir, &["receipt.export"]);
+    for (label, flags) in [("planned", vec!["--plan"]), ("unplanned", vec![])] {
+        let mut typo = args(OUT, &flags);
+        let word = typo.iter_mut().find(|w| **w == "export").unwrap();
+        *word = "exprt";
+        let (code, env) = checked_in("GATE-AUTH-01", "BD-033", label, &typo, Some(dir));
+        assert_eq!(code, 2);
+        assert!(env.receipts.is_empty());
+        let hints = cmd_argvs(&env);
+        assert_eq!(hints.len(), 1);
+        let follow = argv_of(&hints[0]);
+        assert_eq!(follow, args(OUT, &["--plan"]));
+        let preview = run(dir, &format!("preview-{label}"), &follow, 0);
+        let plan = &preview.result.unwrap()["plan"];
+        assert_eq!(plan["written"], false);
+        assert_eq!(plan["head"], head);
+        assert!(!dir.join("new parent").exists());
+        assert!(preview.receipts.is_empty());
+    }
+}
+
+#[test]
+fn a_completed_copy_survives_a_name_that_looks_like_a_slot_or_a_flag() {
+    let s = fresh("receipt-names");
+    let dir = &s.0;
+    let head = ledger(&dir.join(RUN));
+    permit(dir, &["receipt.export"]);
+    let literal = "record <batch1>";
+    let plan = run(dir, "slot-plan", &args(literal, &["--plan"]), 0);
+    assert!(cmd_argvs(&plan).is_empty());
+    assert!(!dir.join(literal).exists());
+    let copy = run(dir, "slot-copy", &args(literal, &[]), 0);
+    assert_eq!(copy.result.as_ref().unwrap()["bundle"], literal);
+    assert!(cmd_argvs(&copy).is_empty());
+    assert!(why(&copy).contains("result.bundle"));
+    let verified = fwaste_verify::verify_bundle(&dir.join(literal)).unwrap();
+    assert_eq!(verified.head.as_ref(), Some(&head));
+
+    let mut flags = args("--as-of", &[]);
+    flags.truncate(flags.len() - 2);
+    flags.push("--out=--as-of");
+    let flagged = run(dir, "flag-copy", &flags, 0);
+    assert_eq!(flagged.result.as_ref().unwrap()["bundle"], "--as-of");
+    let hints = cmd_argvs(&flagged);
+    assert_eq!(hints, [vec!["fwaste-verify", "bundle", "./--as-of"]]);
+    let verified = fwaste_verify::verify_bundle(&dir.join(&hints[0][2])).unwrap();
+    assert_eq!(verified.head, Some(head));
+}
+
+#[test]
 fn preview_is_a_read_even_with_retention_and_a_torn_tail() {
     let s = fresh("receipt-preview");
     let dir = &s.0;

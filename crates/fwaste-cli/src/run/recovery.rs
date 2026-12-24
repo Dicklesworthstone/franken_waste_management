@@ -3,43 +3,52 @@
 use super::{BUILT, Call, Globals, Mandate, NextAction, VerbDef, context_flags, grammar, w0};
 use fwaste_wire::envelope::{Envelope, NextActionKind, WireRefusal};
 
-/// A later verb stops before binding its arguments or applying a mandate. Its
-/// proposed read is a separate operation. Check that read with the real clock
-/// before offering it, even when the original verb never got to authorization.
-pub(super) fn milestone_listing(mut env: Envelope, globals: &Globals, now_secs: i64) -> Envelope {
-    if context_flags(globals).next().is_none() {
+/// Typos and later verbs stop before authorization. Each suggestion is a
+/// separate call. Check its authority at the real clock, even for a listing.
+pub(super) fn early_actions(mut env: Envelope, globals: &Globals, now_secs: i64) -> Envelope {
+    let scoped = context_flags(globals).next().is_some();
+    let milestone = !env.refusals.is_empty();
+    if milestone && !scoped {
         // The public, build-wide listing has no caller or mutable evidence.
         return env;
     }
-    let advice = |mut next: NextAction| {
-        let Some(target) = read_target(&next.argv) else {
-            return NextAction::human("Ask the operator for this build's available verbs.");
+    // Open a regular file once. Never wait for a pipe on a usage error.
+    let mandate = globals.mandate.as_deref().and_then(|path| {
+        if !std::path::Path::new(path).is_file() {
+            return None;
+        }
+        super::load_mandate(
+            path,
+            &env.verb,
+            env.world,
+            &env.as_of,
+            globals.principal.as_deref(),
+        )
+        .ok()
+    });
+    let advice = |next: &NextAction, listing: bool| {
+        if globals.mandate.is_some() && mandate.is_none() {
+            return NextAction::human(
+                "Check the supplied Charter mandate file with its issuer before retrying.",
+            );
+        }
+        let Some(call) = bound_target(&next.argv) else {
+            return NextAction::human(
+                "Check the verb and its required arguments against this build's schema.",
+            );
         };
-        let mandate = if let Some(path) = globals.mandate.as_deref() {
-            // An unavailable command must not wait for a device or a pipe to
-            // provide a grant. A missing grant cannot become an anonymous read.
-            let loaded = std::path::Path::new(path).is_file().then(|| {
-                super::load_mandate(
-                    path,
-                    target.id,
-                    env.world,
-                    &env.as_of,
-                    globals.principal.as_deref(),
-                )
-            });
-            let Some(Ok(grant)) = loaded else {
-                return NextAction::human(
-                    "Check the supplied Charter mandate file with its issuer before listing this build's verbs.",
-                );
-            };
-            Some(grant)
-        } else {
-            None
+        let target = call.verb;
+        let Some(action_class @ (super::ActionClass::Read | super::ActionClass::Prepare)) =
+            super::classify_verb(target.id, false)
+        else {
+            return NextAction::human(
+                "Review the spelling and required authority before preparing this operation.",
+            );
         };
-        if let Err(reason) = super::authorize(&super::AuthzRequest {
+        if let Err(reason) = super::authorize_call(&super::AuthzRequest {
             verb: target.id,
             world: env.world,
-            action_class: super::ActionClass::Read,
+            action_class,
             principal: globals.principal.as_deref().unwrap_or("local-agent"),
             mandate: mandate.as_ref(),
             authority_basis: super::AuthorityBasis::CharterMandate,
@@ -50,7 +59,7 @@ pub(super) fn milestone_listing(mut env: Envelope, globals: &Globals, now_secs: 
         }) {
             return if reason.code == super::authz_codes::REF_QUARANTINED_POLICY {
                 NextAction::human(
-                    "Request an independent rerun of the quarantined policy before listing this build's verbs.",
+                    "Request an independent rerun of the quarantined policy before retrying.",
                 )
             } else {
                 NextAction::human(&format!(
@@ -59,21 +68,45 @@ pub(super) fn milestone_listing(mut env: Envelope, globals: &Globals, now_secs: 
                 ))
             };
         }
-        next.why = format!(
-            "List the verbs available at {} under the same authority.",
-            super::MILESTONE
-        );
-        ReadContext {
-            globals,
-            mandate: mandate.as_ref(),
-            as_of: &env.as_of,
+        let dated = !matches!(target.id, "receipt.export" | "forecast.score")
+            && !target.flags.iter().any(|f| f.starts_with("--as-known-at "));
+        if !dated && globals.as_of.is_some() {
+            return NextAction::human(&format!(
+                "Check the time selection for {} before retrying. It cannot take --as-of.",
+                target.id
+            ));
         }
-        .bind(&mut next);
-        next
+        let mut argv = caller(globals);
+        argv.extend(next.argv.iter().skip(1).cloned());
+        let public_help = listing || matches!(target.id, "gate.status" | "robot-docs.verb.list");
+        if dated && (scoped || (!public_help && globals.as_of.is_some())) {
+            option(&mut argv, "--as-of", &env.as_of);
+        }
+        // A spelling hint may preview a write. It never authorizes one.
+        if !listing && (globals.plan || globals.commit.is_some() || call.has("--out")) {
+            argv.push("--plan".into());
+        }
+        if milestone {
+            checked(
+                argv,
+                &format!(
+                    "List the verbs available at {} under the same authority.",
+                    super::MILESTONE
+                ),
+            )
+        } else {
+            checked(argv, &next.why)
+        }
     };
-    if let [refusal] = env.refusals.as_mut_slice() {
-        refusal.next = advice(refusal.next.clone());
-        env.next_actions = vec![refusal.next.clone()];
+    // Usage puts the fallback list last, even when the typo was in the list command itself.
+    if let Some((list, hints)) = env.next_actions.split_last_mut() {
+        for hint in hints.iter_mut().filter(|n| n.kind == NextActionKind::Cmd) {
+            *hint = advice(hint, false);
+        }
+        *list = advice(list, true);
+        if let [refusal] = env.refusals.as_mut_slice() {
+            refusal.next = list.clone();
+        }
     }
     env
 }
@@ -110,12 +143,7 @@ impl ReadContext<'_> {
         }
         let mut argv = caller(self.globals);
         argv.extend(["forecast".into(), "show".into()]);
-        // A run supplied via --run=... becomes a positional path here.
-        argv.push(if run.starts_with('-') {
-            format!("./{run}")
-        } else {
-            run.to_owned()
-        });
+        argv.push(positional_path(run));
         if let Some(cut) = at {
             option(&mut argv, "--as-known-at", cut);
         }
@@ -169,6 +197,31 @@ impl ReadContext<'_> {
                 verb.id
             ));
         }
+    }
+}
+
+/// A path supplied with --run= or --out= may become a positional argument.
+fn positional_path(path: &str) -> String {
+    if path.starts_with('-') {
+        format!("./{path}")
+    } else {
+        path.to_owned()
+    }
+}
+
+/// The export is complete. An unrepresentable argument must not turn that
+/// success into a wire error or suggest repeating the write.
+pub(super) fn bundle_check(out: &str) -> NextAction {
+    let action = NextAction::cmd(
+        &["fwaste-verify", "bundle", &positional_path(out)],
+        "an auditor re-checks the bundle offline, without the ledger or a source checkout",
+    );
+    if action.check().is_ok() {
+        action
+    } else {
+        NextAction::human(
+            "The bundle was written. Its name looks like a template. Pass the result.bundle path as one argument to fwaste-verify bundle. Prefix a leading dash with ./",
+        )
     }
 }
 
@@ -248,22 +301,26 @@ fn checked(argv: Vec<String>, why: &str) -> NextAction {
     }
 }
 
-fn read_target(argv: &[String]) -> Option<&'static VerbDef> {
+fn bound_target(argv: &[String]) -> Option<Call> {
     let (program, rest) = argv.split_first()?;
     if program != "fwaste" || rest.iter().any(|s| s == "-h") {
         return None;
     }
     let (verb, used) = grammar::resolve(rest).ok()?;
-    if !BUILT.contains(&verb.id)
-        || !matches!(
-            super::classify_verb(verb.id, false),
-            Some(super::ActionClass::Read)
-        )
-        || grammar::bind(verb, &rest[used..]).ok()?.has("--out")
-    {
+    if !BUILT.contains(&verb.id) {
         return None;
     }
-    Some(verb)
+    grammar::bind(verb, &rest[used..]).ok()
+}
+
+fn read_target(argv: &[String]) -> Option<&'static VerbDef> {
+    let call = bound_target(argv)?;
+    (!call.has("--out")
+        && matches!(
+            super::classify_verb(call.verb.id, false),
+            Some(super::ActionClass::Read)
+        ))
+    .then_some(call.verb)
 }
 
 /// Reopen the exact store that produced this refusal. Never turn a requested point into

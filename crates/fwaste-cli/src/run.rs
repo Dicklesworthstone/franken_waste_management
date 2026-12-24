@@ -268,6 +268,22 @@ fn help_page(rest: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// Apply the same rules to a bound call and to a proposed correction. Public
+/// previews need no grant in a world that permits them. An attached grant
+/// always constrains the caller, including on a preview or a public read.
+fn authorize_call(req: &AuthzRequest<'_>) -> Result<(), AuthzRefusal> {
+    if !req.action_class.permitted_in_world(req.world)
+        || req.mandate.is_some()
+        || matches!(
+            req.action_class,
+            ActionClass::SimCommit | ActionClass::Admin { .. } | ActionClass::ForecastRegister
+        )
+    {
+        authorize(req)?;
+    }
+    Ok(())
+}
+
 /// Run one `fwaste` call (`argv` without the program name) at `now`.
 pub fn run(argv: &[String], now: TxTime) -> Envelope {
     let now_text = now
@@ -276,12 +292,19 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
     let (globals, rest) = match grammar::split_globals(argv) {
         Ok(x) => x,
         Err(e) => {
-            return usage(
-                "fwaste",
-                &now_text,
-                e.message(None),
-                vec![list_action("the registered verbs")],
-            );
+            // A malformed caller cannot be reconstructed as an anonymous one.
+            let scoped = argv.iter().any(|arg| {
+                matches!(
+                    arg.split('=').next(),
+                    Some("--world" | "--principal" | "--mandate")
+                )
+            });
+            let next = if scoped {
+                Vec::new()
+            } else {
+                vec![list_action("the registered verbs")]
+            };
+            return usage("fwaste", &now_text, e.message(None), next);
         }
     };
     let rest = help_page(rest);
@@ -341,7 +364,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
     let (verb, used) = match grammar::resolve(&rest) {
         Ok(x) => x,
         Err(e) => {
-            return stamp(unresolved(&rest, &e, &as_of), world, principal_opt, None);
+            let env = stamp(unresolved(&rest, &e, &as_of), world, principal_opt, None);
+            return recovery::early_actions(env, &globals, now.unix_seconds());
         }
     };
 
@@ -414,10 +438,11 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             principal_opt,
             None,
         );
-        return recovery::milestone_listing(unavailable, &globals, effective_now_secs);
+        return recovery::early_actions(unavailable, &globals, effective_now_secs);
     }
     if !BUILT.contains(&verb.id) {
-        return stamp(not_built(verb, &as_of), world, principal_opt, None);
+        let env = stamp(not_built(verb, &as_of), world, principal_opt, None);
+        return recovery::early_actions(env, &globals, effective_now_secs);
     }
     let call = match grammar::bind(verb, &rest[used..]) {
         Ok(c) => c,
@@ -440,33 +465,25 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         None => None,
     };
     let mandate_id = loaded_mandate.as_ref().map(|m| m.id.as_str());
-    let requires_mandate_check = loaded_mandate.is_some()
-        || matches!(
-            action_class,
-            ActionClass::SimCommit | ActionClass::Admin { .. } | ActionClass::ForecastRegister
-        );
-    if requires_mandate_check {
-        let req = AuthzRequest {
-            verb: verb.id,
+    if let Err(refusal) = authorize_call(&AuthzRequest {
+        verb: verb.id,
+        world,
+        action_class: action_class.clone(),
+        principal: effective_principal,
+        mandate: loaded_mandate.as_ref(),
+        authority_basis: AuthorityBasis::CharterMandate,
+        prepared_by: None,
+        requested_exposure: None,
+        now_secs: effective_now_secs,
+        receipt_world_for_reality_guard: None,
+    }) {
+        return refusal.envelope_with_context(
+            verb.id,
             world,
-            action_class: action_class.clone(),
-            principal: effective_principal,
-            mandate: loaded_mandate.as_ref(),
-            authority_basis: AuthorityBasis::CharterMandate,
-            prepared_by: None,
-            requested_exposure: None,
-            now_secs: effective_now_secs,
-            receipt_world_for_reality_guard: None,
-        };
-        if let Err(refusal) = authorize(&req) {
-            return refusal.envelope_with_context(
-                verb.id,
-                world,
-                &as_of,
-                mandate_id.map(str::to_string),
-                principal_opt.map(str::to_string),
-            );
-        }
+            &as_of,
+            mandate_id.map(str::to_string),
+            principal_opt.map(str::to_string),
+        );
     }
 
     let caller = forecast::Caller {
@@ -696,6 +713,14 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         }
         other => unreachable!("{other} is in BUILT without a handler"),
     };
+    if context_flags(&globals).next().is_some()
+        && matches!(
+            verb.id,
+            "robot-docs" | "robot-docs.schema" | "gate.status" | "units.convert"
+        )
+    {
+        out = context.finish(out);
+    }
     w0::bind_recovery(&mut out, context, reference);
     stamp(out, world, principal_opt, mandate_id)
 }
@@ -731,17 +756,14 @@ fn not_built(verb: &VerbDef, as_of: &str) -> Envelope {
 fn unresolved(rest: &[String], e: &ParseError, as_of: &str) -> Envelope {
     let (words, next) = match e {
         ParseError::UnknownWord {
-            word,
             after,
             did_you_mean: Some(s),
             ..
         } => {
-            let mut argv: Vec<String> = vec!["fwaste".into()];
-            argv.extend(
-                rest.iter()
-                    .map(|t| if t == word { s.to_string() } else { t.clone() }),
-            );
-            let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+            // Only the word the parser rejected. An id or path can spell it too.
+            let mut argv = vec!["fwaste"];
+            argv.extend(rest.iter().map(String::as_str));
+            argv[1 + after.len()] = s;
             (
                 after.clone(),
                 vec![NextAction::cmd(&argv, &format!("did you mean `{s}`?"))],
@@ -1159,10 +1181,7 @@ fn receipt_export(
             result["run"] = json!(call.args[0]);
             result["bundle"] = json!(out);
             let mut env = envelope(id, as_of, ExitCode::Ok, Some(result));
-            env.next_actions.push(NextAction::cmd(
-                &["fwaste-verify", "bundle", out],
-                "an auditor re-checks the bundle offline, without the ledger or a source checkout",
-            ));
+            env.next_actions.push(recovery::bundle_check(out));
             env
         }
         Err(ExportError::Ledger(e)) => ledger_failure(id, as_of, e),
