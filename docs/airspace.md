@@ -53,6 +53,27 @@ ranges or `mass.cell_entries`. The latter requires the following.
 The pin identifies the supplied bytes. Reconciliation checks the records against each other and the declared
 count. It cannot establish that the operator supplied every load or authorize a disposal decision.
 
+## Review a survey before using it
+
+Add `--plan` to either command to check the same inputs without returning a capacity or utilization factor.
+
+```bash
+FILE=tests/e2e/bd-039/loads.json
+PIN="sha256:$(shasum -a 256 "$FILE" | cut -d' ' -f1)"
+fwaste airspace status --survey "$FILE" --pin "$PIN" --as-of 2026-01-03T10:00:00Z --zones --plan
+```
+
+The example has three distinct movements, three tickets and three parcels. When `result.plan.ready` is
+true, the next command reads the same file at the same time and checks the caller's grant again. A survey
+with only filed ranges reports `mass_source: reported_ranges` and has no load review.
+
+If the read refuses the evidence, its next command inspects the problem under the original pin. The
+review keeps the refusal and its exit code. Inspect `result.plan.load_review.issues` for the first 20
+problems in ID order within each group. `issue_count` includes the rest. One bad movement can hide
+another problem on that same row. Recheck after each correction. At a cut before the register was
+available the review withholds the counts and IDs. If the pin fails, restore the original file or
+obtain an independently checked pin for the correction.
+
 ## Three factors that never stand in for each other
 
 An airspace utilization factor (AUF) is mass over volume. The three differ in which volume.

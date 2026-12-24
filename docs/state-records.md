@@ -97,9 +97,16 @@ apart is refused with both records shown.
 
 ## Export a card
 
+Preview the redacted file before writing it. The preview reads both pinned inputs and checks the site,
+the parent directory and any previous card. It leaves the destination alone.
+
 ```bash
-fwaste twin card export hh:1000046 --out card.json --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN"
+fwaste twin card export hh:1000046 --out card.json --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN" --plan
 ```
+
+Read `result.plan.export` for the proposed digest, byte count and withheld fields. Run the returned
+`next_actions[0].argv` to write at the same cutoff. The command checks the caller's grant and inputs
+again. Compare `result.export` with the preview. Previewing does not reserve a file or authorize sharing.
 
 The file holds the site's EPA filing and LMOP listings with their releases. It leaves out every state fact and lists the
 releases it left out with their notices. It doesn't say whether the two sources agree, because that is a fact about the
