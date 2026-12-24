@@ -1,12 +1,10 @@
 """Run the six read-only comparisons and check the full ADR-VER-04 transcript."""
 from contextlib import redirect_stdout
 import hashlib
-import hmac
 import io
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import sys
 from types import SimpleNamespace
@@ -16,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import harness
 from insertion import CASES, DUMP, quote, response
-from step_log import parse_step, step_candidate
+from step_log import capture_steps, parse_step, step_candidate, worker_outputs
 
 # The final case restores the minute removed in the preceding case.
 CASES_IN_ORDER = ("fit", "detour", "volume", "transfer", "early", "heavy")
@@ -99,32 +97,9 @@ def check(lines, run_id, native):
 
 
 def worker(stream, run_id):
-    # RCH cannot write to the runner's private capture directory. Require the
-    # original seven byte strings, in order, alongside the Rust transcript.
-    lines, outputs = [], {}
-    for line in stream:
-        if line.startswith("BD239-OUTPUT"):
-            tag, name, encoded = line.rstrip("\n").split(" ", 2)
-            if (tag != "BD239-OUTPUT" or name in outputs or name not in (*CASES_IN_ORDER, "custody")
-                    or not re.fullmatch(r"(?:[a-f0-9]{2})+", encoded)):
-                raise ValueError("invalid or duplicate worker output")
-            outputs[name] = bytes.fromhex(encoded)
-        else:
-            lines.append(line)
+    lines, outputs = worker_outputs(stream, "BD239-OUTPUT", (*CASES_IN_ORDER, "custody"))
     seen = check(lines, run_id, native=True)
-    if tuple(outputs) != (*CASES_IN_ORDER, "custody"):
-        raise ValueError("expected all seven original worker outputs in order")
-    for name, raw in zip(outputs, seen, strict=True):
-        if not hmac.compare_digest(digest(outputs[name]), json.loads(raw)["envelope_digest"]):
-            raise ValueError(f"substituted worker output for {name}")
-    if "FWASTE_E2E_CAPTURE" in os.environ:
-        directory = Path(os.environ["FWASTE_E2E_CAPTURE"])
-        if not directory.is_absolute() or directory.is_symlink() or not directory.is_dir():
-            raise ValueError("supply a private runner capture directory")
-        for name, raw in zip(outputs, seen, strict=True):
-            path = directory / hashlib.sha256(name.encode()).hexdigest()
-            with os.fdopen(os.open(path, os.O_WRONLY | os.O_EXCL | os.O_CREAT, 0o600), "wb") as f:
-                f.write(raw.encode() + b"\n" + outputs[name])
+    capture_steps(seen, outputs)
     return seen
 
 

@@ -1,5 +1,9 @@
 """Find and decode ADR-VER-04 records before checking the expected steps of each run."""
+from hashlib import sha256
+import hmac
 import json
+import os
+from pathlib import Path
 import re
 
 
@@ -16,6 +20,43 @@ def distinct(fields):
     if len(row) != len(fields):
         raise ValueError("duplicate field in step log")
     return row
+
+
+def worker_outputs(stream, marker, names):
+    """Separate original stdout bytes relayed by RCH from the public step lines."""
+    lines, outputs = [], {}
+    for line in stream:
+        if not line.startswith(marker):
+            if marker in line or re.match(r"^BD[0-9]+[a-z]*-OUTPUT\b", line):
+                raise ValueError("unexpected or misplaced worker output marker")
+            lines.append(line)
+            continue
+        tag, name, encoded = line.rstrip("\n").split(" ", 2)
+        if (tag != marker or name in outputs or name not in names
+                or len(encoded) % 2 or not re.fullmatch(r"[a-f0-9]+", encoded)):
+            raise ValueError("invalid or duplicate worker output")
+        outputs[name] = bytes.fromhex(encoded)
+    return lines, outputs
+
+
+def capture_steps(lines, outputs):
+    """Match all bytes before writing any runner files. Never reconstruct a missing output."""
+    steps = [parse_step(line, "capture") for line in lines]
+    if [row.get("step") for row in steps] != list(outputs):
+        raise ValueError("expected all original outputs in step order")
+    for name, row in zip(outputs, steps, strict=True):
+        actual = "sha256:" + sha256(outputs[name]).hexdigest()
+        digest = row.get("envelope_digest")
+        if not isinstance(digest, str) or not digest.isascii() or not hmac.compare_digest(actual, digest):
+            raise ValueError(f"substituted worker output for {name}")
+    if "FWASTE_E2E_CAPTURE" in os.environ:
+        directory = Path(os.environ["FWASTE_E2E_CAPTURE"])
+        if not directory.is_absolute() or directory.is_symlink() or not directory.is_dir():
+            raise ValueError("supply a private runner capture directory")
+        for name, line in zip(outputs, lines, strict=True):
+            path = directory / sha256(name.encode()).hexdigest()
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_EXCL | os.O_CREAT, 0o600), "wb") as f:
+                f.write(line.encode() + b"\n" + outputs[name])
 
 
 def integer(token):

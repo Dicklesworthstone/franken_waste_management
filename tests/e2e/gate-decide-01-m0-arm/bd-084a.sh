@@ -9,22 +9,14 @@
 # 61c and 62 run from the KA register in `cargo test -p xtask --test ka_register`.
 #
 #   bash tests/e2e/gate-decide-01-m0-arm/bd-084a.sh
-set -uo pipefail
+set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT" || exit 5
 RUN_ID="${FWASTE_E2E_RUN_ID:-bd-084a-$(date -u +%Y%m%dT%H%M%SZ)}"
-STEPS=21
-
 OUT="$(FWASTE_E2E_RUN_ID="$RUN_ID" RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID \
-  timeout -k 10 1800 cargo test -j 1 --locked -p fwaste-cli --test quote_special -- --nocapture --test-threads 1 2>&1)"
-rc=$?
-LINES="$(printf '%s\n' "$OUT" | grep -E '^\{"bead":"BD-084a"' || true)"
-printf '%s\n' "$LINES"
-n="$(printf '%s\n' "$LINES" | grep -c "\"run_id\":\"$RUN_ID\"" || true)"
-if [ "$rc" -ne 0 ] || [ "$n" -lt "$STEPS" ]; then
+  timeout -k 10 1800 cargo test -j 1 --locked -p fwaste-cli --test quote_special -- --nocapture --test-threads 1 2>&1)" || {
   printf '%s\n' "$OUT" | tail -40 >&2
-  echo "bd-084a: cargo exit $rc, $n of $STEPS steps logged under $RUN_ID" >&2
   exit 8
-fi
-echo "bd-084a: the card ran end to end; $n steps logged under $RUN_ID"
+}
+printf '%s\n' "$OUT" | timeout -k 10 60 python3 -I -B tests/e2e/quote_steps.py BD-084a "$RUN_ID"

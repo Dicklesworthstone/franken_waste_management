@@ -12,10 +12,15 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+# Both directories have a test_replay module. Keep discovery local after loading the reference.
+_search_path = sys.path.copy()
 sys.path[:0] = [str(HERE.parent), str(ROOT / "tools/decision_checks")]
-import e124
-import harness
-from step_log import parse_step, step_candidate
+try:
+    import e124
+    import harness
+    from step_log import capture_steps, parse_step, step_candidate, worker_outputs
+finally:
+    sys.path[:] = _search_path
 
 CUT = "2026-12-19T00:00:00Z"
 INPUT = "python3 -I -B tests/e2e/bd-238/replay.py --input"
@@ -67,6 +72,76 @@ def cases():
     yield "restored", base, 0
 
 
+def rounded_life(q, density, last, pv_tons):
+    """Compare the unrounded root to half hundredths without a logarithm or binary float."""
+    offer = (q["price_per_st"] - q["variable_cost_per_st"]) * pv_tons
+    displaced = q["tons_per_year"] * q["years"] * q["displaced_contribution_per_cy"] / density
+    # T* = (m + 1/2) / 100 iff (1+r)^(2m+1) = (displaced/offer)^200.
+    target = (displaced / offer) ** 200
+    lo, hi = 0, last * 100
+    while lo < hi:
+        m = (lo + hi) // 2
+        at_half = (1 + q["rate"]) ** (2*m + 1)
+        if at_half < target or (at_half == target and m % 2):
+            lo = m + 1
+        else:
+            hi = m
+    return f"{lo // 100}.{lo % 100:02d}"
+
+
+def advice(profile, status):
+    """The proposed actions come from the rational reference before either engine runs."""
+    def human(why):
+        return dict(kind="human", argv=[], why=why)
+
+    if status == 2:
+        return [human('"displaced_contribution_per_cy" is positive')]
+    if status == 3:
+        return [REVIEW]
+    prices, q, densities, lives, low, high, pv_tons = e124.valuation(canonical(profile))
+    worst, best = low[lives[0]], high[lives[-1]]
+    if worst > 0:
+        return []
+    price = e124.money(prices["first_strictly_positive_price_cents_per_st"])
+    counter = human(f"Counter at ${price}/st or more for positive net value across every stated life and density.")
+    if best < 0:
+        return [counter]
+    if worst == best == 0:
+        review = "The offer breaks even throughout the stated ranges. Review the price before deciding."
+    elif worst == 0 or best == 0:
+        review = "An endpoint breaks even. The stated range does not contain both a strict gain and a strict loss."
+    elif densities[0] != densities[1]:
+        if q["rate"] == 0 or len(lives) == 1:
+            review = "The sign depends on placed density. Verify the tons per cubic yard and quote again."
+        else:
+            review = "Check placed density and remaining life together. Quote again with the supported bounds."
+    else:
+        years = rounded_life(q, densities[0], lives[-1], pv_tons)
+        review = (f"Check remaining life against T* = {years} yr. The displayed threshold is rounded. "
+                  "Requote with the supported bounds.")
+    return [human(review), counter]
+
+
+def planned(kind, name, profile, status):
+    command = CLI if kind == "cli" else WASM
+    row = dict(bead="BD-238", step=f"{kind}-{name}", verb="quote.special",
+               command=f"{INPUT} {name} | {shlex.join(command)}", exit_code=status,
+               refusal_codes=["FWASTE-REF-808"] if status == 3 else [], next_actions=advice(profile, status))
+    if status == 2:
+        row["usage_error"] = True
+    return row
+
+
+def registration():
+    return dict(id="e2e:bd-238", gate="GATE-DECIDE-01", milestone="M0", rung="KA",
+                **{"class": "exit"}, timeout_secs=4800, argv=["bash", "tests/e2e/bd-238/run.sh"],
+                inputs=["tests/e2e/gate-decide-01-m0-arm/e124.json", "tests/e2e/bd-238/replay.py",
+                        "tests/e2e/bd-238/wasm.ts", "tests/e2e/harness.py", "tests/e2e/step_log.py",
+                        "tools/decision_checks/e124.py", "web/src/engines.ts", "web/src/wasm.ts",
+                        "web/src/wasi.ts", "registries/refusals.toml"],
+                steps=[planned(kind, *case) for kind in ("cli", "wasm") for case in cases()])
+
+
 def check(name, profile, status, raw):
     env, _ = harness.envelope_of(raw)
     if raw not in (canonical(env), canonical(env) + b"\n"):
@@ -77,6 +152,8 @@ def check(name, profile, status, raw):
             or any(v is not False for v in env["no_claim"].values())):
         raise ValueError(f"{name} invalid envelope")
     codes, actions = harness.evidence(env)
+    if actions != advice(profile, status):
+        raise ValueError(f"{name} recovery differs from the unrounded reference")
     if status:
         if (env.get("result") is not None or not actions or
                 codes != (["FWASTE-REF-808"] if status == 3 else [])):
@@ -135,7 +212,7 @@ def native_expectation(env):
 def exercise(kind, run_id):
     if not run_id.strip():
         raise ValueError("empty runner ID")
-    rows, expected = [], []
+    rows, expected, originals = [], [], {}
     for name, profile, status in cases():
         started = monotonic_ns()
         rc, raw, err, expired = harness.run(CLI if kind == "cli" else WASM, 60, input_bytes=canonical(profile))
@@ -149,26 +226,46 @@ def exercise(kind, run_id):
             print(err.decode(errors="replace")[-1024:], file=sys.stderr)
             raise ValueError(f"{name} {e}") from e
         rows.append(canonical(record(kind, name, run_id, rc, raw, env, ms)).decode())
+        originals[f"{kind}-{name}"] = raw
         # Compare the native digest to the exact expected CLI bytes.
         # Keep the unmodified WASI bytes and digest in their own row.
         if kind == "wasm":
             native = native_expectation(env)
             expected.append(record("cli", name, run_id, rc, canonical(native) + b"\n", native, 0))
-    return rows, expected
+    return rows, expected, originals
+
+
+def both(stream, rows, expected, originals):
+    names = [row["step"] for row in expected]
+    lines, native = worker_outputs(stream, "BD238-OUTPUT", names)
+    # First compare every native command, remedy and response hash to its checked
+    # WASI counterpart. Only the actual worker bytes can populate the private capture.
+    combined = match_native(lines, expected) + rows
+    capture_steps(combined, {**native, **originals})
+    return combined
 
 
 def main(args):
+    if args == ["--registration"]:
+        print(json.dumps(registration(), indent=2))
+        return
     if len(args) == 2 and args[0] == "--input":
         profiles = {key: p for key, p, _ in cases()}
         sys.stdout.buffer.write(canonical(profiles[args[1]]))
         return
-    if args not in (["--cli"], ["--wasm"], ["--both"]):
+    if args not in (["--cli"], ["--cli-packet"], ["--wasm"], ["--both"]):
         raise ValueError("use run.sh, or pass --cli or --wasm for one diagnostic")
     run_id = os.environ.get("FWASTE_E2E_RUN_ID", f"bd238-{uuid.uuid4().hex}")
-    lines = sys.stdin.read().splitlines() if args == ["--both"] else []
-    rows, expected = exercise("cli" if args == ["--cli"] else "wasm", run_id)
+    kind = "cli" if args in (["--cli"], ["--cli-packet"]) else "wasm"
+    rows, expected, originals = exercise(kind, run_id)
+    if args == ["--cli-packet"]:
+        # Private transport to the Rust test. A UTF-8 round trip preserves even
+        # the final newline. Never reserialize a parsed envelope as a capture.
+        print(json.dumps(dict(lines=rows, outputs=[raw.decode() for raw in originals.values()],
+                              steps=[planned("cli", *case) for case in cases()])))
+        return
     if args == ["--both"]:
-        rows = match_native(lines, expected) + rows
+        rows = both(sys.stdin, rows, expected, originals)
     print(*rows, sep="\n")
 
 
