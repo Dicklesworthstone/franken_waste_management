@@ -69,6 +69,19 @@ class Editions(unittest.TestCase):
         self.assertEqual(release.edition_label("current/releases/old/national.html"), "SNAPSHOT")
         self.assertEqual(release.edition_label("data/atlas/releases/old/index.html"), "SNAPSHOT")
 
+    def test_reader_large_git_batch_preserves_order_and_duplicate_blobs(self):
+        # Both the request and response exceed ordinary pipe capacity. Read
+        # the reference blobs individually from the same committed tree.
+        revision = reader.git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+        ids, expected = [], []
+        for name in ("atlas_watch.py", "mirror_wire.py"):
+            oid = reader.git("rev-parse", "--verify", f"{revision}:tools/decision_checks/{name}").strip()
+            raw = reader.git("cat-file", "blob", oid.decode())
+            ids.append(oid)
+            expected.append(oid + b" blob %d\n" % len(raw) + raw + b"\n")
+        self.assertNotEqual(ids[0], ids[1])
+        self.assertEqual(reader.read_blobs(ids * 2048), b"".join(expected) * 2048)
+
     def test_reopen_uses_the_selected_commit_and_a_digest_specific_entry(self):
         workspace = self.path / "saved project"
         root = workspace / "data/atlas"

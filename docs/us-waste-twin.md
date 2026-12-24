@@ -297,7 +297,12 @@ For a **retained earlier edition**, supply its matching pins and add `--receipt`
 to its saved installation receipt. This form works after the live selection has changed.
 It never moves that selection. A candidate receipt cannot stand in for an installation receipt.
 
-`reopen` uses local Git objects only. It copies the two trusted source directories into a fresh
+`reopen` uses local Git objects only. Use a Git installation that accepts
+`git cat-file --batch-command --buffer </dev/null` in the trusted repository. This probe
+exits 0 without output. The reader sends all object IDs before Git starts returning file
+contents, so a large revision cannot fill both pipes at once.
+
+The command copies the two trusted source directories into a fresh
 private `data/approved-reader.*` directory and starts a separate Python interpreter with site
 packages disabled. It checks the manifest, every saved file, the receipt and the match to the
 selected software. The report includes the reader directory, interpreter version, per-study

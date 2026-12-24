@@ -36,6 +36,14 @@ def git(*args, data=b""):
         raise atlas.payload.Refusal(253, 5, "trusted reader unavailable in local Git objects", RETRY) from exc
 
 
+def read_blobs(oids):
+    # Git must read every ID before writing any blobs. With --batch the
+    # parent writing IDs and Git writing a large response can both block
+    # in write(), outside the subprocess timeout. Flush once, at the end.
+    requests = b"".join(b"contents " + oid + b"\n" for oid in oids)
+    return git("cat-file", "--batch-command", "--buffer", data=requests + b"flush\n")
+
+
 def export_reader(parent, revision):
     """Read ordinary blobs directly. No filters, checkout, network, imported cache or archive scripts."""
     check(re.fullmatch("[0-9a-f]{40}", revision), "supply the full reader commit")
@@ -53,7 +61,7 @@ def export_reader(parent, revision):
               "unexpected path or linked object in reader")
         files[path] = oid
     check(Path("tools/decision_checks/atlas_release.py") in files, "missing release reader")
-    stream = io.BytesIO(git("cat-file", "--batch", data=b"\n".join(files.values()) + b"\n"))
+    stream = io.BytesIO(read_blobs(files.values()))
     # Every import root is private and new. A saved edition can never contribute modules.
     directory = Path(tempfile.mkdtemp(prefix="approved-reader.", dir=parent))
     for sub in MODULES:
