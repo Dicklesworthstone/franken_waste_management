@@ -76,7 +76,7 @@ impl Study<'_> {
             "capacity_disclosure_claim":false,"decision_grade":false})
     }
 
-    pub(crate) fn export(&self, call: &Call, mut report: Value) -> Envelope {
+    pub(crate) fn export(&self, call: &Call, mut report: Value, preview: bool) -> Envelope {
         let verb = call.verb.id;
         let out = call.flag("--out").expect("--out is a required flag");
         let id = qualified(&call.args[0]);
@@ -102,17 +102,33 @@ impl Study<'_> {
                 return usage(verb, self.as_of, why, Vec::new());
             }
         };
-        if let Err(e) = put(path, &bytes) {
+        let withheld = card["state"]["withheld"].clone();
+        let kept_back = withheld.as_array().is_some_and(|w| !w.is_empty());
+        let output = json!({"file":out,"format":FORMAT,"site":id,"digest":digest(&bytes),
+            "bytes":bytes.len(),"replaced":replaced.as_ref().map(|b| digest(b)),"withheld":withheld});
+        let parent = match destination(path) {
+            Ok(parent) => parent,
+            Err(e) => {
+                let mut env = envelope(verb, self.as_of, ExitCode::MissingInput, None);
+                env.next_actions.push(NextAction::human(&format!(
+                    "Choose an existing, writable parent directory for {out} ({e}). Nothing was written."
+                )));
+                return env;
+            }
+        };
+        if preview {
+            report["plan"] = json!({"verbs":[verb],"effects":[],"admissions":[],
+                "commit_supported":false,"written":false,"export":output});
+            return envelope(verb, self.as_of, ExitCode::Ok, Some(report));
+        }
+        if let Err(e) = put(parent, path, &id, replaced.as_deref(), &bytes) {
             let mut env = envelope(verb, self.as_of, ExitCode::MissingInput, None);
             env.next_actions.push(NextAction::human(&format!(
-                "{out} could not be written ({e}). What was there before is unchanged."
+                "Could not finish writing {out} ({e}). Verify the file and its digest before retrying."
             )));
             return env;
         }
-        let withheld = card["state"]["withheld"].clone();
-        let kept_back = withheld.as_array().is_some_and(|w| !w.is_empty());
-        report["export"] = json!({"file":out,"format":FORMAT,"site":id,"digest":digest(&bytes),
-            "bytes":bytes.len(),"replaced":replaced.map(|b| digest(&b)),"withheld":withheld});
+        report["export"] = output;
         let mut env = envelope(verb, self.as_of, ExitCode::Ok, Some(report));
         if kept_back {
             let set = format!("remaining:{id}");
@@ -145,15 +161,31 @@ fn standing(out: &Path, site: &str) -> Result<Option<Vec<u8>>, String> {
     Err(format!("exists and is not an export of {site}"))
 }
 
-/// Write `bytes` beside `out`, make them durable, then rename them into place.
-fn put(out: &Path, bytes: &[u8]) -> io::Result<()> {
-    let name = out
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "it names no file"))?;
+/// Inspect only. A preview cannot reserve a name or guarantee a later write.
+fn destination(out: &Path) -> io::Result<&Path> {
+    if out.file_name().is_none() || out.as_os_str().as_encoded_bytes().ends_with(b"/") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "it names no file",
+        ));
+    }
     let dir = match out.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
     };
+    let meta = fs::metadata(dir)?;
+    if !meta.is_dir() || meta.permissions().readonly() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "unwritable parent",
+        ));
+    }
+    Ok(dir)
+}
+
+/// Write `bytes` beside `out`, make them durable, then rename them into place.
+fn put(dir: &Path, out: &Path, site: &str, before: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+    let name = out.file_name().expect("destination checks the file name");
     let mut part = OsString::from(".");
     part.push(name);
     part.push(format!(".{}.part", std::process::id()));
@@ -166,7 +198,12 @@ fn put(out: &Path, bytes: &[u8]) -> io::Result<()> {
     let moved = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&part, out));
+        .and_then(|()| {
+            if standing(out, site).map_err(io::Error::other)?.as_deref() != before {
+                return Err(io::Error::other("the destination changed during export"));
+            }
+            fs::rename(&part, out)
+        });
     if moved.is_err() {
         let _ = fs::remove_file(&part);
     }

@@ -20,10 +20,10 @@ pub(super) struct Loads {
     unit: String,
     /// First availability of the surfaces and the operator's count of loads in the interval.
     known_from: String,
-    expected_loads: usize,
-    tickets: Vec<ScaleTicket>,
-    movements: Vec<CustodyMovement>,
-    parcels: Vec<CustodyParcel>,
+    pub(super) expected_loads: usize,
+    pub(super) tickets: Vec<ScaleTicket>,
+    pub(super) movements: Vec<CustodyMovement>,
+    pub(super) parcels: Vec<CustodyParcel>,
 }
 
 pub(super) struct Reconciled {
@@ -38,9 +38,12 @@ fn quarantine(reason: &str) -> CoreError {
 }
 
 impl Loads {
-    pub(super) fn reconcile(&self, file: &File, as_of: &str) -> CoreResult<Reconciled> {
-        let cut = TxTime::parse(as_of)?;
+    pub(super) fn available(&self, end: Date, cut: TxTime) -> CoreResult<bool> {
         let known = TxTime::parse(&self.known_from)?;
+        Ok(known.unix_seconds().div_euclid(86_400) >= end.days_since_epoch() && cut >= known)
+    }
+
+    pub(super) fn reconcile(&self, file: &File, cut: TxTime) -> CoreResult<Reconciled> {
         let [first, last] = &file.surveys;
         let period = TimeInterval::new(first.flown_on, last.flown_on)?;
         let through = Date::from_days_since_epoch(period.end().days_since_epoch() - 1)
@@ -48,12 +51,6 @@ impl Loads {
         if self.unit != "ug" {
             return Err(CoreError::Invalid(
                 "supply cell entry masses in integer ug".into(),
-            ));
-        }
-        if known.unix_seconds().div_euclid(86_400) < last.flown_on.days_since_epoch() || cut < known
-        {
-            return Err(quarantine(
-                "supply both completed surveys and the load count available at this cut",
             ));
         }
         for m in self.movements.iter().filter(|m| m.known_from <= cut) {

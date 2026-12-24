@@ -6,7 +6,7 @@
 //! range (California). They combine as a [`QuantitySet`], so a point is refused and an empty intersection is a
 //! contradiction. It shows that the stated assumptions cannot all hold. It does not say which source is wrong.
 use crate::grammar::Call;
-use crate::run::usage;
+use crate::run::{ReadContext, usage};
 use crate::site_cmd::{qualified, valid_digest};
 use fwaste_core::claim::{
     Availability, Combined, Consistency, CoverageTier, Estimation, EvidenceClass, Freshness,
@@ -676,7 +676,7 @@ impl Study<'_> {
     }
 
     /// What would settle one contradiction. It is unpriced: no cost or value is known for any of these.
-    fn task(&self, key: &str, c: &Comparison) -> Value {
+    fn task(&self, key: &str, c: &Comparison, context: ReadContext<'_>) -> Value {
         let (resolver, why) = if c.kind() == Some("capacity_below_cumulative") {
             (
                 "current_design_capacity",
@@ -699,9 +699,14 @@ impl Study<'_> {
             )
         };
         let set = format!("remaining:hh:{key}");
+        let mut next = self.again(
+            &["twin", "conflict", "show", &set],
+            "see both sides and the filings behind them",
+        );
+        context.bind(&mut next);
         json!({"id":format!("task:{set}"),"set_id":set,"site":self.name(key),"kind":c.kind(),"gap_st":c.gap().to_string(),
             "resolver":resolver,"why":why,"state_measured_on":c.on,"priced":false,
-            "next":self.again(&["twin","conflict","show",&set], "see both sides and the filings behind them")})
+            "next":next})
     }
 
     fn name(&self, key: &str) -> Value {
@@ -852,7 +857,12 @@ impl Study<'_> {
         )
     }
 
-    pub(crate) fn read(&self, call: &Call, mut report: Value) -> Envelope {
+    pub(crate) fn read(
+        &self,
+        call: &Call,
+        mut report: Value,
+        context: ReadContext<'_>,
+    ) -> Envelope {
         let verb = call.verb.id;
         let bad = |why: &str| usage(verb, self.as_of, why.to_owned(), Vec::new());
         let done = |report: Value| {
@@ -880,7 +890,7 @@ impl Study<'_> {
             env
         };
         match verb {
-            "twin.card.export" => self.export(call, report),
+            "twin.card.export" => self.export(call, report, context.globals.plan),
             "owner.show" => match self.owner(&call.args[0]) {
                 Ok(v) => {
                     report["owner"] = v;
@@ -909,7 +919,7 @@ impl Study<'_> {
                 };
                 report["site"] = self.name(key);
                 if let Some(c) = c.as_ref().filter(|c| c.kind().is_some()) {
-                    report["task"] = self.task(key, c);
+                    report["task"] = self.task(key, c, context);
                 }
                 report["state_evidence"] = v;
                 let mut words: Vec<&str> = call.verb.words.to_vec();
@@ -964,7 +974,7 @@ impl Study<'_> {
                 report["population"] = counts;
                 let rows = found.iter().map(|(key, c)| {
                     if verb == "twin.tasks" {
-                        self.task(key, c)
+                        self.task(key, c, context)
                     } else {
                         json!({"set_id":format!("remaining:hh:{key}"),"site":self.name(key),"comparison":c.brief()})
                     }

@@ -231,18 +231,25 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
     // 4. Three highest-value next_actions ranked by ProcurementPriority (heuristic; ADR-DECIDE-07).
     //    Active integrity holds always take Rank 1; unresolved forecasts take the next highest rank (preserving
     //    `--as-known-at` when `--as-of` was requested, INV-P13); remaining slots fill with distinct runnable checks.
+    let context = crate::run::ReadContext {
+        globals,
+        mandate,
+        as_of,
+    };
     let forecast_action = |why: &str| -> Option<NextAction> {
         let ledger_str = ledger_env.as_deref()?;
-        let mut action = crate::run::show_action(globals, ledger_str, globals.as_of.as_deref());
-        action.why = why.to_owned();
+        let mut action = context.show_action(ledger_str, globals.as_of.as_deref(), None);
+        if !action.argv.is_empty() {
+            action.why = why.to_owned();
+        }
         Some(action)
     };
     let mut actions: Vec<(u8, NextAction, &'static str)> = Vec::with_capacity(3);
     let mut push_unique = |act: NextAction, rationale: &'static str| {
         if actions.len() < 3
-            && !actions
-                .iter()
-                .any(|(_, existing, _)| existing.argv == act.argv)
+            && !actions.iter().any(|(_, existing, _)| {
+                existing.argv == act.argv && (!act.argv.is_empty() || existing.why == act.why)
+            })
         {
             let rank = (actions.len() + 1) as u8;
             actions.push((rank, act, rationale));
@@ -251,7 +258,7 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
 
     let needs_pack = wastedb_status["status"] != "ok";
     if !holds.is_empty() {
-        push_unique(crate::run::w0::action(globals, as_of), "active_hold");
+        push_unique(crate::run::w0::action(context), "active_hold");
     }
     if !forecasts_awaiting.is_empty()
         && let Some(act) = forecast_action(
@@ -261,12 +268,9 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
         push_unique(act, "unresolved_prospective_forecasts");
     }
     if needs_pack {
+        push_unique(crate::run::w0::action(context), "material_bundle_recovery");
         push_unique(
-            crate::run::w0::action(globals, as_of),
-            "material_bundle_recovery",
-        );
-        push_unique(
-            NextAction::cmd(
+            context.action(
                 &["fwaste", "robot-docs", "units"],
                 "Check the supported units and material states before retrying a conversion.",
             ),
@@ -274,14 +278,14 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
         );
     } else {
         push_unique(
-            NextAction::cmd(
+            context.action(
                 &["fwaste", "doctor"],
                 "ProcurementPriority (heuristic): verify install, pins, wastedb parity, and runtime obligations",
             ),
             "baseline_health_check",
         );
         push_unique(
-            NextAction::cmd(
+            context.action(
                 &["fwaste", "wastedb", "bundle", "check"],
                 "ProcurementPriority (heuristic): verify inseparable W0 WasteMaterialBundle binding and 40% sidecar cap",
             ),
@@ -289,7 +293,7 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
         );
     }
     push_unique(
-        NextAction::cmd(
+        context.action(
             &["fwaste", "robot-docs", "tour"],
             "ProcurementPriority (heuristic): self-guided orientation to worlds, units, refusals, and schemas",
         ),
@@ -303,6 +307,7 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
                 "rank": rank,
                 "heuristic": "ProcurementPriority",
                 "rationale": rationale,
+                "kind": act.kind,
                 "argv": act.argv,
                 "why": act.why,
             })

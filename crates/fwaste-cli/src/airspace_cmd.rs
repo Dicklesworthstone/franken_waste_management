@@ -4,21 +4,27 @@
 //! The arithmetic is exact ([`fwaste_core::airspace`]). Every printed range is rounded outward, so it encloses the
 //! exact one. Nothing here values space, picks a next cell or writes to a ledger.
 
-use crate::grammar::Call;
-use crate::run::{envelope, usage};
+use crate::examples::LOADS;
+use crate::grammar::{Call, Globals};
+use crate::run::{context_action, envelope, usage};
 use crate::source_cmd::pinned;
 use crate::units::state_name;
 use fwaste_core::airspace::{Auf, Construction, Cover, Period, Placement, Quotient, Span, Zone};
+use fwaste_core::authz::Mandate;
 use fwaste_core::ratio::{Ratio, Rounding};
 use fwaste_core::refusal::{RefCode, Refusal};
-use fwaste_core::time::Date;
+use fwaste_core::time::{Date, TxTime};
 use fwaste_core::units::{AufKind, MassUnit, UG_PER_ST, VolumeUnit, parse_literal};
 use fwaste_core::{CoreError, CoreResult};
 use fwaste_wire::canonical::from_strict_json;
 use fwaste_wire::envelope::{Envelope, ExitCode, NextAction};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
+
+mod loads;
+mod review;
 
 const FORMAT: &str = "fwaste-airspace-v1";
 /// Decimal places a range is printed at.
@@ -38,13 +44,19 @@ struct Survey {
     masked: bool,
 }
 
+/// Exactly one source. An export cannot override its scale records with a filed total.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Mass {
-    unit: String,
-    basis: String,
-    waste: Filed,
-    alternative_cover: Filed,
+#[serde(untagged, deny_unknown_fields)]
+enum Mass {
+    Reported {
+        unit: String,
+        basis: String,
+        waste: Filed,
+        alternative_cover: Filed,
+    },
+    Measured {
+        cell_entries: Box<loads::Loads>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -60,6 +72,7 @@ struct Volume {
 #[serde(deny_unknown_fields)]
 struct FiledZone {
     id: String,
+    cell_id: Option<String>,
     authorized: bool,
     construction: Construction,
     placement: Placement,
@@ -94,11 +107,12 @@ struct File {
 }
 
 /// The file in exact units, with everything its surveys must share checked.
-struct Site {
-    file: File,
+struct Site<'a> {
+    file: &'a File,
     zones: Vec<Zone>,
     expansion: Span,
     period: Period,
+    custody: Option<loads::Reconciled>,
 }
 
 pub(crate) fn span(filed: &Filed, per_unit: Ratio) -> CoreResult<Span> {
@@ -114,15 +128,51 @@ fn total(spans: impl IntoIterator<Item = CoreResult<Span>>) -> CoreResult<Span> 
         .try_fold(Span::ZERO, |sum, s| sum.plus(s?))
 }
 
-impl Site {
-    fn read(file: File) -> CoreResult<Site> {
+impl File {
+    fn available(&self, cut: TxTime) -> CoreResult<bool> {
+        let end = self.surveys[1].flown_on;
+        if self
+            .surveys
+            .iter()
+            .any(|s| s.flown_on.days_since_epoch() > cut.unix_seconds().div_euclid(86_400))
+        {
+            return Ok(false);
+        }
+        match &self.mass {
+            Mass::Measured { cell_entries } => cell_entries.available(end, cut),
+            Mass::Reported { .. } => Ok(true),
+        }
+    }
+}
+
+impl<'a> Site<'a> {
+    fn read(file: &'a File, cut: TxTime) -> CoreResult<Self> {
         let wrong = |why: String| Err(CoreError::Invalid(why));
         if file.format != FORMAT || !matches!(file.scope.as_str(), "synthetic" | "operator") {
             return wrong(format!(
                 "the file is not a {FORMAT} file with a scope of synthetic or operator"
             ));
         }
+        if !file.available(cut)? {
+            return Err(Refusal::new(
+                RefCode::Ref254,
+                "supply both completed surveys and any load count available at this cut",
+            )
+            .into());
+        }
         let [before, after] = &file.surveys;
+        if before.id.trim().is_empty()
+            || after.id.trim().is_empty()
+            || before.id == after.id
+            || before.datum.trim().is_empty()
+            || after.datum.trim().is_empty()
+        {
+            return Err(Refusal::new(
+                RefCode::Ref114,
+                "supply two distinct survey IDs and the datum of each surface",
+            )
+            .into());
+        }
         if after.flown_on <= before.flown_on {
             return wrong(format!(
                 "survey {} was not flown after {}",
@@ -140,13 +190,36 @@ impl Site {
             let why = format!("survey {} still holds stockpiles, roads or berms", s.id);
             return Err(Refusal::new(RefCode::Ref114, why).into());
         }
-        if file.mass.basis != "as_received" {
-            return wrong(format!(
-                "mass is placed as received, not {:?}",
-                file.mass.basis
-            ));
+        let mut ids = BTreeSet::new();
+        if file
+            .zones
+            .iter()
+            .any(|z| z.id.trim().is_empty() || !ids.insert(&z.id))
+        {
+            return Err(Refusal::new(
+                RefCode::Ref254,
+                "each survey zone needs its own nonempty ID",
+            )
+            .into());
         }
-        let ug = Ratio::int(MassUnit::parse(&file.mass.unit)?.ug_per_unit())?;
+        let (waste_mass, adc_mass, custody) = match &file.mass {
+            Mass::Reported {
+                unit,
+                basis,
+                waste,
+                alternative_cover,
+            } => {
+                if basis != "as_received" {
+                    return wrong(format!("mass is placed as received, not {basis:?}"));
+                }
+                let ug = Ratio::int(MassUnit::parse(unit)?.ug_per_unit())?;
+                (span(waste, ug)?, span(alternative_cover, ug)?, None)
+            }
+            Mass::Measured { cell_entries } => {
+                let loads = cell_entries.reconcile(file, cut)?;
+                (loads.waste()?, loads.adc()?, Some(loads))
+            }
+        };
         let cm3 = VolumeUnit::parse(&file.volume.unit)?.cm3_per_unit();
         let zones = file
             .zones
@@ -166,8 +239,8 @@ impl Site {
             })
             .collect::<CoreResult<Vec<Zone>>>()?;
         let period = Period {
-            waste_mass: span(&file.mass.waste, ug)?,
-            adc_mass: span(&file.mass.alternative_cover, ug)?,
+            waste_mass,
+            adc_mass,
             waste: span(&file.volume.waste, cm3)?,
             cover: span(&file.volume.cover, cm3)?,
             settled: total(zones.iter().map(Zone::credit))?,
@@ -185,12 +258,23 @@ impl Site {
                 "a mass, a volume placed, the room left and the settlement are zero or more".into(),
             );
         }
-        let expansion = total(file.expansion.iter().map(|e| span(&e.volume, cm3)))?;
+        let mut applications = BTreeSet::new();
+        let expansion = total(file.expansion.iter().map(|e| {
+            let space = span(&e.volume, cm3)?;
+            if e.id.trim().is_empty() || !applications.insert(&e.id) || space.lo().is_negative() {
+                return Err(CoreError::Invalid(
+                    "each expansion requires a distinct nonempty ID and a nonnegative volume"
+                        .into(),
+                ));
+            }
+            Ok(space)
+        }))?;
         Ok(Site {
             file,
             zones,
             expansion,
             period,
+            custody,
         })
     }
 }
@@ -243,7 +327,7 @@ impl Per {
     }
 }
 
-impl Site {
+impl Site<'_> {
     fn claim(&self, measurand: &str, volume: &str, pin: &str) -> CoreResult<Value> {
         let [before, after] = &self.file.surveys;
         let closes = self.period.residual()?.contains(Ratio::ZERO);
@@ -322,11 +406,19 @@ fn definitions() -> String {
     AufKind::ALL.map(AufKind::name).join(", ")
 }
 
-pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
+pub(crate) fn read(
+    call: &Call,
+    globals: &Globals,
+    grant: Option<&Mandate>,
+    as_of: &str,
+) -> Envelope {
     let verb = call.verb.id;
     let bad = |why: String| usage(verb, as_of, why, Vec::new());
     let (Some(path), Some(pin)) = (call.flag("--survey"), call.flag("--pin")) else {
         return bad("Supply --survey FILE and its --pin sha256:…".into());
+    };
+    let Ok(cut) = TxTime::parse(as_of) else {
+        return bad("Use a valid UTC observation time between years 0001 and 9999.".into());
     };
     let kind = match call.flag("--def").map(|d| AufKind::parse(d).ok_or(d)) {
         None => None,
@@ -338,21 +430,41 @@ pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
             ));
         }
     };
-    let Some(bytes) = pinned(Path::new(path), pin) else {
+    let input = if path == LOADS.name {
+        (pin == LOADS.pin()).then(|| LOADS.text.as_bytes().to_vec())
+    } else {
+        pinned(Path::new(path), pin)
+    };
+    let Some(bytes) = input else {
         let why = "The survey file is missing or is not the one the pin names.";
         let mut env = Refusal::new(RefCode::Ref530, why).envelope(verb, as_of);
-        env.next_actions.push(NextAction::human(why));
+        review::remedy(
+            &mut env,
+            NextAction::human(
+                "Restore the original survey from its producer and check its recorded SHA-256 against --pin. Review any replacement independently before trusting a new pin.",
+            ),
+        );
         return env;
     };
-    let site = match from_strict_json::<File>(&bytes) {
-        Ok(file) => Site::read(file),
+    let file = match from_strict_json::<File>(&bytes) {
+        Ok(file) => file,
         Err(e) => return bad(format!("--survey {path:?} is not a {FORMAT} file ({e})")),
     };
-    let report = site.and_then(|site| {
+    let report = Site::read(&file, cut).and_then(|site| {
         let mut report = json!({"kind": "report", "scope": site.file.scope, "site": site.file.site,
             "decision_grade": false,
             "period": {"from": site.file.surveys[0].flown_on, "to": site.file.surveys[1].flown_on},
             "residual_yd3": printed(site.period.residual()?, Per::new()?.yd3)?});
+        if let Some(loads) = &site.custody {
+            let mut claim = site.claim("mass_placed", "survey_period", pin)?;
+            claim["basis"] = json!({"mass": "as_received", "unit": "ug",
+                "support": "direct_whole_load", "placed_on": "[from,to)"});
+            claim["knowledge"]["estimation"] = json!("recorded");
+            claim["knowledge"]["availability"] = json!("reconciled_inputs");
+            claim["knowledge"]["consistency"] = json!("balanced_per_load");
+            loads.describe(&mut claim)?;
+            report["custody"] = claim;
+        }
         if verb == "airspace.auf" {
             let Some(kind) = kind else {
                 return Err(CoreError::Invalid(format!(
@@ -372,29 +484,50 @@ pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
         }
         Ok(report)
     });
-    match report {
+    let mut outcome = match report {
         Ok(report) => {
             let mut env = envelope(verb, as_of, ExitCode::Ok, Some(report));
             let step = |words: &[&str], why: &str| {
-                let mut argv = vec!["fwaste", "airspace"];
+                let mut argv = vec!["airspace"];
                 argv.extend_from_slice(words);
-                argv.extend(["--survey", path, "--pin", pin]);
-                NextAction::cmd(&argv, why)
+                context_action(
+                    globals,
+                    &argv,
+                    &[("--survey", path), ("--pin", pin), ("--as-of", as_of)],
+                    why,
+                )
             };
-            env.next_actions = if verb == "airspace.auf" {
-                let words = ["status", "--def", "net_apparent", "--zones"];
-                vec![step(
-                    &words,
-                    "the room left, zone by zone, and the tons it takes",
-                )]
+            let target = if verb == "airspace.auf" {
+                "airspace.status"
             } else {
-                AufKind::ALL
-                    .map(|k| step(&["auf", "--def", k.name()], k.formula()))
-                    .to_vec()
+                "airspace.auf"
             };
+            env.next_actions =
+                if grant.is_some_and(|m| !m.allowed_verbs.iter().any(|v| v == target)) {
+                    vec![NextAction::human(&format!(
+                        "Ask the charter owner for {target} access to compare the companion report."
+                    ))]
+                } else if verb == "airspace.auf" {
+                    let words = [
+                        "status",
+                        "--def",
+                        call.flag("--def").expect("required definition"),
+                        "--zones",
+                    ];
+                    vec![step(
+                        &words,
+                        "the room left, zone by zone, and the tons it takes",
+                    )]
+                } else {
+                    AufKind::ALL
+                        .map(|k| step(&["auf", "--def", k.name()], k.formula()))
+                        .to_vec()
+                };
             env
         }
         Err(CoreError::Refused(refusal)) => refusal.envelope(verb, as_of),
         Err(e) => bad(format!("--survey {path:?}: {e}")),
-    }
+    };
+    review::bind(&mut outcome, &file, call, globals, cut);
+    outcome
 }

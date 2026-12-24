@@ -221,6 +221,35 @@ fn no_historical_export_and_no_replay_beyond_the_grant() {
 }
 
 #[test]
+fn competing_exports_cannot_both_claim_the_same_destination() {
+    use std::sync::Barrier;
+    use std::thread;
+    let scratch = fresh("receipt-race");
+    let path = scratch.0.join(RUN);
+    let head = ledger(&path);
+    for trial in 0..8 {
+        let dest = scratch.0.join(format!("auditor-{trial}"));
+        let start = Barrier::new(2);
+        // Both exporters observed a free destination. The second may encounter
+        // a nonempty directory or lose the exclusive create after that check.
+        fwaste_cli::export::preview(&path, &dest).unwrap();
+        let copy = || {
+            start.wait();
+            fwaste_cli::export::export(&path, &dest)
+        };
+        let (first, second) = thread::scope(|s| {
+            let worker = s.spawn(copy);
+            let other = copy();
+            (worker.join().unwrap(), other)
+        });
+        assert_ne!(first.is_ok(), second.is_ok(), "{first:?} {second:?}");
+        let verified = fwaste_verify::verify_bundle(&dest).unwrap();
+        assert_eq!(verified.head.as_deref(), Some(head.as_str()));
+        assert_eq!(verified.receipts, 3);
+    }
+}
+
+#[test]
 fn neither_path_writes_to_the_run_or_replaces_existing_content() {
     let s = fresh("receipt-path");
     let dir = &s.0;

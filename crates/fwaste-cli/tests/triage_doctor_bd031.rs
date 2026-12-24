@@ -419,6 +419,88 @@ fn triage_respects_bitemporal_cuts_inv_p13_over_live_forecast_ledger() {
 }
 
 #[test]
+fn recommendations_keep_the_permitted_world_and_recheck_the_grant() {
+    let d = fresh("triage-allowed");
+    let root = repo_root();
+    let grant = d.0.join("authority for triage.json");
+    let permit = |verbs: &[&str]| {
+        let record = json!({
+            "id":"mandate.limited","desk":"disposal","world":"shadow","principal":"reader",
+            "allowed_verbs":verbs,"exposure_limits":[],"expires_at_secs":4_102_444_800i64,
+            "granted_by":"charter.lead","policy_id":"policy.read","policy_quarantined":false
+        });
+        fs::write(&grant, record.to_string()).unwrap();
+    };
+    let cut = "2026-12-03T00:00:00Z";
+    let args = [
+        "--world",
+        "shadow",
+        "--principal",
+        "reader",
+        "--mandate",
+        grant.to_str().unwrap(),
+        "--as-of",
+        cut,
+    ];
+    permit(&["triage", "doctor", "wastedb.bundle.check"]);
+    let (exit, env, val, _, _) = run_fwaste_env("restricted-triage", &root, &args, &[]);
+    assert_eq!(exit, 0);
+    let ranked = val["result"]["ranked_next_actions"].as_array().unwrap();
+    assert_eq!(ranked.len(), 3);
+    for (row, action) in ranked.iter().zip(&env.next_actions) {
+        assert_eq!(row["argv"], json!(action.argv));
+        assert_eq!(row["kind"], json!(action.kind));
+    }
+    assert_eq!(ranked[2]["kind"], "human");
+    assert!(env.next_actions[2].why.contains("robot-docs.tour"));
+    let next: Vec<&str> = env.next_actions[0].argv[1..]
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let (exit, doc, _, _, _) = run_fwaste_env("authorized-doctor", &root, &next, &[]);
+    assert_eq!(exit, 0);
+    assert_eq!(doc.verb, "doctor");
+    assert_eq!(doc.world, World::Shadow);
+    assert_eq!(doc.mandate.as_deref(), Some("mandate.limited"));
+    assert_eq!(doc.principal.as_deref(), Some("reader"));
+    assert_eq!(doc.as_of, cut);
+    let back: Vec<&str> = doc.next_actions[0].argv[1..]
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let (exit, again, _, _, _) = run_fwaste_env("back-to-triage", &root, &back, &[]);
+    assert_eq!(exit, 0);
+    assert_eq!(again, env);
+    permit(&["triage"]);
+    let (exit, denied, _, _, _) = run_fwaste_env("doctor-no-longer-allowed", &root, &next, &[]);
+    assert_eq!(exit, 7);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-301");
+    let (exit, blocked, _, _, _) = run_fwaste_env("triage-only", &root, &args, &[]);
+    assert_eq!(exit, 0);
+    assert_eq!(blocked.next_actions.len(), 3);
+    assert!(blocked.next_actions.iter().all(|a| a.argv.is_empty()));
+    for (action, target) in
+        blocked
+            .next_actions
+            .iter()
+            .zip(["doctor", "wastedb.bundle.check", "robot-docs.tour"])
+    {
+        assert!(action.why.contains(target));
+    }
+    let (exit, missing, _, _, _) = run_fwaste_env(
+        "triage-missing",
+        &root,
+        &args,
+        &[("FWASTE_WASTEDB_ROOT", d.0.to_str().unwrap())],
+    );
+    assert_eq!(exit, 8);
+    assert_eq!(missing.refusals[0].code, "FWASTE-REF-205");
+    assert_eq!(missing.refusals[0].next, missing.next_actions[0]);
+    assert!(missing.next_actions[0].argv.is_empty());
+    assert!(missing.next_actions[0].why.contains("wastedb.bundle.check"));
+}
+
+#[test]
 fn triage_propagates_boundary_context_refusals_unchanged() {
     let d = fresh("triage-refusals");
     let root = repo_root();

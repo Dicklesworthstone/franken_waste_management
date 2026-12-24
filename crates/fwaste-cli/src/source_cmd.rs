@@ -150,6 +150,14 @@ impl Query<'_> {
             .envelope(self.call.verb.id, self.as_of);
         let next = &mut env.refusals[0].next;
         if next.argv.get(1).is_some_and(|s| s == "source") {
+            if matches!(code, RefCode::Ref250 | RefCode::Ref252) && self.call.has("--use") {
+                // Repeating a denied use just repeats the refusal. Show the local
+                // route for that release without suggesting permission to export.
+                *next = NextAction::cmd(
+                    &["fwaste", "source", "rights", source],
+                    "Inspect the permitted local use and its obligations. The requested use remains denied.",
+                );
+            }
             for flag in ["--catalog", "--pin", "--valid-at", "--max-age-days"] {
                 if let Some(value) = self.call.flag(flag)
                     && !value.contains(['<', '>'])
@@ -157,8 +165,6 @@ impl Query<'_> {
                     next.argv.extend([flag.to_owned(), value.to_owned()]);
                 }
             }
-            next.argv
-                .extend(["--as-of".to_owned(), self.as_of.to_owned()]);
             env.next_actions[0] = next.clone();
         }
         env.next_actions.push(NextAction::human(reason));

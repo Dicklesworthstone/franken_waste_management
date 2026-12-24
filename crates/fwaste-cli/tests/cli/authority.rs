@@ -1,0 +1,287 @@
+//! Follow the actual argv from each pinned reader in a fresh process.
+use super::{argv_of, checked_in, cmd_argvs, fresh, geo, site, source_fixture, state, why};
+use fwaste_wire::envelope::{Envelope, NextAction, NextActionKind, World};
+use serde_json::json;
+use std::fs;
+use std::path::Path;
+
+const GRANT: &str = "reviewer's grant.json";
+const WHO: [&str; 6] = [
+    "--world",
+    "shadow",
+    "--principal",
+    "reviewer",
+    "--mandate",
+    GRANT,
+];
+
+fn permit(dir: &Path, verbs: &[&str]) {
+    let grant = json!({
+        "id":"mandate.reader","desk":"disposal","world":"shadow","principal":"reviewer",
+        "allowed_verbs":verbs,"exposure_limits":[],"expires_at_secs":4_102_444_800i64,
+        "granted_by":"charter.lead","policy_id":"policy.reader","policy_quarantined":false
+    });
+    fs::write(dir.join(GRANT), grant.to_string()).unwrap();
+}
+
+fn run(dir: &Path, step: &str, args: &[&str], want: i32) -> Envelope {
+    let (exit, env) = checked_in("GATE-AUTH-01", "BD-033", step, args, Some(dir));
+    assert_eq!(exit, want, "{step}: {}", why(&env));
+    assert_eq!(env.world, World::Shadow);
+    assert_eq!(env.principal.as_deref(), Some("reviewer"));
+    assert_eq!(env.mandate.as_deref(), Some("mandate.reader"));
+    if let Some(refusal) = env.refusals.first() {
+        assert!(env.next_actions.contains(&refusal.next));
+    }
+    env
+}
+
+fn follow(dir: &Path, step: &str, next: &NextAction, origin: &Envelope, want: i32) -> Envelope {
+    assert_eq!(next.kind, NextActionKind::Cmd, "{}", next.why);
+    assert_eq!(next.argv[0], "fwaste");
+    let env = run(dir, step, &argv_of(&next.argv), want);
+    assert_eq!(env.as_of, origin.as_of);
+    env
+}
+
+fn ask(dir: &Path, step: &str, words: &[&str], flags: &[String], want: i32) -> Envelope {
+    let mut args = WHO.to_vec();
+    args.extend_from_slice(words);
+    args.extend(flags.iter().map(String::as_str));
+    run(dir, step, &args, want)
+}
+
+#[test]
+fn a_point_refusal_cannot_escape_to_an_anonymous_site_read() {
+    let scratch = fresh("set-grant");
+    let dir = &scratch.0;
+    let mut flags = state::flags();
+    *flags.last_mut().unwrap() = "2026-12-20T20:36:25Z".into();
+    let point = [
+        "set",
+        "show",
+        "remaining:hh:2000004",
+        "--point",
+        "--capacity-band-bps",
+        "25",
+    ];
+    permit(dir, &["set.show"]);
+    let restricted = ask(dir, "set-limited", &point, &flags, 3);
+    assert_eq!(restricted.refusals[0].code, "FWASTE-REF-230");
+    assert!(cmd_argvs(&restricted).is_empty() && why(&restricted).contains("site.show"));
+    permit(dir, &["set.show", "site.show"]);
+    let allowed = ask(dir, "set-read", &point, &flags, 3);
+    let next = &allowed.refusals[0].next;
+    let shown = follow(dir, "set-follow", next, &allowed, 0);
+    assert_eq!(shown.verb, "site.show");
+    let report = shown.result.unwrap();
+    assert_eq!(
+        report["site"]["remaining"]["state_evidence"]["set"],
+        allowed.result.as_ref().unwrap()["state_evidence"]["set"]
+    );
+    assert!(
+        next.argv
+            .windows(2)
+            .any(|v| v == ["--capacity-band-bps", "25"])
+    );
+    permit(dir, &["set.show"]);
+    let denied = follow(dir, "set-revoked", next, &allowed, 7);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-301");
+    assert!(denied.result.is_none());
+}
+
+#[test]
+fn a_task_keeps_authority_even_when_nested_in_another_report() {
+    let scratch = fresh("task-grant");
+    let dir = &scratch.0;
+    let words = ["twin", "tasks", "--state", "ca"];
+    permit(dir, &["twin.tasks"]);
+    let queue = ask(dir, "tasks-limited", &words, &state::flags(), 0)
+        .result
+        .unwrap();
+    let tasks = queue["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    for task in tasks {
+        assert_eq!(task["next"]["kind"], "human");
+        assert_eq!(task["next"]["argv"], json!([]));
+        assert!(
+            task["next"]["why"]
+                .as_str()
+                .unwrap()
+                .contains("twin.conflict.show")
+        );
+    }
+    permit(dir, &["twin.tasks", "twin.conflict.show"]);
+    let queue = ask(dir, "tasks-allowed", &words, &state::flags(), 0);
+    let task = &queue.result.as_ref().unwrap()["tasks"][1];
+    let next: NextAction = serde_json::from_value(task["next"].clone()).unwrap();
+    let detail = follow(dir, "task-conflict", &next, &queue, 0);
+    assert_eq!(detail.verb, "twin.conflict.show");
+    assert_eq!(&detail.result.unwrap()["task"], task);
+}
+
+#[test]
+fn federal_links_and_travel_paths_use_their_original_pins_and_cut() {
+    let scratch = fresh("links-grant");
+    let dir = &scratch.0;
+    let words = ["twin", "link", "review", "lmop:8/hh:1000001", "--relation"];
+    permit(dir, &["twin.link.review", "site.show"]);
+    let link = ask(dir, "link-allowed", &words, &site::flags(), 4);
+    assert_eq!(link.refusals[0].code, "FWASTE-REF-903");
+    let site = follow(dir, "link-site", &link.refusals[0].next, &link, 0);
+    assert_eq!(site.result.unwrap()["site"]["id"], "lmop:8");
+
+    let list = ["geo", "snapshot", "list", "--as-of", "2026-07-01T00:00:00Z"];
+    permit(dir, &["geo.snapshot.list", "geo.snapshot.show"]);
+    let found = ask(dir, "travel-list", &list, &geo::flags(), 0);
+    let selected = follow(dir, "travel-selected", &found.next_actions[0], &found, 0);
+    assert_eq!(
+        selected.result.as_ref().unwrap()["snapshot"],
+        found.result.as_ref().unwrap()["snapshots"][0]
+    );
+    assert!(cmd_argvs(&selected).is_empty() && why(&selected).contains("market.paths"));
+    permit(
+        dir,
+        &["geo.snapshot.list", "geo.snapshot.show", "market.paths"],
+    );
+    let selected = follow(dir, "travel-again", &found.next_actions[0], &found, 0);
+    let paths = follow(dir, "travel-paths", &selected.next_actions[0], &selected, 0);
+    assert_eq!(paths.verb, "market.paths");
+    assert!(cmd_argvs(&paths).is_empty() && why(&paths).contains("geo.time"));
+}
+
+#[test]
+fn a_card_preview_rechecks_authority_and_predicts_the_exact_redacted_file() {
+    let scratch = fresh("card-review");
+    let dir = &scratch.0;
+    let name = "client's card.json";
+    let file = dir.join(name);
+    let words = ["twin", "card", "export", "2000004", "--out", name, "--plan"];
+    permit(dir, &["twin.card.export"]);
+    let plan = ask(dir, "card-ready", &words, &state::flags(), 0);
+    assert!(!file.exists());
+    assert!(plan.receipts.is_empty() && plan.plan_digest.is_none());
+    let report = plan.result.as_ref().unwrap();
+    assert_eq!(report["export_authorized"], false);
+    assert!(report.get("export").is_none());
+    let preview = &report["plan"];
+    assert_eq!(preview["written"], false);
+    assert_eq!(preview["verbs"], json!(["twin.card.export"]));
+    assert_eq!(preview["effects"], json!([]));
+    assert_eq!(preview["export"]["site"], "hh:2000004");
+    assert!(preview["export"]["replaced"].is_null());
+    let omitted = preview["export"]["withheld"].as_array().unwrap();
+    assert_eq!(omitted.len(), 3);
+    for release in omitted {
+        assert_eq!(
+            release["fields"],
+            json!([
+                "remaining_capacity",
+                "measured_on",
+                "permit_records",
+                "owner_and_operator_names",
+                "comparison_with_federal_filing"
+            ])
+        );
+    }
+    let next = &plan.next_actions[0];
+    permit(dir, &["site.show"]);
+    let denied = follow(dir, "card-revoked", next, &plan, 7);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-301");
+    assert!(!file.exists());
+    permit(dir, &["twin.card.export"]);
+    let written = follow(dir, "card-write", next, &plan, 0);
+    assert!(cmd_argvs(&written).is_empty() && why(&written).contains("twin.conflict.show"));
+    assert_eq!(written.result.unwrap()["export"], preview["export"]);
+    let raw = fs::read(&file).unwrap();
+    assert_eq!(source_fixture::digest(&raw), preview["export"]["digest"]);
+    let saved: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(saved["state"]["visibility"], "redacted");
+    assert!(saved["state"].get("records").is_none());
+    let again = ask(dir, "card-replace-preview", &words, &state::flags(), 0);
+    assert_eq!(
+        again.result.unwrap()["plan"]["export"]["replaced"],
+        source_fixture::digest(&raw)
+    );
+    assert_eq!(fs::read(&file).unwrap(), raw);
+}
+
+#[test]
+fn an_unusable_destination_or_a_missing_card_cannot_pass_preview() {
+    let scratch = fresh("card-blocked");
+    let dir = &scratch.0;
+    let flags = state::flags();
+    permit(dir, &["twin.card.export"]);
+    let name = "protected.txt";
+    let good = ["twin", "card", "export", "2000004", "--out", name, "--plan"];
+    let early = ask(dir, "card-before", &good, &flags, 0);
+    fs::write(dir.join(name), b"keep").unwrap();
+    follow(dir, "card-late-file", &early.next_actions[0], &early, 2);
+    for (step, id, dest, exit) in [
+        ("card-other", "2000004", name, 2),
+        ("card-parent", "2000004", "missing/out.json", 5),
+        ("card-missing", "9999999", "unknown.json", 5),
+    ] {
+        let argv = ["twin", "card", "export", id, "--out", dest, "--plan"];
+        let blocked = ask(dir, step, &argv, &flags, exit);
+        let direct = ask(dir, &format!("{step}-write"), &argv[..6], &flags, exit);
+        assert_eq!(blocked.refusals, direct.refusals);
+        assert!(blocked.result.is_none() && cmd_argvs(&blocked).is_empty());
+    }
+    let mut changed = flags.clone();
+    changed[3] = format!("sha256:{}", "0".repeat(64));
+    let bad = ask(dir, "card-stale", &good, &changed, 8);
+    assert_eq!(bad.refusals[0].code, "FWASTE-REF-530");
+    assert!(cmd_argvs(&bad).is_empty());
+    assert_eq!(fs::read(dir.join(name)).unwrap(), b"keep");
+    assert!(!dir.join("missing").exists() && !dir.join("unknown.json").exists());
+}
+
+#[test]
+fn denied_use_reopens_the_same_release_only_to_inspect_its_local_rights() {
+    let scratch = fresh("source-grant");
+    let dir = &scratch.0;
+    let (catalog, rights) = source_fixture::expected();
+    let raw = serde_json::to_vec(&catalog).unwrap();
+    let pin = source_fixture::digest(&raw);
+    fs::write(dir.join("catalog.json"), raw).unwrap();
+    fs::write(
+        dir.join("rights.json"),
+        serde_json::to_vec(&rights).unwrap(),
+    )
+    .unwrap();
+    permit(dir, &["source.rights"]);
+    for (intended, code) in [
+        ("internal_t1_lane", "FWASTE-REF-252"),
+        ("redistribute_derived_database", "FWASTE-REF-250"),
+    ] {
+        let words = [
+            "source",
+            "rights",
+            source_fixture::ISOLATED,
+            "--catalog",
+            ".",
+            "--pin",
+            &pin,
+            "--as-of",
+            source_fixture::CUT,
+            "--valid-at",
+            "2026-01-07",
+            "--max-age-days",
+            "20",
+            "--use",
+            intended,
+        ];
+        let denied = ask(dir, intended, &words, &[], 7);
+        assert_eq!(denied.refusals[0].code, code);
+        assert!(denied.result.is_none());
+        let next = &denied.refusals[0].next;
+        assert!(!next.argv.iter().any(|s| s == "--use"));
+        let local = follow(dir, "show-local-route", next, &denied, 0)
+            .result
+            .unwrap();
+        assert_eq!(local["source"]["use"], "internal_t3_isolated_lane");
+        assert_eq!(local["catalog_digest"], pin);
+        assert_eq!(local["valid_at"], "2026-01-07");
+    }
+}

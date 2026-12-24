@@ -1,6 +1,6 @@
 //! Pinned, read-only federal source records. A program ID links records, never owners or units.
 use crate::grammar::Call;
-use crate::run::{envelope, usage};
+use crate::run::{ReadContext, envelope, usage};
 use crate::source_cmd::{hex, pinned};
 use crate::twin_cmd::{self, Study};
 use fwaste_core::{RefCode, Refusal};
@@ -385,7 +385,8 @@ pub(crate) fn opened<'a>(
     })
 }
 
-pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
+pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
+    let as_of = context.as_of;
     let verb = call.verb.id;
     let bad = |why: &str| usage(verb, as_of, why.to_owned(), Vec::new());
     let refuse = |code, why: &str| refused(verb, as_of, code, why);
@@ -467,7 +468,6 @@ pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
         report["state_file"] = json!({"digest":digest,"tier":c.tier,"permitted_use":c.permitted_use,
             "states":c.states});
     }
-    rerun.extend(["--as-of".to_owned(), as_of.to_owned()]);
     if let Some(bps) = band {
         rerun.extend(["--capacity-band-bps".to_owned(), bps.to_string()]);
     }
@@ -485,7 +485,7 @@ pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
     });
     if !matches!(verb, "site.search" | "site.show") {
         return match study {
-            Some(s) => s.read(call, report),
+            Some(s) => s.read(call, report, context),
             None => bad("Supply --cards FILE and its --cards-pin sha256:… from state_cards.py."),
         };
     }

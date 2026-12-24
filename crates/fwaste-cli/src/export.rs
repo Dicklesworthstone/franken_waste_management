@@ -16,7 +16,7 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 /// Why an export stopped.
@@ -109,7 +109,12 @@ pub fn export(ledger: &Path, dest: &Path) -> Result<Report, ExportError> {
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {
-    fs::write(path, bytes).map_err(|e| ExportError::Io(format!("{}: {e}", path.display())))
+    // Checking an empty directory cannot reserve a later filename.
+    let io = |e| ExportError::Io(format!("{}: {e}", path.display()));
+    let mut file = fs::File::create_new(path).map_err(io)?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(io)
 }
 
 /// Every regular file under `dir` but the manifest, as sorted `/`-separated relative paths.
@@ -119,14 +124,20 @@ fn files(dir: &Path) -> Result<Vec<String>, ExportError> {
         for entry in fs::read_dir(dir).map_err(io)? {
             let entry = entry.map_err(io)?;
             let path = entry.path();
-            if entry.file_type().map_err(io)?.is_dir() {
+            let kind = entry.file_type().map_err(io)?;
+            if kind.is_dir() {
                 walk(root, &path, out)?;
-            } else {
+            } else if kind.is_file() {
                 let rel = path.strip_prefix(root).expect("under root");
                 let rel = rel
                     .to_str()
                     .ok_or_else(|| ExportError::Io(format!("{} is not UTF-8", rel.display())))?;
                 out.insert(rel.replace('\\', "/"));
+            } else {
+                return Err(ExportError::Io(format!(
+                    "{} is not a regular file",
+                    path.display()
+                )));
             }
         }
         Ok(())

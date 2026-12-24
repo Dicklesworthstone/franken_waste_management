@@ -578,6 +578,9 @@ fn forecast_register_score_and_leaderboard_end_to_end() {
     let model_key = v["result"]["forecast"].as_str().unwrap().to_string();
     let model_seq = v["result"]["seq"].as_u64().unwrap();
     assert_eq!(env.receipts, vec![format!("cas:{model_key}")]);
+    assert_eq!(env.next_actions.len(), 1);
+    assert!(env.next_actions[0].argv.is_empty());
+    assert!(env.next_actions[0].why.contains("forecast.show"));
 
     // 6. Idempotent retry of same registration returns exact same seq & root
     let (exit, _, v_retry) = run_fwaste(
@@ -771,6 +774,13 @@ fn forecast_register_score_and_leaderboard_end_to_end() {
     );
     assert_eq!(exit, 0);
     assert_eq!(v_sc["result"]["committed"], true);
+    assert_eq!(v_sc["next_actions"][0]["kind"], "human");
+    assert!(
+        v_sc["next_actions"][0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("forecast.show")
+    );
 
     // Commit baseline resolution so leaderboard computes exact paired excess
     let base_res_path = dir.0.join("base_res.json");
@@ -1182,7 +1192,7 @@ fn forecast_follow_the_printed_preview_commit_and_retry() {
         write_mandate(
             &grant,
             "agent-fcst",
-            &["forecast.register", "forecast.score"],
+            &["forecast.register", "forecast.score", "forecast.show"],
             until,
         )
     };
@@ -1282,7 +1292,14 @@ fn forecast_follow_the_printed_preview_commit_and_retry() {
     let retry = send("renew-retry", &follow(&put), 0);
     assert_eq!(saved.receipts.len(), 1);
     assert_eq!(retry.receipts, saved.receipts);
+    let inspect = next(&saved);
+    let observed = send("renew-show-registration", &follow(&inspect), 0);
+    assert_eq!(observed.verb, "forecast.show");
+    assert_eq!(observed.mandate, saved.mandate);
+    assert_eq!(observed.principal, saved.principal);
+    assert_eq!(observed.result.unwrap()["count"], 1);
     let registration = saved.result.unwrap();
+    assert_eq!(inspect.last().unwrap(), &registration["forecast"]);
     assert_eq!(registration["root"], retry.result.unwrap()["root"]);
     assert_eq!(registration["may_back"]["public"]["allowed"], false);
     let outcome = dir.0.join("outcome.json");
@@ -1321,13 +1338,40 @@ fn forecast_follow_the_printed_preview_commit_and_retry() {
     let retry = send("renew-resolve-again", &follow(&enact), 0);
     assert_eq!(scored.receipts.len(), 1);
     assert_eq!(scored.receipts, retry.receipts);
+    let after_score = next(&scored);
+    let reviewed = send("renew-show-score", &follow(&after_score), 0);
     let census = send("renew-census", &["forecast", "show", run], 0)
         .result
         .unwrap();
+    assert_eq!(reviewed.mandate, scored.mandate);
+    assert_eq!(reviewed.result.unwrap(), census);
     assert_eq!(census["count"], 1);
     let resolutions = census["forecasts"][0]["resolutions"].as_array().unwrap();
     assert_eq!(resolutions.len(), 1);
     assert_eq!(resolutions[0]["outcome"]["value"], "111");
     assert_eq!(resolutions[0]["score"]["score"], "0.000000000000000000");
-    assert_eq!(check_steps(&log, &run_id).unwrap(), 14);
+    assert_eq!(check_steps(&log, &run_id).unwrap(), 16);
+    write_mandate(
+        &grant,
+        "agent-fcst",
+        &["forecast.register", "forecast.score"],
+        4_102_444_799,
+    );
+    for (step, cmd) in [
+        ("registration-read-revoked", &inspect),
+        ("score-read-revoked", &after_score),
+    ] {
+        let (rc, refused, _) = run_fwaste(
+            "GATE-AUTH-01",
+            "BD-033",
+            step,
+            &follow(cmd),
+            &run_id,
+            &mut log,
+        );
+        assert_eq!(rc, 7);
+        assert_eq!(refused.refusals[0].code, "FWASTE-REF-301");
+        assert!(refused.result.is_none() && refused.receipts.is_empty());
+    }
+    assert_eq!(check_steps(&log, &run_id).unwrap(), 18);
 }

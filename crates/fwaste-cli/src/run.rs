@@ -12,6 +12,7 @@
 //! Every outcome is one `FMT-ENV-1` envelope (ADR-SURF-02 rule 9); its `exit` is the process exit code.
 
 mod recovery;
+pub(crate) use recovery::{ReadContext, context_action, repeat_action};
 pub(crate) mod w0;
 
 use crate::claim_cmd::{self, ClaimCmdError};
@@ -472,10 +473,15 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         principal: effective_principal,
         mandate: loaded_mandate.as_ref(),
     };
+    let context = ReadContext {
+        globals: &globals,
+        mandate: loaded_mandate.as_ref(),
+        as_of: &as_of,
+    };
     if verb.id == "forecast.score" && globals.as_of.is_some() {
         let next = resolve_run_dir(&call, &as_of)
             .ok()
-            .map(|run| show_action(&globals, &run, Some(&as_of)))
+            .map(|run| context.show_action(&run, Some(&as_of), None))
             .into_iter()
             .collect();
         return stamp(
@@ -574,9 +580,9 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
     if verb.id == "wastedb.bundle.check" && call.has("--out") && !reference {
         return stamp(usage(verb.id, &as_of,
             "--out extracts a verified W0 reference into a new directory and requires --reference".into(),
-            vec![w0::action(&globals, &as_of)]), world, principal_opt, mandate_id);
+            vec![w0::action(context)]), world, principal_opt, mandate_id);
     }
-    if globals.plan && verb.id != "quote.special" && !reference {
+    if globals.plan && !matches!(verb.id, "quote.special" | "twin.card.export") && !reference {
         if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
             let out = forecast_register(&call, &globals, caller, now, &as_of, RegisterMode::Plan);
             return stamp(out, world, principal_opt, mandate_id);
@@ -595,7 +601,15 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
     }
     let mut out = match verb.id {
         "triage" => triage::triage(world, loaded_mandate.as_ref(), &globals, &as_of),
-        "doctor" => triage::doctor(world, &as_of),
+        "doctor" => {
+            let env = triage::doctor(world, &as_of);
+            // A missing installation receives a reference check in bind_recovery.
+            if env.refusals.is_empty() {
+                context.finish(env)
+            } else {
+                env
+            }
+        }
         "robot-docs" => robot_docs_index(&call, &as_of),
         "robot-docs.tour" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(docs::tour())),
         "robot-docs.nouns" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(docs::nouns())),
@@ -614,9 +628,18 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         | "twin.contradictions"
         | "twin.link.review"
         | "twin.link.stats"
-        | "twin.tasks" => crate::site_cmd::read(&call, &as_of),
+        | "twin.tasks" => {
+            let mut env = context.finish(crate::site_cmd::read(&call, context));
+            if env.ok && globals.plan && verb.id == "twin.card.export" {
+                env.next_actions.push(repeat_action(
+                    &call, &globals, Some(&as_of), false,
+                    "Recheck both files and the destination, then write the redacted card at this cut. Compare the digest before sharing.",
+                ));
+            }
+            env
+        }
         "source.status" | "source.snapshots" | "source.drift" | "source.rights"
-        | "source.sentinel" => crate::source_cmd::read(&call, &as_of),
+        | "source.sentinel" => context.finish(crate::source_cmd::read(&call, &as_of)),
         "replay" => replay(&call, &globals, &as_of),
         "replay.diff" => replay_diff_cmd(&call, &globals, &as_of),
         "effect.status" => effect_status_cmd(
@@ -630,12 +653,12 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         | "geo.snapshot.show"
         | "geo.time"
         | "market.paths"
-        | "market.catchment.show" => crate::geo_cmd::read(&call, &as_of),
+        | "market.catchment.show" => context.finish(crate::geo_cmd::read(&call, &as_of)),
         "claim.show" | "claim.why" | "claim.lineage" | "claim.diff" | "claim.fuse" => {
             claim_read(&call, &globals, loaded_mandate.as_ref(), &as_of)
         }
-        "forecast.show" => forecast_show(&call, &globals, &as_of),
-        "forecast.monitor" => forecast_monitor(&call, &globals, &as_of),
+        "forecast.show" => forecast_show(&call, context),
+        "forecast.monitor" => forecast_monitor(&call, context),
         "forecast.register" | "twin.forecast.register" => forecast_register(
             &call,
             &globals,
@@ -645,7 +668,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             RegisterMode::RequirePlanOrCommit,
         ),
         "forecast.score" => forecast_score(&call, &globals, caller, now, &as_of, None),
-        "forecast.leaderboard" => forecast_leaderboard(&call, &globals, &as_of),
+        "forecast.leaderboard" => forecast_leaderboard(&call, context),
         "gate.status" => gate_status(&call, &as_of),
         "units.convert" => units_convert(&call, &as_of),
         "quote.special" => quote_special(&call, &as_of, globals.plan),
@@ -672,7 +695,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         }
         other => unreachable!("{other} is in BUILT without a handler"),
     };
-    w0::bind_recovery(&mut out, &globals, reference);
+    w0::bind_recovery(&mut out, context, reference);
     stamp(out, world, principal_opt, mandate_id)
 }
 
@@ -823,35 +846,19 @@ fn known_at_cut(
     }
 }
 
-pub(crate) fn context_argv(g: &Globals) -> Vec<&str> {
-    let mut args = vec!["fwaste"];
-    for (flag, value) in [
+fn context_flags(g: &Globals) -> impl Iterator<Item = (&'static str, &str)> {
+    [
         ("--world", g.world.as_deref()),
         ("--principal", g.principal.as_deref()),
         ("--mandate", g.mandate.as_deref()),
-    ] {
-        if let Some(value) = value {
-            args.extend([flag, value]);
-        }
-    }
-    args
-}
-
-/// A recovery read must not advance the caller's observation time.
-pub(crate) fn show_action(g: &Globals, run: &str, at: Option<&str>) -> NextAction {
-    let mut args = context_argv(g);
-    args.extend(["forecast", "show", run]);
-    if let Some(cut) = at {
-        args.extend(["--as-known-at", cut]);
-    }
-    NextAction::cmd(
-        &args,
-        "List the forecasts, resolutions and scores visible at this cut.",
-    )
+    ]
+    .into_iter()
+    .filter_map(|(flag, value)| Some((flag, value?)))
 }
 
 /// `fwaste forecast show <run> [--forecast <key>] [--as-known-at <t>]` ([`forecast::show`]).
-fn forecast_show(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+fn forecast_show(call: &Call, context: ReadContext<'_>) -> Envelope {
+    let ReadContext { globals, as_of, .. } = context;
     let id = call.verb.id;
     let cut = match known_at_cut(call, globals, as_of) {
         Ok(c) => c.unwrap_or(forecast::HEAD),
@@ -864,11 +871,7 @@ fn forecast_show(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
                 id,
                 as_of,
                 format!("--forecast takes a registration key, <occurrence>:sha256:<hex>: {e}"),
-                vec![show_action(
-                    globals,
-                    &call.args[0],
-                    call.flag("--as-known-at"),
-                )],
+                vec![context.show_action(&call.args[0], call.flag("--as-known-at"), None)],
             );
         }
     };
@@ -877,8 +880,10 @@ fn forecast_show(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         Ok(Shown::Report(r)) => envelope(id, as_of, ExitCode::Ok, Some(r)),
         Ok(Shown::NoSuchForecast(k)) => {
             let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
-            let mut next = show_action(globals, &call.args[0], call.flag("--as-known-at"));
-            next.why = format!("No forecast {k} at this cut. List the forecasts visible then.");
+            let mut next = context.show_action(&call.args[0], call.flag("--as-known-at"), None);
+            if next.kind == NextActionKind::Cmd {
+                next.why = format!("No forecast {k} at this cut. List the forecasts visible then.");
+            }
             env.next_actions.push(next);
             env
         }
@@ -930,7 +935,8 @@ fn gate_status(call: &Call, as_of: &str) -> Envelope {
 }
 
 /// `fwaste forecast monitor <run> --monitor <file> [--as-known-at <t>]` ([`forecast::monitor`]).
-fn forecast_monitor(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+fn forecast_monitor(call: &Call, context: ReadContext<'_>) -> Envelope {
+    let ReadContext { globals, as_of, .. } = context;
     let id = call.verb.id;
     let cut = match known_at_cut(call, globals, as_of) {
         Ok(c) => c.unwrap_or(forecast::HEAD),
@@ -966,10 +972,10 @@ fn forecast_monitor(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         Err(e) => ledger_failure(id, as_of, e),
         Ok(r) => {
             let mut env = envelope(id, as_of, ExitCode::Ok, Some(r));
-            env.next_actions.push(show_action(
-                globals,
+            env.next_actions.push(context.show_action(
                 &call.args[0],
                 call.flag("--as-known-at"),
+                None,
             ));
             env
         }
@@ -1112,10 +1118,10 @@ fn receipt_export(
                 "Ask the charter owner for replay access to inspect the historical cut.",
             )
         } else {
-            let mut args = context_argv(globals);
-            args.extend(["replay", run, "--as-known-at", cut]);
-            NextAction::cmd(
-                &args,
+            context_action(
+                globals,
+                &["replay", run],
+                &[("--as-known-at", cut)],
                 "Read the journal at this cut without exporting later receipts.",
             )
         };
@@ -1140,10 +1146,8 @@ fn receipt_export(
             },
         });
         let mut env = envelope(id, as_of, ExitCode::Ok, Some(result));
-        let mut args = context_argv(globals);
-        args.extend(["receipt", "export", run, "--out", out]);
-        env.next_actions.push(NextAction::cmd(
-            &args,
+        env.next_actions.push(repeat_action(
+            call, globals, None, false,
             "Write and verify the current prefix after checking the destination again. A later commit can change the head. Compare the returned head before sharing.",
         ));
         return env;
@@ -1602,11 +1606,12 @@ fn parse_optional_occurrence(
 /// reopened there and reauthorized at its real clock. Never print the grant.
 fn forecast_action(
     g: &Globals,
-    command: &[&str],
+    call: &Call,
+    inputs: &[(&str, &str)],
     occurrence: Option<&str>,
     digest: Option<&str>,
 ) -> NextAction {
-    let mut args = context_argv(g);
+    let mut args = Vec::new();
     let why = if let Some(digest) = digest {
         if g.mandate.is_none() {
             return NextAction::human(
@@ -1619,18 +1624,19 @@ fn forecast_action(
         args.push("--plan");
         "Preview the current inputs and review the new digest before committing."
     };
-    args.extend_from_slice(command);
+    args.extend_from_slice(call.verb.words);
+    let mut inputs = inputs.to_vec();
     if let Some(occurrence) = occurrence {
-        args.extend(["--occurrence", occurrence]);
+        inputs.push(("--occurrence", occurrence));
     }
-    NextAction::cmd(&args, why)
+    context_action(g, &args, &inputs, why)
 }
 
 fn forecast_failure(
     call: &Call,
     g: &Globals,
     as_of: &str,
-    command: &[&str],
+    inputs: &[(&str, &str)],
     error: LedgerError,
 ) -> Envelope {
     let mut out = ledger_failure(call.verb.id, as_of, error);
@@ -1639,8 +1645,13 @@ fn forecast_failure(
         .iter()
         .any(|r| r.code == RefCode::Ref539.code())
     {
-        out.next_actions
-            .push(forecast_action(g, command, call.flag("--occurrence"), None));
+        out.next_actions.push(forecast_action(
+            g,
+            call,
+            inputs,
+            call.flag("--occurrence"),
+            None,
+        ));
     }
     out
 }
@@ -1696,8 +1707,7 @@ fn forecast_register(
             }
             Err(e) => return ledger_failure(id, as_of, e),
         };
-    // The command again, from its own words on.
-    let mut again = call.verb.words.to_vec();
+    let mut again = Vec::new();
     let mut site = None;
     if id == "twin.forecast.register" {
         let (index, path, pin) = match crate::site_cmd::opened(call, as_of) {
@@ -1708,9 +1718,9 @@ fn forecast_register(
             Ok(found) => site = Some(found),
             Err(e) => return ledger_failure(id, as_of, e),
         }
-        again.extend(["--index", path, "--pin", pin]);
+        again.extend([("--index", path), ("--pin", pin)]);
     }
-    again.extend(["--run", &run, "--record", record_path]);
+    again.extend([("--run", run.as_str()), ("--record", record_path)]);
     let asked = forecast::Registration {
         verb: id,
         run: Path::new(&run),
@@ -1730,7 +1740,7 @@ fn forecast_register(
             as_of,
             "forecast registration is a ledger effect: preview with --plan, then commit with --commit <plan_digest>"
                 .into(),
-            vec![forecast_action(g, &again, call.flag("--occurrence"), None)],
+            vec![forecast_action(g, call, &again, call.flag("--occurrence"), None)],
         ),
         RegisterMode::Plan => match forecast::plan_register(&asked, now) {
             Ok(out) => {
@@ -1738,7 +1748,7 @@ fn forecast_register(
                 env.plan_digest = Some(out.plan_digest.clone());
                 let occ_hex = out.occurrence.hex();
                 env.next_actions.push(forecast_action(
-                    g, &again, Some(&occ_hex), Some(&out.plan_digest),
+                    g, call, &again, Some(&occ_hex), Some(&out.plan_digest),
                 ));
                 env
             }
@@ -1750,10 +1760,8 @@ fn forecast_register(
                 env.plan_digest = Some(out.plan_digest);
                 if let Some(key) = out.receipt_key {
                     env.receipts.push(format!("cas:{key}"));
-                    env.next_actions.push(NextAction::cmd(
-                        &["fwaste", "forecast", "show", &run, "--forecast", &key],
-                        "inspect the committed forecast registration and its witness",
-                    ));
+                    let context = ReadContext { globals: g, mandate: caller.mandate, as_of };
+                    env.next_actions.push(context.show_action(&run, None, Some(&key)));
                 }
                 env
             }
@@ -1810,7 +1818,7 @@ fn forecast_score(
             );
         }
     };
-    let again = ["forecast", "score", "--run", &run, "--resolution", res_path];
+    let again = [("--run", run.as_str()), ("--resolution", res_path)];
     let outcome = match commit_digest {
         None => forecast::preview_score(Path::new(&run), caller, &res, occ),
         Some(d) => forecast::commit_score(Path::new(&run), caller, &res, occ, d, now),
@@ -1821,11 +1829,17 @@ fn forecast_score(
             env.plan_digest = Some(out.plan_digest.clone());
             if let Some(key) = out.receipt_key {
                 env.receipts.push(format!("cas:{key}"));
-                env.next_actions.push(show_action(g, &run, None));
+                let context = ReadContext {
+                    globals: g,
+                    mandate: caller.mandate,
+                    as_of,
+                };
+                env.next_actions.push(context.show_action(&run, None, None));
             } else {
                 let occ_hex = out.occurrence.hex();
                 env.next_actions.push(forecast_action(
                     g,
+                    call,
                     &again,
                     Some(&occ_hex),
                     Some(&out.plan_digest),
@@ -1838,7 +1852,8 @@ fn forecast_score(
 }
 
 /// `fwaste forecast leaderboard --run <dir> [--model <id>] [--vintage <v>] [--as-known-at <t>]` (plan §11.3).
-fn forecast_leaderboard(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+fn forecast_leaderboard(call: &Call, context: ReadContext<'_>) -> Envelope {
+    let ReadContext { globals, as_of, .. } = context;
     let id = call.verb.id;
     let cut = match known_at_cut(call, globals, as_of) {
         Ok(c) => c.unwrap_or(forecast::HEAD),
@@ -1860,7 +1875,7 @@ fn forecast_leaderboard(call: &Call, globals: &Globals, as_of: &str) -> Envelope
         Ok(r) => {
             let mut env = envelope(id, as_of, ExitCode::Ok, Some(r));
             env.next_actions
-                .push(show_action(globals, &run, call.flag("--as-known-at")));
+                .push(context.show_action(&run, call.flag("--as-known-at"), None));
             env
         }
         Err(e) => ledger_failure(id, as_of, e),

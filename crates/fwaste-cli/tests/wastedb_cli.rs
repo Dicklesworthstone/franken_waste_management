@@ -158,6 +158,13 @@ fn follow_a_missing_pack_refusal_without_changing_its_world_or_cut() {
     std::fs::write(&sidecar, b"personal edit").unwrap();
     let blocked = t.call(&missing, &[], &extract, 8);
     assert_eq!(blocked.refusals[0].code, "FWASTE-REF-513");
+    for at in [path, "missing parent/not-created"] {
+        let args = [REFERENCE, &["--out", at, "--plan"]].concat();
+        let preview = t.call(&missing, &[], &args, 8);
+        assert_eq!(preview.refusals[0].code, "FWASTE-REF-513");
+        assert!(preview.result.is_none());
+    }
+    assert!(!t.0.join("missing parent").exists());
     assert_eq!(std::fs::read(&sidecar).unwrap(), b"personal edit");
     assert_eq!(
         t.call(&new, &[], DENSITY, 8).refusals[0].code,

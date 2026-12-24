@@ -1,7 +1,7 @@
 //! Recovery from a missing or rejected W0 installation. Use only the reference release
 //! compiled into this binary. Operational reads always go through the selected root.
 
-use super::{Globals, context_argv};
+use super::{ReadContext, context_action};
 use crate::wastedb_cmd::{binding_report, check_integrity, check_pins};
 use fwaste_core::wastedb::{WastedbRefusal, codes, compile_bundle_twice, compile_packaged_twice};
 use fwaste_wire::envelope::{Envelope, NextAction};
@@ -69,6 +69,25 @@ pub(super) fn reference(out: Option<&str>, plan: bool) -> Result<Value, WastedbR
     if let Some(dir) = out {
         pins?;
         let path = Path::new(dir);
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let absent =
+            matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        if !absent
+            || path.file_name().is_none()
+            || !parent
+                .metadata()
+                .is_ok_and(|m| m.is_dir() && !m.permissions().readonly())
+        {
+            return Err(WastedbRefusal::new(
+                codes::REF_BUNDLE_MISMATCH,
+                format!(
+                    "cannot extract the reference to {dir:?}. Choose a new directory under an existing writable parent"
+                ),
+            ));
+        }
         if !plan {
             write_new(path).map_err(|e| WastedbRefusal::new(
                 codes::REF_BUNDLE_MISMATCH,
@@ -92,19 +111,27 @@ pub(super) fn reference(out: Option<&str>, plan: bool) -> Result<Value, WastedbR
 
 pub(super) const REFERENCE: &[&str] = &["wastedb", "bundle", "check", "--reference"];
 
-pub(crate) fn action(g: &Globals, as_of: &str) -> NextAction {
-    let mut argv = context_argv(g);
-    argv.extend(["--as-of", as_of]);
+pub(crate) fn action(context: ReadContext<'_>) -> NextAction {
+    if let Some(denied) = context.denied("wastedb.bundle.check") {
+        return denied;
+    }
+    let mut argv = vec!["--as-of", context.as_of];
     argv.extend_from_slice(REFERENCE);
-    NextAction::cmd(
+    context_action(
+        context.globals,
         &argv,
+        &[],
         "Verify the packaged W0 reference and compare the configured pins. Set FWASTE_WASTEDB_ROOT to the verified directory containing packs and sidecar before retrying.",
     )
 }
 
 /// Keep the refusal's own action and the top-level recovery list in agreement. In particular,
 /// doctor must not send the caller back to a check of the same missing files.
-pub(super) fn bind_recovery(env: &mut Envelope, g: &Globals, checking_reference: bool) {
+pub(super) fn bind_recovery(
+    env: &mut Envelope,
+    context: ReadContext<'_>,
+    checking_reference: bool,
+) {
     for refusal in &mut env.refusals {
         if !matches!(
             refusal.code.as_str(),
@@ -117,7 +144,7 @@ pub(super) fn bind_recovery(env: &mut Envelope, g: &Globals, checking_reference:
                 "Check the configured pins with the release owner. Use a new output directory only for a matching, verified release.",
             )
         } else {
-            action(g, &env.as_of)
+            action(context)
         };
         for candidate in &mut env.next_actions {
             if candidate == &refusal.next {

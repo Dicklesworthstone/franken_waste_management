@@ -19,6 +19,8 @@ struct Scratch(PathBuf);
 
 #[path = "cli/airspace.rs"]
 mod airspace;
+#[path = "cli/authority.rs"]
+mod authority;
 #[path = "support/cli_step.rs"]
 mod cli_step;
 #[path = "cli/geo.rs"]
@@ -35,6 +37,8 @@ mod site;
 mod source_fixture;
 #[path = "cli/state.rs"]
 mod state;
+#[path = "cli/survey_review.rs"]
+mod survey_review;
 
 impl Drop for Scratch {
     fn drop(&mut self) {
