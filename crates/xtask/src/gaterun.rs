@@ -741,6 +741,17 @@ fn run_selected(
             return Err(RunError::Unapproved("The selected checkout, runner, registration, toolchain or inputs differ from the approved plan. No command ran.".into()));
         }
         let preamble = &selected.preamble;
+        if cmd.kind == Kind::E2e {
+            fwaste_verify::e2e::scenarios::check_selection(
+                id,
+                &cmd.gate,
+                &cmd.milestone,
+                &cmd.argv,
+                &cmd.inputs,
+                &cmd.steps,
+            )
+            .map_err(RunError::Unapproved)?;
+        }
         let run_id =
             (cmd.kind == Kind::E2e).then(|| format!("{label}-{}-{}", &commit[..12], nanos()));
         if run_id.is_some() {
@@ -1160,6 +1171,16 @@ fn run_cli(
         });
         if cmd.kind == Kind::E2e {
             result["expected_steps"] = cmd.steps.iter().map(ExpectedStep::to_json).collect();
+            if let Err(why) = fwaste_verify::e2e::scenarios::check_selection(
+                &cmd.id,
+                &cmd.gate,
+                &cmd.milestone,
+                &cmd.argv,
+                &cmd.inputs,
+                &cmd.steps,
+            ) {
+                result["scenario_mismatch"] = json!(why);
+            }
         }
         let mut env = envelope(verb, true, ExitCode::Ok, Some(result), Vec::new());
         env.plan_digest = Some(digest);

@@ -43,6 +43,7 @@ fn a_plan_shows_each_registered_step_and_approval_cannot_survive_a_shorter_run()
             9,
         ),
         ("bd-239", "tests/e2e/bd-239/replay.py", "GATE-ROUTE-01", 7),
+        ("bd-238", "tests/e2e/bd-238/replay.py", "GATE-DECIDE-01", 74),
     ];
     let d = scratch("proposals");
     let (repo, home) = (d.join("repo"), d.join("home"));
@@ -84,6 +85,7 @@ fn a_plan_shows_each_registered_step_and_approval_cannot_survive_a_shorter_run()
         assert_eq!(report["candidate"]["checkout"], commit);
         assert_eq!(report["steps"], count);
         assert_eq!(report["expected_steps"], entry["steps"]);
+        assert!(report.get("scenario_mismatch").is_none(), "{report}");
         let named: Vec<_> = entry["inputs"]
             .as_array()
             .unwrap()
@@ -113,10 +115,106 @@ fn a_plan_shows_each_registered_step_and_approval_cannot_survive_a_shorter_run()
         6
     );
     assert_ne!(changed["plan_digest"], approvals[2]);
+    assert!(
+        changed["result"]["scenario_mismatch"]
+            .as_str()
+            .unwrap()
+            .contains("step 7")
+    );
     let (denied, exit) = call("bd-239", &["--candidate", &approvals[2]]);
     assert_eq!(exit, 7);
     assert_eq!(denied["refusals"][0]["code"], "FWASTE-REF-539");
     assert!(!home.join("records").exists());
+    // A fresh approval does not make a shortened script complete either.
+    let new_pin = changed["plan_digest"].as_str().unwrap();
+    let (denied, exit) = call("bd-239", &["--candidate", new_pin]);
+    assert_eq!(exit, 7, "{denied}");
+    assert_eq!(denied["refusals"][0]["code"], "FWASTE-REF-539");
+    assert!(denied["refusals"][0].to_string().contains("step 7"));
+    assert!(!home.join("records").exists());
+    // Omitting --candidate must not mint an unselected pass for the short script.
+    let (unselected, exit) = call("bd-239", &[]);
+    assert_eq!(exit, 7, "{unselected}");
+    assert_eq!(unselected["refusals"][0]["code"], "FWASTE-REF-539");
+    assert!(unselected["refusals"][0].to_string().contains("step 7"));
+    assert!(!home.join("records").exists());
+}
+
+#[test]
+fn only_an_explicit_malformed_request_may_omit_a_refusal_at_exit_two() {
+    use fwaste_verify::e2e::expectations;
+    let quote = proposal("tests/e2e/bd-238/replay.py");
+    let bad_input = &quote["steps"][34];
+    assert_eq!(bad_input["step"], "cli-zero-value");
+    assert_eq!(bad_input["usage_error"], true);
+    let one = expectations(&json!([bad_input])).unwrap();
+    assert_eq!(one[0].to_json(), *bad_input);
+    let mut implicit = bad_input.clone();
+    implicit.as_object_mut().unwrap().remove("usage_error");
+    assert!(expectations(&json!([implicit])).is_err());
+    for (field, value) in [
+        ("usage_error", json!(false)),
+        ("usage_error", json!("true")),
+        ("verb", Value::Null),
+        ("exit_code", json!(0)),
+        ("exit_code", json!(3)),
+        ("refusal_codes", json!(["FWASTE-REF-535"])),
+        ("next_actions", json!([])),
+    ] {
+        let mut changed = bad_input.clone();
+        changed[field] = value;
+        assert!(expectations(&json!([changed])).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
+    use fwaste_verify::e2e::scenarios::check_selection;
+    for script in [
+        "tests/e2e/bd-027/check_trace.py",
+        "tests/e2e/bd-239/replay.py",
+        "tests/e2e/bd-238/replay.py",
+    ] {
+        let spec = proposal(script);
+        let rows = json!({"format":xtask::gaterun::COMMANDS_FORMAT,"commands":[spec]});
+        let mut commands = parse_commands(rows.to_string().as_bytes()).unwrap();
+        let c = commands.pop().unwrap();
+        let check = |entry: &xtask::gaterun::Registered| {
+            check_selection(
+                &entry.id,
+                &entry.gate,
+                &entry.milestone,
+                &entry.argv,
+                &entry.inputs,
+                &entry.steps,
+            )
+        };
+        assert_eq!(check(&c), Ok(()));
+        let mut wrong = c.clone();
+        wrong.inputs.reverse();
+        assert!(check(&wrong).is_err());
+        let mut wrong = c.clone();
+        wrong.gate = "GATE-VERIFY-02".into();
+        assert!(check(&wrong).is_err());
+        let mut wrong = c.clone();
+        wrong.milestone = if c.milestone == "M0" { "M1" } else { "M0" }.to_owned();
+        assert!(check(&wrong).is_err());
+        let mut wrong = c.clone();
+        wrong.argv.push("--reference-only".into());
+        assert!(check(&wrong).is_err());
+        for i in 0..c.steps.len() {
+            let mut short = c.clone();
+            short.steps.remove(i);
+            assert!(
+                check(&short)
+                    .unwrap_err()
+                    .contains(&format!("step {}", i + 1))
+            );
+        }
+        let mut shuffled = c.clone();
+        shuffled.steps.swap(0, 1);
+        assert!(check(&shuffled).is_err());
+    }
 }
 
 #[test]
