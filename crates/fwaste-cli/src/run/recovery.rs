@@ -3,6 +3,81 @@
 use super::{BUILT, Call, Globals, Mandate, NextAction, VerbDef, context_flags, grammar, w0};
 use fwaste_wire::envelope::{Envelope, NextActionKind, WireRefusal};
 
+/// A later verb stops before binding its arguments or applying a mandate. Its
+/// proposed read is a separate operation. Check that read with the real clock
+/// before offering it, even when the original verb never got to authorization.
+pub(super) fn milestone_listing(mut env: Envelope, globals: &Globals, now_secs: i64) -> Envelope {
+    if context_flags(globals).next().is_none() {
+        // The public, build-wide listing has no caller or mutable evidence.
+        return env;
+    }
+    let advice = |mut next: NextAction| {
+        let Some(target) = read_target(&next.argv) else {
+            return NextAction::human("Ask the operator for this build's available verbs.");
+        };
+        let mandate = if let Some(path) = globals.mandate.as_deref() {
+            // An unavailable command must not wait for a device or a pipe to
+            // provide a grant. A missing grant cannot become an anonymous read.
+            let loaded = std::path::Path::new(path).is_file().then(|| {
+                super::load_mandate(
+                    path,
+                    target.id,
+                    env.world,
+                    &env.as_of,
+                    globals.principal.as_deref(),
+                )
+            });
+            let Some(Ok(grant)) = loaded else {
+                return NextAction::human(
+                    "Check the supplied Charter mandate file with its issuer before listing this build's verbs.",
+                );
+            };
+            Some(grant)
+        } else {
+            None
+        };
+        if let Err(reason) = super::authorize(&super::AuthzRequest {
+            verb: target.id,
+            world: env.world,
+            action_class: super::ActionClass::Read,
+            principal: globals.principal.as_deref().unwrap_or("local-agent"),
+            mandate: mandate.as_ref(),
+            authority_basis: super::AuthorityBasis::CharterMandate,
+            prepared_by: None,
+            requested_exposure: None,
+            now_secs,
+            receipt_world_for_reality_guard: None,
+        }) {
+            return if reason.code == super::authz_codes::REF_QUARANTINED_POLICY {
+                NextAction::human(
+                    "Request an independent rerun of the quarantined policy before listing this build's verbs.",
+                )
+            } else {
+                NextAction::human(&format!(
+                    "Ask the Charter issuer to check {} for this principal and world before retrying. {}",
+                    target.id, reason.cause
+                ))
+            };
+        }
+        next.why = format!(
+            "List the verbs available at {} under the same authority.",
+            super::MILESTONE
+        );
+        ReadContext {
+            globals,
+            mandate: mandate.as_ref(),
+            as_of: &env.as_of,
+        }
+        .bind(&mut next);
+        next
+    };
+    if let [refusal] = env.refusals.as_mut_slice() {
+        refusal.next = advice(refusal.next.clone());
+        env.next_actions = vec![refusal.next.clone()];
+    }
+    env
+}
+
 /// A reader supplies the verb and its inputs. Bind the caller and cut once,
 /// including on actions embedded in individual review tasks.
 #[derive(Clone, Copy)]

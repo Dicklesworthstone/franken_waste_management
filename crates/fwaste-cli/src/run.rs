@@ -399,7 +399,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
 
     let rank = |m: &str| grammar::milestone_rank(m).unwrap_or(usize::MAX);
     if rank(verb.milestone) > rank(MILESTONE) {
-        return stamp(
+        let unavailable = stamp(
             Refusal::new(
                 RefCode::Ref535,
                 format!(
@@ -414,6 +414,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             principal_opt,
             None,
         );
+        return recovery::milestone_listing(unavailable, &globals, effective_now_secs);
     }
     if !BUILT.contains(&verb.id) {
         return stamp(not_built(verb, &as_of), world, principal_opt, None);
