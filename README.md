@@ -1858,6 +1858,21 @@ Only a recorded placement in cell 1 earns a debit. The test retries the service 
 occurrences, checks the original receipts against an exported journal and compares every
 unload in order with the reference. Neither run authorizes service or shows that a customer paid.
 
+The [Rust replay check](crates/fwaste-verify/src/e2e/scenarios/paid_stop.rs) uses the
+fixed terms in §57.65 to check all five routes for each day, including the first leg
+that fails. It checks the time, gross and tare, cell debit, fee and contribution before
+comparing the final journal counts and loads with the six responses. The runner does
+this before signing. To inspect the same material locally, keep the original outputs
+in a fresh private directory and run the [replay example](crates/fwaste-verify/examples/replay_steps.rs).
+
+```bash
+capture=$(mktemp -d)
+steps=$(mktemp)
+run_id="paid-stop-$(date -u +%Y%m%dT%H%M%SZ)"
+FWASTE_E2E_CAPTURE="$capture" FWASTE_E2E_RUN_ID="$run_id" bash tests/e2e/bd-239/run.sh > "$steps"
+replay_steps e2e:bd-239 "$run_id" "$capture" < "$steps"
+```
+
 The [gate-opening test](tests/e2e/bd-239/test_insertion.py) uses the heavier load, a $120
 lift, a 15-minute detour, a 09:55 close and a 10:15 return deadline. With the lift first,
 the truck reaches the scale at 08:50. Opening at 08:49 saves a minute only on the route
@@ -1930,6 +1945,13 @@ matches $32/cy when both cash flows occur in year one. This remains true at a ti
 positive discount rate. A positive value smaller than one cent can print as $0.00 to
 $0.01. It still counts as a gain. Only an exact tie has both ends at $0.00.
 
+For the same one-year offer at $85.01/st, suppose the load is 107 tons and the
+rate is 7%. The extra cent earns $1.07 in year one, worth exactly $1.00 today.
+Both ends of the net present value interval are $1.00. At $84.99/st both are
+−$1.00. The [pricing sweep](tests/e2e/bd-238/sweep.py) checks cases like these
+with exact fractions. It also checks that a break-even life of exactly 0.125 years
+displays as 0.12 and 0.375 displays as 0.38, using ties to even.
+
 Older binaries can label the tie as profitable. BD-238 compares both consumers with an exact
 rational reference. It checks the price at the boundary and one cent below it, including
 cases where the displayed break-even year rounds to an endpoint.
@@ -1960,7 +1982,13 @@ python3 -I -B tests/e2e/bd-238/test_captures.py "$capture" "$run_id" < "$steps"
 The [Rust replay example](crates/fwaste-verify/examples/replay_steps.rs) reads the same files.
 With the example binary on your path, run
 `replay_steps e2e:bd-238 "$run_id" "$capture" < "$steps"`. It checks the compiled inventory
-and the original responses without a signing key. For a broader pricing sweep, run
+and the original responses without a signing key. It checks the term, discount rate,
+density, costs and displacement for each offer. The [offline calculation](crates/fwaste-verify/src/e2e/scenarios/quotes/amounts.rs)
+also checks the annuity, airspace, displaced contribution, offer and both net values.
+It searches the price grid for all three boundaries. To check each displayed break-even
+year, it bounds the discount over half a hundredth of a year by raising it to the 200th
+power. This also checks thresholds outside the proposed range of remaining lives.
+Two matching quotes for the wrong offer fail this check. For a broader pricing sweep, run
 `python3 -I -B tests/e2e/bd-238/sweep.py` against a current browser module.
 
 ### Check the amounts on a quote
@@ -2171,7 +2199,10 @@ approved plan and passing record. A run of only one consumer leaves the task ope
 
 For the nine-step BD-027 trace, keep BD-012 and BD-015, include BD-021 with
 `GATE-VERIFY-01` and use `e2e:bd-027` for BD-027. The runner checks the original private
-outputs before signing. The offline reader checks the signed log against the approved
+outputs before signing. It matches the journal head to the deterministic run and checks
+all three receipts and payloads. The runner and the offline reader both compare the three
+card digests with the [reviewed card](crates/fwaste-verify/tests/golden/thin_trace_card.json).
+The offline reader checks the signed log against the approved
 registration digest, ordered input paths and hashes, checkout, task, run ID, commands,
 exits, refusals and recovery actions. A scenario can earn credit only for its own task.
 It grants no whole-gate credit. The [signed controls](crates/fwaste-verify/tests/beads_audit/scenarios.rs)
