@@ -13,7 +13,7 @@ export default async function (root: HTMLElement) {
   const play = async () => {
     const mine = ++playing;
     button.setAttribute("aria-busy", "true");
-    for (const li of items) li.classList.add("todo");
+    for (const li of items) li.classList.add("waiting");
     let total = 0;
     for (const [i, li] of items.entries()) {
       const t = TURNS[i]!;
@@ -22,7 +22,7 @@ export default async function (root: HTMLElement) {
       // The last answer keeps its place, unseen, until the new one takes it, and the command's untyped part keeps
       // its own, so nothing below moves while the session plays.
       reply.style.visibility = "hidden";
-      li.classList.remove("todo");
+      li.classList.remove("waiting");
       cmd.innerHTML = "<b>$</b> ";
       const typed = document.createTextNode("");
       const rest = document.createElement("span");

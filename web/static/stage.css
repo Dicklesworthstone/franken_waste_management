@@ -959,11 +959,12 @@
 .session li:first-child {
   border-top: 0;
 }
-.session li.todo {
+/* Not "todo": that is the hint under each figure's heading (home.css), and its margin and type would move the list. */
+.session li.waiting {
   opacity: 0.16;
 }
-.session li.todo .reply,
-.session li.todo .cmd {
+.session li.waiting .reply,
+.session li.waiting .cmd {
   visibility: hidden;
 }
 .session .aim {
