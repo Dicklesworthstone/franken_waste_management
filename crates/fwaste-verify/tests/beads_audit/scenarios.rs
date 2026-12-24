@@ -50,6 +50,8 @@ impl Case {
         let mut prerequisites = Vec::new();
         let mut commands = vec![command.to_string()];
         let deps: &[(&str, &str)] = match task.as_str() {
+            "BD-240" => &[("BD-030", "GATE-SURF-01")],
+            "BD-241" => &[("BD-011", "GATE-CORE-03")],
             "BD-238" => &[("BD-012", "GATE-CORE-01"), ("BD-030", "GATE-SURF-01")],
             "BD-239" => &[("BD-012", "GATE-CORE-01"), ("BD-015", "GATE-LEDGER-01")],
             "BD-027" => &[
@@ -64,6 +66,10 @@ impl Case {
             let reason = pass(&p, id, gate);
             approvals[id] = json!({(gate):pin(&p,id)});
             prerequisites.push(bead(id, id, "closed", gate, false, &reason, None));
+        }
+        if deps.len() == 1 {
+            // A single prerequisite still needs a trusted, unrelated record for the swap test.
+            commands.push("gate:GATE-CORE-01".into());
         }
         let trust = json!({
             "format":gates::TRUST_FORMAT,
@@ -91,7 +97,7 @@ impl Case {
         );
         header.push_str(&format!("registration {registration}\nmanifest {named}\n"));
         inputs.insert(named);
-        let mut candidate = body(&p, "BD-012");
+        let mut candidate = body(&p, deps[0].0);
         candidate["command"] = json!(command);
         for k in ["gate", "class", "rung", "milestone"] {
             candidate[k] = spec[k].clone();
@@ -227,6 +233,8 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-152", "dated signed record"),
         ("BD-238", "e2e:bd-238"),
         ("BD-239", "e2e:bd-239"),
+        ("BD-240", "e2e:bd-240"),
+        ("BD-241", "e2e:bd-241"),
     ] {
         let claim = bead(
             task,
@@ -265,6 +273,8 @@ fn selected_scenarios_require_their_own_signed_run_and_verified_prerequisites() 
     for script in [
         "tests/e2e/bd-238/replay.py",
         "tests/e2e/bd-239/replay.py",
+        "tests/e2e/bd-240/replay.py",
+        "tests/e2e/bd-241/replay.py",
         "tests/e2e/bd-027/check_trace.py",
     ] {
         let c = Case::new(script);
@@ -289,8 +299,21 @@ fn selected_scenarios_require_their_own_signed_run_and_verified_prerequisites() 
             );
         }
         let mut deps = c.prerequisites.clone();
-        deps[0]["close_reason"] = deps[1]["close_reason"].clone();
-        deps[0]["description"] = deps[1]["description"].clone();
+        let other = deps.get(1).cloned().unwrap_or_else(|| {
+            let reason = pass(&c.p, "foreign", "GATE-CORE-01");
+            bead(
+                "BD-012",
+                "BD-012",
+                "closed",
+                "GATE-CORE-01",
+                false,
+                &reason,
+                None,
+            )
+        });
+        assert_ne!(deps[0]["id"], other["id"]);
+        deps[0]["close_reason"] = other["close_reason"].clone();
+        deps[0]["description"] = other["description"].clone();
         refused(
             c.run("borrowed-prerequisite", &log, &deps, true),
             "lacks verified prerequisites",

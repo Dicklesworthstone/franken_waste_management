@@ -3,6 +3,7 @@
 //! Usage: replay_steps e2e:bd-238 RUN_ID CAPTURE_DIRECTORY < steps.jsonl
 
 use fwaste_core::refusal::{RefCode, Refusal};
+use fwaste_wire::envelope::NextAction;
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use std::io::{self, Read};
@@ -38,6 +39,17 @@ fn inspect(args: &[String]) -> Result<usize, String> {
     Ok(count)
 }
 
+fn rejection(error: &Refusal) -> serde_json::Value {
+    // The two inputs here are a step log and a set of original responses.
+    // Neither is a journal that replay.diff could open.
+    let remedy = NextAction::human(
+        "Check the scenario name and run ID against the original step log and capture directory. \
+         Keep the originals. If a response is missing, rerun the complete scenario in a fresh private directory.",
+    );
+    json!({"exit":error.exit().code(), "refusals":[{"code":error.code.code(),
+           "why":error.cause}], "next_actions":[remedy]})
+}
+
 fn main() -> ExitCode {
     match inspect(&env::args().skip(1).collect::<Vec<_>>()) {
         Ok(count) => {
@@ -46,12 +58,23 @@ fn main() -> ExitCode {
         }
         Err(why) => {
             let error = Refusal::new(RefCode::Ref531, why);
-            println!(
-                "{}",
-                json!({"exit":error.exit().code(), "refusals":[{"code":error.code.code(),
-                       "why":error.cause}], "next_actions":[error.next()]})
-            );
+            println!("{}", rejection(&error));
             ExitCode::from(error.exit().code())
         }
     }
+}
+
+#[test]
+fn an_incomplete_capture_needs_the_original_run() {
+    let why = fwaste_verify::e2e::scenarios::replay("e2e:bd-241", "test", "", |_| {
+        panic!("a missing log must fail before opening a capture")
+    })
+    .unwrap_err();
+    let refused = rejection(&Refusal::new(RefCode::Ref531, why));
+    assert_eq!(refused["exit"], 8);
+    assert_eq!(refused["refusals"][0]["code"], "FWASTE-REF-531");
+    let next: NextAction = serde_json::from_value(refused["next_actions"][0].clone()).unwrap();
+    next.check().unwrap();
+    assert!(next.argv.is_empty());
+    assert!(next.why.contains("original step log") && next.why.contains("fresh private directory"));
 }

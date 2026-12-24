@@ -7,8 +7,10 @@ use fwaste_core::registry::{self, NextDef};
 use fwaste_wire::canonical::from_strict_json;
 use serde_json::{Value, json};
 
+pub(super) mod atlas;
 pub(super) mod paid_stop;
 pub(super) mod quotes;
+pub(super) mod site;
 pub(super) mod trace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,22 @@ pub(crate) static REVIEWED: &[Scenario] = &[
         milestone: "M1",
         inputs: &[CASES, REFUSALS],
         prerequisites: &[("BD-012", "GATE-CORE-01"), ("BD-015", "GATE-LEDGER-01")],
+    },
+    Scenario {
+        task: "BD-240",
+        command: "e2e:bd-240",
+        gate: "GATE-TWIN-08",
+        milestone: "M1",
+        inputs: site::INPUTS,
+        prerequisites: &[("BD-030", "GATE-SURF-01")],
+    },
+    Scenario {
+        task: "BD-241",
+        command: "e2e:bd-241",
+        gate: "GATE-TWIN-06",
+        milestone: "M1",
+        inputs: atlas::INPUTS,
+        prerequisites: &[("BD-011", "GATE-CORE-03")],
     },
 ];
 
@@ -126,6 +144,8 @@ pub fn check_selection(
 impl Scenario {
     pub fn steps(&self) -> Result<Vec<ExpectedStep>, String> {
         let rows = match self.task {
+            "BD-240" => site::steps(),
+            "BD-241" => atlas::steps(),
             "BD-239" => paid_stop(),
             "BD-238" => quotes::steps(),
             "BD-027" => thin_trace()?,

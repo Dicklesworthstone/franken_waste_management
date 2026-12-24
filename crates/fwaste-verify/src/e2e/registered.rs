@@ -2,7 +2,7 @@
 //! alone cannot tell whether a script lost its last step or substituted a different successful command.
 
 use super::check_steps;
-use super::scenarios::{paid_stop::PaidStop, quotes::QuotePairs, trace};
+use super::scenarios::{atlas::Recovery, paid_stop::PaidStop, quotes::QuotePairs, site, trace};
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
 use fwaste_wire::envelope::{ExitCode, NextAction};
@@ -272,6 +272,8 @@ pub(super) fn checked_lines<'a>(
 
 #[derive(Default)]
 struct Outputs {
+    atlas: Recovery,
+    site: site::Rebuild,
     quotes: QuotePairs,
     paid: PaidStop,
     trace: trace::Trace,
@@ -280,6 +282,12 @@ struct Outputs {
 impl ExpectedStep {
     fn check_output(&self, output: &[u8], outputs: &mut Outputs) -> Result<(), &'static str> {
         let Some(verb) = self.verb.as_deref() else {
+            if self.fields["bead"] == "BD-240" {
+                return outputs.site.output(&self.name, output);
+            }
+            if self.fields["bead"] == "BD-241" {
+                return outputs.atlas.audit(&self.name, output);
+            }
             if self.fields["bead"] == "BD-239" && self.name == "custody" {
                 return outputs.paid.custody(output);
             }
@@ -318,6 +326,8 @@ impl ExpectedStep {
             return Err("captured verb, status or recovery differs from the registered result");
         }
         match (self.fields["bead"].as_str(), verb) {
+            (Some("BD-240"), "site.rebuild" | "quote.special") => site::response(&self.name, env)?,
+            (Some("BD-241"), "atlas.rehearsal") => outputs.atlas.response(&self.name, env)?,
             (Some("BD-238"), "quote.special") => outputs.quotes.check(&self.name, env)?,
             (Some("BD-239"), "reference.paid-stop") => {
                 outputs.paid.report(&self.name, output, env)?
