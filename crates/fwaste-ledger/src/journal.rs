@@ -175,6 +175,28 @@ pub fn scan_prefix(
     limit: Option<u64>,
     mut visit: impl FnMut(&CommitBody, StateRoot) -> Result<(), String>,
 ) -> Result<Scan, LedgerError> {
+    scan_indexed(
+        path,
+        limit,
+        &mut HashMap::new(),
+        |digest| *digest,
+        |body, root| {
+            visit(body, root)?;
+            Ok(PayloadDigest(body.payload.digest))
+        },
+    )
+}
+
+/// Validate a parent against the prefix *before* indexing the child. This
+/// needs only committed identities, even after payload expiry. Recovery
+/// supplies the writer's own retry index so it never builds a second copy.
+fn scan_indexed<T>(
+    path: &Path,
+    limit: Option<u64>,
+    index: &mut HashMap<OccurrenceId, T>,
+    payload: impl Fn(&T) -> PayloadDigest,
+    mut visit: impl FnMut(&CommitBody, StateRoot) -> Result<T, String>,
+) -> Result<Scan, LedgerError> {
     let mut s = Scan {
         entries: 0,
         head: StateRoot::genesis(),
@@ -189,6 +211,7 @@ pub fn scan_prefix(
     };
     let mut r = BufReader::with_capacity(1 << 20, f.take(limit.unwrap_or(u64::MAX)));
     let mut last_tx = i64::MIN;
+    let mut last_fence = 0;
     let mut buf = Vec::with_capacity(1024);
     loop {
         buf.clear();
@@ -235,8 +258,39 @@ pub fn scan_prefix(
                         rec.valid_start, rec.valid_end
                     ));
                 }
-                if let Err(e) = visit(&rec, stated) {
-                    s.mismatches.push(format!("line {line_no}: {e}"));
+                if rec.cell.trim().is_empty() {
+                    s.mismatches
+                        .push(format!("line {line_no}: blank company cell"));
+                }
+                if rec.payload.kind != PAYLOAD_KIND {
+                    s.mismatches.push(format!(
+                        "line {line_no}: expected payload kind {PAYLOAD_KIND}"
+                    ));
+                }
+                if rec.fence == 0 || rec.fence < last_fence {
+                    s.mismatches.push(format!(
+                        "line {line_no}: invalid writer fence {} after {last_fence}",
+                        rec.fence
+                    ));
+                }
+                last_fence = last_fence.max(rec.fence);
+                for parent in &rec.parents {
+                    if index.get(&parent.occurrence).map(&payload) != Some(parent.payload) {
+                        s.mismatches.push(format!(
+                            "line {line_no}: parent {parent} is not an earlier committed effect"
+                        ));
+                    }
+                }
+                match visit(&rec, stated) {
+                    Ok(item) => {
+                        if index.insert(rec.occurrence, item).is_some() {
+                            s.mismatches.push(format!(
+                                "line {line_no}: occurrence {} is committed twice",
+                                rec.occurrence
+                            ));
+                        }
+                    }
+                    Err(e) => s.mismatches.push(format!("line {line_no}: {e}")),
                 }
                 s.head = stated;
             }
@@ -349,15 +403,11 @@ pub fn replay(ledger: &Path, payloads: bool) -> Result<ReplayReport, LedgerError
     let (path, len) = synced_prefix(ledger)?;
     let cas = Cas::at(ledger);
     let retention = Retention::load(ledger).map_err(LedgerError::Io)?;
-    let mut seen: HashSet<OccurrenceId> = HashSet::new();
     let mut samples = HashMap::new();
     let mut verified = 0;
     let mut expired = 0;
     let mut failures = Vec::new();
     let s = scan_prefix(&path, Some(len), |b, _| {
-        if !seen.insert(b.occurrence) {
-            return Err(format!("occurrence {} is committed twice", b.occurrence));
-        }
         if payloads {
             match cas.get(&b.payload, &retention) {
                 Ok(bytes) => {
@@ -864,12 +914,15 @@ impl Writer {
         let mut index = HashMap::new();
         let mut max_fence = 0;
         let mut last_tx = i64::MIN;
-        let s = scan(&path, |b, root| {
-            max_fence = max_fence.max(b.fence);
-            last_tx = last_tx.max(b.tx_time);
-            let prev = index.insert(
-                b.occurrence,
-                Indexed {
+        let s = scan_indexed(
+            &path,
+            None,
+            &mut index,
+            |entry: &Indexed| entry.payload,
+            |b, root| {
+                max_fence = max_fence.max(b.fence);
+                last_tx = last_tx.max(b.tx_time);
+                Ok(Indexed {
                     payload: PayloadDigest(b.payload.digest),
                     intent: intent_digest(
                         b.kind,
@@ -881,13 +934,9 @@ impl Writer {
                     len: b.payload.len,
                     seq: b.seq,
                     root,
-                },
-            );
-            match prev {
-                Some(_) => Err(format!("occurrence {} is committed twice", b.occurrence)),
-                None => Ok(()),
-            }
-        })?;
+                })
+            },
+        )?;
         if !s.mismatches.is_empty() {
             return Err(mismatch_refusal(&path, &s.mismatches));
         }
