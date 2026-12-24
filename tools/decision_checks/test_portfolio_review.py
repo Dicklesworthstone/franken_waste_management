@@ -26,6 +26,28 @@ def saved(profile, spec, quote=None):
 
 
 class Measurements(unittest.TestCase):
+    def test_scaled_cents_match_direct_payoffs_through_year_200(self):
+        # Compare every integer to the direct discounted sum, before rounding.
+        for first, rate, years, price in ((0, "0", "200", "5"), (0, "0.07", "5", "45"),
+                                          (131, "0.000000000000000001", "35", "48.000000000000000001"),
+                                          (200, "1", "1", "2")):
+            with self.subTest(first=first, rate=rate):
+                profile = changed(life_years={"lo": str(first), "hi": "200"}, rate=rate, years=years,
+                                  price_per_st=price, tons_per_year="300.73", displaced_contribution_per_cy="5.41",
+                                  auf_st_per_cy={"lo": "0.25", "hi": "0.65"})
+                _, q, (lo, hi), lives = e124.profile(profile)
+                densities = (lo, Fraction(2, 5), hi) if first else (lo, hi)
+                columns, scale = review.scaled_payoffs(q, lives, densities)
+                self.assertGreater(scale, 0)
+                for column, density in zip(columns, densities, strict=True):
+                    direct = e124.payoffs(q, lives, density)
+                    self.assertEqual(column.keys(), direct.keys())
+                    for year, amount in column.items():
+                        self.assertIs(type(amount), int)
+                        exact = 100 * direct[year]
+                        self.assertEqual(Fraction(amount, scale), exact)
+                        self.assertEqual(review.bounds(amount, scale), [floor(exact), ceil(exact)])
+
     def test_every_report_matches_the_forward_worlds(self):
         # Explicitly expand each year, bias and band, including the limiting
         # density just above the cut. The reader works in the other direction.
@@ -71,7 +93,9 @@ class Measurements(unittest.TestCase):
             raw = encode(spec)
             with self.subTest(index=i):
                 report = saved(profile, raw)
+                self.assertNotIn("unavailable", json.loads(report)["result"]["measurements"])
                 replay = review.verify(profile, raw, report)["measurement_review"]
+                self.assertNotIn("unavailable", replay)
                 self.assertEqual(replay["report_sha256"], sha256(report).hexdigest())
 
     def test_two_readings_fix_the_life_without_granting_authority(self):

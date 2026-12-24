@@ -48,6 +48,35 @@ def oracle(ids, radius, shift):
 
 
 class Joint(unittest.TestCase):
+    def test_payoff_ranks_break_fixed_point_ties_in_both_directions(self):
+        tiny = Fraction(1, 2**256)
+        worlds = [(-1-2*tiny, 1+tiny), (-1, 1+2*tiny), (-tiny, tiny),
+                  (0, Fraction(1)), (Fraction(-1), 0), (-1-2*tiny, 1+tiny)]
+        indexed, values = measurement.payoff_ranks(worlds)
+        self.assertEqual(indexed, [(-4, 3), (-2, 4), (-1, 1), (0, 2), (-2, 0), (-4, 3)])
+        self.assertEqual([(values[lo], values[hi]) for lo, hi in indexed], worlds)
+        for i, value in values.items():
+            self.assertEqual(values[-i], -value)
+        # With unrelated denominators a common scale could grow without
+        # bound. All these values have the same leading fixed-point key.
+        close = [1 + Fraction(1, 2**256+k) for k in (9, 1, 5, 3, 7)]
+        indexed, values = measurement.payoff_ranks([(-x, x) for x in close])
+        self.assertEqual(indexed, [(-1, 1), (-5, 5), (-3, 3), (-4, 4), (-2, 2)])
+        self.assertEqual([values[i] for i in range(1, 6)], sorted(close))
+
+    def test_reciprocal_cut_matches_direct_discounted_volume(self):
+        for rate, years in (("0", "1"), ("0.07", "5"), ("0.456789012345678901", "200")):
+            with self.subTest(rate=rate):
+                raw = changed(life_years=dict(lo="191", hi="200"), rate=rate, years=years,
+                              auf_st_per_cy=dict(lo="0.31", hi="0.67"))
+                _, q, auf, lives = e124.profile(raw)
+                low, high = (e124.payoffs(q, lives, end) for end in auf)
+                for cut in (Fraction("0.310000000000000001"), Fraction(2, 5), Fraction("0.669999999999999999")):
+                    middle = portfolio.at_cut(low, high, auf, cut, monotonic()+0.1)
+                    self.assertEqual(middle, e124.payoffs(q, lives, cut))
+                    with self.assertRaisesRegex(TimeoutError, "time budget"):
+                        portfolio.at_cut(low, high, auf, cut, monotonic())
+
     def test_payoff_order_preserves_exact_losses_costs_and_witnesses(self):
         # Repeat and scramble worlds. Some opposite signs differ by less
         # than a float can resolve, and costs need not share the payoff scale.

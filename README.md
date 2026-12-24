@@ -1857,6 +1857,13 @@ to run the timed Python children under `/usr/sbin/taskpolicy -a`. The step log r
 that prefix, so use the same setting when checking the transcript. The deadline still
 uses elapsed time and each search runs once. Other operating systems ignore the setting.
 
+Some tests search and replay in the test process itself. On a busy Mac, apply the
+same scheduling policy there as well. Run this with the Python environment used for the checks.
+
+```bash
+FWASTE_REPLAY_TASKPOLICY=1 /usr/sbin/taskpolicy -a python3 -I -B -m unittest discover -s tools/decision_checks
+```
+
 In the bootstrap example, both synthetic rankings get 186 of 190 comparisons right. What changes
 is where the four errors fall. With four disjoint pairs, the 95th percentile of the error rate is
 1/20. When all four errors involve one market, it rises to 1/15. Drawing that market repeatedly
@@ -2120,7 +2127,9 @@ three years higher in the upper band. The calculation retains all AUF values wit
 Both relationships are scenario assumptions. Identical instruments share the same reading.
 
 `alternatives` shows every eligible subset, its worst report and the net reduction after costs.
-The comparison uses exact amounts and breaks ties by fewer readings, then ID. The search allows
+The search compares exact payoffs, even when they differ by a fraction of a cent. It breaks
+ties by fewer readings, then ID. Replay reconstructs the values in a common integer unit
+before rounding the displayed bounds outwards to cents. The search allows
 eight candidates, two purchases, 1,024 joint states and 1,024 report cells across subsets.
 If it reaches a limit or exceeds 100 ms, the original quote analysis remains available and
 `measurements.unavailable` replaces the choices. The unpinned command exits 0 in this case.

@@ -88,6 +88,19 @@ def worlds(lives, bands, radius, shift, models):
     return bounds, {name: columns[model] for name, model in models.items()}
 
 
+def at_cut(low, high, auf, cut, deadline):
+    # At each life the displaced volume is proportional to reciprocal AUF.
+    # Interpolate the two exact quote columns in volume, before cent rounding.
+    weight = Fraction(auf[0], cut) * Fraction(auf[1] - cut, auf[1] - auf[0])
+    other = 1 - weight
+    middle = {}
+    for t, value in low.items():
+        if monotonic() >= deadline:
+            raise TimeoutError("measurement search exceeded its time budget")
+        middle[t] = weight * value + other * high[t]
+    return middle
+
+
 def compare(bounds, readings, costs, deadline):
     rows, ranking = [], []
     for choice, residual, count, witness, (lo, hi) in measurement.alternatives(
@@ -150,7 +163,7 @@ def scenario(profile, raw, quote, auf):
 
 
 def analyze(profile, raw, quote=None, *, seconds=0.1):
-    card, q, auf, lives, low, high, _ = e124.valuation(profile, quote)
+    card, _, auf, lives, low, high, _ = e124.valuation(profile, quote)
     spec = scenario(profile, raw, quote, auf)
     result = dict(spec.metadata)
     if not isfinite(seconds):
@@ -159,7 +172,7 @@ def analyze(profile, raw, quote=None, *, seconds=0.1):
     try:
         bands = [(low, high)]
         if spec.boundary is not None:
-            middle = e124.payoffs(q, lives, spec.boundary)
+            middle = at_cut(low, high, auf, spec.boundary, deadline)
             bands = [(low, middle), (middle, high)]
         bounds, readings = worlds(lives, bands, spec.radius, spec.shift, spec.models)
         result.update(compare(bounds, readings, spec.costs, deadline))

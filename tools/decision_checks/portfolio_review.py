@@ -7,7 +7,7 @@ import json
 import re
 from hashlib import sha256
 from itertools import combinations, pairwise
-from math import ceil, floor, isfinite
+from math import isfinite, lcm
 from time import monotonic
 
 import e124
@@ -95,35 +95,52 @@ def intersections(models, lives, radius, band, shift):
             yield key, start, stop, total-stop, total-start, stop-start+1
 
 
-def payoffs(q, lives, densities):
-    """Exact present cents. Use the closed annuity formula and each density endpoint."""
+def scaled_payoffs(q, lives, densities):
+    """Return exact present values at each endpoint and the number of units per cent."""
     rate = q["rate"]
     d = 1 / (1 + rate)
     annuity = (1-d**q["years"]) / rate if rate else q["years"]
     tons = q["tons_per_year"] * 100
     offer = tons * (q["price_per_st"] - q["variable_cost_per_st"]) * annuity
     displacement = tons * q["years"] * q["displaced_contribution_per_cy"]
-    return [{t: offer - displacement * d**t / auf for t in lives} for auf in densities]
+    charges = [displacement / auf for auf in densities]
+    # One denominator makes the many report comparisons integer comparisons.
+    # Reserve the largest discount denominator before scaling the charges.
+    power = d.denominator ** lives[-1]
+    scale = lcm(offer.denominator, power * lcm(*(x.denominator for x in charges)))
+    fixed = offer.numerator * (scale // offer.denominator)
+    weights = [x.numerator * ((scale // power) // x.denominator) for x in charges]
+    amounts = [{} for _ in charges]
+    # factor = power * d**t. Each successive year consumes one of the
+    # remaining denominator factors, so this division is always exact.
+    factor = d.numerator**lives[0] * d.denominator**(lives[-1] - lives[0])
+    for t in lives:
+        if t != lives[0]:
+            factor = factor // d.denominator * d.numerator
+        for column, weight in zip(amounts, weights, strict=True):
+            column[t] = fixed - weight * factor
+    return amounts, scale
 
 
-def bounds(x):
-    return [floor(x), ceil(x)]
+def bounds(x, scale):
+    return [x // scale, -(-x // scale)]
 
 
-def conditional(readings, ranges, net, attained):
+def conditional(readings, ranges, net, attained, scale):
     lo, hi = net
     accept, reject = max(0, -lo), max(0, hi)
     # At an open AUF cut every feasible net can be positive even though
     # the infimum is zero. The supremum always has a feasible endpoint.
     positive = lo > 0 or (lo == 0 and not attained)
     return {"readings": readings, "states": sum(r["states"] for r in ranges), "ranges": ranges,
-            "net_pv_cents": [floor(lo), ceil(hi)], "infimum_attained": attained,
-            "accept_regret_cents": bounds(accept),
-            "reject_regret_cents": bounds(reject), "minimax_regret_cents": bounds(min(accept, reject)),
+            "net_pv_cents": [lo // scale, -(-hi // scale)], "infimum_attained": attained,
+            "accept_regret_cents": bounds(accept, scale),
+            "reject_regret_cents": bounds(reject, scale),
+            "minimax_regret_cents": bounds(min(accept, reject), scale),
             "sign": "positive" if positive else "negative" if hi < 0 else "unresolved"}
 
 
-def reports(names, spec, lives, amounts, endpoints, readings, limit, deadline):
+def reports(names, spec, lives, amounts, scale, endpoints, readings, limit, deadline):
     instruments = [spec.models[n] for n in names]
     target = tuple(readings[n] for n in names) if readings and readings.keys() == set(names) else None
     cells, ranges, closed_minimum = {}, [], None
@@ -150,7 +167,7 @@ def reports(names, spec, lives, amounts, endpoints, readings, limit, deadline):
         return cells, None
     if target not in cells:
         return cells, Conflict(readings, [dict(zip(names, key, strict=True)) for key in sorted(cells)])
-    return cells, conditional(readings, ranges, cells[target], closed_minimum == cells[target][0])
+    return cells, conditional(readings, ranges, cells[target], closed_minimum == cells[target][0], scale)
 
 
 def comparison(q, lives, auf, spec, endpoints, readings, deadline):
@@ -160,11 +177,11 @@ def comparison(q, lives, auf, spec, endpoints, readings, deadline):
         raise TimeoutError("measurement review exceeds 1024 joint states")
     if monotonic() >= deadline:
         raise TimeoutError("measurement review exceeded its time budget")
-    amounts = payoffs(q, lives, densities)
+    amounts, scale = scaled_payoffs(q, lives, densities)
     rows, score, used, detail = [], [], 0, None
     for size in range(3):
         for names in combinations(sorted(spec.models), size):
-            cells, selected = reports(names, spec, lives, amounts, endpoints, readings, 1024-used, deadline)
+            cells, selected = reports(names, spec, lives, amounts, scale, endpoints, readings, 1024-used, deadline)
             used += len(cells)
             if selected is not None:
                 detail = selected
@@ -173,12 +190,13 @@ def comparison(q, lives, auf, spec, endpoints, readings, deadline):
             if not names:
                 baseline = loss
             fee = sum(int(spec.costs[i]*100) for i in names)
-            score.append((loss+fee, size, names))
+            total = loss + fee * scale
+            score.append((total, size, names))
             rows.append({"signals": list(names), "cells": len(cells), "cost_cents": fee,
-                         "worst_cost_cents": bounds(loss+fee), "residual_regret_cents": bounds(loss),
-                         "net_reduction_cents": bounds(baseline-loss-fee),
+                         "worst_cost_cents": bounds(total, scale), "residual_regret_cents": bounds(loss, scale),
+                         "net_reduction_cents": bounds(baseline-total, scale),
                          "worst_report": dict(zip(names, witness, strict=True)),
-                         "worst_report_net_pv_cents": [floor(lo), ceil(hi)]})
+                         "worst_report_net_pv_cents": [lo // scale, -(-hi // scale)]})
     winners = []
     for budget in range(3):
         index = min((s, i) for i, s in enumerate(score) if s[1] <= budget)[1]

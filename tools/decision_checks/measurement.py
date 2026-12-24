@@ -1,7 +1,7 @@
 """Offline E124 counterexamples for the plan. No purchasing or acceptance authority."""
 from fractions import Fraction
 from itertools import combinations, groupby, product, repeat
-from math import ceil, floor, isfinite
+from math import ceil, floor, isfinite, lcm
 from time import monotonic
 
 YEARS = range(8, 21)
@@ -137,13 +137,31 @@ def payoff_ranks(bounds):
     runs = [(pair, sum(1 for _ in group)) for pair, group in groupby(bounds)]
     # A signed rank preserves order, zero and negation. Those are the only
     # operations in the cell extrema and minimax loss. Keep one slot per world.
-    amounts = sorted({0} | {abs(x) for pair, _ in runs for x in pair})
+    # A long discount horizon can leave thousands of bits in a denominator.
+    # Use reduced ratios for lookups to avoid repeated rational hashing.
+    magnitudes = {(0, 1): 0}
+    for pair, _ in runs:
+        for x in pair:
+            value = abs(x)
+            magnitudes[value.numerator, value.denominator] = value
+
+    # Long offers often share one denominator per AUF endpoint. Order these
+    # as integers even if hundreds of payoffs converge on the same amount.
+    # Bound the LCM to three factors (low, cut, high). For arbitrary inputs
+    # use a monotone prefix and break every tie with the original fraction.
+    denominators = {d for n, d in magnitudes if n}
+    if len(denominators) <= 3:
+        scale = lcm(*denominators)
+        weights = {d: scale // d for d in denominators | {1}}
+        amounts = sorted(magnitudes.values(), key=lambda x: x.numerator * weights[x.denominator])
+    else:
+        amounts = sorted(magnitudes.values(), key=lambda x: ((x.numerator << 64) // x.denominator, x))
     values = {i: x for i, x in enumerate(amounts)}
     values.update({-i: -x for i, x in enumerate(amounts) if i})
-    rank = {x: i for i, x in values.items()}
+    rank = {(x.numerator, x.denominator): i for i, x in values.items()}
     indexed = []
     for (lo, hi), count in runs:
-        indexed.extend([(rank[lo], rank[hi])] * count)
+        indexed.extend([(rank[lo.numerator, lo.denominator], rank[hi.numerator, hi.denominator])] * count)
     return indexed, values
 
 
