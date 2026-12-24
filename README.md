@@ -2370,7 +2370,11 @@ bun run deploy    # build, draw the section cards, test and publish with wrangle
 ```
 
 The decision engine's build record names the source revision, toolchain, WASI target and optimizer.
-`bun run wasm` hashes the input paths and bytes, target and toolchain before submitting the job.
+Both `engine/engine.json` and the local site check include the ordered Cargo arguments in `profile`.
+`bun run wasm` hashes the input paths and bytes, target, toolchain and Cargo release settings
+before submitting the job. It uses the pinned nightly's `-Ztrim-paths` to keep the worker's
+local paths out of the public module. The builder and release check also scan the bytes for
+home directories and compiler and cache paths. Rebuild older modules with `bun run wasm`.
 It sends the digest to the compiler and asks the optimized module for it before replacing the previous
 engine. A stale target file or a source edit during the build stops the replacement. A release repeats
 the module check and compares the source bytes with the recorded commit. Later unrelated commits are fine.
@@ -2378,9 +2382,10 @@ The digest catches a crossed build. It cannot attest to the remote worker.
 
 On a busy fleet, `RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS=3600 bun run wasm` allows an hour in the queue
 in addition to the compiler timeout. A positive `RCH_DAEMON_RESPONSE_TIMEOUT_SECS` takes precedence.
-The separate machine check
-compares `landfill.js` and `landfill.wasm` with their recorded digests. A previously admitted pair may have no
-known source revision. Keep that distinction in release evidence. A local preview can run with a warning.
+The separate machine check compares `landfill.js` and `landfill.wasm` with their recorded digests.
+The decision module's path check does not cover this pair. A previously admitted machine module can
+retain compiler paths and have no known source revision. Keep that distinction in release evidence.
+A local preview can run with a warning.
 The release check runs before the build replaces `out/`. For a local rehearsal, set `OUT_DIR` to
 a new directory under an existing writable parent. The build, link checker and local Chrome tests
 will use that same output. The builder refuses an existing destination. The local smoke test blocks
