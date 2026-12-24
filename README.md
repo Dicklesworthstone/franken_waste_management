@@ -221,18 +221,20 @@ gaps and how to build and verify the current edition.
 >   receipt trace, and a replay with deliberately altered transcripts.
 > - **BD-024** (the known-answer register) is in progress. `registries/ka.toml` holds all 94 KA rows of Appendix K
 >   and their 121 revisions, each word for word: a correction is a new revision citing its ruling, and the old one
->   stays. `registries/ka.lock` is append-only, and editing or removing a locked revision, fixture or note is refused
+>   stays. `registries/ka.lock` is append-only. Editing or removing a locked revision, unit summary, fixture or note is refused
 >   (REF-538). An executable fixture runs only at its row's active revision, so a stale one is refused even when its
 >   amounts match (REF-541). KA-WST-01, 02, 03 and 66 run from their fixtures against `fwaste-core`'s units, and
->   KA-WST-60, 61, 61b, 61c and 62 through the E124 card (`cargo test -p xtask --test ka_register`). The
+>   KA-WST-60, 61, 61b, 61c and 62 through the E124 card (`cargo test -j 1 --locked -p xtask --test ka_register`).
+>   [Cases 80, 81 and 91](#inspect-the-active-known-answers) exercise the two material balances,
+>   unweighed service bills and the before-and-after views of a corrected ticket month. The
 >   [landfill replay](docs/twin-known-answers.md) binds 63, 64, 64b, 64c, 65, 76 and 92 to the separate ingest
 >   calculator. Case 76 remains unresolved. The California metric control reproduces the historical figures,
 >   but the active short-ton calculation changes the median and the set of comparable pairs. The original
 >   November 30 B4 source bytes still need authentication.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
 >   `registries/ka.toml` must equal Appendix K.5's assignment for its base number. The 87 assigned base numbers
->   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. At the December 23 review
->   only 16 of the 80 had a declared runner, including the unresolved case 76.
+>   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 19 have a
+>   runner declaration, including the unresolved case 76. The other 61 still need one.
 >   `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
 >   run id.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
@@ -321,7 +323,7 @@ gaps and how to build and verify the current edition.
 >   the `fwaste` binary parses against it. An unknown word gets a runnable "did you mean"; a verb registered for a
 >   later milestone is refused with FWASTE-REF-535. The [dispatcher](crates/fwaste-cli/src/run.rs) lists all
 >   59 M0 verbs as built. Run `fwaste robot-docs verb list` to check your build. Gate evidence for each
->   capability is tracked separately.
+>   capability is tracked separately. See [how to follow a milestone refusal](#follow-a-milestone-refusal).
 >   - `fwaste robot-docs`, the index: the worlds (only `sim` runs here), the grammar, the verb groups and the
 >     topics, each saying whether this build has it. The tour, nouns and study topics are available too.
 >   - [Airspace surveys](docs/airspace.md) and [haul paths](docs/haul-paths.md) from pinned inputs.
@@ -509,6 +511,28 @@ exercise. A real profile requires its own approval. `jq -j` preserves the origin
 The two `fwaste:example/` names above select packaged inputs explicitly. Prefix a local path with `./` if it
 has the same name. An unreadable local file still fails. If `doctor` reports missing material tables, follow
 [the W0 restoration steps](#restore-the-w0-material-tables) before checking the installation again.
+
+### Follow a milestone refusal
+
+`fwaste gym baselines` names a later milestone. On M0 it exits 2 with `FWASTE-REF-535`.
+The public follow-up, `fwaste robot-docs verb list --milestone M0`, lists what this build can run.
+
+If you specify a world, principal or mandate, the CLI checks whether that caller can read the list.
+An allowed action keeps the supplied options and time cut. Pass the returned `argv` as separate
+arguments, including any spaces in a filename. The CLI checks the grant again at execution time.
+An earlier `--as-of` cannot revive an expired grant. A quarantined policy requires an independent
+rerun, so the action is `human` and has no command.
+
+To check this against a matching M0 binary on your path, run from the repository root with Python 3.11 or newer.
+
+```bash
+timeout -k 10 1590 python3 -I -B tests/e2e/gate-core-02/verbs.py --binary fwaste
+```
+
+The exercise tries all 252 published examples under a quarantined Sim policy. It then retries
+the 193 later verbs under a grant that permits only the listing and follows each returned command.
+It checks the caller, eight claim flags and the exact 59 available verbs. This covers the verb
+examples. GATE-CORE-02 also requires checking recovery for every registered refusal code.
 
 ### Trace a result
 
@@ -2288,6 +2312,52 @@ The runner compares the exact log line, hashes the original stdout and checks th
 against the wire format and refusal catalog. Print only the step lines on a successful run.
 Missing or extra steps, reordered output and unannounced refusals fail. The private captures
 expire with the scratch checkout. Registration checks cannot establish who controls the runner.
+
+### Inspect the active known answers
+
+From the root, use a build worker matching your host for the [selector](crates/xtask/examples/ka_select.rs).
+For example, on Apple Silicon with the matching toolchain and Cargo shim, run
+
+```bash
+target=aarch64-apple-darwin
+timeout -k 10 1800 cargo +1.99.0 build --locked --target "$target" -p xtask --example ka_select -j 1
+export PATH="$PWD/target/$target/debug/examples:$PATH"
+timeout -k 10 90 ka_select --stream
+timeout -k 10 90 ka_select --stream KA-WST-91 1
+timeout -k 10 90 ka_select --assignments
+```
+
+The three synthetic stream cases check the computed values against the locked revision.
+Case 80 accounts separately for 85 short tons of wet stock and 16 short tons of carbon.
+Case 81 bills 10 and 12 loose cubic yards at $20 each and refuses both mass conversions.
+Case 91 reads 200 ticket rows, finds three billing problems and shows a 4,000 lb shortfall
+on March 14. A later correction clears the shortfall. The earlier view still shows it.
+
+`--assignments` reads the plan, active revisions and verb registry. Each entry gives the
+units, module, milestone target and either a runner declaration or the module that still
+owes one, where specified. Dates come from §55.1. Eight M2 rows have no named module.
+Cases 14, 15 and 50 have no K.5 assignment. The report counts the three accounting
+cases, five exact oracles and one refusal per registered verb separately. It checks no
+execution evidence. The [seven landfill cases](docs/twin-known-answers.md) still use
+their own calculator and the California discrepancy remains open.
+
+To check the matrix and the trace together, use a fresh private capture directory.
+The reader checks the original matrix bytes against the local register before saving them.
+
+```bash
+set -eu
+umask 077
+dir=$(mktemp -d "${TMPDIR:?Set a private scratch directory}/assignments.XXXXXXXX")
+mkdir "$dir/outputs"
+export FWASTE_E2E_RUN_ID="local-$(python3 -I -B -c 'import uuid; print(uuid.uuid4().hex)')"
+FWASTE_E2E_CAPTURE="$dir/outputs" timeout -k 10 4340 bash tests/e2e/gate-scope-02/bd-025.sh > "$dir/steps.jsonl"
+timeout -k 10 90 ka_select --check-steps "$FWASTE_E2E_RUN_ID" < "$dir/steps.jsonl"
+key=$(printf k5_matrix | shasum -a 256 | cut -d' ' -f1)
+timeout -k 10 90 python3 -I -B tests/e2e/gate-scope-02/test_matrix.py "$FWASTE_E2E_RUN_ID" < "$dir/outputs/$key"
+```
+
+Expect ten steps with the same run ID. The last command challenges the matrix reader with
+altered copies of the captured data. These local checks cannot issue a signed gate record.
 
 ### Check the ticket-to-receipt trace
 
