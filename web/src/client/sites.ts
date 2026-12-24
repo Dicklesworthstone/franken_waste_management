@@ -57,8 +57,10 @@ export async function follow(fn: Listener, needs?: "gas" | "ground", near?: Elem
   listen(give, near);
   const id = current;
   const p = await place(id);
-  // A twin sets itself up on its first landfill, which can wait for the page to stop scrolling.
+  // A twin sets itself up on its first landfill, which can wait for the page to stop scrolling, and does it in a task
+  // of its own: building the twin took one already, and the page draws a frame between the two.
   await calm();
+  await new Promise((go) => setTimeout(go, 0));
   // One picked while this was loading has been handed over already.
   if (id === current) give(p);
   if (given) return;
