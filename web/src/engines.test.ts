@@ -1,11 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 import { aerialFiles, checkExtract, fleet, publicExtract, readExtractTables } from "./data";
 import { extractFiles, federal, newOutput, siteAssets } from "./release";
-import { buildDigest, buildTimeout, decisionProfile, engineInputs, engineSources, problems, recordEngine, recordLandfill, sha256, type EngineRecord } from "./engines";
+import { buildDigest, buildTimeout, checkMachineSnapshot, decisionProfile, engineInputs, engineSources, inspectEngines, machineInputs, machineManifest, problems, recordEngine, recordLandfill, sha256, type EngineRecord } from "./engines";
+import { compilerOf } from "./landfill-engine";
+import { machineCandidate, restoreMachine, selectedMachine, type MachineBuild } from "./machine";
 
 const repo = resolve(import.meta.dir, "../..");
 const made: string[] = [];
@@ -204,7 +206,11 @@ checkoutTest("a decision engine matches its record until it, or a source it was 
   recordEngine(repo, dir, "test", engineInputs(repo));
   expect(problems(repo, dir, { machine: false })).toEqual([]);
 
+  const { decision } = inspectEngines(repo, dir, { machine: false });
   writeFileSync(join(dir, "engine.wasm"), "another engine");
+  expect(decision?.bytes.toString()).toBe("not really an engine");
+  expect(decision?.record.engine.sha256).toBe(sha256("not really an engine"));
+  expect(inspectEngines(repo, dir, { machine: false }).decision).toBeUndefined();
   expect(say(problems(repo, dir, { machine: false }))).toContain("replaced after it was built");
   writeFileSync(join(dir, "engine.wasm"), "not really an engine");
 
@@ -248,6 +254,132 @@ checkoutTest("the machine's script and module must be the pair recorded together
   const crossed = problems(repo, dir);
   expect(say(crossed)).toContain("landfill.wasm is not what landfill.json records");
   expect(crossed[0]!.next).toContain("bun run physics");
+});
+
+checkoutTest("replacing the machine and its local record cannot select a new release", () => {
+  const dir = scratch();
+  writeFileSync(join(dir, "engine.wasm"), "x");
+  recordEngine(repo, dir, "test", engineInputs(repo));
+  writeFileSync(join(dir, "landfill.js"), "throw Error('unreviewed script')");
+  writeFileSync(join(dir, "landfill.wasm"), "unreviewed module");
+  recordLandfill(dir, { revision: null, uncommitted: null, note: "private build note" }, {});
+  expect(problems(repo, dir)).toEqual([]);
+  const found = problems(repo, dir, { release: true });
+  expect(say(found)).toContain("machine release pin");
+  expect(say(found)).not.toContain("private build note");
+});
+
+checkoutTest("the quote preflight can run with only the web modules declared by BD-238", () => {
+  const dir = scratch();
+  for (const file of ["engines.ts", "wasm.ts", "wasi.ts"]) cpSync(join(import.meta.dir, file), join(dir, file));
+  const p = Bun.spawnSync([process.execPath, "-e",
+    'import { problems } from "./engines"; console.log(JSON.stringify(problems(".", ".", { machine: false })))'], {
+    cwd: dir, timeout: 30_000,
+  });
+  expect(p.exitCode).toBe(0);
+  expect(JSON.parse(p.stdout.toString())).toEqual([
+    { what: "engine/engine.wasm is missing", next: "rebuild it with `bun run wasm`, which also writes engine/engine.json" },
+  ]);
+});
+
+// Inert bytes exercise selection and restore without executing a candidate or
+// needing ignored files in a fresh checkout. The release build runs all flights.
+function localMachine() {
+  const dir = scratch();
+  const flight = join(dir, "flight.json");
+  writeFileSync(flight, "[]");
+  writeFileSync(join(dir, "landfill.js"), "throw Error('never run this')");
+  writeFileSync(join(dir, "landfill.wasm"), "module");
+  const source = { revision: "ab".repeat(20), uncommitted: false, note: "private build note" };
+  const tools = { "wasm-bindgen": "wasm-bindgen 0.2.128", "wasm-opt": "wasm-opt version 125" };
+  const build: MachineBuild = { target: "wasm32-unknown-unknown", raw: sha256("input"), beforeOptimization: sha256("middle"),
+    compiler: "rustc 1.99.0-nightly (3659db0d3 2026-07-05)", sourceTree: "cd".repeat(20), cargoLock: sha256("lock") };
+  const record = recordLandfill(dir, source, tools, build);
+  const { selection } = machineCandidate(dir, flight);
+  return { dir, record, flight, selection, source, tools, build };
+}
+
+test("a reviewed pin covers both files, the flight table and every reported build input", () => {
+  const { dir, record, flight, selection, source, tools, build } = localMachine();
+  const check = () => selectedMachine(dir, flight, selection.pin);
+  expect(check().selection).toEqual(selection);
+  expect(selection.sourceReceipt).toBeNull();
+  expect(() => selectedMachine(dir, flight, "")).toThrow(/release pin/);
+  for (const replacement of [
+    { source: { ...source, revision: "ef".repeat(20) } },
+    { tools: { ...tools, "wasm-bindgen": "wasm-bindgen 0.2.127" } },
+    { tools: { ...tools, "wasm-opt": "wasm-opt version 124" } },
+    ...["raw", "beforeOptimization", "compiler", "sourceTree", "cargoLock"].map((key) =>
+      ({ build: { ...build, [key]: key === "compiler" ? null : sha256("other") } })),
+  ]) {
+    writeFileSync(join(dir, "landfill.json"), JSON.stringify({ ...record, ...replacement }));
+    expect(check).toThrow(/release pin/);
+  }
+  for (const name of ["landfill.js", "landfill.wasm", "flight.json"]) {
+    const file = join(dir, name);
+    const original = readFileSync(file);
+    writeFileSync(file, "replaced");
+    recordLandfill(dir, source, tools, build);
+    expect(check).toThrow(/release pin/);
+    writeFileSync(file, original);
+  }
+  recordLandfill(dir, { ...source, uncommitted: true }, tools, { ...build, sourceTree: null });
+  const dirty = machineCandidate(dir, flight);
+  expect(() => selectedMachine(dir, flight, dirty.selection.pin)).toThrow(/uncommitted/);
+});
+
+test("restoring a reviewed pair leaves existing files alone and keeps local notes out of the record", () => {
+  const { dir, record, flight, selection } = localMachine();
+  const destination = scratch();
+  writeFileSync(join(destination, "engine.wasm"), "decision");
+  writeFileSync(join(dir, "landfill.json"), JSON.stringify({ ...record, workspace: "private checkout" }));
+  expect(restoreMachine(dir, destination, flight, selection.pin)).toEqual(selection);
+  expect(selectedMachine(destination, flight, selection.pin).selection).toEqual(selection);
+  const restored = readFileSync(join(destination, "landfill.json"), "utf8");
+  expect(restored).not.toContain("private");
+  expect(JSON.parse(restored).built).toBeNull();
+  expect(readFileSync(join(destination, "engine.wasm"), "utf8")).toBe("decision");
+  expect(() => restoreMachine(dir, destination, flight, selection.pin)).toThrow(/existing/);
+  const previous = scratch();
+  symlinkSync(join(dir, "landfill.wasm"), join(previous, "landfill.wasm"));
+  expect(() => restoreMachine(dir, previous, flight, selection.pin)).toThrow(/existing/);
+  expect(existsSync(join(previous, "landfill.js"))).toBe(false);
+  const missing = join(previous, "fresh");
+  expect(() => restoreMachine(dir, missing, flight, sha256("unreviewed"))).toThrow(/release pin/);
+  expect(existsSync(missing)).toBe(false);
+  const linked = join(previous, "flight");
+  symlinkSync(flight, linked);
+  expect(() => restoreMachine(dir, missing, linked, selection.pin)).toThrow(/regular file/);
+  expect(existsSync(missing)).toBe(false);
+});
+
+test("untrusted build details cannot become public machine metadata", () => {
+  const { dir, record, flight, tools, build } = localMachine();
+  for (const change of [
+    { tools: { ...tools, "wasm-bindgen": "wasm-opt version 125" } },
+    { tools: { ...tools, "wasm-opt": "private details" } },
+    { source: { revision: null, uncommitted: false } },
+    { build: { ...build, compiler: "rustc from private checkout" } },
+    { build: { ...build, cargoLock: "private details" } },
+    { build: { ...build, target: "wasm32-wasip1" } },
+  ]) {
+    writeFileSync(join(dir, "landfill.json"), JSON.stringify({ ...record, ...change }));
+    expect(() => machineCandidate(dir, flight)).toThrow(/^missing fields or unreadable engine\/landfill\.json$/);
+  }
+});
+
+test("read rustc only from the recognized producer section, never from module text", () => {
+  const name = "1.99.0-nightly (3659db0d3 2026-07-05)";
+  const module = (section: string, contents: string) => {
+    const payload = Buffer.from(String.fromCharCode(section.length) + section + contents);
+    expect(payload.length).toBeLessThan(128);
+    return Buffer.concat([Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 0, payload.length]), payload]);
+  };
+  const data = "\x02\x08language\x01\x04Rust\x00\x0cprocessed-by\x01\x05rustc" + String.fromCharCode(name.length) + name;
+  expect(compilerOf(module("producers", data))).toBe("rustc " + name);
+  expect(compilerOf(module("unrelated", data))).toBeNull();
+  expect(compilerOf(module("producers", data.slice(0, -1)))).toBeNull();
+  expect(compilerOf(module("producers", data + "private details"))).toBeNull();
 });
 
 checkoutTest("a source export with no Git history can be previewed but cannot prove a release", () => {
@@ -296,6 +428,32 @@ function committedTree() {
   expectCleanRecord(tree, dir);
   return { tree, git, dir, clean };
 }
+
+checkoutTest("the machine tree must supply the manifest and locked graph, including ignored files", () => {
+  const { tree, git } = committedTree();
+  const dir = join(tree, dirname(machineManifest));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(tree, machineManifest), "[workspace]\n");
+  writeFileSync(join(tree, "rust-toolchain.toml"), '[toolchain]\nchannel = "nightly-2026-07-06"\n');
+  writeFileSync(join(dir, "Cargo.lock"), "version = 4\n");
+  writeFileSync(join(dir, ".gitignore"), "Cargo.lock\n");
+  git("add", "-A");
+  git("-c", "user.name=test", "-c", "user.email=test@invalid", "commit", "-qm", "manifest");
+  expect(machineInputs(tree)).toMatchObject({ uncommitted: true, sourceTree: null, cargoLock: sha256("version = 4\n") });
+  git("add", "-f", "--", join(dir, "Cargo.lock"));
+  git("-c", "user.name=test", "-c", "user.email=test@invalid", "commit", "-qm", "locked");
+  const tracked = machineInputs(tree);
+  expect(tracked.uncommitted).toBe(false);
+  expect(tracked.sourceTree).toMatch(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+  writeFileSync(join(dir, "Cargo.lock"), "version = 3\n");
+  expect(machineInputs(tree)).toMatchObject({ revision: tracked.revision, uncommitted: true, sourceTree: null, cargoLock: sha256("version = 3\n") });
+  const receipt = { revision: tracked.revision!, sourceTree: tracked.sourceTree!, cargoLock: tracked.cargoLock, toolchain: "nightly-2026-07-06" };
+  expect(checkMachineSnapshot(tree, receipt)).toEqual(receipt);
+  expect(() => checkMachineSnapshot(tree, { ...receipt, sourceTree: "ab".repeat(20) })).toThrow(/machine tree/);
+  expect(() => checkMachineSnapshot(tree, { ...receipt, cargoLock: sha256("version = 3\n") })).toThrow(/lockfile/);
+  expect(() => checkMachineSnapshot(tree, { ...receipt, toolchain: "stable" })).toThrow(/toolchain/);
+  expect(readFileSync(join(dir, "Cargo.lock"), "utf8")).toBe("version = 3\n");
+});
 
 checkoutTest("a false build record cannot vouch for an unrelated module or replace a previous pair", () => {
   const { tree, dir, clean } = committedTree();

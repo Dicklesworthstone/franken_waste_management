@@ -12,12 +12,21 @@
  *
  *   bun src/engines.ts                       check, as the build does
  *   bun src/engines.ts admit-landfill NOTE   record the machine's engine as it stands, with a note of where it came from
+ *   bun src/engines.ts machine-pin           inspect a proposed machine selection without executing JavaScript
+ *   bun src/engines.ts restore-landfill DIR  restore a previously selected machine into a fresh checkout
+ *   bun src/engines.ts check-landfill-source check the historical RCH snapshot without changing checkouts
  */
 import { Buffer } from "node:buffer";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve } from "node:path";
+import type { LandfillRecord, Machine, MachineReceipt } from "./machine";
 
+export type { LandfillRecord };
 export const sha256 = (bytes: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+
+// BD-238 admits only the decision engine and WASI adapter. A machine-free
+// comparison must work without loading any of the website's other modules.
+const machineChecks = () => require("./machine") as typeof import("./machine");
 
 /** Leave the compiler its full budget after waiting for a worker. RCH reads the global setting first. */
 export function buildTimeout(compileMs: number, env: Record<string, string | undefined> = process.env): number {
@@ -34,6 +43,7 @@ export function buildTimeout(compileMs: number, env: Record<string, string | und
 /** The build and the model comparison must consult the same checkout. */
 export const frankensim = resolve(process.env.FRANKENSIM ?? resolve(import.meta.dir, "../../../frankensim"));
 export const machineManifest = "apps/landfill/engine-landfill/Cargo.toml";
+const machineLock = join(dirname(machineManifest), "Cargo.lock");
 export function checkMachineSource() {
   if (!statSync(join(frankensim, machineManifest), { throwIfNoEntry: false })?.isFile())
     throw Error(`The machine source is missing. Set FRANKENSIM to a checkout containing ${machineManifest}.`);
@@ -51,15 +61,6 @@ export interface EngineRecord {
   uncommitted: string[];
   built: string;
 }
-/** The machine engine's record. */
-export interface LandfillRecord {
-  files: { "landfill.js": string; "landfill.wasm": string };
-  /** Where they came from: a FrankenSim revision, or a note when they were admitted as they stood. */
-  source: { revision: string | null; uncommitted: boolean | null; note: string };
-  tools: Record<string, string | null>;
-  built: string;
-}
-
 /** The files a crate brings into a build of it: its manifest and everything under src/. */
 function crateFiles(repo: string, crate: string): string[] {
   const files = [`${crate}/Cargo.toml`];
@@ -123,7 +124,8 @@ export function engineSources(repo: string): string[] {
 
 function git(repo: string, ...args: string[]): string | null {
   if (!Bun.which("git")) return null;
-  const p = Bun.spawnSync(["git", "--no-optional-locks", "--literal-pathspecs", "-C", repo, ...args], {
+  const p = Bun.spawnSync(["git", "--no-optional-locks", "--no-replace-objects", "--literal-pathspecs", "-C", repo, ...args], {
+    timeout: 30_000,
     stderr: "ignore",
     env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
   });
@@ -234,12 +236,38 @@ export function recordEngine(
   return record;
 }
 
+/** Read objects directly. Today's checkout can have a different graph and lockfile. */
+export function checkMachineSnapshot(repo: string, receipt: MachineReceipt = machineChecks().decemberSource) {
+  const { revision, sourceTree, cargoLock, toolchain } = receipt;
+  const tree = git(repo, "rev-parse", "--verify", revision + "^{tree}")?.trim();
+  if (tree !== sourceTree)
+    throw Error("Missing or different machine tree. Set FRANKENSIM to a repository with the archived December 22 snapshot.");
+  const lock = git(repo, "cat-file", "blob", revision + ":" + machineLock);
+  if (!lock || sha256(lock) !== cargoLock) throw Error("Machine lockfile mismatch. Restore the archived Cargo.lock object.");
+  const spec = git(repo, "cat-file", "blob", revision + ":rust-toolchain.toml");
+  if (!spec || (Bun.TOML.parse(spec) as { toolchain?: { channel?: string } }).toolchain?.channel !== toolchain)
+    throw Error("Machine toolchain mismatch. Check the snapshot's rust-toolchain.toml.");
+  return receipt;
+}
+
+/** An ignored manifest or lockfile cannot be supplied by the recorded tree. */
+export function machineInputs(repo: string) {
+  const cargoLock = sha256(machineChecks().regular(join(repo, machineLock), machineLock));
+  const head = git(repo, "rev-parse", "--show-prefix", "--verify", "HEAD^{commit}");
+  const revision = head?.startsWith("\n") ? head.trim() : null;
+  const status = revision ? git(repo, "status", "--porcelain", "-z", "--untracked-files=normal") : null;
+  const uncommitted = status === null ? null : status !== "" || !matchesRevision(repo, [machineManifest, machineLock], revision);
+  const sourceTree = uncommitted === false ? git(repo, "rev-parse", "--verify", revision + "^{tree}")?.trim() ?? null : null;
+  return { revision, uncommitted, sourceTree, cargoLock };
+}
+
 /** Writes landfill.json for the machine engine's pair as it stands in `engineDir`. */
-export function recordLandfill(engineDir: string, source: LandfillRecord["source"], tools: LandfillRecord["tools"]): LandfillRecord {
+export function recordLandfill(engineDir: string, source: LandfillRecord["source"], tools: LandfillRecord["tools"], build?: LandfillRecord["build"]): LandfillRecord {
   const record: LandfillRecord = {
     files: { "landfill.js": sha256(readFileSync(join(engineDir, "landfill.js"))), "landfill.wasm": sha256(readFileSync(join(engineDir, "landfill.wasm"))) },
     source,
     tools,
+    build,
     built: new Date().toISOString(),
   };
   writeFileSync(join(engineDir, "landfill.json"), JSON.stringify(record, null, 1) + "\n");
@@ -272,7 +300,7 @@ function readRecord<T>(file: string): T | null {
   }
 }
 
-function decisionProblems(repo: string, engineDir: string, release: boolean): Problem[] {
+function inspectDecision(repo: string, engineDir: string, release: boolean) {
   const found: Problem[] = [];
   const rebuild = "rebuild it with `bun run wasm`, which also writes engine/engine.json";
   const wasm = join(engineDir, "engine.wasm");
@@ -282,7 +310,7 @@ function decisionProblems(repo: string, engineDir: string, release: boolean): Pr
   else {
     const record = readRecord<EngineRecord>(join(engineDir, "engine.json"));
     if (record?.engine?.file !== "engine.wasm" || !record.sources || typeof record.sources !== "object" || Array.isArray(record.sources))
-      return [{ what: "missing fields or unreadable engine/engine.json", next: rebuild }];
+      return { found: [{ what: "missing fields or unreadable engine/engine.json", next: rebuild }] };
     const bytes = readFileSync(wasm);
     if (containsBuildPath(bytes)) found.push({ what: "the decision module contains a build path", next: rebuild });
     if (sha256(bytes) !== record.engine.sha256)
@@ -292,7 +320,7 @@ function decisionProblems(repo: string, engineDir: string, release: boolean): Pr
       now = engineSources(repo);
     } catch (error) {
       found.push({ what: `the decision engine's sources can't be read here (${(error as Error).message})`, next: "build from a checkout that has crates/, Cargo.toml and Cargo.lock" });
-      return found;
+      return { found };
     }
     const changed = now.filter((f) => !existsSync(join(repo, f)) || record.sources[f] !== sha256(readFileSync(join(repo, f))));
     const gone = Object.keys(record.sources).filter((f) => !now.includes(f));
@@ -349,37 +377,39 @@ function decisionProblems(repo: string, engineDir: string, release: boolean): Pr
         }
       }
     }
+    if (!found.length) return { found, decision: { record, bytes } };
   }
-  return found;
+  return { found };
 }
 
 /**
  * Check both engines even if one record is broken. A release also checks the decision sources against the
  * build commit and requires a clean checkout. An explicit partial preview can omit the machine.
  */
-export function problems(repo: string, engineDir: string, o: { release?: boolean; machine?: boolean } = {}): Problem[] {
-  const found = decisionProblems(repo, engineDir, o.release === true);
+export function inspectEngines(repo: string, engineDir: string, o: { release?: boolean; machine?: boolean } = {}) {
+  const { found, decision } = inspectDecision(repo, engineDir, o.release === true);
+  let machine: Machine | undefined;
   if (o.machine !== false) {
-    const physics = "run `bun run physics` with FrankenSim beside this repository (or FRANKENSIM=<path>), which writes engine/landfill.json";
+    const physics = "restore the selected files with `bun src/engines.ts restore-landfill DIR` in a fresh checkout, or review a new `bun run physics` build with FRANKENSIM=<path>";
     const [js, solver] = [join(engineDir, "landfill.js"), join(engineDir, "landfill.wasm")];
     if (!existsSync(js) || !existsSync(solver)) found.push({ what: "the machine's engine (engine/landfill.js and landfill.wasm) is missing", next: physics });
     else if (!existsSync(join(engineDir, "landfill.json")))
       found.push({ what: "the machine's engine has no record of what it was built from (engine/landfill.json)", next: physics });
     else {
-      const record = readRecord<LandfillRecord>(join(engineDir, "landfill.json"));
-      if (!record?.files || typeof record.files !== "object" || Array.isArray(record.files)) {
-        found.push({ what: "missing fields or unreadable engine/landfill.json", next: physics });
-        return found;
+      try {
+        const flight = join(repo, "web/src/models/gull-flight.json");
+        const { selectedMachine, machineCandidate } = machineChecks();
+        machine = o.release ? selectedMachine(engineDir, flight) : machineCandidate(engineDir, flight);
+      } catch (error) {
+        found.push({ what: (error as Error).message, next: physics });
       }
-      const off = (["landfill.js", "landfill.wasm"] as const).filter((f) => sha256(readFileSync(join(engineDir, f))) !== record.files[f]);
-      if (off.length)
-        found.push({
-          what: `${off.join(" and ")} ${off.length > 1 ? "are" : "is"} not what landfill.json records: the script and its module must come from one wasm-bindgen run`,
-          next: physics,
-        });
     }
   }
-  return found;
+  return { found, decision, machine };
+}
+
+export function problems(repo: string, engineDir: string, o: { release?: boolean; machine?: boolean } = {}): Problem[] {
+  return inspectEngines(repo, engineDir, o).found;
 }
 
 if (import.meta.main) {
@@ -392,7 +422,18 @@ if (import.meta.main) {
   }
   const web = resolve(import.meta.dir, "..");
   const [repo, engineDir] = [resolve(web, ".."), join(web, "engine")];
-  if (process.argv[2] === "admit-landfill") {
+  const flight = join(web, "src/models/gull-flight.json");
+  if (process.argv[2] === "check-landfill-source") {
+    if (process.argv.length !== 3) throw Error("Use `FRANKENSIM=<path> bun src/engines.ts check-landfill-source`.");
+    console.log(JSON.stringify(checkMachineSnapshot(frankensim)));
+  } else if (process.argv[2] === "machine-pin" || process.argv[2] === "restore-landfill") {
+    const restoring = process.argv[2] === "restore-landfill";
+    if (process.argv.length !== (restoring ? 4 : 3) || (restoring && !process.argv[3]?.trim()))
+      throw Error("Use `bun src/engines.ts machine-pin` or `bun src/engines.ts restore-landfill DIR`.");
+    const { restoreMachine, machineCandidate } = machineChecks();
+    const selection = restoring ? restoreMachine(resolve(process.argv[3]!), engineDir, flight) : machineCandidate(engineDir, flight).selection;
+    console.log(JSON.stringify(selection));
+  } else if (process.argv[2] === "admit-landfill") {
     const note = process.argv.slice(3).join(" ");
     if (!note) throw Error("Say where the files came from: bun src/engines.ts admit-landfill <note>");
     const r = recordLandfill(engineDir, { revision: null, uncommitted: null, note }, { "wasm-bindgen": null, "wasm-opt": null });
@@ -403,7 +444,7 @@ if (import.meta.main) {
     for (const p of found) console.log(`${p.what}. Next: ${p.next}.`);
     if (!found.length) {
       console.log("Both engines match their file digests.");
-      if (release) console.log("Decision sources match the build commit. The machine check covers the recorded script and module pair.");
+      if (release) console.log("Decision sources match the build commit. Machine files and flight table match the release pin.");
     }
     if (found.length && release) process.exit(1);
   }

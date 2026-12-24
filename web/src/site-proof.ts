@@ -2,7 +2,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { aerial, aerialFiles, atlas, fleet, flown, place } from "./data";
-import { problems, sha256, type EngineRecord, type LandfillRecord } from "./engines";
+import { inspectEngines, sha256, type LandfillRecord } from "./engines";
 import { origin } from "./layout";
 import { federal, output } from "./release";
 
@@ -43,11 +43,11 @@ export async function references(home: string, quote: string) {
   return { decision, machine, script, packer, atlas, survey, places, views };
 }
 
-function candidate(): Digests {
+function candidate(checked?: { decision: Uint8Array; files: LandfillRecord["files"] }): Digests {
   return {
-    decision: sha256(readFileSync(join(engines, "engine.wasm"))),
-    machine: sha256(readFileSync(join(engines, "landfill.wasm"))),
-    script: sha256(readFileSync(join(engines, "landfill.js"))),
+    decision: sha256(checked?.decision ?? readFileSync(join(engines, "engine.wasm"))),
+    machine: checked?.files["landfill.wasm"] ?? sha256(readFileSync(join(engines, "landfill.wasm"))),
+    script: checked?.files["landfill.js"] ?? sha256(readFileSync(join(engines, "landfill.js"))),
     atlas: sha256(JSON.stringify(atlas())),
     survey: sha256(JSON.stringify(flown)),
   };
@@ -104,13 +104,18 @@ export function machineSource(source: Partial<Record<keyof LandfillRecord["sourc
 }
 
 export async function checkSite(out: string) {
-  const errors = problems(resolve(web, ".."), engines, { release: true });
+  const { found: errors, decision, machine } = inspectEngines(resolve(web, ".."), engines, { release: true });
   if (errors.length) throw Error(errors.map(({ what, next }) => `${what}. Next: ${next}.`).join("\n"));
+  if (!machine) throw Error("Missing machine selection. Restore the selected pair and retry.");
+  if (!decision?.record.build) throw Error("Missing decision build. Rebuild it with `bun run wasm`.");
+  const { record } = decision;
+  const build = decision.record.build;
+  const { selection } = machine;
   const home = readFileSync(join(out, "index.html"), "utf8");
   const quote = readFileSync(join(out, "quote/index.html"), "utf8");
   const refs = await references(home, quote);
   const built = byKey((key) => sha256(readFileSync(join(out, refs[key]))));
-  const wrong = differences(candidate(), built);
+  const wrong = differences(candidate({ decision: decision.bytes, files: selection.files }), built);
   if (wrong.length) throw Error(`Output and input bytes differ for ${wrong.join(", ")}. Rebuild into a new OUT_DIR.`);
   if (!lstatSync(join(out, refs.packer), { throwIfNoEntry: false })?.isFile()) throw Error("Missing machine worker. Rebuild the site.");
   const sites = new Map(fleet.sites.map((s) => [s.id + ".json", s]));
@@ -119,12 +124,11 @@ export async function checkSite(out: string) {
   if (!!views.length !== !!refs.views) throw Error("The page and the build inputs disagree on aerial coverage.");
   const images = refs.views ? collection(join(out, refs.views), views, (name) => readFileSync(join(aerial, name))) : null;
   await checkRendered(home, quote);
-  const record: EngineRecord = JSON.parse(readFileSync(join(engines, "engine.json"), "utf8"));
-  const machine: LandfillRecord = JSON.parse(readFileSync(join(engines, "landfill.json"), "utf8"));
-  return { built, federal, places, images, decisionRevision: record.revision, inputs: record.build!.inputs,
-    toolchain: record.toolchain, target: record.build!.target, profile: record.build!.profile, optimizer: record.build!.optimizer,
+  return { built, federal, places, images, decisionRevision: record.revision, inputs: build.inputs,
+    toolchain: record.toolchain, target: build.target, profile: build.profile, optimizer: build.optimizer,
     pages: { home: sha256(home), quote: sha256(quote) }, worker: sha256(readFileSync(join(out, refs.packer))),
-    ...machineSource(machine.source), machineTools: machine.tools, flightTable: sha256(readFileSync(join(web, "src/models/gull-flight.json"))) };
+    ...machineSource(selection.source), machineTools: selection.tools, machineBuild: selection.build, machineSourceReceipt: selection.sourceReceipt,
+    flightTable: selection.flightTable, machinePin: selection.pin };
 }
 
 async function deployed(path: string) {

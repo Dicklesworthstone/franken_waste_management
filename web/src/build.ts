@@ -8,7 +8,7 @@ import { blurbs } from "./blurbs";
 import { chapterAlt, sectionAlt } from "./cards";
 import { aerial, aerialFiles, atlas, fleet, flown, place } from "./data";
 import { Engine } from "./engine";
-import { problems } from "./engines";
+import { inspectEngines } from "./engines";
 import { areas, counts, EXITS, refusals } from "./facts";
 import { CHAPTERS, home, homeNav, skyline } from "./home";
 import { keep } from "./html";
@@ -23,14 +23,16 @@ const root = resolve(import.meta.dir, "..");
 // Check both engines before instantiating Wasm or replacing any previous output.
 const partial = Bun.argv.includes("--without-machine");
 const release = process.env.FWASTE_RELEASE === "1";
-const unmatched = problems(resolve(root, ".."), join(root, "engine"), { release, machine: !partial });
+if (partial && release) throw Error("A release requires both engines. Omit --without-machine or use a local preview.");
+const { found: unmatched, machine: selected, decision } = inspectEngines(resolve(root, ".."), join(root, "engine"), { release, machine: !partial });
 for (const p of unmatched) console.warn(`Engine: ${p.what}. Next: ${p.next}.`);
-if (unmatched.length && release) throw Error("A release build needs engines that match their records (src/engines.ts).");
+if (release && (unmatched.length || !selected || !decision)) throw Error("A release build needs engines that match their records (src/engines.ts).");
 const wasmFile = join(root, "engine/engine.wasm");
-if (!existsSync(wasmFile)) throw Error("The engine is not built: run `bun run wasm` first.");
-if (!partial && !machineBuilt()) throw Error("The machine's engine is not built: run `bun run physics` first.");
+if (!decision && !existsSync(wasmFile)) throw Error("The engine is not built: run `bun run wasm` first.");
+if (!partial && !selected && !machineBuilt()) throw Error("The machine's engine is not built: run `bun run physics` first.");
 const views = aerialFiles();
 const assets = siteAssets(root, CHAPTERS.map((c) => c.id), entries.map((e) => e.id));
+if (release && selected) await (await import("./gull-flight")).checkFlights(selected);
 
 // Only the standard generated web/out is replaceable. Never remove an explicit OUT_DIR.
 if (process.env.OUT_DIR) newOutput(out);
@@ -50,7 +52,7 @@ function asset(file: string) {
 }
 
 /* ---------- The engine ---------- */
-const wasm = readFileSync(wasmFile);
+const wasm = decision?.bytes ?? readFileSync(wasmFile);
 const engineUrl = `/assets/engine-${hash(wasm)}.wasm`;
 // Every number the pages start with comes from the same Rust the visitor will run.
 const engine = new Engine(new WebAssembly.Module(wasm));
@@ -62,6 +64,13 @@ const bundle = await Bun.build({
   format: "esm",
   splitting: true,
   minify: true,
+  // Bundle the selected table even if the next physics build has already started.
+  plugins: selected ? [{
+    name: "selected-flight-table",
+    setup(build) {
+      build.onLoad({ filter: /\/models\/gull-flight\.json$/ }, () => ({ contents: selected.flight, loader: "json" }));
+    },
+  }] : [],
   naming: { entry: "[name]-[hash].[ext]", chunk: "[name]-[hash].[ext]" },
 });
 if (!bundle.success) throw new AggregateError(bundle.logs, "The scripts did not bundle");
@@ -74,7 +83,8 @@ for (const file of bundle.outputs) {
 
 /* ---------- The machines' engine, from FrankenSim ---------- */
 function publishMachine() {
-  const [door, solver] = [readFileSync(machine.script), readFileSync(machine.wasm)];
+  const door = selected?.script ?? readFileSync(machine.script);
+  const solver = selected?.wasm ?? readFileSync(machine.wasm);
   const [doorUrl, solverUrl] = [`/assets/landfill-${hash(door)}.js`, `/assets/landfill-${hash(solver)}.wasm`];
   emit(doorUrl, door);
   emit(solverUrl, solver);
@@ -125,7 +135,7 @@ const live = (name: string) =>
 const still = (name: string) => {
   return asset(`/media/${name}`);
 };
-const homeBody = keep(await home(engine, ref, catalogUrl, partial ? undefined : await lane())).replace(/\/media\/([\w-]+\.webp)/g, (_, name) => still(name));
+const homeBody = keep(await home(engine, ref, catalogUrl, partial ? undefined : await lane(selected))).replace(/\/media\/([\w-]+\.webp)/g, (_, name) => still(name));
 const homeHead = `<meta name="fwaste-painter" content="${scripts.painter}"><meta name="fwaste-atlas" content="${atlasUrl}"><meta name="fwaste-places" content="${placesUrl}"><meta name="fwaste-flown" content="${flownUrl}">${physicsMeta}${views.length ? `<meta name="fwaste-aerial" content="${aerialUrl}">` : ""}${live("home")}<link rel="stylesheet" href="${asset("/stage.css")}">`;
 page({ path: "/", share: share("home", HOME_ALT), title: "FrankenWaste · Run your landfill before you fill it", body: homeBody, nav: homeNav, head: homeHead });
 // Each chapter has an address of its own, /<id>/, so that a shared link previews the chapter. It is the home page with

@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 import type { Physics } from "./client/physics";
+import type { Machine } from "./machine";
 import type { Style } from "./models/gull-flight";
 import { GLIDE, makeGull } from "./models/gulls";
 import { physics } from "./physics-node";
@@ -54,6 +55,14 @@ export async function ways(engine: Physics) {
 export async function work(engine: Physics) {
   const all = await ways(engine);
   return { ...all, styles: all.styles.map((fly) => fly()) };
+}
+
+/** Regenerate the full table from the checked pair without rewriting the reference. */
+export async function checkFlights(machine: Machine) {
+  const generated = await work(await physics(machine));
+  if (!machine.flight.equals(Buffer.from(JSON.stringify(generated) + "\n")))
+    throw Error("The machines and the recorded gull flights disagree. Check the source and run `bun run physics` together.");
+  return generated.styles.length;
 }
 
 if (import.meta.main) {
