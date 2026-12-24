@@ -1,5 +1,7 @@
 //! Test-only trust, signatures and run ids. A signed synthetic log exercises
 //! the offline verifier. Actual script captures are checked by the runner.
+#![cfg(test)]
+
 use super::history::{body, pass};
 use super::selection::pin;
 use super::*;
@@ -36,6 +38,13 @@ impl Case {
         assert!(out.status.success(), "{:?}", out.stderr);
         let spec: Value = serde_json::from_slice(&out.stdout).unwrap();
         let command = spec["id"].as_str().unwrap();
+        let directory = script
+            .strip_prefix("tests/e2e/")
+            .unwrap()
+            .split_once('/')
+            .unwrap()
+            .0;
+        assert_eq!(command, format!("e2e:{directory}"), "{script}");
         let task = command.strip_prefix("e2e:").unwrap().to_uppercase();
         let mut approvals = json!({});
         let mut prerequisites = Vec::new();
