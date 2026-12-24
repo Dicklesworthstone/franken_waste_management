@@ -237,7 +237,12 @@ fn every_command_in_the_quote_and_authorization_suites_resolves() {
         let actual = doc_shell::bind(&argv);
         if step == "no_profile" {
             // This case deliberately invokes the actual parser without its required profile.
-            assert_eq!(actual, Err(ParseError::MissingFlag { flag: "--profile" }));
+            assert_eq!(
+                actual,
+                Err(ParseError::MissingFlag {
+                    flag: "--profile <profile>"
+                })
+            );
         } else {
             actual.unwrap_or_else(|err| panic!("{step}: {argv:?}: {err:?}"));
         }

@@ -22,8 +22,9 @@
 //! `certified: false`. The λ-certified card is BD-084's (M1).
 //!
 //! **Arithmetic.** Inputs are exact decimals. Discount factors `(1 + r)^−k` reach `k = 200`, beyond i128 rationals,
-//! so every derived amount is an interval of exact rationals rounded outward to 10⁻¹⁸ at each step. A money amount is
-//! printed as its interval to the cent, outward. T* is a rounded display. Its logarithms use the original profile
+//! so intervals of exact rationals rounded outward to 10⁻¹⁸ bound the result. For whole-cent cash flows
+//! we can often cancel the discount denominator by working backwards from the last payment. Money prints
+//! outward to the cent. T* is a rounded display. Its logarithms use the original profile
 //! and preserve small differences near a zero rate. Check rational half-hundredths before rounding.
 //! The exact corner signs decide whether the flip is inside.
 //!
@@ -427,6 +428,29 @@ fn discount(rate: Ratio, n: u32) -> Result<Vec<Iv>, CardError> {
     Ok(out)
 }
 
+/// Discount the combined cash flow once per year before rounding. With 107 tons
+/// and a one-cent margin at 7%, ($1.07 / 1.07) is exactly $1.00. Discounting
+/// the two sides separately can widen that point to $0.99–$1.01.
+///
+/// Long terms can exceed checked rationals. In that case keep the independently
+/// computed outward interval and use the sign proof below when it touches zero.
+fn cash_flow_pv(p: &Profile, payment: Ratio, displacement: Ratio, t: u32) -> Option<Iv> {
+    let base = Ratio::ONE.checked_add(p.rate).ok()?;
+    let mut value = Ratio::ZERO;
+    for year in (0..=p.years.max(t)).rev() {
+        if year > 0 && year <= p.years {
+            value = value.checked_add(payment).ok()?;
+        }
+        if year == t {
+            value = value.checked_sub(displacement).ok()?;
+        }
+        if year > 0 {
+            value = value.checked_div(base).ok()?;
+        }
+    }
+    Iv::snapped(value, value).ok()
+}
+
 /// If the outward interval reaches zero, cancel the common discount factors
 /// before deciding the sign. For b = 1+r, compare (p-c)d Σ b^(T-k) to n v.
 /// Keep negative powers on the other side, so n=T=1 cancels at every rate.
@@ -668,8 +692,11 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
         .price_per_st
         .checked_sub(p.variable_cost_per_st)
         .map_err(overflow)?;
-    let per_year = Iv::point(margin.checked_mul(p.tons_per_year).map_err(overflow)?);
-    let offer_pv = per_year.mul(annuity)?;
+    let per_year = margin.checked_mul(p.tons_per_year).map_err(overflow)?;
+    let offer_pv = match cash_flow_pv(p, per_year, Ratio::ZERO, 0) {
+        Some(exact) => exact,
+        None => Iv::point(per_year).mul(annuity)?,
+    };
     let tons = p
         .tons_per_year
         .checked_mul(Ratio::int(i128::from(p.years)).map_err(overflow)?)
@@ -691,9 +718,12 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
             .map_err(overflow)?,
     };
     let corner = |auf_low: bool, t: u32| -> Result<Corner, CardError> {
-        let value = Iv::point(if auf_low { displaced.hi } else { displaced.lo });
-        let displaced_pv = value.mul(d[t as usize])?;
-        let net = offer_pv.sub(displaced_pv)?;
+        let value = if auf_low { displaced.hi } else { displaced.lo };
+        let displaced_pv = Iv::point(value).mul(d[t as usize])?;
+        let net = match cash_flow_pv(p, per_year, value, t) {
+            Some(exact) => exact,
+            None => offer_pv.sub(displaced_pv)?,
+        };
         let sign = if net.is_positive() {
             Ordering::Greater
         } else if net.is_negative() {
