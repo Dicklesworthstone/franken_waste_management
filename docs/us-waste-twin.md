@@ -283,32 +283,29 @@ record independently of the release under review. Never load code or choose a re
 an untrusted data archive. If the pins are missing, withhold the view and ask the installer
 for the approved pair.
 
-In the recorded environment, set `APPROVED_READER` from that record. From the trusted repository
-root, this offline check uses a fresh private directory for the reader. It verifies the original
-`data/atlas/installed.receipt` and the currently selected files together. It leaves both the saved
-reader and the selection in place.
+In the recorded Python environment, set `APPROVED_READER` to the full trusted commit and
+`APPROVED_RELEASE` to the manifest SHA-256 from that record. From the trusted repository root,
+verify the selected edition and its default receipt together.
 
 ```bash
-(
-set -euo pipefail
-umask 077
-reader=${APPROVED_READER:?Supply the full locally trusted git commit from the installation record}
-[[ "$reader" =~ ^[a-f0-9]{40}$ ]]
-test "$(git rev-parse --verify "$reader^{commit}")" = "$reader"
-saved=$(mktemp -d data/approved-reader.XXXXXXXX)
-git archive "$reader" -- tools/decision_checks tools/week1_capture | tar -xf - -C "$saved"
-timeout -k 10 300 python3 -I -B - "$saved/tools/decision_checks" <<'PY'
-from pathlib import Path
-import sys
-sys.path.insert(0, str(Path(sys.argv[1]).resolve(strict=True)))
-import atlas_release
-raise SystemExit(atlas_release.payload.run(lambda: atlas_release.bookmark(Path.cwd())))
-PY
-)
+timeout -k 10 450 python3 -I -B tools/decision_checks/atlas_release.py reopen \
+  --reader "${APPROVED_READER:?Full trusted commit required}" \
+  --expect "${APPROVED_RELEASE:?Trusted release digest required}"
 ```
 
-Open the returned URL only on success and while the same edition is still selected. If any
-check fails, keep the original receipt and both editions for investigation. Do not switch
+For a **retained earlier edition**, supply its matching pins and add `--receipt` with the path
+to its saved installation receipt. This form works after the live selection has changed.
+It never moves that selection. A candidate receipt cannot stand in for an installation receipt.
+
+`reopen` uses local Git objects only. It copies the two trusted source directories into a fresh
+private `data/approved-reader.*` directory and starts a separate Python interpreter with site
+packages disabled. It checks the manifest, every saved file, the receipt and the match to the
+selected software. The report includes the reader directory, interpreter version, per-study
+pins and selection digest. Keep the report private.
+
+Open the returned **SNAPSHOT** URL only on success. It names the exact release directory,
+so a later switch of `current` cannot redirect the link. Use `bookmark` for the live selection.
+If a check fails, keep the original receipt and both editions for investigation. Do not switch
 the pointer or issue a new receipt to make the old one match.
 
 For a new candidate, run the [capacity check](../tests/e2e/bd-231/capacity_audit.py) before
