@@ -90,10 +90,10 @@ fn a_checkout_cannot_combine_locks_or_toolchains() {
 fn uncited_reruns_and_same_second_conflicts_withhold_a_pass() {
     let p = planted();
     let original = pass(&p, "qual", QUAL);
-    bundle(&p.root, "BD-2", &GOOD_BUNDLE, None);
+    bundle(&p.root, "BD-012", &archived("BD-012"), None);
     let rows = [
         ("BD-1", QUAL, false, original.clone()),
-        ("BD-2", QUAL, true, "evidence/bootstrap/BD-2/".into()),
+        ("BD-012", QUAL, true, "evidence/bootstrap/BD-012/".into()),
     ];
     let run = |name: &str, second: u8, result: Value| {
         let mut b = body(&p, "qual");
@@ -114,7 +114,7 @@ fn uncited_reruns_and_same_second_conflicts_withhold_a_pass() {
     let fail = || json!({"kind":"fail", "detail":"rerun failed"});
     let tied = run("same-second", 0, fail());
     let found = judge(&p, &rows);
-    for id in ["BD-1", "BD-2"] {
+    for id in ["BD-1", "BD-012"] {
         assert!(
             matches!(&found[id], Standing::Unsupported { why } if why.contains(&tied) && why.contains(QUAL))
         );
@@ -133,7 +133,7 @@ fn uncited_reruns_and_same_second_conflicts_withhold_a_pass() {
     let found = judge(&p, &rows);
     assert!(!found["BD-1"].stands(), "a new record needs a new citation");
     assert!(
-        found["BD-2"].stands(),
+        found["BD-012"].stands(),
         "a successful rerun restores a provisional bundle"
     );
     assert_eq!(credited(), json!([recovered]));

@@ -137,6 +137,13 @@ fn the_plan_passes_its_own_check() {
     assert_eq!(res["refusal_codes"], json!(248));
     assert_eq!(res["ka_rows"], json!(94));
     assert_eq!(res["beads"], json!(223));
+    assert_eq!(
+        res["bootstrap_tasks"],
+        json!([
+            "BD-000", "BD-010", "BD-011", "BD-012", "BD-014", "BD-015", "BD-021", "BD-022",
+            "BD-023", "BD-028", "BD-030"
+        ])
+    );
     assert_eq!(res["findings"], json!([]));
     // Run from the repository root, the plan needs no flag.
     let (exit, v) = verify("plan-default", &r, &["plan", "check", "--as-of", AS_OF]);
@@ -184,6 +191,29 @@ fn each_planted_defect_is_reported() {
     assert_eq!(exit, 8, "{v}");
     assert_eq!(codes(&v), ["FWASTE-REF-541"], "{v}");
     assert_eq!(evidence(&v).matches("BD-238 ").count(), 1, "{v}");
+
+    // Move one real edge without introducing any unknown task ids. A changed
+    // grant, a lost prerequisite and a circular dependency all have to fail.
+    for (step, task, old, new, why) in [
+        (
+            "extra-grant",
+            "BD-028",
+            "BD-021, BD-010",
+            "BD-021, BD-008",
+            "BD-008",
+        ),
+        ("lost-grant", "BD-021", "| BD-015 |", "| BD-012 |", "BD-015"),
+        ("circular", "BD-010", "| — |", "| BD-021 |", "cycle"),
+    ] {
+        let changed = with_row(&text, &format!("| {task} |"), |line| {
+            line.replacen(old, new, 1)
+        });
+        let (exit, v) = run(step, &changed);
+        assert_eq!(exit, 8, "{v}");
+        assert_eq!(codes(&v), ["FWASTE-REF-541"]);
+        let e = evidence(&v);
+        assert!(e.contains("bootstrap") && e.contains(why), "{e}");
+    }
 
     // A §51 row that no longer matches the compiled register: the generated table is stale or was edited by hand.
     let edited = with_row(&text, "| GATE-SURF-01 |", |l| {

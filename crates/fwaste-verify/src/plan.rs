@@ -38,6 +38,9 @@
 
 use std::collections::BTreeSet;
 
+mod bootstrap;
+pub(crate) use bootstrap::ELIGIBLE as BOOTSTRAP_TASKS;
+
 // ---- §51: the gate register --------------------------------------------------------------------------------
 
 /// Gate classes (ADR-VER-08).
@@ -417,25 +420,25 @@ pub struct Defined {
     pub beads: BTreeSet<String>,
 }
 
-/// The beads §57's table defines: the first cell of each `| BD-… |` row under `## 57.`.
-pub fn beads(plan: &str) -> BTreeSet<String> {
+/// Share the §57 table boundary between the id inventory and the bootstrap check.
+fn task_rows(plan: &str) -> impl Iterator<Item = (&str, &str)> {
     let mut inside = false;
-    let mut out = BTreeSet::new();
-    for l in plan.lines() {
-        if l.starts_with("## ") {
-            inside = l.starts_with("## 57.");
-            continue;
+    plan.lines().filter_map(move |line| {
+        if line.starts_with("## ") {
+            inside = line.starts_with("## 57.");
+            return None;
         }
         if !inside {
-            continue;
+            return None;
         }
-        if let Some(cell) = l.strip_prefix("| ").and_then(|r| r.split(" |").next())
-            && cell.starts_with("BD-")
-        {
-            out.insert(cell.trim().to_string());
-        }
-    }
-    out
+        let (id, rest) = line.strip_prefix("| ")?.split_once(" |")?;
+        id.starts_with("BD-").then_some((id.trim(), rest.trim()))
+    })
+}
+
+/// The beads §57's table defines: the first cell of each `| BD-… |` row under `## 57.`.
+pub fn beads(plan: &str) -> BTreeSet<String> {
+    task_rows(plan).map(|(id, _)| id.to_owned()).collect()
 }
 
 fn word_start(l: &str, i: usize) -> bool {
@@ -667,7 +670,7 @@ pub const PLAN_VERB: &str = "verify.plan.check";
 /// One finding: the arm it fails and what it found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
-    /// `register` (a §51 row, the compiled table or Appendix K) or `undefined` (FWASTE-REF-541); `gate-class` or
+    /// `register` (a §51 row, §57 bootstrap tasks, a compiled table or Appendix K) or `undefined` (FWASTE-REF-541); `gate-class` or
     /// `milestone` (FWASTE-REF-540).
     pub arm: &'static str,
     pub detail: String,
@@ -692,6 +695,7 @@ impl PlanReport {
             "refusal_codes": self.refusal_codes,
             "ka_rows": self.ka_rows,
             "beads": self.beads,
+            "bootstrap_tasks": BOOTSTRAP_TASKS,
             "findings": self
                 .findings
                 .iter()
@@ -853,6 +857,12 @@ pub fn check(plan: &str) -> PlanReport {
         }
     };
     check_early_exits(plan, &register, &mut findings);
+    if let Err(detail) = bootstrap::check(plan) {
+        findings.push(Finding {
+            arm: "register",
+            detail,
+        });
+    }
     // §55.3 and FWASTE-REF-540: a row that blocks a milestone is an `exit` gate (ADR-VER-08: a cap gate never blocks
     // its milestone, and a review or monitor entry is never its prerequisite) due by that milestone.
     for g in &register {

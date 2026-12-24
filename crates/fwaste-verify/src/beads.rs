@@ -12,11 +12,11 @@
 //!   One known answer never stands in for its gate. A `pass_self_verified` result never counts.
 //!   With `--plans`, every closed task must also match the plans approved by the caller. This
 //!   stricter check accepts no provisional bundles and requires one build across those tasks.
-//! - **`evidence/bootstrap/BD-xxx/`**, a bootstrap bundle. It is accepted only for a bead whose own text grants the
-//!   bootstrap route (ADR-VER-05 as amended), only when it is the bead's own bundle, and only when every line of its
-//!   `MANIFEST.sha256` matches and the manifest lists `command.txt` and `source_revision.txt`. Such a closure is
-//!   provisional: it is listed as awaiting its `GateRecord`, and M0 cannot close until it has one. With `--records`,
-//!   it falls when the runner's latest record of a check the bead closes on is not a pass.
+//! - **`evidence/bootstrap/BD-xxx/`**, a provisional bundle. Until BD-028 and BD-021 close,
+//!   a task in the compiled §57 bootstrap set can cite its own bundle. Its manifest must cover
+//!   the command, source revision and ADR-VER-04 step log for this task. It is listed as awaiting
+//!   its `GateRecord`, and M0 cannot close until it has one. With `--records`, it falls when the
+//!   runner's latest record of a check the bead closes on is not a pass.
 //! - Anything else is unsupported.
 //!
 //! A closed epic stands when it has children and every one is closed. The audit exits 0 when every closure stands and 8 with
@@ -33,23 +33,24 @@ use crate::{VerifyError, refusal};
 use fwaste_core::gates::GateDef;
 use fwaste_core::refusal::RefCode;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
-use std::path::{Component, Path};
+use std::path::Path;
 
+mod bootstrap;
 mod plans;
 mod records;
+pub use bootstrap::check_bundle;
 use records::RecordIndex;
 
 pub const VERB: &str = "verify.beads.audit";
-/// The bead text that grants the bootstrap route (the generator writes it into those beads only).
+/// The generator's marker. It cannot grant eligibility on its own.
 pub const BOOTSTRAP_CLAUSE: &str = "**Bootstrap closure (ADR-VER-05";
 /// Where bootstrap bundles live, relative to the repository root.
 pub const BOOTSTRAP_DIR: &str = "evidence/bootstrap";
 /// How a close reason cites a gate record.
 pub const RECORD_CITE: &str = "gate_record:";
 /// The files every bootstrap manifest lists.
-pub const BUNDLE_REQUIRED: [&str; 2] = ["command.txt", "source_revision.txt"];
+pub const BUNDLE_REQUIRED: [&str; 3] = ["command.txt", "source_revision.txt", "e2e.jsonl"];
 /// The known-answer register, for expanding `60–66` and naming an id that is not in it.
 const KA_REGISTER: &str = include_str!("../../../registries/ka.toml");
 
@@ -403,81 +404,6 @@ fn cited_bundles(reason: &str) -> Vec<String> {
         .collect()
 }
 
-/// Check a bootstrap bundle's manifest. The number of files it lists, and the revision its source file names.
-pub fn check_bundle(dir: &Path) -> Result<(usize, Option<String>), String> {
-    let is_dir = std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir());
-    if !is_dir {
-        return Err(format!("{} is not a directory", dir.display()));
-    }
-    let manifest = std::fs::read_to_string(dir.join(crate::MANIFEST))
-        .map_err(|e| format!("{}: {e}", crate::MANIFEST))?;
-    let mut listed = Vec::new();
-    for (n, line) in manifest.lines().enumerate() {
-        let (hex, rel) = line
-            .split_once("  ")
-            .ok_or_else(|| format!("{} line {}: not `<sha256>  <file>`", crate::MANIFEST, n + 1))?;
-        let rel_path = Path::new(rel);
-        let inside = !rel.is_empty()
-            && rel_path
-                .components()
-                .all(|c| matches!(c, Component::Normal(_)));
-        if !inside {
-            return Err(format!(
-                "{} line {}: {rel:?} is not inside the bundle",
-                crate::MANIFEST,
-                n + 1
-            ));
-        }
-        let path = dir.join(rel_path);
-        let regular = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
-        if !regular {
-            return Err(format!(
-                "{rel} is listed but is not a regular file in the bundle"
-            ));
-        }
-        let bytes = std::fs::read(&path).map_err(|e| format!("{rel}: {e}"))?;
-        if format!("{:x}", Sha256::digest(&bytes)) != hex {
-            return Err(format!("{rel} does not match its manifest line"));
-        }
-        listed.push(rel.to_string());
-    }
-    if let Some(missing) = BUNDLE_REQUIRED
-        .iter()
-        .find(|f| !listed.iter().any(|l| l == *f))
-    {
-        return Err(format!("the manifest does not list {missing}"));
-    }
-    let revision = std::fs::read_to_string(dir.join("source_revision.txt"))
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .find_map(|l| l.strip_prefix("revision ").map(|r| r.trim().to_string()))
-        });
-    Ok((listed.len(), revision))
-}
-
-fn judge_bundle(name: &str, bead: &Bead, root: &Path) -> Standing {
-    let unsupported = |why: String| Standing::Unsupported { why };
-    if !bead.description.contains(BOOTSTRAP_CLAUSE) {
-        return unsupported(format!(
-            "cites {BOOTSTRAP_DIR}/{name}/, but this bead is not granted the bootstrap route (ADR-VER-05)"
-        ));
-    }
-    if plan_id(&bead.title).as_deref() != Some(name) {
-        return unsupported(format!(
-            "cites {BOOTSTRAP_DIR}/{name}/, which is not this bead's own bundle"
-        ));
-    }
-    match check_bundle(&root.join(BOOTSTRAP_DIR).join(name)) {
-        Ok((files, revision)) => Standing::Bootstrap {
-            bundle: format!("{BOOTSTRAP_DIR}/{name}/"),
-            files,
-            revision,
-        },
-        Err(why) => unsupported(format!("{BOOTSTRAP_DIR}/{name}/ does not verify: {why}")),
-    }
-}
-
 /// Audit every closed bead in `issues`, reading bootstrap bundles under `root` and, when given, gate records.
 pub fn audit(issues: &Path, root: &Path, records: Option<Records>) -> Result<Audit, VerifyError> {
     audit_with_plans(issues, root, records, None)
@@ -503,6 +429,7 @@ pub(crate) fn audit_with_plans(
         None => History::default(),
     };
     let index = RecordIndex::new(&history);
+    let expired = bootstrap::expired(&beads);
     let mut closed = Vec::new();
     for b in beads.iter().filter(|b| b.status == "closed") {
         let standing = if b.epic {
@@ -556,7 +483,7 @@ pub(crate) fn audit_with_plans(
                 for name in cited_bundles(&b.close_reason) {
                     let s = match &rerun {
                         Some(why) => Standing::Unsupported { why: why.clone() },
-                        None => judge_bundle(&name, b, root),
+                        None => bootstrap::judge(&name, b, root, expired),
                     };
                     if s.stands() {
                         found = Some(s);

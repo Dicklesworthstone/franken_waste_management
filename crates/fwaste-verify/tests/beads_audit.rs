@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "beads_audit/bootstrap.rs"]
+mod bootstrap;
 #[path = "beads_audit/history.rs"]
 mod history;
 #[path = "beads_audit/selection.rs"]
@@ -221,7 +223,7 @@ fn signed(records: &Path, name: &str, body: Value, seed: [u8; 32]) -> String {
 }
 
 /// Write a bootstrap bundle for `bd` with `files`, and its manifest over `listed` (default: all of them).
-fn bundle(root: &Path, bd: &str, files: &[(&str, &str)], listed: Option<&[&str]>) {
+fn bundle(root: &Path, bd: &str, files: &[(&str, String)], listed: Option<&[&str]>) {
     let dir = root.join("evidence/bootstrap").join(bd);
     std::fs::create_dir_all(&dir).unwrap();
     let mut manifest = String::new();
@@ -239,14 +241,12 @@ fn bundle(root: &Path, bd: &str, files: &[(&str, &str)], listed: Option<&[&str]>
     std::fs::write(dir.join("MANIFEST.sha256"), manifest).unwrap();
 }
 
-const GOOD_BUNDLE: [(&str, &str); 3] = [
-    ("command.txt", "cargo test -p x\n"),
-    (
-        "source_revision.txt",
-        "revision 0123456789abcdef0123456789abcdef01234567\n",
-    ),
-    ("e2e.jsonl", "{\"bead\":\"BD-x\",\"step\":\"a\"}\n"),
-];
+/// Use the archived command, revision and real ADR-VER-04 rows. The planted
+/// tracker and its shortened manifests are controls, never independent runs.
+fn archived(bd: &str) -> [(&'static str, String); 3] {
+    let dir = root().join(beads::BOOTSTRAP_DIR).join(bd);
+    beads::BUNDLE_REQUIRED.map(|name| (name, std::fs::read_to_string(dir.join(name)).unwrap()))
+}
 
 fn bead(
     id: &str,
@@ -335,27 +335,25 @@ fn planted() -> Planted {
         json!({"kind": "pass"}),
         RUNNER_SEED,
     );
-    for bd in ["BD-900", "BD-902"] {
-        bundle(&root, bd, &GOOD_BUNDLE, None);
+    for bd in ["BD-011", "BD-010", "BD-012", "BD-030"] {
+        bundle(&root, bd, &archived(bd), None);
     }
-    bundle(&root, "BD-904", &GOOD_BUNDLE, None);
     std::fs::write(
-        root.join("evidence/bootstrap/BD-904/e2e.jsonl"),
+        root.join("evidence/bootstrap/BD-012/e2e.jsonl"),
         "{\"edited\":true}\n",
     )
     .unwrap();
     bundle(
         &root,
-        "BD-914",
-        &GOOD_BUNDLE,
+        "BD-015",
+        &archived("BD-015"),
         Some(&["command.txt", "e2e.jsonl"][..]),
     );
-    bundle(&root, "BD-915", &GOOD_BUNDLE, None);
-    let m = root.join("evidence/bootstrap/BD-915/MANIFEST.sha256");
+    let m = root.join("evidence/bootstrap/BD-030/MANIFEST.sha256");
     let mut text = std::fs::read_to_string(&m).unwrap();
     text.push_str(&format!(
-        "{:x}  ../BD-900/command.txt\n",
-        Sha256::digest(b"cargo test -p x\n")
+        "{:x}  ../BD-011/command.txt\n",
+        Sha256::digest(std::fs::read(root.join("evidence/bootstrap/BD-011/command.txt")).unwrap())
     ));
     std::fs::write(&m, text).unwrap();
 
@@ -363,11 +361,11 @@ fn planted() -> Planted {
     let rows = vec![
         bead(
             "t-900",
-            "BD-900 boot",
+            "BD-011 boot",
             "closed",
             "GATE-X-01",
             true,
-            "Bootstrap closure: evidence/bootstrap/BD-900/ at abc",
+            "Bootstrap closure: evidence/bootstrap/BD-011/ at abc",
             Some("e-2"),
         ),
         bead(
@@ -381,11 +379,11 @@ fn planted() -> Planted {
         ),
         bead(
             "t-902",
-            "BD-902 not granted",
+            "BD-010 not granted",
             "closed",
             "GATE-X-01",
             false,
-            "evidence/bootstrap/BD-902/",
+            "evidence/bootstrap/BD-010/",
             None,
         ),
         bead(
@@ -394,16 +392,16 @@ fn planted() -> Planted {
             "closed",
             "GATE-X-01",
             true,
-            "evidence/bootstrap/BD-900/",
+            "evidence/bootstrap/BD-011/",
             None,
         ),
         bead(
             "t-904",
-            "BD-904 tampered",
+            "BD-012 tampered",
             "closed",
             "GATE-X-01",
             true,
-            "evidence/bootstrap/BD-904/",
+            "evidence/bootstrap/BD-012/",
             None,
         ),
         bead(
@@ -489,20 +487,20 @@ fn planted() -> Planted {
         ),
         bead(
             "t-914",
-            "BD-914 short manifest",
+            "BD-015 short manifest",
             "closed",
             "GATE-X-01",
             true,
-            "evidence/bootstrap/BD-914/",
+            "evidence/bootstrap/BD-015/",
             None,
         ),
         bead(
             "t-915",
-            "BD-915 escape",
+            "BD-030 escape",
             "closed",
             "GATE-X-01",
             true,
-            "evidence/bootstrap/BD-915/",
+            "evidence/bootstrap/BD-030/",
             None,
         ),
         json!({"id": "e-1", "title": "WP-1 epic", "status": "closed", "issue_type": "epic"}),
@@ -772,8 +770,8 @@ fn a_closure_needs_every_check_at_one_checkout() {
 #[test]
 fn a_bundle_falls_when_the_runners_latest_rerun_fails() {
     let p = planted();
-    for bd in ["BD-920", "BD-921"] {
-        bundle(&p.root, bd, &GOOD_BUNDLE, None);
+    for bd in ["BD-021", "BD-010"] {
+        bundle(&p.root, bd, &archived(bd), None);
     }
     let rerun = |name: &str, at: &str, result: Value| {
         let (gate, command) = ("GATE-VERIFY-01", "gate:GATE-VERIFY-01");
@@ -783,19 +781,19 @@ fn a_bundle_falls_when_the_runners_latest_rerun_fails() {
     let cites = |bd: &str| format!("evidence/bootstrap/{bd}/");
     let rows = [
         (
-            "BD-920",
+            "BD-021",
             "GATE-VERIFY-01 (verifier arm)",
             true,
-            cites("BD-920"),
+            cites("BD-021"),
         ),
-        ("BD-921", "GATE-SUB-QUAL-01", true, cites("BD-921")),
+        ("BD-010", "GATE-SUB-QUAL-01", true, cites("BD-010")),
     ];
     let stands = |id: &str| judge(&p, &rows)[id].stands();
     rerun("r1", "2027-01-10T00:00:00Z", json!({"kind": "pass"}));
-    assert!(stands("BD-920"));
+    assert!(stands("BD-021"));
     let failed = json!({"kind": "fail", "detail": "1 failed"});
     let id = rerun("r2", "2027-01-11T00:00:00Z", failed);
-    match &judge(&p, &rows)["BD-920"] {
+    match &judge(&p, &rows)["BD-021"] {
         Standing::Unsupported { why } => {
             assert!(
                 why.contains(&id) && why.contains("is fail, not a pass"),
@@ -805,11 +803,11 @@ fn a_bundle_falls_when_the_runners_latest_rerun_fails() {
         other => panic!("a stale bundle still stands: {other:?}"),
     }
     assert!(
-        stands("BD-921"),
+        stands("BD-010"),
         "another bead's rerun took this bundle down"
     );
     rerun("r3", "2027-01-12T00:00:00Z", json!({"kind": "pass"}));
-    assert!(stands("BD-920"), "a later pass did not restore it");
+    assert!(stands("BD-021"), "a later pass did not restore it");
 }
 
 #[test]
@@ -879,7 +877,7 @@ fn the_binary_refuses_an_unsupported_closure_and_passes_a_clean_tracker() {
         (r["closed"].clone(), r["standing"].clone()),
         (json!(3), json!(3))
     );
-    assert_eq!(r["awaiting_gate_record"], json!(["BD-900"]));
+    assert_eq!(r["awaiting_gate_record"], json!(["BD-011"]));
 
     for (step, args) in [
         ("usage-no-path", vec!["beads", "audit"]),
