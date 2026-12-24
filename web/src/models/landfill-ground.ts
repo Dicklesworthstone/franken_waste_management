@@ -94,6 +94,8 @@ export interface Shape {
   bump(x: number, z: number): number;
   /** How far a spot is from the middle of the haul road, in half widths. Below 1 it is on it. */
   haul(x: number, z: number): number;
+  /** All of a spot's parts at once, into `out`: final, deck, bump, base, inward, haul and terrace, as each of those gives them. */
+  spot(x: number, z: number, out: Float64Array): void;
   /** The middle of the haul road from its foot up to the crown, a point every few metres: [x, height, z]. */
   climb: [x: number, y: number, z: number][];
   /** A line that keeps its distance outside the footprint, from behind it round the corner to the front: the perimeter road is at 16 m. */
@@ -293,16 +295,15 @@ function design(site: Site): Shape {
     const way = 0.3 * smoothstep(11, 12.5, e) * (1 - smoothstep(19.5, 21, e));
     return -ditch + way + 0.35 * pad + wild * (1.9 * hill.noise(x / 60, 0, z / 60) + 0.3 * hill.noise(x / 11, 2, z / 11));
   };
-  const finished = (x: number, z: number, d: number) => {
-    if (d <= 0) return ground(x, z, -d);
-    const h = road(x, z, d);
-    const w = width;
+  /** The finished surface d metres in, where the road there is h high and w wide. */
+  const upon = (x: number, z: number, d: number, h: number, w: number) => {
     const at = edge(h);
     if (w > 0.01 && d > at && d < at + w) return stretch * h;
     const t = w > 0.01 && d > at ? d - w : d;
     // Where a swale meets a channel the deeper of the two is what there is.
     return stretch * stepped(t) - Math.max(swale(t), chute(x, z, t));
   };
+  const finished = (x: number, z: number, d: number) => (d <= 0 ? ground(x, z, -d) : upon(x, z, d, road(x, z, d), width));
   const bottom = (x: number, z: number, d: number) => {
     if (d <= 0) return ground(x, z, -d);
     const toe = pit * pitRun;
@@ -480,6 +481,19 @@ function design(site: Site): Shape {
       const d = inward(x, z);
       if (h > 0 && d > 0) heap.push({ a: bottom(x, z, d), b: finished(x, z, d), h, d });
     }
+  const spot = (x: number, z: number, out: Float64Array) => {
+    const d = inward(x, z);
+    const h = road(x, z, d);
+    const w = width;
+    const e = edge(h);
+    out[0] = d <= 0 ? ground(x, z, -d) : upon(x, z, d, h, w);
+    out[1] = tilt * Math.max(0, d);
+    out[2] = bump(x, z);
+    out[3] = bottom(x, z, d);
+    out[4] = d;
+    out[5] = d > 0 && w > 1 ? Math.min(9, Math.abs(d - e - w / 2) / (w / 2)) : 9;
+    out[6] = w > 0.01 && d > e ? Math.max(e, d - w) : d;
+  };
   const extra = (level: number) =>
     heap.reduce((sum, c) => {
       const y = level * (1 + lean * c.d) + tilt * c.d;
@@ -538,6 +552,7 @@ function design(site: Site): Shape {
       const w = width;
       return d > 0 && w > 1 ? Math.min(9, Math.abs(d - edge(h) - w / 2) / (w / 2)) : 9;
     },
+    spot,
     climb,
     around(out) {
       const line: [number, number][] = [];
@@ -997,35 +1012,63 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   const F = new Float32Array(count);
   const L = new Float32Array(count);
   const B = new Float32Array(count);
-  const at = (i: number, j: number) => Math.min(nz, Math.max(0, j)) * (nx + 1) + Math.min(nx, Math.max(0, i));
+  // Spot (i, j) is number j * row + i.
+  const row = nx + 1;
+  const part = new Float64Array(7);
   for (let j = 0; j <= nz; j++)
     for (let i = 0; i <= nx; i++) {
-      const [x, z, k] = [xs[i]!, zs[j]!, at(i, j)];
-      const [f, deck, bump, base, inward] = levels(shape, x, z);
-      [F[k], L[k], B[k], W[k]] = [f, deck, base, bump];
-      pos.set([x, 0, z], k * 3);
-      lev.set([f, deck, bump, base], k * 4);
-      ins[k] = inward;
-      way.set([shape.haul(x, z), shape.terrace(x, z)], k * 2);
+      const x = xs[i]!;
+      const z = zs[j]!;
+      const k = j * row + i;
+      shape.spot(x, z, part);
+      const [f, deck, bump, base] = [part[0]!, part[1]!, part[2]!, part[3]!];
+      F[k] = f;
+      L[k] = deck;
+      B[k] = base;
+      W[k] = bump;
+      pos[k * 3] = x;
+      pos[k * 3 + 2] = z;
+      lev[k * 4] = f;
+      lev[k * 4 + 1] = deck;
+      lev[k * 4 + 2] = bump;
+      lev[k * 4 + 3] = base;
+      ins[k] = part[4]!;
+      way[k * 2] = part[5]!;
+      way[k * 2 + 1] = part[6]!;
     }
-  const slope = (h: Float32Array, out: Float32Array, i: number, j: number) => {
-    const k = at(i, j);
-    const [a, b, c, d] = [Math.max(0, i - 1), Math.min(nx, i + 1), Math.max(0, j - 1), Math.min(nz, j + 1)];
-    const dx = (h[at(b, j)]! - h[at(a, j)]!) / (xs[b]! - xs[a]!);
-    const dz = (h[at(i, d)]! - h[at(i, c)]!) / (zs[d]! - zs[c]!);
+  /** The normal of the heights `h` at spot k, from its neighbours on either side, `across` and `along` metres apart. */
+  const slope = (h: Float32Array, out: Float32Array, k: number, west: number, east: number, south: number, north: number, across: number, along: number) => {
+    const dx = (h[east]! - h[west]!) / across;
+    const dz = (h[north]! - h[south]!) / along;
     const m = Math.hypot(dx, 1, dz);
-    out.set([-dx / m, 1 / m, -dz / m], k * 3);
+    out[k * 3] = -dx / m;
+    out[k * 3 + 1] = 1 / m;
+    out[k * 3 + 2] = -dz / m;
   };
-  const index: number[] = [];
+  // The size of index three would choose for these: 32 bits once the last spot's number reaches 65535.
+  const wide = count > 65535;
+  const index = new (wide ? Uint32Array : Uint16Array)(nx * nz * 6);
+  let n = 0;
   for (let j = 0; j <= nz; j++)
     for (let i = 0; i <= nx; i++) {
-      slope(F, nf, i, j);
-      slope(L, nl, i, j);
-      slope(B, nb, i, j);
-      const k = at(i, j) * 2;
-      tip[k] = (W[at(Math.min(nx, i + 1), j)]! - W[at(Math.max(0, i - 1), j)]!) / (xs[Math.min(nx, i + 1)]! - xs[Math.max(0, i - 1)]!);
-      tip[k + 1] = (W[at(i, Math.min(nz, j + 1))]! - W[at(i, Math.max(0, j - 1))]!) / (zs[Math.min(nz, j + 1)]! - zs[Math.max(0, j - 1)]!);
-      if (i < nx && j < nz) index.push(at(i, j), at(i, j + 1), at(i + 1, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1));
+      const k = j * row + i;
+      const [a, b, c, d] = [Math.max(0, i - 1), Math.min(nx, i + 1), Math.max(0, j - 1), Math.min(nz, j + 1)];
+      const [west, east, south, north] = [j * row + a, j * row + b, c * row + i, d * row + i];
+      const across = xs[b]! - xs[a]!;
+      const along = zs[d]! - zs[c]!;
+      slope(F, nf, k, west, east, south, north, across, along);
+      slope(L, nl, k, west, east, south, north, across, along);
+      slope(B, nb, k, west, east, south, north, across, along);
+      tip[k * 2] = (W[east]! - W[west]!) / across;
+      tip[k * 2 + 1] = (W[north]! - W[south]!) / along;
+      if (i < nx && j < nz) {
+        index[n++] = k;
+        index[n++] = k + row;
+        index[n++] = k + 1;
+        index[n++] = k + 1;
+        index[n++] = k + row;
+        index[n++] = k + row + 1;
+      }
     }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
@@ -1036,7 +1079,7 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   g.setAttribute("aLevel", new THREE.BufferAttribute(lev, 4));
   g.setAttribute("aIn", new THREE.BufferAttribute(ins, 1));
   g.setAttribute("aWay", new THREE.BufferAttribute(way, 2));
-  g.setIndex(index);
+  g.setIndex(wide ? new THREE.Uint32BufferAttribute(index, 1) : new THREE.Uint16BufferAttribute(index, 1));
   const { m, code, site } = surfaceMaterial(shape, uniforms, !!o.gas);
   const face = { value: new THREE.Vector2(shape.face.x, shape.face.z) };
   onSurface(m, uniforms, {
@@ -1069,7 +1112,8 @@ vec3 gUp; float gRough;`,
   group.add(top);
 
   /* The cut sides. Each is drawn in its own plane and turned into place. */
-  const lowest = Math.min(...B);
+  let lowest = Infinity;
+  for (const v of B) lowest = Math.min(lowest, v);
   const floor = lowest - Math.max(9, (shape.crest + shape.pit) * 0.22);
   const WELLS = 24;
   // The cut is drawn from behind its own axes, where x runs the other way.

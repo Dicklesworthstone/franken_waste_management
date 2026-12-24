@@ -188,6 +188,22 @@ test("the block on the GPU has the same surface, and the waste in it is the shar
   b.dispose();
 });
 
+test("a spot's parts, found all at once for the block's grid, are what each part's own function gives", () => {
+  const out = new Float64Array(7);
+  const differ: string[] = [];
+  for (const { name, shape: s } of shapes)
+    // Over the footprint and the ground round it, the axis included, where the signs and zeros are.
+    for (let i = 0; i <= 60; i++)
+      for (let j = 0; j <= 60; j++) {
+        const x = -s.half + (i / 60 - 0.5) * s.half * 2.6;
+        const z = j === 30 ? -0 : (j / 60 - 0.5) * s.half * 2.6;
+        s.spot(x, z, out);
+        const want = [s.final(x, z), s.deck(x, z), s.bump(x, z), s.base(x, z), s.inward(x, z), s.haul(x, z), s.terrace(x, z)];
+        for (let k = 0; k < 7; k++) if (!Object.is(out[k], want[k])) differ.push(`${name} at ${x}, ${z}, part ${k}: ${out[k]} against ${want[k]}`);
+      }
+  expect(differ).toEqual([]);
+});
+
 /** The shader three.js would build from `lib` for `m`, and the uniforms it would give it. */
 const compile = (m: THREE.Material, lib: { vertexShader: string; fragmentShader: string }) => {
   const shader = { uniforms: {}, vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader } as unknown as THREE.WebGLProgramParametersWithUniforms;
