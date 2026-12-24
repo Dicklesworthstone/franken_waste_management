@@ -15,6 +15,9 @@ use xtask::gaterun::{
     run_gate, run_registered,
 };
 
+#[path = "gaterun/registrations.rs"]
+mod registrations;
+
 /// A registered gate (exit, rung KA, M0) whose row matches the records these tests sign: `fwaste-verify record`
 /// holds every record to the gate register (BD-008).
 const GATE: &str = "GATE-CORE-01";
@@ -1279,6 +1282,44 @@ fn the_approved_candidate_controls_execution_and_offline_acceptance() {
     assert_eq!(denied.refusals[0].code, "FWASTE-REF-536");
     assert_eq!(offline("bad").1, 2);
 
+    // Close a synthetic task on the actual runner's record, using the approval
+    // obtained before launch. A KA plan for this gate cannot fill the gate slot.
+    let issued = run.result.unwrap()["record"].as_str().unwrap().to_owned();
+    let tracker = d.join("issues.jsonl");
+    let task = json!({
+        "id":"example", "title":"BD-901 example", "status":"closed", "issue_type":"task",
+        "description":format!("## Done when (closing evidence)\n{GATE}\n"),
+        "close_reason":format!("gate_record:{issued}")
+    });
+    std::fs::write(&tracker, format!("{task}\n")).unwrap();
+    let audit = |chosen: &str| {
+        let plans = d.join("plans.json");
+        std::fs::write(&plans, json!({"BD-901":{(GATE):chosen}}).to_string()).unwrap();
+        let args = [
+            "beads",
+            "audit",
+            tracker.to_str().unwrap(),
+            "--records",
+            d.to_str().unwrap(),
+            "--trust",
+            trust_path.to_str().unwrap(),
+            "--plans",
+            plans.to_str().unwrap(),
+        ]
+        .map(String::from);
+        let (e, n) = fwaste_verify::cli(&args);
+        e.check().unwrap();
+        (e, n)
+    };
+    let (accepted, n) = audit(&pin);
+    assert_eq!(n, 0, "{accepted:?}");
+    let report = accepted.result.unwrap();
+    assert_eq!(report["plans_checked"], true);
+    assert_eq!(report["closures"][0]["records"][0]["record"], issued);
+    let (denied, n) = audit(&alternate);
+    assert_eq!(n, 8);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-537");
+
     // Same bytes, different registered path. The plain set of input digests cannot tell them apart.
     gate["inputs"] = json!(["other"]);
     std::fs::write(
@@ -1291,6 +1332,8 @@ fn the_approved_candidate_controls_execution_and_offline_acceptance() {
     call(&["gate", GATE, "--candidate", &pin], 7);
     assert_eq!(std::fs::read_to_string(marker).unwrap(), "started\n");
     assert_eq!(offline(&replacement).1, 8);
+    assert_eq!(audit(&replacement).1, 8);
+    assert_eq!(audit(&pin).1, 0);
     assert_eq!(
         offline(&pin).1,
         0,

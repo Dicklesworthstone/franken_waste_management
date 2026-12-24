@@ -55,6 +55,7 @@
 //!   are BD-024's, the scripts BD-023's and the monitors their beads'.
 
 use ed25519_dalek::{Signer, SigningKey};
+use fwaste_verify::e2e::ExpectedStep;
 use fwaste_verify::gates::{self, LOG, LOG_KIND, RECORD, RECORD_KIND};
 use fwaste_verify::{digest, utc_now};
 use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
@@ -158,7 +159,7 @@ pub struct Registered {
     /// Paths inside the checkout whose digests the record's `inputs` binds, in registration order.
     pub inputs: Vec<String>,
     /// A legacy entry remains readable, but cannot run an e2e script without its independent expectations.
-    pub steps: Vec<fwaste_verify::e2e::ExpectedStep>,
+    pub steps: Vec<ExpectedStep>,
 }
 
 /// A checked invocation borrows its program and arguments together from
@@ -394,8 +395,13 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
             Some(_) if kind != Kind::E2e => {
                 return Err(format!("commands[{i}]: steps belong to e2e commands"));
             }
-            Some(value) => fwaste_verify::e2e::expectations(value)
-                .map_err(|why| format!("commands[{i}].steps: {why}"))?,
+            Some(value) => {
+                let steps = fwaste_verify::e2e::expectations(value)
+                    .map_err(|why| format!("commands[{i}].steps: {why}"))?;
+                ExpectedStep::check_task(id, &steps)
+                    .map_err(|why| format!("commands[{i}].steps: {why}"))?;
+                steps
+            }
         };
         out.push(Registered {
             id: id.into(),
@@ -1147,11 +1153,14 @@ fn run_cli(
             candidate(&home, cmd, work, &commit, true)
         })?;
         let digest = selection.id()?;
-        let result = json!({
+        let mut result = json!({
             "kind":"report", "report":"gate_plan", "candidate":selection.body,
             "key":selection.signer, "registration":home.registration, "input_files":selection.input_files,
             "steps":cmd.steps.len(), "executed":false
         });
+        if cmd.kind == Kind::E2e {
+            result["expected_steps"] = cmd.steps.iter().map(ExpectedStep::to_json).collect();
+        }
         let mut env = envelope(verb, true, ExitCode::Ok, Some(result), Vec::new());
         env.plan_digest = Some(digest);
         return Ok((env, 0));
