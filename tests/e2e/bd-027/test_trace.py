@@ -1,12 +1,13 @@
 """Replay a real run and challenge its validator. Run from the root with the run.sh log on stdin."""
+import hashlib
 import json
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from step_log import step_candidate
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_trace
 
 
 def decode(line):
@@ -16,11 +17,27 @@ def decode(line):
         raise ValueError(f"invalid trace input at column {exc.colno}") from exc
 
 
+def transcript(lines, run_id):
+    """A worker can print progress. The local driver may add only its own final summary."""
+    if lines and lines[-1] == f"bd-027: all nine steps verified under {run_id}":
+        lines = lines[:-1]
+    if len(lines) != len(check_trace.EXPECTED):
+        raise ValueError("expected all nine trace steps")
+    if lines != check_trace.check(lines, run_id, lines[0]):
+        raise ValueError("trace differs from the registered order")
+    return lines
+
+
 def main():
+    if sys.argv[1:] and (len(sys.argv) != 3 or sys.argv[1] != "--include-trace"):
+        raise ValueError("expected no arguments or --include-trace and the initiating run id")
     here = Path(__file__).resolve().parent
-    lines = [line.rstrip() for line in sys.stdin if step_candidate(line)]
+    lines = sys.stdin.read().splitlines()
+    run_id = sys.argv[2] if sys.argv[1:] else decode(lines[0])["run_id"]
+    lines = transcript(lines, run_id)
     independent = lines[0]
-    run_id = decode(independent)["run_id"]
+    if sys.argv[1:]:
+        print(*lines, sep="\n", flush=True)
     human = next(i for i, line in enumerate(lines) if "FWASTE-REF-400" in line)
     command = next(i for i, line in enumerate(lines) if "FWASTE-REF-124" in line)
     bundle = next(i for i, line in enumerate(lines) if "the_trace_replays_from_the_bundle_alone" in line)
@@ -38,6 +55,12 @@ def main():
         if proc.returncode:
             raise ValueError(f"{name} failed the step runner")
         row = decode(proc.stdout)
+        if row["step"] != name or row["run_id"] != run_id or row["exit_code"] != expected:
+            raise ValueError(f"{name} logged a different step, run or outcome")
+        if expected == 0:
+            digest = hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest()
+            if row["envelope_digest"] != "sha256:" + digest or row["refusal_codes"] or row["next_actions"]:
+                raise ValueError("the accepted transcript changed during replay")
         if expected == 8 and (row["refusal_codes"] != ["FWASTE-REF-531"] or row["next_actions"] != [
                 {"kind": "cmd", "argv": ["bash", "tests/e2e/bd-027/run.sh"],
                  "why": "Recompute the card and replay all nine steps."}]):
@@ -84,6 +107,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, TypeError, KeyError, IndexError, StopIteration) as exc:
+    except (ValueError, TypeError, KeyError, IndexError, StopIteration, RecursionError, OSError,
+            subprocess.SubprocessError) as exc:
         print(f"bd-023: need the complete bd-027 run.sh transcript ({exc})", file=sys.stderr)
         sys.exit(8)

@@ -36,6 +36,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from step_log import distinct, integer
 
 TIMED_OUT = 124
+STEP_FIELDS = {"log", "gate", "bead", "run_id", "step", "command", "exit_code", "envelope_digest",
+               "duration_ms", "refusal_codes", "next_actions"}
 
 
 def envelope_of(stdout: bytes):
@@ -46,9 +48,17 @@ def envelope_of(stdout: bytes):
         if raw.startswith(b"{"):
             line = raw.decode("utf-8")
             try:
-                return json.loads(line, object_pairs_hook=distinct, parse_int=integer), line
+                record = json.loads(line, object_pairs_hook=distinct, parse_int=integer)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"malformed envelope at column {exc.colno}") from exc
+            # A verifier may echo a complete transcript. Its last nested step can
+            # carry a remedy of its own. Keep looking for the command's envelope.
+            if record.get("log") == "ADR-VER-04" and "fmt" not in record:
+                if record.keys() != STEP_FIELDS:
+                    raise ValueError("malformed nested step")
+                evidence(record)
+                continue
+            return record, line
     return None, None
 
 
