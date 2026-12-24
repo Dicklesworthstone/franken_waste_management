@@ -1,0 +1,262 @@
+{
+ "format": "fwaste-airspace-v1",
+ "scope": "synthetic",
+ "site": "demo:north",
+ "permit": "example-1",
+ "surveys": [
+  {
+   "id": "surface-1",
+   "flown_on": "2025-12-31",
+   "datum": "grid-A/datum-1/base-2",
+   "masked": true
+  },
+  {
+   "id": "surface-3",
+   "flown_on": "2026-01-02",
+   "datum": "grid-A/datum-1/base-2",
+   "masked": true
+  }
+ ],
+ "mass": {
+  "cell_entries": {
+   "unit": "ug",
+   "known_from": "2026-01-02T09:00:00Z",
+   "expected_loads": 3,
+   "tickets": [
+    {
+     "id": "scale-a",
+     "site_id": "demo:north",
+     "lane_id": "in-1",
+     "scale_class": {
+      "kind": "certified_static"
+     },
+     "tare_source": "weighed",
+     "basis": "as_received",
+     "gross": "8164662660000",
+     "tare": "4535923700000",
+     "net": "3628738960000",
+     "account_token": "synthetic-account",
+     "vehicle_id": "synthetic-truck-a",
+     "material_id": "msw",
+     "source_class": "residential",
+     "commercial_treatment": "gate_fee_paid",
+     "at": "2025-12-30",
+     "known_from": "2025-12-30T12:00:00Z"
+    },
+    {
+     "id": "scale-b",
+     "site_id": "demo:north",
+     "lane_id": "in-1",
+     "scale_class": {
+      "kind": "certified_static"
+     },
+     "tare_source": "weighed",
+     "basis": "as_received",
+     "gross": "6350293180000",
+     "tare": "4535923700000",
+     "net": "1814369480000",
+     "account_token": "synthetic-account",
+     "vehicle_id": "synthetic-truck-b",
+     "material_id": "msw",
+     "source_class": "residential",
+     "commercial_treatment": "gate_fee_paid",
+     "at": "2026-01-01",
+     "known_from": "2026-01-01T12:00:00Z"
+    },
+    {
+     "id": "scale-c",
+     "site_id": "demo:north",
+     "lane_id": "in-1",
+     "scale_class": {
+      "kind": "certified_static"
+     },
+     "tare_source": "weighed",
+     "basis": "as_received",
+     "gross": "5443108440000",
+     "tare": "4535923700000",
+     "net": "907184740000",
+     "account_token": "synthetic-account",
+     "vehicle_id": "synthetic-truck-c",
+     "material_id": "soil",
+     "source_class": "cover_borrow",
+     "commercial_treatment": "internal_transfer",
+     "at": "2026-01-01",
+     "known_from": "2026-01-01T12:00:00Z"
+    }
+   ],
+   "movements": [
+    {
+     "id": "place-a",
+     "from_node": "inbound",
+     "to_node": "cell-2",
+     "parcel_id": "load-a",
+     "basis": {
+      "kind": "scaled",
+      "ticket_id": "scale-a",
+      "scale": {
+       "kind": "certified_static"
+      },
+      "tare": "weighed",
+      "lane_id": "in-1"
+     },
+     "exact": "3628738960000",
+     "at": "2025-12-31",
+     "known_from": "2025-12-31T13:00:00Z"
+    },
+    {
+     "id": "place-b",
+     "from_node": "inbound",
+     "to_node": "cell-2",
+     "parcel_id": "load-b",
+     "basis": {
+      "kind": "scaled",
+      "ticket_id": "scale-b",
+      "scale": {
+       "kind": "certified_static"
+      },
+      "tare": "weighed",
+      "lane_id": "in-1"
+     },
+     "exact": "1814369480000",
+     "at": "2026-01-01",
+     "known_from": "2026-01-01T13:00:00Z"
+    },
+    {
+     "id": "place-c",
+     "from_node": "inbound",
+     "to_node": "cell-2",
+     "parcel_id": "load-c",
+     "basis": {
+      "kind": "scaled",
+      "ticket_id": "scale-c",
+      "scale": {
+       "kind": "certified_static"
+      },
+      "tare": "weighed",
+      "lane_id": "in-1"
+     },
+     "exact": "907184740000",
+     "at": "2026-01-01",
+     "known_from": "2026-01-01T13:00:00Z"
+    }
+   ],
+   "parcels": [
+    {
+     "id": "load-a",
+     "support": "load",
+     "material_id": "msw",
+     "source_class": "residential",
+     "commercial_treatment": "gate_fee_paid",
+     "measurement": {
+      "kind": "recorded",
+      "amount": "3628738960000",
+      "observation_ticket_id": "scale-a",
+      "observed_at": "2025-12-30T12:00:00Z"
+     },
+     "claims": [],
+     "cohort": {
+      "cell_id": "cell-2",
+      "zone_id": "north",
+      "lift_id": "lift-4",
+      "placed_on": "2025-12-31",
+      "known_from": "2025-12-31T13:00:00Z",
+      "role": "waste"
+     },
+     "created_at": "2025-12-30T11:00:00Z"
+    },
+    {
+     "id": "load-b",
+     "support": "load",
+     "material_id": "msw",
+     "source_class": "residential",
+     "commercial_treatment": "gate_fee_paid",
+     "measurement": {
+      "kind": "recorded",
+      "amount": "1814369480000",
+      "observation_ticket_id": "scale-b",
+      "observed_at": "2026-01-01T12:00:00Z"
+     },
+     "claims": [],
+     "cohort": {
+      "cell_id": "cell-2",
+      "zone_id": "north",
+      "lift_id": "lift-4",
+      "placed_on": "2026-01-01",
+      "known_from": "2026-01-01T13:00:00Z",
+      "role": "waste"
+     },
+     "created_at": "2026-01-01T11:00:00Z",
+     "role_events": [
+      {
+       "parcel_id": "load-b",
+       "from_role": "waste",
+       "to_role": "adc",
+       "effective_on": "2026-01-01",
+       "known_from": "2026-01-03T10:00:00Z",
+       "approval_ref": "example-adc-1"
+      }
+     ]
+    },
+    {
+     "id": "load-c",
+     "support": "load",
+     "material_id": "soil",
+     "source_class": "cover_borrow",
+     "commercial_treatment": "internal_transfer",
+     "measurement": {
+      "kind": "recorded",
+      "amount": "907184740000",
+      "observation_ticket_id": "scale-c",
+      "observed_at": "2026-01-01T12:00:00Z"
+     },
+     "claims": [],
+     "cohort": {
+      "cell_id": "cell-2",
+      "zone_id": "north",
+      "lift_id": "lift-4",
+      "placed_on": "2026-01-01",
+      "known_from": "2026-01-01T13:00:00Z",
+      "role": "daily_cover"
+     },
+     "created_at": "2026-01-01T11:00:00Z"
+    }
+   ]
+  }
+ },
+ "volume": {
+  "unit": "yd3",
+  "waste": [
+   "8",
+   "8"
+  ],
+  "cover": [
+   "2",
+   "2"
+  ],
+  "surveyed": [
+   "10",
+   "10"
+  ]
+ },
+ "zones": [
+  {
+   "id": "north",
+   "cell_id": "cell-2",
+   "authorized": true,
+   "construction": "accepted",
+   "placement": "accepting",
+   "cover": "daily",
+   "remaining": [
+    "100",
+    "100"
+   ],
+   "settled": [
+    "0",
+    "0"
+   ],
+   "settlement_credited": false,
+   "refill_authorized": false
+  }
+ ],
+ "expansion": []
+}
