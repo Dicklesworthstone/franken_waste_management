@@ -331,6 +331,9 @@ gaps and how to build and verify the current edition.
 >   - `fwaste robot-docs refusals` lists the Appendix I actions. `next.argv` preserves the registry
 >     shorthand. For a built command, fill the named inputs in `next.template`. For an actual refusal,
 >     use the action in that response, which can include the original paths, pins and mandate.
+>     Site, source, survey and travel follow-ups keep the caller's world, principal, mandate and cutoff.
+>     A restricted grant can leave a human next step. Executing a command rechecks the grant at the current
+>     time. A historical cutoff cannot reinstate expired access.
 >     `next.built` and the legacy count `runnable_next_actions` tell you which verbs have handlers.
 >     Only a successful retry that addresses the original problem counts toward the recovery gate.
 >     The registry still has 163 human actions in 248 entries, above the limit of 62.
