@@ -9,6 +9,8 @@
 # - Revisions never change in place (ADR-VER-06). `registries/ka.lock` holds the digest of each revision's text, of
 #   each fixture and of each row's notes, one line each and append-only. Editing or removing a locked part is
 #   FWASTE-REF-538; a correction is a new revision. A part not yet locked is FWASTE-REF-541 until its line is appended.
+# - Each active revision carries its unit summary in a separate locked part (r<n>.units). This is an attachment,
+#   like a fixture. Keep prior summaries when a ruling changes and review the units on the new revision.
 # - `module` and `milestone` are the K.5 matrix's assignment (lettered rows inherit their base row's); they are not
 #   locked. Rows K.5 does not assign have neither.
 # - Bootstrapped on 2026-12-02 from Appendix K (K.1, K.2, K.5).
@@ -31,6 +33,7 @@ ruling = ["review P08"]
 text = [
   "**KA-WST-01 rev 2** (review P08). Notation only: \"st/t = 0.90718474\" becomes 1 st = 0.90718474 t and 1 t = 1.10231131 st. The unit-size ratio and the count of short tons per tonne are different numbers; values are unchanged.",
 ]
+units = "lb, st, t, µg, m³, cy, lb/cy, st/cy, kg/m³"
 inputs = { density_lb_per_cy = "1200", va_density_lb_per_cy = "1000" }
 expected = { ug_per_lb = "453592370", ug_per_st = "907184740000", ug_per_t = "1000000000000", t_per_st = "0.90718474", st_per_t = "1.10231131", m3_per_cy = "0.764554857984", density_st_per_cy = "0.60", density_kg_per_m3 = "711.93", va_density_st_per_cy = "0.50", va_density_kg_per_m3 = "593.28" }
 runner = "fwaste-gaterun ka run KA-WST-01"
@@ -46,6 +49,7 @@ ruling = []
 text = [
   "**KA-WST-02** (B1). (W3). 100 m³/Mg = 3,203.69 ft³/st; 170 m³/Mg = 0.170 m³/kg. k = 0.05/yr is 5.703856e-6 h⁻¹ on an 8,766 h year and 5.707763e-6 on an 8,760 h year (Δ 0.0685%). No year basis → REF-120.",
 ]
+units = "m³/Mg, ft³/st, m³/kg, yr⁻¹, h⁻¹"
 inputs = { yield_m3_per_mg = "100", yield_b_m3_per_mg = "170", k_per_year = "0.05" }
 expected = { yield_ft3_per_st = "3203.69", yield_b_m3_per_kg = "0.170", k_per_hour_8766 = "0.000005703856", k_per_hour_8760 = "0.000005707763", delta_pct = "0.0685", no_year_basis = "FWASTE-REF-120" }
 runner = "fwaste-gaterun ka run KA-WST-02"
@@ -61,6 +65,7 @@ ruling = []
 text = [
   "**KA-WST-03** (B1). w_dry 0.25 → w_wet 0.20; w_wet 0.25 → w_dry 0.3333.",
 ]
+units = "dry and wet mass fractions"
 inputs = { w_dry = "0.25", w_wet = "0.25" }
 expected = { w_wet_of_dry = "0.20", w_dry_of_wet = "0.3333" }
 runner = "fwaste-gaterun ka run KA-WST-03"
@@ -91,6 +96,7 @@ ruling = ["review P08"]
 text = [
   "**KA-WST-04 rev 3** (review P08). The mass basis is named: E124's \"500 kt\" is 500,000 st, as the units restatement reads it. The metric reading is kept as a negative fixture on the rev 1 gross basis: 500,000 t = 551,155.66 st → 1,377,889.14 cy; at $45/t and $32/cy the net is −$21,592,452, and break-even is 0.7838658 st/cy (0.7111 holds only for t/cy in that price convention). A bare \"kt\" is refused (FWASTE-REF-100).",
 ]
+units = "st, st/cy, cy, USD/st, USD/cy, USD"
 
 [[ka]]
 id = "KA-WST-05"
@@ -124,6 +130,7 @@ ruling = ["bead review"]
 text = [
   "**KA-WST-05 rev 4** (bead review). Rev 2 and rev 3 misstate the division: 500,000 / 0.5623 = 889,205.05 and 500,000 / 0.562284 = 889,230.35. The gross volume comes from the unrounded inputs: V_w + V_c = 769,230.77 + 120,000 = 889,230.77 cy (shown 889,231). â = 500,000 / 889,230.77 = 0.5622837 is shown as 0.562284 or 0.5623; a printed AUF is a display assertion, never a divisor in the fixture.",
 ]
+units = "st, cy, st/cy, yr"
 
 [[ka]]
 id = "KA-WST-06"
@@ -136,6 +143,7 @@ ruling = []
 text = [
   "**KA-WST-06** (B1). 600,000 cy constructed at the KA-05 rate, 9-month lead time. Exhaustion: 8.10 / 9.01 / 9.36 months, a slack of −0.90 / +0.01 / +0.36 months.",
 ]
+units = "cy, months"
 
 [[ka]]
 id = "KA-WST-07"
@@ -148,6 +156,7 @@ ruling = []
 text = [
   "**KA-WST-07** (B1). Prior AUF N(0.60, 0.05²). Survey ΔV = 800,000 ± 26,465 cy with T = 500,000 gives a_obs = 0.625 (σ 0.02068). Posterior mean 0.6213, sd 0.0191.",
 ]
+units = "st, cy, st/cy"
 
 [[ka]]
 id = "KA-WST-08"
@@ -167,6 +176,7 @@ ruling = ["review P08"]
 text = [
   "**KA-WST-08 rev 2** (review P08). 26,465.4 cy × 0.60 st/cy = 15,879.24 st = 14,405.40 t. That is 1.588% of 1,000,000 st and 1.44054% of 1 Mt (metric); 15.88% of 100,000 st and 14.41% of 100 kt. Rev 1's \"1.59% of 1 Mt\" holds only for short tons.",
 ]
+units = "cm, acres, cy, st/cy, st, st/yr, t, percent"
 
 [[ka]]
 id = "KA-WST-09"
@@ -179,6 +189,7 @@ ruling = []
 text = [
   "**KA-WST-09** (B1). Q(20) = L0·R·(1 − e^{−20k}) for R = 500,000 Mg/yr over 20 yr. CAA: 53,730,248 m³ CH4/yr. Inventory (100, 0.04): 27,533,552. Ratio 1.9514. A single cohort at year 0: ratio 2.125. ∫ = L0·M.",
 ]
+units = "Mg/yr, yr, m³ CH4/yr"
 
 [[ka]]
 id = "KA-WST-10"
@@ -191,6 +202,7 @@ ruling = []
 text = [
   "**KA-WST-10** (B1). DOC 0.15, DOCf 0.5, MCF 1, F 0.5 → L0 ≤ 50.0 kg CH4/Mg = 69.75 m³/Mg (0 °C). CAA's 170 is 2.44× that bound.",
 ]
+units = "kg CH4/Mg, m³/Mg, °C"
 
 [[ka]]
 id = "KA-WST-11"
@@ -203,6 +215,7 @@ ruling = []
 text = [
   "**KA-WST-11** (B1). KA-09 Q, 50% CH4, 1,012 Btu/scf [U], CE 0.75, $7/MMBtu (E130), annuity 6.7101 (10 yr, 8%); A = 3,000 scfm for $25 M, B = 6,000 scfm for $45 M. Collected 1,440,177 MMBtu/yr (CAA) vs 738,005 (inventory); A's capacity is 797,861. NPV $M: CAA A 12.48, B 22.65; inventory A 9.66, B −10.34. Regret B/inv 20.00, A/CAA 10.17 → minimax A.",
 ]
+units = "scfm, Btu/scf, MMBtu/yr, USD/MMBtu, USD, yr, percent"
 
 [[ka]]
 id = "KA-WST-12"
@@ -215,6 +228,7 @@ ruling = []
 text = [
   "**KA-WST-12** (B1). 40 in/yr rain. Active 20 ac at 0.30 → 6,517,029 gal ($521,362 at $0.08/gal). Capped 100 ac at 0.02 → 2,172,343 gal. Rain cover on 10 ac (0.30 → 0.05) saves 2,715,429 gal ($217,234/yr).",
 ]
+units = "in/yr, acres, gal, USD/gal, USD, USD/yr"
 
 [[ka]]
 id = "KA-WST-13"
@@ -227,6 +241,7 @@ ruling = []
 text = [
   "**KA-WST-13** (B1). Giroud, unmodified [U]: L = 30 m, tanβ = 0.02, q = 1e-8 m/s. t_max is 0.0015 m at k = 1e-2, 0.124 m at 1e-4 and 0.695 m at 1e-5 m/s. Only clogging crosses 30 cm (W2).",
 ]
+units = "m, cm, m/s"
 
 [[ka]]
 id = "KA-WST-14"
@@ -237,6 +252,7 @@ ruling = []
 text = [
   "**KA-WST-14** (B1). Veneer FS = tanδ/tanβ at 3H:1V (18.435°): δ 25° → 1.399; 15° → 0.804; 11° → 0.583.",
 ]
+units = "degrees, safety factor"
 
 [[ka]]
 id = "KA-WST-15"
@@ -247,6 +263,7 @@ ruling = []
 text = [
   "**KA-WST-15** (B1). A 100 ft slope steepened from 3H:1V to 2.5H:1V along a 4,000 ft perimeter gains 370,370 cy ($11.85 M at $32/cy). Screen only (REF-805).",
 ]
+units = "ft, cy, USD/cy, USD"
 
 [[ka]]
 id = "KA-WST-16"
@@ -266,6 +283,7 @@ ruling = ["ADJ-02"]
 text = [
   "**KA-WST-16 rev 2** (ADJ-02). The 11,541 cy signal is slightly *above* the 11,228 cy aerial noise, not below. The conclusion (one aerial epoch cannot see it) still holds at 1σ.",
 ]
+units = "m, cm, acres, cy, yr, USD"
 
 [[ka]]
 id = "KA-WST-17"
@@ -278,6 +296,7 @@ ruling = []
 text = [
   "**KA-WST-17** (B1). ρ_w 0.70, 450,000 st/yr, cover fraction 0.20 → 0.05: AUF 0.560 → 0.665; cy/yr 803,571 → 676,692, saving 126,880 cy ($4.06 M at $32/cy).",
 ]
+units = "st/yr, st/cy, cy/yr, USD/cy, USD"
 
 [[ka]]
 id = "KA-WST-18"
@@ -290,6 +309,7 @@ ruling = []
 text = [
   "**KA-WST-18** (B1). MRF of 100 kt/yr, Al recovery 70 → 90%, $1,500/t, $250 k/yr cost. Value = $30 M × Al share: 0.6% → $180 k; 1.0% → $300 k; 1.4% → $420 k. Break-even 0.833%; the audit interval straddles it.",
 ]
+units = "kt/yr, percent, USD/t, USD/yr, USD"
 
 [[ka]]
 id = "KA-WST-19"
@@ -302,6 +322,7 @@ ruling = []
 text = [
   "**KA-WST-19** (B1). 20 M cy remaining at 1.0 M t/yr (1,102,311 st/yr), AUF in [0.55, 0.85]: life [9.98, 15.42] yr.",
 ]
+units = "cy, t/yr, st/yr, st/cy, yr"
 
 [[ka]]
 id = "KA-WST-20"
@@ -314,6 +335,7 @@ ruling = []
 text = [
   "**KA-WST-20** (B2). 50 peak routes, spare 8% → OfTotalFleet 54.348→55; OfActiveRoutes 54.0→54",
 ]
+units = "routes, trucks, fraction"
 
 [[ka]]
 id = "KA-WST-21"
@@ -326,6 +348,7 @@ ruling = []
 text = [
   "**KA-WST-21** (B2). Availability 0.92 i.i.d., need 50 → P(≥50): N=55 0.7243; 57 0.9171; 58 0.9600",
 ]
+units = "routes, trucks, fraction"
 
 [[ka]]
 id = "KA-WST-22"
@@ -338,6 +361,7 @@ ruling = []
 text = [
   "**KA-WST-22** (B2). DR1:97: $110/h, $38/lift, 0.15 t, $60/t → 5 min +$19.8333; 20 min −$7.6667; +45 min dump −$62.6667",
 ]
+units = "USD/h, USD/lift, t, USD/t, min, USD"
 
 [[ka]]
 id = "KA-WST-23"
@@ -350,6 +374,7 @@ ruling = []
 text = [
   "**KA-WST-23** (B2). 28 yd³; tare 33,000 / gross 58,000 lb; 20 st → ρ 500/800/950 → 7.0 V / 11.2 V / 12.5 W st; dumps 3/2/2",
 ]
+units = "yd³, lb, lb/yd³, st, dumps"
 
 [[ka]]
 id = "KA-WST-24"
@@ -362,6 +387,7 @@ ruling = []
 text = [
   "**KA-WST-24** (B2). w 0.15, P 9.0 st, dump 45 min, $110/h → $1.375; μ 8.9 σ 0: $82.50; σ 0.72: $6.84; μ 8.0: $3.01",
 ]
+units = "st, min, USD/h, USD"
 
 [[ka]]
 id = "KA-WST-25"
@@ -377,6 +403,7 @@ ruling = []
 text = [
   "**KA-WST-25** (B2). 12 × 8.64 h; cap 10 h; overhead 0.5 h → Aggregate −1; one-hop 0; ring max-flow −1; 2×6 split 0",
 ]
+units = "h, routes"
 
 [[ka]]
 id = "KA-WST-26"
@@ -389,6 +416,7 @@ ruling = []
 text = [
   "**KA-WST-26** (B2). E118 DR1 inputs → C_d $68.4167; C_t $61.9167; save $6.5000; BE 36.087 min",
 ]
+units = "USD, min"
 
 [[ka]]
 id = "KA-WST-27"
@@ -401,6 +429,7 @@ ruling = []
 text = [
   "**KA-WST-27** (B2). KA-26 + 15 min queue; trailer 24/21.6/20 t → C_t $64.7917; BE 51.087 min; haul $12.0833/$13.4259/$14.50",
 ]
+units = "t, USD, min"
 
 [[ka]]
 id = "KA-WST-28"
@@ -413,6 +442,7 @@ ruling = []
 text = [
   "**KA-WST-28** (B2). 60 trucks/1 h, μ 40/h, $115/h, 250 d → Avg 15, max 30 min; $431,250/yr; M/M/1 at 24/h: 2.25 min",
 ]
+units = "trucks/h, min, USD/h, USD/yr"
 
 [[ka]]
 id = "KA-WST-29"
@@ -425,6 +455,7 @@ ruling = []
 text = [
   "**KA-WST-29** (B2). M/G/1, E[S] 1.5 min, cv 0.5 → λ 30/h: 2.8125 min; λ 36/h: 8.4375 min",
 ]
+units = "arrivals/h, min"
 
 [[ka]]
 id = "KA-WST-30"
@@ -437,6 +468,7 @@ ruling = []
 text = [
   "**KA-WST-30** (B2). Weibull β 2.5, η 4,000 h, c_p $4k → c_f 7k: T*≈4,015 h $1.8868/h; 15k: 2,300 h $2.9997/h; mis-set $3.5149",
 ]
+units = "h, USD, USD/h"
 
 [[ka]]
 id = "KA-WST-31"
@@ -449,6 +481,7 @@ ruling = []
 text = [
   "**KA-WST-31** (B2). $457k; salv .85·.82ⁿ; O&M 30k+7k(y−1); down 2k(y−1)^1.5; 7% → Min EAC n=7 $133,651; no downtime n=12 $118,448",
 ]
+units = "yr, USD, USD/yr"
 
 [[ka]]
 id = "KA-WST-32"
@@ -468,6 +501,7 @@ ruling = ["review R-A M3; due M1"]
 text = [
   "**KA-WST-32 rev 2** (review R-A M3; due M1). Rev 1's $104k premium is a cross-city bid gap. Rev 2 uses a same-spec CNG premium interval plus station capex and O&M per DGE. Until then KA-32 is a planning example.",
 ]
+units = "DGE/yr, USD/DGE, yr, USD"
 
 [[ka]]
 id = "KA-WST-33"
@@ -480,6 +514,7 @@ ruling = []
 text = [
   "**KA-WST-33** (B2). 60 kt; Al 1%; base 60%; $1,560/t; opex $30k; $650k; 7 yr 8% → 90%: +$655,758; 75%: −$75,217",
 ]
+units = "kt, percent, USD/t, USD, yr"
 
 [[ka]]
 id = "KA-WST-34"
@@ -492,6 +527,7 @@ ruling = []
 text = [
   "**KA-WST-34** (B2). B2 §1.5 basket; cost $95/t; residue $60/t → ACR $69.215/t; residue 22.3%; fixed-fee margin $30.835→$10.835",
 ]
+units = "USD/t, percent"
 
 [[ka]]
 id = "KA-WST-35"
@@ -504,6 +540,7 @@ ruling = []
 text = [
   "**KA-WST-35** (B2). $50M; cost $250k + $80k/yr → 0.75%×1.0: +$45k/+$295k; 2%×0.2: −$130k/+$120k",
 ]
+units = "USD, USD/yr, percent"
 
 [[ka]]
 id = "KA-WST-36"
@@ -516,6 +553,7 @@ ruling = []
 text = [
   "**KA-WST-36** (B2). E116: 1,000 × $300/mo, +8%, 4% churn → $3,600,000 → $3,732,480 (+3.68%)",
 ]
+units = "accounts, USD/month, USD, percent"
 
 [[ka]]
 id = "KA-WST-37"
@@ -527,6 +565,7 @@ ruling = []
 text = [
   "**KA-WST-37** (B2). CFOI 2024: 36 deaths at 37.4/100k → Implied FTE 96,257; rate 95% CI [26.2, 51.8]",
 ]
+units = "deaths, FTE, deaths/100000 FTE"
 
 [[ka]]
 id = "KA-WST-38"
@@ -538,6 +577,7 @@ ruling = []
 text = [
   "**KA-WST-38** (B2). Helper $49,690 × 1.35; capex $50k (+$300k carts) → Payback 0.75 yr / 5.22 yr",
 ]
+units = "USD, yr"
 
 [[ka]]
 id = "KA-WST-39"
@@ -550,6 +590,7 @@ ruling = []
 text = [
   "**KA-WST-39** (B2). In 29,840+31,220+27,660 lb; bales 61,000 lb; residue 11,340 kg; Δinv +500 lb → +1,006,784,311,400 µg",
 ]
+units = "lb, kg, µg"
 
 [[ka]]
 id = "KA-WST-40"
@@ -570,6 +611,7 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
   "**KA-WST-40 and KA-WST-60 rev 2** (ADR-AIR-08). As KA-04 rev 2: −$20,000,000 undiscounted.",
 ]
+units = "st, st/cy, cy, USD/st, USD/cy, USD"
 
 [[ka]]
 id = "KA-WST-41"
@@ -590,6 +632,7 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
   "**KA-WST-41 rev 2** (ADR-AIR-08). $4.0M/yr net in yr 1–5 → 16,400,790 − 20,618,647 = **−$4,217,857**.",
 ]
+units = "cy, cy/yr, USD/yr, USD, yr, percent"
 
 [[ka]]
 id = "KA-WST-42"
@@ -610,6 +653,7 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
   "**KA-WST-42 rev 2** (ADR-AIR-08). Break-even r = 10.58% (at 10%: −$567,019).",
 ]
+units = "cy, cy/yr, USD/yr, USD, yr, percent"
 
 [[ka]]
 id = "KA-WST-43"
@@ -629,6 +673,7 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+units = "USD/cy, yr, percent"
 
 [[ka]]
 id = "KA-WST-44"
@@ -648,6 +693,7 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+units = "USD/st, st/cy, USD/cy"
 
 [[ka]]
 id = "KA-WST-45"
@@ -667,6 +713,7 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+units = "cy, USD/cy, USD"
 
 [[ka]]
 id = "KA-WST-46"
@@ -686,6 +733,7 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+units = "USD/st, st/cy, USD/cy"
 
 [[ka]]
 id = "KA-WST-47"
@@ -705,6 +753,7 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+units = "USD/st, st/cy, USD/cy"
 
 [[ka]]
 id = "KA-WST-48"
@@ -724,6 +773,7 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+units = "USD, yr, percent"
 
 [[ka]]
 id = "KA-WST-49"
@@ -743,6 +793,7 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+units = "USD/h, st, USD/st, min"
 
 [[ka]]
 id = "KA-WST-50"
@@ -760,6 +811,7 @@ ruling = ["ADJ-11"]
 text = [
   "**KA-WST-50 rev 2** (ADJ-11). 6,980 − 82² = 256 is the *sum* of rival share squares (rivals total 18%). One residual rival would give 324, so the rivals are several firms, unidentified.",
 ]
+units = "percent, squared percentage points"
 
 [[ka]]
 id = "KA-WST-51"
@@ -772,6 +824,7 @@ ruling = []
 text = [
   "**KA-WST-51** (B3). 960 × $324 × 12 = $3,732,480 (+3.68%) → scattered +$161,280; concentrated +$381,280; average-cost +$205,280.",
 ]
+units = "accounts, USD/month, USD, percent"
 
 [[ka]]
 id = "KA-WST-52"
@@ -784,6 +837,7 @@ ruling = []
 text = [
   "**KA-WST-52** (B3). 940 × $315 × 12 = $3,553,200 → average +$62,400; scattered −$3,600; concentrated +$216,400.",
 ]
+units = "accounts, USD/month, USD, percent"
 
 [[ka]]
 id = "KA-WST-53"
@@ -796,6 +850,7 @@ ruling = []
 text = [
   "**KA-WST-53** (B3). Index 4.20% vs own 7.95%; $10M revenue, $8.5M cost → margin 11.94%, 8.77%, 5.49% (yr 1–3).",
 ]
+units = "USD, percent, yr"
 
 [[ka]]
 id = "KA-WST-54"
@@ -807,6 +862,7 @@ ruling = []
 text = [
   "**KA-WST-54** (B3). Synergies $1,246,000 → EBITDA $5,246,000; **6.10×**; with λ $25/t, 6.24×.",
 ]
+units = "USD, USD/t, multiple"
 
 [[ka]]
 id = "KA-WST-55"
@@ -818,6 +874,7 @@ ruling = []
 text = [
   "**KA-WST-55** (B3). 5M cy at yr 10; p 0.7; $3M application → 66,698,639 − 15,250,479 = 51,448,160; **$33,013,712**.",
 ]
+units = "cy, USD, yr, probability"
 
 [[ka]]
 id = "KA-WST-56"
@@ -829,6 +886,7 @@ ruling = []
 text = [
   "**KA-WST-56** (B3). E130; capex $30M, 10 yr, 8% (ASSUMED) → $4,200,000 / $1,200,000; A* = $8.4515/MMBtu; NPV at $8 = −$1,817,658.",
 ]
+units = "MMBtu, USD/MMBtu, USD, yr, percent"
 
 [[ka]]
 id = "KA-WST-57"
@@ -841,6 +899,7 @@ ruling = []
 text = [
   "**KA-WST-57** (B3). Debt $330M; EBITDA $100M; accretion $6M; limit 3.40× → US GAAP **3.5106× (breach)**; IFRS **3.30× (pass)**; shortfall $3,058,824.",
 ]
+units = "USD, debt multiple"
 
 [[ka]]
 id = "KA-WST-58"
@@ -864,6 +923,7 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
   "**KA-WST-58 rev 2** (ADR-AIR-08). Special waste on contribution: variable cost $5/st → +$2,531,250 (accept); B3's c_local $27/st → −$8,468,750 (reject). The sign depends on the site's variable cost per ton.",
 ]
+units = "USD/st, st/cy, USD/cy, USD"
 
 [[ka]]
 id = "KA-WST-59"
@@ -882,6 +942,7 @@ ruling = ["review E29"]
 text = [
   "**KA-WST-59 rev 2** (review E29). Undiscounted two-year totals: naive always-extend 2 × (0.5 × 2 − 0.5 × 3) = −$1.0M; the buyer extends only in the seller's bad state, 0.5 × 2 × (−$3M) = −$3.0M. Rev 1 compared the annual −$0.5M with a two-year total. The fixture names who exercises, when the state is observed and the exercise cost.",
 ]
+units = "USD/yr, USD, yr, probability"
 
 [[ka]]
 id = "KA-WST-60"
@@ -902,6 +963,7 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
   "**KA-WST-40 and KA-WST-60 rev 2** (ADR-AIR-08). As KA-04 rev 2: −$20,000,000 undiscounted.",
 ]
+units = "st, st/cy, cy, USD/st, USD/cy, USD"
 inputs = { tons_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_contribution_per_cy = "32", rate = "0" }
 expected = { airspace_cy = "1250000", offer = "20000000", displaced_value = "40000000", net = "-20000000", verdict = "robust_reject" }
 runner = "fwaste-gaterun ka run KA-WST-60"
@@ -924,6 +986,7 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+units = "st/yr, USD/st, USD, yr, percent"
 inputs = { tons_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_contribution_per_cy = "32", rate = "0.07" }
 expected = { annuity_factor = "4.1002", offer_pv = "16400790", t_star_years = "13.18" }
 runner = "fwaste-gaterun ka run KA-WST-61"
@@ -939,6 +1002,7 @@ ruling = []
 text = [
   "**KA-WST-61b** (B4). Same, T = 8 / 13 / 20 / 40 → −6,879,574 / −197,788 / +6,064,030 / +13,729,575",
 ]
+units = "yr, percent, USD"
 inputs = { tons_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_contribution_per_cy = "32", rate = "0.07", life_a = "8", life_b = "13", life_c = "20", life_d = "40" }
 expected = { net_life_a = "-6879574", net_life_b = "-197788", net_life_c = "6064030", net_life_d = "13729575" }
 runner = "fwaste-gaterun ka run KA-WST-61b"
@@ -954,6 +1018,7 @@ ruling = []
 text = [
   "**KA-WST-61c** (B4). Same, r = 4% / 10% → T* 20.63 / 10.18 yr",
 ]
+units = "yr, percent, USD"
 inputs = { tons_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_contribution_per_cy = "32", rate = "0.07", rate_a = "0.04", rate_b = "0.10" }
 expected = { t_star_rate_a = "20.63", t_star_rate_b = "10.18" }
 runner = "fwaste-gaterun ka run KA-WST-61c"
@@ -976,6 +1041,7 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+units = "USD/st, st/cy, yr"
 inputs = { tons_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_contribution_per_cy = "32", rate = "0.07", life = "8", auf_a = "0.40", auf_b = "0.35", auf_c = "0.45" }
 expected = { price_auf_a = "61.78", price_auf_b = "69.89", price_auf_c = "55.47" }
 runner = "fwaste-gaterun ka run KA-WST-62"
@@ -991,6 +1057,7 @@ ruling = []
 text = [
   "**KA-WST-63** (B4). C 10.0 Mt; hist Σ 6.0 Mt; annual Σ 2.8 Mt; A3 0.2 Mt/yr → R 1.2 Mt; life 6.0 yr",
 ]
+units = "Mt, Mt/yr, yr"
 inputs = { capacity_mt = "10.0", historic_mt = "6.0", annual_total_mt = "2.8", annual_mt = "0.2" }
 expected = { remaining_mt = "1.2", life_yr = "6.0" }
 runner = "fwaste-gaterun ka run KA-WST-63"
@@ -1006,6 +1073,7 @@ ruling = []
 text = [
   "**KA-WST-64** (B4). State 2.0 Mcy × [0.50, 0.90]; C 20 Mt ±10%; W 18.6 Mt; A3 0.2 → ∩ [1.0, 1.8] Mt; life [5.0, 9.0] yr",
 ]
+units = "Mcy, Mt, Mt/yr, yr"
 inputs = { capacity_mt = "20", plus_minus = "0.1", disposed_mt = "18.6", annual_mt = "0.2", low_t_cy = "0.50", high_t_cy = "0.90", state_mcy = "2.0" }
 expected = { low_mt = "1.0", high_mt = "1.8", low_yr = "5.0", high_yr = "9.0" }
 runner = "fwaste-gaterun ka run KA-WST-64"
@@ -1021,6 +1089,7 @@ ruling = []
 text = [
   "**KA-WST-64b** (B4). As 64, state 6.0 Mcy → [0, 3.4] ∩ [3.0, 5.4] = [3.0, 3.4] Mt",
 ]
+units = "Mcy, Mt, Mt/yr, yr"
 inputs = { capacity_mt = "20", plus_minus = "0.1", disposed_mt = "18.6", annual_mt = "0.2", low_t_cy = "0.50", high_t_cy = "0.90", state_mcy = "6.0" }
 expected = { low_mt = "3.0", high_mt = "3.4", low_yr = "15.0", high_yr = "17.0" }
 runner = "fwaste-gaterun ka run KA-WST-64b"
@@ -1036,6 +1105,7 @@ ruling = []
 text = [
   "**KA-WST-64c** (B4). As 64, state 9.0 Mcy → [0, 3.4] ∩ [4.5, 8.1] = ∅ → REF-904, exit 4",
 ]
+units = "Mcy, Mt, Mt/yr, yr"
 inputs = { capacity_mt = "20", plus_minus = "0.1", disposed_mt = "18.6", annual_mt = "0.2", low_t_cy = "0.50", high_t_cy = "0.90", state_mcy = "9.0" }
 expected = { federal_low_mt = "0", federal_high_mt = "3.4", state_low_mt = "4.5", state_high_mt = "8.1", refusal = "FWASTE-REF-904", exit = "4" }
 runner = "fwaste-gaterun ka run KA-WST-64c"
@@ -1051,6 +1121,7 @@ ruling = []
 text = [
   "**KA-WST-65** (B4). Life [5, 9] vs [10, 14]; [5, 9] vs [8, 12] → Robust order; `Indeterminate`",
 ]
+units = "yr, order"
 inputs = { base_low_yr = "5", base_high_yr = "9", far_low_yr = "10", far_high_yr = "14", near_low_yr = "8", near_high_yr = "12" }
 expected = { far = "StrictlyLess", near = "Indeterminate" }
 runner = "fwaste-gaterun ka run KA-WST-65"
@@ -1066,6 +1137,7 @@ ruling = []
 text = [
   "**KA-WST-66** (B4). 1 t; 10.6 Mt → 1.10231131 st; 11.6845 M st",
 ]
+units = "t, Mt, st"
 inputs = { tonnes_a = "1", tonnes_b = "10600000" }
 expected = { st_a = "1.10231131", million_st_b = "11.6845" }
 runner = "fwaste-gaterun ka run KA-WST-66"
@@ -1081,6 +1153,7 @@ ruling = []
 text = [
   "**KA-WST-67** (B4). 5 cm × 100 acres; 1.43 Mcy/yr → 20,234.3 m³ = 26,465 cy; 1.85%",
 ]
+units = "cm, acres, m³, cy, Mcy/yr, percent"
 
 [[ka]]
 id = "KA-WST-68"
@@ -1093,6 +1166,7 @@ ruling = []
 text = [
   "**KA-WST-68** (B4). α 0.025 / 0.05/6 / 0.05/110; power 0.8; σ_d/δ 2 / 4.47 → n 32/157; 42/210; 70/346",
 ]
+units = "trials, probability"
 
 [[ka]]
 id = "KA-WST-69"
@@ -1105,6 +1179,7 @@ ruling = []
 text = [
   "**KA-WST-69** (B4). Zero escapes in 59 trials → 95% UB 1 − 0.05^(1/59) = 0.04951",
 ]
+units = "trials, probability"
 
 [[ka]]
 id = "KA-WST-70"
@@ -1117,6 +1192,7 @@ ruling = []
 text = [
   "**KA-WST-70** (B4). 50 × 1,000 stops × 260 d × 60 yr; 2 µs; 157 pairs → 780M; 26.0 min/arm; 136 h; 13 wk 34 min",
 ]
+units = "stops, days, years, pairs, µs, min, h"
 
 [[ka]]
 id = "KA-WST-71"
@@ -1129,6 +1205,7 @@ ruling = []
 text = [
   "**KA-WST-71** (B4). $250,000/yr × 30 yr at 4% → factor 17.292; PV $4,323,008",
 ]
+units = "USD/yr, USD, yr, percent"
 
 [[ka]]
 id = "KA-WST-72"
@@ -1148,6 +1225,7 @@ ruling = ["review R-A H4"]
 text = [
   "**KA-WST-72 rev 2** (review R-A H4). $4,323,008 is the value at closure (yr 20). Level deposits over 20 yr need SFF(20, 4%) = 0.033582 → **$145,174/yr**, $1.45/HH/yr; equivalently CRF × $1,972,965, its PV today. Rev 1's CRF on the closure value overstated it 2.19×. Dates (review E28): valuation date = today; contributions at year-ends 1–20; closure at year 20; payments in years 21–50; PV today $1,972,965. Rev 1's $318,095/yr survives only as a separate fixture where the $4.323M value is located today.",
 ]
+units = "USD/yr, USD/household/yr, USD, yr, percent"
 
 [[ka]]
 id = "KA-WST-73"
@@ -1160,6 +1238,7 @@ ruling = []
 text = [
   "**KA-WST-73** (B4). Cut 8 route-h at $110; 40 misses/day at $50 → −$1,120/day and ineligible (obligation first)",
 ]
+units = "route hours, misses/day, USD/day"
 
 [[ka]]
 id = "KA-WST-74"
@@ -1172,6 +1251,7 @@ ruling = []
 text = [
   "**KA-WST-74** (B4). Burn +0.5 Mcy for +$3.0M; mark $14/cy → −$4.0M; blocked above $6/cy",
 ]
+units = "Mcy, USD/cy, USD"
 
 [[ka]]
 id = "KA-WST-75"
@@ -1184,6 +1264,7 @@ ruling = []
 text = [
   "**KA-WST-75** (B4). No data k = 5 yr, σ_A 10%, life 10 / 15 yr → R error 5.0% / 3.3%",
 ]
+units = "yr, percent"
 
 [[ka]]
 id = "KA-WST-76"
@@ -1203,6 +1284,7 @@ ruling = ["review R-A H1"]
 text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
+units = "st/cy, pairs, empty intersections"
 inputs = { basis = "st/cy", release = "2026-11-30", source = "B4", capacity_band = "0.25", low_st_cy = "0.50", high_st_cy = "0.90", min_a3_t = "50000", comparison_sha256 = "e52df3c4c1aca34e773577a839a3d24db528e3c55927111f77feb4324f852618" }
 expected = { sites = "21", unit = "st/cy", p50 = "0.78", eligible = "20", empty = "3", survivors = "17", robust = "95", pairs = "136" }
 runner = "fwaste-gaterun ka run KA-WST-76"
@@ -1217,6 +1299,7 @@ ruling = []
 text = [
   "**KA-WST-77** (B4). E130: 600,000 MMBtu × ($3 + $8 − $4); attrs $3 → $4,200,000; $1,200,000",
 ]
+units = "MMBtu, USD/MMBtu, USD"
 
 [[ka]]
 id = "KA-WST-80"
@@ -1229,6 +1312,7 @@ ruling = []
 text = [
   "**KA-WST-80** (ADJ-01). 100 st in, 10 st water out and 5 st gas out leaves 85 st. Wet-mass and carbon oracles close independently; removing gas carbon alone does not balance the wet-mass budget.",
 ]
+units = "st wet mass, st C"
 inputs = { in_st = "100", water_out_st = "10", gas_out_st = "5", carbon_in_st_c = "18", gas_out_st_c = "2" }
 expected = { stock_change_st = "85", stock_change_st_c = "16", wet_residual_ug = "0", carbon_residual_ug = "0", missing_wet_gas = "FWASTE-REF-146", missing_gas_carbon = "FWASTE-REF-131", carbon_substituted_for_wet_gas = "FWASTE-REF-158" }
 runner = "fwaste-gaterun ka run KA-WST-80"
@@ -1244,6 +1328,7 @@ ruling = []
 text = [
   "**KA-WST-81** (ADJ-01). 10 vs 12 loose cy at $20/cy bills $200 vs $240. Mass follows only from an independently weighed disposition.",
 ]
+units = "loose cy, USD/loose cy, USD"
 inputs = { first_loose_cy = "10", second_loose_cy = "12", usd_micros_per_loose_cy = "20000000" }
 expected = { first_usd = "200.00", second_usd = "240.00", mass_claimed = "false", first_unweighed = "FWASTE-REF-157", second_unweighed = "FWASTE-REF-157" }
 runner = "fwaste-gaterun ka run KA-WST-81"
@@ -1259,6 +1344,7 @@ ruling = []
 text = [
   "**KA-WST-82** (ADJ-03). A gas meter with a 3-year measurement delay vs a k/L0 model upgrade: including the delay changes the VOI ranking.",
 ]
+units = "yr, information ranking"
 
 [[ka]]
 id = "KA-WST-83"
@@ -1271,6 +1357,7 @@ ruling = []
 text = [
   "**KA-WST-83** (ADJ-05). KA-25 plus a 40-minute bridge detour: the flow screen passes; the schedule witness fails.",
 ]
+units = "min, schedule feasibility"
 
 [[ka]]
 id = "KA-WST-84"
@@ -1283,6 +1370,7 @@ ruling = []
 text = [
   "**KA-WST-84** (ADJ-08). Two driver tokens and two qualification requirements: the cohort-only schedule is refused; the token schedule is admitted.",
 ]
+units = "driver tokens, qualifications"
 
 [[ka]]
 id = "KA-WST-85"
@@ -1295,6 +1383,7 @@ ruling = []
 text = [
   "**KA-WST-85** (ADJ-10). Paired accounts with over-billing, under-billing and a disputed clause. Credits and refunds are netted; disputed amounts are not counted before resolution.",
 ]
+units = "monetary amounts, disputed claims"
 
 [[ka]]
 id = "KA-WST-86"
@@ -1307,6 +1396,7 @@ ruling = []
 text = [
   "**KA-WST-86** (ADJ-12). Three-node LP (own site, rival, transfer → long-haul path capacity-limited at 100,000 st/yr). Below the limit the cap is $13.975/cy; above it λ rises to the next path's cost per cy. The ±1 cy check confirms both regimes.",
 ]
+units = "st/yr, cy, USD/cy"
 
 [[ka]]
 id = "KA-WST-87"
@@ -1318,6 +1408,7 @@ ruling = []
 text = [
   "**KA-WST-87** (ADJ-17). Two sites, each with a 5 Mcy expansion at p = 0.6, share one regulator decision. - Independent sum: E = 6 Mcy and P(0) = 0.16. - Correlated sum: P(0) = 0.4 and P(10) = 0.6. - A capacity-shortfall decision keyed at P(0) ≥ 0.3 flips.",
 ]
+units = "Mcy, probability"
 
 [[ka]]
 id = "KA-WST-88"
@@ -1330,6 +1421,7 @@ ruling = []
 text = [
   "**KA-WST-88** (ADJ-18). A loss-making noncancellable contract: its exact continuation differs from the book mark, so it is carried as a state, not marked.",
 ]
+units = "contract state"
 
 [[ka]]
 id = "KA-WST-89"
@@ -1342,6 +1434,7 @@ ruling = []
 text = [
   "**KA-WST-89** (ADJ-20). 10 Mcy remaining; a 5 Mcy expansion approved after the last snapshot. The stale card says 10 Mcy; the truth is 15 Mcy (+50%). The IW-02 watcher lands the event within one weekly SWIS diff.",
 ]
+units = "Mcy, percent, weeks"
 
 [[ka]]
 id = "KA-WST-90"
@@ -1354,6 +1447,7 @@ ruling = []
 text = [
   "**KA-WST-90** (IW-01). A route removal claimed by both pricing-churn and routing is counted once in the lift ledger. The second claimant gets FWASTE-REF-446.",
 ]
+units = "route removals, lift claims"
 
 [[ka]]
 id = "KA-WST-91"
@@ -1366,6 +1460,7 @@ ruling = []
 text = [
   "**KA-WST-91** (IW-04). A 200-ticket month with 3 planted leakages and 1 negative-residual day: all 3 are recovered, and the day is a monitor event, not a plug.",
 ]
+units = "tickets, leakage findings, days, lb"
 inputs = { site = "sim-91", month = "2027-03", deliveries = "200", first_cut = "2027-04-01T00:00:00Z", corrected_cut = "2027-04-02T00:00:00Z", corrected_ticket = "T-202703-0140" }
 expected = { unique_tickets = "199", leakages = "3", duplicate = "T-202703-0044", unbilled = "T-202703-0103", tare_drift = "T-202703-0158", monitor_date = "2027-03-14", residual_lb = "-4000", corrected_residual_lb = "0", corrected_monitors = "0", visible_after = "201", corrections = "1" }
 runner = "fwaste-gaterun ka run KA-WST-91"
@@ -1381,6 +1476,7 @@ ruling = []
 text = [
   "**KA-WST-92** (C014). The TX joined bench (n = 54) reproduces median GHGRP/state ratio 1.015 (95% 0.89–1.14), IQR 0.71–1.29, with 2 negatives typed as contradictions.",
 ]
+units = "dimensionless capacity ratio, sites"
 inputs = { source = "P02", through = "2024-08-31", seed = "20261130", draws = "2000", cohort_sha256 = "e2875d7aa023d42741c05b7d6d2434bb1d0f830a5c80693cd88b6e2670acfb72" }
 expected = { sites = "54", negatives = "2", p50 = "1.015", low = "0.89", high = "1.14", p25 = "0.71", p75 = "1.29" }
 runner = "fwaste-gaterun ka run KA-WST-92"
