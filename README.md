@@ -692,7 +692,10 @@ BD-227–237 cover [F3 replay](planning/beads_gen/desc/BD-233.md),
 [the value of joint measurements](planning/beads_gen/desc/BD-237.md).
 BD-238 and BD-239 test [the first profitable cent](planning/beads_gen/desc/BD-238.md) and
 [a paying stop that forces a second dump](planning/beads_gen/desc/BD-239.md).
-BD-240–242 cover the public build and private atlas restore separately from milestone admission.
+BD-240–242 cover the [public rebuild](#repeat-both-builds-in-a-second-checkout)
+and [private atlas restore](docs/us-waste-twin.md#rehearse-an-evaluator-change-and-roll-back)
+separately from milestone admission. The offline verifier checks both retained readers, all 16 study
+pins and the two capacity reports before accepting a local recovery transcript.
 These are acceptance requirements. A task or test plan alone supplies no evidence of delivery.
 
 ### Read a facility from the public capture
@@ -2520,6 +2523,54 @@ module, map and survey. Run the local check separately to verify the site files 
 `FRANKENSIM` to its root if it is elsewhere. A missing explicit checkout fails both commands.
 With no setting and no sibling, Bun reports the source comparison as skipped. A successful
 run of the admitted machine pair alone cannot establish that source comparison.
+
+#### Repeat both builds in a second checkout
+
+The [BD-240 script](tests/e2e/bd-240/run.sh) builds a level map and an illustrated map from
+the same inputs. Use a clean checkout with no sibling FrankenSim, private data, installed
+packages or generated website files. It needs Git, Python 3.11 or later, Bun, Chrome,
+`timeout`, and the candidate's `fwaste` and [`replay_steps`](crates/fwaste-verify/examples/replay_steps.rs)
+on `PATH`. Give `TMPDIR` a private, writable directory outside the checkout. The script
+retains both builds and prints their parent directory at startup. Nothing gets deployed.
+
+Obtain the following files and two expected digests from the release reviewer. Keep the
+kit outside the checkout. The first digest selects `MANIFEST.sha256`, which has one line
+per file with a lowercase SHA-256, two spaces and the relative name. The second selects
+the aerial inventory. Use the reviewer's digests even when the kit has a checksum file.
+
+| Directory in the kit | Reviewed contents |
+|---|---|
+| `decision/` | `engine.json` and `engine.wasm` from the pinned `bun run wasm` build |
+| `machine/` | `landfill.json`, `landfill.js` and `landfill.wasm` from the retained-module replay above, with the compiler and tool versions |
+| `illustrated/aerial/` | 1,464 aerial files including the national and flight inputs |
+| `illustrated/media/share/plan/` | The 74 section cards |
+
+From the root of the second checkout, before installing packages, run
+
+```bash
+set -eu
+umask 077
+export FWASTE_SITE_KIT="${KIT:?Absolute path to the reviewed kit}"
+export FWASTE_SITE_MANIFEST_SHA256="${MANIFEST_PIN:?Reviewer's manifest digest}"
+export FWASTE_AERIAL_SHA256="${AERIAL_PIN:?Reviewer's aerial digest}"
+logdir=$(mktemp -d "${TMPDIR:?Set a private scratch directory}/site-review.XXXXXXXX")
+mkdir "$logdir/outputs"
+run_id="local-$(python3 -I -B -c 'import uuid; print(uuid.uuid4().hex)')"
+FWASTE_E2E_RUN_ID="$run_id" FWASTE_E2E_CAPTURE="$logdir/outputs" \
+  timeout -k 10 21100 bash tests/e2e/bd-240/run.sh > "$logdir/steps.jsonl"
+timeout -k 10 180 replay_steps e2e:bd-240 "$run_id" "$logdir/outputs" < "$logdir/steps.jsonl"
+```
+
+Expect 15 steps and `signed: false`. The exercise checks that missing engines, a crossed
+machine pair, an old decision record and an unlisted synthetic input all fail. It checks
+the native E124 example, both link scans and both local Chrome runs. The final test
+summary permits one skip for the absent sibling's geometry comparison. Inspect
+`web-tests.log` for that test's name and any failures. For a fresh attempt use another
+clean checkout. Preserve the first log and outputs together.
+
+Use `bash tests/e2e/bd-240/run.sh --registration` to inspect the proposed inventory.
+It needs separate approval from the independent runner. Compare the deployment
+separately with `cd web && bun src/site-proof.ts --published`.
 
 The home page has ten chapters. Each has an address to share, such as `/storm/`, with its own card. `bun run stills`
 takes names to redraw some of them: `posters`, `home`, a chapter, `plan`, or `sections` for the plan's 74 sections.
