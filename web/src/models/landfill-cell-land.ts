@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { WELL } from "./gasplant";
 import { clamp } from "../figures/lib";
 import { GROUND_GLSL } from "./landfill-ground";
-import { BACK, base, buried, crestAt, EDGE, FACE, final, FRONT, inward, LEFT, RIGHT, SCALE, surface, topOf, UNDER } from "./landfill-cell";
+import { BACK, base, crestAt, EDGE, FACE, final, FRONT, inward, LEFT, RIGHT, SCALE, spot, surface, topOf, UNDER } from "./landfill-cell";
 import { cutMaterial } from "./waste";
 
 /** Lifts are 11 ft, and a day's cell is some 45 ft along the slope. */
@@ -63,15 +63,25 @@ export function makeLand(o: { ways: [x: number, z: number][][]; flood: Flood; st
   const count = (nx + 1) * (nz + 1);
   const [pos, nrm, lie, way] = [new Float32Array(count * 3), new Float32Array(count * 3), new Float32Array(count * 4), new Float32Array(count).fill(8)];
   const H = new Float32Array(count);
-  const at = (i: number, j: number) => j * (nx + 1) + i;
+  const row = nx + 1;
+  const at = (i: number, j: number) => j * row + i;
+  // A point's surface, how far in it is, the waste over the liner and the crest, found at once.
+  const part = new Float64Array(4);
   for (let j = 0; j <= nz; j++)
     for (let i = 0; i <= nx; i++) {
-      const [x, z, k] = [LEFT + i * hx, BACK + j * hz, at(i, j)];
-      const y = surface(x, z);
+      const x = LEFT + i * hx;
+      const z = BACK + j * hz;
+      const k = j * row + i;
+      spot(x, z, part);
+      const y = part[0]!;
       H[k] = y;
-      pos.set([x, y, z], k * 3);
-      const d = inward(x, z);
-      lie.set([d, clamp(buried(x, z), -1, 1), x - crestAt(z), topOf(z) - y], k * 4);
+      pos[k * 3] = x;
+      pos[k * 3 + 1] = y;
+      pos[k * 3 + 2] = z;
+      lie[k * 4] = part[1]!;
+      lie[k * 4 + 1] = clamp(part[2]!, -1, 1);
+      lie[k * 4 + 2] = x - part[3]!;
+      lie[k * 4 + 3] = topOf(z) - y;
     }
   // How far each point is from the middle of the nearest lane.
   const reach = 7;
@@ -85,7 +95,12 @@ export function makeLand(o: { ways: [x: number, z: number][][]; flood: Flood; st
       for (let j = j0; j <= j1; j++)
         for (let i = i0; i <= i1; i++) {
           const k = at(i, j);
-          way[k] = Math.min(way[k]!, Math.hypot(LEFT + i * hx - x, BACK + j * hz - z));
+          const dx = LEFT + i * hx - x;
+          const dz = BACK + j * hz - z;
+          const near = way[k]!;
+          // Only a point nearer than the lane already found there changes it. The margin is far wider than hypot's rounding.
+          if (dx * dx + dz * dz > near * near * 1.000001) continue;
+          way[k] = Math.min(near, Math.hypot(dx, dz));
         }
     }
   }
@@ -93,13 +108,24 @@ export function makeLand(o: { ways: [x: number, z: number][][]; flood: Flood; st
   let n = 0;
   for (let j = 0; j <= nz; j++)
     for (let i = 0; i <= nx; i++) {
-      const [w, e, b, f] = [at(Math.max(0, i - 1), j), at(Math.min(nx, i + 1), j), at(i, Math.max(0, j - 1)), at(i, Math.min(nz, j + 1))];
+      const k = j * row + i;
+      const w = j * row + Math.max(0, i - 1);
+      const e = j * row + Math.min(nx, i + 1);
+      const b = Math.max(0, j - 1) * row + i;
+      const f = Math.min(nz, j + 1) * row + i;
       const dx = (H[e]! - H[w]!) / (hx * (i && i < nx ? 2 : 1));
       const dz = (H[f]! - H[b]!) / (hz * (j && j < nz ? 2 : 1));
       const m = Math.hypot(dx, 1, dz);
-      nrm.set([-dx / m, 1 / m, -dz / m], at(i, j) * 3);
+      nrm[k * 3] = -dx / m;
+      nrm[k * 3 + 1] = 1 / m;
+      nrm[k * 3 + 2] = -dz / m;
       if (i < nx && j < nz) {
-        index.set([at(i, j), at(i, j + 1), at(i + 1, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)], n);
+        index[n] = k;
+        index[n + 1] = k + row;
+        index[n + 2] = k + 1;
+        index[n + 3] = k + 1;
+        index[n + 4] = k + row;
+        index[n + 5] = k + row + 1;
         n += 6;
       }
     }

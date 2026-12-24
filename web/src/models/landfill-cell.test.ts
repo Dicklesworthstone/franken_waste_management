@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { COMPACTOR } from "./compactor";
 import {
-  BACK, base, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, inward, LEFT, OPEN, type Pose, REACH, RIGHT, room, ROUND, SCALE, SLOTS, surface, today, topOf, TRIPS, UNLOAD, WELLS,
+  BACK, base, buried, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, inward, LEFT, OPEN, type Pose, REACH, RIGHT, room, ROUND, SCALE, SLOTS, spot, surface, today, topOf, TRIPS, UNLOAD, WELLS,
 } from "./landfill-cell";
 import { TRACTOR, TRAILER } from "./truck";
 
@@ -34,6 +34,25 @@ test("the waste is 20 to 30 metres deep where the cut runs through the finished 
     expect(deep).toBeGreaterThan(20);
     expect(deep).toBeLessThan(30);
   }
+});
+
+test("a point's surface, found at once with what else the ground's mesh needs, is what each function gives", () => {
+  const out = new Float64Array(4);
+  const differ: string[] = [];
+  // The grids the mesh is built on at both steps, and a finer one that runs past the cell on every side.
+  const grid = (nx: number, nz: number, pad: number) => {
+    const all: [number, number][] = [];
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) all.push([LEFT - pad + (i * (RIGHT - LEFT + 2 * pad)) / nx, BACK - pad + (j * (FRONT - BACK + 2 * pad)) / nz]);
+    return all;
+  };
+  const points = [...grid(Math.round((RIGHT - LEFT) / 0.8), Math.round((FRONT - BACK) / 0.8), 0), ...grid(Math.round((RIGHT - LEFT) / 1.15), Math.round((FRONT - BACK) / 1.15), 0), ...grid(397, 211, 6)];
+  for (const [x, z] of points) {
+    spot(x, z, out);
+    const want = [surface(x, z), inward(x, z), buried(x, z), crestAt(z)];
+    for (let k = 0; k < 4; k++) if (!Object.is(out[k], want[k])) differ.push(`at ${x}, ${z}, part ${k}: ${out[k]} against ${want[k]}`);
+  }
+  expect(points.length).toBeGreaterThan(110_000);
+  expect(differ.slice(0, 5)).toEqual([]);
 });
 
 test("today's surface lies between the liner and the permitted one, and meets the ground at the liner's edge", () => {

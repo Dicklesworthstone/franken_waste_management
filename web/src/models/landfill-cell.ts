@@ -52,16 +52,17 @@ export function inward(x: number, z: number): number {
   const [dx, dz] = [Math.max(EDGE.left - x, x - EDGE.right) + c, EDGE.back - z + c];
   return -(Math.min(Math.max(dx, dz), 0) + Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) - c);
 }
+type Flanks = [right: number, left: number, back: number];
 /** Height of the ground along the right side, the left side and the back of the cell. */
-const flanks = (x: number, z: number): [right: number, left: number, back: number] => [
+const flanks = (x: number, z: number): Flanks => [
   softMin(soft((-6.2 - z) * 0.0885, 0, 0.5), ROAD.foot, 0.5),
   roadAt(-91) * smoothstep(14, -42, z),
   // At the head of the road it is level with the deck.
   mix(roadAt(x), topOf(Math.min(z, EDGE.back)), smoothstep(-14, -24, x) * smoothstep(-82, -76, x)),
 ];
-/** The ground outside the liner. */
-export function ground(x: number, z: number): number {
-  const [right, left, back] = flanks(x, z);
+/** The ground outside the liner. `fl` is flanks(x, z), for a caller that has it already. */
+export function ground(x: number, z: number, fl: Flanks = flanks(x, z)): number {
+  const [right, left, back] = fl;
   const beside = x > 0 ? smoothstep(EDGE.right - EDGE.corner, EDGE.right, x) : smoothstep(EDGE.left + EDGE.corner, EDGE.left, x);
   const level = mix(back, x > 0 ? right : left, beside * smoothstep(x > 0 ? -42 : -41, EDGE.back + 1, z));
   // Above the road the hill goes on up, past a ditch.
@@ -71,31 +72,40 @@ export function ground(x: number, z: number): number {
   return level + up * 0.42 - 0.55 * Math.exp(-(((z + 50.4) / 0.9) ** 2)) + rough * wild;
 }
 /** Planes that start from the ground at each side of the cell and rise by `slope` a metre, eased round its corners. */
-function planes(x: number, z: number, d: number, slope: number, pick: (a: number, b: number) => number): number {
-  const [right, left, back] = flanks(x, z);
+function planes(x: number, z: number, d: number, slope: number, pick: (a: number, b: number) => number, fl: Flanks = flanks(x, z)): number {
+  const [right, left, back] = fl;
   const [r, l, b] = [EDGE.right - x, x - EDGE.left, z - EDGE.back];
   return pick(pick(right + r * slope, left + l * slope), back + b * slope) - (Math.min(r, l, b) - d) * slope;
 }
 /** Eases a surface into the ground over the first steps inside the liner's limit, so the two meet at its rounded corners too. */
-const met = (x: number, z: number, d: number, y: number) => (d < 2.5 ? mix(ground(x, z), y, smoothstep(0, 2.5, d)) : y);
+const met = (x: number, z: number, d: number, y: number, fl?: Flanks) => (d < 2.5 ? mix(ground(x, z, fl), y, smoothstep(0, 2.5, d)) : y);
 /** The top of the liner system: 2:1 walls down to a floor that falls 2 % to the sump at the right. */
 export function base(x: number, z: number): number {
   const d = inward(x, z);
   if (d <= 0) return ground(x, z);
-  return met(x, z, d, soft(planes(x, z, d, -1 / 2, Math.max), -13.6 - 0.02 * (x + 50), 1));
+  return baseIn(x, z, d, flanks(x, z));
+}
+/** base() d metres inside the liner's limit, where the flanks are `fl`. */
+function baseIn(x: number, z: number, d: number, fl: Flanks): number {
+  return met(x, z, d, soft(planes(x, z, d, -1 / 2, Math.max, fl), -13.6 - 0.02 * (x + 50), 1), fl);
 }
 /** The permitted final surface. */
 export function final(x: number, z: number): number {
   const d = inward(x, z);
   if (d <= 0) return ground(x, z);
+  const fl = flanks(x, z);
+  return finalIn(x, z, d, fl, baseIn(x, z, d, fl));
+}
+/** final() d metres inside the liner's limit, where the flanks are `fl` and the base is `b`. */
+function finalIn(x: number, z: number, d: number, fl: Flanks, b: number): number {
   // At the head of the road the deck starts level with the ground, and the cover lies on the liner.
-  return Math.max(base(x, z), met(x, z, d, softMin(planes(x, z, d, 1 / 3, Math.min), topOf(z), Math.min(1.4, d / 6))));
+  return Math.max(b, met(x, z, d, softMin(planes(x, z, d, 1 / 3, Math.min, fl), topOf(z), Math.min(1.4, d / 6)), fl));
 }
 /** Where the crest of the working face runs: not quite straight, since it moves on a load at a time. */
 export const crestAt = (z: number) => FACE.crest + 1.1 * bumps.noise(z / 14, 5, 0);
 /** Where the waste would lie if the pit had no walls: down the face, a bench and a covered slope to the open floor. */
-function graded(x: number, z: number): number {
-  const from = x - crestAt(z);
+function graded(x: number, z: number, crest = crestAt(z)): number {
+  const from = x - crest;
   const top = topOf(z);
   const foot = FACE.high * FACE.run;
   const face = top - from / FACE.run;
@@ -124,6 +134,22 @@ export function surface(x: number, z: number): number {
   const d = inward(x, z);
   const along = Math.max(smoothstep(-4, 4, x) * smoothstep(-34, -37, z), smoothstep(60, 64, x));
   return today(x, z) + 0.95 * Math.exp(-(((d + 1.35) / 0.75) ** 2)) * along;
+}
+/** A point's surface(), inward(), buried() and crestAt(), into `out` in that order, with what they share found once. */
+export function spot(x: number, z: number, out: Float64Array): void {
+  const d = inward(x, z);
+  const crest = crestAt(z);
+  const fl = flanks(x, z);
+  const b = d <= 0 ? ground(x, z, fl) : baseIn(x, z, d, fl);
+  const f = d <= 0 ? b : finalIn(x, z, d, fl, b);
+  const open = x - crest < -3;
+  const g = open ? 0 : graded(x, z, crest);
+  const now = d <= 0 || open ? f : Math.min(f, Math.max(g, b));
+  const along = Math.max(smoothstep(-4, 4, x) * smoothstep(-34, -37, z), smoothstep(60, 64, x));
+  out[0] = now + 0.95 * Math.exp(-(((d + 1.35) / 0.75) ** 2)) * along;
+  out[1] = d;
+  out[2] = open ? 1 : g - b;
+  out[3] = crest;
 }
 
 /* ---------- The room ---------- */
