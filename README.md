@@ -217,6 +217,8 @@ gaps and how to build and verify the current edition.
 >   that masks a refusal. Check the runner's exit even when the log parses. `fwaste_verify::e2e::check_steps`
 >   checks the log structure. The log stores a digest of stdout. `fwaste_verify::e2e::check_registered`
 >   also compares each line with the approved sequence and the actual stdout retained for that run.
+>   Run [the combined check](tests/e2e/gate-verify-03/bd-023.sh) for the CLI controls, the ticket and
+>   receipt trace, and a replay with deliberately altered transcripts.
 > - **BD-024** (the known-answer register) is in progress. `registries/ka.toml` holds all 94 KA rows of Appendix K
 >   and their 121 revisions, each word for word: a correction is a new revision citing its ruling, and the old one
 >   stays. `registries/ka.lock` is append-only, and editing or removing a locked revision, fixture or note is refused
@@ -2309,6 +2311,24 @@ For a local transcript, pass the saved stdout as stdin to
 `python3 -I -B tests/e2e/bd-027/test_trace.py`. This checks the reader and its
 negative controls. A saved transcript alone lacks the private step outputs needed
 to run the gate. GATE-SCOPE-02 also requires the KA-to-module matrix.
+
+To exercise the harness against a fresh trace, run the following from the repository root.
+It needs the same tools as BD-027 and a prebuilt `ka_select` on `PATH` for the last line.
+
+```bash
+set -eu
+umask 077
+dir=$(mktemp -d "${TMPDIR:?Set a private scratch directory}/harness.XXXXXXXX")
+export FWASTE_E2E_RUN_ID="local-$(python3 -I -B -c 'import uuid; print(uuid.uuid4().hex)')"
+timeout -k 10 4340 bash tests/e2e/gate-verify-03/bd-023.sh > "$dir/steps.jsonl"
+timeout -k 10 90 ka_select --check-steps "$FWASTE_E2E_RUN_ID" < "$dir/steps.jsonl"
+```
+
+Expect 39 steps under one run ID. Five controls cover the real CLI and step timeout.
+Nine steps include the independent card calculation and bundle replay. The last 25
+check the original transcript and 24 alterations. A successful replay preserves the
+digest of all nine lines. The final refusal's remedy belongs to its own step.
+Check the script exit before using the log. A local run cannot authorize closure.
 
 ### Check runtime admission
 
