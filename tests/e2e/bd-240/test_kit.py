@@ -1,0 +1,109 @@
+"""Checks for the second builder. All inputs here are deliberately synthetic."""
+import json
+import os
+import subprocess
+import sys
+import unittest
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kit import DECISION, MACHINE, Kit, SelectionError, inventory
+from rebuild import read_report
+
+
+def sha(data):
+    return sha256(data).hexdigest()
+
+
+def rows():
+    names = [*DECISION, *MACHINE]
+    names.extend(f"illustrated/aerial/{i}.ground" for i in range(1464))
+    names.extend(f"illustrated/media/share/plan/{i}.jpg" for i in range(74))
+    return [f"{sha(name.encode())}  {name}\n".encode() for name in names]
+
+
+class Selection(unittest.TestCase):
+    def test_ambiguous_or_invalid_records_do_not_disclose_the_bad_key(self):
+        for raw in (b'{"a":{"private":0,"private":1}}', b'{"private":}', b'\xffprivate'):
+            with self.assertRaises(SelectionError) as caught:
+                read_report(raw)
+            self.assertNotIn("private", str(caught.exception))
+
+    def test_missing_release_is_logged_before_any_installation(self):
+        with TemporaryDirectory() as tmp:
+            scratch = Path(tmp).resolve()
+            env = {"PATH": os.environ["PATH"], "TMPDIR": str(scratch), "FWASTE_E2E_RUN_ID": "no-public-input"}
+            result = subprocess.run(
+                ["bash", str(Path(__file__).resolve().parent / "run.sh")], cwd=scratch, env=env,
+                capture_output=True, timeout=60, check=False,
+            )
+            self.assertEqual(result.returncode, 8, result.stderr)
+            row = json.loads(result.stdout)
+            self.assertEqual((row["run_id"], row["step"], row["exit_code"]), ("no-public-input", "inputs", 5))
+            self.assertEqual(row["refusal_codes"], ["FWASTE-REF-253"])
+            self.assertIn("release kit", row["next_actions"][0]["why"])
+            (work,) = scratch.glob("site-check.*")
+            self.assertEqual({p.name for p in work.iterdir()}, {"outputs"})
+            (capture,) = (work / "outputs").iterdir()
+            self.assertEqual(capture.name, sha(b"inputs"))
+            data = capture.read_bytes()
+            self.assertTrue(data.startswith(result.stdout))
+            original = data[len(result.stdout):]
+            self.assertEqual("sha256:" + sha(original), row["envelope_digest"])
+            self.assertIsNone(json.loads(original)["result"])
+
+    def test_reject_unknown_repeated_and_partial_names_even_under_a_new_pin(self):
+        chosen = rows()
+        self.assertEqual(len(inventory(b"".join(chosen), sha(b"".join(chosen)))), 1543)
+        for wrong in (chosen[1:], chosen[:-1], chosen[:5], chosen + chosen[:1]):
+            raw = b"".join(wrong)
+            with self.assertRaises(ValueError):
+                inventory(raw, sha(raw))
+        for name in ("../unlisted", "/tmp/unlisted", "illustrated/aerial/../unlisted.webp",
+                     "illustrated/aerial/UNLISTED.json", "illustrated/media/share/plan/a.js", "decision/script"):
+            raw = b"".join(chosen + [sha(b"x").encode() + b"  " + name.encode() + b"\n"])
+            with self.assertRaisesRegex(ValueError, "^(Invalid release manifest row|Unrecognized release input).$"):
+                inventory(raw, sha(raw))
+
+    def test_the_manifest_cannot_select_itself(self):
+        raw = b"".join(rows())
+        changed = raw.replace(sha(DECISION[0].encode()).encode(), sha(b"replacement").encode())
+        self.assertNotEqual(changed, raw)
+        with self.assertRaisesRegex(ValueError, "selection"):
+            inventory(changed, sha(raw))
+        with self.assertRaisesRegex(ValueError, "selection"):
+            inventory(b"\xff", sha(raw))
+
+    def test_missing_files_links_and_late_substitution_withhold_new_output(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw = b"".join(rows())
+            (root / "MANIFEST.sha256").write_bytes(raw)
+            kit = Kit(root, sha(raw))
+            name = DECISION[0]
+            file = root / name
+            file.parent.mkdir()
+            file.write_bytes(name.encode())
+            kit.stage(name, root / "original")
+            self.assertEqual((root / "original").read_bytes(), name.encode())
+            with self.assertRaises(FileExistsError):
+                kit.stage(name, root / "original")
+            file.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                kit.stage(name, root / "late")
+            self.assertFalse((root / "late").exists())
+            with self.assertRaises(FileNotFoundError):
+                kit.read(DECISION[1])
+            (root / DECISION[1]).symlink_to(root / "original")
+            with self.assertRaises(OSError):
+                kit.read(DECISION[1])
+            (root / "machine").symlink_to(file.parent, target_is_directory=True)
+            (file.parent / "landfill.js").write_bytes(MACHINE[1].encode())
+            with self.assertRaises(OSError):
+                kit.read(MACHINE[1])
+
+
+if __name__ == "__main__":
+    unittest.main()
