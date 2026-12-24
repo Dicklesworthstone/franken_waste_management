@@ -2360,7 +2360,7 @@ those Python calculators gave ([`twin.reference.json`](web/src/twin.reference.js
 cd web
 bun install --frozen-lockfile
 bun run wasm      # compile the engine on a remote worker; needed once, and after any change to the Rust it calls
-bun run physics   # build the separate machine pair from a sibling FrankenSim checkout or FRANKENSIM
+bun run physics   # build from FrankenSim, or use the verified machine files described below instead
 FWASTE_RELEASE=1 bun src/engines.ts  # check local engine records without building pages or publishing
 bun run build     # write out/, index the plan for search and check every link and share card
 bun run test      # types, the engine's and the twins' known answers, and the figures quoted from the plan and registries
@@ -2382,10 +2382,55 @@ The digest catches a crossed build. It cannot attest to the remote worker.
 
 On a busy fleet, `RCH_DAEMON_WAIT_RESPONSE_TIMEOUT_SECS=3600 bun run wasm` allows an hour in the queue
 in addition to the compiler timeout. A positive `RCH_DAEMON_RESPONSE_TIMEOUT_SECS` takes precedence.
-The separate machine check compares `landfill.js` and `landfill.wasm` with their recorded digests.
-The decision module's path check does not cover this pair. A previously admitted machine module can
-retain compiler paths and have no known source revision. Keep that distinction in release evidence.
-A local preview can run with a warning.
+
+#### Restore the machine without a sibling checkout
+
+From `web/`, put the selected machine into a checkout that has no `landfill.*` files. The decision
+engine can already be in `engine/`. For an archived set, point `PAIR` at the directory containing
+`landfill.js`, `landfill.wasm` and `landfill.json`.
+
+```bash
+bun src/engines.ts restore-landfill "$PAIR"
+FWASTE_RELEASE=1 bun src/engines.ts
+```
+
+Alternatively, set `RAW` to the retained December 22 Cargo output `fs_landfill.wasm` (SHA-256
+`b01a38c96018d08910ab86dfb3864f45c8d260b8abc90ac61cf34fb88b3f02a9`). Install
+`wasm-bindgen 0.2.128` and Binaryen 125. The replay needs a fresh output directory. It checks
+the raw module, regenerates both files, checks their digests before running the script and
+recomputes all six flights without changing the checked-in table.
+
+```bash
+(
+  scratch=$(mktemp -d) || exit 1
+  bun src/landfill-engine.ts --replay "$RAW" "$scratch/pair" &&
+    bun src/engines.ts restore-landfill "$scratch/pair" &&
+    FWASTE_RELEASE=1 bun src/engines.ts
+)
+```
+
+The archived pair and the replay have the same public bytes. Their build records differ.
+The replay identifies the compiler from the raw module and records the intermediate Wasm
+and tools used this time. The decision engine's path check does not cover the machine
+module, which can retain compiler paths.
+
+For these two selections, `machineSourceReceipt` in the local site check identifies the
+source snapshot from the December 22 remote build. With those Git objects available,
+`FRANKENSIM=<path> bun src/engines.ts check-landfill-source` checks the recorded tree,
+Cargo.lock digest and nightly at `39fe6c8ee5` without switching revisions. An ordinary clone
+may lack this snapshot. The receipt gives the inputs to the Cargo job. It did not include
+a digest of the returned binary. Replaying the retained module starts after Cargo.
+
+The [release pins](web/src/machine.ts) cover both files, the flight table and the reported
+build details. A new `landfill.json` alone cannot authorize a replacement. For a new build,
+`bun src/engines.ts machine-pin` shows the proposed selection without executing it. Check the
+files, sources and tool versions independently before setting `FWASTE_MACHINE_PIN` to an
+approved digest. An explicit pin replaces the defaults. A dirty source build cannot be selected.
+Every release regenerates the flight table in memory and checks every byte against the selected
+table before writing pages. A local preview can run with a warning.
+
+#### Check a local release
+
 The release check runs before the build replaces `out/`. For a local rehearsal, set `OUT_DIR` to
 a new directory under an existing writable parent. The build, link checker and local Chrome tests
 will use that same output. The builder refuses an existing destination. The local smoke test blocks
@@ -2407,8 +2452,10 @@ verify and that the opening offer says “It depends” with a profitable counte
 `bun src/site-proof.ts` repeats those checks and prints the digests. A null `images` field means
 the build used the level map. The check reports `machineRevision` only when the machine record
 supplies a full commit ID and says the checkout was clean. Otherwise it reports `null`.
-`machineUncommitted` retains the recorded checkout status, with `null` for unknown. These fields
-describe what the external builder recorded. The local check verifies the two files by digest.
+`machineUncommitted` retains the recorded checkout status, with `null` for unknown. For new
+builds, `machineBuild` includes the raw and intermediate digests, the target, and the compiler,
+Git tree and Cargo.lock digest when known. These fields describe what the external builder
+recorded. The local check verifies the files and reports their selection in `machinePin`.
 
 To compare the local candidate with the public site, run `bun src/site-proof.ts --published`.
 It downloads the two pages and compares five assets by digest without executing them. Exit 8 names
