@@ -68,6 +68,7 @@ const loads: Ticket[] = [
 ];
 test("the offline verifier accepts an honest bundle and catches each partial cover-up", async () => {
   const was = await chain(loads);
+  expect(was.map((l) => JSON.parse(l.body).kind)).toEqual(loads.map(() => "custody_move"));
   const now = await chain(loads.map((l, i) => (i === 1 ? { ...l, net_lb: 14500 } : l)));
   const verify = async (n: typeof was, manifest: boolean, journal: boolean, receipts: boolean) =>
     engine.verify(await bundle(was, n, { manifest, journal, receipts }));
@@ -79,6 +80,28 @@ test("the offline verifier accepts an honest bundle and catches each partial cov
   // Everything rewritten except the copy the hauler holds.
   expect((await verify(now, true, true, false)).refusals[0]!.code).toBe("FWASTE-REF-531");
   expect((await verify(now, true, true, true)).ok).toBe(true);
+});
+
+test("a fresh manifest and matching receipts cannot legitimize a self-parent or unknown effect", async () => {
+  const links = await chain(loads);
+  const last = links.at(-1)!;
+  const cover = { manifest: true, journal: true, receipts: true };
+  const verify = async (change: object) => {
+    const body = JSON.stringify({ ...JSON.parse(last.body), ...change });
+    const root = "sha256:" + sha256("fwaste\0state-root\0v1\0" + body);
+    const rows = [...links.slice(0, -1), { ...last, body, root }];
+    return engine.verify(await bundle(rows, rows, cover));
+  };
+  const key = (i: number) => links[i]!.occurrence + ":" + links[i]!.digest;
+  expect((await verify({ parents: [key(0), key(1)] })).ok).toBe(true);
+  const self = await verify({ parents: [key(3)] });
+  expect(self.ok).toBe(false);
+  expect(self.refusals[0]?.code).toBe("FWASTE-REF-530");
+  expect(self.refusals[0]!.evidence.join(" ")).toContain("not an earlier committed effect");
+  const unknown = await verify({ kind: "ticket.weighed" });
+  expect(unknown.ok).toBe(false);
+  expect(unknown.refusals[0]?.code).toBe("FWASTE-REF-530");
+  expect(unknown.refusals[0]!.evidence.join(" ")).toContain("unknown journal v1 effect kind");
 });
 
 test("the verifier counts UTF-8 bytes and rejects a wrong journal kind even with the right cover-up code", async () => {

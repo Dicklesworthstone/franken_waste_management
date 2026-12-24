@@ -38,7 +38,7 @@ export async function chain(tickets: Ticket[]): Promise<Link[]> {
     const body = JSON.stringify({
       cell: "cell-04",
       fence: 1,
-      kind: "ticket.weighed",
+      kind: "custody_move",
       occurrence,
       parents: [],
       payload: { digest: at, kind: payloadKind, len: utf8.encode(payload).byteLength },
