@@ -1,6 +1,6 @@
 //! Synthetic stream cases in K.5. Recheck both the effective inputs and every declared
 //! answer. A new fixture or a moved assignment cannot silently select an old computation.
-use super::{Fixture, RefCode, Refusal, Register, inconsistent};
+use super::{Fixture, Refusal, Register, inconsistent};
 use fwaste_core::claim::EvidenceClass;
 use fwaste_core::ids::{RefId, SiteId};
 use fwaste_core::stream::parcels::{ServiceMeasure, ServiceMeasureKind, TicketTareSource};

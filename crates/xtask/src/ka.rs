@@ -8,7 +8,8 @@
 //!   a stale revision even when its amounts would match, so a test written against a superseded revision stops
 //!   instead of passing.
 //! - The lock holds one `<id> <part> <digest>` line per locked part: each revision's text (`r<n>`), each fixture
-//!   (`r<n>.fixture`) and each row's notes (`notes`). Lines are only ever appended.
+//!   (`r<n>.fixture`), the unit summary for that revision (`r<n>.units`) and each row's notes
+//!   (`notes`). Lines are only ever appended.
 //!
 //! Refusals:
 //! - FWASTE-REF-538 (exit 8): a locked part whose bytes changed, or that is gone. A correction is a new revision
@@ -31,6 +32,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub use fwaste_verify::plan::{Bullet, appendix_k, ids_in, is_ka_id};
+
+mod assignments;
+mod stream;
+pub use stream::STREAM_IDS;
 
 pub const REGISTER: &str = "registries/ka.toml";
 pub const LOCK: &str = "registries/ka.lock";
@@ -82,6 +87,9 @@ pub struct Revision {
     pub revision: u32,
     pub ruling: Vec<String>,
     pub text: Vec<String>,
+    /// A locked annotation, required for the active assignment. Superseded
+    /// revisions pre-dating the inventory have no summary to carry forward.
+    pub units: Option<String>,
     #[serde(default)]
     pub inputs: Option<BTreeMap<String, String>>,
     #[serde(default)]
@@ -190,6 +198,9 @@ fn check_row(row: &Row) -> Result<(), String> {
                 "{id} rev {n}: text needs at least one paragraph, each with collapsed whitespace"
             ));
         }
+        if r.units.as_ref().is_some_and(|u| !collapsed(u)) {
+            return Err(format!("{id} rev {n}: empty units or stray whitespace"));
+        }
         if n == 1 && !(r.ruling.is_empty() && r.text.len() == 1) {
             return Err(format!(
                 "{id} rev 1 is the Appendix K row itself: one paragraph and no ruling"
@@ -258,6 +269,11 @@ fn parts(rows: &[Row]) -> Result<Vec<Part>, Refusal> {
             let d =
                 part_digest(&json!({"id": id, "part": part, "ruling": r.ruling, "text": r.text}))?;
             out.push(((id.clone(), part.clone()), d));
+            if let Some(units) = &r.units {
+                let part = format!("{part}.units");
+                let d = part_digest(&json!({"id": id, "part": part, "units": units}))?;
+                out.push(((id.clone(), part), d));
+            }
             if let (Some(i), Some(e), Some(run)) = (&r.inputs, &r.expected, &r.runner) {
                 let part = format!("{part}.fixture");
                 let d = part_digest(
@@ -277,7 +293,10 @@ fn is_part(p: &str) -> bool {
     let Some(n) = p.strip_prefix('r') else {
         return false;
     };
-    let n = n.strip_suffix(".fixture").unwrap_or(n);
+    let n = n
+        .strip_suffix(".fixture")
+        .or_else(|| n.strip_suffix(".units"))
+        .unwrap_or(n);
     !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())
 }
 

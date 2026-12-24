@@ -1,4 +1,4 @@
-//! BD-024. Resolve a locked §57.12 fixture without linking ingest.
+//! BD-024. Resolve a locked §57.12 fixture without linking ingest, or run the synthetic stream cases.
 use fwaste_core::refusal::{RefCode, Refusal};
 use serde_json::json;
 use std::io::{self, Read};
@@ -42,6 +42,23 @@ fn execute(args: &[String]) -> Result<serde_json::Value, Refusal> {
         return Ok(json!({"steps":steps}));
     }
     let register = Register::load(Path::new("."))?;
+    if args == ["--assignments"] {
+        return register.assignments_at(Path::new("."));
+    }
+    if let [option, rest @ ..] = args
+        && option == "--stream"
+    {
+        let usage = || Refusal::new(RefCode::Ref541, "expected --stream [KA-WST-id [revision]]");
+        let selected = match rest {
+            [] => None,
+            [id] => Some((id.as_str(), None)),
+            [id, rev] => Some((id.as_str(), Some(rev.parse().map_err(|_| usage())?))),
+            _ => return Err(usage()),
+        };
+        return register
+            .stream_answers(selected)
+            .map(serde_json::Value::Array);
+    }
     Ok(json!(select(&register, args)?))
 }
 
