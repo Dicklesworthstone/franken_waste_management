@@ -1,5 +1,23 @@
 import { expect, test } from "bun:test";
-import { checkRendered, references } from "./site-proof";
+import { checkRendered, machineSource, references } from "./site-proof";
+
+test("the machine commit can describe the build only when its recorded checkout was clean", () => {
+  const note = "local checkout details";
+  const revision = "f2".repeat(20);
+  for (const uncommitted of [true, null] as const) {
+    expect(machineSource({ revision, uncommitted, note })).toEqual({ machineRevision: null, machineUncommitted: uncommitted });
+  }
+  for (const id of [revision, "98".repeat(32)]) {
+    expect(machineSource({ revision: id, uncommitted: false, note })).toEqual({ machineRevision: id, machineUncommitted: false });
+  }
+  for (const id of [null, "f2f2f2f", "0".repeat(40), "0".repeat(64), revision + "-dirty", "private metadata"]) {
+    expect(machineSource({ revision: id, uncommitted: false, note })).toEqual({ machineRevision: null, machineUncommitted: false });
+  }
+  for (const source of [null, undefined, { revision }, { revision: null, uncommitted: null, note },
+    { revision, uncommitted: "false" }, { revision, uncommitted: 0 }]) {
+    expect(machineSource(source)).toEqual({ machineRevision: null, machineUncommitted: null });
+  }
+});
 
 // Parser controls only. The release build repeats these checks on both rendered pages and their assets.
 const engine = '<meta name="fwaste-engine" content="/assets/engine-0000000001.wasm">';

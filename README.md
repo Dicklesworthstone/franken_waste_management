@@ -2405,7 +2405,10 @@ The release build follows the asset names in the home and quote pages. It compar
 map, survey, site files and any aerial files against the inputs. It checks that the first four tickets
 verify and that the opening offer says “It depends” with a profitable counter at $61.78 a ton.
 `bun src/site-proof.ts` repeats those checks and prints the digests. A null `images` field means
-the build used the level map. A null `machineRevision` means the external source revision is unknown.
+the build used the level map. The check reports `machineRevision` only when the machine record
+supplies a full commit ID and says the checkout was clean. Otherwise it reports `null`.
+`machineUncommitted` retains the recorded checkout status, with `null` for unknown. These fields
+describe what the external builder recorded. The local check verifies the two files by digest.
 
 To compare the local candidate with the public site, run `bun src/site-proof.ts --published`.
 It downloads the two pages and compares five assets by digest without executing them. Exit 8 names

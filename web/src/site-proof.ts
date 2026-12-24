@@ -94,6 +94,15 @@ function collection(dir: string, names: string[], source: (name: string) => stri
   return { count: rows.length, sha256: sha256(JSON.stringify(rows)) };
 }
 
+/** The pair's digests can still match even when no commit describes the external sources. */
+export function machineSource(source: Partial<Record<keyof LandfillRecord["source"], unknown>> | null | undefined) {
+  const machineUncommitted = typeof source?.uncommitted === "boolean" ? source.uncommitted : null;
+  const revision = source?.revision;
+  const machineRevision = machineUncommitted === false && typeof revision === "string" &&
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision) && !/^0+$/.test(revision) ? revision : null;
+  return { machineRevision, machineUncommitted };
+}
+
 export async function checkSite(out: string) {
   const errors = problems(resolve(web, ".."), engines, { release: true });
   if (errors.length) throw Error(errors.map(({ what, next }) => `${what}. Next: ${next}.`).join("\n"));
@@ -115,7 +124,7 @@ export async function checkSite(out: string) {
   return { built, federal, places, images, decisionRevision: record.revision, inputs: record.build!.inputs,
     toolchain: record.toolchain, target: record.build!.target, profile: record.build!.profile, optimizer: record.build!.optimizer,
     pages: { home: sha256(home), quote: sha256(quote) }, worker: sha256(readFileSync(join(out, refs.packer))),
-    machineRevision: machine.source?.revision ?? null, machineTools: machine.tools, flightTable: sha256(readFileSync(join(web, "src/models/gull-flight.json"))) };
+    ...machineSource(machine.source), machineTools: machine.tools, flightTable: sha256(readFileSync(join(web, "src/models/gull-flight.json"))) };
 }
 
 async function deployed(path: string) {
