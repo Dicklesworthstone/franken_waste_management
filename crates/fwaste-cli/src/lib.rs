@@ -25,6 +25,7 @@ mod card_cmd;
 pub mod claim_cmd;
 pub mod docs;
 pub mod effect_cmd;
+mod examples;
 pub mod export;
 pub mod forecast;
 pub mod gate_cmd;

@@ -11,7 +11,6 @@ use fwaste_ledger::{EffectKind, OccurrenceId};
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::envelope::{Envelope, NextActionKind, World};
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -20,10 +19,14 @@ struct Scratch(PathBuf);
 
 #[path = "cli/airspace.rs"]
 mod airspace;
+#[path = "support/cli_step.rs"]
+mod cli_step;
 #[path = "cli/geo.rs"]
 mod geo;
 #[path = "cli/links.rs"]
 mod links;
+#[path = "cli/receipt_plan.rs"]
+mod receipt_plan;
 #[path = "cli/register.rs"]
 mod register;
 #[path = "cli/site.rs"]
@@ -57,6 +60,16 @@ fn fwaste(step: &str, args: &[&str]) -> (i32, Envelope) {
 }
 
 fn fwaste_in(step: &str, args: &[&str], cwd: Option<&Path>) -> (i32, Envelope) {
+    checked_in("GATE-SURF-01", "BD-030", step, args, cwd)
+}
+
+fn checked_in(
+    gate: &str,
+    bead: &str,
+    step: &str,
+    args: &[&str],
+    cwd: Option<&Path>,
+) -> (i32, Envelope) {
     let started = Instant::now();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fwaste"));
     if let Some(dir) = cwd {
@@ -69,45 +82,8 @@ fn fwaste_in(step: &str, args: &[&str], cwd: Option<&Path>) -> (i32, Envelope) {
             .env_remove("FWASTE_RUN");
     }
     let out = cmd.args(args).output().expect("run fwaste");
-    let exit = out.status.code().unwrap_or(-1);
-    let env = Envelope::<Value>::decode(out.stdout.trim_ascii_end()).unwrap_or_else(|e| {
-        panic!(
-            "{step}: stdout is not a checked envelope ({e:?}): {}\nstderr: {}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )
-    });
-    assert_eq!(
-        exit,
-        i32::from(env.exit.code()),
-        "{step}: process exit and envelope exit differ"
-    );
-    let command: Vec<String> = std::iter::once("fwaste")
-        .chain(args.iter().copied())
-        .map(|a| {
-            if a.is_empty() || a.contains(char::is_whitespace) {
-                format!("'{a}'")
-            } else {
-                a.to_string()
-            }
-        })
-        .collect();
-    println!(
-        "{}",
-        json!({
-            "log": "ADR-VER-04",
-            "gate": "GATE-SURF-01",
-            "bead": "BD-030",
-            "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into()),
-            "step": step,
-            "command": command.join(" "),
-            "exit_code": exit,
-            "envelope_digest": format!("sha256:{:x}", Sha256::digest(&out.stdout)),
-            "duration_ms": started.elapsed().as_millis() as u64,
-            "refusal_codes": env.refusals.iter().map(|r| r.code.clone()).collect::<Vec<_>>(),
-            "next_actions": env.next_actions.iter().map(|n| json!({"kind": n.kind, "argv": n.argv})).collect::<Vec<_>>(),
-        })
-    );
+    let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
+    let (exit, env, _, _) = cli_step::checked(gate, bead, step, args, &run_id, started, &out);
     (exit, env)
 }
 

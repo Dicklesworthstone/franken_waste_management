@@ -2,6 +2,9 @@
 //! plus end-to-end execution of EVERY runnable command and drill embedded in those doc pages, and
 //! `grammar::check_reference` validation over every command string they emit.
 
+#[path = "support/cli_step.rs"]
+mod cli_step;
+
 use fwaste_cli::grammar;
 use fwaste_cli::verbs::VERBS;
 use fwaste_wire::claimcheck;
@@ -101,6 +104,171 @@ fn verify_argv_binds(label: &str, argv: &[String]) {
         .unwrap_or_else(|e| panic!("{label}: resolve failed on {argv:?}: {e:?}"));
     grammar::bind(v, &rest[used..])
         .unwrap_or_else(|e| panic!("{label}: bind failed on {argv:?}: {e:?}"));
+}
+
+/// Exercise the installed binary with an initially absent material root. An explicit
+/// path prevents a test under target/ from discovering the checkout in an ancestor.
+fn portable(dir: &Scratch, step: &str, args: &[&str], expected: i32) -> Envelope {
+    let started = Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))
+        .current_dir(&dir.0)
+        .env_clear()
+        .env("HOME", &dir.0)
+        .env("FWASTE_WASTEDB_ROOT", dir.0.join("reference data"))
+        .args(args)
+        .output()
+        .expect("run installed tour");
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
+    let (exit, env, _, _) =
+        cli_step::checked("GATE-SURF-01", "BD-032", step, args, &run, started, &out);
+    assert_eq!(exit, expected, "{step} {args:?}: {:?}", env.next_actions);
+    env
+}
+
+#[test]
+fn portable_examples_run_the_same_calculations_as_reviewed_files() {
+    let dir = fresh("no checkout");
+    let run = |step: &str, args: &[&str], exit| portable(&dir, step, args, exit);
+    let page = run("portable-tour", &["robot-docs", "tour"], 0)
+        .result
+        .unwrap();
+    let examples = &page["examples"];
+    let inputs = [
+        (
+            "loads",
+            include_str!("../../../tests/e2e/bd-039/loads.json"),
+        ),
+        (
+            "e124",
+            include_str!("../../../tests/e2e/gate-decide-01-m0-arm/e124.json"),
+        ),
+    ];
+    for (key, source) in inputs {
+        let ex = &examples[key];
+        assert_eq!(ex["scope"], "synthetic");
+        assert_eq!(ex["text"], source);
+        assert_eq!(ex["sha256"], format!("sha256:{:x}", Sha256::digest(source)));
+    }
+    let args_for = |key: &str| {
+        let step = page["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| {
+                s["argv"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&examples[key]["name"])
+            })
+            .unwrap();
+        json_argv(&step["argv"])
+    };
+    let quote = args_for("e124");
+    let quote_args: Vec<_> = quote[1..].iter().map(String::as_str).collect();
+    let mut card = run("packaged-quote", &quote_args, 0).result.unwrap();
+    let example = card.as_object_mut().unwrap().remove("example").unwrap();
+    assert_eq!(example["scope"], "synthetic");
+    assert_eq!(example["profile_sha256"], examples["e124"]["sha256"]);
+    assert_eq!(card["plan"]["profile_sha256"], examples["e124"]["sha256"]);
+    assert_eq!(card["plan"]["commit_supported"], false);
+    assert_eq!(card["lambda"]["certified"], false);
+    assert_eq!(card["kind"], "indeterminate");
+    assert_eq!(card["action"], Value::Null);
+    assert_eq!(card["flips"][0]["t_star_years"], "13.18");
+    assert_eq!(card["first_profitable_price_per_st"], "61.78");
+    let file = "reviewed offer.json";
+    let local = ["quote", "special", "--profile", file, "--plan"];
+    run("absent-quote", &local, 5);
+    fs::write(dir.0.join(file), examples["e124"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(run("file-quote", &local, 0).result.unwrap(), card);
+    let mut offer: Value =
+        serde_json::from_str(examples["e124"]["text"].as_str().unwrap()).unwrap();
+    offer.as_object_mut().unwrap().remove("determination");
+    fs::write(dir.0.join("unapproved.json"), offer.to_string()).unwrap();
+    let missing = run(
+        "removed-approval",
+        &["quote", "special", "--profile", "unapproved.json"],
+        3,
+    );
+    assert_eq!(missing.refusals[0].code, "FWASTE-REF-808");
+    assert!(
+        missing
+            .next_actions
+            .iter()
+            .any(|a| a.why.contains("reviewer"))
+    );
+    assert!(missing.result.is_none());
+
+    let survey = args_for("loads");
+    let mut args: Vec<_> = survey[1..].iter().map(String::as_str).collect();
+    let packaged = run("packaged-placements", &args, 0);
+    assert_eq!(
+        packaged.result.as_ref().unwrap()["airspace"]["holds"]["st"]["lo"],
+        "40.000000"
+    );
+    assert_eq!(packaged.result.as_ref().unwrap()["scope"], "synthetic");
+    let pin = args.iter().position(|&a| a == "--pin").unwrap() + 1;
+    assert_eq!(examples["loads"]["sha256"], args[pin]);
+    let original = args[pin];
+    args[pin] = examples["e124"]["sha256"].as_str().unwrap();
+    let stale = run("wrong-example-pin", &args, 8);
+    assert_eq!(stale.refusals[0].code, "FWASTE-REF-530");
+    args[pin] = original;
+    let path = args.iter().position(|&a| a == "--survey").unwrap() + 1;
+    args[path] = "two surveys.json";
+    run("missing-survey", &args, 8);
+    fs::write(
+        dir.0.join(args[path]),
+        examples["loads"]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    let copied = run("file-placements", &args, 0);
+    assert_eq!(copied.result, packaged.result);
+    for (i, action) in copied.next_actions.iter().enumerate() {
+        let follow: Vec<_> = action.argv[1..].iter().map(String::as_str).collect();
+        assert!(follow.contains(&"two surveys.json"));
+        let next = run(&format!("portable-auf-{i}"), &follow, 0);
+        assert_eq!(next.as_of, copied.as_of);
+        assert_eq!(
+            next.result.unwrap()["custody"],
+            copied.result.as_ref().unwrap()["custody"]
+        );
+    }
+}
+
+#[test]
+fn the_tour_separates_an_absent_installation_from_the_reference() {
+    let dir = fresh("material recovery");
+    let run = |step: &str, args: &[&str], exit| portable(&dir, step, args, exit);
+    let page = run("recovery-tour", &["robot-docs", "tour"], 0)
+        .result
+        .unwrap();
+    let steps = page["steps"].as_array().unwrap();
+    let reference = ["fwaste", "wastedb", "bundle", "check", "--reference"];
+    assert!(steps.iter().any(|s| s["argv"] == json!(reference)));
+    let doctor = run("before-extraction", &["doctor"], 8);
+    assert_eq!(doctor.refusals[0].code, "FWASTE-REF-205");
+    let action = &doctor.refusals[0].next;
+    assert_eq!(action, &doctor.next_actions[0]);
+    let mut copy: Vec<_> = action.argv[1..].iter().map(String::as_str).collect();
+    assert!(copy.contains(&"--reference"));
+    let checked = run("reference-check", &copy, 0).result.unwrap();
+    assert_eq!(checked["active_root_checked"], false);
+    assert!(!dir.0.join("reference data").exists());
+    copy.extend(["--out", "reference data"]);
+    let installed = run("reference-extract", &copy, 0).result.unwrap();
+    assert_eq!(installed["bundle_digest"], checked["bundle_digest"]);
+    for (i, step) in steps.iter().enumerate() {
+        let argv = json_argv(&step["argv"]);
+        let args: Vec<_> = argv[1..].iter().map(String::as_str).collect();
+        let env = run(&format!("fresh-step-{i}"), &args, 0);
+        if env.verb == "triage" {
+            assert_eq!(
+                env.result.unwrap()["wastedb"]["bundle_digest"],
+                checked["bundle_digest"]
+            );
+        }
+    }
 }
 
 #[test]

@@ -17,6 +17,7 @@ pub(crate) mod w0;
 use crate::claim_cmd::{self, ClaimCmdError};
 use crate::docs;
 use crate::effect_cmd::{self, DiffError};
+use crate::examples::PROFILE;
 use crate::export::{self, ExportError};
 use crate::forecast::{self, Shown};
 use crate::grammar::{self, Call, Globals, ParseError};
@@ -561,6 +562,14 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             mandate_id,
         );
     }
+    if verb.id == "receipt.export" {
+        let out = receipt_export(&call, &globals, loaded_mandate.as_ref(), &as_of);
+        return stamp(out, world, principal_opt, mandate_id);
+    }
+    if matches!(verb.id, "airspace.auf" | "airspace.status") {
+        let out = crate::airspace_cmd::read(&call, &globals, loaded_mandate.as_ref(), &as_of);
+        return stamp(out, world, principal_opt, mandate_id);
+    }
     let reference = verb.id == "wastedb.bundle.check" && call.has("--reference");
     if verb.id == "wastedb.bundle.check" && call.has("--out") && !reference {
         return stamp(usage(verb.id, &as_of,
@@ -617,7 +626,6 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             now,
             &as_of,
         ),
-        "airspace.auf" | "airspace.status" => crate::airspace_cmd::read(&call, &as_of),
         "geo.snapshot.list"
         | "geo.snapshot.show"
         | "geo.time"
@@ -639,7 +647,6 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "forecast.score" => forecast_score(&call, &globals, caller, now, &as_of, None),
         "forecast.leaderboard" => forecast_leaderboard(&call, &globals, &as_of),
         "gate.status" => gate_status(&call, &as_of),
-        "receipt.export" => receipt_export(&call, &as_of),
         "units.convert" => units_convert(&call, &as_of),
         "quote.special" => quote_special(&call, &as_of, globals.plan),
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
@@ -816,7 +823,7 @@ fn known_at_cut(
     }
 }
 
-fn context_argv(g: &Globals) -> Vec<&str> {
+pub(crate) fn context_argv(g: &Globals) -> Vec<&str> {
     let mut args = vec!["fwaste"];
     for (flag, value) in [
         ("--world", g.world.as_deref()),
@@ -1090,10 +1097,58 @@ fn refusals(call: &Call, as_of: &str) -> Envelope {
 
 /// `fwaste receipt export <run> --out <dir>` (IW-10): write the ledger at `<run>` as a portable bundle, check it with
 /// the offline verifier, and point the auditor at `fwaste-verify bundle <dir>`.
-fn receipt_export(call: &Call, as_of: &str) -> Envelope {
+fn receipt_export(
+    call: &Call,
+    globals: &Globals,
+    grant: Option<&Mandate>,
+    as_of: &str,
+) -> Envelope {
     let id = call.verb.id;
+    let run = call.args[0].as_str();
     let out = call.flag("--out").expect("--out is a required flag");
-    match export::export(Path::new(&call.args[0]), Path::new(out)) {
+    if let Some(cut) = globals.as_of.as_deref() {
+        let next = if grant.is_some_and(|g| !g.allowed_verbs.iter().any(|v| v == "replay")) {
+            NextAction::human(
+                "Ask the charter owner for replay access to inspect the historical cut.",
+            )
+        } else {
+            let mut args = context_argv(globals);
+            args.extend(["replay", run, "--as-known-at", cut]);
+            NextAction::cmd(
+                &args,
+                "Read the journal at this cut without exporting later receipts.",
+            )
+        };
+        return usage(id, as_of,
+            "receipt export covers the entire committed prefix and cannot take --as-of. Use replay --as-known-at for a historical read.".into(),
+            vec![next],
+        );
+    }
+    if globals.plan {
+        let report = match export::preview(Path::new(run), Path::new(out)) {
+            Ok(report) => report,
+            Err(e) => return ledger_failure(id, as_of, e),
+        };
+        let result = json!({
+            "kind": "report",
+            "plan": {
+                "verbs": [id], "effects": [], "admissions": [], "commit_supported": false,
+                "run": run, "destination": out, "written": false,
+                "head": report.head.0.to_string(), "journal_entries": report.entries,
+                "receipts": report.entries, "torn_tail_bytes": report.torn_tail_bytes,
+                "payloads_verified": report.payloads_verified, "payloads_expired": report.payloads_expired,
+            },
+        });
+        let mut env = envelope(id, as_of, ExitCode::Ok, Some(result));
+        let mut args = context_argv(globals);
+        args.extend(["receipt", "export", run, "--out", out]);
+        env.next_actions.push(NextAction::cmd(
+            &args,
+            "Write and verify the current prefix after checking the destination again. A later commit can change the head. Compare the returned head before sharing.",
+        ));
+        return env;
+    }
+    match export::export(Path::new(run), Path::new(out)) {
         Ok(report) => {
             let mut result = report.to_json();
             result["run"] = json!(call.args[0]);
@@ -1163,7 +1218,13 @@ fn quote_special(call: &Call, as_of: &str, plan: bool) -> Envelope {
     let path = call
         .flag("--profile")
         .expect("--profile is a required flag");
-    let bytes = match std::fs::read(path) {
+    let example = path == PROFILE.name;
+    let input = if example {
+        Ok(PROFILE.text.as_bytes().to_vec())
+    } else {
+        std::fs::read(path)
+    };
+    let bytes = match input {
         Ok(b) => b,
         Err(e) => {
             let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
@@ -1175,6 +1236,10 @@ fn quote_special(call: &Call, as_of: &str, plan: bool) -> Envelope {
     };
     match special::parse_profile(&bytes).and_then(|p| special::card(&p)) {
         Ok((mut result, next)) => {
+            if example {
+                result["example"] =
+                    json!({"scope": "synthetic", "name": path, "profile_sha256": PROFILE.pin()});
+            }
             if plan {
                 // Preparation has the same evidence requirements and set-valued
                 // verdict as the card. No effect or commit token exists at M0.

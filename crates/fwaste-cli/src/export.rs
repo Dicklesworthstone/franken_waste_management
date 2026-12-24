@@ -16,7 +16,8 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 /// Why an export stopped.
 #[derive(Debug)]
@@ -29,8 +30,62 @@ pub enum ExportError {
     Io(String),
 }
 
+/// Inspect the existing prefix without repairing a torn tail, taking a writer lease,
+/// creating the output directory or copying any evidence. This reserves nothing.
+pub fn preview(ledger: &Path, dest: &Path) -> Result<journal::ReplayReport, LedgerError> {
+    let report = journal::replay(ledger, true)?;
+    report.check()?;
+    check_destination(ledger, dest)?;
+    Ok(report)
+}
+
+/// Resolve the nearest existing parent. A missing final component must not hide a path
+/// into the original ledger (including through an alias to its CAS).
+fn check_destination(ledger: &Path, dest: &Path) -> Result<(), LedgerError> {
+    let invalid = |why: &str| {
+        LedgerError::Usage(format!(
+            "receipt destination {} {why}. Choose an absent or empty directory outside the run",
+            dest.display()
+        ))
+    };
+    let io = |e: std::io::Error| invalid(&format!("could not be checked ({e})"));
+    let source = ledger.canonicalize().map_err(io)?;
+    let target: PathBuf = std::path::absolute(dest)
+        .map_err(io)?
+        .components()
+        .collect();
+    for ancestor in target.ancestors() {
+        let meta = match fs::symlink_metadata(ancestor) {
+            Ok(m) => m,
+            Err(e) if e.kind() == ErrorKind::NotFound && ancestor.file_name().is_some() => continue,
+            Err(e) => return Err(io(e)),
+        };
+        if ancestor == target && meta.is_symlink() {
+            return Err(invalid("is a symbolic link"));
+        }
+        let resolved = ancestor.canonicalize().map_err(io)?;
+        if resolved.starts_with(&source) {
+            return Err(invalid("is inside the source ledger"));
+        }
+        let directory = resolved.metadata().map_err(io)?;
+        if !directory.is_dir() {
+            return Err(invalid("is blocked by a file"));
+        }
+        if ancestor == target && fs::read_dir(&resolved).map_err(io)?.next().is_some() {
+            return Err(invalid("is not empty"));
+        }
+        if directory.permissions().readonly() {
+            return Err(invalid("is read-only"));
+        }
+        return Ok(());
+    }
+    Err(invalid("has no accessible parent"))
+}
+
 /// Write the bundle for the ledger at `ledger` into `dest` (absent or empty), then verify it.
 pub fn export(ledger: &Path, dest: &Path) -> Result<Report, ExportError> {
+    // Even after a successful preview the authority, source and destination may have changed.
+    preview(ledger, dest).map_err(ExportError::Ledger)?;
     let copied = journal::export_committed(ledger, dest).map_err(ExportError::Ledger)?;
     // A writer may have committed since the backup; the bundle holds exactly the prefix the backup copied.
     let records = journal::records(ledger).map_err(ExportError::Ledger)?;

@@ -9,6 +9,7 @@
 //! [`fwaste_core::authz::classify_verb`], and [`fwaste_core::registry::REFUSALS`] so nothing drifts from the
 //! registries (ADR-SURF-01).
 
+use crate::examples::{LOADS, PROFILE};
 use crate::grammar;
 use crate::run::BUILT;
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
@@ -80,8 +81,12 @@ pub fn tour() -> Value {
             "No bare ton (FWASTE-REF-100); every volume carries a VolumeState (FWASTE-REF-101); mass<->volume requires a density claim (FWASTE-REF-906).",
             "Bitemporal discipline: reads carry --as-of or --as-known-at; later revisions never rewrite earlier cuts (INV-P13).",
             "Two-phase effects: inspect with --plan first; commit in Sim only with --commit and an active Charter --mandate.",
-            "Every refusal carries an FWASTE-REF-nnn code and a runnable next_action."
+            "A refusal carries a code and a next action. Check whether it needs a person or a command, and whether that command is built."
         ],
+        "examples": {
+            "loads": LOADS.description(),
+            "e124": PROFILE.description(),
+        },
         "steps": [
             {
                 "step": 1,
@@ -93,7 +98,7 @@ pub fn tour() -> Value {
                 "step": 2,
                 "title": "Run workspace and runtime diagnostics",
                 "argv": ["fwaste", "doctor"],
-                "why": "Verify install/authz verb coverage, W0 wastedb parity & binding, mirror/sealer config, and runtime obligations."
+                "why": "Check this installation and the selected W0 data. If the pack is missing, use the reference step below and follow the restoration instructions. The reference alone cannot verify your active data."
             },
             {
                 "step": 3,
@@ -121,9 +126,9 @@ pub fn tour() -> Value {
             },
             {
                 "step": 7,
-                "title": "Inspect refusal codes and their runnable next actions",
+                "title": "Inspect refusal codes and next actions",
                 "argv": ["fwaste", "robot-docs", "refusals"],
-                "why": "Every typed refusal names its exit code, cause, and recovery command."
+                "why": "Find the exit code, cause and recovery instructions, including actions that require a person."
             },
             {
                 "step": 8,
@@ -133,6 +138,24 @@ pub fn tour() -> Value {
             },
             {
                 "step": 9,
+                "title": "Check the W0 reference included with this executable",
+                "argv": ["fwaste", "wastedb", "bundle", "check", "--reference"],
+                "why": "Compare the reference with your pins before extracting a missing pack. This step leaves the selected data alone."
+            },
+            {
+                "step": 10,
+                "title": "Reconcile placed loads with two surveys",
+                "argv": ["fwaste", "airspace", "status", "--survey", LOADS.name, "--pin", LOADS.pin(), "--def", "net_apparent", "--as-of", "2026-01-03T10:00:00Z"],
+                "why": "Trace three synthetic loads to a cell. Move the cutoff one second earlier to see what changed when two tons were approved for cover."
+            },
+            {
+                "step": 11,
+                "title": "Price a synthetic special-waste offer",
+                "argv": ["fwaste", "quote", "special", "--profile", PROFILE.name, "--plan"],
+                "why": "Compare the break-even life with the profile's range. The example uses its own density and approval reference. It cannot approve a real load."
+            },
+            {
+                "step": 12,
                 "title": "Study the flight-school discipline and no-claims rules",
                 "argv": ["fwaste", "robot-docs", "study"],
                 "why": "Review Indeterminate refusals, world isolation, and verification rules before running tasks."
