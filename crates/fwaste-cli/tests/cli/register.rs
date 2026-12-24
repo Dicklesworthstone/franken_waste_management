@@ -12,16 +12,24 @@ struct Desk {
 }
 
 impl Desk {
-    fn open(name: &str) -> Desk {
-        let dir = fresh(name);
-        let mandate = dir.0.join("mandate.json");
-        let given = json!({"id":"mandate.twin","desk":"disposal","world":"sim","principal":"agent-twin",
-            "allowed_verbs":["forecast.register","twin.forecast.register"],"exposure_limits":[],
+    fn grant(dir: &Scratch, name: &str, verbs: &[&str]) -> String {
+        let path = dir.0.join(format!("{name}.json"));
+        let given = json!({"id":format!("mandate.{name}"),"desk":"disposal","world":"sim",
+            "principal":"agent-twin","allowed_verbs":verbs,"exposure_limits":[],
             "expires_at_secs":4_102_444_800i64,"granted_by":"charter.lead","policy_id":"policy.v1",
             "policy_quarantined":false});
-        std::fs::write(&mandate, given.to_string()).unwrap();
+        std::fs::write(&path, given.to_string()).unwrap();
+        path.to_str().unwrap().into()
+    }
+
+    fn open(name: &str) -> Desk {
+        let dir = fresh(name);
         Desk {
-            mandate: mandate.to_str().unwrap().into(),
+            mandate: Self::grant(
+                &dir,
+                "twin",
+                &["forecast.register", "twin.forecast.register"],
+            ),
             ledger: dir.0.join("ledger").to_str().unwrap().into(),
             dir,
         }
@@ -161,17 +169,26 @@ fn a_sample_is_reviewed_by_address_then_scored_from_the_exported_draws() {
     let pointer = desk.follow("sample-pointer-commit", &argv_of(&pointer_commands[0]));
     assert_eq!(pointer.result.unwrap()["forecast"], first["forecast"]);
     let bundle = desk.dir.0.join("receipt");
-    let exported = desk.send(
-        "sample-export",
-        &[
-            "receipt",
-            "export",
-            &desk.ledger,
-            "--out",
-            bundle.to_str().unwrap(),
-        ],
-        0,
+    let export = [
+        "receipt",
+        "export",
+        &desk.ledger,
+        "--out",
+        bundle.to_str().unwrap(),
+    ];
+    let refused = desk.send("sample-export-wrong-mandate", &export, 7);
+    assert_eq!(refused.refusals[0].code, "FWASTE-REF-301");
+    assert!(refused.result.is_none() && refused.receipts.is_empty());
+    assert!(
+        !bundle.exists(),
+        "a registration mandate cannot export draws"
     );
+    let grant = Desk::grant(&desk.dir, "export", &["receipt.export"]);
+    let mut args = vec!["--principal", "agent-twin", "--mandate", grant.as_str()];
+    args.extend(export);
+    let (exit, exported) = fwaste("sample-export", &args);
+    assert_eq!(exit, 0, "{}", why(&exported));
+    assert_eq!(exported.mandate.as_deref(), Some("mandate.export"));
     let report = exported.result.unwrap();
     assert_eq!(report["journal_entries"], 1);
     assert_eq!(report["payloads_verified"], 2);

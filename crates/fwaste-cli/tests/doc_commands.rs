@@ -2,7 +2,9 @@
 //! refusal registry's next actions and the e2e scripts under tests/e2e/ parses against `registries/verbs.toml`. Zero
 //! failures, so no synonym survives.
 
-use fwaste_cli::grammar::check_reference;
+#[path = "support/doc_shell.rs"]
+mod doc_shell;
+use fwaste_cli::grammar::{ParseError, check_reference};
 use fwaste_core::registry::{NextDef, REFUSALS};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -152,7 +154,7 @@ fn every_fwaste_command_in_the_docs_and_refusals_parses() {
         for (line, cmd) in commands(&text) {
             checked += 1;
             distinct.insert(cmd.clone());
-            if let Err(e) = check_reference(&cmd) {
+            if let Err(e) = doc_shell::check(&text, line, &cmd) {
                 failures.push(format!("{}:{line}: {e}", rel(f)));
             }
         }
@@ -164,7 +166,7 @@ fn every_fwaste_command_in_the_docs_and_refusals_parses() {
         for (line, cmd) in script_commands(&text) {
             script_checked += 1;
             distinct.insert(cmd.clone());
-            if let Err(e) = check_reference(&cmd) {
+            if let Err(e) = doc_shell::check(&text, line, &cmd) {
                 failures.push(format!("{}:{line}: {e}", rel(f)));
             }
         }
@@ -206,6 +208,40 @@ fn every_fwaste_command_in_the_docs_and_refusals_parses() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn every_command_in_the_quote_and_authorization_suites_resolves() {
+    let output = std::process::Command::new("timeout")
+        .current_dir(root())
+        .args([
+            "-k",
+            "10",
+            "20",
+            "python3",
+            "-I",
+            "-B",
+            "tests/e2e/quote_steps.py",
+            "--calls",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let calls: Vec<(String, Vec<String>)> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(calls.len(), 33 + 22);
+    for (step, argv) in calls {
+        let actual = doc_shell::bind(&argv);
+        if step == "no_profile" {
+            // This case deliberately invokes the actual parser without its required profile.
+            assert_eq!(actual, Err(ParseError::MissingFlag { flag: "--profile" }));
+        } else {
+            actual.unwrap_or_else(|err| panic!("{step}: {argv:?}: {err:?}"));
+        }
+    }
 }
 
 #[test]

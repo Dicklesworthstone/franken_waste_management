@@ -23,8 +23,9 @@
 //!
 //! **Arithmetic.** Inputs are exact decimals. Discount factors `(1 + r)^−k` reach `k = 200`, beyond i128 rationals,
 //! so every derived amount is an interval of exact rationals rounded outward to 10⁻¹⁸ at each step. A money amount is
-//! printed as its interval to the cent, outward. T* needs a logarithm and is a display value computed in binary
-//! floating point; whether a flip lies inside the life set is decided exactly, from the signs at its ends.
+//! printed as its interval to the cent, outward. T* is a rounded display. Its logarithms use the original profile
+//! and preserve small differences near a zero rate. Check rational half-hundredths before rounding.
+//! The exact corner signs decide whether the flip is inside.
 //!
 //! Refusals:
 //! - FWASTE-REF-808: the profile has no `determination` (unprofiled special waste). The card is not an acceptance
@@ -434,7 +435,7 @@ fn exact_sign(
     price: Ratio,
     auf: Ratio,
     t: u32,
-    discount_at_t: Iv,
+    discounts: &[Iv],
 ) -> Result<Ordering, CardError> {
     if price <= p.variable_cost_per_st {
         return Ok(Ordering::Less);
@@ -443,10 +444,25 @@ fn exact_sign(
         .checked_sub(p.variable_cost_per_st)
         .map_err(overflow)?;
     let revenue = margin.checked_mul(auf).map_err(overflow)?;
-    if p.rate.is_zero() {
+    if p.rate.is_zero() || (p.years == 1 && t == 1) {
         return Ok(revenue.cmp(&p.displaced_per_cy));
     }
-    let mut right = p
+    // Near zero interest the rounded discount factors can all include 1.
+    // Compare life to the mean payment time before forming large powers.
+    let life_over_mean =
+        Ratio::new(2 * i128::from(t), i128::from(p.years) + 1).map_err(overflow)?;
+    if revenue >= p.displaced_per_cy && life_over_mean >= Ratio::ONE {
+        // The geometric mean of b^(T-k) is at least one. The arithmetic
+        // mean is strictly larger unless n=1 (its tie was handled above).
+        return Ok(Ordering::Greater);
+    }
+    if revenue <= p.displaced_per_cy && life_over_mean <= discounts[p.years as usize].lo {
+        // 1 - b^-k = r Σ[j=1..k] b^-j >= r k b^-n. Thus the average
+        // payment loses at least r T to discounting. Displacement loses
+        // strictly less for T>0, and at T=0 only payments are discounted.
+        return Ok(Ordering::Less);
+    }
+    let right = p
         .displaced_per_cy
         .checked_mul(Ratio::int(i128::from(p.years)).map_err(overflow)?)
         .map_err(overflow)?;
@@ -455,11 +471,21 @@ fn exact_sign(
     // covers tails too small to resolve at 10^-18 without forming b^200.
     if right
         .checked_mul(p.rate)
-        .and_then(|x| x.checked_mul(discount_at_t.lo))
+        .and_then(|x| x.checked_mul(discounts[t as usize].lo))
         .is_ok_and(|bound| revenue <= bound)
     {
         return Ok(Ordering::Less);
     }
+    compare_discounted(p, revenue, t, right)
+}
+
+/// Compare revenue × Σ b^(t-k) with total displacement, cancelling common factors.
+fn compare_discounted(
+    p: &Profile,
+    revenue: Ratio,
+    t: u32,
+    mut right: Ratio,
+) -> Result<Ordering, CardError> {
     let b = Ratio::ONE.checked_add(p.rate).map_err(overflow)?;
     let mut sum = Ratio::ONE;
     for _ in 1..p.years {
@@ -490,7 +516,7 @@ fn prices(
     threshold: Iv,
     auf: Ratio,
     t: u32,
-    discount_at_t: Iv,
+    discounts: &[Iv],
 ) -> Result<Prices, CardError> {
     // If the interval contains no cent, both first prices are the same.
     // Otherwise test the cent it contains, never a rounded dollar amount.
@@ -523,7 +549,7 @@ fn prices(
             Ratio::new(first, 100).map_err(overflow)?,
             auf,
             t,
-            discount_at_t,
+            discounts,
         )?
     };
     let next = first
@@ -541,6 +567,83 @@ fn prices(
 
 fn cents(amount: i128) -> Result<String, CardError> {
     Ok(Decimal::new(amount, 2).map_err(overflow)?.to_string())
+}
+
+/// Display the root of margin × density × a(n,r) × (1+r)^T = n × displacement.
+/// At tiny rates, dividing the two present values can round their ratio to
+/// exactly one. Even a one-year break-even point then displays as zero.
+fn displayed_life(p: &Profile, margin: Ratio, auf: Ratio) -> Result<f64, CardError> {
+    let f = |x: Ratio| x.num() as f64 / x.den() as f64;
+    let rate = f(p.rate);
+    let log_base = rate.ln_1p();
+    let n = f64::from(p.years);
+    let relative = f(p.displaced_per_cy) / (f(margin) * f(auf));
+    let log_relative = if (0.5..=2.0).contains(&relative) {
+        // Subtract the two contributions per cy before converting to a float.
+        let per_cy = margin.checked_mul(auf).map_err(overflow)?;
+        let gap = p.displaced_per_cy.checked_sub(per_cy).map_err(overflow)?;
+        (f(gap) / f(per_cy)).ln_1p()
+    } else {
+        relative.ln()
+    };
+    // log(a/n). Near one, average the individual changes from one. Far
+    // from one the geometric sum is well conditioned, even for a long term.
+    let log_average = if n * log_base < 1.0 {
+        let change = (1..=p.years)
+            .map(|k| (-f64::from(k) * log_base).exp_m1())
+            .sum::<f64>();
+        (change / n).ln_1p()
+    } else {
+        (-(-n * log_base).exp_m1() / (n * rate)).ln()
+    };
+    Ok((log_relative - log_average) / log_base)
+}
+
+/// Sign at the midpoint between two hundredths of a year, when expressible
+/// in checked rationals. A tie requires b^(odd/200) to be rational because
+/// all other factors are rational. Reduce the exponent before taking roots.
+fn midpoint_sign(p: &Profile, margin: Ratio, auf: Ratio, lower: u32) -> Option<Ordering> {
+    let fraction = Ratio::new(i128::from(2 * (lower % 100) + 1), 200).ok()?;
+    let power = fraction.num() as u32;
+    let degree = fraction.den() as u32;
+    if degree == 200 {
+        // b > 1, and even 2^200 cannot be its reduced i128 numerator.
+        return None;
+    }
+    let factor = |value: i128| {
+        // The remaining degrees are 8 and 40. Even the eighth root of i128::MAX is below 2^16.
+        let (mut lo, mut hi) = (1_i128, 1_i128 << 16);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            match mid.checked_pow(degree) {
+                Some(x) if x == value => return mid.checked_pow(power),
+                Some(x) if x < value => lo = mid + 1,
+                _ => hi = mid,
+            }
+        }
+        None
+    };
+    let b = Ratio::ONE.checked_add(p.rate).ok()?;
+    let adjustment = Ratio::new(factor(b.num())?, factor(b.den())?).ok()?;
+    let revenue = margin.checked_mul(auf).ok()?.checked_mul(adjustment).ok()?;
+    let right = p
+        .displaced_per_cy
+        .checked_mul(Ratio::int(i128::from(p.years)).ok()?)
+        .ok()?;
+    compare_discounted(p, revenue, lower / 100, right).ok()
+}
+
+fn life_text(p: &Profile, margin: Ratio, auf: Ratio, years: f64) -> String {
+    if years <= f64::from(MAX_YEARS) {
+        let lower = (years * 100.0).floor() as u32;
+        if let Some(sign) = midpoint_sign(p, margin, auf, lower) {
+            // A loss at the midpoint puts the root above it. Exact ties go to even.
+            let up = sign.is_lt() || (sign.is_eq() && lower % 2 == 1);
+            let rounded = lower + u32::from(up);
+            return format!("{}.{:02}", rounded / 100, rounded % 100);
+        }
+    }
+    format!("{years:.2}")
 }
 
 /// The card's numbers at one corner of the sets.
@@ -603,15 +706,24 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
                 p.price_per_st,
                 if auf_low { p.auf.0 } else { p.auf.1 },
                 t,
-                d[t as usize],
+                &d,
             )?
         };
-        Ok(Corner {
-            net: if sign.is_eq() {
-                Iv::point(Ratio::ZERO)
-            } else {
-                net
+        // Intersect the outward interval with the proven sign. Rounding
+        // a tiny gain to cents may reach zero but must never show a loss.
+        let net = match sign {
+            Ordering::Equal => Iv::point(Ratio::ZERO),
+            Ordering::Greater => Iv {
+                lo: net.lo.max(Ratio::ZERO),
+                ..net
             },
+            Ordering::Less => Iv {
+                hi: net.hi.min(Ratio::ZERO),
+                ..net
+            },
+        };
+        Ok(Corner {
+            net,
             displaced_pv,
             sign,
         })
@@ -630,8 +742,8 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
     let cost = Iv::point(p.variable_cost_per_st);
     let accept_price = cost.add(worst.displaced_pv.div_pos(per_ton)?)?;
     let reject_price = cost.add(best.displaced_pv.div_pos(per_ton)?)?;
-    let worst_prices = prices(p, accept_price, p.auf.0, p.life.0, d[p.life.0 as usize])?;
-    let best_prices = prices(p, reject_price, p.auf.1, p.life.1, d[p.life.1 as usize])?;
+    let worst_prices = prices(p, accept_price, p.auf.0, p.life.0, &d)?;
+    let best_prices = prices(p, reject_price, p.auf.1, p.life.1, &d)?;
     let accept_at = cents(worst_prices.profitable)?;
     let loss = best_prices
         .nonnegative
@@ -639,13 +751,9 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
         .filter(|n| *n > 0)
         .map(cents)
         .transpose()?;
-    // T*: where the offer's value equals the displaced value discounted to T, at each AUF end (display, f64).
-    let f = |x: Ratio| x.num() as f64 / x.den() as f64;
+    // T* is a display only. Consult the exact signs at each density endpoint.
     let mut flips = Vec::new();
-    for (is_low, auf, value) in [
-        (true, p.auf.0, displaced.hi),
-        (false, p.auf.1, displaced.lo),
-    ] {
+    for (is_low, auf) in [(true, p.auf.0), (false, p.auf.1)] {
         if (!is_low && p.auf.0 == p.auf.1) || p.rate.is_zero() || margin <= Ratio::ZERO {
             continue;
         }
@@ -656,15 +764,17 @@ pub fn card(p: &Profile) -> Result<(Value, Vec<NextAction>), CardError> {
             f64::from(p.life.0)
         } else if high.is_eq() {
             f64::from(p.life.1)
-        } else if offer_pv.lo <= Ratio::ZERO || corner(is_low, 0)?.sign.is_gt() {
-            continue;
         } else {
-            (f(value) / f(offer_pv.lo)).ln() / f(p.rate).ln_1p()
+            match corner(is_low, 0)?.sign {
+                Ordering::Greater => continue,
+                Ordering::Equal => 0.0,
+                Ordering::Less => displayed_life(p, margin, auf)?.max(0.0),
+            }
         };
         flips.push(json!({
             "variable": "life_years",
             "auf_st_per_cy": auf_text(auf),
-            "t_star_years": format!("{t_star:.2}"),
+            "t_star_years": life_text(p, margin, auf, t_star),
             "inside_life_set": low.is_lt() && high.is_gt(),
         }));
     }

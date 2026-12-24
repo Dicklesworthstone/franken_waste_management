@@ -1,5 +1,7 @@
 //! Check the real process output and log the same argument vector, bytes and remedies.
 
+#![cfg(test)]
+
 use fwaste_verify::e2e::check_steps;
 use fwaste_wire::claimcheck;
 use fwaste_wire::envelope::Envelope;
