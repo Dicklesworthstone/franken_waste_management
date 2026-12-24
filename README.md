@@ -187,7 +187,9 @@ gaps and how to build and verify the current edition.
 >   exit gates, `needs_decision` points to the decision in §55.2.
 >   `fwaste-verify plan check [--plan <file>]` checks the plan offline: §51 equals the compiled register, every row
 >   that blocks a milestone is an `exit` gate due by it, and every gate, refusal code, KA row and bead the plan
->   names is defined (exit 8 with FWASTE-REF-541 or 540, naming each finding). `fwaste-gaterun`
+>   names is defined (exit 8 with FWASTE-REF-541 or 540, naming each finding). It derives the four evidence
+>   tools and their prerequisites from §57, adds the day-one capture and checks these 11 tasks against
+>   the offline verifier's list. See `result.bootstrap_tasks` for their IDs. `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
@@ -198,9 +200,11 @@ gaps and how to build and verify the current edition.
 >   selected task to the same build. The current reader infers requirements from the first line under
 >   “Done when”. That can miss a required arm or mistake an example for an obligation. Complete
 >   coverage of each task's gates and known answers remains open. A `pass_self_verified` record never
->   counts. Eligible tasks can use their own
->   bootstrap bundle provisionally. The verifier checks its manifest, lists it under `awaiting_gate_record`
->   and rejects it if the latest supplied runner result for a required check failed. An epic needs children
+>   counts. Until the export shows both BD-021 and BD-028 closed, an eligible task can cite its own
+>   bootstrap bundle provisionally. A heading alone cannot authorize one. Its manifest must cover a
+>   command, a source revision and an ADR-VER-04 log for that task under one run ID. The verifier
+>   lists provisional closures under `awaiting_gate_record` and rejects a bundle if the latest supplied
+>   runner result for a required check failed. A signed owner filing still needs its own check. An epic needs children
 >   and all must be closed. REF-537 names each unsupported closure and why.
 > - **BD-023** (the e2e harness and log schema, GATE-VERIFY-03) is in progress. `python3 -I tests/e2e/harness.py step
 >   --gate … --bead … --step … [--expect N] [--timeout S] -- COMMAND…` runs one step in its own process group with a
@@ -2071,7 +2075,14 @@ With `--plans`, a bootstrap bundle cannot substitute for a record. A missing che
 different build gives REF-537. An invalid plan file exits 2. Selection cannot recover an
 omitted failure or a requirement missing from the task description. Try the signed test
 cases with `bash tests/e2e/gate-verify-02/bd-022.sh`. Append `--registration` to inspect the
-seven expected commands and outcomes before running them.
+seven expected commands and outcomes before running them. The test compares both orders of
+the two citations and checks why each negative case failed. It also rewrites nine responses,
+recomputes their hashes and requires rejection. To repeat that check without a new build,
+use the original seven-line log and the private capture directory from the same run.
+
+```bash
+python3 -I -B tests/e2e/gate-verify-02/test_audit.py "$capture" < steps.jsonl
+```
 
 ### Check a registered step sequence
 
