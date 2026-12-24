@@ -1490,7 +1490,9 @@ pub fn load_payload(ledger: &Path, r: &CasRef) -> Result<Vec<u8>, LedgerError> {
 }
 
 fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), LedgerError> {
-    let mut f = File::create(path).map_err(io(path.display()))?;
+    // The backup's empty-directory check cannot reserve its filenames. A file
+    // that arrived during the copy belongs to someone else, even if it is a link.
+    let mut f = File::create_new(path).map_err(io(path.display()))?;
     f.write_all(bytes).map_err(io(path.display()))?;
     f.sync_all().map_err(io(path.display()))
 }
