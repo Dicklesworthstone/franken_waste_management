@@ -13,7 +13,9 @@ if [[ $# != 0 ]]; then
 fi
 out=$(RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID timeout -k 10 1800 cargo test -j 1 --locked \
   -p fwaste-verify --test paid_stop -- --nocapture --test-threads 1 2>&1) || {
-  printf '%s\n' "$out" | tail -40 >&2
+  rc=$?
+  printf '%s\n' "$out" | awk '!/^BD239-OUTPUT /' | tail -40 >&2
+  printf 'bd-239: cargo exit %s. No custody check accepted. Retry the full run with a fresh capture directory.\n' "$rc" >&2
   exit 8
 }
 printf '%s\n' "$out" | timeout -k 10 60 python3 -I -B "$replay" --check-native

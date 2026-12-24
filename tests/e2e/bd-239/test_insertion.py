@@ -66,6 +66,25 @@ class PaidStop(unittest.TestCase):
         self.assertEqual(waited["routes"][0]["legs"][1]["wait"], 5)
         self.assertEqual((waited["delta_minutes"], waited["delta_usd"]), (0, 29))
 
+    def test_one_opening_minute_makes_the_lift_pay_before_the_gate_binds(self):
+        # With the lift first the truck reaches the scale at 08:50. An earlier
+        # opening saves time only on the mandatory day. Any later misses 09:55.
+        day = replace(HEAVY, fee_usd=120, detour=15, gate_closes=595, crew_back=615)
+        for opening, minutes, net, selected in ((529, 61, Q(-5, 6), 0), (530, 60, Q(1), 4)):
+            with self.subTest(opening=opening):
+                result, status = quote(replace(day, gate_opens=opening), require_lift=True)
+                self.assertEqual((status, result["best_insertion"], result["selected"]), (0, 4, selected))
+                self.assertEqual((result["delta_minutes"], result["delta_usd"]), (minutes, net))
+                original, *_, best = result["routes"]
+                self.assertEqual(original["legs"][1]["wait"], opening - 525)
+                self.assertEqual(result["routes"][2]["code"], 815)
+                self.assertEqual(best["order"], ("lift", DUMP, "mandatory", DUMP, YARD))
+                self.assertEqual([leg["finish"] for leg in best["legs"][-2:]], [595, 615])
+        late, status = quote(replace(day, gate_opens=531), require_lift=True)
+        self.assertEqual((status, late["selected"], late["refusals"][0]["code"]), (7, 0, "FWASTE-REF-815"))
+        self.assertEqual(late["routes"][4]["legs"][-1]["finish"], 596)
+        self.assertNotIn("delta_usd", late)
+
     def test_replay_every_feasible_day(self):
         for case in CASES.values():
             for route in compare(case)["routes"]:

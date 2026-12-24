@@ -171,12 +171,32 @@ def quote(day, require_lift=False):
     return report, {815: 7, 840: 3, 841: 7}[code]
 
 
+def response(report, status):
+    """Label this synthetic comparison when it crosses the wire to the journal test."""
+    result = dict(report)
+    actions = result.pop("next_actions", [])
+    refusals = [dict(code=r["code"], exit=status, cause=r["why"], evidence=[],
+                     next=actions[0], retry="after_input_change")
+                for r in result.pop("refusals", [])]
+    flags = ("execution_authorized", "regulatory_compliance_claim", "engineering_signoff",
+             "capacity_disclosure_claim", "emissions_report_claim", "waste_acceptance_determination",
+             "competition_law_clearance_claim", "billing_entitlement_determination")
+    return dict(fmt="FMT-ENV-1", verb="reference.paid-stop", ok=status == 0, exit=status,
+                world="sim", as_of="2026-12-01T08:00:00Z", determinism="bitwise",
+                principal=None, mandate=None, plan_digest=None, receipts=[],
+                result=dict(kind="report", **result), refusals=refusals, next_actions=actions,
+                no_claim=dict.fromkeys(flags, False))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=CASES)
     parser.add_argument("--require-lift", action="store_true", help="refuse if neither stop order can serve both")
+    parser.add_argument("--wire", action="store_true", help="wrap the synthetic report in FMT-ENV-1")
     args = parser.parse_args()
     report, status = quote(CASES[args.case], args.require_lift)
+    if args.wire:
+        report = response(report, status)
     print(json.dumps(report, sort_keys=True, separators=(",", ":"), default=str))
     return status
 
