@@ -313,6 +313,55 @@ selection. The truck check waits for the ledger table to render, checks all 12 f
 each trip against the Python schedule, closes and reopens the ledger, then checks an empty
 day and a gate interruption. A different number of trips after rendering is a failure.
 
+### Rehearse an evaluator change and roll back
+
+Run [the recovery exercise](../tests/e2e/bd-241/run.sh) on a private machine. It needs the
+confirmed 16-view installation, its 14-view parent, the original BD-000 and state inputs,
+both approved reader commits in the trusted repository, Chrome and the offline Python
+3.11 environment with Playwright 1.66.1 available to `uv`. Allow space for four independent
+copies of the atlas. The exercise retains its files in a new directory under `data/`.
+
+Use the physical path of the checkout holding the inputs for `FWASTE_ATLAS_SOURCE`.
+Supply all five pins from records the reviewer obtained separately. The release values
+are bare SHA-256 digests of the manifests. Each reader is a full Git commit ID. For a
+local check, put the [Rust replay example](../crates/fwaste-verify/examples/replay_steps.rs)
+on `PATH`. Start in the trusted repository with a private temporary directory.
+
+```bash
+set -eu
+umask 077
+export FWASTE_ATLAS_SOURCE="${SOURCE_CHECKOUT:?Private input checkout required}"
+export FWASTE_ATLAS_BASE="${PARENT_RELEASE:?14-view parent required}"
+export FWASTE_ATLAS_OLD_READER="${APPROVED_READER:?Installed reader required}"
+export FWASTE_ATLAS_OLD_RELEASE="${APPROVED_RELEASE:?Installed release required}"
+export FWASTE_ATLAS_NEW_READER="${REVISED_READER:?Candidate reader required}"
+export FWASTE_ATLAS_NEW_RELEASE="${REVISED_RELEASE:?Tested candidate required}"
+logdir=$(mktemp -d "${TMPDIR:-/tmp}/atlas-check.XXXXXXXX")
+mkdir "$logdir/outputs"
+run_id="local-$(python3 -I -B -c 'import uuid; print(uuid.uuid4().hex)')"
+FWASTE_E2E_RUN_ID="$run_id" FWASTE_E2E_CAPTURE="$logdir/outputs" \
+  timeout -k 10 10900 bash tests/e2e/bd-241/run.sh > "$logdir/steps.jsonl"
+timeout -k 10 180 replay_steps e2e:bd-241 "$run_id" "$logdir/outputs" < "$logdir/steps.jsonl"
+```
+
+The exercise reproduces both releases from the parent, checks the two capacity studies
+in Chrome and against the source calculations, then tests the same candidate as **CURRENT**
+in its own checkout. Only that private copy switches. A mismatched confirmation, changed
+link, damaged input and both crossed reader pairs must fail. The final step restores the
+original selection and verifies both **SNAPSHOT** addresses. The verifier checks the ten
+lines against the original outputs, including the truck schedules and both retained
+reader and release pairs. Expect `checked_steps` to be 10 and `signed` to be false.
+Keep the logs, reports and the private checkout printed at startup together. A local
+exercise cannot approve the installation or authorize export.
+
+If the Texas search exceeds 100 ms, retain the existing queue. Retry the same pins
+in a fresh directory on a less busy machine. On macOS the optional setting
+`FWASTE_REPLAY_TASKPOLICY=1` requests application scheduling for the evaluator.
+The search keeps its original time limit.
+
+The `--registration` option prints the command and step expectations for independent
+review. The gate runner needs a separately approved registration and its own run ID.
+
 ### Follow a receipt
 
 Choose **Landfill receipts**, **From PA** and **OK**. Open the receiver. The table gives the
