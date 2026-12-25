@@ -247,10 +247,11 @@ export default async function (root: HTMLElement) {
     // The work done before, a few steps a frame, in the time the page has spare.
     const caught = function* () {
       for (let t = 0; t < ahead; t += 0.1)
-        // A tenth of a second in quarters, a page's turn between them. The engine works in 240ths either way and comes
-        // to the same state bit for bit (pack-catchup.test.ts).
-        for (let i = 0; i < 4; i++) {
-          next.step(0.1 / 4);
+        // A tenth of a second in the engine's own steps, 240ths, a page's turn between them: it comes to the same state
+        // bit for bit (pack-catchup.test.ts). A turn ends after a step, and in quarters one could run 20 to 36 ms past
+        // its time on a phone; a 240th takes about a sixth of that.
+        for (let i = 0; i < 24; i++) {
+          next.step(0.1 / 24);
           yield;
           if (mine !== job) return false;
         }

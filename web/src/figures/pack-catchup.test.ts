@@ -1,5 +1,5 @@
-/** The Machine's head start, caught up in quarter steps so the page gets a turn between them, comes to the state the
- * whole steps reach, bit for bit. Both files of `bun run physics` must be there. */
+/** The Machine's head start, caught up in short steps so the page gets a turn between them (pack.ts takes the engine's
+ * own, 240ths), comes to the state the whole steps reach, bit for bit. Both files of `bun run physics` must be there. */
 import { expect, test } from "bun:test";
 import { physics } from "../physics-node";
 import { OPENING, SEED } from "./pack-job";
@@ -19,14 +19,17 @@ function caughtUp(engine: Awaited<ReturnType<typeof physics>>, ahead: number, pa
 }
 const bits = (a: Float32Array) => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
 
-test("a head start in quarter steps reaches the same lift as in whole ones", async () => {
+test("a head start in quarter steps or in 240ths reaches the same lift as in whole ones", async () => {
   const engine = await physics();
-  const [whole, quarters] = [caughtUp(engine, 8, 1), caughtUp(engine, 8, 4)];
-  expect(quarters.calls).toBe(4 * whole.calls);
+  const whole = caughtUp(engine, 8, 1);
   expect(whole.heights.length).toBeGreaterThan(1000);
-  expect(bits(quarters.heights).equals(bits(whole.heights))).toBe(true);
-  expect(bits(quarters.densities).equals(bits(whole.densities))).toBe(true);
-  expect(quarters.speed).toBe(whole.speed);
+  for (const parts of [4, 24]) {
+    const short = caughtUp(engine, 8, parts);
+    expect(short.calls).toBe(parts * whole.calls);
+    expect(bits(short.heights).equals(bits(whole.heights))).toBe(true);
+    expect(bits(short.densities).equals(bits(whole.densities))).toBe(true);
+    expect(short.speed).toBe(whole.speed);
+  }
   // And the comparison can fail: a head start a tenth longer is another lift.
   const longer = caughtUp(engine, 8.1, 1);
   expect(bits(longer.densities).equals(bits(whole.densities))).toBe(false);
