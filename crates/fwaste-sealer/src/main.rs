@@ -2,12 +2,15 @@
 //! the agent account runs it to show it cannot read the store. Each call prints one JSON document; the exit codes
 //! are §12's. A refusal prints its `FMT-ENV-1` envelope.
 
+use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::time::TxTime;
 use fwaste_sealer::SealerError;
 use fwaste_sealer::store::SealedStore;
 use fwaste_sealer::witness::witness;
+use fwaste_wire::envelope::NextAction;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -124,20 +127,37 @@ fn as_of() -> String {
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
 }
 
+fn report_refusal(verb: &str, refusal: &Refusal) -> ExitCode {
+    let mut env = refusal.envelope(&format!("sealer.{verb}"), &as_of());
+    // A real directory name can look like a template slot. Keep the refusal
+    // even when the wire format cannot represent the public check as argv.
+    if refusal.code == RefCode::Ref605
+        && refusal.args.iter().any(|(key, _)| key == "<path>")
+        && let ([action], [item]) = (env.next_actions.as_mut_slice(), env.refusals.as_mut_slice())
+        && action.check().is_err()
+    {
+        *action = NextAction::human(
+            "Run fwaste-verify bundle with the public receipt directory as one argument. Then replay with the original store and saved receipt digest.",
+        );
+        item.next = action.clone();
+    }
+    let Ok(mut line) = env.to_canonical_bytes() else {
+        eprintln!("fwaste-sealer: could not encode the refusal");
+        return ExitCode::FAILURE;
+    };
+    line.push(b'\n');
+    if std::io::stdout().write_all(&line).is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::from(env.exit.code())
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let verb = argv.first().cloned().unwrap_or_default();
     let (doc, code) = match parse(&argv).and_then(|(v, flags)| run(&v, &flags)) {
         Ok(x) => x,
-        Err(SealerError::Refused(r)) => {
-            let env = r.envelope(&format!("sealer.{verb}"), &as_of());
-            let doc = env
-                .to_canonical_bytes()
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or(Value::Null);
-            (doc, r.exit().code())
-        }
+        Err(SealerError::Refused(r)) => return report_refusal(&verb, &r),
         Err(e) => (json!({"ok": false, "error": e.to_string()}), e.exit()),
     };
     println!("{doc}");

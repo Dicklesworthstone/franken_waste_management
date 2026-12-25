@@ -330,6 +330,37 @@ fn invalid_or_uncommitted_valuations_cannot_occupy_a_block() {
 }
 
 #[test]
+fn a_receipt_name_that_looks_like_a_slot_keeps_the_replay_refusal() {
+    let s = fresh("named-receipt");
+    let st = SealedStore::init(&s.store).unwrap();
+    let block = st.draw("fl-1", &req(1)).unwrap();
+    let file = s.root.join("table.json");
+    evaluator_file(&file, &mark_table(&block));
+    let out = s.root.join("landfill <west>");
+    let pin = st.seal_marks(&file, &out).unwrap().receipt_digest;
+    let original = fs::read(out.join("marks.json")).unwrap();
+    let (refused, code) = replay(&s.store, &out, &req(2));
+    assert_eq!(code, 8);
+    let env: Envelope = serde_json::from_value(refused.clone()).unwrap();
+    env.check().unwrap();
+    assert_eq!(refused["exit"], 8);
+    assert_eq!(refused["refusals"][0]["code"], "FWASTE-REF-605");
+    assert!(refused["result"].is_null());
+    let next = &refused["refusals"][0]["next"];
+    assert_eq!(refused["next_actions"], json!([next]));
+    assert_eq!(next["kind"], "human");
+    assert_eq!(next["argv"], json!([]));
+    let why = next["why"].as_str().unwrap();
+    assert!(why.contains("fwaste-verify bundle") && why.contains("receipt digest"));
+    assert!(!refused.to_string().contains("9007199254740993"));
+
+    let (checked, status) = replay(&s.store, &out, &pin);
+    assert_eq!(status, 0);
+    assert_eq!(checked["receipt_digest"], pin);
+    assert_eq!(fs::read(out.join("marks.json")).unwrap(), original);
+}
+
+#[test]
 fn altered_table_receipt_and_rehashed_substitutions_refuse_with_a_real_bundle_path() {
     let s = fresh("changed-marks");
     let st = SealedStore::init(&s.store).unwrap();
