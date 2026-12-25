@@ -284,10 +284,9 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
   let cap = 2;
   let last = 0;
   let times: number[] = [];
-  const resize = () => {
-    renderer.setPixelRatio(Math.min(ratio, cap));
-    renderer.setSize(size[0], size[1], false);
-  };
+  // The size and the pixel ratio at once: setPixelRatio() would size the canvas again at the old size first, and every
+  // change to a canvas's size makes its drawing buffer anew, at up to 17 ms each on a phone.
+  const resize = () => renderer.setDrawingBufferSize(size[0], size[1], Math.min(ratio, cap));
   /** Whether the scene moves by itself. A slow machine's comes to rest, and then moves only while something plays or is watched up close. */
   let drifting = !reduced;
   let asked = false;

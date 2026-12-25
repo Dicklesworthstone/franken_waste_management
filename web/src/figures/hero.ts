@@ -223,10 +223,8 @@ async function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLEleme
   let giveUp: (() => void) | undefined;
   let drawnFrames = 0;
   let shade = 3;
-  const resize = () => {
-    renderer.setPixelRatio(Math.min(ratio, cap));
-    renderer.setSize(...size, false);
-  };
+  // The size and the pixel ratio at once: setPixelRatio() would size the canvas again at the old size first.
+  const resize = () => renderer.setDrawingBufferSize(...size, Math.min(ratio, cap));
   /** Times 40 frames at a go, or three seconds of them. Under 30 a second it draws fewer pixels, and if that doesn't help it stops moving. */
   const pace = () => {
     if (!giveUp) return;
