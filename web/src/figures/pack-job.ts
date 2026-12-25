@@ -92,6 +92,11 @@ export const settled = (run: Run, plan: Plan) =>
 /** How high a density's bar stands, percent. Every lane is drawn to one scale. */
 export const high = (kg: number) => Math.min(100, 6 + (94 * (kg - 237)) / (700 - 237)).toFixed(1);
 /** The answer to a plan, in the words beside it. */
+/**
+ * What the engine's timing says the machine has run, before the time it took (stages.ts builds the page with it): its
+ * steps, 240 to a second of rolling.
+ */
+export const worked = (run: Run) => `${fmt(Math.round(run.laps.reduce((a, lap) => a + lap.seconds, 0) * 240))} steps`;
 export function verdict(run: Run, plan: Plan) {
   const days = day(run, plan.tons);
   const n = plan.passes;

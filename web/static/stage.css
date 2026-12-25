@@ -635,9 +635,10 @@
 }
 .stage-foot .tagged b {
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-/* The trees' credit, and its room until the scene has the trees, drawn unseen from what it holds (ground.ts): with all
-   the count's figures as wide, the room is as long as the credit. */
+/* The rooms a foot keeps until its scene has run (the engine's time) and has the trees (their credit), drawn unseen from
+   what they hold (stages.ts, ground.ts): with all the figures as wide, each is as long as what comes. */
 .stage-foot .held,
 .stage-foot .credit {
   font-variant-numeric: tabular-nums;

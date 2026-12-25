@@ -9,14 +9,14 @@ import { STATES } from "./client/sites";
 import { aerial, atlas, byId, fleet, flown, ground, place, surveyed } from "./data";
 import type { Engine } from "./engine";
 import { closing, columns, LATEST, standing } from "./figures/atlas";
-import { OPENING, PLAN as FILL, pounds as tight, verdict as space, wonBack } from "./figures/fill";
-import { BOXES, cells, verdict as measured } from "./figures/flown";
-import { capture, verdict as gas } from "./figures/gas";
-import { amount, fmt } from "./figures/lib";
+import { OPENING, PLAN as FILL, pounds as tight, verdict as space, wonBack, worked as filled } from "./figures/fill";
+import { BOXES, cells, verdict as measured, worked as compared } from "./figures/flown";
+import { capture, verdict as gas, worked as decayed } from "./figures/gas";
+import { amount, fmt, took } from "./figures/lib";
 import type { Fill } from "./figures/mound";
-import { day, feet, high, OPENING as ROLL, pounds, rise, verdict as pack, type Run } from "./figures/pack-job";
+import { day, feet, high, OPENING as ROLL, pounds, rise, verdict as pack, worked as rolled, type Run } from "./figures/pack-job";
 import { RELIEF } from "./geo";
-import { date, eve, OPENING as STORM, verdict as storm, type Storm } from "./figures/storm";
+import { date, eve, OPENING as STORM, verdict as storm, worked as ran, type Storm } from "./figures/storm";
 import { escape } from "./html";
 import { held } from "./models/ground";
 import { copy, icon, range, seg, title, type Chapter } from "./parts";
@@ -58,7 +58,13 @@ interface Parts {
    * credit's room (ground.ts) is then kept in the line from the first.
    */
   held?: number;
+  /** What the engine's timing says the scene has run: the scene adds the time it took (its worked()). */
   ms: string;
+  /**
+   * A time of the kind the scene will add (lib.ts took), which the timing's room is kept for from the first, unseen: as
+   * long as the time, in figures all as wide, so that the line beside it doesn't move when the scene first runs.
+   */
+  took: string;
 }
 const stage = (c: Chapter, p: Parts) => `<section class="stage" id="${c.id}" data-chapter="${c.id}" data-fig="${p.fig}" style="--chapter:${c.colour}" aria-labelledby="${c.id}-title">
 <div class="scene" data-scene>${picture(p.fig, p.alt)}<canvas aria-hidden="true"></canvas><p class="hint">${icon("hand")}${escape(p.hint)}</p></div>
@@ -67,7 +73,7 @@ const stage = (c: Chapter, p: Parts) => `<section class="stage" id="${c.id}" dat
 <div class="glass stage-panel" role="group" aria-label="Controls">${p.panel}</div>
 <div class="glass stage-out" data-outcome data-tone="${p.tone ?? "maybe"}"><p class="word" data-word>${escape(p.word)}</p><p class="why" data-why role="status">${escape(p.why)}</p>${facts(p.facts)}</div>
 <div class="glass stage-strip">${p.strip}</div>
-<p class="stage-foot"><span class="tagged engine"><b data-ms>${escape(p.ms)}</b></span><span data-site>${escape(p.source)}${p.held ? `<span class="held" data-room="${escape(held(p.held))}"></span>` : ""}</span></p>
+<p class="stage-foot"><span class="tagged engine"><b data-ms>${escape(p.ms)}<span class="held" data-room=" in ${escape(p.took)}"></span></b></span><span data-site>${escape(p.source)}${p.held ? `<span class="held" data-room="${escape(held(p.held))}"></span>` : ""}</span></p>
 </div></section>`;
 
 /* ---------- The map ---------- */
@@ -110,7 +116,8 @@ ${range("open", "Working face", 5, 100, 5, STORM.open, `${STORM.open}% open`)}${
     strip: `<div class="when">${playButton("the year")}<p class="bigyear"><b data-date>${date(day)}</b><span>2025</span></p><dl class="facts"><div><dt>Rain</dt><dd data-rain>${fmt(g.rain[day]! / 10, 1)} mm</dd></div><div><dt>In the tank</dt><dd data-tank>${fmt(r.tank_hourly[day * 24]!)} m³</dd></div></dl></div>${strip("Day of the year", 0, 364, 1, day)}<p class="keys"><i class="rain"></i>Rain<i class="fill"></i>Tank level<i class="down"></i>Treatment down</p>`,
     source: `Ground: USGS, 1.6 km around ${site.name}, ${site.state}. Rain: NOAA gauge ${site.ground!.gauge}, 2025.`,
     ...(site.trees ? { held: site.trees } : {}),
-    ms: `${fmt(r.hours)} hours, every hour`,
+    ms: ran(r.hours),
+    took: took(1),
   });
 }
 
@@ -130,7 +137,9 @@ ${range("lift", "Loose layer", 0.3, 1, 0.05, ROLL.lift, feet(ROLL.lift))}${range
     facts: [["density", "Packs to", says.density], ["hours", "Rolling a day", says.hours], ["space", "Space a day", says.space]],
     strip: `<div class="when">${playButton("the machine")}<p class="bigyear"><b data-pass>Pass 1</b><span data-when>of ${ROLL.passes}, lane 1 of 3</span></p><dl class="facts"><div><dt>Speed</dt><dd data-speed>0.0 mph</dd></div><div><dt>Diesel</dt><dd data-fuel>0.0 gal/h</dd></div></dl></div><div class="track" data-section><canvas aria-hidden="true"></canvas></div><p class="keyed ramp density"><span>Loose, ${pounds(run.loose)}</span><i></i><span>Tight</span></p>`,
     source: "Machine: the published dimensions of a 56-tonne compactor. Its motion and the waste under it: FrankenSim, 240 steps a second.",
-    ms: `${fmt(run.laps.reduce((a, lap) => a + lap.seconds, 0))} seconds of rolling, column by column`,
+    ms: rolled(run),
+    // The machine's run, off the page in a worker, takes seconds.
+    took: took(4_000),
   }).replace("</section>", `<script type="application/json" data-run>${JSON.stringify(run)}</script></section>`);
 }
 
@@ -149,7 +158,8 @@ ${range("density", "Next loads packed to", 0.6, 1.05, 0.01, OPENING.density, tig
     facts: [["more", "Extra waste it takes", says.more], ["worth", "Worth today", says.worth], ["settled", "Won back by settling", wonBack(f, OPENING, f.tons.length)]],
     strip: `<div class="when">${playButton("the years")}<p class="bigyear"><b data-year>${f.start + f.tons.length - 1}</b><span data-when>simulated</span></p><dl class="facts"><div><dt>In place</dt><dd data-mass>${amount(f.tons.reduce((a, b) => a + b, 0))} t</dd></div></dl></div>${strip("Year", 0, f.tons.length + 1, 0.1, f.tons.length)}<p class="keys"><i class="waste"></i>Tonnes a year<i class="line"></i>Volume used<i class="limit"></i>Permitted</p>`,
     source: "Tonnages and design capacity: EPA Greenhouse Gas Reporting Program. The shape is a model mound on the filed footprint.",
-    ms: `${f.tons.length} years, layer by layer`,
+    ms: filled(f),
+    took: took(1),
   });
 }
 
@@ -171,7 +181,8 @@ ${range("collect", "Captured now", 0, 95, 1, plan.collect, `${plan.collect}%`)}$
     facts: [["filed", "Filed with EPA for 2023", `${fmt(g.model)} t`], ["ours", "This engine, same year", says.ours], ["fuel", "Fuel in it", says.fuel]],
     strip: `<div class="when">${playButton("the years")}<p class="bigyear"><b data-year>${f.start + filed}</b><span data-when>from filed tonnages</span></p><dl class="facts"><div><dt>Methane made</dt><dd data-made>${fmt(f.gas!.made[filed]!)} t</dd></div></dl></div>${strip("Year", 0, f.gas!.made.length - 1, 0.1, filed)}<p class="keys"><i class="made"></i>Methane, by decade buried<i class="caught"></i>Captured<i class="filed"></i>Filed figure</p>`,
     source: "Waste, decay rates, recovery and the 2023 figure: EPA Greenhouse Gas Reporting Program, equation HH-1.",
-    ms: `${f.gas!.made.length} years, decade by decade`,
+    ms: decayed(f),
+    took: took(1),
   });
 }
 
@@ -196,7 +207,8 @@ export function flownStage(engine: Engine, c: Chapter) {
     strip: `<div class="when"><p class="bigyear"><b>Section</b><span>west to east through the box</span></p></div><div class="track" data-strip><canvas aria-hidden="true"></canvas></div>`,
     source: `Two USGS 3DEP lidar surveys of ${d.name}, ${d.state}, on 10 m cells: ${years[0]} and ${years[1]}.`,
     ...(existsSync(join(aerial, "flown.trees")) && { held: surveyed("flown") }),
-    ms: `${fmt(r.cells)} cells compared`,
+    ms: compared(r.cells),
+    took: took(1),
   });
 }
 /** How many landfills have what each twin needs. */

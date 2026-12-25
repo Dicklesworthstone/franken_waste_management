@@ -31,6 +31,8 @@ export const cells = (size: number, share: string): Box => {
   return { x0, y0, x1, y1 };
 };
 /** What a measurement says, in the words beside it. */
+/** What the engine's timing says the scene has run, before the time it took (stages.ts builds the page with it). */
+export const worked = (cells: number) => `${fmt(cells)} cells compared`;
 export const verdict = (r: Measured, box: Box, step: number) => ({
   word: `${r.net_m3 < -0.5 ? "−" : "+"}${fmt(Math.abs(r.net_m3))} m³`,
   why: `Net change inside the box, ${fmt((box.x1 - box.x0 + 1) * step)} by ${fmt((box.y1 - box.y0 + 1) * step)} m.`,
@@ -105,7 +107,7 @@ export default async function (root: HTMLElement) {
     $(root, "[data-word]").textContent = v.word;
     $(root, "[data-why]").textContent = v.why;
     for (const name of ["rise", "fall", "top"] as const) put(name, v[name]);
-    $(root, "[data-ms]").textContent = `${fmt(r.cells)} cells compared in ${took(ms)}`;
+    $(root, "[data-ms]").textContent = `${worked(r.cells)} in ${took(ms)}`;
     section();
     st?.poke();
   };

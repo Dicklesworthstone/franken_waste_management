@@ -28,6 +28,8 @@ export const PLAN = { ...MIDDLE, growth: 0, margin: 25, discount: 7, horizon: 12
 export const OPENING = { ...PLAN, density: 0.88 };
 
 /** What a run means, in the words beside it. */
+/** What the engine's timing says the scene has run, before the time it took (stages.ts builds the page with it). */
+export const worked = (f: Fill) => `${fmt(f.tons.length)} years of filling and settling`;
 export function verdict(f: Fill, p: Pick<Place, "open" | "start" | "tons">, plan: Packing) {
   const { closes, filed_closes: usual } = f;
   const extra = f.takes - f.filed_takes;
@@ -275,7 +277,7 @@ export default async function (root: HTMLElement) {
       // Another landfill's floor lies somewhere else, and its liner has still to be built.
       if (down) approach(false);
     }
-    $(root, "[data-ms]").textContent = `${fmt(f.tons.length)} years of filling and settling in ${took(ms)}`;
+    $(root, "[data-ms]").textContent = `${worked(f)} in ${took(ms)}`;
     tell();
     stale = true;
     if (!m || !m.st.running) moment();

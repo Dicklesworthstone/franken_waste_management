@@ -70,6 +70,8 @@ export const date = (day: number) => {
 export const eve = (out: Storm) => Math.max(0, out.start - 9);
 const hectares = (m2: number) => fmt(m2 / 10_000, m2 < 100_000 ? 1 : 0);
 /** What a run means, in the words beside it. */
+/** What the engine's timing says the scene has run, before the time it took (stages.ts builds the page with it). */
+export const worked = (hours: number) => `${fmt(hours)} hours`;
 export function verdict(out: Storm, tank: number) {
   const dry = out.short < 0.5;
   const need = out.by_trucks.findIndex((v) => v < 0.5);
@@ -191,7 +193,7 @@ export default async function (root: HTMLElement) {
     $(tone, "[data-word]").textContent = v.word;
     $(tone, "[data-why]").textContent = v.why;
     for (const name of ["uphill", "runon", "trips", "treated"] as const) put(name, v[name]);
-    $(root, "[data-ms]").textContent = `${fmt(out.hours)} hours in ${took(ms)}`;
+    $(root, "[data-ms]").textContent = `${worked(out.hours)} in ${took(ms)}`;
     for (const [i, b] of $$(root, "[data-slots] i").entries()) {
       b.style.setProperty("--h", `${clamp((out.by_trucks[i]! / Math.max(1, out.by_trucks[0]!)) * 100, 0, 100)}%`);
       b.classList.toggle("on", i === plan.trucks);

@@ -648,6 +648,33 @@ const JOBS: Record<string, () => Promise<void>> = {
       }),
     );
   },
+  async "a twin opened at its chapter stays put as it first runs"() {
+    // Each twin writes its engine's time beside its source line when it first runs. That once took the line onto
+    // another row or back at 1024 wide for the machine, the fill and the gas, and at 1366 for Lidar, and where the stage
+    // is as tall as the screen (900 high here) the panels above jumped 25 px as the reader watched (a layout shift of
+    // 0.07 to 0.08). Opened at each twin, so that it runs in view, it has to stay put until its time is in.
+    await Promise.all(
+      [[1024, 900], [1366, 900]].map(async ([width, height]) => {
+        for (const id of ["storm", "pack", "space", "gas", "lidar"]) {
+          const page = await open(`/#${id}`, { viewport: { width: width!, height: height! } });
+          await page.evaluate((x) => {
+            const moved: number[] = [];
+            (globalThis as unknown as { moved: number[] }).moved = moved;
+            new PerformanceObserver((list) => {
+              for (const e of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean; sources: { node: Node | null }[] })[])
+                if (!e.hadRecentInput && e.sources.some((s) => (s.node instanceof Element ? s.node : s.node?.parentElement)?.closest(`#${x}`))) moved.push(e.value);
+            }).observe({ type: "layout-shift", buffered: true });
+          }, id);
+          // The machine's time comes from its worker, seconds after the scene is up.
+          await page.waitForFunction((x) => / in /.test(document.querySelector(`#${x} [data-ms]`)!.textContent ?? ""), id, { timeout: 120_000 });
+          await page.waitForTimeout(1000);
+          const score = (await page.evaluate(() => (globalThis as unknown as { moved: number[] }).moved)).reduce((a, v) => a + v, 0);
+          assert(score < 0.02, `${id} moved by ${score.toFixed(3)} as it first ran at ${width}px`);
+          await page.close();
+        }
+      }),
+    );
+  },
   async "nothing overflows at any width"() {
     await Promise.all(
       [320, 390, 768, 1000, 1180, 1920].map(async (width) => {

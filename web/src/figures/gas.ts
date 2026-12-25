@@ -30,6 +30,8 @@ export function capture(g: Gas) {
   return { collect, better: Math.max(90, collect) };
 }
 /** What a run means, in the words beside it. */
+/** What the engine's timing says the scene has run, before the time it took (stages.ts builds the page with it). */
+export const worked = (f: Fill) => `${fmt(f.tons.length)} years of waste decayed over ${f.gas!.made.length} years`;
 export function verdict(gas: NonNullable<Fill["gas"]>) {
   const more = gas.with_better - gas.collected;
   const up = more > 0.5;
@@ -254,7 +256,7 @@ export default async function (root: HTMLElement) {
     put("filed", `${fmt(p.gas!.model)} t`);
     put("ours", v.ours);
     put("fuel", v.fuel);
-    $(root, "[data-ms]").textContent = `${fmt(f.tons.length)} years of waste decayed over ${years()} years in ${took(ms)}`;
+    $(root, "[data-ms]").textContent = `${worked(f)} in ${took(ms)}`;
     stale = true;
     if (!m || !m.st.running) moment();
     m?.st.poke();

@@ -11,7 +11,7 @@ import { heat, makeLiftBlock, type LiftBlock } from "../models/lift-block";
 import { slowly } from "../models/slowly";
 import { prepareWaste } from "../models/waste";
 import { $, $$, fit, fmt, player, range, reduced, seg, took } from "./lib";
-import { day, feet, high, MOST, OPENING, pounds, rise, SEED, settled, verdict, type Run } from "./pack-job";
+import { day, feet, high, MOST, OPENING, pounds, rise, SEED, settled, verdict, worked, type Run } from "./pack-job";
 import { stage, type View } from "./stage";
 
 /** Halfway through the morning, with the sun over the viewer's shoulder. */
@@ -72,8 +72,7 @@ export default async function (root: HTMLElement) {
       if (!stale && data.run.laps.length < Math.min(MOST, run.laps.length)) return;
       run = data.run;
       stale = false;
-      const seconds = run.laps.reduce((a, lap) => a + lap.seconds, 0);
-      if (data.ms) $(root, "[data-ms]").textContent = `${fmt(Math.round(seconds * 240))} steps in ${took(data.ms)}`;
+      if (data.ms) $(root, "[data-ms]").textContent = `${worked(run)} in ${took(data.ms)}`;
       tell();
     };
   const ask = () => {
