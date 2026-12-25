@@ -43,7 +43,7 @@ export function balance(w: number, { earns, space }: Weights) {
     return `<g transform="translate(${f(x)} ${f(y)})"><path class="cord" d="M0 0L${-pan} ${drop}M0 0L${pan} ${drop}"/><g transform="translate(0 ${drop})">${stack(usd, cls, size, columns)}<rect class="pan" x="${-pan - 6}" y="-3" width="${pan * 2 + 12}" height="7" rx="3.500"/><text class="sum" y="${phone ? 30 : 36}" text-anchor="middle">${big(usd)}</text><text y="${phone ? 48 : 58}" text-anchor="middle">${name}</text></g></g>`;
   };
   const said = `The job earns ${big(earns)}. The space it uses would earn ${big(space)}.`;
-  return `<svg class="scales ${net < 0 ? "short" : "ahead"}" viewBox="0 0 ${Math.round(w)} ${h}" role="img" aria-label="${said}"><path class="post" d="M${f(cx)} ${cy}V${h - 26}M${f(cx - 46)} ${h - 26}H${f(cx + 46)}"/><path class="beam" d="M${f(cx - arm * Math.cos(rad))} ${f(cy - arm * Math.sin(rad))}L${f(cx + arm * Math.cos(rad))} ${f(cy + arm * Math.sin(rad))}"/><circle class="pivot" cx="${f(cx)}" cy="${cy}" r="${phone ? 7 : 9}"/>${side(-1, earns, "cash", "the job earns")}${side(1, space, "room", "its space would earn")}</svg>`;
+  return `<svg class="scales ${net < 0 ? "short" : "ahead"}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${said}"><path class="post" d="M${f(cx)} ${cy}V${h - 26}M${f(cx - 46)} ${h - 26}H${f(cx + 46)}"/><path class="beam" d="M${f(cx - arm * Math.cos(rad))} ${f(cy - arm * Math.sin(rad))}L${f(cx + arm * Math.cos(rad))} ${f(cy + arm * Math.sin(rad))}"/><circle class="pivot" cx="${f(cx)}" cy="${cy}" r="${phone ? 7 : 9}"/>${side(-1, earns, "cash", "the job earns")}${side(1, space, "room", "its space would earn")}</svg>`;
 }
 export const verdict = ({ earns, space }: Weights, years: number) => {
   const net = earns - space;

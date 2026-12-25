@@ -2349,6 +2349,85 @@ button.tag[aria-pressed="true"] {
   width: 100%;
   height: auto;
 }
+/* The price map, the weighbridge and the value of a yard draw again at their plot's own width once they run (onWidth
+   in figures/lib.ts), at a height that changes at one width, and are built with a drawing for each of three plot
+   widths (fitted() in home.ts), in a box of their own. That box is a container: the drawing for its width shows, at
+   the height the figure will draw at (smaller, in proportion, under the 280 px it draws at least), so nothing below
+   the plot moves when the figure starts, and a page opened at a chapter below them stays put. The figure's drawing
+   replaces the box and takes its height from its own shape. (With the plot itself the container, WebKit scrolled
+   Gas's page 340 px, the yard's height, in 3 of 6 loads at 1100 wide as the yard's drawing went in.) Without container
+   queries the widest shows at its own shape, as it did before. */
+.plot .fits {
+  container-type: inline-size;
+}
+.plot .fit-narrow,
+.plot .fit-mid {
+  display: none;
+}
+@container (width < 560px) {
+  .plot[data-map] .fit {
+    height: min(340px, 121.4286cqw);
+  }
+  .plot[data-plot] .fit {
+    height: min(290px, 103.5714cqw);
+  }
+  .plot[data-map] .fit-wide,
+  .plot[data-plot] .fit-wide {
+    display: none;
+  }
+  .plot[data-map] .fit-narrow,
+  .plot[data-plot] .fit-narrow {
+    display: block;
+  }
+}
+@container (width >= 560px) {
+  .plot[data-map] .fit {
+    height: 440px;
+  }
+  .plot[data-plot] .fit {
+    height: 340px;
+  }
+}
+@container (width < 640px) {
+  .plot[data-scales] .fit {
+    height: min(300px, 107.1429cqw);
+  }
+  .plot[data-scales] .fit-wide {
+    display: none;
+  }
+  .plot[data-scales] .fit-narrow {
+    display: block;
+  }
+}
+@container (width >= 640px) {
+  .plot[data-scales] .fit {
+    height: 372px;
+  }
+}
+@container (560px <= width < 846px) {
+  .plot[data-map] .fit-wide {
+    display: none;
+  }
+  .plot[data-map] .fit-mid {
+    display: block;
+  }
+}
+@container (560px <= width < 1126px) {
+  .plot[data-plot] .fit-wide {
+    display: none;
+  }
+  .plot[data-plot] .fit-mid {
+    display: block;
+  }
+}
+@container (640px <= width < 1126px) {
+  .plot[data-scales] .fit-wide {
+    display: none;
+  }
+  .plot[data-scales] .fit-mid {
+    display: block;
+  }
+}
 .curve text,
 .yard text {
   font: 400 12px/1 var(--sans);

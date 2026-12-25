@@ -194,11 +194,15 @@ export function fit(
   apply();
 }
 
-/** Calls back with the width of an element, so that drawn text keeps its size on a phone. */
+/**
+ * Calls back with the width of an element, so that drawn text keeps its size on a phone. Not rounded: a drawing made
+ * that wide is as tall as home.css holds its plot before the figure starts, and narrow exactly when the container query
+ * there makes it so.
+ */
 export function onWidth(el: Element, draw: (w: number) => void) {
   let last = 0;
   const apply = () => {
-    const w = Math.max(280, Math.round(el.clientWidth));
+    const w = Math.max(280, el.getBoundingClientRect().width);
     if (w === last) return;
     last = w;
     draw(w);

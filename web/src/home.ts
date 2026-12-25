@@ -145,6 +145,21 @@ export const CHAPTERS: Chapter[] = [
     share: "/agents/",
   },
 ];
+/**
+ * A drawing that its figure makes again at its plot's own width once it runs, made here for the plot of a 390-wide
+ * phone, an 1100-wide window and a 1440-wide one, in a box of their own that the figure's drawing replaces. home.css
+ * shows the one that fits and holds the plot at the height the figure will draw it at, so nothing below the plot moves
+ * when the figure starts.
+ */
+function fitted(draw: (w: number) => string, [narrow, mid, wide]: [number, number, number]) {
+  return `<div class="fits">${([["fit-narrow", narrow], ["fit-mid", mid], ["fit-wide", wide]] as const)
+    .map(([fits, w]) => {
+      const svg = draw(w);
+      if (!svg.startsWith('<svg class="')) throw new Error(`A fitted drawing has to start with its svg's class: ${svg.slice(0, 40)}`);
+      return `<svg class="fit ${fits} ${svg.slice(12)}`;
+    })
+    .join("")}</div>`;
+}
 const chapter = (id: string) => CHAPTERS.find((c) => c.id === id)!;
 
 export const homeNav = CHAPTERS.map(
@@ -240,7 +255,7 @@ ${section({
     todo: "Drag along the curve, or change the margin and the discount rate.",
     kind: "example",
     how: "The marginal value in KA-WST-43: the margin, discounted from the year the site fills.",
-    body: `<div class="controls">${range("margin", "Margin on a cubic yard", 5, 80, 1, 32, "$32")}${range("rate", "Discount rate", 1, 15, 0.5, 7, "7%")}</div><div class="plot" data-plot>${yard(1200, 5, 32, 7).svg}</div>`,
+    body: `<div class="controls">${range("margin", "Margin on a cubic yard", 5, 80, 1, 32, "$32")}${range("rate", "Discount rate", 1, 15, 0.5, 7, "7%")}</div><div class="plot" data-plot>${fitted((w) => yard(w, 5, 32, 7).svg, [321, 977, 1275])}</div>`,
   }),
 })}
 ${section({
@@ -294,7 +309,7 @@ function weigh(engine: Engine, ref: Refs) {
       todo: "Drag the closing year and watch the job tip.",
       kind: "engine",
       how: "One block is $1 million in today’s money. The job fills 1.25 million cubic yards, each of which would otherwise earn $32 when the site is nearly full. Both sides are discounted at 7% a year.",
-      body: `<div class="plot" data-scales>${balance(1180, w)}</div><div class="controls one">${range("years", "Years until the site is full", LIFE.min, LIFE.max, 1, LIFE.start, `${LIFE.start} years`)}</div>`,
+      body: `<div class="plot" data-scales>${fitted((width) => balance(width, w), [321, 977, 1275])}</div><div class="controls one">${range("years", "Years until the site is full", LIFE.min, LIFE.max, 1, LIFE.start, `${LIFE.start} years`)}</div>`,
     }),
   });
 }
@@ -315,7 +330,7 @@ ${section({
     finding: "Pack it twice as tight and about *half the price* will do",
     todo: "Point anywhere on the map to read the answer there.",
     kind: "engine",
-    body: `<div class="controls two">${seg("maplife", "Site life left", [["short", "5–8 years left"], ["unsure", "8–20 years"], ["long", "20–40 years"]], "unsure")}${range("mapmargin", "Margin on the waste it displaces", 10, 60, 1, 32, "$32")}</div><div class="mapwrap"><div class="plot" data-map tabindex="0" role="application" aria-label="Price map. Use the arrow keys to move.">${priceMap(list, 820, 440, at).svg}</div><div class="mapread" data-mapread data-tone="maybe" aria-live="polite"><p class="micro">Here</p><p class="word" data-word>It depends</p><p data-where>$45.00 a ton, packed to 0.40 tons per yd³</p><p class="nets" data-net>${heroLine(engine.quote(profile(E124)).result!).replace(", ", "<br>")}</p><a class="btn sm" href="/quote/" data-openoffer>Open this offer${icon("right")}</a></div></div>`,
+    body: `<div class="controls two">${seg("maplife", "Site life left", [["short", "5–8 years left"], ["unsure", "8–20 years"], ["long", "20–40 years"]], "unsure")}${range("mapmargin", "Margin on the waste it displaces", 10, 60, 1, 32, "$32")}</div><div class="mapwrap"><div class="plot" data-map tabindex="0" role="application" aria-label="Price map. Use the arrow keys to move.">${fitted((w) => priceMap(list, w, w < 560 ? 340 : 440, at).svg, [321, 697, 995])}</div><div class="mapread" data-mapread data-tone="maybe" aria-live="polite"><p class="micro">Here</p><p class="word" data-word>It depends</p><p data-where>$45.00 a ton, packed to 0.40 tons per yd³</p><p class="nets" data-net>${heroLine(engine.quote(profile(E124)).result!).replace(", ", "<br>")}</p><a class="btn sm" href="/quote/" data-openoffer>Open this offer${icon("right")}</a></div></div>`,
   }),
 })}${chapterClose}`;
 }

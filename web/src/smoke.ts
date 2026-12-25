@@ -675,6 +675,41 @@ const JOBS: Record<string, () => Promise<void>> = {
       }),
     );
   },
+  async "a chapter's own page opens at its chapter and keeps its place"() {
+    // A chapter's own address (/money/, as shared) opens the home page at that chapter, and the figures near it start
+    // as it opens. The price map just above Money, the weighbridge and the value of a yard were built at one shape and
+    // drawn at another, 21 to 200 px taller or shorter: Money's page moved down the screen as it opened (a layout shift
+    // of 0.06 to 0.20), and above the screen a browser that doesn't hold the scroll on what is in view shows any such
+    // change as a jump. So where each chapter is on the page, not only on the screen, has to stay as it was at the
+    // first frame.
+    const shared = await open("/").then((page) => page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>("a[data-share]")].map((a) => new URL(a.href).pathname)));
+    // The quote's is the calculator's own page; the others open the home page at their chapter.
+    const chapters: string[] = [];
+    for (const path of new Set(shared)) {
+      const id = path.replaceAll("/", "");
+      if ((await fetch(new URL(path, base)).then((r) => r.text())).includes(`location.replace("#${id}")`)) chapters.push(id);
+    }
+    assert(chapters.length >= 10, `only ${chapters.length} chapters have a page that opens at them`);
+    await Promise.all(
+      [[390, 844], [1100, 800]].map(async ([width, height]) => {
+        for (const id of chapters) {
+          const page = await open("about:blank", { viewport: { width: width!, height: height! } });
+          await page.addInitScript((x) => {
+            addEventListener("DOMContentLoaded", () =>
+              requestAnimationFrame(() => {
+                (globalThis as unknown as { first: number }).first = document.getElementById(x)!.getBoundingClientRect().top + scrollY;
+              }),
+            );
+          }, id);
+          await page.goto(`/${id}/`, { waitUntil: "load" });
+          await page.waitForTimeout(3000);
+          const [first, now] = await page.evaluate((x) => [(globalThis as unknown as { first: number }).first, document.getElementById(x)!.getBoundingClientRect().top + scrollY], id);
+          assert(Math.abs(now! - first!) <= 1, `/${id}/ moved its chapter ${Math.round(now! - first!)} px down the page as it opened at ${width}px`);
+          await page.close();
+        }
+      }),
+    );
+  },
   async "nothing overflows at any width"() {
     await Promise.all(
       [320, 390, 768, 1000, 1180, 1920].map(async (width) => {
