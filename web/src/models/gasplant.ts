@@ -15,6 +15,7 @@
  * Metres, y up. Every assembly stands on y = 0. Pipe ends that another assembly bolts to are given as `ports`.
  */
 import * as THREE from "three";
+import { atOnce } from "./slowly";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import {
   SITE, Noise3, bakeFree, bar, beam, box, clamp01, cyl, discard, grime, lamp, mats, node, noiseTexture, paint, plate, prism, rail, rng, rockGeometry, rockMaterial,
@@ -39,6 +40,24 @@ export function detail<T>(close: boolean, build: () => T): T {
     return build();
   } finally {
     fine = before;
+  }
+}
+/**
+ * detail() for a part built in steps (atOnce, slowly): close or not holds only while each of its steps runs, so that
+ * whatever the page builds between them is built as it would be.
+ */
+export function* detailing<T>(close: boolean, steps: Generator<void, T>): Generator<void, T> {
+  for (;;) {
+    const before = fine;
+    fine = close;
+    let r: IteratorResult<void, T>;
+    try {
+      r = steps.next();
+    } finally {
+      fine = before;
+    }
+    if (r.done) return r.value;
+    yield;
   }
 }
 export const isFine = () => fine;
@@ -967,7 +986,7 @@ function thermocouple(parent: THREE.Object3D, az: number, y: number) {
   cyl(n, mats.steel(), 0.009, 0.42, 0, 0, R - 0.2, { axis: "z", seg: 8 });
 }
 
-function flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, liner: THREE.Group, sideLiner: THREE.Group, blanket: THREE.Material) {
+function* flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, liner: THREE.Group, sideLiner: THREE.Group, blanket: THREE.Material): Generator<void, void> {
   const { radius: R, height: H, plate: t, blanket: b, course, cut, opening: o, gas } = FLARE;
   const shell = flareShell();
   const galv = mats.galv();
@@ -983,6 +1002,7 @@ function flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, l
     if (fine) cyl(n, galv, 0.013, 0.11, 0, 0.06, R + 0.068, { seg: 8 });
     if (fine) cyl(n, galv, 0.023, 0.022, 0, 0.034, R + 0.068, { seg: 6 });
   }
+  yield;
 
   // The lower band, whole all the way round, broken only by the dampers.
   const half = o.width / 2 / R;
@@ -1000,6 +1020,7 @@ function flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, l
   shellPart(skin, liner, blanket, 0, TAU, cut.high, H - 0.012);
   // Rim: the blanket is turned over the top and held by a stainless band.
   turned(skin, plantMats.stainless(), [[R - t - b - 0.004, H - 0.09], [R - t - b - 0.001, H - 0.09], [R - t - b, H], [R + 0.004, H], [R + 0.004, H - 0.07], [R + 0.007, H - 0.07], [R + 0.007, H + 0.006], [R - t - b - 0.004, H + 0.006]], { seg: 72 });
+  yield;
 
   // Weld beads: round the shell at every course, up each of a course's two plates, staggered course by course.
   const bead = (into: THREE.Object3D, y: number, from: number, turn: number) => turned(into, shell, [[R - 0.001, y - 0.009], [R + 0.004, y - 0.004], [R + 0.004, y + 0.004], [R - 0.001, y + 0.009]], { from, sweep: turn, seg: 96 });
@@ -1038,6 +1059,7 @@ function flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, l
     }
     for (const x of [-0.14, 0.14]) tube(door, steel, [v3(x, -0.1, R + 0.05), v3(x, -0.08, R + 0.1), v3(x, 0.08, R + 0.1), v3(x, 0.1, R + 0.05)], 0.009, { seg: 14 });
   }
+  yield;
 
   const deckY = cut.high + 0.1;
   cagedLadder(frame, yellow, -24 * DEG, R, deckY);
@@ -1066,6 +1088,7 @@ function flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, l
   const lampAt = onShell(frame, p1 - 0.12, deckY);
   bar(lampAt, galv, v3(0, 1.07, outer - 0.02), v3(0, 2.15, outer - 0.02), 0.021, 8);
   lamp(lampAt, mats.dark(), mats.reflector(), 0, 2.15, outer - 0.1, { w: 0.26, h: 0.12, d: 0.14, yaw: Math.PI, pitch: 0.6 });
+  yield;
 
   // Three thermocouples, one above another, and the conduit that ties them to the junction box.
   const ta = 168 * DEG;
@@ -1102,6 +1125,7 @@ function flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, l
   cyl(pl, plantMats.gasPipe(), 0.028, 0.06, 0.12, -0.55, R + 0.25, { axis: "z", seg: facets(14) });
   box(pl, plantMats.safety(), 0.2, 0.26, 0.13, -0.24, 0.02, R + 0.08, { r: 0.012 });
   tube(pl, mats.hose(), [v3(-0.14, 0, R + 0.1), v3(-0.08, 0.03, R + 0.15), v3(-0.02, 0.02, R + 0.1)], 0.008, { seg: 10, radial: 6 });
+  yield;
 
   // The gas train outside: pipe, arrester, the slam-shut valve, the hand valve, taps, and saddles to stand on.
   const pip = plantMats.gasPipe();
@@ -1146,131 +1170,141 @@ function flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, l
 }
 
 export function makeFlare(o: { light?: boolean } = {}): Flare {
-  return detail(!o.light, () => {
-    const group = new THREE.Group();
-    group.name = "flare";
-    const body = new THREE.Group();
-    body.position.y = FLARE.pad;
-    group.add(body);
-    const frame = new THREE.Group();
-    const skin = new THREE.Group();
-    const side = new THREE.Group();
-    const liner = new THREE.Group();
-    const sideLiner = new THREE.Group();
-    const heat = lining();
-    flareStatic(frame, skin, side, liner, sideLiner, heat.mat);
-    if (fine) burnerSet(frame);
-    const into = (to: THREE.Object3D, ...from: THREE.Group[]) => {
-      const all = new THREE.Group();
-      all.add(...from);
-      const b = finish(all, PLANT_WEAR);
-      to.add(b);
-      return b;
-    };
-    into(body, frame, skin, liner);
-    const off = into(body, side, sideLiner);
+  return atOnce(flaring(o));
+}
+/** Built in steps, for a page that has something else to do: 30 to 60 ms on a phone at once. */
+export function* flaring(o: { light?: boolean } = {}): Generator<void, Flare> {
+  return yield* detailing(!o.light, flareSteps(o));
+}
+function* flareSteps(o: { light?: boolean }): Generator<void, Flare> {
+  const group = new THREE.Group();
+  group.name = "flare";
+  const body = new THREE.Group();
+  body.position.y = FLARE.pad;
+  group.add(body);
+  const frame = new THREE.Group();
+  const skin = new THREE.Group();
+  const side = new THREE.Group();
+  const liner = new THREE.Group();
+  const sideLiner = new THREE.Group();
+  const heat = lining();
+  yield* flareStatic(frame, skin, side, liner, sideLiner, heat.mat);
+  if (fine) burnerSet(frame);
+  yield;
+  const into = (to: THREE.Object3D, ...from: THREE.Group[]) => {
+    const all = new THREE.Group();
+    all.add(...from);
+    const b = finish(all, PLANT_WEAR);
+    to.add(b);
+    return b;
+  };
+  into(body, frame, skin, liner);
+  yield;
+  const off = into(body, side, sideLiner);
+  yield;
 
-    // Damper blades: airfoil slats on pins, all cranked by one bar.
-    const { opening: op, radius: R } = FLARE;
-    const pitch = (op.high - op.low) / op.blades;
-    const slat = new THREE.Group();
-    const m = mats.galv();
-    prism(slat, m, [[-pitch * 0.53, 0], [-pitch * 0.2, 0.009], [pitch * 0.2, 0.009], [pitch * 0.53, 0], [pitch * 0.2, -0.009], [-pitch * 0.2, -0.009]], op.width - 0.012, "zy", 0, { bevel: 0 });
-    cyl(slat, mats.steel(), 0.009, op.width + 0.13, 0, 0, 0, { axis: "x", seg: 10 });
-    const arm = 0.06;
-    if (fine) {
-      box(slat, mats.steel(), 0.008, 0.024, arm + 0.03, -op.width / 2 - 0.075, 0, arm / 2, { r: 0.002 });
-      cyl(slat, mats.steel(), 0.007, 0.03, -op.width / 2 - 0.08, 0, arm, { axis: "x", seg: 8 });
+  // Damper blades: airfoil slats on pins, all cranked by one bar.
+  const { opening: op, radius: R } = FLARE;
+  const pitch = (op.high - op.low) / op.blades;
+  const slat = new THREE.Group();
+  const m = mats.galv();
+  prism(slat, m, [[-pitch * 0.53, 0], [-pitch * 0.2, 0.009], [pitch * 0.2, 0.009], [pitch * 0.53, 0], [pitch * 0.2, -0.009], [-pitch * 0.2, -0.009]], op.width - 0.012, "zy", 0, { bevel: 0 });
+  cyl(slat, mats.steel(), 0.009, op.width + 0.13, 0, 0, 0, { axis: "x", seg: 10 });
+  const arm = 0.06;
+  if (fine) {
+    box(slat, mats.steel(), 0.008, 0.024, arm + 0.03, -op.width / 2 - 0.075, 0, arm / 2, { r: 0.002 });
+    cyl(slat, mats.steel(), 0.007, 0.03, -op.width / 2 - 0.08, 0, arm, { axis: "x", seg: 8 });
+  }
+  const slats = repeat(slat, 4 * op.blades, { mud: 0.4, dust: 0.5, mudTop: 1, mudBottom: -1 });
+  const link = new THREE.Group();
+  box(link, mats.steel(), 0.007, op.high - op.low + 0.02, 0.024, 0, 0, 0, { r: 0.002 });
+  const links = repeat(link, 4, { mud: 0.3, dust: 0.3 });
+  body.add(slats.group);
+  if (fine) body.add(links.group);
+  yield;
+
+  // Slam-shut actuator: a spring-loaded cylinder that pulls a crank on the valve stem.
+  const { gas } = FLARE;
+  const act = v3(-3.5, gas.y + gas.radius + 0.21, 0);
+  const crank = new THREE.Group();
+  cyl(crank, mats.steel(), 0.014, 0.1, 0, -0.02, 0, { seg: 12 });
+  cyl(crank, plantMats.safety(), 0.035, 0.022, 0, 0, 0, { seg: facets(20) });
+  box(crank, plantMats.safety(), 0.028, 0.014, 0.15, 0, 0, 0.075, { r: 0.004 });
+  cyl(crank, mats.steel(), 0.009, 0.05, 0, 0.012, 0.13, { seg: 10 });
+  // A flag on the stem shows how the disc stands: along the pipe is open.
+  box(crank, faceMat, 0.012, 0.05, 0.14, 0, 0.055, 0, { r: 0.003 });
+  const crankMesh = finish(crank);
+  crankMesh.position.copy(act);
+  const can = new THREE.Group();
+  const canLen = 0.42;
+  turned(can, plantMats.safety(), [[0, 0], [0.07, 0], [0.075, 0.01], [0.075, canLen - 0.01], [0.07, canLen], [0, canLen]], { seg: 28 });
+  for (const y of [0.02, canLen * 0.55, canLen - 0.02]) turned(can, mats.dark(), wall(0.074, 0.083, y - 0.01, y + 0.01), { seg: 28 });
+  cyl(can, mats.steel(), 0.012, 0.05, 0, -0.02, 0, { axis: "y", seg: 10 });
+  const rod = new THREE.Group();
+  cyl(rod, mats.chrome(), 0.0105, 0.4, 0, -0.2, 0, { seg: 12 });
+  box(rod, mats.steel(), 0.034, 0.05, 0.03, 0, 0, 0, { r: 0.004 });
+  const canMesh = finish(can);
+  const rodMesh = finish(rod);
+  // The can swings on a pivot at the end of a bracket along the pipe.
+  const pivot = act.clone().add(v3(-0.62, 0.014, 0.1));
+  const bracket = new THREE.Group();
+  beam(bracket, mats.galv(), act.clone().add(v3(0, -0.035, 0)), v3(pivot.x, act.y - 0.035, pivot.z), 0.06, 0.012);
+  cyl(bracket, mats.steel(), 0.012, 0.12, pivot.x, pivot.y - 0.02, pivot.z, { seg: 10 });
+  if (fine) body.add(crankMesh, canMesh, rodMesh, finish(bracket));
+  yield;
+
+  const flame = flameVolume(R - FLARE.plate - FLARE.blanket - 0.02);
+  flame.mesh.position.y = FLARE.tips;
+  const haze = shimmer(R * 0.95, 7);
+  haze.mesh.position.y = FLARE.height;
+  body.add(flame.mesh);
+  if (fine) body.add(haze.mesh);
+
+  const state: FlareState = { dampers: 0.35, valve: 1, burn: { height: 3.6, kelvin: 1150, flow: 0.8, speed: 8 } };
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const p = new THREE.Vector3();
+  const one = new THREE.Vector3(1, 1, 1);
+  const frames = FLARE.dampers.map((az) => new THREE.Matrix4().makeRotationY(Math.PI / 2 - az));
+  const apply = () => {
+    // Shut, a blade stands on edge and laps the next; open, it lies flat to the air. Its outer edge hangs, to shed rain.
+    const a = (1 - clamp01(state.dampers)) * 84 * DEG;
+    q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), a);
+    const z = R + 0.15;
+    for (let d = 0; d < 4; d++) {
+      for (let i = 0; i < op.blades; i++) slats.set(d * op.blades + i, m4.compose(p.set(0, op.low + (i + 0.5) * pitch, z), q, one).premultiply(frames[d]!));
+      links.set(d, m4.makeTranslation(-op.width / 2 - 0.09, (op.low + op.high) / 2 - arm * Math.sin(a), z + arm * Math.cos(a)).premultiply(frames[d]!));
     }
-    const slats = repeat(slat, 4 * op.blades, { mud: 0.4, dust: 0.5, mudTop: 1, mudBottom: -1 });
-    const link = new THREE.Group();
-    box(link, mats.steel(), 0.007, op.high - op.low + 0.02, 0.024, 0, 0, 0, { r: 0.002 });
-    const links = repeat(link, 4, { mud: 0.3, dust: 0.3 });
-    body.add(slats.group);
-    if (fine) body.add(links.group);
-
-    // Slam-shut actuator: a spring-loaded cylinder that pulls a crank on the valve stem.
-    const { gas } = FLARE;
-    const act = v3(-3.5, gas.y + gas.radius + 0.21, 0);
-    const crank = new THREE.Group();
-    cyl(crank, mats.steel(), 0.014, 0.1, 0, -0.02, 0, { seg: 12 });
-    cyl(crank, plantMats.safety(), 0.035, 0.022, 0, 0, 0, { seg: facets(20) });
-    box(crank, plantMats.safety(), 0.028, 0.014, 0.15, 0, 0, 0.075, { r: 0.004 });
-    cyl(crank, mats.steel(), 0.009, 0.05, 0, 0.012, 0.13, { seg: 10 });
-    // A flag on the stem shows how the disc stands: along the pipe is open.
-    box(crank, faceMat, 0.012, 0.05, 0.14, 0, 0.055, 0, { r: 0.003 });
-    const crankMesh = finish(crank);
-    crankMesh.position.copy(act);
-    const can = new THREE.Group();
-    const canLen = 0.42;
-    turned(can, plantMats.safety(), [[0, 0], [0.07, 0], [0.075, 0.01], [0.075, canLen - 0.01], [0.07, canLen], [0, canLen]], { seg: 28 });
-    for (const y of [0.02, canLen * 0.55, canLen - 0.02]) turned(can, mats.dark(), wall(0.074, 0.083, y - 0.01, y + 0.01), { seg: 28 });
-    cyl(can, mats.steel(), 0.012, 0.05, 0, -0.02, 0, { axis: "y", seg: 10 });
-    const rod = new THREE.Group();
-    cyl(rod, mats.chrome(), 0.0105, 0.4, 0, -0.2, 0, { seg: 12 });
-    box(rod, mats.steel(), 0.034, 0.05, 0.03, 0, 0, 0, { r: 0.004 });
-    const canMesh = finish(can);
-    const rodMesh = finish(rod);
-    // The can swings on a pivot at the end of a bracket along the pipe.
-    const pivot = act.clone().add(v3(-0.62, 0.014, 0.1));
-    const bracket = new THREE.Group();
-    beam(bracket, mats.galv(), act.clone().add(v3(0, -0.035, 0)), v3(pivot.x, act.y - 0.035, pivot.z), 0.06, 0.012);
-    cyl(bracket, mats.steel(), 0.012, 0.12, pivot.x, pivot.y - 0.02, pivot.z, { seg: 10 });
-    if (fine) body.add(crankMesh, canMesh, rodMesh, finish(bracket));
-
-    const flame = flameVolume(R - FLARE.plate - FLARE.blanket - 0.02);
-    flame.mesh.position.y = FLARE.tips;
-    const haze = shimmer(R * 0.95, 7);
-    haze.mesh.position.y = FLARE.height;
-    body.add(flame.mesh);
-    if (fine) body.add(haze.mesh);
-
-    const state: FlareState = { dampers: 0.35, valve: 1, burn: { height: 3.6, kelvin: 1150, flow: 0.8, speed: 8 } };
-    const m4 = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const p = new THREE.Vector3();
-    const one = new THREE.Vector3(1, 1, 1);
-    const frames = FLARE.dampers.map((az) => new THREE.Matrix4().makeRotationY(Math.PI / 2 - az));
-    const apply = () => {
-      // Shut, a blade stands on edge and laps the next; open, it lies flat to the air. Its outer edge hangs, to shed rain.
-      const a = (1 - clamp01(state.dampers)) * 84 * DEG;
-      q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), a);
-      const z = R + 0.15;
-      for (let d = 0; d < 4; d++) {
-        for (let i = 0; i < op.blades; i++) slats.set(d * op.blades + i, m4.compose(p.set(0, op.low + (i + 0.5) * pitch, z), q, one).premultiply(frames[d]!));
-        links.set(d, m4.makeTranslation(-op.width / 2 - 0.09, (op.low + op.high) / 2 - arm * Math.sin(a), z + arm * Math.cos(a)).premultiply(frames[d]!));
-      }
-      slats.done();
-      links.done();
-      const turn = -45 * DEG + clamp01(state.valve) * 90 * DEG;
-      crankMesh.rotation.y = turn;
-      const pin = act.clone().add(v3(Math.sin(turn) * 0.13, 0.014, Math.cos(turn) * 0.13));
-      const dir = pin.clone().sub(pivot).normalize();
-      canMesh.position.copy(pivot);
-      canMesh.quaternion.setFromUnitVectors(UP, dir);
-      rodMesh.position.copy(pin);
-      rodMesh.quaternion.copy(canMesh.quaternion);
-      flame.set(state.burn);
-      haze.set(state.burn);
-      heat.set(state.burn);
-    };
-    apply();
-    return {
-      group,
-      ports: { inlet: { at: v3(gas.inlet, gas.y + FLARE.pad, 0), dir: v3(1, 0, 0) } },
-      set(s) {
-        Object.assign(state, s, s.burn ? { burn: { ...state.burn, ...s.burn } } : {});
-        apply();
-      },
-      tick(t) {
-        flame.tick(t);
-        haze.tick(t);
-      },
-      open(on) {
-        off.visible = !on;
-      },
-    };
-  });
+    slats.done();
+    links.done();
+    const turn = -45 * DEG + clamp01(state.valve) * 90 * DEG;
+    crankMesh.rotation.y = turn;
+    const pin = act.clone().add(v3(Math.sin(turn) * 0.13, 0.014, Math.cos(turn) * 0.13));
+    const dir = pin.clone().sub(pivot).normalize();
+    canMesh.position.copy(pivot);
+    canMesh.quaternion.setFromUnitVectors(UP, dir);
+    rodMesh.position.copy(pin);
+    rodMesh.quaternion.copy(canMesh.quaternion);
+    flame.set(state.burn);
+    haze.set(state.burn);
+    heat.set(state.burn);
+  };
+  apply();
+  return {
+    group,
+    ports: { inlet: { at: v3(gas.inlet, gas.y + FLARE.pad, 0), dir: v3(1, 0, 0) } },
+    set(s) {
+      Object.assign(state, s, s.burn ? { burn: { ...state.burn, ...s.burn } } : {});
+      apply();
+    },
+    tick(t) {
+      flame.tick(t);
+      haze.tick(t);
+    },
+    open(on) {
+      off.visible = !on;
+    },
+  };
 }
 
 /* ════════════════════════ Blower skid ════════════════════════ */
@@ -1831,40 +1865,49 @@ const screenMat = new THREE.MeshStandardMaterial({ color: "#0a1418", emissive: "
 const greenLens = new THREE.MeshStandardMaterial({ color: "#1d8a45", emissive: "#22ff77", emissiveIntensity: 0.6, roughness: 0.2 });
 
 export function makeBlowerSkid(o: { light?: boolean } = {}): BlowerSkid {
-  return detail(!o.light, () => {
-    const group = new THREE.Group();
-    group.name = "blower-skid";
-    const frame = new THREE.Group();
-    const potPiece = new THREE.Group();
-    skidStatic(frame);
-    knockOutPot(frame, frame, potPiece);
-    const m = blower();
-    for (const g of [m.whole, m.shell, m.piece]) g.position.set(0, SKID.shaft.y, SKID.shaft.z);
-    frame.add(m.whole, m.shell);
-    const lids = new THREE.Group();
-    lids.add(potPiece, m.piece);
-    const wear: Wear = { mudTop: 0.6, mudBottom: 0, mud: 0.45, dust: 0.45 };
-    group.add(finish(frame, wear));
-    const lid = finish(lids, wear);
-    group.add(lid);
-    const rotor = finish(m.rotor, { mud: 0, dust: 0 });
-    rotor.position.set(0, SKID.shaft.y, SKID.shaft.z);
-    group.add(rotor);
-    // Far off, what is inside is never seen, so a far copy has none of it and does not open.
-    if (!fine) discard(rotor.removeFromParent());
-    const L = SKID.length / 2;
-    return {
-      group,
-      set: ({ shaft }) => void (rotor.rotation.x = shaft),
-      open(on) {
-        lid.visible = !on || !!o.light;
-      },
-      ports: {
-        inlet: { at: v3(-L - 0.2, 1.5, SKID.pot.z), dir: v3(1, 0, 0) },
-        outlet: { at: v3(L + 0.2, FLARE.pad + FLARE.gas.y, -1.12), dir: v3(1, 0, 0) },
-      },
-    };
-  });
+  return atOnce(blowing(o));
+}
+/** Built in steps, for a page that has something else to do. */
+export function* blowing(o: { light?: boolean } = {}): Generator<void, BlowerSkid> {
+  return yield* detailing(!o.light, skidSteps(o));
+}
+function* skidSteps(o: { light?: boolean }): Generator<void, BlowerSkid> {
+  const group = new THREE.Group();
+  group.name = "blower-skid";
+  const frame = new THREE.Group();
+  const potPiece = new THREE.Group();
+  skidStatic(frame);
+  yield;
+  knockOutPot(frame, frame, potPiece);
+  yield;
+  const m = blower();
+  yield;
+  for (const g of [m.whole, m.shell, m.piece]) g.position.set(0, SKID.shaft.y, SKID.shaft.z);
+  frame.add(m.whole, m.shell);
+  const lids = new THREE.Group();
+  lids.add(potPiece, m.piece);
+  const wear: Wear = { mudTop: 0.6, mudBottom: 0, mud: 0.45, dust: 0.45 };
+  group.add(finish(frame, wear));
+  yield;
+  const lid = finish(lids, wear);
+  group.add(lid);
+  const rotor = finish(m.rotor, { mud: 0, dust: 0 });
+  rotor.position.set(0, SKID.shaft.y, SKID.shaft.z);
+  group.add(rotor);
+  // Far off, what is inside is never seen, so a far copy has none of it and does not open.
+  if (!fine) discard(rotor.removeFromParent());
+  const L = SKID.length / 2;
+  return {
+    group,
+    set: ({ shaft }) => void (rotor.rotation.x = shaft),
+    open(on) {
+      lid.visible = !on || !!o.light;
+    },
+    ports: {
+      inlet: { at: v3(-L - 0.2, 1.5, SKID.pot.z), dir: v3(1, 0, 0) },
+      outlet: { at: v3(L + 0.2, FLARE.pad + FLARE.gas.y, -1.12), dir: v3(1, 0, 0) },
+    },
+  };
 }
 
 /* ════════════════════════ Extraction well ════════════════════════ */

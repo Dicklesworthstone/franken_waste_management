@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import * as THREE from "three";
 import { stats } from "./kit";
-import { FLARE, SKID, makeBlowerSkid, makeFlare, makeWellhead } from "./gasplant";
+import { blowing, FLARE, flaring, isFine, SKID, makeBlowerSkid, makeFlare, makeWellhead } from "./gasplant";
 import { RACK, RISER, TANK, makeLeachateRiser, makeLeachateTank, makeLoadingRack } from "./leachate";
 
 setDefaultTimeout(60_000);
@@ -136,4 +136,51 @@ test("every assembly keeps to its budget", () => {
   for (const m of full) expect(stats(m.group).drawCalls).toBeLessThanOrEqual(40);
   const far = [makeFlare, makeBlowerSkid, makeWellhead, makeLeachateTank, makeLoadingRack, makeLeachateRiser].map((make) => make({ light: true }));
   for (const m of far) expect(stats(m.group).triangles).toBeLessThanOrEqual(9000);
+});
+
+/** Every object's place and every mesh's numbers and paint, in order: two builds that agree here draw the same. */
+const print = (root: THREE.Object3D) => {
+  const digest = (a: ArrayLike<number> & { buffer: ArrayBufferLike; byteOffset: number; byteLength: number }) => {
+    const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    let h = 2166136261;
+    for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i]!, 16777619);
+    return `${h >>> 0}:${b.length}`;
+  };
+  root.updateMatrixWorld(true);
+  const rows: string[] = [];
+  root.traverse((o) => {
+    const row: unknown[] = [o.type, o.name, o.visible, o.matrixWorld.elements.join()];
+    if (o instanceof THREE.Mesh) {
+      const g = o.geometry as THREE.BufferGeometry;
+      for (const k of Object.keys(g.attributes).sort()) row.push(k, digest(g.attributes[k]!.array as Float32Array));
+      if (g.index) row.push(digest(g.index.array as Uint32Array));
+      for (const m of [o.material].flat() as THREE.MeshStandardMaterial[]) row.push(m.type, m.color?.getHex(), m.roughness, m.metalness, m.transparent, m.side);
+    }
+    rows.push(JSON.stringify(row));
+  });
+  return rows;
+};
+
+test("built in steps, far and close side by side, the flare and the blower are what they are at once", () => {
+  // Far or close holds only while each step runs: neither leaks into the other's steps, nor into what is made between.
+  const steps = [flaring({ light: true }), blowing({ light: true }), flaring(), blowing()];
+  const made: (THREE.Object3D | undefined)[] = steps.map(() => undefined);
+  const head = print(makeWellhead().group);
+  let rounds = 0;
+  while (made.some((m) => !m)) {
+    steps.forEach((s, k) => {
+      if (made[k]) return;
+      const r = s.next();
+      if (r.done) made[k] = r.value.group;
+    });
+    expect(isFine()).toBe(true);
+    expect(print(makeWellhead().group)).toEqual(head);
+    rounds++;
+  }
+  expect(rounds).toBeGreaterThan(5);
+  const once = [makeFlare({ light: true }), makeBlowerSkid({ light: true }), makeFlare(), makeBlowerSkid()];
+  once.forEach((m, k) => expect(print(made[k]!)).toEqual(print(m.group)));
+  // The far ones are far: fewer parts than the close ones.
+  expect(print(made[0]!).length).toBeLessThan(print(made[2]!).length);
+  expect(print(made[1]!).length).toBeLessThan(print(made[3]!).length);
 });

@@ -8,7 +8,7 @@ import * as THREE from "three";
 import { physics, type Burning, type Physics } from "../client/physics";
 import type { Compactor } from "../models/compactor";
 import { rows, settle } from "../models/crawl";
-import { FLARE, makeBlowerSkid, makeFlare, makeWellhead, pipe, plantMats, SKID, type BlowerSkid, type Flare } from "../models/gasplant";
+import { blowing, FLARE, flaring, makeBlowerSkid, makeFlare, makeWellhead, pipe, plantMats, SKID, type BlowerSkid, type Flare } from "../models/gasplant";
 import { fusing, movers } from "../models/fuse";
 import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
 import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, YARD, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
@@ -151,7 +151,7 @@ interface Pad {
   flare: Flare;
 }
 function* padding(): Generator<void, Pad> {
-  const skid = makeBlowerSkid({ light: true });
+  const skid = yield* blowing({ light: true });
   skid.group.position.set(SKID_AT.x, 0, SKID_AT.z);
   skid.group.rotation.y = Math.PI / 2;
   skid.group.updateMatrixWorld(true);
@@ -166,7 +166,7 @@ function* padding(): Generator<void, Pad> {
   const blower = new THREE.Group();
   blower.add(skid.group);
   yield* fusing(blower, new Set(), 0.05);
-  const flare = makeFlare({ light: true });
+  const flare = yield* flaring({ light: true });
   flare.group.rotation.y = Math.PI / 2;
   return { plumbing, blower, flare };
 }
@@ -668,10 +668,13 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
   };
   /** Makes the open machines before anyone asks for them, one at a time between frames, and has the graphics card ready for them. */
   const ahead = async () => {
-    for (const make of [() => (made.flare ??= makeFlare()), () => (made.blower ??= makeBlowerSkid())]) {
-      await quiet();
-      make();
-    }
+    // In steps: each is 30 to 60 ms on a phone at once. One that open() made meanwhile, for someone who asked, stays.
+    await quiet();
+    const flare = await slowly(flaring());
+    made.flare ??= flare;
+    await quiet();
+    const blower = await slowly(blowing());
+    made.blower ??= blower;
     open();
     for (const x of [made.flare!, made.blower!]) await compiled(renderer, x.group, st.camera, scene).catch(() => {});
   };

@@ -10,7 +10,7 @@ import { physics } from "../client/physics";
 import { COMPACTOR, compacting, farCompactor, type Compactor } from "../models/compactor";
 import { settle } from "../models/crawl";
 import { dusty, fuse, fusing, movers } from "../models/fuse";
-import { FLARE, makeBlowerSkid, makeFlare, makeHeader, makeWellhead, pipe, plantMats, SKID } from "../models/gasplant";
+import { blowing, FLARE, flaring, makeHeader, makeWellhead, pipe, plantMats, SKID } from "../models/gasplant";
 import { FLIGHTS, radius, Undulating } from "../models/gull-flight";
 import { feathering, GLIDE, makeFlock, STAND, STANDING_HEIGHT } from "../models/gulls";
 import { bar, beam, box, clamp01, cyl, mats, Noise3, paint, rng, smoothstep, v3 } from "../models/kit";
@@ -791,7 +791,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     const plant = new THREE.Group();
     plant.position.set(FLARE_AT.x, y0, FLARE_AT.z);
     plant.rotation.y = Math.PI / 2;
-    const skid = makeBlowerSkid({ light: true });
+    const skid = await slowly(blowing({ light: true }));
     const [kx, kz] = [1.12, -FLARE.gas.inlet + 3.4 + SKID.length / 2 + 0.2];
     skid.group.position.set(kx, 0, kz);
     skid.group.rotation.y = Math.PI / 2;
@@ -831,7 +831,7 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     nets.renderOrder = 2;
     land.add(nets);
 
-    const flare = makeFlare({ light: true });
+    const flare = await slowly(flaring({ light: true }));
     flare.group.position.set(FLARE_AT.x, y0, FLARE_AT.z);
     flare.group.rotation.y = Math.PI;
     // No flame until the combustion model says what it is.
