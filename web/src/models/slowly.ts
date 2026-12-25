@@ -21,6 +21,7 @@ export const scrolling = () => performance.now() - Math.max(scrolled, wheeled) <
  * in a tab that isn't drawing, after a tenth of a second. */
 export const afterFrame = () =>
   new Promise<void>((go) => {
+    if (typeof requestAnimationFrame !== "function") return void setTimeout(go, 0);
     requestAnimationFrame(() => setTimeout(go, 0));
     setTimeout(go, 100);
   });
@@ -101,6 +102,8 @@ function when() {
   else turn(now + 9);
 }
 /** Steps the jobs in order until `end`. Those that had a go wait behind those that didn't. */
+/** Milliseconds into a turn after which a job that finishes has what waits on it go on after the next frame. */
+const LATE = 8;
 function turn(end: number) {
   booked = false;
   share();
@@ -116,7 +119,12 @@ function turn(end: number) {
       let r = job.steps.next();
       while (!r.done && !resting && performance.now() < end) r = job.steps.next();
       if (r.done) {
-        job.done(r.value);
+        // What waits on it goes on at once, unless this turn has already taken a good part of a frame: then after the
+        // next one is drawn. Going on in the same task, a scene's renderer and its first steps (40 to 60 ms on a phone)
+        // came on top of a turn that had used its time, and made one long frame with it.
+        const value = r.value;
+        if (performance.now() - start > LATE) void afterFrame().then(() => job.done(value));
+        else job.done(value);
         worked = true;
         continue;
       }

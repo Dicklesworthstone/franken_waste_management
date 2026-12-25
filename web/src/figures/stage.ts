@@ -284,10 +284,9 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
   let cap = 2;
   let last = 0;
   let times: number[] = [];
-  const resize = () => {
-    renderer.setPixelRatio(Math.min(ratio, cap));
-    renderer.setSize(size[0], size[1], false);
-  };
+  // The size and the pixel ratio at once: setPixelRatio() would size the canvas again at the old size first, and every
+  // change to a canvas's size makes its drawing buffer anew, at up to 17 ms each on a phone.
+  const resize = () => renderer.setDrawingBufferSize(size[0], size[1], Math.min(ratio, cap));
   /** Whether the scene moves by itself. A slow machine's comes to rest, and then moves only while something plays or is watched up close. */
   let drifting = !reduced;
   let asked = false;
@@ -473,16 +472,32 @@ export function tap(canvas: HTMLCanvasElement, fn: (event: PointerEvent) => void
 export function finer(z: ArrayLike<number>, side: number, times: number) {
   const n = (side - 1) * times + 1;
   const out = new Float32Array(n * n);
-  const at = (x: number, y: number) => z[clamp(y, 0, side - 1) * side + clamp(x, 0, side - 1)]!;
   const w = (t: number) => [((2 - t) * t - 1) * t * 0.5, ((3 * t - 5) * t * t + 2) * 0.5, ((4 - 3 * t) * t + 1) * t * 0.5, (t - 1) * t * t * 0.5] as const;
+  // Every row has the same columns: their weights, and the samples they draw on, are worked out once. The sum is taken
+  // in the same order, so that what comes out is the same to the last bit.
+  const wx = new Float64Array(n * 4);
+  const cols = new Int32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const x = Math.min(side - 2, Math.floor(i / times));
+    const ws = w(i / times - x);
+    for (let a = 0; a < 4; a++) {
+      wx[i * 4 + a] = ws[a]!;
+      cols[i * 4 + a] = clamp(x - 1 + a, 0, side - 1);
+    }
+  }
+  const rows = new Int32Array(4);
   for (let j = 0; j < n; j++) {
     const y = Math.min(side - 2, Math.floor(j / times));
     const wy = w(j / times - y);
+    for (let b = 0; b < 4; b++) rows[b] = clamp(y - 1 + b, 0, side - 1) * side;
     for (let i = 0; i < n; i++) {
-      const x = Math.min(side - 2, Math.floor(i / times));
-      const wx = w(i / times - x);
+      const k = i * 4;
       let v = 0;
-      for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) v += wy[b]! * wx[a]! * at(x - 1 + a, y - 1 + b);
+      for (let b = 0; b < 4; b++) {
+        const r = rows[b]!;
+        const yb = wy[b]!;
+        for (let a = 0; a < 4; a++) v += yb * wx[k + a]! * z[r + cols[k + a]!]!;
+      }
       out[j * n + i] = v;
     }
   }
