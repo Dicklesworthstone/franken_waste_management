@@ -160,6 +160,14 @@
 [data-flat] .hint {
   opacity: 0;
 }
+/* On a wide screen the hint stands in the room the panels leave, which a script measures after the page is first
+   drawn (hints.ts). Until then it waits unseen, and then fades in where it stays, instead of moving 9 to 35 px. Without
+   scripts, or if they fail to load (the page drops .js), it shows at once, where it stays too. */
+@media (min-width: 1000px) {
+  .js [data-scene]:not([data-placed]) > .hint {
+    opacity: 0;
+  }
+}
 
 .stage-in {
   display: contents;

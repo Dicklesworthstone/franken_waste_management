@@ -193,6 +193,8 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     });
     const next = room(at, panel, out, strip);
     if (next !== free) box.style.cssText = free = next;
+    // The hint is shown once it is placed (hints.ts), here if the scene took over first.
+    if (!("placed" in box.dataset)) box.dataset.placed = "";
     const own = [...box.querySelectorAll(`${"used" in root.dataset ? "" : ":scope > .hint, "}:scope > button`)].map((el) => {
       watch(el);
       return over(el, at);
