@@ -35,10 +35,30 @@ PAIRING = ["match-board", "match-monitor", "match-early", "match-historical-prev
     f"{name}-{reader}" for name in ("tie", "forward", "reverse", "many", "truth", "missing")
     for reader in ("board", "monitor")
 ]
+# Each commit prints a read. The same argv runs under the original grant
+# and again after its forecast.show permission has been removed.
+READS = {
+    "renew-admit": ("renew-show-registration", "registration-read-revoked"),
+    "renew-resolve": ("renew-show-score", "score-read-revoked"),
+}
+REVOKED = [denied for _, denied in READS.values()]
+# The grant and the record change separately. A borrowed digest can
+# produce the right refusal for the wrong reason. Check the entire argv.
+RENEW_FOLLOW = {
+    "renew-plan": ("renew-grant",),
+    "renew-grant": ("renew-replan",),
+    "renew-replan": ("renew-record",),
+    "renew-record": ("renew-inputs",),
+    "renew-inputs": ("renew-admit", "renew-retry"),
+    "renew-score": ("renew-changed-score",),
+    "renew-changed-score": ("renew-rescore",),
+    "renew-rescore": ("renew-resolve", "renew-resolve-again"),
+    **READS,
+}
 RENEW = ["renew-" + name for name in (
-    "plan", "grant", "replan", "record", "inputs", "admit", "retry", "score",
-    "changed-score", "unresolved", "rescore", "resolve", "resolve-again", "census",
-)]
+    "plan", "grant", "replan", "record", "inputs", "admit", "retry", "show-registration",
+    "score", "changed-score", "unresolved", "rescore", "resolve", "resolve-again", "show-score", "census",
+)] + REVOKED
 FAILURES = {
     "forecast-register-shadow-ref-300": (7, 300),
     "forecast-register-late-horizon-ref-206": (3, 206),
@@ -50,11 +70,13 @@ FAILURES = {
     "match-missing-key": (5, None),
     "match-malformed-key": (2, None),
     "renew-grant": (7, 539), "renew-record": (7, 539), "renew-changed-score": (7, 539),
+    **{name: (7, 301) for name in REVOKED},
 }
 GATES = {
     "forecast-register-shadow-ref-300": "GATE-AUTH-01",
     "forecast-score-commit-no-mandate-ref-301": "GATE-AUTH-01",
     "forecast-leaderboard-early-cut": "GATE-DATA-02",
+    **{name: "GATE-AUTH-01" for name in REVOKED},
 }
 
 
@@ -69,6 +91,38 @@ def valid_action(action):
         return not argv
     return (action["kind"] == "cmd" and bool(argv)
             and argv[0] in ("fwaste", "fwaste-verify", "fwaste-gaterun"))
+
+
+def printed_action(step, argv, actions):
+    commands = [a["argv"] for a in actions if a["kind"] == "cmd"]
+    if len(commands) != 1:
+        raise ValueError(f"{step} needs a single command to follow")
+    command = commands[0]
+    if step not in READS:
+        return command
+    caller = argv[:argv.index("--commit")]
+    if (len(caller) != 7 or caller[:-1] != ["fwaste", "--world", "sim", "--principal", "agent-fcst", "--mandate"]
+            or not caller[-1]):
+        raise ValueError(f"{step} lost its caller")
+    expected = caller + ["forecast", "show", option(argv, "--run")]
+    if step == "renew-admit":
+        # The key starts with the occurrence supplied on this commit.
+        key = option(command, "--forecast")
+        occurrence, _, digest = key.partition(":")
+        if (occurrence != option(argv, "--occurrence") or not re.fullmatch(r"[a-f0-9]{32}", occurrence)
+                or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest)):
+            raise ValueError(f"{step} lost the registered forecast")
+        expected.extend(["--forecast", key])
+    if command != expected:
+        raise ValueError(f"{step} did not offer a read of the same run under the same authority")
+    return command
+
+
+def option(argv, flag):
+    index = argv.index(flag)
+    if argv.count(flag) != 1 or index + 1 == len(argv) or not argv[index + 1]:
+        raise ValueError(f"expected a single value for {flag}")
+    return argv[index + 1]
 
 
 def check(raw, run, *, lifecycle_only=False):
@@ -97,8 +151,9 @@ def check(raw, run, *, lifecycle_only=False):
         digest = row.pop("envelope_digest", "")
         actions = row.pop("next_actions", None)
         gate = GATES.get(step, "GATE-FCST-01")
+        bead = "BD-033" if step in REVOKED else "BD-016"
         argv = shlex.split(command) if isinstance(command, str) else []
-        if (row != dict(log="ADR-VER-04", gate=gate, bead="BD-016", run_id=run, step=step,
+        if (row != dict(log="ADR-VER-04", gate=gate, bead=bead, run_id=run, step=step,
                         exit_code=status, refusal_codes=[f"FWASTE-REF-{refusal}"] if refusal else [])
                 or argv[:1] != ["fwaste"] or "forecast" not in argv
                 or not isinstance(digest, str) or not re.fullmatch("sha256:[a-f0-9]{64}", digest)
@@ -116,6 +171,10 @@ def check(raw, run, *, lifecycle_only=False):
                     or commands[0].count("--as-known-at") != 1 or "--as-of" in commands[0]):
                 raise ValueError(f"{step} lost its observation cut")
             follow[FOLLOW[step]] = commands[0]
+        if step in RENEW_FOLLOW:
+            offered = printed_action(step, argv, actions)
+            for target in RENEW_FOLLOW[step]:
+                follow[target] = offered
         if step in follow and argv != follow[step]:
             raise ValueError(f"{step} did not execute the printed recovery command")
         if refusal == 539:
