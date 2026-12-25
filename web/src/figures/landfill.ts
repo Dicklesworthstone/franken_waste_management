@@ -22,7 +22,7 @@ import { GOLDEN, outdoors, type Weather } from "../models/light";
 import { compiled } from "../models/shaders";
 import { slowly } from "../models/slowly";
 import { makeForest, prepareTrees, SPECIES, type Placement, type Species } from "../models/trees";
-import { heaped, LOAD, makeRig, rigging, TRACTOR, TRAILER, type Rig } from "../models/truck";
+import { heaped, LOAD, rigging, TRACTOR, TRAILER, type Rig } from "../models/truck";
 import { unload, type Unloading } from "../models/unloading";
 import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
 import { clamp, mix } from "./lib";
@@ -635,10 +635,12 @@ vOn = (uTo * modelMatrix * vec4(transformed, 1.0)).xyz;
     .catch((error) => void console.warn("The trailers stand still.", error));
 
   /** Three rigs, every part drawn once for all of them. */
-  const fleet = () => {
+  const fleet = async () => {
     const coat = crossing({ vertexColors: true });
     const canvas = crossing({ color: "#2c3a33", roughness: 0.85, side: THREE.DoubleSide });
-    const made = PAINTS.map((c) => makeRig("walking-floor", c, "light"));
+    // One after another and in steps, as the near rig is, so that no frame waits for all three (50 ms on a phone).
+    const made: Rig[] = [];
+    for (const c of PAINTS) made.push(await slowly(rigging("walking-floor", c, "light")));
     const lists = made.map((rig) => {
       const out: THREE.Object3D[] = [];
       rig.group.traverse((x) => void out.push(x));

@@ -8,14 +8,14 @@ import { load } from "../client/engine";
 import { choose, chosen, follow, GROUND, picker, place } from "../client/sites";
 import { farCompactor } from "../models/compactor";
 import { rows, settle } from "../models/crawl";
-import { fuse } from "../models/fuse";
+import { fusing } from "../models/fuse";
 import { courses, credit, dropsPerCubicMetre, heightAt, makeGround, NOISE, slope, strips, veil } from "../models/ground";
 import { makeForest, prepareTrees } from "../models/trees";
 import { Noise3 } from "../models/kit";
 import { makeLeachateTank, makeLoadingRack, RACK, TANK } from "../models/leachate";
 import { CLEAR, OVERCAST } from "../models/light";
 import { compiled } from "../models/shaders";
-import { makeRig } from "../models/truck";
+import { rigging, type Rig } from "../models/truck";
 import { slowly } from "../models/slowly";
 import { prepareWaste, wasteMaterial } from "../models/waste";
 import { ACROSS, bytes, CELL, FINE, GRID, restore, unpack, wettest, type Place } from "../twin";
@@ -546,13 +546,20 @@ void main() {
     };
     const rack = makeLoadingRack({ light: true });
     farm.add(rack.group);
-    const lorries = ["#c9822b", "#2d5f8a", "#8a2f2a"].map((c) => {
-      const rig = makeRig("tanker", c, "light");
-      rig.group.rotation.order = "YXZ";
-      rig.group.visible = false;
-      ground.metres.add(rig.group);
-      return { rig, at: 0, speed: 0, wait: 0, home: true };
-    });
+    const lorries: { rig: Rig; at: number; speed: number; wait: number; home: boolean }[] = [];
+    // Built in steps after the scene's first task (40 ms on a phone at once); the still picture stays up until all three
+    // are there. They stand in the yard, out of sight, until the plant goes down.
+    void (async () => {
+      for (const c of ["#c9822b", "#2d5f8a", "#8a2f2a"]) {
+        const rig = await slowly(rigging("tanker", c, "light"));
+        rig.group.rotation.order = "YXZ";
+        rig.group.visible = false;
+        ground.metres.add(rig.group);
+        lorries.push({ rig, at: 0, speed: 0, wait: 0, home: true });
+      }
+    })()
+      .catch((error) => void console.warn("The tankers stay in the yard.", error))
+      .finally(st.wait());
     ground.metres.add(farm);
 
     const pins: Record<"cell" | "tank" | "land" | "best", Pin> = {
@@ -755,8 +762,8 @@ void main() {
     let crew: { go(dt: number): void } | undefined;
     muster = async () => {
       const c = await slowly(farCompactor(0.13));
-      const rig = makeRig("walking-floor", "#7a2f2a", "light");
-      fuse(rig.group, new Set(), 0.12);
+      const rig = await slowly(rigging("walking-floor", "#7a2f2a", "light"));
+      await slowly(fusing(rig.group, new Set(), 0.12));
       // Their shaders are made before they join the scene, so that the first frame with them doesn't wait for them.
       await Promise.all([c.group, rig.group].map((g) => compiled(renderer, g, st.camera, scene).catch(() => {})));
       ground.metres.add(c.group, rig.group);
