@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { stats } from "./kit";
 import { blowing, FLARE, flaring, isFine, SKID, makeBlowerSkid, makeFlare, makeWellhead } from "./gasplant";
 import { RACK, RISER, TANK, makeLeachateRiser, makeLeachateTank, makeLoadingRack } from "./leachate";
+import { makeYard, yarding } from "./yard";
 
 setDefaultTimeout(60_000);
 /** Every corner that is drawn, in the model's own frame. */
@@ -161,9 +162,9 @@ const print = (root: THREE.Object3D) => {
   return rows;
 };
 
-test("built in steps, far and close side by side, the flare and the blower are what they are at once", () => {
+test("built in steps, far and close side by side, the flare, the blower and the yard are what they are at once", () => {
   // Far or close holds only while each step runs: neither leaks into the other's steps, nor into what is made between.
-  const steps = [flaring({ light: true }), blowing({ light: true }), flaring(), blowing()];
+  const steps = [flaring({ light: true }), blowing({ light: true }), flaring(), blowing(), yarding({ light: true }), yarding()];
   const made: (THREE.Object3D | undefined)[] = steps.map(() => undefined);
   const head = print(makeWellhead().group);
   let rounds = 0;
@@ -178,9 +179,10 @@ test("built in steps, far and close side by side, the flare and the blower are w
     rounds++;
   }
   expect(rounds).toBeGreaterThan(5);
-  const once = [makeFlare({ light: true }), makeBlowerSkid({ light: true }), makeFlare(), makeBlowerSkid()];
+  const once = [makeFlare({ light: true }), makeBlowerSkid({ light: true }), makeFlare(), makeBlowerSkid(), makeYard({ light: true }), makeYard()];
   once.forEach((m, k) => expect(print(made[k]!)).toEqual(print(m.group)));
   // The far ones are far: fewer parts than the close ones.
   expect(print(made[0]!).length).toBeLessThan(print(made[2]!).length);
   expect(print(made[1]!).length).toBeLessThan(print(made[3]!).length);
+  expect(print(made[4]!).length).toBeLessThan(print(made[5]!).length);
 });

@@ -20,7 +20,7 @@ import { makeForest, prepareTrees, type Forest, type Placement } from "../models
 import { type Kind, kinds, pick } from "../models/woods";
 import { rigging } from "../models/truck";
 import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
-import { makeYard, PULL, tankerWay } from "../models/yard";
+import { makeYard, PULL, tankerWay, yarding } from "../models/yard";
 import { clamp, mix, quiet, reduced } from "./lib";
 import { stage, type Options, type Stage, type View } from "./stage";
 
@@ -183,7 +183,7 @@ export interface Crew {
 export function* muster(gas = false): Generator<void, Crew> {
   const tanker = yield* rig("tanker", "#d8d4c8");
   /* The leachate tank and the rack the tanker loads at, merged but for the arm. */
-  const works = makeYard({ light: true, fence: gas });
+  const works = yield* yarding({ light: true, fence: gas });
   yield;
   // Nothing here works in the dirt, and rain washes a tank's wall.
   yield* fusing(works.works, movers(works.works, () => works.set({ arm: 0.7 }), 0.1), 0.05, { dust: 0.02 });

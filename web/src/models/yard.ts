@@ -13,10 +13,11 @@
  * Metres, y up, in the axes of the landfill's block.
  */
 import * as THREE from "three";
-import { detail, finish, pipe, plantMats } from "./gasplant";
+import { detailing, finish, pipe, plantMats } from "./gasplant";
 import { bar, cyl, mats, node, v3 } from "./kit";
 import { makeBlock, shapeOf, YARD } from "./landfill-ground";
 import { makeLeachateTank, makeLoadingRack } from "./leachate";
+import { atOnce } from "./slowly";
 import { TANKER } from "./trailer";
 import { TRACTOR } from "./truck";
 
@@ -228,41 +229,48 @@ export interface Yard {
 }
 
 export function makeYard(o: { light?: boolean; fence?: boolean } = {}): Yard {
-  return detail(!o.light, () => {
-    const group = new THREE.Group();
-    group.name = "yard";
-    const works = new THREE.Group();
-    group.add(works);
-    const tank = makeLeachateTank({ light: o.light });
-    tank.group.position.set(YARD.tank.x, 0, YARD.tank.z);
-    tank.group.rotation.y = Math.PI / 2;
-    const rack = makeLoadingRack({ light: o.light });
-    // Its arm reaches along +z and hangs a little to one side, so it is placed by where that comes down.
-    rack.group.rotation.y = Math.PI / 2;
-    rack.group.position.set(YARD.lane.x[1] - rack.ports.hatch.z, 0, HATCH + rack.ports.hatch.x);
-    works.add(tank.group, rack.group);
-    for (const g of [tank.group, rack.group]) g.updateMatrixWorld(true);
-    /* Lines run underground from one to the next, below the frost and the trucks. */
-    const lines = new THREE.Group();
-    const buried = (from: THREE.Group, port: { at: THREE.Vector3; dir: THREE.Vector3 }, into: boolean) => {
-      const at = port.at.clone().applyMatrix4(from.matrix);
-      const dir = port.dir.clone().transformDirection(from.matrix).multiplyScalar(into ? -1 : 1);
-      const over = at.clone().addScaledVector(dir, 0.55);
-      pipe(lines, plantMats.hdpe(), [at, over, over.clone().setY(-0.5)], 0.057, { bend: 0.16, weld: false });
-      return over;
-    };
-    const spots = [buried(tank.group, tank.ports.outlet, false), buried(tank.group, tank.ports.inlet, false), buried(rack.group, rack.ports.inlet, true)];
-    // Bollards wherever a line comes up beside the lane.
-    for (const s of [spots[0]!, spots[2]!]) for (const dz of [-0.6, 0.6]) {
-      const b = node(lines, s.x + 0.55, 0, s.z + dz);
-      cyl(b, plantMats.handrail(), 0.084, 1.1, 0, 0.55, 0, { seg: 14 });
-      cyl(b, plantMats.handrail(), 0.06, 0.06, 0, 1.12, 0, { seg: 14 });
-    }
-    works.add(finish(lines, { mudTop: 0.5, mudBottom: 0, mud: 0.5, dust: 0.4 }));
-    if (o.fence !== false) group.add(makeFence(YARD.fence).group);
-    const hatch = rack.ports.hatch.clone().applyMatrix4(rack.group.matrix);
-    return { group, works, set: ({ arm }) => rack.set({ arm }), hatch };
-  });
+  return atOnce(yarding(o));
+}
+/** Built in steps, for a page that has something else to do: the tank, the rack, then the rest (60 ms on a phone at once). */
+export function* yarding(o: { light?: boolean; fence?: boolean } = {}): Generator<void, Yard> {
+  return yield* detailing(!o.light, yardSteps(o));
+}
+function* yardSteps(o: { light?: boolean; fence?: boolean }): Generator<void, Yard> {
+  const group = new THREE.Group();
+  group.name = "yard";
+  const works = new THREE.Group();
+  group.add(works);
+  const tank = makeLeachateTank({ light: o.light });
+  tank.group.position.set(YARD.tank.x, 0, YARD.tank.z);
+  tank.group.rotation.y = Math.PI / 2;
+  yield;
+  const rack = makeLoadingRack({ light: o.light });
+  // Its arm reaches along +z and hangs a little to one side, so it is placed by where that comes down.
+  rack.group.rotation.y = Math.PI / 2;
+  rack.group.position.set(YARD.lane.x[1] - rack.ports.hatch.z, 0, HATCH + rack.ports.hatch.x);
+  works.add(tank.group, rack.group);
+  for (const g of [tank.group, rack.group]) g.updateMatrixWorld(true);
+  yield;
+  /* Lines run underground from one to the next, below the frost and the trucks. */
+  const lines = new THREE.Group();
+  const buried = (from: THREE.Group, port: { at: THREE.Vector3; dir: THREE.Vector3 }, into: boolean) => {
+    const at = port.at.clone().applyMatrix4(from.matrix);
+    const dir = port.dir.clone().transformDirection(from.matrix).multiplyScalar(into ? -1 : 1);
+    const over = at.clone().addScaledVector(dir, 0.55);
+    pipe(lines, plantMats.hdpe(), [at, over, over.clone().setY(-0.5)], 0.057, { bend: 0.16, weld: false });
+    return over;
+  };
+  const spots = [buried(tank.group, tank.ports.outlet, false), buried(tank.group, tank.ports.inlet, false), buried(rack.group, rack.ports.inlet, true)];
+  // Bollards wherever a line comes up beside the lane.
+  for (const s of [spots[0]!, spots[2]!]) for (const dz of [-0.6, 0.6]) {
+    const b = node(lines, s.x + 0.55, 0, s.z + dz);
+    cyl(b, plantMats.handrail(), 0.084, 1.1, 0, 0.55, 0, { seg: 14 });
+    cyl(b, plantMats.handrail(), 0.06, 0.06, 0, 1.12, 0, { seg: 14 });
+  }
+  works.add(finish(lines, { mudTop: 0.5, mudBottom: 0, mud: 0.5, dust: 0.4 }));
+  if (o.fence !== false) group.add(makeFence(YARD.fence).group);
+  const hatch = rack.ports.hatch.clone().applyMatrix4(rack.group.matrix);
+  return { group, works, set: ({ arm }) => rack.set({ arm }), hatch };
 }
 
 /** For src/studio.ts: the yard on its own ground. `far` is as the page has it. */
