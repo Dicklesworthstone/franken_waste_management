@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { mapped } from "./geo";
 import { checkExtract, checkFederal, extractFiles, type ExtractFile } from "./release";
-import { GRID, pack, restore, unpack, type Atlas, type Fleet, type Flown, type Place, type Site } from "./twin";
+import { GRID, pack, restore, treesIn, unpack, type Atlas, type Fleet, type Flown, type Place, type Site } from "./twin";
 
 const dir = resolve(import.meta.dir, "..", "data");
 export { checkExtract };
@@ -13,6 +13,8 @@ export { checkExtract };
 export const aerial = resolve(import.meta.dir, "..", "aerial");
 export const photographed = (id: string) => ["webp", "ground"].every((kind) => existsSync(join(aerial, `${id}.${kind}`)));
 export const lasered = (id: string) => photographed(id) && existsSync(join(aerial, `${id}.trees`));
+/** How many trees the laser survey of a square found (src/laser.ts), where there is one. */
+export const surveyed = (id: string) => treesIn(readFileSync(join(aerial, `${id}.trees`)));
 const base64 = (raw: Uint8Array) => Buffer.from(raw).toString("base64");
 
 /** Consume the same bytes we verified, even if a file is replaced while the build runs. */
@@ -88,7 +90,7 @@ export function place(site: Site): Place {
   const { grid, low, gauge, ...rest } = site;
   if (grid === undefined || !gauge) return rest;
   const g = fleet.gauges[gauge[0]]!;
-  return { ...rest, ...(photographed(site.id) && { aerial: true as const }), ...(lasered(site.id) && { trees: true as const }), ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], rain: base64(rain[gauge[0]]!) } };
+  return { ...rest, ...(photographed(site.id) && { aerial: true as const }), ...(lasered(site.id) && { trees: surveyed(site.id) }), ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], rain: base64(rain[gauge[0]]!) } };
 }
 /** Heights in decimetres above sea level, and daily rain in tenths of a millimetre. */
 export function ground(p: Place) {

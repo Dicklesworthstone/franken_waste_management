@@ -46,8 +46,8 @@ export interface Fleet {
 export interface Place extends Omit<Site, "grid" | "low" | "gauge"> {
   /** Set where src/aerial.ts has fetched a photograph and a finer surface of the same square. */
   aerial?: true;
-  /** Set where a laser survey has found the trees there, too. */
-  trees?: true;
+  /** How many trees a laser survey found there, where one has. */
+  trees?: number;
   ground?: {
     /** Decimetres above sea level of the lowest sample, then 65 by 65 heights above it, packed. */
     low: number;
@@ -137,6 +137,8 @@ export function packTrees(trees: Found[], across: number): Uint8Array {
   const rows = trees.map((t) => [Math.floor(t.y * 2) * side + Math.floor(t.x * 2), Math.round(t.height * 4), Math.round(t.radius * 10) * (t.shut ? -1 : 1)] as const).sort((a, b) => a[0] - b[0]);
   return pack(rows.flatMap(([at, high, wide], i) => [at - (rows[i - 1]?.[0] ?? 0), high - (rows[i - 1]?.[1] ?? 0), wide]));
 }
+/** How many trees a packed survey holds, as unpackTrees gives them. */
+export const treesIn = (raw: Uint8Array) => Math.floor(unpack(raw).length / 3);
 export function unpackTrees(raw: Uint8Array, across: number): Found[] {
   const side = across * 2;
   const v = unpack(raw);

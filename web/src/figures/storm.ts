@@ -9,7 +9,7 @@ import { choose, chosen, follow, GROUND, picker, place } from "../client/sites";
 import { farCompactor } from "../models/compactor";
 import { rows, settle } from "../models/crawl";
 import { fusing } from "../models/fuse";
-import { courses, credit, dropsPerCubicMetre, heightAt, makeGround, NOISE, slope, strips, veil } from "../models/ground";
+import { courses, dropsPerCubicMetre, heightAt, holdCredit, makeGround, NOISE, putCredit, slope, strips, veil } from "../models/ground";
 import { makeForest, prepareTrees } from "../models/trees";
 import { Noise3 } from "../models/kit";
 import { makeLeachateTank, makeLoadingRack, RACK, TANK } from "../models/leachate";
@@ -589,6 +589,8 @@ void main() {
       // Drawn at its true height: the hills are as steep as they are.
       lay(finer(z, GRID, (FINE - 1) / (GRID - 1)).z, FINE);
       if (!base || !p.aerial) return there();
+      // In the same task as the line was written, so that no frame is drawn without the room.
+      const room = p.trees ? holdCredit($(root, "[data-site]"), p.trees) : undefined;
       void fetch(`${base}${p.id}.ground`)
         .then(async (r) => {
           if (!r.ok) return;
@@ -596,16 +598,20 @@ void main() {
           if (mine !== turn) return;
           lay(fineZ, FINE);
           if (out) redraw();
-          const wood = await ground.dress(`${base}${p.id}.webp`, p.state, p.at, { trees: p.trees && `${base}${p.id}.trees` });
+          const wood = await ground.dress(`${base}${p.id}.webp`, p.state, p.at, { trees: p.trees ? `${base}${p.id}.trees` : undefined });
           if (!wood) return;
-          $(root, "[data-site]").textContent += credit(wood);
+          putCredit(room, wood);
           // A scene at rest draws no frames for it to fade in over.
           if (!st.running) ground.step(1);
           redraw();
           root.dataset.dressed = p.id;
         })
         .catch(() => {})
-        .finally(there);
+        .finally(() => {
+          // A credit that never came keeps no room.
+          putCredit(room, false);
+          there();
+        });
     };
 
     /* ---- Where things go ---- */

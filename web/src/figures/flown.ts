@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
-import { credit, heightAt, makeGround, type Land } from "../models/ground";
+import { heightAt, makeGround, putCredit, type Land } from "../models/ground";
 import { CLEAR } from "../models/light";
 import { restore, SURVEY, SURVEYED, unpack, type Flown } from "../twin";
 import { $, $$, clamp, fit, fmt, mix, player, reduced, smooth, took } from "./lib";
@@ -250,7 +250,8 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
           st.poke();
           const wood = await ground.dress(`${base}flown.webp`, d.state, SURVEYED, { autumn: true, trees: `${base}flown.trees` });
           if (!wood) return;
-          $(root, "[data-site]").textContent += credit(wood);
+          // Into the room the page was built with (stages.ts), which holds the credit's place in the line until now.
+          putCredit(root.querySelector("[data-site] .held"), wood);
           // A scene at rest draws no frames for it to fade in over.
           if (!st.running) ground.step(1);
           renderer.shadowMap.needsUpdate = true;
@@ -258,7 +259,11 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
           root.dataset.dressed = d.id;
         })
         .catch(() => {})
-        .finally(there);
+        .finally(() => {
+          // A credit that never came keeps no room.
+          putCredit(root.querySelector("[data-site] .held"), false);
+          there();
+        });
     }
     settle = ground.step;
     rest = () => {

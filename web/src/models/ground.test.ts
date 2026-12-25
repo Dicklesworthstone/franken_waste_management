@@ -13,7 +13,7 @@ import { aerial, byId, fleet, flown, ground as measured, place } from "../data";
 import { Engine } from "../engine";
 import { OPENING, PLAN, type Storm } from "../figures/storm";
 import { ACROSS, CELL, FINE, type Found, GRID, restore, START, SURVEY, SURVEYED, unpack, unpackTrees, wettest } from "../twin";
-import { courses, cover, crowns, dropsPerCubicMetre, fallSpeed, graded, heightAt, makeGround, meet, slope, strips, veil, type Cover, type Land } from "./ground";
+import { courses, cover, credit, crowns, dropsPerCubicMetre, fallSpeed, graded, heightAt, held, makeGround, meet, slope, strips, veil, type Cover, type Land } from "./ground";
 import { SPECIES } from "./species";
 import { kinds, needles, pick } from "./woods";
 
@@ -553,4 +553,12 @@ test.skipIf(!has("flown-before.ground", "flown-after.ground"))("the lidar ground
   expect(n).toBeGreaterThan(7000);
   expect(sum / n).toBeLessThan(0.25);
   expect(Math.abs(drawn / counted - 1)).toBeLessThan(0.02);
+});
+
+test("the room a source line keeps for the trees' credit is the credit for all the trees the survey found", () => {
+  for (const found of [6_014, 16_709, 123_456]) expect(held(found)).toBe(credit({ trees: found, found }));
+  // As long as the credit of a scene that plants fewer, while the count has as many digits (its figures are all as wide).
+  expect(held(17_496).length).toBe(credit({ trees: 12_008, found: 12_008 }).length);
+  expect(held(17_496).replace(/\d/g, "0")).toBe(credit({ trees: 12_008, found: 12_008 }).replace(/\d/g, "0"));
+  expect(credit({ trees: 4, found: 0 })).toBe("");
 });

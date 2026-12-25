@@ -121,7 +121,8 @@ test("trees survive the trip to the browser", () => {
 });
 describe("a landfill's own trees", () => {
   test.skipIf(!lasered("1005488"))("reach the page only with the photograph they stand on", () => {
-    expect(place(byId("1005488")).trees).toBe(true);
+    // As many as the survey found, for the room the page keeps for their credit.
+    expect(place(byId("1005488")).trees).toBe(unpackTrees(readFileSync(join(aerial, "1005488.trees")), ACROSS).length);
     expect(photographed("1005488")).toBe(true);
   });
   for (const [id, across, least] of [["flown", 990, 5000], ["1005488", ACROSS, 12_000]] as const) {

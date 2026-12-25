@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { STATES } from "./client/sites";
-import { aerial, atlas, byId, fleet, flown, ground, place } from "./data";
+import { aerial, atlas, byId, fleet, flown, ground, place, surveyed } from "./data";
 import type { Engine } from "./engine";
 import { closing, columns, LATEST, standing } from "./figures/atlas";
 import { OPENING, PLAN as FILL, pounds as tight, verdict as space, wonBack } from "./figures/fill";
@@ -18,6 +18,7 @@ import { day, feet, high, OPENING as ROLL, pounds, rise, verdict as pack, type R
 import { RELIEF } from "./geo";
 import { date, eve, OPENING as STORM, verdict as storm, type Storm } from "./figures/storm";
 import { escape } from "./html";
+import { held } from "./models/ground";
 import { copy, icon, range, seg, title, type Chapter } from "./parts";
 import { START, wettest } from "./twin";
 
@@ -52,6 +53,11 @@ interface Parts {
   strip: string;
   /** Where the data comes from, and what the engine has just done. */
   source: string;
+  /**
+   * How many trees a laser survey found where the scene stands, when it will add their credit to its source line: the
+   * credit's room (ground.ts) is then kept in the line from the first.
+   */
+  held?: number;
   ms: string;
 }
 const stage = (c: Chapter, p: Parts) => `<section class="stage" id="${c.id}" data-chapter="${c.id}" data-fig="${p.fig}" style="--chapter:${c.colour}" aria-labelledby="${c.id}-title">
@@ -61,7 +67,7 @@ const stage = (c: Chapter, p: Parts) => `<section class="stage" id="${c.id}" dat
 <div class="glass stage-panel" role="group" aria-label="Controls">${p.panel}</div>
 <div class="glass stage-out" data-outcome data-tone="${p.tone ?? "maybe"}"><p class="word" data-word>${escape(p.word)}</p><p class="why" data-why role="status">${escape(p.why)}</p>${facts(p.facts)}</div>
 <div class="glass stage-strip">${p.strip}</div>
-<p class="stage-foot"><span class="tagged engine"><b data-ms>${escape(p.ms)}</b></span><span data-site>${escape(p.source)}</span></p>
+<p class="stage-foot"><span class="tagged engine"><b data-ms>${escape(p.ms)}</b></span><span data-site>${escape(p.source)}${p.held ? `<span class="held" data-room="${escape(held(p.held))}"></span>` : ""}</span></p>
 </div></section>`;
 
 /* ---------- The map ---------- */
@@ -103,6 +109,7 @@ ${range("open", "Working face", 5, 100, 5, STORM.open, `${STORM.open}% open`)}${
     facts: [["uphill", "Uphill area", says.uphill], ["runon", "Runoff in", says.runon], ["treated", "Treated", says.treated], ["trips", "Tanker trips", says.trips]],
     strip: `<div class="when">${playButton("the year")}<p class="bigyear"><b data-date>${date(day)}</b><span>2025</span></p><dl class="facts"><div><dt>Rain</dt><dd data-rain>${fmt(g.rain[day]! / 10, 1)} mm</dd></div><div><dt>In the tank</dt><dd data-tank>${fmt(r.tank_hourly[day * 24]!)} m³</dd></div></dl></div>${strip("Day of the year", 0, 364, 1, day)}<p class="keys"><i class="rain"></i>Rain<i class="fill"></i>Tank level<i class="down"></i>Treatment down</p>`,
     source: `Ground: USGS, 1.6 km around ${site.name}, ${site.state}. Rain: NOAA gauge ${site.ground!.gauge}, 2025.`,
+    ...(site.trees ? { held: site.trees } : {}),
     ms: `${fmt(r.hours)} hours, every hour`,
   });
 }
@@ -188,6 +195,7 @@ export function flownStage(engine: Engine, c: Chapter) {
     facts: [["rise", "Added", says.rise], ["fall", "Removed or settled", says.fall], ["top", "Most in one spot", says.top]],
     strip: `<div class="when"><p class="bigyear"><b>Section</b><span>west to east through the box</span></p></div><div class="track" data-strip><canvas aria-hidden="true"></canvas></div>`,
     source: `Two USGS 3DEP lidar surveys of ${d.name}, ${d.state}, on 10 m cells: ${years[0]} and ${years[1]}.`,
+    ...(existsSync(join(aerial, "flown.trees")) && { held: surveyed("flown") }),
     ms: `${fmt(r.cells)} cells compared`,
   });
 }

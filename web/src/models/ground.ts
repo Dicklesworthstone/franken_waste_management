@@ -350,11 +350,37 @@ const SHADE = 0.42;
  * of the live oaks round the Olinda Alpha landfill in California, and nothing on its benches or among its tanks.
  */
 const LEAFY = 0.1;
+const trees = (count: string) => ` Trees: all ${count} stand where a USGS laser survey found them, at their measured heights.`;
 /** What a scene adds to its sources when a survey found its trees. */
-export const credit = ({ found }: Dressed) => {
-  const say = (n: number) => n.toLocaleString("en-US");
-  if (!found) return "";
-  return ` Trees: all ${say(found)} stand where a USGS laser survey found them, at their measured heights.`;
+export const credit = ({ found }: Dressed) => (found ? trees(found.toLocaleString("en-US")) : "");
+/**
+ * What the credit's room in a scene's source line holds, for a survey of so many trees: the credit for all of them. A
+ * scene gives no more trees than its survey found, and seldom so many fewer that the count loses a digit, and the
+ * count's figures are all as wide (stage.css), so the room is as long as the credit will be. The room (class "held")
+ * draws it unseen from its data-room, so that it is no text of the page. A screen can take the line onto another row
+ * for it, so it is there from the first, in the page as built and when a scene writes the line afresh: the panels above
+ * then stay where they are when the trees come.
+ */
+export const held = (surveyed: number) => trees(surveyed.toLocaleString("en-US"));
+/** Holds the credit's room at the end of a source line, and returns it. */
+export const holdCredit = (line: Element, surveyed: number) => {
+  const room = document.createElement("span");
+  room.className = "held";
+  room.dataset.room = held(surveyed);
+  line.append(room);
+  return room;
+};
+/**
+ * Puts the credit in its room, to be seen, or takes the room away when there is none to give. A room already given its
+ * credit, or gone with a line written afresh, is left.
+ */
+export const putCredit = (room: Element | null | undefined, wood: Dressed | false | undefined) => {
+  if (!room?.isConnected || !room.classList.contains("held")) return;
+  const said = wood ? credit(wood) : "";
+  if (!said) return room.remove();
+  room.removeAttribute("data-room");
+  room.textContent = said;
+  room.className = "credit";
 };
 /** How many trees a photograph was given, and how many of them a laser found. */
 export interface Dressed {

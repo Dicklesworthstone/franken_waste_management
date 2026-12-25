@@ -636,6 +636,24 @@
 .stage-foot .tagged b {
   font-weight: 600;
 }
+/* The trees' credit, and its room until the scene has the trees, drawn unseen from what it holds (ground.ts): with all
+   the count's figures as wide, the room is as long as the credit. */
+.stage-foot .held,
+.stage-foot .credit {
+  font-variant-numeric: tabular-nums;
+}
+.stage-foot .held {
+  visibility: hidden;
+}
+.stage-foot .held::after {
+  content: attr(data-room);
+}
+/* Without scripts no scene comes to give it. */
+@media (scripting: none) {
+  .stage-foot .held {
+    display: none;
+  }
+}
 
 /* ---------- The map ---------- */
 .stage.first {
