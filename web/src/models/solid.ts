@@ -67,9 +67,13 @@ export class Solid {
     const [hex, shine, rough] = METAL[metal];
     colour.set(hex);
     const [c, f] = [new Float32Array(n * 3), new Float32Array(n * 2)];
+    const [r, gr, b] = [colour.r, colour.g, colour.b];
     for (let i = 0; i < n; i++) {
-      c.set([colour.r, colour.g, colour.b], i * 3);
-      f.set([shine, rough], i * 2);
+      c[i * 3] = r;
+      c[i * 3 + 1] = gr;
+      c[i * 3 + 2] = b;
+      f[i * 2] = shine;
+      f[i * 2 + 1] = rough;
     }
     g.setAttribute("color", new THREE.BufferAttribute(c, 3));
     g.setAttribute("finish", new THREE.BufferAttribute(f, 2));

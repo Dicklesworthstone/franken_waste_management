@@ -63,7 +63,8 @@ export interface Differential {
   set(cage: number, plus: number, minus: number): void;
   cage: THREE.Group;
 }
-export function differential(parent: THREE.Object3D, m: number, extra?: (cage: Solid) => void): Differential {
+/** In short steps, for `slowly`. */
+export function* dividing(parent: THREE.Object3D, m: number, extra?: (cage: Solid) => Generator<void, void>): Generator<void, Differential> {
   const spec = (teeth: number, mate: number): BevelSpec => ({ teeth, mate, module: m, pressure: (22.5 * Math.PI) / 180, face: 0.27 * m * Math.hypot(SIDE, SPIDER) * 0.5 * 2 * 0.55, spiral: 0 });
   const cage = new THREE.Group();
   parent.add(cage);
@@ -75,8 +76,9 @@ export function differential(parent: THREE.Object3D, m: number, extra?: (cage: S
   for (const a of [0, Math.PI]) shell.add(ring(-m * 3, m * 3, r - 0.012, r, 44, a - 0.3, 0.6), "dark");
   for (const s of [-1, 1] as const) for (const a of [0, Math.PI]) shell.add(ring(s > 0 ? m * 2.8 : -m * 7.8, s > 0 ? m * 7.8 : -m * 2.8, r - 0.012, r, 44, a - 0.12, 0.24), "dark");
   shell.add(rod(-r, r, m * 2.1, 24), "ground", at(0, 0, 0, 0, Math.PI / 2));
-  extra?.(shell);
+  if (extra) yield* extra(shell);
   shell.mesh(cage);
+  yield;
   const sideGear = bevel(spec(SIDE, SPIDER), 0.03, 0.008);
   const plus = new Solid().add(sideGear, "steel").mesh(parent);
   // The other side gear faces it: its own axis is -z.
@@ -84,6 +86,7 @@ export function differential(parent: THREE.Object3D, m: number, extra?: (cage: S
   other.rotation.x = Math.PI;
   parent.add(other);
   const minus = new Solid().add(sideGear, "steel").mesh(other);
+  yield;
   const small = new Solid().add(bevel(spec(SPIDER, SIDE), m * 2.1, 0.006), "bronze");
   const shape = small.build();
   const spiders = [1, -1].map((s) => {
@@ -115,7 +118,8 @@ export interface Axle {
   set(left: number, right: number): number;
 }
 /** `ahead` is 1 where the drive shaft arrives from the front of the axle, and `reach` how far off its flange stands. */
-export function makeAxle(ahead: 1 | -1, reach: number): Axle {
+/** In short steps, for `slowly`. */
+export function* axle(ahead: 1 | -1, reach: number): Generator<void, Axle> {
   const group = new THREE.Group();
   // The gears' own axis is z; this lays it along the axle and keeps the sense of rotation.
   const across = new THREE.Group();
@@ -125,7 +129,7 @@ export function makeAxle(ahead: 1 | -1, reach: number): Axle {
   const side = -ahead;
   const spec = (teeth: number, mate: number, spiral: number): BevelSpec => ({ teeth, mate, module: BEVEL.module, pressure: PRESSURE_20, face: BEVEL.face, spiral });
   const m = 0.0085;
-  const diff = differential(across, m, (cage) => {
+  const diff = yield* dividing(across, m, function* (cage) {
     const at0 = (BEVEL.pinion * BEVEL.module) / 2;
     cage.add(ring(side * (at0 + 0.004), side * (at0 + 0.022), m * 12.4, 0.2, 48), "dark");
     for (let i = 0; i < 12; i++) cage.add(rod(0, 0.013, 0.0095, 6, 0.001), "steel", at(0.165 * Math.cos((i * TAU) / 12), 0.165 * Math.sin((i * TAU) / 12), side > 0 ? at0 + 0.022 : -at0 - 0.035));
@@ -135,7 +139,9 @@ export function makeAxle(ahead: 1 | -1, reach: number): Axle {
   crownSeat.matrixAutoUpdate = false;
   crownSeat.matrix.makeBasis(new THREE.Vector3(0, 0, ahead), new THREE.Vector3(0, 1, 0), new THREE.Vector3(side, 0, 0));
   group.add(crownSeat);
+  yield;
   const crown = new Solid().add(bevel(spec(BEVEL.crown, BEVEL.pinion, -BEVEL.spiral), 0.118, 0.006), "steel").mesh(crownSeat);
+  yield;
   const pinionSeat = new THREE.Group();
   pinionSeat.matrixAutoUpdate = false;
   pinionSeat.matrix.makeBasis(new THREE.Vector3(side, 0, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, ahead));
@@ -144,6 +150,7 @@ export function makeAxle(ahead: 1 | -1, reach: number): Axle {
   stem.add(rod(0.235, reach, 0.04, 32), "ground").add(turned([[0.04, reach - 0.05], [0.055, reach - 0.045], [0.06, reach - 0.016], [0.092, reach - 0.016], [0.092, reach], [0, reach]], 36), "steel");
   for (let i = 0; i < 8; i++) stem.add(rod(0, 0.01, 0.0085, 6, 0.001), "dark", at(0.076 * Math.cos((i * TAU) / 8), 0.076 * Math.sin((i * TAU) / 8), reach - 0.026));
   const pinion = stem.mesh(pinionSeat);
+  yield;
   const still = new Solid();
   for (const z of [0.3, 0.5]) bearing(still, 0.04, 0, 0, ahead * z, 0.03);
   still.mesh(group);
@@ -330,12 +337,12 @@ export function* coupling(): Generator<void, Powertrain> {
   rear.add(six.group);
   yield;
   const oil = converter(rear);
+  yield;
 
-  const spin = (p: XY, build: (s: Solid) => void) => {
+  const spin = (p: XY, build: (s: Solid) => void, s = new Solid()) => {
     const seat = new THREE.Group();
     seat.position.set(p[0], p[1], 0);
     rear.add(seat);
-    const s = new Solid();
     build(s);
     const m = s.mesh(seat);
     return Object.assign(seat, { part: m });
@@ -361,17 +368,26 @@ export function* coupling(): Generator<void, Powertrain> {
   const hub = (s: Solid, z: number, side: 1 | -1) => s.add(ring(Math.min(z, z + side * 0.05), Math.max(z, z + side * 0.05), 0.031, 0.044, 28), "steel");
   yield;
   const forward = spin(INPUT, (s) => hub(s.add(wheelOf(f1, 0.031), "steel", onto(PLANE.forward)), PLANE.forward, 1));
+  yield;
   const reverse = spin(INPUT, (s) => hub(s.add(wheelOf(r1, 0.031), "steel", onto(PLANE.reverse)), PLANE.reverse, -1));
+  yield;
   const idler = spin(IDLER, (s) => s.add(wheelOf(r2, 0.026), "bronze", onto(PLANE.reverse)).add(rod(PLANE.reverse - 0.09, PLANE.reverse + 0.07, 0.0255, 24), "ground"));
   yield;
-  const counter = spin(COUNTER, (s) => {
-    s.add(wheelOf(f2, 0.03), "steel", onto(PLANE.forward)).add(wheelOf(r3, 0.03), "steel", onto(PLANE.reverse)).add(rod(-1.51, -0.86, 0.03, 28), "ground");
-    s.add(ring(PLANE.forward + 0.025, PLANE.reverse - 0.025, 0.03, 0.042, 28), "steel");
-  });
+  const counterFirst = new Solid().add(wheelOf(f2, 0.03), "steel", onto(PLANE.forward));
+  yield;
+  const counter = spin(
+    COUNTER,
+    (s) => {
+      s.add(wheelOf(r3, 0.03), "steel", onto(PLANE.reverse)).add(rod(-1.51, -0.86, 0.03, 28), "ground");
+      s.add(ring(PLANE.forward + 0.025, PLANE.reverse - 0.025, 0.03, 0.042, 28), "steel");
+    },
+    counterFirst,
+  );
   yield;
   const speeds = clutch(counter, PLANE.low + 0.035, PLANE.high - 0.035);
   yield;
   const low = spin(COUNTER, (s) => hub(s.add(wheelOf(l1, 0.032), "steel", onto(PLANE.low)), PLANE.low, 1));
+  yield;
   const high = spin(COUNTER, (s) => hub(s.add(wheelOf(h1, 0.032), "steel", onto(PLANE.high)), PLANE.high, -1));
   // The two big gears turn the cage of the differential, and the shaft to the rear axle runs back through them.
   const DIFF = -0.8;
@@ -379,8 +395,11 @@ export function* coupling(): Generator<void, Powertrain> {
   share.position.set(OUTPUT[0], OUTPUT[1], DIFF);
   rear.add(share);
   yield;
-  const middle = differential(share, 0.0072, (cage) => {
-    cage.add(wheelOf(l2, 0.05), "steel", onto(PLANE.low - DIFF)).add(wheelOf(h2, 0.05), "steel", onto(PLANE.high - DIFF));
+  const middle = yield* dividing(share, 0.0072, function* (cage) {
+    yield;
+    cage.add(wheelOf(l2, 0.05), "steel", onto(PLANE.low - DIFF));
+    yield;
+    cage.add(wheelOf(h2, 0.05), "steel", onto(PLANE.high - DIFF));
     cage.add(ring(PLANE.low - DIFF - 0.1, -0.06, 0.041, 0.052, 36), "ground");
   });
   yield;
@@ -422,14 +441,17 @@ export function* coupling(): Generator<void, Powertrain> {
     const end: XY = [from[0] + Math.cos(a) * reach, from[1] + Math.sin(a) * reach];
     box.add(slab([[from[0] + c, from[1] + s], [from[0] - c, from[1] - s], [end[0] - c, end[1] - s], [end[0] + c, end[1] + s]], z - 0.009, z + 0.009), "casting").add(ring(z - 0.014, z + 0.014, r, r + 0.014, 32), "casting", at(to[0], to[1]));
   };
+  yield;
   for (const z of [Z0 + 0.012, -0.875]) {
     arm([-0.02, COUNTER[1]], COUNTER, 0.064, z);
     bearing(box, 0.03, COUNTER[0], COUNTER[1], z);
   }
+  yield;
   for (const z of [PLANE.reverse - 0.07, PLANE.reverse + 0.055]) {
     arm([0, CRANK_Y + 0.12], IDLER, 0.0605, z);
     bearing(box, 0.0265, IDLER[0], IDLER[1], z);
   }
+  yield;
   bearing(box, 0.03, ...INPUT, Z0 + 0.009);
   bearing(box, 0.03, ...INPUT, PLANE.reverse + 0.045);
   bearing(box, 0.04, ...OUTPUT, Z0 + 0.012);
@@ -443,9 +465,10 @@ export function* coupling(): Generator<void, Powertrain> {
 
   /* The front half of the drive line, and both axles. */
   yield;
-  const rearAxle = makeAxle(1, AXLE_Z - 1.575);
+  const rearAxle = yield* axle(1, AXLE_Z - 1.575);
   yield;
-  const frontAxle = makeAxle(-1, 1.0);
+  const frontAxle = yield* axle(-1, 1.0);
+  yield;
   frontAxle.group.position.set(0, AXLE_Y, AXLE_Z);
   front.add(frontAxle.group);
   const line = new Solid();

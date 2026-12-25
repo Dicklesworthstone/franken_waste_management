@@ -7,6 +7,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { v3, type V3 } from "./kit";
+import { atOnce } from "./slowly";
 
 const cloth = (color: string, roughness = 0.92) => new THREE.MeshStandardMaterial({ color, roughness });
 const SKIN = cloth("#a8714c", 0.62);
@@ -80,7 +81,9 @@ export interface Seated {
   /** Where the balls of the feet rest. */
   feet?: [V3, V3];
 }
-export function makePerson(parent: THREE.Object3D, o: Seated) {
+export const makePerson = (parent: THREE.Object3D, o: Seated) => atOnce(seating(parent, o));
+/** The same in short steps, for `slowly`. */
+export function* seating(parent: THREE.Object3D, o: Seated): Generator<void, THREE.Mesh> {
   const g = new THREE.Group();
   parent.add(g);
   const hip = o.cushion + 0.09;
@@ -100,7 +103,8 @@ export function makePerson(parent: THREE.Object3D, o: Seated) {
     skin(g, BAND, over.map((p): Oval => [p.setX(s * 0.095), 0.023, 0.004]), undefined, 8);
   }
 
-  [1, -1].forEach((s, i) => {
+  for (const [i, s] of [1, -1].entries()) {
+    yield;
     const hand = o.hands[i]!;
     const shoulder = up(0.435).setX(s * 0.185);
     // An elbow hangs down and out from the line between shoulder and hand.
@@ -131,10 +135,12 @@ export function makePerson(parent: THREE.Object3D, o: Seated) {
     const knee = socket.clone().addScaledVector(leg, share).addScaledVector(over, Math.sqrt(Math.max(0, thigh * thigh - share * share)));
     skin(g, JEANS, [[mid(socket, knee, -0.14), 0.06, 0.06], [socket, 0.088, 0.09], [mid(socket, knee, 0.45), 0.078, 0.078], [knee, 0.061, 0.063], [mid(knee, ankle, 0.3), 0.06, 0.063], [mid(knee, ankle, 0.8), 0.052, 0.056], [mid(knee, ankle, 0.93), 0.056, 0.06]]);
     skin(g, BOOT, [[mid(knee, ankle, 0.82), 0.045, 0.048], [ankle, 0.043, 0.05], [mid(ankle, heel, 0.55).add(v3(0, 0, 0.03)), 0.044, 0.062], [mid(heel, ball, 0.55).add(v3(0, 0.03, 0)), 0.045, 0.045], [ball.clone().add(v3(0, 0.022, 0.02)), 0.05, 0.034], [ball.clone().add(v3(0, 0.016, 0.09)), 0.036, 0.024]], undefined, 14, 4);
+    yield;
     skin(g, SOLE, [[heel.clone().add(v3(0, -0.012, -0.035)), 0.032, 0.012], [heel.clone().add(v3(0, -0.012, 0.04)), 0.04, 0.014], [ball.clone().add(v3(0, -0.008, 0.02)), 0.052, 0.014], [ball.clone().add(v3(0, -0.004, 0.1)), 0.034, 0.012]], undefined, 10, 3);
-  });
+  }
 
   /* The head looks a little down, at the ground ahead. */
+  yield;
   const neck = up(0.485, 0.012);
   skin(g, SKIN, [[neck, 0.06, 0.06], [neck.clone().add(v3(0, 0.05, 0.012)), 0.052, 0.055], [neck.clone().add(v3(0, 0.12, 0.022)), 0.054, 0.058]], undefined, 16, 3);
   const head = new THREE.Group();
@@ -175,6 +181,7 @@ export function makePerson(parent: THREE.Object3D, o: Seated) {
   }
 
   // One mesh, colored by its parts: whoever sits here is always seen through glass.
+  yield;
   g.updateMatrixWorld(true);
   const from = g.matrixWorld.clone().invert();
   const parts: THREE.BufferGeometry[] = [];
@@ -187,7 +194,9 @@ export function makePerson(parent: THREE.Object3D, o: Seated) {
     one.setAttribute("normal", p.getAttribute("normal"));
     one.setIndex(p.index);
     one.applyMatrix4(from.clone().multiply(m.matrixWorld));
-    one.setAttribute("color", new THREE.BufferAttribute(new Float32Array(p.getAttribute("position").count * 3).map((_, i) => [color.r, color.g, color.b][i % 3]!), 3));
+    const tint = new Float32Array(p.getAttribute("position").count * 3);
+    for (let i = 0; i < tint.length; i += 3) [tint[i], tint[i + 1], tint[i + 2]] = [color.r, color.g, color.b];
+    one.setAttribute("color", new THREE.BufferAttribute(tint, 3));
     parts.push(one);
   });
   const person = new THREE.Mesh(mergeGeometries(parts), WHOLE);

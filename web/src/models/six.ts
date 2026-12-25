@@ -122,18 +122,23 @@ export function* assembling(): Generator<void, Six> {
   /* Crankshaft, with its counterweights, damper, timing gear and flywheel. */
   const shaft = new Solid();
   const web: XY[] = [...arc(0.064, -0.35, Math.PI + 0.35, 18, 0, THROW), ...arc(0.128, Math.PI + 0.55, TAU - 0.55, 18)];
-  FIRES.forEach((fires, i) => {
+  for (const [i, fires] of FIRES.entries()) {
     shaft.frame.copy(at(0, 0, cylinder(i), 0, 0, -fires));
     shaft.add(rod(-0.033, 0.033, 0.049), "ground", at(0, THROW));
     for (const s of [-1, 1]) shaft.add(slab(web, s * 0.0465 - 0.0125, s * 0.0465 + 0.0125, [], 0.002), "steel");
-  });
+    if (i % 2) yield;
+  }
   shaft.frame.identity();
   for (let i = 0; i < 7; i++) shaft.add(rod(-0.032, 0.032, 0.06), "ground", at(0, 0, cylinder(i) - PITCH / 2));
   shaft.add(rod(FAN_END - 0.09, -PITCH / 2, 0.038), "ground");
+  yield;
   shaft.add(spur(gear(TIMING.crank), 0.03, { bore: 0.037 }), "steel", at(0, 0, FAN_END + 0.075));
+  yield;
   shaft.add(turned([[0.037, -0.03], [0.142, -0.03], [0.15, -0.022], [0.15, 0.022], [0.142, 0.03], [0.1, 0.03], [0.09, 0.012], [0.037, 0.012]], 56), "black", at(0, 0, FAN_END - 0.03));
   shaft.add(turned([[0, FLYWHEEL - 0.12], [0.075, FLYWHEEL - 0.12], [0.075, FLYWHEEL - 0.05], [0.232, FLYWHEEL - 0.05], [0.232, FLYWHEEL], [0, FLYWHEEL]], 72), "iron");
+  yield;
   shaft.add(spur({ teeth: 118, module: 0.00425, pressure: PRESSURE_20 }, 0.022, { bore: 0.231 }), "steel", at(0, 0, FLYWHEEL - 0.03));
+  yield;
   for (let i = 0; i < 10; i++) shaft.add(rod(0, 0.012, 0.011, 6, 0.001), "dark", at(0.052 * Math.cos((i * TAU) / 10), 0.052 * Math.sin((i * TAU) / 10), FLYWHEEL));
   const crank = shaft.mesh(group);
 
@@ -189,10 +194,14 @@ export function* assembling(): Generator<void, Six> {
   const camshaft = new Solid();
   const camZ = [FAN_END + 0.06, cylinder(5) + 0.09] as const;
   camshaft.add(rod(...camZ, 0.0235, 28), "ground");
-  for (let i = 0; i < 6; i++)
+  for (let i = 0; i < 6; i++) {
     for (const kind of KINDS) camshaft.add(slab(lobe(kind), -0.0095, 0.0095), "ground", at(0, 0, cylinder(i) + PLACE[kind], 0, 0, FIRES[i]! / 2));
+    if (i % 2) yield;
+  }
   for (let i = 0; i < 7; i++) camshaft.add(rod(-0.014, 0.014, 0.037), "ground", at(0, 0, cylinder(i) - PITCH / 2));
+  yield;
   camshaft.add(spur(gear(TIMING.cam), 0.028, { bore: 0.022, holes: { n: 6, r: 0.026, on: 0.08 } }), "steel", at(0, 0, FAN_END + 0.075, 0, 0, start.cam));
+  yield;
   const cam = camshaft.mesh(group);
   cam.position.set(CAM[0], CAM[1], 0);
   const idler = (teeth: number, [x, y]: XY) => {
@@ -205,7 +214,9 @@ export function* assembling(): Generator<void, Six> {
     return m;
   };
   yield;
-  const [first, second] = [idler(TIMING.first, FIRST), idler(TIMING.second, SECOND)];
+  const first = idler(TIMING.first, FIRST);
+  yield;
+  const second = idler(TIMING.second, SECOND);
 
   /* The block, head and sump: the half away from the viewer, sawn faces red. */
   const [Z0, Z1] = [-PITCH / 2 - 0.02, cylinder(5) + PITCH / 2 + 0.03];
@@ -227,6 +238,7 @@ export function* assembling(): Generator<void, Six> {
     const place = at(0, 0, cylinder(i), -Math.PI / 2);
     cast.add(turned(liner, 60, 1.25, TAU - 2.5), "steel", place).add(sawn(liner, 1.25, TAU - 2.5), "cut", place);
   }
+  yield;
   const deck: [number, number][] = [[0, Z0], [0, Z1], [-0.133, Z1], [-0.133, Z0]];
   const bores = Array.from({ length: 6 }, (_, i) => circle(0.088, 40, 0, cylinder(i)));
   const top = new THREE.Shape(deck.map(([x, z]) => new THREE.Vector2(x, z)));
@@ -259,6 +271,7 @@ export function* assembling(): Generator<void, Six> {
   }
 
   /* The side away from the viewer: manifolds, turbocharger, filters and starter, whole. */
+  yield;
   const side = new Solid();
   for (let i = 0; i < 6; i++) {
     side.add(pipe([[-0.13, DECK + 0.07, cylinder(i)], [-0.2, DECK + 0.075, cylinder(i)], [-0.235, DECK + 0.1, cylinder(i) + (0.46 - cylinder(i)) * 0.15]], 0.029), "hot");
@@ -274,8 +287,10 @@ export function* assembling(): Generator<void, Six> {
     }
     side.add(ring(z - thick, z + thick, 0.03, r, 36), metal, at(-0.27, DECK + 0.24, 0));
   };
+  yield;
   snail(0.53, 0.09, 0.05, "hot");
   snail(0.33, 0.1, 0.05, "alloy");
+  yield;
   side.add(rod(0.36, 0.5, 0.045), "iron", at(-0.27, DECK + 0.24, 0)).add(ring(0.24, 0.3, 0.055, 0.063, 32), "alloy", at(-0.27, DECK + 0.24, 0)).add(pipe([[-0.25, DECK + 0.1, 0.5], [-0.27, DECK + 0.15, 0.52]], 0.045), "hot");
   for (const z of [0.08, 0.22, 0.36]) side.add(turned([[0, -0.15], [0.052, -0.15], [0.056, -0.13], [0.056, 0.09], [0.05, 0.11], [0, 0.11]], 28), "alloy", at(-0.29, 0.06, z, -Math.PI / 2));
   side.add(block(0.09, 0.06, 0.44), "casting", at(-0.255, 0.2, 0.22));
