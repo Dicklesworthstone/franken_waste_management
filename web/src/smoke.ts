@@ -684,7 +684,10 @@ const JOBS: Record<string, () => Promise<void>> = {
     // first frame. A twin's hint, placed on a wide screen in the room its panels leave once a script has measured it,
     // moved 9 px on Gas's page and 35 px on Lidar's as that script ran: from the first frame it can be seen in, it has
     // to stay where it is in its stage.
-    const shared = await open("/").then((page) => page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>("a[data-share]")].map((a) => new URL(a.href).pathname)));
+    // Each page is closed with its context once read: one left open goes on drawing and slows the rest.
+    const home = await open("/");
+    const shared = await home.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>("a[data-share]")].map((a) => new URL(a.href).pathname));
+    await home.context().close();
     // The quote's is the calculator's own page; the others open the home page at their chapter.
     const chapters: string[] = [];
     for (const path of new Set(shared)) {
@@ -720,7 +723,7 @@ const JOBS: Record<string, () => Promise<void>> = {
           }, id);
           assert(Math.abs(now - first) <= 1, `/${id}/ moved its chapter ${Math.round(now - first)} px down the page as it opened at ${width}px`);
           if (seen.length) assert(Math.max(...seen) - Math.min(...seen) <= 1, `/${id}/'s hint moved ${Math.round(Math.max(...seen) - Math.min(...seen))} px after it could be seen at ${width}px`);
-          await page.close();
+          await page.context().close();
         }
       }),
     );
@@ -869,8 +872,15 @@ try {
         const [name, run] = job;
         const from = performance.now();
         const contexts: BrowserContext[] = [];
+        // A job that hangs fails after ten minutes, and those after it still run: on a machine at load 200 a job once
+        // waited on the browser for good, and every job after it waited too until the whole run was stopped, reporting
+        // none of them.
+        let limit: ReturnType<typeof setTimeout> | undefined;
         try {
-          await opened.run(contexts, run);
+          await Promise.race([
+            opened.run(contexts, run),
+            new Promise((_, no) => (limit = setTimeout(() => no(new Error("no answer in ten minutes")), 600_000))),
+          ]).finally(() => clearTimeout(limit));
           console.log("ok  ", name, `(${((performance.now() - from) / 1000).toFixed(1)} s)`);
         } catch (e) {
           failed++;
