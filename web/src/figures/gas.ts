@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, chosen, follow, GAS, picker, place } from "../client/sites";
-import { slowly } from "../models/slowly";
+import { afterFrame, slowly } from "../models/slowly";
 import type { Gas, Place } from "../twin";
 import { PLAN } from "./fill";
 import { $, amount, clamp, fit, fmt, mix, player, range, reduced, took } from "./lib";
@@ -279,13 +279,20 @@ export default async function (root: HTMLElement) {
   range(root, "from", (v) => String(v), (v) => ((plan.better_from = v), soon()));
   const box = picker($(root, "[data-picker]"), GAS, choose);
   decades.play(!reduced);
-  await follow((next) => {
+  await follow(async (next) => {
     p = next;
     box.show(p);
     Object.assign(plan, capture(p.gas!));
     today.set(plan.collect);
     later.set(plan.better);
     at = Math.max(0, p.tons.length * (decades.on ? 0.5 : 1) - 1);
+    if (m && built !== p.id) {
+      // Its shape is worked out now, and its scene built after the next frame.
+      m.prepare(p.area, engine.twin<Fill>("landfill", { site: { start: p.start, tons: p.tons, design: p.design, open: p.open, gas: p.gas }, plan }).permit_m3);
+      await afterFrame();
+      // Another landfill may have come meanwhile.
+      if (p !== next) return;
+    }
     run();
   }, "gas", root);
   await m?.st.ready();

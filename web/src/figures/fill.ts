@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, chosen, follow, picker, place } from "../client/sites";
 import { farCompactor } from "../models/compactor";
-import { slowly } from "../models/slowly";
+import { afterFrame, slowly } from "../models/slowly";
 import type { Place } from "../twin";
 import { $, amount, clamp, fit, fmt, lastWaste, player, range, reduced, took } from "./lib";
 import { MIDDLE, mound, muster, type Fill, type Mound, type Packing } from "./mound";
@@ -303,12 +303,19 @@ export default async function (root: HTMLElement) {
   range(root, "margin", (v) => `$${v}`, (v) => ((plan.margin = v), soon()));
   const box = picker($(root, "[data-picker]"), 0, choose);
   years.play(!reduced);
-  await follow((next) => {
+  await follow(async (next) => {
     p = next;
     box.show(p);
     base = engine.twin<Fill>("landfill", { site: { start: p.start, tons: p.tons, design: p.design, open: p.open }, plan: PLAN });
     // Opens with half of it already in the ground.
     at = years.on ? p.tons.length * 0.5 : 1e9;
+    if (m && built !== p.id) {
+      // Its shape is worked out now, and its scene built after the next frame.
+      m.prepare(p.area, engine.twin<Fill>("landfill", { site: { start: p.start, tons: p.tons, design: p.design, open: p.open }, plan }).permit_m3);
+      await afterFrame();
+      // Another landfill may have come meanwhile.
+      if (p !== next) return;
+    }
     run();
   }, undefined, root);
   await m?.st.ready();
