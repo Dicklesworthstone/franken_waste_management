@@ -9,12 +9,12 @@
 //! - `wastedb.links` — list every opaque `market_index_link` (proving zero prices inside packs; `INV-MAT-1`).
 //! - `wastedb.query [--closure]` — inspect compiled W0 claims, or with `--closure`, inspect exact `1.000`
 //!   composition closure (`Other = 2.9%`) and the `GATE-MAT-03` MRF 60% paper-removal conservation oracle.
-//! - `wastedb.upstream-diff` — verify upstream matdb TSV schema parity and zero non-TSV manifests.
+//! - `wastedb.upstream-diff` — check the local TSV schema. Upstream comparison requires the pinned oracle.
 
 use fwaste_core::ratio::Ratio;
 use fwaste_core::wastedb::{
-    BUNDLE_FORMAT_TAG, MAX_W0_SIDECAR_SHARE_BPS, WasteMaterialBundle, WastedbRefusal, codes,
-    compile_bundle_once, compile_bundle_twice, parse_exact_decimal_ratio,
+    BUNDLE_FORMAT_TAG, MAX_W0_SIDECAR_SHARE_BPS, W0_GAS_STP, WasteMaterialBundle, WastedbRefusal,
+    codes, compile_bundle_once, compile_bundle_twice, parse_exact_decimal_ratio,
 };
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -274,15 +274,27 @@ pub fn query(closure: bool) -> Result<Value, WastedbRefusal> {
                 "members": members,
             }));
         }
-        let has_msw_group = bundle
-            .sidecar
-            .closure_groups
-            .iter()
-            .any(|g| g.group_id == "msw_composition_2018_as_generated");
-        let mrf_60 = if has_msw_group {
+        let mrf_60 = {
             let r = bundle
                 .mrf_remove_paper_oracle(10_000, Ratio::new(3, 5).expect("valid 3/5 ratio"))?;
-            Some(json!({
+            let components: Vec<_> = r
+                .inputs
+                .iter()
+                .map(|(material, source)| {
+                    json!({
+                        "material_id": material,
+                        "fraction_claim_id": source.fraction_claim_id,
+                        "moisture_claim_id": source.moisture_claim_id,
+                        "bmp_claim_id": source.bmp_claim_id,
+                        "input_kg": r.upstream_masses[material].to_string(),
+                        "residual_kg": r.residual_masses[material].to_string(),
+                    })
+                })
+                .collect();
+            json!({
+                "components": components,
+                "evidence_class": "Estimated",
+                "gas_stp": W0_GAS_STP,
                 "input_mass_kg": r.input_mass_kg.to_string(),
                 "paper_capture_fraction": "3/5",
                 "recovered_paper_kg": r.recovered_paper_kg.to_string(),
@@ -291,9 +303,7 @@ pub fn query(closure: bool) -> Result<Value, WastedbRefusal> {
                 "paper_residual_fraction": r.residual_fractions.get("msw_paper").map(ToString::to_string),
                 "upstream_dry_bmp_m3_per_mg": format!("{:.4}", r.upstream_dry_bmp_m3_per_mg),
                 "residual_dry_bmp_m3_per_mg": format!("{:.4}", r.residual_dry_bmp_m3_per_mg),
-            }))
-        } else {
-            None
+            })
         };
         return Ok(json!({
             "kind": "report",
@@ -335,6 +345,8 @@ pub fn upstream_diff() -> Result<Value, WastedbRefusal> {
     let bundle = load_twice()?;
     Ok(json!({
         "kind": "report",
+        "scope": "local_pack_schema",
+        "upstream_compared": false,
         "schema_conformance": "matdb-tsv-13col-si-only",
         "json_manifests_found": 0,
         "prices_in_packs": 0,

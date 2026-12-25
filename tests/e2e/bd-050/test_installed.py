@@ -1,0 +1,112 @@
+"""Check an installed.py capture against its transcript, then challenge the accepted responses."""
+import argparse
+import shlex
+import sys
+from copy import deepcopy
+from hashlib import sha256
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from installed import canonical, command, digest, exercise, require, response
+from step_log import parse_step
+
+
+def readback(directory, run_id, lines):
+    require(run_id.strip() and directory.is_dir() and not directory.is_symlink(), "invalid run id or capture folder")
+    original = {}
+    binary = None
+
+    def read(name, args, pins, status):
+        nonlocal binary
+        require(len(original) < len(lines), f"missing {name}")
+        line = lines[len(original)]
+        row = parse_step(line, name)
+        file = directory / sha256(name.encode()).hexdigest()
+        require(file.is_file() and not file.is_symlink(), f"missing capture for {name}")
+        header, separator, raw = file.read_bytes().partition(b"\n")
+        require(separator and header == line.encode(), f"crossed trace at {name}")
+        if binary is None:
+            # Read the spelling from the first invocation. Never execute a captured command.
+            binary = shlex.split(row["command"])[4]
+            require(Path(binary).is_absolute(), "expected the absolute installed binary path")
+        env, codes, actions = response(name, args, status, row["exit_code"], raw)
+        expected = dict(log="ADR-VER-04", gate="GATE-MAT-01", bead="BD-050", run_id=run_id,
+                        step=name, command=shlex.join(command(binary, args, pins)), exit_code=status,
+                        envelope_digest=digest(raw), refusal_codes=codes, next_actions=actions)
+        require(canonical(row) == canonical(expected), f"incorrect command, response digest or remedy at {name}")
+        original[name] = env
+        return env
+
+    exercise(read)
+    require(len(original) == len(lines), "extra step in W0 transcript")
+    require({p.name for p in directory.iterdir()} == {sha256(k.encode()).hexdigest() for k in original},
+            "unexpected W0 capture files")
+    return original
+
+
+def challenge(original):
+    # Check the actual result contract independently of damage to the outer log or its digest.
+    flags = original["pack"]["no_claim"].copy()
+    flags["unrelated"] = flags.pop("execution_authorized")
+    bundle = original["wrong-bundle"]["refusals"][0]
+    sidecar = original["wrong-sidecar"]["refusals"][0]
+    for name, path, replacement in [
+        ("pack", ["result", "total_claims"], 0),
+        ("parity", ["result", "deterministic"], 1),
+        ("bundle-check", ["result", "binding_verified"], False),
+        ("sidecar-share", ["result", "sidecar_share_bps"], 0),
+        ("links", ["result", "links", 0, "payload", "opaque_id"], "other:series"),
+        ("query", ["result", "claims", 0, "basis"], "wet_mass"),
+        ("query-closure", ["result", "mrf_paper_removal_oracle", "residual_dry_bmp_m3_per_mg"], "105.2305"),
+        ("upstream-diff", ["result", "upstream_compared"], True),
+        ("wrong-bundle", ["result"], original["links"]["result"]),
+        ("wrong-sidecar", ["next_actions", 0, "argv"], ["fwaste", "wastedb", "query"]),
+        ("wrong-bundle-reference", ["result", "matches_configured_pins"], True),
+        ("wrong-sidecar-reference", ["result", "active_root_checked"], True),
+        ("wrong-bundle", ["refusals", 0, "cause"], sidecar["cause"]),
+        ("wrong-sidecar", ["refusals", 0, "cause"], bundle["cause"]),
+        ("wrong-bundle", ["refusals", 0, "evidence"], ["unrelated"]),
+        ("wrong-sidecar", ["refusals", 0, "exit"], 8.0),
+        ("wrong-sidecar", ["refusals", 0, "retry"], "immediately"),
+        ("wrong-bundle-reference", ["result", "root_variable"], "OTHER_ROOT"),
+        ("wrong-sidecar-reference", ["result", "sidecar_file"], "other.json"),
+        ("wrong-sidecar-reference", ["result", "recovery"], "Use the new pins."),
+        ("pack", ["determinism"], "any"),
+        ("parity", ["plan_digest"], "sha256:" + "1" * 64),
+        ("query", ["no_claim"], flags),
+        ("links", ["next_actions"], [bundle["next"]]),
+        ("bundle-check", ["unexpected"], True),
+    ]:
+        changed = deepcopy(original[name])
+        node = changed
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = replacement
+        label = ".".join(map(str, [name, *path]))
+        require(canonical(changed) != canonical(original[name]), f"ineffective change at {label}")
+
+        def reread(step, args, _pins, status):
+            record = changed if step == name else original[step]
+            return response(step, args, status, status, canonical(record) + b"\n")[0]
+
+        try:
+            exercise(reread)
+        except ValueError:
+            print(f"rejected altered {label}")
+        else:
+            raise ValueError(f"accepted altered {label}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("capture", type=Path)
+    parser.add_argument("run_id")
+    opts = parser.parse_args()
+    try:
+        records = readback(opts.capture, opts.run_id, sys.stdin.read().splitlines())
+        print(f"accepted {len(records)} original W0 responses")
+        challenge(records)
+    except (ValueError, KeyError, IndexError, TypeError, OSError, ArithmeticError, AttributeError, RecursionError) as exc:
+        print(f"W0 replay failed. {exc}. Check the run id and keep the original log and captures together.",
+              file=sys.stderr)
+        sys.exit(8)

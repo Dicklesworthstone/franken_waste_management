@@ -694,7 +694,10 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "forecast.score" => forecast_score(&call, &globals, caller, now, &as_of, None),
         "forecast.leaderboard" => forecast_leaderboard(&call, context),
         "gate.status" => gate_status(&call, &as_of),
-        "units.convert" => units_convert(&call, &as_of),
+        "units.convert" => {
+            let out = units_convert(&call, context);
+            return stamp(out, world, principal_opt, mandate_id);
+        }
         "quote.special" => quote_special(&call, &as_of, globals.plan),
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
         "wastedb.pack" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::pack()),
@@ -720,10 +723,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         other => unreachable!("{other} is in BUILT without a handler"),
     };
     if context_flags(&globals).next().is_some()
-        && matches!(
-            verb.id,
-            "robot-docs" | "robot-docs.schema" | "gate.status" | "units.convert"
-        )
+        && matches!(verb.id, "robot-docs" | "robot-docs.schema" | "gate.status")
     {
         out = context.finish(out);
     }
@@ -1204,7 +1204,8 @@ fn receipt_export(
 
 /// `fwaste units convert --from <q> --to <basis> [--density <claim>]` (§9.6): an exact conversion, returned as a
 /// `value` claim, or the refusal for the basis it would cross.
-fn units_convert(call: &Call, as_of: &str) -> Envelope {
+fn units_convert(call: &Call, context: ReadContext<'_>) -> Envelope {
+    let as_of = context.as_of;
     let id = call.verb.id;
     let from = call.flag("--from").expect("--from is a required flag");
     let to = call.flag("--to").expect("--to is a required flag");
@@ -1214,10 +1215,16 @@ fn units_convert(call: &Call, as_of: &str) -> Envelope {
             let to_basis = units::parse_basis(to).map_err(units::ConvertError::Core)?;
             units::convert_with_wastedb(&q, to_basis, call.flag("--density"))
         });
-    match out {
+    let env = match out {
         Ok(claim) => envelope(id, as_of, ExitCode::Ok, Some(claim)),
         Err(units::ConvertError::Core(CoreError::Refused(r))) => r.envelope(id, as_of),
-        Err(units::ConvertError::Wastedb(r)) => r.envelope(id, as_of),
+        // A core qualifier error and a rejected W0 row can share a refusal
+        // code. Only the latter should direct the caller to the pack.
+        Err(units::ConvertError::Wastedb(r)) => {
+            let mut env = r.envelope(id, as_of);
+            w0::bind_recovery(&mut env, context, false);
+            return env;
+        }
         Err(units::ConvertError::Core(e)) => usage(
             id,
             as_of,
@@ -1227,6 +1234,11 @@ fn units_convert(call: &Call, as_of: &str) -> Envelope {
                 "the units, qualifiers and examples",
             )],
         ),
+    };
+    if context_flags(context.globals).next().is_some() {
+        context.finish(env)
+    } else {
+        env
     }
 }
 

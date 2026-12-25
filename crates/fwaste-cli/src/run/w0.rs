@@ -133,19 +133,40 @@ pub(super) fn bind_recovery(
     checking_reference: bool,
 ) {
     for refusal in &mut env.refusals {
-        if !matches!(
-            refusal.code.as_str(),
-            "FWASTE-REF-105" | "FWASTE-REF-205" | "FWASTE-REF-513"
-        ) {
+        let material_input = (env.verb.starts_with("wastedb.") || env.verb == "units.convert")
+            && matches!(
+                refusal.code.as_str(),
+                "FWASTE-REF-100"
+                    | "FWASTE-REF-103"
+                    | "FWASTE-REF-200"
+                    | "FWASTE-REF-201"
+                    | "FWASTE-REF-202"
+                    | "FWASTE-REF-203"
+                    | "FWASTE-REF-204"
+                    | "FWASTE-REF-212"
+            );
+        if !material_input
+            && !matches!(
+                refusal.code.as_str(),
+                "FWASTE-REF-105" | "FWASTE-REF-205" | "FWASTE-REF-513"
+            )
+        {
             continue;
         }
-        let next = if checking_reference {
+        let mut next = if checking_reference {
             NextAction::human(
                 "Check the configured pins with the release owner. Use a new output directory only for a matching, verified release.",
             )
         } else {
             action(context)
         };
+        if refusal.code == "FWASTE-REF-203" && !next.argv.is_empty() {
+            next.why = "Compare the W0 reference. Keep prices out of the pack and identify the publisher, index series and unit basis with a market link.".into();
+        } else if refusal.code == "FWASTE-REF-212" && !next.argv.is_empty() {
+            next.why = "Compare the W0 reference. Choose a bulk density matching the material and its loose, cart, compacted_in_truck or baled state. Solid crystal density cannot supply it.".into();
+        } else if material_input && !next.argv.is_empty() {
+            next.why = "Compare the packaged W0 release with the active inputs. Check the named claim's basis, units, conditions and uncertainty before using it for the physical calculation.".into();
+        }
         for candidate in &mut env.next_actions {
             if candidate == &refusal.next {
                 *candidate = next.clone();

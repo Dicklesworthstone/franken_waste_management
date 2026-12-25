@@ -627,6 +627,94 @@ converts 133.5 kg to one cubic meter of loose MSW using the packaged density cla
 fwaste units convert --from "133.5 kg" --to "m3 loose" --density bd.msw.loose
 ```
 
+The reverse conversion uses the same checks. For example, the ferrous HMS 1
+prior gives 720 kg for one cubic meter of loose material.
+
+```bash
+fwaste units convert --from "1 m3 loose" --to "kg as_received" --density ferrous.hms1.density
+```
+
+The result is an estimate. Inspect `result.density_claim` for the source,
+uncertainty interval and bundle digest. The W0 qualifiers `as_received_wet`
+and `as_received_dry` both describe material as received. The density keeps
+the original qualifier. Converting to dry solids would require a moisture
+measurement.
+
+Use the claim ID for the material and its state. Loose, cart, compacted in
+truck and baled volumes have different densities. The CLI spells the truck
+state `compacted_in_truck`. The stated uncertainty must span a positive
+range containing the estimate. A regulatory convention or a solid crystal
+density cannot supply the bulk measurement.
+
+### Check a paper removal calculation
+
+With the packaged 2018 US composition, the example sends 10,000 kg through a
+materials recovery facility. Of 2,310 kg of paper, the facility recovers 60%.
+The remaining 8,614 kg includes 924 kg of paper and all 290 kg of Other.
+
+```bash
+fwaste wastedb query --closure |
+  jq '.result | {bundle_digest, removal: .mrf_paper_removal_oracle}'
+```
+
+Each component names its fraction, wet-basis moisture and dry-basis methane
+potential claims. Its input and residual weights are exact kilograms. The
+calculation uses the same claims for both mixtures and weights the methane
+potential by **dry** mass. The estimate falls from 105.2305 to 90.3190 m³ of
+CH₄ per Mg of dry material at 273.15 K and 101.325 kPa.
+
+The 2018 group must contain each of the nine materials once, including
+2.9% Other. Moving the weight of a missing material to another row can
+preserve the total while changing the gas estimate. The compiler rejects
+that substitution. The calculation checks the entire uncertainty interval
+for each fraction and wet-basis moisture value against the range from zero
+to one. A mixture with zero dry mass has no yield per dry Mg.
+
+The W0 reader expects the `wastedb-ext-v1` sidecar and `fwaste-wastedb-v1`
+evaluator. It checks three kinds of entries.
+
+| Entry | What the reader checks |
+|---|---|
+| Grade | The grade identifier matches the TSV row. Paper names its sorting class and ferrous scrap names its magnetic class. |
+| US source literal | A positive density in lb/cy accompanies a kg/m³ row. An optional note is included in the bundle digest. |
+| Market link | The publisher, series and licence tier agree with the TSV row. The unit names an index year and positive base, such as `index_1982_100`. |
+
+Run `fwaste wastedb links` to inspect the seven index links. A quote belongs
+in a separate claim. Extra price fields and currency units fail the W0 check.
+
+If the command refuses a claim, check its basis, units, conditions and
+uncertainty bounds against the reference above. Two equally applicable
+claims need disambiguation. Changing their names cannot select one.
+`fwaste wastedb upstream-diff` checks the local pack format only. Its
+`upstream_compared` field is false.
+
+With Python 3.11 or later at the repository root, [the pack check](tests/e2e/bd-050/run.sh)
+and [the mass balance check](tests/e2e/gate-mat-03/bd-055.sh) each run the shared
+Rust tests and print their own JSON records. Pipe either successful run into
+`python3 -I -B tests/e2e/bd-050/test_trace.py` to challenge the saved results
+with changes to the evidence and its digest.
+
+To check an installed `fwaste` against this checkout, run the following in
+Bash from the repository root. This exercises all seven material commands
+in Sim using the public tables here. It deliberately supplies a wrong
+bundle pin and then a wrong sidecar pin. Each refusal must offer a safe
+comparison with the packaged reference. Keep the original responses and
+their paths in the private output directory.
+
+```bash
+set -euo pipefail
+umask 077
+mkdir -p data
+out=$(mktemp -d "$PWD/data/w0.XXXXXXXX")
+mkdir "$out/capture"
+run="w0-${out##*.}"
+FWASTE_E2E_CAPTURE="$out/capture" FWASTE_E2E_RUN_ID="$run" \
+  timeout -k 10 300 python3 -I -B tests/e2e/bd-050/installed.py \
+  --binary "$(command -v fwaste)" | tee -a "$out/steps.jsonl"
+timeout -k 10 60 python3 -I -B tests/e2e/bd-050/test_installed.py \
+  "$out/capture" "$run" < "$out/steps.jsonl"
+```
+
 ### Follow a claim refusal
 
 Keep the store and any mandate private. The response can contain paths to both. For example,

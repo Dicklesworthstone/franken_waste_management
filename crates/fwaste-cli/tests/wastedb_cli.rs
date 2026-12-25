@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+#[path = "wastedb_cli/density.rs"]
+mod density;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -51,6 +54,24 @@ impl Drop for PackRun {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+fn changed_row(source: &str, id: &str, field: &str, value: &str) -> String {
+    let column = source
+        .lines()
+        .next()
+        .unwrap()
+        .split('\t')
+        .position(|s| s == field)
+        .unwrap();
+    let old = source
+        .lines()
+        .find(|s| s.split_once('\t').is_some_and(|(key, _)| key == id))
+        .unwrap();
+    let mut cells: Vec<_> = old.split('\t').collect();
+    assert_ne!(cells[column], value);
+    cells[column] = value;
+    source.replacen(old, &cells.join("\t"), 1)
 }
 
 #[test]
@@ -222,6 +243,257 @@ fn a_rejected_pin_blocks_every_material_consumer_including_density() {
     }
 }
 
+#[test]
+fn paper_removal_uses_the_same_physical_claims_for_both_mixtures() {
+    let t = PackRun::new();
+    let active = t.0.join("active");
+    let out = active.to_str().unwrap();
+    t.call(&active, &[], &[REFERENCE, &["--out", out]].concat(), 0);
+    let file = active.join("packs/waste-v1/msw_composition_2018.tsv");
+    let original = std::fs::read_to_string(&file).unwrap();
+    let args = &[
+        "wastedb",
+        "query",
+        "--closure",
+        "--as-of",
+        "2026-01-01T00:00:00Z",
+    ];
+    let read = || t.call(&active, &[], args, 0).result.unwrap();
+    let before = read();
+    let mrf = &before["mrf_paper_removal_oracle"];
+    assert_eq!(mrf["gas_stp"], "273.15K,101.325kPa");
+    assert_eq!(mrf["evidence_class"], "Estimated");
+    assert_eq!(mrf["upstream_dry_bmp_m3_per_mg"], "105.2305");
+    assert_eq!(mrf["residual_dry_bmp_m3_per_mg"], "90.3190");
+    let components = mrf["components"].as_array().unwrap();
+    assert_eq!(components.len(), 9);
+    let mut totals = (0_i64, 0_i64);
+    for row in components {
+        let input: i64 = row["input_kg"].as_str().unwrap().parse().unwrap();
+        let remaining: i64 = row["residual_kg"].as_str().unwrap().parse().unwrap();
+        totals.0 += input;
+        totals.1 += remaining;
+        if row["material_id"] == "msw_paper" {
+            assert_eq!((input, remaining), (2310, 924));
+            assert_eq!(row["fraction_claim_id"], "msw2018.paper.frac");
+            assert_eq!(row["moisture_claim_id"], "msw2018.paper.moist");
+            assert_eq!(row["bmp_claim_id"], "msw2018.paper.bmp");
+        } else {
+            assert_eq!(input, remaining);
+        }
+    }
+    assert_eq!(totals, (10_000, 8614));
+
+    let paper = original
+        .lines()
+        .find(|s| s.starts_with("msw2018.paper.bmp\t"))
+        .unwrap();
+    for id in ["a.competing", "z.competing"] {
+        let extra = paper
+            .replacen("msw2018.paper.bmp", id, 1)
+            .replace("\t180.0\t", "\t220.0\t");
+        for other in [
+            extra.replace("\tdry_mass\t", "\tvolatile_solids\t"),
+            extra.replace("273.15K", "298.15K"),
+        ] {
+            assert_ne!(other, extra);
+            std::fs::write(&file, format!("{}\n{other}\n", original.trim_end())).unwrap();
+            let after = read();
+            assert_ne!(before["bundle_digest"], after["bundle_digest"]);
+            assert_eq!(&after["mrf_paper_removal_oracle"], mrf);
+        }
+        std::fs::write(&file, format!("{}\n{extra}\n", original.trim_end())).unwrap();
+        let ambiguous = t.call(&active, &[], args, 3);
+        assert_eq!(ambiguous.refusals[0].code, "FWASTE-REF-100");
+        assert!(ambiguous.result.is_none());
+    }
+}
+
+#[test]
+fn a_bad_material_row_withholds_the_calculation_and_offers_a_scoped_read() {
+    let t = PackRun::new();
+    let active = t.0.join("active");
+    let out = active.to_str().unwrap();
+    t.call(&active, &[], &[REFERENCE, &["--out", out]].concat(), 0);
+    let file = active.join("packs/waste-v1/msw_composition_2018.tsv");
+    let source = std::fs::read_to_string(&file).unwrap();
+    let cmd = [
+        "--world",
+        "shadow",
+        "--principal",
+        "reviewer",
+        "--as-of",
+        "2026-01-01T00:00:00Z",
+    ];
+    let query = [cmd.as_slice(), &["wastedb", "query", "--closure"]].concat();
+    for (id, field, value, status, code) in [
+        ("paper.bmp", "basis", "volatile_solids", 3, "103"),
+        ("paper.bmp", "axis", "mass_basis_known=true", 3, "100"),
+        (
+            "paper.bmp",
+            "axis",
+            "mass_basis_known=true;stp=298.15K,101.325kPa",
+            3,
+            "204",
+        ),
+        ("paper.bmp", "unit", "kg/kg", 3, "204"),
+        ("paper.bmp", "family", "authority_parameter_set", 3, "200"),
+        (
+            "paper.moist",
+            "axis",
+            "moisture_basis_known=false",
+            3,
+            "204",
+        ),
+        (
+            "paper.moist",
+            "axis",
+            "moisture_basis_known=false;moisture_basis_known=true",
+            3,
+            "100",
+        ),
+        ("paper.moist", "basis", "dry_mass", 3, "103"),
+        ("paper.moist", "source_ref", "", 8, "205"),
+        ("paper.moist", "licence_tier", "", 3, "204"),
+        ("paper.moist", "licence_tier", "unknown", 3, "204"),
+        ("paper.moist", "licence_tier", "T-FACTS", 3, "204"),
+        ("paper.moist", "uncertainty_low", "-0.01", 3, "204"),
+        ("paper.moist", "uncertainty_high", "1.2", 3, "204"),
+        ("food.moist", "uncertainty_low", "unstated", 4, "202"),
+        ("paper.frac", "uncertainty_high", "unstated", 4, "202"),
+        ("other.frac", "axis", "region=US;year=2017", 3, "204"),
+        ("other.frac", "unit", "kg/m3", 3, "204"),
+        ("other.frac", "material_id", "msw_glass", 3, "105"),
+    ] {
+        let changed = changed_row(&source, &format!("msw2018.{id}"), field, value);
+        std::fs::write(&file, &changed).unwrap();
+        let refusal = t.call(&active, &[], &query, status);
+        assert!(refusal.result.is_none());
+        assert_eq!(
+            refusal.refusals[0].code,
+            format!("FWASTE-REF-{code}"),
+            "{id} {field}"
+        );
+        let next = &refusal.refusals[0].next;
+        assert_eq!(refusal.next_actions.as_slice(), std::slice::from_ref(next));
+        let argv: Vec<_> = next.argv.iter().map(String::as_str).collect();
+        assert_eq!(argv, [&["fwaste"][..], &cmd, REFERENCE].concat());
+        let reference = t.call(&active, &[], &argv[1..], 0);
+        assert_eq!(reference.result.unwrap()["active_root_checked"], false);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
+    }
+}
+
+#[test]
+fn missing_or_incompatible_sidecars_never_produce_a_closure_or_market_report() {
+    let t = PackRun::new();
+    let active = t.0.join("active");
+    let out = active.to_str().unwrap();
+    t.call(&active, &[], &[REFERENCE, &["--out", out]].concat(), 0);
+    let path = active.join("sidecar/wastedb-ext.json");
+    let original: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let closure = &["wastedb", "query", "--closure"][..];
+    let links = &["wastedb", "links"][..];
+    let check = |sc: &Value, args: &[&str]| {
+        std::fs::write(&path, serde_json::to_vec(sc).unwrap()).unwrap();
+        let env = t.call(&active, &[], args, 8);
+        assert!(env.result.is_none());
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-513");
+        let next: Vec<_> = env.refusals[0]
+            .next
+            .argv
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert!(next.ends_with(REFERENCE), "{next:?}");
+    };
+    for (pointer, replacement) in [
+        ("/closure_groups", json!([])),
+        ("/closure_groups/0/group_id", json!("unrelated")),
+        ("/schema_version", json!("wastedb-ext-v2")),
+        ("/evaluator_version", json!("fwaste-wastedb-v0")),
+        ("/evaluator_version", json!("")),
+    ] {
+        let mut sc = original.clone();
+        *sc.pointer_mut(pointer).unwrap() = replacement;
+        check(&sc, closure);
+        check(&sc, &["wastedb", "bundle", "check"]);
+    }
+    let entries = original["entries"].as_array().unwrap();
+    let index = entries
+        .iter()
+        .position(|e| e["kind"] == "market_index_link")
+        .unwrap();
+    for (pointer, replacement) in [
+        ("/claim_id", json!("msw2018.paper.moist")),
+        ("/payload", Value::Null),
+        ("/payload/opaque_id", json!("wrong:series")),
+        ("/payload/licence_tier", json!("T-SPEC")),
+        ("/payload/unit_basis", json!("  ")),
+        ("/payload/unit_basis", json!("USD/Mg")),
+        ("/payload/unit_basis", json!("index_1982_0")),
+    ] {
+        let mut sc = original.clone();
+        *sc["entries"][index].pointer_mut(pointer).unwrap() = replacement;
+        check(&sc, links);
+    }
+    let mut changed = original.clone();
+    changed["entries"][index]["payload"]["price"] = json!(55);
+    check(&changed, links);
+    let mut changed = original.clone();
+    changed["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(entries[index].clone());
+    check(&changed, links);
+    let mut changed = original.clone();
+    changed["entries"].as_array_mut().unwrap().remove(index);
+    check(&changed, links);
+    let mut changed = original.clone();
+    let literal = changed["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|e| e["kind"] == "us_source_literal")
+        .unwrap();
+    literal["payload"]["literal"] = json!("");
+    check(&changed, closure);
+
+    for (id, field) in [
+        ("paper.occ11.prohibitives", "sortable_class"),
+        ("ferrous.hms1.density", "magnetic_class"),
+        ("bd.msw.loose", "literal"),
+    ] {
+        let mut changed = original.clone();
+        let slot = entries.iter().position(|e| e["claim_id"] == id).unwrap();
+        changed["entries"][slot]["payload"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field)
+            .unwrap();
+        check(&changed, &["wastedb", "bundle", "check"]);
+        let mut quoted = original.clone();
+        quoted["entries"][slot]["payload"]["spot_price"] = json!("173.5 USD/Mg");
+        for cmd in [links, &["wastedb", "upstream-diff"], DENSITY] {
+            check(&quoted, cmd);
+        }
+    }
+
+    std::fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
+    assert_eq!(
+        t.call(&active, &[], links, 0).result.unwrap()["link_count"],
+        7
+    );
+    let markets = active.join("packs/waste-v1/market_index_links.tsv");
+    let rows = std::fs::read_to_string(&markets).unwrap();
+    let quote = rows.replacen("\t0\tindex_link\t0\t0\t", "\t55\tindex_link\t55\t55\t", 1);
+    assert_ne!(quote, rows);
+    std::fs::write(markets, quote).unwrap();
+    let env = t.call(&active, &[], links, 3);
+    assert!(env.result.is_none());
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-203");
+}
+
 fn run_fwaste(step: &str, cwd: &Path, args: &[&str]) -> (i32, Envelope, Value) {
     let started = Instant::now();
     let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))
@@ -334,6 +606,8 @@ fn all_seven_m0_wastedb_verbs_run_live_against_real_w0_packs() {
     );
     assert_eq!(c8, 0);
     assert_eq!(v8["result"]["clean"], json!(true));
+    assert_eq!(v8["result"]["scope"], "local_pack_schema");
+    assert_eq!(v8["result"]["upstream_compared"], false);
     assert_eq!(v8["result"]["json_manifests_found"], json!(0));
 }
 
@@ -354,7 +628,7 @@ fn wastedb_bundle_check_fails_closed_when_sidecar_exceeds_w0_cap_or_pin_mismatch
     std::fs::create_dir_all(&packs_dir).unwrap();
     std::fs::create_dir_all(&sidecar_dir).unwrap();
 
-    // Create a 2-claim pack with 1 sidecar entry => 5000 bps (50% > 4000 bps W0 cap).
+    // Two claims with one valid sidecar entry exceed the cap (5000 bps).
     let tsv = concat!(
         "claim_id\tmaterial_id\tfamily\tproperty\tbasis\taxis\tvalue\tunit\tuncertainty_low\tuncertainty_high\tevidence_class\tlicence_tier\tsource_ref\n",
         "bd.test.a\tmsw_a\tbulk_density_by_state\tbulk_density_loose\tas_received_wet\tvolume_state=loose\t100.0\tkg/m3\t90.0\t110.0\tEstimated\tT-OPEN\tTEST\n",
@@ -366,7 +640,7 @@ fn wastedb_bundle_check_fails_closed_when_sidecar_exceeds_w0_cap_or_pin_mismatch
         "evaluator_version": "fwaste-wastedb-v1",
         "closure_groups": [],
         "entries": [
-            {"claim_id": "bd.test.a", "kind": "categorical", "payload": {"note": "one"}},
+            {"claim_id": "bd.test.a", "kind": "us_source_literal", "payload": {"literal": "168.6 lb/cy"}},
         ]
     });
     std::fs::write(

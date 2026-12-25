@@ -16,7 +16,7 @@
 //!   `FWASTE-REF-513`, review A22).
 //! - Maintainability sidecar share tracking (`<= 40%` for W0).
 
-use crate::ratio::Ratio;
+use crate::ratio::{ArithError, Ratio};
 use crate::refusal::{RetryClass, registered_next};
 use crate::registry;
 use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
@@ -31,8 +31,26 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
+mod binding;
+
 pub const BUNDLE_FORMAT_TAG: &str = "fwaste-wastedb-bundle-v1";
 pub const MAX_W0_SIDECAR_SHARE_BPS: u32 = 4_000; // 40.00%
+pub const MSW_2018_GROUP: &str = "msw_composition_2018_as_generated";
+pub const W0_GAS_STP: &str = "273.15K,101.325kPa";
+
+// §47.6 names the components independently of their weights. A sum of one
+// cannot detect a missing component whose weight was moved to another row.
+const MSW_2018_MATERIALS: [&str; 9] = [
+    "msw_paper",
+    "msw_food",
+    "msw_plastics",
+    "msw_yard",
+    "msw_rubber_leather_textiles",
+    "msw_metals",
+    "msw_wood",
+    "msw_glass",
+    "msw_other",
+];
 
 /// Appendix I refusal codes used by `wastedb`.
 pub mod codes {
@@ -374,7 +392,7 @@ pub fn compile_bundle_once(
                 codes::REF_PARITY_OR_JSON_MANIFEST,
                 format!(
                     "JSON manifest {} found inside packs directory; wastedb packs must be genuine matdb TSV (ADR-MAT-02)",
-                    path.display()
+                    entry.file_name().to_string_lossy()
                 ),
             ));
         }
@@ -533,22 +551,26 @@ fn compile_sources(
         )
     })?;
 
-    // Foreign-key check for every sidecar entry (ADR-MAT-02).
-    for entry in &sidecar.entries {
-        if !claims.contains_key(&entry.claim_id) {
-            return Err(WastedbRefusal::new(
-                codes::REF_BUNDLE_MISMATCH,
-                format!(
-                    "sidecar entry references unknown claim_id {:?} (broken bundle foreign key)",
-                    entry.claim_id
-                ),
-            ));
-        }
-    }
+    binding::validate_entries(&sidecar, &claims)?;
 
     // Verify every composition closure group (`GATE-MAT-03`, review P09, `FWASTE-REF-105`).
+    let mut group_ids = BTreeSet::new();
     for group in &sidecar.closure_groups {
+        if !group_ids.insert(group.group_id.as_str()) {
+            return Err(WastedbRefusal::new(
+                codes::REF_BUNDLE_MISMATCH,
+                format!("duplicate closure group {:?}", group.group_id),
+            ));
+        }
         validate_closure_group(group, &claims)?;
+    }
+    if !group_ids.contains(MSW_2018_GROUP)
+        && claims.values().any(|c| c.family == "msw_composition_2018")
+    {
+        return Err(WastedbRefusal::new(
+            codes::REF_BUNDLE_MISMATCH,
+            format!("missing {MSW_2018_GROUP} closure group for the W0 composition pack"),
+        ));
     }
 
     let sidecar_canonical = to_canonical_bytes(&sidecar).map_err(|e| {
@@ -620,11 +642,20 @@ fn validate_and_build_claim(pack_file: &str, cols: &[&str]) -> WastedbResult<Pac
     let licence_tier = cols[11].trim();
     let source_ref = cols[12].trim();
 
-    if claim_id.is_empty() || material_id.is_empty() || property.is_empty() {
-        return Err(WastedbRefusal::new(
-            codes::REF_PARITY_OR_JSON_MANIFEST,
-            format!("pack {pack_file} row missing claim_id, material_id or property"),
-        ));
+    for (name, field) in [
+        ("claim_id", claim_id),
+        ("material_id", material_id),
+        ("family", family),
+        ("property", property),
+        ("unit", unit),
+        ("source_ref", source_ref),
+    ] {
+        if field.is_empty() {
+            return Err(WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!("pack {pack_file} claim {claim_id:?} is missing {name}"),
+            ));
+        }
     }
 
     // Negative #3 (`INV-MAT-1`, `ADR-MAT-08`): NO prices inside any pack!
@@ -656,8 +687,9 @@ fn validate_and_build_claim(pack_file: &str, cols: &[&str]) -> WastedbResult<Pac
         ));
     }
 
-    // Licence tier discipline (`R1 §4.4`, `OPEN-MAT-1`): never pack T-PROPRIETARY or T-QUARANTINE.
-    if licence_tier == "T-PROPRIETARY" || licence_tier == "T-QUARANTINE" {
+    // W0 contains open data and specification identifiers/limits only.
+    // T-FACTS remains outside the release pending OPEN-MAT-1.
+    if !matches!(licence_tier, "T-OPEN" | "T-SPEC") {
         return Err(WastedbRefusal::new(
             codes::REF_OUTSIDE_VALIDITY,
             format!("claim {claim_id:?} carries forbidden pack licence_tier {licence_tier:?}"),
@@ -671,7 +703,7 @@ fn validate_and_build_claim(pack_file: &str, cols: &[&str]) -> WastedbResult<Pac
             format!("claim {claim_id:?} is missing required basis or axis (ADR-MAT-06)"),
         ));
     }
-    let mut axis_count = 0usize;
+    let mut axis_keys = BTreeSet::new();
     for part in axis.split(';') {
         let trimmed = part.trim();
         if trimmed.is_empty() {
@@ -691,9 +723,14 @@ fn validate_and_build_claim(pack_file: &str, cols: &[&str]) -> WastedbResult<Pac
                 format!("claim {claim_id:?} has empty axis key or value in {trimmed:?}"),
             ));
         }
-        axis_count += 1;
+        if !axis_keys.insert(k.trim()) {
+            return Err(WastedbRefusal::new(
+                codes::REF_MISSING_BASIS_OR_AXIS,
+                format!("claim {claim_id:?} repeats axis {:?}", k.trim()),
+            ));
+        }
     }
-    if axis_count == 0 {
+    if axis_keys.is_empty() {
         return Err(WastedbRefusal::new(
             codes::REF_MISSING_BASIS_OR_AXIS,
             format!("claim {claim_id:?} has no valid key=value axes (ADR-MAT-06)"),
@@ -823,6 +860,7 @@ fn validate_closure_group(
         ));
     }
     let mut seen = BTreeSet::new();
+    let mut materials = BTreeSet::new();
     let mut sum = Ratio::ZERO;
     for cid in &group.member_claim_ids {
         if !seen.insert(cid) {
@@ -850,6 +888,24 @@ fn validate_closure_group(
             ));
         }
         let frac = parse_exact_decimal_ratio(&claim.value)?;
+        // This named W0 composition is keyed by component. Two claims for the
+        // same material would overwrite one another during the transformation.
+        if group.group_id == MSW_2018_GROUP {
+            if !materials.insert(claim.material_id.as_str()) {
+                return Err(WastedbRefusal::new(
+                    codes::REF_COMPOSITION_UNCLOSED,
+                    format!("W0 composition repeats material {:?}", claim.material_id),
+                ));
+            }
+            if cid == &group.other_member_claim_id
+                && (claim.material_id != "msw_other" || (frac.num(), frac.den()) != (29, 1000))
+            {
+                return Err(WastedbRefusal::new(
+                    codes::REF_COMPOSITION_UNCLOSED,
+                    "the 2018 W0 composition must identify Other at exactly 2.9%",
+                ));
+            }
+        }
         if frac.is_negative() {
             return Err(WastedbRefusal::new(
                 codes::REF_COMPOSITION_UNCLOSED,
@@ -867,6 +923,12 @@ fn validate_closure_group(
         })?;
     }
 
+    if group.group_id == MSW_2018_GROUP && materials != BTreeSet::from(MSW_2018_MATERIALS) {
+        return Err(WastedbRefusal::new(
+            codes::REF_COMPOSITION_UNCLOSED,
+            format!("the 2018 W0 composition requires all nine materials, got {materials:?}"),
+        ));
+    }
     if sum != Ratio::ONE {
         return Err(WastedbRefusal::new(
             codes::REF_COMPOSITION_UNCLOSED,
@@ -1084,9 +1146,13 @@ impl WasteMaterialBundle {
             }
         }
         for (k, req_v) in &q.required_axes {
-            if let Some(claim_v) = claim_axes.get(k)
-                && claim_v != req_v
-            {
+            let Some(claim_v) = claim_axes.get(k) else {
+                return Err(WastedbRefusal::new(
+                    codes::REF_MISSING_BASIS_OR_AXIS,
+                    format!("claim {:?} lacks required axis {k:?}", claim.claim_id),
+                ));
+            };
+            if claim_v != req_v {
                 return Err(WastedbRefusal::new(
                     codes::REF_OUTSIDE_VALIDITY,
                     format!(
@@ -1148,6 +1214,111 @@ impl WasteMaterialBundle {
             .find(|c| c.material_id == material_id && c.property == swapped)
     }
 
+    /// Resolve a physical input through the same selection and evidence rules as a direct query.
+    fn mrf_claim(
+        &self,
+        material: &str,
+        property: &str,
+        basis: &str,
+        unit: &str,
+        axes: &[(&str, &str)],
+    ) -> WastedbResult<(String, Ratio)> {
+        let claim = self
+            .query(&WastedbQuery {
+                material_id: material.into(),
+                property: property.into(),
+                requested_basis: basis.into(),
+                required_axes: axes.iter().map(|&(k, v)| (k.into(), v.into())).collect(),
+                purpose: QueryPurpose::PhysicalMeasurement,
+                indispensable_sidecar_kind: None,
+                require_validated: false,
+                bulk_or_in_place_density_query: false,
+            })?
+            .claim;
+        if claim.unit != unit {
+            return Err(WastedbRefusal::new(
+                codes::REF_OUTSIDE_VALIDITY,
+                format!(
+                    "claim {:?} has unit {:?}, expected {unit:?} for {property}",
+                    claim.claim_id, claim.unit
+                ),
+            ));
+        }
+        // A float comparison can accept 1.000000000000000001 as one, or
+        // underflow a tiny negative value to zero. Check the whole interval
+        // in the arithmetic used by the material balance before point use.
+        let exact = |field: &str| {
+            parse_exact_decimal_ratio(field).map_err(|e| {
+                WastedbRefusal::new(
+                    codes::REF_OUTSIDE_VALIDITY,
+                    format!(
+                        "claim {:?} lies outside the exact range: {}",
+                        claim.claim_id, e.cause
+                    ),
+                )
+            })
+        };
+        let value = exact(&claim.value)?;
+        let low = exact(&claim.uncertainty_low)?;
+        let high = exact(&claim.uncertainty_high)?;
+        if low.is_negative()
+            || low > value
+            || value > high
+            || (unit == "kg/kg" && high > Ratio::ONE)
+        {
+            return Err(WastedbRefusal::new(
+                codes::REF_OUTSIDE_VALIDITY,
+                format!(
+                    "claim {:?} value {value} or interval [{low}, {high}] is invalid for {property}",
+                    claim.claim_id
+                ),
+            ));
+        }
+        Ok((claim.claim_id, value))
+    }
+
+    fn mrf_inputs(&self, member: &PackClaim) -> WastedbResult<MrfComponentInputs> {
+        let mat = &member.material_id;
+        let (fraction_claim_id, fraction) = self.mrf_claim(
+            mat,
+            "component_mass_fraction_as_generated",
+            "as_generated_wet",
+            "kg/kg",
+            &[("year", "2018"), ("region", "US")],
+        )?;
+        if fraction_claim_id != member.claim_id {
+            return Err(WastedbRefusal::new(
+                codes::REF_BUNDLE_MISMATCH,
+                format!(
+                    "the selected fraction for {mat} is not closure member {:?}",
+                    member.claim_id
+                ),
+            ));
+        }
+        let (moisture_claim_id, wet_basis_moisture) = self.mrf_claim(
+            mat,
+            "moisture_content_wet_basis",
+            "wet_mass",
+            "kg/kg",
+            &[("moisture_basis_known", "true")],
+        )?;
+        let (bmp_claim_id, dry_bmp) = self.mrf_claim(
+            mat,
+            "bmp_per_dry_mass",
+            "dry_mass",
+            "m3_CH4/Mg",
+            &[("mass_basis_known", "true"), ("stp", W0_GAS_STP)],
+        )?;
+        Ok(MrfComponentInputs {
+            fraction,
+            wet_basis_moisture,
+            dry_bmp,
+            fraction_claim_id,
+            moisture_claim_id,
+            bmp_claim_id,
+        })
+    }
+
     /// `GATE-MAT-03` MRF paper-removal transformation oracle: removes `paper_capture_fraction` (e.g. `3/5`) of the
     /// `msw_paper` component from an `input_mass_kg` stream carrying the exact `msw_composition_2018_as_generated`
     /// simplex (`Other = 2.9%`, exact sum `1.000`, zero renormalization).
@@ -1178,7 +1349,7 @@ impl WasteMaterialBundle {
             .sidecar
             .closure_groups
             .iter()
-            .find(|g| g.group_id == "msw_composition_2018_as_generated")
+            .find(|g| g.group_id == MSW_2018_GROUP)
             .ok_or_else(|| {
                 WastedbRefusal::new(
                     codes::REF_BUNDLE_MISMATCH,
@@ -1190,6 +1361,7 @@ impl WasteMaterialBundle {
             .map_err(|e| WastedbRefusal::new(codes::REF_COMPOSITION_UNCLOSED, e.to_string()))?;
         let mut upstream_masses: BTreeMap<String, Ratio> = BTreeMap::new();
         let mut residual_masses: BTreeMap<String, Ratio> = BTreeMap::new();
+        let mut inputs = BTreeMap::new();
         let mut recovered_paper_kg = Ratio::ZERO;
 
         for cid in &group.member_claim_ids {
@@ -1199,10 +1371,11 @@ impl WasteMaterialBundle {
                     format!("closure group references missing claim_id {cid:?}"),
                 )
             })?;
-            let frac = parse_exact_decimal_ratio(&claim.value)?;
+            let component = self.mrf_inputs(claim)?;
             let comp_mass = total_in
-                .checked_mul(frac)
+                .checked_mul(component.fraction)
                 .map_err(|e| WastedbRefusal::new(codes::REF_COMPOSITION_UNCLOSED, e.to_string()))?;
+            inputs.insert(claim.material_id.clone(), component);
             upstream_masses.insert(claim.material_id.clone(), comp_mass);
             if claim.material_id == "msw_paper" {
                 let removed = comp_mass.checked_mul(paper_capture_fraction).map_err(|e| {
@@ -1255,13 +1428,14 @@ impl WasteMaterialBundle {
         }
 
         // Compute mass-weighted dry BMP (m3 CH4 / Mg dry) before and after paper removal.
-        let upstream_bmp = self.weighted_dry_bmp(&upstream_masses)?;
-        let residual_bmp = self.weighted_dry_bmp(&residual_masses)?;
+        let upstream_bmp = Self::weighted_dry_bmp(&inputs, &upstream_masses)?;
+        let residual_bmp = Self::weighted_dry_bmp(&inputs, &residual_masses)?;
 
         Ok(MrfPaperRemovalResult {
             input_mass_kg: total_in,
             recovered_paper_kg,
             residual_total_kg,
+            inputs,
             upstream_masses,
             residual_masses,
             residual_fractions,
@@ -1270,50 +1444,54 @@ impl WasteMaterialBundle {
         })
     }
 
-    fn weighted_dry_bmp(&self, wet_masses: &BTreeMap<String, Ratio>) -> WastedbResult<f64> {
-        let mut total_dry_kg = 0.0_f64;
-        let mut total_ch4_l = 0.0_f64; // m3/Mg == L/kg
-        for (mat, wet_ratio) in wet_masses {
-            let wet_kg = wet_ratio.num() as f64 / wet_ratio.den() as f64;
-            let moist = self
-                .claims
-                .values()
-                .find(|c| c.material_id == *mat && c.property == "moisture_content_wet_basis")
-                .and_then(|c| c.value.parse::<f64>().ok())
-                .ok_or_else(|| {
-                    WastedbRefusal::new(
-                        codes::REF_OUTSIDE_VALIDITY,
-                        format!("missing moisture_content_wet_basis for {mat}"),
-                    )
-                })?;
-            let bmp = self
-                .claims
-                .values()
-                .find(|c| c.material_id == *mat && c.property == "bmp_per_dry_mass")
-                .and_then(|c| c.value.parse::<f64>().ok())
-                .ok_or_else(|| {
-                    WastedbRefusal::new(
-                        codes::REF_OUTSIDE_VALIDITY,
-                        format!("missing bmp_per_dry_mass for {mat}"),
-                    )
-                })?;
-            let dry_kg = wet_kg * (1.0 - moist);
-            total_dry_kg += dry_kg;
-            total_ch4_l += dry_kg * bmp;
+    fn weighted_dry_bmp(
+        inputs: &BTreeMap<String, MrfComponentInputs>,
+        wet_masses: &BTreeMap<String, Ratio>,
+    ) -> WastedbResult<f64> {
+        let outside = |e: ArithError| {
+            WastedbRefusal::new(
+                codes::REF_OUTSIDE_VALIDITY,
+                format!("dry methane potential: {e}"),
+            )
+        };
+        let mut total_dry_kg = Ratio::ZERO;
+        let mut total_ch4_l = Ratio::ZERO; // m3/Mg == L/kg
+        for (mat, wet_kg) in wet_masses {
+            let component = &inputs[mat];
+            let solids = Ratio::ONE
+                .checked_sub(component.wet_basis_moisture)
+                .map_err(outside)?;
+            let dry_kg = wet_kg.checked_mul(solids).map_err(outside)?;
+            let gas_l = dry_kg.checked_mul(component.dry_bmp).map_err(outside)?;
+            total_dry_kg = total_dry_kg.checked_add(dry_kg).map_err(outside)?;
+            total_ch4_l = total_ch4_l.checked_add(gas_l).map_err(outside)?;
         }
-        if !total_dry_kg.is_finite() || total_dry_kg <= 0.0 {
+        if total_dry_kg <= Ratio::ZERO {
             return Err(WastedbRefusal::new(
                 codes::REF_OUTSIDE_VALIDITY,
-                "weighted dry mass must be positive and finite",
+                "weighted dry mass must be positive",
             ));
         }
-        Ok(total_ch4_l / total_dry_kg)
+        let yield_per_dry_mass = total_ch4_l.checked_div(total_dry_kg).map_err(outside)?;
+        Ok(yield_per_dry_mass.num() as f64 / yield_per_dry_mass.den() as f64)
     }
+}
+
+/// Selected once per material and reused before and after removing paper.
+#[derive(Debug, Clone)]
+pub struct MrfComponentInputs {
+    pub fraction_claim_id: String,
+    pub moisture_claim_id: String,
+    pub bmp_claim_id: String,
+    fraction: Ratio,
+    wet_basis_moisture: Ratio,
+    dry_bmp: Ratio,
 }
 
 /// Output of [`WasteMaterialBundle::mrf_remove_paper_oracle`] (`GATE-MAT-03`).
 #[derive(Debug, Clone)]
 pub struct MrfPaperRemovalResult {
+    pub inputs: BTreeMap<String, MrfComponentInputs>,
     pub input_mass_kg: Ratio,
     pub recovered_paper_kg: Ratio,
     pub residual_total_kg: Ratio,
@@ -1340,7 +1518,7 @@ pub fn gas_yield_m3_per_mg_to_ft3_per_st(m3_per_mg: f64) -> f64 {
     m3_per_mg * FT3_PER_M3 * MG_PER_SHORT_TON
 }
 
-/// Parse an exact finite decimal string (e.g. `"0.231"`, `"1.000"`, `"29"`) into an exact [`Ratio`].
+/// Parse an exact decimal (e.g. `"0.231"`, `"1.000"`, `"29"`, `"1e-1"`) without floating-point rounding.
 pub fn parse_exact_decimal_ratio(s: &str) -> WastedbResult<Ratio> {
     let t = s.trim();
     if t.is_empty() {
@@ -1355,6 +1533,24 @@ pub fn parse_exact_decimal_ratio(s: &str) -> WastedbResult<Ratio> {
         (false, rest)
     } else {
         (false, t)
+    };
+    let overflow = || {
+        WastedbRefusal::new(
+            codes::REF_PARITY_OR_JSON_MANIFEST,
+            format!("decimal scale overflow {s:?}"),
+        )
+    };
+    let (body, exponent) = match body.split_once(['e', 'E']) {
+        Some((mantissa, exp)) => (
+            mantissa,
+            exp.parse::<i32>().map_err(|_| {
+                WastedbRefusal::new(
+                    codes::REF_PARITY_OR_JSON_MANIFEST,
+                    format!("invalid exponent in {s:?}"),
+                )
+            })?,
+        ),
+        None => (body, 0),
     };
     let (int_part, frac_part) = match body.split_once('.') {
         Some((a, b)) => (a, b),
@@ -1375,7 +1571,16 @@ pub fn parse_exact_decimal_ratio(s: &str) -> WastedbResult<Ratio> {
         ));
     }
     let digits = format!("{int_part}{frac_part}");
-    let mut num: i128 = digits.parse().map_err(|_| {
+    let significant = digits.trim_end_matches('0');
+    if significant.is_empty() {
+        return Ok(Ratio::ZERO);
+    }
+    let scale = i32::try_from(significant.len())
+        .map_err(|_| overflow())?
+        .checked_sub(i32::try_from(int_part.len()).map_err(|_| overflow())?)
+        .and_then(|n| n.checked_sub(exponent))
+        .ok_or_else(overflow)?;
+    let mut num: i128 = significant.parse().map_err(|_| {
         WastedbRefusal::new(
             codes::REF_PARITY_OR_JSON_MANIFEST,
             format!("decimal overflow {s:?}"),
@@ -1389,12 +1594,15 @@ pub fn parse_exact_decimal_ratio(s: &str) -> WastedbResult<Ratio> {
             )
         })?;
     }
-    let den = 10_i128.checked_pow(frac_part.len() as u32).ok_or_else(|| {
-        WastedbRefusal::new(
-            codes::REF_PARITY_OR_JSON_MANIFEST,
-            format!("decimal scale overflow {s:?}"),
-        )
-    })?;
+    let factor = 10_i128
+        .checked_pow(scale.unsigned_abs())
+        .ok_or_else(overflow)?;
+    let den = if scale < 0 {
+        num = num.checked_mul(factor).ok_or_else(overflow)?;
+        1
+    } else {
+        factor
+    };
     Ratio::new(num, den)
         .map_err(|e| WastedbRefusal::new(codes::REF_PARITY_OR_JSON_MANIFEST, e.to_string()))
 }
