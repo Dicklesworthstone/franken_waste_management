@@ -6,6 +6,19 @@ export interface Box {
   y1: number;
 }
 export const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+/** Where an element sits over the canvas, if it does. */
+export const over = (el: Element | null, at: DOMRect): Box | undefined => {
+  const r = el?.getBoundingClientRect();
+  if (!r?.width || r.right <= at.left || r.left >= at.right || r.bottom <= at.top || r.top >= at.bottom) return;
+  return { x0: r.left - at.left, y0: r.top - at.top, x1: r.right - at.left, y1: r.bottom - at.top };
+};
+/**
+ * The room a twin's panels leave over its picture, for the hint and the buttons there (stage.css): the middle of the gap
+ * between the answer and the panel beside it, how wide the gap is, and how high the strip under them stands. Nothing
+ * until all three are over the canvas.
+ */
+export const room = (at: DOMRect, panel?: Box, out?: Box, strip?: Box) =>
+  panel && out && strip ? `--mid:${Math.round((out.x1 + panel.x0) / 2)}px;--free:${Math.round(panel.x0 - out.x1)}px;--floor:${Math.round(at.height - strip.y0)}px` : "";
 
 /** The space left between a label and whatever it slid away from, in pixels. */
 export const GAP = 6;

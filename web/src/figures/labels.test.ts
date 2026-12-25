@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dodge, GAP, overlaps, type Box } from "./labels";
+import { dodge, GAP, overlaps, room, type Box } from "./labels";
 
 const box = (x0: number, y0: number, x1: number, y1: number): Box => ({ x0, y0, x1, y1 });
 const moved = (b: Box, shift: number): Box => ({ ...b, x0: b.x0 + shift, x1: b.x1 + shift });
@@ -74,4 +74,13 @@ test("whatever the layout, an answer is clear of every box and inside the scene"
   }
   // Enough of them had to move for that to mean something.
   expect(slid).toBeGreaterThan(1000);
+});
+
+test("the hint stands in the middle of the gap between the answer and the panel, above the strip", () => {
+  // Gas at 1100 by 800: the answer's right edge at 416, the panel's left at 764, the strip 193 px off the canvas's foot.
+  const at = { height: 861 } as DOMRect;
+  const [out, panel, strip] = [box(32, 422, 416, 654), box(764, 90, 1068, 412), box(32, 668, 1068, 812)];
+  expect(room(at, panel, out, strip)).toBe("--mid:590px;--free:348px;--floor:193px");
+  // Not yet laid out over the canvas, it says nothing, and the stylesheet's own place stands.
+  expect(room(at, panel, undefined, strip)).toBe("");
 });

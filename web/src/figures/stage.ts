@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { outdoors, type Outdoors, type Weather } from "../models/light";
 import { compiled } from "../models/shaders";
 import { clamp, fit, glide, loop, reduced } from "./lib";
-import { dodge, overlaps, type Box } from "./labels";
+import { dodge, over, overlaps, room, type Box } from "./labels";
 
 /** Whether the processor would draw the scene. Browsers don't always count that as the major caveat they're asked about. */
 export function drawnInSoftware(gl: WebGLRenderingContext | WebGL2RenderingContext) {
@@ -164,18 +164,15 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
   /* ---------- Labels, kept clear of the panels beside them and of each other ---------- */
   /** How far each label has slid sideways. */
   const slid = new Map<Pin, number>();
-  /** Where something sits over the canvas, if it does. */
-  const over = (el: Element | null, at: DOMRect): Box | undefined => {
-    const r = el?.getBoundingClientRect();
-    if (!r?.width || r.right <= at.left || r.left >= at.right || r.bottom <= at.top || r.top >= at.bottom) return;
-    return { x0: r.left - at.left, y0: r.top - at.top, x1: r.right - at.left, y1: r.bottom - at.top };
-  };
   let free = "";
   let stale = true;
   /** Measuring lays the page out, so it is done when something has changed size, and before that is drawn. */
   const resized = new ResizeObserver(() => {
     stale = true;
     if (shown) label(0);
+    // Before the scene takes over, only the room the panels leave is measured, for the hint and the buttons over the
+    // still picture. Placed when the scene first drew, they jumped as it did.
+    else obstacles();
   });
   const watched = new WeakSet<Element>();
   const watch = (el: Element | null) => {
@@ -194,7 +191,7 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
       watch(el);
       return over(el, at);
     });
-    const next = panel && out && strip ? `--mid:${Math.round((out.x1 + panel.x0) / 2)}px;--free:${Math.round(panel.x0 - out.x1)}px;--floor:${Math.round(at.height - strip.y0)}px` : "";
+    const next = room(at, panel, out, strip);
     if (next !== free) box.style.cssText = free = next;
     const own = [...box.querySelectorAll(`${"used" in root.dataset ? "" : ":scope > .hint, "}:scope > button`)].map((el) => {
       watch(el);
@@ -280,6 +277,8 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
     drawn();
     turning.poke();
   };
+  // The observer's first report of the canvas's size, after the next layout, places them.
+  watch(canvas);
   let ratio = 1;
   let cap = 2;
   let last = 0;

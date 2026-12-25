@@ -598,6 +598,56 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.locator("main a[href^='/plan/']").first().waitFor();
     await until(page, "#status", /^\d+ of \d+ matching sections$/);
   },
+  async "the twins' panels stay put as their scenes go live and dress"() {
+    // A line a twin added under its panels (the trees' credit) once lifted them 17 px at 1440 wide and 43 px at 1100, a
+    // layout shift of 0.10 to 0.16 as the browser scores it. Scrolled through the twins at a reader's pace, waiting at
+    // each until its photograph is dressed, what moves inside them has to stay under a fifth of that.
+    const photographed = front.includes('name="fwaste-aerial"');
+    await Promise.all(
+      [[1100, 800], [1440, 900]].map(async ([width, height]) => {
+        const page = await open("/", { viewport: { width: width!, height: height! } });
+        await page.evaluate(() => {
+          interface Shift extends PerformanceEntry {
+            value: number;
+            hadRecentInput: boolean;
+            sources: { node: Node | null }[];
+          }
+          const moved: [string, number][] = [];
+          (globalThis as unknown as { moved: typeof moved }).moved = moved;
+          new PerformanceObserver((list) => {
+            for (const e of list.getEntries() as Shift[]) {
+              if (e.hadRecentInput) continue;
+              const ids = new Set(e.sources.map((s) => (s.node instanceof Element ? s.node : s.node?.parentElement)?.closest("section.stage")?.id ?? ""));
+              ids.delete("");
+              if (ids.size) moved.push([[...ids].join(" and "), e.value]);
+            }
+          }).observe({ type: "layout-shift", buffered: true });
+        });
+        // In the page, not in their chapters (offsetTop counts from those).
+        const stages = await page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>("section.stage")].map((s) => {
+            const r = s.getBoundingClientRect();
+            return [s.id, r.top + scrollY, r.bottom + scrollY] as const;
+          }),
+        );
+        const dressed = new Set<string>();
+        for (let y = 0; y < stages.at(-1)![2]; y += Math.round(height! / 2)) {
+          await page.evaluate((top) => scrollTo({ top, behavior: "instant" }), y);
+          await page.waitForTimeout(400);
+          for (const [id, top, bottom] of stages) {
+            if (!photographed || dressed.has(id) || !["storm", "lidar"].includes(id) || y < top || y >= bottom) continue;
+            await page.waitForFunction((x) => !!document.getElementById(x)!.dataset.dressed, id, { timeout: 40_000 }).catch(() => assert.fail(`${id} never took its photograph at ${width}px`));
+            await page.waitForTimeout(1000);
+            dressed.add(id);
+          }
+        }
+        await page.waitForTimeout(1000);
+        const moved = await page.evaluate(() => (globalThis as unknown as { moved: [string, number][] }).moved);
+        const score = moved.reduce((sum, [, v]) => sum + v, 0);
+        assert(score < 0.02, `the twins moved by ${score.toFixed(3)} at ${width}px: ${moved.map(([id, v]) => `${id} ${v.toFixed(3)}`).join(", ")}`);
+      }),
+    );
+  },
   async "nothing overflows at any width"() {
     await Promise.all(
       [320, 390, 768, 1000, 1180, 1920].map(async (width) => {
