@@ -82,3 +82,17 @@ def parse_step(raw, name):
             or type(code) is not int or not -(2**63) <= code < 2**63):
         raise ValueError(f"invalid duration or exit for {name}")
     return row
+
+
+def parse_evidence_step(raw, name):
+    """The W0 and custody tests emit either a report or one complete wire refusal."""
+    row = parse_step(raw, name)  # Checks and consumes duration_ms.
+    if row.keys() != {"log", "gate", "bead", "run_id", "step", "command", "exit_code",
+                      "envelope_digest", "evidence", "refusal_codes", "next_actions"}:
+        raise ValueError(f"unexpected or missing step fields for {name}")
+    value = row["evidence"]
+    if not isinstance(value, dict) or not value:
+        raise ValueError(f"missing evidence at {row['step']}")
+    if row["exit_code"] and value.keys() != {"code", "exit", "cause", "next", "retry", "evidence"}:
+        raise ValueError(f"unexpected or missing refusal fields at {row['step']}")
+    return row

@@ -113,18 +113,24 @@ The original material, source and commercial treatment remain separate.
 
 ## Reproduce the check
 
-Run in Bash at the repository root with the configured Cargo shim. The script
-runs the Rust implementation directly under [§57.20](../planning/beads_gen/desc/BD-060.md).
+Run in Bash at the repository root with the configured Cargo shim and Python 3.11
+or later. The script runs the Rust implementation directly under
+[§57.20](../planning/beads_gen/desc/BD-060.md).
 It checks every step against the run ID, recomputes the evidence digests and checks
 each expected refusal and action. The second command challenges that reader with
-the same transcript. Keep the output in the ignored data directory.
+the same transcript, including shifts of one microgram between dates that leave
+the total intact. Keep the output in the ignored data directory. The direct
+run allows 30 minutes for Cargo plus the configured RCH wait for a worker.
 
 ```bash
 set -euo pipefail
 umask 077
+mkdir -p data
 out=$(mktemp -d data/tickets.XXXXXXXX)
 export FWASTE_E2E_RUN_ID="bd-060-${out##*.}"
-timeout -k 10 1900 bash tests/e2e/gate-stream-01/bd-060.sh | tee -a "$out/steps.jsonl"
+source tests/e2e/bd-027/cargo_wait.sh
+seconds=$(fwaste_trace_cargo_seconds)
+timeout -k 10 "$((seconds + 100))" bash tests/e2e/gate-stream-01/bd-060.sh | tee -a "$out/steps.jsonl"
 timeout -k 10 160 python3 -I -B tests/e2e/gate-stream-01/test_trace.py < "$out/steps.jsonl"
 ```
 
@@ -162,8 +168,27 @@ Both overflow paths return the core arithmetic error. The corresponding test ste
 succeeds only when neither call produces a report.
 
 The script expects 28 named steps. Five report successful checks and 23 exercise
-typed refusals. The transcript checker must accept the original and reject all
-13 damaged copies, including a stale run ID, substituted mass and missing action.
+typed refusals. The [reader](../tests/e2e/gate-stream-01/check.py) regenerates the
+million source weights from seed 60 and computes each calendar day's total with
+Python integers. It compares the three years separately and uses all 936 days to
+reconstruct the report digest. It also recalculates the leap-day example and both
+receipt reports in observation order.
+
+The reader must accept the original and reject each damaged copy, even when
+the evidence digest is recalculated. One moves a microgram between years. Another moves it
+between two days of the same year and supplies that new report digest for both
+passes. Both changes preserve the grand total.
+
+Two refusals use the same code for different one-microgram errors. A scale
+ticket declares a net weight one microgram above gross minus tare. A separate
+boundary account declares a residual one microgram below inflow minus outflow.
+The reader checks the full reason for each refusal and the next action.
+Changing an amount to balance either account must fail the check. Replacing
+the inequality with an equals sign must fail even if all the amounts agree
+with the original transcript.
+The reader also rejects unexpected fields. For example, an added success flag
+would contradict a refusal even if the rest of the record were intact.
+
 The same Cargo run generates and shrinks cases for allocation, scaled versus
 estimated movements, service measures, observation cuts and transfer boundaries.
 
