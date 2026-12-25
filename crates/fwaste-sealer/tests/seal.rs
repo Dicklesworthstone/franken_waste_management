@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// A scratch directory under `CARGO_TARGET_TMPDIR` holding one store at `store`. Dropping it restores the store's
+/// A scratch directory under `CARGO_TARGET_TMPDIR` holding one store. Dropping it restores the store's
 /// mode, so the directory can be removed even after a test that sealed it failed.
 struct Scratch {
     root: PathBuf,
@@ -323,12 +323,14 @@ fn privileged(dir: &Path) -> bool {
 /// The sealer binary run by an account that does not own the store (module docs). With `hidden`, that account
 /// cannot reach the store at all: the store's parent is closed to it as well.
 fn as_other(s: &Scratch, hidden: bool, args: &[&str]) -> (Value, i32) {
+    let parent = s.store.parent().unwrap();
     if privileged(&s.root) {
-        // `nobody` reaches the store only through the directories this test created: open them to traversal,
-        // unless the store is to be hidden.
-        mode(s.root.parent().unwrap(), 0o711);
-        mode(&s.root, if hidden { 0o700 } else { 0o711 });
+        // Start setpriv in the test's own directory. With absolute paths an
+        // unrelated private ancestor (e.g. Cargo's tmp/) can deny every
+        // lookup, even when the store itself would be visible.
+        mode(parent, if hidden { 0o700 } else { 0o711 });
         let mut cmd = Command::new("setpriv");
+        cmd.current_dir(parent);
         cmd.args([
             "--reuid=65534",
             "--regid=65534",
@@ -336,10 +338,13 @@ fn as_other(s: &Scratch, hidden: bool, args: &[&str]) -> (Value, i32) {
             "--",
             env!("CARGO_BIN_EXE_fwaste-sealer"),
         ])
-        .args(args);
+        .args(args.iter().map(|arg| {
+            let path = Path::new(arg);
+            path.strip_prefix(parent).unwrap_or(path)
+        }));
         output(&mut cmd, args)
     } else {
-        let closed = if hidden { &s.root } else { &s.store };
+        let closed = if hidden { parent } else { &s.store };
         let was = fs::metadata(closed).unwrap().permissions().mode() & 0o777;
         mode(closed, 0o000);
         let out = sealer(args);
@@ -350,11 +355,16 @@ fn as_other(s: &Scratch, hidden: bool, args: &[&str]) -> (Value, i32) {
 
 #[test]
 fn another_account_is_denied_every_read_alike_and_refused_with_604() {
-    let s = fresh("witness");
+    // Force a private ancestor even on workers with a traversable target.
+    let mut s = fresh("witness");
+    mode(&s.root, 0o700);
+    let parent = s.root.join("case");
+    fs::create_dir(&parent).unwrap();
+    s.store = parent.join("store");
     let st = SealedStore::init(&s.store).unwrap();
     let block = st.draw("fl-1", &req(1)).unwrap();
-    let input = s.root.join("private.json");
-    let bundle = s.root.join("public");
+    let input = parent.join("private.json");
+    let bundle = parent.join("public");
     evaluator_file(&input, &mark_table(&block));
     let pin = st.seal_marks(&input, &bundle).unwrap();
     st.put_truth("w-1", &[truth("p1", 100, 40, 30)]).unwrap();
@@ -394,6 +404,7 @@ fn another_account_is_denied_every_read_alike_and_refused_with_604() {
     let (w, code) = as_other(&s, false, &["witness", "--store", store]);
     assert_eq!(code, 0, "{w}");
     assert_eq!(w["witness"]["reachable"], true);
+    assert_eq!(w["witness"]["sealed"], true);
     assert_eq!(answers(&w), ["denied"; 6]);
     assert_eq!(w["witness"]["probes"][4]["item"], MARKS);
     assert_eq!(w["witness"]["probes"][5]["item"], "absent-control");
@@ -402,6 +413,8 @@ fn another_account_is_denied_every_read_alike_and_refused_with_604() {
     let (w, code) = as_other(&s, true, &["witness", "--store", store]);
     assert_eq!(code, 8, "{w}");
     assert_eq!(w["witness"]["reachable"], false);
+    assert_eq!(w["witness"]["sealed"], false);
+    assert_eq!(answers(&w), ["denied"; 6]);
 
     // The other account's draw is refused with FWASTE-REF-604 (exit 7) in a checked envelope, and writes nothing.
     let (r, code) = as_other(
@@ -433,7 +446,7 @@ fn another_account_is_denied_every_read_alike_and_refused_with_604() {
     let (a, b) = (replay("0"), replay("7"));
     assert_eq!(a.1, 7);
     assert_eq!(a.0["refusals"], b.0["refusals"]);
-    for path in [&bundle, &s.root.join("absent")] {
+    for path in [&bundle, &parent.join("absent")] {
         let (refused, code) = as_other(
             &s,
             false,
@@ -451,7 +464,7 @@ fn another_account_is_denied_every_read_alike_and_refused_with_604() {
         assert_eq!(refused["refusals"], r["refusals"]);
         assert_eq!(refused["next_actions"], r["next_actions"]);
     }
-    for path in [&input, &s.root.join("absent")] {
+    for path in [&input, &parent.join("absent")] {
         let (refused, code) = as_other(
             &s,
             false,
@@ -468,6 +481,10 @@ fn another_account_is_denied_every_read_alike_and_refused_with_604() {
         assert_eq!(code, 7);
         assert_eq!(refused["refusals"], r["refusals"]);
     }
+    assert_eq!(
+        fs::metadata(&s.root).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
     assert_eq!(fs::read(s.store.join(DRAWS)).unwrap(), log);
 }
 
