@@ -783,9 +783,11 @@ requested as bulk. It also checks that a request for validated evidence
 returns no estimate. A wrong bundle pin and a wrong sidecar pin must each
 offer a safe comparison with the packaged reference.
 
-The current release produces 114 steps. The replay checks their original
-responses and challenges 50 altered copies in memory. Keep the log and
-capture directory together.
+First save a proposal for all 114 steps. Generating it reads the executable
+and the public tables without running the program. Review the proposed path,
+SHA-256 and commands before running the check. Keep the reviewed proposal
+separate from the output you will check. It includes the absolute path to
+the executable, so keep it private.
 
 ```bash
 set -euo pipefail
@@ -794,12 +796,31 @@ mkdir -p data
 out=$(mktemp -d "$PWD/data/w0.XXXXXXXX")
 mkdir "$out/capture"
 run="w0-${out##*.}"
+exe=$(command -v fwaste)
+timeout -k 10 60 python3 -I -B tests/e2e/bd-050/installed.py \
+  --binary "$exe" --registration > "$out/proposal.json"
+jq '{argv, steps: [.steps[].command]}' "$out/proposal.json"
+pin=$(jq -er '.argv[-1]' "$out/proposal.json")
+```
+
+After review, continue in the same shell.
+
+```bash
 FWASTE_E2E_CAPTURE="$out/capture" FWASTE_E2E_RUN_ID="$run" \
   timeout -k 10 300 python3 -I -B tests/e2e/bd-050/installed.py \
-  --binary "$(command -v fwaste)" | tee -a "$out/steps.jsonl"
-timeout -k 10 60 python3 -I -B tests/e2e/bd-050/test_installed.py \
-  "$out/capture" "$run" < "$out/steps.jsonl"
+  --binary "$exe" --binary-sha256 "$pin" | tee -a "$out/steps.jsonl"
+timeout -k 10 120 python3 -I -B tests/e2e/bd-050/test_installed.py \
+  "$out/capture" "$run" --registration "$out/proposal.json" \
+  --binary "$exe" < "$out/steps.jsonl"
 ```
+
+Replay hashes the copy you supply without executing it. That copy may
+live elsewhere. The recorded commands must still use the proposed path,
+even if someone changed the log and every capture header together. Replay
+checks the original responses and challenges 50 altered copies in memory.
+For older runs, omit both replay options to check the responses without
+verifying the executable. A proposal alone cannot prove which process ran
+or serve as a signed gate record.
 
 ### Export the reviewed W0 sources
 
