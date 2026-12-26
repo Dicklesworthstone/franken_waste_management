@@ -536,6 +536,21 @@ if (lFold.x > 0.0 && lFine > 0.0) normal = wornLean(normal, -vViewPosition, vOwn
  * keeping: leave it out for a close view, and use about half a pixel's width for one from far off. `scale` makes all of
  * them smaller, as shredding does.
  */
+/**
+ * Makes ahead, a kind a step, the shapes makeLitter(count, seed, o) draws its objects with, so that it finds them made:
+ * made in it, the working face's took 52 ms in bun, and 1 ms once made.
+ */
+export function* litterShaping(seed: number, o: { kinds?: Partial<Record<LitterKind, number>>; grain?: number } = {}): Generator<void, void> {
+  for (const k of LITTER) {
+    if (!(o.kinds?.[k] ?? KINDS[k].share)) continue;
+    if (!made(k, 1 + (seed % 3))) {
+      litterGeometry(k, 1 + (seed % 3));
+      yield;
+    }
+    shapeAt(k, 1 + (seed % 3), o.grain ?? 0);
+    yield;
+  }
+}
 export function makeLitter(count: number, seed: number, o: { kinds?: Partial<Record<LitterKind, number>>; dirt?: number; grain?: number; scale?: number } = {}): Litter {
   const { things, n } = draw(count, seed, o.kinds ?? {}, o.dirt ?? 0.3, o.scale ?? 1);
   const group = new THREE.Group();

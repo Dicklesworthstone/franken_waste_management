@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
 import { stats } from "./kit";
-import { cutFace, cutGeometry, cutting, LITTER, litterGeometry, loose, makeLitter, tight, wasteMaterial } from "./waste";
+import { cutFace, cutGeometry, cutting, LITTER, litterGeometry, litterShaping, loose, makeLitter, tight, wasteMaterial } from "./waste";
 
 const size = (kind: (typeof LITTER)[number]) => {
   const v = new THREE.Vector3();
@@ -113,3 +113,28 @@ test("each heap the page photographs lays its copies a kind of thing a step", ()
     THREE.InstancedMesh.prototype.setMatrixAt = at;
   }
 }, 60_000);
+
+test("litter's shapes made ahead, a kind a step, leave makeLitter none to make", () => {
+  // The working face's mix, at grains no other test draws with, so that nothing is made before.
+  const kinds = { scrap: 6, bottle: 0, can: 0, bag: 26, box: 14, card: 16, torn: 16, film: 8, pallet: 2.5, cushion: 3, timber: 6, tyre: 2 };
+  let made = 0;
+  const set = THREE.BufferGeometry.prototype.setAttribute;
+  THREE.BufferGeometry.prototype.setAttribute = function (this: THREE.BufferGeometry, ...a: Parameters<typeof set>) {
+    made++;
+    return set.apply(this, a);
+  };
+  try {
+    const job = litterShaping(12, { grain: 0.055, kinds });
+    let steps = 0;
+    while (!job.next().done) steps++;
+    expect(steps).toBeGreaterThanOrEqual(10);
+    made = 0;
+    makeLitter(240, 12, { grain: 0.055, kinds }).dispose();
+    expect(made).toBe(0);
+    // A grain not made ahead is made there, as before.
+    makeLitter(240, 12, { grain: 0.045, kinds }).dispose();
+    expect(made).toBeGreaterThan(0);
+  } finally {
+    THREE.BufferGeometry.prototype.setAttribute = set;
+  }
+});

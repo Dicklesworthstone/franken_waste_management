@@ -997,6 +997,10 @@ function lines(a: number, b: number, n: number, on: number[]): number[] {
   return out;
 }
 export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
+  return atOnce(blocking(shape, o));
+}
+/** makeBlock() a few rows of its ground a step, for a page that builds it between frames: at once, it took 25 to 50 ms in bun. */
+export function* blocking(shape: Shape, o: BlockOptions = {}): Generator<void, Block> {
   const group = new THREE.Group();
   group.name = "landfill";
   const strata = new THREE.DataTexture(new Uint8Array(2 * TEXELS * 4), 2, TEXELS);
@@ -1036,7 +1040,8 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   // Spot (i, j) is number j * row + i.
   const row = nx + 1;
   const part = new Float64Array(7);
-  for (let j = 0; j <= nz; j++)
+  for (let j = 0; j <= nz; j++) {
+    if (j % 16 === 15) yield;
     for (let i = 0; i <= nx; i++) {
       const x = xs[i]!;
       const z = zs[j]!;
@@ -1057,6 +1062,8 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
       way[k * 2] = part[5]!;
       way[k * 2 + 1] = part[6]!;
     }
+  }
+  yield;
   /** The normal of the heights `h` at spot k, from its neighbours on either side, `across` and `along` metres apart. */
   const slope = (h: Float32Array, out: Float32Array, k: number, west: number, east: number, south: number, north: number, across: number, along: number) => {
     const dx = (h[east]! - h[west]!) / across;
@@ -1070,7 +1077,8 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   const wide = count > 65535;
   const index = new (wide ? Uint32Array : Uint16Array)(nx * nz * 6);
   let n = 0;
-  for (let j = 0; j <= nz; j++)
+  for (let j = 0; j <= nz; j++) {
+    if (j % 32 === 31) yield;
     for (let i = 0; i <= nx; i++) {
       const k = j * row + i;
       const [a, b, c, d] = [Math.max(0, i - 1), Math.min(nx, i + 1), Math.max(0, j - 1), Math.min(nz, j + 1)];
@@ -1091,6 +1099,8 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
         index[n++] = k + row + 1;
       }
     }
+  }
+  yield;
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   g.setAttribute("normal", new THREE.BufferAttribute(nf, 3));
@@ -1132,6 +1142,7 @@ vec3 gUp; float gRough;`,
   top.customDepthMaterial = onSurface(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), uniforms, { key: "depth" });
   group.add(top);
 
+  yield;
   /* The cut sides. Each is drawn in its own plane and turned into place. */
   let lowest = Infinity;
   for (const v of B) lowest = Math.min(lowest, v);
@@ -1346,9 +1357,13 @@ if (under > 0.0) {
     to.add(mesh);
   };
   const [xr, zr] = [[...xs].reverse(), [...zs].reverse()];
+  yield;
   side(xs.map((x) => ({ x, z: z1, u: x })), (w) => w.position.set(0, 0, z1));
+  yield;
   side(zr.map((z) => ({ x: x1, z, u: -z })), (w) => (w.position.set(x1, 0, 0), (w.rotation.y = Math.PI / 2)));
+  yield;
   side(xr.map((x) => ({ x, z: z0, u: -x })), (w) => (w.position.set(0, 0, z0), (w.rotation.y = Math.PI)));
+  yield;
   side(zs.map((z) => ({ x: x0, z, u: z })), (w) => (w.position.set(x0, 0, 0), (w.rotation.y = -Math.PI / 2)));
 
   return {

@@ -11,7 +11,7 @@ import { rows, settle } from "../models/crawl";
 import { blowing, FLARE, flaring, makeBlowerSkid, makeFlare, makeWellhead, pipe, plantMats, SKID, type BlowerSkid, type Flare } from "../models/gasplant";
 import { fusing, movers } from "../models/fuse";
 import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
-import { designing, FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, YARD, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
+import { blocking, designing, FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, YARD, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
 import { GOLDEN, type Weather } from "../models/light";
 import { makeEdge, STEP, type Edge, type Lift } from "../models/liner";
 import { compiled } from "../models/shaders";
@@ -19,7 +19,7 @@ import { atOnce, slowly } from "../models/slowly";
 import { makeForest, prepareTrees, type Forest, type Placement } from "../models/trees";
 import { type Kind, kinds, pick } from "../models/woods";
 import { rigging } from "../models/truck";
-import { makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
+import { litterShaping, makeLitter, prepareWaste, wasteMaterial, type Litter } from "../models/waste";
 import { makeYard, PULL, tankerWay, yarding } from "../models/yard";
 import { clamp, mix, quiet, reduced } from "./lib";
 import { stage, type Options, type Stage, type View } from "./stage";
@@ -77,12 +77,15 @@ export interface Sunk {
   was: number;
   now: number;
 }
+/** What lies loose on the working face, as tipped. */
+const FACE_LITTER = { count: 240, seed: 12, grain: 0.06, kinds: { scrap: 6, bottle: 0, can: 0, bag: 26, box: 14, card: 16, torn: 16, film: 8, pallet: 2.5, cushion: 3, timber: 6, tyre: 2 } };
+
 export interface Mound {
   st: Stage;
   /** Builds the landfill of a site: square metres, cubic metres, and how many gas wells it filed. */
   site(area: number, volume: number, where: { state: string; at: [lon: number, lat: number] }, wells?: number | null): void;
-  /** Works out a landfill's shape ahead of `site()`, which then finds it made: a step at a time, as it took a phone 150 to
-   *  250 ms. */
+  /** Works out a landfill's shape and builds its ground ahead of `site()`, which then finds them made: a step at a time,
+   *  as the shape alone took a phone 150 to 250 ms. */
   prepare(area: number, volume: number): Promise<void>;
   /** Draws the waste at a moment. `paint` colors each year's layer. */
   show(f: Fill, plan: Packing, t: number, paint: Paint): number;
@@ -314,6 +317,9 @@ export function mound(root: HTMLElement, { tanker: tank, works, haulage, pad }: 
   scene.add(ground);
   let shape: Shape;
   let block: Block;
+  /** The ground the latest prepare() built, for the site() that follows it; `asked` counts prepare's calls. */
+  let readyBlock: { shape: Shape; block: Block } | undefined;
+  let asked = 0;
   let level = 0;
   let working = false;
   let deep = 0;
@@ -385,7 +391,7 @@ export function mound(root: HTMLElement, { tanker: tank, works, haulage, pad }: 
     g.computeVertexNormals();
     const mesh = own(new THREE.Mesh(g, fresh));
     mesh.receiveShadow = true;
-    const litter = makeLitter(240, 12, { grain: 0.06, kinds: { scrap: 6, bottle: 0, can: 0, bag: 26, box: 14, card: 16, torn: 16, film: 8, pallet: 2.5, cushion: 3, timber: 6, tyre: 2 } });
+    const litter = makeLitter(FACE_LITTER.count, FACE_LITTER.seed, FACE_LITTER);
     // Their shadows are smaller than the shadow map's texels.
     litter.group.traverse((x) => (x.castShadow = false));
     const r = rng(31);
@@ -759,7 +765,20 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       return deep;
     },
     prepare(area, volume) {
-      return slowly(designing({ area, volume })).then(() => {});
+      const mine = ++asked;
+      return slowly(
+        (function* () {
+          const made = yield* designing({ area, volume });
+          if (mine !== asked || readyBlock?.shape === made) return;
+          const next = yield* blocking(made, { gas: o.gas });
+          // A later call came meanwhile, and builds its own.
+          if (mine !== asked) return next.dispose();
+          readyBlock?.block.dispose();
+          readyBlock = { shape: made, block: next };
+          // A landfill that is still filling has a working face, and waste lying on it.
+          if (!o.gas) yield* litterShaping(FACE_LITTER.seed, FACE_LITTER);
+        })(),
+      ).then(() => {});
     },
     site(area, volume, where, count) {
       clear(built);
@@ -773,7 +792,9 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       burners?.free();
       burners = undefined;
       shape = shapeOf({ area, volume });
-      block = makeBlock(shape, { gas: o.gas });
+      block = readyBlock?.shape === shape ? readyBlock.block : makeBlock(shape, { gas: o.gas });
+      if (readyBlock && readyBlock.block !== block) readyBlock.block.dispose();
+      readyBlock = undefined;
       const s = ACROSS / shape.across;
       ground.scale.setScalar(s);
       // The cut faces +x in the scene, and the side of the landfill +z. It stands where the share cards' cameras look.
