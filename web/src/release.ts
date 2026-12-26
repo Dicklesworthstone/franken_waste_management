@@ -17,9 +17,11 @@ const install = "Run bun install --frozen-lockfile in web/ with the checked-in p
 const sha256 = (data: Uint8Array) => Bun.SHA256.hash(data, "hex");
 export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(16).padStart(16, "0").slice(0, 10);
 
-// The illustrated set from nation.ts and aerial.ts on December 24. Hash the
+// The illustrated set from nation.ts and aerial.ts on December 24, with the squares of the 16 landfills in
+// src/located.json fetched again at their new points on December 26 (32 files) and the surveyed trees of the two of
+// them that have lidar (1003691, 1007816). Each of those 16 squares was looked at and shows its landfill. Hash the
 // sorted public names and digests, independent of filesystem enumeration order.
-const illustrated = "de3cdd24b2c2c2aac5aa4d863a1a8940d27a44a6060a83a6e4f253fc22466d08";
+const illustrated = "16cde3b23253c348bfbe1227a1639b6c40d1c440b98b6fa2d0b8f78fbcb84312";
 
 /** Take only names returned by aerialFiles. Check bytes again when copying so
  * that a long render does not mix two editions or hold all the photos in RAM. */
