@@ -18,7 +18,7 @@ import * as THREE from "three";
 import { atOnce } from "./slowly";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import {
-  SITE, Noise3, bakeFree, bakingFree, bar, beam, box, clamp01, cyl, discard, grime, lamp, mats, node, noiseTexture, paint, plate, prism, rail, rng, rockGeometry, rockMaterial,
+  SITE, Noise3, bakeFree, bakingFree, bar, beam, box, clamp01, cyl, discard, grime, lamp, mats, node, noiseTexture, noising, paint, plate, prism, rail, rng, rockGeometry, rockMaterial,
   smoothstep, sphere, stats, tube, v3, type Wear,
 } from "./kit";
 
@@ -550,12 +550,17 @@ export function glow(kelvin: number): THREE.Color {
 let blanketTex: { colour: THREE.DataTexture; normal: THREE.DataTexture } | undefined;
 /** One foot of blanket: fibre quilted down by a stainless pin and washer. Tiles both ways. */
 function blanketTextures() {
+  return blanketTex ?? atOnce(blanketing());
+}
+/** blanketTextures(), 16 rows a step: made at once, it took 25 ms in bun. Made once, it is found made. */
+export function* blanketing(): Generator<void, { colour: THREE.DataTexture; normal: THREE.DataTexture }> {
   if (blanketTex) return blanketTex;
   const S = 128;
   const height = new Float32Array(S * S);
   const n = new Noise3(19);
   const colour = new Uint8Array(S * S * 4);
-  for (let j = 0; j < S; j++)
+  for (let j = 0; j < S; j++) {
+    if (j % 16 === 15) yield;
     for (let i = 0; i < S; i++) {
       const [x, y] = [i / S - 0.5, j / S - 0.5];
       const d = Math.hypot(x, y);
@@ -572,6 +577,8 @@ function blanketTextures() {
       colour[o + 2] = 255 * clamp01(k * (washer ? 0.95 : 0.9));
       colour[o + 3] = 255;
     }
+  }
+  yield;
   const normal = new Uint8Array(S * S * 4);
   for (let j = 0; j < S; j++)
     for (let i = 0; i < S; i++) {
@@ -593,7 +600,8 @@ function blanketTextures() {
     t.needsUpdate = true;
     return t;
   };
-  return (blanketTex = { colour: tex(colour, true), normal: tex(normal, false) });
+  // Another run may have made it meanwhile, and what has that one keeps it.
+  return (blanketTex ??= { colour: tex(colour, true), normal: tex(normal, false) });
 }
 
 interface Lining {
@@ -1196,6 +1204,8 @@ function* flareSteps(o: { light?: boolean }): Generator<void, Flare> {
   const side = new THREE.Group();
   const liner = new THREE.Group();
   const sideLiner = new THREE.Group();
+  // The lining's blanket, made ahead of it.
+  yield* blanketing();
   const heat = lining();
   yield* flareStatic(frame, skin, side, liner, sideLiner, heat.mat);
   if (fine) burnerSet(frame);
@@ -1262,6 +1272,9 @@ function* flareSteps(o: { light?: boolean }): Generator<void, Flare> {
   if (fine) body.add(crankMesh, canMesh, rodMesh, finish(bracket));
   yield;
 
+  // The flame and the haze draw with the worn paint's noise: made here in steps, if the job grime() started has not
+  // made it yet.
+  yield* noising();
   const flame = flameVolume(R - FLARE.plate - FLARE.blanket - 0.02);
   flame.mesh.position.y = FLARE.tips;
   const haze = shimmer(R * 0.95, 7);
@@ -1665,8 +1678,12 @@ function knockOutPot(frame: THREE.Object3D, shell: THREE.Object3D, piece: THREE.
 let knit: THREE.MeshStandardMaterial | undefined;
 /** Knitted wire, layer on layer: loops of 0.28 mm wire seen edge on. */
 function demister() {
+  return knit ?? atOnce(demisting());
+}
+/** demister(), its texture a few rows a step. Made once, it is found made. */
+export function* demisting(): Generator<void, THREE.MeshStandardMaterial> {
   if (knit) return knit;
-  const t = reliefTexture(
+  const t = yield* relieving(
     128,
     (x, y) => {
       let h = 0;
@@ -1679,14 +1696,19 @@ function demister() {
     },
     3,
   );
+  if (knit) return knit;
   for (const m of [t.normal, t.height]) m.repeat.set(9, 9);
   return (knit = new THREE.MeshStandardMaterial({ color: "#c9cdce", metalness: 0.55, roughness: 0.5, map: t.height, normalMap: t.normal }));
 }
 let checker: THREE.MeshStandardMaterial | undefined;
 /** Checker plate: lens-shaped lugs 25 mm long, each at right angles to its neighbors. Its uvs are metres. */
 function checkerPlate() {
+  return checker ?? atOnce(checkering());
+}
+/** checkerPlate(), its texture a few rows a step. Made once, it is found made. */
+export function* checkering(): Generator<void, THREE.MeshStandardMaterial> {
   if (checker) return checker;
-  const t = reliefTexture(
+  const t = yield* relieving(
     128,
     (x, y) => {
       let h = 0;
@@ -1700,18 +1722,27 @@ function checkerPlate() {
     },
     2.4,
   );
+  if (checker) return checker;
   // Two lugs each way to a tile, 30 mm apart.
   t.normal.repeat.set(1 / 0.06, 1 / 0.06);
   checker = grime(new THREE.MeshStandardMaterial({ color: "#83888a", metalness: 0.62, roughness: 0.48, normalMap: t.normal, normalScale: new THREE.Vector2(1.3, 1.3) }), { mudAmount: 0.45, dustAmount: 0.55, variation: 1.6 });
   return checker;
 }
-/** A tiling texture from a height between 0 and 1: its slopes as a normal map, and the height itself as shade. */
-function reliefTexture(S: number, height: (x: number, y: number) => number, depth: number) {
-  const h = Float32Array.from({ length: S * S }, (_, i) => height((i % S) / S, Math.floor(i / S) / S));
+/**
+ * A tiling texture from a height between 0 and 1: its slopes as a normal map, and the height itself as shade. 32 rows
+ * a step: the demister's and the checker plate's took 12 and 18 ms in bun at once.
+ */
+function* relieving(S: number, height: (x: number, y: number) => number, depth: number): Generator<void, { normal: THREE.DataTexture; height: THREE.DataTexture }> {
+  const h = new Float32Array(S * S);
+  for (let j = 0; j < S; j++) {
+    if (j % 32 === 31) yield;
+    for (let i = 0; i < S; i++) h[j * S + i] = height(i / S, j / S);
+  }
   const n = new Uint8Array(S * S * 4);
   const c = new Uint8Array(S * S * 4);
   const at = (x: number, y: number) => h[((y + S) % S) * S + ((x + S) % S)]!;
-  for (let j = 0; j < S; j++)
+  for (let j = 0; j < S; j++) {
+    if (j % 32 === 31) yield;
     for (let i = 0; i < S; i++) {
       const [dx, dy] = [(at(i - 1, j) - at(i + 1, j)) * depth, (at(i, j - 1) - at(i, j + 1)) * depth];
       const l = Math.hypot(dx, dy, 1);
@@ -1719,6 +1750,7 @@ function reliefTexture(S: number, height: (x: number, y: number) => number, dept
       const k = 40 + 215 * at(i, j);
       c.set([k, k, k, 255], (j * S + i) * 4);
     }
+  }
   const tex = (d: Uint8Array, srgb: boolean) => {
     const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -1896,8 +1928,11 @@ function* skidSteps(o: { light?: boolean }): Generator<void, BlowerSkid> {
   group.name = "blower-skid";
   const frame = new THREE.Group();
   const potPiece = new THREE.Group();
+  // The deck's checker plate and the pot's demister, made ahead of them.
+  yield* checkering();
   yield* skidStatic(frame);
   yield;
+  yield* demisting();
   knockOutPot(frame, frame, potPiece);
   yield;
   const m = yield* blower();

@@ -756,7 +756,8 @@ function barnDoor(s: number, light: boolean): THREE.Group {
 }
 
 /** The walking-floor body for wide shots, from the same dimensions. */
-function lightBody(lens: Lenses) {
+/** A light rig's trailer body, a side a step: made at once, it took 4 to 12 ms in bun. */
+function* lightBody(lens: Lenses): Generator<void, { body: THREE.Group; left: THREE.Group }> {
   const [body, left] = [new THREE.Group(), new THREE.Group()];
   const { width, railY, innerW, tandem, spread, trackX } = TRAILER;
   const [hw, wallX] = [width / 2, innerW / 2];
@@ -779,6 +780,7 @@ function lightBody(lens: Lenses) {
     box(body, alu, 0.075, railY - 1.17, 0.1, s * (hw - 0.0375), (railY + 1.17) / 2, TAIL + 0.05, flat);
     box(body, lens.red, 0.3, 0.1, 0.02, s * 0.84, 1.235, TAIL - 0.005, flat);
     box(body, lens.amber, 0.1, 0.1, 0.02, s * 1.08, 1.235, TAIL - 0.005, flat);
+    yield;
   }
   for (const d of [1, -1]) cyl(body, chassis, 0.0635, 1.7, 0, WHEEL.axleY, tandem + (d * spread) / 2, { axis: "x", seg: 6 });
   box(body, chassis, 2.42, 0.11, 0.1, 0, 0.614, TAIL + 0.07, flat);
@@ -973,7 +975,7 @@ export function heaped(fill = 0.92): Float32Array {
 export function* walkingFloor(lens: Lenses, light = false): Generator<void, WalkingFloorTrailer> {
   const group = new THREE.Group();
   group.name = "walking-floor";
-  const { body, left } = light ? lightBody(lens) : yield* trailerBody(lens);
+  const { body, left } = light ? yield* lightBody(lens) : yield* trailerBody(lens);
   yield;
   group.add(yield* bakingFree(body, WEAR));
   yield;

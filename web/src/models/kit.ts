@@ -9,6 +9,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { clamp01, fade, lerp, Noise3, rng, smoothstep } from "./maths";
+import { slowly } from "./slowly";
 
 export { clamp01, Noise3, rng, smoothstep };
 
@@ -20,6 +21,10 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 /** Tileable value-noise fBm on a size×size grid, normalised to 0..1. */
 function tileFbm(size: number, period: number, octaves: number, seed: number, gain = 0.55): Float32Array {
+  return drain(tileFbming(size, period, octaves, seed, gain));
+}
+/** tileFbm, 64 rows of an octave a step. */
+function* tileFbming(size: number, period: number, octaves: number, seed: number, gain = 0.55): Generator<void, Float32Array> {
   const r = rng(seed);
   const out = new Float32Array(size * size);
   let amp = 1;
@@ -27,25 +32,37 @@ function tileFbm(size: number, period: number, octaves: number, seed: number, ga
     const per = period << o;
     const g = new Float32Array(per * per);
     for (let i = 0; i < g.length; i++) g[i] = r();
-    for (let y = 0; y < size; y++) {
-      const fy = (y / size) * per;
-      const iy = Math.floor(fy);
-      const ty = fade(fy - iy);
-      const y0 = (iy % per) * per;
-      const y1 = ((iy + 1) % per) * per;
-      for (let x = 0; x < size; x++) {
-        const fx = (x / size) * per;
-        const ix = Math.floor(fx);
-        const tx = fade(fx - ix);
-        const x0 = ix % per;
-        const x1 = (ix + 1) % per;
-        const v = lerp(lerp(g[y0 + x0]!, g[y0 + x1]!, tx), lerp(g[y1 + x0]!, g[y1 + x1]!, tx), ty);
-        const k = y * size + x;
-        out[k] = out[k]! + v * amp;
-      }
+    for (let y = 0; y < size; y += 64) {
+      if (y) yield;
+      fbmRows(out, g, size, per, amp, y, Math.min(size, y + 64));
     }
     amp *= gain;
   }
+  yield;
+  return normalised(out);
+}
+/** One octave's rows `from` to `to`, added into `out` at `amp`. Out of the generator, which ran them slower. */
+function fbmRows(out: Float32Array, g: Float32Array, size: number, per: number, amp: number, from: number, to: number) {
+  for (let y = from; y < to; y++) {
+    const fy = (y / size) * per;
+    const iy = Math.floor(fy);
+    const ty = fade(fy - iy);
+    const y0 = (iy % per) * per;
+    const y1 = ((iy + 1) % per) * per;
+    for (let x = 0; x < size; x++) {
+      const fx = (x / size) * per;
+      const ix = Math.floor(fx);
+      const tx = fade(fx - ix);
+      const x0 = ix % per;
+      const x1 = (ix + 1) % per;
+      const v = lerp(lerp(g[y0 + x0]!, g[y0 + x1]!, tx), lerp(g[y1 + x0]!, g[y1 + x1]!, tx), ty);
+      const k = y * size + x;
+      out[k] = out[k]! + v * amp;
+    }
+  }
+}
+/** `out` spread over 0..1. */
+function normalised(out: Float32Array): Float32Array {
   let lo = Infinity;
   let hi = -Infinity;
   for (const v of out) {
@@ -69,23 +86,42 @@ function dataTexture(data: Uint8Array, size: number, colour = false): THREE.Data
 }
 
 let noiseTex: THREE.DataTexture | null = null;
-/** RGBA tileable noise: r broad blotches, g a second blotch field, b fine grain, a streaks. */
+/** Whether noiseTex has its pixels yet. */
+let noiseMade = false;
+/** Whether a job is making them. */
+let noiseAsked = false;
+const NOISE = 256;
+/** RGBA tileable noise: r broad blotches, g a second blotch field, b fine grain, a streaks. Made at once if it isn't yet. */
 export function noiseTexture(): THREE.DataTexture {
-  if (noiseTex) return noiseTex;
-  const S = 256;
-  const r = tileFbm(S, 4, 5, 11);
-  const g = tileFbm(S, 6, 4, 23);
-  const b = tileFbm(S, 32, 3, 37);
-  const a = tileFbm(S, 16, 3, 41);
-  const d = new Uint8Array(S * S * 4);
+  return noiseMade ? noiseTex! : drain(noising());
+}
+/** The noise texture, its pixels perhaps still to come: grime() hands it to its materials, and fills it before one is drawn. */
+const noiseShell = () => (noiseTex ??= dataTexture(new Uint8Array(NOISE * NOISE * 4), NOISE));
+/**
+ * noiseTexture()'s pixels, 64 rows of a layer a step, for a job that runs between frames: made at once, they took
+ * 30 to 34 ms in bun, while the modules whose materials ask for them were loaded. Made once, they are found made.
+ */
+export function* noising(): Generator<void, THREE.DataTexture> {
+  const t = noiseShell();
+  if (noiseMade) return t;
+  const S = NOISE;
+  const r = yield* tileFbming(S, 4, 5, 11);
+  const g = yield* tileFbming(S, 6, 4, 23);
+  const b = yield* tileFbming(S, 32, 3, 37);
+  const a = yield* tileFbming(S, 16, 3, 41);
+  yield;
+  // Another run may have filled it meanwhile.
+  if (noiseMade) return t;
+  const d = t.image.data as Uint8Array;
   for (let i = 0; i < S * S; i++) {
     d[i * 4] = Math.round(r[i]! * 255);
     d[i * 4 + 1] = Math.round(g[i]! * 255);
     d[i * 4 + 2] = Math.round(b[i]! * 255);
     d[i * 4 + 3] = Math.round(a[i]! * 255);
   }
-  noiseTex = dataTexture(d, S);
-  return noiseTex;
+  t.needsUpdate = true;
+  noiseMade = true;
+  return t;
 }
 
 let gravelTex: THREE.DataTexture | null = null;
@@ -115,7 +151,7 @@ export function* gravelPixels(): Generator<void, Uint8Array> {
     pts[i * 3 + 1] = r();
     pts[i * 3 + 2] = 0.55 + r() * 0.6;
   }
-  const grit = tileFbm(S, 64, 2, 5);
+  const grit = yield* tileFbming(S, 64, 2, 5);
   yield;
   const h = new Float32Array(S * S);
   for (let y = 0; y < S; y++) {
@@ -195,8 +231,13 @@ const GRIME_KEY = "fleet-grime-v3";
  * roughens the surface where dirt sits.
  */
 export function grime<M extends THREE.MeshStandardMaterial>(mat: M, o: Grime = {}): M {
+  // Its noise is made between frames, and any material drawn before that makes it then.
+  if (!noiseMade && !noiseAsked) {
+    noiseAsked = true;
+    void slowly(noising());
+  }
   const uniforms = {
-    gNoise: { value: noiseTexture() },
+    gNoise: { value: noiseShell() },
     gMudC: { value: new THREE.Color(o.mud ?? SITE.mud) },
     gDustC: { value: new THREE.Color(o.dust ?? SITE.dust) },
     gAmt: { value: new THREE.Vector4(o.mudAmount ?? 1, o.dustAmount ?? 1, o.scale ?? 0.16, o.variation ?? 1) },
@@ -204,6 +245,7 @@ export function grime<M extends THREE.MeshStandardMaterial>(mat: M, o: Grime = {
   mat.userData.grime = uniforms;
   mat.customProgramCacheKey = () => GRIME_KEY;
   mat.onBeforeCompile = (shader) => {
+    if (!noiseMade) drain(noising());
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace(

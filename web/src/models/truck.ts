@@ -537,13 +537,15 @@ function* frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses): Generato
 }
 
 /** The tractor for wide shots, from the same outlines. */
-function lightTractor(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
+/** The tractor of a light rig, in steps: made at once, it took 22 to 30 ms in bun the first time. */
+function* lightTractor(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
   const chrome = mats.chrome();
   const pane = mats.glass();
   const flat = { r: 0 };
   const coarse = (mat: THREE.Material, ks: number[], ys: number[]) => panel(g, mat, ys.map((y) => ks.map((k) => planPoint(k, y))), 0.02, CAB_IN, 40);
   coarse(body, [-13, -10, -7, 0, 7, 10, 13], [1.3, 2.02]);
   coarse(pane, [-10, -8, -5, 0, 5, 8, 10], [2.02, 2.4, 2.74]);
+  yield;
   for (const s of sides) {
     const at = (ks: number[]) => (s > 0 ? ks : ks.map((k) => -k).reverse());
     coarse(body, at([13, 20, 22, 24, 28]), [1.08, 1.35, 2.02]);
@@ -562,14 +564,17 @@ function lightTractor(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
     box(g, chassis, 0.6, 0.62, 0.012, s * 0.9, 0.59, -1.51, flat);
     box(g, lens.red, 0.12, 0.1, 0.02, s * 0.33, 0.88, -1.64, flat);
     box(g, chassis, 0.05, 0.2, 0.3, s * 0.47, 1.1, TRACTOR.kingpinZ, flat);
+    yield;
   }
   coarse(body, [-28, -24, -22, -20, -13, -10, -7, 0, 7, 10, 13, 20, 22, 24, 28], [2.74, 2.88, 2.955, 3.005, 3.03]);
   crown(g, body, 4);
   panel(g, body, [HOOD[0]!, HOOD[2]!, HOOD[4]!, HOOD[7]!].map((h) => hoodRow(h, 5)), 0.012, v3(0, 1.2, 4.7), 40);
+  yield;
   box(g, chassis, 1.22, 0.86, 0.06, 0, 1.2, 5.38, flat);
   box(g, chrome, 1.3, 0.07, 0.09, 0, 1.66, 5.4, flat);
   for (let i = 0; i < 6; i++) box(g, chrome, 1.18, 0.04, 0.03, 0, 0.84 + i * 0.135, 5.425, flat);
   bumper(g, chrome, 11);
+  yield;
   for (const x of [-0.72, -0.16, 0, 0.16, 0.72]) box(g, lens.amber, 0.05, 0.05, 0.1, x, 2.93 - Math.abs(x) * 0.018, 3.5 - 0.17 * (x / 0.86) ** 2, flat);
   box(g, polished, 0.62, 0.72, 0.3, 0.36, 1.4, 2.42, flat);
   turn(g, chrome, [[0.063, 0.8], [0.063, 1.25], [0.115, 1.36], [0.115, 2.5], [0.063, 2.6], [0.063, 3.65]], -0.86, 0, 2.5, { seg: 10 });
@@ -763,7 +768,7 @@ export function* rigging(kind: RigKind, colour = "#1f5a4c", detail: "full" | "li
   group.name = `rig:${kind}`;
   const parts = new THREE.Group();
   const panes = new THREE.Group();
-  if (light) lightTractor(parts, body, lights);
+  if (light) yield* lightTractor(parts, body, lights);
   else {
     yield* cab(parts, panes, body, lights);
     yield;

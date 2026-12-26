@@ -1,5 +1,6 @@
 /** Machines are put together a short step at a time, so a page building them between frames never stalls on one. */
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import * as THREE from "three";
 import { compacting } from "./compactor";
 import { blowing, flaring } from "./gasplant";
@@ -127,3 +128,85 @@ test("a merge made in steps, two at a time, is the merge made at once", () => {
   const [one, two] = [alone[0]!.children[0] as THREE.Mesh, alone[1]!.children[0] as THREE.Mesh];
   expect(bytes(one.geometry.getAttribute("normal").array as Float32Array).equals(bytes(two.geometry.getAttribute("normal").array as Float32Array))).toBe(false);
 });
+
+/** The meshes each step of a build puts into a group, the way the light machines are made, part by part. */
+function meshesPerStep(job: Generator<void, unknown>): number[] {
+  const add = THREE.Object3D.prototype.add;
+  let meshes = 0;
+  THREE.Object3D.prototype.add = function (this: THREE.Object3D, ...o: THREE.Object3D[]) {
+    for (const x of o) if ((x as THREE.Mesh).isMesh) meshes++;
+    return add.apply(this, o);
+  };
+  try {
+    const per: number[] = [];
+    for (;;) {
+      meshes = 0;
+      const r = job.next();
+      per.push(meshes);
+      if (r.done) return per;
+    }
+  } finally {
+    THREE.Object3D.prototype.add = add;
+  }
+}
+
+test("the light rigs the landfill's crew drives come a few dozen parts a step", () => {
+  // Their tractor and trailer body were each made in one step, 69 and 95 parts.
+  for (const kind of ["tanker", "walking-floor"] as const) {
+    const per = meshesPerStep(rigging(kind, "#7a2f2a", "light"));
+    expect(Math.max(...per), kind).toBeLessThanOrEqual(50);
+    expect(per.reduce((a, b) => a + b, 0), kind).toBeGreaterThan(140);
+  }
+});
+
+/** What a fresh page would make: `script` run by bun in a process of its own, with what it prints read as JSON. */
+function fresh(script: string) {
+  const at = (file: string) => JSON.stringify(join(import.meta.dir, file));
+  const code = script.replace(/@(\w+)/g, (_, file: string) => at(`${file}.ts`));
+  const p = Bun.spawnSync([process.execPath, "-e", code], { cwd: import.meta.dir, timeout: 60_000 });
+  expect(p.exitCode, p.stderr.toString()).toBe(0);
+  return JSON.parse(p.stdout.toString());
+}
+const HASH = "const hash = (d) => String(Bun.hash(d));";
+
+test("the worn paint's noise and the gas plant's textures are made between frames, and before anything is drawn with them", () => {
+  // Loaded as a page loads them, the models that make worn materials as they load leave the noise for later; a material
+  // compiled before then makes it.
+  const page = fresh(`import * as THREE from "three";
+import { grime, noiseTexture } from @kit;
+import "./trailer"; import "./compactor"; import "./leachate";
+import { blanketing, checkering, demisting } from @gasplant;
+import { atOnce } from @slowly;
+${HASH}
+const m = grime(new THREE.MeshStandardMaterial());
+const t = m.userData.grime.gNoise.value;
+const loaded = t.image.data.some((v) => v !== 0);
+const lib = THREE.ShaderLib.standard;
+m.onBeforeCompile({ uniforms: {}, defines: {}, vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader }, {});
+const [b, d, c] = [atOnce(blanketing()), atOnce(demisting()), atOnce(checkering())];
+console.log(JSON.stringify({ loaded, compiled: t.image.data.some((v) => v !== 0), same: noiseTexture() === t, noise: hash(t.image.data),
+  textures: [b.colour, b.normal, d.map, d.normalMap, c.normalMap].map((x) => hash(x.image.data)) }));`);
+  expect([page.loaded, page.compiled, page.same]).toEqual([false, true, true]);
+  // Made a step at a time, they are the same, in many short steps: made at once, the noise took 30 to 34 ms in bun and
+  // the three textures 11 to 25 ms each.
+  const stepped = fresh(`import { noising } from @kit;
+import { blanketing, checkering, demisting } from @gasplant;
+${HASH}
+const run = (job) => { let steps = 0; let r; while (!(r = job.next()).done) steps++; return [steps, r.value]; };
+const [[ns, n], [bs, b], [ds, d], [cs, c]] = [run(noising()), run(blanketing()), run(demisting()), run(checkering())];
+console.log(JSON.stringify({ steps: [ns, bs, ds, cs], noise: hash(n.image.data), textures: [b.colour, b.normal, d.map, d.normalMap, c.normalMap].map((x) => hash(x.image.data)) }));`);
+  expect(stepped.steps[0]).toBeGreaterThanOrEqual(40);
+  for (const s of stepped.steps.slice(1)) expect(s).toBeGreaterThanOrEqual(8);
+  expect(stepped.noise).toBe(page.noise);
+  expect(stepped.textures).toEqual(page.textures);
+  // The pictures differ from one another, so the comparison can tell them apart.
+  expect(new Set(page.textures).size).toBe(5);
+}, 120_000);
+
+test("a flare built before the noise is made makes it in steps, not in one", () => {
+  // Its flame and haze draw with the noise. Built again, the flare finds the noise and its own textures made.
+  const { first, again } = fresh(`import { flaring } from @gasplant;
+const steps = (job) => { let n = 0; while (!job.next().done) n++; return n; };
+console.log(JSON.stringify({ first: steps(flaring()), again: steps(flaring()) }));`);
+  expect(first - again).toBeGreaterThanOrEqual(40);
+}, 120_000);
