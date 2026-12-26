@@ -244,6 +244,80 @@ fn a_rejected_pin_blocks_every_material_consumer_including_density() {
 }
 
 #[test]
+fn round_the_two_dry_yields_once_at_the_decimal_boundary() {
+    let t = PackRun::new();
+    let active = t.0.join("active");
+    t.call(
+        &active,
+        &[],
+        &[REFERENCE, &["--out", active.to_str().unwrap()]].concat(),
+        0,
+    );
+    let file = active.join("packs/waste-v1/msw_composition_2018.tsv");
+    let original = std::fs::read_to_string(&file).unwrap();
+    let query = [
+        "wastedb",
+        "query",
+        "--closure",
+        "--as-of",
+        "2026-01-01T00:00:00Z",
+    ];
+
+    // With the other eight components held fixed, the first tie is
+    // (415230 + 2079 * 179.933295) / 7502.1 = 105.21205 exactly.
+    // All three neighbouring inputs collapse to the same binary float.
+    for (prior, stage, num, den, shown) in [
+        (
+            "179.933294999999999",
+            "upstream",
+            "263103773434999999307",
+            "2500700000000000000",
+            "105.2120",
+        ),
+        ("179.933295", "upstream", "2104241", "20000", "105.2120"),
+        (
+            "179.933295000000001",
+            "upstream",
+            "263103773435000000693",
+            "2500700000000000000",
+            "105.2121",
+        ),
+        ("180.4730125", "residual", "1807637", "20000", "90.3818"),
+        ("180.9942375", "residual", "1809023", "20000", "90.4512"),
+    ] {
+        let changed = changed_row(&original, "msw2018.paper.bmp", "value", prior);
+        std::fs::write(&file, changed).unwrap();
+        let result = t.call(&active, &[], &query, 0).result.unwrap();
+        let mrf = &result["mrf_paper_removal_oracle"];
+        assert_eq!(mrf["bmp_rounding"], "half_even");
+        assert_eq!(
+            mrf[format!("{stage}_dry_balance")]["bmp_m3_per_mg"],
+            json!({"num": num, "den": den}),
+            "{prior}"
+        );
+        assert_eq!(mrf[format!("{stage}_dry_bmp_m3_per_mg")], shown, "{prior}");
+    }
+
+    // With this moisture both reduced yields fit, but their numerators
+    // multiplied by 10,000 would overflow during a four-place display.
+    let changed = changed_row(
+        &original,
+        "msw2018.paper.moist",
+        "value",
+        "0.100000000000000000000000000001",
+    );
+    std::fs::write(&file, changed).unwrap();
+    let result = t.call(&active, &[], &query, 0).result.unwrap();
+    let mrf = &result["mrf_paper_removal_oracle"];
+    assert_eq!(
+        mrf["upstream_dry_balance"]["bmp_m3_per_mg"],
+        json!({"num": "26314999999999999999999999999986140", "den": "250069999999999999999999999999923"})
+    );
+    assert_eq!(mrf["upstream_dry_bmp_m3_per_mg"], "105.2305");
+    assert_eq!(mrf["residual_dry_bmp_m3_per_mg"], "90.3190");
+}
+
+#[test]
 fn paper_removal_uses_the_same_physical_claims_for_both_mixtures() {
     let t = PackRun::new();
     let active = t.0.join("active");

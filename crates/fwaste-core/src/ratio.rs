@@ -172,33 +172,9 @@ impl Ratio {
 
     /// The nearest integer under `rounding`.
     pub fn round(self, rounding: Rounding) -> i128 {
-        let q = self.num.div_euclid(self.den);
-        let r = self.num.rem_euclid(self.den);
-        if r == 0 {
-            return q;
-        }
-        // |q| ≤ i128::MAX / 2 whenever r ≠ 0 (den ≥ 2), so q + 1 cannot overflow.
-        match rounding {
-            Rounding::Floor => q,
-            Rounding::Ceiling => q + 1,
-            Rounding::TowardZero => {
-                if self.num < 0 {
-                    q + 1
-                } else {
-                    q
-                }
-            }
-            Rounding::HalfEven | Rounding::HalfAwayFromZero => match r.cmp(&(self.den - r)) {
-                Ordering::Less => q,
-                Ordering::Greater => q + 1,
-                Ordering::Equal => match rounding {
-                    Rounding::HalfAwayFromZero if self.num < 0 => q,
-                    Rounding::HalfAwayFromZero => q + 1,
-                    _ if q % 2 == 0 => q,
-                    _ => q + 1,
-                },
-            },
-        }
+        let q = self.num / self.den;
+        // A nonzero remainder implies den ≥ 2 and leaves room for either adjustment.
+        q + rounding_step(q, self.num % self.den, self.den, rounding)
     }
 
     /// A rounded display value at `scale` decimals. It travels beside the exact value and never replaces it
@@ -207,9 +183,60 @@ impl Ratio {
         if scale > Decimal::MAX_SCALE {
             return Err(ArithError::Overflow);
         }
-        let scaled = self.checked_mul(Ratio::int(pow10(scale))?)?;
-        Decimal::new(scaled.round(rounding), scale).map_err(|_| ArithError::Overflow)
+        let (q, r) = if let Some(n) = self.num.checked_mul(pow10(scale)) {
+            (n / self.den, n % self.den)
+        } else {
+            // The scaled numerator may overflow even for a yield near 100.
+            // Carry the remainder through long division, rounding only once.
+            let mut q = self.num / self.den;
+            let mut r = self.num % self.den;
+            for _ in 0..scale {
+                let (digit, next) = decimal_digit(r, self.den);
+                q = q
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add(digit))
+                    .ok_or(ArithError::Overflow)?;
+                r = next;
+            }
+            (q, r)
+        };
+        let mantissa = q
+            .checked_add(rounding_step(q, r, self.den, rounding))
+            .ok_or(ArithError::Overflow)?;
+        Decimal::new(mantissa, scale).map_err(|_| ArithError::Overflow)
     }
+}
+
+/// Adjust a quotient truncated toward zero. The signed remainder has magnitude below `den`.
+fn rounding_step(q: i128, r: i128, den: i128, rounding: Rounding) -> i128 {
+    let away = match rounding {
+        Rounding::Floor => r < 0,
+        Rounding::Ceiling => r > 0,
+        Rounding::TowardZero => false,
+        Rounding::HalfEven | Rounding::HalfAwayFromZero => match r.abs().cmp(&(den - r.abs())) {
+            Ordering::Less => false,
+            Ordering::Greater => true,
+            Ordering::Equal => rounding == Rounding::HalfAwayFromZero || q % 2 != 0,
+        },
+    };
+    if away { r.signum() } else { 0 }
+}
+
+/// Quotient and remainder of `10 * r / den` when even `10 * r` may overflow.
+fn decimal_digit(r: i128, den: i128) -> (i128, i128) {
+    let unit = r.abs();
+    let mut digit = 0;
+    let mut next = 0;
+    for _ in 0..10 {
+        // Add one unit modulo den. Subtract first on a carry to keep next below den.
+        if next >= den - unit {
+            next -= den - unit;
+            digit += 1;
+        } else {
+            next += unit;
+        }
+    }
+    (digit * r.signum(), next * r.signum())
 }
 
 /// Compare `a/b` with `c/d` (b, d > 0) by continued fractions, which never overflows.
@@ -331,6 +358,74 @@ mod tests {
                 assert_eq!(x.round(*p), w, "{x} under {p:?}");
             }
         }
+    }
+
+    #[test]
+    fn decimal_rounding_handles_a_full_width_remainder() {
+        use Rounding::{Ceiling, Floor, HalfAwayFromZero, HalfEven, TowardZero};
+
+        // (MAX-1)/MAX is less than 1 by much less than half a unit at scale 18.
+        let almost = r(i128::MAX - 1, i128::MAX);
+        let one = pow10(18);
+        for (value, want) in [
+            (almost, [one, one, one - 1, one, one - 1]),
+            (almost.negated(), [-one, -one, -one, 1 - one, 1 - one]),
+        ] {
+            for (policy, expected) in [HalfEven, HalfAwayFromZero, Floor, Ceiling, TowardZero]
+                .into_iter()
+                .zip(want)
+            {
+                let d = value.to_decimal(18, policy).unwrap();
+                assert_eq!(d.mantissa(), expected, "{value} under {policy:?}");
+                assert_eq!(d.scale(), 18);
+            }
+        }
+    }
+
+    #[test]
+    fn decimal_rounding_agrees_with_cancelling_the_scale_before_division() {
+        for scale in 1..=Decimal::MAX_SCALE {
+            for divisor in [2, 3, 7, 19] {
+                for n in [i128::MAX, i128::MAX - 2, -i128::MAX, 2 - i128::MAX] {
+                    let x = r(n, divisor * pow10(scale));
+                    for policy in [
+                        Rounding::HalfEven,
+                        Rounding::HalfAwayFromZero,
+                        Rounding::Floor,
+                        Rounding::Ceiling,
+                        Rounding::TowardZero,
+                    ] {
+                        let got = x.to_decimal(scale, policy).unwrap();
+                        assert_eq!(got.mantissa(), r(n, divisor).round(policy));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decimal_rounding_checks_the_final_mantissa() {
+        // Scaling this ratio by ten gives MAX + 7/9.
+        let x = r(i128::MAX - i128::MAX / 10, 9);
+        assert_eq!(
+            x.to_decimal(1, Rounding::Floor).unwrap().mantissa(),
+            i128::MAX
+        );
+        assert_eq!(
+            x.to_decimal(1, Rounding::HalfEven),
+            Err(ArithError::Overflow)
+        );
+        let y = x.negated().to_decimal(1, Rounding::Floor).unwrap();
+        assert_eq!(y.mantissa(), i128::MIN);
+        assert_eq!(Decimal::parse(&y.to_string()).unwrap(), y);
+        assert_eq!(
+            x.to_decimal(2, Rounding::TowardZero),
+            Err(ArithError::Overflow)
+        );
+        assert_eq!(
+            Ratio::ONE.to_decimal(Decimal::MAX_SCALE + 1, Rounding::Floor),
+            Err(ArithError::Overflow)
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@
 
 use fwaste_core::ratio::Ratio;
 use fwaste_core::wastedb::{
-    MAX_W0_SIDECAR_SHARE_BPS, QueryPurpose, WastedbQuery, WastedbRefusal,
+    DryMethaneBalance, MAX_W0_SIDECAR_SHARE_BPS, QueryPurpose, WastedbQuery, WastedbRefusal,
     buswell_cellulose_ch4_l_per_g, compile_bundle_once, compile_bundle_twice,
     compile_packaged_twice, gas_yield_m3_per_mg_to_ft3_per_st, parse_exact_decimal_ratio,
 };
@@ -474,6 +474,18 @@ fn bd_055_gate_mat_03_bundle_binding_closure_no_renorm_and_mrf_paper_removal() {
     // Recompute from dry mass and CH4 litres, independent of the implementation's summation order.
     assert!((mrf.upstream_dry_bmp_m3_per_mg - 789_450.0 / 7_502.1).abs() < 1e-10);
     assert!((mrf.residual_dry_bmp_m3_per_mg - 564_918.0 / 6_254.7).abs() < 1e-10);
+    for (balance, tenths_kg, litres, shown) in [
+        (mrf.upstream_dry_balance, 75_021, 789_450, "105.2305"),
+        (mrf.residual_dry_balance, 62_547, 564_918, "90.3190"),
+    ] {
+        assert_eq!(balance.dry_mass_kg, Ratio::new(tenths_kg, 10).unwrap());
+        assert_eq!(balance.methane_potential_l, Ratio::int(litres).unwrap());
+        assert_eq!(
+            balance.bmp_m3_per_mg,
+            Ratio::new(10 * litres, tenths_kg).unwrap()
+        );
+        assert_eq!(balance.display_bmp().unwrap().to_string(), shown);
+    }
     assert_eq!(mrf.inputs.len(), 9);
     let components: Vec<_> = mrf
         .inputs
@@ -498,8 +510,11 @@ fn bd_055_gate_mat_03_bundle_binding_closure_no_renorm_and_mrf_paper_removal() {
             "input_mass_kg": mrf.input_mass_kg.to_string(),
             "recovered_paper_kg": mrf.recovered_paper_kg.to_string(),
             "residual_total_kg": mrf.residual_total_kg.to_string(),
-            "upstream_dry_bmp_m3_per_mg": format!("{:.4}", mrf.upstream_dry_bmp_m3_per_mg),
-            "residual_dry_bmp_m3_per_mg": format!("{:.4}", mrf.residual_dry_bmp_m3_per_mg),
+            "upstream_dry_balance": mrf.upstream_dry_balance,
+            "residual_dry_balance": mrf.residual_dry_balance,
+            "bmp_rounding": DryMethaneBalance::ROUNDING,
+            "upstream_dry_bmp_m3_per_mg": mrf.upstream_dry_balance.display_bmp().unwrap(),
+            "residual_dry_bmp_m3_per_mg": mrf.residual_dry_balance.display_bmp().unwrap(),
             "components": components,
         })),
     );
@@ -663,6 +678,19 @@ fn only_paper_has_dry_mass_even_though_its_moisture_rounds_to_one_in_binary() {
     let result = almost.mrf_remove_paper_oracle(10_000, capture).unwrap();
     assert_eq!(result.upstream_dry_bmp_m3_per_mg, 180.0);
     assert_eq!(result.residual_dry_bmp_m3_per_mg, 180.0);
+    for (balance, wet_kg) in [
+        (result.upstream_dry_balance, 2310),
+        (result.residual_dry_balance, 924),
+    ] {
+        let dry = Ratio::new(wet_kg, 1_000_000_000_000_000_000).unwrap();
+        assert_eq!(balance.dry_mass_kg, dry);
+        assert_eq!(balance.bmp_m3_per_mg, Ratio::int(180).unwrap());
+        assert_eq!(
+            balance.methane_potential_l,
+            dry.checked_mul(balance.bmp_m3_per_mg).unwrap()
+        );
+        assert_eq!(balance.display_bmp().unwrap().to_string(), "180.0000");
+    }
     for (mix, remove) in [(almost, Ratio::ONE), (wet("1"), capture)] {
         let error = mix.mrf_remove_paper_oracle(10_000, remove).unwrap_err();
         assert_eq!(error.code, 204);

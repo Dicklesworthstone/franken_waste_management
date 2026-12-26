@@ -13,8 +13,9 @@
 
 use fwaste_core::ratio::Ratio;
 use fwaste_core::wastedb::{
-    BUNDLE_FORMAT_TAG, MAX_W0_SIDECAR_SHARE_BPS, W0_GAS_STP, WasteMaterialBundle, WastedbRefusal,
-    codes, compile_bundle_once, compile_bundle_twice, parse_exact_decimal_ratio,
+    BUNDLE_FORMAT_TAG, DryMethaneBalance, MAX_W0_SIDECAR_SHARE_BPS, W0_GAS_STP,
+    WasteMaterialBundle, WastedbRefusal, codes, compile_bundle_once, compile_bundle_twice,
+    parse_exact_decimal_ratio,
 };
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -301,8 +302,11 @@ pub fn query(closure: bool) -> Result<Value, WastedbRefusal> {
                 "residual_total_kg": r.residual_total_kg.to_string(),
                 "other_residual_kg": r.residual_masses.get("msw_other").map(ToString::to_string),
                 "paper_residual_fraction": r.residual_fractions.get("msw_paper").map(ToString::to_string),
-                "upstream_dry_bmp_m3_per_mg": format!("{:.4}", r.upstream_dry_bmp_m3_per_mg),
-                "residual_dry_bmp_m3_per_mg": format!("{:.4}", r.residual_dry_bmp_m3_per_mg),
+                "upstream_dry_balance": r.upstream_dry_balance,
+                "residual_dry_balance": r.residual_dry_balance,
+                "bmp_rounding": DryMethaneBalance::ROUNDING,
+                "upstream_dry_bmp_m3_per_mg": r.upstream_dry_balance.display_bmp()?,
+                "residual_dry_bmp_m3_per_mg": r.residual_dry_balance.display_bmp()?,
             })
         };
         return Ok(json!({

@@ -73,6 +73,20 @@ def expected():
     return {BUILD: build, MRF: removal(binding, claims, ext)}
 
 
+def dry_balance(dry, gas):
+    def ratio(value):
+        return {"num": str(value.numerator), "den": str(value.denominator)}
+
+    return {"dry_mass_kg": ratio(dry), "methane_potential_l": ratio(gas), "bmp_m3_per_mg": ratio(gas / dry)}
+
+
+def display_bmp(value):
+    """Fraction rounds ties to even without an intermediate float."""
+    require(value >= 0, "negative methane potential")
+    whole, fraction = divmod(round(value * 10_000), 10_000)
+    return f"{whole}.{fraction:04d}"
+
+
 def removal(binding, claims, ext):
     """Compute both yields from exact component weights and tabulated dry yields."""
     group, = (g for g in ext["closure_groups"] if g["group_id"] == "msw_composition_2018_as_generated")
@@ -101,8 +115,11 @@ def removal(binding, claims, ext):
     return {
         "bundle_digest": binding, "components": sorted(rows, key=lambda r: r["material_id"]),
         "input_mass_kg": str(wet[0]), "recovered_paper_kg": str(wet[0] - wet[1]), "residual_total_kg": str(wet[1]),
-        "upstream_dry_bmp_m3_per_mg": f"{float(gas[0] / dry[0]):.4f}",
-        "residual_dry_bmp_m3_per_mg": f"{float(gas[1] / dry[1]):.4f}",
+        "upstream_dry_balance": dry_balance(dry[0], gas[0]),
+        "residual_dry_balance": dry_balance(dry[1], gas[1]),
+        "bmp_rounding": "half_even",
+        "upstream_dry_bmp_m3_per_mg": display_bmp(gas[0] / dry[0]),
+        "residual_dry_bmp_m3_per_mg": display_bmp(gas[1] / dry[1]),
     }
 
 

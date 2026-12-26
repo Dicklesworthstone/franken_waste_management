@@ -4,10 +4,11 @@ import os
 import subprocess
 import sys
 from copy import deepcopy
+from fractions import Fraction
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check import BUILD, GROUPS, MRF, canonical, digest
+from check import BUILD, GROUPS, MRF, canonical, digest, display_bmp
 
 
 def main():
@@ -113,6 +114,16 @@ def main():
         changed[0]["bmp_claim_id"] = changed[1]["bmp_claim_id"]
         rehash("another material's gas yield", components=changed)
         rehash("unchanged gas after removal", residual_dry_bmp_m3_per_mg=actual["upstream_dry_bmp_m3_per_mg"])
+        altered = deepcopy(actual["residual_dry_balance"])
+        ratio = altered["bmp_m3_per_mg"]
+        value = Fraction(int(ratio["num"]), int(ratio["den"])) + Fraction(1, 10**9)
+        if display_bmp(value) != actual["residual_dry_bmp_m3_per_mg"]:
+            raise ValueError("the yield change must preserve the displayed estimate")
+        altered["bmp_m3_per_mg"] = {"num": str(value.numerator), "den": str(value.denominator)}
+        rehash("different exact yield under the same display", residual_dry_balance=altered)
+        rehash("swapped balances", upstream_dry_balance=actual["residual_dry_balance"],
+               residual_dry_balance=actual["upstream_dry_balance"])
+        rehash("changed rounding policy", bmp_rounding="floor")
         rehash("missing paper recovery", recovered_paper_kg="0", residual_total_kg=actual["input_mass_kg"])
 
 

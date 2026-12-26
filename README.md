@@ -663,6 +663,20 @@ calculation uses the same claims for both mixtures and weights the methane
 potential by **dry** mass. The estimate falls from 105.2305 to 90.3190 m³ of
 CH₄ per Mg of dry material at 273.15 K and 101.325 kPa.
 
+To reproduce those estimates, divide methane potential in liters by dry
+mass in kilograms. One liter per kilogram equals one cubic meter per
+megagram. The two balances in the report preserve the exact ratios.
+
+| Report field | Dry mass (kg) | Methane potential (L) | Exact yield (m³ CH₄/Mg dry) |
+|---|---:|---:|---:|
+| `upstream_dry_balance` | 7,502.1 | 789,450 | 2,631,500 / 25,007 |
+| `residual_dry_balance` | 6,254.7 | 564,918 | 1,883,060 / 20,849 |
+
+Each balance gives `dry_mass_kg`, `methane_potential_l` and `bmp_m3_per_mg`
+as numerator and denominator strings (`num` and `den`). Use those ratios
+for further calculations. The two display values round to four decimal
+places, with ties going to the even last digit (`bmp_rounding`).
+
 The 2018 group must contain each of the nine materials once, including
 2.9% Other. Moving the weight of a missing material to another row can
 preserve the total while changing the gas estimate. The compiler rejects

@@ -16,13 +16,14 @@
 //!   `FWASTE-REF-513`, review A22).
 //! - Maintainability sidecar share tracking (`<= 40%` for W0).
 
-use crate::ratio::{ArithError, Ratio};
+use crate::ratio::{ArithError, Ratio, Rounding};
 use crate::refusal::{RetryClass, registered_next};
 use crate::registry;
 use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
 use fwaste_wire::envelope::{
     Determinism, Envelope, ExitCode, FmtEnv1, NextAction, WireRefusal, World,
 };
+use fwaste_wire::exact::Decimal;
 use fwaste_wire::noclaim::NoClaimFlags;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -1439,15 +1440,17 @@ impl WasteMaterialBundle {
             upstream_masses,
             residual_masses,
             residual_fractions,
-            upstream_dry_bmp_m3_per_mg: upstream_bmp,
-            residual_dry_bmp_m3_per_mg: residual_bmp,
+            upstream_dry_bmp_m3_per_mg: upstream_bmp.approximate_bmp(),
+            residual_dry_bmp_m3_per_mg: residual_bmp.approximate_bmp(),
+            upstream_dry_balance: upstream_bmp,
+            residual_dry_balance: residual_bmp,
         })
     }
 
     fn weighted_dry_bmp(
         inputs: &BTreeMap<String, MrfComponentInputs>,
         wet_masses: &BTreeMap<String, Ratio>,
-    ) -> WastedbResult<f64> {
+    ) -> WastedbResult<DryMethaneBalance> {
         let outside = |e: ArithError| {
             WastedbRefusal::new(
                 codes::REF_OUTSIDE_VALIDITY,
@@ -1472,8 +1475,41 @@ impl WasteMaterialBundle {
                 "weighted dry mass must be positive",
             ));
         }
-        let yield_per_dry_mass = total_ch4_l.checked_div(total_dry_kg).map_err(outside)?;
-        Ok(yield_per_dry_mass.num() as f64 / yield_per_dry_mass.den() as f64)
+        Ok(DryMethaneBalance {
+            dry_mass_kg: total_dry_kg,
+            methane_potential_l: total_ch4_l,
+            bmp_m3_per_mg: total_ch4_l.checked_div(total_dry_kg).map_err(outside)?,
+        })
+    }
+}
+
+/// Exact dry mass and estimated methane potential under the W0 gas conditions.
+/// One litre per kilogram equals one cubic metre per megagram.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DryMethaneBalance {
+    pub dry_mass_kg: Ratio,
+    pub methane_potential_l: Ratio,
+    pub bmp_m3_per_mg: Ratio,
+}
+
+impl DryMethaneBalance {
+    pub const ROUNDING: Rounding = Rounding::HalfEven;
+
+    /// Round the rational once. Converting to binary first can put both
+    /// sides of a decimal tie on the same side of the display threshold.
+    pub fn display_bmp(&self) -> WastedbResult<Decimal> {
+        self.bmp_m3_per_mg
+            .to_decimal(4, Self::ROUNDING)
+            .map_err(|e| {
+                WastedbRefusal::new(
+                    codes::REF_OUTSIDE_VALIDITY,
+                    format!("dry methane potential at four decimal places: {e}"),
+                )
+            })
+    }
+
+    fn approximate_bmp(&self) -> f64 {
+        self.bmp_m3_per_mg.num() as f64 / self.bmp_m3_per_mg.den() as f64
     }
 }
 
@@ -1498,7 +1534,11 @@ pub struct MrfPaperRemovalResult {
     pub upstream_masses: BTreeMap<String, Ratio>,
     pub residual_masses: BTreeMap<String, Ratio>,
     pub residual_fractions: BTreeMap<String, Ratio>,
+    pub upstream_dry_balance: DryMethaneBalance,
+    pub residual_dry_balance: DryMethaneBalance,
+    /// Approximation for existing numerical callers. Use the balance for reporting.
     pub upstream_dry_bmp_m3_per_mg: f64,
+    /// Approximation for existing numerical callers. Use the balance for reporting.
     pub residual_dry_bmp_m3_per_mg: f64,
 }
 
