@@ -11,6 +11,41 @@ fn mismatch(cause: impl Into<String>) -> WastedbRefusal {
     WastedbRefusal::new(codes::REF_BUNDLE_MISMATCH, cause)
 }
 
+// The density, moisture and limits for a grade must refer to the same
+// material. Checking just the claim named in the sidecar misses split cards.
+pub(super) fn validate_grades(claims: &BTreeMap<String, PackClaim>) -> WastedbResult<()> {
+    let mut materials = BTreeMap::new();
+    let mut grades = BTreeMap::new();
+    for c in claims
+        .values()
+        .filter(|c| matches!(c.family.as_str(), "paper_occ" | "ferrous"))
+    {
+        let grade = c.axis_map().remove("grade").ok_or_else(|| {
+            WastedbRefusal::new(
+                codes::REF_MISSING_BASIS_OR_AXIS,
+                format!("W0 grade claim {:?} needs a grade axis", c.claim_id),
+            )
+        })?;
+        if let Some(previous) = materials.insert((&c.family, grade.clone()), &c.material_id)
+            && previous != &c.material_id
+        {
+            return Err(mismatch(format!(
+                "grade {grade:?} refers to both {previous:?} and {:?} at claim {:?}",
+                c.material_id, c.claim_id
+            )));
+        }
+        if let Some(previous) = grades.insert((&c.family, &c.material_id), grade.clone())
+            && previous != grade
+        {
+            return Err(mismatch(format!(
+                "material {:?} has grades {previous:?} and {grade:?} at claim {:?}",
+                c.material_id, c.claim_id
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate_entries(
     sidecar: &WastedbSidecar,
     claims: &BTreeMap<String, PackClaim>,

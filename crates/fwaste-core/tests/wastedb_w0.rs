@@ -1,4 +1,4 @@
-//! BD-050 & BD-055 / GATE-MAT-03 tests: W0 genuine matdb TSV packs + `wastedb-ext` sidecar,
+//! BD-050 & BD-055 / GATE-MAT-03 tests: W0 claim tables + `wastedb-ext` sidecar,
 //! deterministic double-build parity, sidecar share <= 40%, ALL 6/6 negatives (basis swap,
 //! authority-as-measured, price in pack, missing axis, JSON manifest, false friend), inseparable
 //! `WasteMaterialBundle` binding (REF-513), exact `1.000` composition closure with `Other = 2.9%`
@@ -530,6 +530,86 @@ fn bd_055_gate_mat_03_bundle_binding_closure_no_renorm_and_mrf_paper_removal() {
         (ft3_st - 3_203.69).abs() < 0.02,
         "100 m3/Mg expected ~3203.69 ft3/st, got {ft3_st}"
     );
+}
+
+#[test]
+fn a_grade_keeps_its_limits_on_the_same_material_as_its_density() {
+    let (packs, sidecar) = w0_paths();
+    let bundle = compile_bundle_twice(&packs, &sidecar).unwrap();
+    for (property, basis, axis, value) in [
+        (
+            "bulk_density_baled",
+            "as_received_wet",
+            "volume_state",
+            "baled",
+        ),
+        (
+            "moisture_content_wet_basis",
+            "wet_mass",
+            "moisture_basis_known",
+            "true",
+        ),
+        (
+            "prohibitives_max_mass_fraction",
+            "as_received_wet",
+            "limit",
+            "max",
+        ),
+    ] {
+        let limit = property == "prohibitives_max_mass_fraction";
+        let answer = bundle
+            .query(&WastedbQuery {
+                material_id: "srpn_56".into(),
+                property: property.into(),
+                requested_basis: basis.into(),
+                required_axes: BTreeMap::from([
+                    ("grade".into(), "SRPN-56".into()),
+                    (axis.into(), value.into()),
+                ]),
+                purpose: QueryPurpose::PhysicalMeasurement,
+                indispensable_sidecar_kind: limit.then(|| "categorical".into()),
+                require_validated: false,
+                bulk_or_in_place_density_query: property == "bulk_density_baled",
+            })
+            .unwrap();
+        if limit {
+            assert_eq!(answer.claim.value, "0.020");
+            assert_eq!(
+                answer.sidecar_entries[0].payload["sortable_class"],
+                "fiber_srpn"
+            );
+        }
+    }
+
+    // Exercise the cross-row check independently of the categorical sidecar.
+    let mut ext: Value = serde_json::from_slice(&fs::read(sidecar).unwrap()).unwrap();
+    ext["entries"] = json!([]);
+    ext["closure_groups"] = json!([]);
+    let bytes = serde_json::to_vec(&ext).unwrap();
+    for (file, from, to, code) in [
+        (
+            "paper_occ_grades.tsv",
+            "prohibitives\tsrpn_56\t",
+            "prohibitives\tsrpn56\t",
+            513,
+        ),
+        ("paper_occ_grades.tsv", ";grade=SRPN-56", "", 100),
+        (
+            "ferrous_grades.tsv",
+            "grade=ReMA-200",
+            "grade=ReMA-201",
+            513,
+        ),
+        ("ferrous_grades.tsv", "\thms_1\t", "\thms_2\t", 513),
+    ] {
+        let text = fs::read_to_string(packs.join(file)).unwrap();
+        compile_packaged_twice(&[(file, &text)], &bytes).unwrap();
+        let changed = text.replacen(from, to, 1);
+        assert_ne!(changed, text);
+        let err = compile_packaged_twice(&[(file, &changed)], &bytes).unwrap_err();
+        assert_eq!(err.code, code, "{from:?} to {to:?}");
+        assert!(err.cause.contains("grade"));
+    }
 }
 
 #[test]

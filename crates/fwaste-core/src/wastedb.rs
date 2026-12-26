@@ -1,4 +1,4 @@
-//! `wastedb`: genuine upstream-shaped matdb TSV packs + `wastedb-ext` sidecar bound as one inseparable
+//! `wastedb`: local W0 claim tables and the `wastedb-ext` sidecar bound as one inseparable
 //! [`WasteMaterialBundle`] (`BD-050`, `BD-055`, `GATE-MAT-03`; plan §47, ADR-MAT-01..08; future home
 //! `fwaste-stream::wastedb` at M1 per ADR-SCOPE-02).
 //!
@@ -150,7 +150,7 @@ impl std::error::Error for WastedbRefusal {}
 
 pub type WastedbResult<T> = Result<T, WastedbRefusal>;
 
-/// One compiled claim row from a genuine matdb TSV pack (`waste-v1/*.tsv`).
+/// One compiled claim row from a local W0 input table (`waste-v1/*.tsv`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PackClaim {
@@ -552,6 +552,7 @@ fn compile_sources(
         )
     })?;
 
+    binding::validate_grades(&claims)?;
     binding::validate_entries(&sidecar, &claims)?;
 
     // Verify every composition closure group (`GATE-MAT-03`, review P09, `FWASTE-REF-105`).
