@@ -10,7 +10,7 @@ paper.mixed54.moisture	mixed_54	paper_occ	moisture_content_wet_basis	wet_mass	mo
 paper.mixed54.prohibitives	mixed_54	paper_occ	prohibitives_max_mass_fraction	as_received_wet	limit=max;grade=MP-54	0.020	kg/kg	0.020	0.020	Estimated	T-SPEC	ReMA-PS-Grade54-Facts
 paper.srpn56.bale_density	srpn_56	paper_occ	bulk_density_baled	as_received_wet	volume_state=baled;grade=SRPN-56	593.3	kg/m3	474.6	712.0	Estimated	T-SPEC	ReMA-PS-Grade56-Facts
 paper.srpn56.moisture	srpn_56	paper_occ	moisture_content_wet_basis	wet_mass	moisture_basis_known=true;grade=SRPN-56	0.100	kg/kg	0.060	0.130	Estimated	T-SPEC	ReMA-PS-Grade56-Facts
-paper.srpn56.prohibitives	srpn56	paper_occ	prohibitives_max_mass_fraction	as_received_wet	limit=max;grade=SRPN-56	0.020	kg/kg	0.020	0.020	Estimated	T-SPEC	ReMA-PS-Grade56-Facts
+paper.srpn56.prohibitives	srpn_56	paper_occ	prohibitives_max_mass_fraction	as_received_wet	limit=max;grade=SRPN-56	0.020	kg/kg	0.020	0.020	Estimated	T-SPEC	ReMA-PS-Grade56-Facts
 paper.sop.bale_density	sop	paper_occ	bulk_density_baled	as_received_wet	volume_state=baled;grade=SOP	652.6	kg/m3	534.0	771.3	Estimated	T-SPEC	ReMA-PS-SOP-Facts
 paper.sop.moisture	sop	paper_occ	moisture_content_wet_basis	wet_mass	moisture_basis_known=true;grade=SOP	0.080	kg/kg	0.050	0.110	Estimated	T-SPEC	ReMA-PS-SOP-Facts
 paper.sop.prohibitives	sop	paper_occ	prohibitives_max_mass_fraction	as_received_wet	limit=max;grade=SOP	0.010	kg/kg	0.010	0.010	Estimated	T-SPEC	ReMA-PS-SOP-Facts
