@@ -1638,6 +1638,7 @@ id = "wastedb.pack"
 words = ["wastedb", "pack"]
 milestone = "M0"
 section = "47.6"
+flags = ["--out <dir>"]
 
 [[verb]]
 id = "wastedb.parity"
@@ -1663,6 +1664,7 @@ id = "wastedb.upstream-diff"
 words = ["wastedb", "upstream-diff"]
 milestone = "M0"
 section = "47.6"
+flags = ["--against <dir>", "--source-inputs <dir>"]
 
 [[verb]]
 id = "world.analog"
