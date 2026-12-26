@@ -12,6 +12,7 @@ import { fusing } from "../models/fuse";
 import { courses, dropsPerCubicMetre, heightAt, holdCredit, makeGround, NOISE, putCredit, slope, strips, veil } from "../models/ground";
 import { makeForest, prepareTrees } from "../models/trees";
 import { Noise3 } from "../models/kit";
+import { nearby, smoothNormals } from "../models/maths";
 import { RACK, racking, TANK, tanking, type LeachateTank, type LoadingRack } from "../models/leachate";
 import { CLEAR, OVERCAST } from "../models/light";
 import { compiled } from "../models/shaders";
@@ -304,7 +305,7 @@ export default async function (root: HTMLElement) {
           const { x: px, y: pz, z: half } = pit.value;
           if (Math.max(Math.abs(x - px), Math.abs(z - pz)) < half + 16 || Math.abs(Math.hypot(dx, dz) - yard.loop) < 4.6) return false;
           if (Math.abs(dx) < yard.wide + 0.8 && Math.abs(dz) < yard.deep + 0.8) return false;
-          return verge.every(([a, b]) => (a - x) ** 2 + (b - z) ** 2 > 5.6 ** 2);
+          return verge.nearest(x, z, 5.6) > 5.6 ** 2;
         },
       },
       overlay: {
@@ -344,6 +345,7 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
     mound.setAttribute("density", new THREE.BufferAttribute(new Float32Array((N + 1) ** 2).fill(700), 1));
     const faces = new Uint32Array(N * N * 6);
     mound.setIndex(new THREE.BufferAttribute(faces, 1));
+    mound.setAttribute("normal", new THREE.BufferAttribute(new Float32Array((N + 1) ** 2 * 3), 3));
     const wet = ground.wet;
     const earthen = new THREE.MeshStandardMaterial({ roughness: 0.95 });
     earthen.onBeforeCompile = (s) => {
@@ -800,15 +802,18 @@ void main() {
 
     /** The cell's surface: height and what it is made of, for a point `d` metres in from its edge. */
     const noise = new Noise3(4);
-    /** Points along the haul road, for the trees to keep back from. */
-    let verge: [number, number][] = [];
+    /**
+     * Points along the haul road, for the trees to keep back from, by square: each of 12,000 trees once met all 244 of
+     * them, 74 ms of a phone's frame every time the trees were sorted.
+     */
+    let verge = nearby([]);
     let sparse = false;
     const stand = () => {
       const { x: px, y: pz, z: half } = pit.value;
       ground.thin((x, zz, r) => {
         if (Math.max(Math.abs(x - px), Math.abs(zz - pz)) < half + 9 + r * 0.6) return false;
         if (Math.hypot(x - yard.x, zz - yard.z) < yard.loop + 22 + r) return false;
-        for (const [a, b] of verge) if ((a - x) ** 2 + (b - zz) ** 2 < (6.5 + r * 0.7) ** 2) return false;
+        if (verge.nearest(x, zz, 6.5 + r * 0.7) < (6.5 + r * 0.7) ** 2) return false;
         return !sparse || Math.abs(Math.sin(x * 12.9 + zz * 78.2) * 43758.5) % 1 > 0.55;
       });
     };
@@ -852,6 +857,11 @@ void main() {
       crew.go(0);
     };
     let placed = "";
+    /**
+     * Where each point of the cell's grid lies, how far in from the cell's edge, and how rough the ground is there, and
+     * how far in each square's middle is: the same for every plan with a cell of one size, so laid out once for it.
+     */
+    let laid: { w: number; x: Float64Array; z: Float64Array; d: Float64Array; rough: Float64Array; mid: Float64Array } | undefined;
     const dig = () => {
       const w = (plan.half * 2 + 1) * CELL;
       const [cx, cz] = [plan.east * CELL, -plan.north * CELL];
@@ -875,7 +885,7 @@ void main() {
       if (moved) {
         ground.grade([{ x: yard.x, z: yard.z, radius: yard.loop + 5 }]);
         const line = pave(w / 2);
-        verge = line.filter((_, i) => i % 6 === 0);
+        verge = nearby(line.filter((_, i) => i % 6 === 0));
         stand();
       }
       const land = ground.land;
@@ -900,25 +910,36 @@ void main() {
         const k = round / Math.hypot(qx, qz);
         return [Math.sign(x) * (flat + qx * k), Math.sign(zz) * (flat + qz * k)];
       };
-      for (let j = 0; j <= N; j++)
-        for (let i = 0; i <= N; i++) {
-          const [x, zz] = put(i, j);
-          const h = heightAt(land, clamp(cx + x, -ACROSS / 2, ACROSS / 2), clamp(cz + zz, -ACROSS / 2, ACROSS / 2));
-          toe[j * (N + 1) + i] = h;
-          floor += h / toe.length;
-        }
+      if (laid?.w !== w) {
+        const all = (N + 1) ** 2;
+        laid = { w, x: new Float64Array(all), z: new Float64Array(all), d: new Float64Array(all), rough: new Float64Array(all), mid: new Float64Array(N * N) };
+        for (let j = 0; j <= N; j++)
+          for (let i = 0; i <= N; i++) {
+            const at = j * (N + 1) + i;
+            const [x, zz] = put(i, j);
+            [laid.x[at], laid.z[at], laid.d[at]] = [x, zz, inFrom(i, j)];
+            laid.rough[at] = noise.noise(x * 0.09, zz * 0.09, 1) + noise.noise(x * 0.27, zz * 0.27, 4) * 0.5;
+          }
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) laid.mid[j * N + i] = inFrom(i + 0.5, j + 0.5);
+      }
+      const { x: xs, z: zs, d: ds, rough: roughs, mid } = laid;
+      for (let at = 0; at < toe.length; at++) {
+        const h = heightAt(land, clamp(cx + xs[at]!, -ACROSS / 2, ACROSS / 2), clamp(cz + zs[at]!, -ACROSS / 2, ACROSS / 2));
+        toe[at] = h;
+        floor += h / toe.length;
+      }
       for (let j = 0; j <= N; j++)
         for (let i = 0; i <= N; i++) {
           const at = j * (N + 1) + i;
-          const [x, zz] = put(i, j);
+          const [x, zz] = [xs[at]!, zs[at]!];
           const g = toe[at]!;
-          const d = inFrom(i, j);
+          const d = ds[at]!;
           const s = (i / N) * 100;
           const [capped, open] = [s < plan.capped, s >= 100 - plan.open];
           // Slopes rise one in three. The top is graded to shed rain, and the open part stands a lift lower than the rest.
           const deck = floor + 17 - Math.max(Math.abs(x), Math.abs(zz)) * 0.045;
           const lift = 4.2 * smooth(clamp((s - (100 - plan.open)) / 5.5, 0, 1));
-          const rough = noise.noise(x * 0.09, zz * 0.09, 1) + noise.noise(x * 0.27, zz * 0.27, 4) * 0.5;
+          const rough = roughs[at]!;
           let h: number;
           if (d < 0.01) h = g - 0.6;
           else if (d < 9) h = g + d / 3;
@@ -935,28 +956,37 @@ void main() {
             h = Math.max(g + 1, a * k + b * (1 - k) - 1.5 * k * (1 - k) - lift * clamp((d - 20) / 16, 0, 1));
             h += (open ? 0.75 : capped ? 0.1 : 0.22) * rough * clamp((d - 20) / 6, 0, 1);
           }
-          spots.set([cx + x, h, cz + zz], at * 3);
-          kinds.set([(capped && d > 14.5) || d < 8 ? 1 : 0, !capped && d > 14.6 && d < 21.5 ? 1 : 0, d > 8.6 && d < 14.2 ? 1 : 0], at * 3);
+          spots[at * 3] = cx + x;
+          spots[at * 3 + 1] = h;
+          spots[at * 3 + 2] = cz + zz;
+          kinds[at * 3] = (capped && d > 14.5) || d < 8 ? 1 : 0;
+          kinds[at * 3 + 1] = !capped && d > 14.6 && d < 21.5 ? 1 : 0;
+          kinds[at * 3 + 2] = d > 8.6 && d < 14.2 ? 1 : 0;
         }
       // Waste is drawn as waste and everything else as earthworks.
       let [front, back] = [0, faces.length];
       for (let j = 0; j < N; j++)
         for (let i = 0; i < N; i++) {
           const a = j * (N + 1) + i;
-          const d = inFrom(i + 0.5, j + 0.5);
-          const two = [a, a + N + 1, a + 1, a + 1, a + N + 1, a + N + 2];
-          if ((i / N) * 100 >= 100 - plan.open && d > 21.5) faces.set(two, (back -= 6));
+          const d = mid[j * N + i]!;
+          let k: number;
+          if ((i / N) * 100 >= 100 - plan.open && d > 21.5) k = back -= 6;
           else {
-            faces.set(two, front);
+            k = front;
             front += 6;
           }
+          faces[k] = a;
+          faces[k + 1] = faces[k + 4] = a + N + 1;
+          faces[k + 2] = faces[k + 3] = a + 1;
+          faces[k + 5] = a + N + 2;
         }
       mound.clearGroups();
       mound.addGroup(0, front, 0);
       mound.addGroup(back, faces.length - back, 1);
       for (const k of ["position", "aKind"] as const) mound.attributes[k]!.needsUpdate = true;
       mound.index!.needsUpdate = true;
-      mound.computeVertexNormals();
+      smoothNormals(spots, faces, mound.attributes.normal!.array as Float32Array);
+      mound.attributes.normal!.needsUpdate = true;
       mound.computeBoundingSphere();
       const u = ground.unit;
       const lift = ground.metres.position.y;

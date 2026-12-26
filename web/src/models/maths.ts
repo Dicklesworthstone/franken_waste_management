@@ -11,6 +11,93 @@ export function rng(seed: number): () => number {
   };
 }
 
+/**
+ * Points on a plane, kept by square of `side`, so that the nearest of them to a place is found among those in the
+ * squares around it rather than among all of them.
+ */
+export function nearby(points: readonly (readonly [number, number])[], side = 16) {
+  const key = (i: number, j: number) => (i + 1048576) * 2097152 + j + 1048576;
+  const squares = new Map<number, (readonly [number, number])[]>();
+  for (const p of points) {
+    const k = key(Math.floor(p[0] / side), Math.floor(p[1] / side));
+    const some = squares.get(k);
+    if (some) some.push(p);
+    else squares.set(k, [p]);
+  }
+  return {
+    /**
+     * The square of the distance to the nearest point that could be within `reach` of (x, z), or Infinity where none
+     * is near. Any point closer than `reach` is found, and its square is computed as `(a - x) ** 2 + (b - z) ** 2`, to
+     * the bit, so comparing the answer with `reach ** 2` decides just as looking at every point would.
+     */
+    nearest(x: number, z: number, reach: number) {
+      let least = Infinity;
+      // A metre more on each side, so that rounding at a square's edge never leaves a point out.
+      const [i0, i1] = [Math.floor((x - reach - 1) / side), Math.floor((x + reach + 1) / side)];
+      const [j0, j1] = [Math.floor((z - reach - 1) / side), Math.floor((z + reach + 1) / side)];
+      for (let i = i0; i <= i1; i++)
+        for (let j = j0; j <= j1; j++) {
+          const some = squares.get(key(i, j));
+          if (some) for (const [a, b] of some) least = Math.min(least, (a - x) ** 2 + (b - z) ** 2);
+        }
+      return least;
+    },
+  };
+}
+
+/**
+ * A mesh's smooth normals, as three.js's computeVertexNormals makes them for an indexed mesh, to the bit: each
+ * triangle's (C - B) x (A - B) added to its three corners in the index's order, each sum rounded to 32 bits as it is
+ * stored, and each corner's then scaled to length 1. It works on the bare arrays, without three's vectors and
+ * accessors, which took most of the time.
+ */
+export function smoothNormals(position: Float32Array, index: Uint32Array | Uint16Array, normal: Float32Array) {
+  normal.fill(0);
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i]! * 3;
+    const b = index[i + 1]! * 3;
+    const c = index[i + 2]! * 3;
+    const bx = position[b]!;
+    const by = position[b + 1]!;
+    const bz = position[b + 2]!;
+    const cbx = position[c]! - bx;
+    const cby = position[c + 1]! - by;
+    const cbz = position[c + 2]! - bz;
+    const abx = position[a]! - bx;
+    const aby = position[a + 1]! - by;
+    const abz = position[a + 2]! - bz;
+    const x = cby * abz - cbz * aby;
+    const y = cbz * abx - cbx * abz;
+    const z = cbx * aby - cby * abx;
+    // All three corners are read before any is written, as three does.
+    const ax = normal[a]! + x;
+    const ay = normal[a + 1]! + y;
+    const az = normal[a + 2]! + z;
+    const bxs = normal[b]! + x;
+    const bys = normal[b + 1]! + y;
+    const bzs = normal[b + 2]! + z;
+    const cx = normal[c]! + x;
+    const cy = normal[c + 1]! + y;
+    const cz = normal[c + 2]! + z;
+    normal[a] = ax;
+    normal[a + 1] = ay;
+    normal[a + 2] = az;
+    normal[b] = bxs;
+    normal[b + 1] = bys;
+    normal[b + 2] = bzs;
+    normal[c] = cx;
+    normal[c + 1] = cy;
+    normal[c + 2] = cz;
+  }
+  for (let i = 0; i < normal.length; i += 3) {
+    const [x, y, z] = [normal[i]!, normal[i + 1]!, normal[i + 2]!];
+    const s = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    normal[i] = x * s;
+    normal[i + 1] = y * s;
+    normal[i + 2] = z * s;
+  }
+}
+
 export const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
