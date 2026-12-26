@@ -957,7 +957,9 @@ function damperFrame(parent: THREE.Object3D, az: number) {
   tube(n, mats.hose(), [v3(x, mid - 0.11, zf + 0.08), v3(x + 0.01, mid - 0.3, zf + 0.09), v3(x + 0.03, 0.12, zf - 0.02), v3(x + 0.03, 0.03, zf - 0.05)], 0.011, { seg: 14, radial: 6 });
 }
 
-function burnerSet(parent: THREE.Object3D) {
+/** The burners, four a step: made in one step with the gas train, 636 parts, they took 120 to 200 ms in Chrome with the
+ * processor four times slower, on a busy machine. */
+function* burnerSet(parent: THREE.Object3D): Generator<void> {
   const { gas, tips, radius: R } = FLARE;
   const steel = plantMats.stainless();
   const y = gas.y;
@@ -972,7 +974,8 @@ function burnerSet(parent: THREE.Object3D) {
     cyl(parent, steel, 0.075, 0.16, 0, y + 0.11, z, { seg: facets(18) });
     for (const s of [-1, 1]) beam(parent, mats.galv(), v3(s * (reach - 0.12), y + 0.12, z), v3(s * (reach - 0.12), 0.03, z), 0.05);
   }
-  for (const [x, z] of BURNERS) {
+  for (const [k, [x, z]] of BURNERS.entries()) {
+    if (k % 4 === 0) yield;
     // Riser, orifice spud, an air-inspirating bell, and the slotted crown the flame sits on.
     cyl(parent, steel, 0.034, 0.34, x, y + 0.4, z, { seg: facets(16) });
     cyl(parent, copperMat, 0.045, 0.045, x, y + 0.5, z, { seg: 6 });
@@ -1163,6 +1166,7 @@ function* flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, 
     if (fine) for (const s of [-1, 1]) cyl(fa, galv, 0.017, 0.018, s * 0.189, Math.cos(a) * 0.336, Math.sin(a) * 0.336, { axis: "x", seg: 6 });
   }
   if (fine) for (const s of [-1, 1]) gauge(frame, v3(-2.55 + s * 0.62, gas.y + gas.radius, 0), UP, v3(0, 0, 1), s > 0 ? 0.42 : 0.48);
+  yield;
   // Slam-shut valve: the body and yoke stand still; the crank and cylinder rod are set by `valve`.
   butterfly(frame, pip, v3(-3.5, gas.y, 0), X, gas.radius, UP);
   box(frame, mats.galv(), 0.2, 0.012, 0.16, -3.5, gas.y + gas.radius + 0.17, 0, { r: 0.003 });
@@ -1177,6 +1181,7 @@ function* flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, 
     ballValve(frame, v3(-3.9, gas.y - gas.radius - 0.08, 0), UP, 0.0135);
     bar(frame, steel, v3(-3.9, gas.y - gas.radius, 0), v3(-3.9, gas.y - gas.radius - 0.17, 0), 0.0135, 8);
   }
+  yield;
   for (const x of [-4.72, -3.1, -2.02]) {
     turned(frame, galv, [[gas.radius, -0.05], [gas.radius + 0.008, -0.05], [gas.radius + 0.008, 0.05], [gas.radius, 0.05]], { axis: "x", from: Math.PI / 2, sweep: Math.PI, at: v3(x, gas.y, 0), seg: 32 });
     const foot = x < -2.3 ? -FLARE.pad : 0;
@@ -1208,7 +1213,7 @@ function* flareSteps(o: { light?: boolean }): Generator<void, Flare> {
   yield* blanketing();
   const heat = lining();
   yield* flareStatic(frame, skin, side, liner, sideLiner, heat.mat);
-  if (fine) burnerSet(frame);
+  if (fine) yield* burnerSet(frame);
   yield;
   function* into(to: THREE.Object3D, ...from: THREE.Group[]): Generator<void, THREE.Group> {
     const all = new THREE.Group();

@@ -181,6 +181,9 @@ export function* tanking(o: { light?: boolean; containment?: boolean } = {}): Ge
     const goose = onShell(body, 200 * DEG);
     pipe(goose, roof, [v3(0, roofY(3), 3), v3(0, roofY(3) + 0.5, 3), v3(0, roofY(3) + 0.5, 3.36), v3(0, roofY(3) + 0.3, 3.36)], 0.057, { bend: 0.12 });
 
+    // The ladder, the level gauge and the manway each take a step: made in one, with the roof's vent, they were 394
+    // parts.
+    yield;
     /* Ladder, its landing at the eave, and the hatch and gauge you climb up to. */
     const la = 22 * DEG;
     const deckY = eave + 0.06;
@@ -205,6 +208,7 @@ export function* tanking(o: { light?: boolean; containment?: boolean } = {}): Ge
     cyl(tilt, mats.white(), 0.12, 0.2, -0.75, 0.1, 0.1, { seg: facets(28) });
     cyl(tilt, mats.white(), 0.14, 0.05, -0.75, 0.22, 0.1, { seg: facets(28) });
 
+    yield;
     /* Level gauge: a float inside pulls a target down a board outside by a cable over two pulleys. */
     const ga = 148 * DEG;
     const gz = R + 4 * t + 0.1;
@@ -217,6 +221,7 @@ export function* tanking(o: { light?: boolean; containment?: boolean } = {}): Ge
     if (fine) {
       const feet = Math.floor(H / FOOT);
       for (let f = 0; f <= feet * 2; f++) {
+        if (f && f % 16 === 0) yield;
         // The scale runs downwards: a full tank has its target at the foot of the board.
         const y = b1 - 0.08 - ((f / 2) * FOOT * travel) / H;
         const whole = f % 2 === 0;
@@ -232,6 +237,7 @@ export function* tanking(o: { light?: boolean; containment?: boolean } = {}): Ge
     beam(board, galv, v3(0, eave + 0.05, R - 0.1), v3(0, eave + 0.1, gz + 0.06), 0.06, 0.04);
     bar(board, galv, v3(0, eave + 0.21, gz + 0.05), v3(0, roofY(R - 0.55) + 0.17, R - 0.55), 0.0025, 5);
 
+    yield;
     /* Manway, fill and outlet nozzles, overflow, and a level transmitter near the floor. */
     const mw = onShell(body, 58 * DEG + Math.PI, base + 0.75);
     const rs = R + 2 * t;

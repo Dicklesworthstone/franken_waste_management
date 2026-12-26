@@ -159,6 +159,16 @@ test("the light rigs the landfill's crew drives come a few dozen parts a step", 
   }
 });
 
+test("the gas plant's skid, flare and yard put at most 300 parts in a step", () => {
+  // The flare's burners and gas train went in one step, 636 parts, and the leachate tank's ladder, level gauge and
+  // manway in another, 394. In Chrome with the processor four times slower, the flare's took 120 to 200 ms.
+  for (const [name, job] of [["skid", blowing()], ["flare", flaring()], ["yard", yarding()]] as const) {
+    const per = meshesPerStep(job);
+    expect(Math.max(...per), name).toBeLessThanOrEqual(300);
+    expect(per.reduce((a, b) => a + b, 0), name).toBeGreaterThan(1_300);
+  }
+}, 120_000);
+
 /** What a fresh page would make: `script` run by bun in a process of its own, with what it prints read as JSON. */
 function fresh(script: string) {
   const at = (file: string) => JSON.stringify(join(import.meta.dir, file));
