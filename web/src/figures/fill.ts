@@ -312,8 +312,8 @@ export default async function (root: HTMLElement) {
     // Opens with half of it already in the ground.
     at = years.on ? p.tons.length * 0.5 : 1e9;
     if (m && built !== p.id) {
-      // Its shape is worked out now, and its scene built after the next frame.
-      m.prepare(p.area, engine.twin<Fill>("landfill", { site: { start: p.start, tons: p.tons, design: p.design, open: p.open }, plan }).permit_m3);
+      // Its shape is worked out a step at a time, and its scene built after the next frame.
+      await m.prepare(p.area, engine.twin<Fill>("landfill", { site: { start: p.start, tons: p.tons, design: p.design, open: p.open }, plan }).permit_m3);
       await afterFrame();
       // Another landfill may have come meanwhile.
       if (p !== next) return;

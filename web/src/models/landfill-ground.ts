@@ -12,6 +12,7 @@
  */
 import * as THREE from "three";
 import { clamp01, Noise3, smoothstep } from "./kit";
+import { atOnce } from "./slowly";
 import { cutMaterial, WASTE_GLSL } from "./waste";
 
 /** Rise between benches, and how wide a bench is. */
@@ -161,19 +162,25 @@ export function ascending(values: Float64Array, n: number): Uint32Array {
   return order;
 }
 export function shapeOf(site: Site): Shape {
+  return atOnce(designing(site));
+}
+/** shapeOf a step at a time, for slowly() to run: worked out at once, a design held a phone's page for 150 to 250 ms. */
+export function* designing(site: Site): Generator<void, Shape> {
   const key = `${site.area} ${site.volume}`;
-  let shape = designs.get(key);
-  if (!shape) {
-    shape = design(site);
-    for (const p of shape.climb) Object.freeze(p);
-    for (const part of [shape.climb, shape.benches, shape.face, shape]) Object.freeze(part);
-    designs.set(key, shape);
-    // A few are kept: the one in hand, the last few picked, and the fixed ones some scenes are drawn on.
-    if (designs.size > 6) designs.delete(designs.keys().next().value!);
-  }
+  const had = designs.get(key);
+  if (had) return had;
+  const shape = yield* design(site);
+  // Another run may have finished it first, and what has that one keeps it.
+  const first = designs.get(key);
+  if (first) return first;
+  for (const p of shape.climb) Object.freeze(p);
+  for (const part of [shape.climb, shape.benches, shape.face, shape]) Object.freeze(part);
+  designs.set(key, shape);
+  // A few are kept: the one in hand, the last few picked, and the fixed ones some scenes are drawn on.
+  if (designs.size > 6) designs.delete(designs.keys().next().value!);
   return shape;
 }
-function design(site: Site): Shape {
+function* design(site: Site): Generator<void, Shape> {
   // A square with round corners, of exactly the area asked for.
   let area = site.area;
   let half = 0;
@@ -352,7 +359,8 @@ function design(site: Site): Shape {
   const peak = () => ((half - 0.3 * corner) * RISE) / (slope * RISE + BENCH);
   // A deeper pit first, then steeper sides. The area a site files is the ground with waste on it so far, and a design
   // can have more to come: one that no real slope would hold gets the footprint it needs.
-  const fits = () => {
+  // Each measure of the volume is a step.
+  const fits = function* (): Generator<void, boolean> {
     const first = Math.min(14, Math.max(3, (site.volume / area) * 0.28));
     for (slope of [3, 2.5, 2]) {
       pitRun = slope;
@@ -360,35 +368,42 @@ function design(site: Site): Shape {
         pit = Math.min(first * k, half / slope / 2);
         aim(peak());
         if (holds() >= site.volume * 1.01) return true;
+        yield;
       }
     }
     return false;
   };
-  for (lay(70); !fits(); lay(70)) area *= 1.15;
+  for (lay(70); !(yield* fits()); lay(70)) area *= 1.15;
   aim(peak());
   if (holds() >= site.volume) {
     let [lo, hi] = [0, peak()];
     for (let i = 0; i < 16; i++) {
+      yield;
       const h = (lo + hi) / 2;
       aim(h);
       if (holds() < site.volume) lo = h;
       else hi = h;
     }
+    yield;
     // Hardly any volume: the crown alone is too much, so the pit is shallower.
     if (holds() > site.volume * 1.002)
       for (let [a, b] = [0, pit], i = 0; i < 22; i++) {
+        yield;
         pit = (a + b) / 2;
         if (holds() < site.volume) a = pit;
         else b = pit;
       }
   }
+  yield;
   // The last fraction of a percent, measured on a finer grid, goes into the heights.
   lay(190);
+  yield;
   // From here on only the scale of the heights changes. Every height is that scale times a part that doesn't, less or
   // plus a part that doesn't, so each spot's parts are worked out once.
   const foot = pit * pitRun;
   const [onRoad, rise, cut, inPit, floor] = [new Uint8Array(count), new Float64Array(count), new Float64Array(count), new Uint8Array(count), new Float64Array(count)];
   for (let i = 0; i < count; i++) {
+    if ((i & 4095) === 4095) yield;
     const x = xs[i]!;
     const z = zs[i]!;
     const d = ds[i]!;
@@ -410,10 +425,12 @@ function design(site: Site): Shape {
   const fin = (i: number) => (onRoad[i] ? stretch * rise[i]! : stretch * rise[i]! - cut[i]!);
   const bot = (i: number) => (inPit[i] ? (-stretch * ds[i]!) / pitRun : stretch * -pit + floor[i]!);
   for (let i = 0; i < 3; i++) {
+    yield;
     let sum = 0;
     for (let j = 0; j < count; j++) sum += Math.max(0, fin(j) - bot(j));
     stretch *= site.volume / (sum * each);
   }
+  yield;
 
   // The level at which a deck lies on the floor, and the one at which it is the crown.
   const [lowest, highest] = [-stretch * pit - DECK * pit * pitRun, stretch * (crest - CROWN * run)];
@@ -434,7 +451,11 @@ function design(site: Site): Shape {
     starts[i] = levelOf(a, d);
     ends[i] = levelOf(Math.max(a, b), d);
   }
-  const [byStart, byEnd] = [ascending(starts, count), ascending(ends, count)];
+  yield;
+  const byStart = ascending(starts, count);
+  yield;
+  const byEnd = ascending(ends, count);
+  yield;
   const low = starts[byStart[0]!]!;
   const high = ends[byEnd[count - 1]!]!;
   const LEVELS = 1200;

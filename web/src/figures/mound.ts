@@ -11,7 +11,7 @@ import { rows, settle } from "../models/crawl";
 import { blowing, FLARE, flaring, makeBlowerSkid, makeFlare, makeWellhead, pipe, plantMats, SKID, type BlowerSkid, type Flare } from "../models/gasplant";
 import { fusing, movers } from "../models/fuse";
 import { clamp01, Noise3, rng, smoothstep } from "../models/kit";
-import { FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, YARD, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
+import { designing, FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, TEXELS, YARD, type Block, type PipeRun, type Shape } from "../models/landfill-ground";
 import { GOLDEN, type Weather } from "../models/light";
 import { makeEdge, STEP, type Edge, type Lift } from "../models/liner";
 import { compiled } from "../models/shaders";
@@ -81,8 +81,9 @@ export interface Mound {
   st: Stage;
   /** Builds the landfill of a site: square metres, cubic metres, and how many gas wells it filed. */
   site(area: number, volume: number, where: { state: string; at: [lon: number, lat: number] }, wells?: number | null): void;
-  /** Works out a landfill's shape ahead of `site()`, which then finds it made: on a phone each takes a good part of a frame. */
-  prepare(area: number, volume: number): void;
+  /** Works out a landfill's shape ahead of `site()`, which then finds it made: a step at a time, as it took a phone 150 to
+   *  250 ms. */
+  prepare(area: number, volume: number): Promise<void>;
   /** Draws the waste at a moment. `paint` colors each year's layer. */
   show(f: Fill, plan: Packing, t: number, paint: Paint): number;
   /** Tonnes of methane made this year, the share the wells catch, and the most it ever makes. */
@@ -758,7 +759,7 @@ totalEmissiveRadiance += vec3(1.0, 0.72, 0.36) * uPull * gather * (0.45 + 0.9 * 
       return deep;
     },
     prepare(area, volume) {
-      shapeOf({ area, volume });
+      return slowly(designing({ area, volume })).then(() => {});
     },
     site(area, volume, where, count) {
       clear(built);
