@@ -362,6 +362,7 @@ gaps and how to build and verify the current edition.
 >     operations, forecast registration, scoring and leaderboard, and seven W0 material operations.
 >     Local W0 digest equality is separate from parity with the pinned upstream tool.
 >     [Check or restore the bundled release](#restore-the-w0-material-tables) from outside the checkout.
+>     [Export the reviewed W0 sources](#export-the-reviewed-w0-sources) for a local material compiler.
 >
 >   A test parses every `fwaste …` command in the plan, docs, refusal next actions and e2e scripts against the
 >   registry, so a synonym fails it.
@@ -696,6 +697,12 @@ evaluator. It checks three kinds of entries.
 Run `fwaste wastedb links` to inspect the seven index links. A quote belongs
 in a separate claim. Extra price fields and currency units fail the W0 check.
 
+In the paper and ferrous tables, a grade names the same material across its
+properties. For example, `srpn_56` joins the density, moisture and 0.020
+prohibitives limit for SRPN-56. Correcting the material ID on that last row
+changed the bundle digest. If your pinned release differs, keep the pins
+and obtain the corresponding release before continuing.
+
 If the command refuses a claim, check its basis, units, conditions and
 uncertainty bounds against the reference above. Two equally applicable
 claims need disambiguation. Changing their names cannot select one.
@@ -728,6 +735,88 @@ FWASTE_E2E_CAPTURE="$out/capture" FWASTE_E2E_RUN_ID="$run" \
 timeout -k 10 60 python3 -I -B tests/e2e/bd-050/test_installed.py \
   "$out/capture" "$run" < "$out/steps.jsonl"
 ```
+
+### Export the reviewed W0 sources
+
+The five local W0 tables have 13 columns. FrankenSim's material compiler
+reads a manifest and a separate properties file for each material.
+Preview the export, choose a new directory and verify the files against
+the same installation. The preview writes nothing.
+
+```bash
+set -euo pipefail
+umask 077
+work=$(mktemp -d)
+src="$work/waste-v1"
+fwaste wastedb pack --plan --out "$src" |
+  jq '.result | {numeric_claims, market_links, withheld, extension_digest}'
+fwaste wastedb pack --out "$src" |
+  jq '.result | {written_root, bundle_digest, extension_digest}'
+fwaste wastedb upstream-diff --against "$src" |
+  jq '.result | {scope, clean, upstream_compared}'
+```
+
+The packaged release emits 37 EPA estimates across 11 materials. Open
+`msw_paper/manifest.tsv` and `msw_paper/properties.tsv` inside the export.
+Each estimate and its two bounds have distinct tabulated values. The W0
+range can be asymmetric. It supplies no statistical confidence level, so
+the compiler's uncertainty field stays `unstated`. Methane potential in
+m³ CH₄ per dry Mg has the same numeric value in L/kg. The gas axes require
+273.15 K and 101,325 Pa.
+
+Keep `wastedb-ext.json` with the sources. It binds the file digests, original
+decimal strings, units, basis, US literals and composition to the selected
+bundle. Look up a row by its full claim digest. The seven BLS links stay
+opaque in the companion. No scalar represents a price.
+
+The compiler requires an explicit redistribution statement. The export
+withholds 34 specification rows and 19 rows whose source terms need review
+(IPCC and the mixed NIST/CRC citation). The report lists each withheld ID.
+An edited row or note loses the packaged reference's permission. If one
+fraction loses it, the entire composition stays out of the export.
+
+An external `xtask matdb-pack` can write its inputs back with
+`--source-inputs`. Put the returned files in a separate directory, one
+`<material_id>.json` per material, such as `msw_paper.json`. Keep binary
+outputs elsewhere. To check all returned inputs alongside the source tree,
+run the following command after collecting the files in `$work/returned`.
+
+```bash
+fwaste wastedb upstream-diff --against "$src" --source-inputs "$work/returned" |
+  jq '.result | {clean, matched_source_inputs, compiler_execution_verified, upstream_compared}'
+```
+
+The comparison checks each manifest and properties file byte for byte.
+Missing, extra or changed inputs fail the check. Anyone with the source
+files can reconstruct those JSON packets. Qualifying a compiler build and
+comparing binary packs still require the pinned verification runner (BD-051).
+
+### Exercise a local material compiler
+
+For a development check, use Python 3.11 or later and a trusted external
+`xtask` that supports `matdb-pack --source-inputs`. Set `MATDB_XTASK` to its
+absolute path and `MATDB_XTASK_SHA256` to the expected lowercase SHA-256
+from the build you chose. The script executes that binary. Run it from the
+repository root with the matching `fwaste` on your path.
+
+```bash
+set -euo pipefail
+work=$(mktemp -d)
+timeout -k 10 3000 python3 -I -B tests/e2e/bd-050/matdb.py \
+  --binary "$(command -v fwaste)" --compiler "$MATDB_XTASK" \
+  --compiler-sha256 "$MATDB_XTASK_SHA256" --out "$work/check" |
+  tee "$work/steps.jsonl"
+python3 -I -B tests/e2e/bd-050/test_matdb.py "$work/check"
+jq '{scope, bundle_digest, compiler_sha256, materials: (.packs | length)}' "$work/check/summary.json"
+```
+
+The script exports and compiles each of the 11 materials twice, compares
+the returned inputs, checks that both sets of binaries match byte for byte,
+and verifies that swapping two input packets triggers a refusal. It keeps
+the raw logs in `$work/check/logs`. The second command rereads the outputs,
+checks all compiler decisions against the W0 inputs and tests altered
+copies in memory. These checks establish local repeatability only. Upstream
+qualification remains open.
 
 ### Follow a claim refusal
 
