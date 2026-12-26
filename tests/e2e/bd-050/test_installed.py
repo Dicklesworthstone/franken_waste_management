@@ -63,6 +63,7 @@ def challenge(original):
         ("query-closure", ["result", "mrf_paper_removal_oracle", "residual_dry_balance", "bmp_m3_per_mg", "den"], "20850"),
         ("query-closure", ["result", "mrf_paper_removal_oracle", "bmp_rounding"], "floor"),
         ("upstream-diff", ["result", "upstream_compared"], True),
+        ("upstream-diff", ["result", "schema_conformance"], "matdb-tsv-13col-si-only"),
         ("wrong-bundle", ["result"], original["links"]["result"]),
         ("wrong-sidecar", ["next_actions", 0, "argv"], ["fwaste", "wastedb", "query"]),
         ("wrong-bundle-reference", ["result", "matches_configured_pins"], True),

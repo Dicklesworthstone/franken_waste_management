@@ -71,7 +71,7 @@ def reports():
         "query": dict(report, mode="catalog", claim_count=len(claims), claims=catalog),
         "query --closure": dict(report, mode="closure", closure_groups=[closure], mrf_paper_removal_oracle=removal),
         "upstream-diff": dict(files, families=families, clean=True, scope="local_pack_schema", upstream_compared=False,
-                              schema_conformance="matdb-tsv-13col-si-only", evidence_ceiling="Estimated",
+                              schema_conformance="fwaste-w0-tsv-13col", evidence_ceiling="Estimated",
                               json_manifests_found=0, prices_in_packs=0),
     }
 
