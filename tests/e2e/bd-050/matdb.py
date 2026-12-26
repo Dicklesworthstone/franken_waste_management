@@ -23,6 +23,7 @@ from check import BUILD, ROOT, canonical, digest, distinct, expected, framed, re
 from catalog import exercise as exercise_catalog
 from installed import CONTEXT, command, response
 from step_log import capture_steps
+import compiled
 import harness
 
 
@@ -114,9 +115,6 @@ def check_tables(manifest, props, material, rows, bundle):
     schema, *declarations = manifest.decode().splitlines()
     require(schema == "frankensim.matdb-manifest.v3", f"wrong manifest schema for {material}")
     fields = [tuple(line.split("\t")) for line in declarations]
-    references = ", ".join(sorted({row["source_ref"] for row in rows.values()}))
-    citation = f"US EPA {references}. FrankenWaste W0 {bundle}"
-    terms = ("permitted", "Attributed W0 numerical estimates only. Retain the source and companion.")
     header, *records = props.decode().splitlines()
     require(header == "frankensim.matdb-source.v1", f"wrong source schema for {material}")
     parts = defaultdict(list)
@@ -131,7 +129,8 @@ def check_tables(manifest, props, material, rows, bundle):
     declarations.extend(("property", p, p.replace("_", "-"), "dimensional") for p in ids)
     declarations.extend(("axis", a, a.replace("_", "-"),
                          "absolute-temperature" if a == "stp_temperature" else "dimensional") for a in conditions)
-    require(Counter(fields) == Counter([*declarations, ("citation", citation), ("redistribution", *terms)]),
+    require(Counter(fields) == Counter([*declarations, ("citation", compiled.citation(rows, bundle)),
+                                        ("redistribution", "permitted", compiled.TERMS)]),
             f"wrong property or axis mapping for {material}")
     require(set(parts) == {"observation", "scalar", "uncertainty", "validity"}
             and Counter(parts["scalar"]) == Counter((k, *v) for k, v in scalars.items())
@@ -140,20 +139,18 @@ def check_tables(manifest, props, material, rows, bundle):
             and Counter(r[0] for r in parts["observation"]) == Counter(rows.keys()),
             f"wrong values, intervals or conditions for {material}")
     for key, observed, cite, note in parts["observation"]:
-        claim_digest = framed(s.strip().encode() for s in rows[key].values())
         require(observed == material and cite == "Citation only. " + rows[key]["source_ref"]
-                and note == f"Estimated W0 prior {claim_digest}. No field observation. "
-                            "Use the bound companion for the exact literals.", key)
+                and note == compiled.note(rows[key]), key)
     return dict(manifest_digest=digest(manifest), properties_digest=digest(props), claim_ids=sorted(rows))
 
 
-def check_compilation(directory, material, rows, binary, packet, stdout, stderr):
+def check_compilation(directory, material, rows, bundle, binary, packet, stdout, stderr):
     content = regular(binary)
     inputs = regular(packet)
-    return check_receipt(directory, material, rows, content, inputs, stdout, stderr)
+    return check_receipt(directory, material, rows, bundle, content, inputs, stdout, stderr)
 
 
-def check_receipt(directory, material, rows, content, inputs, stdout, stderr):
+def check_receipt(directory, material, rows, bundle, content, inputs, stdout, stderr):
     require(content and json.loads(inputs, object_pairs_hook=distinct) == {
         "format": "frankensim-material-source-inputs-v1",
         "manifest": regular(directory / "manifest.tsv").decode(),
@@ -161,7 +158,7 @@ def check_receipt(directory, material, rows, content, inputs, stdout, stderr):
     }, f"compiler returned different sources for {material}")
     log = [json.loads(line, object_pairs_hook=distinct) for line in stdout.splitlines()]
     require(log and all(d["check"] == "matdb-pack" and d["verdict"] == "admit"
-                        and d["compiler"] == "frankensim-matdb-pack-compiler-v3" for d in log), material)
+                        and d["compiler"] == compiled.COMPILER for d in log), material)
     pack, = {d["pack_hash"] for d in log}
     hex_digest = re.compile("[a-f0-9]{64}")
     require(hex_digest.fullmatch(pack)
@@ -189,8 +186,10 @@ def check_receipt(directory, material, rows, content, inputs, stdout, stderr):
     wanted = Counter((code, item) for code, items in decisions.items() for item in items)
     require(Counter((d["reason_code"], d["subject"]) for d in log) == wanted,
             f"compiler did not confirm the complete material {material}")
-    return dict(bytes=len(content), binary_digest=digest(content), pack_hash=pack, inputs_digest=digest(inputs),
-                decision_count=len(log), decisions_digest=digest(stdout))
+    identities = compiled.check(content, material, rows, scalars, axes, bundle, log)
+    summary = dict(bytes=len(content), binary_digest=digest(content), pack_hash=pack, inputs_digest=digest(inputs),
+                   decision_count=len(log), decisions_digest=digest(stdout))
+    return summary, identities
 
 
 def check_packs(packs, built):
@@ -293,14 +292,15 @@ def main(binary, compiler, compiler_sha256, out, *, catalog=False):
         common = source_report(src, companion, groups, held)
         require(canonical(report) == canonical(dict(common, written_root=str(src)))
                 and all(canonical(preview[k]) == canonical(v) for k, v in common.items()), "wrong export report")
-        built = {}
+        built, identities = {}, {}
         for m, rows in sorted(groups.items()):
             pack, packet = packs / f"{m}.matdb", returned / f"{m}.json"
             require(compare_digest(sha(compiler), compiler_sha256), "compiler changed before invocation")
             args = [str(compiler), "matdb-pack", "--manifest", str(src / m / "manifest.tsv"),
                     "--out", str(pack), "--source-inputs", str(packet)]
             stdout, stderr = step(f"{label}-compile-{m}", args)
-            built[m] = check_compilation(src / m, m, rows, pack, packet, stdout, stderr)
+            built[m], identities[m] = check_compilation(src / m, m, rows, companion["bundle_digest"],
+                                                        pack, packet, stdout, stderr)
         check_packs(packs, built)
         checked_tree(returned, (f"{m}.json" for m in groups))
         result = fw(label + "-compare", "upstream-diff", "--against", src, "--source-inputs", returned)
@@ -332,7 +332,8 @@ def main(binary, compiler, compiler_sha256, out, *, catalog=False):
             argv = ["env", f"CARGO_WORKSPACE_DIR={workspace}", str(compiler), "matdb-catalog", *args]
             return step(name, argv, status=status)
 
-        optional["catalog"] = exercise_catalog(groups, quantities, companion["bundle_digest"], passes[0]["packs"], invoke)
+        optional["catalog"] = exercise_catalog(groups, quantities, companion["bundle_digest"], built,
+                                               identities, invoke)
         actual = source_report(catalog_seed(workspace), companion, groups, held)
         require(canonical(actual) == canonical(common), "catalog changed its source tree")
         result = fw("catalog-compare", "upstream-diff", "--against", seed, "--source-inputs", returned)

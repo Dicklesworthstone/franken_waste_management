@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 
 from check import canonical, framed, require
+import compiled
 
 DIMENSION = {
     "1": "Dimensional(Dims(1))",
@@ -35,7 +36,7 @@ def query_point(axes):
     return "QueryPoint { axes: {" + values + "}, axis_quantities: {" + kinds + "} }"
 
 
-def card(material, rows, scalars, axes, key, bundle, pack_hash, stdout, stderr):
+def card(material, rows, scalars, axes, key, bundle, pack_hash, identities, stdout, stderr):
     """Check the selected identity, its observation, every support and the SI answer together."""
     require(not stderr, f"unexpected catalog warning for {key}")
     records = [tuple(line.split("\t")) for line in stdout.decode().splitlines()]
@@ -45,20 +46,18 @@ def card(material, rows, scalars, axes, key, bundle, pack_hash, stdout, stderr):
     require(len(claims) == len(scalars) and len(observations) == len(rows)
             and len(set(ids)) == len(ids) and all(re.fullmatch("[a-f0-9]{64}", i) for i in ids),
             f"missing or repeated catalog identity for {material}")
-    references = ", ".join(sorted({row["source_ref"] for row in rows.values()}))
+    require((claims, observations) == identities, f"catalog IDs differ from the compiled {material} pack")
     wanted = [
         ("source", material), ("pack", "waste-v1." + material), ("family", "material"),
         ("manifest", f"data/matdb/seed-v1/{material}/manifest.tsv"), ("content-hash", pack_hash),
-        ("citation", f"US EPA {references}. FrankenWaste W0 {bundle}"), ("license", "T-OPEN"),
+        ("citation", compiled.citation(rows, bundle)), ("license", "T-OPEN"),
         ("reuse-basis", "not-listed"), ("inspection-scope", "compiled material claims and observations"),
         ("value-basis", "coherent SI; quantity descriptors retain semantic kinds"),
         ("query-point", query_point(axes[key])),
     ]
     samples = {}
     for claim, row in rows.items():
-        digest = framed(s.strip().encode() for s in row.values())
-        note = (f"Estimated W0 prior {digest}. No field observation. "
-                "Use the bound companion for the exact literals.")
+        note = compiled.note(row)
         identifier = observations.get(note)
         require(identifier, f"missing W0 observation for {claim}")
         samples[claim] = identifier
@@ -84,7 +83,7 @@ def card(material, rows, scalars, axes, key, bundle, pack_hash, stdout, stderr):
     require(Counter(records) == Counter(wanted), f"catalog response disagrees with {key} or its support")
 
 
-def exercise(groups, quantities, bundle, packs, invoke):
+def exercise(groups, quantities, bundle, packs, identities, invoke):
     """Use the same expected calls to check live output and replay raw files without running a command."""
     evidence, counts = [], Counter()
 
@@ -114,7 +113,7 @@ def exercise(groups, quantities, bundle, packs, invoke):
                         f"unexpected refusal for {name}")
 
             result = query("catalog-" + key, args(point), 0)
-            card(material, rows, scalars, axes, key, bundle, packs[material]["pack_hash"], *result)
+            card(material, rows, scalars, axes, key, bundle, packs[material]["pack_hash"], identities[material], *result)
             counts["estimates"] += 1
             counts["si_values"] += len(SUFFIXES)
             for axis, (value, kind) in sorted(axes[key].items()):

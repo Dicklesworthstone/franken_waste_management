@@ -908,6 +908,15 @@ the returned inputs, checks that both sets of binaries match byte for byte,
 and verifies that swapping two input packets triggers a refusal. It keeps
 the raw logs in `$work/check/logs`. The second command checks all compiler
 decisions against the W0 inputs and tests altered copies in memory.
+
+Both commands [read the scalar records](tests/e2e/bd-050/compiled.py)
+from each v3 pack. They compare the 111 values, 333 conditions and 777
+unit conversions per build with the public data. For example, changing
+the paper methane yield in both packs and updating the summary digest
+still fails the check. The reader accepts only the W0 subset of this
+format. It checks the references between records without authenticating
+the upstream compiler or recomputing its content IDs.
+
 `--steps` also checks the recorded command order, arguments, exit codes,
 response digests and recovery actions. The replay reads the two executable
 paths from the log and never runs them.
@@ -916,7 +925,8 @@ If that executable also supports `matdb-catalog`, add **`--catalog` to both
 Python commands** and use a fresh work directory. The first command gives
 the catalog its own seed directory under `$work/check/catalog`. It checks
 all 37 estimates and both bounds against the original W0 rows in coherent
-SI units. For example, the paper methane yield of **180 L/kg** must come
+SI units. Each catalog claim and observation ID must agree with the
+compiled pack. For example, the paper methane yield of **180 L/kg** must come
 back as **0.18 m³/kg** at 273.15 K and 101325 Pa on a dry mass basis.
 It also checks 259 refusals by omitting, changing or adding a coordinate.
 With `--catalog`, the replay requires all 327 steps when checking the log.

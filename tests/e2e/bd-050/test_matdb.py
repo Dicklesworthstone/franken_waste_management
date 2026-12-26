@@ -3,6 +3,7 @@ import argparse
 import json
 import re
 import shlex
+import struct
 import sys
 from hmac import compare_digest
 from pathlib import Path
@@ -140,11 +141,11 @@ def replay(root, *, require_catalog=False, steps=None):
         require(path == base / label / "source", "crossed export paths")
         names.update(f"{label}-{part}" for part in ("preview", "export", "compare"))
         checked_tree(run / "returned", (f"{m}.json" for m in groups))
-        packs = {}
+        packs, identities = {}, {}
         for m, rows in groups.items():
             directory, binary, inputs, stdout, stderr = outputs(root, label, m)
             names.add(f"{label}-compile-{m}")
-            packs[m] = check_receipt(directory, m, rows, binary, inputs, stdout, stderr)
+            packs[m], identities[m] = check_receipt(directory, m, rows, bundle, binary, inputs, stdout, stderr)
         check_packs(run / "packs", packs)
         require(compare_digest(common["extension_digest"], summary["extension_digest"]), f"wrong {label} binding")
         require(canonical(packs) == canonical(summary["packs"]), f"different compiler outputs on the {label} run")
@@ -161,12 +162,12 @@ def replay(root, *, require_catalog=False, steps=None):
             catalog_calls.append((name, args, status))
             return recorded(root, name)
 
-        result = catalog.exercise(groups, quantities, bundle, packs, read)
+        result = catalog.exercise(groups, quantities, bundle, packs, identities, read)
         require(canonical(result) == canonical(summary["catalog"]), "wrong catalog summary")
     checked_tree(root / "logs", (f"{n}.{suffix}" for n in names for suffix in ("stdout", "stderr")))
     if steps is not None:
         check_steps(root, steps, summary, companion, groups, base, refusal, catalog_calls)
-    return bundle, groups, sum(p["decision_count"] for p in packs.values())
+    return bundle, groups, identities, sum(p["decision_count"] for p in packs.values())
 
 
 def replace(data, before, after):
@@ -174,7 +175,7 @@ def replace(data, before, after):
     return data.replace(before, after, 1)
 
 
-def challenge(root, bundle, groups, steps=None):
+def challenge(root, bundle, groups, identities, steps=None):
     rejected = 0
 
     def reject(name, check, *args):
@@ -202,7 +203,7 @@ def challenge(root, bundle, groups, steps=None):
         (b"sha256:", b"changed:"), (b"No field observation", b"Confirmed field observation"),
     ]:
         reject(before, check_tables, manifest, replace(props, before, after), material, rows, bundle)
-    args = (folder, material, rows, binary)
+    args = (folder, material, rows, bundle, binary)
     for changed in [
         replace(packet, b"{", b'{"format":"frankensim-material-source-inputs-v1",'),
         replace(packet, b"properties.tsv", b"another.tsv"), replace(packet, b"L/kg", b"L/g"),
@@ -221,13 +222,43 @@ def challenge(root, bundle, groups, steps=None):
     ]:
         altered = [dict(decisions[0], **{field: value}), *decisions[1:]]
         reject(field, check_receipt, *args, packet, b"\n".join(map(canonical, altered)), stderr)
-    reject("truncated binary", check_receipt, folder, material, rows, binary[:-1], packet, stdout, stderr)
+    reject("truncated binary", check_receipt, folder, material, rows, bundle, binary[:-1], packet, stdout, stderr)
+    # Hold the size, source packet, compiler output and check count fixed. A comparison
+    # between two copies of the same altered pack would miss these substitutions.
+    def number(value):
+        return struct.pack("<d", value)
+
+    claims, observations = identities[material]
+    first, second, *_ = map(bytes.fromhex, observations.values())
+    reference = b"\x00\x02" + struct.pack("<I", 1)
+    for before, after in [
+        (b"FSMATPK\0\x03", b"FSMATPK\0\x04"), (b"waste-v1.msw_paper", b"waste-v1.msw_glass"),
+        (b"Retain", b"Remove"), (b"T-OPEN", b"T-SPEC"), (b"prior", b"trial"),
+        (b"bmp-per-dry-mass", b"bmp-per-wet-mass"), (number(0.18), number(0.181)),
+        (number(0.13), number(0.14)), (number(0.23), number(0.24)),
+        (number(273.15), number(298.15)), (number(101325), number(101324)),
+        (b"basis-dry-mass", b"basis-wet-mass"),
+        (reference + first, reference + second),
+        (reference + first, b"\x00\x01" + reference[2:] + first),
+        (number(0.001), number(1.0)), (b"L/kg", b"L/mg"), (b"SI-six-base", b"US-six-base"),
+    ]:
+        require(len(before) == len(after), "binary challenge must preserve byte count")
+        altered = replace(binary, before, after)
+        reject("changed binary", check_receipt, folder, material, rows, bundle, altered, packet, stdout, stderr)
+    for altered in (binary[:-1], binary + b"\0"):
+        size = replace(stderr, f"{len(binary)} bytes".encode(), f"{len(altered)} bytes".encode())
+        reject("changed pack length", check_receipt, folder, material, rows, bundle, altered, packet, stdout, size)
     if (root / "catalog").exists():
         key = "msw2018.paper.bmp"
         scalars, conditions = quantities(rows)
         pack = decisions[0]["pack_hash"]
-        card = (material, rows, scalars, catalog.coordinates(conditions), key, bundle, pack)
+        card = (material, rows, scalars, catalog.coordinates(conditions), key, bundle, pack, identities[material])
         raw, err = recorded(root, "catalog-" + key)
+        # Rename an ID consistently everywhere in the response, preserving its internal links.
+        for identifier in (claims["bmp-per-dry-mass"], first.hex()):
+            altered = raw.replace(identifier.encode(), b"0" * 64)
+            require(altered != raw, "missing catalog identity")
+            reject("renamed catalog ID", catalog.card, *card, altered, err)
         for before, after in [
             (b"bmp-per-dry-mass=0.18 ", b"bmp-per-dry-mass=180 "),
             (b"-lower=0.13 ", b"-lower=0.12 "), (b"-upper=0.23 ", b"-upper=0.24 "),
@@ -247,7 +278,7 @@ def challenge(root, bundle, groups, steps=None):
             def alter(step, args, status):
                 return changed if step == name else recorded(root, step)
 
-            reject("altered catalog refusal", catalog.exercise, groups, quantities, bundle, packs, alter)
+            reject("altered catalog refusal", catalog.exercise, groups, quantities, bundle, packs, identities, alter)
     if steps is not None:
         def change(name, field, value):
             row, = [s for s in steps if s["step"] == name]
@@ -280,8 +311,8 @@ if __name__ == "__main__":
         log = None
         if args.steps is not None:
             log = [parse_step(line.decode(), "compiler") for line in regular(args.steps).splitlines()]
-        identity, materials, total = replay(directory, require_catalog=args.catalog, steps=log)
-        count = challenge(directory, identity, materials, log)
+        identity, materials, identities, total = replay(directory, require_catalog=args.catalog, steps=log)
+        count = challenge(directory, identity, materials, identities, log)
         message = " Checked the material catalog." if (directory / "catalog").exists() else ""
         if log is not None:
             message += f" Checked {len(log)} steps."
