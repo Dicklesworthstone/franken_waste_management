@@ -89,8 +89,11 @@ export interface Flight {
   /** The body's height through one beat, which starts with the wings level on their way up. Metres. */
   bob: number[];
 }
+export type Plan = { lift: number; grade: number; passes: number; cell: number; seed: number };
 export interface Physics {
-  machine(o: { lift: number; grade: number; passes: number; cell: number; seed: number }): Machine;
+  machine(o: Plan): Machine;
+  /** The same machine in the engine's own steps, with nothing blended. */
+  steps(o: Plan): Steps;
   /** Thirteen numbers a tree: x, y, then treePhysics() in its own order. The wind is in metres a second, ten metres up. */
   trees(list: number[][], speed10m: number, seed: number): Trees;
   burner(o: { inside: number; height: number; dampers: number; burners: number; burnerDiameter: number; methane: number; co2: number }): { hold(gas: number, kelvin: number): Burning; free(): void };
@@ -141,9 +144,63 @@ export function mirrored(m: Machine): Machine {
   };
 }
 
-const TICK = 1 / 240;
+export const TICK = 1 / 240;
 /** Readings that count, which a blend would make nonsense of. */
 const WHOLE: Reading[] = ["pass", "lane", "lift"];
+
+/** A machine as the engine moves it, a 240th of a second at a time. */
+export interface Steps {
+  readonly grid: Machine["grid"];
+  /** Where each reading is in what `run` gives. */
+  readonly at: ReadonlyMap<Reading, number>;
+  /** The readings before the first step. */
+  readonly first: Float32Array;
+  /** Runs this many of the engine's steps, at most 20, and gives the readings after them. Read them at once. */
+  run(ticks: number): Float32Array;
+  heights(): Float32Array;
+  densities(): Float32Array;
+  free(): void;
+}
+/** Where a machine's time stands between two of the engine's steps: the time over, and the readings either side. */
+export interface Between {
+  owed: number;
+  before: Float32Array;
+  now: Float32Array;
+}
+
+/** Moves a machine on by any time at all, in whole steps; readings between two are blended. `from` carries on another's time. */
+export function blended(s: Steps, from?: Between): Machine & { readonly between: Between } {
+  const now = (from?.now ?? s.first).slice();
+  const before = from ? from.before.slice() : now.slice();
+  const between = { owed: from?.owed ?? 0, before, now };
+  const whole = new Set(WHOLE.map((name) => s.at.get(name)!));
+  const crank = s.at.get("crank")!;
+  const run = (ticks: number) => now.set(s.run(ticks));
+  return {
+    grid: s.grid,
+    between,
+    step(dt) {
+      between.owed += dt;
+      let ticks = Math.floor(between.owed / TICK);
+      between.owed -= ticks * TICK;
+      // The engine takes at most a tenth of a second at a time.
+      for (; ticks > 20; ticks -= 20) run(20);
+      if (ticks > 1) run(ticks - 1);
+      if (ticks < 1) return;
+      before.set(now);
+      run(1);
+      // The crank starts again after two turns.
+      if (now[crank]! < before[crank]!) before[crank]! -= 4 * Math.PI;
+    },
+    get(name) {
+      const i = s.at.get(name)!;
+      return whole.has(i) ? now[i]! : before[i]! + (now[i]! - before[i]!) * (between.owed / TICK);
+    },
+    heights: () => s.heights(),
+    densities: () => s.densities(),
+    free: () => s.free(),
+  };
+}
 
 /** `wasm` is the module's address, or its bytes. */
 export async function open(script: string, wasm: string | Uint8Array): Promise<Physics> {
@@ -153,41 +210,23 @@ export async function open(script: string, wasm: string | Uint8Array): Promise<P
   const at = new Map(order.map((name, i) => [name as Reading, i]));
   // The memory can move whenever the engine grows it, so each view is made where it is read.
   const view = (pointer: number, length: number) => new Float32Array(memory.buffer, pointer, length);
+  const steps = (o: Plan): Steps => {
+    const raw = new glue.Machine(o.lift, o.grade, o.passes, o.cell, o.seed);
+    const [nx, ny, cell, x0, y0] = raw.grid() as unknown as [number, number, number, number, number];
+    return {
+      grid: { nx, ny, cell, x0, y0 },
+      at,
+      first: view(raw.step(0), order.length).slice(),
+      // A hair over the steps, so that rounding never leaves the engine one short.
+      run: (ticks) => view(raw.step(ticks * TICK + 1e-9), order.length),
+      heights: () => view(raw.heights(), nx * ny),
+      densities: () => view(raw.densities(), nx * ny),
+      free: () => raw.free(),
+    };
+  };
   return {
-    machine(o) {
-      const raw = new glue.Machine(o.lift, o.grade, o.passes, o.cell, o.seed);
-      const [nx, ny, cell, x0, y0] = raw.grid() as unknown as [number, number, number, number, number];
-      const now = view(raw.step(0), order.length).slice();
-      const before = now.slice();
-      const whole = new Set(WHOLE.map((name) => at.get(name)!));
-      const crank = at.get("crank")!;
-      let owed = 0;
-      // A hair over the tick, so that rounding never leaves the engine one short.
-      const run = (ticks: number) => now.set(view(raw.step(ticks * TICK + 1e-9), order.length));
-      return {
-        grid: { nx, ny, cell, x0, y0 },
-        step(dt) {
-          owed += dt;
-          let ticks = Math.floor(owed / TICK);
-          owed -= ticks * TICK;
-          // The engine takes at most a tenth of a second at a time.
-          for (; ticks > 20; ticks -= 20) run(20);
-          if (ticks > 1) run(ticks - 1);
-          if (ticks < 1) return;
-          before.set(now);
-          run(1);
-          // The crank starts again after two turns.
-          if (now[crank]! < before[crank]!) before[crank]! -= 4 * Math.PI;
-        },
-        get(name) {
-          const i = at.get(name)!;
-          return whole.has(i) ? now[i]! : before[i]! + (now[i]! - before[i]!) * (owed / TICK);
-        },
-        heights: () => view(raw.heights(), nx * ny),
-        densities: () => view(raw.densities(), nx * ny),
-        free: () => raw.free(),
-      };
-    },
+    machine: (o) => blended(steps(o)),
+    steps,
     trees(list, speed, seed) {
       const raw = new glue.Trees(Float64Array.from(list.flat()), speed, seed);
       return {

@@ -1,9 +1,11 @@
 /**
  * A 56-tonne compactor rolling fresh waste. FrankenSim drives it: engine, converter, gears, frames, drums and every
  * column of the waste under them, 240 times a second. What the scene shows is what the engine says, so the machine sinks
- * where the waste is soft and its engine labors on the slope. A worker runs all eight passes for the answer.
+ * where the waste is soft and its engine labors on the slope. A worker runs all eight passes for the answer, and another
+ * runs the machine shown, a little ahead of the page (ahead.ts).
  */
 import * as THREE from "three";
+import { follower, type Told } from "../client/ahead";
 import { addresses, mirrored, physics, type Machine } from "../client/physics";
 import { compacting, COMPACTOR, FINAL, stand } from "../models/compactor";
 import { GOLDEN, type Weather } from "../models/light";
@@ -82,6 +84,22 @@ export default async function (root: HTMLElement) {
 
   /* ---------- The scene ---------- */
   const engine = await physics();
+  /** The machine, run a little ahead of the page in a worker of its own. Without one, it runs on the page. */
+  let far: ReturnType<typeof follower> | undefined;
+  if (engine && at) {
+    const runner = new Worker(at[2], { type: "module" });
+    const said = { script: at[0], wasm: new URL(at[1], location.href).href };
+    const f = follower({ postMessage: (machine) => runner.postMessage({ ...said, machine }) });
+    runner.onmessage = ({ data }: MessageEvent<Told>) => f.hear(data);
+    runner.onerror = (e) => {
+      far = undefined;
+      f.lost(Error(e.message || "the machine's worker stopped"));
+    };
+    far = f;
+  }
+  const opening = () => ({ lift: plan.lift, grade: plan.grade, passes: plan.passes, cell: 0.1, seed: SEED });
+  /** Asked for at once, so that the worker takes the head start while the page builds the scene. */
+  let early = far?.ask(opening(), HEAD_START).catch(() => undefined);
   let m: Machine | undefined;
   const g: Machine["get"] = (name) => m!.get(name);
   let inside = false;
@@ -242,7 +260,12 @@ export default async function (root: HTMLElement) {
   const begin = async (ahead = 0) => {
     if (!engine) return;
     const mine = ++job;
-    const next = mirrored(engine.machine({ lift: plan.lift, grade: plan.grade, passes: plan.passes, cell: 0.1, seed: SEED }));
+    const o = opening();
+    const asked = (ahead === HEAD_START && early) || far?.ask(o, ahead).catch(() => undefined);
+    early = undefined;
+    const made = asked && (await asked);
+    if (mine !== job) return made?.machine.free();
+    const next = mirrored(made?.machine ?? engine.machine(o));
     const [h, d] = [next.heights().slice(), next.densities().slice()];
     // The work done before, a few steps a frame, in the time the page has spare.
     const caught = function* () {
@@ -257,7 +280,15 @@ export default async function (root: HTMLElement) {
         }
       return true;
     };
-    if (ahead > 0 && !(await slowly(caught()))) return next.free();
+    if (made ? !(await made.caught) || mine !== job : ahead > 0 && !(await slowly(caught()))) {
+      next.free();
+      // The worker failed, so the page takes the machine on.
+      if (made && mine === job) {
+        far = undefined;
+        return begin(ahead);
+      }
+      return;
+    }
     m?.free();
     m = next;
     const { nx, ny, cell, x0 } = m.grid;
@@ -273,19 +304,26 @@ export default async function (root: HTMLElement) {
     since = 1;
     show(0);
   };
+  /** A fresh lift on its way from the worker: the machine waits for it where it stands, a frame or two. */
+  let restarting = false;
+  const restart = () => {
+    if (restarting) return;
+    restarting = true;
+    void begin().finally(() => (restarting = false));
+  };
   const tick = (dt: number) => {
     if (!m) return;
     if (block) block.heat.value += ((inside ? 1 : 0) - block.heat.value) * (reduced ? 1 : 1 - Math.exp(-dt * 5));
-    if (!rolling.on) return show(dt);
+    if (!rolling.on || restarting) return show(dt);
     slow *= ((inside ? SLOW : 1) / slow) ** (1 - Math.exp(-dt * 6));
     try {
       m.step(dt * slow);
     } catch (error) {
       console.warn(error);
-      return void begin();
+      return restart();
     }
     if (g("lift") !== lift) {
-      if (g("lift") >= LIFTS) return void begin();
+      if (g("lift") >= LIFTS) return restart();
       lift = g("lift");
       under = was;
       block?.raise(m.heights(), m.densities());
