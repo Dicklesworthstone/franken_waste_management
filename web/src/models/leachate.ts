@@ -18,9 +18,10 @@
 import * as THREE from "three";
 import { bar, beam, box, clamp01, cyl, grime, lamp, mats, node, paint, plate, prism, rail, sphere, stairs, tube, v3, type Wear } from "./kit";
 import {
-  ballValve, bellows, butterfly, cagedLadder, detail, dirtyWater, finish, flanges, gauge, gravelFace, handwheel, impeller, isFine, metals, onShell, pipe, plantMats, route,
+  ballValve, bellows, butterfly, cagedLadder, detail, detailing, dirtyWater, finish, flanges, gauge, gravelFace, handwheel, impeller, isFine, metals, onShell, pipe, plantMats, route,
   screenMat, sheet, soils, standAlong, stroke, sweep, turned, wall, wasteFace, type Loop,
 } from "./gasplant";
+import { atOnce } from "./slowly";
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -81,8 +82,10 @@ function boltHead(af: number) {
   return g;
 }
 
-export function makeLeachateTank(o: { light?: boolean; containment?: boolean } = {}): LeachateTank {
-  return detail(!o.light, () => {
+export const makeLeachateTank = (o: { light?: boolean; containment?: boolean } = {}): LeachateTank => atOnce(tanking(o));
+/** The same in short steps, for `slowly`. */
+export function* tanking(o: { light?: boolean; containment?: boolean } = {}): Generator<void, LeachateTank> {
+  return yield* detailing(!o.light, (function* (): Generator<void, LeachateTank> {
     const group = new THREE.Group();
     group.name = "leachate-tank";
     const T = TANK;
@@ -135,10 +138,13 @@ export function makeLeachateTank(o: { light?: boolean; containment?: boolean } =
             bolt(loose(i), a, H - 0.028, r + t);
           } else bolt(loose(i), a, 0.03, r + t);
         }
+        if (i % 4 === 3) yield;
       }
+      yield;
     }
     turned(body, sealant, wall(R - 0.002, R + 3 * t + 0.004, base + mid - T.lap / 2 - 0.004, base + mid - T.lap / 2), { from: 7.5 * step, sweep: TAU - 5.5 * step, seg: 120 });
     // Ring wall, chime angle, eave angle, floor.
+    yield;
     turned(body, mats.concrete(), [[R - 0.2, 0], [R + 0.28, 0], [R + 0.28, base - 0.02], [R + 0.26, base], [R - 0.2, base]], { seg: 96 });
     turned(body, steel, [[R + 2 * t, base], [R + 0.07, base], [R + 0.07, base + 0.007], [R + 2 * t + 0.007, base + 0.007], [R + 2 * t + 0.007, base + 0.06], [R + 2 * t, base + 0.06]], { from: 7 * step, sweep: TAU - 4 * step, seg: 120 });
     const top = base + H - 0.02;
@@ -167,6 +173,7 @@ export function makeLeachateTank(o: { light?: boolean; containment?: boolean } =
       box(body, galv, 0.4, 0.02, 0.4, 0, base + 0.016, 0, { r: 0.003 });
     }
     // Middle dome with a mushroom vent, a second gooseneck vent, and the thief hatch by the ladder.
+    yield;
     turned(body, roof, [[0, roofY(0) + 0.12], [0.2, roofY(0) + 0.1], [0.4, roofY(0.4) + 0.02], [0.4, roofY(0.4) + 0.004], [0, roofY(0) - 0.01]], { seg: 40 });
     cyl(body, roof, 0.1, 0.34, 0, roofY(0) + 0.25, 0, { seg: facets(28) });
     turned(body, roof, [[0, roofY(0) + 0.56], [0.12, roofY(0) + 0.54], [0.22, roofY(0) + 0.46], [0.225, roofY(0) + 0.4], [0.215, roofY(0) + 0.4], [0.2, roofY(0) + 0.45], [0, roofY(0) + 0.5]], { seg: 32 });
@@ -240,6 +247,7 @@ export function makeLeachateTank(o: { light?: boolean; containment?: boolean } =
     const ss = plantMats.stainless();
     const Z = v3(0, 0, 1);
     // The draw line leaves low on the right, through a hand valve, over the wall and down to the loading pump.
+    yield;
     const dx = 3.8;
     const dz = Math.sqrt(rs * rs - dx * dx);
     cyl(body, steel, pr + 0.012, 0.3, dx, oy, dz + 0.05, { axis: "z", seg: facets(24) });
@@ -266,6 +274,7 @@ export function makeLeachateTank(o: { light?: boolean; containment?: boolean } =
     pipe(ov, ss, [v3(0, eave - 0.35, R - 0.02), v3(0, eave - 0.35, R + 0.22), v3(0, 0.5, R + 0.22)], pr, { bend: 0.17 });
     for (const y of [1.6, 3.4]) box(ov, galv, 0.05, 0.05, 0.2, pr + 0.03, y, R + 0.12, { r: 0.002 });
     // Level transmitter on a small nozzle, wired up its own conduit.
+    yield;
     const tx = onShell(body, 292 * DEG, base + 0.4);
     cyl(tx, ss, 0.024, 0.14, 0, 0, rs + 0.06, { axis: "z", seg: facets(14) });
     ballValve(tx, v3(0, 0, rs + 0.16), Z, 0.014);
@@ -305,7 +314,9 @@ export function makeLeachateTank(o: { light?: boolean; containment?: boolean } =
       }
     }
 
+    yield;
     group.add(finish(body, TANK_WEAR));
+    yield;
     const door = finish(off, TANK_WEAR);
     group.add(door);
     const boltsOf = (list: THREE.Matrix4[], parent: THREE.Object3D) => {
@@ -320,6 +331,7 @@ export function makeLeachateTank(o: { light?: boolean; containment?: boolean } =
     boltsOf(heads.loose, door);
 
     // Leachate, the float on it, and the target on the board.
+    yield;
     const pool = new THREE.Mesh(new THREE.CylinderGeometry(R - 0.004, R - 0.004, 1, 96, 1).translate(0, 0.5, 0), tankWater);
     pool.position.y = base + 0.008;
     pool.renderOrder = 2;
@@ -368,7 +380,7 @@ export function makeLeachateTank(o: { light?: boolean; containment?: boolean } =
         outlet: { at: v3(dx, 0.45, wallAt + 1.2), dir: v3(0, 0, 1) },
       },
     };
-  });
+  })());
 }
 /** Gives a mesh that was not baked the wear attribute its material's shader reads. */
 function bakeWear(m: THREE.Mesh) {
@@ -853,8 +865,10 @@ function swivel(parent: THREE.Object3D, at: V3, dir: V3, r: number) {
   if (isFine()) for (let i = 0; i < 8; i++) cyl(n, mats.galv(), 0.006, 0.108, Math.cos((i * TAU) / 8) * (r + 0.022), 0, Math.sin((i * TAU) / 8) * (r + 0.022), { seg: 6 });
 }
 
-export function makeLoadingRack(o: { light?: boolean } = {}): LoadingRack {
-  return detail(!o.light, () => {
+export const makeLoadingRack = (o: { light?: boolean } = {}): LoadingRack => atOnce(racking(o));
+/** The same in short steps, for `slowly`. */
+export function* racking(o: { light?: boolean } = {}): Generator<void, LoadingRack> {
+  return yield* detailing(!o.light, (function* (): Generator<void, LoadingRack> {
     const group = new THREE.Group();
     group.name = "loading-rack";
     const K = RACK;
@@ -876,6 +890,7 @@ export function makeLoadingRack(o: { light?: boolean } = {}): LoadingRack {
     prism(g, con, [[-2.5, -1.35], [2.4, -1.35], [2.4, pz0], [-2.5, pz0]], 0.2, "xz", -0.05, { bevel: 0.012 });
 
     /* Steel: four posts, deck, stairs, rails with a chain gap at the arm, and a roof. */
+    yield;
     const [w, d] = [1.7, 0.72];
     const roofY = 6.1;
     for (const x of [-w, w])
@@ -898,6 +913,7 @@ export function makeLoadingRack(o: { light?: boolean } = {}): LoadingRack {
     // Gate to the truck: two chains.
     for (const y of [0.5, 1.05]) tube(g, galv, [v3(-0.35, K.deck + y, d), v3(0, K.deck + y - 0.09, d), v3(0.35, K.deck + y, d)], 0.006, { seg: 14, radial: 5 });
     // Ribbed roof on two purlins, pitched to the back.
+    yield;
     const tilt = 0.09;
     for (const x of [-w, 0, w]) beam(g, frame, v3(x, roofY + 0.2, d + 0.75), v3(x, roofY + 0.2 - (2 * d + 1.15) * tilt, -d - 0.4), 0.06, 0.12);
     if (isFine()) {
@@ -913,6 +929,7 @@ export function makeLoadingRack(o: { light?: boolean } = {}): LoadingRack {
     lamp(g, mats.dark(), mats.reflector(), 0.9, roofY - 0.02, d + 0.55, { w: 0.42, h: 0.2, d: 0.14, pitch: 1.1 });
 
     /* Loading pump: end-suction casing, coupling under a guard, motor, all on a grouted base. */
+    yield;
     const pump = node(g, -0.35, 0.05, -1.0 + 0.1);
     box(pump, frame, 1.25, 0.08, 0.42, 0.2, 0.05, 0, { r: 0.006 });
     const py = 0.34;
@@ -944,6 +961,7 @@ export function makeLoadingRack(o: { light?: boolean } = {}): LoadingRack {
     butterfly(g, ss, v3(-2.3, yp, zp), X, r + 0.012, UP);
     box(g, mats.red(), 0.24, 0.012, 0.02, -2.22, yp + r + 0.19, zp, { r: 0.003 });
     // Discharge: up, through a bellows, batch meter and set-stop valve, then up a post to the arm.
+    yield;
     const riserX = bx;
     pipe(g, ss, [v3(sx, yp + 0.13, zp + 0.125), v3(sx, 0.86, zp + 0.125)], r, { weld: false });
     bellows(g, ss, v3(sx, 0.98, zp + 0.125), UP, r);
@@ -973,7 +991,9 @@ export function makeLoadingRack(o: { light?: boolean } = {}): LoadingRack {
     box(push, galv, 0.16, 0.26, 0.09, 0, 0, 0, { r: 0.008 });
     for (const [i, m] of [plantMats.gasPipe(), mats.red()].entries()) cyl(push, m, 0.02, 0.03, 0, 0.05 - i * 0.1, -0.055, { axis: "z", seg: facets(18) });
 
+    yield;
     group.add(finish(g, { mudTop: 0.6, mudBottom: 0, mud: 0.5, dust: 0.45 }));
+    yield;
 
     /* The pump's coupling, seen through the ends of its guard. */
     const hub = new THREE.Group();
@@ -1026,6 +1046,7 @@ export function makeLoadingRack(o: { light?: boolean } = {}): LoadingRack {
     group.add(inner);
 
     // The balance spring in its can: the can hangs from the bracket, the rod from the outer link.
+    yield;
     const canPart = new THREE.Group();
     turned(canPart, plantMats.safety(), [[0, 0.05], [0.05, 0.05], [0.055, 0.06], [0.055, 0.5], [0.05, 0.51], [0.016, 0.51], [0.016, 0.5], [0, 0.5]], { seg: 28 });
     box(canPart, mats.steel(), 0.03, 0.08, 0.02, 0, 0.02, 0, { r: 0.004 });
@@ -1070,7 +1091,7 @@ export function makeLoadingRack(o: { light?: boolean } = {}): LoadingRack {
     const hatch = drop.localToWorld(v3(0, -K.cone, -0.2));
     set({ arm: 0 });
     return { group, set, ports: { inlet: { at: v3(-3.2, yp, zp), dir: v3(1, 0, 0) }, hatch, tip } };
-  });
+  })());
 }
 
 /* ════════════════════════ For src/studio.ts ════════════════════════ */

@@ -12,7 +12,7 @@ import { fusing } from "../models/fuse";
 import { courses, dropsPerCubicMetre, heightAt, holdCredit, makeGround, NOISE, putCredit, slope, strips, veil } from "../models/ground";
 import { makeForest, prepareTrees } from "../models/trees";
 import { Noise3 } from "../models/kit";
-import { makeLeachateTank, makeLoadingRack, RACK, TANK } from "../models/leachate";
+import { RACK, racking, TANK, tanking, type LeachateTank, type LoadingRack } from "../models/leachate";
 import { CLEAR, OVERCAST } from "../models/light";
 import { compiled } from "../models/shaders";
 import { rigging, type Rig } from "../models/truck";
@@ -524,7 +524,7 @@ void main() {
     const inside_ = new THREE.MeshBasicMaterial({ color: "#d4f53c", transparent: true, opacity: 0.6, depthFunc: THREE.GreaterDepth, depthWrite: false });
     const HOLDS = Math.PI * TANK.radius ** 2 * TANK.height;
     interface Vessel {
-      tank: ReturnType<typeof makeLeachateTank>;
+      tank: LeachateTank;
       liquid: THREE.Mesh;
       line: THREE.Mesh;
     }
@@ -532,22 +532,76 @@ void main() {
     const drum = new THREE.CylinderGeometry(TANK.radius - 0.06, TANK.radius - 0.06, 1, 40).translate(0, 0.5, 0);
     const ring = new THREE.TorusGeometry(TANK.radius + 0.02, 0.07, 6, 56).rotateX(Math.PI / 2);
     const mark = new THREE.MeshBasicMaterial({ color: "#d4f53c" });
-    const vessel = (i: number) => {
-      while (vessels.length <= i) {
-        const tank = makeLeachateTank({ light: true });
-        // The liquid is seen through the steel: a lit body up to its level, and a line round the shell there.
-        const liquid = new THREE.Mesh(drum, inside_);
-        liquid.position.y = TANK.base;
-        liquid.renderOrder = 5;
-        const line = new THREE.Mesh(ring, mark);
-        tank.group.add(liquid, line);
-        farm.add(tank.group);
-        vessels.push({ tank, liquid, line });
+    /** How many tanks the plan has, and how they stand, as the cell was last dug. */
+    const tanks = { count: 1, across: 1, down: 1, pitch: 0, grow: 1 };
+    /** Stands every tank built so far where the plan has it. */
+    const lineUp = () => {
+      const { count, across, down, pitch, grow } = tanks;
+      for (const [i, v] of vessels.entries()) {
+        v.tank.group.visible = i < count;
+        const row = Math.floor(i / across);
+        const inRow = Math.min(across, count - row * across);
+        v.tank.group.position.set((i % across - (inRow - 1) / 2) * pitch, 0.02, (row - (down - 1) / 2) * pitch);
+        v.tank.group.scale.setScalar(grow);
       }
-      return vessels[i]!;
     };
-    const rack = makeLoadingRack({ light: true });
-    farm.add(rack.group);
+    /** Tanks under way, and what waits for every tank the plan has to stand. */
+    let coming = 0;
+    const waiting: (() => void)[] = [];
+    /**
+     * Builds tanks until there are as many as the plan has, each a step at a time in the page's spare time: made at
+     * once, one held a phone's frame for a fifth of a second.
+     */
+    const order = () => {
+      while (vessels.length + coming < tanks.count) {
+        coming++;
+        void slowly(tanking({ light: true })).then(
+          (tank) => {
+            coming--;
+            // The liquid is seen through the steel: a lit body up to its level, and a line round the shell there.
+            const liquid = new THREE.Mesh(drum, inside_);
+            liquid.position.y = TANK.base;
+            liquid.renderOrder = 5;
+            const line = new THREE.Mesh(ring, mark);
+            tank.group.add(liquid, line);
+            farm.add(tank.group);
+            vessels.push({ tank, liquid, line });
+            lineUp();
+            renderer.shadowMap.needsUpdate = true;
+            st.poke();
+            order();
+            if (vessels.length >= tanks.count) for (const go of waiting.splice(0)) go();
+          },
+          (error) => {
+            coming--;
+            console.warn("A leachate tank was not built.", error);
+            for (const go of waiting.splice(0)) go();
+          },
+        );
+      }
+    };
+    // The scene takes over from its still picture once the first plan's tanks stand.
+    waiting.push(st.wait());
+    order();
+    /** The loading rack, once it is built: a step at a time, before the scene takes over from its still picture. */
+    let rack: LoadingRack | undefined;
+    /** Where it stands beside the loop, as the road was last laid. */
+    const racked = { yaw: 0, x: 0, z: 0 };
+    const placeRack = () => {
+      if (!rack) return;
+      rack.group.rotation.y = racked.yaw;
+      rack.group.position.set(racked.x, 0, racked.z);
+    };
+    void slowly(racking({ light: true }))
+      .then((r) => {
+        rack = r;
+        placeRack();
+        farm.add(r.group);
+        renderer.shadowMap.needsUpdate = true;
+        st.poke();
+      })
+      .catch((error) => void console.warn("The loading rack was not built.", error))
+      .finally(st.wait());
     const lorries: { rig: Rig; at: number; speed: number; wait: number; home: boolean }[] = [];
     // Built in steps after the scene's first task (40 ms on a phone at once); the still picture stays up until all three
     // are there. They stand in the yard, out of sight, until the plant goes down.
@@ -735,8 +789,8 @@ void main() {
       }
       way = w;
       const [ox, oz] = [Math.cos(a0 + Math.PI), Math.sin(a0 + Math.PI)];
-      rack.group.rotation.y = Math.atan2(ox, oz);
-      rack.group.position.set(ox * (yard.loop - RACK.lane), 0, oz * (yard.loop - RACK.lane));
+      Object.assign(racked, { yaw: Math.atan2(ox, oz), x: ox * (yard.loop - RACK.lane), z: oz * (yard.loop - RACK.lane) });
+      placeRack();
       road.geometry.dispose();
       const round: [number, number][] = Array.from({ length: 73 }, (_, k) => rim((k / 72) * Math.PI * 2));
       const thin = middle.filter((_, i) => i % 4 === 0 || i === middle.length - 1);
@@ -827,14 +881,9 @@ void main() {
       const land = ground.land;
       yard.h = heightAt(land, yard.x, yard.z);
       farm.position.set(yard.x, yard.h, yard.z);
-      for (let i = 0; i < Math.max(count, vessels.length); i++) {
-        const v = vessel(i);
-        v.tank.group.visible = i < count;
-        const row = Math.floor(i / across);
-        const inRow = Math.min(across, count - row * across);
-        v.tank.group.position.set((i % across - (inRow - 1) / 2) * pitch, 0.02, (row - (down - 1) / 2) * pitch);
-        v.tank.group.scale.setScalar(grow);
-      }
+      Object.assign(tanks, { count, across, down, pitch, grow });
+      lineUp();
+      order();
 
       /* The cell. */
       const toe = new Float32Array((N + 1) ** 2);
@@ -1223,7 +1272,7 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
         const bend = of(way!.bend);
         t.rig.set({ steer: Math.atan(4.325 * bend), hitch: of(way!.tow) - yaw, distance: t.at + k * 3, lights: look > 0.4 });
       });
-      rack.set({ arm: loading });
+      rack?.set({ arm: loading });
     };
     let look = 0;
     tick = (dt, clock) => {
