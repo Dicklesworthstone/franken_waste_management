@@ -15,7 +15,7 @@ import { FLIGHTS, radius, Undulating } from "../models/gull-flight";
 import { feathering, GLIDE, makeFlock, STAND, STANDING_HEIGHT } from "../models/gulls";
 import { bar, beam, box, clamp01, cyl, mats, Noise3, paint, rng, smoothstep, v3 } from "../models/kit";
 import {
-  BACK, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, lifted, OPEN, PASSES, REACH, RIGHT, room, type Room, ROUND, SCALE, SLOTS, surface, today, topOf, TRIPS, WELLS,
+  BACK, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, lifted, OPEN, PASSES, plot, REACH, RIGHT, room, type Room, ROUND, SCALE, SLOTS, surface, today, topOf, TRIPS, WELLS,
 } from "../models/landfill-cell";
 import { flooded, makeBores, makeLand, type Flood } from "../models/landfill-cell-land";
 import { GOLDEN, outdoors, type Weather } from "../models/light";
@@ -157,6 +157,8 @@ void main() {
 
 /** `small` leaves out what a phone would neither show nor thank us for. */
 export function landfill(renderer: THREE.WebGLRenderer, small = false): Landfill {
+  // The rigs' trips and the compactor's round, if no one has worked them out yet (hero.ts does, a step at a time).
+  plot();
   const scene = new THREE.Scene();
   const light = outdoors(renderer, scene, DAY, small ? 1024 : 2048);
   light.sky.visible = false;
