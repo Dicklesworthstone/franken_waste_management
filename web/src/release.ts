@@ -59,7 +59,7 @@ export function checkAerial(record: ReturnType<typeof aerialInputs>["record"], p
 /** The builder and the standalone check each bundle the browser code from source.
  * Keep the selected flight table in memory even if a physics build starts in between. */
 export async function browserScripts(root: string, flight?: Uint8Array) {
-  const names = ["home", "quote", "packer", "painter"] as const;
+  const names = ["home", "quote", "packer", "painter", "warm"] as const;
   const bundle = await Bun.build({
     entrypoints: names.map((entry) => join(root, `src/client/${entry}.ts`)),
     target: "browser",

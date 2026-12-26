@@ -98,7 +98,7 @@ test("a second bundle checks the workers and lazy chunks and refuses extra data 
   mkdirSync(join(out, sites), { recursive: true });
   for (const [name, bytes] of files) writeFileSync(join(out, name), bytes);
   const second = await browserScripts(root, flight);
-  expect(Object.keys(scripts).sort()).toEqual(["home", "packer", "painter", "quote"]);
+  expect(Object.keys(scripts).sort()).toEqual(["home", "packer", "painter", "quote", "warm"]);
   expect(second.scripts).toEqual(scripts);
   expect(checkAssets(out, second.files, [sites]).count).toBe(files.size);
   const chunk = [...files.keys()].find((name) => !Object.values(scripts).includes(name));
@@ -115,16 +115,20 @@ test("a second bundle checks the workers and lazy chunks and refuses extra data 
 });
 
 test("a crossed worker, catalog or entry point cannot hide behind valid files", async () => {
-  const scripts = { home: "/assets/home-abcd.js", quote: "/assets/quote-bcde.js", painter: "/assets/painter-defg.js" };
+  const scripts = { home: "/assets/home-abcd.js", quote: "/assets/quote-bcde.js", painter: "/assets/painter-defg.js", warm: "/assets/warm-efgh.js" };
   const site = "/site.js?v=1234567890", catalog = "/assets/refusals-0123456789.json";
-  const tags = (entry: string) => `<link rel="modulepreload" href="${entry}"><script type="module" src="${entry}"></script><script type="module" src="${site}"></script>`;
+  const tags = (entry: string) =>
+    `<meta name="fwaste-warm" content="${scripts.warm}"><link rel="modulepreload" href="${entry}"><script type="module" src="${entry}"></script><script type="module" src="${site}"></script>`;
   const home = `${tags(scripts.home)}<meta name="fwaste-painter" content="${scripts.painter}"><div data-wall="${catalog}"></div>`;
   const quote = tags(scripts.quote);
   await checkScriptLinks(home, quote, scripts, site, catalog);
-  for (const address of [scripts.home, scripts.painter, site, catalog]) {
+  for (const address of [scripts.home, scripts.painter, scripts.warm, site, catalog]) {
     await expect(checkScriptLinks(home.replace(address, scripts.quote), quote, scripts, site, catalog)).rejects.toThrow(/home page/);
   }
-  for (const wrong of [tags(scripts.home), quote.replace("module", "other"), quote + '<script src="/another.js"></script>', ""]) {
+  // A page that names no worker for the engine's first call, or two.
+  const unwarmed = quote.replace(/<meta name="fwaste-warm"[^>]*>/, "");
+  const twice = `<meta name="fwaste-warm" content="${scripts.warm}">${quote}`;
+  for (const wrong of [tags(scripts.home), quote.replace("module", "other"), quote + '<script src="/another.js"></script>', "", unwarmed, twice, quote.replace(scripts.warm, scripts.painter)]) {
     await expect(checkScriptLinks(home, wrong, scripts, site, catalog)).rejects.toThrow(/quote page/);
   }
 });

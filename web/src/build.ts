@@ -112,7 +112,7 @@ const page = (o: Omit<Shell, "version">) => emit(`${o.path}index.html`, shell({ 
 // The class is set before the first paint, so that content waits for its entrance only where scripts run.
 const js = `<script>document.documentElement.classList.add("js")</script>`;
 const live = (name: string) =>
-  `${js}<meta name="fwaste-engine" content="${engineUrl}"><link rel="stylesheet" href="${asset("/home.css")}"><link rel="modulepreload" href="${scripts[name]}"><script type="module" src="${scripts[name]}" onerror="document.documentElement.classList.remove('js')"></script>`;
+  `${js}<meta name="fwaste-engine" content="${engineUrl}"><meta name="fwaste-warm" content="${scripts.warm}"><link rel="stylesheet" href="${asset("/home.css")}"><link rel="modulepreload" href="${scripts[name]}"><script type="module" src="${scripts[name]}" onerror="document.documentElement.classList.remove('js')"></script>`;
 const still = (name: string) => {
   return asset(`/media/${name}`);
 };

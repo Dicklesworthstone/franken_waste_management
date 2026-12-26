@@ -92,16 +92,18 @@ export async function checkScriptLinks(home: string, quote: string, scripts: Rec
     const modules: string[] = [];
     const preload: string[] = [];
     const painter: string[] = [];
+    const warm: string[] = [];
     const book: string[] = [];
     const page = new HTMLRewriter()
       .on("script[src]", { element(el) { modules.push(el.getAttribute("type") === "module" ? el.getAttribute("src")! : ""); } })
       .on('link[rel="modulepreload"]', { element(el) { preload.push(el.getAttribute("href") ?? ""); } })
       .on('meta[name="fwaste-painter"]', { element(el) { painter.push(el.getAttribute("content") ?? ""); } })
+      .on('meta[name="fwaste-warm"]', { element(el) { warm.push(el.getAttribute("content") ?? ""); } })
       .on("[data-wall]", { element(el) { book.push(el.getAttribute("data-wall")!); } })
       .transform(new Response(html));
     await page.text();
     if (!entry || modules.length !== 2 || modules[0] !== entry || modules[1] !== site ||
-        preload.length !== 1 || preload[0] !== entry ||
+        preload.length !== 1 || preload[0] !== entry || warm.length !== 1 || warm[0] !== scripts.warm ||
         (name === "home" && (painter.length !== 1 || painter[0] !== scripts.painter || book.length !== 1 || book[0] !== catalog)))
       throw Error(`The ${name} page loads different assets. Rebuild from the same source checkout.`);
   }
