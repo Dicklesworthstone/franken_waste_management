@@ -10,6 +10,7 @@ import uuid
 from collections import Counter
 from decimal import Decimal
 from fractions import Fraction
+from hashlib import file_digest
 from itertools import takewhile
 from pathlib import Path
 
@@ -120,22 +121,18 @@ def properties(call, pins, binding, claims, entries):
         # The link format's zero markers must never turn into a price or a measurement.
         answer = dict(kind="report", mode="link") if row["property"] == "market_index_link" else physical(row)
         answer.update(bundle_digest=bundle, claim=claim, sidecar_entries=attached)
-        reply = call("read-" + key, args, pins, 0)
-        require(canonical(reply["result"]) == canonical(answer), f"incorrect property or evidence for {key}")
+        call("read-" + key, args, pins, result=answer)
 
     def refused(name, selector, number, cause, why, listing=None):
-        reply = call(name, [*query, *selector], pins, 3)
         argv = ["fwaste", "--world", "sim", "wastedb", "query", listing, "--as-of", CUT] if listing else []
         action = dict(kind="cmd" if argv else "human", argv=argv, why=why)
         refusal = dict(code=f"FWASTE-REF-{number}", exit=3, cause=cause, next=action,
                        retry="after_input_change", evidence=[])
-        require(reply["result"] is None and canonical(reply["refusals"]) == canonical([refusal])
-                and reply["next_actions"] == [action], f"incorrect refusal or recovery at {name}")
+        recovery = call(name, [*query, *selector], pins, refusal=refusal)
         if argv:
-            result = call(name + "-recovery", reply["next_actions"][0]["argv"][1:], pins, 0)["result"]
             mode, rows = ("states", bulk) if listing == "--list-states" else ("validity", inventory)
             wanted = dict(kind="report", mode=mode, bundle_digest=bundle, claims=rows, claim_count=len(rows))
-            require(canonical(result) == canonical(wanted), f"incorrect recovery inventory at {name}")
+            call(name + "-recovery", recovery[1:], pins, result=wanted)
 
     causes = refusal_causes(binding)
     refused("ambiguous-bale", ["--material", "occ_11", "--property", "bulk_density_baled",
@@ -154,7 +151,8 @@ def properties(call, pins, binding, claims, entries):
             "Obtain an independent observation. W0 estimates cannot satisfy a Validated evidence requirement.")
 
 
-def exercise(call):
+def requests(call):
+    """Declare each expected result or refusal from the public release before reading any response."""
     wanted, claims, entries = release()
     binding = wanted["bundle check"]
     pins = {"FWASTE_WASTEDB_EXPECTED_BUNDLE": binding["bundle_digest"],
@@ -162,14 +160,12 @@ def exercise(call):
     for command, report in wanted.items():
         step = command.replace(" --", "-").replace(" ", "-")
         args = [*CONTEXT, "wastedb", *command.split()]
-        reply = call(step, args, pins, 0)
-        require(canonical(reply["result"]) == canonical(report), f"{step} disagrees with the public W0 tables")
+        call(step, args, pins, result=report)
 
     for key, command in (("FWASTE_WASTEDB_EXPECTED_BUNDLE", "links"),
                          ("FWASTE_WASTEDB_EXPECTED_SIDECAR", "query --closure")):
         label = "wrong-" + key.rsplit("_", 1)[1].lower()
         changed = dict(pins, **{key: WRONG})
-        reply = call(label, [*CONTEXT, "wastedb", *command.split()], changed, 8)
         # Both variants contain all three digests. Check the position of each pin.
         cause = binding_mismatch(binding, changed["FWASTE_WASTEDB_EXPECTED_BUNDLE"],
                                  changed["FWASTE_WASTEDB_EXPECTED_SIDECAR"])
@@ -177,17 +173,28 @@ def exercise(call):
                       why="Verify the packaged W0 reference and compare the configured pins. Set FWASTE_WASTEDB_ROOT "
                           "to the verified directory containing packs and sidecar before retrying.")
         refusal = dict(code="FWASTE-REF-513", exit=8, cause=cause, next=action, retry="after_input_change", evidence=[])
-        require(reply["result"] is None and canonical(reply["refusals"]) == canonical([refusal])
-                and reply["next_actions"] == [action], f"{label} failed to withhold or offer a safe read")
+        recovery = call(label, [*CONTEXT, "wastedb", *command.split()], changed, refusal=refusal)
         # Follow the exact remedy under the same mismatched pins, with no output destination.
-        ref = call(label + "-reference", reply["next_actions"][0]["argv"][1:], changed, 0)["result"]
         expected_ref = dict(binding, source="packaged_w0_reference", matches_configured_pins=False,
                             active_root_checked=False, written_root=None, root_variable="FWASTE_WASTEDB_ROOT",
                             pack_directory="packs/waste-v1", sidecar_file="sidecar/wastedb-ext.json",
                             recovery="This release differs from the configured pins. Obtain the matching packs "
                                      "and sidecar from the release owner. Keep the original pins.")
-        require(canonical(ref) == canonical(expected_ref), f"{label} changed the release, pins or recovery")
+        call(label + "-reference", recovery[1:], changed, result=expected_ref)
     properties(call, pins, binding, claims, entries)
+
+
+def exercise(call):
+    def compare(name, args, pins, *, result=None, refusal=None):
+        require((result is None) != (refusal is None), f"ambiguous expectation at {name}")
+        reply = call(name, args, pins, refusal["exit"] if refusal else 0)
+        require(canonical(reply["result"]) == canonical(result), f"incorrect W0 result at {name}")
+        if refusal:
+            require(canonical(reply["refusals"]) == canonical([refusal])
+                    and reply["next_actions"] == [refusal["next"]], f"incorrect refusal or recovery at {name}")
+            return reply["next_actions"][0]["argv"]
+
+    requests(compare)
 
 
 def command(binary, args, pins):
@@ -195,13 +202,17 @@ def command(binary, args, pins):
     return ["env", "FWASTE_WASTEDB_ROOT=wastedb", *(f"{k}={v}" for k, v in pins.items()), str(binary), *args]
 
 
+def verb_of(args):
+    # A recovery command can put --as-of after the verb. Flag values are never verb words.
+    words = args[args.index("wastedb"):]
+    return ".".join(takewhile(lambda word: not word.startswith("--"), words))
+
+
 def response(name, args, status, rc, out):
     env, line = harness.envelope_of(out)
     require(env and out == (line + "\n").encode(), f"{name} expected one envelope")
     codes, actions = harness.evidence(env)
-    # A recovery command can put --as-of after the verb. Flag values are never verb words.
-    words = args[args.index("wastedb"):]
-    verb = ".".join(takewhile(lambda word: not word.startswith("--"), words))
+    verb = verb_of(args)
     metadata = {k: v for k, v in env.items() if k not in {"result", "refusals", "next_actions"}}
     expected_meta = dict(fmt="FMT-ENV-1", verb=verb, exit=status, ok=status == 0, as_of=CUT, world="sim",
                          principal=None, mandate=None, receipts=[], determinism="bitwise", plan_digest=None,
@@ -213,7 +224,40 @@ def response(name, args, status, rc, out):
     return env, codes, actions
 
 
-def main(binary, run_id):
+def binary_digest(binary):
+    require(binary.is_file(), "supply the reviewed fwaste file")
+    with binary.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def registration(binary, pin):
+    """Propose the installed command without running it or using a previous trace."""
+    require(binary.is_absolute() and all(c.isprintable() for c in str(binary)),
+            "use an absolute binary path without control characters")
+    steps = []
+
+    def plan(name, args, pins, *, result=None, refusal=None):
+        require((result is None) != (refusal is None), f"ambiguous expectation at {name}")
+        steps.append(dict(bead="BD-050", step=name, verb=verb_of(args),
+                          command=shlex.join(command(binary, args, pins)),
+                          exit_code=refusal["exit"] if refusal else 0,
+                          refusal_codes=[refusal["code"]] if refusal else [],
+                          next_actions=[refusal["next"]] if refusal else []))
+        if refusal:
+            return refusal["next"]["argv"]
+
+    requests(plan)
+    tables = sorted(ROOT.glob("wastedb/packs/waste-v1/*.tsv"))
+    script = "tests/e2e/bd-050/installed.py"
+    return dict(id="e2e:bd-050-installed", gate="GATE-MAT-01", milestone="M1", rung="KA",
+                **{"class": "cap"}, timeout_secs=300,
+                argv=["python3", "-I", "-B", script, "--binary", str(binary), "--binary-sha256", pin],
+                inputs=[script, "tests/e2e/bd-050/check.py", "tests/e2e/harness.py", "tests/e2e/step_log.py",
+                        "registries/refusals.toml", "wastedb/sidecar/wastedb-ext.json",
+                        *(p.relative_to(ROOT).as_posix() for p in tables)], steps=steps)
+
+
+def main(binary, run_id, pin):
     require(run_id.strip(), "run id must not be blank")
     # The runner owns captures. No operator root, authorization or private files are needed.
     capture = os.environ.get("FWASTE_E2E_CAPTURE")
@@ -238,6 +282,7 @@ def main(binary, run_id):
 
     try:
         exercise(call)
+        require(binary_digest(binary) == pin, "the installed fwaste changed during the run")
         if capture is not None:
             os.environ["FWASTE_E2E_CAPTURE"] = capture
         capture_steps(lines, outputs)
@@ -251,8 +296,18 @@ def main(binary, run_id):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True, help="path to an installed fwaste executable")
+    parser.add_argument("--binary-sha256", help="require this lowercase SHA-256 of the installed executable")
+    parser.add_argument("--registration", action="store_true", help="print the proposed command without running it")
     try:
-        main(parser.parse_args().binary.resolve(), os.environ.get("FWASTE_E2E_RUN_ID", "w0-" + uuid.uuid4().hex))
+        options = parser.parse_args()
+        binary = options.binary.resolve()
+        pin = binary_digest(binary)
+        require(options.binary_sha256 is None or options.binary_sha256 == pin,
+                "the installed fwaste differs from the expected SHA-256")
+        if options.registration:
+            print(json.dumps(registration(binary, pin), indent=2))
+        else:
+            main(binary, os.environ.get("FWASTE_E2E_RUN_ID", "w0-" + uuid.uuid4().hex), pin)
     except (ValueError, KeyError, TypeError, OSError, ArithmeticError, AttributeError, RecursionError) as exc:
         print(f"W0 installation check failed. {exc}. Check the binary and rerun against the same release.",
               file=sys.stderr)

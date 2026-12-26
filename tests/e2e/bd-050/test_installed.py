@@ -1,5 +1,6 @@
 """Check an installed.py capture against its transcript, then challenge the accepted responses."""
 import argparse
+import json
 import shlex
 import sys
 from copy import deepcopy
@@ -7,14 +8,24 @@ from hashlib import sha256
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from installed import canonical, command, digest, exercise, require, response
+from installed import binary_digest, canonical, command, digest, distinct, exercise, registration, require, response
 from step_log import parse_step
 
 
-def readback(directory, run_id, lines):
+def approved_binary(proposal, binary):
+    """Only read the executable supplied by the reviewer. The plan can name a different host path."""
+    plan = json.loads(proposal.read_bytes(), object_pairs_hook=distinct)
+    argv = plan["argv"]
+    require(isinstance(argv, list) and len(argv) == 8 and argv[-4] == "--binary", "missing binary in proposal")
+    path = Path(argv[-3])
+    require(canonical(plan) == canonical(registration(path, binary_digest(binary))),
+            "registration differs from the supplied executable, release or expected steps")
+    return str(path)
+
+
+def readback(directory, run_id, lines, binary=None):
     require(run_id.strip() and directory.is_dir() and not directory.is_symlink(), "invalid run id or capture folder")
     original = {}
-    binary = None
 
     def read(name, args, pins, status):
         nonlocal binary
@@ -133,10 +144,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", type=Path)
     parser.add_argument("run_id")
+    parser.add_argument("--registration", type=Path, help="compare with the command proposed before the run")
+    parser.add_argument("--binary", type=Path, help="reviewed copy of fwaste to hash locally, never executed")
     opts = parser.parse_args()
+    if bool(opts.registration) != bool(opts.binary):
+        parser.error("supply --registration and --binary together")
     try:
-        records = readback(opts.capture, opts.run_id, sys.stdin.read().splitlines())
+        binary = approved_binary(opts.registration, opts.binary) if opts.registration else None
+        records = readback(opts.capture, opts.run_id, sys.stdin.read().splitlines(), binary)
         print(f"accepted {len(records)} original W0 responses")
+        if binary:
+            print("matched the proposed commands and reviewed executable digest")
+        else:
+            print("no registration supplied, executable identity unchecked")
         challenge(records)
     except (ValueError, KeyError, IndexError, TypeError, OSError, ArithmeticError, AttributeError, RecursionError) as exc:
         print(f"W0 replay failed. {exc}. Check the run id and keep the original log and captures together.",
