@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
-import { type Lod, type Placement, SPECIES, type Species, makeForest, makeTree, makeTurf, swayMode, treePhysics } from "./trees";
+import { type Lod, type Placement, SPECIES, type Species, makeForest, makeTree, makeTurf, shaping, swayMode, treePhysics } from "./trees";
 
 const all = Object.keys(SPECIES) as Species[];
 const triangles = (o: THREE.Object3D) => {
@@ -150,4 +150,14 @@ test("tinted turf takes the color of the ground under it, and stays off bare gro
     mean.add(tuft.multiplyScalar(1 / mesh.count));
   }
   for (const k of ["r", "g", "b"] as const) expect(Math.abs(mean[k] / field[k] - 1), k).toBeLessThan(0.2);
+});
+
+test("every species' tree grows a little at a time, so a page that grows a forest between frames never stops for one", () => {
+  for (const species of all) {
+    let steps = 0;
+    const grow = shaping(species, 404, "far");
+    while (!grow.next().done) steps++;
+    // A whorl, a tier or a few hundred sprays a step. Grown in one step each, its branches held a phone for up to 400 ms.
+    expect(steps, species).toBeGreaterThanOrEqual(30);
+  }
 });
