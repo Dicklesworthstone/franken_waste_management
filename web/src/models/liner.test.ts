@@ -1,5 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import * as THREE from "three";
+import { gravelling, gravelNormal, gravelPixels } from "./kit";
 import { shapeOf } from "./landfill-ground";
 import { DRAIN, makeEdge, STEP, STONE, trickle, type Lift } from "./liner";
 import { atOnce } from "./slowly";
@@ -121,3 +122,18 @@ for (const [name, site] of Object.entries(SITES)) {
     });
   });
 }
+
+test("the soils' gravel is made 32 rows a step, and every soil shares the one map", () => {
+  // Made afresh in steps, its pixels are the map's, whichever made it first.
+  const job = gravelPixels();
+  let steps = 1;
+  let r = job.next();
+  for (; !r.done; r = job.next()) steps++;
+  expect(steps).toBeGreaterThanOrEqual(12);
+  const map = gravelNormal();
+  expect(Buffer.from(r.value).equals(Buffer.from(map.image.data as Uint8Array))).toBe(true);
+  // Once made, a stepped run finds it made, and gives the same texture.
+  const again = gravelling().next();
+  expect(again.done).toBe(true);
+  expect(again.value).toBe(map);
+});

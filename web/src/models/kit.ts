@@ -91,8 +91,22 @@ export function noiseTexture(): THREE.DataTexture {
 let gravelTex: THREE.DataTexture | null = null;
 /** Tileable normal map of packed pebbles and grit, for rock piles, ROM pads and haul roads. */
 export function gravelNormal(): THREE.DataTexture {
+  return gravelTex ?? drain(gravelling());
+}
+/**
+ * gravelNormal() made 32 rows a step, for a job that runs between frames: made at once, it held a phone's page for
+ * 80 ms. Made once, it is found made.
+ */
+export function* gravelling(): Generator<void, THREE.DataTexture> {
   if (gravelTex) return gravelTex;
-  const S = 256;
+  const d = yield* gravelPixels();
+  // Another run may have made it first, and what has that one keeps it.
+  return (gravelTex ??= dataTexture(d, GRAVEL));
+}
+const GRAVEL = 256;
+/** The gravel map's pixels, made afresh each time. */
+export function* gravelPixels(): Generator<void, Uint8Array> {
+  const S = GRAVEL;
   const cells = 22;
   const r = rng(77);
   const pts = new Float32Array(cells * cells * 3);
@@ -102,8 +116,10 @@ export function gravelNormal(): THREE.DataTexture {
     pts[i * 3 + 2] = 0.55 + r() * 0.6;
   }
   const grit = tileFbm(S, 64, 2, 5);
+  yield;
   const h = new Float32Array(S * S);
   for (let y = 0; y < S; y++) {
+    if (y % 32 === 31) yield;
     for (let x = 0; x < S; x++) {
       const fx = (x / S) * cells;
       const fy = (y / S) * cells;
@@ -134,6 +150,7 @@ export function gravelNormal(): THREE.DataTexture {
   const d = new Uint8Array(S * S * 4);
   const k = 2.2;
   for (let y = 0; y < S; y++) {
+    if (y % 64 === 63) yield;
     for (let x = 0; x < S; x++) {
       const hx = h[y * S + ((x + 1) % S)]! - h[y * S + ((x - 1 + S) % S)]!;
       const hy = h[((y + 1) % S) * S + x]! - h[((y - 1 + S) % S) * S + x]!;
@@ -147,8 +164,7 @@ export function gravelNormal(): THREE.DataTexture {
       d[i + 3] = 255;
     }
   }
-  gravelTex = dataTexture(d, S);
-  return gravelTex;
+  return d;
 }
 
 // ───────────────────────────── weathered materials ─────────────────────────────
@@ -416,6 +432,20 @@ const _q = new THREE.Vector3();
  * default identity), so mud climbs from the ground and dust settles on tops, whatever moves later.
  */
 export function bake(root: THREE.Object3D, wear: Wear = {}, frame?: THREE.Matrix4): THREE.Group {
+  return drain(baking(root, wear, frame));
+}
+/** Runs a job made of steps to its end, now. */
+function drain<T>(steps: Generator<void, T>): T {
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+/**
+ * bake() for a job that runs a step between frames, a few thousand vertices a step. It stops only between meshes, and
+ * sets the matrices it shares with other bakes afresh for each mesh, so two at once come out as each would alone.
+ */
+export function* baking(root: THREE.Object3D, wear: Wear = {}, frame?: THREE.Matrix4, every = 6000): Generator<void, THREE.Group> {
   const mudTop = wear.mudTop ?? 3;
   const mudBottom = wear.mudBottom ?? 0.3;
   const mudK = wear.mud ?? 1;
@@ -440,6 +470,7 @@ export function bake(root: THREE.Object3D, wear: Wear = {}, frame?: THREE.Matrix
     groups.set(mat, list);
   });
   const out = new THREE.Group();
+  let since = 0;
   for (const [mat, list] of groups) {
     let nv = 0;
     let ni = 0;
@@ -456,6 +487,10 @@ export function bake(root: THREE.Object3D, wear: Wear = {}, frame?: THREE.Matrix
     let vo = 0;
     let io = 0;
     for (const { geo, m, w } of list) {
+      if (since >= every) {
+        since = 0;
+        yield;
+      }
       if (!geo.getAttribute("normal")) geo.computeVertexNormals();
       const P = geo.getAttribute("position");
       const N = geo.getAttribute("normal");
@@ -506,6 +541,7 @@ export function bake(root: THREE.Object3D, wear: Wear = {}, frame?: THREE.Matrix
         }
       }
       vo += P.count;
+      since += P.count;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
@@ -580,7 +616,11 @@ export function discard(root: THREE.Object3D) {
 
 /** Bakes then frees the source tree. */
 export function bakeFree(root: THREE.Object3D, wear?: Wear, frame?: THREE.Matrix4) {
-  const g = bake(root, wear, frame);
+  return drain(bakingFree(root, wear, frame));
+}
+/** bakeFree() in steps, as baking() is. */
+export function* bakingFree(root: THREE.Object3D, wear?: Wear, frame?: THREE.Matrix4): Generator<void, THREE.Group> {
+  const g = yield* baking(root, wear, frame);
   discard(root);
   return g;
 }

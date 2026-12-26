@@ -18,7 +18,7 @@ import { seating } from "./person";
 import { coupling } from "./powertrain";
 import { atOnce } from "./slowly";
 import {
-  bakeFree, bar, beacon, beam, bottle, box, cyl, deck, grime, lamp, lathe, lenses, mats, mirror, node, paint, plate, prism, rail, sphere, stairs, tube, v3,
+  bakeFree, bakingFree, bar, beacon, beam, bottle, box, cyl, deck, grime, lamp, lathe, lenses, mats, mirror, node, paint, plate, prism, rail, sphere, stairs, tube, v3,
   type Lenses, type Wear,
 } from "./kit";
 
@@ -685,13 +685,13 @@ export function* compacting({ colour = "#e9a21b", insides = false, hand = 1 }: M
   yield;
   const house = yield* cab(yellow, lights);
   yield;
-  const rearSkin = bakeFree(rear.skin, WEAR);
+  const rearSkin = yield* bakingFree(rear.skin, WEAR);
   yield;
-  const rearBones = bakeFree(rear.frame, WEAR);
+  const rearBones = yield* bakingFree(rear.frame, WEAR);
   yield;
-  const cabin = bakeFree(house.g, WEAR);
+  const cabin = yield* bakingFree(house.g, WEAR);
   yield;
-  const panes = bakeFree(house.glass);
+  const panes = yield* bakingFree(house.glass);
   panes.children.forEach((p) => {
     p.castShadow = false;
     p.renderOrder = 2;
@@ -699,7 +699,9 @@ export function* compacting({ colour = "#e9a21b", insides = false, hand = 1 }: M
   group.add(rearSkin, rearBones, cabin, panes);
 
   const front = new THREE.Group();
-  const frontBones = bakeFree(frontFrame(yellow, lights), WEAR);
+  const frontFrameParts = frontFrame(yellow, lights);
+  yield;
+  const frontBones = yield* bakingFree(frontFrameParts, WEAR);
   yield;
   front.add(frontBones);
   group.add(front);
@@ -714,10 +716,13 @@ export function* compacting({ colour = "#e9a21b", insides = false, hand = 1 }: M
       strikers(rearAxle, yellow, s, 0, dir, 0);
       beam(rearAxle, yellow, v3(s * 0.66, 0.02, dir * 1.3), v3(s * 0.56, 0.02, dir * 0.12), 0.12, 0.16);
     }
-  const rearHousing = bakeFree(rearAxle, { ...WEAR, mudTop: 1 });
+  yield;
+  const rearHousing = yield* bakingFree(rearAxle, { ...WEAR, mudTop: 1 });
   rocker.add(rearHousing);
   yield;
-  const frontAxle = bakeFree(axleHousing(yellow, false), { ...WEAR, mudTop: 1 });
+  const frontAxleParts = axleHousing(yellow, false);
+  yield;
+  const frontAxle = yield* bakingFree(frontAxleParts, { ...WEAR, mudTop: 1 });
   frontAxle.position.set(0, axleY, axleZ);
   front.add(frontAxle);
 

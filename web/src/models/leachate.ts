@@ -18,8 +18,8 @@
 import * as THREE from "three";
 import { bar, beam, box, clamp01, cyl, grime, lamp, mats, node, paint, plate, prism, rail, sphere, stairs, tube, v3, type Wear } from "./kit";
 import {
-  ballValve, bellows, butterfly, cagedLadder, detail, detailing, dirtyWater, finish, flanges, gauge, gravelFace, handwheel, impeller, isFine, metals, onShell, pipe, plantMats, route,
-  screenMat, sheet, soils, standAlong, stroke, sweep, turned, wall, wasteFace, type Loop,
+  ballValve, bellows, butterfly, cagedLadder, detail, detailing, dirtyWater, finish, finishing, flanges, gauge, gravelFace, handwheel, impeller, isFine, metals, onShell, pipe, plantMats,
+  route, screenMat, sheet, soils, standAlong, stroke, sweep, turned, wall, wasteFace, type Loop,
 } from "./gasplant";
 import { atOnce } from "./slowly";
 
@@ -315,9 +315,9 @@ export function* tanking(o: { light?: boolean; containment?: boolean } = {}): Ge
     }
 
     yield;
-    group.add(finish(body, TANK_WEAR));
+    group.add(yield* finishing(body, TANK_WEAR));
     yield;
-    const door = finish(off, TANK_WEAR);
+    const door = yield* finishing(off, TANK_WEAR);
     group.add(door);
     const boltsOf = (list: THREE.Matrix4[], parent: THREE.Object3D) => {
       if (!list.length) return;
@@ -992,7 +992,7 @@ export function* racking(o: { light?: boolean } = {}): Generator<void, LoadingRa
     for (const [i, m] of [plantMats.gasPipe(), mats.red()].entries()) cyl(push, m, 0.02, 0.03, 0, 0.05 - i * 0.1, -0.055, { axis: "z", seg: facets(18) });
 
     yield;
-    group.add(finish(g, { mudTop: 0.6, mudBottom: 0, mud: 0.5, dust: 0.45 }));
+    group.add(yield* finishing(g, { mudTop: 0.6, mudBottom: 0, mud: 0.5, dust: 0.45 }));
     yield;
 
     /* The pump's coupling, seen through the ends of its guard. */
