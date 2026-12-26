@@ -11,7 +11,7 @@ import { Engine } from "./engine";
 import { closing, columns, LATEST, standing } from "./figures/atlas";
 import { months, OPENING, PLAN as FILL, verdict } from "./figures/fill";
 import { capture } from "./figures/gas";
-import { amount, fmt } from "./figures/lib";
+import { amount, fmt, rng } from "./figures/lib";
 import { flareFlow, heightOf, layers, MIDDLE, type Fill } from "./figures/mound";
 import { OPENING as WET, PLAN as STORM, type Storm } from "./figures/storm";
 import { mapped } from "./geo";
@@ -273,6 +273,19 @@ test("large quantities change units without passing through a thousand of the la
   expect([940, 19_999, 20_000, 999_499, 999_500, 9_994_999, 9_995_000, 999_949_999, 999_950_000, 8_396_000_000].map(amount)).toEqual(["940", "19,999", "20K", "999K", "1.00M", "9.99M", "10.0M", "999.9M", "1.00B", "8.40B"]);
   expect([-5e6, -0.3, -0.04].map((v) => amount(v))).toEqual(["−5.00M", "0", "0"]);
   expect([fmt(-0.04, 1), fmt(-0.05, 1), fmt(-1234.5, 1), fmt(-20), fmt(0)]).toEqual(["0.0", "−0.1", "−1,234.5", "−20", "0"]);
+});
+test("figures are written as toLocaleString writes them, from formatters kept for each number of digits", () => {
+  const values = [0, -0, 0.5, -0.5, 1.5, 2.5, -2.5, 0.05, -0.05, 0.005, -0.004, 9.995, 99.95, 123_456_789.125, 1e21, -1e21, NaN, Infinity, -Infinity];
+  const roll = rng(29);
+  while (values.length < 4000) values.push((roll() - 0.5) * 10 ** Math.floor(roll() * 14 - 4));
+  let checked = 0;
+  for (const v of values)
+    for (const digits of [0, 1, 2, 3]) {
+      const made = v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+      expect(fmt(v, digits)).toBe(made.replace(/^-(?=[0.]*$)/, "").replace("-", "−"));
+      checked++;
+    }
+  expect(checked).toBe(16_000);
 });
 test("the two flights differ by what the lidar study measured", () => {
   const r = engine.twin("surveys", { size: flown.size, before: flown.mm[0], after: flown.mm[1], x0: 0, y0: 0, x1: flown.size - 1, y1: flown.size - 1 });

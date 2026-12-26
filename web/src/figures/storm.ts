@@ -109,6 +109,12 @@ export default async function (root: HTMLElement) {
   const scrub = $<HTMLInputElement>(root, "[data-strip] input");
   const says = { date: $(root, "[data-date]"), rain: $(root, "[data-rain]"), tank: $(root, "[data-tank]") };
   let [sw, sh, sr] = [0, 0, 1];
+  /**
+   * The year's tank line, and the wettest day, which stay the same from frame to frame while the year plays: drawn
+   * afresh for every frame, the calendar took 8% of a phone's time.
+   */
+  let curve: { out: Storm; sw: number; sh: number; tank: number; line: Path2D; area: Path2D } | undefined;
+  let wettestDay = { rain, mm: 300 };
   const calendar = () => {
     if (!out || !sw) return;
     const g = strip.getContext("2d")!;
@@ -117,14 +123,18 @@ export default async function (root: HTMLElement) {
     const foot = sh - 18;
     const half = foot * 0.42;
     const x = (d: number) => (d / 365) * sw;
-    const wet = Math.max(...rain, 300);
+    if (wettestDay.rain !== rain) wettestDay = { rain, mm: Math.max(...rain, 300) };
+    const wet = wettestDay.mm;
     // The days the plant is down.
     g.fillStyle = "rgb(255 133 119 / .16)";
     if (plan.days) g.fillRect(x(out.start), 0, x(plan.days) + 1, foot);
+    // The days so far are bright. Each color is given once, where it starts.
+    let past: boolean | undefined;
     for (let d = 0; d < 365; d++) {
-      g.fillStyle = d <= day ? "#6cc8f7" : "rgb(108 200 247 / .36)";
       const h = (rain[d]! / wet) * half;
-      if (h > 0.3) g.fillRect(x(d), 0, Math.max(1, sw / 365 - 0.4), h);
+      if (h <= 0.3) continue;
+      if (past !== d <= day) g.fillStyle = (past = d <= day) ? "#6cc8f7" : "rgb(108 200 247 / .36)";
+      g.fillRect(x(d), 0, Math.max(1, sw / 365 - 0.4), h);
     }
     const y = (v: number) => foot - (v / Math.max(plan.tank, 1)) * (foot - half - 8);
     g.strokeStyle = "rgb(255 255 255 / .28)";
@@ -134,29 +144,30 @@ export default async function (root: HTMLElement) {
     g.lineTo(sw, y(plan.tank));
     g.stroke();
     g.setLineDash([]);
+    if (!curve || curve.out !== out || curve.sw !== sw || curve.sh !== sh || curve.tank !== plan.tank) {
+      const line = new Path2D();
+      line.moveTo(0, foot);
+      const n = out.tank_hourly.length;
+      const step = Math.max(1, Math.floor(n / (sw * 2)));
+      for (let h = 0; h < n; h += step) line.lineTo((h / n) * sw, y(out.tank_hourly[h]!));
+      const area = new Path2D(line);
+      area.lineTo(sw, foot);
+      curve = { out, sw, sh, tank: plan.tank, line, area };
+    }
     for (const [to, fill, line] of [[365, "rgb(212 245 60 / .1)", "rgb(212 245 60 / .45)"], [day + 1, "rgb(212 245 60 / .28)", "#d4f53c"]] as const) {
       g.save();
       g.beginPath();
       g.rect(0, 0, x(to), sh);
       g.clip();
-      g.beginPath();
-      g.moveTo(0, foot);
-      const n = out.tank_hourly.length;
-      const step = Math.max(1, Math.floor(n / (sw * 2)));
-      for (let h = 0; h < n; h += step) g.lineTo((h / n) * sw, y(out.tank_hourly[h]!));
       g.strokeStyle = line;
       g.lineWidth = 1.3;
-      g.stroke();
-      g.lineTo(sw, foot);
+      g.stroke(curve.line);
       g.fillStyle = fill;
-      g.fill();
+      g.fill(curve.area);
       g.restore();
     }
-    for (let d = 0; d < 365; d++)
-      if (out.daily.short[d]! > 0.05) {
-        g.fillStyle = "#ff6b5c";
-        g.fillRect(x(d) - 0.5, y(plan.tank) - 5, Math.max(2.5, sw / 365), 10);
-      }
+    g.fillStyle = "#ff6b5c";
+    for (let d = 0; d < 365; d++) if (out.daily.short[d]! > 0.05) g.fillRect(x(d) - 0.5, y(plan.tank) - 5, Math.max(2.5, sw / 365), 10);
     g.fillStyle = "rgb(255 255 255 / .62)";
     g.font = '500 11px "JetBrains Mono", monospace';
     let from = 0;

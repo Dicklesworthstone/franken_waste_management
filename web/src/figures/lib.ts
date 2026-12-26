@@ -25,12 +25,17 @@ export const smooth = (t: number) => {
 };
 /** How far to move towards a goal in one frame: smoothly, or at once for someone who has asked for less motion. */
 export const glide = (dt: number, rate: number) => (reduced ? 1 : 1 - Math.exp(-dt * rate));
+/**
+ * One formatter for each number of digits. `toLocaleString` with options makes a new one every time it is called, which
+ * took 80 µs of a phone's frame for each figure a scene's readout shows; the text is the same.
+ */
+const formats = new Map<number, Intl.NumberFormat>();
 /** Minus signs and grouping the way the text around the figures sets them. What rounds to nothing has no sign. */
-export const fmt = (v: number, digits = 0) =>
-  v
-    .toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })
-    .replace(/^-(?=[0.]*$)/, "")
-    .replace("-", "−");
+export const fmt = (v: number, digits = 0) => {
+  let f = formats.get(digits);
+  if (!f) formats.set(digits, (f = new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })));
+  return f.format(v).replace(/^-(?=[0.]*$)/, "").replace("-", "−");
+};
 
 /** A large quantity as a person would say it: 940, 12,400, 76K, 1.07M, 8.40B. Each unit starts where the last would round up into it. */
 export const amount = (v: number) => {
