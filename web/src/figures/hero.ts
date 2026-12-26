@@ -6,7 +6,8 @@ import { LIVES, heroLine } from "../hero";
 import { count, E124, profile, tone, usd, WORD, type Offer } from "../model";
 import type { Card } from "../engine";
 import { compiled } from "../models/shaders";
-import { afterFrame } from "../models/slowly";
+import { plotting } from "../models/landfill-cell";
+import { afterFrame, slowly } from "../models/slowly";
 import { landfill } from "./landfill";
 import { $, clamp, fit, loop, mix, range, reduced, seg } from "./lib";
 import { drawnInSoftware, unhurried } from "./stage";
@@ -116,6 +117,8 @@ async function view(box: HTMLElement, canvas: HTMLCanvasElement, pins: HTMLEleme
   renderer.setClearAlpha(0);
   const camera = new THREE.PerspectiveCamera(24, 1, 10, 900);
   const wide = matchMedia("(min-width: 1000px)");
+  // The rigs' trips and the compactor's round, worked out in the time the page has spare.
+  await slowly(plotting());
   await afterFrame();
   const site = landfill(renderer, !wide.matches);
   // Nothing in it moves a shadow by much in a frame, so they are drawn every third.

@@ -17,7 +17,7 @@
  */
 import * as THREE from "three";
 import { mergeVertices, toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { Noise3, bakeFree, bar, beam, box, cyl, grime, ladder, lamp, mats, node, paint, plate, prism, rail, rng, tube, v3, type Lenses, type Place, type V3, type Wear } from "./kit";
+import { Noise3, bakeFree, bakingFree, bar, beam, box, cyl, grime, ladder, lamp, mats, node, paint, plate, prism, rail, rng, tube, v3, type Lenses, type Place, type V3, type Wear } from "./kit";
 import { wasteMaterial } from "./waste";
 
 export const sides = [1, -1] as const;
@@ -343,8 +343,8 @@ export function steerWheel(seg = 56): THREE.Group {
   return bakeFree(g, { mudTop: 5, mudBottom: -1, mud: 0.35, dust: 0.3 });
 }
 
-/** Both pairs of wheels on one axle, turning together. `drive` axles show the bolted shaft flange, others an oil cap. */
-export function dualAxle(trackX: number, drive: boolean, seg = 48): THREE.Group {
+/** Both pairs of wheels on one axle, turning together, a wheel a step. `drive` axles show the bolted shaft flange, others an oil cap. */
+export function* dualAxling(trackX: number, drive: boolean, seg = 48): Generator<void, THREE.Group> {
   const g = new THREE.Group();
   const o = WHEEL.offset;
   for (const s of sides) {
@@ -352,6 +352,7 @@ export function dualAxle(trackX: number, drive: boolean, seg = 48): THREE.Group 
     for (const [x, face] of [[-o, 1], [o, -1]] as const) {
       tyre(w, x, drive, seg);
       disc(w, x, face, seg, false);
+      yield;
     }
     nuts(w, 0.022);
     turn(w, chassis, [[0.21, -o - 0.1], [0.215, -o + 0.09], [0.12, -0.02]], 0, 0, 0, { axis: "x", seg: 32 });
@@ -363,8 +364,9 @@ export function dualAxle(trackX: number, drive: boolean, seg = 48): THREE.Group 
       turn(w, polished, [[0.086, 0.112], [0.094, 0.116], [0.094, 0.126], [0.07, 0.13], [0.066, 0.158], [0, 0.162]], 0, 0, 0, { axis: "x", seg: 28 });
       for (let i = 0; i < 6; i++) cyl(w, polished, 0.008, 0.012, 0.13, Math.cos((i * TAU) / 6) * 0.082, Math.sin((i * TAU) / 6) * 0.082, { axis: "x", seg: 6 });
     }
+    yield;
   }
-  return bakeFree(g, { mudTop: 5, mudBottom: -1, mud: 0.35, dust: 0.3 });
+  return yield* bakingFree(g, { mudTop: 5, mudBottom: -1, mud: 0.35, dust: 0.3 });
 }
 
 /* ---------- Parts trailers share ---------- */
@@ -614,7 +616,7 @@ function floorBed(g: THREE.Object3D) {
   for (const x of [-0.56, -0.62]) tube(g, bright, [v3(x, 1.24, 0.86), v3(x, 1.165, 0.7), v3(x, 1.165, 0.4), v3(x, 1.155, -1), v3(x, 1.155, driveZ + 0.8), v3(x + 0.06, 1.14, driveZ - 0.95)], 0.0135, { seg: 40 });
 }
 
-function trailerBody(lens: Lenses) {
+function* trailerBody(lens: Lenses): Generator<void, { body: THREE.Group; left: THREE.Group }> {
   const body = new THREE.Group();
   const left = new THREE.Group();
   const { width, railY, innerW, tandem, spread, trackX } = TRAILER;
@@ -622,6 +624,7 @@ function trailerBody(lens: Lenses) {
   const wallX = innerW / 2;
   const [z0, z1] = [TAIL + 0.1, NOSE];
 
+  yield;
   // Cross-members, bottom rails and the box frame under the wheels.
   for (let z = NOSE - 0.12; z > TAIL + 0.1; z -= 0.305) {
     if (Math.abs(z - FLOOR.driveZ + 0.08) < 0.9) continue;
@@ -654,6 +657,7 @@ function trailerBody(lens: Lenses) {
     marker(body, lens.red, s * (hw - 0.012), 1.22, z0 + 0.12, (s * Math.PI) / 2);
   }
 
+  yield;
   // Nose: a ribbed bulkhead between round corner posts, with a step ladder and a window to watch the load.
   box(body, alu, 2 * wallX, railY - 1.2, 0.008, 0, (railY + 1.2) / 2, NOSE - 0.045, { r: 0 });
   for (const s of sides) turn(body, alu, [[0.05, 1.17], [0.05, railY]], s * (hw - 0.055), 0, NOSE - 0.055, { seg: 20 });
@@ -666,6 +670,7 @@ function trailerBody(lens: Lenses) {
   box(body, chassis, 0.5, 0.2, 0.012, 0, 1.6, NOSE + 0.008, { r: 0.003 });
   for (const [x, y] of [[0.16, 1.62], [-0.16, 1.62], [0, 1.56]] as const) turn(body, bright, [[0.034, 0], [0.034, 0.02], [0.022, 0.026], [0.02, 0.045], [0, 0.046]], x, y, NOSE + 0.01, { axis: "z", seg: 16 });
 
+  yield;
   // Rear frame, sill, lamps and the under-ride guard, its lower edge 22 in off the road.
   const rz = TAIL + 0.05;
   for (const s of sides) box(body, alu, 0.075, railY - 1.17, 0.1, s * (hw - 0.0375), (railY + 1.17) / 2, rz, { r: 0.008 });
@@ -684,6 +689,7 @@ function trailerBody(lens: Lenses) {
   box(body, chassis, 2.42, 0.11, 0.1, 0, 0.614, TAIL + 0.07, { r: 0.012 });
   tape(body, v3(-1.2, 0.614, TAIL + 0.02), v3(1.2, 0.614, TAIL + 0.02), v3(0, 0, -1));
 
+  yield;
   // Running gear: sub-frame rails, axles, tanks, flaps.
   for (const s of sides) {
     box(body, chassis, 0.09, 0.2, 3.6, s * 0.52, 1.095, tandem + 0.12, { r: 0.008 });
@@ -694,9 +700,11 @@ function trailerBody(lens: Lenses) {
   for (const z of [tandem + 1.32, tandem - 1.12]) turn(body, chassis, [[0, -0.36], [0.09, -0.345], [0.12, -0.31], [0.12, 0.31], [0.09, 0.345], [0, 0.36]], 0, 0.88, z, { axis: "x", seg: 28 });
   landingGear(body, TRAILER.landing, 1.198, 0.92);
   for (const s of sides) box(body, chassis, 0.2, 0.05, 1.4, s * 0.88, 1.175, TRAILER.landing - 0.3);
+  yield;
   // Air tanks' lines run along the frame to the brakes.
   for (const s of sides) tube(body, mats.hose(), [v3(s * 0.2, 1.17, NOSE), v3(s * 0.25, 1.17, 0.6), v3(s * 0.3, 1.175, -2), v3(s * 0.32, 1.175, -4.3), v3(s * 0.7, 1.16, -5.4), v3(s * 0.4, 1.16, -7), v3(s * 0.3, 1.15, -10), v3(s * 0.12, 1.0, tandem + 1.3)], 0.0095, { seg: 60, radial: 6 });
 
+  yield;
   // Tarp bows and the ridge strap, kept inside 13 ft 6 in.
   for (let i = 0; i <= 9; i++) {
     const z = NOSE - 0.7 - i * 1.46;
@@ -748,7 +756,8 @@ function barnDoor(s: number, light: boolean): THREE.Group {
 }
 
 /** The walking-floor body for wide shots, from the same dimensions. */
-function lightBody(lens: Lenses) {
+/** A light rig's trailer body, a side a step: made at once, it took 4 to 12 ms in bun. */
+function* lightBody(lens: Lenses): Generator<void, { body: THREE.Group; left: THREE.Group }> {
   const [body, left] = [new THREE.Group(), new THREE.Group()];
   const { width, railY, innerW, tandem, spread, trackX } = TRAILER;
   const [hw, wallX] = [width / 2, innerW / 2];
@@ -771,6 +780,7 @@ function lightBody(lens: Lenses) {
     box(body, alu, 0.075, railY - 1.17, 0.1, s * (hw - 0.0375), (railY + 1.17) / 2, TAIL + 0.05, flat);
     box(body, lens.red, 0.3, 0.1, 0.02, s * 0.84, 1.235, TAIL - 0.005, flat);
     box(body, lens.amber, 0.1, 0.1, 0.02, s * 1.08, 1.235, TAIL - 0.005, flat);
+    yield;
   }
   for (const d of [1, -1]) cyl(body, chassis, 0.0635, 1.7, 0, WHEEL.axleY, tandem + (d * spread) / 2, { axis: "x", seg: 6 });
   box(body, chassis, 2.42, 0.11, 0.1, 0, 0.614, TAIL + 0.07, flat);
@@ -965,11 +975,11 @@ export function heaped(fill = 0.92): Float32Array {
 export function* walkingFloor(lens: Lenses, light = false): Generator<void, WalkingFloorTrailer> {
   const group = new THREE.Group();
   group.name = "walking-floor";
-  const { body, left } = light ? lightBody(lens) : trailerBody(lens);
+  const { body, left } = light ? yield* lightBody(lens) : yield* trailerBody(lens);
   yield;
-  group.add(bakeFree(body, WEAR));
+  group.add(yield* bakingFree(body, WEAR));
   yield;
-  const nearWall = bakeFree(left, WEAR);
+  const nearWall = yield* bakingFree(left, WEAR);
   group.add(nearWall);
   yield;
   const slats: THREE.Group[] = [];
@@ -985,7 +995,7 @@ export function* walkingFloor(lens: Lenses, light = false): Generator<void, Walk
     doors.push({ s, g });
     yield;
   }
-  const wheels = light ? lightWheels(TRAILER.trackX) : dualAxle(TRAILER.trackX, false);
+  const wheels = light ? lightWheels(TRAILER.trackX) : yield* dualAxling(TRAILER.trackX, false);
   yield;
   const axles = [1, -1].map((d) => {
     const a = d > 0 ? wheels : wheels.clone();
@@ -1066,14 +1076,16 @@ export function* walkingFloor(lens: Lenses, light = false): Generator<void, Walk
 
 /* ---------- The leachate tanker ---------- */
 
-function fullTanker(g: THREE.Object3D, lens: Lenses) {
+function* fullTanker(g: THREE.Object3D, lens: Lenses): Generator<void, void> {
   const { tandem, spread, radius: R, slope, front } = TANKER;
   const back = front - TANKER.barrel;
   const mid = (front + back) / 2;
   const L = front - back;
+  yield;
   // The barrel slopes to its outlet, so it is drawn level in a frame that is tilted.
   const barrel = node(g, 0, 2.115, mid, { rx: -slope });
   const y = (z: number) => 2.115 + (z - mid) * Math.sin(slope);
+  yield;
   // Polished jacket over 5 in of insulation, with dished heads.
   const head = (dir: number): [number, number][] => Array.from({ length: 9 }, (_, i) => {
     const a = (i / 8) * (Math.PI / 2);
@@ -1083,9 +1095,11 @@ function fullTanker(g: THREE.Object3D, lens: Lenses) {
   for (const d of [1, -1]) turn(barrel, polished, [[R + 0.001, -0.03], [R + 0.012, -0.022], [R + 0.012, 0.022], [R + 0.001, 0.03]], 0, 0, d * (L / 2 - 0.24), { axis: "z", seg: 72 });
   const bands = 9;
   for (let i = 1; i < bands; i++) turn(barrel, polished, [[R, -0.026], [R + 0.009, -0.02], [R + 0.009, 0.02], [R, 0.026]], 0, 0, -L / 2 + 0.24 + (i * (L - 0.48)) / bands, { axis: "z", seg: 72 });
+  yield;
   // Lengthwise jacket seams.
   for (const a of [0.35, Math.PI - 0.35, -0.8, Math.PI + 0.8]) box(barrel, polished, 0.03, 0.006, L - 0.5, Math.cos(a) * (R + 0.001), Math.sin(a) * (R + 0.001), 0, { rz: a + Math.PI / 2, r: 0 });
 
+  yield;
   // Top: the manway in its spill dam, vents, walkway and rails.
   const top = R;
   const dam = node(barrel, 0, top - 0.02, 0.1);
@@ -1112,6 +1126,7 @@ function fullTanker(g: THREE.Object3D, lens: Lenses) {
     for (const z of [-1.4, -0.7, 0, 0.7, 1.25]) box(barrel, polished, 0.03, 0.2, 0.04, s * 0.62, top - 0.18, z, { r: 0 });
   }
   rail(barrel, polished, [v3(-0.76, top - 0.08, 1.3), v3(-0.76, top - 0.08, -1.5)], { h: 0.95, posts: 1.4, r: 0.019 });
+  yield;
   // Ladder up the curb side to the walkway.
   for (const dz of [-0.2, 0.2]) tube(g, polished, [v3(-R - 0.1, 0.72, mid - 1.1 + dz), v3(-R - 0.1, 1.5, mid - 1.1 + dz), v3(-R - 0.09, 2.2, mid - 1.1 + dz), v3(-R * 0.94, 2.72, mid - 1.1 + dz), v3(-0.72, y(mid - 1.1) + top - 0.06, mid - 1.1 + dz)], 0.019, { seg: 30, radial: 10 });
   for (let i = 0; i < 8; i++) {
@@ -1120,6 +1135,7 @@ function fullTanker(g: THREE.Object3D, lens: Lenses) {
     bar(g, polished, v3(-x, h, mid - 1.3), v3(-x, h, mid - 0.9), 0.014, 8);
   }
 
+  yield;
   // Cradles that carry the barrel on the coupler and the sub-frame.
   coupler(g);
   const saddle = (z: number, base: number, w: number) => {
@@ -1141,6 +1157,7 @@ function fullTanker(g: THREE.Object3D, lens: Lenses) {
   }
   for (const d of [1, -1]) trailerAxle(g, tandem + (d * spread) / 2, TRAILER.trackX, 0.865, 0.52);
   landingGear(g, -2.78, 1.12, 0.86);
+  yield;
   // Aluminium fenders over the tandem.
   for (const s of sides) {
     const arch: [number, number][] = [];
@@ -1160,6 +1177,7 @@ function fullTanker(g: THREE.Object3D, lens: Lenses) {
     for (const z of [ha - 0.6, (ha + hb) / 2, hb + 0.6]) beam(g, polished, v3(hx, 1.08, z), v3(s * 0.72, y(z) - R * 0.68, z), 0.05, 0.05);
   }
 
+  yield;
   // Rear: outlet with its internal valve, butterfly valve and capped cam-lock, guarded by the bumper.
   const rz = back + 0.2;
   const ry = y(rz) - R;
@@ -1222,15 +1240,19 @@ function lightTanker(g: THREE.Object3D, lens: Lenses) {
   tape(g, v3(-1.18, 0.62, back - 0.286), v3(1.18, 0.62, back - 0.286), v3(0, 0, -1));
 }
 
-export function makeTanker(lens: Lenses, light = false): Trailer {
+/** A tanker trailer, in short steps for `slowly`. */
+export function* tankering(lens: Lenses, light = false): Generator<void, Trailer> {
   const group = new THREE.Group();
   group.name = "tanker";
   const g = new THREE.Group();
   const { tandem, spread, front } = TANKER;
-  (light ? lightTanker : fullTanker)(g, lens);
-  group.add(bakeFree(g, WEAR));
+  if (light) lightTanker(g, lens);
+  else yield* fullTanker(g, lens);
+  yield;
+  group.add(yield* bakingFree(g, WEAR));
+  yield;
 
-  const wheels = light ? lightWheels(TRAILER.trackX) : dualAxle(TRAILER.trackX, false);
+  const wheels = light ? lightWheels(TRAILER.trackX) : yield* dualAxling(TRAILER.trackX, false);
   const axles = [1, -1].map((d) => {
     const a = d > 0 ? wheels : wheels.clone();
     a.position.set(0, WHEEL.axleY, tandem + (d * spread) / 2);

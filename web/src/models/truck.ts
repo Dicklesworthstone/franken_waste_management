@@ -14,11 +14,11 @@
  */
 import * as THREE from "three";
 import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { bakeFree, bar, beam, box, cyl, lamp, lenses, mats, node, paint, prism, sphere, tube, v3, type Lenses, type V3 } from "./kit";
+import { bakeFree, bakingFree, bar, beam, box, cyl, lamp, lenses, mats, node, paint, prism, sphere, tube, v3, type Lenses, type V3 } from "./kit";
 import { makePerson } from "./person";
 import { atOnce } from "./slowly";
 import {
-  FLOOR, LOAD, TANKER, TRAILER, WEAR, WHEEL, airSpring, alu, brakeChamber, bright, chassis, dualAxle, grating, heaped, lightWheels, makeTanker, panel, polished, sides, steerWheel, tape, turn, walkingFloor,
+  FLOOR, LOAD, TANKER, TRAILER, WEAR, WHEEL, airSpring, alu, brakeChamber, bright, chassis, dualAxling, grating, heaped, lightWheels, panel, polished, sides, steerWheel, tankering, tape, turn, walkingFloor,
   type Trailer, type WalkingFloorTrailer,
 } from "./trailer";
 
@@ -128,9 +128,10 @@ function crown(g: THREE.Object3D, body: THREE.Material, step: number) {
   }
   prism(g, body, ring, 0.02, "xz", 3.0195, { bevel: 0 });
 }
-function cab(g: THREE.Object3D, glass: THREE.Object3D, body: THREE.Material, lens: Lenses) {
+function* cab(g: THREE.Object3D, glass: THREE.Object3D, body: THREE.Material, lens: Lenses): Generator<void, void> {
   const black = chassis;
   const chrome = mats.chrome();
+  yield;
   // Firewall, back wall and roof, then the pillars.
   skin(g, body, -13, 13, [1.3, 1.5, 1.75, 2.02]);
   for (const s of sides) {
@@ -173,8 +174,10 @@ function cab(g: THREE.Object3D, glass: THREE.Object3D, body: THREE.Material, len
   skin(g, black, -11, 11, [2.02, 2.05], 0.03, 0.004);
   skin(glass, glazing, -10, 10, [2.05, 2.2, 2.4, 2.6, 2.72], 0.006, -0.006);
   for (const [a, b] of [[24, 28], [-28, -24]] as const) skin(glass, glazing, a, b, [2.1, 2.4, 2.62], 0.005, -0.012);
+  yield;
   // A black band round the glass, as the bonding shows.
   skin(g, black, -10, 10, [2.7, 2.722], 0.012, 0.001);
+  yield;
   // Visor over the windshield, five clearance lamps, horns.
   const visor = [[2.775, 0.012], [2.755, 0.1], [2.71, 0.17], [2.695, 0.175]] as const;
   panel(g, body, visor.map(([y, o]) => Array.from({ length: 21 }, (_, i) => planPoint(i - 10, y, o))), 0.004, v3(0, 2.5, 3.4), 50);
@@ -184,6 +187,7 @@ function cab(g: THREE.Object3D, glass: THREE.Object3D, body: THREE.Material, len
     turn(g, lens.amber, [[0, -0.05], [0.026, -0.045], [0.026, 0.03], [0.018, 0.05], [0, 0.055]], x, 2.93 - Math.abs(x) * 0.018, z, { axis: "z", seg: 16 });
   }
   for (const x of [0.36, 0.5]) turn(g, chrome, [[0.012, -0.34], [0.014, -0.1], [0.022, 0.02], [0.045, 0.1], [0.062, 0.125], [0.058, 0.125], [0.02, 0.03]], x, 3.06, 3.16, { axis: "z", seg: 24 });
+  yield;
   // Wipers parked on the glass.
   for (const x of [-0.18, 0.62]) {
     const a = planPoint(x > 0 ? 5 : -1, 2.07, 0.02);
@@ -192,6 +196,7 @@ function cab(g: THREE.Object3D, glass: THREE.Object3D, body: THREE.Material, len
     bar(g, black, b.clone().add(v3(0.26, 0.02, -0.012)), b.clone().add(v3(-0.26, 0.05, -0.03)), 0.008, 6);
   }
 
+  yield;
   // Inside: floor, seats, dash, wheel, shifter and roof lining.
   box(g, trim, 1.9, 0.04, 1.02, 0, 1.3, 3.22, { r: 0 });
   skin(g, trim, -12, 12, [1.32, 1.6, 1.9, 2.0], 0.01, -0.05);
@@ -241,10 +246,11 @@ function hoodRow([z, a, top, base]: [number, number, number, number], n = 12): V
   return [...half.slice(1).reverse().map((p) => v3(-p.x, p.y, p.z)), ...half];
 }
 
-function nose(g: THREE.Object3D, glass: THREE.Object3D, body: THREE.Material, lens: Lenses) {
+function* nose(g: THREE.Object3D, glass: THREE.Object3D, body: THREE.Material, lens: Lenses): Generator<void, void> {
   const chrome = mats.chrome();
   const black = chassis;
   panel(g, body, HOOD.map((h) => hoodRow(h)), 0.012, v3(0, 1.2, 4.7), 40);
+  yield;
   // Raised spine down the middle of the hood, side vents and rubber latches.
   panel(g, body, HOOD.slice(1, 7).map(([z, , top]) => [-0.11, -0.085, 0, 0.085, 0.11].map((x, i) => v3(x, top + (i % 4 ? 0.014 : -0.004), z))), 0.004, v3(0, 1, 4.7), 20);
   for (const s of sides) {
@@ -281,6 +287,7 @@ function nose(g: THREE.Object3D, glass: THREE.Object3D, body: THREE.Material, le
     turn(g, chrome, [[0, -0.03], [0.088, -0.022], [0.096, -0.015], [0.09, 0.012], [0.072, 0.036], [0.042, 0.052], [0, 0.058]], f.x + s * 0.13, 1.54, 4.97, { axis: "z", seg: 24 });
   }
 
+  yield;
   // Grille: a chrome shell that follows the hood's section, a stone screen and horizontal bars.
   const [z, a, top] = [5.41, 0.655, 1.695];
   const section = (inset: number): [number, number][] => {
@@ -360,7 +367,7 @@ function flip(g: THREE.BufferGeometry) {
 
 /* ---------- Chassis ---------- */
 
-function frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
+function* frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses): Generator<void, void> {
   const steel = mats.steel();
   const black = chassis;
   const chrome = mats.chrome();
@@ -377,6 +384,7 @@ function frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
     for (const y of [0.785, 0.955]) box(g, chassis, 2 * frameX - 0.02, 0.01, 0.07, 0, y, z + 0.03, { r: 0 });
   }
 
+  yield;
   // Steer axle: a dropped I-beam on tapered leaves, with dampers and U-bolts.
   const zs = STEER_Z;
   const drop: [number, number][] = [[-0.9, 0.57], [-0.8, 0.56], [-0.62, 0.46], [-0.5, 0.435], [0.5, 0.435], [0.62, 0.46], [0.8, 0.56], [0.9, 0.57]];
@@ -402,6 +410,7 @@ function frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
     bar(g, mats.chrome(), v3(s * 0.54, 0.48, zs + 0.1), v3(s * 0.52, 0.76, zs + 0.16), 0.012, 8);
   }
 
+  yield;
   // Drive axles: banjo housings under trailing arms, air springs behind, brakes and dampers.
   for (const dz of [0.66, -0.66]) {
     const front = dz > 0;
@@ -427,12 +436,14 @@ function frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
     bar(g, chassis, v3(0.05, axleY + 0.24, dz), v3(frameX - 0.03, 0.86, dz + 0.06), 0.024, 10);
   }
 
+  yield;
   // Engine, gearbox and radiator under the hood.
   box(g, chassis, 0.5, 0.62, 1.2, 0, 1.22, 4.42, { r: 0.05 });
   box(g, chassis, 0.4, 0.22, 1.1, 0, 0.82, 4.42, { r: 0.06 });
   box(g, black, 1.05, 0.95, 0.12, 0, 1.24, 5.2, { r: 0.02 });
   turn(g, steel, [[0, -0.86], [0.07, -0.85], [0.075, -0.72], [0.16, -0.66], [0.17, -0.2], [0.27, -0.02], [0.27, 0.04]], 0, 0.9, 3.76, { axis: "z", seg: 32 });
 
+  yield;
   // Fuel tanks, polished, strapped to the frame.
   for (const s of sides) {
     const [a, b, x, y, r] = [1.4, 2.84, s * 0.83, 0.7, 0.31];
@@ -454,6 +465,7 @@ function frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
     box(g, body, 0.03, 0.12, 0.72, s * 0.99, 1.04, 3.27, { r: 0.008 });
   }
 
+  yield;
   // Deck, air tanks, wet-kit reservoir, exhaust and the mast that carries the lines to the trailer.
   grating(g, alu, 0.72, 0.9, 0, frameTop + 0.018, 1.74, Math.PI / 2);
   for (const z of [2.95, 3.25]) turn(g, black, [[0, -0.33], [0.09, -0.31], [0.12, -0.27], [0.12, 0.27], [0.09, 0.31], [0, 0.33]], 0, 0.62, z, { axis: "x", seg: 24 });
@@ -465,6 +477,7 @@ function frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
   turn(g, chrome, [[0.063, 1.25], [0.11, 1.32], [0.115, 1.36], [0.115, 2.5], [0.11, 2.54], [0.063, 2.6], [0.063, 3.3]], ex.x, 0, ex.z, { seg: 32 });
   tube(g, chrome, [v3(ex.x, 3.25, ex.z), v3(ex.x, 3.5, ex.z), v3(ex.x, 3.6, ex.z - 0.03), v3(ex.x, 3.68, ex.z - 0.12)], 0.063, { seg: 18, radial: 24 });
   tube(g, black, [v3(ex.x, 3.665, ex.z - 0.1), v3(ex.x, 3.683, ex.z - 0.124)], 0.054, { seg: 2, radial: 20 });
+  yield;
   // Slots in the heat shield.
   for (let i = 0; i < 11; i++) for (let k = 0; k < 9; k++) {
     const a = (k * TAU) / 9 + (i % 2 ? 0.35 : 0);
@@ -476,6 +489,7 @@ function frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
   beam(g, chassis, v3(-0.1, 1.25, 2.2), v3(-0.1, 1.25, 2.67), 0.04, 0.04);
   for (const x of [-0.26, -0.1, 0.06]) turn(g, black, [[0.02, -0.03], [0.036, -0.025], [0.036, 0.02], [0.02, 0.03]], x, 1.72, 2.66, { axis: "z", seg: 16 });
 
+  yield;
   // Half-fenders ahead of the drive tyres, flaps and lamps behind.
   for (const s of sides) {
     const rows = [0.62, 0.65, 1.17, 1.2].map((x, k) => Array.from({ length: 9 }, (_, i) => {
@@ -495,11 +509,13 @@ function frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
     cyl(g, m, 0.05, 0.022, s * (0.33 - i * 0.14), 0.88, z0 - 0.028, { axis: "z", seg: 22 });
   }
 
+  yield;
   // Fifth wheel: a greased plate with its throat open to the rear, on brackets it can rock in.
   const kz = TRACTOR.kingpinZ;
   const y = TRACTOR.plateY;
   const half: [number, number][] = [[0.027, 0.03], [0.034, -0.05], [0.06, -0.14], [0.19, -0.42], [0.21, -0.45], [0.42, -0.45], [0.44, -0.42], [0.452, -0.2]];
   for (let i = 0; i <= 10; i++) half.push([0.457 * Math.cos((i / 10) * (Math.PI / 2) * 0.999), 0.457 * Math.sin((i / 10) * (Math.PI / 2))]);
+  yield;
   // Black with grease, bright where trailers have rubbed its ramps.
   prism(g, chassis, [...half, ...half.slice(0, -1).reverse().map(([x, z]): [number, number] => [-x, z])].map(([x, z]): [number, number] => [x, z + kz]), 0.036, "xz", y - 0.0195, { bevel: 0.006, wear: { mud: 0.2, dust: 0.05 } });
   for (const s of sides) {
@@ -514,19 +530,22 @@ function frame(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
   }
   box(g, chassis, 0.8, 0.07, 0.05, 0, y - 0.07, kz + 0.22, { r: 0.008 });
   box(g, chassis, 0.8, 0.07, 0.05, 0, y - 0.07, kz - 0.05, { r: 0.008 });
+  yield;
   // Locking jaws round the pin, and the release handle.
   for (const s of sides) box(g, chassis, 0.075, 0.045, 0.16, s * 0.072, y - 0.062, kz - 0.005, { r: 0.012 });
   tube(g, steel, [v3(0.1, y - 0.075, kz + 0.1), v3(0.42, y - 0.09, kz + 0.12), v3(0.6, y - 0.09, kz + 0.13), v3(0.64, y - 0.12, kz + 0.13), v3(0.64, y - 0.16, kz + 0.13)], 0.011, { seg: 24 });
 }
 
 /** The tractor for wide shots, from the same outlines. */
-function lightTractor(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
+/** The tractor of a light rig, in steps: made at once, it took 22 to 30 ms in bun the first time. */
+function* lightTractor(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
   const chrome = mats.chrome();
   const pane = mats.glass();
   const flat = { r: 0 };
   const coarse = (mat: THREE.Material, ks: number[], ys: number[]) => panel(g, mat, ys.map((y) => ks.map((k) => planPoint(k, y))), 0.02, CAB_IN, 40);
   coarse(body, [-13, -10, -7, 0, 7, 10, 13], [1.3, 2.02]);
   coarse(pane, [-10, -8, -5, 0, 5, 8, 10], [2.02, 2.4, 2.74]);
+  yield;
   for (const s of sides) {
     const at = (ks: number[]) => (s > 0 ? ks : ks.map((k) => -k).reverse());
     coarse(body, at([13, 20, 22, 24, 28]), [1.08, 1.35, 2.02]);
@@ -545,14 +564,17 @@ function lightTractor(g: THREE.Object3D, body: THREE.Material, lens: Lenses) {
     box(g, chassis, 0.6, 0.62, 0.012, s * 0.9, 0.59, -1.51, flat);
     box(g, lens.red, 0.12, 0.1, 0.02, s * 0.33, 0.88, -1.64, flat);
     box(g, chassis, 0.05, 0.2, 0.3, s * 0.47, 1.1, TRACTOR.kingpinZ, flat);
+    yield;
   }
   coarse(body, [-28, -24, -22, -20, -13, -10, -7, 0, 7, 10, 13, 20, 22, 24, 28], [2.74, 2.88, 2.955, 3.005, 3.03]);
   crown(g, body, 4);
   panel(g, body, [HOOD[0]!, HOOD[2]!, HOOD[4]!, HOOD[7]!].map((h) => hoodRow(h, 5)), 0.012, v3(0, 1.2, 4.7), 40);
+  yield;
   box(g, chassis, 1.22, 0.86, 0.06, 0, 1.2, 5.38, flat);
   box(g, chrome, 1.3, 0.07, 0.09, 0, 1.66, 5.4, flat);
   for (let i = 0; i < 6; i++) box(g, chrome, 1.18, 0.04, 0.03, 0, 0.84 + i * 0.135, 5.425, flat);
   bumper(g, chrome, 11);
+  yield;
   for (const x of [-0.72, -0.16, 0, 0.16, 0.72]) box(g, lens.amber, 0.05, 0.05, 0.1, x, 2.93 - Math.abs(x) * 0.018, 3.5 - 0.17 * (x / 0.86) ** 2, flat);
   box(g, polished, 0.62, 0.72, 0.3, 0.36, 1.4, 2.42, flat);
   turn(g, chrome, [[0.063, 0.8], [0.063, 1.25], [0.115, 1.36], [0.115, 2.5], [0.063, 2.6], [0.063, 3.65]], -0.86, 0, 2.5, { seg: 10 });
@@ -746,18 +768,18 @@ export function* rigging(kind: RigKind, colour = "#1f5a4c", detail: "full" | "li
   group.name = `rig:${kind}`;
   const parts = new THREE.Group();
   const panes = new THREE.Group();
-  if (light) lightTractor(parts, body, lights);
+  if (light) yield* lightTractor(parts, body, lights);
   else {
-    cab(parts, panes, body, lights);
+    yield* cab(parts, panes, body, lights);
     yield;
-    nose(parts, panes, body, lights);
+    yield* nose(parts, panes, body, lights);
     yield;
-    frame(parts, body, lights);
+    yield* frame(parts, body, lights);
     yield;
   }
-  group.add(bakeFree(parts, WEAR));
+  group.add(yield* bakingFree(parts, WEAR));
   yield;
-  const glass = bakeFree(panes);
+  const glass = yield* bakingFree(panes);
   glass.children.forEach((p) => {
     p.castShadow = false;
     p.renderOrder = 2;
@@ -794,7 +816,7 @@ export function* rigging(kind: RigKind, colour = "#1f5a4c", detail: "full" | "li
   const tie = light ? undefined : rod(group, mats.steel(), 0.02);
   const drag = light ? undefined : rod(group, mats.steel(), 0.018);
   yield;
-  const driveWheels = light ? lightWheels(TRACTOR.driveX) : dualAxle(TRACTOR.driveX, true);
+  const driveWheels = light ? lightWheels(TRACTOR.driveX) : yield* dualAxling(TRACTOR.driveX, true);
   yield;
   const drives = [1, -1].map((d) => {
     const a = d > 0 ? driveWheels : driveWheels.clone();
@@ -808,7 +830,7 @@ export function* rigging(kind: RigKind, colour = "#1f5a4c", detail: "full" | "li
   ];
 
   yield;
-  const pull: Trailer | undefined = kind === "walking-floor" ? yield* walkingFloor(lights, light) : kind === "tanker" ? makeTanker(lights, light) : undefined;
+  const pull: Trailer | undefined = kind === "walking-floor" ? yield* walkingFloor(lights, light) : kind === "tanker" ? yield* tankering(lights, light) : undefined;
   const floor = kind === "walking-floor" ? (pull as WalkingFloorTrailer) : undefined;
   let lines: ((to: V3[]) => void) | undefined;
   if (pull) {

@@ -13,10 +13,10 @@
  * Metres, y up, in the axes of the landfill's block.
  */
 import * as THREE from "three";
-import { detailing, finish, pipe, plantMats } from "./gasplant";
+import { detailing, finish, finishing, pipe, plantMats } from "./gasplant";
 import { bar, cyl, mats, node, v3 } from "./kit";
 import { makeBlock, shapeOf, YARD } from "./landfill-ground";
-import { makeLeachateTank, makeLoadingRack } from "./leachate";
+import { racking, tanking } from "./leachate";
 import { atOnce } from "./slowly";
 import { TANKER } from "./trailer";
 import { TRACTOR } from "./truck";
@@ -240,11 +240,11 @@ function* yardSteps(o: { light?: boolean; fence?: boolean }): Generator<void, Ya
   group.name = "yard";
   const works = new THREE.Group();
   group.add(works);
-  const tank = makeLeachateTank({ light: o.light });
+  const tank = yield* tanking({ light: o.light });
   tank.group.position.set(YARD.tank.x, 0, YARD.tank.z);
   tank.group.rotation.y = Math.PI / 2;
   yield;
-  const rack = makeLoadingRack({ light: o.light });
+  const rack = yield* racking({ light: o.light });
   // Its arm reaches along +z and hangs a little to one side, so it is placed by where that comes down.
   rack.group.rotation.y = Math.PI / 2;
   rack.group.position.set(YARD.lane.x[1] - rack.ports.hatch.z, 0, HATCH + rack.ports.hatch.x);
@@ -267,7 +267,8 @@ function* yardSteps(o: { light?: boolean; fence?: boolean }): Generator<void, Ya
     cyl(b, plantMats.handrail(), 0.084, 1.1, 0, 0.55, 0, { seg: 14 });
     cyl(b, plantMats.handrail(), 0.06, 0.06, 0, 1.12, 0, { seg: 14 });
   }
-  works.add(finish(lines, { mudTop: 0.5, mudBottom: 0, mud: 0.5, dust: 0.4 }));
+  works.add(yield* finishing(lines, { mudTop: 0.5, mudBottom: 0, mud: 0.5, dust: 0.4 }));
+  yield;
   if (o.fence !== false) group.add(makeFence(YARD.fence).group);
   const hatch = rack.ports.hatch.clone().applyMatrix4(rack.group.matrix);
   return { group, works, set: ({ arm }) => rack.set({ arm }), hatch };

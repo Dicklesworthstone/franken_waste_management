@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
-import { ascending, FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, type Shape } from "./landfill-ground";
+import { ascending, blocking, designing, FACE, makeBlock, onSurface, outline, OUTSIDE, pipes, shapeOf, type Shape } from "./landfill-ground";
 
 /** Footprints and design volumes of the kinds EPA's filings hold: the one the page opens on, then shallow, deep, small and very large. */
 const SITES = {
@@ -74,6 +74,69 @@ test("a landfill's design is made once and shared, unchangeable, by the twins th
     expect(change).toThrow(TypeError);
   expect(shapeOf(site).run).toBe(first.run);
 });
+
+test("a design worked out a step at a time is the one shapeOf gives, and two at once of the same landfill share the first", () => {
+  const site = { area: 654_321, volume: 8_765_432 };
+  const slow = designing(site);
+  let steps = 0;
+  let r = slow.next();
+  // A page that gives it a few milliseconds a frame gets it in many short goes: the volume measured, the finer grid,
+  // its parts, the sorts.
+  while (!r.done) (steps++, (r = slow.next()));
+  expect(steps).toBeGreaterThanOrEqual(20);
+  expect(shapeOf({ ...site })).toBe(r.value);
+  expect(Object.isFrozen(r.value)).toBe(true);
+  // Once made, it is given at once.
+  expect(designing(site).next()).toEqual({ done: true, value: r.value });
+  // One run part way through when another finishes keeps to the one that finished first.
+  const other = { area: 654_321, volume: 9_876_543 };
+  const behind = designing(other);
+  behind.next();
+  const ahead = shapeOf(other);
+  let late = behind.next();
+  while (!late.done) late = behind.next();
+  expect(late.value).toBe(ahead);
+  expect(ahead.volume / other.volume).toBeCloseTo(1, 3);
+});
+
+test("landfills' ground built a few rows a step, all at the same time, is the ground built at once", () => {
+  const parts = (b: ReturnType<typeof makeBlock>) => {
+    const out: (string | Uint8Array)[] = [];
+    b.group.traverse((o) => {
+      out.push(JSON.stringify([o.name, o.position.toArray(), o.quaternion.toArray(), o.scale.toArray()]));
+      const g = (o as THREE.Mesh).geometry;
+      if (!g) return;
+      for (const k of Object.keys(g.attributes).sort()) {
+        const a = g.attributes[k]!.array as Float32Array;
+        out.push(k, new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
+      }
+      if (g.index) out.push(new Uint8Array(g.index.array.buffer));
+    });
+    return out;
+  };
+  for (const gas of [false, true]) {
+    // A step of each in turn, as when the page builds one landfill's ground and another is picked meanwhile.
+    const jobs = shapes.map(({ name, shape }) => ({ name, shape, job: blocking(shape, { gas }), steps: 0, made: undefined as ReturnType<typeof makeBlock> | undefined }));
+    while (jobs.some((j) => !j.made))
+      for (const j of jobs) {
+        if (j.made) continue;
+        const r = j.job.next();
+        if (r.done) j.made = r.value;
+        else j.steps++;
+      }
+    for (const { name, shape, steps, made } of jobs) {
+      // At once it took 25 to 50 ms in bun: the grid's rows come 16 or 32 a step, and the cut sides one a step.
+      expect(steps, name).toBeGreaterThanOrEqual(12);
+      const whole = makeBlock(shape, { gas });
+      expect(parts(made!), name).toEqual(parts(whole));
+      expect(made!.floor, name).toBe(whole.floor);
+      whole.dispose();
+    }
+    // Different landfills' ground differs.
+    expect(parts(jobs[0]!.made!)).not.toEqual(parts(jobs[3]!.made!));
+    for (const j of jobs) j.made!.dispose();
+  }
+}, 60_000);
 
 test("the levels under a design are put in the order a stable sort gives, ties, signs and zeros included", () => {
   let seed = 7;

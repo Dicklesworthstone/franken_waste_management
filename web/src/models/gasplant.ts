@@ -18,7 +18,7 @@ import * as THREE from "three";
 import { atOnce } from "./slowly";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import {
-  SITE, Noise3, bakeFree, bar, beam, box, clamp01, cyl, discard, grime, lamp, mats, node, noiseTexture, paint, plate, prism, rail, rng, rockGeometry, rockMaterial,
+  SITE, Noise3, bakeFree, bakingFree, bar, beam, box, clamp01, cyl, discard, grime, lamp, mats, node, noiseTexture, noising, paint, plate, prism, rail, rng, rockGeometry, rockMaterial,
   smoothstep, sphere, stats, tube, v3, type Wear,
 } from "./kit";
 
@@ -67,6 +67,16 @@ const facets = (n: number) => (fine ? n : Math.max(6, Math.round(n * 0.25)));
  * most of the rings of its bent tubes: none of that covers a pixel from where far copies are seen.
  */
 export function finish(root: THREE.Object3D, wear?: Wear) {
+  lighten(root);
+  return bakeFree(root, wear);
+}
+/** finish() in steps, for a part built in steps. */
+export function* finishing(root: THREE.Object3D, wear?: Wear): Generator<void, THREE.Group> {
+  lighten(root);
+  return yield* bakingFree(root, wear);
+}
+/** What a far copy leaves out or simplifies, before it is merged. */
+function lighten(root: THREE.Object3D) {
   if (!fine) {
     const small: THREE.Mesh[] = [];
     root.traverse((o) => {
@@ -105,7 +115,6 @@ export function finish(root: THREE.Object3D, wear?: Wear) {
       m.geometry.dispose();
     }
   }
-  return bakeFree(root, wear);
 }
 
 export const plantMats = {
@@ -541,12 +550,17 @@ export function glow(kelvin: number): THREE.Color {
 let blanketTex: { colour: THREE.DataTexture; normal: THREE.DataTexture } | undefined;
 /** One foot of blanket: fibre quilted down by a stainless pin and washer. Tiles both ways. */
 function blanketTextures() {
+  return blanketTex ?? atOnce(blanketing());
+}
+/** blanketTextures(), 16 rows a step: made at once, it took 25 ms in bun. Made once, it is found made. */
+export function* blanketing(): Generator<void, { colour: THREE.DataTexture; normal: THREE.DataTexture }> {
   if (blanketTex) return blanketTex;
   const S = 128;
   const height = new Float32Array(S * S);
   const n = new Noise3(19);
   const colour = new Uint8Array(S * S * 4);
-  for (let j = 0; j < S; j++)
+  for (let j = 0; j < S; j++) {
+    if (j % 16 === 15) yield;
     for (let i = 0; i < S; i++) {
       const [x, y] = [i / S - 0.5, j / S - 0.5];
       const d = Math.hypot(x, y);
@@ -563,6 +577,8 @@ function blanketTextures() {
       colour[o + 2] = 255 * clamp01(k * (washer ? 0.95 : 0.9));
       colour[o + 3] = 255;
     }
+  }
+  yield;
   const normal = new Uint8Array(S * S * 4);
   for (let j = 0; j < S; j++)
     for (let i = 0; i < S; i++) {
@@ -584,7 +600,8 @@ function blanketTextures() {
     t.needsUpdate = true;
     return t;
   };
-  return (blanketTex = { colour: tex(colour, true), normal: tex(normal, false) });
+  // Another run may have made it meanwhile, and what has that one keeps it.
+  return (blanketTex ??= { colour: tex(colour, true), normal: tex(normal, false) });
 }
 
 interface Lining {
@@ -940,7 +957,9 @@ function damperFrame(parent: THREE.Object3D, az: number) {
   tube(n, mats.hose(), [v3(x, mid - 0.11, zf + 0.08), v3(x + 0.01, mid - 0.3, zf + 0.09), v3(x + 0.03, 0.12, zf - 0.02), v3(x + 0.03, 0.03, zf - 0.05)], 0.011, { seg: 14, radial: 6 });
 }
 
-function burnerSet(parent: THREE.Object3D) {
+/** The burners, four a step: made in one step with the gas train, 636 parts, they took 120 to 200 ms in Chrome with the
+ * processor four times slower, on a busy machine. */
+function* burnerSet(parent: THREE.Object3D): Generator<void> {
   const { gas, tips, radius: R } = FLARE;
   const steel = plantMats.stainless();
   const y = gas.y;
@@ -955,7 +974,8 @@ function burnerSet(parent: THREE.Object3D) {
     cyl(parent, steel, 0.075, 0.16, 0, y + 0.11, z, { seg: facets(18) });
     for (const s of [-1, 1]) beam(parent, mats.galv(), v3(s * (reach - 0.12), y + 0.12, z), v3(s * (reach - 0.12), 0.03, z), 0.05);
   }
-  for (const [x, z] of BURNERS) {
+  for (const [k, [x, z]] of BURNERS.entries()) {
+    if (k % 4 === 0) yield;
     // Riser, orifice spud, an air-inspirating bell, and the slotted crown the flame sits on.
     cyl(parent, steel, 0.034, 0.34, x, y + 0.4, z, { seg: facets(16) });
     cyl(parent, copperMat, 0.045, 0.045, x, y + 0.5, z, { seg: 6 });
@@ -1146,6 +1166,7 @@ function* flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, 
     if (fine) for (const s of [-1, 1]) cyl(fa, galv, 0.017, 0.018, s * 0.189, Math.cos(a) * 0.336, Math.sin(a) * 0.336, { axis: "x", seg: 6 });
   }
   if (fine) for (const s of [-1, 1]) gauge(frame, v3(-2.55 + s * 0.62, gas.y + gas.radius, 0), UP, v3(0, 0, 1), s > 0 ? 0.42 : 0.48);
+  yield;
   // Slam-shut valve: the body and yoke stand still; the crank and cylinder rod are set by `valve`.
   butterfly(frame, pip, v3(-3.5, gas.y, 0), X, gas.radius, UP);
   box(frame, mats.galv(), 0.2, 0.012, 0.16, -3.5, gas.y + gas.radius + 0.17, 0, { r: 0.003 });
@@ -1160,6 +1181,7 @@ function* flareStatic(frame: THREE.Group, skin: THREE.Group, side: THREE.Group, 
     ballValve(frame, v3(-3.9, gas.y - gas.radius - 0.08, 0), UP, 0.0135);
     bar(frame, steel, v3(-3.9, gas.y - gas.radius, 0), v3(-3.9, gas.y - gas.radius - 0.17, 0), 0.0135, 8);
   }
+  yield;
   for (const x of [-4.72, -3.1, -2.02]) {
     turned(frame, galv, [[gas.radius, -0.05], [gas.radius + 0.008, -0.05], [gas.radius + 0.008, 0.05], [gas.radius, 0.05]], { axis: "x", from: Math.PI / 2, sweep: Math.PI, at: v3(x, gas.y, 0), seg: 32 });
     const foot = x < -2.3 ? -FLARE.pad : 0;
@@ -1187,20 +1209,22 @@ function* flareSteps(o: { light?: boolean }): Generator<void, Flare> {
   const side = new THREE.Group();
   const liner = new THREE.Group();
   const sideLiner = new THREE.Group();
+  // The lining's blanket, made ahead of it.
+  yield* blanketing();
   const heat = lining();
   yield* flareStatic(frame, skin, side, liner, sideLiner, heat.mat);
-  if (fine) burnerSet(frame);
+  if (fine) yield* burnerSet(frame);
   yield;
-  const into = (to: THREE.Object3D, ...from: THREE.Group[]) => {
+  function* into(to: THREE.Object3D, ...from: THREE.Group[]): Generator<void, THREE.Group> {
     const all = new THREE.Group();
     all.add(...from);
-    const b = finish(all, PLANT_WEAR);
+    const b = yield* finishing(all, PLANT_WEAR);
     to.add(b);
     return b;
-  };
-  into(body, frame, skin, liner);
+  }
+  yield* into(body, frame, skin, liner);
   yield;
-  const off = into(body, side, sideLiner);
+  const off = yield* into(body, side, sideLiner);
   yield;
 
   // Damper blades: airfoil slats on pins, all cranked by one bar.
@@ -1253,6 +1277,9 @@ function* flareSteps(o: { light?: boolean }): Generator<void, Flare> {
   if (fine) body.add(crankMesh, canMesh, rodMesh, finish(bracket));
   yield;
 
+  // The flame and the haze draw with the worn paint's noise: made here in steps, if the job grime() started has not
+  // made it yet.
+  yield* noising();
   const flame = flameVolume(R - FLARE.plate - FLARE.blanket - 0.02);
   flame.mesh.position.y = FLARE.tips;
   const haze = shimmer(R * 0.95, 7);
@@ -1402,7 +1429,7 @@ interface Machine {
   rotor: THREE.Group;
 }
 /** The blower and its motor on one shaft line along x, as fixed body, removable piece and rotor. */
-function blower(): Machine {
+function* blower(): Generator<void, Machine> {
   const shell = new THREE.Group();
   const piece = new THREE.Group();
   const whole = new THREE.Group();
@@ -1437,6 +1464,7 @@ function blower(): Machine {
     // Labyrinth at the shaft.
     for (let k = 0; k < 3; k++) both(copperMat, wall(0.0465, 0.062, x + 0.095 + k * 0.0032, x + 0.0966 + k * 0.0032), 32);
   }
+  yield;
   // Outlet head.
   both(body, [[0.075, x1 + 0.27], [0.11, x1 + 0.27], [0.16, x1 + 0.235], [0.33, x1 + 0.225], [0.385, x1 + 0.19], [0.385, x1 + 0.035], [0.44, x1 + 0.03], [0.44, x1], [0.355, x1], [0.355, x1 + 0.175], [0.32, x1 + 0.2], [0.15, x1 + 0.208], [0.075, x1 + 0.23]]);
   // Tie rods hold heads and stages together. Those in the removed sector go with it.
@@ -1447,6 +1475,7 @@ function blower(): Machine {
     if (fine) cyl(g, mats.galv(), 0.0095, x1 - x0 + 0.13, (x0 + x1) / 2, y, z, { axis: "x", seg: 8 });
     if (fine) for (const x of [x0 - 0.042, x1 + 0.042]) cyl(g, mats.galv(), 0.0175, 0.018, x, y, z, { axis: "x", seg: 6 });
   }
+  yield;
   // Bearing housings with oil cups, sight glasses and a cooling-finned cap.
   for (const s of [-1, 1]) {
     const x = s < 0 ? x0 - 0.33 : x1 + 0.33;
@@ -1473,6 +1502,7 @@ function blower(): Machine {
       if (fine) for (const k of [-0.09, 0.09]) cyl(whole, mats.galv(), 0.013, 0.05, x + k, -down + 0.18, z, { seg: 6 });
     }
 
+  yield;
   // Rotor: stepped shaft, wheels, sleeves between them, coupling, motor rotor and fan.
   const mx = 0.98;
   const shaftEnd = mx + 0.55;
@@ -1513,6 +1543,7 @@ function blower(): Machine {
     b.rotation.x = a;
   }
 
+  yield;
   // Motor: finned frame (NEMA 286TS, 30 hp, two poles), stator, end windings, end bells and fan cowl.
   const motor = plantMats.iron();
   both(motor, wall(0.166, 0.176, m0 - 0.1, m1 + 0.1), 56);
@@ -1535,6 +1566,7 @@ function blower(): Machine {
     for (let r = 0.03; r < 0.17; r += 0.02) turned(whole, mats.black(), wall(r, r + 0.004, m1 + 0.286, m1 + 0.29), { axis: "x", seg: 32 });
     for (let i = 0; i < 6; i++) bar(whole, mats.black(), v3(m1 + 0.288, Math.cos((i * TAU) / 6) * 0.03, Math.sin((i * TAU) / 6) * 0.03), v3(m1 + 0.288, Math.cos((i * TAU) / 6) * 0.17, Math.sin((i * TAU) / 6) * 0.17), 0.003, 5);
   }
+  yield;
   // Terminal box, feet, pedestal and a lifting eye.
   box(whole, motor, 0.17, 0.12, 0.16, (m0 + m1) / 2, 0.04, -0.25, { r: 0.012 });
   box(whole, motor, 0.012, 0.13, 0.17, (m0 + m1) / 2 - 0.09, 0.04, -0.25, { r: 0.004 });
@@ -1555,6 +1587,7 @@ function blower(): Machine {
   for (const x of [m0 - 0.06, m1 + 0.06]) box(whole, frameMat, 0.014, st - sb, 0.33, x, (st + sb) / 2, 0, { r: 0.001 });
   if (fine) for (const x of [m0 - 0.02, m1 + 0.02]) for (const z of [-0.155, 0.155]) cyl(whole, mats.galv(), 0.011, 0.03, x, -0.135, z, { seg: 6 });
 
+  yield;
   // Coupling guard: rolled bands and slats you can see through, in safety orange.
   const orange = plantMats.safety();
   for (const x of [cx - 0.14, cx - 0.07, cx, cx + 0.07, cx + 0.14]) turned(whole, orange, wall(0.122, 0.127, x - 0.006, x + 0.006), { axis: "x", from: -125 * DEG, sweep: 250 * DEG, seg: 40 });
@@ -1650,8 +1683,12 @@ function knockOutPot(frame: THREE.Object3D, shell: THREE.Object3D, piece: THREE.
 let knit: THREE.MeshStandardMaterial | undefined;
 /** Knitted wire, layer on layer: loops of 0.28 mm wire seen edge on. */
 function demister() {
+  return knit ?? atOnce(demisting());
+}
+/** demister(), its texture a few rows a step. Made once, it is found made. */
+export function* demisting(): Generator<void, THREE.MeshStandardMaterial> {
   if (knit) return knit;
-  const t = reliefTexture(
+  const t = yield* relieving(
     128,
     (x, y) => {
       let h = 0;
@@ -1664,14 +1701,19 @@ function demister() {
     },
     3,
   );
+  if (knit) return knit;
   for (const m of [t.normal, t.height]) m.repeat.set(9, 9);
   return (knit = new THREE.MeshStandardMaterial({ color: "#c9cdce", metalness: 0.55, roughness: 0.5, map: t.height, normalMap: t.normal }));
 }
 let checker: THREE.MeshStandardMaterial | undefined;
 /** Checker plate: lens-shaped lugs 25 mm long, each at right angles to its neighbors. Its uvs are metres. */
 function checkerPlate() {
+  return checker ?? atOnce(checkering());
+}
+/** checkerPlate(), its texture a few rows a step. Made once, it is found made. */
+export function* checkering(): Generator<void, THREE.MeshStandardMaterial> {
   if (checker) return checker;
-  const t = reliefTexture(
+  const t = yield* relieving(
     128,
     (x, y) => {
       let h = 0;
@@ -1685,18 +1727,27 @@ function checkerPlate() {
     },
     2.4,
   );
+  if (checker) return checker;
   // Two lugs each way to a tile, 30 mm apart.
   t.normal.repeat.set(1 / 0.06, 1 / 0.06);
   checker = grime(new THREE.MeshStandardMaterial({ color: "#83888a", metalness: 0.62, roughness: 0.48, normalMap: t.normal, normalScale: new THREE.Vector2(1.3, 1.3) }), { mudAmount: 0.45, dustAmount: 0.55, variation: 1.6 });
   return checker;
 }
-/** A tiling texture from a height between 0 and 1: its slopes as a normal map, and the height itself as shade. */
-function reliefTexture(S: number, height: (x: number, y: number) => number, depth: number) {
-  const h = Float32Array.from({ length: S * S }, (_, i) => height((i % S) / S, Math.floor(i / S) / S));
+/**
+ * A tiling texture from a height between 0 and 1: its slopes as a normal map, and the height itself as shade. 32 rows
+ * a step: the demister's and the checker plate's took 12 and 18 ms in bun at once.
+ */
+function* relieving(S: number, height: (x: number, y: number) => number, depth: number): Generator<void, { normal: THREE.DataTexture; height: THREE.DataTexture }> {
+  const h = new Float32Array(S * S);
+  for (let j = 0; j < S; j++) {
+    if (j % 32 === 31) yield;
+    for (let i = 0; i < S; i++) h[j * S + i] = height(i / S, j / S);
+  }
   const n = new Uint8Array(S * S * 4);
   const c = new Uint8Array(S * S * 4);
   const at = (x: number, y: number) => h[((y + S) % S) * S + ((x + S) % S)]!;
-  for (let j = 0; j < S; j++)
+  for (let j = 0; j < S; j++) {
+    if (j % 32 === 31) yield;
     for (let i = 0; i < S; i++) {
       const [dx, dy] = [(at(i - 1, j) - at(i + 1, j)) * depth, (at(i, j - 1) - at(i, j + 1)) * depth];
       const l = Math.hypot(dx, dy, 1);
@@ -1704,6 +1755,7 @@ function reliefTexture(S: number, height: (x: number, y: number) => number, dept
       const k = 40 + 215 * at(i, j);
       c.set([k, k, k, 255], (j * S + i) * 4);
     }
+  }
   const tex = (d: Uint8Array, srgb: boolean) => {
     const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -1752,7 +1804,7 @@ function bellows(parent: THREE.Object3D, mat: THREE.Material, at: V3, dir: V3, r
   }
 }
 
-function skidStatic(g: THREE.Group) {
+function* skidStatic(g: THREE.Group): Generator<void, void> {
   const { length: L, width: W, deck, shaft, pot, main: r, out: ro } = SKID;
   const paintwork = plantMats.shell();
   const gas = plantMats.gasPipe();
@@ -1774,6 +1826,7 @@ function skidStatic(g: THREE.Group) {
     for (const x of [-L / 2, L / 2]) for (const z of [-W / 2 + 0.3, W / 2 - 0.3]) prism(g, plantMats.safety(), [[z - 0.09, 0.05], [z + 0.09, 0.05], [z + 0.06, 0.17], [z - 0.06, 0.17]], 0.03, "zy", x, { bevel: 0.004 });
   }
 
+  yield;
   // Suction: out of the top of the pot, over, and down into the blower's inlet head.
   const ix = -0.72 - 0.11;
   const ox = -0.72 + SKID.stages * SKID.impeller.pitch + 0.11;
@@ -1791,6 +1844,7 @@ function skidStatic(g: THREE.Group) {
     flanges(g, plantMats.iron(), v3(x, y + 0.03, shaft.z), UP, rad);
   };
   nozzle(ix, r, 1.78);
+  yield;
   // Discharge: up through its own bellows, back over the skid, down, and out past the check valve and meter.
   nozzle(ox, ro, 1.62);
   bellows(g, gas, v3(ox, 1.86, shaft.z), UP, ro);
@@ -1811,6 +1865,7 @@ function skidStatic(g: THREE.Group) {
   cyl(g, plantMats.stainless(), 0.027, 0.06, 2.75, oy + r + 0.03, bz, { seg: 6 });
   cyl(g, mats.white(), 0.06, 0.13, 2.75, oy + r + 0.3, bz, { axis: "z", seg: facets(24) });
   cyl(g, screenMat, 0.044, 0.006, 2.75, oy + r + 0.3, bz + 0.067, { axis: "z", seg: facets(24) });
+  yield;
   // Gauges and taps.
   gauge(g, v3(ix, 2.45, shaft.z + r), v3(0, 0.25, 1), v3(0.2, 0, 1), 0.62);
   gauge(g, v3(ox + ro, 2.12, shaft.z), v3(1, 0.3, 0.2), v3(0.2, 0, 1), 0.45);
@@ -1826,6 +1881,7 @@ function skidStatic(g: THREE.Group) {
   post(0.75, 2.86, bz, ro);
   post(2.9, oy, bz, r);
 
+  yield;
   // Control cabinet: disconnect, drive keypad, pilot lights, vents, rain hood and conduit.
   const cab = node(g, 2.45, H + 0.012, 0.75);
   const white = mats.white();
@@ -1851,6 +1907,7 @@ function skidStatic(g: THREE.Group) {
     for (let i = 0; i < 9; i++) box(cab, mats.dark(), 0.26, 0.008, 0.012, 0.25, 0.34 + i * 0.026, 0.268, { r: 0, rx: 0.5 });
     for (const y of [0.42, 1.62]) box(cab, mats.dark(), 0.03, 0.12, 0.05, 0.5 + 0.012, y, 0, { r: 0.006 });
   }
+  yield;
   // A covered wireway runs the length of the skid behind the machines; every cable drops into it.
   box(g, mats.galv(), 4.35, 0.09, 0.12, 0.1, H + 0.07, -0.06, { r: 0.004 });
   box(g, mats.galv(), 4.37, 0.008, 0.135, 0.1, H + 0.118, -0.06, { r: 0.002 });
@@ -1876,22 +1933,26 @@ function* skidSteps(o: { light?: boolean }): Generator<void, BlowerSkid> {
   group.name = "blower-skid";
   const frame = new THREE.Group();
   const potPiece = new THREE.Group();
-  skidStatic(frame);
+  // The deck's checker plate and the pot's demister, made ahead of them.
+  yield* checkering();
+  yield* skidStatic(frame);
   yield;
+  yield* demisting();
   knockOutPot(frame, frame, potPiece);
   yield;
-  const m = blower();
+  const m = yield* blower();
   yield;
   for (const g of [m.whole, m.shell, m.piece]) g.position.set(0, SKID.shaft.y, SKID.shaft.z);
   frame.add(m.whole, m.shell);
   const lids = new THREE.Group();
   lids.add(potPiece, m.piece);
   const wear: Wear = { mudTop: 0.6, mudBottom: 0, mud: 0.45, dust: 0.45 };
-  group.add(finish(frame, wear));
+  group.add(yield* finishing(frame, wear));
   yield;
-  const lid = finish(lids, wear);
+  const lid = yield* finishing(lids, wear);
+  yield;
   group.add(lid);
-  const rotor = finish(m.rotor, { mud: 0, dust: 0 });
+  const rotor = yield* finishing(m.rotor, { mud: 0, dust: 0 });
   rotor.position.set(0, SKID.shaft.y, SKID.shaft.z);
   group.add(rotor);
   // Far off, what is inside is never seen, so a far copy has none of it and does not open.

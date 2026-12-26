@@ -12,6 +12,7 @@
  */
 import * as THREE from "three";
 import { clamp01, Noise3, smoothstep } from "./kit";
+import { atOnce } from "./slowly";
 import { cutMaterial, WASTE_GLSL } from "./waste";
 
 /** Rise between benches, and how wide a bench is. */
@@ -161,19 +162,25 @@ export function ascending(values: Float64Array, n: number): Uint32Array {
   return order;
 }
 export function shapeOf(site: Site): Shape {
+  return atOnce(designing(site));
+}
+/** shapeOf a step at a time, for slowly() to run: worked out at once, a design held a phone's page for 150 to 250 ms. */
+export function* designing(site: Site): Generator<void, Shape> {
   const key = `${site.area} ${site.volume}`;
-  let shape = designs.get(key);
-  if (!shape) {
-    shape = design(site);
-    for (const p of shape.climb) Object.freeze(p);
-    for (const part of [shape.climb, shape.benches, shape.face, shape]) Object.freeze(part);
-    designs.set(key, shape);
-    // A few are kept: the one in hand, the last few picked, and the fixed ones some scenes are drawn on.
-    if (designs.size > 6) designs.delete(designs.keys().next().value!);
-  }
+  const had = designs.get(key);
+  if (had) return had;
+  const shape = yield* design(site);
+  // Another run may have finished it first, and what has that one keeps it.
+  const first = designs.get(key);
+  if (first) return first;
+  for (const p of shape.climb) Object.freeze(p);
+  for (const part of [shape.climb, shape.benches, shape.face, shape]) Object.freeze(part);
+  designs.set(key, shape);
+  // A few are kept: the one in hand, the last few picked, and the fixed ones some scenes are drawn on.
+  if (designs.size > 6) designs.delete(designs.keys().next().value!);
   return shape;
 }
-function design(site: Site): Shape {
+function* design(site: Site): Generator<void, Shape> {
   // A square with round corners, of exactly the area asked for.
   let area = site.area;
   let half = 0;
@@ -352,7 +359,8 @@ function design(site: Site): Shape {
   const peak = () => ((half - 0.3 * corner) * RISE) / (slope * RISE + BENCH);
   // A deeper pit first, then steeper sides. The area a site files is the ground with waste on it so far, and a design
   // can have more to come: one that no real slope would hold gets the footprint it needs.
-  const fits = () => {
+  // Each measure of the volume is a step.
+  const fits = function* (): Generator<void, boolean> {
     const first = Math.min(14, Math.max(3, (site.volume / area) * 0.28));
     for (slope of [3, 2.5, 2]) {
       pitRun = slope;
@@ -360,35 +368,42 @@ function design(site: Site): Shape {
         pit = Math.min(first * k, half / slope / 2);
         aim(peak());
         if (holds() >= site.volume * 1.01) return true;
+        yield;
       }
     }
     return false;
   };
-  for (lay(70); !fits(); lay(70)) area *= 1.15;
+  for (lay(70); !(yield* fits()); lay(70)) area *= 1.15;
   aim(peak());
   if (holds() >= site.volume) {
     let [lo, hi] = [0, peak()];
     for (let i = 0; i < 16; i++) {
+      yield;
       const h = (lo + hi) / 2;
       aim(h);
       if (holds() < site.volume) lo = h;
       else hi = h;
     }
+    yield;
     // Hardly any volume: the crown alone is too much, so the pit is shallower.
     if (holds() > site.volume * 1.002)
       for (let [a, b] = [0, pit], i = 0; i < 22; i++) {
+        yield;
         pit = (a + b) / 2;
         if (holds() < site.volume) a = pit;
         else b = pit;
       }
   }
+  yield;
   // The last fraction of a percent, measured on a finer grid, goes into the heights.
   lay(190);
+  yield;
   // From here on only the scale of the heights changes. Every height is that scale times a part that doesn't, less or
   // plus a part that doesn't, so each spot's parts are worked out once.
   const foot = pit * pitRun;
   const [onRoad, rise, cut, inPit, floor] = [new Uint8Array(count), new Float64Array(count), new Float64Array(count), new Uint8Array(count), new Float64Array(count)];
   for (let i = 0; i < count; i++) {
+    if ((i & 4095) === 4095) yield;
     const x = xs[i]!;
     const z = zs[i]!;
     const d = ds[i]!;
@@ -410,10 +425,12 @@ function design(site: Site): Shape {
   const fin = (i: number) => (onRoad[i] ? stretch * rise[i]! : stretch * rise[i]! - cut[i]!);
   const bot = (i: number) => (inPit[i] ? (-stretch * ds[i]!) / pitRun : stretch * -pit + floor[i]!);
   for (let i = 0; i < 3; i++) {
+    yield;
     let sum = 0;
     for (let j = 0; j < count; j++) sum += Math.max(0, fin(j) - bot(j));
     stretch *= site.volume / (sum * each);
   }
+  yield;
 
   // The level at which a deck lies on the floor, and the one at which it is the crown.
   const [lowest, highest] = [-stretch * pit - DECK * pit * pitRun, stretch * (crest - CROWN * run)];
@@ -434,7 +451,11 @@ function design(site: Site): Shape {
     starts[i] = levelOf(a, d);
     ends[i] = levelOf(Math.max(a, b), d);
   }
-  const [byStart, byEnd] = [ascending(starts, count), ascending(ends, count)];
+  yield;
+  const byStart = ascending(starts, count);
+  yield;
+  const byEnd = ascending(ends, count);
+  yield;
   const low = starts[byStart[0]!]!;
   const high = ends[byEnd[count - 1]!]!;
   const LEVELS = 1200;
@@ -976,6 +997,10 @@ function lines(a: number, b: number, n: number, on: number[]): number[] {
   return out;
 }
 export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
+  return atOnce(blocking(shape, o));
+}
+/** makeBlock() a few rows of its ground a step, for a page that builds it between frames: at once, it took 25 to 50 ms in bun. */
+export function* blocking(shape: Shape, o: BlockOptions = {}): Generator<void, Block> {
   const group = new THREE.Group();
   group.name = "landfill";
   const strata = new THREE.DataTexture(new Uint8Array(2 * TEXELS * 4), 2, TEXELS);
@@ -1015,7 +1040,8 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   // Spot (i, j) is number j * row + i.
   const row = nx + 1;
   const part = new Float64Array(7);
-  for (let j = 0; j <= nz; j++)
+  for (let j = 0; j <= nz; j++) {
+    if (j % 16 === 15) yield;
     for (let i = 0; i <= nx; i++) {
       const x = xs[i]!;
       const z = zs[j]!;
@@ -1036,6 +1062,8 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
       way[k * 2] = part[5]!;
       way[k * 2 + 1] = part[6]!;
     }
+  }
+  yield;
   /** The normal of the heights `h` at spot k, from its neighbours on either side, `across` and `along` metres apart. */
   const slope = (h: Float32Array, out: Float32Array, k: number, west: number, east: number, south: number, north: number, across: number, along: number) => {
     const dx = (h[east]! - h[west]!) / across;
@@ -1049,7 +1077,8 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
   const wide = count > 65535;
   const index = new (wide ? Uint32Array : Uint16Array)(nx * nz * 6);
   let n = 0;
-  for (let j = 0; j <= nz; j++)
+  for (let j = 0; j <= nz; j++) {
+    if (j % 32 === 31) yield;
     for (let i = 0; i <= nx; i++) {
       const k = j * row + i;
       const [a, b, c, d] = [Math.max(0, i - 1), Math.min(nx, i + 1), Math.max(0, j - 1), Math.min(nz, j + 1)];
@@ -1070,6 +1099,8 @@ export function makeBlock(shape: Shape, o: BlockOptions = {}): Block {
         index[n++] = k + row + 1;
       }
     }
+  }
+  yield;
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   g.setAttribute("normal", new THREE.BufferAttribute(nf, 3));
@@ -1111,6 +1142,7 @@ vec3 gUp; float gRough;`,
   top.customDepthMaterial = onSurface(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), uniforms, { key: "depth" });
   group.add(top);
 
+  yield;
   /* The cut sides. Each is drawn in its own plane and turned into place. */
   let lowest = Infinity;
   for (const v of B) lowest = Math.min(lowest, v);
@@ -1325,9 +1357,13 @@ if (under > 0.0) {
     to.add(mesh);
   };
   const [xr, zr] = [[...xs].reverse(), [...zs].reverse()];
+  yield;
   side(xs.map((x) => ({ x, z: z1, u: x })), (w) => w.position.set(0, 0, z1));
+  yield;
   side(zr.map((z) => ({ x: x1, z, u: -z })), (w) => (w.position.set(x1, 0, 0), (w.rotation.y = Math.PI / 2)));
+  yield;
   side(xr.map((x) => ({ x, z: z0, u: -x })), (w) => (w.position.set(0, 0, z0), (w.rotation.y = Math.PI)));
+  yield;
   side(zs.map((z) => ({ x: x0, z, u: z })), (w) => (w.position.set(x0, 0, 0), (w.rotation.y = -Math.PI / 2)));
 
   return {

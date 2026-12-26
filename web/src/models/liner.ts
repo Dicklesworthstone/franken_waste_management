@@ -11,7 +11,7 @@
  */
 import * as THREE from "three";
 import { detail, dirtyWater, finish, plantMats, turned, wall } from "./gasplant";
-import { clamp01, colourHeap, gravelNormal, grime, heapMaterial, Noise3, rng, rockGeometry, rockMaterial, smoothstep, v3 } from "./kit";
+import { clamp01, colourHeap, gravelling, gravelNormal, grime, heapMaterial, Noise3, rng, rockGeometry, rockMaterial, smoothstep, v3 } from "./kit";
 import { FOLD, OUTSIDE, type Shape } from "./landfill-ground";
 import { atOnce } from "./slowly";
 import { makeLitter, type Litter, type LitterKind } from "./waste";
@@ -191,6 +191,8 @@ const SELECT = 1.5;
 export function* makeEdge(shape: Shape, all: Lift[], { count = 5200, grain = 0.016 } = {}): Generator<void, Edge> {
   const group = new THREE.Group();
   group.name = "edge";
+  // The soils' gravel, made ahead of them.
+  yield* gravelling();
   const m = mats();
   const r = rng(61);
   const n = new Noise3(29);

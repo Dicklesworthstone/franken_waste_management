@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { COMPACTOR } from "./compactor";
 import {
-  BACK, base, buried, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, inward, LEFT, OPEN, type Pose, REACH, RIGHT, room, ROUND, SCALE, SLOTS, spot, surface, today, topOf, TRIPS, UNLOAD, WELLS,
+  BACK, base, buried, COMPACT, crestAt, during, EDGE, emptied, FACE, final, FRONT, ground, inward, LEFT, OPEN, plot, type Pose, REACH, RIGHT, room, ROUND, SCALE, SLOTS, spot, surface, today, topOf, TRIPS, UNLOAD, WELLS,
 } from "./landfill-cell";
 import { TRACTOR, TRAILER } from "./truck";
+
+plot();
 
 const DEG = Math.PI / 180;
 /** Steepest fall of a surface at a place, metres a metre. */

@@ -217,7 +217,7 @@ export interface Trip {
   slip: number;
 }
 const full = (path: Spot[], tail: number[]) => path.map((p, i) => ({ ...p, hitch: tail[i]! - p.yaw, steer: Math.atan(TRACTOR.wheelbase * p.bend) }));
-function trip(slot: number, docks: number): Trip {
+function* tripping(slot: number, docks: number): Generator<void, Trip> {
   const z = SLOTS[slot]!;
   const x = FACE.crest - 0.5 - REACH;
   // Backing in is driving out played backwards: out from the crest, a quarter turn toward the cut, and stop.
@@ -248,6 +248,7 @@ function trip(slot: number, docks: number): Trip {
     inTail = pulled(inward_, start.yaw);
     if (inTail[inTail.length - 1]! - end(inward_).yaw > bent) lo = s;
     else hi = s;
+    yield;
   }
   const turned = Math.round((end(inward_).yaw - mark.yaw) / (2 * Math.PI)) * 2 * Math.PI;
   const slip = Math.abs(inTail[inTail.length - 1]! - turned - outTail[outTail.length - 1]!);
@@ -300,8 +301,6 @@ function trip(slot: number, docks: number): Trip {
     slip,
   };
 }
-/** Three rigs a round: the second a minute behind the first, the third when both are well into their loads. */
-export const TRIPS: Trip[] = [20, 85, 180].map((docks, i) => trip(i, docks));
 /** A trip's own time, for a moment of the day: every rig comes back once a round. */
 export const during = (trip: Trip, seconds: number) => {
   const t = (((seconds - trip.starts) % ROUND) + ROUND) % ROUND;
@@ -313,15 +312,17 @@ export const emptied = (trip: Trip, t: number) => LOAD_LENGTH * clamp01((t - tri
 
 /** Rows it works on the open face between loads, clear of the rigs, and how far up and down it goes. */
 export const PASSES = { from: 12.5, to: 31, rows: 8, low: 16.5, high: -6.5 } as const;
-/** When the last rig is off the deck and the compactor may cross behind the crest. */
-const CLEAR = TRIPS[2]!.tips[1] + 26;
 interface Spread {
   slot: number;
   from: number;
   to: number;
 }
-/** The compactor's round: rows up and down the face, then over the crest to the three heaps and down through each. */
-export const COMPACT: { pose(t: number): Pose; heaps: Spread[]; slow: number; line: [x: number, z: number][] } = (() => {
+type Compact = { pose(t: number): Pose; heaps: Spread[]; slow: number; line: [x: number, z: number][] };
+/**
+ * The compactor's round: rows up and down the face, then over the crest to the three heaps and down through each. It may
+ * cross behind the crest from `clear`, when the last rig is off the deck.
+ */
+function* compacting(clear: number): Generator<void, Compact> {
   const { from, to, rows, low, high } = PASSES;
   const gauge = (to - from) / rows;
   const stroke = low - high;
@@ -342,6 +343,7 @@ export const COMPACT: { pose(t: number): Pose; heaps: Spread[]; slow: number; li
     const m = (near + wide) / 2;
     if (roller.would(swung(m)).z < SLOTS[0]) near = m;
     else wide = m;
+    yield;
   }
   roller.ahead([{ go: roller.at.x - (FACE.crest - 10) }, ...swung((near + wide) / 2)], 2.8);
   const heaps: Spread[] = [];
@@ -359,11 +361,33 @@ export const COMPACT: { pose(t: number): Pose; heaps: Spread[]; slow: number; li
   // Its rows take up what is left of the round.
   const [rows_, rest] = [crossing, track.ends - crossing];
   const slow = (ROUND - rest) / rows_;
-  const start = CLEAR + rest - ROUND;
+  const start = clear + rest - ROUND;
   const own = (t: number) => {
     const s = (((t - start) % ROUND) + ROUND) % ROUND;
     return s < ROUND - rest ? s / slow : s - (ROUND - rest) + rows_;
   };
-  const day = (s: number) => s - rows_ + CLEAR;
+  const day = (s: number) => s - rows_ + clear;
   return { pose: (t) => track.pose(own(t)), heaps: heaps.map((h) => ({ slot: h.slot, from: day(h.from), to: day(h.to) })), slow, line };
-})();
+}
+
+/** Three rigs a round: the second a minute behind the first, the third when both are well into their loads. */
+export let TRIPS: Trip[];
+export let COMPACT: Compact;
+/**
+ * Works out TRIPS, then COMPACT, a step of a bisection at a time, for slowly() to run before a scene reads them: worked
+ * out in the task that loads this module, they held a phone's page for 233 ms. `plot` works them out at once.
+ */
+export function* plotting(): Generator<void, void> {
+  if (COMPACT) return;
+  const trips: Trip[] = [];
+  for (const [i, docks] of [20, 85, 180].entries()) trips.push(yield* tripping(i, docks));
+  const compact = yield* compacting(trips[2]!.tips[1] + 26);
+  // Another run may have finished first, and what has read them since keeps the same ones.
+  if (COMPACT) return;
+  TRIPS = trips;
+  COMPACT = compact;
+}
+export function plot() {
+  const run = plotting();
+  while (!run.next().done);
+}

@@ -356,7 +356,7 @@ function stubs(nodes: Node[], trunk: number, crownBase: number, turn: number, r:
   return turn;
 }
 
-function growPine(s: Spec, h: Pine, r: () => number): Skeleton {
+function* growPine(s: Spec, h: Pine, r: () => number): Generator<void, Skeleton> {
   const nodes: Node[] = [];
   const sprays: Spray[] = [];
   const cones: Skeleton["cones"] = [];
@@ -433,6 +433,8 @@ function growPine(s: Spec, h: Pine, r: () => number): Skeleton {
       tuft(idx.at(-1)!, dirs.at(-1)!, 1.1);
       tuft(idx.at(-2)!, dirs.at(-2)!.clone().add(heading(r() * TAU, 0.7)), 1);
     }
+    // A whorl a step.
+    yield;
   }
   const top = nodes[trunk - 1]!;
   for (let k = 0; k < 7; k++) sprays.push({ p: top.p.clone().add(v3(0, -0.12 * k, 0)), d: heading(k * 2.4, 1.2 - k * 0.1), size: s.spray, join: top.p.y - 0.12 * k, out: 0, lit: 1 });
@@ -440,7 +442,7 @@ function growPine(s: Spec, h: Pine, r: () => number): Skeleton {
 }
 
 /** Hemlocks, spruces and firs: tier on tier of limbs, each a fan of side shoots hung with flat sprays from near the stem to its tip. */
-function growTier(s: Spec, h: Tier, r: () => number): Skeleton {
+function* growTier(s: Spec, h: Tier, r: () => number): Generator<void, Skeleton> {
   const nodes: Node[] = [];
   const sprays: Spray[] = [];
   stem(nodes, s, s.height, 0.3, 0.05, r);
@@ -521,6 +523,8 @@ function growTier(s: Spec, h: Tier, r: () => number): Skeleton {
       }
       hang(idx.at(-1)!, path.at(-1)!.clone().addScaledVector(dirs.at(-1)!, -s.spray * 0.55), dirs.at(-1)!, 1.05);
     }
+    // A tier a step.
+    yield;
   }
   const top = nodes[trunk - 1]!;
   const lead = top.p.clone().sub(nodes[trunk - 3]!.p).normalize();
@@ -529,7 +533,7 @@ function growTier(s: Spec, h: Tier, r: () => number): Skeleton {
   return { nodes, sprays, cones: [], height: s.height, reach: s.crown };
 }
 
-function growCedar(s: Spec, h: Cord, r: () => number): Skeleton {
+function* growCedar(s: Spec, h: Cord, r: () => number): Generator<void, Skeleton> {
   const nodes: Node[] = [];
   const sprays: Spray[] = [];
   stem(nodes, s, s.height * 0.985, 0.25, 0.05, r);
@@ -537,7 +541,9 @@ function growCedar(s: Spec, h: Cord, r: () => number): Skeleton {
   const n = new Noise3(Math.floor(r() * 1e6));
   let turn = 0;
   const lo = s.base * s.height;
-  for (let y = lo + 0.12; y < s.height * 0.975; y += lerp(0.05, 0.085, r())) {
+  for (let y = lo + 0.12, limbs = 0; y < s.height * 0.975; y += lerp(0.05, 0.085, r())) {
+    // A few limbs a step.
+    if (++limbs % 8 === 0) yield;
     const u = (y - lo) / (s.height - lo);
     turn += 2.39996 + (r() - 0.5) * 0.6;
     // Bays and tongues in the outline: no redcedar is a clean cone.
@@ -638,9 +644,15 @@ function* growBroad(s: Spec, h: Broad, r: () => number): Generator<void, Skeleto
   const gap = new Float32Array(want).fill(Infinity);
   const stale = new Uint8Array(want);
   const alive = new Uint8Array(want).fill(1);
-  const look = (from: number) => {
+  // Some 200,000 distances a step.
+  let measured = 0;
+  const look = function* (from: number): Generator<void, void> {
     for (let k = 0; k < marks.length; k++) {
       if (!alive[k]) continue;
+      if ((measured += nodes.length - from) > 200_000) {
+        measured = 0;
+        yield;
+      }
       const m = marks[k]!;
       for (let i = from; i < nodes.length; i++) {
         const n = nodes[i]!;
@@ -655,7 +667,7 @@ function* growBroad(s: Spec, h: Broad, r: () => number): Generator<void, Skeleto
       }
     }
   };
-  look(0);
+  yield* look(0);
   yield;
   const kill = (step * 1.25) ** 2;
   const pull = new THREE.Vector3();
@@ -687,7 +699,7 @@ function* growBroad(s: Spec, h: Broad, r: () => number): Generator<void, Skeleto
       d.z += (r() - 0.5) * 0.5;
       nodes.push({ p: n.p.clone().addScaledVector(d.normalize(), step), parent: i, r: 0, stem: false, join: n.stem ? n.p.y : n.join, out: n.out + step });
     }
-    look(before);
+    yield* look(before);
     yield;
   }
   // Pipe model: a limb's girth follows from the shoots it feeds.
@@ -697,6 +709,7 @@ function* growBroad(s: Spec, h: Broad, r: () => number): Generator<void, Skeleto
   for (let i = nodes.length - 1; i >= 0; i--) {
     load[i] = kids[i]!.length ? kids[i]!.reduce((a, k) => a + load[k]!, 0) : 1;
   }
+  yield;
   // Near the bole a limb keeps close to its share of the section; toward the tips, each of which stands for a shoot of
   // several twigs, it thins faster, down to the 14 mm such a shoot is at its foot.
   const breast = nodes.findIndex((n) => n.p.y >= 1.37);
@@ -707,6 +720,7 @@ function* growBroad(s: Spec, h: Broad, r: () => number): Generator<void, Skeleto
     // The bole thins a little between limbs as well as at them.
     else n.r = Math.max(0.02, pipe * (1 + 0.1 * (1 - Math.min(1, Math.max(0, n.p.y) / Math.max(lo, 1.5)))));
   });
+  yield;
   // Ease the kinks out of single runs.
   for (let pass = 0; pass < 2; pass++)
     for (let i = trunk; i < nodes.length; i++) {
@@ -714,12 +728,15 @@ function* growBroad(s: Spec, h: Broad, r: () => number): Generator<void, Skeleto
       if (k.length !== 1) continue;
       nodes[i]!.p.multiplyScalar(0.5).addScaledVector(nodes[nodes[i]!.parent]!.p, 0.25).addScaledVector(nodes[k[0]!]!.p, 0.25);
     }
+  yield;
   // Leafy shoots on every thin twig, thickest at the ends.
   const sprays: Spray[] = [];
   const thin = nodes.flatMap((n, i) => (n.stem || load[i]! > 5 || n.p.y < lo * 0.8 ? [] : [i]));
   const weight = thin.map((i) => (kids[i]!.length ? 0.55 : 1.5));
   const per = s.sprays.near / weight.reduce((a, b) => a + b, 0);
-  thin.forEach((i, j) => {
+  for (let j = 0; j < thin.length; j++) {
+    if (j % 400 === 399) yield;
+    const i = thin[j]!;
     const n = nodes[i]!;
     const back = nodes[n.parent]!.p;
     const d = n.p.clone().sub(back).normalize();
@@ -730,7 +747,8 @@ function* growBroad(s: Spec, h: Broad, r: () => number): Generator<void, Skeleto
       if (h.droop) e.y -= 1.6 * h.droop;
       sprays.push({ p, d: e.normalize(), size: s.spray * lerp(0.7, 1.12, r()), join: n.join, out: n.out, lit: 1 });
     }
-  });
+  }
+  yield;
   // Spanish moss (Tillandsia usneoides) hangs in beards under a live oak's limbs all along the coastal plain.
   if (s.moss)
     nodes.forEach((n) => {
@@ -752,8 +770,9 @@ function* light(sk: Skeleton): Generator<void, void> {
   const thick = 0.62 / (total / grid.size);
   const rays = [v3(0, 1, 0), v3(0.7, 0.7, 0), v3(-0.7, 0.7, 0), v3(0, 0.7, 0.7), v3(0, 0.7, -0.7)];
   const q = new THREE.Vector3();
+  yield;
   for (const [i, s] of sk.sprays.entries()) {
-    if (i % 1500 === 1499) yield;
+    if (i % 500 === 499) yield;
     let sum = 0;
     const out = v3(s.p.x, 0.25 * sk.reach, s.p.z).normalize();
     for (const ray of [...rays, out]) {
@@ -766,6 +785,7 @@ function* light(sk: Skeleton): Generator<void, void> {
     }
     s.lit = sum / 6;
   }
+  yield;
   const all = sk.sprays.map((s) => s.lit).sort((a, b) => a - b);
   const [lo, hi] = [all[Math.floor(all.length * 0.04)]!, all[Math.floor(all.length * 0.96)]!];
   for (const s of sk.sprays) s.lit = clamp01((s.lit - lo) / (hi - lo || 1));
@@ -779,7 +799,8 @@ function* skeleton(species: Species, seed: number): Generator<void, Skeleton> {
     const s = SPECIES[species];
     const r = rng(seed * 2654435 + species.charCodeAt(1) * 97);
     const h = s.habit;
-    const grown = h.kind === "pine" ? growPine(s, h, r) : h.kind === "tier" ? growTier(s, h, r) : h.kind === "cord" ? growCedar(s, h, r) : yield* growBroad(s, h, r);
+    const grown = h.kind === "pine" ? yield* growPine(s, h, r) : h.kind === "tier" ? yield* growTier(s, h, r) : h.kind === "cord" ? yield* growCedar(s, h, r) : yield* growBroad(s, h, r);
+    yield;
     yield* light(grown);
     // Another job may have grown the same one meanwhile.
     sk = skeletons.get(id) ?? grown;
@@ -796,7 +817,7 @@ const RINGS: Record<Lod, { thin: number; skip: number; sides(r: number): number 
   far: { thin: 0.07, skip: 6, sides: (r) => (r > 0.12 ? 5 : 3) },
 };
 
-function woodGeometry(species: Species, sk: Skeleton, lod: Lod, seed: number): THREE.BufferGeometry {
+function* woodGeometry(species: Species, sk: Skeleton, lod: Lod, seed: number): Generator<void, THREE.BufferGeometry> {
   const s = SPECIES[species];
   const { skip, sides } = RINGS[lod];
   // On broadleaves the last few centimetres of twig are drawn on the leaf cards.
@@ -815,7 +836,13 @@ function woodGeometry(species: Species, sk: Skeleton, lod: Lod, seed: number): T
   const noise = new Noise3(seed + 17);
   const flex = (n: Node) => s.whip * (n.out / sk.reach) ** 2 * 0.5;
   const starts: [from: number, first: number][] = [[-1, 0]];
+  // Some 4,000 points of bark a step.
+  let made = 0;
   while (starts.length) {
+    if (pos.length - made > 12_000) {
+      made = pos.length;
+      yield;
+    }
     const [from, first] = starts.pop()!;
     const chain: number[] = from >= 0 ? [from] : [];
     for (let i = first; ; ) {
@@ -911,6 +938,7 @@ function woodGeometry(species: Species, sk: Skeleton, lod: Lod, seed: number): T
         }
     }
   }
+  yield;
   return pack({ position: [pos, 3], normal: [nrm, 3], uv: [uv, 2], color: [col, 4], wind: [wind, 2] }, index);
 }
 /** Bark changes up a tree: loblolly turns orange and flaky aloft, twigs are smooth and carry their own colour. */
@@ -931,8 +959,9 @@ function pack(parts: Record<string, [number[], number]>, index: number[]) {
   return g;
 }
 
-/** Joins neighbouring sprays until about `want` are left, each as large as the space it now fills. */
-function gather(sprays: Spray[], want: number): Spray[] {
+/** Joins neighbouring sprays until about `want` are left, each as large as the space it now fills. A try at the size of
+ *  the cells they are joined in is a step. */
+function* gathering(sprays: Spray[], want: number): Generator<void, Spray[]> {
   if (sprays.length <= want * 1.1) return sprays;
   const key = (p: THREE.Vector3, cell: number) => (Math.floor(p.x / cell) + 512) * 1048576 + (Math.floor(p.y / cell) + 512) * 1024 + Math.floor(p.z / cell) + 512;
   const bin = (cell: number) => {
@@ -950,10 +979,13 @@ function gather(sprays: Spray[], want: number): Spray[] {
     const c = (lo + hi) / 2;
     if (new Set(sprays.map((q) => key(q.p, c))).size > want) lo = c;
     else hi = c;
+    yield;
   }
   const cell = hi;
-  const typical = sprays.length / bin(cell).size;
-  return [...bin(cell).values()].map((l) => {
+  const bins = bin(cell);
+  const typical = sprays.length / bins.size;
+  yield;
+  return [...bins.values()].map((l) => {
     const [p, d] = [v3(), v3()];
     let [size, join, out, lit] = [0, 0, 0, 0];
     for (const s of l) {
@@ -975,7 +1007,10 @@ function* leafGeometry(species: Species, sk: Skeleton, lod: Lod, seed: number): 
   const { habit } = s;
   const r = rng(seed + 99);
   const moss = sk.sprays.filter((q) => q.moss);
-  const list = [...gather(sk.sprays.filter((q) => !q.moss), s.sprays[lod]), ...(lod === "far" ? [] : gather(moss, lod === "near" ? moss.length : s.sprays.mid / 12)).map((q) => ({ ...q, d: v3(0, -1, 0) }))];
+  const leafy = yield* gathering(sk.sprays.filter((q) => !q.moss), s.sprays[lod]);
+  const hung = lod === "far" ? [] : yield* gathering(moss, lod === "near" ? moss.length : s.sprays.mid / 12);
+  const list = [...leafy, ...hung.map((q) => ({ ...q, d: v3(0, -1, 0) }))];
+  yield;
   const pos: number[] = [];
   const nrm: number[] = [];
   const uv: number[] = [];
@@ -1006,7 +1041,7 @@ function* leafGeometry(species: Species, sk: Skeleton, lod: Lod, seed: number): 
     index.push(start, start + 1, start + 2, start, start + 2, start + 3);
   };
   for (const [i, sp] of list.entries()) {
-    if (i % 600 === 599) yield;
+    if (i % 300 === 299) yield;
     O.subVectors(sp.p, mid);
     O.y *= s.crown / ((s.height * (1 - s.base)) / 2);
     O.normalize();
@@ -1049,6 +1084,7 @@ function* leafGeometry(species: Species, sk: Skeleton, lod: Lod, seed: number): 
     X.cross(Y).normalize();
     quad(sp, X.clone(), Y.clone(), Math.floor(r() * (s.moss ? 3 : 4)), sp.size, sp.size, lod === "near" ? 0.05 : 0.5);
   }
+  yield;
   return pack({ position: [pos, 3], normal: [nrm, 3], uv: [uv, 2], color: [col, 3], wind: [wind, 2] }, index);
 }
 
@@ -1132,14 +1168,15 @@ export function model(species: Species, o: ForestOptions) {
 function shape(species: Species, seed: number, lod: Lod) {
   return atOnce(shaping(species, seed, lod));
 }
-/** Grows a tree in three steps, its branches, its wood and its leaves, for a job that runs between frames. */
-function* shaping(species: Species, seed: number, lod: Lod): Generator<void, { wood: THREE.BufferGeometry; leaf: THREE.BufferGeometry }> {
+/** Grows a tree, its branches, its wood and its leaves, for a job that runs between frames: a whorl, a few hundred
+ *  sprays or a few thousand points of bark a step. Grown in a step for each, a tree held a phone's page for up to 190 ms. */
+export function* shaping(species: Species, seed: number, lod: Lod): Generator<void, { wood: THREE.BufferGeometry; leaf: THREE.BufferGeometry }> {
   const id = `${species}:${seed}:${lod}`;
   const had = shapes.get(id);
   if (had) return had;
   const sk = yield* skeleton(species, seed);
   yield;
-  const wood = woodGeometry(species, sk, lod, seed);
+  const wood = yield* woodGeometry(species, sk, lod, seed);
   yield;
   const leaf = yield* leafGeometry(species, sk, lod, seed);
   // Another job may have grown the same tree meanwhile.

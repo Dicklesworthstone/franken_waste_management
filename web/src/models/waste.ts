@@ -372,6 +372,8 @@ export function litterGeometry(kind: LitterKind, seed = 1): THREE.BufferGeometry
   }
   return g;
 }
+/** Whether that shape is made yet. */
+const made = (kind: LitterKind, seed = 1) => shapes.has(kind + seed);
 
 /** The same shape with points closer together than `grain` metres made one, for objects seen from far off. */
 function coarse(g: THREE.BufferGeometry, grain: number): THREE.BufferGeometry {
@@ -534,6 +536,21 @@ if (lFold.x > 0.0 && lFine > 0.0) normal = wornLean(normal, -vViewPosition, vOwn
  * keeping: leave it out for a close view, and use about half a pixel's width for one from far off. `scale` makes all of
  * them smaller, as shredding does.
  */
+/**
+ * Makes ahead, a kind a step, the shapes makeLitter(count, seed, o) draws its objects with, so that it finds them made:
+ * made in it, the working face's took 52 ms in bun, and 1 ms once made.
+ */
+export function* litterShaping(seed: number, o: { kinds?: Partial<Record<LitterKind, number>>; grain?: number } = {}): Generator<void, void> {
+  for (const k of LITTER) {
+    if (!(o.kinds?.[k] ?? KINDS[k].share)) continue;
+    if (!made(k, 1 + (seed % 3))) {
+      litterGeometry(k, 1 + (seed % 3));
+      yield;
+    }
+    shapeAt(k, 1 + (seed % 3), o.grain ?? 0);
+    yield;
+  }
+}
 export function makeLitter(count: number, seed: number, o: { kinds?: Partial<Record<LitterKind, number>>; dirt?: number; grain?: number; scale?: number } = {}): Litter {
   const { things, n } = draw(count, seed, o.kinds ?? {}, o.dirt ?? 0.3, o.scale ?? 1);
   const group = new THREE.Group();
@@ -690,6 +707,11 @@ function* heap(o: { side: boolean; span: number; count: number; seed: number; di
   const m = new THREE.Matrix4();
   for (const [k, t] of things.entries()) {
     if (k % 500 === 0) yield;
+    // The first of a kind makes its shape, in a step of its own: made together, they held a phone's page for 60 ms.
+    if (!made(t.kind)) {
+      litterGeometry(t.kind, 1);
+      yield;
+    }
     const [x, y] = o.place(r, t, m, o.span);
     const reach = litterGeometry(t.kind, 1).boundingSphere!.radius * t.size * 1.35;
     for (const i of [-1, 0, 1])
@@ -703,6 +725,8 @@ function* heap(o: { side: boolean; span: number; count: number; seed: number; di
       }
   }
   for (const [kind, list] of lists) {
+    // A kind a step: a kind's copies, with those over the tile's edges, run to thousands.
+    yield;
     const mat = photo(o.side);
     mat.uniforms.rough!.value = KINDS[kind].rough;
     mat.uniforms.dirt!.value = o.dirt;
@@ -813,7 +837,7 @@ const q0 = new THREE.Quaternion();
 const e0 = new THREE.Euler();
 const [p0, s0] = [v3(), v3()];
 /** As a truck leaves it: tumbled every way, half a metre deep. */
-function* loose() {
+export function* loose() {
   const scene = yield* heap({
     side: false,
     span: SURFACE,
@@ -835,7 +859,7 @@ function* loose() {
  * aerial photographs the open faces at Douglas County OR and at landfill 1003911 are 1.7 and 1.1 times as bright as the
  * bare soil beside them, and grayer than it.
  */
-function* tight() {
+export function* tight() {
   const scene = yield* heap({
     side: false,
     span: SURFACE,
@@ -856,7 +880,7 @@ function* tight() {
   return scene;
 }
 /** A cut through old lifts: everything lies nearly level, thin, and brown with fines. */
-function* cutting() {
+export function* cutting() {
   const scene = yield* heap({
     side: true,
     span: CUT,
