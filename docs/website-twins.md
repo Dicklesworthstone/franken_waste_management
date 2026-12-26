@@ -75,11 +75,19 @@ FrankenSim for the walking floor, the flare, the trees and the gulls.
 The goal is a twin of every US landfill from federal data: its real ground, photograph, filings and reports, with
 physics wherever something moves. The steps below are in order, and each says where it stands.
 
-1. **Find each landfill's footprint from federal data.** *Not done.* A first try used elevation alone, as the region
-   standing above a morphological opening of the 3DEP square. It found 139 ha where 22 ha is filed (EPA 1000010), and
-   247 ha with a 128 m "height" where 54 ha is filed (EPA 1000046): natural hills pass that test, and a canyon fill has
-   no mound at all. The next try will combine the filed area, the engineered form (smooth 3:1 sides, flat decks) and the
-   photograph's cover. It will be checked against Juniper Ridge, whose surveys show where the ground was filled.
+1. **Find each landfill's footprint from federal data.** *Not done.* Two tries used elevation alone, and both failed:
+   - The first took the region standing above a morphological opening of the 3DEP square. It found 139 ha where 22 ha
+     is filed (EPA 1000010), and 247 ha with a 128 m "height" where 54 ha is filed (EPA 1000046).
+   - The second grew the most prominent rise near the filed point until its area matched the filing. Drawn over the
+     photographs, it was wrong at all four landfills inspected. It traced ridges beside a canyon fill (1000046), a
+     factory across a river from the landfill (1000090), one old mound beside the lined cells (1000010), and a 2 ha
+     pile (1000287).
+
+   The filed point is often off the waste, and relief and buildings stand higher than the landfill. Canyon fills and
+   cells dug below grade have no rise at all. Yet every photograph shows its landfill plainly: graded bare soil,
+   benches, lined cells and haul roads. The next method will read the photograph, with the elevation and the filed area
+   as checks. It will be checked against Juniper Ridge, whose surveys show where the ground was filled, and by eye
+   against the photographs.
 2. **Stand Space and Gas on the measured landfill.** *Not started; depends on step 1.* Where a landfill has a footprint
    and a square, its surface will come from 3DEP and its photograph from NAIP, with the base estimated from the ground
    around it. The measured landfill will replace the model mound. The model mound stays only where no square exists,
