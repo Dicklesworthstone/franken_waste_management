@@ -1,14 +1,18 @@
-//! Recovery from a missing or rejected W0 installation. Use only the reference release
-//! compiled into this binary. Operational reads always go through the selected root.
+//! Reference recovery and local material exports. Operational reads always
+//! use the selected root. The packaged release also identifies reviewed rows.
 
 use super::{ReadContext, context_action};
 use crate::wastedb_cmd::{binding_report, check_integrity, check_pins};
-use fwaste_core::wastedb::{WastedbRefusal, codes, compile_bundle_twice, compile_packaged_twice};
+use fwaste_core::wastedb::{
+    WasteMaterialBundle, WastedbRefusal, codes, compile_bundle_twice, compile_packaged_twice,
+};
 use fwaste_wire::envelope::{Envelope, NextAction};
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+
+pub(super) mod matdb;
 
 macro_rules! pack {
     ($name:literal) => {
@@ -28,26 +32,56 @@ const PACKS: &[(&str, &str)] = &[
 ];
 const SIDECAR: &[u8] = include_bytes!("../../../../wastedb/sidecar/wastedb-ext.json");
 
+fn check_destination(dir: &str, purpose: &str) -> Result<(), WastedbRefusal> {
+    let path = Path::new(dir);
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let absent =
+        matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    if !absent
+        || path.file_name().is_none()
+        || !parent
+            .metadata()
+            .is_ok_and(|m| m.is_dir() && !m.permissions().readonly())
+    {
+        return Err(WastedbRefusal::new(
+            codes::REF_BUNDLE_MISMATCH,
+            format!(
+                "cannot {purpose} to {dir:?}. Choose a new directory under an existing writable parent"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Never open an existing destination for writing, even if its files appear to be identical.
+fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
 fn write_new(root: &Path) -> std::io::Result<()> {
     fs::create_dir(root)?;
     fs::create_dir(root.join("packs"))?;
     fs::create_dir(root.join("packs/waste-v1"))?;
     fs::create_dir(root.join("sidecar"))?;
-    let write = |path, bytes: &[u8]| {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-        file.write_all(bytes)?;
-        file.sync_all()
-    };
     for &(name, text) in PACKS {
-        write(root.join("packs/waste-v1").join(name), text.as_bytes())?;
+        write_file(&root.join("packs/waste-v1").join(name), text.as_bytes())?;
     }
-    write(root.join("sidecar/wastedb-ext.json"), SIDECAR)
+    write_file(&root.join("sidecar/wastedb-ext.json"), SIDECAR)
+}
+
+fn packaged() -> Result<WasteMaterialBundle, WastedbRefusal> {
+    let bundle = compile_packaged_twice(PACKS, SIDECAR)?;
+    check_integrity(&bundle)?;
+    Ok(bundle)
 }
 
 pub(super) fn reference(out: Option<&str>, plan: bool) -> Result<Value, WastedbRefusal> {
-    let bundle = compile_packaged_twice(PACKS, SIDECAR)?;
-    check_integrity(&bundle)?;
+    let bundle = packaged()?;
     let pins = check_pins(&bundle);
     let mut report = binding_report(&bundle);
     report["source"] = json!("packaged_w0_reference");
@@ -68,26 +102,8 @@ pub(super) fn reference(out: Option<&str>, plan: bool) -> Result<Value, WastedbR
     };
     if let Some(dir) = out {
         pins?;
+        check_destination(dir, "extract the reference")?;
         let path = Path::new(dir);
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let absent =
-            matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
-        if !absent
-            || path.file_name().is_none()
-            || !parent
-                .metadata()
-                .is_ok_and(|m| m.is_dir() && !m.permissions().readonly())
-        {
-            return Err(WastedbRefusal::new(
-                codes::REF_BUNDLE_MISMATCH,
-                format!(
-                    "cannot extract the reference to {dir:?}. Choose a new directory under an existing writable parent"
-                ),
-            ));
-        }
         if !plan {
             write_new(path).map_err(|e| WastedbRefusal::new(
                 codes::REF_BUNDLE_MISMATCH,

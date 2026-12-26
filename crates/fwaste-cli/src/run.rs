@@ -606,12 +606,22 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         return stamp(out, world, principal_opt, mandate_id);
     }
     let reference = verb.id == "wastedb.bundle.check" && call.has("--reference");
+    let material_output = verb.id == "wastedb.pack" && call.has("--out");
+    if verb.id == "wastedb.upstream-diff" && call.has("--source-inputs") && !call.has("--against") {
+        return stamp(usage(verb.id, &as_of,
+            "--source-inputs requires --against with the original W0 source directory, including its companion".into(),
+            vec![w0::action(context)]), world, principal_opt, mandate_id);
+    }
     if verb.id == "wastedb.bundle.check" && call.has("--out") && !reference {
         return stamp(usage(verb.id, &as_of,
             "--out extracts a verified W0 reference into a new directory and requires --reference".into(),
             vec![w0::action(context)]), world, principal_opt, mandate_id);
     }
-    if globals.plan && !matches!(verb.id, "quote.special" | "twin.card.export") && !reference {
+    if globals.plan
+        && !matches!(verb.id, "quote.special" | "twin.card.export")
+        && !reference
+        && !material_output
+    {
         if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
             let out = forecast_register(&call, &globals, caller, now, &as_of, RegisterMode::Plan);
             return stamp(out, world, principal_opt, mandate_id);
@@ -700,7 +710,14 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         }
         "quote.special" => quote_special(&call, &as_of, globals.plan),
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
-        "wastedb.pack" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::pack()),
+        "wastedb.pack" => wastedb_result(
+            call.verb.id,
+            &as_of,
+            match call.flag("--out") {
+                Some(path) => w0::matdb::export(path, globals.plan),
+                None => wastedb_cmd::pack(),
+            },
+        ),
         "wastedb.parity" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::parity()),
         "wastedb.bundle.check" if reference => wastedb_result(
             call.verb.id,
@@ -717,9 +734,14 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             &as_of,
             wastedb_cmd::query(call.has("--closure")),
         ),
-        "wastedb.upstream-diff" => {
-            wastedb_result(call.verb.id, &as_of, wastedb_cmd::upstream_diff())
-        }
+        "wastedb.upstream-diff" => wastedb_result(
+            call.verb.id,
+            &as_of,
+            match call.flag("--against") {
+                Some(path) => w0::matdb::compare(path, call.flag("--source-inputs")),
+                None => wastedb_cmd::upstream_diff(),
+            },
+        ),
         other => unreachable!("{other} is in BUILT without a handler"),
     };
     if context_flags(&globals).next().is_some()

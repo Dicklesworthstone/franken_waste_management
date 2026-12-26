@@ -12,6 +12,8 @@ use std::time::Instant;
 
 #[path = "wastedb_cli/density.rs"]
 mod density;
+#[path = "wastedb_cli/matdb.rs"]
+mod matdb;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -209,6 +211,9 @@ fn a_rejected_pin_blocks_every_material_consumer_including_density() {
             &["doctor"],
             &["wastedb", "parity"],
             &["wastedb", "pack"],
+            &["wastedb", "pack", "--out", "new sources"],
+            &["wastedb", "pack", "--out", "new sources", "--plan"],
+            &["wastedb", "upstream-diff", "--against", "new sources"],
             &["wastedb", "bundle", "check"],
             &["wastedb", "links"],
             &["wastedb", "sidecar-share"],
@@ -240,6 +245,7 @@ fn a_rejected_pin_blocks_every_material_consumer_including_density() {
             8,
         );
         assert!(!new.exists());
+        assert!(!t.0.join("new sources").exists());
     }
 }
 
@@ -681,6 +687,7 @@ fn all_seven_m0_wastedb_verbs_run_live_against_real_w0_packs() {
     assert_eq!(c8, 0);
     assert_eq!(v8["result"]["clean"], json!(true));
     assert_eq!(v8["result"]["scope"], "local_pack_schema");
+    assert_eq!(v8["result"]["schema_conformance"], "fwaste-w0-tsv-13col");
     assert_eq!(v8["result"]["upstream_compared"], false);
     assert_eq!(v8["result"]["json_manifests_found"], json!(0));
 }

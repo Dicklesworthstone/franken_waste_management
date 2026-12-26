@@ -1,7 +1,7 @@
 //! `fwaste wastedb …` M0 CLI commands (BD-050, BD-055, GATE-MAT-03; plan §47.6).
 //!
 //! Wires [`fwaste_core::wastedb`] directly into the `fwaste` binary for all 7 M0 verbs:
-//! - `wastedb.pack` — compile W0 TSV packs + sidecar once and report digests and family counts.
+//! - `wastedb.pack` — compile W0 tables + sidecar and optionally emit matdb sources.
 //! - `wastedb.parity` — compile twice independently and prove bitwise digest equality (`BD-050`).
 //! - `wastedb.bundle.check` — verify inseparable `WasteMaterialBundle` binding, foreign keys, closure groups,
 //!   and `sidecar_share_bps <= 4000` (`ADR-MAT-02`, `GATE-MAT-03`).
@@ -9,7 +9,7 @@
 //! - `wastedb.links` — list every opaque `market_index_link` (proving zero prices inside packs; `INV-MAT-1`).
 //! - `wastedb.query [--closure]` — inspect compiled W0 claims, or with `--closure`, inspect exact `1.000`
 //!   composition closure (`Other = 2.9%`) and the `GATE-MAT-03` MRF 60% paper-removal conservation oracle.
-//! - `wastedb.upstream-diff` — check the local TSV schema. Upstream comparison requires the pinned oracle.
+//! - `wastedb.upstream-diff` — check local inputs or compare emitted sources. Upstream parity needs the pinned oracle.
 
 use fwaste_core::ratio::Ratio;
 use fwaste_core::wastedb::{
@@ -58,7 +58,7 @@ pub fn load_bundle() -> Result<WasteMaterialBundle, WastedbRefusal> {
     checked(compile_bundle_once(&packs, &sidecar)?)
 }
 
-fn load_twice() -> Result<WasteMaterialBundle, WastedbRefusal> {
+pub(crate) fn load_twice() -> Result<WasteMaterialBundle, WastedbRefusal> {
     let (packs, sidecar) = wastedb_paths();
     checked(compile_bundle_twice(&packs, &sidecar)?)
 }
@@ -351,7 +351,7 @@ pub fn upstream_diff() -> Result<Value, WastedbRefusal> {
         "kind": "report",
         "scope": "local_pack_schema",
         "upstream_compared": false,
-        "schema_conformance": "matdb-tsv-13col-si-only",
+        "schema_conformance": "fwaste-w0-tsv-13col",
         "json_manifests_found": 0,
         "prices_in_packs": 0,
         "evidence_ceiling": "Estimated",
