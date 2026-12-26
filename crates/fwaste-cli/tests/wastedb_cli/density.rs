@@ -1,7 +1,6 @@
 //! Exercise both directions through the installed binary and the public W0 release.
 use super::{DENSITY, PackRun, REFERENCE, changed_row, repo_root};
-use fwaste_core::authz::{DeskKind, Mandate};
-use fwaste_wire::envelope::{NextActionKind, World};
+use fwaste_wire::envelope::NextActionKind;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -148,6 +147,55 @@ fn an_id_cannot_bypass_the_physical_query_or_the_exact_density_interval() {
 }
 
 #[test]
+fn a_truck_literal_on_a_loose_density_refuses_every_consumer_before_export() {
+    let t = PackRun::new();
+    let (root, _, _) = installed(&t);
+    let path = root.join("sidecar/wastedb-ext.json");
+    let source = fs::read_to_string(&path).unwrap();
+    let changed = source.replacen("225 lb/cy", "600 lb/cy", 1);
+    assert_ne!(changed, source);
+    fs::write(&path, &changed).unwrap();
+    let export = t.0.join("unwritten");
+    for args in [
+        DENSITY,
+        REVERSE,
+        &["wastedb", "bundle", "check"],
+        &["wastedb", "pack", "--out", export.to_str().unwrap()],
+        &[
+            "wastedb",
+            "query",
+            "--material",
+            "msw_mixed",
+            "--property",
+            "bulk_density_loose",
+            "--basis",
+            "as_received_wet",
+            "--axes",
+            "volume_state=loose",
+            "--require-sidecar",
+            "us_source_literal",
+        ],
+    ] {
+        let env = t.call(&root, &[], &[CONTEXT, args].concat(), 8);
+        assert!(env.result.is_none());
+        let [refusal] = env.refusals.as_slice() else {
+            panic!("expected one refusal")
+        };
+        assert_eq!(refusal.code, "FWASTE-REF-513");
+        assert_eq!(
+            env.next_actions.as_slice(),
+            std::slice::from_ref(&refusal.next)
+        );
+        let argv: Vec<_> = refusal.next.argv.iter().map(String::as_str).collect();
+        assert_eq!(argv, [&["fwaste"][..], CONTEXT, REFERENCE].concat());
+        let reference = t.call(&root, &[], &argv[1..], 0);
+        assert_eq!(reference.result.unwrap()["active_root_checked"], false);
+        assert!(!export.exists());
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+}
+
+#[test]
 fn discovered_pins_and_explicit_mass_bases_stay_distinct_from_usage_errors() {
     let t = PackRun::new();
     let (active, file, source) = installed(&t);
@@ -182,21 +230,7 @@ fn a_density_recovery_read_needs_its_own_grant_at_use_time() {
     )
     .unwrap();
     let grant = "review grant.json";
-    let allow = |verbs: &[&str]| {
-        let mandate = Mandate {
-            id: "grant.w0".into(),
-            desk: DeskKind::Disposal,
-            world: World::Shadow,
-            principal: "reviewer".into(),
-            allowed_verbs: verbs.iter().map(|v| (*v).to_owned()).collect(),
-            exposure_limits: vec![],
-            expires_at_secs: fwaste_wire::canonical::MAX_SAFE_INT,
-            granted_by: "test-issuer".into(),
-            policy_id: "fixture.policy".into(),
-            policy_quarantined: false,
-        };
-        fs::write(t.0.join(grant), serde_json::to_vec(&mandate).unwrap()).unwrap();
-    };
+    let allow = |verbs: &[&str]| t.allow_review(grant, verbs);
     let args = [CONTEXT, &["--mandate", grant], DENSITY].concat();
     allow(&["units.convert"]);
     let denied = t.call(&active, &[], &args, 3);

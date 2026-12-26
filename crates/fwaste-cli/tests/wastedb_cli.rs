@@ -12,6 +12,8 @@ use std::time::Instant;
 
 #[path = "wastedb_cli/density.rs"]
 mod density;
+#[path = "wastedb_cli/lookup.rs"]
+mod lookup;
 #[path = "wastedb_cli/matdb.rs"]
 mod matdb;
 
@@ -28,6 +30,24 @@ impl PackRun {
             .join(format!("W0 test {}", fwaste_ledger::OccurrenceId::mint()));
         std::fs::create_dir(&path).unwrap();
         Self(path)
+    }
+
+    fn allow_review(&self, grant: &str, verbs: &[&str]) {
+        use fwaste_core::authz::{DeskKind, Mandate};
+        use fwaste_wire::envelope::World;
+        let mandate = Mandate {
+            id: "grant.w0".into(),
+            desk: DeskKind::Disposal,
+            world: World::Shadow,
+            principal: "reviewer".into(),
+            allowed_verbs: verbs.iter().map(|v| (*v).to_owned()).collect(),
+            exposure_limits: vec![],
+            expires_at_secs: fwaste_wire::canonical::MAX_SAFE_INT,
+            granted_by: "test-issuer".into(),
+            policy_id: "fixture.policy".into(),
+            policy_quarantined: false,
+        };
+        std::fs::write(self.0.join(grant), serde_json::to_vec(&mandate).unwrap()).unwrap();
     }
 
     fn call(&self, root: &Path, pins: &[(&str, &str)], args: &[&str], want: i32) -> Envelope {

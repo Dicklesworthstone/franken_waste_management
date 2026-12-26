@@ -1,10 +1,13 @@
 //! BD-050. Produce the files that an external matdb-pack can actually read.
 //! The command neither runs FrankenSim nor authorizes an upstream submission.
 
-use super::{check_destination, packaged, write_file};
+use super::{ReadContext, bind_recovery, check_destination, packaged, write_file};
+use crate::grammar::Call;
+use crate::run::wastedb_result;
 use crate::wastedb_cmd::load_twice;
 use fwaste_core::wastedb::{PackClaim, WasteMaterialBundle, WastedbRefusal, WastedbResult, codes};
 use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
+use fwaste_wire::envelope::{Envelope, NextAction};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -294,8 +297,7 @@ fn check_file(path: &Path, expected: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-pub(in crate::run) fn export(dir: &str, plan: bool) -> WastedbResult<Value> {
-    let mut output = Export::build()?;
+fn export(mut output: Export, dir: &str, plan: bool) -> WastedbResult<Value> {
     check_destination(dir, "write W0 matdb sources")?;
     output.report["written_root"] = Value::Null;
     if plan {
@@ -311,8 +313,7 @@ pub(in crate::run) fn export(dir: &str, plan: bool) -> WastedbResult<Value> {
     Ok(output.report)
 }
 
-pub(in crate::run) fn compare(dir: &str, inputs: Option<&str>) -> WastedbResult<Value> {
-    let mut output = Export::build()?;
+fn compare(mut output: Export, dir: &str, inputs: Option<&str>) -> WastedbResult<Value> {
     output.verify(Path::new(dir)).map_err(|e| {
         invalid(format!("cannot verify matdb sources at {dir:?}: {e}. Compare the selected bundle and export to a new directory"))
     })?;
@@ -326,4 +327,50 @@ pub(in crate::run) fn compare(dir: &str, inputs: Option<&str>) -> WastedbResult<
     }
     output.report["clean"] = json!(true);
     Ok(output.report)
+}
+
+enum Operation<'a> {
+    Write(&'a str),
+    Compare(&'a str, Option<&'a str>),
+}
+
+/// Keep the active material selection intact when only the destination or
+/// returned files need attention. A failed release check still needs the
+/// reference read, even when the destination also exists.
+pub(in crate::run) fn run(call: &Call, context: ReadContext<'_>) -> Option<Envelope> {
+    let (verb, at) = (call.verb.id, context.as_of);
+    let op = match verb {
+        "wastedb.pack" => Operation::Write(call.flag("--out")?),
+        "wastedb.upstream-diff" => {
+            Operation::Compare(call.flag("--against")?, call.flag("--source-inputs"))
+        }
+        _ => return None,
+    };
+    let output = match Export::build() {
+        Ok(output) => output,
+        Err(e) => {
+            let mut out = e.envelope(verb, at);
+            bind_recovery(&mut out, context, false);
+            return Some(out);
+        }
+    };
+    let result = match op {
+        Operation::Write(dir) => export(output, dir, context.globals.plan),
+        Operation::Compare(dir, inputs) => compare(output, dir, inputs),
+    };
+    let mut out = wastedb_result(verb, at, result);
+    if let [refusal] = out.refusals.as_mut_slice() {
+        let next = match op {
+            Operation::Write(_) => NextAction::human(
+                "Keep the existing files. Choose a new --out directory under a writable parent and retry with --plan.",
+            ),
+            Operation::Compare(_, _) => context.action(
+                &["fwaste", "wastedb", "bundle", "check"],
+                "Check the active bundle digest against the export. Supply the complete --against directory and any --source-inputs packets from that same export.",
+            ),
+        };
+        refusal.next = next.clone();
+        out.next_actions = vec![next];
+    }
+    Some(out)
 }

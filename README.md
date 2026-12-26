@@ -362,6 +362,7 @@ gaps and how to build and verify the current edition.
 >     operations, forecast registration, scoring and leaderboard, and seven W0 material operations.
 >     Local W0 digest equality is separate from parity with the pinned upstream tool.
 >     [Check or restore the bundled release](#restore-the-w0-material-tables) from outside the checkout.
+>     [Look up one material property](#look-up-one-material-property) with its conditions and source.
 >     [Export the reviewed W0 sources](#export-the-reviewed-w0-sources) for a local material compiler.
 >
 >   A test parses every `fwaste …` command in the plan, docs, refusal next actions and e2e scripts against the
@@ -647,6 +648,64 @@ state `compacted_in_truck`. The stated uncertainty must span a positive
 range containing the estimate. A regulatory convention or a solid crystal
 density cannot supply the bulk measurement.
 
+### Look up one material property
+
+Start with `--validity` to see the available bases, conditions and sidecar
+fields. Use `--list-states` for bulk densities. Either list accepts optional
+`--material` and `--property` filters and reports the active bundle digest.
+
+```bash
+fwaste wastedb query --list-states --material occ_11
+fwaste wastedb query --validity --material msw_paper --property bmp_per_dry_mass
+```
+
+For example, two estimates of baled OCC-11 have the same value, 593.3 kg/m³.
+The EPA prior and the paper grade specification have different sources.
+Supplying only `volume_state=baled` leaves two candidates and returns
+`FWASTE-REF-100`. Select the grade or the prior explicitly. Quote the
+conditions together so the shell passes them as one argument.
+
+Use one `key=value` pair per condition. Whitespace around each pair is
+fine. An empty pair, repeated key or second equals sign makes the selector
+invalid. The reader checks the same syntax in installed tables so you can
+pass the `axis` string from `--validity` straight to `--axes`.
+
+```bash
+fwaste wastedb query --material occ_11 --property bulk_density_baled \
+  --basis as_received_wet --axes 'volume_state=baled;grade=OCC-11'
+fwaste wastedb query --material occ_11 --property bulk_density_baled \
+  --basis as_received_wet --axes 'volume_state=baled;role=prior'
+```
+
+Use `--require-sidecar` when an attachment is indispensable. For the
+loose municipal waste prior, the lookup gives an estimate of 133.5 kg/m³,
+bounds of 89.0 to 178.0 kg/m³ and the source literal `225 lb/cy`.
+
+```bash
+fwaste wastedb query --material msw_mixed --property bulk_density_loose \
+  --basis as_received_wet --axes 'volume_state=loose' --require-sidecar us_source_literal |
+  jq '.result | {bundle_digest, claim, basis, representation, uncertainty, evidence, knowledge, sidecar_entries}'
+```
+
+The three attachment kinds are `us_source_literal`, `categorical` and
+`market_index_link`. A missing required attachment returns `FWASTE-REF-513`.
+An index link identifies a series and has no numerical estimate.
+
+The estimate is in `representation.value` and its bounds are in
+`uncertainty.lo` and `uncertainty.hi`. Each quantity carries its unit,
+basis and two decimal strings for the amount and the smallest step written
+in the source. For example, `89.0` has a quantum of `0.1`. The reader checks
+the dimensions, range and order of all three quantities. It refuses a
+value that would lose precision. The evidence identifies the source claim
+by digest. A request for `--require-validated` returns `FWASTE-REF-201`
+because W0 supplies estimates.
+
+A regulatory convention cannot supply a physical measurement. For that
+request, the lookup keeps `FWASTE-REF-200` and its registered purpose
+command. That command belongs to M1. The separate `--validity` action
+in this build lets you inspect the claim and its conditions without
+returning a measurement.
+
 ### Check a paper removal calculation
 
 With the packaged 2018 US composition, the example sends 10,000 kg through a
@@ -691,7 +750,7 @@ evaluator. It checks three kinds of entries.
 | Entry | What the reader checks |
 |---|---|
 | Grade | The grade identifier matches the TSV row. Paper names its sorting class and ferrous scrap names its magnetic class. |
-| US source literal | A positive density in lb/cy accompanies a kg/m³ row. An optional note is included in the bundle digest. |
+| US source literal | A positive density in lb/cy accompanies a kg/m³ row. When bounds are stated, the exact conversion must fall within them. An optional note is included in the bundle digest. |
 | Market link | The publisher, series and licence tier agree with the TSV row. The unit names an index year and positive base, such as `index_1982_100`. |
 
 Run `fwaste wastedb links` to inspect the seven index links. A quote belongs
@@ -716,11 +775,17 @@ Rust tests and print their own JSON records. Pipe either successful run into
 with changes to the evidence and its digest.
 
 To check an installed `fwaste` against this checkout, run the following in
-Bash from the repository root. This exercises all seven material commands
-in Sim using the public tables here. It deliberately supplies a wrong
-bundle pin and then a wrong sidecar pin. Each refusal must offer a safe
-comparison with the packaged reference. Keep the original responses and
-their paths in the private output directory.
+Bash from the repository root. The check runs all seven material commands
+in Sim. It selects each of the 97 claims from the public tables and compares
+the evidence, conditions, attachments and decimal precision of every result.
+It follows both recovery commands for an ambiguous bale and a solid density
+requested as bulk. It also checks that a request for validated evidence
+returns no estimate. A wrong bundle pin and a wrong sidecar pin must each
+offer a safe comparison with the packaged reference.
+
+The current release produces 114 steps. The replay checks their original
+responses and challenges 50 altered copies in memory. Keep the log and
+capture directory together.
 
 ```bash
 set -euo pipefail
@@ -790,6 +855,12 @@ The comparison checks each manifest and properties file byte for byte.
 Missing, extra or changed inputs fail the check. Anyone with the source
 files can reconstruct those JSON packets. Qualifying a compiler build and
 comparing binary packs still require the pinned verification runner (BD-051).
+
+If the destination exists, leave it intact and preview a new `--out`
+directory. If a comparison fails, check the **active** bundle digest and
+make sure the source tree and returned packets came from the same export.
+When the input bundle or a pin fails its own check, the suggested command
+opens the packaged reference for comparison.
 
 ### Exercise a local material compiler
 

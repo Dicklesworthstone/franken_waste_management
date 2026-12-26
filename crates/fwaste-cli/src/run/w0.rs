@@ -12,6 +12,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
+pub(super) mod lookup;
 pub(super) mod matdb;
 
 macro_rules! pack {

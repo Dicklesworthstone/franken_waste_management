@@ -261,7 +261,7 @@ pub static VERBS: &[VerbDef] = &[
     VerbDef { id: "wastedb.links", words: &["wastedb", "links"], milestone: "M0", section: "47.6", args: &[], flags: &[], required: &[] },
     VerbDef { id: "wastedb.pack", words: &["wastedb", "pack"], milestone: "M0", section: "47.6", args: &[], flags: &["--out <dir>"], required: &[] },
     VerbDef { id: "wastedb.parity", words: &["wastedb", "parity"], milestone: "M0", section: "47.6", args: &[], flags: &[], required: &[] },
-    VerbDef { id: "wastedb.query", words: &["wastedb", "query"], milestone: "M0", section: "47.6", args: &[], flags: &["--closure"], required: &[] },
+    VerbDef { id: "wastedb.query", words: &["wastedb", "query"], milestone: "M0", section: "47.6", args: &[], flags: &["--closure", "--validity", "--list-states", "--material <id>", "--property <name>", "--basis <basis>", "--axes <conditions>", "--require-sidecar <kind>", "--require-validated"], required: &[] },
     VerbDef { id: "wastedb.sidecar-share", words: &["wastedb", "sidecar-share"], milestone: "M0", section: "47.6", args: &[], flags: &[], required: &[] },
     VerbDef { id: "wastedb.upstream-diff", words: &["wastedb", "upstream-diff"], milestone: "M0", section: "47.6", args: &[], flags: &["--against <dir>", "--source-inputs <dir>"], required: &[] },
     VerbDef { id: "world.analog", words: &["world", "analog"], milestone: "M1", section: "41.3", args: &[], flags: &["--market-class <c>"], required: &[] },

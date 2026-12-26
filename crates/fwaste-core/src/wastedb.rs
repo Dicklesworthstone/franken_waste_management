@@ -33,6 +33,7 @@ use std::fs;
 use std::path::Path;
 
 mod binding;
+mod point;
 
 pub const BUNDLE_FORMAT_TAG: &str = "fwaste-wastedb-bundle-v1";
 pub const MAX_W0_SIDECAR_SHARE_BPS: u32 = 4_000; // 40.00%
@@ -149,6 +150,25 @@ impl fmt::Display for WastedbRefusal {
 impl std::error::Error for WastedbRefusal {}
 
 pub type WastedbResult<T> = Result<T, WastedbRefusal>;
+
+/// Admission and lookup use the same syntax. Conditions advertised by
+/// the reader must work verbatim as the next query's axis selector.
+pub fn parse_w0_axes(raw: &str) -> Result<BTreeMap<String, String>, &'static str> {
+    let mut axes = BTreeMap::new();
+    for pair in raw.split(';') {
+        let (key, value) = pair
+            .split_once('=')
+            .ok_or("Supply key=value pairs separated by semicolons. Do not leave empty pairs.")?;
+        let (key, value) = (key.trim(), value.trim());
+        if key.is_empty() || value.is_empty() || value.contains('=') {
+            return Err("Each axis needs a nonempty key and exactly one nonempty value.");
+        }
+        if axes.insert(key.to_owned(), value.to_owned()).is_some() {
+            return Err("Do not repeat an axis key.");
+        }
+    }
+    Ok(axes)
+}
 
 /// One compiled claim row from a local W0 input table (`waste-v1/*.tsv`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -705,39 +725,12 @@ fn validate_and_build_claim(pack_file: &str, cols: &[&str]) -> WastedbResult<Pac
             format!("claim {claim_id:?} is missing required basis or axis (ADR-MAT-06)"),
         ));
     }
-    let mut axis_keys = BTreeSet::new();
-    for part in axis.split(';') {
-        let trimmed = part.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Some((k, v)) = trimmed.split_once('=') else {
-            return Err(WastedbRefusal::new(
-                codes::REF_MISSING_BASIS_OR_AXIS,
-                format!(
-                    "claim {claim_id:?} has malformed axis token {trimmed:?} (expected key=value)"
-                ),
-            ));
-        };
-        if k.trim().is_empty() || v.trim().is_empty() {
-            return Err(WastedbRefusal::new(
-                codes::REF_MISSING_BASIS_OR_AXIS,
-                format!("claim {claim_id:?} has empty axis key or value in {trimmed:?}"),
-            ));
-        }
-        if !axis_keys.insert(k.trim()) {
-            return Err(WastedbRefusal::new(
-                codes::REF_MISSING_BASIS_OR_AXIS,
-                format!("claim {claim_id:?} repeats axis {:?}", k.trim()),
-            ));
-        }
-    }
-    if axis_keys.is_empty() {
-        return Err(WastedbRefusal::new(
+    parse_w0_axes(axis).map_err(|why| {
+        WastedbRefusal::new(
             codes::REF_MISSING_BASIS_OR_AXIS,
-            format!("claim {claim_id:?} has no valid key=value axes (ADR-MAT-06)"),
-        ));
-    }
+            format!("claim {claim_id:?} has invalid conditions {axis:?}. {why}"),
+        )
+    })?;
 
     // SI-only units in TSV packs (`E051`; US source literals belong in sidecar).
     if BANNED_NON_SI_UNITS.contains(&lower_unit.as_str()) {
@@ -1222,7 +1215,6 @@ impl WasteMaterialBundle {
         material: &str,
         property: &str,
         basis: &str,
-        unit: &str,
         axes: &[(&str, &str)],
     ) -> WastedbResult<(String, Ratio)> {
         let claim = self
@@ -1237,45 +1229,7 @@ impl WasteMaterialBundle {
                 bulk_or_in_place_density_query: false,
             })?
             .claim;
-        if claim.unit != unit {
-            return Err(WastedbRefusal::new(
-                codes::REF_OUTSIDE_VALIDITY,
-                format!(
-                    "claim {:?} has unit {:?}, expected {unit:?} for {property}",
-                    claim.claim_id, claim.unit
-                ),
-            ));
-        }
-        // A float comparison can accept 1.000000000000000001 as one, or
-        // underflow a tiny negative value to zero. Check the whole interval
-        // in the arithmetic used by the material balance before point use.
-        let exact = |field: &str| {
-            parse_exact_decimal_ratio(field).map_err(|e| {
-                WastedbRefusal::new(
-                    codes::REF_OUTSIDE_VALIDITY,
-                    format!(
-                        "claim {:?} lies outside the exact range: {}",
-                        claim.claim_id, e.cause
-                    ),
-                )
-            })
-        };
-        let value = exact(&claim.value)?;
-        let low = exact(&claim.uncertainty_low)?;
-        let high = exact(&claim.uncertainty_high)?;
-        if low.is_negative()
-            || low > value
-            || value > high
-            || (unit == "kg/kg" && high > Ratio::ONE)
-        {
-            return Err(WastedbRefusal::new(
-                codes::REF_OUTSIDE_VALIDITY,
-                format!(
-                    "claim {:?} value {value} or interval [{low}, {high}] is invalid for {property}",
-                    claim.claim_id
-                ),
-            ));
-        }
+        let value = claim.w0_point_value()?;
         Ok((claim.claim_id, value))
     }
 
@@ -1285,7 +1239,6 @@ impl WasteMaterialBundle {
             mat,
             "component_mass_fraction_as_generated",
             "as_generated_wet",
-            "kg/kg",
             &[("year", "2018"), ("region", "US")],
         )?;
         if fraction_claim_id != member.claim_id {
@@ -1301,14 +1254,12 @@ impl WasteMaterialBundle {
             mat,
             "moisture_content_wet_basis",
             "wet_mass",
-            "kg/kg",
             &[("moisture_basis_known", "true")],
         )?;
         let (bmp_claim_id, dry_bmp) = self.mrf_claim(
             mat,
             "bmp_per_dry_mass",
             "dry_mass",
-            "m3_CH4/Mg",
             &[("mass_basis_known", "true"), ("stp", W0_GAS_STP)],
         )?;
         Ok(MrfComponentInputs {

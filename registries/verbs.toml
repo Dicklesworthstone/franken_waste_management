@@ -1651,7 +1651,7 @@ id = "wastedb.query"
 words = ["wastedb", "query"]
 milestone = "M0"
 section = "47.6"
-flags = ["--closure"]
+flags = ["--closure", "--validity", "--list-states", "--material <id>", "--property <name>", "--basis <basis>", "--axes <conditions>", "--require-sidecar <kind>", "--require-validated"]
 
 [[verb]]
 id = "wastedb.sidecar-share"

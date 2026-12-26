@@ -101,6 +101,47 @@ fn a_query_that_needs_a_field_never_receives_a_partial_card() {
 }
 
 #[test]
+fn source_density_must_fit_the_stated_si_interval_even_at_sub_float_separation() {
+    exercise(|original, base, build| {
+        // Convert the two endpoints, 89 and 178 kg/m³, to lb/cy with
+        // kg/m³ × 0.9144³ / 0.45359237. Each pair straddles an endpoint.
+        for (inside, outside) in [
+            ("150.014389264475502532", "150.014389264475502531"),
+            ("300.028778528951005062", "300.028778528951005063"),
+        ] {
+            assert_eq!(
+                inside.parse::<f64>().unwrap(),
+                outside.parse::<f64>().unwrap()
+            );
+            let check = |raw: &str| {
+                let mut changed = original.clone();
+                entry_mut(&mut changed, "bd.msw.loose")["payload"]["literal"] =
+                    json!(format!("{raw} lb/cy"));
+                build(&changed)
+            };
+            let accepted = check(inside).unwrap();
+            assert_eq!(accepted.pack_root_digest, base.pack_root_digest);
+            assert_ne!(accepted.sidecar_root_digest, base.sidecar_root_digest);
+            assert_ne!(accepted.bundle_digest, base.bundle_digest);
+            assert_eq!(check(outside).unwrap_err().code, 513);
+        }
+        for (to, from) in [
+            ("bd.msw.loose", "bd.msw.truck"),
+            ("bd.msw.truck", "bd.msw.baled"),
+            ("bd.msw.baled", "bd.msw.loose"),
+            ("bd.occ.baled", "bd.msw.truck"),
+        ] {
+            let mut changed = original.clone();
+            let wrong = entry_mut(&mut changed, from)["payload"].clone();
+            entry_mut(&mut changed, to)["payload"] = wrong;
+            let err = build(&changed).unwrap_err();
+            assert_eq!(err.code, 513);
+            assert!(err.cause.contains(to));
+        }
+    });
+}
+
+#[test]
 fn grade_identity_and_source_units_survive_the_sidecar_binding() {
     exercise(|original, base, build| {
         for (id, key, value) in [

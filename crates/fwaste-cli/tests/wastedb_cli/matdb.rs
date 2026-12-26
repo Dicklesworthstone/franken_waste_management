@@ -2,6 +2,7 @@
 //! withhold a claim and to invalidate an earlier export.
 use super::{PackRun, REFERENCE, changed_row, repo_root};
 use fwaste_core::wastedb::compile_bundle_twice;
+use fwaste_wire::envelope::NextActionKind;
 use fwaste_wire::{canonical::from_canonical_json, claimcheck};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -176,6 +177,23 @@ fn changed_sources_a_rewritten_companion_and_extra_files_cannot_validate_themsel
     for args in [cmd.to_vec(), [&cmd[..], &["--plan"]].concat()] {
         let denied = t.call(&root, &[], &args, 8);
         assert_eq!(denied.refusals[0].code, "FWASTE-REF-513");
+        let remedy = &denied.refusals[0].next;
+        assert_eq!(denied.next_actions.as_slice(), std::slice::from_ref(remedy));
+        assert_eq!(remedy.kind, NextActionKind::Human);
+        assert!(remedy.why.contains("--out") && remedy.why.contains("--plan"));
+        assert!(remedy.argv.is_empty());
+        // An invalid release pin blocks the operation before the destination is checked.
+        let crossed = t.call(
+            &root,
+            &[("FWASTE_WASTEDB_EXPECTED_BUNDLE", "wrong")],
+            &args,
+            8,
+        );
+        assert_eq!(crossed.refusals[0].code, "FWASTE-REF-513");
+        let next = &crossed.refusals[0].next;
+        assert_eq!(next.kind, NextActionKind::Cmd);
+        let retry: Vec<_> = next.argv.iter().map(String::as_str).collect();
+        assert!(retry.ends_with(REFERENCE));
     }
     check(&t, &root, dest, 0);
     let dir = t.0.join(dest);
@@ -219,16 +237,27 @@ fn returned_sources_must_match_every_file_even_when_the_local_copy_is_intact() {
         "--source-inputs",
         "returned",
     ];
-    t.call(
+    let missing_sources = t.call(
         &root,
         &[],
         &["wastedb", "upstream-diff", "--source-inputs", "returned"],
         2,
     );
+    assert_eq!(missing_sources.next_actions.len(), 1);
+    assert_eq!(missing_sources.next_actions[0].kind, NextActionKind::Human);
+    assert!(missing_sources.next_actions[0].why.contains("--against"));
     let reject = || {
         let refused = t.call(&root, &[], &cmd, 8);
         assert_eq!(refused.refusals[0].code, "FWASTE-REF-205");
         assert!(refused.result.is_none());
+        assert!(refused.refusals[0].next.why.contains("--source-inputs"));
+        assert!(
+            !refused.refusals[0]
+                .next
+                .argv
+                .iter()
+                .any(|arg| arg == "--reference")
+        );
     };
     // These constructed inputs demonstrate why this check cannot attest
     // compiler execution. A caller can produce matching packets by hand.
@@ -278,6 +307,48 @@ fn returned_sources_must_match_every_file_even_when_the_local_copy_is_intact() {
 }
 
 #[test]
+fn a_comparison_does_not_authorize_a_separate_bundle_read() {
+    let t = PackRun::new();
+    let root = repo_root().join("wastedb");
+    let grant = "export review.json";
+    let args = [
+        "--world",
+        "shadow",
+        "--principal",
+        "reviewer",
+        "--mandate",
+        grant,
+        "wastedb",
+        "upstream-diff",
+        "--against",
+        "missing",
+    ];
+    t.allow_review(grant, &["wastedb.upstream-diff"]);
+    let missing = t.call(&root, &[], &args, 8);
+    assert_eq!(missing.refusals[0].code, "FWASTE-REF-205");
+    let denied = &missing.refusals[0].next;
+    assert_eq!(denied.kind, NextActionKind::Human);
+    assert!(denied.argv.is_empty() && denied.why.contains("wastedb.bundle.check"));
+    assert_eq!(
+        missing.next_actions.as_slice(),
+        std::slice::from_ref(denied)
+    );
+    t.allow_review(grant, &["wastedb.upstream-diff", "wastedb.bundle.check"]);
+    let allowed = t.call(&root, &[], &args, 8);
+    let next = &allowed.refusals[0].next;
+    assert_eq!(next.kind, NextActionKind::Cmd);
+    let argv: Vec<_> = next.argv.iter().map(String::as_str).collect();
+    assert!(!argv.contains(&"--reference"));
+    let checked = t.call(&root, &[], &argv[1..], 0);
+    assert_eq!(checked.mandate.as_deref(), Some("grant.w0"));
+    assert_eq!(checked.as_of, allowed.as_of);
+    t.allow_review(grant, &["wastedb.upstream-diff"]);
+    let revoked = t.call(&root, &[], &argv[1..], 7);
+    assert_eq!(revoked.refusals[0].code, "FWASTE-REF-301");
+    assert!(revoked.result.is_none());
+}
+
+#[test]
 fn a_source_label_does_not_admit_changed_facts_or_free_text() {
     let t = PackRun::new();
     let root = t.0.join("active");
@@ -304,6 +375,41 @@ fn a_source_label_does_not_admit_changed_facts_or_free_text() {
     fs::write(ext, serde_json::to_string(&body).unwrap()).unwrap();
     check(&t, &root, "before", 8);
     let report = write(&t, &root, "after");
+    // A stale export must send the caller to the active release, even if
+    // its digest differs from the one compiled into the executable.
+    let before = t.call(
+        &root,
+        &[],
+        &[
+            "--world",
+            "shadow",
+            "--principal",
+            "reviewer",
+            "--as-of",
+            "2026-01-01T00:00:00Z",
+            "wastedb",
+            "upstream-diff",
+            "--against",
+            "before",
+        ],
+        8,
+    );
+    let next = &before.refusals[0].next;
+    assert_eq!(next.kind, NextActionKind::Cmd);
+    assert_eq!(before.next_actions.as_slice(), std::slice::from_ref(next));
+    let argv: Vec<_> = next.argv.iter().map(String::as_str).collect();
+    assert!(!argv.contains(&"--reference"));
+    let retry = t.call(&root, &[], &argv[1..], 0);
+    assert_eq!(retry.verb, "wastedb.bundle.check");
+    assert_eq!(retry.world, before.world);
+    assert_eq!(retry.principal, before.principal);
+    assert_eq!(retry.as_of, before.as_of);
+    assert_eq!(
+        retry.result.unwrap()["bundle_digest"],
+        report["bundle_digest"]
+    );
+    let reference = t.call(&root, &[], REFERENCE, 0).result.unwrap();
+    assert_ne!(reference["bundle_digest"], report["bundle_digest"]);
     assert_eq!(report["numeric_claims"], 27);
     for id in ["msw2018.paper.frac", "bd.msw.loose"] {
         assert_eq!(report["withheld"][id], "outside_packaged_reference");

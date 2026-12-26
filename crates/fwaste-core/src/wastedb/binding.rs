@@ -2,6 +2,8 @@
 use super::{
     PackClaim, WastedbRefusal, WastedbResult, WastedbSidecar, codes, parse_exact_decimal_ratio,
 };
+use crate::ratio::Ratio;
+use crate::units::{UG_PER_KG, UG_PER_LB, VolumeUnit};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -170,9 +172,8 @@ fn validate_literal(claim: &PackClaim, payload: &serde_json::Value) -> WastedbRe
     };
     let source = UsLiteral::deserialize(payload).map_err(|_| invalid())?;
     let raw = source.literal.strip_suffix(" lb/cy").ok_or_else(invalid)?;
-    if source.note.is_some_and(|s| s.trim().is_empty())
-        || parse_exact_decimal_ratio(raw).map_err(|_| invalid())? <= crate::ratio::Ratio::ZERO
-    {
+    let pounds = parse_exact_decimal_ratio(raw).map_err(|_| invalid())?;
+    if source.note.is_some_and(|s| s.trim().is_empty()) || pounds <= Ratio::ZERO {
         return Err(invalid());
     }
     if claim.unit != "kg/m3" {
@@ -183,6 +184,35 @@ fn validate_literal(claim: &PackClaim, payload: &serde_json::Value) -> WastedbRe
                 claim.claim_id, claim.unit
             ),
         ));
+    }
+    // The SI estimate can be rounded independently of the source literal.
+    // Compare to its stated support, without inventing a tolerance or bounds.
+    // Unstated uncertainty still withholds a point at query time (REF-202).
+    if !claim.has_unstated_uncertainty() {
+        let outside = || {
+            WastedbRefusal::new(
+                codes::REF_OUTSIDE_VALIDITY,
+                format!("invalid density interval for {:?}", claim.claim_id),
+            )
+        };
+        let read = |s: &str| parse_exact_decimal_ratio(s).map_err(|_| outside());
+        let lo = read(&claim.uncertainty_low)?;
+        let hi = read(&claim.uncertainty_high)?;
+        let point = read(&claim.value)?;
+        if lo <= Ratio::ZERO || lo >= hi || point < lo || point > hi {
+            return Err(outside());
+        }
+        let density = Ratio::new(UG_PER_LB, UG_PER_KG)
+            .and_then(|kg| kg.checked_mul(VolumeUnit::M3.cm3_per_unit()))
+            .and_then(|scaled| scaled.checked_div(VolumeUnit::Cy.cm3_per_unit()))
+            .and_then(|per_lb| pounds.checked_mul(per_lb))
+            .map_err(|_| invalid())?;
+        if density < lo || density > hi {
+            return Err(mismatch(format!(
+                "source for {:?} in lb/cy falls outside its stated kg/m3 interval",
+                claim.claim_id
+            )));
+        }
     }
     Ok(())
 }

@@ -8,12 +8,15 @@ import sys
 import time
 import uuid
 from collections import Counter
+from decimal import Decimal
 from fractions import Fraction
+from itertools import takewhile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
-from check import BUILD, MRF, ROOT, binding_mismatch, canonical, digest, distinct, expected, require
+from check import (BUILD, MRF, ROOT, binding_mismatch, canonical, digest, distinct, expected, framed,
+                   refusal_causes, require)
 import harness
 from step_log import capture_steps
 
@@ -30,7 +33,7 @@ def select(row, fields):
     return {key: row[key] for key in fields.split()}
 
 
-def reports():
+def release():
     """Project the source tables directly, including every exposed claim and index link."""
     source = expected()
     build = source[BUILD]
@@ -38,7 +41,7 @@ def reports():
     for name in build["pack_files"]:
         with (ROOT / "wastedb/packs/waste-v1" / name).open(encoding="utf-8", newline="") as stream:
             for row in csv.DictReader(stream, delimiter="\t"):
-                claims[row["claim_id"]] = row
+                claims[row["claim_id"]] = dict(row, claim_digest=framed(v.strip().encode() for v in row.values()))
     ext = json.loads((ROOT / "wastedb/sidecar/wastedb-ext.json").read_bytes(), object_pairs_hook=distinct)
     fields = "claim_id material_id family property basis axis value unit evidence_class licence_tier"
     catalog = [select(claims[k], fields) for k in sorted(claims)]
@@ -59,7 +62,7 @@ def reports():
     report = dict(kind="report", bundle_digest=build["bundle_digest"])
     files = dict(report, **select(build, "pack_files pack_root_digest sidecar_root_digest"))
     inventory = select(build, "total_claims total_sidecar_items sidecar_share_bps")
-    return {
+    reports = {
         "pack": dict(files, **inventory, families=families, **select(ext, "schema_version evaluator_version")),
         "parity": dict(files, total_claims=len(claims), passes=2, deterministic=True),
         "bundle check": dict(files, total_claims=len(claims), sidecar_entries=len(ext["entries"]),
@@ -74,10 +77,85 @@ def reports():
                               schema_conformance="fwaste-w0-tsv-13col", evidence_ceiling="Estimated",
                               json_manifests_found=0, prices_in_packs=0),
     }
+    return reports, claims, ext["entries"]
+
+
+def physical(row):
+    """Recover each decimal's written precision separately, including a trailing zero."""
+    def quantity(field):
+        value = Decimal(row[field])
+        quantum = Decimal(1).scaleb(value.as_tuple().exponent)
+        return dict(amount=format(value, "f"), quantum=format(quantum, "f"), unit=row["unit"], basis=row["basis"])
+
+    source = "wastedb:" + row["claim_digest"]
+    return dict(kind="value", mode="property", measurand=row["property"],
+                basis=dict(select(row, "unit material_id axis"), property_basis=row["basis"]),
+                representation=dict(kind="point", value=quantity("value")),
+                uncertainty=dict(kind="interval", lo=quantity("uncertainty_low"), hi=quantity("uncertainty_high"),
+                                 interval=dict(kind="uncertainty_under_assumptions", set=source)),
+                evidence={"class": "transferred", "from": source, "rule": "wastedb.material.prior"},
+                knowledge=dict(estimation="estimated", availability=dict(state="observed"),
+                               consistency=dict(state="consistent"), freshness=dict(state="current"),
+                               visibility=dict(state="visible")))
+
+
+def properties(call, pins, binding, claims, entries):
+    """Select rows from the source tables. A CLI inventory cannot serve as its own oracle."""
+    bundle = binding["bundle_digest"]
+    query = [*CONTEXT, "wastedb", "query"]
+    inventory, bulk = [], []
+    for key in sorted(claims):
+        row = claims[key]
+        attached = [e for e in entries if e["claim_id"] == key]
+        claim = select(row, "claim_id claim_digest material_id family property basis axis unit "
+                            "source_ref evidence_class licence_tier")
+        item = dict(claim, sidecar_kinds=[e["kind"] for e in attached])
+        inventory.append(item)
+        if row["property"].startswith("bulk_density_"):
+            bulk.append(item)
+        args = [*query, "--material", row["material_id"], "--property", row["property"],
+                "--basis", row["basis"], "--axes", row["axis"]]
+        if attached:
+            args.extend(["--require-sidecar", attached[0]["kind"]])
+        # The link format's zero markers must never turn into a price or a measurement.
+        answer = dict(kind="report", mode="link") if row["property"] == "market_index_link" else physical(row)
+        answer.update(bundle_digest=bundle, claim=claim, sidecar_entries=attached)
+        reply = call("read-" + key, args, pins, 0)
+        require(canonical(reply["result"]) == canonical(answer), f"incorrect property or evidence for {key}")
+
+    def refused(name, selector, number, cause, why, listing=None):
+        reply = call(name, [*query, *selector], pins, 3)
+        argv = ["fwaste", "--world", "sim", "wastedb", "query", listing, "--as-of", CUT] if listing else []
+        action = dict(kind="cmd" if argv else "human", argv=argv, why=why)
+        refusal = dict(code=f"FWASTE-REF-{number}", exit=3, cause=cause, next=action,
+                       retry="after_input_change", evidence=[])
+        require(reply["result"] is None and canonical(reply["refusals"]) == canonical([refusal])
+                and reply["next_actions"] == [action], f"incorrect refusal or recovery at {name}")
+        if argv:
+            result = call(name + "-recovery", reply["next_actions"][0]["argv"][1:], pins, 0)["result"]
+            mode, rows = ("states", bulk) if listing == "--list-states" else ("validity", inventory)
+            wanted = dict(kind="report", mode=mode, bundle_digest=bundle, claims=rows, claim_count=len(rows))
+            require(canonical(result) == canonical(wanted), f"incorrect recovery inventory at {name}")
+
+    causes = refusal_causes(binding)
+    refused("ambiguous-bale", ["--material", "occ_11", "--property", "bulk_density_baled",
+            "--basis", "as_received_wet", "--axes", "volume_state=baled"], 100,
+            'ambiguous query for occ_11:bulk_density_baled matched 2 claims ["bd.occ.baled", '
+            '"paper.occ11.bale_density"]; supply distinguishing axes (ADR-MAT-06)',
+            "Check the material, property, basis, conditions and available sidecar fields in the selected W0 bundle.",
+            "--validity")
+    refused("solid-as-bulk", ["--material", "aluminum_solid", "--property", "bulk_density_loose",
+            "--basis", "as_received_dry", "--axes", "volume_state=loose"], 212, causes["solid_as_bulk"],
+            "Choose a bulk density for the requested material and volume state. Solid density cannot supply it.",
+            "--list-states")
+    refused("estimated-only", ["--material", "msw_mixed", "--property", "bulk_density_loose",
+            "--basis", "as_received_wet", "--axes", "volume_state=loose", "--require-validated"],
+            201, causes["estimated_ceiling"],
+            "Obtain an independent observation. W0 estimates cannot satisfy a Validated evidence requirement.")
 
 
 def exercise(call):
-    wanted = reports()
+    wanted, claims, entries = release()
     binding = wanted["bundle check"]
     pins = {"FWASTE_WASTEDB_EXPECTED_BUNDLE": binding["bundle_digest"],
             "FWASTE_WASTEDB_EXPECTED_SIDECAR": binding["sidecar_root_digest"]}
@@ -109,6 +187,7 @@ def exercise(call):
                             recovery="This release differs from the configured pins. Obtain the matching packs "
                                      "and sidecar from the release owner. Keep the original pins.")
         require(canonical(ref) == canonical(expected_ref), f"{label} changed the release, pins or recovery")
+    properties(call, pins, binding, claims, entries)
 
 
 def command(binary, args, pins):
@@ -120,7 +199,9 @@ def response(name, args, status, rc, out):
     env, line = harness.envelope_of(out)
     require(env and out == (line + "\n").encode(), f"{name} expected one envelope")
     codes, actions = harness.evidence(env)
-    verb = ".".join(a for a in args[len(CONTEXT):] if not a.startswith("--"))
+    # A recovery command can put --as-of after the verb. Flag values are never verb words.
+    words = args[args.index("wastedb"):]
+    verb = ".".join(takewhile(lambda word: not word.startswith("--"), words))
     metadata = {k: v for k, v in env.items() if k not in {"result", "refusals", "next_actions"}}
     expected_meta = dict(fmt="FMT-ENV-1", verb=verb, exit=status, ok=status == 0, as_of=CUT, world="sim",
                          principal=None, mandate=None, receipts=[], determinism="bitwise", plan_digest=None,

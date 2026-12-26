@@ -50,6 +50,13 @@ def challenge(original):
     flags["unrelated"] = flags.pop("execution_authorized")
     bundle = original["wrong-bundle"]["refusals"][0]
     sidecar = original["wrong-sidecar"]["refusals"][0]
+    grade = original["read-paper.occ11.bale_density"]["result"]
+    prior = original["read-bd.occ.baled"]["result"]
+    require(grade["representation"] == prior["representation"] and grade["evidence"] != prior["evidence"],
+            "the two OCC-11 estimates must exercise equal points with different provenance")
+    loose = "read-bd.msw.loose"
+    validity = original["ambiguous-bale-recovery"]["result"]["claims"]
+    solid, = (item for item in validity if item["property"] == "solid_density_intrinsic")
     for name, path, replacement in [
         ("pack", ["result", "total_claims"], 0),
         ("parity", ["result", "deterministic"], 1),
@@ -81,6 +88,26 @@ def challenge(original):
         ("query", ["no_claim"], flags),
         ("links", ["next_actions"], [bundle["next"]]),
         ("bundle-check", ["unexpected"], True),
+        ("read-bd.occ.baled", ["result", "claim"], grade["claim"]),
+        ("read-paper.occ11.bale_density", ["result", "evidence"], prior["evidence"]),
+        ("read-paper.srpn56.prohibitives", ["result", "claim", "material_id"], "srpn56"),
+        (loose, ["result", "representation", "value", "amount"], 133.5),
+        (loose, ["result", "representation", "value", "quantum"], "0.01"),
+        (loose, ["result", "uncertainty", "lo", "amount"], "89"),
+        (loose, ["result", "uncertainty", "hi", "unit"], "lb/cy"),
+        (loose, ["result", "uncertainty", "interval"], grade["uncertainty"]["interval"]),
+        (loose, ["result", "basis", "property_basis"], "dry_mass"),
+        (loose, ["result", "sidecar_entries", 0, "payload", "literal"], "600 lb/cy"),
+        (loose, ["result", "knowledge", "estimation"], "validated"),
+        (loose, ["result", "bundle_digest"], prior["claim"]["claim_digest"]),
+        ("read-mkt.al.ppi", ["result", "representation"], grade["representation"]),
+        ("ambiguous-bale", ["result"], prior),
+        ("ambiguous-bale", ["refusals", 0, "next", "argv"], ["fwaste", "wastedb", "query"]),
+        ("ambiguous-bale-recovery", ["result", "claims", 0, "claim_digest"], "sha256:" + "0" * 64),
+        ("solid-as-bulk", ["next_actions"], original["ambiguous-bale"]["next_actions"]),
+        ("solid-as-bulk-recovery", ["result", "claims", 0], solid),
+        ("estimated-only", ["refusals", 0, "cause"], "The release is missing."),
+        ("estimated-only", ["next_actions"], original["solid-as-bulk"]["next_actions"]),
     ]:
         changed = deepcopy(original[name])
         node = changed
