@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { aerial, atlas } from "../data";
 import { locate, NOWHERE, partOf, project, SHEET, upright } from "../geo";
 import { pack, predict } from "../twin";
-import { relief } from "./country";
+import * as THREE from "three";
+import { building, relief } from "./country";
 
 const NX = Math.round(SHEET.wide / SHEET.step) + 1;
 const NZ = Math.round(SHEET.deep / SHEET.step) + 1;
@@ -50,6 +51,37 @@ test("the relief is read at its samples, straight between them, and level where 
   expect(at(10.8, 20.9)).toBeCloseTo((10.8 * 4 + 20.9 * 6) / 2000, 5);
   expect(at(1, 20)).toBe(0);
   expect(() => relief(pack([1, 2, 3]))).toThrow("samples");
+});
+
+test("the country's ground stands at the relief's heights, faces up, covers only land, and is read in steps", () => {
+  // Sea in the first three columns, a plane rising east and south elsewhere.
+  const z = Array.from({ length: NX * NZ }, (_, k) => (k % NX < 3 ? NOWHERE : (k % NX) * 4 + Math.floor(k / NX) * 6));
+  const raw = pack(predict(z, NX));
+  const r = relief(raw);
+  for (const every of [1, 2]) {
+    const job = building(new THREE.Texture(), raw, [], every);
+    let steps = 0;
+    let made = job.next();
+    while (!made.done) (steps++, (made = job.next()));
+    // Its samples, the prediction undone and the heights take a step each, and the ground's rows come 24 a step.
+    if (every === 1) expect(steps).toBeGreaterThanOrEqual(18);
+    const top = made.value.group.getObjectByName("relief") as THREE.Mesh;
+    const p = top.geometry.getAttribute("position");
+    const n = top.geometry.getAttribute("normal");
+    expect(n.count).toBe(p.count);
+    let [off, tilted, west] = [0, 0, Infinity];
+    for (let i = 0; i < p.count; i++) {
+      // Each node stands at its own sample, exactly.
+      const [col, row] = [Math.round((p.getX(i) - SHEET.x) / SHEET.step), Math.round((p.getZ(i) - SHEET.z) / SHEET.step)];
+      if (p.getY(i) !== r.z[row * NX + col]) off++;
+      if (n.getX(i) !== 0 || n.getY(i) !== 1 || n.getZ(i) !== 0) tilted++;
+      west = Math.min(west, p.getX(i));
+    }
+    expect([off, tilted], `one in ${every}`).toEqual([0, 0]);
+    // Squares with no land at any corner are left out: the first drawn starts at the last column of sea.
+    expect(west).toBeCloseTo(SHEET.x + 2 * SHEET.step, 3);
+    expect(p.count).toBeGreaterThan(((NX - 3) / every) * ((NZ - 1) / every));
+  }
 });
 
 const file = join(aerial, "nation.ground");

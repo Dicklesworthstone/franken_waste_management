@@ -24,10 +24,18 @@ const NZ = Math.round(SHEET.deep / SHEET.step) + 1;
 
 /** Reads the relief: heights in units, and where there is no land near. */
 export function relief(raw: Uint8Array) {
-  const z = Float32Array.from(restore(unpack(raw), NX));
+  return heights(restore(unpack(raw), NX));
+}
+/** The relief from its samples, the prediction it was stored with undone. */
+function heights(samples: number[]) {
+  const z = Float32Array.from(samples);
   if (z.length !== NX * NZ) throw Error(`The relief has ${z.length} samples, not ${NX * NZ}`);
-  const land = Uint8Array.from(z, (v) => (v === NOWHERE ? 0 : 1));
-  for (let i = 0; i < z.length; i++) z[i] = land[i] ? z[i]! / 2000 : 0;
+  // In a loop of its own: Uint8Array.from with a function to map them took 8 to 11 ms in bun.
+  const land = new Uint8Array(z.length);
+  for (let i = 0; i < z.length; i++) {
+    land[i] = z[i] === NOWHERE ? 0 : 1;
+    z[i] = land[i] ? z[i]! / 2000 : 0;
+  }
   const height = (x: number, y: number) => {
     const u = Math.min(NX - 1.001, Math.max(0, (x - SHEET.x) / SHEET.step));
     const v = Math.min(NZ - 1.001, Math.max(0, (y - SHEET.z) / SHEET.step));
@@ -40,8 +48,14 @@ export function relief(raw: Uint8Array) {
   return { z, land, height };
 }
 
-function* build(picture: THREE.Texture, raw: Uint8Array, lines: number[][], every: number): Generator<void, Country> {
-  const { z, land, height } = relief(raw);
+/** The country built in short steps, for `slowly`: `every` takes one sample of the relief in so many. */
+export function* building(picture: THREE.Texture, raw: Uint8Array, lines: number[][], every: number): Generator<void, Country> {
+  // Read at once, the relief held a phone's page for 65 ms.
+  const samples = unpack(raw);
+  yield;
+  const restored = restore(samples, NX);
+  yield;
+  const { z, land, height } = heights(restored);
   yield;
   const group = new THREE.Group();
   group.name = "country";
@@ -68,9 +82,12 @@ function* build(picture: THREE.Texture, raw: Uint8Array, lines: number[][], ever
       index.push(node(i, j), node(i, j + 1), node(i + 1, j), node(i + 1, j), node(i, j + 1), node(i + 1, j + 1));
     }
   }
+  yield;
+  const up = new Float32Array(pos.length);
+  for (let i = 1; i < up.length; i += 3) up[i] = 1;
   const ground = new THREE.BufferGeometry();
   ground.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  ground.setAttribute("normal", new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  ground.setAttribute("normal", new THREE.Float32BufferAttribute(up, 3));
   ground.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   ground.setIndex(index);
   const top = new THREE.Mesh(ground, new THREE.MeshLambertMaterial({ map: picture, alphaTest: 0.5 }));
@@ -164,5 +181,5 @@ export async function makeCountry(base: string, small: boolean): Promise<Country
   t.flipY = false;
   t.anisotropy = 8;
   t.needsUpdate = true;
-  return slowly(build(t, raw, lines, small ? 2 : 1));
+  return slowly(building(t, raw, lines, small ? 2 : 1));
 }
