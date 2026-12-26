@@ -405,7 +405,8 @@ const KEPT = { stand: 0.75, crown: 0.3 };
  * out any whose place is too bright for a crown by then, and it tells live oaks and orchards from roofs.
  */
 export const crowns = (c: Cover, local: Kind[], across: number, most: number, seed = 5, found?: Found[]): Crown[] => finish(planting(c, local, across, most, seed, found));
-function* planting(c: Cover, local: Kind[], across: number, most: number, seed = 5, found?: Found[]): Generator<void, Crown[]> {
+/** The same in short steps, for `slowly`. */
+export function* planting(c: Cover, local: Kind[], across: number, most: number, seed = 5, found?: Found[]): Generator<void, Crown[]> {
   const { side, trees, rgb } = c;
   const roll = rng(seed);
   const patch = across / side;
@@ -421,16 +422,24 @@ function* planting(c: Cover, local: Kind[], across: number, most: number, seed =
     if (x < 0 || y < 0 || x >= side || y >= side) return;
     room[at] = Math.min(room[at]!, room[y * side + x]! + d);
   };
-  for (let y = 0; y < side; y++)
+  const [before, after] = [
+    [[-1, 0, near], [0, -1, near], [-1, -1, far], [1, -1, far]],
+    [[1, 0, near], [0, 1, near], [1, 1, far], [-1, 1, far]],
+  ] as const;
+  for (let y = 0; y < side; y++) {
+    if (y % 128 === 127) yield;
     for (let x = 0; x < side; x++) {
       const at = y * side + x;
-      if (room[at]) for (const [u, v, d] of [[-1, 0, near], [0, -1, near], [-1, -1, far], [1, -1, far]] as const) relax(at, x + u, y + v, d);
+      if (room[at]) for (const [u, v, d] of before) relax(at, x + u, y + v, d);
     }
-  for (let y = side - 1; y >= 0; y--)
+  }
+  for (let y = side - 1; y >= 0; y--) {
+    if (y % 128 === 0) yield;
     for (let x = side - 1; x >= 0; x--) {
       const at = y * side + x;
-      if (room[at]) for (const [u, v, d] of [[1, 0, near], [0, 1, near], [1, 1, far], [-1, 1, far]] as const) relax(at, x + u, y + v, d);
+      if (room[at]) for (const [u, v, d] of after) relax(at, x + u, y + v, d);
     }
+  }
   /** The canopy's colour over 15 m or so: one square may be all shadow. */
   const around = (at: number): [number, number, number] => {
     const sum = [0, 0, 0];
@@ -511,14 +520,16 @@ function* planting(c: Cover, local: Kind[], across: number, most: number, seed =
       return gray(second) > SHADE || c.water[own]! > 127 || c.smooth[own] ? undefined : first;
     };
     // Nothing that grows there is taller than a quarter over its kind's usual height: that is a mast or a pylon.
-    const real = found.flatMap((t) => {
+    const real: (Found & { at: number; fit: Kind[] })[] = [];
+    for (const [n, t] of found.entries()) {
+      if (n % 2048 === 2047) yield;
       const at = shown(t);
       const tall = local.filter((k) => t.height <= k.height * 1.25);
       // A spruce never spreads like an oak: of those, the kinds that grow a crown so wide, if there are any.
       const wide = tall.filter((k) => t.radius <= k.crown * 1.5);
       const fit = wide.length ? wide : tall;
-      return at === undefined || !fit.length ? [] : [{ ...t, at, fit }];
-    });
+      if (at !== undefined && fit.length) real.push({ ...t, at, fit });
+    }
     const part = Math.min(1, most / Math.max(1, real.length));
     wider = 1 / Math.sqrt(part);
     lay();
