@@ -806,17 +806,33 @@ timeout -k 10 3000 python3 -I -B tests/e2e/bd-050/matdb.py \
   --binary "$(command -v fwaste)" --compiler "$MATDB_XTASK" \
   --compiler-sha256 "$MATDB_XTASK_SHA256" --out "$work/check" |
   tee "$work/steps.jsonl"
-python3 -I -B tests/e2e/bd-050/test_matdb.py "$work/check"
+timeout -k 10 120 python3 -I -B tests/e2e/bd-050/test_matdb.py "$work/check" \
+  --steps "$work/steps.jsonl"
 jq '{scope, bundle_digest, compiler_sha256, materials: (.packs | length)}' "$work/check/summary.json"
 ```
 
 The script exports and compiles each of the 11 materials twice, compares
 the returned inputs, checks that both sets of binaries match byte for byte,
 and verifies that swapping two input packets triggers a refusal. It keeps
-the raw logs in `$work/check/logs`. The second command rereads the outputs,
-checks all compiler decisions against the W0 inputs and tests altered
-copies in memory. These checks establish local repeatability only. Upstream
-qualification remains open.
+the raw logs in `$work/check/logs`. The second command checks all compiler
+decisions against the W0 inputs and tests altered copies in memory.
+`--steps` also checks the recorded command order, arguments, exit codes,
+response digests and recovery actions. The replay reads the two executable
+paths from the log and never runs them.
+
+If that executable also supports `matdb-catalog`, add **`--catalog` to both
+Python commands** and use a fresh work directory. The first command gives
+the catalog its own seed directory under `$work/check/catalog`. It checks
+all 37 estimates and both bounds against the original W0 rows in coherent
+SI units. For example, the paper methane yield of **180 L/kg** must come
+back as **0.18 m³/kg** at 273.15 K and 101325 Pa on a dry mass basis.
+It also checks 259 refusals by omitting, changing or adding a coordinate.
+With `--catalog`, the replay requires all 327 steps when checking the log.
+Without it the original 29-step run is sufficient.
+
+The local catalog reports `reuse-basis` as `not-listed`. These checks show
+what the chosen executable did with the exported inputs. They confer no
+reuse rights. Upstream qualification remains open.
 
 ### Follow a claim refusal
 

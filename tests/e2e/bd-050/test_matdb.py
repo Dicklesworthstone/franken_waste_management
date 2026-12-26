@@ -1,13 +1,17 @@
 """GATE-MAT-01 development checks for crossed receipts and lost fields in real compiler output."""
 import argparse
 import json
+import re
+import shlex
 import sys
 from hmac import compare_digest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from matdb import (canonical, check_packs, check_receipt, check_source, check_tables, checked_tree, digest,
-                   distinct, regular, release, require)
+from matdb import (CONTEXT, canonical, catalog_seed, check_packs, check_receipt, check_tables, checked_tree,
+                   command, comparison, digest, distinct, quantities, regular, release, require, response, source_report)
+from step_log import parse_step
+import catalog
 
 
 def outputs(root, label, material):
@@ -18,28 +22,150 @@ def outputs(root, label, material):
             regular(Path(str(prefix) + ".stdout")), regular(Path(str(prefix) + ".stderr")))
 
 
-def replay(root):
+def recorded(root, name):
+    return tuple(regular(root / "logs" / f"{name}.{stream}") for stream in ("stdout", "stderr"))
+
+
+def check_reports(root, label, common):
+    def result(step, verb):
+        name = f"{label}-{step}"
+        stdout, stderr = recorded(root, name)
+        require(not stderr, f"unexpected stderr from {name}")
+        env, _, _ = response(name, [*CONTEXT, "wastedb", verb], 0, 0, stdout)
+        return env["result"]
+
+    report = result("export", "pack")
+    # Compare the recorded paths to each other. Never follow a path in an envelope.
+    path = report["written_root"]
+    suffix = "/catalog/data/matdb/seed-v1" if label == "catalog" else f"/{label}/source"
+    require(Path(path).is_absolute() and path.endswith(suffix)
+            and canonical(report) == canonical(dict(common, written_root=path)), f"wrong {label} export")
+    if label != "catalog":
+        preview = result("preview", "pack")
+        plan = dict(admissions=[], commit_supported=False, effects=[], source_output=path, verbs=["wastedb.pack"])
+        require(canonical(preview) == canonical(dict(common, plan=plan, written_root=None)), f"wrong {label} preview")
+    require(canonical(result("compare", "upstream-diff")) == canonical(comparison(common, path)),
+            f"wrong {label} comparison")
+    return Path(path)
+
+
+def check_crossed(root, groups):
+    checked_tree(root / "crossed", (f"{m}.json" for m in groups))
+    for m in groups:
+        actual = "msw_food" if m == "msw_paper" else m
+        require(regular(root / "crossed" / f"{m}.json") == regular(root / "second/returned" / f"{actual}.json"),
+                f"wrong crossed input for {m}")
+    stdout, stderr = recorded(root, "crossed-material")
+    env, codes, actions = response("crossed-material", [*CONTEXT, "wastedb", "upstream-diff"], 8, 8, stdout)
+    require(not stderr and env["result"] is None and codes == ["FWASTE-REF-205"]
+            and "source inputs differ for msw_paper" in env["refusals"][0]["cause"]
+            and env["refusals"][0]["next"] in actions, "wrong crossed material refusal")
+    return codes, actions
+
+
+def check_steps(root, rows, summary, companion, groups, base, refusal, catalog_calls):
+    """Rebuild the invocations. Only the two executable names come from the command strings."""
+    require(len(rows) >= 3, "incomplete compiler log")
+    require(all(isinstance(row.get("command"), str) for row in rows), "missing command string")
+    first = shlex.split(rows[0]["command"])
+    third = shlex.split(rows[2]["command"])
+    require(len(first) > 4 and third and all(Path(p).is_absolute() and "\0" not in p for p in (first[4], third[0])),
+            "missing absolute executable path")
+    binary, compiler = first[4], third[0]
+    pins = {"FWASTE_WASTEDB_EXPECTED_BUNDLE": companion["bundle_digest"],
+            "FWASTE_WASTEDB_EXPECTED_SIDECAR": companion["sidecar_root_digest"]}
+    expected_steps = []
+
+    def expect(name, argv, status=0):
+        codes, actions = refusal if name == "crossed-material" else ([], [])
+        expected = dict(log="ADR-VER-04", gate="GATE-MAT-01", bead="BD-050", run_id=summary["run_id"],
+                        step=name, command=shlex.join(list(map(str, argv))), exit_code=status,
+                        envelope_digest=digest(recorded(root, name)[0]), refusal_codes=codes, next_actions=actions)
+        expected_steps.append(expected)
+
+    def fw(name, *args, status=0):
+        expect(name, command(binary, [*CONTEXT, "wastedb", *args], pins), status)
+
+    for label in ("first", "second"):
+        src, packs, returned = (base / label / part for part in ("source", "packs", "returned"))
+        fw(label + "-preview", "pack", "--out", src, "--plan")
+        fw(label + "-export", "pack", "--out", src)
+        for m in sorted(groups):
+            expect(label + "-compile-" + m, [compiler, "matdb-pack", "--manifest", src / m / "manifest.tsv",
+                   "--out", packs / f"{m}.matdb", "--source-inputs", returned / f"{m}.json"])
+        fw(label + "-compare", "upstream-diff", "--against", src, "--source-inputs", returned)
+    fw("crossed-material", "upstream-diff", "--against", src, "--source-inputs", base / "crossed", status=8)
+    if catalog_calls:
+        workspace = base / "catalog"
+        seed = workspace / "data/matdb/seed-v1"
+        fw("catalog-export", "pack", "--out", seed)
+        for name, args, status in catalog_calls:
+            expect(name, ["env", f"CARGO_WORKSPACE_DIR={workspace}", compiler, "matdb-catalog", *args], status)
+        fw("catalog-compare", "upstream-diff", "--against", seed, "--source-inputs", returned)
+    match_steps(rows, expected_steps)
+
+
+def match_steps(rows, expected):
+    require(len(rows) == len(expected), "wrong step count")
+    for row, want in zip(rows, expected, strict=True):
+        require(canonical(row) == canonical(want), f"wrong command, status, output or remedy at {want['step']}")
+
+
+def replay(root, *, require_catalog=False, steps=None):
     # Only read the files written by matdb.py. Never run a recorded command.
-    companion, groups, _ = release()
+    companion, groups, held = release()
     summary = json.loads(regular(root / "summary.json"), object_pairs_hook=distinct)
     bundle = companion["bundle_digest"]
-    require(summary["scope"] == "local_development_only" and compare_digest(summary["bundle_digest"], bundle),
+    require(not require_catalog or "catalog" in summary, "catalog evidence required. Run matdb.py with --catalog")
+    use_catalog = require_catalog or "catalog" in summary or (root / "catalog").exists()
+    fields = {"scope", "run_id", "bundle_digest", "extension_digest", "fwaste_sha256", "compiler_sha256", "packs"}
+    children = {"first", "second", "crossed", "summary.json", "logs"}
+    if use_catalog:
+        fields.add("catalog")
+        children.add("catalog")
+    checked_tree(root, children)
+    require(summary.keys() == fields and summary["scope"] == "local_development_only"
+            and summary["run_id"].strip() and compare_digest(summary["bundle_digest"], bundle)
+            and all(re.fullmatch("[a-f0-9]{64}", summary[k]) for k in ("compiler_sha256", "fwaste_sha256")),
             "wrong release")
+    names = {"crossed-material"}
+    catalog_calls = []
     for label in ("first", "second"):
         run = root / label
-        checked_tree(run / "source", [*groups, "wastedb-ext.json"])
+        checked_tree(run, ("source", "returned", "packs"))
+        common = source_report(run / "source", companion, groups, held)
+        path = check_reports(root, label, common)
+        if label == "first":
+            base = path.parent.parent
+        require(path == base / label / "source", "crossed export paths")
+        names.update(f"{label}-{part}" for part in ("preview", "export", "compare"))
         checked_tree(run / "returned", (f"{m}.json" for m in groups))
-        files, packs = {}, {}
+        packs = {}
         for m, rows in groups.items():
             directory, binary, inputs, stdout, stderr = outputs(root, label, m)
-            files[m] = check_source(directory, m, rows, bundle)
+            names.add(f"{label}-compile-{m}")
             packs[m] = check_receipt(directory, m, rows, binary, inputs, stdout, stderr)
         check_packs(run / "packs", packs)
-        bound = canonical(dict(companion, materials=files))
-        require(regular(run / "source/wastedb-ext.json") == bound
-                and compare_digest(digest(bound), summary["extension_digest"]),
-                f"wrong source binding on the {label} run")
+        require(compare_digest(common["extension_digest"], summary["extension_digest"]), f"wrong {label} binding")
         require(canonical(packs) == canonical(summary["packs"]), f"different compiler outputs on the {label} run")
+    refusal = check_crossed(root, groups)
+    if use_catalog:
+        seed = catalog_seed(root / "catalog")
+        require(canonical(source_report(seed, companion, groups, held)) == canonical(common), "changed catalog inputs")
+        require(check_reports(root, "catalog", common) == base / "catalog/data/matdb/seed-v1",
+                "wrong catalog seed path")
+        names.update(("catalog-export", "catalog-compare"))
+
+        def read(name, args, status):
+            names.add(name)
+            catalog_calls.append((name, args, status))
+            return recorded(root, name)
+
+        result = catalog.exercise(groups, quantities, bundle, packs, read)
+        require(canonical(result) == canonical(summary["catalog"]), "wrong catalog summary")
+    checked_tree(root / "logs", (f"{n}.{suffix}" for n in names for suffix in ("stdout", "stderr")))
+    if steps is not None:
+        check_steps(root, steps, summary, companion, groups, base, refusal, catalog_calls)
     return bundle, groups, sum(p["decision_count"] for p in packs.values())
 
 
@@ -48,7 +174,7 @@ def replace(data, before, after):
     return data.replace(before, after, 1)
 
 
-def challenge(root, bundle, groups):
+def challenge(root, bundle, groups, steps=None):
     rejected = 0
 
     def reject(name, check, *args):
@@ -96,16 +222,69 @@ def challenge(root, bundle, groups):
         altered = [dict(decisions[0], **{field: value}), *decisions[1:]]
         reject(field, check_receipt, *args, packet, b"\n".join(map(canonical, altered)), stderr)
     reject("truncated binary", check_receipt, folder, material, rows, binary[:-1], packet, stdout, stderr)
+    if (root / "catalog").exists():
+        key = "msw2018.paper.bmp"
+        scalars, conditions = quantities(rows)
+        pack = decisions[0]["pack_hash"]
+        card = (material, rows, scalars, catalog.coordinates(conditions), key, bundle, pack)
+        raw, err = recorded(root, "catalog-" + key)
+        for before, after in [
+            (b"bmp-per-dry-mass=0.18 ", b"bmp-per-dry-mass=180 "),
+            (b"-lower=0.13 ", b"-lower=0.12 "), (b"-upper=0.23 ", b"-upper=0.24 "),
+            (b"; Estimate; claim=", b"; Measured; claim="), (b"uncertainty=Unstated", b"uncertainty=Known"),
+            (b"kg^-1", b"kg^1"), (b"AbsoluteTemperature", b"TemperatureDifference"),
+            (b"101325.0", b"101324.0"), (pack.encode(), b"0" * 64),
+            (b"reuse-basis\tnot-listed", b"reuse-basis\topen"), (b"claim-observation", b"missing-link"),
+        ]:
+            reject(before, catalog.card, *card, replace(raw, before, after), err)
+        reject("substituted catalog material", catalog.card, *card, *recorded(root, "catalog-bd.food.loose"))
+        # Try real outputs from the wrong request as well as a missing next action.
+        name = "catalog-bd.food.loose-missing-basis-as-received-wet"
+        empty, refusal = recorded(root, name)
+        packs = json.loads(regular(root / "summary.json"), object_pairs_hook=distinct)["packs"]
+        for changed in [(raw, refusal), (empty, refusal.split(b"; inspect")[0]),
+                        recorded(root, "catalog-bd.food.loose-outside-basis-as-received-wet")]:
+            def alter(step, args, status):
+                return changed if step == name else recorded(root, step)
+
+            reject("altered catalog refusal", catalog.exercise, groups, quantities, bundle, packs, alter)
+    if steps is not None:
+        def change(name, field, value):
+            row, = [s for s in steps if s["step"] == name]
+            require(row[field] != value, f"ineffective {field} challenge")
+            return [dict(s, **{field: value}) if s is row else s for s in steps]
+
+        def read(changed):
+            match_steps(changed, steps)
+
+        reject("missing step", read, steps[:-1])
+        reject("extra step", read, [*steps, steps[-1]])
+        reject("crossed commands", read, [steps[1], steps[0], *steps[2:]])
+        reject("stale digest", read, change("first-preview", "envelope_digest", "sha256:" + "0" * 64))
+        reject("success on crossed input", read, change("crossed-material", "exit_code", 0))
+        reject("lost remedy", read, change("crossed-material", "next_actions", []))
+        if (root / "catalog").exists():
+            reject("wrong catalog invocation", read, change("catalog-msw2018.paper.bmp", "command", "matdb-catalog"))
+            reject("wrong external exit", read, change("catalog-msw2018.paper.bmp-extra", "exit_code", 0))
     return rejected
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="output directory of a successful matdb.py run")
-    directory = parser.parse_args().directory
+    parser.add_argument("--catalog", action="store_true", help="require all catalog queries and refusal checks")
+    parser.add_argument("--steps", type=Path, help="also check command order, status, outputs and refusal actions")
+    args = parser.parse_args()
+    directory = args.directory
     try:
-        identity, materials, total = replay(directory)
-        count = challenge(directory, identity, materials)
-        print(f"Both runs matched {len(materials)} materials and {total} decisions each. Rejected {count} changes.")
+        log = None
+        if args.steps is not None:
+            log = [parse_step(line.decode(), "compiler") for line in regular(args.steps).splitlines()]
+        identity, materials, total = replay(directory, require_catalog=args.catalog, steps=log)
+        count = challenge(directory, identity, materials, log)
+        message = " Checked the material catalog." if (directory / "catalog").exists() else ""
+        if log is not None:
+            message += f" Checked {len(log)} steps."
+        print(f"Both runs matched {len(materials)} materials and {total} decisions each.{message} Rejected {count} changes.")
     except (ValueError, KeyError, TypeError, OSError, ArithmeticError, AttributeError, RecursionError) as error:
         sys.exit(f"W0 compiler output check failed. {error}")

@@ -20,6 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from check import BUILD, ROOT, canonical, digest, distinct, expected, framed, require
+from catalog import exercise as exercise_catalog
 from installed import CONTEXT, command, response
 from step_log import capture_steps
 import harness
@@ -209,7 +210,29 @@ def check_packs(packs, built):
     checked_tree(packs, names)
 
 
-def main(binary, compiler, compiler_sha256, out):
+def source_report(src, companion, groups, held):
+    checked_tree(src, [*groups, "wastedb-ext.json"])
+    files = {m: check_source(src / m, m, rows, companion["bundle_digest"]) for m, rows in groups.items()}
+    bound = canonical(dict(companion, materials=files))
+    require(regular(src / "wastedb-ext.json") == bound, "changed companion or unbound inputs")
+    return dict(kind="report", scope="local_matdb_sources", upstream_compared=False,
+                bundle_digest=companion["bundle_digest"], extension_digest=digest(bound), materials=files,
+                numeric_claims=37, market_links=7, total_claims=97, withheld=held, evidence_ceiling="Estimated")
+
+
+def comparison(common, source):
+    return dict(common, checked_root=str(source), matched_source_inputs=len(common["materials"]),
+                compiler_execution_verified=False, clean=True)
+
+
+def catalog_seed(workspace):
+    checked_tree(workspace, ("data",))
+    checked_tree(workspace / "data", ("matdb",))
+    checked_tree(workspace / "data/matdb", ("seed-v1",))
+    return workspace / "data/matdb/seed-v1"
+
+
+def main(binary, compiler, compiler_sha256, out, *, catalog=False):
     run = os.environ.get("FWASTE_E2E_RUN_ID", "w0-matdb-" + uuid.uuid4().hex)
     capture = os.environ.get("FWASTE_E2E_CAPTURE")
     for name in list(os.environ):
@@ -267,13 +290,7 @@ def main(binary, compiler, compiler_sha256, out):
         require(not src.exists() and preview["written_root"] is None and preview["plan"]["effects"] == [],
                 "preview wrote files or announced an effect")
         report = fw(label + "-export", "pack", "--out", src)
-        checked_tree(src, [*groups, "wastedb-ext.json"])
-        files = {m: check_source(src / m, m, rows, companion["bundle_digest"]) for m, rows in groups.items()}
-        bound = canonical(dict(companion, materials=files))
-        require(regular(src / "wastedb-ext.json") == bound, "changed companion or unbound inputs")
-        common = dict(kind="report", scope="local_matdb_sources", upstream_compared=False,
-                      bundle_digest=companion["bundle_digest"], extension_digest=digest(bound), materials=files,
-                      numeric_claims=37, market_links=7, total_claims=97, withheld=held, evidence_ceiling="Estimated")
+        common = source_report(src, companion, groups, held)
         require(canonical(report) == canonical(dict(common, written_root=str(src)))
                 and all(canonical(preview[k]) == canonical(v) for k, v in common.items()), "wrong export report")
         built = {}
@@ -287,9 +304,8 @@ def main(binary, compiler, compiler_sha256, out):
         check_packs(packs, built)
         checked_tree(returned, (f"{m}.json" for m in groups))
         result = fw(label + "-compare", "upstream-diff", "--against", src, "--source-inputs", returned)
-        require(canonical(result) == canonical(dict(common, checked_root=str(src), matched_source_inputs=len(groups),
-                                                  compiler_execution_verified=False, clean=True)), "wrong comparison")
-        passes.append(dict(extension_digest=digest(bound), packs=built))
+        require(canonical(result) == canonical(comparison(common, src)), "wrong comparison")
+        passes.append(dict(extension_digest=common["extension_digest"], packs=built))
 
     require(passes[0] == passes[1], "changed inputs or binary packs between builds")
     for m in groups:
@@ -302,13 +318,32 @@ def main(binary, compiler, compiler_sha256, out):
         actual = returned / "msw_food.json" if packet.name == "msw_paper.json" else packet
         write(crossed / packet.name, regular(actual))
     fw("crossed-material", "upstream-diff", "--against", src, "--source-inputs", crossed, status=8)
+    optional = {}
+    if catalog:
+        # Give matdb-catalog its own seed tree. It must see only our export.
+        workspace = out / "catalog"
+        seed = workspace / "data/matdb/seed-v1"
+        seed.parent.mkdir(parents=True)
+        report = fw("catalog-export", "pack", "--out", seed)
+        require(canonical(report) == canonical(dict(common, written_root=str(seed))), "wrong catalog export")
+
+        def invoke(name, args, status):
+            require(compare_digest(sha(compiler), compiler_sha256), "catalog executable changed before invocation")
+            argv = ["env", f"CARGO_WORKSPACE_DIR={workspace}", str(compiler), "matdb-catalog", *args]
+            return step(name, argv, status=status)
+
+        optional["catalog"] = exercise_catalog(groups, quantities, companion["bundle_digest"], passes[0]["packs"], invoke)
+        actual = source_report(catalog_seed(workspace), companion, groups, held)
+        require(canonical(actual) == canonical(common), "catalog changed its source tree")
+        result = fw("catalog-compare", "upstream-diff", "--against", seed, "--source-inputs", returned)
+        require(canonical(result) == canonical(comparison(common, seed)), "wrong catalog comparison")
     require(compare_digest(sha(compiler), compiler_sha256) and compare_digest(sha(binary), cli),
             "changed executable during the check")
     if capture is not None:
         os.environ["FWASTE_E2E_CAPTURE"] = capture
     capture_steps(lines, outputs)
     write(out / "summary.json", canonical(dict(passes[0], run_id=run, bundle_digest=companion["bundle_digest"],
-          fwaste_sha256=cli, compiler_sha256=compiler_sha256, scope="local_development_only")) + b"\n")
+          fwaste_sha256=cli, compiler_sha256=compiler_sha256, scope="local_development_only", **optional)) + b"\n")
     print(*lines, sep="\n")
 
 
@@ -318,9 +353,11 @@ if __name__ == "__main__":
     parser.add_argument("--compiler", required=True, type=Path, help="trusted external xtask executable")
     parser.add_argument("--compiler-sha256", required=True, help="expected lowercase SHA-256 of the executable")
     parser.add_argument("--out", required=True, type=Path, help="new private directory for both runs")
+    parser.add_argument("--catalog", action="store_true", help="also evaluate W0 support with matdb-catalog")
     args = parser.parse_args()
     try:
-        main(args.binary.resolve(), args.compiler.resolve(), args.compiler_sha256, args.out.absolute())
+        main(args.binary.resolve(), args.compiler.resolve(), args.compiler_sha256, args.out.absolute(),
+             catalog=args.catalog)
     except (ValueError, KeyError, TypeError, OSError, ArithmeticError, AttributeError, RecursionError) as exc:
         print(f"W0 compiler check failed. {exc}. Review the inputs and logs. Retry in a new directory.", file=sys.stderr)
         sys.exit(8)
