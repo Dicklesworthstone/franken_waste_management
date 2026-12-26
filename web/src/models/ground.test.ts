@@ -332,12 +332,13 @@ describe("trees a laser found", () => {
     expect(part("1002320", "CA", 0.02, 0.42, 0.02, 0.12).length).toBeGreaterThan(700);
     expect(part("1002320", "CA", 0.22, 0.3, 0.77, 0.84).length).toBeLessThan(8);
   });
-  test.skipIf(!reader || !has("1007816.webp", "1007816.trees"))("are as low in an orchard as the survey measured them", () => {
-    // The groves on the hill south of the road by Simi Valley, CA. The kinds that grow there reach 15 m in the wild.
-    const grove = part("1007816", "CA", 0.46, 0.62, 0.55, 0.72).map((t) => t.height).sort((a, b) => a - b);
+  test.skipIf(!reader || !has("1004010.webp", "1004010.trees"))("are as low in an orchard as the survey measured them", () => {
+    // The orchard rows south of Forward Landfill, CA, where the survey met 5,938 trees, half of them under 8.8 m. The
+    // kinds that grow wild there reach 15 m and more.
+    const grove = part("1004010", "CA", 0.4, 0.75, 0.72, 0.95).map((t) => t.height).sort((a, b) => a - b);
     expect(grove.length).toBeGreaterThan(300);
-    expect(grove[grove.length >> 1]!).toBeGreaterThan(3.5);
-    expect(grove[grove.length >> 1]!).toBeLessThan(7);
+    expect(grove[grove.length >> 1]!).toBeGreaterThan(7.5);
+    expect(grove[grove.length >> 1]!).toBeLessThan(10);
   });
   for (const [id, state, at, across] of [["flown", "ME", SURVEYED, (flown.size - 1) * flown.step], ["1005488", "NY", place(byId("1005488")).at, ACROSS]] as const)
     test.skipIf(!reader || !has(`${id}.webp`, `${id}.trees`))(`${id}: the survey and the photograph show the same woods`, () => {

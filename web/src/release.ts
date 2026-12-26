@@ -194,13 +194,14 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts in 1c2294f447f36c603988c6eacaec758d79f34200.
+/** The reviewed output of src/extract.ts, last changed when src/located.json moved 16 landfills to their LMOP points.
+ * Compared field by field with the cut before it, only those 16 changed: point, terrain window and gauge.
  * Changing the federal cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "def388e13ca1c06c6300cb01103dd9c4d4f9fc8b0fd778d5e36dd14917476b76",
+  "fleet.json.br": "e90a56a9efd2c4327e976fd1c7b5ad3ac1849680547454a267ce0a5698085bd8",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
-  "rain.bin.br": "de9ac3855b614f202037f5457fca1c352b31c3ff44b3d82a2a6e6017100a94b2",
-  "terrain.bin.br": "97a85a883b1c0221bb7fd2dddadfca45e5945942f2985f558362c82013b3e190",
+  "rain.bin.br": "5a3a5ba85769ef3e59d4c8325c9cdf3224b46c67f8a11217f70e921c0bbdd9a1",
+  "terrain.bin.br": "1ce86bae22aecc3d54787b3bf4b89874f12965702cb6c1860d5f3b81d1e9a362",
 } as const;
 export type ExtractFile = keyof typeof federal;
 export const extractFiles = Object.keys(federal) as ExtractFile[];

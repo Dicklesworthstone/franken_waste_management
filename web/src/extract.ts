@@ -7,6 +7,12 @@
  * lidar, NOAA daily rain, and Census outlines. The studies themselves stay private, as do state records, documents
  * released under FOIA and anything licensed. Rerun it when a study changes, then `bun test src` to compare the engine
  * with the numbers EPA published.
+ *
+ * Each landfill stands where its GHGRP filing puts it, except those in src/located.json. There the filed point misses
+ * the landfill, and the point EPA's Landfill Methane Outreach Program gives for the same landfill finds it. Both NAIP
+ * squares were judged by Claude in two passes that did not see each other's answers, and the entry says what each
+ * square shows. Such a landfill takes its point, its terrain window and its rain gauge from its LMOP record, which the
+ * filing names as its own.
  */
 import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -35,6 +41,19 @@ const int16 = (text: string) => {
 const [national, airspace, methane, relief, lidar] = await Promise.all(["national.json", "airspace.json", "methane.json", "relief.json", "lidar.json"].map(read));
 const storm = await read("storm.json");
 const records = new Map<string, any>(national.records.filter((r: any) => r.source === "hh").map((r: any) => [r.id, r]));
+const outreach = new Map<string, any>(national.records.filter((r: any) => r.source === "lmop").map((r: any) => [r.id, r]));
+const located = JSON.parse(readFileSync(join(import.meta.dir, "located.json"), "utf8")) as Record<string, { lmop: string; seen: string }>;
+/** The record that places a filing: its own, or the LMOP record src/located.json names for it. */
+const placing = (id: string) => {
+  const filed = records.get(id);
+  const moved = located[id.slice(3)];
+  if (!moved) return { where: filed, terrain: id };
+  // Only the LMOP record that EPA links to this very filing may move it.
+  const named = (filed.links ?? []).some((l: any) => l.to === moved.lmop && l.via?.includes("ghgrp"));
+  const where = outreach.get(moved.lmop);
+  if (!named || !where?.point) throw Error(`src/located.json: ${moved.lmop} is not EPA's LMOP record for ${id}.`);
+  return { where, terrain: moved.lmop };
+};
 
 /** "CITY OF GRAND PRAIRIE LANDFILL" as a person would write it. */
 const SMALL = new Set(["of", "and", "the", "at", "for", "in", "on"]);
@@ -74,11 +93,11 @@ for (const [id, r] of Object.entries<any>(airspace.records)) {
   // An area entered in acres or square feet would draw a needle or a pancake.
   const depth = Number(f.submitted_t) / 0.8 / area;
   if (!(depth > 1.5 && depth < 130)) { skip("area doesn’t fit the tonnage"); continue; }
-  const where = records.get(id);
+  const { where, terrain } = placing(id);
   const site: Site = {
     id: id.slice(3),
     name: nice(r.name),
-    city: nice(where.city ?? ""),
+    city: nice(records.get(id).city ?? ""),
     state: r.state,
     at: where.point.map((v: number) => Math.round(v * 1e4) / 1e4),
     year: f.year,
@@ -114,7 +133,7 @@ for (const [id, r] of Object.entries<any>(airspace.records)) {
   }
 
   // Terrain and weather: a whole 1.6 km window and a complete 2025 at a nearby gauge.
-  const s = storm.records[id];
+  const s = storm.records[terrain];
   const near = s?.full && s.rain["2025"]?.[0];
   if (near) {
     const grid = relief.patches[s.grid];
@@ -133,6 +152,9 @@ for (const [id, r] of Object.entries<any>(airspace.records)) {
   }
   sites.push(site);
 }
+// A moved landfill must still be on the map, with its terrain and rain.
+for (const id of Object.keys(located))
+  if (sites.find((s) => s.id === id)?.grid === undefined) throw Error(`src/located.json: ${id} is not drawn with terrain. Check the entry.`);
 /** The studies deflate some grids and not others. */
 function inflate(text: string) {
   const raw = Buffer.from(text, "base64");

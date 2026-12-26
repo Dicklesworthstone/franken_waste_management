@@ -2,7 +2,8 @@
 
 Each twin on [franken-waste.com](https://franken-waste.com) combines three things: US federal data, a design that
 fills in what the data does not say, and an engine that computes what happens. This page says which part is which, so a
-reader can tell a measurement from a model. It describes the site as deployed on 2026-12-26 (web code at `b3ed609`).
+reader can tell a measurement from a model. It describes the site as deployed on 2026-12-26, with the 16 landfills
+moved in step 1.
 When a twin changes, this page changes with it; an older description is replaced, not kept beside the new one.
 
 ## The data
@@ -12,7 +13,7 @@ in `web/data/`).
 
 | File | What it holds | Source | Coverage |
 |---|---|---|---|
-| `web/data/fleet.json.br` | Each landfill's name, place, first year, tonnes placed in every year since, waste area, design capacity and filed gas figures | EPA Greenhouse Gas Reporting Program, subpart HH | 894 landfills; 743 with gas figures |
+| `web/data/fleet.json.br` | Each landfill's name, place, first year, tonnes placed in every year since, waste area, design capacity and filed gas figures | EPA Greenhouse Gas Reporting Program, subpart HH; for 16 landfills whose filed point misses them, the place from EPA's LMOP record for the same landfill (`web/src/located.json`) | 894 landfills; 743 with gas figures |
 | the same file, `dots` | Other mapped landfill locations | LMOP, EIA, RCRA and four other federal record sets | points only, no twin |
 | `web/data/terrain.bin.br` | 65 × 65 heights, 25 m apart, around each landfill | USGS elevation | 699 landfills |
 | `web/data/rain.bin.br` | Daily rain for 2025 at the nearest gauge with a whole year | NOAA | 699 landfills |
@@ -42,7 +43,8 @@ filings, to 2070, which grow at a rate the reader sets. *Computed by:* the site 
 fills.
 
 **Storm** (`figures/storm.ts`). *Measured:* the ground (25 m for the engine; the 6.25 m square, the photograph and any
-surveyed trees are only drawn), and the 2025 daily rain. *Designed:* the cell, which opens on the wettest drainage path
+surveyed trees are only drawn), and the 2025 daily rain. The square is centred on the filed point, which misses some
+landfills (step 1 below). *Designed:* the cell, which opens on the wettest drainage path
 of 40 ha or less (`twin.ts`), and the site plan: pumps, a sump, a tank, two trucks, and a treatment line that the page
 opens with down for a week in the wettest spell. *Computed
 by:* the site engine's `storm` twin, hour by hour for the year. The tanker's route search is JavaScript.
@@ -75,27 +77,47 @@ FrankenSim for the walking floor, the flare, the trees and the gulls.
 The goal is a twin of every US landfill from federal data: its real ground, photograph, filings and reports, with
 physics wherever something moves. The steps below are in order, and each says where it stands.
 
-1. **Find each landfill's footprint from federal data.** *Not done.* Two tries used elevation alone, and both failed:
-   - The first took the region standing above a morphological opening of the 3DEP square. It found 139 ha where 22 ha
-     is filed (EPA 1000010), and 247 ha with a 128 m "height" where 54 ha is filed (EPA 1000046).
-   - The second grew the most prominent rise near the filed point until its area matched the filing. Drawn over the
-     photographs, it was wrong at all four landfills inspected. It traced ridges beside a canyon fill (1000046), a
-     factory across a river from the landfill (1000090), one old mound beside the lined cells (1000010), and a 2 ha
-     pile (1000287).
+1. **Put each landfill's square on the landfill.** *16 moved; about 250 to judge.* The square is cut around the point
+   in the landfill's GHGRP filing. EPA's Landfill Methane Outreach Program (LMOP) gives its own point for the same
+   landfill, and the filing links to it. Of the 699 squares, 267 have the LMOP point 0.8 km or more away, which puts it
+   outside the square; 135 have it beyond 1.6 km.
 
-   The filed point is often off the waste, and relief and buildings stand higher than the landfill. Canyon fills and
-   cells dug below grade have no rise at all. Yet every photograph shows its landfill plainly: graded bare soil,
-   benches, lined cells and haul roads. The next method will read the photograph, with the elevation and the filed area
-   as checks. It will be checked against Juniper Ridge, whose surveys show where the ground was filled, and by eye
-   against the photographs.
-2. **Stand Space and Gas on the measured landfill.** *Not started; depends on step 1.* Where a landfill has a footprint
+   Neither point is reliably right. In a sample of 48 squares judged by eye, 4 showed no landfill and 3 only an edge of
+   one. At Maloy TX, Daviess County IN and Hayes IN the GHGRP square shows the landfill while LMOP is 3 to 7.5 km off;
+   at Ontario County NY, McCombs TX and Osage OK it is the other way round. A colour classifier choosing between the two
+   squares agreed with the readers on only 18 of 23 pairs, sometimes wrongly and with a wide margin.
+
+   So the photographs decide. The judging is done by Claude, the AI model that maintains this site, in two separate
+   passes that do not see each other's answers: a helper agent looked at both squares for 24 landfills, and the main
+   session looked again. They chose the same square every time both judged one. For the 16 where both passes saw the
+   landfill only in the LMOP square,
+   `web/src/located.json` moves the twin there and records what each square shows. The squares they left showed downtown
+   Irving TX, for example, and the homes and hills beside Simi Valley CA. The extract takes such a landfill's point,
+   terrain window and rain gauge from its LMOP record, and it accepts only the LMOP record the filing itself names. The
+   other pairs are still to be judged, and some squares show no landfill at either point.
+2. **Find each landfill's footprint.** *Not done.* Four methods have been tried, scored against footprints traced by
+   eye on a 16 by 16 grid of 100 m cells over each square:
+   - Elevation alone, twice. The region above a morphological opening of the 3DEP square found 139 ha where 22 ha is
+     filed (EPA 1000010). Growing the most prominent rise until it matched the filed area traced ridges, a factory and a
+     2 ha pile at the four landfills drawn over their photographs.
+   - A cell classifier on the photograph's colour and texture and the ground's slope, trained on 46 landfills traced by
+     eye. Tested on each landfill with the others as training, its footprints overlapped the traced ones by 0.42 at
+     best (intersection over union; a random forest and a boosted model did the same). Capped grass mounds look like
+     pasture, and working faces look like quarries.
+   - Tracing by eye, by Claude. A helper agent traced 48 landfills in 12 minutes, about 3,100 tokens each. Where it and
+     the main session traced the same square without seeing each other's, the footprints overlapped by 0.73 on average
+     (0.51 to 0.91).
+
+   Tracing reads the photograph well, and the classifier does not. The next steps are to trace every landfill and then
+   set each edge from the 6.25 m ground and the photograph, since a 100 m cell is too coarse for a volume.
+3. **Stand Space and Gas on the measured landfill.** *Not started; depends on steps 1 and 2.* Where a landfill has a footprint
    and a square, its surface will come from 3DEP and its photograph from NAIP, with the base estimated from the ground
    around it. The measured landfill will replace the model mound. The model mound stays only where no square exists,
    with a credit that says so.
-3. **Measure the fill between two lidar surveys at every landfill flown twice.** *One landfill so far.* The Lidar twin
+4. **Measure the fill between two lidar surveys at every landfill flown twice.** *One landfill so far.* The Lidar twin
    covers Juniper Ridge. Extending it needs two surveys' point clouds per landfill. That waits for disk room: the
    working disk has under 40 GB free.
-4. **Run Storm on the 6.25 m ground.** *Not started.* The engine runs on the 25 m grid; the finer square is only drawn.
-5. **Cover landfills that do not file under subpart HH.** *Not started.* The 894 reporters are the landfills large
+5. **Run Storm on the 6.25 m ground.** *Not started.* The engine runs on the 25 m grid; the finer square is only drawn.
+6. **Cover landfills that do not file under subpart HH.** *Not started.* The 894 reporters are the landfills large
    enough to file. The map's other points have no twin.
-6. **Replace the hero's invented cell with a real one.** *Not started.*
+7. **Replace the hero's invented cell with a real one.** *Not started.*
