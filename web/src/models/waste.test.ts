@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
 import { stats } from "./kit";
-import { cutFace, cutGeometry, LITTER, litterGeometry, makeLitter, wasteMaterial } from "./waste";
+import { cutFace, cutGeometry, cutting, LITTER, litterGeometry, loose, makeLitter, tight, wasteMaterial } from "./waste";
 
 const size = (kind: (typeof LITTER)[number]) => {
   const v = new THREE.Vector3();
@@ -87,3 +87,29 @@ test("the shaders find every piece of three.js they build on", () => {
     expect(s.fragmentShader).not.toBe(THREE.ShaderLib.standard.fragmentShader);
   }
 });
+
+test("each heap the page photographs lays its copies a kind of thing a step", () => {
+  // All of a heap's copies, thousands, were set in its last step.
+  let set = 0;
+  const at = THREE.InstancedMesh.prototype.setMatrixAt;
+  THREE.InstancedMesh.prototype.setMatrixAt = function (this: THREE.InstancedMesh, i, m) {
+    set++;
+    return at.call(this, i, m);
+  };
+  try {
+    for (const heap of [loose(), tight(), cutting()]) {
+      const per: number[] = [];
+      for (;;) {
+        set = 0;
+        const r = heap.next();
+        per.push(set);
+        if (r.done) break;
+      }
+      const all = per.reduce((a, b) => a + b, 0);
+      expect(all).toBeGreaterThan(5000);
+      expect(Math.max(...per)).toBeLessThan(all * 0.4);
+    }
+  } finally {
+    THREE.InstancedMesh.prototype.setMatrixAt = at;
+  }
+}, 60_000);

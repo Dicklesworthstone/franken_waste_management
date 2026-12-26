@@ -372,6 +372,8 @@ export function litterGeometry(kind: LitterKind, seed = 1): THREE.BufferGeometry
   }
   return g;
 }
+/** Whether that shape is made yet. */
+const made = (kind: LitterKind, seed = 1) => shapes.has(kind + seed);
 
 /** The same shape with points closer together than `grain` metres made one, for objects seen from far off. */
 function coarse(g: THREE.BufferGeometry, grain: number): THREE.BufferGeometry {
@@ -690,6 +692,11 @@ function* heap(o: { side: boolean; span: number; count: number; seed: number; di
   const m = new THREE.Matrix4();
   for (const [k, t] of things.entries()) {
     if (k % 500 === 0) yield;
+    // The first of a kind makes its shape, in a step of its own: made together, they held a phone's page for 60 ms.
+    if (!made(t.kind)) {
+      litterGeometry(t.kind, 1);
+      yield;
+    }
     const [x, y] = o.place(r, t, m, o.span);
     const reach = litterGeometry(t.kind, 1).boundingSphere!.radius * t.size * 1.35;
     for (const i of [-1, 0, 1])
@@ -703,6 +710,8 @@ function* heap(o: { side: boolean; span: number; count: number; seed: number; di
       }
   }
   for (const [kind, list] of lists) {
+    // A kind a step: a kind's copies, with those over the tile's edges, run to thousands.
+    yield;
     const mat = photo(o.side);
     mat.uniforms.rough!.value = KINDS[kind].rough;
     mat.uniforms.dirt!.value = o.dirt;
@@ -813,7 +822,7 @@ const q0 = new THREE.Quaternion();
 const e0 = new THREE.Euler();
 const [p0, s0] = [v3(), v3()];
 /** As a truck leaves it: tumbled every way, half a metre deep. */
-function* loose() {
+export function* loose() {
   const scene = yield* heap({
     side: false,
     span: SURFACE,
@@ -835,7 +844,7 @@ function* loose() {
  * aerial photographs the open faces at Douglas County OR and at landfill 1003911 are 1.7 and 1.1 times as bright as the
  * bare soil beside them, and grayer than it.
  */
-function* tight() {
+export function* tight() {
   const scene = yield* heap({
     side: false,
     span: SURFACE,
@@ -856,7 +865,7 @@ function* tight() {
   return scene;
 }
 /** A cut through old lifts: everything lies nearly level, thin, and brown with fines. */
-function* cutting() {
+export function* cutting() {
   const scene = yield* heap({
     side: true,
     span: CUT,
