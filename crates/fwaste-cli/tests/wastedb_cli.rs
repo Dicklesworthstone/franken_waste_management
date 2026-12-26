@@ -97,6 +97,131 @@ fn changed_row(source: &str, id: &str, field: &str, value: &str) -> String {
 }
 
 #[test]
+fn the_installed_reader_matches_the_proposal_made_before_its_first_query() {
+    use fwaste_verify::e2e::{ExpectedStep, check_registered, expectations};
+
+    let scratch = PackRun::new();
+    let dir = scratch.0.canonicalize().unwrap();
+    let capture = dir.join("private");
+    std::fs::create_dir(&capture).unwrap();
+    let binary = std::fs::canonicalize(env!("CARGO_BIN_EXE_fwaste")).unwrap();
+    let pin = format!("{:x}", Sha256::digest(std::fs::read(&binary).unwrap()));
+    let script = "tests/e2e/bd-050/installed.py";
+    let run = "installed-w0-steps";
+    let invoke = |path: &Path, options: &[&str]| {
+        Command::new("timeout")
+            .current_dir(repo_root())
+            .env("FWASTE_E2E_CAPTURE", &capture)
+            .env("FWASTE_E2E_RUN_ID", run)
+            .args(["-k", "10", "300", "python3", "-I", "-B", script, "--binary"])
+            .arg(path)
+            .args(options)
+            .output()
+            .unwrap()
+    };
+    let proposed = invoke(&binary, &["--registration"]);
+    assert!(
+        proposed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&proposed.stderr)
+    );
+    let proposal: Value = serde_json::from_slice(&proposed.stdout).unwrap();
+    assert_eq!(proposal["id"], "e2e:bd-050-installed");
+    assert_eq!(proposal["gate"], "GATE-MAT-01");
+    assert_eq!(
+        proposal["argv"],
+        json!([
+            "python3",
+            "-I",
+            "-B",
+            script,
+            "--binary",
+            binary,
+            "--binary-sha256",
+            pin
+        ])
+    );
+    let plan = expectations(&proposal["steps"]).unwrap();
+    ExpectedStep::check_task("e2e:bd-050-installed", &plan).unwrap();
+    assert_eq!(plan.len(), 114);
+    // The same program at a different location produces a different command for every step.
+    let other = dir.join("same binary at another location");
+    std::fs::copy(&binary, &other).unwrap();
+    let alternate = invoke(&other, &["--registration"]);
+    assert!(alternate.status.success());
+    let second: Value = serde_json::from_slice(&alternate.stdout).unwrap();
+    assert_eq!(second["argv"][7], pin);
+    let other_plan = expectations(&second["steps"]).unwrap();
+    assert_eq!(other_plan.len(), plan.len());
+    assert!(std::fs::read_dir(&capture).unwrap().next().is_none());
+    let rejected = invoke(&binary, &["--binary-sha256", &"0".repeat(64)]);
+    assert_eq!(rejected.status.code(), Some(8));
+    assert!(rejected.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("expected SHA-256"));
+    assert!(std::fs::read_dir(&capture).unwrap().next().is_none());
+
+    let actual = invoke(&binary, &["--binary-sha256", &pin]);
+    assert!(
+        actual.status.success(),
+        "{}",
+        String::from_utf8_lossy(&actual.stderr)
+    );
+    assert!(actual.stderr.is_empty());
+    let log = String::from_utf8(actual.stdout).unwrap();
+    let read = |name: &str| {
+        let key = format!("{:x}", Sha256::digest(name.as_bytes()));
+        std::fs::read(capture.join(key)).map_err(|err| err.to_string())
+    };
+    assert_eq!(
+        check_registered(&log, run, "GATE-MAT-01", &plan, read),
+        Ok(114)
+    );
+    // Keep the log and all 114 corresponding capture headers consistent with each other.
+    assert!(check_registered(&log, run, "GATE-MAT-01", &other_plan, read).is_err());
+    let registration = dir.join("proposal.json");
+    let different = dir.join("alternate.json");
+    let steps = dir.join("steps.jsonl");
+    std::fs::write(&registration, &proposed.stdout).unwrap();
+    std::fs::write(&different, &alternate.stdout).unwrap();
+    std::fs::write(&steps, log).unwrap();
+    let replay = |spec: &Path, reviewed: &Path| {
+        Command::new("timeout")
+            .current_dir(repo_root())
+            .env_remove("FWASTE_E2E_CAPTURE")
+            .args([
+                "-k",
+                "10",
+                "120",
+                "python3",
+                "-I",
+                "-B",
+                "tests/e2e/bd-050/test_installed.py",
+            ])
+            .arg(&capture)
+            .args([run, "--registration"])
+            .arg(spec)
+            .arg("--binary")
+            .arg(reviewed)
+            .stdin(std::fs::File::open(&steps).unwrap())
+            .output()
+            .unwrap()
+    };
+    let offline = replay(&registration, &other);
+    assert!(
+        offline.status.success(),
+        "{}",
+        String::from_utf8_lossy(&offline.stderr)
+    );
+    assert!(String::from_utf8_lossy(&offline.stdout).contains("matched the proposed commands"));
+    let wrong_path = replay(&different, &binary);
+    assert_eq!(wrong_path.status.code(), Some(8));
+    assert!(String::from_utf8_lossy(&wrong_path.stderr).contains("incorrect command"));
+    let wrong_bytes = replay(&registration, &steps);
+    assert_eq!(wrong_bytes.status.code(), Some(8));
+    assert!(String::from_utf8_lossy(&wrong_bytes.stderr).contains("registration differs"));
+}
+
+#[test]
 fn follow_emitted_remedies_in_an_empty_directory() {
     let scratch = PackRun::new();
     let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local-bd014".into());
