@@ -115,8 +115,13 @@ physics wherever something moves. The steps below are in order, and each says wh
    around it. The measured landfill will replace the model mound. The model mound stays only where no square exists,
    with a credit that says so.
 4. **Measure the fill between two lidar surveys at every landfill flown twice.** *One landfill so far.* The Lidar twin
-   covers Juniper Ridge. Extending it needs two surveys' point clouds per landfill. That waits for disk room: the
-   working disk has under 40 GB free.
+   covers Juniper Ridge. USGS has flown two or more surveys over 557 of the 926 EPA-reporting landfills in the lidar
+   study, which so far has compared the 1 m elevation of two surveys at 47 places. Only at Juniper Ridge is the change
+   around the edge of the 1 km window near zero (8 mm). Elsewhere the ground at the edge moved 3 to 9 cm between
+   surveys, about as much as the average change inside, so most of the apparent fill there is a difference between
+   the surveys rather than waste. The next steps are to correct each pair by its edge, to centre each window on the
+   landfill once step 1 has placed it, and to read the elevation tiles (about 3.5 MB each) in memory so that nothing
+   piles up on disk.
 5. **Run Storm on the 6.25 m ground.** *Not started.* The engine runs on the 25 m grid; the finer square is only drawn.
 6. **Cover landfills that do not file under subpart HH.** *Not started.* The 894 reporters are the landfills large
    enough to file. The map's other points have no twin.
