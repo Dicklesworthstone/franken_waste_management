@@ -38,7 +38,10 @@ export interface Site {
   gauge?: [index: number, km: number];
 }
 export interface Fleet {
+  /** The landfills whose filings add up to a ledger. */
   sites: Site[];
+  /** The landfills drawn by their ground and rain alone. */
+  plain: Plain[];
   /**
    * A NOAA gauge and the one year of its daily rain that rain.bin.br holds, or, with `grid`, the nClimGrid-Daily cell
    * that stands in where no gauge within 25 km has a whole year (`at` is its middle).
@@ -49,8 +52,36 @@ export interface Fleet {
   /** Every other mapped place in the national inventory, in twentieths of a degree. */
   dots: number[];
 }
-/** One landfill's own file: its filings, and the ground and weather around it where there is a whole window of each. */
-export interface Place extends Omit<Site, "grid" | "low" | "gauge"> {
+/**
+ * A landfill drawn by its ground and rain alone: one whose HH filings do not add up to a ledger, or an LMOP landfill that
+ * files nothing under subpart HH. It carries only what its record says.
+ */
+export interface Plain {
+  /** EPA's facility number, or L and the number of the LMOP landfill. */
+  id: string;
+  name: string;
+  city: string;
+  state: string;
+  at: [lon: number, lat: number];
+  /** The record it comes from: an HH filing, or EPA's Landfill Methane Outreach Program. */
+  from: "hh" | "lmop";
+  /** Whether it still takes waste, where the record says. */
+  open?: boolean;
+  grid: number;
+  low: number;
+  gauge: [index: number, km: number];
+}
+/** One landfill's own file: its filings where they add up, and the ground and weather around it where there is a whole window of each. */
+export type Place = Filed | Bare;
+/** A landfill with a ledger: its filings, and its ground where there is a whole window. */
+export interface Filed extends Omit<Site, "grid" | "low" | "gauge">, Drawn {}
+/** A landfill drawn by its ground and rain alone. */
+export interface Bare extends Omit<Plain, "grid" | "low" | "gauge">, Drawn {
+  ground: NonNullable<Drawn["ground"]>;
+}
+/** Whether a landfill has a ledger for the twins that run on one. */
+export const filed = (p: Place): p is Filed => !("from" in p);
+interface Drawn {
   /** Set where src/aerial.ts has fetched a photograph and a finer surface of the same square. */
   aerial?: true;
   /** How many trees a laser survey found there, where one has. */
@@ -69,6 +100,10 @@ export interface Place extends Omit<Site, "grid" | "low" | "gauge"> {
     rain: string;
   };
 }
+/**
+ * One landfill on the map. `has` adds 1 for gas, 2 for a whole window of ground and rain, and 4 for a ledger; without the
+ * ledger, `start` and `design` are 0 and `tons` is empty, and `open` is 1 only where the record says it takes waste.
+ */
 export type Row = [id: string, name: string, city: string, state: string, lon: number, lat: number, start: number, open: 0 | 1, design: number, has: number, tons: number[]];
 export interface Atlas {
   sites: Row[];

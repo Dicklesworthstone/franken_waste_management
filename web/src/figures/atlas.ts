@@ -5,11 +5,11 @@
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
-import { choose, chosen, elsewhere, listen, national, picker, STATES } from "../client/sites";
+import { choose, chosen, elsewhere, LEDGER, listen, national, picker, STATES } from "../client/sites";
 import type { Engine } from "../engine";
 import { project } from "../geo";
 import { makeCountry, SUNWARD } from "../models/country";
-import type { Row } from "../twin";
+import { START, type Row } from "../twin";
 import { $, amount, clamp, fit, lastWaste, mix, player, range, reduced, smooth } from "./lib";
 import { daylight, stage, tap } from "./stage";
 
@@ -35,8 +35,9 @@ interface Column {
   last: number;
   closes: number | null;
 }
+/** A column for each landfill with a ledger. The others have no years of waste to stand on. */
 export const columns = (rows: Row[]): Column[] =>
-  rows.map((row) => {
+  rows.filter((row) => row[9] & LEDGER).map((row) => {
     const [x, z] = project(row[4], row[5], row[3]);
     let t = 0;
     const sum = row[10].map((v) => (t += v));
@@ -139,7 +140,8 @@ export default async function (root: HTMLElement) {
   /* ---------- One landfill ---------- */
   const card = $(root, "[data-card]");
   const index = (id: string) => sites.findIndex((s) => s.row[0] === id);
-  let held = index(chosen());
+  // The one in hand may be drawn by its ground alone, with no column; the card then shows the default landfill.
+  let held = index(chosen()) >= 0 ? index(chosen()) : index(START);
   const describe = (i: number) => {
     const s = sites[i]!;
     const [, name, city, state, , , start, open, design, has] = s.row;
@@ -154,7 +156,7 @@ export default async function (root: HTMLElement) {
     for (const [link, need] of [["storm", 2], ["gas", 1]] as const) $(card, `[data-to="${link}"]`).toggleAttribute("hidden", !(has & need));
   };
   describe(held);
-  const box = picker($(root, "[data-picker]"), 0, (id) => take(index(id)));
+  const box = picker($(root, "[data-picker]"), LEDGER, (id) => take(index(id)));
   box.show({ name: sites[held]!.row[1] });
   let reveal = () => {};
   const hold = (i: number) => {

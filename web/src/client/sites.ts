@@ -1,7 +1,7 @@
 /** Which landfill the page is about: the list of them, the search box that picks one, and each one's own file. */
 import { escape } from "../html";
 import { calm } from "../models/slowly";
-import { START, unpack, bytes, type Atlas, type Place, type Row } from "../twin";
+import { START, unpack, bytes, filed, type Atlas, type Filed, type Place, type Row } from "../twin";
 
 let atlas: Promise<Atlas> | undefined;
 const address = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)!.content;
@@ -47,12 +47,14 @@ export const listen = (fn: Listener, near?: Element) => void listeners.set(fn, n
  * The same, and once at the start with the one in hand. Not every landfill has everything on file: a twin names what it
  * needs, passes over a landfill without it, and starts with the default one if that is all there is to start with.
  */
-export async function follow(fn: Listener, needs?: "gas" | "ground", near?: Element) {
+export async function follow(fn: (p: Filed) => void, needs: "filed" | "gas", near?: Element): Promise<void>;
+export async function follow(fn: (p: Place) => void, needs: "ground", near?: Element): Promise<void>;
+export async function follow(fn: (p: never) => void, needs: "filed" | "gas" | "ground", near?: Element) {
   let given = false;
   const give = (p: Place) => {
-    if (needs && !p[needs]) return;
+    if (needs === "ground" ? !p.ground : !filed(p) || (needs === "gas" && !p.gas)) return;
     given = true;
-    fn(p);
+    (fn as Listener)(p);
   };
   listen(give, near);
   const id = current;
@@ -94,6 +96,8 @@ export async function choose(id: string) {
 /* ---------- The search box ---------- */
 export const GAS = 1;
 export const GROUND = 2;
+/** A ledger: filings that add up, which the Fill and Gas twins run on. */
+export const LEDGER = 4;
 /** Letters and figures only, with each part of a hyphenated name a word of its own: "salem" finds Winston-Salem. */
 const flat = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\p{M}.'’]/gu, "").replace(/[^a-z0-9]+/g, " ");
 // Typing another letter should not normalize every city and landfill a second time.
@@ -143,7 +147,7 @@ export function picker(root: HTMLElement, needs: number, pick: (id: string) => P
     if (document.activeElement !== input) return;
     hits = find(sites, input.value === input.dataset.name ? "" : input.value, needs);
     list.innerHTML = hits.length
-      ? hits.map((r, i) => `<li role="option" id="${list.id}-${i}" aria-selected="false" data-id="${r[0]}"><b>${escape(r[1])}</b><span>${escape(r[2])}, ${r[3]}</span></li>`).join("")
+      ? hits.map((r, i) => `<li role="option" id="${list.id}-${i}" aria-selected="false" data-id="${r[0]}"><b>${escape(r[1])}</b><span>${r[2] ? `${escape(r[2])}, ` : ""}${r[3]}</span></li>`).join("")
       : `<li class="none" role="option" aria-disabled="true" aria-selected="false">No landfill by that name here. Try a city or a state.</li>`;
     list.hidden = false;
     list.scrollTop = 0;

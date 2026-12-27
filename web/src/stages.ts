@@ -215,7 +215,10 @@ export function flownStage(engine: Engine, c: Chapter) {
 export const counts = {
   sites: fleet.sites.length,
   gas: fleet.sites.filter((s) => s.gas).length,
-  ground: fleet.sites.filter((s) => s.grid !== undefined).length,
+  /** Twins on their own ground: landfills with a ledger and a whole window, and those drawn by their ground alone. */
+  ground: fleet.sites.filter((s) => s.grid !== undefined).length + fleet.plain.length,
+  /** Of those, the ones drawn by their ground alone. */
+  plain: fleet.plain.length,
 };
 /** How many of the filed gas figures the engine lands within a hundredth of. */
 export function matched(engine: Engine) {

@@ -22,7 +22,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { brotliCompressSync, constants, inflateSync } from "node:zlib";
 import { checkExtract, checkFederal, extractFiles, type ExtractFile } from "./release";
-import { pack, predict, type Fleet, type Site } from "./twin";
+import { pack, predict, type Fleet, type Plain, type Site } from "./twin";
 
 const [dir, stormPath, gridPath, check, ...extra] = process.argv.slice(2);
 if (!dir || !stormPath || !gridPath || (check !== undefined && check !== "--check") || extra.length)
@@ -95,20 +95,22 @@ const YEARS = ["2025", "2024"] as const;
 const rain: { id: string; name: string; at: [number, number]; year: number; grid?: true; mm: number[] }[] = [];
 const skipped: Record<string, number> = {};
 const skip = (why: string) => void (skipped[why] = (skipped[why] ?? 0) + 1);
+/** Filings with no ledger to draw a column from. Their ground can still be drawn, after every filed site's. */
+const ledgerless: string[] = [];
 
 for (const [id, r] of Object.entries<any>(airspace.records)) {
   if (!/^hh:\d+$/.test(id) || !records.has(id)) throw Error("Use matching federal HH studies for airspace and national records.");
   const f = r.reports.at(-1);
   const g = methane.records[id];
   // A filing whose years don't add up, or add up to more than its design, has no column to draw.
-  if (f.submitted_t === null || f.design === null || f.area === null) { skip("incomplete ledger"); continue; }
-  if (Number(f.balance_t) < 0) { skip("more disposed than designed"); continue; }
+  if (f.submitted_t === null || f.design === null || f.area === null) { skip("incomplete ledger"); ledgerless.push(id); continue; }
+  if (Number(f.balance_t) < 0) { skip("more disposed than designed"); ledgerless.push(id); continue; }
   const tons = f.cohorts.map((c: any) => Math.round(Number(c[1])));
-  if (tons.length < 2 || !f.cohorts.every((c: any, i: number) => c[0] === f.start + i)) { skip("years out of order"); continue; }
+  if (tons.length < 2 || !f.cohorts.every((c: any, i: number) => c[0] === f.start + i)) { skip("years out of order"); ledgerless.push(id); continue; }
   const area = Number(f.area);
   // An area entered in acres or square feet would draw a needle or a pancake.
   const depth = Number(f.submitted_t) / 0.8 / area;
-  if (!(depth > 1.5 && depth < 130)) { skip("area doesn’t fit the tonnage"); continue; }
+  if (!(depth > 1.5 && depth < 130)) { skip("area doesn’t fit the tonnage"); ledgerless.push(id); continue; }
   const { where, terrain } = placing(id);
   const site: Site = {
     id: id.slice(3),
@@ -148,47 +150,97 @@ for (const [id, r] of Object.entries<any>(airspace.records)) {
     };
   }
 
-  // Terrain and weather: a whole 1.6 km window, and the newest whole year of daily rain at a gauge within 25 km (the
-  // study lists only those): 2025 where there is one, else 2024. Where there is neither, 2025 in the nClimGrid cell.
+  Object.assign(site, drawn(terrain, site.at));
+  sites.push(site);
+}
+
+/**
+ * Terrain and weather for a record: a whole 1.6 km window, and the newest whole year of daily rain at a gauge within
+ * 25 km (the study lists only those): 2025 where there is one, else 2024. Where there is neither, 2025 in the nClimGrid
+ * cell. Nothing where the window is not whole or there is no rain.
+ */
+function drawn(terrain: string, at: [number, number]): Pick<Plain, "grid" | "low" | "gauge"> | undefined {
   const s = storm.records[terrain];
   const year = s?.full ? YEARS.find((y) => s.rain[y]?.[0]) : undefined;
   const cell = s?.full && !year ? gridded.cells[terrain] : undefined;
   if (cell && (cell.asked[0] !== s.point[0] || cell.asked[1] !== s.point[1])) throw Error(`Check ${gridPath}: ${terrain} was fetched for another point.`);
-  if (year || cell) {
-    const grid = relief.patches[s.grid];
-    const z = int16(inflate(grid.heights));
-    if (z.length !== 65 * 65) throw Error("Check relief.json for a 65 by 65 grid at each mapped site.");
-    site.low = grid.low_dm;
-    site.grid = grids.length;
-    grids.push(pack(predict(z, 65)));
-    if (year) {
-      const [station, metres] = s.rain[year][0];
-      const key = `${station} ${year}`;
-      if (!gauges.has(key)) {
-        const w = storm.stations[station];
-        const mm = int16(w.years[year].rain).map((v) => Math.max(0, v));
-        if (mm.length !== (year === "2024" ? 366 : 365)) throw Error(`Check storm.json: gauge ${station} has ${mm.length} days of ${year}.`);
-        gauges.set(key, rain.length);
-        rain.push({ id: station, name: w.name, at: w.point, year: Number(year), mm });
-      }
-      site.gauge = [gauges.get(key)!, Math.round(metres / 100) / 10];
-    } else {
-      const [lon, lat] = cell!.cell;
-      const key = `nclimgrid ${lon} ${lat}`;
-      if (!gauges.has(key)) {
-        const mm = int16(cell!.rain);
-        if (mm.length !== 365 || mm.some((v) => v < 0)) throw Error(`Check ${gridPath}: ${terrain} has ${mm.length} days, or a negative one.`);
-        gauges.set(key, rain.length);
-        rain.push({ id: `nclimgrid:${lat},${lon}`, name: "nClimGrid-Daily", at: [lon, lat], year: 2025, grid: true, mm });
-      }
-      site.gauge = [gauges.get(key)!, Math.round(km(site.at, cell!.cell) * 10) / 10];
+  if (!year && !cell) return undefined;
+  const patch = relief.patches[s.grid];
+  const z = int16(inflate(patch.heights));
+  if (z.length !== 65 * 65) throw Error("Check relief.json for a 65 by 65 grid at each mapped site.");
+  const grid = grids.length;
+  grids.push(pack(predict(z, 65)));
+  if (year) {
+    const [station, metres] = s.rain[year][0];
+    const key = `${station} ${year}`;
+    if (!gauges.has(key)) {
+      const w = storm.stations[station];
+      const mm = int16(w.years[year].rain).map((v) => Math.max(0, v));
+      if (mm.length !== (year === "2024" ? 366 : 365)) throw Error(`Check storm.json: gauge ${station} has ${mm.length} days of ${year}.`);
+      gauges.set(key, rain.length);
+      rain.push({ id: station, name: w.name, at: w.point, year: Number(year), mm });
     }
+    return { low: patch.low_dm, grid, gauge: [gauges.get(key)!, Math.round(metres / 100) / 10] };
   }
-  sites.push(site);
+  const [lon, lat] = cell!.cell;
+  const key = `nclimgrid ${lon} ${lat}`;
+  if (!gauges.has(key)) {
+    const mm = int16(cell!.rain);
+    if (mm.length !== 365 || mm.some((v) => v < 0)) throw Error(`Check ${gridPath}: ${terrain} has ${mm.length} days, or a negative one.`);
+    gauges.set(key, rain.length);
+    rain.push({ id: `nclimgrid:${lat},${lon}`, name: "nClimGrid-Daily", at: [lon, lat], year: 2025, grid: true, mm });
+  }
+  return { low: patch.low_dm, grid, gauge: [gauges.get(key)!, Math.round(km(at, cell!.cell) * 10) / 10] };
 }
 // A moved landfill must still be on the map, with its terrain and rain.
 for (const id of Object.keys(located))
   if (sites.find((s) => s.id === id)?.grid === undefined) throw Error(`src/located.json: ${id} is not drawn with terrain. Check the entry.`);
+
+/* ---------- Landfills drawn by their ground and rain alone ---------- */
+const plain: Plain[] = [];
+const rounded = (point: [number, number]) => point.map((v) => Math.round(v * 1e4) / 1e4) as [number, number];
+// A filing whose ledger does not add up still names a landfill, its place and whether it takes waste.
+for (const id of ledgerless) {
+  const { where, terrain } = placing(id);
+  const f = airspace.records[id].reports.at(-1);
+  const at = rounded(where.point);
+  const ground = drawn(terrain, at);
+  if (!ground) { skip("no ledger, and no whole window and rain"); continue; }
+  const r = records.get(id);
+  plain.push({ id: id.slice(3), name: nice(airspace.records[id].name), city: nice(r.city ?? ""), state: airspace.records[id].state, at, from: "hh", ...(f.open === "Y" || f.open === "N" ? { open: f.open === "Y" } : {}), ...ground });
+}
+// LMOP landfills that no HH filing links to file nothing under subpart HH. Their LMOP record names them.
+const filedTo = new Set<string>();
+for (const r of records.values())
+  for (const l of r.links ?? []) if (l.to.startsWith("lmop:") && l.via?.includes("ghgrp")) filedTo.add(l.to);
+/** The words of a name that tell one landfill from another: four letters or more, and not ones that many share. */
+const GENERIC = new Set(
+  "landfill landfills sanitary county city facility disposal waste solid municipal recycling regional center management services company corporation authority district site town valley road avenue street the and cnty mswlf ldfl slf".split(" "),
+);
+const words = (name: string) => new Set((name.toLowerCase().match(/[a-z]+/g) ?? []).filter((w) => w.length >= 4 && !GENERIC.has(w)));
+/** Every landfill that files under HH, with a ledger or without: where it stands, and its name's words. */
+const filers = [...sites, ...plain].map((s) => ({ at: s.at, words: words(s.name) }));
+const sameAs = (at: [number, number], name: Set<string>) =>
+  filers.some((f) => km(f.at, at) < 0.5 || (km(f.at, at) < 3 && [...name].some((w) => f.words.has(w))));
+/** Where the LMOP landfills drawn so far stand. */
+const lmopAt: [number, number][] = [];
+const byNumber = [...outreach].sort(([a], [b]) => Number(a.slice(5)) - Number(b.slice(5)));
+for (const [id, r] of byNumber) {
+  if (filedTo.has(id) || (r.links ?? []).some((l: any) => l.to.startsWith("hh:"))) continue;
+  if (!r.point) { skip("LMOP landfill with no point"); continue; }
+  const at = rounded(r.point);
+  // EPA links each filing to its LMOP record. One it left unlinked this close to a landfill that files is most likely the
+  // same landfill: under another name (Southern States-Bolton Road and Bolton Road Landfill, 0.18 km apart), or under part
+  // of the same one (Copper Ridge LF and Copper Ridge Landfill, LLC, 0.97 km). It is not drawn twice.
+  if (sameAs(at, words(String(r.name)))) { skip("LMOP landfill that is most likely one that files"); continue; }
+  if (lmopAt.some((p) => km(p, at) < 0.5)) { skip("LMOP landfill within 0.5 km of another drawn"); continue; }
+  const ground = drawn(id, at);
+  if (!ground) { skip("LMOP landfill without a whole window and rain"); continue; }
+  lmopAt.push(at);
+  const status = r.details?.["Status (Sep 2024)"];
+  plain.push({ id: "L" + id.slice(5), name: String(r.name).trim(), city: String(r.city ?? "").trim(), state: r.state, at, from: "lmop", ...(status === "Open" || status === "Closed" ? { open: status === "Open" } : {}), ...ground });
+}
+plain.sort((a, b) => (a.from === b.from ? Number(a.id.replace("L", "")) - Number(b.id.replace("L", "")) : a.from === "hh" ? -1 : 1));
 /** The studies deflate some grids and not others. */
 function inflate(text: string) {
   const raw = Buffer.from(text, "base64");
@@ -257,7 +309,7 @@ const pair = {
 };
 
 /* ---------- Write ---------- */
-const fleet: Fleet = { sites, gauges: rain.map((w) => ({ id: w.id, name: w.name, at: w.at, year: w.year, ...(w.grid && { grid: w.grid }) })), states: outlines, dots: dots.flat() as number[] };
+const fleet: Fleet = { sites, plain, gauges: rain.map((w) => ({ id: w.id, name: w.name, at: w.at, year: w.year, ...(w.grid && { grid: w.grid }) })), states: outlines, dots: dots.flat() as number[] };
 const terrain = new Uint8Array(grids.reduce((n, g) => n + g.length + 2, 0));
 let at = 0;
 for (const g of grids) {
@@ -288,5 +340,5 @@ for (const name of extractFiles) {
   }
   console.log(name, `${(raw.length / 1024).toFixed(0)} KB`);
 }
-console.log(`${sites.length} landfills, ${sites.filter((s) => s.gas).length} with gas, ${grids.length} with terrain and rain, ${rain.length} gauges, ${dots.length} other places`);
+console.log(`${sites.length} landfills with a ledger, ${sites.filter((s) => s.gas).length} with gas; ${plain.length} drawn by ground and rain alone (${plain.filter((p) => p.from === "hh").length} filing under HH, ${plain.filter((p) => p.from === "lmop").length} from LMOP); ${grids.length} with terrain and rain, ${rain.length} gauges, ${dots.length} other places`);
 console.log("left out:", skipped);

@@ -2,7 +2,8 @@
  * Daily rain for 2025 where no gauge has it: NOAA's nClimGrid-Daily, a grid of the contiguous states 1/24° (about
  * 4.6 km) across, built by NCEI from every station that reported. A storm twin replays the nearest gauge within 25 km
  * that has a whole year; for a landfill with a whole terrain window and no such gauge, the extract takes this file's
- * year for the grid cell under the middle of the window instead.
+ * year for the grid cell under the middle of the window instead. It does the same for every LMOP landfill: src/located.json
+ * may move a filing's square to the LMOP point EPA links to it, and the landfills that file nothing are drawn from LMOP.
  *
  *   bun src/nclimgrid.ts <studies folder> <storm.json> <out.json>
  *
@@ -22,8 +23,9 @@ if (!studies || !stormPath || !out) throw Error("Usage: bun src/nclimgrid.ts <st
 const storm = (await Bun.file(stormPath).json()) as { records: Record<string, { full?: boolean; point: [number, number]; rain?: Record<string, unknown[]> }> };
 const airspace = (await Bun.file(join(studies, "airspace.json")).json()) as { records: Record<string, unknown> };
 
-/** Filings the extract could draw but for rain: a whole window, and no gauge within 25 km with a whole 2025 or 2024. */
-const wanted = Object.keys(airspace.records)
+/** Filings and LMOP landfills that the extract could draw but for rain: a whole window, and no gauge within 25 km with a
+ * whole 2025 or 2024. */
+const wanted = [...Object.keys(airspace.records), ...Object.keys(storm.records).filter((id) => id.startsWith("lmop:"))]
   .filter((id) => {
     const s = storm.records[id];
     return s?.full && !["2025", "2024"].some((y) => s.rain?.[y]?.[0]);
@@ -78,4 +80,4 @@ await Promise.all(Array.from({ length: 4 }, worker));
 const sorted = Object.fromEntries(Object.keys(cells).sort().map((id) => [id, cells[id]!]));
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify({ source: `NOAA NCEI nClimGrid-Daily, ${THREDDS}/${YEAR}/ncdd-${YEAR}MM-grd-scaled.nc`, year: YEAR, unit: "0.1 mm a day", cells: sorted }));
-console.log(`${wanted.length} filings without a gauge: ${Object.keys(cells).length} with a year of grid rain, ${outside.length} outside the grid (${outside.join(" ")}), ${empty.length} on cells with no value (${empty.join(" ")})`);
+console.log(`${wanted.length} filings and LMOP landfills without a gauge: ${Object.keys(cells).length} with a year of grid rain, ${outside.length} outside the grid (${outside.join(" ")}), ${empty.length} on cells with no value (${empty.join(" ")})`);

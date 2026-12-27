@@ -5,8 +5,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { elsewhere, find } from "./client/sites";
-import { atlas, byId, fleet, flown, ground, place } from "./data";
+import { elsewhere, find, GROUND, LEDGER } from "./client/sites";
+import { atlas, byId, drawn, fleet, flown, ground, place } from "./data";
 import { Engine } from "./engine";
 import { closing, columns, LATEST, standing } from "./figures/atlas";
 import { months, OPENING, PLAN as FILL, verdict } from "./figures/fill";
@@ -107,6 +107,43 @@ describe("the storm twin gives the study's answers", () => {
       same(r.rain_mm, g.rain.reduce((a, b) => a + b, 0) / 10);
       expect(Math.abs(r.error)).toBeLessThan(1e-6);
     }
+  });
+  test("a landfill with no ledger is drawn by its ground and rain alone, from what its record says", () => {
+    expect([fleet.plain.filter((s) => s.from === "hh").length, fleet.plain.filter((s) => s.from === "lmop").length]).toEqual([440, 963]);
+    const ledger = new Set(fleet.sites.map((s) => s.id));
+    const keys = ["at", "city", "from", "gauge", "grid", "id", "low", "name", "open", "state"];
+    for (const s of fleet.plain) {
+      expect(ledger.has(s.id)).toBe(false);
+      expect(mapped(...s.at)).toBe(true);
+      expect(s.state).toMatch(/^[A-Z]{2}$/);
+      expect(s.id).toMatch(s.from === "hh" ? /^\d+$/ : /^L\d+$/);
+      expect(Object.keys(s).every((k) => keys.includes(k))).toBe(true);
+      const p = place(s);
+      // No years of waste, design or gas are made up for it.
+      expect(["tons", "start", "design", "area", "gas"].some((k) => k in p)).toBe(false);
+      expect(ground(p).rain.length).toBe(p.ground.year === 2024 ? 366 : 365);
+      expect(p.ground.km).toBeLessThanOrEqual(p.ground.grid ? 3.3 : 25);
+    }
+    for (const s of [fleet.plain.find((x) => x.from === "hh")!, fleet.plain.find((x) => x.from === "lmop")!]) {
+      const g = ground(place(s));
+      const r = engine.twin<Storm & { error: number }>("storm", { ...g, plan: { ...STORM, ...wettest(g.z, engine.twin("terrain", { z: g.z }).below) }, drain: null });
+      expect(r.hours).toBe(g.rain.length * 24);
+      same(r.rain_mm, g.rain.reduce((a, b) => a + b, 0) / 10);
+      expect(Math.abs(r.error)).toBeLessThan(1e-6);
+    }
+  });
+  test("only landfills with a ledger stand as columns on the map or come up for the twins that run on one", () => {
+    const rows = atlas().sites;
+    expect(columns(rows).length).toBe(counts.sites);
+    expect(rows.filter((r) => r[9] & LEDGER).length).toBe(counts.sites);
+    const bare = rows.filter((r) => !(r[9] & LEDGER));
+    expect(bare.length).toBe(counts.plain);
+    for (const r of bare) expect([r[6], r[8], r[9], r[10]]).toEqual([0, 0, GROUND, []]);
+    expect(counts.ground).toBe(drawn.length);
+    // One drawn by its ground alone, with a name of its own, is found by the Storm twin's search and by no other's.
+    const one = fleet.plain.find((s) => find(rows, s.name).length === 1)!;
+    expect(find(rows, one.name, GROUND).map((r) => r[0])).toEqual([one.id]);
+    expect(find(rows, one.name, LEDGER)).toEqual([]);
   });
   test("a year of rain has a February 29 only when it has 366 days", () => {
     expect([date(58, 365), date(59, 365), date(364, 365)]).toEqual(["Feb 28", "Mar 1", "Dec 31"]);
@@ -281,7 +318,8 @@ test("a search finds each part of a name, however it is punctuated", () => {
   for (const text of ["salem", "Winston-Salem", "winston salem", "hanes mill rd".replace(" rd", "")]) expect(names(text)).toContain("Hanes Mill Road Landfill");
   expect(names("jed solid waste")).toEqual(names("J.E.D. Solid Waste"));
   expect(names("jed solid waste").length).toBe(1);
-  expect(names("guam").length).toBe(1);
+  // Layon files; Ordot, closed in 2011, is drawn from LMOP.
+  expect(names("guam")).toEqual(["Layon Municipal Solid Waste Landfill", "Ordot Landfill"]);
   expect(names("no such landfill")).toEqual([]);
   // Typing any landfill's own name finds it, unless more than a list's worth share it.
   for (const s of sites) {
@@ -361,7 +399,7 @@ test("the extract unpacks to what went into it", () => {
   expect(z.length).toBe(GRID * GRID);
   expect(restore(unpack(pack(predict(z, GRID))), GRID)).toEqual(z);
   expect(unpack(pack([0, -1, 1, 300, -70_000, 2 ** 33]))).toEqual([0, -1, 1, 300, -70_000, 2 ** 33]);
-  expect(atlas().sites.length).toBe(counts.sites);
+  expect(atlas().sites.length).toBe(counts.sites + counts.plain);
 });
 test("only federal sources are in the extract", () => {
   // State registers, FOIA releases and licensed data stay out of what the site publishes.

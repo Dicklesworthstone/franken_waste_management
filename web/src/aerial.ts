@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { aerial as dir, fleet } from "./data";
+import { aerial as dir, drawn } from "./data";
 import { type Corners, lonLat, mercator, read, surveys as flights, treetops } from "./laser";
 import { ACROSS, FINE, pack, packTrees, predict, SURVEY } from "./twin";
 
@@ -159,7 +159,7 @@ if (import.meta.main) {
   const trees = process.argv.includes("--trees");
   const [lanes = "6", ...only] = process.argv.slice(2).filter((a) => a !== "--trees");
   const flown = { id: FLOWN.name, name: "The landfill flown twice", state: "ME", at: [0, 0] as [number, number] };
-  const grounds = fleet.sites.filter((s) => s.grid !== undefined);
+  const grounds = drawn;
   const jobs = (trees
     ? [["trees", twice, flown] as const, ...grounds.map((s) => ["trees", wood, s] as const)]
     : [["webp", window, flown] as const, ...grounds.flatMap((s) => [["webp", photo, s] as const, ["ground", shape, s] as const])])

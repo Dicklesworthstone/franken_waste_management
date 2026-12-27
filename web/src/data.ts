@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { mapped } from "./geo";
 import { checkExtract, checkFederal, extractFiles, type ExtractFile } from "./release";
-import { GRID, pack, restore, treesIn, unpack, type Atlas, type Fleet, type Flown, type Place, type Site } from "./twin";
+import { GRID, pack, restore, treesIn, unpack, type Atlas, type Fleet, type Flown, type Bare, type Filed, type Place, type Plain, type Row, type Site } from "./twin";
 
 const dir = resolve(import.meta.dir, "..", "data");
 export { checkExtract };
@@ -45,9 +45,12 @@ export function readExtractTables(bytes: Pick<Record<ExtractFile, Uint8Array>, "
 }
 const extract = publicExtract(dir);
 export const { fleet, flown } = readExtractTables(extract);
-const ids = new Set(fleet.sites.map((s) => s.id));
-if (ids.size !== fleet.sites.length || [...ids].some((id) => typeof id !== "string" || !/^\d+$/.test(id)))
-  throw Error("The federal extract needs a distinct numeric EPA identifier for each site. Check src/extract.ts.");
+const ids = new Set([...fleet.sites, ...fleet.plain].map((s) => s.id));
+if (ids.size !== fleet.sites.length + fleet.plain.length || fleet.sites.some((s) => typeof s.id !== "string" || !/^\d+$/.test(s.id)) ||
+  fleet.plain.some((s) => typeof s.id !== "string" || !(s.from === "hh" ? /^\d+$/ : /^L\d+$/).test(s.id)))
+  throw Error("The federal extract needs a distinct EPA identifier for each landfill: a facility number, or L and an LMOP number. Check src/extract.ts.");
+/** Every landfill a twin can stand on: those with a ledger and terrain, and those drawn by their ground alone. */
+export const drawn = [...fleet.sites.filter((s) => s.grid !== undefined), ...fleet.plain];
 
 /** Only files produced by nation.ts and aerial.ts. Neither their caches nor arbitrary JSON belong in out/. */
 export function aerialFiles(folder = aerial): string[] {
@@ -59,10 +62,7 @@ export function aerialFiles(folder = aerial): string[] {
     "nation.ground", "nation.webp", "nation-small.webp", "nation.json",
     "flown-before.ground", "flown-after.ground", "flown.webp", "flown.trees",
   ]);
-  for (const site of fleet.sites) {
-    if (site.grid === undefined) continue;
-    for (const ext of ["webp", "ground", "trees"]) allowed.add(`${site.id}.${ext}`);
-  }
+  for (const site of drawn) for (const ext of ["webp", "ground", "trees"]) allowed.add(`${site.id}.${ext}`);
   const files: string[] = [];
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
     if (entry.isDirectory()) continue;
@@ -86,9 +86,15 @@ const grids = split(brotliDecompressSync(extract["terrain.bin.br"]));
 const rain = split(brotliDecompressSync(extract["rain.bin.br"]));
 
 /** Everything one landfill's twins need. */
-export function place(site: Site): Place {
+export function place(site: Site): Filed;
+export function place(site: Plain): Bare;
+export function place(site: Site | Plain): Place;
+export function place(site: Site | Plain): Place {
   const { grid, low, gauge, ...rest } = site;
-  if (grid === undefined || !gauge) return rest;
+  if (grid === undefined || !gauge) {
+    if ("from" in rest) throw Error(`${site.name} is drawn by its ground alone and has none. Check src/extract.ts.`);
+    return rest;
+  }
   const g = fleet.gauges[gauge[0]]!;
   return { ...rest, ...(photographed(site.id) && { aerial: true as const }), ...(lasered(site.id) && { trees: surveyed(site.id) }), ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], ...(g.grid && { grid: g.grid }), year: g.year, rain: base64(rain[gauge[0]]!) } };
 }
@@ -101,6 +107,12 @@ export function ground(p: Place) {
 export const byId = (id: string) => {
   const site = fleet.sites.find((s) => s.id === id);
   if (!site) throw Error(`No landfill ${id} in the extract`);
+  return site;
+};
+/** A landfill drawn by its ground alone. */
+export const plainById = (id: string) => {
+  const site = fleet.plain.find((s) => s.id === id);
+  if (!site) throw Error(`No plain landfill ${id} in the extract`);
   return site;
 };
 
@@ -117,7 +129,10 @@ export function atlas(): Atlas {
     [x, y] = [a, b];
   }
   return {
-    sites: fleet.sites.map((s) => [s.id, s.name, s.city, s.state, s.at[0], s.at[1], s.start, s.open ? 1 : 0, s.design, (s.gas ? 1 : 0) + (s.grid === undefined ? 0 : 2), s.tons]),
+    sites: [
+      ...fleet.sites.map((s): Row => [s.id, s.name, s.city, s.state, s.at[0], s.at[1], s.start, s.open ? 1 : 0, s.design, (s.gas ? 1 : 0) + (s.grid === undefined ? 0 : 2) + 4, s.tons]),
+      ...fleet.plain.map((s): Row => [s.id, s.name, s.city, s.state, s.at[0], s.at[1], 0, s.open ? 1 : 0, 0, 2, []]),
+    ],
     states: { ...fleet.states, GU: [GUAM] },
     dots: base64(pack(steps)),
   };

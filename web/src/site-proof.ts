@@ -209,7 +209,8 @@ export async function checkSite(out: string) {
   if (refs.views !== views.url) throw Error("The page and the build inputs disagree on aerial coverage.");
   const images = refs.views ? collection(join(out, refs.views), views.files, views.bytes) : null;
   const sites = new Map(fleet.sites.map((s) => [s.id + ".json", s]));
-  const places = collection(join(out, refs.places), [...sites.keys()], (name) => JSON.stringify(place(sites.get(name)!)));
+  const plain = new Map(fleet.plain.map((s) => [s.id + ".json", s]));
+  const places = collection(join(out, refs.places), [...sites.keys(), ...plain.keys()], (name) => JSON.stringify(sites.has(name) ? place(sites.get(name)!) : place(plain.get(name)!)));
   await checkRendered(home, quote);
   return { built, federal, packages, assets, browser, places, images, decisionRevision: record.revision, inputs: build.inputs,
     toolchain: record.toolchain, target: build.target, profile: build.profile, optimizer: build.optimizer,

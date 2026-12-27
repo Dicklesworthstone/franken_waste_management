@@ -5,10 +5,10 @@
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
-import { choose, chosen, follow, picker, place } from "../client/sites";
+import { choose, chosen, follow, LEDGER, picker, place } from "../client/sites";
 import { farCompactor } from "../models/compactor";
 import { afterFrame, slowly } from "../models/slowly";
-import type { Place } from "../twin";
+import type { Filed } from "../twin";
 import { $, amount, clamp, fit, fmt, lastWaste, player, range, reduced, took } from "./lib";
 import { MIDDLE, mound, muster, type Fill, type Mound, type Packing } from "./mound";
 import type { View } from "./stage";
@@ -30,7 +30,7 @@ export const OPENING = { ...PLAN, density: 0.88 };
 /** What a run means, in the words beside it. */
 /** What the engine's timing says the scene has run, before the time it took (stages.ts builds the page with it). */
 export const worked = (f: Fill) => `${fmt(f.tons.length)} years of filling and settling`;
-export function verdict(f: Fill, p: Pick<Place, "open" | "start" | "tons">, plan: Packing) {
+export function verdict(f: Fill, p: Pick<Filed, "open" | "start" | "tons">, plan: Packing) {
   const { closes, filed_closes: usual } = f;
   const extra = f.takes - f.filed_takes;
   const figures = {
@@ -65,7 +65,7 @@ export default async function (root: HTMLElement) {
   // With the landfill's file in hand first, nothing can be moved before there is something to run.
   const [engine, machine, crew] = await Promise.all([load(), slowly(farCompactor(0.09)), slowly(muster()), place(chosen())]);
   const plan = { ...OPENING };
-  let p: Place;
+  let p: Filed;
   let f: Fill;
   let base: Fill;
   /** Years since the first of January of the first year of waste. */
@@ -303,7 +303,7 @@ export default async function (root: HTMLElement) {
   range(root, "soil", (v) => `${v}%`, (v) => ((plan.soil = v), soon()));
   range(root, "strain", (v) => `${v}%`, (v) => ((plan.strain = v), soon()));
   range(root, "margin", (v) => `$${v}`, (v) => ((plan.margin = v), soon()));
-  const box = picker($(root, "[data-picker]"), 0, choose);
+  const box = picker($(root, "[data-picker]"), LEDGER, choose);
   years.play(!reduced);
   await follow(async (next) => {
     p = next;
@@ -319,6 +319,6 @@ export default async function (root: HTMLElement) {
       if (p !== next) return;
     }
     run();
-  }, undefined, root);
+  }, "filed", root);
   await m?.st.ready();
 }
