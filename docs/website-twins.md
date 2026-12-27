@@ -104,7 +104,9 @@ physics wherever something moves. The steps below are in order, and each says wh
    Regional in Las Vegas NV among them (filed 38 km away, its square a highway interchange), were seen only in the LMOP
    square but stay put for now: at the LMOP points of two of them no gauge within 25 km has a whole year of rain, and at
    the third, Camino Real in Sunland Park NM, the relief study has no whole terrain window, so the extract cannot draw
-   them there. The other pairs are still to be judged, and some squares show no landfill at either point.
+   them there. The other pairs are still to be judged, and some squares show no landfill at either point. The 73
+   landfills first drawn in step 2 are cut at the filed point too. On a contact sheet of their squares about 20 show
+   no landfill plainly (a lakeshore suburb, open water at Baytown TX, forest, desert), so they join the pairs to judge.
 2. **Give a square to the 195 reporting landfills that had none.** *73 drawn; 122 to go.* Each of them has a whole
    1.6 km terrain window in the relief study. What they lacked was rain: the Storm twin replays a year at the nearest
    NOAA gauge within 25 km that has all of that year's daily rain, and none of them had such a gauge for 2025. Each twin

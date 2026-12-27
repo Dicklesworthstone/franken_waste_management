@@ -19,9 +19,11 @@ export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(
 
 // The illustrated set from nation.ts and aerial.ts on December 24, with the squares of the 84 landfills in
 // src/located.json fetched again at their new points on December 26 (168 files) and the surveyed trees of the five of
-// them that have lidar (1002471, 1002556, 1002645, 1003691, 1007816). Each of those 84 squares was looked at and shows
-// its landfill. Hash the sorted public names and digests, independent of filesystem enumeration order.
-const illustrated = "b47f6547b418c5e146f212afef1d8279097742f98bf261c81da3a5c7de6d17b4";
+// them that have lidar (1002471, 1002556, 1002645, 1003691, 1007816), and the squares of the 73 landfills first drawn
+// on 2024 rain (146 files). Each of the 84 was looked at and shows its landfill; of the 73, cut at the filed point like
+// the rest, about 20 show none plainly (docs/website-twins.md, step 1). Hash the sorted public names and digests,
+// independent of filesystem enumeration order.
+const illustrated = "eea3e40a5faa913277b744d5a72c6d27add59ab1d36faf2cf733dda140f7a50c";
 
 /** Take only names returned by aerialFiles. Check bytes again when copying so
  * that a long render does not mix two editions or hold all the photos in RAM. */
