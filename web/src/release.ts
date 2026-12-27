@@ -22,9 +22,12 @@ export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(
 // them that have lidar (1002471, 1002556, 1002645, 1003691, 1007816), and the squares of the 73 landfills first drawn
 // on 2024 rain (146 files), and the squares of the landfills first drawn on nClimGrid-Daily rain (236 files: all 118).
 // Each of the 84 was looked at and shows its landfill; the 73 and the 118 are cut at the filed point like the rest, and
-// about 20 of the 73 and 35 of the 118 show none plainly (docs/website-twins.md, step 1). Hash the sorted public
-// names and digests, independent of filesystem enumeration order.
-const illustrated = "28c1ad0d26a99e2e1849d2214fdfa7d1a6c54d58a721f48218133e1133e14745";
+// about 20 of the 73 and 35 of the 118 show none plainly (docs/website-twins.md, step 1). On December 27 came the
+// squares of 3,478 landfills drawn without a ledger or on Daymet rain, NAIP from the Planetary Computer's copy or,
+// where NAIP does not fly, the USGS service's NAIP Plus, and the surveyed trees of 1,066 more landfills: 9,868
+// files in all. Their points are not checked, and about 10 of 24 on a contact sheet show a landfill plainly (step 7).
+// Hash the sorted public names and digests, independent of filesystem enumeration order.
+const illustrated = "a3a9c407d7eb7e56284850a0c8da75df22ed1b527d831d1f9428152232ced99f";
 
 /** Take only names returned by aerialFiles. Check bytes again when copying so
  * that a long render does not mix two editions or hold all the photos in RAM. */

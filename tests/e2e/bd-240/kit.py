@@ -37,9 +37,9 @@ def inventory(raw, expected):
                 "Unrecognized release input.")
         files[name] = digest
     require(all(name in files for name in DECISION + MACHINE), "Both engines and their records are required.")
-    require(sum(name.startswith("illustrated/aerial/") for name in files) == 1846
+    require(sum(name.startswith("illustrated/aerial/") for name in files) == 9868
             and sum(name.startswith("illustrated/media/") for name in files) == 74,
-            "The current illustrated release needs 1,846 aerial inputs and 74 plan cards.")
+            "The current illustrated release needs 9,868 aerial inputs and 74 plan cards.")
     return files
 
 

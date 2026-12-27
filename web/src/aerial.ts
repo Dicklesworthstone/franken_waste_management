@@ -1,7 +1,8 @@
 /**
- * What each landfill's 1.6 km of ground looks like: a true-colour photograph from the air (USDA NAIP, 1.6 m to a pixel)
- * and the ground's shape every 6.25 m (USGS 3DEP), both in the public domain and both cut to the square the storm twin
- * runs on. The twin itself still runs on the 25 m grid in data/. These two only draw it.
+ * What each landfill's 1.6 km of ground looks like: a true-colour photograph from the air (USDA NAIP, 1.6 m to a pixel,
+ * or where NAIP does not fly, in Alaska, Hawaii and Puerto Rico, the orthoimagery of the USGS NAIP Plus service) and
+ * the ground's shape every 6.25 m (USGS 3DEP), all in the public domain and all cut to the square the storm twin runs on.
+ * The twin itself still runs on the 25 m grid in data/. These two only draw it.
  *
  *   bun src/aerial.ts [how many at once] [facility numbers, for those only]
  *
@@ -67,12 +68,79 @@ const box = ([lon, lat]: [number, number], half: number) => {
   const [x, y] = degrees(lat, half);
   return [lon - x, lat - y, lon + x, lat + y].join(",");
 };
-const photo = (at: [number, number], to: string) => picture({ bbox: box(at, ACROSS / 2), size: PIXELS + "," + PIXELS }, to);
+/**
+ * The newest NAIP flight over the square, from the Planetary Computer's copy of USDA's quarter quads, which answers far
+ * faster than the USGS service and cuts the same pixels. Where it has no whole square, the USGS service's NAIP Plus,
+ * which adds the orthoimagery that states and the USGS fly where NAIP does not go.
+ */
+const photo = async (at: [number, number], to: string) =>
+  (await mosaic(box(at, ACROSS / 2), to)) || (await picture({ bbox: box(at, ACROSS / 2), size: PIXELS + "," + PIXELS }, to, true));
+const STAC = "https://planetarycomputer.microsoft.com/api/stac/v1/search";
+const CROP = "https://planetarycomputer.microsoft.com/api/data/v1/item/crop/";
+async function ask(url: string, init?: RequestInit, tries = 4): Promise<Response> {
+  for (let n = 1; ; n++) {
+    try {
+      const r = await fetch(url, { ...init, signal: AbortSignal.timeout(90_000) });
+      if (!r.ok) throw Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+      return r;
+    } catch (e) {
+      if (n === tries) throw e;
+      await Bun.sleep(3000 * n);
+    }
+  }
+}
+/** Sixteen work folders, each used by one mosaic at a time and written over by the next, so that nothing piles up. */
+const slots = Array.from({ length: 16 }, (_, i) => i);
+async function mosaic(bbox: string, to: string) {
+  const slot = slots.pop()!;
+  try {
+    return await layered(join(tmpdir(), "fwaste-naip", String(slot)), bbox, to);
+  } finally {
+    slots.push(slot);
+  }
+}
+/**
+ * Each quarter quad of the newest year cut to the box in degrees, as the USGS service cuts it, and laid under the newer
+ * ones. Older years fill only what the newest leaves empty, and a square that is still not whole is not NAIP's.
+ */
+async function layered(work: string, bbox: string, to: string) {
+  const b = bbox.split(",").map(Number);
+  const found = (await (await ask(STAC, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ collections: ["naip"], bbox: b, sortby: [{ field: "datetime", direction: "desc" }], limit: 40 }) })).json()) as { features: { id: string; properties: { datetime: string } }[] };
+  if (!found.features.length) return false;
+  mkdirSync(work, { recursive: true });
+  const layers: string[] = [];
+  let whole = 0;
+  for (const year of [...new Set(found.features.map((f) => f.properties.datetime.slice(0, 4)))]) {
+    for (const f of found.features.filter((f) => f.properties.datetime.startsWith(year))) {
+      const png = join(work, layers.length + ".png");
+      const q = new URLSearchParams({ collection: "naip", item: f.id, assets: "image", asset_bidx: "image|1,2,3", resampling: "bilinear" });
+      writeFileSync(png, new Uint8Array(await (await ask(`${CROP}${bbox}/${PIXELS}x${PIXELS}.png?${q}`)).arrayBuffer()));
+      layers.push(png);
+    }
+    const run = Bun.spawnSync(["magick", ...layers, "-background", "none", "-compose", "DstOver", "-layers", "flatten", join(work, "all.png")]);
+    if (run.exitCode) throw Error(run.stderr.toString());
+    whole = Number(Bun.spawnSync(["magick", join(work, "all.png"), "-alpha", "extract", "-format", "%[fx:mean]", "info:"]).stdout.toString());
+    if (whole > 0.999) break;
+  }
+  if (!(whole > 0.98)) return false;
+  const flat = Bun.spawnSync(["magick", join(work, "all.png"), "-background", "black", "-alpha", "remove", "-alpha", "off", "png:-"]);
+  if (flat.exitCode) throw Error(flat.stderr.toString());
+  const run = Bun.spawn(["cwebp", "-quiet", "-q", "68", "-m", "6", "-o", to, "--", "-"], { stdin: flat.stdout, stderr: "pipe" });
+  if (await run.exited) throw Error(await new Response(run.stderr).text());
+  return true;
+}
 const window = (_: [number, number], to: string) => picture({ bbox: FLOWN.box.join(","), bboxSR: FLOWN.epsg, imageSR: FLOWN.epsg, size: "1600,1600" }, to);
-async function picture(where: { bbox: string; size: string } & Record<string, string>, to: string) {
+async function picture(where: { bbox: string; size: string } & Record<string, string>, to: string, whole = false) {
   const jpg = await get(NAIP, { ...where, format: "jpg", compressionQuality: "92" });
   // Where no survey flew, the service answers with an empty picture.
   if (jpg.length < 14_000) return false;
+  // And where one flew over only part of the square, the rest comes back black. Dark water is near black too, but not
+  // across a whole block of 16 by 16 pixels: a square with more than 1% of its blocks black is not whole.
+  if (whole) {
+    const black = Bun.spawnSync(["magick", "jpg:-", "-colorspace", "gray", "-scale", "64x64", "-threshold", "1.5%", "-negate", "-format", "%[fx:mean]", "info:"], { stdin: jpg });
+    if (black.exitCode || !(Number(black.stdout.toString()) < 0.01)) return false;
+  }
   const run = Bun.spawn(["cwebp", "-quiet", "-q", "68", "-m", "6", "-o", to, "--", "-"], { stdin: jpg, stderr: "pipe" });
   if (await run.exited) throw Error(await new Response(run.stderr).text());
   return true;

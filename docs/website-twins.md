@@ -18,11 +18,12 @@ in `web/data/`).
 | the same file, `dots` | Other mapped landfill locations | LMOP, EIA, RCRA and four other federal record sets | points only, no twin |
 | `web/data/terrain.bin.br` | 65 × 65 heights, 25 m apart, around each landfill | USGS elevation | 4,386 landfills |
 | `web/data/rain.bin.br` | A year of daily rain at the nearest gauge within 25 km that has all of it: 2025, or 2024 where none has all of 2025. Where no gauge has either, 2025 in the nClimGrid-Daily cell that holds the landfill, or outside that grid the 1 km Daymet cell under it | NOAA; NOAA NCEI nClimGrid-Daily; NASA ORNL DAAC Daymet | 4,386 landfills |
-| `web/aerial/<id>.webp`, `<id>.ground` | A 1.6 km square: an aerial photograph at 1.6 m a pixel, and the ground every 6.25 m | USDA NAIP; USGS 3DEP | 890 landfills |
-| `web/aerial/<id>.trees` | Every tree a laser survey met in that square, with its height and crown | USGS lidar | 58 landfills |
+| `web/aerial/<id>.webp`, `<id>.ground` | A 1.6 km square: an aerial photograph at 1.6 m a pixel, and the ground every 6.25 m | USDA NAIP, from the Planetary Computer's copy or the USGS service; where NAIP does not fly (Alaska, Hawaii, Puerto Rico), the orthoimagery of the USGS NAIP Plus service; USGS 3DEP | 4,368 landfills |
+| `web/aerial/<id>.trees` | Every tree a laser survey met in that square, with its height and crown | USGS lidar | 1,124 landfills |
 | `web/data/flown.json.br` and the `flown` files | One landfill's ground in two lidar surveys, 3 m apart, and the volume between them | USGS lidar projects ME_MidCoast_2021_B21 and ME_MidCentral_B23 | Juniper Ridge Landfill, Maine |
 
-`web/aerial/` stays out of git; `bun src/aerial.ts` fetches it from the USGS map services.
+`web/aerial/` stays out of git; `bun src/aerial.ts` fetches it from the Planetary Computer's copy of NAIP and the USGS
+map services.
 
 ## The engines
 
@@ -133,8 +134,9 @@ physics wherever something moves. The steps below are in order, and each says wh
    filed point. Their years run from 348.3 mm at West Hawaii Landfill to 1,186.7 mm at Cabo Rojo. Daymet was checked
    against the 10 NOAA gauges that have a whole 2025 within 3 km of a landfill in Alaska, Hawaii or Puerto Rico. At
    the median its year is 1.15 of the gauge's (0.59 to 1.97). Day by day they correlate at 0.51, and at 0.91 (0.60 to
-   0.95) when a gauge may file a day's rain under the next morning, as an observer who reads it at dawn does. None of
-   the 4 has its photographed square yet.
+   0.95) when a gauge may file a day's rain under the next morning, as an observer who reads it at dawn does. All 4
+   now have their photographed squares, from the USGS NAIP Plus service, since NAIP does not fly Hawaii or Puerto
+   Rico.
 3. **Find each landfill's footprint.** *Not done.* Four methods have been tried, scored against footprints traced by
    eye on a 16 by 16 grid of 100 m cells over each square:
    - Elevation alone, twice. The region above a morphological opening of the 3DEP square found 139 ha where 22 ha is
@@ -184,9 +186,12 @@ physics wherever something moves. The steps below are in order, and each says wh
    point, as JUNIPER RIDGE LANDFILL - STATE OF MAINE DECD. So are 10 off the map, on Pacific islands it has no part
    for and at Adak and Shemya, out on the Aleutians past its relief; 3 without a whole window and rain; and 4 with no
    point. Of all the landfills drawn without a ledger, 184 replay Daymet's 2025 as in step 2, 168 of them in Alaska.
-   None has its photographed square yet; each is drawn on the 25 m terrain alone. They have no years of tonnes, so
-   they have no column on the map, and Space and Gas do not run on them; LMOP's own figures (waste in place, the
-   tonnes it accepts a year, its design) could seed both. Most of the map's other points are not landfills: transfer
-   stations, compost sites, recyclers and the like. 286 of EIA's 329 landfill gas power plants stand within 2 km of a
-   landfill with a twin.
+   3,474 of them now stand on a photographed square and the ground every 6.25 m, fetched as the ledger landfills'
+   were, and 320 on the trees a USGS laser survey found there. Their points are not checked: on a contact sheet of 24
+   squares spread through them, about 10 show a landfill plainly and the rest show towns, fields, woods or a plant,
+   since the states' lists and LMOP often place a landfill at its address. They have no years of tonnes, so they have
+   no column on the map, and Space and Gas do not run on them; LMOP's own figures (waste in place, the tonnes it
+   accepts a year, its design) could seed both. Most of the map's other points are not landfills: transfer stations,
+   compost sites, recyclers and the like. 286 of EIA's 329 landfill gas power plants stand within 2 km of a landfill
+   with a twin.
 8. **Replace the hero's invented cell with a real one.** *Not started.*
