@@ -237,6 +237,11 @@ export function peaks(s: Sheet, across: number): (Found & { open: number })[] {
 /** More points to a square metre than this show no more trees. */
 const ENOUGH = 10;
 
+/**
+ * One decoder for every file. Each instance holds its own WebAssembly memory, which only grows, so one made for every
+ * square held some 35 MB a square: 36 GB after a thousand squares.
+ */
+let decoder: ReturnType<typeof createLazPerf> | undefined;
 /** The canopy a published survey met inside a square, or nothing if it has fewer than two points there to a square metre. */
 export async function read(survey: string, corners: Corners, across: number, at = 8): Promise<Sheet | undefined> {
   const root = `https://s3-us-west-2.amazonaws.com/usgs-lidar-public/${survey}/`;
@@ -290,7 +295,7 @@ export async function read(survey: string, corners: Corners, across: number, at 
   if (density < 2) return;
   const s = sheet(across, density >= 5 ? 0.5 : 1);
 
-  const lib = await createLazPerf();
+  const lib = await (decoder ??= createLazPerf());
   const next = nodes.filter((n) => n.depth <= deepest).values();
   await Promise.all(
     Array.from({ length: at }, async () => {
