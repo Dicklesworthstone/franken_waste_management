@@ -917,6 +917,13 @@ and verifies that swapping two input packets triggers a refusal. It keeps
 the raw logs in `$work/check/logs`. The second command checks all compiler
 decisions against the W0 inputs and tests altered copies in memory.
 
+In the refusal check, the food packet takes the place of the paper packet.
+Both commands require `FWASTE-REF-205` to identify the paper mismatch and
+the directory used in that run. The recovery command must check the active
+bundle at the original observation time. Older recordings that suggest
+`--reference` here fail this check. Keep the recording and repeat the run
+with the current reader in a fresh directory.
+
 Both commands [read the scalar records](tests/e2e/bd-050/compiled.py)
 from each v3 pack. They compare the 111 values, 333 conditions and 777
 unit conversions per build with the public data. For example, changing

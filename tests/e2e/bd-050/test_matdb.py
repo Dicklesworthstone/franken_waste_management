@@ -10,8 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from matdb import (CONTEXT, canonical, catalog_seed, check_packs, check_receipt, check_tables, checked_tree,
-                   command, comparison, digest, distinct, quantities, regular, release, require, response, sha,
-                   source_report)
+                   command, comparison, crossed_refusal, digest, distinct, quantities, regular, release, require,
+                   response, sha, source_report)
 from step_log import parse_step
 import catalog
 
@@ -51,18 +51,16 @@ def check_reports(root, label, common):
     return Path(path)
 
 
-def check_crossed(root, groups):
+def check_crossed(root, groups, base):
     checked_tree(root / "crossed", (f"{m}.json" for m in groups))
     for m in groups:
         actual = "msw_food" if m == "msw_paper" else m
         require(regular(root / "crossed" / f"{m}.json") == regular(root / "second/returned" / f"{actual}.json"),
                 f"wrong crossed input for {m}")
     stdout, stderr = recorded(root, "crossed-material")
-    env, codes, actions = response("crossed-material", [*CONTEXT, "wastedb", "upstream-diff"], 8, 8, stdout)
-    require(not stderr and env["result"] is None and codes == ["FWASTE-REF-205"]
-            and "source inputs differ for msw_paper" in env["refusals"][0]["cause"]
-            and env["refusals"][0]["next"] in actions, "wrong crossed material refusal")
-    return codes, actions
+    require(not stderr, "unexpected stderr from crossed-material")
+    env, _, _ = response("crossed-material", [*CONTEXT, "wastedb", "upstream-diff"], 8, 8, stdout)
+    return crossed_refusal(env, base / "crossed")
 
 
 def reviewed_programs(binary, compiler, pin):
@@ -168,7 +166,7 @@ def replay(root, *, require_catalog=False, steps=None, reviewed=None):
         check_packs(run / "packs", packs)
         require(compare_digest(common["extension_digest"], summary["extension_digest"]), f"wrong {label} binding")
         require(canonical(packs) == canonical(summary["packs"]), f"different compiler outputs on the {label} run")
-    refusal = check_crossed(root, groups)
+    refusal = check_crossed(root, groups, base)
     if use_catalog:
         seed = catalog_seed(root / "catalog")
         require(canonical(source_report(seed, companion, groups, held)) == canonical(common), "changed catalog inputs")
@@ -194,6 +192,30 @@ def replace(data, before, after):
     return data.replace(before, after, 1)
 
 
+def challenge_recovery(root, reject):
+    source = json.loads(recorded(root, "second-export")[0], object_pairs_hook=distinct)["result"]["written_root"]
+    directory = Path(source).parent.parent / "crossed"
+    env = json.loads(recorded(root, "crossed-material")[0], object_pairs_hook=distinct)
+    crossed_refusal(env, directory)
+    refusal, = env["refusals"]
+    action = refusal["next"]
+
+    # Change both copies of the command together, as in a real regression.
+    reference = ["fwaste", *CONTEXT, "wastedb", "bundle", "check", "--reference"]
+    for wrong in [dict(action, argv=reference), dict(action, argv=[*action["argv"][:-1], "2026-01-02T00:00:00Z"]),
+                  dict(action, why="Check the packaged reference")]:
+        changed = dict(env, refusals=[dict(refusal, next=wrong)], next_actions=[wrong])
+        reject("changed recovery", crossed_refusal, changed, directory, reason="wrong crossed-material refusal")
+    reject("extra remedy", crossed_refusal, dict(env, next_actions=[action, action]), directory)
+    for field, value in [("exit", 3), ("retry", "never"), ("evidence", ["sha256:" + "0" * 64])]:
+        changed = dict(env, refusals=[dict(refusal, **{field: value})])
+        reject(field, crossed_refusal, changed, directory, reason="wrong crossed-material refusal")
+    reject("crossed packet directory", crossed_refusal, env, Path(source), reason="source directory")
+    cause = refusal["cause"].replace("differ for msw_paper.", "differ for msw_paper_other.")
+    changed = dict(env, refusals=[dict(refusal, cause=cause)])
+    reject("crossed material name", crossed_refusal, changed, directory, reason="source directory")
+
+
 def challenge(root, bundle, groups, identities, steps=None, reviewed=None):
     rejected = 0
 
@@ -208,6 +230,7 @@ def challenge(root, bundle, groups, identities, steps=None, reviewed=None):
             return
         raise ValueError(f"accepted {name!r}")
 
+    challenge_recovery(root, reject)
     material = "msw_paper"
     rows = groups[material]
     folder, binary, packet, stdout, stderr = outputs(root, "first", material)

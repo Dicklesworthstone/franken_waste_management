@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from check import BUILD, ROOT, canonical, digest, distinct, expected, framed, require
 from catalog import exercise as exercise_catalog
-from installed import CONTEXT, command, response
+from installed import CONTEXT, CUT, command, response
 from step_log import capture_steps
 import compiled
 import harness
@@ -224,6 +224,29 @@ def comparison(common, source):
                 compiler_execution_verified=False, clean=True)
 
 
+def crossed_refusal(env, directory):
+    """A crossed packet calls for checking the active export. The release pins still match."""
+    action = dict(kind="cmd", argv=["fwaste", "--world", "sim", "wastedb", "bundle", "check", "--as-of", CUT],
+                  why="Check the active bundle digest against the export. Supply the complete --against directory "
+                      "and any --source-inputs packets from that same export.")
+    code = "FWASTE-REF-205"
+    refusal, = env["refusals"]
+    expected = dict(code=code, exit=8, next=action, evidence=[], retry="after_input_change", cause=refusal["cause"])
+    require(env["result"] is None and env["next_actions"] == [action] and canonical(refusal) == canonical(expected),
+            "wrong crossed-material refusal. Check the active bundle at the original observation time")
+
+    # Rust prints the directory with Debug escapes. Keep literal backslashes
+    # paired while translating escaped Unicode scalars in the quoted path.
+    def scalar(match):
+        return match[0] if match[1] is None else json.dumps(chr(int(match[1], 16)))[1:-1]
+
+    cause = re.fullmatch(r'cannot match source inputs at (".*"): source inputs differ for msw_paper\. '
+                         r'Supply the complete set from the same W0 export', refusal["cause"])
+    require(cause and json.loads(re.sub(r'\\\\|\\u\{([0-9a-f]{1,6})\}', scalar, cause[1])) == str(directory),
+            "wrong crossed-material source directory or claim")
+    return [code], [action]
+
+
 def catalog_seed(workspace):
     checked_tree(workspace, ("data",))
     checked_tree(workspace / "data", ("matdb",))
@@ -263,8 +286,7 @@ def main(binary, compiler, compiler_sha256, out, *, catalog=False):
                 require(not stderr, f"unexpected stderr from {name}")
                 env, codes, actions = response(name, [*CONTEXT, "wastedb", verb], status, rc, stdout)
                 if status:
-                    require(env["result"] is None and codes == ["FWASTE-REF-205"]
-                            and env["refusals"][0]["next"] in actions, f"wrong refusal for {name}")
+                    crossed_refusal(env, out / "crossed")
         except (ValueError, KeyError, TypeError, AttributeError):
             print((stdout if verb else stderr).decode(errors="replace"), file=sys.stderr)
             raise
