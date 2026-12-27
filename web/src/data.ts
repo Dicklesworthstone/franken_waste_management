@@ -90,7 +90,7 @@ export function place(site: Site): Place {
   const { grid, low, gauge, ...rest } = site;
   if (grid === undefined || !gauge) return rest;
   const g = fleet.gauges[gauge[0]]!;
-  return { ...rest, ...(photographed(site.id) && { aerial: true as const }), ...(lasered(site.id) && { trees: surveyed(site.id) }), ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], rain: base64(rain[gauge[0]]!) } };
+  return { ...rest, ...(photographed(site.id) && { aerial: true as const }), ...(lasered(site.id) && { trees: surveyed(site.id) }), ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], year: g.year, rain: base64(rain[gauge[0]]!) } };
 }
 /** Heights in decimetres above sea level, and daily rain in tenths of a millimetre. */
 export function ground(p: Place) {

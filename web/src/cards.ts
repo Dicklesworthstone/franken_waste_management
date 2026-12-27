@@ -8,6 +8,7 @@ import { CHAPTERS, skyline } from "./home";
 import { escape } from "./html";
 import { mark } from "./layout";
 import { icon, title } from "./parts";
+import { counts as twins } from "./stages";
 import { entries, words, type Entry } from "./plan";
 
 /** What the cards borrow from the running site. */
@@ -34,12 +35,12 @@ export const homeCard = (p: Props) =>
     path: "/",
     body: `<div class="oc-sky"></div><img class="oc-scene" src="${p.scenes.home}" alt=""><div class="oc-shade"></div>
 <div class="oc-copy">${eyebrow("Digital twins of real landfills")}<h1>Run your landfill<br><em class="g">before you fill it</em>.</h1></div>
-<ul class="oc-row"><li><b>894</b>landfills on the map</li><li><b>8,760</b>hours in a storm run</li><li><b>Live</b>in your browser, in Rust</li></ul>`,
+<ul class="oc-row"><li><b>894</b>landfills on the map</li><li><b>${twins.ground}</b>twins on their own ground</li><li><b>Live</b>in your browser, in Rust</li></ul>`,
   });
 
 /* ---------- Chapters ---------- */
 const FIGURES: Record<string, [lede: string, value: string, text: string]> = {
-  storm: ["A year of real rain on real ground. Drag the cell and all of it runs again.", "8,760 hours", "in every run, | in your browser"],
+  storm: ["A year of real rain on real ground. Drag the cell and all of it runs again.", `${twins.ground} landfills`, "each with its own | ground and rain"],
   pack: ["Engine, gears, drums and the waste under them, simulated together in your browser.", "240 steps", "a second, from the | pistons to the waste"],
   space: ["Decades of filed tonnage, stacked and settling. Pack tighter and win years.", "894 landfills", "ready to fill, | from EPA filings"],
   gas: ["Every buried year makes methane on its own clock, for decades after closing.", "743 landfills", "with their gas | modeled year by year"],

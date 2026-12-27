@@ -196,14 +196,15 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when src/located.json moved 68 more landfills to their LMOP
- * points (84 in all). Compared field by field with the cut before it, only those 68 changed: point, terrain window and gauge.
- * Changing the federal cut requires reviewing all four public outputs together. */
+/** The reviewed output of src/extract.ts, last changed when each twin took the newest whole year of rain at a gauge
+ * within 25 km, 2025 or else 2024. Compared field by field with the cut before it, the 699 twins it drew are unchanged
+ * but for the year now named on each gauge; 73 more are drawn, all with 2024. Changing the federal cut requires
+ * reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "90901bc30b822b54fcdaa26240834e498b9b4ea5d7b9aeca1b62ca9ab13ec923",
+  "fleet.json.br": "20f83c4f35f4ec4376961f7922a8aea2839bc72b23168cf2e3eede1016dfc0d2",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
-  "rain.bin.br": "8fcd49ae1b180e365bc37c6a4c0a6d0d312a033b9454c94057be65abd3dd7043",
-  "terrain.bin.br": "54eabc9d4108b370f038a2effff288bf98ef2bdd809007b7cd58f0f453b0f15a",
+  "rain.bin.br": "732a27ca0b58e4f86c387f6c5150ac5b400a93061dc494e92ae4afc6689b4c5b",
+  "terrain.bin.br": "5911b568bcc8f6f6f4936fda0a10a2babd97385f181c859c521051b8ca604cfe",
 } as const;
 export type ExtractFile = keyof typeof federal;
 export const extractFiles = Object.keys(federal) as ExtractFile[];
