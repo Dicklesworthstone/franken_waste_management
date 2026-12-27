@@ -372,6 +372,31 @@ test("a search finds each part of a name, however it is punctuated", () => {
     if (matches.length < 7) expect(matches.map((r) => r[0])).toContain(s[0]);
   }
 }, fleetTimeout);
+test("an exact landfill name stays in reach ahead of larger prefix and city matches", () => {
+  const { sites } = atlas();
+  const target = sites.find((row) => row[1] === "S&S" && row[3] === "WV");
+  if (!target) throw Error("The Storm map lost S&S in West Virginia.");
+  expect(target[9] & GROUND).toBe(GROUND);
+  for (const query of ["S&S", " S & S, WV ", "s s west virginia"]) {
+    const hits = find(sites, query, GROUND);
+    expect(hits).toHaveLength(7);
+    expect(hits[0]).toBe(target);
+    expect(find(sites, query, LEDGER)).not.toContain(target);
+  }
+  const tons = (row: typeof target) => row[10].reduce((a, b) => a + b, 0);
+  const totals = find(sites, "WV", GROUND).map(tons);
+  expect(totals).toEqual([...totals].sort((a, b) => b - a));
+  const local = structuredClone(target);
+  local[2] = "West";
+  const rows = sites.map((row) => (row === target ? local : row));
+  for (const query of ["S&S West", "S&S West WV", "S&S West Virginia", "S&S West, West Virginia"]) {
+    expect(find(rows, query, GROUND)[0]).toBe(local);
+  }
+  // Other landfills list Utqiaġvik as their city. It is also the name of one of them.
+  for (const query of ["Utqiaġvik Landfill", "Utqiagvik Landfill Utqiagvik AK", "Utqiagvik Landfill Alaska"]) {
+    expect(find(sites, query, GROUND)[0]?.[1]).toBe("Utqiaġvik Landfill");
+  }
+});
 test("site search follows changed names, data availability and filed amounts on the same rows", () => {
   const rows = structuredClone(atlas().sites.slice(0, 2));
   const [a, b] = [rows[0]!, rows[1]!];

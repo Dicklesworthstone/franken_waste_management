@@ -101,27 +101,42 @@ export const LEDGER = 4;
 /** Letters and figures only, with each part of a hyphenated name a word of its own: "salem" finds Winston-Salem. */
 const flat = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\p{M}.'’]/gu, "").replace(/[^a-z0-9]+/g, " ");
 // Typing another letter should not normalize every city and landfill a second time.
-const names = new WeakMap<Row, { name: string; city: string; state: string; key: string }>();
+const names = new WeakMap<Row, { name: string; city: string; state: string; key: string; title: string }>();
 function searchKey(row: Row) {
   const [, name, city, state] = row;
   const cached = names.get(row);
-  if (cached && cached.name === name && cached.city === city && cached.state === state) return cached.key;
-  const key = ` ${flat(`${name} ${city} ${state} ${STATES[state] ?? ""}`)}`;
-  names.set(row, { name, city, state, key });
-  return key;
+  if (cached && cached.name === name && cached.city === city && cached.state === state) return cached;
+  const title = flat(name).trim();
+  const key = ` ${title} ${flat(`${city} ${state} ${STATES[state] ?? ""}`)}`;
+  const entry = { name, city, state, key, title };
+  names.set(row, entry);
+  return entry;
 }
-/** Finds landfills by name, city or state, largest first. `needs` leaves out the ones a twin has no data for. */
+// A short name like S&S can otherwise disappear behind seven larger sites with a word starting in S.
+function exactName(row: Row, query: string) {
+  if (!query) return false;
+  const { title, city, state } = searchKey(row);
+  if (query === title) return true;
+  if (!query.startsWith(title + " ")) return false;
+  const place = query.slice(title.length + 1);
+  const town = flat(city).trim();
+  const code = state.toLowerCase();
+  const region = flat(STATES[state] ?? "").trim();
+  return place === town || place === code || place === region || place === `${town} ${code}` || place === `${town} ${region}`;
+}
+/** Rank full names first, then filed tonnage. `needs` leaves out the ones a twin has no data for. */
 export function find(rows: Row[], text: string, needs = 0) {
-  const words = flat(text).split(/\s+/).filter(Boolean).map((word) => " " + word);
+  const query = flat(text).trim();
+  const words = query ? query.split(" ").map((word) => " " + word) : [];
   return rows
     .filter((r) => {
       if ((r[9] & needs) !== needs) return false;
       if (!words.length) return true;
-      const hay = searchKey(r);
+      const hay = searchKey(r).key;
       return words.every((word) => hay.includes(word));
     })
-    .map((row) => ({ row, total: row[10].reduce((a, b) => a + b, 0) }))
-    .sort((a, b) => b.total - a.total)
+    .map((row) => ({ row, exact: Number(exactName(row, query)), total: row[10].reduce((a, b) => a + b, 0) }))
+    .sort((a, b) => b.exact - a.exact || b.total - a.total)
     .slice(0, 7)
     .map(({ row }) => row);
 }
