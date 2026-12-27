@@ -199,15 +199,17 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when landfills without a ledger were drawn by their ground and
- * rain alone: 440 that file under subpart HH but whose filings do not add up, and 963 in LMOP that no filing links to.
- * Compared field by field with the cut before it, the 894 landfills with a ledger, their gauges and the map are
- * unchanged. Changing the federal cut requires reviewing all four public outputs together. */
+/** The reviewed output of src/extract.ts, last changed when the landfills that only a subpart TT filing (182), a RCRA
+ * report (27) or the states' lists in EPA's Disaster Debris Recovery Tool (1,696) name were drawn by their ground
+ * and rain alone, beside the 440 that file under subpart HH but whose filings do not add up and the 963 in LMOP that no
+ * filing links to. Compared field by field with the cut before it, the 894 landfills with a ledger, those 1,403, their
+ * gauges and the map are unchanged but for two names whose capitals the extract now keeps (LLC, RDF). Changing the
+ * federal cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "c660d43587880794a55a5b3efdbc49d49e370ef0f4f98f794725f0ef3fed96b0",
+  "fleet.json.br": "0e901d3f143df3ea9bc67574b35f93ab865caa855374af272708f2c1ba548809",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
-  "rain.bin.br": "044060dc85a99932a1ca224842b2dd3377f745d02450660d1bcd2868f3f65e2e",
-  "terrain.bin.br": "f6cf34efc699943845ba369573995014bd88ab2948601a0c07bb24ca669dd612",
+  "rain.bin.br": "e5ae0a8d1328976e7eb91225f147bc02a4be5db06df8c2a91adf218d7a7aa965",
+  "terrain.bin.br": "15dfd52503afdc418602f2a24ce4e39b459bc71375a1533008eac756b3f3ead7",
 } as const;
 export type ExtractFile = keyof typeof federal;
 export const extractFiles = Object.keys(federal) as ExtractFile[];

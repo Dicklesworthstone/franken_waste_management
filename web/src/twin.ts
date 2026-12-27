@@ -53,18 +53,28 @@ export interface Fleet {
   dots: number[];
 }
 /**
- * A landfill drawn by its ground and rain alone: one whose HH filings do not add up to a ledger, or an LMOP landfill that
- * files nothing under subpart HH. It carries only what its record says.
+ * A landfill drawn by its ground and rain alone: one whose HH filings do not add up to a ledger, an LMOP landfill that
+ * files nothing under subpart HH, or a landfill that only EPA's Disaster Debris Recovery Tool, a subpart TT filing or
+ * a RCRA report lists. It carries only what its record says.
  */
 export interface Plain {
-  /** EPA's facility number, or L and the number of the LMOP landfill. */
+  /**
+   * EPA's facility number; L and the number of the LMOP landfill; D and the Disaster Debris Recovery Tool's object
+   * number; T and the subpart TT facility number; or R and the RCRA handler number.
+   */
   id: string;
   name: string;
   city: string;
   state: string;
   at: [lon: number, lat: number];
-  /** The record it comes from: an HH filing, or EPA's Landfill Methane Outreach Program. */
-  from: "hh" | "lmop";
+  /**
+   * The record it comes from: an HH filing; EPA's Landfill Methane Outreach Program; EPA's Disaster Debris Recovery Tool,
+   * which gathers the states' lists of landfills; a subpart TT filing, for an industrial waste landfill; or a RCRA
+   * report, for a hazardous waste landfill.
+   */
+  from: "hh" | "lmop" | "ddrt" | "tt" | "rcra";
+  /** What the landfill takes, where the Disaster Debris Recovery Tool, subpart TT or RCRA says. */
+  kind?: "msw" | "cd" | "industrial" | "hazardous";
   /** Whether it still takes waste, where the record says. */
   open?: boolean;
   grid: number;

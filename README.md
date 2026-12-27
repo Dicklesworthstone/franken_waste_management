@@ -6,7 +6,7 @@ data, and let agents operate the company in a gym. The runtime uses
 [franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and submitting waste materials to
 [FrankenSim](https://github.com/Dicklesworthstone/frankensim) are future milestones.
 
-[franken-waste.com](https://franken-waste.com) runs digital twins of 2,297 US landfills in the browser, and prices a
+[franken-waste.com](https://franken-waste.com) runs digital twins of 4,202 US landfills in the browser, and prices a
 special-waste offer, with this repository's Rust. [Build it](#build-the-website) from `web/`.
 
 Bookmark **`data/atlas/current/index.html`** for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
@@ -2914,7 +2914,7 @@ those Python calculators gave ([`twin.reference.json`](web/src/twin.reference.js
 
 | Twin | What it runs | Data |
 |---|---|---|
-| Storm | A year of hours (8,760, or 8,784 in 2024) of rain, runoff, drainage, pumping, treatment and haulage for a cell you can drag | The landfill from EPA GHGRP subpart HH or EPA LMOP; USGS 3DEP elevation; NOAA daily rain for 2025, or 2024 where no gauge within 25 km has all of 2025, or else 2025 from the nClimGrid-Daily cell over the landfill |
+| Storm | A year of hours (8,760, or 8,784 in 2024) of rain, runoff, drainage, pumping, treatment and haulage for a cell you can drag | The landfill from EPA GHGRP subpart HH or TT, EPA LMOP, RCRA, or the states' lists in EPA's Disaster Debris Recovery Tool; USGS 3DEP elevation; NOAA daily rain for 2025, or 2024 where no gauge within 25 km has all of 2025, or else 2025 from the nClimGrid-Daily cell over the landfill |
 | Space | Each year's waste as placed and as it settles, to the month the design is full | EPA GHGRP subpart HH |
 | Gas | EPA's equation HH-1 for every buried year, beside the figure the operator filed | EPA GHGRP subpart HH |
 | Lidar | The volume that changed between two flights, inside a box you draw | USGS 3DEP point clouds |

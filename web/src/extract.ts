@@ -3,10 +3,12 @@
  *
  *   bun src/extract.ts <folder with national.json, airspace.json, methane.json, relief.json, lidar.json> <storm.json> <nclimgrid.json> [--check]
  *
- * It keeps works of the US government and nothing else: EPA's landfill filings (GHGRP subpart HH), USGS elevation and
- * lidar, NOAA daily rain, and Census outlines. The studies themselves stay private, as do state records, documents
- * released under FOIA and anything licensed. Rerun it when a study changes, then `bun test src` to compare the engine
- * with the numbers EPA published.
+ * It keeps works of the US government and nothing else: EPA's landfill filings (GHGRP subparts HH and TT), its Landfill
+ * Methane Outreach Program, RCRA reports and Disaster Debris Recovery Tool, USGS elevation and lidar, NOAA daily rain,
+ * and Census outlines. From the Disaster Debris Recovery Tool, which EPA compiles from the states' lists, it takes only
+ * each landfill's name, place and kind, as EPA publishes them. The studies themselves stay private, as do state
+ * records, documents released under FOIA and anything licensed. Rerun it when a study changes, then `bun test src` to
+ * compare the engine with the numbers EPA published.
  *
  * Each landfill stands where its GHGRP filing puts it, except those in src/located.json. There the filed point misses
  * the landfill, and the point EPA's Landfill Methane Outreach Program gives for the same landfill finds it. Both NAIP
@@ -21,6 +23,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { brotliCompressSync, constants, inflateSync } from "node:zlib";
+import { mapped } from "./geo";
 import { checkExtract, checkFederal, extractFiles, type ExtractFile } from "./release";
 import { pack, predict, type Fleet, type Plain, type Site } from "./twin";
 
@@ -71,7 +74,7 @@ const placing = (id: string) => {
 
 /** "CITY OF GRAND PRAIRIE LANDFILL" as a person would write it. */
 const SMALL = new Set(["of", "and", "the", "at", "for", "in", "on"]);
-const KEEP = new Set(["LLC", "LP", "II", "III", "IV", "USA", "MSW", "WM", "BFI", "DFW", "TX", "NC", "SC", "PA", "NY", "ND", "SD", "NW", "NE", "SW", "SE", "RDF", "MSWLF", "SWMA", "C&D", "LF", "SLF", "CWMI", "GROWS", "EQ", "ESG", "DEP", "DPW", "US"]);
+const KEEP = new Set(["LLC", "LP", "II", "III", "IV", "USA", "MSW", "WM", "BFI", "DFW", "TX", "NC", "SC", "PA", "NY", "ND", "SD", "NW", "NE", "SW", "SE", "RDF", "MSWLF", "SWMA", "C&D", "LF", "SLF", "CWMI", "CWM", "GROWS", "EQ", "ESG", "DEP", "DPW", "US"]);
 const nice = (s: string) => {
   const flat = s.replace(/\s+/g, " ").trim();
   if (/[a-z]/.test(flat)) return flat;
@@ -82,7 +85,11 @@ const nice = (s: string) => {
       if (KEEP.has(bare)) return w;
       const low = w.toLowerCase();
       if (i && SMALL.has(low)) return low;
-      return low.replace(/(^|[-/(.&'])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase()).replace(/'S\b/, "'s");
+      // Each part of a hyphenated or slashed word on its own: "LLC-NEKOOSA" is "LLC-Nekoosa".
+      return w
+        .split(/([-/])/)
+        .map((part) => (KEEP.has(part.replace(/[^A-Z&]/g, "")) ? part : part.toLowerCase().replace(/(^|[(.&'])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase()).replace(/'S\b/, "'s")))
+        .join("");
     })
     .join(" ");
 };
@@ -240,7 +247,41 @@ for (const [id, r] of byNumber) {
   const status = r.details?.["Status (Sep 2024)"];
   plain.push({ id: "L" + id.slice(5), name: String(r.name).trim(), city: String(r.city ?? "").trim(), state: r.state, at, from: "lmop", ...(status === "Open" || status === "Closed" ? { open: status === "Open" } : {}), ...ground });
 }
-plain.sort((a, b) => (a.from === b.from ? Number(a.id.replace("L", "")) - Number(b.id.replace("L", "")) : a.from === "hh" ? -1 : 1));
+// Landfills that only EPA's Disaster Debris Recovery Tool (the states' lists of landfills), a subpart TT filing (an industrial
+// waste landfill) or a RCRA report (a hazardous waste landfill) lists. The filings come first, then RCRA, then the
+// states' lists, each in number order. One that stands where a landfill is already drawn is most likely that landfill, as
+// with the sites the LMOP landfills are checked against: the Disaster Debris Recovery Tool lists Juniper Ridge, at the
+// filed point, as JUNIPER RIDGE LANDFILL - STATE OF MAINE DECD, and Jefferson County Landfill No. 1 1.7 km from it.
+const KIND: Record<string, Plain["kind"]> = { msw_landfill: "msw", cd_landfill: "cd", industrial_landfill: "industrial", hazardous_landfill: "hazardous", rcra_landfill: "hazardous" };
+const ORDER = ["msw", "hazardous", "industrial", "cd"] as const;
+const known = [...sites, ...plain].map((s) => ({ at: s.at, words: words(s.name) }));
+const listed = national.records
+  .filter((r: any) => ["tt", "rcra", "ddrt"].includes(r.source) && (r.kinds ?? []).some((k: string) => KIND[k]))
+  .map((r: any) => ({ r, id: r.source === "ddrt" ? "D" + r.details?.["Object ID"] : (r.source === "tt" ? "T" : "R") + r.id.slice(r.id.indexOf(":") + 1) }))
+  .sort((a: any, b: any) => (a.r.source === b.r.source ? a.id.localeCompare(b.id, "en", { numeric: true }) : ["tt", "rcra", "ddrt"].indexOf(a.r.source) - ["tt", "rcra", "ddrt"].indexOf(b.r.source)));
+const DDRT_ID = /^D\d+$/;
+for (const { r, id } of listed) {
+  if (r.source === "ddrt" && !DDRT_ID.test(id)) throw Error(`Check national.json: ${r.id} has no Disaster Debris Recovery Tool object number.`);
+  const from = r.source as Plain["from"];
+  if (!r.point) { skip("listed landfill with no point"); continue; }
+  const at = rounded(r.point);
+  // The map has parts for the states, Puerto Rico and Guam. American Samoa, the Northern Mariana Islands, Micronesia, Palau
+  // and the Marshall Islands are off it.
+  if (!mapped(...at)) { skip("listed landfill off the map"); continue; }
+  const name = nice(String(r.name));
+  const own = words(name);
+  if (known.some((k) => km(k.at, at) < 0.5 || (km(k.at, at) < 3 && [...own].some((w) => k.words.has(w))))) { skip("listed landfill that is most likely one already drawn"); continue; }
+  const ground = drawn(r.id, at);
+  if (!ground) { skip("listed landfill without a whole window and rain"); continue; }
+  known.push({ at, words: own });
+  const kinds = (r.kinds as string[]).map((k) => KIND[k]).filter((k): k is NonNullable<Plain["kind"]> => !!k);
+  const kind = ORDER.find((k) => kinds.includes(k))!;
+  const open = r.details?.["Open in filing year"];
+  plain.push({ id, name, city: nice(String(r.city ?? "")), state: r.state, at, from, kind, ...(open === "Y" || open === "N" ? { open: open === "Y" } : {}), ...ground });
+}
+if (new Set(plain.map((p) => p.id)).size !== plain.length) throw Error("Two landfills drawn by their ground alone share an identifier. Check src/extract.ts.");
+const FROM = ["hh", "lmop", "tt", "rcra", "ddrt"];
+plain.sort((a, b) => (a.from === b.from ? a.id.localeCompare(b.id, "en", { numeric: true }) : FROM.indexOf(a.from) - FROM.indexOf(b.from)));
 /** The studies deflate some grids and not others. */
 function inflate(text: string) {
   const raw = Buffer.from(text, "base64");
@@ -340,5 +381,5 @@ for (const name of extractFiles) {
   }
   console.log(name, `${(raw.length / 1024).toFixed(0)} KB`);
 }
-console.log(`${sites.length} landfills with a ledger, ${sites.filter((s) => s.gas).length} with gas; ${plain.length} drawn by ground and rain alone (${plain.filter((p) => p.from === "hh").length} filing under HH, ${plain.filter((p) => p.from === "lmop").length} from LMOP); ${grids.length} with terrain and rain, ${rain.length} gauges, ${dots.length} other places`);
+console.log(`${sites.length} landfills with a ledger, ${sites.filter((s) => s.gas).length} with gas; ${plain.length} drawn by ground and rain alone (${plain.filter((p) => p.from === "hh").length} filing under HH, ${plain.filter((p) => p.from === "lmop").length} from LMOP, ${["tt", "rcra", "ddrt"].map((f) => `${plain.filter((p) => p.from === f).length} from ${f}`).join(", ")}; by kind ${["msw", "cd", "industrial", "hazardous"].map((k) => `${plain.filter((p) => p.kind === k).length} ${k}`).join(", ")}); ${grids.length} with terrain and rain, ${rain.length} gauges, ${dots.length} other places`);
 console.log("left out:", skipped);
