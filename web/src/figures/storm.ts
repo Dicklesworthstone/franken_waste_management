@@ -257,8 +257,8 @@ export default async function (root: HTMLElement) {
   let redraw = () => {};
   let rebuild = (_p: Place) => {};
   let rest = () => {};
-  /** Brings in the machines on the cell. They are a few pixels long from up here, so they come last. */
-  let muster = async () => {};
+  /** The still picture stays until the first frame. The small machines on the cell can join it later. */
+  let openScene = async () => {};
   /** The search, on the ground: the spots tried so far, the best of them, and none of it. */
   let chart = (_tried: Spot[]) => {};
   let flag = (_best: Spot) => {};
@@ -843,8 +843,10 @@ void main() {
     };
     /** The compactor and a trailer at the open step, once they are built. */
     let crew: { go(dt: number): void } | undefined;
-    muster = async () => {
-      const c = await slowly(farCompactor(0.13));
+    openScene = async () => {
+      // Give the compactor spare turns while the tanks, terrain and shaders are
+      // coming in. Keep it out of the scene until the first frame is drawn.
+      const [, c] = await Promise.all([st.ready(), slowly(farCompactor(0.13))]);
       const rig = await slowly(rigging("walking-floor", "#7a2f2a", "light"));
       await slowly(fusing(rig.group, new Set(), 0.12));
       // Their shaders are made before they join the scene, so that the first frame with them doesn't wait for them.
@@ -1501,7 +1503,6 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     today();
     calendar();
   }, "ground", root);
-  await st?.ready();
-  await muster();
+  await openScene();
   st?.poke();
 }

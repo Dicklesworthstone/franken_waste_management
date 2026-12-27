@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-27 UTC | BD-240 · [Start the Storm compactor alongside the tank farm](README.md#repeat-both-builds-in-a-second-checkout) | Storm can build the compactor while waiting for the ground, tanks and first frame. The scene still waits for both machines before it reports readiness. |
 | Unreleased | 2026-12-27 UTC | BD-240 · [Make the displayed example replayable](README.md#repeat-both-builds-in-a-second-checkout) | The static E124 quote uses the same UTC instant as the command in the public rebuild. Its copyable JSON keeps the spaces the engine wrote. Changing the offer still uses the current time. |
 | Unreleased | 2026-12-27 UTC | BD-240 · [Keep surveyed trees within the scene limit](README.md#repeat-both-builds-in-a-second-checkout) | Some illustrated scenes went over budget while others left room for eligible trees. The sampler now chooses across the whole survey and stops at 12,000 or 30,000 trees, or earlier if there are fewer eligible positions. |
 | Unreleased | 2026-12-27 UTC | BD-240 · [Check playback and both chapter links](README.md#repeat-both-builds-in-a-second-checkout) | Chrome checks three changes in the wheel track and the speed gauge, then checks both again after a pause. Each press of Share must show its own confirmation and leave the chapter address on the clipboard. |

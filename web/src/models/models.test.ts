@@ -4,11 +4,37 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import * as THREE from "three";
 import { checkMachineSource, frankensim } from "../engines";
-import { COMPACTOR, CROWN, FINAL } from "./compactor";
+import { COMPACTOR, CROWN, FINAL, farCompactor } from "./compactor";
 import { PRESSURE_20, outline, planetPhase, radii, ringPhase, type GearSpec } from "./gears";
+import { racking, tanking } from "./leachate";
 import { BEVEL, COUNTER, CRANK_Y, GEARBOX, IDLER, INPUT, OUTPUT, jointsAlone, makePowertrain } from "./powertrain";
 import { FIRES, GEOMETRY, TIMING, lobe, mesh, open } from "./six";
+import { atOnce, slowly } from "./slowly";
 import type { XY } from "./solid";
+import { rigging } from "./truck";
+
+test("building Storm's compactor alongside the tank farm and truck preserves all four models", async () => {
+  // The builders share scratch vectors. Yielding between parts must not change
+  // any vertex, normal or transform that the next job will use.
+  const jobs = (): Generator<void, { group: THREE.Object3D }>[] => [
+    tanking({ light: true }), racking({ light: true }), rigging("tanker", "#c9822b", "light"), farCompactor(0.13),
+  ];
+  const meshes = ({ group }: { group: THREE.Object3D }) => {
+    group.updateMatrixWorld(true);
+    const parts: unknown[] = [];
+    group.traverseVisible((part) => {
+      if (!(part instanceof THREE.Mesh)) return;
+      const g: THREE.BufferGeometry = part.geometry;
+      const attributes = Object.entries(g.attributes).map(([name, a]) => [name, a.array.slice()]);
+      parts.push([part.matrixWorld.toArray(), g.index?.array.slice(), attributes]);
+    });
+    expect(parts.length).toBeGreaterThan(0);
+    return parts;
+  };
+  const apart = jobs().map((g) => meshes(atOnce(g)));
+  const together = await Promise.all(jobs().map((g) => slowly(g)));
+  expect(together.map(meshes)).toEqual(apart);
+});
 
 const TAU = Math.PI * 2;
 const way = (a: XY, b: XY) => Math.atan2(b[1] - a[1], b[0] - a[0]);
