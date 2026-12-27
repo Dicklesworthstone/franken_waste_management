@@ -141,6 +141,57 @@ fn each_required_attachment_and_field_controls_its_own_query() {
 }
 
 #[test]
+fn a_state_estimate_answers_a_direct_lookup_but_cannot_supply_the_us_balance() {
+    let t = PackRun::new();
+    let (root, _) = install(&t);
+    let pack = root.join("packs/waste-v1/msw_composition_2018.tsv");
+    let source = fs::read_to_string(&pack).unwrap();
+    let id = "msw2018.paper.bmp";
+    let axes = "region=US;year=2018;state=CA;stp=273.15K,101.325kPa;mass_basis_known=true";
+    let scoped = changed_row(&source, id, "axis", axes);
+    let changed = changed_row(&scoped, id, "value", "220");
+    fs::write(&pack, &changed).unwrap();
+    let query = [
+        "wastedb",
+        "query",
+        "--material",
+        "msw_paper",
+        "--property",
+        "bmp_per_dry_mass",
+        "--basis",
+        "dry_mass",
+        "--axes",
+        axes,
+    ];
+    let direct = t.call(&root, &[], &query, 0).result.unwrap();
+    assert_eq!(direct["claim"]["claim_id"], id);
+    assert_eq!(direct["claim"]["axis"], axes);
+    assert_eq!(direct["representation"]["value"]["amount"], "220");
+
+    let closure = &["wastedb", "query", "--closure"];
+    let env = t.call(&root, &[], closure, 3);
+    let refusal = &env.refusals[0];
+    assert!(refusal.cause.contains(id) && refusal.cause.contains("state=CA"));
+    let argv: Vec<_> = refusal.next.argv.iter().map(String::as_str).collect();
+    assert!(argv.ends_with(REFERENCE));
+    let reference = t.call(&root, &[], &argv[1..], 0).result.unwrap();
+    assert_eq!(reference["active_root_checked"], false);
+    refused(env, "FWASTE-REF-204", id);
+    assert_eq!(fs::read_to_string(&pack).unwrap(), changed);
+
+    // The same 220 L/kg estimate for all US paper can change the total.
+    let applicable = changed_row(&changed, id, "axis", &axes.replace("state=CA;", ""));
+    fs::write(&pack, applicable).unwrap();
+    let report = t.call(&root, &[], closure, 0).result.unwrap();
+    let balance = &report["mrf_paper_removal_oracle"]["upstream_dry_balance"];
+    // 789450 L + 2079 dry kg of paper * (220 - 180) L/kg.
+    assert_eq!(
+        balance["methane_potential_l"],
+        json!({"num":"872610","den":"1"})
+    );
+}
+
+#[test]
 fn a_sum_of_one_is_not_enough_to_bind_a_composition() {
     let t = PackRun::new();
     let (root, original) = install(&t);

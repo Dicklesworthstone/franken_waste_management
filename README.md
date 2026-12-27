@@ -762,6 +762,12 @@ state or season cannot stand for the national year. The check also
 rejects a group made from the moisture estimates for food, wood and
 Other. They add to 100%, but each has a different denominator.
 
+The recovery calculation checks the conditions on moisture and methane
+potential too. A paper estimate marked `state=CA` can answer a lookup
+for California. Using it for the whole US mixture would change the gas
+estimate, so `--closure` returns `FWASTE-REF-204` and names the condition.
+These inputs may specify `year=2018` or `region=US` or both.
+
 The calculation checks the entire uncertainty interval
 for each fraction and wet-basis moisture value against the range from zero
 to one. A mixture with zero dry mass has no yield per dry Mg.

@@ -625,6 +625,36 @@ fn composition_inputs() -> (String, Value) {
 }
 
 #[test]
+fn recovery_uses_only_estimates_applicable_to_the_whole_mixture() {
+    let (table, ext) = composition_inputs();
+    let sidecar = serde_json::to_vec(&ext).unwrap();
+    let balance = |text: &str| {
+        compile_packaged_twice(&[(COMPOSITION_PACK, text)], &sidecar)
+            .unwrap()
+            .mrf_remove_paper_oracle(10_000, Ratio::new(3, 5).unwrap())
+    };
+    let base = balance(&table).unwrap();
+    for id in ["msw2018.food.moist", "msw2018.paper.bmp"] {
+        let row = table.lines().find(|line| line.starts_with(id)).unwrap();
+        let original = row.split('\t').nth(5).unwrap();
+        let with_condition = |condition: &str| {
+            let edited = row.replacen(original, &format!("{condition};{original}"), 1);
+            table.replacen(row, &edited, 1)
+        };
+        for condition in ["year=2018", "region=US", "region = US ; year = 2018"] {
+            let same = balance(&with_condition(condition)).unwrap();
+            assert_eq!(same.upstream_dry_balance, base.upstream_dry_balance);
+            assert_eq!(same.residual_dry_balance, base.residual_dry_balance);
+        }
+        for condition in ["year=2019", "region=CA", "state=CA", "season=winter"] {
+            let err = balance(&with_condition(condition)).unwrap_err();
+            assert_eq!(err.code, 204);
+            assert!(err.cause.contains(id) && err.cause.contains(condition));
+        }
+    }
+}
+
+#[test]
 fn an_exact_total_does_not_make_incompatible_fractions_one_composition() {
     let (table, ext) = composition_inputs();
     let sidecar = serde_json::to_vec(&ext).unwrap();

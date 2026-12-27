@@ -39,6 +39,7 @@ pub const BUNDLE_FORMAT_TAG: &str = "fwaste-wastedb-bundle-v1";
 pub const MAX_W0_SIDECAR_SHARE_BPS: u32 = 4_000; // 40.00%
 pub const MSW_2018_GROUP: &str = "msw_composition_2018_as_generated";
 pub const W0_GAS_STP: &str = "273.15K,101.325kPa";
+const MSW_2018_AXES: [(&str, &str); 2] = [("year", "2018"), ("region", "US")];
 
 // §47.6 names the components independently of their weights. A sum of one
 // cannot detect a missing component whose weight was moved to another row.
@@ -1236,6 +1237,21 @@ impl WasteMaterialBundle {
                 bulk_or_in_place_density_query: false,
             })?
             .claim;
+        // A unique match can still have conditions the caller did not specify.
+        // A lookup exposes those conditions. The national balance must satisfy
+        // every one before applying the estimate to the whole component.
+        for (key, value) in claim.axis_map() {
+            let condition = (key.as_str(), value.as_str());
+            if !axes.contains(&condition) && !MSW_2018_AXES.contains(&condition) {
+                return Err(WastedbRefusal::new(
+                    codes::REF_OUTSIDE_VALIDITY,
+                    format!(
+                        "claim {:?} requires {key}={value}, which the 2018 US composition cannot establish",
+                        claim.claim_id
+                    ),
+                ));
+            }
+        }
         let value = claim.w0_point_value()?;
         Ok((claim.claim_id, value))
     }
@@ -1247,7 +1263,7 @@ impl WasteMaterialBundle {
             mat,
             "component_mass_fraction_as_generated",
             "as_generated_wet",
-            &[("year", "2018"), ("region", "US")],
+            &MSW_2018_AXES,
         )?;
         if fraction_claim_id != member.claim_id {
             return Err(WastedbRefusal::new(

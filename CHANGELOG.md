@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-27 UTC | BD-050 · [Limit recovery inputs to the stated population](README.md#look-up-one-material-property) | A California paper estimate remains available in a California lookup. Applying it to all US paper now gives FWASTE-REF-204 and names the extra condition. A matching national estimate still changes the balance. |
 | Unreleased | 2026-12-27 UTC | BD-050 · [Check the population behind each fraction](README.md#look-up-one-material-property) | A W0 mixture must use shares of one wet mass generated in the US in 2018. The moisture percentages of food, wood and Other add to 100%, yet refer to three different masses. The reader rejects that combination. |
 | Unreleased | 2026-12-27 UTC | BD-050 · [Reject undecodable command arguments](README.md#try-the-installed-cli-from-any-directory) | An argument that is not valid UTF-8 now gives a usage envelope and exit 2 before the command can create any files. The CLI tests pass invalid bytes through the operating system. |
 | Unreleased | 2026-12-27 UTC | BD-050 · [Check each sidecar field in the CLI](crates/fwaste-cli/tests/wastedb_cli/sidecar.rs) | The installed tests remove required fields and mixture components one at a time. They also check that editing an optional note changes the bundle digest while preserving the original measurement. |
