@@ -302,9 +302,27 @@ describe("trees a laser found", () => {
   test("are fewer and wider where there are too many to draw, and cover as much", () => {
     const trees = crowns(half, local, 400, 400, 5, grid);
     const area = (of: { radius: number }[]) => of.reduce((a, t) => a + t.radius ** 2, 0);
-    expect(trees.length).toBeGreaterThan(340);
-    expect(trees.length).toBeLessThan(460);
+    expect(trees).toHaveLength(400);
     expect(area(trees) / area(crowns(half, local, 400, 30_000, 5, grid))).toBeCloseTo(1, 0.6);
+  });
+  test("fill the available places without dropping the far end of a survey", () => {
+    const sample = (most: number, seed: number) => crowns(half, local, 400, most, seed, grid);
+    const full = sample(grid.length, 5);
+    const spots = new Set(full.map((t) => key(t.x, t.z)));
+    expect(sample(0, 5)).toHaveLength(0);
+    expect(sample(1, 5)).toHaveLength(1);
+    expect(sample(full.length - 1, 5)).toHaveLength(full.length - 1);
+    expect(sample(full.length, 5)).toEqual(full);
+    for (const seed of [5, 17, 91]) {
+      const trees = sample(400, seed);
+      expect(trees).toHaveLength(400);
+      const chosen = new Set(trees.map((t) => key(t.x, t.z)));
+      expect(chosen.size).toBe(400);
+      for (const spot of chosen) expect(spots.has(spot)).toBe(true);
+      expect(trees.some((t) => t.z < -150)).toBe(true);
+      expect(trees.some((t) => t.z > 150)).toBe(true);
+      expect(sample(400, seed)).toEqual(trees);
+    }
   });
   test("never include a mast, or anything the survey did not find", () => {
     const mast = { x: 100, y: 100, height: 59, radius: 2 };

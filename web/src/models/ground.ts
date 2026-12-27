@@ -407,6 +407,8 @@ const KEPT = { stand: 0.75, crown: 0.3 };
 export const crowns = (c: Cover, local: Kind[], across: number, most: number, seed = 5, found?: Found[]): Crown[] => finish(planting(c, local, across, most, seed, found));
 /** The same in short steps, for `slowly`. */
 export function* planting(c: Cover, local: Kind[], across: number, most: number, seed = 5, found?: Found[]): Generator<void, Crown[]> {
+  const limit = Math.floor(most);
+  if (!(limit > 0)) return [];
   const { side, trees, rgb } = c;
   const roll = rng(seed);
   const patch = across / side;
@@ -467,7 +469,7 @@ export function* planting(c: Cover, local: Kind[], across: number, most: number,
   const usual = local.reduce((s, k) => s + k.crown * k.share, 0) / local.reduce((s, k) => s + k.share, 0);
   // A stand of crowns `usual` wide that overlap by a quarter holds about one tree to every 2.6 radii squared.
   const expect = (wooded * patch * patch) / (2.6 * usual * usual);
-  let wider = Math.max(1, Math.sqrt(expect / most));
+  let wider = Math.max(1, Math.sqrt(expect / limit));
 
   const out: Crown[] = [];
   let bins: Crown[][] = [];
@@ -530,12 +532,14 @@ export function* planting(c: Cover, local: Kind[], across: number, most: number,
       const fit = wide.length ? wide : tall;
       if (at !== undefined && fit.length) real.push({ ...t, at, fit });
     }
-    const part = Math.min(1, most / Math.max(1, real.length));
-    wider = 1 / Math.sqrt(part);
+    // Surveys arrive in rows. Sample without replacement across the whole
+    // square so the last row has the same chance as the first.
+    wider = Math.max(1, Math.sqrt(real.length / limit));
     lay();
     for (const [n, t] of real.entries()) {
+      if (out.length === limit) break;
       if (n % 1024 === 0) yield;
-      if (roll() < part) stand(t.at, t.x, t.y, t.radius * wider, t.height, which(t.at, t.fit)).found = true;
+      if (roll() * (real.length - n) < limit - out.length) stand(t.at, t.x, t.y, t.radius * wider, t.height, which(t.at, t.fit)).found = true;
     }
     // What it passed over is a crop, brush or a shadow, however much it looks like a wood from above.
     return shaded();
@@ -545,7 +549,7 @@ export function* planting(c: Cover, local: Kind[], across: number, most: number,
   for (let i = 0; i < room.length; i++) if (room[i]) canopy.push(i);
   if (!canopy.length) return out;
   const tries = Math.round((canopy.length * patch * patch) / (0.2 * usual * usual * wider * wider)) + 2000;
-  for (let t = 0; t < tries && out.length < most; t++) {
+  for (let t = 0; t < tries && out.length < limit; t++) {
     if (t % 1024 === 0) yield;
     const at = canopy[Math.floor(roll() * canopy.length)]!;
     const x = ((at % side) + roll()) * patch;
