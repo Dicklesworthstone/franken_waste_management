@@ -901,12 +901,13 @@ repository root with the matching `fwaste` on your path.
 ```bash
 set -euo pipefail
 work=$(mktemp -d)
+programs=(--binary "$(command -v fwaste)" --compiler "$MATDB_XTASK"
+          --compiler-sha256 "$MATDB_XTASK_SHA256")
 timeout -k 10 3000 python3 -I -B tests/e2e/bd-050/matdb.py \
-  --binary "$(command -v fwaste)" --compiler "$MATDB_XTASK" \
-  --compiler-sha256 "$MATDB_XTASK_SHA256" --out "$work/check" |
+  "${programs[@]}" --out "$work/check" |
   tee "$work/steps.jsonl"
 timeout -k 10 120 python3 -I -B tests/e2e/bd-050/test_matdb.py "$work/check" \
-  --steps "$work/steps.jsonl"
+  --steps "$work/steps.jsonl" "${programs[@]}"
 jq '{scope, bundle_digest, compiler_sha256, materials: (.packs | length)}' "$work/check/summary.json"
 ```
 
@@ -927,9 +928,16 @@ of one ID changes together. The reader accepts only the W0 subset of
 this format. It checks the references between records without
 authenticating the upstream compiler or recomputing its content IDs.
 
-`--steps` also checks the recorded command order, arguments, exit codes,
-response digests and recovery actions. The replay reads the two executable
-paths from the log and never runs them.
+`--steps` checks the recorded command order, arguments, exit codes,
+response digests and recovery actions. With the same three program options,
+the replay also checks both resolved paths against the log, hashes both
+files against the summary and checks the compiler against your expected
+SHA-256. It never runs either program. Choose these inputs independently
+of the run you are checking. Matching files cannot prove which process ran.
+
+If the files have moved or are unavailable, omit `"${programs[@]}"` from the
+replay command. That checks the outputs using the paths in the log and
+reports that program identities are unchecked.
 
 If that executable also supports `matdb-catalog`, add **`--catalog` to both
 Python commands** and use a fresh work directory. The first command gives

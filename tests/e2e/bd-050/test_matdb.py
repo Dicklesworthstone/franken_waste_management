@@ -10,7 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from matdb import (CONTEXT, canonical, catalog_seed, check_packs, check_receipt, check_tables, checked_tree,
-                   command, comparison, digest, distinct, quantities, regular, release, require, response, source_report)
+                   command, comparison, digest, distinct, quantities, regular, release, require, response, sha,
+                   source_report)
 from step_log import parse_step
 import catalog
 
@@ -64,15 +65,32 @@ def check_crossed(root, groups):
     return codes, actions
 
 
-def check_steps(root, rows, summary, companion, groups, base, refusal, catalog_calls):
-    """Rebuild the invocations. Only the two executable names come from the command strings."""
+def reviewed_programs(binary, compiler, pin):
+    """Hash only files the reviewer supplied. Never open an executable named by the log."""
+    binary, compiler = binary.resolve(strict=True), compiler.resolve(strict=True)
+    require(binary.is_file() and compiler.is_file(), "supply regular files for fwaste and the compiler")
+    require(re.fullmatch("[a-f0-9]{64}", pin) and compare_digest(sha(compiler), pin),
+            "the supplied compiler differs from its expected SHA-256")
+    return {"fwaste": (str(binary), sha(binary)), "compiler": (str(compiler), pin)}
+
+
+def program_paths(rows, summary, reviewed):
     require(len(rows) >= 3, "incomplete compiler log")
     require(all(isinstance(row.get("command"), str) for row in rows), "missing command string")
     first = shlex.split(rows[0]["command"])
     third = shlex.split(rows[2]["command"])
     require(len(first) > 4 and third and all(Path(p).is_absolute() and "\0" not in p for p in (first[4], third[0])),
             "missing absolute executable path")
-    binary, compiler = first[4], third[0]
+    if reviewed is not None:
+        for name, recorded_path in (("fwaste", first[4]), ("compiler", third[0])):
+            path, expected = reviewed[name]
+            require(recorded_path == path, f"wrong {name} path in the step log")
+            require(compare_digest(summary[f"{name}_sha256"], expected), f"wrong {name} SHA-256 in the summary")
+    return first[4], third[0]
+
+
+def check_steps(root, rows, summary, companion, groups, base, refusal, catalog_calls, reviewed):
+    binary, compiler = program_paths(rows, summary, reviewed)
     pins = {"FWASTE_WASTEDB_EXPECTED_BUNDLE": companion["bundle_digest"],
             "FWASTE_WASTEDB_EXPECTED_SIDECAR": companion["sidecar_root_digest"]}
     expected_steps = []
@@ -112,8 +130,8 @@ def match_steps(rows, expected):
         require(canonical(row) == canonical(want), f"wrong command, status, output or remedy at {want['step']}")
 
 
-def replay(root, *, require_catalog=False, steps=None):
-    # Only read the files written by matdb.py. Never run a recorded command.
+def replay(root, *, require_catalog=False, steps=None, reviewed=None):
+    require(steps is not None or reviewed is None, "program review requires the original step log")
     companion, groups, held = release()
     summary = json.loads(regular(root / "summary.json"), object_pairs_hook=distinct)
     bundle = companion["bundle_digest"]
@@ -167,7 +185,7 @@ def replay(root, *, require_catalog=False, steps=None):
         require(canonical(result) == canonical(summary["catalog"]), "wrong catalog summary")
     checked_tree(root / "logs", (f"{n}.{suffix}" for n in names for suffix in ("stdout", "stderr")))
     if steps is not None:
-        check_steps(root, steps, summary, companion, groups, base, refusal, catalog_calls)
+        check_steps(root, steps, summary, companion, groups, base, refusal, catalog_calls, reviewed)
     return bundle, groups, identities, sum(p["decision_count"] for p in packs.values())
 
 
@@ -176,7 +194,7 @@ def replace(data, before, after):
     return data.replace(before, after, 1)
 
 
-def challenge(root, bundle, groups, identities, steps=None):
+def challenge(root, bundle, groups, identities, steps=None, reviewed=None):
     rejected = 0
 
     def reject(name, check, *args, reason=None, **kwargs):
@@ -329,6 +347,14 @@ def challenge(root, bundle, groups, identities, steps=None):
         reject("stale digest", read, change("first-preview", "envelope_digest", "sha256:" + "0" * 64))
         reject("success on crossed input", read, change("crossed-material", "exit_code", 0))
         reject("lost remedy", read, change("crossed-material", "next_actions", []))
+        if reviewed is not None:
+            summary = json.loads(regular(root / "summary.json"), object_pairs_hook=distinct)
+            for tool, (path, pin) in reviewed.items():
+                # Every invocation still agrees with the others, but the reviewer chose a different path.
+                other = {**reviewed, tool: (path + ".other", pin)}
+                reject(tool, program_paths, steps, summary, other, reason=f"wrong {tool} path")
+                changed = {**summary, f"{tool}_sha256": ("1" if pin[0] == "0" else "0") + pin[1:]}
+                reject(tool, program_paths, steps, changed, reviewed, reason=f"wrong {tool} SHA-256")
         if (root / "catalog").exists():
             reject("wrong catalog invocation", read, change("catalog-msw2018.paper.bmp", "command", "matdb-catalog"))
             reject("wrong external exit", read, change("catalog-msw2018.paper.bmp-extra", "exit_code", 0))
@@ -340,17 +366,26 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, help="output directory of a successful matdb.py run")
     parser.add_argument("--catalog", action="store_true", help="require all catalog queries and refusal checks")
     parser.add_argument("--steps", type=Path, help="also check command order, status, outputs and refusal actions")
+    parser.add_argument("--binary", type=Path, help="reviewed fwaste file to hash without running it")
+    parser.add_argument("--compiler", type=Path, help="reviewed xtask file to hash without running it")
+    parser.add_argument("--compiler-sha256", help="expected lowercase SHA-256 of the reviewed compiler")
     args = parser.parse_args()
     directory = args.directory
+    tools = (args.binary, args.compiler, args.compiler_sha256)
+    if any(item is not None for item in tools) and (args.steps is None or not all(tools)):
+        parser.error("supply --binary, --compiler and --compiler-sha256 together with --steps")
     try:
+        review = reviewed_programs(*tools) if args.binary is not None else None
         log = None
         if args.steps is not None:
             log = [parse_step(line.decode(), "compiler") for line in regular(args.steps).splitlines()]
-        identity, materials, identities, total = replay(directory, require_catalog=args.catalog, steps=log)
-        count = challenge(directory, identity, materials, identities, log)
+        identity, materials, identities, total = replay(directory, require_catalog=args.catalog, steps=log,
+                                                        reviewed=review)
+        count = challenge(directory, identity, materials, identities, log, review)
         message = " Checked the material catalog." if (directory / "catalog").exists() else ""
         if log is not None:
             message += f" Checked {len(log)} steps."
+        message += " Matched both program paths and SHA-256 digests." if review else " Program identities unchecked."
         print(f"Both runs matched {len(materials)} materials and {total} decisions each.{message} Rejected {count} changes.")
     except (ValueError, KeyError, TypeError, OSError, ArithmeticError, AttributeError, RecursionError) as error:
         sys.exit(f"W0 compiler output check failed. {error}")
