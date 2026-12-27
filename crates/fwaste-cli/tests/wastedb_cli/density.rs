@@ -146,6 +146,23 @@ fn an_id_cannot_bypass_the_physical_query_or_the_exact_density_interval() {
     }
 }
 
+fn assert_source_mismatch(t: &PackRun, root: &Path, args: &[&str]) {
+    let env = t.call(root, &[], &[CONTEXT, args].concat(), 8);
+    assert!(env.result.is_none());
+    assert_eq!(env.refusals.len(), 1, "{args:?}: {env:?}");
+    let refusal = &env.refusals[0];
+    assert_eq!(refusal.code, "FWASTE-REF-513");
+    assert!(refusal.cause.contains("bd.msw.loose"));
+    assert_eq!(
+        env.next_actions.as_slice(),
+        std::slice::from_ref(&refusal.next)
+    );
+    let argv: Vec<_> = refusal.next.argv.iter().map(String::as_str).collect();
+    assert_eq!(argv, [&["fwaste"][..], CONTEXT, REFERENCE].concat());
+    let reference = t.call(root, &[], &argv[1..], 0);
+    assert_eq!(reference.result.unwrap()["active_root_checked"], false);
+}
+
 #[test]
 fn a_truck_literal_on_a_loose_density_refuses_every_consumer_before_export() {
     let t = PackRun::new();
@@ -176,23 +193,78 @@ fn a_truck_literal_on_a_loose_density_refuses_every_consumer_before_export() {
             "us_source_literal",
         ],
     ] {
-        let env = t.call(&root, &[], &[CONTEXT, args].concat(), 8);
-        assert!(env.result.is_none());
-        let [refusal] = env.refusals.as_slice() else {
-            panic!("expected one refusal")
-        };
-        assert_eq!(refusal.code, "FWASTE-REF-513");
-        assert_eq!(
-            env.next_actions.as_slice(),
-            std::slice::from_ref(&refusal.next)
-        );
-        let argv: Vec<_> = refusal.next.argv.iter().map(String::as_str).collect();
-        assert_eq!(argv, [&["fwaste"][..], CONTEXT, REFERENCE].concat());
-        let reference = t.call(&root, &[], &argv[1..], 0);
-        assert_eq!(reference.result.unwrap()["active_root_checked"], false);
+        assert_source_mismatch(&t, &root, args);
         assert!(!export.exists());
     }
     assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+}
+
+#[test]
+fn one_sided_density_bounds_check_the_us_source_but_withhold_point_use() {
+    let t = PackRun::new();
+    let (root, file, table) = installed(&t);
+    let sidecar = root.join("sidecar/wastedb-ext.json");
+    let original = fs::read_to_string(&sidecar).unwrap();
+    let id = "bd.msw.loose";
+    let check: &[&str] = &["wastedb", "bundle", "check"];
+    let states: &[&str] = &["wastedb", "query", "--list-states"];
+    let admitted_without_point = |args: &[&str]| {
+        let report = t.call(&root, &[], check, 0).result.unwrap();
+        assert_eq!(report["binding_verified"], true);
+        let env = t.call(&root, &[], args, 4);
+        assert!(env.result.is_none());
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-202");
+    };
+    // These lb/cy pairs straddle 89 and 178 kg/m³ respectively. Keep the
+    // bound under test and remove only the opposite end of the interval.
+    for (missing, inside, outside, unbounded) in [
+        (
+            "uncertainty_high",
+            "150.014389264475502532",
+            "150.014389264475502531",
+            "600",
+        ),
+        (
+            "uncertainty_low",
+            "300.028778528951005062",
+            "300.028778528951005063",
+            "100",
+        ),
+    ] {
+        assert_eq!(
+            inside.parse::<f64>().unwrap(),
+            outside.parse::<f64>().unwrap()
+        );
+        let changed = changed_row(&table, id, missing, "Unstated");
+        fs::write(&file, &changed).unwrap();
+        for raw in [inside, unbounded, outside] {
+            let attached = original.replacen("225 lb/cy", &format!("{raw} lb/cy"), 1);
+            assert_ne!(attached, original);
+            fs::write(&sidecar, &attached).unwrap();
+            if raw == outside {
+                for args in [check, states, DENSITY, REVERSE] {
+                    assert_source_mismatch(&t, &root, args);
+                }
+            } else {
+                // Do not infer the missing endpoint from the reference release.
+                admitted_without_point(REVERSE);
+            }
+            assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+            assert_eq!(fs::read_to_string(&sidecar).unwrap(), attached);
+        }
+    }
+    fs::write(&sidecar, original).unwrap();
+    let partial = changed_row(&table, id, "uncertainty_high", "unstated");
+    for low in ["0", "-0.1"] {
+        fs::write(&file, changed_row(&partial, id, "uncertainty_low", low)).unwrap();
+        let env = t.call(&root, &[], check, 3);
+        assert!(env.result.is_none());
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-204");
+        assert!(env.refusals[0].cause.contains(id));
+    }
+    let neither = changed_row(&partial, id, "uncertainty_low", "UNSTATED");
+    fs::write(&file, neither).unwrap();
+    admitted_without_point(DENSITY);
 }
 
 #[test]

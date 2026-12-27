@@ -757,8 +757,13 @@ evaluator. It checks three kinds of entries.
 | Entry | What the reader checks |
 |---|---|
 | Grade | The grade identifier matches the TSV row. Paper names its sorting class and ferrous scrap names its magnetic class. |
-| US source literal | A positive density in lb/cy accompanies a kg/m³ row. When bounds are stated, the exact conversion must fall within them. An optional note is included in the bundle digest. |
+| US source literal | A positive density in lb/cy accompanies a kg/m³ row. The exact conversion must satisfy each stated bound, even if the other is `unstated`. An optional note is included in the bundle digest. |
 | Market link | The publisher, series and licence tier agree with the TSV row. The unit names an index year and positive base, such as `index_1982_100`. |
+
+For example, the loose waste card has an upper bound of 178 kg/m³.
+Attaching the truck's 600 lb/cy source (about 356 kg/m³) fails the bundle
+check with `FWASTE-REF-513` even if the lower bound is missing. With a
+consistent source, a missing bound still prevents point use (`FWASTE-REF-202`).
 
 Run `fwaste wastedb sidecar-share` to see the 25 entries and one closure
 group counted against 97 claims. The pack and installed checks also test
