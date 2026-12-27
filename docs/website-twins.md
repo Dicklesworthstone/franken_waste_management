@@ -117,8 +117,9 @@ physics wherever something moves. The steps below are in order, and each says wh
    122 have no gauge within 25 km with a whole year of either. 118 of them, all in the contiguous states (14 in
    Georgia, 8 each in Texas and Louisiana), now replay 2025 from NOAA's nClimGrid-Daily: daily rain on a grid 1/24
    degree (about 4.6 km) across, which NCEI builds from every station that reported. Each takes the cell that holds its
-   filed point; the cell's middle is 0.2 to 2.9 km from the point. Their years range from 104 mm to 1,605 mm, 1,092 mm
-   at the median. The grid was checked first against 29 landfills that have a whole 2025 gauge within 3 km. At the
+   filed point. The cell centers are 0.2 to 2.9 km away. Annual rainfall at the 118 sites ranges from 103.9 to
+   1,604.5 mm. The two middle totals are 1,085.6 and 1,092.2 mm, giving a median of 1,088.9 mm.
+   The grid was checked first against 29 landfills that have a whole 2025 gauge within 3 km. At the
    median the grid's year is 0.98 of the gauge's (0.73 to 1.35), and the two agree day by day with a correlation of
    0.84 (0.27 to 0.96). Most of the worst agreement is the day a storm is filed under: paired with the grid's next
    day, the gauge at Texas 1007852 correlates at 0.70 instead of 0.27, and the one at California 1005092 at 0.90
