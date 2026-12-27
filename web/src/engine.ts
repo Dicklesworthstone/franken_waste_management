@@ -62,15 +62,15 @@ export interface Finding {
 
 export class Engine {
   constructor(private readonly module: WebAssembly.Module) {}
-  private json<T>(args: string[], stdin?: string, files?: Files): T {
-    const r = run(this.module, args, stdin, files);
+  private json<T>(args: string[], stdin?: string, files?: Files, asOf?: Date): T {
+    const r = run(this.module, args, stdin, files, asOf);
     if (!r.out) throw Error(r.err || `the engine printed nothing (exit ${r.code})`);
     const value = JSON.parse(r.out);
     if (["verify", "quote", "units", "tickets"].includes(args[0]!) && (value?.exit !== r.code || value?.ok !== (r.code === 0)))
       throw Error("The engine's exit status disagrees with its response.");
     return value;
   }
-  quote = (p: Profile) => this.json<Envelope<Card>>(["quote"], JSON.stringify(p));
+  quote = (p: Profile, asOf?: Date) => this.json<Envelope<Card>>(["quote"], JSON.stringify(p), undefined, asOf);
   quotes = (ps: Profile[]) => this.json<Envelope<Card>[]>(["quotes"], JSON.stringify(ps));
   units = (from: string, to: string) => this.json<Envelope>(["units", from, to]);
   month = () => this.json<Record<string, any>[]>(["month"]);

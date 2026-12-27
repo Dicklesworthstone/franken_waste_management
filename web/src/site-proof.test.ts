@@ -1,4 +1,9 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Engine } from "./engine";
+import { escape } from "./html";
+import { E124, profile } from "./model";
 import { checkRendered, machineSource, references } from "./site-proof";
 
 test("the machine commit can describe the build only when its recorded checkout was clean", () => {
@@ -50,13 +55,25 @@ test("the comparison is bound to the modules each page actually names", async ()
 
 test("a correct number elsewhere in the HTML cannot cover a wrong or missing answer", async () => {
   const home = '<div id="fig-evidence"><p data-ruling><b>Verified</b><span class="exit">exit 0</span><strong>Nothing to report.</strong></p></div>';
-  const quote = '<div id="fig-quote"><b data-word>It depends</b><p data-advice>Counter at <strong>$61.78 a ton</strong> or more.</p></div>';
-  await checkRendered(home, quote);
+  const command = '<code data-command>fwaste quote special --profile my-offer.json --as-of 2026-01-01T00:00:00Z --json</code>';
+  const engine = new Engine(new WebAssembly.Module(readFileSync(join(import.meta.dir, "../engine/engine.wasm"))));
+  const answer = engine.quote(profile(E124), new Date("2026-01-01T00:00:00Z"));
+  const receipt = `<code data-json>${escape(JSON.stringify(answer, null, 2))}</code>`;
+  expect(receipt).toContain("13.18 yr");
+  const quote = `<div id="fig-quote"><b data-word>It depends</b><p data-advice>Counter at <strong>$61.78 a ton</strong> or more.</p>${command}${receipt}</div>`;
+  await checkRendered(home, quote, engine);
   const distraction = "<p>Nothing to report. Verified exit 0 It depends Counter at $61.78 a ton</p>";
   for (const wrong of [home + home, home.replace("Verified", "Refused"), home.replace("Verified", "Not Verified"),
     home.replace("exit 0", "exit 8"), home.replace("exit 0", "exit 08"), home.replace("Nothing", "Error. Nothing"), ""])
-    await expect(checkRendered(wrong + distraction, quote)).rejects.toThrow();
+    await expect(checkRendered(wrong + distraction, quote, engine)).rejects.toThrow();
   for (const wrong of [quote + quote, quote.replace("61.78", "61.77"), quote.replace("It depends", "Accept"),
-    quote.replace("Counter", "Do not Counter"), quote.replace("or more", "or less"), ""])
-    await expect(checkRendered(home, wrong + distraction)).rejects.toThrow();
+    quote.replace("Counter", "Do not Counter"), quote.replace("or more", "or less"), "",
+    quote.replace(command, ""), quote.replace(receipt, ""), quote.replace(command, command + command),
+    quote.replace("my-offer.json", "other.json"), quote.replace("2026-", "2027-"),
+    quote.replace(receipt, receipt.replace("2026-", "2027-")), quote.replaceAll("2026-", "2027-"),
+    quote.replace("13.18 yr", "13.18\u00a0yr"), quote.replace("13.18 yr", "12.18 yr"),
+    quote.replace(receipt, receipt + receipt), quote.replace(receipt, "<code data-json>not JSON</code>")]) {
+    expect(wrong).not.toBe(quote);
+    await expect(checkRendered(home, wrong + distraction + command + receipt, engine)).rejects.toThrow();
+  }
 });

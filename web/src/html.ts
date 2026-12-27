@@ -11,15 +11,16 @@ const MONTHS = "January|February|March|April|May|June|July|August|September|Octo
 
 /**
  * Keeps a figure whole at a line break: a no-break space between a number and its unit, inside a date and after a
- * section sign, and a word joiner after the dash of a range. Works on text only, never inside a tag.
+ * section sign, and a word joiner after the dash of a range. Skip the builder's tags and whole code blocks.
+ * The whitespace inside a command or JSON string has to survive copying it back to the CLI.
  */
 export function keep(html: string) {
-  return html.replace(/(^|>)([^<]+)/g, (_, open: string, text: string) => {
-    const kept = text
+  return html.replace(/<(pre|code)\b[^>]*>[\s\S]*?<\/\1\s*>|<[^>]*>|[^<]+/gi, (text) => {
+    if (text.startsWith("<")) return text;
+    return text
       .replace(new RegExp(`(\\d[\\d,.]*) (?=(?:${UNITS})(?![\\w/]))`, "g"), `$1${NBSP}`)
       .replace(new RegExp(`\\b(${MONTHS}) (?=\\d)`, "g"), `$1${NBSP}`)
       .replace(/(\d)–(?=[$\d])/g, `$1–${WJ}`)
       .replace(/(§|\$) (?=\d)/g, `$1${NBSP}`);
-    return open + kept;
   });
 }

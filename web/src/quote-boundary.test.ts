@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { replyPanel } from "./art";
 import { Engine } from "./engine";
+import { escape, keep } from "./html";
 import { TURNS } from "./session";
 import { advice, E124, flips, pack, problems, profile, sentence, unpack, type Offer } from "./model";
 import { edges, sweepPack } from "./pricemap";
@@ -82,12 +83,36 @@ test("advice distinguishes density uncertainty from a rounded lifetime crossing"
 test("the printed quote command uses the downloaded filename and the displayed answer's time", () => {
   expect(() => quoteCommand("2026-12-23T09:00:00Z extra")).toThrow(/UTC/);
   for (const full of [true, false]) {
-    const page = workbench(engine, full);
+    const page = keep(workbench(engine, full));
     const stamp = /&quot;as_of&quot;:\s*&quot;([^&]+)&quot;/.exec(page)?.[1];
-    expect(stamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(stamp).toBe("2026-01-01T00:00:00Z");
     expect(page.includes(`fwaste quote special --profile my-offer.json --as-of ${stamp} --json</code>`)).toBe(true);
     expect(page.includes("prints this same envelope")).toBe(false);
+    const expected = engine.quote(profile(E124), new Date("2026-01-01T00:00:00Z"));
+    expect(page).toContain(`<code data-json>${escape(JSON.stringify(expected, null, 2))}</code>`);
   }
+});
+
+test("line breaks keep units with numbers in prose and leave code alone", () => {
+  const code = '<code data-command>42 kg</code><pre tabindex="0"><code>January 5\n3–4 tons</code></pre>';
+  expect(keep(`<b>2 kg</b>${code}<span>3 yr</span>`)).toBe(`<b>2\u00a0kg</b>${code}<span>3\u00a0yr</span>`);
+  expect(keep("<code>§ 1</code>5 tons")).toBe("<code>§ 1</code>5\u00a0tons");
+});
+
+test("the example's time applies to its own quote and leaves later edits live", () => {
+  const offer = profile(E124);
+  const at = new Date("2026-04-05T19:38:29Z");
+  const fixed = engine.quote(offer, at);
+  expect(fixed.as_of).toBe(at.toISOString().slice(0, 19) + "Z");
+  const start = Math.floor((performance.timeOrigin + performance.now() - 1) / 1000) * 1000;
+  const live = engine.quote(offer);
+  expect(Date.parse(live.as_of)).toBeGreaterThanOrEqual(start);
+  expect(Date.parse(live.as_of)).toBeLessThanOrEqual(performance.timeOrigin + performance.now() + 1);
+  expect(live.result).toEqual(fixed.result);
+  expect(engine.quote(offer, at)).toEqual(fixed);
+  expect(engine.quote(offer, new Date(0)).as_of).toBe("1970-01-01T00:00:00Z");
+  for (const time of [new Date(-1), new Date(NaN), new Date("2600-01-01T00:00:00Z")])
+    expect(() => engine.quote(offer, time)).toThrow(RangeError);
 });
 
 test("the agent panel reads typed prices without parsing the wording of advice", () => {

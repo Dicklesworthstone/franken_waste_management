@@ -56,9 +56,13 @@ export function quoteCommand(cut: string) {
   return `fwaste quote special --profile my-offer.json --as-of ${cut} --json`;
 }
 
+/** The same UTC instant as the native E124 command in the public rebuild. */
+export const EXAMPLE_CUT = "2026-01-01T00:00:00Z";
+
 export function workbench(engine: Engine, full: boolean) {
   const o = E124;
-  const e = engine.quote(profile(o));
+  // The live calculator calls quote afresh on every edit with the reader's clock.
+  const e = engine.quote(profile(o), new Date(EXAMPLE_CUT));
   const c = e.result!;
   const a = answer(o, e);
   const chart = curve(points(engine.quotes(sweep(o)), o), o, c, 720, 300);

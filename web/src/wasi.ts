@@ -62,8 +62,10 @@ const join = (parts: Uint8Array[]) => {
   return all;
 };
 
-/** Runs a WASI command module once, start to exit. */
-export function run(module: WebAssembly.Module, args: string[], stdin = "", files: Files = new Map()): Run {
+/** Runs a WASI command module once. A replay cut fixes only its realtime clock. */
+export function run(module: WebAssembly.Module, args: string[], stdin = "", files: Files = new Map(), asOf?: Date): Run {
+  const realtime = asOf === undefined ? undefined : BigInt(asOf.getTime()) * 1_000_000n;
+  if (realtime !== undefined && BigInt.asUintN(64, realtime) !== realtime) throw RangeError("The replay time is outside the WASI clock range.");
   const argv = ["fwaste", ...args].map((a) => utf8.encode(`${a}\0`));
   const dirs = tree(files);
   const out: Uint8Array[] = [];
@@ -213,8 +215,10 @@ export function run(module: WebAssembly.Module, args: string[], stdin = "", file
       crypto.getRandomValues(bytes().subarray(ptr, ptr + len));
       return OK;
     },
-    clock_time_get(_id: number, _precision: bigint, ptr: number) {
-      view().setBigUint64(ptr, BigInt(Math.round(performance.timeOrigin + performance.now())) * 1_000_000n, true);
+    clock_time_get(id: number, _precision: bigint, ptr: number) {
+      // WASI clock 0 is CLOCK_REALTIME. Elapsed time must keep advancing during replay.
+      const ns = id === 0 && realtime !== undefined ? realtime : BigInt(Math.round(performance.timeOrigin + performance.now())) * 1_000_000n;
+      view().setBigUint64(ptr, ns, true);
       return OK;
     },
   };

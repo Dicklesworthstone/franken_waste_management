@@ -2,8 +2,12 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { aerial, aerialFiles, atlas, fleet, flown, place } from "./data";
+import { Engine } from "./engine";
 import { inspectEngines, sha256, type LandfillRecord } from "./engines";
+import { escape } from "./html";
 import { origin } from "./layout";
+import { E124, profile } from "./model";
+import { EXAMPLE_CUT, quoteCommand } from "./workbench";
 import { aerialInputs, assetHash, browserScripts, checkAerial, federal, fontAssets, output, siteAssets, siteTools } from "./release";
 
 const web = resolve(import.meta.dir, "..");
@@ -120,7 +124,7 @@ export function checkIndex(out: string, version: string) {
 }
 
 /** The server-rendered answer must be correct even before a browser loads the scripts. */
-export async function checkRendered(home: string, quote: string) {
+export async function checkRendered(home: string, quote: string, engine: Engine) {
   async function text(html: string, selector: string) {
     let hits = 0;
     let value = "";
@@ -142,6 +146,14 @@ export async function checkRendered(home: string, quote: string) {
   const advice = await text(quote, "#fig-quote [data-advice]");
   if (decision !== "It depends" || !advice.startsWith("Counter at $61.78 a ton or more."))
     throw Error("The displayed E124 quote disagrees with the pricing example. Check the card and the WASI engine.");
+  const command = await text(quote, "#fig-quote [data-command]");
+  const receipt = await text(quote, "#fig-quote [data-json]");
+  // HTMLRewriter returns the escaped source text. Even a no-break space
+  // inside an action changes the answer a reader copies back to the CLI.
+  const expected = engine.quote(profile(E124), new Date(EXAMPLE_CUT));
+  if (expected.as_of !== EXAMPLE_CUT || command !== quoteCommand(EXAMPLE_CUT) ||
+    receipt !== escape(JSON.stringify(expected, null, 2)))
+    throw Error("Rebuild the E124 answer and command with the selected engine at the example's UTC cut.");
 }
 
 /** Only fixed, known filenames appear in failures. Unknown entries may be private. */
@@ -211,7 +223,7 @@ export async function checkSite(out: string) {
   const sites = new Map(fleet.sites.map((s) => [s.id + ".json", s]));
   const plain = new Map(fleet.plain.map((s) => [s.id + ".json", s]));
   const places = collection(join(out, refs.places), [...sites.keys(), ...plain.keys()], (name) => JSON.stringify(sites.has(name) ? place(sites.get(name)!) : place(plain.get(name)!)));
-  await checkRendered(home, quote);
+  await checkRendered(home, quote, new Engine(new WebAssembly.Module(decision.bytes)));
   return { built, federal, packages, assets, browser, places, images, decisionRevision: record.revision, inputs: build.inputs,
     toolchain: record.toolchain, target: build.target, profile: build.profile, optimizer: build.optimizer,
     pages: { home: sha256(home), quote: sha256(quote) }, worker: sha256(bundle.get(refs.packer)!),
