@@ -41,7 +41,7 @@ use fwaste_ledger::forecast_score::Monitor;
 use fwaste_ledger::journal;
 use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
 use fwaste_verify::VerifyError;
-use fwaste_wire::canonical::from_strict_json;
+use fwaste_wire::canonical::{diagnostic_text, from_strict_json, to_canonical_value};
 use fwaste_wire::envelope::{
     Determinism, Envelope, ExitCode, FmtEnv1, NextAction, NextActionKind, World, check_as_of,
 };
@@ -137,7 +137,8 @@ pub(crate) fn envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<V
 
 pub(crate) fn usage(verb: &str, as_of: &str, why: String, next: Vec<NextAction>) -> Envelope {
     let mut e = envelope(verb, as_of, ExitCode::Usage, None);
-    e.next_actions.push(NextAction::human(&why));
+    e.next_actions
+        .push(NextAction::human(&diagnostic_text(why)));
     e.next_actions.extend(next);
     e
 }
@@ -222,9 +223,10 @@ fn load_mandate(
         Ok(b) => b,
         Err(e) => {
             let mut env = envelope(verb, as_of, ExitCode::MissingInput, None);
-            env.next_actions.push(NextAction::human(&format!(
-                "the mandate file {path:?} could not be read ({e}); pass a valid JSON Charter mandate"
-            )));
+            let why = diagnostic_text(format!(
+                "Could not read the mandate file {path:?} ({e}). Pass a valid JSON Charter mandate."
+            ));
+            env.next_actions.push(NextAction::human(&why));
             return Err(Box::new(stamp(env, world, principal, None)));
         }
     };
@@ -314,13 +316,15 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             return usage("fwaste", &now_text, why, Vec::new());
         }
     };
+    // Every operation stamps the caller on its response. Validate the exact
+    // identity before any effects, without choosing another spelling for it.
     let principal_opt = match globals.principal.as_deref() {
-        Some(p) if p.trim().is_empty() => {
+        Some(p) if p.trim().is_empty() || to_canonical_value(p).is_err() => {
             return stamp(
                 usage(
                     "fwaste",
                     &now_text,
-                    "--principal must not be empty".to_string(),
+                    "Supply a nonempty --principal in Unicode NFC. Use the exact identity on the mandate if one applies.".to_string(),
                     Vec::new(),
                 ),
                 world,

@@ -43,6 +43,18 @@ pub fn to_canonical_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, Wir
     value.serialize(Canon)
 }
 
+/// Preserve the spelling of rejected input in a diagnostic, even when the
+/// input itself has no canonical encoding. Never use this for command
+/// arguments, identifiers, source records or other values a reader will use.
+pub fn diagnostic_text(text: impl Into<String>) -> String {
+    let text = text.into();
+    if is_nfc(&text) {
+        text
+    } else {
+        text.escape_default().to_string()
+    }
+}
+
 /// Decode strict JSON text into `T` (see the module documentation).
 pub fn from_strict_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, WireError> {
     let strict = parse_strict(bytes)?;
@@ -479,6 +491,21 @@ mod tests {
         })
         .unwrap();
         assert_eq!(b, br#"{"alpha":"a","mid":[-3,0],"zeta":1}"#);
+    }
+
+    #[test]
+    fn diagnostics_can_describe_noncanonical_text_without_changing_the_input() {
+        let valid = "missing \"café\"";
+        assert_eq!(diagnostic_text(valid), valid);
+        for (bad, escaped) in [
+            ("missing cafe\u{301}", r"missing cafe\u{301}"),
+            ("missing \u{1100}\u{1161}", r"missing \u{1100}\u{1161}"),
+        ] {
+            let message = diagnostic_text(bad);
+            assert_eq!(message, escaped);
+            assert!(to_canonical_bytes(&message).is_ok());
+            assert!(to_canonical_bytes(bad).is_err());
+        }
     }
 
     #[test]

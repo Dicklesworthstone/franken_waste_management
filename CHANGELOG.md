@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-27 UTC | BD-050 · [Preserve the caller on a retry](README.md#try-the-installed-cli-from-any-directory) | The CLI checks a caller’s name before any export. If a mandate path cannot be represented exactly, the refusal gives instructions for keeping the same caller, path and observation time. |
 | Unreleased | 2026-12-27 UTC | BD-050 · [Keep export paths exact](README.md#export-the-reviewed-w0-sources) | The pack and compiler commands check that the requested path can be printed exactly before writing files or checking a comparison directory. Paths outside Unicode NFC give a refusal with a next action. |
 | Unreleased | 2026-12-27 UTC | BD-050 · [Check one-sided density intervals](README.md#look-up-one-material-property) | An unstated limit no longer hides a conflict with the other limit. A loose-waste card capped at 178 kg/m³ refuses a 600 lb/cy truck measurement. A matching source still needs both limits for a point estimate. |
 | Unreleased | 2026-12-27 UTC | BD-240 · [Test manual playback after autoplay rests](web/src/smoke.ts) | A slow scene can pause itself while Chrome takes the first three clock readings. The smoke test now presses Play before those readings, checks that Pause holds the clock still and confirms that the clock advances again on resume. |

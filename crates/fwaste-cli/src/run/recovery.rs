@@ -1,6 +1,7 @@
 //! Distinguish Appendix I shorthand from a command a caller can bind, and from a live incident.
 
 use super::{BUILT, Call, Globals, Mandate, NextAction, VerbDef, context_flags, grammar, w0};
+use fwaste_wire::canonical::diagnostic_text;
 use fwaste_wire::envelope::{Envelope, NextActionKind, WireRefusal};
 
 /// Typos and later verbs stop before authorization. Each suggestion is a
@@ -193,7 +194,7 @@ impl ReadContext<'_> {
         next.argv = argv;
         if next.check().is_err() {
             *next = NextAction::human(&format!(
-                "Reopen {} with the original caller, grant, evidence and cutoff. A name cannot be represented safely in the suggested command.",
+                "Reopen {} with the original caller, grant, evidence and cutoff. Use names in Unicode NFC without angle brackets for a printable command.",
                 verb.id
             ));
         }
@@ -220,7 +221,7 @@ pub(super) fn bundle_check(out: &str) -> NextAction {
         action
     } else {
         NextAction::human(
-            "The bundle was written. Its name looks like a template. Pass the result.bundle path as one argument to fwaste-verify bundle. Prefix a leading dash with ./",
+            "The bundle was written. Pass the exact result.bundle path as one argument to fwaste-verify bundle. Prefix a leading dash with ./",
         )
     }
 }
@@ -295,9 +296,9 @@ fn checked(argv: Vec<String>, why: &str) -> NextAction {
     if next.check().is_ok() {
         next
     } else {
-        NextAction::human(
-            "A name looks like a template slot. Use a path without angle brackets and retry with the same pins and authority.",
-        )
+        NextAction::human(&diagnostic_text(format!(
+            "{why} Keep the same caller, authority, pins and cutoff. Use names in Unicode NFC without angle brackets for a printable command."
+        )))
     }
 }
 

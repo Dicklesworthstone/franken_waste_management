@@ -38,6 +38,80 @@ fn check(t: &PackRun, root: &Path, dest: &str, expected: i32) {
 }
 
 #[test]
+fn a_caller_that_cannot_appear_on_the_receipt_cannot_write_either_export() {
+    let t = PackRun::new();
+    let root = repo_root().join("wastedb");
+    for cmd in [REFERENCE, &["wastedb", "pack"]] {
+        for caller in [
+            &["--principal", "cafe\u{301}"][..],
+            &["--principal=\u{1100}\u{1161}"],
+        ] {
+            let args = [caller, cmd, &["--out", "fresh"]].concat();
+            let env = t.call(&root, &[], &args, 2);
+            assert!(env.principal.is_none() && env.mandate.is_none());
+            assert!(env.result.is_none());
+            assert_eq!(env.next_actions.len(), 1);
+            let action = &env.next_actions[0];
+            assert_eq!(action.kind, NextActionKind::Human);
+            assert!(action.why.contains("--principal") && action.why.contains("NFC"));
+            assert!(!t.0.join("fresh").try_exists().unwrap());
+        }
+    }
+    let cmd = ["--principal=café", "wastedb", "pack", "--out", "fresh"];
+    let env = t.call(&root, &[], &cmd, 0);
+    assert_eq!(env.principal.as_deref(), Some("café"));
+    check(&t, &root, "fresh", 0);
+}
+
+#[test]
+fn a_readable_mandate_path_is_never_rewritten_or_dropped_from_a_retry() {
+    let t = PackRun::new();
+    let root = repo_root().join("wastedb");
+    let at = "2026-01-01T00:00:00Z";
+    let path = "grant-\u{1100}\u{1161}.json";
+    let caller = &[
+        "--world",
+        "shadow",
+        "--as-of",
+        at,
+        "--principal",
+        "reviewer",
+        "--mandate",
+        path,
+    ][..];
+    let read = [caller, &["wastedb", "bundle", "check"]].concat();
+    let missing = t.call(&root, &[], &read, 5);
+    assert!(missing.mandate.is_none());
+    assert!(missing.next_actions[0].why.contains("mandate"));
+    t.allow_review(path, &["wastedb.bundle.check", "wastedb.upstream-diff"]);
+    let ok = t.call(&root, &[], &read, 0);
+    assert_eq!(ok.mandate.as_deref(), Some("grant.w0"));
+    let compare = [caller, &["wastedb", "upstream-diff", "--against", "absent"]].concat();
+    let bad_root = t.0.join("missing-cafe\u{301}");
+    let failed = t.call(&bad_root, &[], &read, 8);
+    assert!(failed.refusals[0].cause.contains(r"missing-cafe\u{301}"));
+    for env in [failed, t.call(&root, &[], &compare, 8)] {
+        assert_eq!(env.as_of, at);
+        assert_eq!(env.world, ok.world);
+        assert_eq!(env.principal.as_deref(), Some("reviewer"));
+        assert_eq!(env.mandate, ok.mandate);
+        assert!(env.result.is_none());
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-205");
+        let next = &env.refusals[0].next;
+        assert_eq!(env.next_actions.as_slice(), std::slice::from_ref(next));
+        assert_eq!(next.kind, NextActionKind::Human);
+        assert!(next.argv.is_empty() && next.why.contains("NFC"));
+    }
+    // An ordinary caller can still run the reference check for this error.
+    let env = t.call(&bad_root, &[], &["wastedb", "bundle", "check"], 8);
+    let next = &env.refusals[0].next;
+    assert_eq!(next.kind, NextActionKind::Cmd);
+    let retry: Vec<_> = next.argv.iter().map(String::as_str).collect();
+    assert!(retry.ends_with(REFERENCE));
+    t.call(&bad_root, &[], &retry[1..], 0);
+}
+
+#[test]
 fn output_paths_must_fit_the_wire_before_any_directory_is_created() {
     let t = PackRun::new();
     let root = repo_root().join("wastedb");

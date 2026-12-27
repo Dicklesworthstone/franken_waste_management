@@ -528,6 +528,10 @@ The `fwaste:example/` names above select packaged inputs explicitly. Prefix a lo
 has the same name. An unreadable local file still fails. If `doctor` reports missing material tables, follow
 [the W0 restoration steps](#restore-the-w0-material-tables) before checking the installation again.
 
+If you supply `--principal`, use the exact caller name in Unicode NFC. The CLI checks the name
+before running the command. If a recovery command cannot reproduce a mandate path exactly,
+follow the printed instructions with the same caller, mandate and observation time.
+
 ### Follow a milestone refusal
 
 `fwaste gym baselines` names a later milestone. On M0 it exits 2 with `FWASTE-REF-535`.

@@ -18,6 +18,7 @@ use crate::{WireError, WireErrorKind};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use unicode_normalization::is_nfc;
 
 /// The format id `FMT-ENV-1`, as a type that serializes to it and decodes only from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -183,6 +184,13 @@ impl NextAction {
     pub fn check(&self) -> Result<(), WireError> {
         if self.why.trim().is_empty() {
             return Err(WireError::invalid("a next action says why"));
+        }
+        // Callers check proposed actions before offering them. Reject an
+        // unrepresentable argv here, while a human instruction can replace it.
+        if !is_nfc(&self.why) || self.argv.iter().any(|arg| !is_nfc(arg)) {
+            return Err(WireError::invalid(
+                "next action text must be in Unicode NFC",
+            ));
         }
         match self.kind {
             NextActionKind::Human if !self.argv.is_empty() => {
@@ -402,6 +410,22 @@ pub fn check_as_of(s: &str) -> Result<(), WireError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_next_action_must_be_representable_as_written() {
+        let bad = "cafe\u{301}";
+        assert!(NextAction::human(bad).check().is_err());
+        assert!(
+            NextAction::cmd(&["fwaste", "--mandate", bad], "retry")
+                .check()
+                .is_err()
+        );
+        assert!(
+            NextAction::cmd(&["fwaste", "--mandate", "café"], "retry")
+                .check()
+                .is_ok()
+        );
+    }
 
     #[test]
     fn a_cmd_next_action_may_run_the_cli_the_verifier_or_the_gate_runner_only() {

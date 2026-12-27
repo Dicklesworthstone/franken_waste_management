@@ -19,7 +19,7 @@
 use crate::ratio::{ArithError, Ratio, Rounding};
 use crate::refusal::{RetryClass, registered_next};
 use crate::registry;
-use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
+use fwaste_wire::canonical::{diagnostic_text, from_strict_json, to_canonical_bytes};
 use fwaste_wire::envelope::{
     Determinism, Envelope, ExitCode, FmtEnv1, NextAction, WireRefusal, World,
 };
@@ -85,7 +85,7 @@ impl WastedbRefusal {
         );
         Self {
             code,
-            cause: cause.into(),
+            cause: diagnostic_text(cause),
             evidence: Vec::new(),
         }
     }
