@@ -38,7 +38,7 @@ export function readExtractTables(bytes: Pick<Record<ExtractFile, Uint8Array>, "
     try {
       return JSON.parse(brotliDecompressSync(bytes[file]).toString());
     } catch {
-      throw Error(`Cannot read web/data/${file}. Rebuild the federal extract with bun src/extract.ts <studies folder> <storm.json>.`);
+      throw Error(`Cannot read web/data/${file}. Rebuild the federal extract with bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json>.`);
     }
   };
   return { fleet: read("fleet.json.br"), flown: read("flown.json.br") };
@@ -90,7 +90,7 @@ export function place(site: Site): Place {
   const { grid, low, gauge, ...rest } = site;
   if (grid === undefined || !gauge) return rest;
   const g = fleet.gauges[gauge[0]]!;
-  return { ...rest, ...(photographed(site.id) && { aerial: true as const }), ...(lasered(site.id) && { trees: surveyed(site.id) }), ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], year: g.year, rain: base64(rain[gauge[0]]!) } };
+  return { ...rest, ...(photographed(site.id) && { aerial: true as const }), ...(lasered(site.id) && { trees: surveyed(site.id) }), ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], ...(g.grid && { grid: g.grid }), year: g.year, rain: base64(rain[gauge[0]]!) } };
 }
 /** Heights in decimetres above sea level, and daily rain in tenths of a millimetre. */
 export function ground(p: Place) {

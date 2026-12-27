@@ -1,7 +1,7 @@
 /**
  * Cuts the small federal extract the digital twins run on, from the research studies this repository builds locally.
  *
- *   bun src/extract.ts <folder with national.json, airspace.json, methane.json, relief.json, lidar.json> <storm.json> [--check]
+ *   bun src/extract.ts <folder with national.json, airspace.json, methane.json, relief.json, lidar.json> <storm.json> <nclimgrid.json> [--check]
  *
  * It keeps works of the US government and nothing else: EPA's landfill filings (GHGRP subpart HH), USGS elevation and
  * lidar, NOAA daily rain, and Census outlines. The studies themselves stay private, as do state records, documents
@@ -13,6 +13,10 @@
  * squares were judged by Claude in two passes that did not see each other's answers, and the entry says what each
  * square shows. Such a landfill takes its point, its terrain window and its rain gauge from its LMOP record, which the
  * filing names as its own.
+ *
+ * A twin replays the newest whole year of daily rain at the nearest NOAA gauge within 25 km, 2025 or else 2024. Where no
+ * gauge has either, it replays 2025 in the nClimGrid-Daily cell under the middle of its terrain window: NOAA's grid of
+ * the contiguous states, 1/24 degree across, which src/nclimgrid.ts fetches into <nclimgrid.json>.
  */
 import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -20,9 +24,9 @@ import { brotliCompressSync, constants, inflateSync } from "node:zlib";
 import { checkExtract, checkFederal, extractFiles, type ExtractFile } from "./release";
 import { pack, predict, type Fleet, type Site } from "./twin";
 
-const [dir, stormPath, check, ...extra] = process.argv.slice(2);
-if (!dir || !stormPath || (check !== undefined && check !== "--check") || extra.length)
-  throw Error("usage: bun src/extract.ts <studies folder> <storm.json> [--check]");
+const [dir, stormPath, gridPath, check, ...extra] = process.argv.slice(2);
+if (!dir || !stormPath || !gridPath || (check !== undefined && check !== "--check") || extra.length)
+  throw Error("usage: bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json> [--check]");
 const out = resolve(import.meta.dir, "..", "data");
 const read = async (name: string) => {
   try {
@@ -40,6 +44,16 @@ const int16 = (text: string) => {
 
 const [national, airspace, methane, relief, lidar] = await Promise.all(["national.json", "airspace.json", "methane.json", "relief.json", "lidar.json"].map(read));
 const storm = await read("storm.json");
+/** A year of nClimGrid-Daily rain for each filing with a whole terrain window and no gauge: see src/nclimgrid.ts. */
+const gridded = (await Bun.file(gridPath).json().catch(() => {
+  throw Error(`Cannot read ${gridPath}. Fetch it with bun src/nclimgrid.ts.`);
+})) as { year: number; unit: string; cells: Record<string, { asked: [number, number]; cell: [number, number]; rain: string }> };
+if (gridded.year !== 2025 || gridded.unit !== "0.1 mm a day") throw Error(`Check ${gridPath}: expected 2025 in tenths of a millimetre.`);
+/** Kilometres between two points, near enough for the few kilometres to a grid cell's middle. */
+const km = (a: number[], b: number[]) => {
+  const d = Math.PI / 180;
+  return 6371 * Math.hypot((b[0]! - a[0]!) * d * Math.cos(((a[1]! + b[1]!) / 2) * d), (b[1]! - a[1]!) * d);
+};
 const records = new Map<string, any>(national.records.filter((r: any) => r.source === "hh").map((r: any) => [r.id, r]));
 const outreach = new Map<string, any>(national.records.filter((r: any) => r.source === "lmop").map((r: any) => [r.id, r]));
 const located = JSON.parse(readFileSync(join(import.meta.dir, "located.json"), "utf8")) as Record<string, { lmop: string; seen: string }>;
@@ -78,7 +92,7 @@ const grids: Uint8Array[] = [];
 const gauges = new Map<string, number>();
 /** The years of daily rain a twin may replay, newest first. */
 const YEARS = ["2025", "2024"] as const;
-const rain: { id: string; name: string; at: [number, number]; year: number; mm: number[] }[] = [];
+const rain: { id: string; name: string; at: [number, number]; year: number; grid?: true; mm: number[] }[] = [];
 const skipped: Record<string, number> = {};
 const skip = (why: string) => void (skipped[why] = (skipped[why] ?? 0) + 1);
 
@@ -135,26 +149,40 @@ for (const [id, r] of Object.entries<any>(airspace.records)) {
   }
 
   // Terrain and weather: a whole 1.6 km window, and the newest whole year of daily rain at a gauge within 25 km (the
-  // study lists only those): 2025 where there is one, else 2024.
+  // study lists only those): 2025 where there is one, else 2024. Where there is neither, 2025 in the nClimGrid cell.
   const s = storm.records[terrain];
   const year = s?.full ? YEARS.find((y) => s.rain[y]?.[0]) : undefined;
-  if (year) {
+  const cell = s?.full && !year ? gridded.cells[terrain] : undefined;
+  if (cell && (cell.asked[0] !== s.point[0] || cell.asked[1] !== s.point[1])) throw Error(`Check ${gridPath}: ${terrain} was fetched for another point.`);
+  if (year || cell) {
     const grid = relief.patches[s.grid];
     const z = int16(inflate(grid.heights));
     if (z.length !== 65 * 65) throw Error("Check relief.json for a 65 by 65 grid at each mapped site.");
     site.low = grid.low_dm;
     site.grid = grids.length;
     grids.push(pack(predict(z, 65)));
-    const [station, metres] = s.rain[year][0];
-    const key = `${station} ${year}`;
-    if (!gauges.has(key)) {
-      const w = storm.stations[station];
-      const mm = int16(w.years[year].rain).map((v) => Math.max(0, v));
-      if (mm.length !== (year === "2024" ? 366 : 365)) throw Error(`Check storm.json: gauge ${station} has ${mm.length} days of ${year}.`);
-      gauges.set(key, rain.length);
-      rain.push({ id: station, name: w.name, at: w.point, year: Number(year), mm });
+    if (year) {
+      const [station, metres] = s.rain[year][0];
+      const key = `${station} ${year}`;
+      if (!gauges.has(key)) {
+        const w = storm.stations[station];
+        const mm = int16(w.years[year].rain).map((v) => Math.max(0, v));
+        if (mm.length !== (year === "2024" ? 366 : 365)) throw Error(`Check storm.json: gauge ${station} has ${mm.length} days of ${year}.`);
+        gauges.set(key, rain.length);
+        rain.push({ id: station, name: w.name, at: w.point, year: Number(year), mm });
+      }
+      site.gauge = [gauges.get(key)!, Math.round(metres / 100) / 10];
+    } else {
+      const [lon, lat] = cell!.cell;
+      const key = `nclimgrid ${lon} ${lat}`;
+      if (!gauges.has(key)) {
+        const mm = int16(cell!.rain);
+        if (mm.length !== 365 || mm.some((v) => v < 0)) throw Error(`Check ${gridPath}: ${terrain} has ${mm.length} days, or a negative one.`);
+        gauges.set(key, rain.length);
+        rain.push({ id: `nclimgrid:${lat},${lon}`, name: "nClimGrid-Daily", at: [lon, lat], year: 2025, grid: true, mm });
+      }
+      site.gauge = [gauges.get(key)!, Math.round(km(site.at, cell!.cell) * 10) / 10];
     }
-    site.gauge = [gauges.get(key)!, Math.round(metres / 100) / 10];
   }
   sites.push(site);
 }
@@ -229,7 +257,7 @@ const pair = {
 };
 
 /* ---------- Write ---------- */
-const fleet: Fleet = { sites, gauges: rain.map((w) => ({ id: w.id, name: w.name, at: w.at, year: w.year })), states: outlines, dots: dots.flat() as number[] };
+const fleet: Fleet = { sites, gauges: rain.map((w) => ({ id: w.id, name: w.name, at: w.at, year: w.year, ...(w.grid && { grid: w.grid }) })), states: outlines, dots: dots.flat() as number[] };
 const terrain = new Uint8Array(grids.reduce((n, g) => n + g.length + 2, 0));
 let at = 0;
 for (const g of grids) {

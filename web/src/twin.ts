@@ -39,8 +39,11 @@ export interface Site {
 }
 export interface Fleet {
   sites: Site[];
-  /** A NOAA gauge and the one year of its daily rain that rain.bin.br holds. */
-  gauges: { id: string; name: string; at: [number, number]; year: number }[];
+  /**
+   * A NOAA gauge and the one year of its daily rain that rain.bin.br holds, or, with `grid`, the nClimGrid-Daily cell
+   * that stands in where no gauge within 25 km has a whole year (`at` is its middle).
+   */
+  gauges: { id: string; name: string; at: [number, number]; year: number; grid?: true }[];
   /** State outlines: rings of hundredths of a degree. */
   states: Record<string, number[][]>;
   /** Every other mapped place in the national inventory, in twentieths of a degree. */
@@ -58,6 +61,8 @@ export interface Place extends Omit<Site, "grid" | "low" | "gauge"> {
     z: string;
     gauge: string;
     km: number;
+    /** Set where the rain is NOAA's nClimGrid-Daily cell over the landfill, not a gauge. */
+    grid?: true;
     /** The year of the rain, 2025 or 2024. */
     year: number;
     /** Daily rain through that year in tenths of a millimetre, packed: 365 days, or 366 in 2024. */

@@ -20,10 +20,11 @@ export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(
 // The illustrated set from nation.ts and aerial.ts on December 24, with the squares of the 84 landfills in
 // src/located.json fetched again at their new points on December 26 (168 files) and the surveyed trees of the five of
 // them that have lidar (1002471, 1002556, 1002645, 1003691, 1007816), and the squares of the 73 landfills first drawn
-// on 2024 rain (146 files). Each of the 84 was looked at and shows its landfill; of the 73, cut at the filed point like
-// the rest, about 20 show none plainly (docs/website-twins.md, step 1). Hash the sorted public names and digests,
-// independent of filesystem enumeration order.
-const illustrated = "eea3e40a5faa913277b744d5a72c6d27add59ab1d36faf2cf733dda140f7a50c";
+// on 2024 rain (146 files), and the squares of the landfills first drawn on nClimGrid-Daily rain (236 files: all 118).
+// Each of the 84 was looked at and shows its landfill; the 73 and the 118 are cut at the filed point like the rest, and
+// about 20 of the 73 and 35 of the 118 show none plainly (docs/website-twins.md, step 1). Hash the sorted public
+// names and digests, independent of filesystem enumeration order.
+const illustrated = "28c1ad0d26a99e2e1849d2214fdfa7d1a6c54d58a721f48218133e1133e14745";
 
 /** Take only names returned by aerialFiles. Check bytes again when copying so
  * that a long render does not mix two editions or hold all the photos in RAM. */
@@ -198,15 +199,15 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when each twin took the newest whole year of rain at a gauge
- * within 25 km, 2025 or else 2024. Compared field by field with the cut before it, the 699 twins it drew are unchanged
- * but for the year now named on each gauge; 73 more are drawn, all with 2024. Changing the federal cut requires
- * reviewing all four public outputs together. */
+/** The reviewed output of src/extract.ts, last changed when the landfills with no gauge within 25 km that has a whole
+ * year took 2025 from the nClimGrid-Daily cell holding their filed point. Compared field by field with the cut before
+ * it, the 772 twins it drew are unchanged; 118 more are drawn, each on 365 days of its cell 0.2 to 2.9 km from the
+ * point. Changing the federal cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "20f83c4f35f4ec4376961f7922a8aea2839bc72b23168cf2e3eede1016dfc0d2",
+  "fleet.json.br": "2044fa4894d3715c54e6e3d109060717180964f48e15c50caabbb2ca63cd896f",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
-  "rain.bin.br": "732a27ca0b58e4f86c387f6c5150ac5b400a93061dc494e92ae4afc6689b4c5b",
-  "terrain.bin.br": "5911b568bcc8f6f6f4936fda0a10a2babd97385f181c859c521051b8ca604cfe",
+  "rain.bin.br": "4623ee97790fb7de4a2ac35308ccca5ea37aa9860698bc3cd8f0c920b691d43a",
+  "terrain.bin.br": "8d997b358cb5db4a4412c5aff1eaae71304e578062592afb0381946dab52bfef",
 } as const;
 export type ExtractFile = keyof typeof federal;
 export const extractFiles = Object.keys(federal) as ExtractFile[];
@@ -224,6 +225,6 @@ export function checkExtract(folder: string, mode: "read" | "write" = "read") {
 export function checkFederal(files: Record<ExtractFile, Uint8Array>) {
   for (const file of extractFiles) {
     if (sha256(files[file]) !== federal[file])
-      throw Error(`Unreviewed bytes for web/data/${file}. Restore the four public files together or check the studies locally with bun src/extract.ts <studies folder> <storm.json> --check.`);
+      throw Error(`Unreviewed bytes for web/data/${file}. Restore the four public files together or check the studies locally with bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json> --check.`);
   }
 }

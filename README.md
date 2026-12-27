@@ -2914,7 +2914,7 @@ those Python calculators gave ([`twin.reference.json`](web/src/twin.reference.js
 
 | Twin | What it runs | Data |
 |---|---|---|
-| Storm | A year of hours (8,760, or 8,784 in 2024) of rain, runoff, drainage, pumping, treatment and haulage for a cell you can drag | USGS 3DEP elevation, NOAA daily rain for 2025, or 2024 where no gauge within 25 km has all of 2025 |
+| Storm | A year of hours (8,760, or 8,784 in 2024) of rain, runoff, drainage, pumping, treatment and haulage for a cell you can drag | USGS 3DEP elevation, NOAA daily rain for 2025, or 2024 where no gauge within 25 km has all of 2025, or else 2025 from the nClimGrid-Daily cell over the landfill |
 | Space | Each year's waste as placed and as it settles, to the month the design is full | EPA GHGRP subpart HH |
 | Gas | EPA's equation HH-1 for every buried year, beside the figure the operator filed | EPA GHGRP subpart HH |
 | Lidar | The volume that changed between two flights, inside a box you draw | USGS 3DEP point clouds |
@@ -3108,8 +3108,12 @@ The build checks their compressed bytes against the reviewed set in
 writing or copying any study files into the website.
 
 ```bash
-bun src/extract.ts ../data/atlas/current ../data/atlas/current/storm.json --check
+bun src/extract.ts ../data/atlas/current ../data/atlas/current/storm.json ../data/nclimgrid/2025.json --check
 ```
+
+The third file is the 2025 rain of NOAA's nClimGrid-Daily for the landfills with no gauge within 25 km that has a
+whole year. `bun src/nclimgrid.ts ../data/atlas/current ../data/atlas/current/storm.json ../data/nclimgrid/2025.json`
+fetches it from NCEI's THREDDS server, twelve small requests a landfill, in a few minutes.
 
 This repeats the extraction in memory and compares all four outputs byte for byte. A changed cut stops
 before any writes. Review its sources and fields before changing the accepted digests. The extract
@@ -3117,7 +3121,7 @@ retains 17,009 rounded federal locations beyond the landfill list. The map draws
 its bounds.
 
 The optional `web/aerial/` supplies the national map, the two-flight survey and imagery for sites with terrain.
-Without those inputs the site uses the level map. The December 24 illustrated edition has 1,464 files.
+Without those inputs the site uses the level map. The illustrated edition pinned in `release.ts` has 1,846 files.
 Run `bun src/site-proof.ts --aerial` in `web/` to inspect the count and SHA-256 of the sorted names
 and content digests. It prints `{"images":null}` for the level map. A release checks the selection
 before creating output and checks the bytes again as it copies them. To require an illustrated

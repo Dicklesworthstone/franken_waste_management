@@ -2,8 +2,8 @@
 
 Each twin on [franken-waste.com](https://franken-waste.com) combines three things: US federal data, a design that
 fills in what the data does not say, and an engine that computes what happens. This page says which part is which, so a
-reader can tell a measurement from a model. It describes the twins as this repository builds them on 2026-12-26,
-with the 84 landfills moved in step 1 and the 73 added in step 2.
+reader can tell a measurement from a model. It describes the twins as this repository builds them on 2026-12-27,
+with the 84 landfills moved in step 1 and the 191 added in step 2.
 When a twin changes, this page changes with it; an older description is replaced, not kept beside the new one.
 
 ## The data
@@ -15,9 +15,9 @@ in `web/data/`).
 |---|---|---|---|
 | `web/data/fleet.json.br` | Each landfill's name, place, first year, tonnes placed in every year since, waste area, design capacity and filed gas figures | EPA Greenhouse Gas Reporting Program, subpart HH; for 84 landfills whose filed point misses them, the place from EPA's LMOP record for the same landfill (`web/src/located.json`) | 894 landfills; 743 with gas figures |
 | the same file, `dots` | Other mapped landfill locations | LMOP, EIA, RCRA and four other federal record sets | points only, no twin |
-| `web/data/terrain.bin.br` | 65 × 65 heights, 25 m apart, around each landfill | USGS elevation | 772 landfills |
-| `web/data/rain.bin.br` | A year of daily rain at the nearest gauge within 25 km that has all of it: 2025, or 2024 where none has all of 2025 | NOAA | 772 landfills |
-| `web/aerial/<id>.webp`, `<id>.ground` | A 1.6 km square: an aerial photograph at 1.6 m a pixel, and the ground every 6.25 m | USDA NAIP; USGS 3DEP | 772 landfills |
+| `web/data/terrain.bin.br` | 65 × 65 heights, 25 m apart, around each landfill | USGS elevation | 890 landfills |
+| `web/data/rain.bin.br` | A year of daily rain at the nearest gauge within 25 km that has all of it: 2025, or 2024 where none has all of 2025. Where no gauge has either, 2025 in the nClimGrid-Daily cell that holds the landfill | NOAA; NOAA NCEI nClimGrid-Daily | 890 landfills |
+| `web/aerial/<id>.webp`, `<id>.ground` | A 1.6 km square: an aerial photograph at 1.6 m a pixel, and the ground every 6.25 m | USDA NAIP; USGS 3DEP | 890 landfills |
 | `web/aerial/<id>.trees` | Every tree a laser survey met in that square, with its height and crown | USGS lidar | 58 landfills |
 | `web/data/flown.json.br` and the `flown` files | One landfill's ground in two lidar surveys, 3 m apart, and the volume between them | USGS lidar projects ME_MidCoast_2021_B21 and ME_MidCentral_B23 | Juniper Ridge Landfill, Maine |
 
@@ -44,7 +44,8 @@ fills.
 
 **Storm** (`figures/storm.ts`). *Measured:* the ground (25 m for the engine; the 6.25 m square, the photograph and any
 surveyed trees are only drawn), and a year of daily rain: 2025, or all 366 days of 2024 at the 73 landfills whose
-nearest gauges lack part of 2025 (step 2). The square is centred on the filed point, which misses some
+nearest gauges lack part of 2025, or 2025 in the nClimGrid-Daily cell over the 118 with no gauge that has either
+(step 2). The square is centred on the filed point, which misses some
 landfills (step 1 below). *Designed:* the cell, which opens on the wettest drainage path
 of 40 ha or less (`twin.ts`), and the site plan: pumps, a sump, a tank, two trucks, and a treatment line that the page
 opens with down for a week in the wettest spell. *Computed
@@ -104,17 +105,25 @@ physics wherever something moves. The steps below are in order, and each says wh
    Regional in Las Vegas NV among them (filed 38 km away, its square a highway interchange), were seen only in the LMOP
    square but stay put for now: at the LMOP points of two of them no gauge within 25 km has a whole year of rain, and at
    the third, Camino Real in Sunland Park NM, the relief study has no whole terrain window, so the extract cannot draw
-   them there. The other pairs are still to be judged, and some squares show no landfill at either point. The 73
-   landfills first drawn in step 2 are cut at the filed point too. On a contact sheet of their squares about 20 show
-   no landfill plainly (a lakeshore suburb, open water at Baytown TX, forest, desert), so they join the pairs to judge.
-2. **Give a square to the 195 reporting landfills that had none.** *73 drawn; 122 to go.* Each of them has a whole
+   them there. The other pairs are still to be judged, and some squares show no landfill at either point. The 191
+   landfills first drawn in step 2 are cut at the filed point too. On contact sheets of their squares about 20 of the
+   first 73 show no landfill plainly (a lakeshore suburb, open water at Baytown TX, forest, desert), and about 35 of the
+   118 drawn on gridded rain (towns, fields and forest), so they join the pairs to judge.
+2. **Give a square to the 195 reporting landfills that had none.** *191 drawn; 4 to go.* Each of them has a whole
    1.6 km terrain window in the relief study. What they lacked was rain: the Storm twin replays a year at the nearest
    NOAA gauge within 25 km that has all of that year's daily rain, and none of them had such a gauge for 2025. Each twin
    now replays the newest whole year a gauge within 25 km has, so 73 replay 2024, all 366 days and 8,784 hours of it,
    each on its own photographed square like the rest; their gauges are 4 to 25 km away, 15 km at the median. The other
-   122 have no gauge within 25 km with a whole year of either: 118 in the contiguous states (14 in Georgia, 8 each in
-   Texas and Louisiana), 3 in Hawaii and 1 in Puerto Rico. They need another source, such as NOAA's gridded daily rain
-   (nClimGrid), which gives every landfill rain at its own point.
+   122 have no gauge within 25 km with a whole year of either. 118 of them, all in the contiguous states (14 in
+   Georgia, 8 each in Texas and Louisiana), now replay 2025 from NOAA's nClimGrid-Daily: daily rain on a grid 1/24
+   degree (about 4.6 km) across, which NCEI builds from every station that reported. Each takes the cell that holds its
+   filed point; the cell's middle is 0.2 to 2.9 km from the point. Their years range from 104 mm to 1,605 mm, 1,092 mm
+   at the median. The grid was checked first against 29 landfills that have a whole 2025 gauge within 3 km. At the
+   median the grid's year is 0.98 of the gauge's (0.73 to 1.35), and the two agree day by day with a correlation of
+   0.84 (0.27 to 0.96). Most of the worst agreement is the day a storm is filed under: paired with the grid's next
+   day, the gauge at Texas 1007852 correlates at 0.70 instead of 0.27, and the one at California 1005092 at 0.90
+   instead of 0.54. A twin on the grid names its source as the cell, not a gauge. All 118 have their photographed squares. The last 4 are outside the
+   grid, 3 in Hawaii and 1 in Puerto Rico, and stay without a twin until another source has their rain.
 3. **Find each landfill's footprint.** *Not done.* Four methods have been tried, scored against footprints traced by
    eye on a 16 by 16 grid of 100 m cells over each square:
    - Elevation alone, twice. The region above a morphological opening of the 3DEP square found 139 ha where 22 ha is

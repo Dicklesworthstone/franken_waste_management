@@ -66,10 +66,11 @@ describe("the storm twin gives the study's answers", () => {
       expect(Math.abs(r.error!)).toBeLessThan(1e-6);
     }),
   );
-  test("each twin replays the newest whole year of rain at a gauge within 25 km, and a 2024 runs all 366 days", () => {
+  test("each twin on a gauge replays the newest whole year of rain at a gauge within 25 km, and a 2024 runs all 366 days", () => {
     const years = new Map<number, Site[]>();
     for (const s of fleet.sites.filter((x) => x.grid !== undefined)) {
       const p = place(s);
+      if (p.ground!.grid) continue;
       expect([2024, 2025]).toContain(p.ground!.year);
       expect(ground(p).rain.length).toBe(p.ground!.year === 2024 ? 366 : 365);
       expect(p.ground!.km).toBeLessThanOrEqual(25);
@@ -82,6 +83,27 @@ describe("the storm twin gives the study's answers", () => {
       const r = engine.twin<Storm & { error: number }>("storm", { ...g, plan: { ...STORM, ...wettest(g.z, engine.twin("terrain", { z: g.z }).below) }, drain: null });
       expect([r.hours, r.tank_hourly.length, r.daily.short.length]).toEqual([366 * 24, 366 * 24, 366]);
       // The rain of December 31 is in the year, and every cubic metre is accounted for.
+      same(r.rain_mm, g.rain.reduce((a, b) => a + b, 0) / 10);
+      expect(Math.abs(r.error)).toBeLessThan(1e-6);
+    }
+  });
+  test("where no gauge within 25 km has a whole year, the twin replays 2025 in the nClimGrid-Daily cell over the landfill", () => {
+    const gridded = fleet.sites.filter((s) => s.grid !== undefined && place(s).ground!.grid);
+    expect(gridded.length).toBe(118);
+    for (const s of gridded) {
+      const p = place(s);
+      const g = ground(p);
+      expect([p.ground!.year, g.rain.length, p.ground!.gauge]).toEqual([2025, 365, "nClimGrid-Daily"]);
+      // The cell is 1/24 degree on a side and holds the filed point, so its middle is at most half its diagonal away.
+      expect(p.ground!.km).toBeLessThanOrEqual(3.3);
+      const mm = g.rain.reduce((a, b) => a + b, 0) / 10;
+      expect(mm).toBeGreaterThan(50);
+      expect(mm).toBeLessThan(3500);
+    }
+    for (const s of [gridded[0]!, gridded.at(-1)!]) {
+      const g = ground(place(s));
+      const r = engine.twin<Storm & { error: number }>("storm", { ...g, plan: { ...STORM, ...wettest(g.z, engine.twin("terrain", { z: g.z }).below) }, drain: null });
+      expect([r.hours, r.daily.short.length]).toEqual([8760, 365]);
       same(r.rain_mm, g.rain.reduce((a, b) => a + b, 0) / 10);
       expect(Math.abs(r.error)).toBeLessThan(1e-6);
     }
