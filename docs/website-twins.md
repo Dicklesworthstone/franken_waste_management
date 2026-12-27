@@ -187,11 +187,16 @@ physics wherever something moves. The steps below are in order, and each says wh
    for and at Adak and Shemya, out on the Aleutians past its relief; 3 without a whole window and rain; and 4 with no
    point. Of all the landfills drawn without a ledger, 184 replay Daymet's 2025 as in step 2, 168 of them in Alaska.
    3,474 of them now stand on a photographed square and the ground every 6.25 m, fetched as the ledger landfills'
-   were, and 320 on the trees a USGS laser survey found there. Their points are not checked: on a contact sheet of 24
-   squares spread through them, about 10 show a landfill plainly and the rest show towns, fields, woods or a plant,
-   since the states' lists and LMOP often place a landfill at its address. They have no years of tonnes, so they have
-   no column on the map, and Space and Gas do not run on them; LMOP's own figures (waste in place, the tonnes it
-   accepts a year, its design) could seed both. Most of the map's other points are not landfills: transfer stations,
+   were, and 320 on the trees a USGS laser survey found there. Their points are not checked, and most of the squares
+   miss their landfill. On contact sheets of 18 squares from each source, spread through its list and judged by Claude
+   in one pass, the landfill shows plainly in 8 from subpart HH, 4 from LMOP, 1 from the states' lists and 7 from
+   RCRA. Counting squares that may show one, the figures rise to 10, 10, 8 and 10. Subpart TT's points are on the
+   plant a landfill serves, and its landfill shows in 2 to 4. The rest show towns, farms, woods, desert, an airport
+   and a highway interchange. Weighted by the size of each source, 16% to 48% of the 3,474 squares show their
+   landfill; samples of 18 leave each figure uncertain by several squares. Step 1's method, a second point for the
+   same landfill with the photographs deciding, is the way to move them. They have no years of tonnes, so they have no
+   column on the map, and Space and Gas do not run on them; LMOP's own figures (waste in place, the tonnes it accepts
+   a year, its design) could seed both. Most of the map's other points are not landfills: transfer stations,
    compost sites, recyclers and the like. 286 of EIA's 329 landfill gas power plants stand within 2 km of a landfill
    with a twin.
 8. **Replace the hero's invented cell with a real one.** *Not started.*
