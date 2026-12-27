@@ -17,11 +17,11 @@ const install = "Run bun install --frozen-lockfile in web/ with the checked-in p
 const sha256 = (data: Uint8Array) => Bun.SHA256.hash(data, "hex");
 export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(16).padStart(16, "0").slice(0, 10);
 
-// The illustrated set from nation.ts and aerial.ts on December 24, with the squares of the 16 landfills in
-// src/located.json fetched again at their new points on December 26 (32 files) and the surveyed trees of the two of
-// them that have lidar (1003691, 1007816). Each of those 16 squares was looked at and shows its landfill. Hash the
-// sorted public names and digests, independent of filesystem enumeration order.
-const illustrated = "16cde3b23253c348bfbe1227a1639b6c40d1c440b98b6fa2d0b8f78fbcb84312";
+// The illustrated set from nation.ts and aerial.ts on December 24, with the squares of the 84 landfills in
+// src/located.json fetched again at their new points on December 26 (168 files) and the surveyed trees of the five of
+// them that have lidar (1002471, 1002556, 1002645, 1003691, 1007816). Each of those 84 squares was looked at and shows
+// its landfill. Hash the sorted public names and digests, independent of filesystem enumeration order.
+const illustrated = "b47f6547b418c5e146f212afef1d8279097742f98bf261c81da3a5c7de6d17b4";
 
 /** Take only names returned by aerialFiles. Check bytes again when copying so
  * that a long render does not mix two editions or hold all the photos in RAM. */
@@ -196,14 +196,14 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when src/located.json moved 16 landfills to their LMOP points.
- * Compared field by field with the cut before it, only those 16 changed: point, terrain window and gauge.
+/** The reviewed output of src/extract.ts, last changed when src/located.json moved 68 more landfills to their LMOP
+ * points (84 in all). Compared field by field with the cut before it, only those 68 changed: point, terrain window and gauge.
  * Changing the federal cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "e90a56a9efd2c4327e976fd1c7b5ad3ac1849680547454a267ce0a5698085bd8",
+  "fleet.json.br": "90901bc30b822b54fcdaa26240834e498b9b4ea5d7b9aeca1b62ca9ab13ec923",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
-  "rain.bin.br": "5a3a5ba85769ef3e59d4c8325c9cdf3224b46c67f8a11217f70e921c0bbdd9a1",
-  "terrain.bin.br": "1ce86bae22aecc3d54787b3bf4b89874f12965702cb6c1860d5f3b81d1e9a362",
+  "rain.bin.br": "8fcd49ae1b180e365bc37c6a4c0a6d0d312a033b9454c94057be65abd3dd7043",
+  "terrain.bin.br": "54eabc9d4108b370f038a2effff288bf98ef2bdd809007b7cd58f0f453b0f15a",
 } as const;
 export type ExtractFile = keyof typeof federal;
 export const extractFiles = Object.keys(federal) as ExtractFile[];

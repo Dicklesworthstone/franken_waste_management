@@ -2,7 +2,7 @@
 
 Each twin on [franken-waste.com](https://franken-waste.com) combines three things: US federal data, a design that
 fills in what the data does not say, and an engine that computes what happens. This page says which part is which, so a
-reader can tell a measurement from a model. It describes the site as deployed on 2026-12-26, with the 16 landfills
+reader can tell a measurement from a model. It describes the site as deployed on 2026-12-26, with the 84 landfills
 moved in step 1.
 When a twin changes, this page changes with it; an older description is replaced, not kept beside the new one.
 
@@ -13,7 +13,7 @@ in `web/data/`).
 
 | File | What it holds | Source | Coverage |
 |---|---|---|---|
-| `web/data/fleet.json.br` | Each landfill's name, place, first year, tonnes placed in every year since, waste area, design capacity and filed gas figures | EPA Greenhouse Gas Reporting Program, subpart HH; for 16 landfills whose filed point misses them, the place from EPA's LMOP record for the same landfill (`web/src/located.json`) | 894 landfills; 743 with gas figures |
+| `web/data/fleet.json.br` | Each landfill's name, place, first year, tonnes placed in every year since, waste area, design capacity and filed gas figures | EPA Greenhouse Gas Reporting Program, subpart HH; for 84 landfills whose filed point misses them, the place from EPA's LMOP record for the same landfill (`web/src/located.json`) | 894 landfills; 743 with gas figures |
 | the same file, `dots` | Other mapped landfill locations | LMOP, EIA, RCRA and four other federal record sets | points only, no twin |
 | `web/data/terrain.bin.br` | 65 × 65 heights, 25 m apart, around each landfill | USGS elevation | 699 landfills |
 | `web/data/rain.bin.br` | Daily rain for 2025 at the nearest gauge with a whole year | NOAA | 699 landfills |
@@ -77,7 +77,7 @@ FrankenSim for the walking floor, the flare, the trees and the gulls.
 The goal is a twin of every US landfill from federal data: its real ground, photograph, filings and reports, with
 physics wherever something moves. The steps below are in order, and each says where it stands.
 
-1. **Put each landfill's square on the landfill.** *16 moved; about 250 to judge.* The square is cut around the point
+1. **Put each landfill's square on the landfill.** *84 moved; about 120 to judge.* The square is cut around the point
    in the landfill's GHGRP filing. EPA's Landfill Methane Outreach Program (LMOP) gives its own point for the same
    landfill, and the filing links to it. Of the 699 squares, 267 have the LMOP point 0.8 km or more away, which puts it
    outside the square; 135 have it beyond 1.6 km.
@@ -88,13 +88,22 @@ physics wherever something moves. The steps below are in order, and each says wh
    squares agreed with the readers on only 18 of 23 pairs, sometimes wrongly and with a wide margin.
 
    So the photographs decide. The judging is done by Claude, the AI model that maintains this site, in two separate
-   passes that do not see each other's answers: a helper agent looked at both squares for 24 landfills, and the main
-   session looked again. They chose the same square every time both judged one. For the 16 where both passes saw the
-   landfill only in the LMOP square,
-   `web/src/located.json` moves the twin there and records what each square shows. The squares they left showed downtown
-   Irving TX, for example, and the homes and hills beside Simi Valley CA. The extract takes such a landfill's point,
-   terrain window and rain gauge from its LMOP record, and it accepts only the LMOP record the filing itself names. The
-   other pairs are still to be judged, and some squares show no landfill at either point.
+   passes that do not see each other's answers. In the first round a helper agent looked at both squares for 24
+   landfills and the main session looked again. Since then each pair is drawn side by side as "a" and "b" in random
+   order, so neither pass knows which square comes from which point, and the key is opened only after both have
+   answered. On the 131 pairs drawn that way so far the passes gave the same answer 110 times and never chose opposite
+   squares; in the other 21 one pass was unsure, saw no landfill, or saw it in both squares.
+
+   Where both passes saw the landfill only in the LMOP square, `web/src/located.json` moves the twin there and records
+   what each square shows: 16 landfills from the first round and 68 from the second. The squares they left showed
+   downtown Irving TX and downtown Midland TX, for example, the homes and hills beside Simi Valley CA, and a limestone
+   quarry 6.5 km from the Conestoga landfill in Morgantown PA. Las Pulgas, at Camp Pendleton CA, was filed 66 km from
+   where it lies, and Salt Lake Valley UT 15 km. The extract takes such a landfill's point, terrain window and rain
+   gauge from its LMOP record, and it accepts only the LMOP record the filing itself names. Three more landfills, Apex
+   Regional in Las Vegas NV among them (filed 38 km away, its square a highway interchange), were seen only in the LMOP
+   square but stay put for now: at the LMOP points of two of them no gauge within 25 km has a whole year of rain, and at
+   the third, Camino Real in Sunland Park NM, the relief study has no whole terrain window, so the extract cannot draw
+   them there. The other pairs are still to be judged, and some squares show no landfill at either point.
 2. **Give a square to the 195 reporting landfills that have none.** *Not started.* Each of them has a whole 1.6 km
    terrain window in the relief study. What they lack is rain: the Storm twin replays 2025 at the nearest NOAA gauge with
    a whole year of daily rain, and none of them has such a gauge within 25 km. For 73 the nearest whole year is 2024, so
