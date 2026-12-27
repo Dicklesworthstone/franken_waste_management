@@ -932,8 +932,8 @@ still fails the check. Each source number and unit, such as `273.15 K`,
 must have the same nonzero ID wherever it appears in the 11 packs.
 Different literals must have different IDs, even when every occurrence
 of one ID changes together. The reader accepts only the W0 subset of
-this format. It checks the references between records without
-authenticating the upstream compiler or recomputing its content IDs.
+this format. By default it checks the references between records and
+reports that it did not recompute the content IDs.
 
 `--steps` checks the recorded command order, arguments, exit codes,
 response digests and recovery actions. With the same three program options,
@@ -956,6 +956,23 @@ back as **0.18 m³/kg** at 273.15 K and 101325 Pa on a dry mass basis.
 It also checks 259 refusals by omitting, changing or adding a coordinate.
 With `--catalog`, the replay requires all 327 steps when checking the log.
 Without it the original 29-step run is sufficient.
+
+To [recompute the v3 content IDs](tests/e2e/bd-050/content_ids.py), set
+`B3SUM` to the absolute path of a trusted `b3sum` with `--derive-key`,
+`--no-names` and `--num-threads`. The replay runs that program on the
+record bytes. Use the same work directory and add `--catalog` for a
+catalog run.
+
+```bash
+timeout -k 10 900 python3 -I -B tests/e2e/bd-050/test_matdb.py "$work/check" \
+  --steps "$work/steps.jsonl" "${programs[@]}" --b3sum "$B3SUM"
+```
+
+For each build the replay checks 11 packs, 37 observations, 111 claims
+and 87 distinct number and unit pairs. It checks which source each of
+the 950 decisions cites. A paper estimate that cites the row for its
+upper bound fails even if the decision ID matches that citation.
+These checks cannot authenticate the compiler or the origin of a log.
 
 The local catalog reports `reuse-basis` as `not-listed`. These checks show
 what the chosen executable did with the exported inputs. They confer no

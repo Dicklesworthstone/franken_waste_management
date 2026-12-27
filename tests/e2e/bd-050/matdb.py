@@ -24,6 +24,7 @@ from catalog import exercise as exercise_catalog
 from installed import CONTEXT, CUT, command, response
 from step_log import capture_steps
 import compiled
+import content_ids
 import harness
 
 
@@ -150,15 +151,18 @@ def check_compilation(directory, material, rows, bundle, binary, packet, stdout,
     return check_receipt(directory, material, rows, bundle, content, inputs, stdout, stderr, literals=literals)
 
 
-def check_receipt(directory, material, rows, bundle, content, inputs, stdout, stderr, *, literals=None):
-    require(content and json.loads(inputs, object_pairs_hook=distinct) == {
+def check_receipt(directory, material, rows, bundle, content, inputs, stdout, stderr, *, literals=None, derive=None):
+    packet = json.loads(inputs, object_pairs_hook=distinct)
+    require(content and packet == {
         "format": "frankensim-material-source-inputs-v1",
         "manifest": regular(directory / "manifest.tsv").decode(),
         "sources": [{"path": "properties.tsv", "text": regular(directory / "properties.tsv").decode()}],
     }, f"compiler returned different sources for {material}")
     log = [json.loads(line, object_pairs_hook=distinct) for line in stdout.splitlines()]
-    require(log and all(d["check"] == "matdb-pack" and d["verdict"] == "admit"
-                        and d["compiler"] == compiled.COMPILER for d in log), material)
+    fields = {"check", "compiler", "case_id", "subject", "verdict", "reason_code", "source_hash", "pack_hash", "detail"}
+    require(log and all(isinstance(d, dict) and d.keys() == fields and all(isinstance(v, str) for v in d.values())
+                        and d["check"] == "matdb-pack" and d["verdict"] == "admit" and d["detail"].strip()
+                        and d["compiler"] == compiled.COMPILER for d in log), f"invalid compiler decision for {material}")
     pack, = {d["pack_hash"] for d in log}
     hex_digest = re.compile("[a-f0-9]{64}")
     require(hex_digest.fullmatch(pack)
@@ -187,6 +191,8 @@ def check_receipt(directory, material, rows, bundle, content, inputs, stdout, st
     require(Counter((d["reason_code"], d["subject"]) for d in log) == wanted,
             f"compiler did not confirm the complete material {material}")
     identities = compiled.check(content, material, rows, scalars, axes, bundle, log, literals=literals)
+    if derive is not None:
+        content_ids.check(derive, packet, content, log, identities)
     summary = dict(bytes=len(content), binary_digest=digest(content), pack_hash=pack, inputs_digest=digest(inputs),
                    decision_count=len(log), decisions_digest=digest(stdout))
     return summary, identities

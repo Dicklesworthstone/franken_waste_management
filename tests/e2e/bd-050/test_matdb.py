@@ -14,6 +14,7 @@ from matdb import (CONTEXT, canonical, catalog_seed, check_packs, check_receipt,
                    response, sha, source_report)
 from step_log import parse_step
 import catalog
+import content_ids
 
 
 def outputs(root, label, material):
@@ -128,7 +129,7 @@ def match_steps(rows, expected):
         require(canonical(row) == canonical(want), f"wrong command, status, output or remedy at {want['step']}")
 
 
-def replay(root, *, require_catalog=False, steps=None, reviewed=None):
+def replay(root, *, require_catalog=False, steps=None, reviewed=None, derive=None):
     require(steps is not None or reviewed is None, "program review requires the original step log")
     companion, groups, held = release()
     summary = json.loads(regular(root / "summary.json"), object_pairs_hook=distinct)
@@ -162,7 +163,9 @@ def replay(root, *, require_catalog=False, steps=None, reviewed=None):
             directory, binary, inputs, stdout, stderr = outputs(root, label, m)
             names.add(f"{label}-compile-{m}")
             packs[m], identities[m] = check_receipt(directory, m, rows, bundle, binary, inputs, stdout, stderr,
-                                                    literals=literals)
+                                                    literals=literals, derive=derive)
+        if derive is not None:
+            content_ids.check_literals(derive, literals)
         check_packs(run / "packs", packs)
         require(compare_digest(common["extension_digest"], summary["extension_digest"]), f"wrong {label} binding")
         require(canonical(packs) == canonical(summary["packs"]), f"different compiler outputs on the {label} run")
@@ -216,7 +219,51 @@ def challenge_recovery(root, reject):
     reject("crossed material name", crossed_refusal, changed, directory, reason="source directory")
 
 
-def challenge(root, bundle, groups, identities, steps=None, reviewed=None):
+def challenge_ids(derive, binary, packet, decisions, identities, literals, reject):
+    """Change IDs without changing the source values or the number of decisions."""
+    reject("relative b3sum", content_ids.hasher, Path("b3sum"), reason="absolute path")
+    reject("b3sum directory", content_ids.hasher, Path(__file__).resolve().parent, reason="executable")
+
+    def read(rows, bound=identities):
+        content_ids.check(derive, packet, binary, rows, bound)
+
+    def other(value):
+        return ("1" if value[0] == "0" else "0") + value[1:]
+
+    by_subject = {row["subject"]: row for row in decisions}
+    point = "claim:msw2018.paper.bmp"
+    source = by_subject[point]
+    support = "normalization:msw2018.paper.bmp:validity:stp-"
+    for subject, replacement in [
+        (point, point + "_upper"),
+        (point + ":uncertainty", point + "_lower:uncertainty"),
+        (support + "temperature", support + "pressure"),
+    ]:
+        # Even an internally valid decision can point to the wrong TSV line.
+        original = by_subject[subject]
+        wrong = by_subject[replacement]["source_hash"]
+        require(wrong != original["source_hash"], "ineffective source substitution")
+        updated = dict(original, source_hash=wrong)
+        updated["case_id"] = content_ids.decision_id(
+            derive, updated, bytes.fromhex(wrong), bytes.fromhex(updated["pack_hash"])).hex()
+        reject(subject, read, [updated if row is original else row for row in decisions], reason="wrong source hash")
+    for changed in (dict(source, detail="Replaced the scalar."), dict(source, case_id=other(source["case_id"]))):
+        reject("case ID", read, [changed if row is source else row for row in decisions],
+               reason="wrong compiler decision ID")
+    reject("pack hash", read, [dict(row, pack_hash=other(row["pack_hash"])) for row in decisions],
+           reason="wrong pack hash")
+    claims, observations = identities
+    for i, entries in enumerate((claims, observations)):
+        key = next(iter(entries))
+        swapped = dict(entries, **{key: other(entries[key])})
+        reject("content ID", read, decisions, (claims, swapped) if i else (swapped, observations),
+               reason="wrong observation ID" if i else "wrong claim ID")
+    changed = dict(literals)
+    changed["273.15", "K"] = literals["101325", "Pa"]
+    reject("temperature ID", content_ids.check_literals, derive, changed, reason="wrong normalization ID")
+
+
+def challenge(root, bundle, groups, identities, steps=None, reviewed=None, derive=None):
     rejected = 0
 
     def reject(name, check, *args, reason=None, **kwargs):
@@ -262,7 +309,7 @@ def challenge(root, bundle, groups, identities, steps=None, reviewed=None):
         reject(code, check_receipt, *args, packet, b"\n".join(map(canonical, crossed)), stderr)
     for field, value in [
         ("case_id", decisions[1]["case_id"]), ("source_hash", ""), ("pack_hash", "0" * 64),
-        ("compiler", "changed"), ("verdict", "refuse"),
+        ("compiler", "changed"), ("verdict", "refuse"), ("detail", " "), ("extra", "unbound"),
     ]:
         altered = [dict(decisions[0], **{field: value}), *decisions[1:]]
         reject(field, check_receipt, *args, packet, b"\n".join(map(canonical, altered)), stderr)
@@ -272,6 +319,9 @@ def challenge(root, bundle, groups, identities, steps=None, reviewed=None):
     # literal together so that comparing only lower and upper IDs would pass.
     literals = {}
     check_receipt(*args, packet, stdout, stderr, literals=literals)
+    if derive is not None:
+        challenge_ids(derive, binary, json.loads(packet, object_pairs_hook=distinct), decisions,
+                      identities[material], literals, reject)
     temperature = literals["273.15", "K"]
     basis = literals["1", "1"]
     year = literals["2018", "1"]
@@ -392,6 +442,7 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, help="reviewed fwaste file to hash without running it")
     parser.add_argument("--compiler", type=Path, help="reviewed xtask file to hash without running it")
     parser.add_argument("--compiler-sha256", help="expected lowercase SHA-256 of the reviewed compiler")
+    parser.add_argument("--b3sum", type=Path, help="absolute path of the trusted b3sum to run for v3 content IDs")
     args = parser.parse_args()
     directory = args.directory
     tools = (args.binary, args.compiler, args.compiler_sha256)
@@ -399,16 +450,18 @@ if __name__ == "__main__":
         parser.error("supply --binary, --compiler and --compiler-sha256 together with --steps")
     try:
         review = reviewed_programs(*tools) if args.binary is not None else None
+        derive = content_ids.hasher(args.b3sum) if args.b3sum is not None else None
         log = None
         if args.steps is not None:
             log = [parse_step(line.decode(), "compiler") for line in regular(args.steps).splitlines()]
         identity, materials, identities, total = replay(directory, require_catalog=args.catalog, steps=log,
-                                                        reviewed=review)
-        count = challenge(directory, identity, materials, identities, log, review)
+                                                        reviewed=review, derive=derive)
+        count = challenge(directory, identity, materials, identities, log, review, derive)
         message = " Checked the material catalog." if (directory / "catalog").exists() else ""
         if log is not None:
             message += f" Checked {len(log)} steps."
         message += " Matched both program paths and SHA-256 digests." if review else " Program identities unchecked."
+        message += " Recomputed v3 content IDs." if derive else " Content IDs not recomputed."
         print(f"Both runs matched {len(materials)} materials and {total} decisions each.{message} Rejected {count} changes.")
     except (ValueError, KeyError, TypeError, OSError, ArithmeticError, AttributeError, RecursionError) as error:
         sys.exit(f"W0 compiler output check failed. {error}")
