@@ -760,6 +760,14 @@ evaluator. It checks three kinds of entries.
 | US source literal | A positive density in lb/cy accompanies a kg/m³ row. When bounds are stated, the exact conversion must fall within them. An optional note is included in the bundle digest. |
 | Market link | The publisher, series and licence tier agree with the TSV row. The unit names an index year and positive base, such as `index_1982_100`. |
 
+Run `fwaste wastedb sidecar-share` to see the 25 entries and one closure
+group counted against 97 claims. The pack and installed checks also test
+the 40% limit on fields. They count every scalar in the sidecar, including
+notes and repeated member IDs. For the tables they count only the four
+fields needed to select each claim (material, property, basis and axes).
+The result is at most 122/388 (about 31.44%).
+Adding descriptive columns to the tables cannot lower this bound.
+
 Run `fwaste wastedb links` to inspect the seven index links. A quote belongs
 in a separate claim. Extra price fields and currency units fail the W0 check.
 

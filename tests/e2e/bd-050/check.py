@@ -41,8 +41,34 @@ def framed(parts):
     return digest(b"".join(len(part).to_bytes(8, "big") + part for part in parts))
 
 
-def expected():
-    """Rebuild the two roots and the release binding from the five TSVs and sidecar."""
+def check_field_share(claims, sidecar):
+    """Prove the §47.7 bound per field occurrence, independently of the entry count."""
+    # Count even repeated values, notes, versions and false flags against the sidecar.
+    # Each selector is necessary for lookup. Leave all other pack fields out of the
+    # denominator so a new metadata column cannot make the fraction look smaller.
+    fields = 0
+    pending = [sidecar]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+        else:
+            fields += 1
+
+    selectors = ("material_id", "property", "basis", "axis")
+    for claim_id, row in claims.items():
+        for key in selectors:
+            require(row.get(key, "").strip(), f"missing W0 selector {key} for {claim_id}")
+    required = len(selectors) * len(claims)
+    require(required and 5 * fields <= 2 * required,
+            f"cannot establish the 40% sidecar field limit from {fields} values and {required} selectors")
+    return fields, required
+
+
+def read_release():
+    """Read the actual W0 source rows before binding them to the trace."""
     files = sorted((ROOT / "wastedb/packs/waste-v1").glob("*.tsv"))
     claims = {}
     for path in files:
@@ -55,7 +81,18 @@ def expected():
             cid = row["claim_id"]
             require(cid not in claims, f"duplicate claim {cid}")
             claims[cid] = dict(row, pack_file=path.name, claim_digest=framed(s.encode() for s in cells))
-    ext = json.loads((ROOT / "wastedb/sidecar/wastedb-ext.json").read_bytes(), object_pairs_hook=distinct)
+    raw = (ROOT / "wastedb/sidecar/wastedb-ext.json").read_bytes()
+    try:
+        ext = json.loads(raw, object_pairs_hook=distinct)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError("invalid W0 sidecar JSON") from exc
+    return files, claims, ext
+
+
+def expected():
+    """Rebuild the two roots and the release binding from the five TSVs and sidecar."""
+    files, claims, ext = read_release()
+    check_field_share(claims, ext)
     pack = framed(canonical(claims[key]) for key in sorted(claims))
     sidecar = digest(canonical(ext))
     binding = framed(s.encode() for s in ("fwaste-wastedb-bundle-v1", ext["schema_version"],

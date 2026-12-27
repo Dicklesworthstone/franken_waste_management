@@ -8,7 +8,44 @@ from fractions import Fraction
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check import BUILD, GROUPS, MRF, canonical, digest, display_bmp
+from check import BUILD, GROUPS, MRF, canonical, check_field_share, digest, display_bmp, read_release, require
+
+
+def challenge_field_share():
+    _, claims, sidecar = read_release()
+    fields, selectors = check_field_share(claims, sidecar)
+    # Independent count for the v1 schema. The closure flag counts even when false.
+    group, = sidecar["closure_groups"]
+    payloads = sum(2 + len(entry["payload"]) for entry in sidecar["entries"])
+    require(fields == 2 + 4 + len(group["member_claim_ids"]) + payloads and selectors == 4 * len(claims),
+            "wrong W0 field counts")
+    print(f"W0 sidecar field bound {fields}/{selectors}")
+
+    def reject(label, rows, ext, cause):
+        try:
+            check_field_share(rows, ext)
+        except ValueError as exc:
+            if cause in str(exc):
+                print(f"{label} rejected")
+                return
+            raise
+        raise ValueError(f"accepted {label}")
+
+    for key in ("material_id", "property", "basis", "axis"):
+        changed = deepcopy(claims)
+        changed[next(iter(changed))].pop(key)
+        reject(f"missing selector {key}", changed, sidecar, f"missing W0 selector {key} ")
+
+    # Exercise just the count at equality and one item beyond it. Growing a
+    # member list leaves the CLI's entry and closure group counts unchanged.
+    rows = dict(list(claims.items())[:len(claims) // 5 * 5])
+    enlarged = deepcopy(sidecar)
+    members = enlarged["closure_groups"][0]["member_claim_ids"]
+    limit = 2 * 4 * len(rows) // 5
+    members.extend([members[0]] * (limit - fields))
+    require(check_field_share(rows, enlarged) == (limit, 4 * len(rows)), "wrong 40% boundary")
+    members.append(members[0])
+    reject("extra closure member above 40%", rows, enlarged, "cannot establish the 40%")
 
 
 def main():
@@ -104,6 +141,7 @@ def main():
         rehash("changed sidecar", sidecar_root_digest=actual["pack_root_digest"])
         rehash("smaller sidecar", total_sidecar_items=0, sidecar_share_bps=0)
         rehash("mistaken density", loose_density="2700")
+        challenge_field_share()
     else:
         diverted = deepcopy(actual["components"])
         for i, delta in enumerate([1, -1]):
