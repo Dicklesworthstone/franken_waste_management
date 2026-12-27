@@ -612,17 +612,26 @@ fn a_grade_keeps_its_limits_on_the_same_material_as_its_density() {
     }
 }
 
-#[test]
-fn w0_checks_component_domains_and_the_binding_to_other_even_when_the_sum_is_one() {
+const COMPOSITION_PACK: &str = "msw_composition_2018.tsv";
+
+fn composition_inputs() -> (String, Value) {
     let (packs, sidecar) = w0_paths();
-    let name = "msw_composition_2018.tsv";
-    let text = fs::read_to_string(packs.join(name)).unwrap();
+    let text = fs::read_to_string(packs.join(COMPOSITION_PACK)).unwrap();
     // Isolate the real composition pack with its closure group. The other
     // four families' literal and market-link entries have no targets here.
     let mut ext: Value = serde_json::from_slice(&fs::read(sidecar).unwrap()).unwrap();
     ext["entries"] = json!([]);
+    (text, ext)
+}
+
+#[test]
+fn w0_checks_component_domains_and_the_binding_to_other_even_when_the_sum_is_one() {
+    let (text, ext) = composition_inputs();
     let compile = |data: &str, sc: &Value| {
-        compile_packaged_twice(&[(name, data)], &serde_json::to_vec(sc).unwrap())
+        compile_packaged_twice(
+            &[(COMPOSITION_PACK, data)],
+            &serde_json::to_vec(sc).unwrap(),
+        )
     };
     let capture = Ratio::new(3, 5).unwrap();
     let base = compile(&text, &ext).unwrap();
@@ -664,21 +673,15 @@ fn w0_checks_component_domains_and_the_binding_to_other_even_when_the_sum_is_one
     assert_eq!(error.code, 105);
     assert!(error.cause.contains("Other"));
 
+    // Keep each interval ordered so the oracle has to check the physical domain.
+    // Inversions that round to equality are tested separately at both boundaries.
     for (old, new) in [
         ("0.100\tkg/kg\t0.060\t0.160", "1.10\tkg/kg\t1.01\t1.20"),
         ("0.100\tkg/kg\t0.060\t0.160", "-0.1\tkg/kg\t-0.2\t0.1"),
-        ("0.100\tkg/kg\t0.060\t0.160", "-1e-500\tkg/kg\t0\t0.1"),
+        ("0.100\tkg/kg\t0.060\t0.160", "-1e-500\tkg/kg\t-0.1\t0.1"),
         (
             "0.100\tkg/kg\t0.060\t0.160",
-            "1.000000000000000001\tkg/kg\t0.1\t1",
-        ),
-        (
-            "0.100\tkg/kg\t0.060\t0.160",
-            "0.1\tkg/kg\t0.100000000000000001\t0.16",
-        ),
-        (
-            "0.100\tkg/kg\t0.060\t0.160",
-            "0.1\tkg/kg\t0\t0.099999999999999999",
+            "1.000000000000000001\tkg/kg\t0.1\t1.1",
         ),
         ("0.231\tkg/kg\t0.215\t0.247", "0.231\tkg/kg\t-0.1\t0.247"),
         (
@@ -775,6 +778,99 @@ fn only_paper_has_dry_mass_even_though_its_moisture_rounds_to_one_in_binary() {
         let error = mix.mrf_remove_paper_oracle(10_000, remove).unwrap_err();
         assert_eq!(error.code, 204);
         assert!(error.cause.contains("dry mass"));
+    }
+}
+
+#[test]
+fn compilation_compares_stated_bounds_even_when_binary_floats_tie() {
+    let (table, ext) = composition_inputs();
+    let sidecar = serde_json::to_vec(&ext).unwrap();
+    let base = compile_packaged_twice(&[(COMPOSITION_PACK, &table)], &sidecar).unwrap();
+    let row = table
+        .lines()
+        .find(|s| s.starts_with("msw2018.paper.moist\t"))
+        .unwrap();
+    let compile = |low: &str, value: &str, high: &str| {
+        let mut fields: Vec<_> = row.split('\t').collect();
+        fields[6] = value;
+        fields[8] = low;
+        fields[9] = high;
+        let input = table.replacen(row, &fields.join("\t"), 1);
+        assert_ne!(input, table);
+        compile_packaged_twice(&[(COMPOSITION_PACK, &input)], &sidecar)
+    };
+    for (low, value, high) in [
+        ("0.099999999999999999", "0.100", "0.100000000000000001"),
+        ("1e-1", ".100", "10.0E-2"),
+        ("-0.0", "0", "0e-2147483648"),
+        ("unstated", "0.100", "0.1000"),
+        (".1", "1e-1", "Unstated"),
+    ] {
+        let accepted = compile(low, value, high).unwrap();
+        assert_ne!(accepted.bundle_digest, base.bundle_digest);
+        let claim = &accepted.claims["msw2018.paper.moist"];
+        assert_eq!(claim.value, value);
+        assert_eq!(claim.uncertainty_low, low);
+        assert_eq!(claim.uncertainty_high, high);
+    }
+    for (low, value, high, bad) in [
+        ("0", "-1e-500", "0.1", "uncertainty_low"),
+        ("0.1", "1.000000000000000001", "1", "uncertainty_high"),
+        ("0.100000000000000001", "0.1", "0.16", "uncertainty_low"),
+        ("0", "0.1", "0.099999999999999999", "uncertainty_high"),
+        ("0.100000000000000001", "0.100", "0.160", "uncertainty_low"),
+        ("0.060", "0.100", "0.099999999999999999", "uncertainty_high"),
+        (
+            "1.00000000000000001E-1",
+            ".1",
+            "Unstated",
+            "uncertainty_low",
+        ),
+        (
+            "unstated",
+            "1E-1",
+            "9.9999999999999999e-2",
+            "uncertainty_high",
+        ),
+        ("1e-500", "0", "1", "uncertainty_low"),
+        ("0", "-1e-500", "1", "uncertainty_low"),
+    ] {
+        let bound = if bad == "uncertainty_low" { low } else { high };
+        assert_eq!(bound.parse::<f64>().unwrap(), value.parse::<f64>().unwrap());
+        let error = compile(low, value, high).unwrap_err();
+        assert_eq!(error.code, 204);
+        assert!(error.cause.contains("msw2018.paper.moist"));
+        assert!(error.cause.contains(bad));
+
+        // A caller can still supply an in-memory bundle whose bounds have
+        // changed after compilation. The oracle must check them itself.
+        let mut changed = base.clone();
+        let claim = changed.claims.get_mut("msw2018.paper.moist").unwrap();
+        claim.value = value.into();
+        claim.uncertainty_low = low.into();
+        claim.uncertainty_high = high.into();
+        let capture = Ratio::new(3, 5).unwrap();
+        if low.eq_ignore_ascii_case("unstated") || high.eq_ignore_ascii_case("unstated") {
+            // Point use requires both bounds. Supply only the missing one
+            // after checking NoClaim, leaving the inversion in place.
+            let absent = changed
+                .mrf_remove_paper_oracle(10_000, capture)
+                .unwrap_err();
+            assert_eq!(absent.code_str(), "FWASTE-REF-202");
+            assert_eq!(absent.exit().code(), 4);
+            assert!(absent.cause.contains("msw2018.paper.moist"));
+            let claim = changed.claims.get_mut("msw2018.paper.moist").unwrap();
+            if low.eq_ignore_ascii_case("unstated") {
+                claim.uncertainty_low = "0".into();
+            } else {
+                claim.uncertainty_high = "1".into();
+            }
+        }
+        let error = changed
+            .mrf_remove_paper_oracle(10_000, capture)
+            .unwrap_err();
+        assert_eq!(error.code_str(), "FWASTE-REF-204", "{low} {value} {high}");
+        assert_eq!(error.exit().code(), 3);
     }
 }
 

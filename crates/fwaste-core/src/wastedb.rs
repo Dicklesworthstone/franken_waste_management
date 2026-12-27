@@ -649,6 +649,56 @@ fn compile_sources(
     })
 }
 
+/// Check each stated bound independently, even if the other is unstated.
+fn check_interval(id: &str, value: &str, low: &str, high: &str) -> WastedbResult<()> {
+    use std::cmp::Ordering::{Greater, Less};
+
+    let finite = |field: &str, raw: &str| {
+        let number = raw.parse::<f64>().map_err(|_| {
+            WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!("claim {id:?} has non-numeric {field} {raw:?}"),
+            )
+        })?;
+        if !number.is_finite() {
+            return Err(WastedbRefusal::new(
+                codes::REF_PARITY_OR_JSON_MANIFEST,
+                format!("claim {id:?} has non-finite {field} {raw:?}"),
+            ));
+        }
+        Ok(number)
+    };
+    let point = finite("value", value)?;
+    for (field, bound, wrong) in [
+        ("uncertainty_low", low, Greater),
+        ("uncertainty_high", high, Less),
+    ] {
+        if bound.eq_ignore_ascii_case("unstated") {
+            continue;
+        }
+        let endpoint = finite(field, bound)?;
+        let invalid = |code| {
+            WastedbRefusal::new(
+                code,
+                format!("claim {id:?} has invalid {field} {bound:?} for value {value:?}"),
+            )
+        };
+        if endpoint.partial_cmp(&point) == Some(wrong) {
+            return Err(invalid(codes::REF_PARITY_OR_JSON_MANIFEST));
+        }
+        // Rounding preserves strict order when the results differ. At a tie,
+        // use the same exact quantities and refusal as a physical lookup.
+        if endpoint == point && bound != value {
+            let exact =
+                |s| parse_exact_decimal_ratio(s).map_err(|_| invalid(codes::REF_OUTSIDE_VALIDITY));
+            if exact(bound)?.cmp(&exact(value)?) == wrong {
+                return Err(invalid(codes::REF_OUTSIDE_VALIDITY));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_and_build_claim(pack_file: &str, cols: &[&str]) -> WastedbResult<PackClaim> {
     let claim_id = cols[0].trim();
     let material_id = cols[1].trim();
@@ -742,51 +792,7 @@ fn validate_and_build_claim(pack_file: &str, cols: &[&str]) -> WastedbResult<Pac
         ));
     }
 
-    // Finite numeric value & uncertainty bracket check (`low <= value <= high`).
-    let parsed: f64 = value.parse().map_err(|_| {
-        WastedbRefusal::new(
-            codes::REF_PARITY_OR_JSON_MANIFEST,
-            format!("claim {claim_id:?} has non-numeric value {value:?}"),
-        )
-    })?;
-    if !parsed.is_finite() {
-        return Err(WastedbRefusal::new(
-            codes::REF_PARITY_OR_JSON_MANIFEST,
-            format!("claim {claim_id:?} has non-finite value {value:?}"),
-        ));
-    }
-    if !uncertainty_low.eq_ignore_ascii_case("unstated") {
-        let low: f64 = uncertainty_low.parse().map_err(|_| {
-            WastedbRefusal::new(
-                codes::REF_PARITY_OR_JSON_MANIFEST,
-                format!("claim {claim_id:?} has non-numeric uncertainty_low {uncertainty_low:?}"),
-            )
-        })?;
-        if !low.is_finite() || low > parsed {
-            return Err(WastedbRefusal::new(
-                codes::REF_PARITY_OR_JSON_MANIFEST,
-                format!(
-                    "claim {claim_id:?} has invalid uncertainty_low {uncertainty_low:?} for value {value:?}"
-                ),
-            ));
-        }
-    }
-    if !uncertainty_high.eq_ignore_ascii_case("unstated") {
-        let high: f64 = uncertainty_high.parse().map_err(|_| {
-            WastedbRefusal::new(
-                codes::REF_PARITY_OR_JSON_MANIFEST,
-                format!("claim {claim_id:?} has non-numeric uncertainty_high {uncertainty_high:?}"),
-            )
-        })?;
-        if !high.is_finite() || high < parsed {
-            return Err(WastedbRefusal::new(
-                codes::REF_PARITY_OR_JSON_MANIFEST,
-                format!(
-                    "claim {claim_id:?} has invalid uncertainty_high {uncertainty_high:?} for value {value:?}"
-                ),
-            ));
-        }
-    }
+    check_interval(claim_id, value, uncertainty_low, uncertainty_high)?;
 
     let trimmed_cols = [
         claim_id,

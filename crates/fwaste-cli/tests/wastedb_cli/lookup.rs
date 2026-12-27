@@ -515,6 +515,55 @@ fn an_authority_convention_keeps_the_complete_boundary_refusal() {
 }
 
 #[test]
+fn an_inverted_decimal_interval_cannot_pass_installation_or_discovery() {
+    let t = PackRun::new();
+    let root = t.0.join("installed");
+    t.call(
+        &root,
+        &[],
+        &[REFERENCE, &["--out", root.to_str().unwrap()]].concat(),
+        0,
+    );
+    let file = root.join("packs/waste-v1/msw_composition_2018.tsv");
+    let source = fs::read_to_string(&file).unwrap();
+    let id = "msw2018.paper.moist";
+    let check: &[&str] = &["wastedb", "bundle", "check"];
+    let discover: &[&str] = &["wastedb", "query", "--validity"];
+    for (field, value) in [
+        ("uncertainty_low", "0.100000000000000001"),
+        ("uncertainty_high", "9.9999999999999999e-2"),
+    ] {
+        let changed = changed_row(&source, id, field, value);
+        fs::write(&file, &changed).unwrap();
+        for args in [check, &["wastedb", "parity"], READ, discover] {
+            let env = t.call(&root, &[], args, 3);
+            assert!(env.result.is_none());
+            let refusal = &env.refusals[0];
+            assert_eq!(refusal.code, "FWASTE-REF-204");
+            assert!(refusal.cause.contains(id) && refusal.cause.contains(field));
+            assert_eq!(
+                env.next_actions.as_slice(),
+                std::slice::from_ref(&refusal.next)
+            );
+            let argv: Vec<_> = refusal.next.argv.iter().map(String::as_str).collect();
+            assert_eq!(argv[0], "fwaste");
+            assert!(argv.ends_with(REFERENCE));
+            if args == check {
+                let reference = t.call(&root, &[], &argv[1..], 0).result.unwrap();
+                assert_eq!(reference["active_root_checked"], false);
+            }
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), changed);
+    }
+    let equal = changed_row(&source, id, "uncertainty_low", "1.00e-1");
+    fs::write(&file, equal).unwrap();
+    assert_eq!(
+        t.call(&root, &[], check, 0).result.unwrap()["binding_verified"],
+        true
+    );
+}
+
+#[test]
 fn a_point_lookup_checks_the_whole_exact_bracket_and_its_dimensions() {
     let t = PackRun::new();
     let root = t.0.join("installed");

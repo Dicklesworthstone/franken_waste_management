@@ -700,6 +700,13 @@ value that would lose precision. The evidence identifies the source claim
 by digest. A request for `--require-validated` returns `FWASTE-REF-201`
 because W0 supplies estimates.
 
+The bundle check verifies each stated bound before it lists any claims.
+For an estimate of `0.100`, a lower bound of `1.00e-1` is equal and valid.
+A lower bound of `0.100000000000000001` is too high, even though both
+numbers round to the same binary float. This returns `FWASTE-REF-204`
+and identifies the claim and field. An `unstated` endpoint still leaves
+the other bound in force.
+
 A regulatory convention cannot supply a physical measurement. For that
 request, the lookup keeps `FWASTE-REF-200` and its registered purpose
 command. That command belongs to M1. The separate `--validity` action
