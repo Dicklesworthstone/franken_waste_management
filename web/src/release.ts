@@ -199,15 +199,15 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when the landfills with no gauge within 25 km that has a whole
- * year took 2025 from the nClimGrid-Daily cell holding their filed point. Compared field by field with the cut before
- * it, the 772 twins it drew are unchanged; 118 more are drawn, each on 365 days of its cell 0.2 to 2.9 km from the
- * point. Changing the federal cut requires reviewing all four public outputs together. */
+/** The reviewed output of src/extract.ts, last changed when landfills without a ledger were drawn by their ground and
+ * rain alone: 440 that file under subpart HH but whose filings do not add up, and 963 in LMOP that no filing links to.
+ * Compared field by field with the cut before it, the 894 landfills with a ledger, their gauges and the map are
+ * unchanged. Changing the federal cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "2044fa4894d3715c54e6e3d109060717180964f48e15c50caabbb2ca63cd896f",
+  "fleet.json.br": "c660d43587880794a55a5b3efdbc49d49e370ef0f4f98f794725f0ef3fed96b0",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
-  "rain.bin.br": "4623ee97790fb7de4a2ac35308ccca5ea37aa9860698bc3cd8f0c920b691d43a",
-  "terrain.bin.br": "8d997b358cb5db4a4412c5aff1eaae71304e578062592afb0381946dab52bfef",
+  "rain.bin.br": "044060dc85a99932a1ca224842b2dd3377f745d02450660d1bcd2868f3f65e2e",
+  "terrain.bin.br": "f6cf34efc699943845ba369573995014bd88ab2948601a0c07bb24ca669dd612",
 } as const;
 export type ExtractFile = keyof typeof federal;
 export const extractFiles = Object.keys(federal) as ExtractFile[];

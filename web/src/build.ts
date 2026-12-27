@@ -87,7 +87,7 @@ const surveys = JSON.stringify(flown);
 const flownUrl = `/assets/lidar-${hash(surveys)}.json`;
 emit(flownUrl, surveys);
 // One small file for each landfill, fetched when someone picks it.
-const each = fleet.sites.map((s): [string, string] => [s.id, JSON.stringify(place(s))]);
+const each = [...fleet.sites.map((s): [string, string] => [s.id, JSON.stringify(place(s))]), ...fleet.plain.map((s): [string, string] => [s.id, JSON.stringify(place(s))])];
 const placesUrl = `/assets/twin-${hash(each.map(([, s]) => s).join(""))}/`;
 for (const [id, data] of each) emit(`${placesUrl}${id}.json`, data);
 

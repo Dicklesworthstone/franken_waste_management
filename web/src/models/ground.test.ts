@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as THREE from "three";
-import { aerial, byId, fleet, flown, ground as measured, place } from "../data";
+import { aerial, byId, drawn, fleet, flown, ground as measured, place } from "../data";
 import { Engine } from "../engine";
 import { OPENING, PLAN, type Storm } from "../figures/storm";
 import { ACROSS, CELL, FINE, type Found, GRID, restore, START, SURVEY, SURVEYED, unpack, unpackTrees, wettest } from "../twin";
@@ -236,7 +236,7 @@ describe("what a photograph shows", () => {
  * scene is drawn from came from a map service as one picture of the same square. Every other sample is the same place.
  */
 describe("the ground that is drawn is the ground the engine drains", () => {
-  const sites = fleet.sites.filter((s) => s.grid !== undefined && has(`${s.id}.ground`));
+  const sites = drawn.filter((s) => has(`${s.id}.ground`));
   test.skipIf(!sites.length)("at all but a few landfills that were dug or filled from end to end between the two surveys", () => {
     const off: string[] = [];
     for (const s of sites) {
@@ -378,8 +378,8 @@ describe("trees a laser found", () => {
     }, 60_000);
 });
 
-test("every landfill on the map has named trees of its own region", () => {
-  for (const s of fleet.sites) {
+test("every landfill with a twin has named trees of its own region", () => {
+  for (const s of [...fleet.sites, ...fleet.plain]) {
     const local = kinds(s.state, s.at);
     expect(local.length).toBeGreaterThan(2);
     expect(new Set(local.map((k) => k.name)).size).toBe(local.length);

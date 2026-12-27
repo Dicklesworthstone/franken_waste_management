@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { load } from "../client/engine";
 import { choose, chosen, follow, GAS, picker, place } from "../client/sites";
 import { afterFrame, slowly } from "../models/slowly";
-import type { Gas, Place } from "../twin";
+import type { Filed, Gas } from "../twin";
 import { PLAN } from "./fill";
 import { $, amount, clamp, fit, fmt, mix, player, range, reduced, took } from "./lib";
 import { MIDDLE, mound, muster, RPM, SLOWED, type Fill, type Mound, type Stop } from "./mound";
@@ -47,7 +47,7 @@ export function verdict(gas: NonNullable<Fill["gas"]>) {
 export default async function (root: HTMLElement) {
   const [engine, crew] = await Promise.all([load(), slowly(muster(true)), place(chosen())]);
   const plan = { ...PLAN };
-  let p: Place;
+  let p: Filed;
   let f: Fill & { gas: NonNullable<Fill["gas"]> };
   let at = 0;
   let worst = 1;
