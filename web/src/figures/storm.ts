@@ -1,7 +1,8 @@
 /**
  * A year of real rain over real ground. The surface is USGS elevation around the chosen landfill, the rain is NOAA's
- * daily record from the nearest gauge, and the 225 m cell is the visitor's to move, cover and equip. Every change runs
- * all 8,760 hours again in the engine; the scene and the calendar only draw what it answered.
+ * daily record from the nearest gauge with a whole year, and the 225 m cell is the visitor's to move, cover and equip.
+ * Every change runs all of the year's hours again in the engine (8,760, or 8,784 in 2024); the scene and the calendar
+ * only draw what it answered.
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
@@ -29,7 +30,8 @@ const WIND = { speed: 6.5, toward: [0.954, 0.3] } as const;
 const SPAN = 100;
 const METRES = ((GRID - 1) * CELL) / SPAN;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const LENGTHS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+/** Days in each month of a year of rain. A year of 366 days is 2024, a leap year. */
+const lengths = (days: number) => [31, days === 366 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 /** Metres: how high each lift of waste is and how far in from the cell's edge the first begins; and the share of its run that is bench. */
 const LIFT = { high: 4.2, from: 20, bench: 0.3 } as const;
 /** How far the search looks from the middle, and its step, in samples. */
@@ -59,9 +61,10 @@ export interface Storm {
   tank_hourly: number[];
   daily: Record<"layer" | "runon" | "arrived" | "treated" | "hauled" | "short" | "sump", number[]>;
 }
-export const date = (day: number) => {
+/** A day of a year of rain, as a date: `days` is how many days the year has. */
+export const date = (day: number, days: number) => {
   let d = day;
-  for (const [i, n] of LENGTHS.entries()) {
+  for (const [i, n] of lengths(days).entries()) {
     if (d < n) return `${MONTHS[i]} ${d + 1}`;
     d -= n;
   }
@@ -83,7 +86,7 @@ export function verdict(out: Storm, tank: number) {
       ? out.peak > 0.5
         ? `The tank peaks at ${fmt((out.peak / Math.max(1, tank)) * 100)}% and nothing goes over.`
         : "The tank barely fills."
-      : `Fills on ${date(Math.floor(out.first! / 24))}. ${need > 0 ? `${need} tanker ${need === 1 ? "slot" : "slots"} a day would hold it.` : "Trucks alone won’t hold it: move the cell, cover it or build a bigger tank."}`,
+      : `Fills on ${date(Math.floor(out.first! / 24), out.hours / 24)}. ${need > 0 ? `${need} tanker ${need === 1 ? "slot" : "slots"} a day would hold it.` : "Trucks alone won’t hold it: move the cell, cover it or build a bigger tank."}`,
     uphill: `${hectares(out.uphill_m2)} ha`,
     runon: `${fmt(out.runon)} m³`,
     treated: `${fmt(out.treated)} m³`,
@@ -122,7 +125,8 @@ export default async function (root: HTMLElement) {
     g.clearRect(0, 0, sw, sh);
     const foot = sh - 18;
     const half = foot * 0.42;
-    const x = (d: number) => (d / 365) * sw;
+    const days = rain.length;
+    const x = (d: number) => (d / days) * sw;
     if (wettestDay.rain !== rain) wettestDay = { rain, mm: Math.max(...rain, 300) };
     const wet = wettestDay.mm;
     // The days the plant is down.
@@ -130,11 +134,11 @@ export default async function (root: HTMLElement) {
     if (plan.days) g.fillRect(x(out.start), 0, x(plan.days) + 1, foot);
     // The days so far are bright. Each color is given once, where it starts.
     let past: boolean | undefined;
-    for (let d = 0; d < 365; d++) {
+    for (let d = 0; d < days; d++) {
       const h = (rain[d]! / wet) * half;
       if (h <= 0.3) continue;
       if (past !== d <= day) g.fillStyle = (past = d <= day) ? "#6cc8f7" : "rgb(108 200 247 / .36)";
-      g.fillRect(x(d), 0, Math.max(1, sw / 365 - 0.4), h);
+      g.fillRect(x(d), 0, Math.max(1, sw / days - 0.4), h);
     }
     const y = (v: number) => foot - (v / Math.max(plan.tank, 1)) * (foot - half - 8);
     g.strokeStyle = "rgb(255 255 255 / .28)";
@@ -154,7 +158,7 @@ export default async function (root: HTMLElement) {
       area.lineTo(sw, foot);
       curve = { out, sw, sh, tank: plan.tank, line, area };
     }
-    for (const [to, fill, line] of [[365, "rgb(212 245 60 / .1)", "rgb(212 245 60 / .45)"], [day + 1, "rgb(212 245 60 / .28)", "#d4f53c"]] as const) {
+    for (const [to, fill, line] of [[days, "rgb(212 245 60 / .1)", "rgb(212 245 60 / .45)"], [day + 1, "rgb(212 245 60 / .28)", "#d4f53c"]] as const) {
       g.save();
       g.beginPath();
       g.rect(0, 0, x(to), sh);
@@ -167,11 +171,11 @@ export default async function (root: HTMLElement) {
       g.restore();
     }
     g.fillStyle = "#ff6b5c";
-    for (let d = 0; d < 365; d++) if (out.daily.short[d]! > 0.05) g.fillRect(x(d) - 0.5, y(plan.tank) - 5, Math.max(2.5, sw / 365), 10);
+    for (let d = 0; d < days; d++) if (out.daily.short[d]! > 0.05) g.fillRect(x(d) - 0.5, y(plan.tank) - 5, Math.max(2.5, sw / days), 10);
     g.fillStyle = "rgb(255 255 255 / .62)";
     g.font = '500 11px "JetBrains Mono", monospace';
     let from = 0;
-    for (const [i, n] of LENGTHS.entries()) {
+    for (const [i, n] of lengths(days).entries()) {
       if (sw > 560 || i % 3 === 0) g.fillText(MONTHS[i]!, x(from) + 1, sh - 3);
       from += n;
     }
@@ -183,12 +187,12 @@ export default async function (root: HTMLElement) {
     calendar();
   });
   const today = () => {
-    const d = Math.min(364, Math.floor(day));
-    says.date.textContent = date(d);
+    const d = Math.min(rain.length - 1, Math.floor(day));
+    says.date.textContent = date(d, rain.length);
     says.rain.textContent = `${fmt(rain[d]! / 10, 1)} mm`;
-    says.tank.textContent = `${fmt(out.tank_hourly[Math.min(8759, Math.floor(day * 24))]!)} m³`;
+    says.tank.textContent = `${fmt(out.tank_hourly[Math.min(out.tank_hourly.length - 1, Math.floor(day * 24))]!)} m³`;
     scrub.value = String(d);
-    scrub.setAttribute("aria-valuetext", `${date(d)}: ${fmt(rain[d]! / 10, 1)} mm of rain, ${says.tank.textContent} in the tank`);
+    scrub.setAttribute("aria-valuetext", `${date(d, rain.length)}: ${fmt(rain[d]! / 10, 1)} mm of rain, ${says.tank.textContent} in the tank`);
   };
 
   /* ---------- The run ---------- */
@@ -264,7 +268,7 @@ export default async function (root: HTMLElement) {
       if (!out) return;
       const near = day > out.start - 3 && day < out.start + plan.days + 4;
       day += dt * (closer ? 1.15 : near ? 4 : 15);
-      if (day >= 365) day = 0;
+      if (day >= rain.length) day = 0;
       today();
       calendar();
     },
@@ -1325,7 +1329,7 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
         const now = day > out.start - 0.6 && day < out.start + Math.max(plan.days, 2) + 1.5 && (plan.days > 0 || out.short > 0);
         if (now !== closer) approach(now);
       }
-      const d = Math.min(364, Math.floor(day));
+      const d = Math.min(rain.length - 1, Math.floor(day));
       const mm = rain[d]! / 10;
       look += (clamp(mm / 14, 0, 1) - look) * glide(dt, 5);
       wet.value = look;
@@ -1379,7 +1383,7 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
       crew?.go(reduced ? 0 : dt);
 
       // The tank and its tankers.
-      const held = out.tank_hourly[Math.min(8759, Math.floor(day * 24))]! / Math.max(1, plan.tank);
+      const held = out.tank_hourly[Math.min(out.tank_hourly.length - 1, Math.floor(day * 24))]! / Math.max(1, plan.tank);
       fillShown += (held - fillShown) * glide(dt, 10);
       const over = out.daily.short[d]! > 0.05;
       const tone = over ? "#ff5a4d" : fillShown > 0.6 ? "#ffb454" : "#d4f53c";
@@ -1482,10 +1486,12 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     const ground = p.ground!;
     z = restore(unpack(bytes(ground.z)), GRID).map((v) => v + ground.low);
     rain = unpack(bytes(ground.rain));
+    scrub.max = String(rain.length - 1);
+    $(root, "[data-rain-year]").textContent = String(ground.year);
     below = engine.twin("terrain", { z }).below;
     Object.assign(plan, wettest(z, below));
     box.show(p);
-    $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: NOAA gauge ${ground.gauge}, 2025.`;
+    $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: NOAA gauge ${ground.gauge}, ${ground.year}.`;
     clear();
     rebuild(p);
     slots.set(String(plan.trucks));

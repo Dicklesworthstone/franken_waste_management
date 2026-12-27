@@ -51,7 +51,7 @@ export const CHAPTERS: Chapter[] = [
     label: "Storm",
     colour: "#6cc8f7",
     title: "Rain a whole year *on your next cell*.",
-    thesis: "NOAA’s daily rain falls on USGS terrain around a real landfill. Drag the cell uphill, cover more of it or add a tanker, and all 8,760 hours run again.",
+    thesis: "NOAA’s daily rain falls on USGS terrain around a real landfill. Drag the cell uphill, cover more of it or add a tanker, and every hour of the year runs again.",
     share: "/storm/",
   },
   {
@@ -185,7 +185,7 @@ const atlas = (engine: Engine) =>
 function stats(engine: Engine) {
   const list: [value: string, label: string, text: string, to: string, colour: string][] = [
     [String(twins.sites), "Landfills to run", "each with its own filings, on this page", "#atlas", "#d4f53c"],
-    ["8,760", "Hours a storm run", "one for every hour of 2025", "#storm", "#6cc8f7"],
+    ["8,760", "Hours a storm run", "every hour of 2025; 8,784 in leap 2024", "#storm", "#6cc8f7"],
     [`${matched(engine)} of ${twins.gas}`, "Gas models matched", "within 1% of the figure filed with EPA", "#gas", "#ff9d5c"],
     ["34,267", "US records", "behind the research atlas it grew from", `${repo}/blob/main/docs/us-waste-twin.md`, "#3fd0b4"],
     [String(n.refusals), "Traps it knows", "each with a code and the next step", "#wall", "#ff8577"],

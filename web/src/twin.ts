@@ -31,12 +31,16 @@ export interface Site {
   /** Terrain: which grid, and the elevation its lowest sample stands at, in decimetres. */
   grid?: number;
   low?: number;
-  /** The nearest gauge with a whole 2025, and how many kilometres off it is. */
+  /**
+   * The nearest gauge with a whole year of daily rain in the newest year one within 25 km has, 2025 or else 2024, and how
+   * many kilometres off it is.
+   */
   gauge?: [index: number, km: number];
 }
 export interface Fleet {
   sites: Site[];
-  gauges: { id: string; name: string; at: [number, number] }[];
+  /** A NOAA gauge and the one year of its daily rain that rain.bin.br holds. */
+  gauges: { id: string; name: string; at: [number, number]; year: number }[];
   /** State outlines: rings of hundredths of a degree. */
   states: Record<string, number[][]>;
   /** Every other mapped place in the national inventory, in twentieths of a degree. */
@@ -54,7 +58,9 @@ export interface Place extends Omit<Site, "grid" | "low" | "gauge"> {
     z: string;
     gauge: string;
     km: number;
-    /** Daily rain through 2025 in tenths of a millimetre, packed. */
+    /** The year of the rain, 2025 or 2024. */
+    year: number;
+    /** Daily rain through that year in tenths of a millimetre, packed: 365 days, or 366 in 2024. */
     rain: string;
   };
 }

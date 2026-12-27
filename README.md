@@ -2897,7 +2897,7 @@ those Python calculators gave ([`twin.reference.json`](web/src/twin.reference.js
 
 | Twin | What it runs | Data |
 |---|---|---|
-| Storm | 8,760 hours of rain, runoff, drainage, pumping, treatment and haulage for a cell you can drag | USGS 3DEP elevation, NOAA daily rain for 2025 |
+| Storm | A year of hours (8,760, or 8,784 in 2024) of rain, runoff, drainage, pumping, treatment and haulage for a cell you can drag | USGS 3DEP elevation, NOAA daily rain for 2025, or 2024 where no gauge within 25 km has all of 2025 |
 | Space | Each year's waste as placed and as it settles, to the month the design is full | EPA GHGRP subpart HH |
 | Gas | EPA's equation HH-1 for every buried year, beside the figure the operator filed | EPA GHGRP subpart HH |
 | Lidar | The volume that changed between two flights, inside a box you draw | USGS 3DEP point clouds |
@@ -3086,7 +3086,7 @@ takes names to redraw some of them: `posters`, `home`, a chapter, `plan`, or `se
 Section cards aren't in git, and a build without them uses the plan's card.
 
 `web/data/` holds exactly the four files `bun src/extract.ts` cuts from the EPA, USGS, NOAA and Census studies.
-The build checks their compressed bytes against the reviewed set from `1c2294f` in
+The build checks their compressed bytes against the reviewed set in
 [`release.ts`](web/src/release.ts) before opening a table. From `web/`, check a local edition without
 writing or copying any study files into the website.
 

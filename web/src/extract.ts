@@ -76,7 +76,9 @@ const nice = (s: string) => {
 const sites: Site[] = [];
 const grids: Uint8Array[] = [];
 const gauges = new Map<string, number>();
-const rain: { id: string; name: string; at: [number, number]; mm: number[] }[] = [];
+/** The years of daily rain a twin may replay, newest first. */
+const YEARS = ["2025", "2024"] as const;
+const rain: { id: string; name: string; at: [number, number]; year: number; mm: number[] }[] = [];
 const skipped: Record<string, number> = {};
 const skip = (why: string) => void (skipped[why] = (skipped[why] ?? 0) + 1);
 
@@ -132,23 +134,27 @@ for (const [id, r] of Object.entries<any>(airspace.records)) {
     };
   }
 
-  // Terrain and weather: a whole 1.6 km window and a complete 2025 at a nearby gauge.
+  // Terrain and weather: a whole 1.6 km window, and the newest whole year of daily rain at a gauge within 25 km (the
+  // study lists only those): 2025 where there is one, else 2024.
   const s = storm.records[terrain];
-  const near = s?.full && s.rain["2025"]?.[0];
-  if (near) {
+  const year = s?.full ? YEARS.find((y) => s.rain[y]?.[0]) : undefined;
+  if (year) {
     const grid = relief.patches[s.grid];
     const z = int16(inflate(grid.heights));
     if (z.length !== 65 * 65) throw Error("Check relief.json for a 65 by 65 grid at each mapped site.");
     site.low = grid.low_dm;
     site.grid = grids.length;
     grids.push(pack(predict(z, 65)));
-    const [station, metres] = near;
-    if (!gauges.has(station)) {
+    const [station, metres] = s.rain[year][0];
+    const key = `${station} ${year}`;
+    if (!gauges.has(key)) {
       const w = storm.stations[station];
-      gauges.set(station, rain.length);
-      rain.push({ id: station, name: w.name, at: w.point, mm: int16(w.years["2025"].rain).map((v) => Math.max(0, v)) });
+      const mm = int16(w.years[year].rain).map((v) => Math.max(0, v));
+      if (mm.length !== (year === "2024" ? 366 : 365)) throw Error(`Check storm.json: gauge ${station} has ${mm.length} days of ${year}.`);
+      gauges.set(key, rain.length);
+      rain.push({ id: station, name: w.name, at: w.point, year: Number(year), mm });
     }
-    site.gauge = [gauges.get(station)!, Math.round(metres / 100) / 10];
+    site.gauge = [gauges.get(key)!, Math.round(metres / 100) / 10];
   }
   sites.push(site);
 }
@@ -223,7 +229,7 @@ const pair = {
 };
 
 /* ---------- Write ---------- */
-const fleet: Fleet = { sites, gauges: rain.map((w) => ({ id: w.id, name: w.name, at: w.at })), states: outlines, dots: dots.flat() as number[] };
+const fleet: Fleet = { sites, gauges: rain.map((w) => ({ id: w.id, name: w.name, at: w.at, year: w.year })), states: outlines, dots: dots.flat() as number[] };
 const terrain = new Uint8Array(grids.reduce((n, g) => n + g.length + 2, 0));
 let at = 0;
 for (const g of grids) {

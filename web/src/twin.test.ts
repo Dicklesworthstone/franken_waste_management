@@ -13,7 +13,7 @@ import { months, OPENING, PLAN as FILL, verdict } from "./figures/fill";
 import { capture } from "./figures/gas";
 import { amount, fmt, rng } from "./figures/lib";
 import { flareFlow, heightOf, layers, MIDDLE, type Fill } from "./figures/mound";
-import { OPENING as WET, PLAN as STORM, type Storm } from "./figures/storm";
+import { date, OPENING as WET, PLAN as STORM, type Storm } from "./figures/storm";
 import { mapped } from "./geo";
 import { counts, matched } from "./stages";
 import { CELL, GRID, pack, predict, restore, START, unpack, wettest, type Site } from "./twin";
@@ -66,6 +66,30 @@ describe("the storm twin gives the study's answers", () => {
       expect(Math.abs(r.error!)).toBeLessThan(1e-6);
     }),
   );
+  test("each twin replays the newest whole year of rain at a gauge within 25 km, and a 2024 runs all 366 days", () => {
+    const years = new Map<number, Site[]>();
+    for (const s of fleet.sites.filter((x) => x.grid !== undefined)) {
+      const p = place(s);
+      expect([2024, 2025]).toContain(p.ground!.year);
+      expect(ground(p).rain.length).toBe(p.ground!.year === 2024 ? 366 : 365);
+      expect(p.ground!.km).toBeLessThanOrEqual(25);
+      years.set(p.ground!.year, [...(years.get(p.ground!.year) ?? []), s]);
+    }
+    // 2025 wherever a gauge within 25 km has all of it; 2024 only where none does.
+    expect([years.get(2025)?.length, years.get(2024)?.length]).toEqual([699, 73]);
+    for (const s of years.get(2024)!.slice(0, 3)) {
+      const g = ground(place(s));
+      const r = engine.twin<Storm & { error: number }>("storm", { ...g, plan: { ...STORM, ...wettest(g.z, engine.twin("terrain", { z: g.z }).below) }, drain: null });
+      expect([r.hours, r.tank_hourly.length, r.daily.short.length]).toEqual([366 * 24, 366 * 24, 366]);
+      // The rain of December 31 is in the year, and every cubic metre is accounted for.
+      same(r.rain_mm, g.rain.reduce((a, b) => a + b, 0) / 10);
+      expect(Math.abs(r.error)).toBeLessThan(1e-6);
+    }
+  });
+  test("a year of rain has a February 29 only when it has 366 days", () => {
+    expect([date(58, 365), date(59, 365), date(364, 365)]).toEqual(["Feb 28", "Mar 1", "Dec 31"]);
+    expect([date(58, 366), date(59, 366), date(60, 366), date(364, 366), date(365, 366)]).toEqual(["Feb 28", "Feb 29", "Mar 1", "Dec 30", "Dec 31"]);
+  });
   test("trying spots gives the same deficits as running each one", () => {
     const { id, spots } = known.sweep;
     const r = engine.twin("sweep", { ...ground(place(byId(id))), plan: STORM, north: [8, 0, -8], east: [-8, 0, 8] });
