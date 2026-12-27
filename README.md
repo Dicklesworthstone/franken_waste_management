@@ -920,9 +920,12 @@ Both commands [read the scalar records](tests/e2e/bd-050/compiled.py)
 from each v3 pack. They compare the 111 values, 333 conditions and 777
 unit conversions per build with the public data. For example, changing
 the paper methane yield in both packs and updating the summary digest
-still fails the check. The reader accepts only the W0 subset of this
-format. It checks the references between records without authenticating
-the upstream compiler or recomputing its content IDs.
+still fails the check. Each source number and unit, such as `273.15 K`,
+must have the same nonzero ID wherever it appears in the 11 packs.
+Different literals must have different IDs, even when every occurrence
+of one ID changes together. The reader accepts only the W0 subset of
+this format. It checks the references between records without
+authenticating the upstream compiler or recomputing its content IDs.
 
 `--steps` also checks the recorded command order, arguments, exit codes,
 response digests and recovery actions. The replay reads the two executable

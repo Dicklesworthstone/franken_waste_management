@@ -144,13 +144,13 @@ def check_tables(manifest, props, material, rows, bundle):
     return dict(manifest_digest=digest(manifest), properties_digest=digest(props), claim_ids=sorted(rows))
 
 
-def check_compilation(directory, material, rows, bundle, binary, packet, stdout, stderr):
+def check_compilation(directory, material, rows, bundle, binary, packet, stdout, stderr, *, literals):
     content = regular(binary)
     inputs = regular(packet)
-    return check_receipt(directory, material, rows, bundle, content, inputs, stdout, stderr)
+    return check_receipt(directory, material, rows, bundle, content, inputs, stdout, stderr, literals=literals)
 
 
-def check_receipt(directory, material, rows, bundle, content, inputs, stdout, stderr):
+def check_receipt(directory, material, rows, bundle, content, inputs, stdout, stderr, *, literals=None):
     require(content and json.loads(inputs, object_pairs_hook=distinct) == {
         "format": "frankensim-material-source-inputs-v1",
         "manifest": regular(directory / "manifest.tsv").decode(),
@@ -186,7 +186,7 @@ def check_receipt(directory, material, rows, bundle, content, inputs, stdout, st
     wanted = Counter((code, item) for code, items in decisions.items() for item in items)
     require(Counter((d["reason_code"], d["subject"]) for d in log) == wanted,
             f"compiler did not confirm the complete material {material}")
-    identities = compiled.check(content, material, rows, scalars, axes, bundle, log)
+    identities = compiled.check(content, material, rows, scalars, axes, bundle, log, literals=literals)
     summary = dict(bytes=len(content), binary_digest=digest(content), pack_hash=pack, inputs_digest=digest(inputs),
                    decision_count=len(log), decisions_digest=digest(stdout))
     return summary, identities
@@ -292,7 +292,7 @@ def main(binary, compiler, compiler_sha256, out, *, catalog=False):
         common = source_report(src, companion, groups, held)
         require(canonical(report) == canonical(dict(common, written_root=str(src)))
                 and all(canonical(preview[k]) == canonical(v) for k, v in common.items()), "wrong export report")
-        built, identities = {}, {}
+        built, identities, literals = {}, {}, {}
         for m, rows in sorted(groups.items()):
             pack, packet = packs / f"{m}.matdb", returned / f"{m}.json"
             require(compare_digest(sha(compiler), compiler_sha256), "compiler changed before invocation")
@@ -300,7 +300,7 @@ def main(binary, compiler, compiler_sha256, out, *, catalog=False):
                     "--out", str(pack), "--source-inputs", str(packet)]
             stdout, stderr = step(f"{label}-compile-{m}", args)
             built[m], identities[m] = check_compilation(src / m, m, rows, companion["bundle_digest"],
-                                                        pack, packet, stdout, stderr)
+                                                        pack, packet, stdout, stderr, literals=literals)
         check_packs(packs, built)
         checked_tree(returned, (f"{m}.json" for m in groups))
         result = fw(label + "-compare", "upstream-diff", "--against", src, "--source-inputs", returned)

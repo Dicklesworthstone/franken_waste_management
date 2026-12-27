@@ -80,7 +80,7 @@ class Reader:
             previous = current
 
 
-def check(content, material, rows, scalars, conditions, bundle, decisions):
+def check(content, material, rows, scalars, conditions, bundle, decisions, *, literals=None):
     reader = Reader(material, content)
     expect = reader.expect
     sources = {d["subject"]: bytes.fromhex(d["source_hash"]) for d in decisions}
@@ -116,28 +116,31 @@ def check(content, material, rows, scalars, conditions, bundle, decisions):
         claims[name] = identity.hex()
         expect(dimensions(unit) + quantity(unit) + b"\x00", f"{point} scalar type")
         expect(pack("<d", float(literal) * scale(unit)) + dimensions(unit), f"{point} value")
-        receipts.append((b"\x00" + identity + b"\x00", sources[f"normalization:{point}:scalar"], unit))
+        receipts.append((b"\x00" + identity + b"\x00", literal, unit, sources[f"normalization:{point}:scalar"]))
         expect(pack("<I", len(support[point])), f"{point} axis count")
         for axis, (low, high, kind) in sorted(support[point].items()):
             expect(text(axis) + pack("<dd", float(low), float(high)) + b"\x01" + quantity(kind), f"{point} {axis}")
             for end, value in enumerate((low, high)):
-                receipts.append((b"\x02" + identity + text(axis) + bytes([end]), (value, kind), kind))
+                receipts.append((b"\x02" + identity + text(axis) + bytes([end]), value, kind, None))
         # Tabulated only, unstated statistical uncertainty, one matching observation.
         expect(b"\x00\x02" + pack("<I", 1) + bytes.fromhex(observations[note(rows[key])]) + provenance,
                f"{point} uncertainty, observation or attribution")
 
     expect(pack("<II", 0, len(receipts)), "joint statistics or normalization count")
     # Scalar targets precede validity targets. Each group follows claim ID order.
-    literals = {}
-    for target, source, unit in sorted(receipts, key=lambda r: r[0][0]):
+    # The compiler identifies a source literal by its exact spelling and unit.
+    # A scalar decision gives its ID directly. A validity decision names the
+    # whole row, so check both endpoint IDs against every use across this build.
+    if literals is None:
+        literals = {}
+    for target, value, unit, expected in sorted(receipts, key=lambda r: r[0][0]):
         expect(target, "normalization target")
-        if isinstance(source, bytes):
-            expect(source, "source literal")
-        else:
-            # W0 uses the same literal for both ends of each point support.
-            ident = reader.take(32)
-            require(ident == literals.setdefault(source, ident), f"crossed {material} axis literals")
+        ident = reader.take(32)
+        require(expected is None or ident == expected, f"wrong compiled {material} scalar source")
+        require(ident != bytes(32) and ident == literals.setdefault((value, unit), ident),
+                f"missing or inconsistent {material} literal ID for {value} {unit}")
         expect(dimensions(unit) + pack("<dd", scale(unit), 0.0) + text(unit) + text(SI) + b"\x00\x00",
                f"{unit} conversion")
     require(reader.pos == len(content), f"unexpected trailing data in compiled {material}")
+    require(len(set(literals.values())) == len(literals), f"distinct source literals share an ID in {material}")
     return claims, observations

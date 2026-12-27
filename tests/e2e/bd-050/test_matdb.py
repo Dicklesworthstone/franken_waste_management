@@ -141,11 +141,12 @@ def replay(root, *, require_catalog=False, steps=None):
         require(path == base / label / "source", "crossed export paths")
         names.update(f"{label}-{part}" for part in ("preview", "export", "compare"))
         checked_tree(run / "returned", (f"{m}.json" for m in groups))
-        packs, identities = {}, {}
+        packs, identities, literals = {}, {}, {}
         for m, rows in groups.items():
             directory, binary, inputs, stdout, stderr = outputs(root, label, m)
             names.add(f"{label}-compile-{m}")
-            packs[m], identities[m] = check_receipt(directory, m, rows, bundle, binary, inputs, stdout, stderr)
+            packs[m], identities[m] = check_receipt(directory, m, rows, bundle, binary, inputs, stdout, stderr,
+                                                    literals=literals)
         check_packs(run / "packs", packs)
         require(compare_digest(common["extension_digest"], summary["extension_digest"]), f"wrong {label} binding")
         require(canonical(packs) == canonical(summary["packs"]), f"different compiler outputs on the {label} run")
@@ -178,11 +179,13 @@ def replace(data, before, after):
 def challenge(root, bundle, groups, identities, steps=None):
     rejected = 0
 
-    def reject(name, check, *args):
+    def reject(name, check, *args, reason=None, **kwargs):
         nonlocal rejected
         try:
-            check(*args)
-        except ValueError:
+            check(*args, **kwargs)
+        except ValueError as error:
+            if reason is not None:
+                require(reason in str(error), f"unexpected rejection for {name}: {error}")
             rejected += 1
             return
         raise ValueError(f"accepted {name!r}")
@@ -223,6 +226,38 @@ def challenge(root, bundle, groups, identities, steps=None):
         altered = [dict(decisions[0], **{field: value}), *decisions[1:]]
         reject(field, check_receipt, *args, packet, b"\n".join(map(canonical, altered)), stderr)
     reject("truncated binary", check_receipt, folder, material, rows, bundle, binary[:-1], packet, stdout, stderr)
+
+    # Preserve every endpoint, unit and byte count. Change all uses of a
+    # literal together so that comparing only lower and upper IDs would pass.
+    literals = {}
+    check_receipt(*args, packet, stdout, stderr, literals=literals)
+    temperature = literals["273.15", "K"]
+    basis = literals["1", "1"]
+    year = literals["2018", "1"]
+    for before, after, reason in [
+        (temperature, literals["101325", "Pa"], "distinct source literals"),
+        (year, basis, "distinct source literals"),
+        (basis, bytes(32), "missing or inconsistent"),
+    ]:
+        require(binary.count(before) > 1 and before != after, "ineffective literal change")
+        reject("crossed validity sources", check_receipt, folder, material, rows, bundle,
+               binary.replace(before, after), packet, stdout, stderr, reason=reason)
+    # Even the scalar decision and its receipt can agree on the wrong source.
+    low, point = literals["130.0", "L/kg"], literals["180.0", "L/kg"]
+    altered = replace(stdout, low.hex().encode(), point.hex().encode())
+    reject("reused scalar source", check_receipt, folder, material, rows, bundle,
+           replace(binary, low, point), packet, altered, stderr, reason="distinct source literals")
+
+    earlier = {}
+    other, data, source, out, err = outputs(root, "first", "msw_food")
+    check_receipt(other, "msw_food", groups["msw_food"], bundle, data, source, out, err, literals=earlier)
+    require(earlier["273.15", "K"] == temperature, "inconsistent STP across original packs")
+    changed = bytes(b ^ 255 for b in temperature)
+    require(changed not in literals.values() and changed != bytes(32), "expected a new reference")
+    reject("different STP reference across packs", check_receipt, folder, material, rows, bundle,
+           binary.replace(temperature, changed), packet, stdout, stderr, literals=earlier,
+           reason="missing or inconsistent")
+
     # Hold the size, source packet, compiler output and check count fixed. A comparison
     # between two copies of the same altered pack would miss these substitutions.
     def number(value):
