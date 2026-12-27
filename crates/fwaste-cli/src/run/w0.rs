@@ -6,6 +6,7 @@ use crate::wastedb_cmd::{binding_report, check_integrity, check_pins};
 use fwaste_core::wastedb::{
     WasteMaterialBundle, WastedbRefusal, codes, compile_bundle_twice, compile_packaged_twice,
 };
+use fwaste_wire::canonical::to_canonical_value;
 use fwaste_wire::envelope::{Envelope, NextAction};
 use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
@@ -34,6 +35,14 @@ const PACKS: &[(&str, &str)] = &[
 const SIDECAR: &[u8] = include_bytes!("../../../../wastedb/sidecar/wastedb-ext.json");
 
 fn check_destination(dir: &str, purpose: &str) -> Result<(), WastedbRefusal> {
+    // Both the preview and the receipt must name the exact output. Normalizing
+    // a path could select a different directory. Check it before any write.
+    if to_canonical_value(dir).is_err() {
+        return Err(WastedbRefusal::new(
+            codes::REF_BUNDLE_MISMATCH,
+            "The report cannot represent the --out path. Choose a new directory with a path in Unicode NFC.",
+        ));
+    }
     let path = Path::new(dir);
     let parent = path
         .parent()
@@ -172,7 +181,7 @@ pub(super) fn bind_recovery(
         }
         let mut next = if checking_reference {
             NextAction::human(
-                "Check the configured pins with the release owner. Use a new output directory only for a matching, verified release.",
+                "Check the configured pins with the release owner. For a matching release, choose a new --out path in Unicode NFC and retry with --plan.",
             )
         } else {
             action(context)

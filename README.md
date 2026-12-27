@@ -611,8 +611,9 @@ pins when available. A successful reference check can report a mismatch. Keep th
 and obtain the matching release. Without pins, the check establishes internal consistency
 only. Every operational read, including a density conversion, checks any configured pins.
 
-To extract a matching copy, choose a **new** directory. The command refuses an existing
-directory, even if it looks empty. Set the root to the parent of `packs` and `sidecar`.
+To extract a matching copy, choose a **new** directory with a path in Unicode NFC.
+The command refuses an existing directory, even if it looks empty. Set the root to
+the parent of `packs` and `sidecar`.
 
 ```bash
 copy="$PWD/w0-release"
@@ -847,7 +848,9 @@ or serve as a signed gate record.
 The five local W0 tables have 13 columns. FrankenSim's material compiler
 reads a manifest and a separate properties file for each material.
 Preview the export, choose a new directory and verify the files against
-the same installation. The preview writes nothing.
+the same installation. The preview writes nothing. Use Unicode NFC for
+`--out` and `--against`. The report must preserve the path exactly.
+Changing its spelling could select a different directory.
 
 ```bash
 set -euo pipefail

@@ -6,7 +6,7 @@ use crate::grammar::Call;
 use crate::run::wastedb_result;
 use crate::wastedb_cmd::load_twice;
 use fwaste_core::wastedb::{PackClaim, WasteMaterialBundle, WastedbRefusal, WastedbResult, codes};
-use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
+use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes, to_canonical_value};
 use fwaste_wire::envelope::{Envelope, NextAction};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -314,12 +314,20 @@ fn export(mut output: Export, dir: &str, plan: bool) -> WastedbResult<Value> {
 }
 
 fn compare(mut output: Export, dir: &str, inputs: Option<&str>) -> WastedbResult<Value> {
+    let checked_root = to_canonical_value(dir).map_err(|_| {
+        invalid("The report cannot represent the --against path. Supply the export under a path in Unicode NFC.")
+    })?;
     output.verify(Path::new(dir)).map_err(|e| {
         invalid(format!("cannot verify matdb sources at {dir:?}: {e}. Compare the selected bundle and export to a new directory"))
     })?;
-    output.report["checked_root"] = json!(dir);
+    output.report["checked_root"] = checked_root;
     if let Some(input_dir) = inputs {
         output.compare_inputs(Path::new(input_dir)).map_err(|e| {
+            // Successful comparisons report only the packet count. A file
+            // error may include the original path as well as the input flag.
+            if to_canonical_value(input_dir).is_err() {
+                return invalid("Cannot match --source-inputs. Supply all packets from the same export under a path in Unicode NFC.");
+            }
             invalid(format!("cannot match source inputs at {input_dir:?}: {e}. Supply the complete set from the same W0 export"))
         })?;
         output.report["matched_source_inputs"] = json!(output.materials.len());
@@ -362,7 +370,7 @@ pub(in crate::run) fn run(call: &Call, context: ReadContext<'_>) -> Option<Envel
     if let [refusal] = out.refusals.as_mut_slice() {
         let next = match op {
             Operation::Write(_) => NextAction::human(
-                "Keep the existing files. Choose a new --out directory under a writable parent and retry with --plan.",
+                "Keep the existing files. Choose a new --out path in Unicode NFC under a writable parent and retry with --plan.",
             ),
             Operation::Compare(_, _) => context.action(
                 &["fwaste", "wastedb", "bundle", "check"],

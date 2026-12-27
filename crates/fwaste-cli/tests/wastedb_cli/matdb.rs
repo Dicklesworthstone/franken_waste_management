@@ -38,6 +38,72 @@ fn check(t: &PackRun, root: &Path, dest: &str, expected: i32) {
 }
 
 #[test]
+fn output_paths_must_fit_the_wire_before_any_directory_is_created() {
+    let t = PackRun::new();
+    let root = repo_root().join("wastedb");
+    for (dest, composed) in [("cafe\u{301}", "café"), ("\u{1100}\u{1161}", "가")] {
+        for cmd in [REFERENCE, &["wastedb", "pack"]] {
+            for flags in [&["--plan"][..], &[]] {
+                let args = [cmd, flags, &["--out", dest]].concat();
+                let env = t.call(&root, &[], &args, 8);
+                assert!(env.result.is_none());
+                assert_eq!(env.refusals.len(), 1);
+                let refusal = &env.refusals[0];
+                assert_eq!(refusal.code, "FWASTE-REF-513");
+                assert!(refusal.cause.contains("--out") && refusal.cause.contains("NFC"));
+                let next = &refusal.next;
+                assert_eq!(env.next_actions.as_slice(), std::slice::from_ref(next));
+                assert_eq!(next.kind, NextActionKind::Human);
+                assert!(next.why.contains("--out") && next.why.contains("--plan"));
+                assert!(!t.0.join(dest).try_exists().unwrap());
+                assert!(!t.0.join(composed).try_exists().unwrap());
+            }
+        }
+    }
+    let dir = "café";
+    write(&t, &root, dir);
+    check(&t, &root, dir, 0);
+    let copy = "référence";
+    let args = [REFERENCE, &["--out", copy]].concat();
+    let env = t.call(&root, &[], &args, 0);
+    assert_eq!(env.result.unwrap()["written_root"], copy);
+    t.call(&t.0.join(copy), &[], &["wastedb", "bundle", "check"], 0);
+}
+
+#[test]
+fn comparison_errors_with_decomposed_paths_still_have_a_recovery_action() {
+    let t = PackRun::new();
+    let root = repo_root().join("wastedb");
+    let valid = "sources";
+    write(&t, &root, valid);
+    let bad = "packets-\u{1100}\u{1161}";
+    let moved = "export-cafe\u{301}";
+    let compare = &["wastedb", "upstream-diff", "--against"][..];
+    let reject = |args: &[&str], flag: &str| {
+        let env = t.call(&root, &[], args, 8);
+        assert!(env.result.is_none());
+        assert_eq!(env.refusals.len(), 1);
+        let refusal = &env.refusals[0];
+        assert_eq!(refusal.code, "FWASTE-REF-205");
+        assert!(refusal.cause.contains(flag) && refusal.cause.contains("NFC"));
+        assert_eq!(
+            env.next_actions.as_slice(),
+            std::slice::from_ref(&refusal.next)
+        );
+        assert_eq!(refusal.next.kind, NextActionKind::Cmd);
+        assert!(!refusal.next.argv.iter().any(|arg| arg == "--reference"));
+    };
+    reject(
+        &[compare, &[valid, "--source-inputs", bad]].concat(),
+        "--source-inputs",
+    );
+    reject(&[compare, &[bad]].concat(), "--against");
+    fs::rename(t.0.join(valid), t.0.join(moved)).unwrap();
+    reject(&[compare, &[moved]].concat(), "--against");
+    assert!(t.0.join(moved).join("wastedb-ext.json").is_file());
+}
+
+#[test]
 fn the_public_projection_binds_the_physical_claims_and_keeps_links_out_of_scalars() {
     let t = PackRun::new();
     let root = repo_root().join("wastedb");
@@ -281,6 +347,21 @@ fn returned_sources_must_match_every_file_even_when_the_local_copy_is_intact() {
     assert_eq!(observed["matched_source_inputs"], 11);
     assert_eq!(observed["compiler_execution_verified"], false);
     assert_eq!(observed["upstream_compared"], false);
+    // The report never echoes a successful packet directory. Read the exact
+    // spelling even on filesystems where its NFC form names a different tree.
+    let name = "returned-cafe\u{301}";
+    let alternate = t.0.join(name);
+    fs::create_dir(&alternate).unwrap();
+    for file in fs::read_dir(&inputs).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), alternate.join(file.file_name())).unwrap();
+    }
+    let mut from_alternate = cmd;
+    from_alternate[5] = name;
+    assert_eq!(
+        t.call(&root, &[], &from_alternate, 0).result.unwrap(),
+        observed
+    );
     let paper = inputs.join("msw_paper.json");
     let original = fs::read_to_string(&paper).unwrap();
     for crossed in [
