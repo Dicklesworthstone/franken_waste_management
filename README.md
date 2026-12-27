@@ -3072,14 +3072,15 @@ kit outside the checkout. The first digest selects `MANIFEST.sha256`, which has 
 per file with a lowercase SHA-256, two spaces and the relative name. The second selects
 the aerial inventory. Use the reviewer's digests even when the kit has a checksum file.
 Before creating the sparse checkout, the builder checks that the sorted aerial names
-and digests in the manifest match the separate aerial selection. It checks the staged
-files again with `bun src/site-proof.ts --aerial`.
+and digests in the manifest match the separate aerial selection. It checks both engine
+records against the selected programs and reads every file in the kit. It checks the
+staged images again with `bun src/site-proof.ts --aerial`.
 
 | Directory in the kit | Reviewed contents |
 |---|---|
 | `decision/` | `engine.json` and `engine.wasm` from the pinned `bun run wasm` build |
 | `machine/` | `landfill.json`, `landfill.js` and `landfill.wasm` from the retained-module replay above, with the compiler and tool versions |
-| `illustrated/aerial/` | 1,846 files, comprising 893 ground and photo pairs, 59 tree files and the national map |
+| `illustrated/aerial/` | 1,846 files. Each of 890 landfills has a ground file and a photo, and 58 also have a tree survey. The national map and the two-flight survey each use four more files. |
 | `illustrated/media/share/plan/` | The 74 section cards |
 
 From the root of the second checkout, before installing packages, run
@@ -3100,8 +3101,9 @@ timeout -k 10 180 replay_steps e2e:bd-240 "$run_id" "$logdir/outputs" < "$logdir
 
 Expect 15 steps and `signed: false`. The exercise checks that missing engines, a crossed
 machine pair, an old decision record and an unlisted synthetic input all fail. It checks
-the native E124 example, both link scans and both local Chrome runs. The final test
-summary permits one skip for the absent sibling's geometry comparison. Inspect
+the native E124 example, both link scans and all 32 checks in each local Chrome run.
+The current edition requires at least 432 passing tests and one skip for the absent
+sibling's geometry comparison. Inspect
 `web-tests.log` for that test's name and any failures. For a fresh attempt use another
 clean checkout. Preserve the first log and outputs together.
 

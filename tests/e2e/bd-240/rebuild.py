@@ -87,18 +87,30 @@ def public_source(repo, work):
     return dest, revision.decode("ascii")
 
 
+def engine_records(kit):
+    """Bind each selected program to its record before the first checkout."""
+    source = read_report(kit.read("decision/engine.json"))
+    require(source["engine"]["file"] == "engine.wasm"
+            and source["engine"]["sha256"] == kit.files["decision/engine.wasm"], "Crossed decision pair.")
+    require(re.fullmatch("[a-f0-9]{40}", source["revision"]) and re.fullmatch(HEX, source["build"]["inputs"]),
+            "Missing decision revision or build digest.")
+    machine = read_report(kit.read("machine/landfill.json"))
+    for file in ("landfill.js", "landfill.wasm"):
+        require(machine["files"][file] == kit.files[f"machine/{file}"], "Crossed machine pair.")
+    return source
+
+
 def inputs(work):
     kit = selected()
     aerial = need("FWASTE_AERIAL_SHA256")
     require(re.fullmatch(HEX, aerial), "Supply the separate aerial selection.")
     kit.check_aerial(aerial)
     require(not kit.root.is_relative_to(REPO), "Keep the selected kit outside the checkout.")
+    source = engine_records(kit)
+    kit.check()
     repo, revision = public_source(REPO, work)
     web = repo / "web"
     require({p.name for p in (web / "data").iterdir()} == set(FEDERAL), "Unexpected public inputs.")
-    kit.check()
-    source = read_report(kit.read("decision/engine.json"))
-    require(source["engine"]["sha256"] == kit.files["decision/engine.wasm"], "Crossed decision pair.")
     federal = {name: sha256(regular(web, "data/" + name)).hexdigest() for name in FEDERAL}
     packages = {name: sha256(regular(web, name)).hexdigest() for name in ("package.json", "bun.lock")}
     bun("install", "--frozen-lockfile", timeout=600, cwd=web)
@@ -182,20 +194,26 @@ def pictures():
     return report
 
 
+def suite_counts(raw):
+    """Match the current edition in fwaste-verify. Bun repeats the skipped name in its summary."""
+    report = {}
+    for field in ("pass", "skip", "fail"):
+        matches = re.findall(rf"^ *(\d+) {field}$".encode(), raw, flags=re.MULTILINE)
+        require(len(matches) == 1, "Missing or ambiguous test summary.")
+        report[field] = int(matches[0])
+    skipped = {line for line in raw.splitlines() if line.startswith(b"(skip) ")}
+    require(report["pass"] >= 432 and report["skip"] == 1 and not report["fail"]
+            and skipped == {b"(skip) the model stands where FrankenSim's machine puts it"}, "Unexpected test coverage.")
+    return report
+
+
 def tests(work):
-    # The only expected skip requires a sibling source tree. Retain the original test names too.
     with (work / "web-tests.log").open("xb") as log:
         result = subprocess.run(["bun", "run", "test"], cwd=WEB, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, timeout=5100, check=False)
     require(result.returncode == 0, "Read web-tests.log for the failing type check or test.")
     raw = (work / "web-tests.log").read_bytes()
-    report = {}
-    for field in ("pass", "skip", "fail"):
-        matches = re.findall(rb"^ *(\d+) " + field.encode() + rb"$", raw, flags=re.MULTILINE)
-        require(len(matches) == 1, "Missing or ambiguous test summary.")
-        report[field] = int(matches[0])
-    require(report["pass"] >= 396 and report["skip"] == 1 and not report["fail"]
-            and b"(skip) the model stands where FrankenSim's machine puts it" in raw, "Unexpected test coverage.")
+    report = suite_counts(raw)
     require(not git("status", "--porcelain"), "Source checkout changed during the public rebuild.")
     return dict(report, log_sha256=sha256(raw).hexdigest(), revision=git("rev-parse", "HEAD").decode("ascii"))
 
@@ -209,7 +227,7 @@ def refusal(code, cause, remedy):
         "fmt": "FMT-ENV-1", "verb": "site.rebuild", "world": "replay", "as_of": CUT, "ok": False, "exit": status,
         "principal": None, "mandate": None, "determinism": "bitwise", "plan_digest": None, "receipts": [],
         "result": None, "refusals": [reason], "next_actions": [action], "no_claim": dict.fromkeys(FLAGS, False),
-    }))
+    }, sort_keys=True, allow_nan=False))
     return status
 
 

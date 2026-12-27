@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kit import DECISION, MACHINE, Kit, SelectionError, inventory
-from rebuild import REPO, git, public_source, read_report
+from rebuild import REPO, git, public_source, read_report, suite_counts
 
 
 def sha(data):
@@ -74,6 +74,77 @@ class Selection(unittest.TestCase):
             with self.assertRaises(SelectionError) as caught:
                 read_report(raw)
             self.assertNotIn("private", str(caught.exception))
+
+    def test_engine_mismatch_and_incomplete_kit_stop_before_checkout(self):
+        manifest = rows()
+        images = [[f"{i}.ground", sha(f"illustrated/aerial/{i}.ground".encode())] for i in range(1846)]
+        pin = sha(json.dumps(sorted(images), separators=(",", ":")).encode())
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            work = root / "site-check.test"
+            work.mkdir()
+            kit = root / "kit"
+            for name in DECISION + MACHINE:
+                (kit / name).parent.mkdir(parents=True, exist_ok=True)
+                (kit / name).write_bytes(name.encode())
+            for defect, cause in (
+                ("decision", "Crossed decision pair."),
+                ("script", "Crossed machine pair."),
+                ("module", "Crossed machine pair."),
+                ("revision", "Missing decision revision or build digest."),
+                ("inputs", "Missing decision revision or build digest."),
+                ("missing-image", "missing public build input or tool"),
+            ):
+                with self.subTest(defect=defect):
+                    source = dict(engine=dict(file="engine.wasm", sha256=sha(DECISION[1].encode())),
+                                  revision="a" * 40, build=dict(inputs="b" * 64))
+                    files = {Path(n).name: sha(n.encode()) for n in MACHINE[1:]}
+                    if defect == "decision":
+                        source["engine"]["sha256"] = files["landfill.wasm"]
+                    elif defect == "script":
+                        files["landfill.js"] = files["landfill.wasm"]
+                    elif defect == "module":
+                        files["landfill.wasm"] = source["engine"]["sha256"]
+                    elif defect == "revision":
+                        source["revision"] = "private"
+                    elif defect == "inputs":
+                        source["build"]["inputs"] = "private"
+                    for index, record in ((0, source), (2, dict(files=files))):
+                        name = (DECISION + MACHINE)[index]
+                        raw = json.dumps(record).encode()
+                        (kit / name).write_bytes(raw)
+                        manifest[index] = f"{sha(raw)}  {name}\n".encode()
+                    selected = b"".join(manifest)
+                    (kit / "MANIFEST.sha256").write_bytes(selected)
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-B", "-S", str(REPO / "tests/e2e/bd-240/rebuild.py"), "inputs"],
+                        env=dict(PATH=os.environ["PATH"], FWASTE_SITE_KIT=str(kit), FWASTE_RELEASE="1",
+                                 FWASTE_SITE_WORK=str(work), FWASTE_SITE_MANIFEST_SHA256=sha(selected),
+                                 FWASTE_AERIAL_SHA256=pin),
+                        cwd=root, timeout=60, capture_output=True, check=False,
+                    )
+                    missing = defect == "missing-image"
+                    self.assertEqual(result.returncode, 5 if missing else 8, result.stderr)
+                    self.assertEqual(result.stderr, b"")
+                    self.assertNotIn(b"private", result.stdout)
+                    env = read_report(result.stdout)
+                    # Step digests cover the original bytes, including the order of the flags.
+                    self.assertEqual(result.stdout, (json.dumps(env, sort_keys=True) + "\n").encode())
+                    self.assertIsNone(env["result"])
+                    self.assertEqual(env["refusals"][0]["cause"], cause)
+                    self.assertEqual(env["refusals"][0]["code"], "FWASTE-REF-253" if missing else "FWASTE-REF-531")
+                    self.assertEqual(env["refusals"][0]["next"], env["next_actions"][0])
+                    self.assertFalse(list(work.iterdir()))
+
+    def test_current_suite_requires_its_full_count_and_the_named_skip(self):
+        skip = b"(skip) the model stands where FrankenSim's machine puts it\n"
+        raw = skip * 2 + b" 432 pass\n 1 skip\n 0 fail\n"
+        self.assertEqual(suite_counts(raw), {"pass": 432, "skip": 1, "fail": 0})
+        for changed in (raw.replace(b"432", b"431"), raw + b" 432 pass\n", raw.replace(b"0 fail", b"1 fail"),
+                        raw.replace(skip, b"(skip) unrelated\n", 1), raw.replace(skip, b""),
+                        raw.replace(skip, skip[:-1] + b" extra\n")):
+            with self.assertRaises(SelectionError):
+                suite_counts(changed)
 
     def test_missing_release_is_logged_before_any_installation(self):
         with TemporaryDirectory() as tmp:

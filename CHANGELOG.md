@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-27 UTC | BD-240 · [Check the kit before cloning](README.md#repeat-both-builds-in-a-second-checkout) | The second builder checks both engine records and all 1,925 files before it creates a checkout. Refusal bytes now agree across Python runs. The current suite needs 432 passes and the named geometry skip. |
 | Unreleased | 2026-12-27 UTC | BD-240 · [Verify the current aerial kit](README.md#repeat-both-builds-in-a-second-checkout) | The second builder now checks all 1,846 aerial names and digests against the reviewer’s separate selection before it creates a checkout. [Tests](tests/e2e/bd-240/test_kit.py) cover the old count, missing and extra files, reordering, renaming and substitution. |
 | Unreleased | 2026-12-27 UTC | BD-050 · [Check the sidecar field limit](README.md#look-up-one-material-property) | The [pack verifier](tests/e2e/bd-050/check.py) compares 122 sidecar values with the 388 fields required to select the 97 claims. The field share is at most 31.45%. [Tests](tests/e2e/bd-050/test_trace.py) cover all four selectors, equality at 40% and a longer member list with the same entry count. |
 | Unreleased | 2026-12-27 UTC | BD-240 · [Recount annual rainfall](docs/website-twins.md#toward-a-twin-of-every-us-landfill) | The 118 sites using NOAA grid cells have a median annual total of 1,088.9 mm. The note now gives both middle totals. The four public data files are unchanged. |
