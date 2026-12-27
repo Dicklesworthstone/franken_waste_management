@@ -625,6 +625,65 @@ fn composition_inputs() -> (String, Value) {
 }
 
 #[test]
+fn an_exact_total_does_not_make_incompatible_fractions_one_composition() {
+    let (table, ext) = composition_inputs();
+    let sidecar = serde_json::to_vec(&ext).unwrap();
+    let compile = |data: &str| compile_packaged_twice(&[(COMPOSITION_PACK, data)], &sidecar);
+    let base = compile(&table).unwrap();
+    let capture = Ratio::new(3, 5).unwrap();
+    let original = base.mrf_remove_paper_oracle(10_000, capture).unwrap();
+    let id = "msw2018.other.frac";
+    let row = table.lines().find(|s| s.starts_with(id)).unwrap();
+    let edit = |index: usize, value| {
+        let mut fields: Vec<_> = row.split('\t').collect();
+        assert_ne!(fields[index], value);
+        fields[index] = value;
+        table.replacen(row, &fields.join("\t"), 1)
+    };
+    let reordered = compile(&edit(5, "region = US ; year = 2018")).unwrap();
+    let balance = reordered.mrf_remove_paper_oracle(10_000, capture).unwrap();
+    assert_ne!(reordered.bundle_digest, base.bundle_digest);
+    assert_eq!(balance.upstream_masses, original.upstream_masses);
+    assert_eq!(balance.residual_masses, original.residual_masses);
+    assert_eq!(balance.upstream_dry_balance, original.upstream_dry_balance);
+    assert_eq!(balance.residual_dry_balance, original.residual_dry_balance);
+    for (material, inputs) in &original.inputs {
+        let selected = &balance.inputs[material];
+        assert_eq!(selected.fraction_claim_id, inputs.fraction_claim_id);
+        assert_eq!(selected.moisture_claim_id, inputs.moisture_claim_id);
+        assert_eq!(selected.bmp_claim_id, inputs.bmp_claim_id);
+    }
+
+    for (column, value, code) in [
+        (2, "authority_parameter_set", 200),
+        (2, "bulk_density", 204),
+        (3, "moisture_content_wet_basis", 105),
+        (5, "year=2018", 100),
+        (5, "region=US", 100),
+        (5, "year=2019;region=US", 204),
+        (5, "year=2018;region=CA", 204),
+        (5, "year=2018;region=US;state=CA", 204),
+        (5, "year=2018;region=US;season=fall", 204),
+        (5, "year=2018;region=US;authority_class=rule", 200),
+        (7, "kg/m3", 204),
+    ] {
+        let error = compile(&edit(column, value)).unwrap_err();
+        assert_eq!(error.code, code, "{value}");
+        assert!(error.cause.contains(id), "{error}");
+    }
+
+    // An in-memory bundle may change after compilation.
+    let mut narrowed = base;
+    let other = narrowed.claims.get_mut(id).unwrap();
+    other.axis.push_str(";state=CA");
+    let error = narrowed
+        .mrf_remove_paper_oracle(10_000, capture)
+        .unwrap_err();
+    assert_eq!(error.code, 204);
+    assert!(error.cause.contains(id));
+}
+
+#[test]
 fn w0_checks_component_domains_and_the_binding_to_other_even_when_the_sum_is_one() {
     let (text, ext) = composition_inputs();
     let compile = |data: &str, sc: &Value| {

@@ -1,6 +1,6 @@
 //! GATE-MAT-01. Drop one field from the installed sidecar and repeat the
 //! decision that uses it. A pin mismatch alone would mask a silent default.
-use super::{PackRun, REFERENCE};
+use super::{PackRun, REFERENCE, changed_row};
 use fwaste_core::wastedb::compile_bundle_twice;
 use fwaste_wire::envelope::Envelope;
 use serde_json::{Value, json};
@@ -138,6 +138,62 @@ fn each_required_attachment_and_field_controls_its_own_query() {
     }
     assert_eq!((base.sidecar.entries.len(), required, notes), (25, 53, 4));
     assert!(!t.0.join("export").exists());
+}
+
+#[test]
+fn a_sum_of_one_is_not_enough_to_bind_a_composition() {
+    let t = PackRun::new();
+    let (root, original) = install(&t);
+    let pack = root.join("packs/waste-v1/msw_composition_2018.tsv");
+    let source = fs::read_to_string(&pack).unwrap();
+    let check = &["wastedb", "bundle", "check"][..];
+    let view = &["wastedb", "query", "--validity"][..];
+    let closure = &["wastedb", "query", "--closure"][..];
+    let reject = |code: &str, claim: &str| {
+        for args in [check, view, closure, PLAN] {
+            let env = t.call(&root, &[], args, 3);
+            assert!(env.refusals[0].cause.contains(claim));
+            assert!(env.refusals[0].next.argv.iter().any(|s| s == "--reference"));
+            refused(env, code, claim);
+        }
+        assert!(!t.0.join("export").exists());
+    };
+    // Food, wood and Other have 60%, 20% and 20% moisture. Those are
+    // fractions of three different wet masses, not shares of a mixture.
+    let mut extra = original.clone();
+    extra["closure_groups"].as_array_mut().unwrap().push(json!({
+        "group_id": "additional",
+        "basis": "wet_mass",
+        "member_claim_ids": ["msw2018.food.moist", "msw2018.wood.moist", "msw2018.other.moist"],
+        "other_member_claim_id": "msw2018.other.moist",
+        "allow_renormalization": false,
+    }));
+    set_sidecar(&root, &extra);
+    reject("FWASTE-REF-105", "msw2018.food.moist");
+
+    let id = "msw2018.other.frac";
+    set_sidecar(&root, &original);
+    for (field, value) in [
+        ("axis", "year=2017;region=US"),
+        ("axis", "region=US;year=2018;state=CA"),
+        ("family", "bulk_density"),
+        ("unit", "kg/m3"),
+    ] {
+        fs::write(&pack, changed_row(&source, id, field, value)).unwrap();
+        reject("FWASTE-REF-204", id);
+    }
+    // Coordinating all nine rows with the sidecar still cannot turn
+    // the wet composition into a dry one.
+    let mut dry = original;
+    dry["closure_groups"][0]["basis"] = json!("dry_mass");
+    set_sidecar(&root, &dry);
+    assert_eq!(source.matches("\tas_generated_wet\t").count(), 9);
+    fs::write(
+        &pack,
+        source.replace("\tas_generated_wet\t", "\tdry_mass\t"),
+    )
+    .unwrap();
+    reject("FWASTE-REF-103", "msw2018.paper.frac");
 }
 
 #[test]

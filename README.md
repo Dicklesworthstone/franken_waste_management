@@ -753,7 +753,16 @@ places, with ties going to the even last digit (`bmp_rounding`).
 The 2018 group must contain each of the nine materials once, including
 2.9% Other. Moving the weight of a missing material to another row can
 preserve the total while changing the gas estimate. The compiler rejects
-that substitution. The calculation checks the entire uncertainty interval
+that substitution.
+
+Each W0 composition member must give a share of the same wet mass as
+generated, in kg/kg. The bundle check requires the 2018 US composition
+with `year=2018` and `region=US` in either order. A row limited to one
+state or season cannot stand for the national year. The check also
+rejects a group made from the moisture estimates for food, wood and
+Other. They add to 100%, but each has a different denominator.
+
+The calculation checks the entire uncertainty interval
 for each fraction and wet-basis moisture value against the range from zero
 to one. A mixture with zero dry mass has no yield per dry Mg.
 

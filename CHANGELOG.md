@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-27 UTC | BD-050 · [Check the population behind each fraction](README.md#look-up-one-material-property) | A W0 mixture must use shares of one wet mass generated in the US in 2018. The moisture percentages of food, wood and Other add to 100%, yet refer to three different masses. The reader rejects that combination. |
 | Unreleased | 2026-12-27 UTC | BD-050 · [Reject undecodable command arguments](README.md#try-the-installed-cli-from-any-directory) | An argument that is not valid UTF-8 now gives a usage envelope and exit 2 before the command can create any files. The CLI tests pass invalid bytes through the operating system. |
 | Unreleased | 2026-12-27 UTC | BD-050 · [Check each sidecar field in the CLI](crates/fwaste-cli/tests/wastedb_cli/sidecar.rs) | The installed tests remove required fields and mixture components one at a time. They also check that editing an optional note changes the bundle digest while preserving the original measurement. |
 | Unreleased | 2026-12-27 UTC | BD-050 · [Preserve the caller on a retry](README.md#try-the-installed-cli-from-any-directory) | The CLI checks a caller’s name before any export. If a mandate path cannot be represented exactly, the refusal gives instructions for keeping the same caller, path and observation time. |

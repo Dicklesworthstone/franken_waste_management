@@ -5,6 +5,54 @@ use super::{
 };
 
 impl PackClaim {
+    /// A sum of one is meaningful only for shares of the same population.
+    /// Check the identity independently of whether there is enough evidence
+    /// to use the estimate as a point (for example, an unstated upper bound).
+    pub(super) fn check_w0_fraction(&self) -> WastedbResult<()> {
+        let invalid = |code, why: &str| {
+            WastedbRefusal::new(
+                code,
+                format!("W0 composition member {:?}: {why}", self.claim_id),
+            )
+        };
+        if self.is_authority_parameter() {
+            return Err(invalid(
+                codes::REF_AUTHORITY_AS_MEASUREMENT,
+                "an authority parameter cannot supply a mass fraction",
+            ));
+        }
+        if self.property != "component_mass_fraction_as_generated" {
+            return Err(invalid(
+                codes::REF_COMPOSITION_UNCLOSED,
+                "expected a component mass fraction as generated",
+            ));
+        }
+        if self.basis != "as_generated_wet" {
+            return Err(invalid(codes::REF_BASIS_SWAP, "expected as_generated_wet"));
+        }
+        let axes = self.axis_map();
+        let (Some(year), Some(region)) = (axes.get("year"), axes.get("region")) else {
+            return Err(invalid(
+                codes::REF_MISSING_BASIS_OR_AXIS,
+                "a fraction needs both year and region",
+            ));
+        };
+        // A state or season on just one member narrows its population.
+        // Ordering and whitespace do not change the declared coordinates.
+        if axes.len() != 2
+            || self.family != "msw_composition_2018"
+            || self.unit != "kg/kg"
+            || year != "2018"
+            || region != "US"
+        {
+            return Err(invalid(
+                codes::REF_OUTSIDE_VALIDITY,
+                "expected msw_composition_2018 in kg/kg with only year=2018 and region=US",
+            ));
+        }
+        Ok(())
+    }
+
     /// Validate a selected W0 estimate before point use. Callers must first
     /// select it through `WasteMaterialBundle::query` to bind its conditions,
     /// evidence class and indispensable attachments.

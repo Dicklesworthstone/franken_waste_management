@@ -888,6 +888,7 @@ fn validate_closure_group(
                 ),
             ));
         }
+        claim.check_w0_fraction()?;
         let frac = parse_exact_decimal_ratio(&claim.value)?;
         // This named W0 composition is keyed by component. Two claims for the
         // same material would overwrite one another during the transformation.
@@ -1240,6 +1241,7 @@ impl WasteMaterialBundle {
     }
 
     fn mrf_inputs(&self, member: &PackClaim) -> WastedbResult<MrfComponentInputs> {
+        member.check_w0_fraction()?;
         let mat = &member.material_id;
         let (fraction_claim_id, fraction) = self.mrf_claim(
             mat,
