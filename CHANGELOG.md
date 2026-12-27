@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-27 UTC | BD-240 · [Test manual playback after autoplay rests](web/src/smoke.ts) | A slow scene can pause itself while Chrome takes the first three clock readings. The smoke test now presses Play before those readings, checks that Pause holds the clock still and confirms that the clock advances again on resume. |
 | Unreleased | 2026-12-27 UTC | BD-240 · [Find a landfill by its full name](web/src/client/sites.ts) | Storm now puts exact names ahead of larger prefix matches, including when the query adds the town, state code or state name. The [search tests](web/src/twin.test.ts) cover S&S and Utqiaġvik, two sites that could disappear from the seven results. |
 | Unreleased | 2026-12-27 UTC | BD-240 · [Check the kit before cloning](README.md#repeat-both-builds-in-a-second-checkout) | The second builder checks both engine records and all 1,925 files before it creates a checkout. Refusal bytes now agree across Python runs. The current suite needs 432 passes and the named geometry skip. |
 | Unreleased | 2026-12-27 UTC | BD-240 · [Verify the current aerial kit](README.md#repeat-both-builds-in-a-second-checkout) | The second builder now checks all 1,846 aerial names and digests against the reviewer’s separate selection before it creates a checkout. [Tests](tests/e2e/bd-240/test_kit.py) cover the old count, missing and extra files, reordering, renaming and substitution. |

@@ -105,7 +105,7 @@ const CLOCKS: Record<string, string> = { atlas: "[data-year]", storm: "[data-dat
 const front = await (await fetch(`${base}/`)).text();
 const TWINS = Object.keys(CLOCKS).filter((id) => front.includes(` id="${id}"`));
 /** Presses a twin's button until it has been seen to run, stop and run again. */
-async function plays(page: Page, id: string, already: boolean) {
+async function plays(page: Page, id: string, mayAutoplay: boolean) {
   const clock = (selector: string) => {
     const el = document.querySelector(selector)!;
     return el instanceof HTMLInputElement ? el.value : el.textContent;
@@ -120,8 +120,12 @@ async function plays(page: Page, id: string, already: boolean) {
     }
   };
   const label = async () => (await button.getAttribute("aria-label"))!.split(" ")[0];
-  if (already && (await label()) === "Play") await button.click();
-  if (!already) {
+  if (mayAutoplay) {
+    // A slow scene can stop autoplay during the three clock readings. Start it by hand.
+    // If it rested between reading Pause and clicking, that click already pressed Play.
+    if ((await label()) === "Pause") await button.click();
+    if ((await label()) === "Play") await button.click();
+  } else {
     assert.equal(await label(), "Play", `${id} starts by itself`);
     const was = await page.evaluate(clock, where);
     await page.waitForTimeout(250);
@@ -137,6 +141,7 @@ async function plays(page: Page, id: string, already: boolean) {
   await page.waitForTimeout(250);
   assert.equal(await page.evaluate(clock, where), stopped, `${id} runs on after a pause`);
   await button.click();
+  assert.equal(await label(), "Pause", id);
   await moves();
 }
 
