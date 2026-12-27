@@ -38,7 +38,7 @@ export function readExtractTables(bytes: Pick<Record<ExtractFile, Uint8Array>, "
     try {
       return JSON.parse(brotliDecompressSync(bytes[file]).toString());
     } catch {
-      throw Error(`Cannot read web/data/${file}. Rebuild the federal extract with bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json>.`);
+      throw Error(`Cannot read web/data/${file}. Rebuild the federal extract with bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json> <daymet.json>.`);
     }
   };
   return { fleet: read("fleet.json.br"), flown: read("flown.json.br") };
@@ -46,9 +46,11 @@ export function readExtractTables(bytes: Pick<Record<ExtractFile, Uint8Array>, "
 const extract = publicExtract(dir);
 export const { fleet, flown } = readExtractTables(extract);
 const ids = new Set([...fleet.sites, ...fleet.plain].map((s) => s.id));
+/** How each kind of record numbers a landfill. */
+const ID: Record<Plain["from"], RegExp> = { hh: /^\d+$/, lmop: /^L\d+$/, ddrt: /^D\d+$/, tt: /^T\d+$/, rcra: /^R[A-Z0-9]+$/ };
 if (ids.size !== fleet.sites.length + fleet.plain.length || fleet.sites.some((s) => typeof s.id !== "string" || !/^\d+$/.test(s.id)) ||
-  fleet.plain.some((s) => typeof s.id !== "string" || !(s.from === "hh" ? /^\d+$/ : /^L\d+$/).test(s.id)))
-  throw Error("The federal extract needs a distinct EPA identifier for each landfill: a facility number, or L and an LMOP number. Check src/extract.ts.");
+  fleet.plain.some((s) => typeof s.id !== "string" || !ID[s.from].test(s.id)))
+  throw Error("The federal extract needs a distinct EPA identifier for each landfill: a facility number, or a letter for its record and that record's number. Check src/extract.ts.");
 /** Every landfill a twin can stand on: those with a ledger and terrain, and those drawn by their ground alone. */
 export const drawn = [...fleet.sites.filter((s) => s.grid !== undefined), ...fleet.plain];
 

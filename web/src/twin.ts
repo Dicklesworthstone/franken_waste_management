@@ -43,28 +43,39 @@ export interface Fleet {
   /** The landfills drawn by their ground and rain alone. */
   plain: Plain[];
   /**
-   * A NOAA gauge and the one year of its daily rain that rain.bin.br holds, or, with `grid`, the nClimGrid-Daily cell
-   * that stands in where no gauge within 25 km has a whole year (`at` is its middle).
+   * A NOAA gauge and the one year of its daily rain that rain.bin.br holds, or, with `grid`, the grid cell that stands in
+   * where no gauge within 25 km has a whole year: NOAA's nClimGrid-Daily (`at` is the cell's middle), or outside it NASA's
+   * Daymet (`at` is the point asked for).
    */
-  gauges: { id: string; name: string; at: [number, number]; year: number; grid?: true }[];
+  gauges: { id: string; name: string; at: [number, number]; year: number; grid?: "nclimgrid" | "daymet" }[];
   /** State outlines: rings of hundredths of a degree. */
   states: Record<string, number[][]>;
   /** Every other mapped place in the national inventory, in twentieths of a degree. */
   dots: number[];
 }
 /**
- * A landfill drawn by its ground and rain alone: one whose HH filings do not add up to a ledger, or an LMOP landfill that
- * files nothing under subpart HH. It carries only what its record says.
+ * A landfill drawn by its ground and rain alone: one whose HH filings do not add up to a ledger, an LMOP landfill that
+ * files nothing under subpart HH, or a landfill that only EPA's Disaster Debris Recovery Tool, a subpart TT filing or
+ * a RCRA report lists. It carries only what its record says.
  */
 export interface Plain {
-  /** EPA's facility number, or L and the number of the LMOP landfill. */
+  /**
+   * EPA's facility number; L and the number of the LMOP landfill; D and the Disaster Debris Recovery Tool's object
+   * number; T and the subpart TT facility number; or R and the RCRA handler number.
+   */
   id: string;
   name: string;
   city: string;
   state: string;
   at: [lon: number, lat: number];
-  /** The record it comes from: an HH filing, or EPA's Landfill Methane Outreach Program. */
-  from: "hh" | "lmop";
+  /**
+   * The record it comes from: an HH filing; EPA's Landfill Methane Outreach Program; EPA's Disaster Debris Recovery Tool,
+   * which gathers the states' lists of landfills; a subpart TT filing, for an industrial waste landfill; or a RCRA
+   * report, for a hazardous waste landfill.
+   */
+  from: "hh" | "lmop" | "ddrt" | "tt" | "rcra";
+  /** What the landfill takes, where the Disaster Debris Recovery Tool, subpart TT or RCRA says. */
+  kind?: "msw" | "cd" | "industrial" | "hazardous";
   /** Whether it still takes waste, where the record says. */
   open?: boolean;
   grid: number;
@@ -81,6 +92,9 @@ export interface Bare extends Omit<Plain, "grid" | "low" | "gauge">, Drawn {
 }
 /** Whether a landfill has a ledger for the twins that run on one. */
 export const filed = (p: Place): p is Filed => !("from" in p);
+/** Where a twin's year of rain comes from, as its source line says it. */
+export const rainSource = (g: { grid?: "nclimgrid" | "daymet"; gauge: string }) =>
+  g.grid === "daymet" ? "NASA Daymet, the 1 km cell over the landfill" : g.grid ? "NOAA nClimGrid-Daily, the 4.6 km cell over the landfill" : `NOAA gauge ${g.gauge}`;
 interface Drawn {
   /** Set where src/aerial.ts has fetched a photograph and a finer surface of the same square. */
   aerial?: true;
@@ -92,8 +106,8 @@ interface Drawn {
     z: string;
     gauge: string;
     km: number;
-    /** Set where the rain is NOAA's nClimGrid-Daily cell over the landfill, not a gauge. */
-    grid?: true;
+    /** Set where the rain is a grid's cell over the landfill, not a gauge: NOAA's nClimGrid-Daily, or NASA's Daymet. */
+    grid?: "nclimgrid" | "daymet";
     /** The year of the rain, 2025 or 2024. */
     year: number;
     /** Daily rain through that year in tenths of a millimetre, packed: 365 days, or 366 in 2024. */

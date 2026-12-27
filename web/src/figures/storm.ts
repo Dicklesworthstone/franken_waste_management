@@ -1,7 +1,7 @@
 /**
  * A year of real rain over real ground. The surface is USGS elevation around the chosen landfill, the rain is NOAA's
- * daily record from the nearest gauge with a whole year, or else from its nClimGrid-Daily cell over the landfill, and the
- * 225 m cell is the visitor's to move, cover and equip.
+ * daily record from the nearest gauge with a whole year, or else from its nClimGrid-Daily cell over the landfill, or
+ * outside that grid from NASA's 1 km Daymet cell, and the 225 m cell is the visitor's to move, cover and equip.
  * Every change runs all of the year's hours again in the engine (8,760, or 8,784 in 2024); the scene and the calendar
  * only draw what it answered.
  */
@@ -21,7 +21,7 @@ import { compiled } from "../models/shaders";
 import { rigging, type Rig } from "../models/truck";
 import { slowly } from "../models/slowly";
 import { prepareWaste, wasteMaterial } from "../models/waste";
-import { ACROSS, bytes, CELL, FINE, GRID, restore, unpack, wettest, type Place } from "../twin";
+import { ACROSS, bytes, CELL, FINE, GRID, rainSource, restore, unpack, wettest, type Place } from "../twin";
 import { $, $$, clamp, fit, fmt, glide, mix, player, range, reduced, rng, seg, smooth, took } from "./lib";
 import { finer, stage, type Pin, type View } from "./stage";
 
@@ -1492,7 +1492,7 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     below = engine.twin("terrain", { z }).below;
     Object.assign(plan, wettest(z, below));
     box.show(p);
-    $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: ${ground.grid ? "NOAA nClimGrid-Daily, the 4.6 km cell over the landfill" : `NOAA gauge ${ground.gauge}`}, ${ground.year}.`;
+    $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: ${rainSource(ground)}, ${ground.year}.`;
     clear();
     rebuild(p);
     slots.set(String(plan.trucks));

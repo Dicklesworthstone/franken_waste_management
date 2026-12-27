@@ -20,7 +20,7 @@ import { date, eve, OPENING as STORM, verdict as storm, worked as ran, type Stor
 import { escape } from "./html";
 import { held } from "./models/ground";
 import { copy, icon, range, seg, title, type Chapter } from "./parts";
-import { START, wettest } from "./twin";
+import { rainSource, START, wettest } from "./twin";
 
 const site = place(byId(START));
 const total = site.tons.reduce((a, b) => a + b, 0);
@@ -114,7 +114,7 @@ ${range("open", "Working face", 5, 100, 5, STORM.open, `${STORM.open}% open`)}${
     ...says,
     facts: [["uphill", "Uphill area", says.uphill], ["runon", "Runoff in", says.runon], ["treated", "Treated", says.treated], ["trips", "Tanker trips", says.trips]],
     strip: `<div class="when">${playButton("the year")}<p class="bigyear"><b data-date>${date(day, g.rain.length)}</b><span data-rain-year>${site.ground!.year}</span></p><dl class="facts"><div><dt>Rain</dt><dd data-rain>${fmt(g.rain[day]! / 10, 1)} mm</dd></div><div><dt>In the tank</dt><dd data-tank>${fmt(r.tank_hourly[day * 24]!)} m³</dd></div></dl></div>${strip("Day of the year", 0, g.rain.length - 1, 1, day)}<p class="keys"><i class="rain"></i>Rain<i class="fill"></i>Tank level<i class="down"></i>Treatment down</p>`,
-    source: `Ground: USGS, 1.6 km around ${site.name}, ${site.state}. Rain: ${site.ground!.grid ? "NOAA nClimGrid-Daily, the 4.6 km cell over the landfill" : `NOAA gauge ${site.ground!.gauge}`}, ${site.ground!.year}.`,
+    source: `Ground: USGS, 1.6 km around ${site.name}, ${site.state}. Rain: ${rainSource(site.ground!)}, ${site.ground!.year}.`,
     ...(site.trees ? { held: site.trees } : {}),
     ms: ran(r.hours),
     took: took(1),

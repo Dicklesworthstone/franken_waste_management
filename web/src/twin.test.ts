@@ -88,7 +88,7 @@ describe("the storm twin gives the study's answers", () => {
     }
   });
   test("where no gauge within 25 km has a whole year, the twin replays 2025 in the nClimGrid-Daily cell over the landfill", () => {
-    const gridded = fleet.sites.filter((s) => s.grid !== undefined && place(s).ground!.grid);
+    const gridded = fleet.sites.filter((s) => s.grid !== undefined && place(s).ground!.grid === "nclimgrid");
     expect(gridded.length).toBe(118);
     for (const s of gridded) {
       const p = place(s);
@@ -108,29 +108,74 @@ describe("the storm twin gives the study's answers", () => {
       expect(Math.abs(r.error)).toBeLessThan(1e-6);
     }
   });
+  test("outside nClimGrid-Daily, the twin replays 2025 in the Daymet cell under the landfill, so every landfill with a ledger has one", () => {
+    expect(fleet.sites.every((s) => s.grid !== undefined && s.gauge !== undefined)).toBe(true);
+    const daymet = drawn.filter((s) => place(s).ground!.grid === "daymet");
+    expect(daymet.length).toBe(188);
+    for (const s of daymet) {
+      const p = place(s);
+      const g = ground(p);
+      expect([p.ground!.year, g.rain.length, p.ground!.gauge]).toEqual([2025, 365, "Daymet"]);
+      // The cell is the one under the middle of the landfill's window, which is the landfill's point.
+      expect(p.ground!.km).toBeLessThanOrEqual(0.1);
+      const mm = g.rain.reduce((a, b) => a + b, 0) / 10;
+      expect(mm).toBeGreaterThan(50);
+      expect(mm).toBeLessThan(12000);
+    }
+    // Nearly all are where nClimGrid-Daily does not reach.
+    expect(daymet.filter((s) => ["AK", "HI", "PR"].includes(s.state)).length).toBeGreaterThan(daymet.length * 0.9);
+    for (const s of [daymet[0]!, daymet.at(-1)!]) {
+      const g = ground(place(s));
+      const r = engine.twin<Storm & { error: number }>("storm", { ...g, plan: { ...STORM, ...wettest(g.z, engine.twin("terrain", { z: g.z }).below) }, drain: null });
+      expect([r.hours, r.daily.short.length]).toEqual([8760, 365]);
+      same(r.rain_mm, g.rain.reduce((a, b) => a + b, 0) / 10);
+      expect(Math.abs(r.error)).toBeLessThan(1e-6);
+    }
+  });
   test("a landfill with no ledger is drawn by its ground and rain alone, from what its record says", () => {
-    expect([fleet.plain.filter((s) => s.from === "hh").length, fleet.plain.filter((s) => s.from === "lmop").length]).toEqual([440, 963]);
+    const FROM = ["hh", "lmop", "tt", "rcra", "ddrt"] as const;
+    expect(FROM.map((f) => fleet.plain.filter((s) => s.from === f).length)).toEqual([441, 971, 185, 27, 1868]);
     const ledger = new Set(fleet.sites.map((s) => s.id));
-    const keys = ["at", "city", "from", "gauge", "grid", "id", "low", "name", "open", "state"];
+    const keys = ["at", "city", "from", "gauge", "grid", "id", "kind", "low", "name", "open", "state"];
+    const ID = { hh: /^\d+$/, lmop: /^L\d+$/, tt: /^T\d+$/, rcra: /^R[A-Z0-9]+$/, ddrt: /^D\d+$/ };
     for (const s of fleet.plain) {
       expect(ledger.has(s.id)).toBe(false);
       expect(mapped(...s.at)).toBe(true);
       expect(s.state).toMatch(/^[A-Z]{2}$/);
-      expect(s.id).toMatch(s.from === "hh" ? /^\d+$/ : /^L\d+$/);
+      expect(s.id).toMatch(ID[s.from]);
+      // Only the lists that say what a landfill takes give it a kind.
+      expect(s.kind === undefined).toBe(s.from === "hh" || s.from === "lmop");
       expect(Object.keys(s).every((k) => keys.includes(k))).toBe(true);
       const p = place(s);
       // No years of waste, design or gas are made up for it.
       expect(["tons", "start", "design", "area", "gas"].some((k) => k in p)).toBe(false);
       expect(ground(p).rain.length).toBe(p.ground.year === 2024 ? 366 : 365);
-      expect(p.ground.km).toBeLessThanOrEqual(p.ground.grid ? 3.3 : 25);
+      expect(p.ground.km).toBeLessThanOrEqual(p.ground.grid === "daymet" ? 0.1 : p.ground.grid ? 3.3 : 25);
     }
-    for (const s of [fleet.plain.find((x) => x.from === "hh")!, fleet.plain.find((x) => x.from === "lmop")!]) {
+    for (const s of FROM.map((f) => fleet.plain.find((x) => x.from === f)!)) {
       const g = ground(place(s));
       const r = engine.twin<Storm & { error: number }>("storm", { ...g, plan: { ...STORM, ...wettest(g.z, engine.twin("terrain", { z: g.z }).below) }, drain: null });
       expect(r.hours).toBe(g.rain.length * 24);
       same(r.rain_mm, g.rain.reduce((a, b) => a + b, 0) / 10);
       expect(Math.abs(r.error)).toBeLessThan(1e-6);
     }
+  });
+  test("a landfill that only the states' lists, subpart TT or RCRA name is drawn once, where no other landfill stands", () => {
+    const listed = fleet.plain.filter((s) => s.from === "tt" || s.from === "rcra" || s.from === "ddrt");
+    const all = [...fleet.sites, ...fleet.plain];
+    const km = (a: [number, number], b: [number, number]) => {
+      const d = Math.PI / 180;
+      return 6371 * Math.hypot((b[0] - a[0]) * d * Math.cos(((a[1] + b[1]) / 2) * d), (b[1] - a[1]) * d);
+    };
+    for (const s of listed) {
+      // The nearest other landfill with a twin, of any record, is at least half a kilometre off.
+      const near = Math.min(...all.filter((o) => o !== s).map((o) => km(o.at, s.at)));
+      expect(near).toBeGreaterThanOrEqual(0.5);
+    }
+    // Each kind the lists name has twins: landfills for household waste, for construction and demolition debris, for
+    // industrial waste and for hazardous waste.
+    for (const k of ["msw", "cd", "industrial", "hazardous"]) expect(listed.some((s) => s.kind === k)).toBe(true);
+    expect(listed.filter((s) => s.from === "tt").every((s) => s.kind === "industrial")).toBe(true);
   });
   test("only landfills with a ledger stand as columns on the map or come up for the twins that run on one", () => {
     const rows = atlas().sites;
@@ -404,5 +449,8 @@ test("the extract unpacks to what went into it", () => {
 test("only federal sources are in the extract", () => {
   // State registers, FOIA releases and licensed data stay out of what the site publishes.
   const text = JSON.stringify(fleet) + JSON.stringify({ ...flown, mm: [] });
-  expect(text).not.toMatch(/massdep|swis|tceq|georgia epd|foia|licen[sc]ed/i);
+  // Whole words, so that a landfill's own name (Swisco Road Disposal, in Sulphur, Louisiana) is not taken for CalRecycle's SWIS.
+  const state = /\b(massdep|swis|tceq|georgia epd|foia)\b|licen[sc]ed/i;
+  for (const named of ["CalRecycle SWIS", "MassDEP", "TCEQ permit", "Georgia EPD", "a FOIA release", "licensed data", "SWIS:19-AA-0001"]) expect(named).toMatch(state);
+  expect(text).not.toMatch(state);
 });
