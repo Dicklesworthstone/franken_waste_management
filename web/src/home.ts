@@ -51,7 +51,7 @@ export const CHAPTERS: Chapter[] = [
     label: "Storm",
     colour: "#6cc8f7",
     title: "Rain a whole year *on your next cell*.",
-    thesis: "NOAA’s daily rain falls on USGS terrain around a real landfill. Drag the cell uphill, cover more of it or add a tanker, and every hour of the year runs again.",
+    thesis: "Daily rain from NOAA and NASA falls on USGS terrain around a real landfill. Drag the cell uphill, cover more of it or add a tanker, and every hour of the year runs again.",
     share: "/storm/",
   },
   {

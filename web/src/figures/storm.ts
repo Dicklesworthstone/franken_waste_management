@@ -1,7 +1,7 @@
 /**
  * A year of real rain over real ground. The surface is USGS elevation around the chosen landfill, the rain is NOAA's
- * daily record from the nearest gauge with a whole year, or else from its nClimGrid-Daily cell over the landfill, and the
- * 225 m cell is the visitor's to move, cover and equip.
+ * daily record from the nearest gauge with a whole year, or else from its nClimGrid-Daily cell over the landfill, or
+ * outside that grid from NASA's 1 km Daymet cell, and the 225 m cell is the visitor's to move, cover and equip.
  * Every change runs all of the year's hours again in the engine (8,760, or 8,784 in 2024); the scene and the calendar
  * only draw what it answered.
  */
