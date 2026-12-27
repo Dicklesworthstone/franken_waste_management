@@ -1,0 +1,173 @@
+//! GATE-MAT-01. Drop one field from the installed sidecar and repeat the
+//! decision that uses it. A pin mismatch alone would mask a silent default.
+use super::{PackRun, REFERENCE};
+use fwaste_core::wastedb::compile_bundle_twice;
+use fwaste_wire::envelope::Envelope;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const EXT: &str = "sidecar/wastedb-ext.json";
+const PLAN: &[&str] = &["wastedb", "pack", "--plan", "--out", "export"];
+
+fn install(t: &PackRun) -> (PathBuf, Value) {
+    let root = t.0.join("active");
+    t.call(&root, &[], &[REFERENCE, &["--out", "active"]].concat(), 0);
+    let original = serde_json::from_slice(&fs::read(root.join(EXT)).unwrap()).unwrap();
+    (root, original)
+}
+
+fn without(original: &Value, pointer: &str, key: &str) -> Value {
+    let mut changed = original.clone();
+    changed
+        .pointer_mut(pointer)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove(key)
+        .unwrap();
+    changed
+}
+
+fn set_sidecar(root: &Path, data: &Value) {
+    fs::write(root.join(EXT), serde_json::to_vec(data).unwrap()).unwrap();
+}
+
+fn refused(env: Envelope, code: &str, field: &str) {
+    assert!(env.result.is_none(), "{field}");
+    assert_eq!(env.refusals.len(), 1, "{field}");
+    let refusal = env.refusals.first().unwrap();
+    assert_eq!(refusal.code, code, "{field}");
+    assert!(!refusal.cause.trim().is_empty(), "{field}");
+    assert_eq!(
+        env.next_actions.as_slice(),
+        std::slice::from_ref(&refusal.next)
+    );
+    assert!(!refusal.next.argv.is_empty(), "{field}");
+}
+
+#[test]
+fn each_required_attachment_and_field_controls_its_own_query() {
+    let t = PackRun::new();
+    let (root, original) = install(&t);
+    let base = compile_bundle_twice(&root.join("packs/waste-v1"), &root.join(EXT)).unwrap();
+    assert_eq!(json!(base.sidecar), original);
+    let pins = [
+        (
+            "FWASTE_WASTEDB_EXPECTED_BUNDLE",
+            base.bundle_digest.as_str(),
+        ),
+        (
+            "FWASTE_WASTEDB_EXPECTED_SIDECAR",
+            base.sidecar_root_digest.as_str(),
+        ),
+    ];
+    let baseline = t.call(&root, &pins, PLAN, 0).result.unwrap();
+    assert_eq!(baseline["numeric_claims"], 37);
+    let held = baseline["withheld"].as_object().unwrap();
+    let mut required = 0;
+    let mut notes = 0;
+
+    for (i, entry) in base.sidecar.entries.iter().enumerate() {
+        let id = entry.claim_id.as_str();
+        let c = base.claims.get(id).unwrap();
+        let query = [
+            "wastedb",
+            "query",
+            "--material",
+            &c.material_id,
+            "--property",
+            &c.property,
+            "--basis",
+            &c.basis,
+            "--axes",
+            &c.axis,
+            "--require-sidecar",
+            &entry.kind,
+        ];
+        set_sidecar(&root, &original);
+        let answer = t.call(&root, &pins, &query, 0).result.unwrap();
+        assert_eq!(answer["bundle_digest"], base.bundle_digest);
+        assert_eq!(answer["claim"]["claim_id"], id);
+        assert_eq!(answer["sidecar_entries"], json!([entry]));
+
+        let reject = |changed: &Value, field: &str| {
+            set_sidecar(&root, changed);
+            refused(t.call(&root, &[], &query, 8), "FWASTE-REF-513", field);
+        };
+        let mut missing = original.clone();
+        missing["entries"].as_array_mut().unwrap().remove(i);
+        reject(&missing, id);
+        let path = format!("/entries/{i}");
+        for key in original["entries"][i].as_object().unwrap().keys() {
+            reject(&without(&original, &path, key), key);
+        }
+        for key in entry.payload.as_object().unwrap().keys() {
+            let changed = without(&original, &format!("{path}/payload"), key);
+            if entry.kind != "us_source_literal" || key != "note" {
+                reject(&changed, key);
+                required += 1;
+                continue;
+            }
+            // The measurement survives. The release pin and the export
+            // decision must still notice the loss of the reviewed note.
+            notes += 1;
+            set_sidecar(&root, &changed);
+            let read = t.call(&root, &[], &query, 0).result.unwrap();
+            assert_eq!(read["claim"], answer["claim"]);
+            assert_eq!(read["representation"], answer["representation"]);
+            assert_eq!(read["uncertainty"], answer["uncertainty"]);
+            assert_eq!(read["sidecar_entries"], json!([changed["entries"][i]]));
+            assert_ne!(read["bundle_digest"], base.bundle_digest);
+            for pin in &pins {
+                refused(
+                    t.call(&root, std::slice::from_ref(pin), &query, 8),
+                    "FWASTE-REF-513",
+                    id,
+                );
+            }
+            let plan = t.call(&root, &[], PLAN, 0).result.unwrap();
+            let mut expected = held.clone();
+            let old = expected.insert(id.to_owned(), json!("outside_packaged_reference"));
+            assert_eq!(old, None, "{id}");
+            assert_eq!(plan["withheld"], Value::Object(expected));
+            assert_eq!(plan["numeric_claims"], 36);
+            assert_eq!(plan["bundle_digest"], read["bundle_digest"]);
+            assert_eq!(plan.get("written_root"), Some(&Value::Null));
+        }
+    }
+    assert_eq!((base.sidecar.entries.len(), required, notes), (25, 53, 4));
+    assert!(!t.0.join("export").exists());
+}
+
+#[test]
+fn each_closure_field_and_component_controls_the_material_balance() {
+    let t = PackRun::new();
+    let (root, original) = install(&t);
+    let args = &["wastedb", "query", "--closure"];
+    let result = t.call(&root, &[], args, 0).result.unwrap();
+    assert_eq!(result["closure_groups"][0]["exact_sum"], "1");
+    for path in ["", "/closure_groups/0"] {
+        for key in original.pointer(path).unwrap().as_object().unwrap().keys() {
+            set_sidecar(&root, &without(&original, path, key));
+            refused(t.call(&root, &[], args, 8), "FWASTE-REF-513", key);
+        }
+    }
+    let ids = original["closure_groups"][0]["member_claim_ids"]
+        .as_array()
+        .unwrap();
+    assert_eq!(ids.len(), 9);
+    for (i, id) in ids.iter().enumerate() {
+        let mut changed = original.clone();
+        changed["closure_groups"][0]["member_claim_ids"]
+            .as_array_mut()
+            .unwrap()
+            .remove(i);
+        set_sidecar(&root, &changed);
+        refused(
+            t.call(&root, &[], args, 3),
+            "FWASTE-REF-105",
+            id.as_str().unwrap(),
+        );
+    }
+}

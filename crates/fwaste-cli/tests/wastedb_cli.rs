@@ -16,6 +16,8 @@ mod density;
 mod lookup;
 #[path = "wastedb_cli/matdb.rs"]
 mod matdb;
+#[path = "wastedb_cli/sidecar.rs"]
+mod sidecar;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
