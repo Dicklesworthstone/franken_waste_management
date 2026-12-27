@@ -1,7 +1,7 @@
 /**
  * Cuts the small federal extract the digital twins run on, from the research studies this repository builds locally.
  *
- *   bun src/extract.ts <folder with national.json, airspace.json, methane.json, relief.json, lidar.json> <storm.json> <nclimgrid.json> [--check]
+ *   bun src/extract.ts <folder with national.json, airspace.json, methane.json, relief.json, lidar.json> <storm.json> <nclimgrid.json> <daymet.json> [--check]
  *
  * It keeps works of the US government and nothing else: EPA's landfill filings (GHGRP subparts HH and TT), its Landfill
  * Methane Outreach Program, RCRA reports and Disaster Debris Recovery Tool, USGS elevation and lidar, NOAA daily rain,
@@ -18,18 +18,20 @@
  *
  * A twin replays the newest whole year of daily rain at the nearest NOAA gauge within 25 km, 2025 or else 2024. Where no
  * gauge has either, it replays 2025 in the nClimGrid-Daily cell under the middle of its terrain window: NOAA's grid of
- * the contiguous states, 1/24 degree across, which src/nclimgrid.ts fetches into <nclimgrid.json>.
+ * the contiguous states, 1/24 degree across, which src/nclimgrid.ts fetches into <nclimgrid.json>. Outside that grid
+ * (Alaska, Hawaii, Puerto Rico) and on its cells with no value, it replays 2025 in the 1 km Daymet cell under the middle
+ * of the window: NASA's grid of North America, Hawaii and Puerto Rico, which src/daymet.ts fetches into <daymet.json>.
  */
 import { lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { brotliCompressSync, constants, inflateSync } from "node:zlib";
-import { mapped } from "./geo";
+import { mapped, project, SHEET } from "./geo";
 import { checkExtract, checkFederal, extractFiles, type ExtractFile } from "./release";
 import { pack, predict, type Fleet, type Plain, type Site } from "./twin";
 
-const [dir, stormPath, gridPath, check, ...extra] = process.argv.slice(2);
-if (!dir || !stormPath || !gridPath || (check !== undefined && check !== "--check") || extra.length)
-  throw Error("usage: bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json> [--check]");
+const [dir, stormPath, gridPath, daymetPath, check, ...extra] = process.argv.slice(2);
+if (!dir || !stormPath || !gridPath || !daymetPath || (check !== undefined && check !== "--check") || extra.length)
+  throw Error("usage: bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json> <daymet.json> [--check]");
 const out = resolve(import.meta.dir, "..", "data");
 const read = async (name: string) => {
   try {
@@ -52,6 +54,11 @@ const gridded = (await Bun.file(gridPath).json().catch(() => {
   throw Error(`Cannot read ${gridPath}. Fetch it with bun src/nclimgrid.ts.`);
 })) as { year: number; unit: string; cells: Record<string, { asked: [number, number]; cell: [number, number]; rain: string }> };
 if (gridded.year !== 2025 || gridded.unit !== "0.1 mm a day") throw Error(`Check ${gridPath}: expected 2025 in tenths of a millimetre.`);
+/** A year of Daymet rain for each landfill with a whole window and neither a gauge nor an nClimGrid cell: see src/daymet.ts. */
+const daymet = (await Bun.file(daymetPath).json().catch(() => {
+  throw Error(`Cannot read ${daymetPath}. Fetch it with bun src/daymet.ts.`);
+})) as { year: number; unit: string; cells: Record<string, { asked: [number, number]; rain: string }> };
+if (daymet.year !== 2025 || daymet.unit !== "0.1 mm a day") throw Error(`Check ${daymetPath}: expected 2025 in tenths of a millimetre.`);
 /** Kilometres between two points, near enough for the few kilometres to a grid cell's middle. */
 const km = (a: number[], b: number[]) => {
   const d = Math.PI / 180;
@@ -99,7 +106,7 @@ const grids: Uint8Array[] = [];
 const gauges = new Map<string, number>();
 /** The years of daily rain a twin may replay, newest first. */
 const YEARS = ["2025", "2024"] as const;
-const rain: { id: string; name: string; at: [number, number]; year: number; grid?: true; mm: number[] }[] = [];
+const rain: { id: string; name: string; at: [number, number]; year: number; grid?: "nclimgrid" | "daymet"; mm: number[] }[] = [];
 const skipped: Record<string, number> = {};
 const skip = (why: string) => void (skipped[why] = (skipped[why] ?? 0) + 1);
 /** Filings with no ledger to draw a column from. Their ground can still be drawn, after every filed site's. */
@@ -164,14 +171,16 @@ for (const [id, r] of Object.entries<any>(airspace.records)) {
 /**
  * Terrain and weather for a record: a whole 1.6 km window, and the newest whole year of daily rain at a gauge within
  * 25 km (the study lists only those): 2025 where there is one, else 2024. Where there is neither, 2025 in the nClimGrid
- * cell. Nothing where the window is not whole or there is no rain.
+ * cell, or else in the Daymet cell. Nothing where the window is not whole or there is no rain.
  */
 function drawn(terrain: string, at: [number, number]): Pick<Plain, "grid" | "low" | "gauge"> | undefined {
   const s = storm.records[terrain];
   const year = s?.full ? YEARS.find((y) => s.rain[y]?.[0]) : undefined;
   const cell = s?.full && !year ? gridded.cells[terrain] : undefined;
   if (cell && (cell.asked[0] !== s.point[0] || cell.asked[1] !== s.point[1])) throw Error(`Check ${gridPath}: ${terrain} was fetched for another point.`);
-  if (!year && !cell) return undefined;
+  const day = s?.full && !year && !cell ? daymet.cells[terrain] : undefined;
+  if (day && (day.asked[0] !== s.point[0] || day.asked[1] !== s.point[1])) throw Error(`Check ${daymetPath}: ${terrain} was fetched for another point.`);
+  if (!year && !cell && !day) return undefined;
   const patch = relief.patches[s.grid];
   const z = int16(inflate(patch.heights));
   if (z.length !== 65 * 65) throw Error("Check relief.json for a 65 by 65 grid at each mapped site.");
@@ -189,13 +198,25 @@ function drawn(terrain: string, at: [number, number]): Pick<Plain, "grid" | "low
     }
     return { low: patch.low_dm, grid, gauge: [gauges.get(key)!, Math.round(metres / 100) / 10] };
   }
+  if (day) {
+    // The 1 km cell under the window's middle, which is where the study puts the landfill.
+    const [lon, lat] = day.asked;
+    const key = `daymet ${lon} ${lat}`;
+    if (!gauges.has(key)) {
+      const mm = int16(day.rain);
+      if (mm.length !== 365 || mm.some((v) => v < 0)) throw Error(`Check ${daymetPath}: ${terrain} has ${mm.length} days, or a negative one.`);
+      gauges.set(key, rain.length);
+      rain.push({ id: `daymet:${lat},${lon}`, name: "Daymet", at: [lon, lat], year: 2025, grid: "daymet", mm });
+    }
+    return { low: patch.low_dm, grid, gauge: [gauges.get(key)!, Math.round(km(at, day.asked) * 10) / 10] };
+  }
   const [lon, lat] = cell!.cell;
   const key = `nclimgrid ${lon} ${lat}`;
   if (!gauges.has(key)) {
     const mm = int16(cell!.rain);
     if (mm.length !== 365 || mm.some((v) => v < 0)) throw Error(`Check ${gridPath}: ${terrain} has ${mm.length} days, or a negative one.`);
     gauges.set(key, rain.length);
-    rain.push({ id: `nclimgrid:${lat},${lon}`, name: "nClimGrid-Daily", at: [lon, lat], year: 2025, grid: true, mm });
+    rain.push({ id: `nclimgrid:${lat},${lon}`, name: "nClimGrid-Daily", at: [lon, lat], year: 2025, grid: "nclimgrid", mm });
   }
   return { low: patch.low_dm, grid, gauge: [gauges.get(key)!, Math.round(km(at, cell!.cell) * 10) / 10] };
 }
@@ -266,8 +287,9 @@ for (const { r, id } of listed) {
   if (!r.point) { skip("listed landfill with no point"); continue; }
   const at = rounded(r.point);
   // The map has parts for the states, Puerto Rico and Guam. American Samoa, the Northern Mariana Islands, Micronesia, Palau
-  // and the Marshall Islands are off it.
-  if (!mapped(...at)) { skip("listed landfill off the map"); continue; }
+  // and the Marshall Islands are off it, and so are Adak and Shemya, out on the Aleutians past the edge of the map's relief.
+  const [x, z] = project(at[0], at[1], String(r.state));
+  if (!mapped(...at) || !(x > SHEET.x && x < SHEET.x + SHEET.wide && z > SHEET.z && z < SHEET.z + SHEET.deep)) { skip("listed landfill off the map"); continue; }
   const name = nice(String(r.name));
   const own = words(name);
   if (known.some((k) => km(k.at, at) < 0.5 || (km(k.at, at) < 3 && [...own].some((w) => k.words.has(w))))) { skip("listed landfill that is most likely one already drawn"); continue; }

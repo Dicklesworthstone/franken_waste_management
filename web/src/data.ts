@@ -38,7 +38,7 @@ export function readExtractTables(bytes: Pick<Record<ExtractFile, Uint8Array>, "
     try {
       return JSON.parse(brotliDecompressSync(bytes[file]).toString());
     } catch {
-      throw Error(`Cannot read web/data/${file}. Rebuild the federal extract with bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json>.`);
+      throw Error(`Cannot read web/data/${file}. Rebuild the federal extract with bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json> <daymet.json>.`);
     }
   };
   return { fleet: read("fleet.json.br"), flown: read("flown.json.br") };

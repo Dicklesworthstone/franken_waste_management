@@ -88,7 +88,7 @@ describe("the storm twin gives the study's answers", () => {
     }
   });
   test("where no gauge within 25 km has a whole year, the twin replays 2025 in the nClimGrid-Daily cell over the landfill", () => {
-    const gridded = fleet.sites.filter((s) => s.grid !== undefined && place(s).ground!.grid);
+    const gridded = fleet.sites.filter((s) => s.grid !== undefined && place(s).ground!.grid === "nclimgrid");
     expect(gridded.length).toBe(118);
     for (const s of gridded) {
       const p = place(s);
@@ -108,9 +108,33 @@ describe("the storm twin gives the study's answers", () => {
       expect(Math.abs(r.error)).toBeLessThan(1e-6);
     }
   });
+  test("outside nClimGrid-Daily, the twin replays 2025 in the Daymet cell under the landfill, so every landfill with a ledger has one", () => {
+    expect(fleet.sites.every((s) => s.grid !== undefined && s.gauge !== undefined)).toBe(true);
+    const daymet = drawn.filter((s) => place(s).ground!.grid === "daymet");
+    expect(daymet.length).toBe(188);
+    for (const s of daymet) {
+      const p = place(s);
+      const g = ground(p);
+      expect([p.ground!.year, g.rain.length, p.ground!.gauge]).toEqual([2025, 365, "Daymet"]);
+      // The cell is the one under the middle of the landfill's window, which is the landfill's point.
+      expect(p.ground!.km).toBeLessThanOrEqual(0.1);
+      const mm = g.rain.reduce((a, b) => a + b, 0) / 10;
+      expect(mm).toBeGreaterThan(50);
+      expect(mm).toBeLessThan(12000);
+    }
+    // Nearly all are where nClimGrid-Daily does not reach.
+    expect(daymet.filter((s) => ["AK", "HI", "PR"].includes(s.state)).length).toBeGreaterThan(daymet.length * 0.9);
+    for (const s of [daymet[0]!, daymet.at(-1)!]) {
+      const g = ground(place(s));
+      const r = engine.twin<Storm & { error: number }>("storm", { ...g, plan: { ...STORM, ...wettest(g.z, engine.twin("terrain", { z: g.z }).below) }, drain: null });
+      expect([r.hours, r.daily.short.length]).toEqual([8760, 365]);
+      same(r.rain_mm, g.rain.reduce((a, b) => a + b, 0) / 10);
+      expect(Math.abs(r.error)).toBeLessThan(1e-6);
+    }
+  });
   test("a landfill with no ledger is drawn by its ground and rain alone, from what its record says", () => {
     const FROM = ["hh", "lmop", "tt", "rcra", "ddrt"] as const;
-    expect(FROM.map((f) => fleet.plain.filter((s) => s.from === f).length)).toEqual([440, 963, 182, 27, 1696]);
+    expect(FROM.map((f) => fleet.plain.filter((s) => s.from === f).length)).toEqual([441, 971, 185, 27, 1868]);
     const ledger = new Set(fleet.sites.map((s) => s.id));
     const keys = ["at", "city", "from", "gauge", "grid", "id", "kind", "low", "name", "open", "state"];
     const ID = { hh: /^\d+$/, lmop: /^L\d+$/, tt: /^T\d+$/, rcra: /^R[A-Z0-9]+$/, ddrt: /^D\d+$/ };
@@ -126,7 +150,7 @@ describe("the storm twin gives the study's answers", () => {
       // No years of waste, design or gas are made up for it.
       expect(["tons", "start", "design", "area", "gas"].some((k) => k in p)).toBe(false);
       expect(ground(p).rain.length).toBe(p.ground.year === 2024 ? 366 : 365);
-      expect(p.ground.km).toBeLessThanOrEqual(p.ground.grid ? 3.3 : 25);
+      expect(p.ground.km).toBeLessThanOrEqual(p.ground.grid === "daymet" ? 0.1 : p.ground.grid ? 3.3 : 25);
     }
     for (const s of FROM.map((f) => fleet.plain.find((x) => x.from === f)!)) {
       const g = ground(place(s));

@@ -6,7 +6,7 @@ data, and let agents operate the company in a gym. The runtime uses
 [franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and submitting waste materials to
 [FrankenSim](https://github.com/Dicklesworthstone/frankensim) are future milestones.
 
-[franken-waste.com](https://franken-waste.com) runs digital twins of 4,202 US landfills in the browser, and prices a
+[franken-waste.com](https://franken-waste.com) runs digital twins of 4,386 US landfills in the browser, and prices a
 special-waste offer, with this repository's Rust. [Build it](#build-the-website) from `web/`.
 
 Bookmark **`data/atlas/current/index.html`** for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
@@ -2914,7 +2914,7 @@ those Python calculators gave ([`twin.reference.json`](web/src/twin.reference.js
 
 | Twin | What it runs | Data |
 |---|---|---|
-| Storm | A year of hours (8,760, or 8,784 in 2024) of rain, runoff, drainage, pumping, treatment and haulage for a cell you can drag | The landfill from EPA GHGRP subpart HH or TT, EPA LMOP, RCRA, or the states' lists in EPA's Disaster Debris Recovery Tool; USGS 3DEP elevation; NOAA daily rain for 2025, or 2024 where no gauge within 25 km has all of 2025, or else 2025 from the nClimGrid-Daily cell over the landfill |
+| Storm | A year of hours (8,760, or 8,784 in 2024) of rain, runoff, drainage, pumping, treatment and haulage for a cell you can drag | The landfill from EPA GHGRP subpart HH or TT, EPA LMOP, RCRA, or the states' lists in EPA's Disaster Debris Recovery Tool; USGS 3DEP elevation; NOAA daily rain for 2025, or 2024 where no gauge within 25 km has all of 2025, or else 2025 from the nClimGrid-Daily cell over the landfill, or outside that grid from NASA's Daymet |
 | Space | Each year's waste as placed and as it settles, to the month the design is full | EPA GHGRP subpart HH |
 | Gas | EPA's equation HH-1 for every buried year, beside the figure the operator filed | EPA GHGRP subpart HH |
 | Lidar | The volume that changed between two flights, inside a box you draw | USGS 3DEP point clouds |
@@ -3102,18 +3102,22 @@ The home page has ten chapters. Each has an address to share, such as `/storm/`,
 takes names to redraw some of them: `posters`, `home`, a chapter, `plan`, or `sections` for the plan's 74 sections.
 Section cards aren't in git, and a build without them uses the plan's card.
 
-`web/data/` holds exactly the four files `bun src/extract.ts` cuts from the EPA, USGS, NOAA and Census studies.
+`web/data/` holds exactly the four files `bun src/extract.ts` cuts from the EPA, USGS, NOAA, NASA and Census studies.
 The build checks their compressed bytes against the reviewed set in
 [`release.ts`](web/src/release.ts) before opening a table. From `web/`, check a local edition without
 writing or copying any study files into the website.
 
 ```bash
-bun src/extract.ts ../data/atlas/current ../data/atlas/current/storm.json ../data/nclimgrid/2025.json --check
+bun src/extract.ts ../data/atlas/current ../data/atlas/current/storm.json ../data/nclimgrid/2025.json ../data/daymet/2025.json --check
 ```
 
 The third file is the 2025 rain of NOAA's nClimGrid-Daily for the landfills with no gauge within 25 km that has a
 whole year. `bun src/nclimgrid.ts ../data/atlas/current ../data/atlas/current/storm.json ../data/nclimgrid/2025.json`
-fetches it from NCEI's THREDDS server, twelve small requests a landfill, in well under an hour.
+fetches it from NCEI's THREDDS server, twelve small requests a landfill, in well under an hour. The fourth is the
+2025 rain of NASA's Daymet for the landfills with neither such a gauge nor an nClimGrid-Daily cell: in Alaska, Hawaii
+and Puerto Rico, and on the grid's cells with no value.
+`bun src/daymet.ts ../data/atlas/current ../data/atlas/current/storm.json ../data/nclimgrid/2025.json ../data/daymet/2025.json`
+fetches it from Daymet's single-pixel service at Oak Ridge, one small request a landfill, in a few minutes.
 
 This repeats the extraction in memory and compares all four outputs byte for byte. A changed cut stops
 before any writes. Review its sources and fields before changing the accepted digests. The extract

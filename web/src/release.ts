@@ -199,17 +199,17 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when the landfills that only a subpart TT filing (182), a RCRA
- * report (27) or the states' lists in EPA's Disaster Debris Recovery Tool (1,696) name were drawn by their ground
- * and rain alone, beside the 440 that file under subpart HH but whose filings do not add up and the 963 in LMOP that no
- * filing links to. Compared field by field with the cut before it, the 894 landfills with a ledger, those 1,403, their
- * gauges and the map are unchanged but for two names whose capitals the extract now keeps (LLC, RDF). Changing the
+/** The reviewed output of src/extract.ts, last changed when the landfills outside NOAA's nClimGrid-Daily (Alaska,
+ * Hawaii, Puerto Rico) or on its cells with no value took 2025 from NASA's Daymet: 4 with a ledger, so that all 894
+ * have a Storm twin, and 184 more drawn by their ground and rain alone, 168 of them in Alaska. Compared field by field
+ * with the cut before it, gauges and terrain by what they hold rather than where they sit in the list, every other
+ * landfill, gauge and map layer is unchanged; nClimGrid-Daily's gauges now say which grid they are. Changing the
  * federal cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "0e901d3f143df3ea9bc67574b35f93ab865caa855374af272708f2c1ba548809",
+  "fleet.json.br": "be0eb987ba74222f673720a01be0754e36f65977043d192549bc936fd5171fb8",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
-  "rain.bin.br": "e5ae0a8d1328976e7eb91225f147bc02a4be5db06df8c2a91adf218d7a7aa965",
-  "terrain.bin.br": "15dfd52503afdc418602f2a24ce4e39b459bc71375a1533008eac756b3f3ead7",
+  "rain.bin.br": "27df7fcad29ec3197dda990cc22919864f5dcbda8160a59f6db2aecc317e44dd",
+  "terrain.bin.br": "fe6ec7ed0d9233bcf262da20d9288b4eb102e7cf8aa5720c028073bd2b6daf83",
 } as const;
 export type ExtractFile = keyof typeof federal;
 export const extractFiles = Object.keys(federal) as ExtractFile[];
@@ -227,6 +227,6 @@ export function checkExtract(folder: string, mode: "read" | "write" = "read") {
 export function checkFederal(files: Record<ExtractFile, Uint8Array>) {
   for (const file of extractFiles) {
     if (sha256(files[file]) !== federal[file])
-      throw Error(`Unreviewed bytes for web/data/${file}. Restore the four public files together or check the studies locally with bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json> --check.`);
+      throw Error(`Unreviewed bytes for web/data/${file}. Restore the four public files together or check the studies locally with bun src/extract.ts <studies folder> <storm.json> <nclimgrid.json> <daymet.json> --check.`);
   }
 }
