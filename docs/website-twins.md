@@ -95,7 +95,13 @@ physics wherever something moves. The steps below are in order, and each says wh
    Irving TX, for example, and the homes and hills beside Simi Valley CA. The extract takes such a landfill's point,
    terrain window and rain gauge from its LMOP record, and it accepts only the LMOP record the filing itself names. The
    other pairs are still to be judged, and some squares show no landfill at either point.
-2. **Find each landfill's footprint.** *Not done.* Four methods have been tried, scored against footprints traced by
+2. **Give a square to the 195 reporting landfills that have none.** *Not started.* Each of them has a whole 1.6 km
+   terrain window in the relief study. What they lack is rain: the Storm twin replays 2025 at the nearest NOAA gauge with
+   a whole year of daily rain, and none of them has such a gauge within 25 km. For 73 the nearest whole year is 2024, so
+   a twin that takes its year from its gauge would cover them, once the Storm twin handles a year of 366 days. The other
+   122 need another source, such as NOAA's gridded daily rain (nClimGrid), which gives every landfill rain at its own
+   point.
+3. **Find each landfill's footprint.** *Not done.* Four methods have been tried, scored against footprints traced by
    eye on a 16 by 16 grid of 100 m cells over each square:
    - Elevation alone, twice. The region above a morphological opening of the 3DEP square found 139 ha where 22 ha is
      filed (EPA 1000010). Growing the most prominent rise until it matched the filed area traced ridges, a factory and a
@@ -110,11 +116,11 @@ physics wherever something moves. The steps below are in order, and each says wh
 
    Tracing reads the photograph well, and the classifier does not. The next steps are to trace every landfill and then
    set each edge from the 6.25 m ground and the photograph, since a 100 m cell is too coarse for a volume.
-3. **Stand Space and Gas on the measured landfill.** *Not started; depends on steps 1 and 2.* Where a landfill has a footprint
+4. **Stand Space and Gas on the measured landfill.** *Not started; depends on steps 1 and 3.* Where a landfill has a footprint
    and a square, its surface will come from 3DEP and its photograph from NAIP, with the base estimated from the ground
    around it. The measured landfill will replace the model mound. The model mound stays only where no square exists,
    with a credit that says so.
-4. **Measure the fill between two lidar surveys at every landfill flown twice.** *One landfill so far.* The Lidar twin
+5. **Measure the fill between two lidar surveys at every landfill flown twice.** *One landfill so far.* The Lidar twin
    covers Juniper Ridge. USGS has flown two or more surveys over 557 of the 926 EPA-reporting landfills in the lidar
    study, which so far has compared the 1 m elevation of two surveys at 47 places. Only at Juniper Ridge is the change
    around the edge of the 1 km window near zero (8 mm). Elsewhere the ground at the edge moved 3 to 9 cm between
@@ -122,7 +128,7 @@ physics wherever something moves. The steps below are in order, and each says wh
    the surveys rather than waste. The next steps are to correct each pair by its edge, to centre each window on the
    landfill once step 1 has placed it, and to read the elevation tiles (about 3.5 MB each) in memory so that nothing
    piles up on disk.
-5. **Run Storm on the 6.25 m ground.** *Not started.* The engine runs on the 25 m grid; the finer square is only drawn.
-6. **Cover landfills that do not file under subpart HH.** *Not started.* The 894 reporters are the landfills large
+6. **Run Storm on the 6.25 m ground.** *Not started.* The engine runs on the 25 m grid; the finer square is only drawn.
+7. **Cover landfills that do not file under subpart HH.** *Not started.* The 894 reporters are the landfills large
    enough to file. The map's other points have no twin.
-7. **Replace the hero's invented cell with a real one.** *Not started.*
+8. **Replace the hero's invented cell with a real one.** *Not started.*
