@@ -3071,12 +3071,15 @@ Obtain the following files and two expected digests from the release reviewer. K
 kit outside the checkout. The first digest selects `MANIFEST.sha256`, which has one line
 per file with a lowercase SHA-256, two spaces and the relative name. The second selects
 the aerial inventory. Use the reviewer's digests even when the kit has a checksum file.
+Before creating the sparse checkout, the builder checks that the sorted aerial names
+and digests in the manifest match the separate aerial selection. It checks the staged
+files again with `bun src/site-proof.ts --aerial`.
 
 | Directory in the kit | Reviewed contents |
 |---|---|
 | `decision/` | `engine.json` and `engine.wasm` from the pinned `bun run wasm` build |
 | `machine/` | `landfill.json`, `landfill.js` and `landfill.wasm` from the retained-module replay above, with the compiler and tool versions |
-| `illustrated/aerial/` | 1,464 aerial files including the national and flight inputs |
+| `illustrated/aerial/` | 1,846 files, comprising 893 ground and photo pairs, 59 tree files and the national map |
 | `illustrated/media/share/plan/` | The 74 section cards |
 
 From the root of the second checkout, before installing packages, run

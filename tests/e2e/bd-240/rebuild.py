@@ -91,6 +91,7 @@ def inputs(work):
     kit = selected()
     aerial = need("FWASTE_AERIAL_SHA256")
     require(re.fullmatch(HEX, aerial), "Supply the separate aerial selection.")
+    kit.check_aerial(aerial)
     require(not kit.root.is_relative_to(REPO), "Keep the selected kit outside the checkout.")
     repo, revision = public_source(REPO, work)
     web = repo / "web"
@@ -168,6 +169,7 @@ def recover(work):
 
 def pictures():
     kit = selected()
+    kit.check_aerial(need("FWASTE_AERIAL_SHA256"))
     require((WEB / "media/share").resolve(strict=True) == WEB / "media/share", "Linked image parent.")
     (WEB / "aerial").mkdir()
     (WEB / "media/share/plan").mkdir()

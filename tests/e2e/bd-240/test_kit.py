@@ -17,9 +17,9 @@ def sha(data):
     return sha256(data).hexdigest()
 
 
-def rows():
+def rows(aerials=1846):
     names = [*DECISION, *MACHINE]
-    names.extend(f"illustrated/aerial/{i}.ground" for i in range(1464))
+    names.extend(f"illustrated/aerial/{i}.ground" for i in range(aerials))
     names.extend(f"illustrated/media/share/plan/{i}.jpg" for i in range(74))
     return [f"{sha(name.encode())}  {name}\n".encode() for name in names]
 
@@ -101,8 +101,8 @@ class Selection(unittest.TestCase):
 
     def test_reject_unknown_repeated_and_partial_names_even_under_a_new_pin(self):
         chosen = rows()
-        self.assertEqual(len(inventory(b"".join(chosen), sha(b"".join(chosen)))), 1543)
-        for wrong in (chosen[1:], chosen[:-1], chosen[:5], chosen + chosen[:1]):
+        self.assertEqual(len(inventory(b"".join(chosen), sha(b"".join(chosen)))), 1925)
+        for wrong in (chosen[1:], chosen[:-1], chosen[:5], chosen + chosen[:1], rows(1464), rows(1845), rows(1847)):
             raw = b"".join(wrong)
             with self.assertRaises(ValueError):
                 inventory(raw, sha(raw))
@@ -111,6 +111,26 @@ class Selection(unittest.TestCase):
             raw = b"".join(chosen + [sha(b"x").encode() + b"  " + name.encode() + b"\n"])
             with self.assertRaisesRegex(ValueError, "^(Invalid release manifest row|Unrecognized release input).$"):
                 inventory(raw, sha(raw))
+
+    def test_aerial_selection_ignores_row_order_but_binds_names_and_digests(self):
+        names = sorted(f"{i}.ground" for i in range(1846))
+        pairs = [[name, sha(f"illustrated/aerial/{name}".encode())] for name in names]
+        pin = sha(json.dumps(pairs, separators=(",", ":")).encode())
+        original = b"".join(reversed(rows()))
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            manifest = root / "MANIFEST.sha256"
+            manifest.write_bytes(original)
+            kit = Kit(root, sha(original))
+            kit.check_aerial(pin)
+            with self.assertRaisesRegex(SelectionError, "Different aerial selection"):
+                kit.check_aerial(sha(original))
+            for changed in (original.replace(b"/10.ground", b"/other.ground"),
+                            original.replace(pairs[0][1].encode(), sha(b"new").encode())):
+                self.assertNotEqual(changed, original)
+                manifest.write_bytes(changed)
+                with self.assertRaisesRegex(SelectionError, "Different aerial selection"):
+                    Kit(root, sha(changed)).check_aerial(pin)
 
     def test_the_manifest_cannot_select_itself(self):
         raw = b"".join(rows())

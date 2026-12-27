@@ -1,5 +1,6 @@
 """Read only reviewed site inputs. Never use the supplied names as a list of shell commands."""
 
+import json
 import os
 import re
 import stat
@@ -36,9 +37,9 @@ def inventory(raw, expected):
                 "Unrecognized release input.")
         files[name] = digest
     require(all(name in files for name in DECISION + MACHINE), "Both engines and their records are required.")
-    require(sum(name.startswith("illustrated/aerial/") for name in files) == 1464
+    require(sum(name.startswith("illustrated/aerial/") for name in files) == 1846
             and sum(name.startswith("illustrated/media/") for name in files) == 74,
-            "The current illustrated release needs 1,464 aerial inputs and 74 plan cards.")
+            "The current illustrated release needs 1,846 aerial inputs and 74 plan cards.")
     return files
 
 
@@ -67,6 +68,14 @@ class Kit:
                 "Use the absolute, unlinked path of the selected kit.")
         self.pin = expected
         self.files = inventory(regular(self.root, "MANIFEST.sha256"), expected)
+
+    def check_aerial(self, expected):
+        """Match release.ts's sorted [basename, digest] pairs before staging any files."""
+        prefix = "illustrated/aerial/"
+        rows = [[name.removeprefix(prefix), digest] for name, digest in self.files.items()
+                if name.startswith(prefix)]
+        encoded = json.dumps(sorted(rows), separators=(",", ":")).encode("ascii")
+        require(sha256(encoded).hexdigest() == expected, "Different aerial selection.")
 
     def read(self, name):
         expected = self.files[name]
