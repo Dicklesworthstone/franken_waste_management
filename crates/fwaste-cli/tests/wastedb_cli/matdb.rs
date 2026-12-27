@@ -111,6 +111,54 @@ fn a_readable_mandate_path_is_never_rewritten_or_dropped_from_a_retry() {
     t.call(&bad_root, &[], &retry[1..], 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn undecodable_arguments_return_usage_before_any_export() {
+    use fwaste_wire::envelope::Envelope;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
+
+    let t = PackRun::new();
+    let public = repo_root().join("wastedb");
+    let export = &["wastedb", "pack", "--out", "new"][..];
+    let bad = OsStr::from_bytes(b"original-\xff");
+    for (prefix, suffix) in [
+        (&["--principal"][..], export),
+        (&["--mandate"], export),
+        (&export[..3], &[]),
+        (export, &[]),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))
+            .current_dir(&t.0)
+            .env("FWASTE_WASTEDB_ROOT", &public)
+            .args(prefix)
+            .arg(bad)
+            .args(suffix)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{prefix:?}");
+        assert!(out.stderr.is_empty());
+        let env = Envelope::<Value>::decode(out.stdout.trim_ascii_end()).unwrap();
+        assert_eq!(env.exit.code(), 2);
+        assert!(!env.ok && env.result.is_none() && env.receipts.is_empty());
+        assert!(env.principal.is_none() && env.mandate.is_none());
+        assert_eq!(env.next_actions.len(), 1);
+        let next = env.next_actions.first().unwrap();
+        assert_eq!(next.kind, NextActionKind::Human);
+        assert!(next.argv.is_empty() && next.why.contains("UTF-8"));
+        assert!(!next.why.contains("original-"));
+        assert!(fs::read_dir(&t.0).unwrap().next().is_none());
+    }
+
+    // A real replacement character typed by the caller is valid UTF-8.
+    let name = "original-\u{fffd}";
+    let read = ["--principal", name, "wastedb", "pack", "--out", name];
+    let env = t.call(&public, &[], &read, 0);
+    assert_eq!(env.principal.as_deref(), Some(name));
+    assert!(t.0.join(name).join("wastedb-ext.json").is_file());
+}
+
 #[test]
 fn output_paths_must_fit_the_wire_before_any_directory_is_created() {
     let t = PackRun::new();

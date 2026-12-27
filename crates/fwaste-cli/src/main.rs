@@ -6,7 +6,6 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
@@ -17,7 +16,9 @@ fn main() -> ExitCode {
             return ExitCode::from(8);
         }
     };
-    let env = match rt.run_checked(|| fwaste_cli::run(&argv, TxTime::from_unix_seconds(now))) {
+    let env = match rt.run_checked(|| {
+        fwaste_cli::run::run_os(std::env::args_os().skip(1), TxTime::from_unix_seconds(now))
+    }) {
         Ok(env) => env,
         Err(e) => {
             eprintln!("fwaste: runtime execution failed: {e}");

@@ -286,11 +286,31 @@ fn authorize_call(req: &AuthzRequest<'_>) -> Result<(), AuthzRefusal> {
     Ok(())
 }
 
+fn clock_text(now: TxTime) -> String {
+    now.to_rfc3339()
+        .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string())
+}
+
+/// Decode the complete invocation before dispatch. Replacing an undecodable
+/// byte could point at a different path or identify a different principal.
+pub fn run_os(argv: impl Iterator<Item = std::ffi::OsString>, now: TxTime) -> Envelope {
+    let args = argv
+        .map(std::ffi::OsString::into_string)
+        .collect::<Result<Vec<_>, _>>();
+    match args {
+        Ok(words) => run(&words, now),
+        Err(_) => usage(
+            "fwaste",
+            &clock_text(now),
+            "Pass every argument as valid UTF-8. Check the original path and caller before retrying.".into(),
+            Vec::new(),
+        ),
+    }
+}
+
 /// Run one `fwaste` call (`argv` without the program name) at `now`.
 pub fn run(argv: &[String], now: TxTime) -> Envelope {
-    let now_text = now
-        .to_rfc3339()
-        .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string());
+    let now_text = clock_text(now);
     let (globals, rest) = match grammar::split_globals(argv) {
         Ok(x) => x,
         Err(e) => {
