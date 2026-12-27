@@ -197,8 +197,13 @@ export function packTrees(trees: Found[], across: number): Uint8Array {
   const rows = trees.map((t) => [Math.floor(t.y * 2) * side + Math.floor(t.x * 2), Math.round(t.height * 4), Math.round(t.radius * 10) * (t.shut ? -1 : 1)] as const).sort((a, b) => a[0] - b[0]);
   return pack(rows.flatMap(([at, high, wide], i) => [at - (rows[i - 1]?.[0] ?? 0), high - (rows[i - 1]?.[1] ?? 0), wide]));
 }
-/** How many trees a packed survey holds, as unpackTrees gives them. */
-export const treesIn = (raw: Uint8Array) => Math.floor(unpack(raw).length / 3);
+/** How many trees a packed survey holds, as unpackTrees gives them. Each number ends at a byte below 128, so this
+ * counts those bytes instead of unpacking them. */
+export function treesIn(raw: Uint8Array) {
+  let numbers = 0;
+  for (let i = 0; i < raw.length; i++) if (raw[i]! < 128) numbers++;
+  return Math.floor(numbers / 3);
+}
 export function unpackTrees(raw: Uint8Array, across: number): Found[] {
   const side = across * 2;
   const v = unpack(raw);

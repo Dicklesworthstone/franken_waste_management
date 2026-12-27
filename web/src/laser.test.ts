@@ -3,12 +3,12 @@
  * are scanned with them and must not come back.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { aerial, byId, lasered, photographed, place } from "./data";
 import { crownWidth, lonLat, mercator, sheet, treetops } from "./laser";
 import { rng } from "./models/kit";
-import { ACROSS, type Found, packTrees, unpackTrees } from "./twin";
+import { ACROSS, type Found, pack, packTrees, treesIn, unpack, unpackTrees } from "./twin";
 
 /** A hillside that climbs a metre in ten. */
 const hill = (x: number, y: number) => 400 + x * 0.1 - y * 0.04;
@@ -118,6 +118,29 @@ test("trees survive the trip to the browser", () => {
     expect(b.shut).toBe(t.shut);
   }
   expect(unpackTrees(new Uint8Array(), 300)).toEqual([]);
+});
+test("a survey's trees are counted without unpacking them, to the same number", () => {
+  const trees = wood(300, 4);
+  const raw = packTrees(trees, 300);
+  expect(treesIn(raw)).toBe(trees.length);
+  // Cut short: inside a number, after a whole number, and after a whole tree.
+  for (const end of [raw.length - 1, raw.length - 2, raw.length - 5, 1, 0]) {
+    const cut = raw.subarray(0, end);
+    expect(treesIn(cut)).toBe(Math.floor(unpack(cut).length / 3));
+    expect(treesIn(cut)).toBe(unpackTrees(cut, 300).length);
+  }
+  // Large numbers take several bytes each.
+  const numbers = [1_000_000, -70_000, 300, 5, 2 ** 40, -1, 7];
+  const big = pack(numbers);
+  expect(unpack(big)).toEqual(numbers);
+  expect(big.length).toBeGreaterThan(numbers.length * 2);
+  expect(treesIn(big)).toBe(2);
+  // The first 60 surveys fetched, by name, as the browser will unpack them.
+  const files = existsSync(aerial) ? readdirSync(aerial).filter((f) => f.endsWith(".trees")).sort() : [];
+  for (const f of files.slice(0, 60)) {
+    const file = readFileSync(join(aerial, f));
+    expect(treesIn(file)).toBe(unpackTrees(file, f === "flown.trees" ? 990 : ACROSS).length);
+  }
 });
 describe("a landfill's own trees", () => {
   test.skipIf(!lasered("1005488"))("reach the page only with the photograph they stand on", () => {

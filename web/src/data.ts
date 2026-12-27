@@ -13,8 +13,14 @@ export { checkExtract };
 export const aerial = resolve(import.meta.dir, "..", "aerial");
 export const photographed = (id: string) => ["webp", "ground"].every((kind) => existsSync(join(aerial, `${id}.${kind}`)));
 export const lasered = (id: string) => photographed(id) && existsSync(join(aerial, `${id}.trees`));
-/** How many trees the laser survey of a square found (src/laser.ts), where there is one. */
-export const surveyed = (id: string) => treesIn(readFileSync(join(aerial, `${id}.trees`)));
+/** How many trees the laser survey of a square found (src/laser.ts), where there is one. Each file is read once:
+ * place() asks again for every landfill each time it is called. */
+const counted = new Map<string, number>();
+export function surveyed(id: string) {
+  let n = counted.get(id);
+  if (n === undefined) counted.set(id, (n = treesIn(readFileSync(join(aerial, `${id}.trees`)))));
+  return n;
+}
 const base64 = (raw: Uint8Array) => Buffer.from(raw).toString("base64");
 
 /** Consume the same bytes we verified, even if a file is replaced while the build runs. */
