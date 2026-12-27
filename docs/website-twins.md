@@ -2,8 +2,8 @@
 
 Each twin on [franken-waste.com](https://franken-waste.com) combines three things: US federal data, a design that
 fills in what the data does not say, and an engine that computes what happens. This page says which part is which, so a
-reader can tell a measurement from a model. It describes the site as deployed on 2026-12-26, with the 84 landfills
-moved in step 1.
+reader can tell a measurement from a model. It describes the twins as this repository builds them on 2026-12-26,
+with the 84 landfills moved in step 1 and the 73 added in step 2.
 When a twin changes, this page changes with it; an older description is replaced, not kept beside the new one.
 
 ## The data
@@ -15,9 +15,9 @@ in `web/data/`).
 |---|---|---|---|
 | `web/data/fleet.json.br` | Each landfill's name, place, first year, tonnes placed in every year since, waste area, design capacity and filed gas figures | EPA Greenhouse Gas Reporting Program, subpart HH; for 84 landfills whose filed point misses them, the place from EPA's LMOP record for the same landfill (`web/src/located.json`) | 894 landfills; 743 with gas figures |
 | the same file, `dots` | Other mapped landfill locations | LMOP, EIA, RCRA and four other federal record sets | points only, no twin |
-| `web/data/terrain.bin.br` | 65 × 65 heights, 25 m apart, around each landfill | USGS elevation | 699 landfills |
-| `web/data/rain.bin.br` | Daily rain for 2025 at the nearest gauge with a whole year | NOAA | 699 landfills |
-| `web/aerial/<id>.webp`, `<id>.ground` | A 1.6 km square: an aerial photograph at 1.6 m a pixel, and the ground every 6.25 m | USDA NAIP; USGS 3DEP | 699 landfills |
+| `web/data/terrain.bin.br` | 65 × 65 heights, 25 m apart, around each landfill | USGS elevation | 772 landfills |
+| `web/data/rain.bin.br` | A year of daily rain at the nearest gauge within 25 km that has all of it: 2025, or 2024 where none has all of 2025 | NOAA | 772 landfills |
+| `web/aerial/<id>.webp`, `<id>.ground` | A 1.6 km square: an aerial photograph at 1.6 m a pixel, and the ground every 6.25 m | USDA NAIP; USGS 3DEP | 772 landfills |
 | `web/aerial/<id>.trees` | Every tree a laser survey met in that square, with its height and crown | USGS lidar | 58 landfills |
 | `web/data/flown.json.br` and the `flown` files | One landfill's ground in two lidar surveys, 3 m apart, and the volume between them | USGS lidar projects ME_MidCoast_2021_B21 and ME_MidCentral_B23 | Juniper Ridge Landfill, Maine |
 
@@ -43,7 +43,8 @@ filings, to 2070, which grow at a rate the reader sets. *Computed by:* the site 
 fills.
 
 **Storm** (`figures/storm.ts`). *Measured:* the ground (25 m for the engine; the 6.25 m square, the photograph and any
-surveyed trees are only drawn), and the 2025 daily rain. The square is centred on the filed point, which misses some
+surveyed trees are only drawn), and a year of daily rain: 2025, or all 366 days of 2024 at the 73 landfills whose
+nearest gauges lack part of 2025 (step 2). The square is centred on the filed point, which misses some
 landfills (step 1 below). *Designed:* the cell, which opens on the wettest drainage path
 of 40 ha or less (`twin.ts`), and the site plan: pumps, a sump, a tank, two trucks, and a treatment line that the page
 opens with down for a week in the wettest spell. *Computed
@@ -79,8 +80,8 @@ physics wherever something moves. The steps below are in order, and each says wh
 
 1. **Put each landfill's square on the landfill.** *84 moved; about 120 to judge.* The square is cut around the point
    in the landfill's GHGRP filing. EPA's Landfill Methane Outreach Program (LMOP) gives its own point for the same
-   landfill, and the filing links to it. Of the 699 squares, 267 have the LMOP point 0.8 km or more away, which puts it
-   outside the square; 135 have it beyond 1.6 km.
+   landfill, and the filing links to it. Of the 772 squares, 298 have the LMOP point 0.8 km or more from the filed
+   point, which puts it outside the square; 153 have it beyond 1.6 km.
 
    Neither point is reliably right. In a sample of 48 squares judged by eye, 4 showed no landfill and 3 only an edge of
    one. At Maloy TX, Daviess County IN and Hayes IN the GHGRP square shows the landfill while LMOP is 3 to 7.5 km off;
@@ -104,12 +105,14 @@ physics wherever something moves. The steps below are in order, and each says wh
    square but stay put for now: at the LMOP points of two of them no gauge within 25 km has a whole year of rain, and at
    the third, Camino Real in Sunland Park NM, the relief study has no whole terrain window, so the extract cannot draw
    them there. The other pairs are still to be judged, and some squares show no landfill at either point.
-2. **Give a square to the 195 reporting landfills that have none.** *Not started.* Each of them has a whole 1.6 km
-   terrain window in the relief study. What they lack is rain: the Storm twin replays 2025 at the nearest NOAA gauge with
-   a whole year of daily rain, and none of them has such a gauge within 25 km. For 73 the nearest whole year is 2024, so
-   a twin that takes its year from its gauge would cover them, once the Storm twin handles a year of 366 days. The other
-   122 need another source, such as NOAA's gridded daily rain (nClimGrid), which gives every landfill rain at its own
-   point.
+2. **Give a square to the 195 reporting landfills that had none.** *73 drawn; 122 to go.* Each of them has a whole
+   1.6 km terrain window in the relief study. What they lacked was rain: the Storm twin replays a year at the nearest
+   NOAA gauge within 25 km that has all of that year's daily rain, and none of them had such a gauge for 2025. Each twin
+   now replays the newest whole year a gauge within 25 km has, so 73 replay 2024, all 366 days and 8,784 hours of it,
+   each on its own photographed square like the rest; their gauges are 4 to 25 km away, 15 km at the median. The other
+   122 have no gauge within 25 km with a whole year of either: 118 in the contiguous states (14 in Georgia, 8 each in
+   Texas and Louisiana), 3 in Hawaii and 1 in Puerto Rico. They need another source, such as NOAA's gridded daily rain
+   (nClimGrid), which gives every landfill rain at its own point.
 3. **Find each landfill's footprint.** *Not done.* Four methods have been tried, scored against footprints traced by
    eye on a 16 by 16 grid of 100 m cells over each square:
    - Elevation alone, twice. The region above a morphological opening of the 3DEP square found 139 ha where 22 ha is
