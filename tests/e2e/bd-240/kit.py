@@ -9,7 +9,10 @@ from pathlib import Path
 
 DECISION = ("decision/engine.json", "decision/engine.wasm")
 MACHINE = ("machine/landfill.json", "machine/landfill.js", "machine/landfill.wasm")
-AERIAL = r"illustrated/aerial/(?:[a-z0-9-]+\.(?:ground|webp|trees)|nation\.json)"
+# Match the five identifier forms and the eight shared files in web/src/data.ts.
+# The separate aerial pin binds these names to the selected sites and bytes.
+AERIAL = (r"illustrated/aerial/(?:(?:[LDT]?[0-9]+|R[A-Z0-9]+)\.(?:ground|webp|trees)"
+          r"|nation\.(?:ground|webp|json)|nation-small\.webp|flown-(?:before|after)\.ground|flown\.(?:webp|trees))")
 CARD = r"illustrated/media/share/plan/[a-z0-9-]+\.jpg"
 HEX = r"[a-f0-9]{64}"
 
@@ -29,7 +32,7 @@ def inventory(raw, expected):
             "The release input manifest differs from the selection.")
     files = {}
     for row in raw.splitlines():
-        match = re.fullmatch(rb"([a-f0-9]{64})  ([a-z0-9./-]+)", row)
+        match = re.fullmatch(rb"([a-f0-9]{64})  ([A-Za-z0-9./-]+)", row)
         require(match, "Invalid release manifest row.")
         digest, name = (field.decode("ascii") for field in match.groups())
         require(name not in files, "Repeated release input.")

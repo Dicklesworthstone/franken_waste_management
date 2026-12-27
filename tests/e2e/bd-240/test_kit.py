@@ -170,6 +170,25 @@ class Selection(unittest.TestCase):
             self.assertEqual("sha256:" + sha(original), row["envelope_digest"])
             self.assertIsNone(json.loads(original)["result"])
 
+    def test_aerial_names_keep_the_public_identifiers_and_their_case(self):
+        chosen = rows()
+        names = ("1002471.trees", "L1.ground", "D113300.webp", "T1004874.ground", "RARD006354161.webp",
+                 "nation.json", "nation.ground", "nation.webp", "nation-small.webp",
+                 "flown-before.ground", "flown-after.ground", "flown.webp", "flown.trees")
+        for i, name in enumerate(names, len(DECISION) + len(MACHINE)):
+            path = f"illustrated/aerial/{name}"
+            chosen[i] = f"{sha(path.encode())}  {path}\n".encode()
+        raw = b"".join(chosen)
+        files = inventory(raw, sha(raw))
+        for name in names:
+            self.assertIn(f"illustrated/aerial/{name}", files)
+        for other in (b"l1.ground", b"LA.ground", b"T.ground", b"R.ground", b"Ra2.ground",
+                      b"X1.ground", b"other.ground", b"L1.json", b"L1.WEBP", b"nation.trees"):
+            changed = raw.replace(b"/L1.ground", b"/" + other)
+            self.assertNotEqual(changed, raw)
+            with self.assertRaises(SelectionError):
+                inventory(changed, sha(changed))
+
     def test_reject_unknown_repeated_and_partial_names_even_under_a_new_pin(self):
         chosen = rows()
         self.assertEqual(len(inventory(b"".join(chosen), sha(b"".join(chosen)))), 9947)
@@ -196,7 +215,7 @@ class Selection(unittest.TestCase):
             kit.check_aerial(pin)
             with self.assertRaisesRegex(SelectionError, "Different aerial selection"):
                 kit.check_aerial(sha(original))
-            for changed in (original.replace(b"/10.ground", b"/other.ground"),
+            for changed in (original.replace(b"/10.ground", b"/L10.ground"),
                             original.replace(pairs[0][1].encode(), sha(b"new").encode())):
                 self.assertNotEqual(changed, original)
                 manifest.write_bytes(changed)
