@@ -106,19 +106,41 @@ const front = await (await fetch(`${base}/`)).text();
 const TWINS = Object.keys(CLOCKS).filter((id) => front.includes(` id="${id}"`));
 /** Presses a twin's button until it has been seen to run, stop and run again. */
 async function plays(page: Page, id: string, mayAutoplay: boolean) {
-  const clock = (selector: string) => {
+  const clock = ([selector, was]: readonly [string, string?]) => {
     const el = document.querySelector(selector)!;
-    return el instanceof HTMLInputElement ? el.value : el.textContent;
+    const now = el instanceof HTMLInputElement ? el.value : el instanceof HTMLCanvasElement ? el.toDataURL() : el.textContent!;
+    return now === was ? "" : now;
   };
   const where = `#${id} ${CLOCKS[id]}`;
+  // The drums can turn for many frames at the same displayed tenth of a mile per hour.
+  // Check the wheel track itself as well as the gauge, both running and stopped.
+  const track = "#pack [data-section] canvas";
+  const clocks = id === "pack" ? [where, track] : [where];
   const button = page.locator(`#${id} [data-play]`);
-  const moves = async () => {
-    // Three different readings, so that one last step on the way to a stop doesn't count.
-    for (let i = 0, was = await page.evaluate(clock, where); i < 3; i++) {
-      await page.waitForFunction(([s, w]) => { const el = document.querySelector(s!)!; return (el instanceof HTMLInputElement ? el.value : el.textContent) !== w; }, [where, was] as const).catch(async () => assert.fail(`${id} stopped at ${was} with its button on ${await button.getAttribute("aria-label")}`));
-      was = await page.evaluate(clock, where);
+  const read = (s: string) => page.evaluate(clock, [s] as const);
+  const still = async (why: string) => {
+    const before = await Promise.all(clocks.map(read));
+    await page.waitForTimeout(250);
+    const after = await Promise.all(clocks.map(read));
+    assert.equal(after[0], before[0], `${id} ${why}`);
+    if (id === "pack") assert.ok(after[1] === before[1], `pack wheel track ${why}`);
+  };
+  const advances = async (s: string) => {
+    // Require three changes. Keep the ten-second limit per change on the track. The rounded
+    // speed can spend the same total budget unevenly while the drums are turning.
+    let was = await read(s);
+    const end = performance.now() + 30_000;
+    for (let i = 0; i < 3; i++) {
+      const timeout = id === "pack" && s === where ? Math.max(1, end - performance.now()) : 10_000;
+      const next = await page.waitForFunction(clock, [s, was] as const, { timeout }).catch(async () => {
+        const at = s === track ? "a fixed wheel track" : was;
+        assert.fail(`${id} stopped at ${at} with its button on ${await button.getAttribute("aria-label")}`);
+      });
+      was = await next.jsonValue();
+      await next.dispose();
     }
   };
+  const moves = () => Promise.all(clocks.map(advances));
   const label = async () => (await button.getAttribute("aria-label"))!.split(" ")[0];
   if (mayAutoplay) {
     // A slow scene can stop autoplay during the three clock readings. Start it by hand.
@@ -127,9 +149,7 @@ async function plays(page: Page, id: string, mayAutoplay: boolean) {
     if ((await label()) === "Play") await button.click();
   } else {
     assert.equal(await label(), "Play", `${id} starts by itself`);
-    const was = await page.evaluate(clock, where);
-    await page.waitForTimeout(250);
-    assert.equal(await page.evaluate(clock, where), was, `${id} moves by itself`);
+    await still("moves by itself");
     await button.click();
   }
   assert.equal(await label(), "Pause", id);
@@ -137,9 +157,7 @@ async function plays(page: Page, id: string, mayAutoplay: boolean) {
   await button.click();
   assert.equal(await label(), "Play", id);
   await page.waitForTimeout(80);
-  const stopped = await page.evaluate(clock, where);
-  await page.waitForTimeout(250);
-  assert.equal(await page.evaluate(clock, where), stopped, `${id} runs on after a pause`);
+  await still("runs on after a pause");
   await button.click();
   assert.equal(await label(), "Pause", id);
   await moves();
@@ -571,7 +589,13 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "a chapter's address opens the page at the chapter"() {
     for (const id of ["storm", "gas", "agents"]) {
       const page = await open(`/${id}/`);
-      await page.waitForFunction((x) => location.pathname === "/" && location.hash === `#${x}` && Math.abs(document.getElementById(x)!.getBoundingClientRect().top) < 400, id);
+      await page
+        .waitForFunction((x) => location.pathname === "/" && location.hash === `#${x}` && Math.abs(document.getElementById(x)!.getBoundingClientRect().top) < 400, id)
+        .catch(async () => {
+          const top = await page.evaluate((x) => document.getElementById(x)?.getBoundingClientRect().top, id);
+          assert.fail(`/${id}/ opened at ${page.url()} with the chapter at ${top}px`);
+        });
+      await page.context().close();
       const html = await (await fetch(`${base}/${id}/`)).text();
       assert.match(html, new RegExp(`og:image" content="[^"]+/media/share/${id}\\.jpg`));
       assert.match(html, /rel="canonical" href="https:\/\/franken-waste\.com\/"/);
@@ -583,13 +607,31 @@ const JOBS: Record<string, () => Promise<void>> = {
         assert.match(r.headers.get("location")!, new RegExp(`/${now}/$`));
       }
     const page = await open("/", { permissions: ["clipboard-read", "clipboard-write"] });
-    const said = await text(page, "#money [data-share]");
-    await page.locator("#money [data-share]").click();
-    await until(page, "#money [data-share]", /copied/);
-    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /\/money\/$/);
-    // Pressed twice, it still goes back to what it said.
-    await page.locator("#money [data-share]").click();
-    await page.waitForFunction((was) => (document.querySelector("#money [data-share]") as HTMLElement).innerText === was, said);
+    const share = page.locator("#money [data-share]");
+    const said = await share.innerText();
+    for (const press of [1, 2]) {
+      // The label lasts 2.2 seconds. Observe it in the page before clicking, in case the runner
+      // resumes after it has changed back. The second press must produce its own confirmation.
+      const message = await share.evaluateHandle((link) => {
+        const seen = { copied: false };
+        const observer = new MutationObserver(() => {
+          if (!link.textContent?.includes("Link copied")) return;
+          observer.disconnect();
+          requestAnimationFrame(() => {
+            seen.copied = link.textContent?.includes("Link copied") === true;
+          });
+        });
+        observer.observe(link, { childList: true, characterData: true, subtree: true });
+        return seen;
+      });
+      await share.click();
+      await page.waitForFunction((seen) => seen.copied, message).catch(() => assert.fail(`Share press ${press} never showed Link copied`));
+      assert.match(await page.evaluate(() => navigator.clipboard.readText()), /\/money\/$/);
+      await message.dispose();
+    }
+    await page
+      .waitForFunction((was) => (document.querySelector("#money [data-share]") as HTMLElement).innerText === was, said)
+      .catch(() => assert.fail(`Share did not return to “${said}” after two presses`));
   },
   async "search and the palette find the plan"() {
     const page = await open("/");
