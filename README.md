@@ -3140,8 +3140,18 @@ timeout -k 10 180 replay_steps e2e:bd-240 "$run_id" "$logdir/outputs" < "$logdir
 Expect 15 steps and `signed: false`. The exercise checks that missing engines, a crossed
 machine pair, an old decision record and an unlisted synthetic input all fail. It checks
 the native E124 example, both link scans and all 32 checks in each local Chrome run.
-The current edition requires at least 432 passing tests and one skip for the absent
-sibling's geometry comparison. Inspect
+The 9,868-file aerial edition requires at least 436 distinct passing tests and one skip for
+the absent sibling's geometry comparison. The builder checks the names against
+the totals. Replay checks the four federal file digests together with the map
+coverage, aerial selection, link count and browser checks for the same edition.
+It also recognizes the earlier 894-site and 2,297-site captures and the first
+4,386-site Daymet map, which had 1,846 aerial files. The two Daymet maps share
+their federal inputs. Keep the aerial selection with its own build reports.
+All four use the same reviewed `package.json` and `bun.lock`. Replay checks
+the complete ordered Cargo profile, the declared renderers and exactly one
+locked native Pagefind package. Both maps must record the Bun and Binaryen
+versions. When changing the package selection, update the [offline checks](crates/fwaste-verify/src/e2e/scenarios/site/tools.rs)
+and keep the earlier captures replayable. Inspect
 `web-tests.log` for that test's name and any failures. For a fresh attempt use another
 clean checkout. Preserve the first log and outputs together.
 

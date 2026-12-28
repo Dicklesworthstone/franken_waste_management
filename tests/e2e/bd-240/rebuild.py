@@ -201,9 +201,14 @@ def suite_counts(raw):
         matches = re.findall(rf"^ *(\d+) {field}$".encode(), raw, flags=re.MULTILINE)
         require(len(matches) == 1, "Missing or ambiguous test summary.")
         report[field] = int(matches[0])
-    skipped = {line for line in raw.splitlines() if line.startswith(b"(skip) ")}
-    require(report["pass"] >= 432 and report["skip"] == 1 and not report["fail"]
-            and skipped == {b"(skip) the model stands where FrankenSim's machine puts it"}, "Unexpected test coverage.")
+    lines = raw.splitlines()
+    passed = [re.sub(rb" \[\d+(?:\.\d+)?ms\]$", b"", line[7:]) for line in lines if line.startswith(b"(pass) ")]
+    skipped = [line for line in lines if line.startswith(b"(skip) ")]
+    require(report["pass"] >= 436 and report["skip"] == 1 and not report["fail"]
+            and len(passed) == len(set(passed)) == report["pass"] and all(name.strip() for name in passed)
+            and not any(line.startswith(b"(fail) ") for line in lines)
+            and skipped == [b"(skip) the model stands where FrankenSim's machine puts it"] * 2,
+            "Unexpected test coverage.")
     return report
 
 

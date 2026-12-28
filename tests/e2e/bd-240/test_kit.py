@@ -138,11 +138,16 @@ class Selection(unittest.TestCase):
 
     def test_current_suite_requires_its_full_count_and_the_named_skip(self):
         skip = b"(skip) the model stands where FrankenSim's machine puts it\n"
-        raw = skip * 2 + b" 432 pass\n 1 skip\n 0 fail\n"
-        self.assertEqual(suite_counts(raw), {"pass": 432, "skip": 1, "fail": 0})
-        for changed in (raw.replace(b"432", b"431"), raw + b" 432 pass\n", raw.replace(b"0 fail", b"1 fail"),
+        passed = [f"(pass) example {i} [{i}.01ms]\n".encode() for i in range(436)]
+        summary = b" 436 pass\n 1 skip\n 0 fail\n"
+        raw = b"".join(passed) + skip * 2 + summary
+        self.assertEqual(suite_counts(raw), {"pass": 436, "skip": 1, "fail": 0})
+        for changed in (raw.replace(summary, b" 435 pass\n 1 skip\n 0 fail\n").replace(passed[-1], b""),
+                        raw + b" 436 pass\n", raw.replace(b"0 fail", b"1 fail"),
                         raw.replace(skip, b"(skip) unrelated\n", 1), raw.replace(skip, b""),
-                        raw.replace(skip, skip[:-1] + b" extra\n")):
+                        raw.replace(skip, skip[:-1] + b" extra\n"), raw + skip, raw.replace(skip, b"", 1),
+                        raw.replace(passed[0], b""), raw.replace(passed[0], b"(pass) \n"),
+                        raw.replace(passed[1], b"(pass) example 0 [0.02ms]\n"), raw + b"(fail) example\n"):
             with self.assertRaises(SelectionError):
                 suite_counts(changed)
 

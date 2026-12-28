@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
+mod tools;
+
 pub(super) const INPUTS: &[&str] = &[
     "tests/e2e/bd-240/replay.py",
     "tests/e2e/bd-240/kit.py",
@@ -158,20 +160,112 @@ fn checked_text(raw: &[u8]) -> Result<&str, &'static str> {
     std::str::from_utf8(raw).map_err(|_| "invalid site output")
 }
 
-fn build(raw: &[u8], images: usize) -> Check {
+// A public cut binds the four files reviewed together in release.ts to one
+// illustrated map. Keep earlier captures replayable without accepting a mix.
+struct Edition {
+    fleet: &'static str,
+    rain: &'static str,
+    terrain: &'static str,
+    aerial: &'static str,
+    images: usize,
+    places: usize,
+    references: usize,
+    browser_files: usize,
+    extra_checks: &'static [&'static str],
+    minimum_tests: u64,
+}
+
+// The Daymet cut extends the storm map. The reviewed photos, scripts and
+// browser checks are shared with the preceding nClimGrid cut.
+const NCLIMGRID: Edition = Edition {
+    fleet: "c660d43587880794a55a5b3efdbc49d49e370ef0f4f98f794725f0ef3fed96b0",
+    rain: "044060dc85a99932a1ca224842b2dd3377f745d02450660d1bcd2868f3f65e2e",
+    terrain: "f6cf34efc699943845ba369573995014bd88ab2948601a0c07bb24ca669dd612",
+    aerial: "28c1ad0d26a99e2e1849d2214fdfa7d1a6c54d58a721f48218133e1133e14745",
+    images: 1846,
+    places: 2297,
+    references: 7159,
+    browser_files: 64,
+    extra_checks: &[
+        "the twins' panels stay put as their scenes go live and dress",
+        "a twin opened at its chapter stays put as it first runs",
+        "a chapter's own page opens at its chapter and keeps its place, and a twin's hint stays where it is seen",
+    ],
+    minimum_tests: 432,
+};
+
+const DAYMET: Edition = Edition {
+    fleet: "be0eb987ba74222f673720a01be0754e36f65977043d192549bc936fd5171fb8",
+    rain: "27df7fcad29ec3197dda990cc22919864f5dcbda8160a59f6db2aecc317e44dd",
+    terrain: "fe6ec7ed0d9233bcf262da20d9288b4eb102e7cf8aa5720c028073bd2b6daf83",
+    places: 4386,
+    minimum_tests: 434,
+    ..NCLIMGRID
+};
+
+const EDITIONS: &[Edition] = &[
+    Edition {
+        fleet: "def388e13ca1c06c6300cb01103dd9c4d4f9fc8b0fd778d5e36dd14917476b76",
+        rain: "de9ac3855b614f202037f5457fca1c352b31c3ff44b3d82a2a6e6017100a94b2",
+        terrain: "97a85a883b1c0221bb7fd2dddadfca45e5945942f2985f558362c82013b3e190",
+        aerial: "de3cdd24b2c2c2aac5aa4d863a1a8940d27a44a6060a83a6e4f253fc22466d08",
+        images: 1464,
+        places: 894,
+        references: 7081,
+        browser_files: 60,
+        extra_checks: &[],
+        minimum_tests: 396,
+    },
+    NCLIMGRID,
+    DAYMET,
+    // The next illustrated release kept every Daymet place and its weather,
+    // but added 3,478 pairs of photos and ground files and 1,066 tree surveys.
+    Edition {
+        aerial: "a3a9c407d7eb7e56284850a0c8da75df22ed1b527d831d1f9428152232ced99f",
+        images: 9868,
+        minimum_tests: 436,
+        ..DAYMET
+    },
+];
+
+impl Edition {
+    fn matches(&self, selection: &Value) -> bool {
+        // Five engine files and 74 plan cards accompany each image set.
+        selection["count"] == self.images + 5 + 74
+            && selection["aerial"] == self.aerial
+            && selection["federal"]
+                == json!({
+                    "fleet.json.br": self.fleet,
+                    "flown.json.br":"925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
+                    "rain.bin.br": self.rain,
+                    "terrain.bin.br": self.terrain
+                })
+    }
+
+    fn image_record(&self) -> Value {
+        json!({"count":self.images,"sha256":self.aerial})
+    }
+}
+
+fn build(raw: &[u8], edition: &Edition, illustrated: bool) -> Check {
     let text = checked_text(raw)?;
+    let images = if illustrated { edition.images } else { 0 };
     let survey = format!(
-        "Verified both engines, 894 landfill files and {images} aerial assets against the build inputs."
+        "Verified both engines, {} landfill files and {images} aerial assets against the build inputs.",
+        edition.places
+    );
+    let links = format!(
+        "Checked 74 indexed reader entries, {} internal references and the exact Markdown download.",
+        edition.references
     );
     let mut lines = text.lines();
-    if !lines.next().is_some_and(|s| {
-        s.starts_with("Built plan 1.2: 74 entries, ")
-            && s.ends_with("59 of 252 verbs, 248 refusals.")
-    }) || lines.next() != Some(survey.as_str())
-        || lines.next()
-            != Some(
-                "Checked 74 indexed reader entries, 7081 internal references and the exact Markdown download.",
-            )
+    let plan = concat!(
+        "Built plan 1.2: 74 entries, 138,742 words, 1099 linked identifiers; ",
+        "59 of 252 verbs, 248 refusals."
+    );
+    if lines.next() != Some(plan)
+        || lines.next() != Some(survey.as_str())
+        || lines.next() != Some(links.as_str())
         || lines.next().is_some()
     {
         return Err("incomplete build or wrong page, link or site inventory");
@@ -179,7 +273,41 @@ fn build(raw: &[u8], images: usize) -> Check {
     Ok(())
 }
 
-fn browser(raw: &[u8]) -> Check {
+// The order depends on browser scheduling. A line for an unrelated test cannot
+// replace one of the required jobs, even if the total and timings look right.
+const COMMON_CHECKS: [&str; 29] = [
+    "the map runs through the years and finds a landfill",
+    "every twin plays, pauses and plays again",
+    "a landfill picked in any twin is the one in all of them",
+    "a twin opens on the first landfill when the one picked lacks what it needs",
+    "a landfill that doesn't load says so, and the next one still works",
+    "the storm twin runs a year for every change",
+    "the space and gas twins answer their controls",
+    "the first loads open up close, and the year at the bottom thins as others go on it",
+    "the flare and the blower open up close, and twice the gas makes twice the heat",
+    "the lidar twin measures what's in the box",
+    "the trailer at the working face empties while you watch",
+    "a slow scene keeps playing when the reader presses Play",
+    "a scene that rests on a slow machine moves again up close",
+    "the offer's console prices it",
+    "every figure mounts and its controls work",
+    "the calculator answers, refuses and names a bad field",
+    "an offer survives in the address",
+    "a shared quote keeps both strict cents on the live dial",
+    "a chapter's address opens the page at the chapter",
+    "search and the palette find the plan",
+    "nothing overflows at any width",
+    "it reads without scripts",
+    "the server answers as it should",
+    "the compactor rolls a new lane for every answer, and opens up",
+    "it works without WebGL",
+    "it keeps the still picture when WebGL is drawn in software",
+    "labels stay clear of everything at 390 px",
+    "labels stay clear of everything at 1000 px",
+    "labels stay clear of everything at 1280 px",
+];
+
+fn browser(raw: &[u8], edition: &Edition) -> Check {
     let mut lines = checked_text(raw)?.lines();
     let port = lines
         .next_back()
@@ -206,40 +334,54 @@ fn browser(raw: &[u8]) -> Check {
             return Err("invalid duration or repeated browser test");
         }
     }
-    if seen.len() != 29
-        || ![
-            "the map runs through the years and finds a landfill",
-            "the storm twin runs a year for every change",
-            "the lidar twin measures what's in the box",
-            "the calculator answers, refuses and names a bad field",
-            "a shared quote keeps both strict cents on the live dial",
-            "an offer survives in the address",
-            "it reads without scripts",
-            "it works without WebGL",
-        ]
-        .into_iter()
-        .all(|name| seen.contains(name))
+    if seen.len() != COMMON_CHECKS.len() + edition.extra_checks.len()
+        || !COMMON_CHECKS
+            .iter()
+            .chain(edition.extra_checks)
+            .all(|name| seen.contains(name))
     {
         return Err("missing map, pricing, text or browser coverage");
     }
     Ok(())
 }
 
+#[test]
+fn each_edition_needs_its_own_browser_checks_in_any_order() {
+    let mut lines: Vec<_> = COMMON_CHECKS
+        .iter()
+        .chain(EDITIONS[1].extra_checks)
+        .map(|name| format!("ok   {name} (1.0 s)\n"))
+        .collect();
+    let end = "Everything works at http://127.0.0.1:8001\n";
+    let old = lines[..COMMON_CHECKS.len()].concat() + end;
+    lines.reverse();
+    let current = lines.concat() + end;
+    assert!(browser(old.as_bytes(), &EDITIONS[0]).is_ok());
+    assert!(browser(current.as_bytes(), &EDITIONS[0]).is_err());
+    for edition in &EDITIONS[1..] {
+        assert!(browser(current.as_bytes(), edition).is_ok());
+        assert!(browser(old.as_bytes(), edition).is_err());
+        for line in &lines {
+            let changed = current.replace(line, "ok   unrelated (1.0 s)\n");
+            assert!(browser(changed.as_bytes(), edition).is_err());
+        }
+    }
+}
+
 fn sha(v: &Value) -> bool {
     v.as_str().is_some_and(|s| is_hex(s, 64))
 }
 
-fn inputs(v: &Value) -> Check {
+fn inputs(v: &Value) -> Result<&'static Edition, &'static str> {
+    if !tools::selected(&v["packages"]) {
+        return Err("unrecognized website package manifest or lockfile");
+    }
     let engines = &v["engines"];
-    if v["count"] != 1543
-        || !v["revision"].as_str().is_some_and(|s| is_hex(s, 40))
+    if !v["revision"].as_str().is_some_and(|s| is_hex(s, 40))
         || !v["decisionRevision"]
             .as_str()
             .is_some_and(|s| is_hex(s, 40))
         || !["kit", "inputs", "aerial"].iter().all(|k| sha(&v[*k]))
-        || !["package.json", "bun.lock"]
-            .iter()
-            .all(|k| sha(&v["packages"][*k]))
         || engines.as_object().map(|m| m.len()) != Some(5)
         || ![
             "decision/engine.json",
@@ -250,17 +392,13 @@ fn inputs(v: &Value) -> Check {
         ]
         .iter()
         .all(|k| sha(&engines[*k]))
-        || v["federal"]
-            != json!({
-                "fleet.json.br":"def388e13ca1c06c6300cb01103dd9c4d4f9fc8b0fd778d5e36dd14917476b76",
-                "flown.json.br":"925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
-                "rain.bin.br":"de9ac3855b614f202037f5457fca1c352b31c3ff44b3d82a2a6e6017100a94b2",
-                "terrain.bin.br":"97a85a883b1c0221bb7fd2dddadfca45e5945942f2985f558362c82013b3e190"
-            })
     {
-        return Err("unrecognized release selection, incomplete engines or changed public data");
+        return Err("incomplete release selection or engine records");
     }
-    Ok(())
+    EDITIONS
+        .iter()
+        .find(|edition| edition.matches(v))
+        .ok_or("unrecognized public data, aerial selection or release inventory")
 }
 
 // The external Cargo receipt identifies the tree. It does not bind the returned
@@ -309,16 +447,19 @@ fn machine(v: &Value, selected: &Value) -> Check {
 
 #[derive(Default)]
 pub(in crate::e2e) struct Rebuild {
+    edition: Option<&'static Edition>,
     selected: Value,
     machine: Value,
     level: Value,
 }
 
 impl Rebuild {
-    fn proof(&self, report: &Value, illustrated: bool) -> Check {
+    fn proof(&self, report: &Value, edition: &Edition, illustrated: bool) -> Check {
         let (s, m) = (&self.selected, &self.machine);
         let built = &report["built"];
-        let package = &report["packages"];
+        if !tools::check(report, &s["packages"]) {
+            return Err("incomplete or mismatched compiler settings or website packages");
+        }
         if built["decision"] != s["engines"]["decision/engine.wasm"]
             || built["script"] != m["files"]["landfill.js"]
             || built["machine"] != m["files"]["landfill.wasm"]
@@ -326,14 +467,6 @@ impl Rebuild {
             || !sha(&built["survey"])
             || report["decisionRevision"] != s["decisionRevision"]
             || report["inputs"] != s["inputs"]
-            || report["toolchain"] != "nightly-2026-08-31"
-            || report["target"] != "wasm32-wasip1"
-            || !report["profile"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|x| x == "profile.release.trim-paths=true"))
-            || !report["optimizer"]
-                .as_str()
-                .is_some_and(|s| s.starts_with("wasm-opt version "))
             || report["machinePin"] != m["pin"]
             || report["flightTable"] != m["flightTable"]
             || report["machineTools"] != m["tools"]
@@ -341,10 +474,6 @@ impl Rebuild {
             || report["machineSourceReceipt"] != m["sourceReceipt"]
             || report.get("machineRevision") != m["source"].get("revision")
             || report.get("machineUncommitted") != m["source"].get("uncommitted")
-            || package["lock"] != s["packages"]["bun.lock"]
-            || package["manifest"] != s["packages"]["package.json"]
-            || !sha(&package["indexer"])
-            || package["versions"]["pagefind"] != "1.6.0"
             || report["federal"] != s["federal"]
             || !sha(&report["worker"])
             || !sha(&report["pages"]["home"])
@@ -356,8 +485,8 @@ impl Rebuild {
         }
         for (key, n) in [
             ("assets", if illustrated { 132 } else { 58 }),
-            ("browser", 60),
-            ("places", 894),
+            ("browser", edition.browser_files),
+            ("places", edition.places),
         ] {
             if report[key]["count"] != n || !sha(&report[key]["sha256"]) {
                 return Err("incomplete public site file inventory");
@@ -365,7 +494,7 @@ impl Rebuild {
         }
         if illustrated {
             let mut expected = self.level.clone();
-            expected["images"] = self.images();
+            expected["images"] = edition.image_record();
             for key in ["pages", "assets", "places"] {
                 if expected[key] == report[key] {
                     return Err("illustrated report reused the level map");
@@ -381,38 +510,42 @@ impl Rebuild {
         Ok(())
     }
 
-    fn images(&self) -> Value {
-        json!({"count":1464,"sha256":self.selected["aerial"]})
-    }
-
     pub(in crate::e2e) fn output(&mut self, name: &str, raw: &[u8]) -> Check {
+        if name == "inputs" {
+            if self.edition.is_some() {
+                return Err("repeated release selection");
+            }
+            let selection = from_strict_json(raw).map_err(|_| "invalid build response")?;
+            self.edition = Some(inputs(&selection)?);
+            self.selected = selection;
+            return Ok(());
+        }
+        let edition = self.edition.ok_or("missing release selection")?;
         match name {
-            "level-smoke" | "illustrated-smoke" => return browser(raw),
-            "level-build" => return build(raw, 0),
-            "illustrated-build" => return build(raw, 1464),
+            "level-smoke" | "illustrated-smoke" => return browser(raw, edition),
+            "level-build" => return build(raw, edition, false),
+            "illustrated-build" => return build(raw, edition, true),
             _ => {}
         }
         let report: Value = from_strict_json(raw).map_err(|_| "invalid build response")?;
         match name {
-            "inputs" => {
-                inputs(&report)?;
-                self.selected = report;
-            }
             "recover" => {
                 machine(&report, &self.selected)?;
                 self.machine = report;
             }
             "level-proof" => {
-                self.proof(&report, false)?;
+                self.proof(&report, edition, false)?;
                 self.level = report;
             }
-            "pictures" if report == json!({"images":self.images()}) => {}
-            "illustrated-proof" => self.proof(&report, true)?,
+            "pictures" if report == json!({"images":edition.image_record()}) => {}
+            "illustrated-proof" => self.proof(&report, edition, true)?,
             "tests"
                 if report["revision"] == self.selected["revision"]
                     && report["fail"] == 0
                     && report["skip"] == 1
-                    && report["pass"].as_u64().is_some_and(|n| n >= 396)
+                    && report["pass"]
+                        .as_u64()
+                        .is_some_and(|n| n >= edition.minimum_tests)
                     && sha(&report["log_sha256"]) => {}
             _ => return Err("wrong aerial selection, source or test coverage"),
         }
