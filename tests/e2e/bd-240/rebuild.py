@@ -24,6 +24,7 @@ NEGATIVE = {
     "unlisted": (530, "unlisted public data", "Restore only the four reviewed federal files from the extractor."),
 }
 FEDERAL = ("fleet.json.br", "flown.json.br", "rain.bin.br", "terrain.bin.br")
+ELAPSED = rb"\[\d+(?:\.\d+)?(?:ms|s)\]"
 
 
 def need(key):
@@ -194,21 +195,54 @@ def pictures():
     return report
 
 
-def suite_counts(raw):
-    """Match the current edition in fwaste-verify. Bun repeats the skipped name in its summary."""
+def suite_passes(lines, test_files):
+    """A result belongs to the preceding file. Bun repeats the sole skip in the summary."""
+    markers = [i for i, line in enumerate(lines) if line in (b"1 test skipped:", b"1 tests skipped:")]
+    require(len(markers) == 1, "Expected one skipped-test summary.")
+    summary = markers[0]
+    skip = b"(skip) the model stands where FrankenSim's machine puts it"
+    timing = re.compile(rb" " + ELAPSED + rb"$")
+    files = {}
+    current = None
+    passed, skipped, repeated = [], [], []
+    for i, line in enumerate(lines):
+        if line.startswith(b"src/") and line.endswith(b":"):
+            current = line[:-1]
+            require(i < summary and current in test_files and current not in files, "Unexpected web test file.")
+            files[current] = False
+        elif line.startswith(b"(fail) "):
+            raise SelectionError("The web test log contains a failure.")
+        elif line.startswith((b"(pass) ", b"(skip) ")):
+            if i > summary:
+                repeated.append(line)
+                continue
+            require(current is not None, "Web test result without a file.")
+            files[current] = True
+            if line.startswith(b"(skip) "):
+                skipped.append(line)
+            else:
+                passed.append(timing.sub(b"", line[7:].rstrip()).strip())
+    require(files and files.keys() == test_files and all(files.values()), "Expected results for each web test file.")
+    require(skipped == repeated == [skip], "Unexpected skipped test or summary.")
+    require(all(passed) and len(passed) == len(set(passed)), "Empty or repeated web test name.")
+    return len(passed)
+
+
+def suite_counts(raw, test_files):
+    """Check a new run. Older captures retain the minimum for their edition in fwaste-verify."""
     report = {}
     for field in ("pass", "skip", "fail"):
         matches = re.findall(rf"^ *(\d+) {field}$".encode(), raw, flags=re.MULTILINE)
-        require(len(matches) == 1, "Missing or ambiguous test summary.")
+        require(len(matches) == 1 and len(matches[0]) <= len(str(len(raw))), "Missing or ambiguous test summary.")
         report[field] = int(matches[0])
     lines = raw.splitlines()
-    passed = [re.sub(rb" \[\d+(?:\.\d+)?ms\]$", b"", line[7:]) for line in lines if line.startswith(b"(pass) ")]
-    skipped = [line for line in lines if line.startswith(b"(skip) ")]
-    require(report["pass"] >= 436 and report["skip"] == 1 and not report["fail"]
-            and len(passed) == len(set(passed)) == report["pass"] and all(name.strip() for name in passed)
-            and not any(line.startswith(b"(fail) ") for line in lines)
-            and skipped == [b"(skip) the model stands where FrankenSim's machine puts it"] * 2,
-            "Unexpected test coverage.")
+    require(report["pass"] == suite_passes(lines, test_files) and report["pass"] >= 440
+            and report["skip"] == 1 and not report["fail"], "Unexpected test coverage.")
+    # A truncated log can contain all three counters. Check Bun's final line separately.
+    totals = [line for line in lines if line.startswith(b"Ran ")]
+    expected = f"Ran {sum(report.values())} tests across {len(test_files)} files. ".encode()
+    require(totals == [lines[-1]] and re.fullmatch(re.escape(expected) + ELAPSED, lines[-1]),
+            "Missing or inconsistent final test totals.")
     return report
 
 
@@ -218,7 +252,8 @@ def tests(work):
                                 stderr=subprocess.STDOUT, timeout=5100, check=False)
     require(result.returncode == 0, "Read web-tests.log for the failing type check or test.")
     raw = (work / "web-tests.log").read_bytes()
-    report = suite_counts(raw)
+    test_files = {p.relative_to(WEB).as_posix().encode() for p in (WEB / "src").rglob("*.test.ts")}
+    report = suite_counts(raw, test_files)
     require(not git("status", "--porcelain"), "Source checkout changed during the public rebuild.")
     return dict(report, log_sha256=sha256(raw).hexdigest(), revision=git("rev-parse", "HEAD").decode("ascii"))
 

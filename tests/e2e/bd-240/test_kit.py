@@ -137,19 +137,60 @@ class Selection(unittest.TestCase):
                     self.assertFalse(list(work.iterdir()))
 
     def test_current_suite_requires_its_full_count_and_the_named_skip(self):
+        files = {b"src/a.test.ts", b"src/models/b.test.ts"}
         skip = b"(skip) the model stands where FrankenSim's machine puts it\n"
-        passed = [f"(pass) example {i} [{i}.01ms]\n".encode() for i in range(436)]
-        summary = b" 436 pass\n 1 skip\n 0 fail\n"
-        raw = b"".join(passed) + skip * 2 + summary
-        self.assertEqual(suite_counts(raw), {"pass": 436, "skip": 1, "fail": 0})
-        for changed in (raw.replace(summary, b" 435 pass\n 1 skip\n 0 fail\n").replace(passed[-1], b""),
-                        raw + b" 436 pass\n", raw.replace(b"0 fail", b"1 fail"),
-                        raw.replace(skip, b"(skip) unrelated\n", 1), raw.replace(skip, b""),
-                        raw.replace(skip, skip[:-1] + b" extra\n"), raw + skip, raw.replace(skip, b"", 1),
-                        raw.replace(passed[0], b""), raw.replace(passed[0], b"(pass) \n"),
-                        raw.replace(passed[1], b"(pass) example 0 [0.02ms]\n"), raw + b"(fail) example\n"):
-            with self.assertRaises(SelectionError):
-                suite_counts(changed)
+        passed = [f"(pass) example {i} [{i}.01ms]\n".encode() for i in range(440)]
+        summary = b" 440 pass\n 1 skip\n 0 fail\n"
+        end = b"Ran 441 tests across 2 files. [19.55s]\n"
+        first, second = [path + b":\n" for path in sorted(files)]
+        heading = b"1 tests skipped:\n"
+        footer = b"\n" + heading + skip + b"\n" + summary + b" 1000 expect() calls\n" + end
+        left = first + passed[0]
+        right = second + b"".join(passed[1:]) + skip
+        raw = left + right + footer
+        self.assertEqual(suite_counts(raw, files), {"pass": 440, "skip": 1, "fail": 0})
+        # Bun can visit the files in either order. A nested test's own output is not a result.
+        other_order = right + first + b"model diagnostic\n" + passed[0] + footer
+        self.assertEqual(suite_counts(other_order, files), {"pass": 440, "skip": 1, "fail": 0})
+        shorter = raw.replace(passed[-1], b"").replace(b"440 pass", b"439 pass").replace(b"Ran 441", b"Ran 440")
+        cases = {
+            "shorter run": shorter,
+            "repeated count": raw.replace(summary, summary + b" 440 pass\n"),
+            "reported failure": raw.replace(b"0 fail", b"1 fail"),
+            "oversized count": raw.replace(b"440 pass", b"9" * 5000 + b" pass"),
+            "different skip": raw.replace(skip, b"(skip) unrelated\n", 1),
+            "missing skips": raw.replace(skip, b""),
+            "longer skip": raw.replace(skip, skip[:-1] + b" extra\n"),
+            "extra skip": raw.replace(skip, skip * 2, 1),
+            "missing skip": raw.replace(skip, b"", 1),
+            "missing pass": raw.replace(passed[0], b""),
+            "empty name": raw.replace(passed[0], b"(pass) \n"),
+            "repeated test": raw.replace(passed[1], b"(pass) example 0 [0.02ms]\n"),
+            "repeated slow test": raw.replace(passed[1], b"(pass) example 0 [1.2s]\n"),
+            "padded repeat": raw.replace(passed[1], b"(pass) example 0  [0.15ms]\n"),
+            "padding after timing": raw.replace(passed[1], b"(pass) example 0 [0.25ms] \n"),
+            "orphan result": raw.replace(first + passed[0], passed[0] + first),
+            "empty file": raw.replace(first + passed[0] + second, first + second + passed[0]),
+            "empty last file": left + right.removeprefix(second) + second + footer,
+            "pass in totals": raw.replace(passed[1], b"").replace(summary, passed[1] + summary),
+            "skip only in totals": raw.replace(skip, b"", 1).replace(summary, skip + summary),
+            "skip only in tests": left + right + skip + footer.replace(skip, b""),
+            "no skip heading": raw.replace(heading, b""),
+            "repeated skip heading": raw.replace(heading, heading * 2),
+            "failure before totals": raw.replace(end, b"(fail) example\n" + end),
+            "missing file": raw.replace(first, b""),
+            "repeated file": raw.replace(first, second),
+            "other file": raw.replace(first, b"src/other.test.ts:\n"),
+            "missing totals": raw.replace(end, b""),
+            "truncated totals": raw[:-2],
+            "extra totals": raw + end,
+            "different test count": raw.replace(b"Ran 441", b"Ran 440"),
+            "different file count": raw.replace(b"across 2", b"across 3"),
+            "failure after totals": raw + b"(fail) example\n",
+        }
+        for case, changed in cases.items():
+            with self.subTest(case=case), self.assertRaises(SelectionError):
+                suite_counts(changed, files)
 
     def test_missing_release_is_logged_before_any_installation(self):
         with TemporaryDirectory() as tmp:

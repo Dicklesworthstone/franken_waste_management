@@ -3147,9 +3147,11 @@ timeout -k 10 180 replay_steps e2e:bd-240 "$run_id" "$logdir/outputs" < "$logdir
 Expect 15 steps and `signed: false`. The exercise checks that missing engines, a crossed
 machine pair, an old decision record and an unlisted synthetic input all fail. It checks
 the native E124 example, both link scans and all 32 checks in each local Chrome run.
-The 9,868-file aerial edition requires at least 436 distinct passing tests and one skip for
-the absent sibling's geometry comparison. The builder checks the names against
-the totals. Replay checks the four federal file digests together with the map
+The current builder requires at least 440 distinct passing tests and one skip for
+the absent sibling's geometry comparison. It requires results for each test file
+in `web/src` and matches Bun's skip summary and final totals to those results. Offline replay
+still accepts the original 9,868-file aerial release with its 436 passes.
+Replay checks the four federal file digests together with the map
 coverage, aerial selection, link count and browser checks for the same edition.
 It also recognizes the earlier 894-site and 2,297-site captures and the first
 4,386-site Daymet map, which had 1,846 aerial files. The two Daymet maps share
