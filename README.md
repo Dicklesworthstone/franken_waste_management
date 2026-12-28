@@ -655,6 +655,20 @@ the conversion with a lookup, match `result.evidence.from` in both replies.
 It identifies the exact claim, so revising a bound changes the reference
 even when the claim ID and point estimate stay the same.
 
+For a load of 10 metric tons of loose municipal waste, inspect the numerical
+precision of the volume and the uncertainty of the density separately.
+
+```bash
+fwaste units convert --from "10 t" --to "m3 loose" --density bd.msw.loose |
+  jq '.result | {volume: .representation, density: .density_claim.uncertainty}'
+```
+
+At the estimated 133.5 kg/m³, the exact quotient is 20,000/267 m³. The
+`certified_enclosure` from 74.906367041198 to 74.906367041199 m³ accounts
+only for writing that quotient as a decimal. The density estimate itself
+has bounds of 89.0 and 178.0 kg/m³. Substituting those densities gives
+about 112.36 and 56.18 m³ respectively for the same load.
+
 The W0 qualifiers `as_received_wet`
 and `as_received_dry` both describe material as received. The density keeps
 the original qualifier. Converting to dry solids would require a moisture

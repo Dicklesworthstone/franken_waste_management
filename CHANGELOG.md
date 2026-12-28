@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-28 UTC | BD-050 · [Read both intervals in a density conversion](README.md#restore-the-w0-material-tables) | A worked example for ten metric tons of loose municipal waste shows how the decimal precision of the volume differs from the uncertainty of the estimated density. |
 | Unreleased | 2026-12-28 UTC | BD-240 · [Check the tests behind each file heading](README.md#repeat-both-builds-in-a-second-checkout) | The public site builder checks every test file for results, counts distinct passes and matches the named skip and final totals. A new run needs at least 440 passes. Earlier illustrated builds still replay at their original minimum. |
 | Unreleased | 2026-12-28 UTC | BD-050 · [Keep material readings with the selected installation](README.md#restore-the-w0-material-tables) | If the nearest installation lacks packs or a sidecar, the CLI names the missing input. Bare triage shows a hold. Set FWASTE_WASTEDB_ROOT to select a different installation. |
 | Unreleased | 2026-12-28 UTC | BD-240 · [Verify the inputs and tools for each public map](README.md#repeat-both-builds-in-a-second-checkout) | Offline replay recognizes all four releases, including the 4,386-site Daymet maps with 1,846 and 9,868 aerial files. It checks the federal data, aerial selection, compiler settings, package versions and browser tests for each release. The builder counts each passing test once. |
