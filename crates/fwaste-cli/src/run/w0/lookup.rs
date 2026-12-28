@@ -4,7 +4,7 @@
 use super::ReadContext;
 use crate::grammar::Call;
 use crate::run::{envelope, usage, wastedb_result};
-use crate::wastedb_cmd::load_bundle;
+use crate::wastedb_cmd::{load_bundle, source_estimate};
 use fwaste_core::claim::{
     Estimation, EvidenceClass, IntervalKind, KnowledgeStatus, Representation,
 };
@@ -15,7 +15,6 @@ use fwaste_core::wastedb::{
 };
 use fwaste_wire::claimcheck;
 use fwaste_wire::envelope::{Envelope, ExitCode, NextAction};
-use fwaste_wire::exact::{Decimal, Exact};
 use serde_json::{Value, json};
 
 enum Request<'a> {
@@ -99,42 +98,6 @@ fn describe(c: &PackClaim) -> Value {
     })
 }
 
-// The physical check has already parsed all three literals as exact ratios.
-// A reduced ratio loses trailing zeros. Recover the written quantum directly
-// from the source, including its exponent, without rounding to a wire scale.
-fn quantity(c: &PackClaim, literal: &str) -> WastedbResult<Exact> {
-    let invalid = || {
-        WastedbRefusal::new(
-            codes::REF_OUTSIDE_VALIDITY,
-            format!(
-                "Cannot represent {literal:?} at its source precision for {:?}.",
-                c.claim_id
-            ),
-        )
-    };
-    let raw = literal.trim();
-    let (mantissa, exponent) = match raw.split_once(['e', 'E']) {
-        Some((m, e)) => (m, e.parse::<i32>().map_err(|_| invalid())?),
-        None => (raw, 0),
-    };
-    let places = mantissa.split_once('.').map_or(0, |(_, f)| f.len());
-    let scale = i32::try_from(places)
-        .ok()
-        .and_then(|n| n.checked_sub(exponent))
-        .ok_or_else(invalid)?;
-    let step = if scale < 0 {
-        10_i128
-            .checked_pow(scale.unsigned_abs())
-            .ok_or_else(invalid)?
-    } else {
-        1
-    };
-    let scale = u8::try_from(scale.max(0)).map_err(|_| invalid())?;
-    let quantum = Decimal::new(step, scale).map_err(|_| invalid())?;
-    let count = mantissa.replace('.', "").parse().map_err(|_| invalid())?;
-    Exact::from_quanta(count, quantum, &c.unit, &c.basis).map_err(|_| invalid())
-}
-
 fn physical(c: &PackClaim) -> WastedbResult<Value> {
     c.w0_point_value()?;
     let invalid = |e: fwaste_core::CoreError| WastedbRefusal::new(210, e.to_string());
@@ -143,13 +106,12 @@ fn physical(c: &PackClaim) -> WastedbResult<Value> {
         from: source.clone(),
         rule: RuleId::new("wastedb.material.prior").map_err(invalid)?,
     };
-    let point = Representation::Point {
-        value: quantity(c, &c.value)?,
-    };
+    let [value, lo, hi] = source_estimate(c, &c.basis)?;
+    let point = Representation::Point { value };
     let interval = Representation::Interval {
         interval: IntervalKind::UncertaintyUnderAssumptions { set: source },
-        lo: quantity(c, &c.uncertainty_low)?,
-        hi: quantity(c, &c.uncertainty_high)?,
+        lo,
+        hi,
     };
     Ok(json!({
         "kind": "value", "mode": "property", "measurand": c.property,

@@ -13,14 +13,64 @@
 
 use fwaste_core::ratio::Ratio;
 use fwaste_core::wastedb::{
-    BUNDLE_FORMAT_TAG, DryMethaneBalance, MAX_W0_SIDECAR_SHARE_BPS, W0_GAS_STP,
-    WasteMaterialBundle, WastedbRefusal, codes, compile_bundle_once, compile_bundle_twice,
-    parse_exact_decimal_ratio,
+    BUNDLE_FORMAT_TAG, DryMethaneBalance, MAX_W0_SIDECAR_SHARE_BPS, PackClaim, W0_GAS_STP,
+    WasteMaterialBundle, WastedbRefusal, WastedbResult, codes, compile_bundle_once,
+    compile_bundle_twice, parse_exact_decimal_ratio,
 };
+use fwaste_wire::exact::{Decimal, Exact};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+// W0 permits scientific notation in the source TSVs. CLI operands keep their
+// separate grammar. Pack admission has checked each stated literal for syntax.
+// A reduced ratio loses trailing zeros. Recover the written quantum directly
+// from the source, including its exponent, without rounding to a wire scale.
+fn quantity(c: &PackClaim, literal: &str, basis: &str) -> WastedbResult<Exact> {
+    let invalid = || {
+        WastedbRefusal::new(
+            codes::REF_OUTSIDE_VALIDITY,
+            format!(
+                "Cannot represent {literal:?} at its source precision for {:?}.",
+                c.claim_id
+            ),
+        )
+    };
+    let raw = literal.trim();
+    let (mantissa, exponent) = match raw.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i32>().map_err(|_| invalid())?),
+        None => (raw, 0),
+    };
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let scale = i32::try_from(fraction.len())
+        .ok()
+        .and_then(|n| n.checked_sub(exponent))
+        .ok_or_else(invalid)?;
+    let step = if scale < 0 {
+        10_i128
+            .checked_pow(scale.unsigned_abs())
+            .ok_or_else(invalid)?
+    } else {
+        1
+    };
+    let scale = u8::try_from(scale.max(0)).map_err(|_| invalid())?;
+    let quantum = Decimal::new(step, scale).map_err(|_| invalid())?;
+    let count = format!("{integer}{fraction}")
+        .parse()
+        .map_err(|_| invalid())?;
+    Exact::from_quanta(count, quantum, &c.unit, basis).map_err(|_| invalid())
+}
+
+/// Carry the point and both bounds at their respective source precision.
+/// Volume conversions also qualify the density basis with its volume state.
+pub(crate) fn source_estimate(c: &PackClaim, basis: &str) -> WastedbResult<[Exact; 3]> {
+    Ok([
+        quantity(c, &c.value, basis)?,
+        quantity(c, &c.uncertainty_low, basis)?,
+        quantity(c, &c.uncertainty_high, basis)?,
+    ])
+}
 
 /// Resolve `(packs_dir, sidecar_path)`:
 /// 1. Explicit non-empty `FWASTE_WASTEDB_ROOT` env var if set;

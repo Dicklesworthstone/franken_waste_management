@@ -91,6 +91,87 @@ fn every_shipped_bulk_prior_converts_both_ways_under_its_own_id() {
 }
 
 #[test]
+fn a_density_and_both_bounds_keep_their_source_precision_in_either_direction() {
+    let t = PackRun::new();
+    let (root, file, source) = installed(&t);
+    let id = "bd.msw.loose";
+    let point = changed_row(&source, id, "value", "1.3350e2");
+    let lower = changed_row(&point, id, "uncertainty_low", "8E+1");
+    let table = changed_row(&lower, id, "uncertainty_high", "178000e-3");
+    fs::write(&file, &table).unwrap();
+    let query = &[
+        "wastedb",
+        "query",
+        "--material",
+        "msw_mixed",
+        "--property",
+        "bulk_density_loose",
+        "--basis",
+        "as_received_wet",
+        "--axes",
+        "volume_state=loose;role=prior",
+    ][..];
+    let lookup = t.call(&root, &[], query, 0).result.unwrap();
+    for (args, amount) in [(DENSITY, "1"), (REVERSE, "133.5")] {
+        let result = t.call(&root, &[], args, 0).result.unwrap();
+        assert_eq!(result["representation"]["value"]["amount"], amount);
+        let prior = &result["density_claim"];
+        assert_eq!(prior["bundle_digest"], lookup["bundle_digest"]);
+        for (read, used, value, quantum) in [
+            (
+                &lookup["representation"]["value"],
+                &prior["density"],
+                "133.50",
+                "0.01",
+            ),
+            (
+                &lookup["uncertainty"]["lo"],
+                &prior["uncertainty"]["lo"],
+                "80",
+                "10",
+            ),
+            (
+                &lookup["uncertainty"]["hi"],
+                &prior["uncertainty"]["hi"],
+                "178.000",
+                "0.001",
+            ),
+        ] {
+            for q in [read, used] {
+                assert_eq!(q["unit"], "kg/m3");
+                assert_eq!(q["amount"], value);
+                assert_eq!(q["quantum"], quantum);
+            }
+            assert_eq!(read["basis"], "as_received_wet");
+            assert_eq!(used["basis"], "loose:as_received_wet");
+        }
+    }
+    // The source and the CLI have different grammars. A caller still gives
+    // an ordinary decimal quantity, even when the source uses an exponent.
+    let mut args = DENSITY.to_vec();
+    args[3] = "1.335e2 kg";
+    let usage = t.call(&root, &[], &args, 2);
+    assert!(usage.result.is_none() && !usage.next_actions.is_empty());
+
+    // The values fit after cancelling zeros, but the original quantum
+    // requires 19 decimal places. Never round any of the three to fit.
+    for (field, raw) in [
+        ("value", "1.335000000000000000000e2"),
+        ("uncertainty_low", "8.90000000000000000000e1"),
+        ("uncertainty_high", "1780000000000000000000e-19"),
+    ] {
+        fs::write(&file, changed_row(&source, id, field, raw)).unwrap();
+        for args in [query, DENSITY, REVERSE] {
+            let env = t.call(&root, &[], args, 3);
+            assert!(env.result.is_none());
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-204");
+            assert!(env.refusals[0].cause.contains(id));
+            assert!(!env.next_actions.is_empty());
+        }
+    }
+}
+
+#[test]
 fn an_id_cannot_bypass_the_physical_query_or_the_exact_density_interval() {
     let t = PackRun::new();
     let (active, file, source) = installed(&t);

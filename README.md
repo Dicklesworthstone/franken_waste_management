@@ -648,6 +648,11 @@ and `as_received_dry` both describe material as received. The density keeps
 the original qualifier. Converting to dry solids would require a moisture
 measurement.
 
+Lookup and conversion preserve the precision of each source measurement.
+For example, a density entered as `1.3350e2` in a W0 table carries a value
+of `133.50` and a quantum of `0.01` kg/m³. Each bound keeps its own quantum.
+On the command line use ordinary decimals, as in `--from "133.5 kg"`.
+
 Use the claim ID for the material and its state. Loose, cart, compacted in
 truck and baled volumes have different densities. The CLI spells the truck
 state `compacted_in_truck`. The stated uncertainty must span a positive

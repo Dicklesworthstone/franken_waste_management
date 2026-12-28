@@ -399,19 +399,7 @@ fn density_prior(
     // Validate the actual decimals sent on the wire. Float comparisons at pack
     // compilation can miss an inverted bracket by a fraction of a ULP.
     let density_basis = format!("{}:{}", state_name(state), claim.basis);
-    let exact = |raw: &str| -> Result<Exact, ConvertError> {
-        let dec = units::parse_literal(raw)
-            .map_err(|_| outside(&format!("cannot represent {raw:?} as a density decimal")))?;
-        Ok(Exact::new(
-            dec,
-            Decimal::new(1, dec.scale())?,
-            &claim.unit,
-            &density_basis,
-        )?)
-    };
-    let density = exact(&claim.value)?;
-    let lo = exact(&claim.uncertainty_low)?;
-    let hi = exact(&claim.uncertainty_high)?;
+    let [density, lo, hi] = wastedb_cmd::source_estimate(claim, &density_basis)?;
     let low = Ratio::from_decimal(lo.amount())?;
     let high = Ratio::from_decimal(hi.amount())?;
     let point = Ratio::from_decimal(density.amount())?;
