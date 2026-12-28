@@ -11,6 +11,8 @@
 //!   composition closure (`Other = 2.9%`) and the `GATE-MAT-03` MRF 60% paper-removal conservation oracle.
 //! - `wastedb.upstream-diff` — check local inputs or compare emitted sources. Upstream parity needs the pinned oracle.
 
+use fwaste_core::CoreResult;
+use fwaste_core::ids::RefId;
 use fwaste_core::ratio::Ratio;
 use fwaste_core::wastedb::{
     BUNDLE_FORMAT_TAG, DryMethaneBalance, MAX_W0_SIDECAR_SHARE_BPS, PackClaim, W0_GAS_STP,
@@ -22,6 +24,12 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+/// A claim ID selects a row within a bundle. The digest identifies the
+/// particular measurement and its bounds across lookups and conversions.
+pub(crate) fn source_reference(c: &PackClaim) -> CoreResult<RefId> {
+    RefId::new(&format!("wastedb:{}", c.claim_digest))
+}
 
 // W0 permits scientific notation in the source TSVs. CLI operands keep their
 // separate grammar. Pack admission has checked each stated literal for syntax.

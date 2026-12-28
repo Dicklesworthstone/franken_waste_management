@@ -417,22 +417,6 @@ fn density_prior(
     })
 }
 
-fn sanitize_ref_id(prefix: &str, raw: &str) -> Result<RefId, CoreError> {
-    let mut s = String::with_capacity(prefix.len() + raw.len());
-    s.push_str(prefix);
-    for ch in raw.chars() {
-        let low = ch.to_ascii_lowercase();
-        if low.is_ascii_lowercase() || low.is_ascii_digit() || matches!(low, '.' | '_' | ':' | '-')
-        {
-            s.push(low);
-        } else {
-            s.push('_');
-        }
-    }
-    s.truncate(128);
-    RefId::new(&s)
-}
-
 fn convert_via_wastedb_density(
     from: &Quantity,
     to: (Unit, Option<Qualifier>),
@@ -575,7 +559,7 @@ fn convert_via_wastedb_density(
     basis_vector.insert(basis_key.into(), json!(basis));
     // Encode the density prior and its uncertainty band as typed `Exact` objects so zero bare numbers cross the
     // wire inside this `"kind": "value"` result (`GATE-CLAIM-01`).
-    let density_ref = sanitize_ref_id("wastedb:", &claim.claim_id)?;
+    let density_ref = wastedb_cmd::source_reference(claim)?;
     let density_uncertainty = Representation::Interval {
         interval: IntervalKind::UncertaintyUnderAssumptions {
             set: density_ref.clone(),
@@ -608,6 +592,7 @@ fn convert_via_wastedb_density(
         ),
         "density_claim": {
             "claim_id": claim.claim_id,
+            "claim_digest": claim.claim_digest,
             "material_id": claim.material_id,
             "property": claim.property,
             "density": prior.density,

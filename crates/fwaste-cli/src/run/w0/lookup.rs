@@ -4,11 +4,11 @@
 use super::ReadContext;
 use crate::grammar::Call;
 use crate::run::{envelope, usage, wastedb_result};
-use crate::wastedb_cmd::{load_bundle, source_estimate};
+use crate::wastedb_cmd::{load_bundle, source_estimate, source_reference};
 use fwaste_core::claim::{
     Estimation, EvidenceClass, IntervalKind, KnowledgeStatus, Representation,
 };
-use fwaste_core::ids::{RefId, RuleId};
+use fwaste_core::ids::RuleId;
 use fwaste_core::wastedb::{
     PackClaim, QueryPurpose, WasteMaterialBundle, WastedbQuery, WastedbRefusal, WastedbResult,
     codes, parse_w0_axes,
@@ -101,7 +101,7 @@ fn describe(c: &PackClaim) -> Value {
 fn physical(c: &PackClaim) -> WastedbResult<Value> {
     c.w0_point_value()?;
     let invalid = |e: fwaste_core::CoreError| WastedbRefusal::new(210, e.to_string());
-    let source = RefId::new(&format!("wastedb:{}", c.claim_digest)).map_err(invalid)?;
+    let source = source_reference(c).map_err(invalid)?;
     let evidence = EvidenceClass::Transferred {
         from: source.clone(),
         rule: RuleId::new("wastedb.material.prior").map_err(invalid)?,

@@ -55,6 +55,23 @@ fn every_shipped_bulk_prior_converts_both_ways_under_its_own_id() {
             };
             let (id, basis, value) = (cols[0], cols[4], cols[6]);
             assert!(matches!(basis, "as_received_wet" | "as_received_dry"));
+            let query = [
+                "wastedb",
+                "query",
+                "--material",
+                cols[1],
+                "--property",
+                cols[3],
+                "--basis",
+                basis,
+                "--axes",
+                cols[5],
+            ];
+            let lookup = t.call(&root, &[], &query, 0).result.unwrap();
+            assert_eq!(lookup["claim"]["claim_id"], id);
+            let digest = lookup["claim"]["claim_digest"].as_str().unwrap();
+            let support = format!("wastedb:{digest}");
+            assert_eq!(lookup["evidence"]["from"], support);
             let convert = |from: &str, to: &str| {
                 let args = [
                     "units",
@@ -70,6 +87,13 @@ fn every_shipped_bulk_prior_converts_both_ways_under_its_own_id() {
                 assert!(fwaste_wire::claimcheck::check_result(&r).is_empty());
                 assert_eq!(r["knowledge"]["estimation"], "estimated");
                 assert_eq!(r["density_claim"]["claim_id"], id);
+                assert_eq!(r["density_claim"]["claim_digest"], digest);
+                assert_eq!(r["evidence"]["from"], support);
+                assert_eq!(r["evidence"]["rule"], "wastedb.density.prior");
+                assert_eq!(
+                    r["density_claim"]["uncertainty"]["interval"]["set"],
+                    support
+                );
                 let evidence = &r["density_claim"]["density"];
                 assert_eq!(evidence["amount"], value);
                 assert_eq!(evidence["basis"], format!("{state}:{basis}"));
@@ -88,6 +112,39 @@ fn every_shipped_bulk_prior_converts_both_ways_under_its_own_id() {
         }
     }
     assert_eq!(count, 24);
+}
+
+#[test]
+fn similar_ids_and_revised_limits_keep_distinct_density_evidence() {
+    let t = PackRun::new();
+    let (root, file, source) = installed(&t);
+    let food = changed_row(&source, "bd.food.loose", "claim_id", "prior.L");
+    let table = changed_row(&food, "bd.yard.loose", "claim_id", "prior.l");
+    fs::write(&file, &table).unwrap();
+    let convert = |id: &str| {
+        let mut args = REVERSE.to_vec();
+        *args.last_mut().unwrap() = id;
+        let result = t.call(&root, &[], &args, 0).result.unwrap();
+        let prior = &result["density_claim"];
+        assert_eq!(prior["claim_id"], id);
+        let support = format!("wastedb:{}", prior["claim_digest"].as_str().unwrap());
+        assert_eq!(result["evidence"]["from"], support);
+        assert_eq!(prior["uncertainty"]["interval"]["set"], support);
+        support
+    };
+    let food = convert("prior.L");
+    let yard = convert("prior.l");
+    assert_ne!(food, yard);
+
+    // Only the food waste interval changes. Both claims keep their names
+    // and point estimates. The new bundle still cites the same yard prior.
+    fs::write(
+        &file,
+        changed_row(&table, "prior.L", "uncertainty_low", "415.2"),
+    )
+    .unwrap();
+    assert_ne!(convert("prior.L"), food);
+    assert_eq!(convert("prior.l"), yard);
 }
 
 #[test]

@@ -642,8 +642,13 @@ prior gives 720 kg for one cubic meter of loose material.
 fwaste units convert --from "1 m3 loose" --to "kg as_received" --density ferrous.hms1.density
 ```
 
-The result is an estimate. Inspect `result.density_claim` for the source,
-uncertainty interval and bundle digest. The W0 qualifiers `as_received_wet`
+The result is an estimate. Inspect `result.density_claim` for the claim ID,
+source, uncertainty interval, claim digest and bundle digest. To compare
+the conversion with a lookup, match `result.evidence.from` in both replies.
+It identifies the exact claim, so revising a bound changes the reference
+even when the claim ID and point estimate stay the same.
+
+The W0 qualifiers `as_received_wet`
 and `as_received_dry` both describe material as received. The density keeps
 the original qualifier. Converting to dry solids would require a moisture
 measurement.
