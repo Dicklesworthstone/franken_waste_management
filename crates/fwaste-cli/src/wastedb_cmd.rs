@@ -23,7 +23,8 @@ use fwaste_wire::exact::{Decimal, Exact};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 /// A claim ID selects a row within a bundle. The digest identifies the
 /// particular measurement and its bounds across lookups and conversions.
@@ -80,39 +81,48 @@ pub(crate) fn source_estimate(c: &PackClaim, basis: &str) -> WastedbResult<[Exac
     ])
 }
 
-/// Resolve `(packs_dir, sidecar_path)`:
-/// 1. Explicit non-empty `FWASTE_WASTEDB_ROOT` env var if set;
-/// 2. Walk `cwd` and its ancestors for `wastedb/packs/waste-v1` + `wastedb/sidecar/wastedb-ext.json`
-///    (so `fwaste wastedb …` works from any subdirectory of a checkout, just like `git` or `cargo`);
-/// 3. Fallback to `./wastedb/…` so missing packs cleanly raise `FWASTE-REF-205`.
-pub fn wastedb_paths() -> (PathBuf, PathBuf) {
-    if let Some(root) = std::env::var_os("FWASTE_WASTEDB_ROOT")
+fn paths(root: &Path) -> (PathBuf, PathBuf) {
+    (
+        root.join("packs/waste-v1"),
+        root.join("sidecar/wastedb-ext.json"),
+    )
+}
+
+// Either half identifies an installation. A missing companion, a broken
+// link or a read error must be diagnosed there, never by trying a different
+// release higher up. A source directory named wastedb alone is not a pack.
+fn nearest(cwd: &Path) -> Option<PathBuf> {
+    cwd.ancestors().map(|dir| dir.join("wastedb")).find(|root| {
+        ["packs", "sidecar"].iter().any(|name| {
+            !matches!(root.join(name).symlink_metadata(),
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+        })
+    })
+}
+
+pub(crate) fn selected_paths() -> Option<(PathBuf, PathBuf)> {
+    std::env::var_os("FWASTE_WASTEDB_ROOT")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-    {
-        return (
-            root.join("packs/waste-v1"),
-            root.join("sidecar/wastedb-ext.json"),
-        );
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        for dir in cwd.ancestors() {
-            let packs = dir.join("wastedb/packs/waste-v1");
-            let sidecar = dir.join("wastedb/sidecar/wastedb-ext.json");
-            if packs.is_dir() && sidecar.is_file() {
-                return (packs, sidecar);
-            }
-        }
-    }
-    (
-        PathBuf::from("wastedb/packs/waste-v1"),
-        PathBuf::from("wastedb/sidecar/wastedb-ext.json"),
-    )
+        .or_else(|| nearest(&std::env::current_dir().ok()?))
+        .as_deref()
+        .map(paths)
+}
+
+/// Use the explicit root or the nearest installation. With neither, let
+/// the normal pack reader diagnose the missing local input (FWASTE-REF-205).
+pub fn wastedb_paths() -> (PathBuf, PathBuf) {
+    selected_paths().unwrap_or_else(|| paths(Path::new("wastedb")))
 }
 
 /// Compile the active W0 `WasteMaterialBundle` once from [`wastedb_paths`].
 pub fn load_bundle() -> Result<WasteMaterialBundle, WastedbRefusal> {
-    let (packs, sidecar) = wastedb_paths();
+    load_selected(wastedb_paths())
+}
+
+pub(crate) fn load_selected(
+    (packs, sidecar): (PathBuf, PathBuf),
+) -> Result<WasteMaterialBundle, WastedbRefusal> {
     checked(compile_bundle_once(&packs, &sidecar)?)
 }
 

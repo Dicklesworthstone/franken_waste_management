@@ -186,42 +186,38 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
     let explicit_wastedb = std::env::var_os("FWASTE_WASTEDB_ROOT").is_some_and(|v| !v.is_empty())
         || std::env::var_os("FWASTE_WASTEDB_EXPECTED_BUNDLE").is_some()
         || std::env::var_os("FWASTE_WASTEDB_EXPECTED_SIDECAR").is_some();
-    let (packs_path, sidecar_path) = wastedb_cmd::wastedb_paths();
+    let selected = if explicit_wastedb {
+        Some(wastedb_cmd::wastedb_paths())
+    } else {
+        wastedb_cmd::selected_paths()
+    };
     let mut holds: Vec<Value> = Vec::new();
-    let wastedb_status = if !explicit_wastedb && (!packs_path.is_dir() || !sidecar_path.is_file()) {
-        json!({
+    let wastedb_status = match selected.map(wastedb_cmd::load_selected) {
+        None => json!({
             "status": "unavailable_outside_workspace",
             "note": "set FWASTE_WASTEDB_ROOT or run from a FrankenWaste checkout to verify W0 packs",
-        })
-    } else {
-        match wastedb_cmd::load_bundle() {
-            Ok(bundle) => {
-                json!({
-                    "status": "ok",
-                    "bundle_digest": bundle.bundle_digest,
-                    "total_claims": bundle.total_claims,
-                    "sidecar_share_bps": bundle.sidecar_share_bps,
-                    "max_w0_sidecar_share_bps": MAX_W0_SIDECAR_SHARE_BPS,
-                    "within_sidecar_cap": bundle.sidecar_share_bps <= MAX_W0_SIDECAR_SHARE_BPS,
-                })
-            }
-            Err(refusal) => {
-                if explicit_wastedb {
-                    // An explicit request for a root or pins must fail closed.
-                    return refusal.envelope("triage", as_of);
-                }
-                let code_str = format!("FWASTE-REF-{:03}", refusal.code);
-                holds.push(json!({
-                    "kind": "wastedb_error",
-                    "code": code_str,
-                    "detail": refusal.cause,
-                }));
-                json!({
-                    "status": "error",
-                    "refusal_code": code_str,
-                    "cause": refusal.cause,
-                })
-            }
+        }),
+        Some(Ok(bundle)) => json!({
+            "status": "ok",
+            "bundle_digest": bundle.bundle_digest,
+            "total_claims": bundle.total_claims,
+            "sidecar_share_bps": bundle.sidecar_share_bps,
+            "max_w0_sidecar_share_bps": MAX_W0_SIDECAR_SHARE_BPS,
+            "within_sidecar_cap": bundle.sidecar_share_bps <= MAX_W0_SIDECAR_SHARE_BPS,
+        }),
+        Some(Err(refusal)) if explicit_wastedb => return refusal.envelope("triage", as_of),
+        Some(Err(refusal)) => {
+            let code_str = format!("FWASTE-REF-{:03}", refusal.code);
+            holds.push(json!({
+                "kind": "wastedb_error",
+                "code": code_str,
+                "detail": refusal.cause,
+            }));
+            json!({
+                "status": "error",
+                "refusal_code": code_str,
+                "cause": refusal.cause,
+            })
         }
     };
 

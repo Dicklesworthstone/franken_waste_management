@@ -602,6 +602,13 @@ rewrite. Review the draft again after each edit. A clean scan confers no authori
 
 ### Restore the W0 material tables
 
+Set `FWASTE_WASTEDB_ROOT` to choose the installation explicitly. Otherwise the CLI
+walks up from the current directory and stops at the first `wastedb` with a
+`packs` or `sidecar` entry. If either half is missing, repair that installation
+or select another one explicitly. A complete copy higher up the tree cannot
+supply a missing measurement. A source directory named `wastedb` with neither
+entry leaves discovery unchanged.
+
 If a material query, density conversion or doctor check reports FWASTE-REF-105, 205 or 513,
 run the printed reference check. It compiles the five tables and extension sidecar packaged
 with this binary twice. It leaves the selected installation alone.

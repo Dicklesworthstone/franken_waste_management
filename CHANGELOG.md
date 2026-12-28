@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-28 UTC | BD-050 · [Keep material readings with the selected installation](README.md#restore-the-w0-material-tables) | If the nearest installation lacks packs or a sidecar, the CLI names the missing input. Bare triage shows a hold. Set FWASTE_WASTEDB_ROOT to select a different installation. |
 | Unreleased | 2026-12-28 UTC | BD-240 · [Verify the inputs and tools for each public map](README.md#repeat-both-builds-in-a-second-checkout) | Offline replay recognizes all four releases, including the 4,386-site Daymet maps with 1,846 and 9,868 aerial files. It checks the federal data, aerial selection, compiler settings, package versions and browser tests for each release. The builder counts each passing test once. |
 | Unreleased | 2026-12-28 UTC | BD-050 · [Identify the measurement used in a conversion](README.md#look-up-one-material-property) | The evidence reference in a conversion now matches the same claim in a lookup. Similar claim names stay distinct, and changing only a limit changes the reference. |
 | Unreleased | 2026-12-28 UTC | BD-050 · [Carry density precision into conversions](README.md#look-up-one-material-property) | A table entry of 1.3350e2 kg/m³ now carries a value of 133.50 and a quantum of 0.01 through mass and volume conversions. Each bound keeps its own precision. |
