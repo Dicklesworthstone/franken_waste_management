@@ -101,6 +101,33 @@ def check_site_index(run, work, binary, rows):
             and (archive["hh"], archive["lmop"]) == (1125, 2641)
             and canonical(restored) == canonical(archive | {"mirror": mirror}),
             "the federal index or receipt changed between archive and native reads")
+    check_national(run, work / "store", binary, pages, mirror)
+
+
+def check_national(run, store, binary, pages, mirror):
+    """Recover the cited years, including repeated methods and a gap, from the same private pages."""
+    query = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/check.py", "national",
+             "--history", "--facility-id", "1002655", "--facility-id", "1010693"]
+    native = [*query, "--from-mirror", store, "--mirror-binary", binary, "--pages", pages]
+    cut = mirror["known_from"]
+    before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
+    early = run_step(run, "history-before-admission", [*native, "--as-of", "2026-12-01T05:46:23Z"],
+                     mirror=False, bead="BD-001", expected=5, refusal=253)
+    require("result" not in early and "--as-of " + cut in early["next_actions"][0]["why"],
+            "saved pages bypassed admission or the recovery cut was lost")
+    archive = run_step(run, "history-archive", [*query, "--as-of", cut], mirror=False, bead="BD-001")
+    restored = run_step(run, "history-mirror", [*native, "--as-of", cut], mirror=False, bead="BD-001")
+    require(before == {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}, "saved pages were rewritten")
+    result = archive["result"]
+    reported = result["sites"]["1002655"]["disposal"]
+    require(result["known_from"] == "2026-12-01T05:46:21Z" and result["as_of"] == cut
+            and result["export_authorized"] is False and result["decision_grade"] is False
+            and reported["repeat_rows"] == 36 and reported["history"]["first_above_2023_capacity"] == 2000
+            and result["sites"]["1010693"]["disposal"]["status"] == "gap",
+            "original history lost its sources, release time or limitations")
+    expected = result | {"federal_mirror": mirror, "known_from": cut}
+    require(canonical(restored) == canonical(archive | {"result": expected}),
+            "the archive and mirror disagree on the histories or release receipt")
 
 
 def recover_counts(call, work, rows):

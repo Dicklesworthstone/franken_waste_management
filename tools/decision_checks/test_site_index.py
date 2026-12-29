@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import site_index as index
+import federal_mirror as mirror
 
 FIXTURE = Path(__file__).resolve().parents[2] / "tests/e2e/bd-043/federal.json"
 
@@ -79,10 +80,10 @@ class Handoff(unittest.TestCase):
         result = dict(snapshot=row, byte_len=9, as_known_at=cut, written_to=None)
         env = dict(fmt="FMT-ENV-1", world="sim", verb="mirror read", as_of="2026-12-01", ok=True, exit=0,
                    mandate=None, principal=None, plan_digest=None, determinism="bitwise", receipts=[],
-                   no_claim=dict.fromkeys(index.admission.FLAGS, False), refusals=[], next_actions=[], result=result)
+                   no_claim=dict.fromkeys(mirror.admission.FLAGS, False), refusals=[], next_actions=[], result=result)
 
         def read(value, code=0, at=cut):
-            index.check_read(index.admission.canonical(value) + b"\n", code, row, at)
+            mirror.check_read(mirror.admission.canonical(value) + b"\n", code, row, at)
 
         read(env)
         early = "2026-12-01T05:46:23Z"
@@ -103,21 +104,21 @@ class Handoff(unittest.TestCase):
         self.assertIn(row["source"], caught.exception.remedy)
 
         written = env | {"result": result | {"written_to": str(FIXTURE)}}
-        raw = index.admission.canonical(written) + b"\n"
-        index.check_read(raw, 0, row, cut, FIXTURE)
+        raw = mirror.admission.canonical(written) + b"\n"
+        mirror.check_read(raw, 0, row, cut, FIXTURE)
         with self.assertRaises(index.ghgrp.Refusal):
-            index.check_read(raw, 0, row, cut, FIXTURE.with_name("different"))
+            mirror.check_read(raw, 0, row, cut, FIXTURE.with_name("different"))
         with self.assertRaises(index.ghgrp.Refusal):
-            index.check_read(index.admission.canonical(env) + b"\n", 0, row, cut, FIXTURE)
+            mirror.check_read(mirror.admission.canonical(env) + b"\n", 0, row, cut, FIXTURE)
 
     def test_inventory_requires_each_url_once_at_the_requested_cut(self):
-        cut, source = index.MIRROR_CUT, "epa.lmop"
+        cut, source = mirror.MIRROR_CUT, "epa.lmop"
         row = dict(url=index.lmop.URL, source=source)
         other = dict(row, url="https://example.invalid/other")
 
         def select(rows, **changes):
             report = dict(as_known_at=cut, count=len(rows), snapshots=rows) | changes
-            return index.snapshot_rows(report, source, {index.lmop.URL}, cut)
+            return mirror.snapshot_rows(report, source, {index.lmop.URL}, cut)
 
         self.assertEqual(select([other, row]), [row])
         with self.assertRaises(index.ghgrp.Refusal) as absent:
@@ -131,25 +132,25 @@ class Handoff(unittest.TestCase):
                 select(rows, **changes)
         # A URL hit never suffices to admit a release, even with the right time.
         with self.assertRaises(index.ghgrp.Refusal) as changed:
-            index.inventory_receipt([dict(row, known_from=cut)], cut)
+            mirror.inventory_receipt([dict(row, known_from=cut)], cut)
         self.assertEqual((changed.exception.code, changed.exception.status), (530, 8))
 
     def test_http_and_cas_digests_are_both_required_before_decoding(self):
         body = FIXTURE.read_bytes()
         row = dict(source="epa.ghgrp_hh_tt", byte_len=len(body), payload_sha256=hashlib.sha256(body).hexdigest(),
-                   cas_digest="sha256:" + index.payload.cas_hex(body))
-        self.assertEqual(index.verified_body(FIXTURE, row), body)
+                   cas_digest="sha256:" + mirror.payload.cas_hex(body))
+        self.assertEqual(mirror.verified_body(FIXTURE, row), body)
         for changes in (dict(payload_sha256="0" * 64), dict(cas_digest="sha256:" + row["payload_sha256"]),
                         dict(byte_len=len(body) - 1), dict(byte_len=len(body) + 1)):
             with self.subTest(changes=changes), self.assertRaises(index.ghgrp.Refusal) as caught:
-                index.verified_body(FIXTURE, row | changes)
+                mirror.verified_body(FIXTURE, row | changes)
             self.assertEqual(caught.exception.status, 8)
             self.assertTrue(caught.exception.remedy)
 
     def test_mirror_mode_never_falls_back_to_archives(self):
         missing = FIXTURE / "no-store"
         command = [sys.executable, "-I", "-B", index.__file__, "--from-mirror", missing,
-                   "--as-known-at", index.MIRROR_CUT, "--out", FIXTURE / "no-output"]
+                   "--as-known-at", mirror.MIRROR_CUT, "--out", FIXTURE / "no-output"]
         pages = ["--pages", FIXTURE / "no-pages"]
         for extra in ([], [*pages, "--warc", "x"], [*pages, "--lmop-warc", "x"], [*pages, "--stage", "x"]):
             job = subprocess.run([*command, *extra], capture_output=True, timeout=30)

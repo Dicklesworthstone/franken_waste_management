@@ -1,27 +1,16 @@
 """Prepare a pinned, read-only federal site index for fwaste site search and show."""
 import argparse
-from datetime import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
-import re
-import stat
-import subprocess
 import sys
 import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import national
 from national import ghgrp, lmop
-import admission
-import payload
-
-# SHA-256 of the ordered, canonical snapshot rows produced independently by
-# --check-mirror from the anchored BD-000 archives. This binds the headers,
-# payloads, provenance, rights, parser and both clocks *before* any page export.
-MIRROR_INVENTORY = "70f4d4ae30d3dd7248bad5ff0d2f9a010adaf03b7e2577db6a7aa7f825cae9aa"
-MIRROR_CUT = "2026-12-01T05:46:24Z"
+from federal_mirror import read_mirror
 
 
 def place(row):
@@ -73,146 +62,6 @@ def publish(index, path):
     return dict(pin="sha256:" + hashlib.sha256(raw).hexdigest(), scope=index["scope"],
                 known_from=max(index["hh_at"], index["lmop_at"]), hh=len(index["hh"]),
                 lmop=len(index["lmop"]), export_authorized=False)
-
-
-def mirror_result(raw, code, verb, source, cut, known):
-    try:
-        env = json.loads(raw)
-        if not isinstance(env, dict) or raw != admission.canonical(env) + b"\n":
-            raise ValueError
-    except (ValueError, RecursionError) as error:
-        raise ghgrp.Refusal(531, 8, "malformed mirror response", "Check the mirror binary.") from error
-    admission.check_context(env)
-    admission.require(env["verb"] == "mirror " + verb and type(env["exit"]) is int
-                      and env["exit"] == code and env["ok"] is (code == 0), "wrong mirror operation or exit")
-    if code:
-        items = env["refusals"]
-        admission.require(isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict)
-                          and env["result"] is None, "missing typed mirror refusal")
-        item = items[0]
-        action = item.get("next")
-        admission.require(re.fullmatch("FWASTE-REF-[0-9]{3}", str(item.get("code")))
-                          and code in range(3, 10) and item.get("exit") == code
-                          and env["next_actions"] == [action] and isinstance(action, dict)
-                          and isinstance(action.get("why"), str) and action["why"].strip(),
-                          "unusable mirror refusal")
-        remedy = action["why"].replace("<src>", source)
-        if cut < known:
-            remedy += f" Retry with --as-known-at {known} or later."
-        else:
-            remedy += " Check the pinned archive and the mirror cut."
-        raise ghgrp.Refusal(int(item["code"][-3:]), code, f"{source} unavailable at {cut}", remedy)
-    admission.require(env["refusals"] == [] and env["next_actions"] == [] and isinstance(env["result"], dict)
-                      and env["result"].get("as_known_at") == cut, "unexpected mirror result or cut")
-    return env["result"]
-
-
-def check_read(raw, code, row, cut, out=None):
-    result = mirror_result(raw, code, "read", row["source"], cut, row["known_from"])
-    expected = dict(as_known_at=cut, byte_len=row["byte_len"], snapshot=row,
-                    written_to=None if out is None else str(out))
-    admission.require(row["known_from"] <= cut and row["status"] == "admitted" and row["http_status"] == 200
-                      and admission.canonical(result) == admission.canonical(expected),
-                      f'{row["source"]} does not match the pinned page at this cut')
-
-
-def invoke(binary, verb, store, source, cut, *args):
-    command = [binary, verb, "--store", store, "--source", source, "--as-known-at", cut, *args]
-    try:
-        return subprocess.run(command, capture_output=True, check=False, timeout=60)
-    except subprocess.TimeoutExpired as error:
-        raise ghgrp.Refusal(531, 8, f"{source} {verb} timed out", "Check the store and retry.") from error
-
-
-def snapshot_rows(result, source, wanted, cut):
-    rows = result.get("snapshots")
-    admission.require(set(result) == {"as_known_at", "count", "snapshots"} and result["as_known_at"] == cut
-                      and isinstance(rows, list) and type(result["count"]) is int and result["count"] == len(rows)
-                      and all(isinstance(r, dict) and r.get("source") == source and isinstance(r.get("url"), str)
-                              for r in rows), f"invalid {source} inventory")
-    selected = [r for r in rows if r["url"] in wanted]
-    if {r["url"] for r in selected} != wanted:
-        raise ghgrp.Refusal(253, 5, f"incomplete {source} inventory at {cut}",
-                            f"Use the full BD-001 store with --as-known-at {MIRROR_CUT} or later.")
-    admission.require(len(selected) == len(wanted), f"repeated page for {source}")
-    return selected
-
-
-def mirror_inventory(store, binary, cut, *, from_store):
-    if datetime.strptime(cut, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != cut:
-        raise ValueError("expected a UTC --as-known-at to the second")
-    db = store / "mirror.db"
-    if store.is_symlink() or db.is_symlink() or not db.is_file() or not db.stat().st_size:
-        raise ghgrp.Refusal(253, 5, "missing native mirror", "Choose an initialized BD-001 store.")
-    # Verify the exact workbook and HH page set, including pages with no RY2023 rows.
-    # The last response in the LMOP archive is later than this workbook's retrieval time.
-    inputs = []
-    sources = admission.public_sources()
-    for name, wanted in (("epa.lmop-fetch", {lmop.URL}), ("epa.ghgrp_hh_tt-rows", set(ghgrp.page_inventory()))):
-        source = sources[name]
-        if from_store:
-            # Resolve the frozen release only. Later revisions can have the same URL.
-            at = min(cut, MIRROR_CUT)
-            job = invoke(binary, "snapshots", store, source, at)
-            result = mirror_result(job.stdout, job.returncode, "snapshots", source, at, MIRROR_CUT)
-            inputs.extend(snapshot_rows(result, source, wanted, at))
-        else:
-            selected = [r for r in admission.release(name, source) if r["url"] in wanted]
-            admission.require(len(selected) == len(wanted) and {r["url"] for r in selected} == wanted,
-                              f"missing or repeated page in {name}")
-            inputs.extend(selected)
-    return inputs, inventory_receipt(inputs, cut)
-
-
-def inventory_receipt(inputs, cut):
-    digest = hashlib.sha256(admission.canonical(inputs)).hexdigest()
-    if digest != MIRROR_INVENTORY:
-        raise ghgrp.Refusal(530, 8, "federal mirror inventory differs from BD-000",
-                            "Reconcile the store with the original archives using --check-mirror.")
-    known = max(row["known_from"] for row in inputs)
-    admission.require(known == MIRROR_CUT, "native release time changed")
-    return dict(as_known_at=cut, known_from=known, pages=len(inputs), inventory_sha256=digest)
-
-
-def verified_body(path, row):
-    """Parse the same bytes we check, never reopen the path or reach into the mirror CAS."""
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    with os.fdopen(os.open(path, flags), "rb") as stream:
-        info = os.fstat(stream.fileno())
-        size = row["byte_len"]
-        admission.require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == size,
-                          "unsafe or incomplete mirror page")
-        body = stream.read(size + 1)
-    if (len(body) != size or hashlib.sha256(body).hexdigest() != row["payload_sha256"]
-            or "sha256:" + payload.cas_hex(body) != row["cas_digest"]):
-        raise ghgrp.Refusal(530, 8, f'{row["source"]} page digest mismatch',
-                            "Check the restored store and retry in a new private directory.")
-    return body
-
-
-def read_mirror(store, binary, cut, pages=None):
-    inputs, receipt = mirror_inventory(store, binary, cut, from_store=pages is not None)
-    if pages is not None:
-        pages.mkdir(mode=0o700)
-
-    def read(row):
-        out = None if pages is None else pages / row["payload_sha256"]
-        args = [] if out is None else ["--out", out]
-        job = invoke(binary, "read", store, row["source"], cut, "--snapshot-id", row["id"], *args)
-        check_read(job.stdout, job.returncode, row, cut, out)
-        if out is not None:
-            return verified_body(out, row)
-
-    if pages is None:
-        for row in inputs:
-            read(row)
-        return receipt, None
-    workbook, *reports = inputs
-    listings = lmop.workbook(read(workbook), catalogue=True)
-    responses = (dict(url=r["url"], status=r["http_status"], date=r["retrieval_time"],
-                      sha256=r["payload_sha256"], body=read(r)) for r in reports)
-    sites = ghgrp.compile_sites(ghgrp.pages(responses), include_parents=True, history=True)
-    return receipt, (sites, listings, max(r["retrieval_time"] for r in reports), workbook["retrieval_time"])
 
 
 def build(args):

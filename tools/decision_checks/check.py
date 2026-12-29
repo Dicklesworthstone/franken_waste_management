@@ -102,6 +102,8 @@ def main():
     parser.add_argument("--warc", type=Path, help="local BD-000 EPA rows archive")
     parser.add_argument("--lmop-warc", type=Path, help="local BD-000 LMOP archive for national")
     parser.add_argument("--stage", type=Path, help="check national inputs against a standalone T1 CAS stage")
+    parser.add_argument("--from-mirror", type=Path, help="read national HH and LMOP from a BD-001 store at --as-of")
+    parser.add_argument("--pages", type=Path, help="new private directory or complete --from-mirror response set")
     parser.add_argument("--swis-warc", type=Path, help="local BD-000 California SWIS archive")
     registry = parser.add_mutually_exclusive_group()
     registry.add_argument("--check-frs", dest="echo", action="store_const", const=site_card.frs.WARC,
@@ -116,7 +118,7 @@ def main():
     task_input.add_argument("--queue", type=Path, help="original twin-tasks queue for contradictions")
     task_input.add_argument("--scenario", type=Path, help="assumptions for every P02 finding plus other tasks")
     parser.add_argument("--rank-in", type=Path, help="run the native mirror in a new private directory")
-    parser.add_argument("--mirror-binary", help="fwaste-mirror executable for --rank-in")
+    parser.add_argument("--mirror-binary", help="fwaste-mirror executable for --rank-in or --from-mirror")
     parser.add_argument("--texas-report", type=Path, help="check saved Texas choices beside the ranked queue")
     parser.add_argument("--review-costs", type=Path, help="optional Texas review costs in USD by facility ID")
     parser.add_argument("--review-ms", type=int, help="lower the search limit per width to 0–100 ms")
@@ -148,6 +150,11 @@ def main():
     if name != "national" and (args.stage is not None or args.lmop_warc is not None or args.all_sites
                                or args.lmop_id is not None):
         parser.error("--stage, --lmop-warc, --lmop-id and --all-sites require national")
+    if args.from_mirror is not None or args.pages is not None:
+        if name != "national" or not (args.from_mirror and args.pages and args.as_of):
+            parser.error("use national --from-mirror STORE --pages DIR --as-of UTC together")
+        if args.warc or args.lmop_warc or args.stage:
+            parser.error("--from-mirror cannot be combined with --warc, --lmop-warc or --stage")
     if args.lmop_id is not None and not re.fullmatch("[0-9]+", args.lmop_id):
         parser.error("expected a numeric LMOP landfill ID")
     if (args.compare_states or args.history) and (name != "national" or not any(
@@ -202,8 +209,10 @@ def main():
     if args.rank_in is not None:
         if (name != "contradictions" or args.report is not None or not (args.queue or args.scenario)):
             parser.error("--rank-in requires contradictions with --queue or --scenario and no --report")
-    elif args.scenario is not None or args.mirror_binary is not None:
-        parser.error("--scenario and --mirror-binary require --rank-in")
+    elif args.scenario is not None:
+        parser.error("--scenario requires --rank-in")
+    elif args.mirror_binary is not None and args.from_mirror is None:
+        parser.error("--mirror-binary requires --rank-in or --from-mirror")
     if name == "contradictions":
         if args.rank_in is None and (args.report is None) != (args.queue is None):
             parser.error("supply --queue and --report together to check a ranked mirror response")
@@ -288,7 +297,10 @@ def main():
             if args.compare_states:
                 threshold = int(args.threshold_st) if args.threshold_st else None
                 state_check = national.StateCheck(args.swis_warc or california.SWIS, threshold)
-            result = national.challenge(args.warc or national.ghgrp.WARC, args.lmop_warc or national.lmop.WARC,
+            mirror = None
+            if args.from_mirror:
+                mirror = national.Mirror(args.from_mirror, args.pages, args.mirror_binary or "fwaste-mirror")
+            result = national.challenge(args.warc, args.lmop_warc, mirror=mirror,
                                         ids=args.facility_id, name=args.name, state=args.state, as_of=args.as_of,
                                         stage=args.stage, all_sites=args.all_sites, echo=args.echo,
                                         lmop_id=args.lmop_id, near=args.near, state_check=state_check,

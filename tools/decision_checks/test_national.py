@@ -287,3 +287,32 @@ class Command(unittest.TestCase):
             self.assertNotIn("result", event)
             self.assertEqual(event["refusals"][0]["code"], f"FWASTE-REF-{code}")
             self.assertTrue(event["next_actions"][0]["why"])
+
+    def test_mirror_requires_one_source_and_a_complete_dated_request(self):
+        cut = ["--as-of", "2026-12-01T05:46:24Z"]
+        store = ["--from-mirror", "absent-bd001-store"]
+        pages = ["--pages", "absent-bd001-pages"]
+        for args in (["site", "--state", "TX", *store, *pages, *cut],
+                     ["national", *store, *cut], ["national", *pages, *cut],
+                     ["national", *store, *pages], ["national", "--mirror-binary", "unused"],
+                     ["national", *store, *pages, "--as-of", "2026-12-01"],
+                     *(["national", *store, *pages, *cut, flag, "unused"]
+                       for flag in ("--warc", "--lmop-warc", "--stage", "--rank-in", "--scenario"))):
+            with self.subTest(args=args):
+                run = self.cli(*args)
+                self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
+
+    def test_mirror_refuses_missing_or_unsafe_inputs_without_fallback(self):
+        store = Path(__file__).with_name("private-no-store")
+        for pages, status, code in ((store / "pages", 8, 531), (store.with_name("private-no-pages"), 5, 253)):
+            run = self.cli("national", "--facility-id", "1000090", "--history", "--point",
+                           "--from-mirror", store, "--pages", pages, "--mirror-binary", "unused",
+                           "--as-of", "2026-12-01T05:46:24Z")
+            self.assertEqual(run.returncode, status, run.stderr)
+            self.assertNotIn(store.name, run.stdout + run.stderr)
+            self.assertFalse(pages.exists())
+            event = json.loads(run.stdout)
+            self.assertNotIn("result", event)
+            self.assertEqual(event["refusals"][0]["code"], f"FWASTE-REF-{code}")
+            self.assertIn("store" if status == 8 else "mirror", event["refusals"][0]["why"])
+            self.assertTrue(event["next_actions"][0]["why"])

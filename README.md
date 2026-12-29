@@ -1302,9 +1302,11 @@ digest and every snapshot field against the pinned WARC and CDX files, tests rea
 one second early, and restores the 21 GHGRP count responses into a separate store.
 It also checks that truncation, an omitted response and a changed pin publish no
 snapshots. The full run reopens Grand Prairie's original capacity filing at row 447.
-It also compares a [mirror-only site index](#rebuild-the-federal-index-from-a-restored-mirror)
-with the archive version byte for byte. Keep the step log, store, pages and
-`receipt.json` local.
+It compares a [mirror-only site index](#rebuild-the-federal-index-from-a-restored-mirror)
+with the archive version byte for byte. It then reuses those pages to check
+two disposal histories against the original filings. The lookup must still
+refuse a cut one second before admission. Keep the step log, store, pages
+and `receipt.json` local.
 
 These snapshots describe HTTP observations. The valid date is the day observed.
 Each archive becomes visible at its last captured response. The BD-000 report
@@ -1747,9 +1749,9 @@ an independent comparison using `--check-mirror`.
 
 ### Look up a landfill nationwide
 
-Use the local BD-000 EPA rows and LMOP archives. With no selector, the
-[national lookup](tools/decision_checks/national.py) summarizes 1,125 federal reporters and
-2,641 program listings. Search by name or alias, state or territory, seven-digit reporting
+Use the local BD-000 EPA rows and LMOP archives or the complete BD-001 mirror.
+With no selector, the [national lookup](tools/decision_checks/national.py) summarizes
+1,125 federal reporters and 2,641 program listings. Search by name or alias, state or territory, seven-digit reporting
 ID, or LMOP landfill ID. Repeat `--facility-id` for a batch. Every requested ID must match.
 
 ```bash
@@ -1760,6 +1762,28 @@ python3 -I -B tools/decision_checks/check.py national --lmop-id 2295 | jq '.resu
 python3 -I -B tools/decision_checks/check.py national --facility-id 1001766 --check-frs |
   jq '.result.sites["1001766"].registry'
 ```
+
+To inspect the filings from a restored mirror, give `--pages` the private directory
+from the [index rebuild](#rebuild-the-federal-index-from-a-restored-mirror) or a new
+path outside the store. This example follows the first year that reported disposal
+exceeded the 2023 design capacity at one site and the missing years at another.
+
+```bash
+python3 -I -B tools/decision_checks/check.py national \
+  --from-mirror data/bd001-public/store --pages data/federal-pages \
+  --as-of 2026-12-01T05:46:24Z --history --facility-id 1002655 --facility-id 1010693 |
+  jq '.result | {known_from, federal_mirror, sites: (.sites | map_values(
+    .disposal | {status, missing_years, first_above: .history.first_above_2023_capacity}))}'
+```
+
+The reader checks all 98 snapshot IDs with `fwaste-mirror` at the requested cut
+and verifies both digests of every page before using it. Pass `--mirror-binary PATH`
+if needed. It never repairs or overwrites an existing directory. If the set is
+incomplete, choose a new path. The final source response needed for the lookup
+arrived at 05:46:21 UTC. The full release became available in the mirror three
+seconds later. `federal_mirror` records the inventory digest and admission time.
+Do not combine this mode with `--warc`, `--lmop-warc` or `--stage`. Registry and
+state comparisons still need their own local inputs. Keep their results private.
 
 `--all-sites` includes every record. The `sites` map holds RY2023 filings and all candidate
 program links. Searching for one candidate keeps its alternatives visible. The `lmop_only`
