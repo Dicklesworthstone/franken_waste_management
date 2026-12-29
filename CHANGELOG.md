@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-29 UTC | BD-023 · [Bound the end-to-end step runner](tests/e2e/harness.py) | The runner drains both output streams while writing input. A child can return a large response or reject a header before consuming the request. A blocked write now respects the step deadline and preserves partial output for diagnosis. |
 | Unreleased | 2026-12-29 UTC | BD-001 · [Look up a landfill from a restored mirror](README.md#look-up-a-landfill-nationwide) | National queries can now read the federal filings and program listings without the original archives. They can reuse the 98 pages saved by the site index builder, verify every page against the native mirror at the requested cut and preserve the source rows behind each year. |
 | Unreleased | 2026-12-28 UTC | BD-050 · [Read both intervals in a density conversion](README.md#restore-the-w0-material-tables) | A worked example for ten metric tons of loose municipal waste shows how the decimal precision of the volume differs from the uncertainty of the estimated density. |
 | Unreleased | 2026-12-28 UTC | BD-240 · [Check the tests behind each file heading](README.md#repeat-both-builds-in-a-second-checkout) | The public site builder checks every test file for results, counts distinct passes and matches the named skip and final totals. A new run needs at least 440 passes. Earlier illustrated builds still replay at their original minimum. |
