@@ -161,6 +161,21 @@ def check_saved_pages(pages, inputs):
                             "Supply the complete export or use a new --pages directory to recover it.")
 
 
+def check_destination(store, pages, output, *, reuse=False):
+    """Keep derived files out of the store and the independently verified response set."""
+    if output.exists() or output.is_symlink():
+        raise FileExistsError
+    dest = output.resolve()
+    if dest.is_relative_to(store.resolve()):
+        raise ValueError("choose a new output outside the native store")
+    if pages is not None:
+        if not reuse and (pages.exists() or pages.is_symlink()):
+            raise FileExistsError
+        folder = pages.resolve()
+        if dest.is_relative_to(folder) or folder.is_relative_to(dest):
+            raise ValueError("use distinct locations for the output and recovered pages")
+
+
 def read_mirror(store, binary, cut, pages=None, *, history=True, reuse=False):
     """Verify every native read, including the ones whose HTTP bytes are already on disk."""
     if pages is not None and pages.resolve().is_relative_to(store.resolve()):

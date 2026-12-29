@@ -14,6 +14,7 @@ import sys
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / "week1_capture")]
 import california as ca
 import california_owners
+import federal_mirror
 import ghgrp
 import payload
 import refresh
@@ -133,7 +134,16 @@ def revise(history, known_from, batch):
             versions.append(dict(body, known_from=known_from))
 
 
-def swis(paths, headers, sites):
+def check_swis_times(times, received, previous):
+    """No observation may predate its responses or overlap the preceding admission."""
+    if (not times or times != sorted(times) or times[0][:10] != times[-1][:10]
+            or (previous is not None and times[0] <= previous)
+            or (received is not None and times[-1] > received)):
+        raise ghgrp.Refusal(208, 3, "inconsistent SWIS observation times",
+                            "Use disjoint captures in order with receipts at or after the final response.")
+
+
+def swis(paths, headers, sites, *, received=None, previous=None):
     """Verify one SWIS capture and read the activity table and both role tables from those bytes."""
     warc, digest, cdx, cdx_pin = paths
     index = payload.entries(payload.verified(cdx, cdx_pin, 128 << 10), swis_refresh.NAME)
@@ -141,6 +151,7 @@ def swis(paths, headers, sites):
                                        swis_refresh.NAME))
     if [r["url"] for r in rows] != swis_refresh.urls() or any(r["status"] != 200 or not r["body"] for r in rows):
         refresh.incomplete("unexpected SWIS response inventory")
+    check_swis_times([r["date"] for r in rows], received, previous)
     shapes, _, records = swis_refresh.exports(rows, headers)
     by_url = {r["url"]: r for r in rows}
     joined = ca.join(sites, records)
@@ -157,8 +168,21 @@ def swis(paths, headers, sites):
     return shapes, sources, batch, max(s["captured_at"] for s in sources.values())
 
 
+def check_cut(at, cut):
+    if cut is not None and at > cut:
+        raise ghgrp.Refusal(253, 5, "state evidence was not available at this cut",
+                            f"Omit the later observation or use --as-known-at {at} or later.")
+
+
 def build(args):
-    sites, hh_at = ghgrp.read_release(args.warc, include_parents=True)
+    mirror = None
+    if args.from_mirror is not None:
+        federal_mirror.check_destination(args.from_mirror, args.pages, args.out, reuse=True)
+        mirror, records = federal_mirror.read_mirror(args.from_mirror, args.mirror_binary or "fwaste-mirror",
+                                                    args.as_known_at, args.pages, history=False, reuse=True)
+        sites, _, hh_at, _ = records
+    else:
+        sites, hh_at = ghgrp.read_release(args.warc or ghgrp.WARC, include_parents=True)
     history, sources = {}, {}
     as187 = "tx.as187@fy2024"
     sources[as187] = dict(source="tx.tceq", url=AS187, sha256=tx.DIGESTS[tx.STATE], captured_at=AS187_AT,
@@ -166,15 +190,26 @@ def build(args):
     revise(history, max(hh_at, AS187_AT), texas(sites, tx.read_csv(tx.FRS), tx.read_csv(tx.STATE), as187))
     headers, found, batch, at = swis(swis_refresh.baseline(), None, sites)
     sources.update(found)
+    latest = max(hh_at, at, AS187_AT)
+    check_cut(latest, args.as_known_at)
     revise(history, max(hh_at, at), batch)
     for root, pin in args.swis or []:
         received, paths = refresh.pinned_files(Path(root), swis_refresh.SCOPE, pin, [swis_refresh.NAME])
-        _, found, batch, _ = swis(paths[swis_refresh.NAME], headers, sites)
+        # Even a repeat filing has a receipt. Do not backdate a refresh
+        # to the last changed card or the date printed on its measurement.
+        check_cut(received, args.as_known_at)
+        _, found, batch, _ = swis(paths[swis_refresh.NAME], headers, sites, received=received, previous=latest)
         if found.keys() & sources.keys():
             raise ghgrp.Refusal(208, 3, "two SWIS captures on one date", "Supply captures from different days.")
         sources.update(found)
         revise(history, received, batch)
-    return publish(compile_cards(history, sources, scope="bd-000", hh_sha256=ghgrp.DIGEST), args.out)
+        latest = received
+    receipt = publish(compile_cards(history, sources, scope="bd-000", hh_sha256=ghgrp.DIGEST), args.out)
+    if mirror is not None:
+        # Keep the transport receipt separate. The same source observations
+        # must have the same card bytes and pin, whichever way we read them.
+        receipt.update(federal_mirror=mirror, state_known_from=latest)
+    return receipt
 
 
 def compile_cards(history, sources, *, scope, hh_sha256):
@@ -200,9 +235,19 @@ def publish(cards, path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--warc", type=Path, default=ghgrp.WARC)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--warc", type=Path, help="local BD-000 federal archive")
+    source.add_argument("--from-mirror", type=Path, help="read the federal release from a BD-001 store")
+    parser.add_argument("--pages", type=Path, help="new private directory or complete set of federal responses")
+    parser.add_argument("--as-known-at", help="UTC cut for the mirror and every state observation")
+    parser.add_argument("--mirror-binary", help="path to fwaste-mirror")
     parser.add_argument("--swis", nargs=2, action="append", metavar=("DIR", "SHA256"),
                         help="a later capture from swis_refresh.py and its manifest digest, oldest first")
     parser.add_argument("--out", type=Path, required=True, help="new file under a private data directory")
     options = parser.parse_args()
+    if options.from_mirror is None:
+        if any(v is not None for v in (options.pages, options.as_known_at, options.mirror_binary)):
+            parser.error("--pages, --as-known-at and --mirror-binary require --from-mirror")
+    elif options.pages is None or not options.as_known_at:
+        parser.error("--from-mirror requires --pages and --as-known-at")
     sys.exit(ghgrp.run(lambda: build(options)))

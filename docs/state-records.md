@@ -21,6 +21,24 @@ It prints the file's pin and three counts: sites, sites with a comparable figure
 changed between captures. A later capture adds a dated card and leaves the earlier one as it was, so a question
 asked at an earlier date keeps its answer.
 
+If you restored the BD-001 mirror, it can supply the federal filings for this step. You still
+need the Texas tables and the private California capture. Reuse the complete federal page
+directory from the [index rebuild](../README.md#rebuild-the-federal-index-from-a-restored-mirror)
+or choose a new private directory. Keep the card file outside both the store and those pages.
+
+```bash
+python3 -I -B tools/decision_checks/state_cards.py \
+  --from-mirror data/bd001-public/store --pages data/federal-pages \
+  --as-known-at 2026-12-01T05:46:55Z --out data/cards/state-dec1.json
+```
+
+The mirror admitted the federal release at 05:46:24 UTC. The last state source used by
+the first edition arrived at 05:46:55 UTC. For a later edition, add `--swis DIR SHA256`
+and advance the cut to at least that observation's receipt time. A cut before an input
+became available refuses the build and leaves the output path unused. The receipt records
+the federal inventory separately, so the same filings and state inputs yield identical
+card bytes from either source. Both routes keep export disabled.
+
 ## Ask about a site
 
 Set `INDEX`, `PIN`, `CARDS` and `CARDS_PIN` to the two files and their pins. The federal index comes from

@@ -2,7 +2,9 @@
 from copy import deepcopy
 from fractions import Fraction
 import hashlib
+import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -171,6 +173,67 @@ class Handoff(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             sc.publish(make(), CARDS)
         self.assertEqual(hashlib.sha256(CARDS.read_bytes()).digest(), before)
+
+
+class Recovery(unittest.TestCase):
+    def test_receipt_cannot_precede_responses_or_overlap_an_earlier_admission(self):
+        activity, last = "2026-12-20T20:36:08Z", "2026-12-20T20:36:18Z"
+        sc.check_swis_times([activity, last], LATER, FIRST)
+        sc.check_swis_times([activity, last], last, FIRST)
+        for times, received, previous in (([activity, last], activity, FIRST),
+                                          ([activity, last], LATER, activity),
+                                          ([last, activity], LATER, FIRST),
+                                          ([FIRST, last], LATER, None)):
+            with self.subTest(times=times, received=received, previous=previous):
+                with self.assertRaises(sc.ghgrp.Refusal) as caught:
+                    sc.check_swis_times(times, received, previous)
+                self.assertEqual((caught.exception.code, caught.exception.status), (208, 3))
+
+    def test_accept_the_receipt_second_but_never_a_future_revision(self):
+        sc.check_cut(FIRST, FIRST)
+        sc.check_cut(FIRST, LATER)
+        sc.check_cut(LATER, LATER)
+        with self.assertRaises(sc.ghgrp.Refusal) as caught:
+            sc.check_cut(LATER, "2026-12-20T20:36:24Z")
+        self.assertEqual((caught.exception.code, caught.exception.status), (253, 5))
+        self.assertIn("--as-known-at " + LATER, caught.exception.remedy)
+
+    def test_mirror_requires_the_store_pages_and_cut_as_one_source(self):
+        with TemporaryDirectory() as folder:
+            out = Path(folder) / "state.json"
+            store = ["--from-mirror", folder]
+            pages = ["--pages", str(Path(folder) / "pages")]
+            cut = ["--as-known-at", FIRST]
+            for flags in (store, pages, cut, [*store, *cut], [*store, *pages], [*pages, *cut],
+                          ["--mirror-binary", "unused"], [*store, *pages, *cut, "--warc", "ignored"]):
+                with self.subTest(flags=flags):
+                    p = self.generate(out, *flags)
+                    self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+                    self.assertFalse(out.exists())
+
+    def test_refuse_missing_mirror_and_keep_state_out_of_both_federal_locations(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            store, pages = root / "store", root / "pages"
+            store.mkdir()
+            pages.mkdir()
+            for parent, exit_code, code in [(store, 8, 531), (pages, 8, 531), (root, 5, 253)]:
+                with self.subTest(parent=parent):
+                    out = parent / "state.json"
+                    p = self.generate(out, "--from-mirror", store, "--pages", pages, "--as-known-at", LATER,
+                                      "--mirror-binary", "unused")
+                    self.assertEqual(p.returncode, exit_code, p.stderr)
+                    error = json.loads(p.stdout)
+                    self.assertEqual(error["refusals"][0]["code"], f"FWASTE-REF-{code}")
+                    self.assertTrue(error["next_actions"][0]["why"])
+                    self.assertNotIn("pin", error)
+                    self.assertFalse(out.exists())
+                    self.assertEqual((list(pages.iterdir()), list(store.iterdir())), ([], []))
+
+    @staticmethod
+    def generate(out, *flags):
+        return subprocess.run([sys.executable, "-I", "-B", sc.__file__, "--out", out, *flags],
+                              capture_output=True, text=True, timeout=20)
 
 
 if __name__ == "__main__":

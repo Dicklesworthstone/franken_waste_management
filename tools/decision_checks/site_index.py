@@ -10,7 +10,7 @@ import unicodedata
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import national
 from national import ghgrp, lmop
-from federal_mirror import read_mirror
+from federal_mirror import check_destination, read_mirror
 
 
 def place(row):
@@ -68,14 +68,7 @@ def build(args):
     mirror, records = None, None
     store = args.from_mirror or args.check_mirror
     if store:
-        outputs = [args.out] + ([args.pages] if args.pages else [])
-        if any(path.resolve().is_relative_to(store.resolve()) for path in outputs):
-            raise ValueError("keep the index and recovered pages outside the native store")
-        if any(path.exists() or path.is_symlink() for path in outputs):
-            raise FileExistsError
-        if args.pages and (args.out.resolve().is_relative_to(args.pages.resolve())
-                           or args.pages.resolve().is_relative_to(args.out.resolve())):
-            raise ValueError("use distinct locations for the index and recovered pages")
+        check_destination(store, args.pages, args.out)
         mirror, records = read_mirror(store, args.mirror_binary, args.as_known_at, args.pages)
     if records is None:
         sites, hh_at = ghgrp.read_release(args.warc or ghgrp.WARC, include_parents=True, history=True,
