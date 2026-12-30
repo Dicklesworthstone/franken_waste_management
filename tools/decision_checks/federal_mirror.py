@@ -190,12 +190,15 @@ def check_pages_location(store, pages, *, flag="--pages"):
                             f"Choose a private {flag} directory outside the store.")
 
 
-def page_reader(store, binary, cut, pages, inputs, *, reuse, flag="--pages"):
+def page_reader(store, binary, cut, pages, inputs, *, reuse, flag="--pages", existing_only=False):
     """Verify every native read, including the ones whose HTTP bytes are already on disk."""
-    saved = pages is not None and reuse and (pages.is_symlink() or pages.exists())
+    saved = pages is not None and (reuse or existing_only) and (pages.is_symlink() or pages.exists())
     if pages is not None:
         if saved:
             check_saved_pages(pages, inputs, flag=flag)
+        elif existing_only:
+            raise ghgrp.Refusal(253, 5, "missing saved pages",
+                                f"Choose the existing national {flag} directory or recover the cited pages separately.")
         else:
             pages.mkdir(mode=0o700)
 

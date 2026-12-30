@@ -102,14 +102,16 @@ def check_site_index(run, work, binary, rows):
             and (archive["hh"], archive["lmop"]) == (1125, 2641)
             and canonical(restored) == canonical(archive | {"mirror": mirror}),
             "the federal index or receipt changed between archive and native reads")
-    check_national(run, work / "store", binary, pages, mirror)
+    history = check_national(run, work / "store", binary, pages, mirror)
+    check_citations(run, work, binary, pages, mirror, inputs, history)
     check_registry(run, work, binary, pages, mirror, rows)
 
 
 def check_national(run, store, binary, pages, mirror):
     """Recover the cited years, including repeated methods and a gap, from the same private pages."""
     query = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/check.py", "national",
-             "--history", "--facility-id", "1002655", "--facility-id", "1010693"]
+             "--history", "--facility-id", "1002655", "--facility-id", "1010693",
+             "--facility-id", "1000090", "--facility-id", "1000370", "--facility-id", "1000176"]
     native = [*query, "--from-mirror", store, "--mirror-binary", binary, "--pages", pages]
     cut = mirror["known_from"]
     before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
@@ -130,6 +132,54 @@ def check_national(run, store, binary, pages, mirror):
     expected = result | {"federal_mirror": mirror, "known_from": cut}
     require(canonical(restored) == canonical(archive | {"result": expected}),
             "the archive and mirror disagree on the histories or release receipt")
+    return restored
+
+
+def check_citations(run, work, binary, pages, mirror, inputs, history):
+    """Reopen two methods from different pages, a zero, a blank, a missing year and a capacity."""
+    report, folder = work / "history.json", work / "cited"
+    with report.open("xb") as stream:
+        stream.write(canonical(history))
+    command = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/filing.py",
+               "--report", report, "--from-mirror", work / "store", "--mirror-binary", binary]
+    before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
+    earlier = [*command, "--as-of", "2026-12-01T05:46:23Z", "--pages", pages]
+    year = ["--facility-id", "1002655", "--year", "1968"]
+    run_step(run, "filing-early", [*earlier, *year], bead="BD-001", mirror=False, expected=5, refusal=253)
+    command.extend(["--as-of", mirror["as_known_at"]])
+    new = [*command, "--recover-to", folder]
+    missing = run_step(run, "filing-gap", [*new, "--facility-id", "1010693", "--year", "2010"],
+                       bead="BD-001", mirror=False, expected=5, refusal=253)
+    require("rows" not in missing and not folder.exists(), "a gap produced a row or export")
+    fresh = run_step(run, "filing-new", [*new, *year], bead="BD-001", mirror=False)
+    saved = [*command, "--pages", pages]
+    again = run_step(run, "filing-reused", [*saved, *year], bead="BD-001", mirror=False)
+    require(canonical(fresh) == canonical(again) and fresh["federal_mirror"] == mirror
+            and fresh["pages_read"] == len(fresh["rows"]) == 2 and fresh["cited_rows_only"] is True
+            and fresh["export_authorized"] is fresh["decision_grade"] is False,
+            "reopening the two 1968 methods changed the evidence or its scope")
+    expected = set()
+    for item, ordinal in zip(fresh["rows"], (7708, 6859)):
+        site = history["result"]["sites"]["1002655"]
+        snap = admission.locate(inputs, site["pages"][item["page"] - 1])
+        expected.add(snap["payload_sha256"])
+        body = payload.verified(folder / snap["payload_sha256"], snap["payload_sha256"], snap["byte_len"])
+        raw = json.loads(body, parse_int=str, parse_float=str)[ordinal - 1]
+        require(raw["facility_id"] == "1002655" and raw["hist_waste_disposal_year"] == "1968"
+                and raw["histyr_ann_wste_disposal_qty"] == item["reported_t"] == "316700.0102"
+                and raw["histyr_ann_wste_qty_mthd_used"] == item["method"] and item["row"] == ordinal
+                and snap["id"] == item["snapshot_id"] and snap["cas_digest"] == item["cas_digest"],
+                "a disposal amount, method or page differs from the pinned source row")
+    require(len(expected) == 2 and {p.name for p in folder.iterdir()} == expected, "unexpected page export")
+    for name, key, selector, number, value in (
+            ("zero", "1000176", ["--year", "2017"], 408, "0"),
+            ("empty", "1000370", ["--empty-table", "annual"], 3398, None),
+            ("capacity", "1000090", ["--capacity"], 447, "10768174")):
+        answer = run_step(run, "filing-" + name, [*saved, "--facility-id", key, *selector], bead="BD-001", mirror=False)
+        row, = answer["rows"]
+        require(row["row"] == number and row["reported_t"] == value and row["empty_table"] is (value is None),
+                f"{name} changed the reported quantity or its source")
+    require(before == {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}, "a citation changed the saved pages")
 
 
 def check_registry(run, work, binary, pages, mirror, rows):

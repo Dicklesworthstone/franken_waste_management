@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-001 · [Reopen a cited EPA quantity](README.md#trace-a-balance-to-the-original-rows) | Check one reporter's disposal methods, design capacity or empty table marker against a restored mirror. A saved national history can now retrieve just the pages it cites. Each row keeps its source value, position and snapshot identity. |
 | Unreleased | 2026-12-29 UTC | BD-001 · [Recover the EPA registry comparison](README.md#look-up-a-landfill-nationwide) | A national query can recover the ECHO download from the same mirror as the filings. It checks a separate snapshot and response at the later ECHO cut, keeps the 98 site pages reusable and shows a shared registry ID even when the other reporter falls outside the selection. |
 | Unreleased | 2026-12-29 UTC | BD-001 · [Recover the federal inputs to private state cards](docs/state-records.md#prepare-the-file) | The Texas and California card builder can use the same 98 recovered federal responses as the national reader. It checks the state receipts against the requested cut, keeps the state output separate and reproduces the original card pins. |
 | Unreleased | 2026-12-29 UTC | BD-023 · [Bound the end-to-end step runner](tests/e2e/harness.py) | The runner drains both output streams while writing input. A child can return a large response or reject a header before consuming the request. A blocked write now respects the step deadline and preserves partial output for diagnosis. |

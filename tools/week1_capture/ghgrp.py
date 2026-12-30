@@ -32,6 +32,18 @@ def page_inventory():
             for table, count in TOTALS.items() for start in range(0, count, 10000)}
 
 
+def page_rows(url, body):
+    """Decode one cited page without renumbering rows or rounding decimal tokens."""
+    table, count = page_inventory()[url]
+    try:
+        rows = json.loads(body, parse_int=str, parse_float=str)
+    except ValueError as exc:
+        raise ValueError(f"invalid Envirofacts JSON at {url}") from exc
+    if not isinstance(rows, list) or len(rows) != count:
+        raise ValueError(f"expected {count} rows at {url}")
+    return table, rows
+
+
 def pages(responses):
     expected = page_inventory()
     seen = set()
@@ -42,13 +54,7 @@ def pages(responses):
         if url in seen or response["status"] != 200 or not response["body"]:
             raise ValueError(f"repeated or failed Envirofacts page {url}")
         seen.add(url)
-        table, count = expected[url]
-        try:
-            rows = json.loads(response["body"], parse_int=str, parse_float=str)
-        except ValueError as exc:
-            raise ValueError(f"invalid Envirofacts JSON at {url}") from exc
-        if not isinstance(rows, list) or len(rows) != count:
-            raise ValueError(f"expected {count} rows at {url}")
+        table, rows = page_rows(url, response["body"])
         yield table, rows, dict(url=url, sha256=response["sha256"], captured_at=response["date"])
     if seen != expected.keys():
         raise ValueError(f"missing Envirofacts page {min(expected.keys() - seen)}")

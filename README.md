@@ -1860,6 +1860,34 @@ python3 -I -B tools/decision_checks/check.py national --facility-id 1002655 --hi
   python3 -I -B tools/week1_capture/payload.py --compare-stage "$store"
 ```
 
+To check a cited quantity after restoring the mirror, pass the national history
+to `filing.py`. The history supplies the page and row numbers. The reader
+resolves each page against the frozen inventory, asks the mirror to read it at
+the chosen cut and checks the bytes before looking up the reporter.
+
+```bash
+store=data/bd001-public/store
+cut=2026-12-01T05:46:24Z
+python3 -I -B tools/decision_checks/check.py national --facility-id 1002655 --history \
+  --from-mirror "$store" --pages data/federal-pages --as-of "$cut" |
+  python3 -I -B tools/decision_checks/filing.py --facility-id 1002655 --year 1968 \
+    --from-mirror "$store" --pages data/federal-pages --as-of "$cut" |
+  jq '.rows[] | {page, row, method, source_value, snapshot_id}'
+```
+
+The two methods appear on separate pages, at rows 7708 and 6859. Read the
+amount once when reconstructing the year. The reader reports the cited rows
+only. It cannot tell whether someone removed other citations from a saved report.
+
+Use `--report FILE` for a saved history, including one made from the original
+archive. If the 98 pages are gone, replace `--pages` on **the filing command**
+with `--recover-to NEW_PRIVATE_DIRECTORY` to retrieve just the cited pages.
+Keep those source files private. The directory must be new and outside the store.
+Use `--capacity` for the reported design capacity, or `--empty-table annual`
+or `--empty-table historic` for an explicit empty marker. A reported zero
+returns `"0"`, a marker returns `null`, and an uncited year returns
+`FWASTE-REF-253` without a quantity.
+
 #### Find nearby reports
 
 ```bash
