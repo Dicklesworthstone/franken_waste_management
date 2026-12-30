@@ -2384,6 +2384,10 @@ cover every expense. It authorizes no purchase.
 With `--scenario`, the checker can fill in an absent `task.value` for the named active acceptance
 task in `other_tasks`. Supplied values must already agree. It refuses a quote after the simulation
 date, a price that only breaks even when the counter promises a gain, or a conflicting task value.
+In the example, the first nonnegative price and the first profitable price both round up to
+$61.78/st. The last price that loses money in every scenario is $30.21/st. The queue replay
+checks the three boundaries separately. If the worst case breaks even at an exact cent,
+the first profitable counter is one cent higher.
 The caller identifies the affected decision and supplies the cost. Neither the task link nor the
 quote's authenticity is established by this arithmetic check.
 
