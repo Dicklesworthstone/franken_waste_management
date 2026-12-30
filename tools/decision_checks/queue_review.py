@@ -14,7 +14,7 @@ from ghgrp import Refusal, verified
 from site_index import write_new
 
 
-def lifetime_measurement(profile, quote, task_id, error_years, *, queue=None, scenario=None):
+def lifetime_measurement(profile, quote, task_id, error_years, *, queue=None, scenario=None, cut=None):
     """Price one prospective observation from the same profile and checked simulation quote."""
     if (
         type(error_years) is not int
@@ -31,6 +31,9 @@ def lifetime_measurement(profile, quote, task_id, error_years, *, queue=None, sc
     as_of = e124.document(quote)["as_of"]
     if as_of[:10] > audit.MIRROR_DATE:
         raise e124.QuoteMismatch("quote postdates the mirror simulation cut")
+    if cut is not None and as_of > cut:
+        raise Refusal(253, 5, "the lifetime quote was not yet available at this cut",
+                      f"Supply an earlier quote or use --as-of {as_of} or later.")
     observation = table["bounded_error"][str(error_years)]
     lo, hi = observation["reduction_cents"]
     result = {

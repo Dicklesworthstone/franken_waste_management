@@ -8,7 +8,8 @@ from math import ceil, floor, prod
 import california as ca
 import texas_source as tx
 import frs
-from ghgrp import Refusal, read_sites, verified
+from ghgrp import Refusal, verified
+from federal_mirror import filing_sites, registry_reader, with_filing_source
 
 
 def select(sites, ids, name, state):
@@ -278,7 +279,7 @@ def compare_states(sites, result, swis, as_of, *, ranges=False):
         texas_cards(sites, result, ranges=ranges)
 
 
-def investigate(sites, keys, swis, as_of, threshold, echo=None):
+def investigate(sites, keys, swis, as_of, threshold, echo=None, *, recover_registry=None):
     latest = max(page["captured_at"] for site in sites.values() for page in site["pages"])
     if as_of is not None and as_of < latest:
         raise Refusal(253, 5, "incomplete federal evidence at this cut",
@@ -292,32 +293,43 @@ def investigate(sites, keys, swis, as_of, threshold, echo=None):
     result = dict(sites=cards, reporting_year=2023, known_from=latest, threshold_st=threshold,
                   digest_sha256={ca.EPA.name: ca.EPA_SHA}, current_control_claim=False,
                   export_authorized=False, decision_grade=False, capacity_disclosure_claim=False)
-    if echo is not None:
+    if echo is not None or recover_registry is not None:
         if as_of is not None and as_of < frs.CAPTURED:
             raise Refusal(253, 5, "ECHO registry evidence was not yet available",
                           f"Use --as-of {frs.CAPTURED} or later, or omit the FRS comparison.")
-        national = frs.compare(sites, echo)
+        if recover_registry is None:
+            national = frs.compare(sites, echo)
+        else:
+            receipt, body = recover_registry()
+            national = frs.compare(sites, echo, downloaded=body)
+            national["mirror"] = receipt
         links = national.pop("sites")
         result["digest_sha256"].update(national.pop("digest_sha256"))
         result["national_frs"] = national
         for key, card in cards.items():
             card["registry"] = links[key]
     compare_states(sites, result, swis, as_of)
-    if echo is not None:
+    if echo is not None or recover_registry is not None:
         result["known_from"] = max(result["known_from"], frs.CAPTURED)
         result["registry_review"] = registry_review(cards)
     result["as_of"] = as_of or result["known_from"]
     return result
 
 
-def challenge(path, swis, *, ids, name, state, as_of, threshold, echo=None):
+def challenge(path, swis, *, ids, name, state, as_of, threshold, echo=None, frs_pages=None):
     try:
-        sites = read_sites(path, include_parents=True)
+        registry = None
+        if frs_pages is not None:
+            registry = registry_reader(path.store, path.binary, as_of, path.pages, frs_pages)
+        sites, receipt = filing_sites(path, include_parents=True)
         keys = select(sites, ids, name, state)
-        return investigate(sites, keys, swis, as_of, threshold, echo)
+        result = investigate(sites, keys, swis, as_of, threshold, echo, recover_registry=registry)
+        return with_filing_source(result, receipt)
     except Refusal as exc:
         if exc.code == 530:
             raise Refusal(530, 8, "unrecognized facility evidence", exc.remedy) from exc
+        if frs_pages is not None and "--as-known-at" in exc.remedy:
+            raise Refusal(exc.code, exc.status, str(exc), exc.remedy.replace("--as-known-at", "--as-of")) from exc
         raise
     except FileNotFoundError as exc:
         raise Refusal(253, 5, "missing facility evidence",

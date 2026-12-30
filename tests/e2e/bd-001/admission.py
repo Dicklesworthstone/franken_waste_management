@@ -104,8 +104,33 @@ def check_site_index(run, work, binary, rows):
             "the federal index or receipt changed between archive and native reads")
     history = check_national(run, work / "store", binary, pages, mirror)
     check_twin_inputs(run, work, work / "store", binary, pages, mirror)
+    check_state_inputs(run, work / "store", binary, pages, inputs)
     check_citations(run, work, binary, pages, mirror, inputs, history)
     check_registry(run, work, binary, pages, mirror, rows)
+
+
+def check_state_inputs(run, store, binary, pages, inputs):
+    """Check the original permits and signed balances before the later workbook was admitted."""
+    command = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/check.py", "texas-source"]
+    read = [*command, "--hh-store", store, "--mirror-binary", binary, "--pages", pages, "--as-of"]
+    before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
+    cut = "2026-12-01T05:44:05Z"
+    early = run_step(run, "permits-early", [*read, "2026-12-01T05:44:04Z"], mirror=False,
+                     bead="BD-001", expected=5, refusal=253)
+    require("result" not in early and cut in early["next_actions"][0]["why"], "missing HH recovery cut")
+    archive = run_step(run, "permits-release", command, mirror=False, bead="BD-001")
+    restored = run_step(run, "permits-restored", [*read, cut], mirror=False, bead="BD-001")
+    filings = [r for r in inputs if r["url"] != lmop.URL]
+    require(len(filings) == 97 and {r["known_from"] for r in filings} == {cut}, "wrong HH release")
+    mirror = dict(as_known_at=cut, known_from=cut, pages=len(filings),
+                  inventory_sha256=hashlib.sha256(canonical(filings)).hexdigest())
+    result = archive["result"]
+    require(result["matched"] == 76 and result["union"]["count"] == 54 and result["as_of"] == "2024-08-31"
+            and result["mandatory"] == ["1007276", "1007894"], "Texas cohort or reporting period changed")
+    expected = result | {"federal_mirror": mirror, "export_authorized": False}
+    require(canonical(restored) == canonical(archive | {"result": expected})
+            and before == {p.name: p.stat().st_mtime_ns for p in pages.iterdir()},
+            "restored HH disagrees on a permit, signed balance, source or saved page")
 
 
 def check_twin_inputs(run, work, store, binary, pages, mirror):

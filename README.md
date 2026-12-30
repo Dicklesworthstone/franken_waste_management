@@ -2078,6 +2078,22 @@ both rounded endpoints against that site's retained result. It also exchanges
 two permits that leave the median unchanged, swaps annual files and introduces
 a conflicting total. Keep the inputs and transcript local.
 
+If you have the admitted BD-001 store, both `texas-source` and the filing replay can read
+the 97 Subpart HH pages without the EPA archive or the later LMOP workbook.
+
+```bash
+hh=(--hh-store data/bd001-public/store --pages data/twin-pages --as-of 2026-12-01T05:44:05Z)
+python3 -I -B tools/decision_checks/check.py texas-source "${hh[@]}" --reviews 3 --stress-pct 10 |
+  jq '.result | {federal_mirror, as_of, matched, mandatory, union, review}'
+python3 -I -B tests/e2e/gate-twin-07/filings.py data/restored-tx "${hh[@]}"
+```
+
+Use a new private page directory or a complete set from an earlier recovery. A national
+set works too. The reader leaves the workbook unopened, rechecks every filing against the
+store at the requested second, and checks all three retained Texas tables. In the comparison,
+`federal_mirror.as_known_at` dates the read. The separate `as_of` still dates the Texas balance.
+Pass `--mirror-binary PATH` to the checker or `--binary PATH` to the filing replay if needed.
+
 Of 76 matches, 54 are open A/B sites without a shared permit. The 2023 union counts repeated
 facility-year totals once and refuses a point estimate on disagreement. The August 31, 2024 comparison
 adds eight months at the 2023 rate. That portion is an extrapolation. Fields ending in `_t` use
@@ -2097,6 +2113,19 @@ QA. It cannot establish what was known in 2024 or authorize a decision.
 
 Run this locally with the BD-000 EPA and CalRecycle captures. Use `--warc PATH` for a different
 location of the same EPA archive and `--swis-warc PATH` for the same SWIS archive.
+
+`california-source`, `california-owners` and `site` can use the
+[same federal store and pages](#rebuild-the-texas-comparison). Keep SWIS local. Set
+`--as-of` to at least `2026-12-01T05:46:49Z` for the activity records and
+`2026-12-01T05:46:55Z` for roles. For a registry check, add `--frs-pages` with a separate
+directory at or after the ECHO capture.
+
+```bash
+python3 -I -B tools/decision_checks/check.py site --facility-id 1000046 \
+  --hh-store data/bd001-public/store --pages data/twin-pages --frs-pages data/registry-pages \
+  --as-of 2026-12-01T05:48:39Z |
+  jq '.result | {as_of, federal_mirror, registry: .national_frs.mirror, sites}'
+```
 
 ```bash
 python3 -I -B tools/decision_checks/check.py california-source |
@@ -2273,6 +2302,11 @@ fwaste-mirror twin-tasks --queue queue.json |
 The check compares the whole supplied queue, including tie breaks before score rounding.
 It cannot establish that the queue includes every real decision or that the supplied costs
 are accurate. Running without a queue only reconstructs the source evidence.
+
+To recover the filings, add `--hh-store data/bd001-public/store --pages data/twin-pages`
+and `--as-of 2026-12-02T00:00:00Z` to `contradictions`. This is the first second of the
+native ranking date. For a lifetime task choose a cut that also covers the quote timestamp.
+Keep the new ranking directory outside both the store and the page directory.
 
 ### Review Texas discrepancies beside the ranked queue
 

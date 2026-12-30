@@ -23,6 +23,7 @@ import site_card
 import texas
 import texas_review
 import texas_source
+from federal_mirror import FilingStore
 
 
 def mismatch(name, digest):
@@ -103,7 +104,9 @@ def main():
     parser.add_argument("--lmop-warc", type=Path, help="local BD-000 LMOP archive for national")
     parser.add_argument("--stage", type=Path, help="check national inputs against a standalone T1 CAS stage")
     parser.add_argument("--from-mirror", type=Path, help="read national HH and LMOP from a BD-001 store at --as-of")
-    parser.add_argument("--pages", type=Path, help="new private directory or complete --from-mirror response set")
+    parser.add_argument("--hh-store", type=Path,
+                        help="read just the 97 HH pages from a BD-001 store for a state or contradiction check")
+    parser.add_argument("--pages", type=Path, help="new private directory or complete recovered response set")
     parser.add_argument("--swis-warc", type=Path, help="local BD-000 California SWIS archive")
     registry = parser.add_mutually_exclusive_group()
     registry.add_argument("--check-frs", dest="echo", action="store_const", const=site_card.frs.WARC,
@@ -111,7 +114,7 @@ def main():
     registry.add_argument("--echo-warc", dest="echo", type=Path,
                           help="compare registry IDs using another local copy of the pinned ECHO archive")
     registry.add_argument("--frs-pages", type=Path,
-                          help="compare registry IDs from --from-mirror in a separate private response directory")
+                          help="compare registry IDs from the mirror in a separate private response directory")
     parser.add_argument("--as-of", help="capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--report", type=Path, help="saved measurement, Texas, twin-tasks or twin-f3-eval output, or -")
     parser.add_argument("--markets", type=Path, help="original twin-f3-eval market roster, or - for stdin")
@@ -120,7 +123,7 @@ def main():
     task_input.add_argument("--queue", type=Path, help="original twin-tasks queue for contradictions")
     task_input.add_argument("--scenario", type=Path, help="assumptions for every P02 finding plus other tasks")
     parser.add_argument("--rank-in", type=Path, help="run the native mirror in a new private directory")
-    parser.add_argument("--mirror-binary", help="fwaste-mirror executable for --rank-in or --from-mirror")
+    parser.add_argument("--mirror-binary", help="fwaste-mirror executable for a native ranking or restored read")
     parser.add_argument("--texas-report", type=Path, help="check saved Texas choices beside the ranked queue")
     parser.add_argument("--review-costs", type=Path, help="optional Texas review costs in USD by facility ID")
     parser.add_argument("--review-ms", type=int, help="lower the search limit per width to 0–100 ms")
@@ -152,7 +155,14 @@ def main():
     if name != "national" and (args.stage is not None or args.lmop_warc is not None or args.all_sites
                                or args.lmop_id is not None):
         parser.error("--stage, --lmop-warc, --lmop-id and --all-sites require national")
-    if args.from_mirror is not None or args.pages is not None or args.frs_pages is not None:
+    if args.hh_store is not None:
+        if name not in ("texas-source", *california_cases, "site", "contradictions"):
+            parser.error("--hh-store requires a state source, site or contradictions check")
+        if args.warc or args.from_mirror or not (args.pages and args.as_of):
+            parser.error("use --hh-store STORE --pages DIR --as-of UTC without --warc or --from-mirror")
+        if args.frs_pages is not None and name != "site":
+            parser.error("--hh-store with --frs-pages requires site")
+    elif args.from_mirror is not None or args.pages is not None or args.frs_pages is not None:
         if name != "national" or not (args.from_mirror and args.pages and args.as_of):
             parser.error("use national --from-mirror STORE --pages DIR --as-of UTC together")
         if args.warc or args.lmop_warc or args.stage:
@@ -188,8 +198,8 @@ def main():
                                        or args.state not in (None, "CA")):
         parser.error("--swis-warc requires a California source comparison")
     if args.as_of is not None:
-        if name not in ("california-owners", "site", "national"):
-            parser.error("--as-of requires california-owners, site or national")
+        if not args.hh_store and name not in ("california-owners", "site", "national"):
+            parser.error("--as-of requires california-owners, site, national or --hh-store")
         try:
             if datetime.strptime(args.as_of, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != args.as_of:
                 raise ValueError
@@ -213,8 +223,8 @@ def main():
             parser.error("--rank-in requires contradictions with --queue or --scenario and no --report")
     elif args.scenario is not None:
         parser.error("--scenario requires --rank-in")
-    elif args.mirror_binary is not None and args.from_mirror is None:
-        parser.error("--mirror-binary requires --rank-in or --from-mirror")
+    elif args.mirror_binary is not None and not (args.from_mirror or args.hh_store):
+        parser.error("--mirror-binary requires --rank-in, --from-mirror or --hh-store")
     if name == "contradictions":
         if args.rank_in is None and (args.report is None) != (args.queue is None):
             parser.error("supply --queue and --report together to check a ranked mirror response")
@@ -252,6 +262,9 @@ def main():
     if (args.profile, args.quote, args.measurements, args.queue, args.report, args.scenario, args.markets,
             args.texas_report, args.review_costs).count(Path("-")) > 1:
         parser.error("only one input may come from stdin")
+    filings = args.warc or california.EPA
+    if args.hh_store is not None:
+        filings = FilingStore(args.hh_store, args.pages, args.mirror_binary or "fwaste-mirror", args.as_of)
     try:
         if name == "f3":
             try:
@@ -276,7 +289,7 @@ def main():
                     price = queue_review.lifetime_measurement(read_input(args.profile, e124.LIMIT),
                                                               read_input(args.quote, e124.LIMIT),
                                                               args.lifetime_task, args.error_years,
-                                                              queue=queue, scenario=scenario)
+                                                              queue=queue, scenario=scenario, cut=args.as_of)
                 if args.rank_in:
                     ranking = partial(queue_review.rank, directory=args.rank_in, scenario=scenario,
                                       binary=args.mirror_binary or "fwaste-mirror", measurement=price)
@@ -290,8 +303,8 @@ def main():
             except OSError as exc:
                 raise texas_source.ghgrp.Refusal(253, 5, "unreadable queue or review input",
                                                  "Supply readable copies of the requested inputs.") from exc
-            result = contradictions.challenge(args.warc or california.EPA, queue, report,
-                                              ranking=ranking, review=companion)
+            result = contradictions.challenge(filings, queue, report, ranking=ranking,
+                                              review=companion, rank_in=args.rank_in)
             if price is not None:
                 result["lifetime_measurement"] = price
         elif name == "national":
@@ -309,15 +322,15 @@ def main():
                                         lmop_id=args.lmop_id, near=args.near, state_check=state_check,
                                         history=args.history)
         elif name == "site":
-            result = site_card.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
+            result = site_card.challenge(filings, args.swis_warc or california.SWIS,
                                          ids=args.facility_id, name=args.name, state=args.state,
                                          as_of=args.as_of, threshold=int(args.threshold_st) if args.threshold_st else None,
-                                         echo=args.echo)
+                                         echo=args.echo, frs_pages=args.frs_pages)
         elif name in california_cases:
-            result = california.challenge(args.warc or california.EPA, args.swis_warc or california.SWIS,
+            result = california.challenge(filings, args.swis_warc or california.SWIS,
                                           owners=name == "california-owners", as_of=args.as_of)
         elif name == "texas-source":
-            result = texas_source.challenge(args.warc or texas_source.ghgrp.WARC, reviews=args.reviews,
+            result = texas_source.challenge(filings, reviews=args.reviews,
                                             stress_pct=args.stress_pct or 0, method=args.method or "optimal")
         elif args.profile is not None:
             profile = read_input(args.profile, e124.LIMIT)

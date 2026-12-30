@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import sys
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "week1_capture"))
 import admission
@@ -21,6 +22,10 @@ import payload
 # payloads, provenance, rights, parser and both clocks *before* any page export.
 MIRROR_INVENTORY = "70f4d4ae30d3dd7248bad5ff0d2f9a010adaf03b7e2577db6a7aa7f825cae9aa"
 MIRROR_CUT = "2026-12-01T05:46:24Z"
+# The 97 HH pages are a separate admission, before the LMOP workbook.
+# Reproduce this commitment from the anchored HH inventory alone.
+HH_INVENTORY = "bb1d53435576e85adb108aba58bbf7c1f44549c034eecd0274b0d893eb49d29c"
+HH_CUT = "2026-12-01T05:44:05Z"
 # One ECHO response. Independently reproducible from admission.release("epa.echo-fetch", "epa.echo")
 # filtered to frs.URL. The ECHO capture completes after the federal site index.
 FRS_INVENTORY = "2a7f61213cd86f77e921575592c09d998fa92506d365e72dfd2e8213058c05f6"
@@ -151,7 +156,7 @@ def verified_body(path, row):
     return body
 
 
-def check_saved_pages(pages, inputs, *, flag="--pages"):
+def check_saved_pages(pages, inputs, *, flag="--pages", filings_only=False):
     """A previous export is read-only. Never fill holes in it or mix releases."""
     info = pages.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -160,9 +165,13 @@ def check_saved_pages(pages, inputs, *, flag="--pages"):
     wanted = {r["payload_sha256"] for r in inputs}
     with os.scandir(pages) as files:
         for entry in files:
+            # A national directory can serve an earlier filing-only read.
+            # Do not open or count its later workbook as evidence.
+            if filings_only and entry.name == lmop.XLSX and entry.is_file(follow_symlinks=False):
+                continue
             if entry.name not in wanted or not entry.is_file(follow_symlinks=False):
                 raise ghgrp.Refusal(531, 8, "unexpected entry in federal pages",
-                                    f"Use only the complete set from --from-mirror, or choose a new {flag} directory.")
+                                    f"Supply only the complete response set or choose a new {flag} directory.")
             wanted.remove(entry.name)
     if wanted:
         raise ghgrp.Refusal(253, 5, "missing federal pages",
@@ -190,12 +199,13 @@ def check_pages_location(store, pages, *, flag="--pages"):
                             f"Choose a private {flag} directory outside the store.")
 
 
-def page_reader(store, binary, cut, pages, inputs, *, reuse, flag="--pages", existing_only=False):
+def page_reader(store, binary, cut, pages, inputs, *, reuse, flag="--pages", existing_only=False,
+                filings_only=False):
     """Verify every native read, including the ones whose HTTP bytes are already on disk."""
     saved = pages is not None and (reuse or existing_only) and (pages.is_symlink() or pages.exists())
     if pages is not None:
         if saved:
-            check_saved_pages(pages, inputs, flag=flag)
+            check_saved_pages(pages, inputs, flag=flag, filings_only=filings_only)
         elif existing_only:
             raise ghgrp.Refusal(253, 5, "missing saved pages",
                                 f"Choose the existing national {flag} directory or recover the cited pages separately.")
@@ -215,6 +225,12 @@ def page_reader(store, binary, cut, pages, inputs, *, reuse, flag="--pages", exi
     return read
 
 
+def compile_hh(inputs, read, *, parents, history):
+    responses = (dict(url=r["url"], status=r["http_status"], date=r["retrieval_time"],
+                      sha256=r["payload_sha256"], body=read(r)) for r in inputs)
+    return ghgrp.compile_sites(ghgrp.pages(responses), include_parents=parents, history=history)
+
+
 def read_mirror(store, binary, cut, pages=None, *, history=True, reuse=False, catalogue=True):
     check_pages_location(store, pages)
     inputs, receipt = mirror_inventory(store, binary, cut, from_store=pages is not None)
@@ -225,10 +241,55 @@ def read_mirror(store, binary, cut, pages=None, *, history=True, reuse=False, ca
         return receipt, None
     workbook, *reports = inputs
     listings = lmop.workbook(read(workbook), catalogue=catalogue)
-    responses = (dict(url=r["url"], status=r["http_status"], date=r["retrieval_time"],
-                      sha256=r["payload_sha256"], body=read(r)) for r in reports)
-    sites = ghgrp.compile_sites(ghgrp.pages(responses), include_parents=catalogue, history=history)
+    sites = compile_hh(reports, read, parents=catalogue, history=history)
     return receipt, (sites, listings, max(r["retrieval_time"] for r in reports), workbook["retrieval_time"])
+
+
+class FilingStore(NamedTuple):
+    store: Path
+    pages: Path
+    binary: str
+    cut: str
+
+
+def filing_sites(source, *, include_parents=False):
+    """Read all reporters before resolving any shared permits or ranking tasks."""
+    if not isinstance(source, FilingStore):
+        return ghgrp.read_sites(source, include_parents=include_parents), None
+    store, pages, binary, cut = source
+    try:
+        check_pages_location(store, pages)
+        check_store(store, cut)
+        name = admission.public_sources()["epa.ghgrp_hh_tt-rows"]
+        # Discover the frozen rows at admission, recheck each at the user's cut.
+        at = min(HH_CUT, cut)
+        job = invoke(binary, "snapshots", store, name, at)
+        result = mirror_result(job.stdout, job.returncode, "snapshots", name, at, HH_CUT)
+        rows = snapshot_rows(result, name, set(ghgrp.page_inventory()), at, known=HH_CUT)
+        digest = hashlib.sha256(admission.canonical(rows)).hexdigest()
+        if digest != HH_INVENTORY:
+            raise ghgrp.Refusal(530, 8, "HH inventory differs from the pinned release",
+                                "Reconcile the 97 HH pages with the anchored EPA rows archive.")
+        admission.require(all(row["known_from"] == HH_CUT for row in rows), "wrong HH admission time")
+        if cut < HH_CUT:
+            raise ghgrp.Refusal(253, 5, "incomplete HH release", f"Retry with --as-of {HH_CUT} or later.")
+        read = page_reader(store, binary, cut, pages, rows, reuse=True, filings_only=True)
+        sites = compile_hh(rows, read, parents=include_parents, history=False)
+        return sites, dict(as_known_at=cut, known_from=HH_CUT, pages=len(rows), inventory_sha256=digest)
+    except ghgrp.Refusal as exc:
+        remedy = exc.remedy.replace("--as-known-at", "--as-of").replace("--from-mirror", "--hh-store")
+        raise ghgrp.Refusal(exc.code, exc.status, str(exc), remedy) from exc
+    except FileNotFoundError as exc:
+        raise ghgrp.Refusal(253, 5, "missing mirror input or page directory parent",
+                            "Check the BD-001 store, executable and parent of --pages.") from exc
+
+
+def with_filing_source(report, receipt):
+    if receipt is not None:
+        report.update(federal_mirror=receipt, export_authorized=False)
+        if "known_from" in report:
+            report["known_from"] = max(report["known_from"], receipt["known_from"])
+    return report
 
 
 def registry_reader(store, binary, cut, pages, frs_pages):

@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "week1_capture"))
 import ghgrp
+from federal_mirror import filing_sites, with_filing_source
 import texas
 import texas_review
 
@@ -251,7 +252,7 @@ def review_balances(result, balances, reference, reviews, stress_pct, method):
 
 def challenge(path=ghgrp.WARC, *, reviews=None, stress_pct=0, method="optimal"):
     try:
-        sites = ghgrp.read_sites(path)
+        sites, receipt = filing_sites(path)
         links, unmatched = join(sites, read_csv(FRS), read_csv(STATE))
         result, balances = reconstruct(sites, links)
         reference = compare_saved(result, balances, read_csv(texas.SOURCE))
@@ -263,7 +264,8 @@ def challenge(path=ghgrp.WARC, *, reviews=None, stress_pct=0, method="optimal"):
                             "Restore the pinned inputs or pass --warc with the local EPA archive.") from exc
     except (ValueError, KeyError, ArithmeticError, OSError) as exc:
         raise ghgrp.Refusal(531, 8, str(exc), "Inspect the reported facility and restore the frozen inputs.") from exc
-    return dict(result, reporting_year=2023, as_of="2024-08-31", archive_date="2026-12-01",
-                extrapolation="8/12 of last reported annual total", unmatched=unmatched,
-                matched=len(links), excluded=len(links) - len(balances),
-                digest_sha256={ghgrp.WARC.name: ghgrp.DIGEST, **{k.name: v for k, v in DIGESTS.items()}})
+    result.update(reporting_year=2023, as_of="2024-08-31", archive_date="2026-12-01",
+                  extrapolation="8/12 of last reported annual total", unmatched=unmatched,
+                  matched=len(links), excluded=len(links) - len(balances),
+                  digest_sha256={ghgrp.WARC.name: ghgrp.DIGEST, **{k.name: v for k, v in DIGESTS.items()}})
+    return with_filing_source(result, receipt)

@@ -94,6 +94,15 @@ class Assembly(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "economics"):
             bridge.rank(self.source, None, **{**args, "scenario": wire(self.spec)})
 
+    def test_a_quote_later_on_the_mirror_date_cannot_move_an_earlier_review(self):
+        at = "2026-12-02T00:00:01Z"
+        args = RAW, wire(dict(vector(), as_of=at)), "task:example-e124", 1
+        with self.assertRaises(bridge.Refusal) as refused:
+            bridge.lifetime_measurement(*args, cut="2026-12-02T00:00:00Z")
+        self.assertEqual((refused.exception.code, refused.exception.status), (253, 5))
+        self.assertIn(at, refused.exception.remedy)
+        self.assertEqual(bridge.lifetime_measurement(*args, cut=at), bridge.lifetime_measurement(*args))
+
     def test_lifetime_only_fills_the_named_unpriced_scenario_task(self):
         # These quote vectors exercise arithmetic. The e2e script uses the real binary.
         quote = wire(dict(vector(), as_of="2026-12-02T00:00:00Z"))

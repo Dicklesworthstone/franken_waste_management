@@ -4,10 +4,12 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import national
+import federal_mirror
 
 
 def row(year, qty, table="annual", method="weighed"):
@@ -256,6 +258,70 @@ class Command(unittest.TestCase):
     def cli(self, *args):
         return subprocess.run([sys.executable, "-I", "-B", Path(__file__).with_name("check.py"), *args],
                               text=True, capture_output=True, timeout=12)
+
+    def test_filing_only_reads_require_the_source_cut_and_a_separate_destination(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store, pages = root / "store", root / "pages"
+            read = ["--hh-store", store, "--pages", pages, "--as-of", federal_mirror.HH_CUT]
+            for args in [
+                ["national", *read], ["texas", *read], ["texas-source", *read[:-2]],
+                ["texas-source", *read, "--warc", "other"], ["texas-source", *read, "--from-mirror", store],
+                ["site", "--state", "TX", *read, "--lmop-warc", "other"],
+                ["contradictions", *read, "--frs-pages", "echo"],
+                ["california-owners", *read, "--stage", "other"],
+            ]:
+                with self.subTest(args=args):
+                    run = self.cli(*args)
+                    self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
+            for args in [["texas-source"], ["site", "--state", "TX"], ["contradictions"]]:
+                run = self.cli(*args, *read)
+                self.assertEqual(run.returncode, 5, run.stderr)
+                event = json.loads(run.stdout)
+                self.assertEqual(event["refusals"][0]["code"], "FWASTE-REF-253")
+                self.assertIn("mirror", event["refusals"][0]["why"])
+                self.assertNotIn("result", event)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_a_native_ranking_cannot_be_backdated_or_written_over_the_evidence(self):
+        scenario = Path(__file__).resolve().parents[2] / "tests/e2e/bd-234/scenario.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for at, folder, status, code in [
+                (federal_mirror.HH_CUT, base / "queue", 5, 253),
+                ("2026-12-02T00:00:00Z", base / "store/queue", 8, 531),
+                ("2026-12-02T00:00:00Z", base / "pages", 8, 531),
+                ("2026-12-02T00:00:00Z", base, 8, 531),
+            ]:
+                run = self.cli("contradictions", "--hh-store", base / "store", "--pages", base / "pages",
+                               "--as-of", at, "--scenario", scenario, "--rank-in", folder)
+                self.assertEqual(run.returncode, status, run.stderr)
+                env = json.loads(run.stdout)
+                self.assertEqual(env["refusals"][0]["code"], f"FWASTE-REF-{code}")
+                self.assertTrue(env["next_actions"][0]["why"])
+                if code == 253:
+                    self.assertIn("2026-12-02", env["next_actions"][0]["why"])
+                else:
+                    self.assertIn("--rank-in", env["next_actions"][0]["why"])
+            self.assertEqual(list(base.iterdir()), [])
+
+    def test_only_the_national_workbook_can_sit_beside_a_complete_filing_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry = {"payload_sha256": "a" * 64}
+            (root / national.lmop.XLSX).touch()
+            with self.assertRaises(national.ghgrp.Refusal) as missing:
+                federal_mirror.check_saved_pages(root, [entry], filings_only=True)
+            self.assertEqual(missing.exception.code, 253)
+            (root / entry["payload_sha256"]).touch()
+            federal_mirror.check_saved_pages(root, [entry], filings_only=True)
+            with self.assertRaises(national.ghgrp.Refusal) as extra:
+                federal_mirror.check_saved_pages(root, [entry])
+            self.assertEqual(extra.exception.code, 531)
+            (root / "unexpected").touch()
+            with self.assertRaises(national.ghgrp.Refusal) as wrong:
+                federal_mirror.check_saved_pages(root, [entry], filings_only=True)
+            self.assertEqual(wrong.exception.code, 531)
 
     def test_incompatible_arguments_and_invalid_cuts(self):
         for args in (["site", "--state", "PA"], ["site", "--state", "TX", "--stage", "."],

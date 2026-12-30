@@ -10,7 +10,8 @@ from math import ceil, floor
 import re
 
 import texas_source as source
-from ghgrp import Refusal, WARC as EPA, DIGEST as EPA_SHA, read_sites, verified
+from ghgrp import Refusal, WARC as EPA, DIGEST as EPA_SHA, verified
+from federal_mirror import filing_sites, with_filing_source
 import warcread
 
 
@@ -273,6 +274,9 @@ def reconstruct(sites, records, reference):
 def replay(sites, archive, *, owners, as_of):
     """One checked join supplies both the cohort reports and the individual site view."""
     records, count, stamp = read_activity(archive)
+    if as_of is not None and as_of < stamp:
+        raise Refusal(253, 5, "California activity records were not yet available",
+                      f"Use --as-of {stamp} or later for the SWIS activity comparison.")
     joined = saved(JOINED, JOINED_SHA)
     report, links = reconstruct(sites, records, joined)
     roles = None
@@ -295,9 +299,9 @@ def replay(sites, archive, *, owners, as_of):
 def challenge(path=EPA, swis=SWIS, *, owners=False, as_of=None):
     try:
         archive = verified(swis, SWIS_SHA, 2 << 20)
-        sites = read_sites(path, include_parents=owners)
+        sites, receipt = filing_sites(path, include_parents=owners)
         report, roles, _, _ = replay(sites, archive, owners=owners, as_of=as_of)
-        return roles if owners else report
+        return with_filing_source(roles if owners else report, receipt)
     except Refusal as exc:
         # Do not echo a supplied path or filename in a captured refusal.
         if exc.code == 530:
@@ -305,7 +309,7 @@ def challenge(path=EPA, swis=SWIS, *, owners=False, as_of=None):
         raise
     except FileNotFoundError as exc:
         raise Refusal(253, 5, "missing California comparison input",
-                      "Restore the P02 files and supply the local --warc and --swis-warc captures.") from exc
+                      "Restore the P02 files and supply the pinned local --swis-warc and EPA filings.") from exc
     except OSError as exc:
         raise Refusal(531, 8, "unreadable California comparison input",
                       "Check local file permissions and restore the pinned releases.") from exc
