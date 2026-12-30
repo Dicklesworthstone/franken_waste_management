@@ -1,9 +1,10 @@
 """Run the BD-024 register selector and ingest as separate native processes.
 
-Only the two host tools handle retained public observations. No archived
-rows or bootstrap draws go into Cargo, test fixtures, logs or the registry.
+Retained observations stay on the host. No archived rows or bootstrap
+draws go into Cargo, test fixtures, logs or the registry.
 """
 import argparse
+from datetime import datetime
 from fractions import Fraction
 from hashlib import sha256
 from hmac import compare_digest
@@ -11,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,10 +25,13 @@ sys.path[:0] = [str(HERE.parent), str(ROOT / "tools/decision_checks")]
 import harness
 from step_log import distinct, integer
 import twin_bench as bench
+from federal_mirror import FilingStore, filing_sites, with_filing_source
+from ghgrp import Refusal
 
 MATRIX = tuple("KA-WST-" + n for n in ("63", "64", "64b", "64c", "65", "76", "92"))
 GATE = "GATE-TWIN-07"
 BEAD = "BD-024"
+REPLAY_ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, ArithmeticError, subprocess.SubprocessError)
 
 
 def check(ok, why):
@@ -60,6 +65,16 @@ def invoke(program, args=(), *, cwd=ROOT, request=None):
 def problem(code, reason, action):
     return dict(refusals=[dict(code=f"FWASTE-REF-{code:03d}", why=reason)],
                 next_actions=[dict(kind="human", argv=[], why=action)])
+
+
+def failure(exc):
+    if isinstance(exc, Refusal):
+        return exc.status, problem(exc.code, str(exc), exc.remedy)
+    if isinstance(exc, FileNotFoundError):
+        return 5, problem(253, "Missing local replay input.",
+                          "Check the native executables, captures and P02 tables for this case.")
+    return 8, problem(531, "Replay could not complete: "+type(exc).__name__,
+                      "Verify the native tools, source digests and local archive.")
 
 
 def rounded(value, places):
@@ -116,7 +131,7 @@ def compare(fixture, code, answer, reference):
     return display
 
 
-def evaluate(program, row, archives):
+def evaluate(program, row, archives, mirror=None):
     key = row["id"]
     raw, reference, controls = archives.get(key, (None, None, {}))
     request = {k: row[k] for k in ("id", "revision", "inputs")}
@@ -125,6 +140,11 @@ def evaluate(program, row, archives):
     if raw is not None:
         request["archive"] = bench.encoded(raw).decode()
         receipt.update(projection=bench.digest(raw), sources=raw["sources"], controls=controls)
+        if mirror is not None:
+            # Keep the historical identifiers inside the digest-bound request.
+            # The receipt describes the actual input to this replay.
+            receipt.update(locked_projection_sources=receipt.pop("sources"), federal_archive_read=False)
+            with_filing_source(receipt, mirror)
         if key == "KA-WST-76":
             reference = dict(reference, unit="st/cy")
             receipt.update(captured_at=raw["captured_at"], requested_release=row["inputs"]["release"],
@@ -150,13 +170,23 @@ def evaluate(program, row, archives):
 
 
 class Replay:
-    def __init__(self, parent, selector, ingest):
+    def __init__(self, parent, selector, ingest, source=None):
+        self.source = source
+        self.tools = {selector.name: selector, ingest.name: ingest}
+        check(len(self.tools) == 2, "selector and calculator need separate names")
+        self.options = []
+        if source is not None:
+            mirror = Path(source.binary)
+            check("fwaste-mirror" not in self.tools and not any(mirror.samefile(p) for p in self.tools.values()),
+                  "use a separate native mirror executable")
+            self.tools["fwaste-mirror"] = mirror
+            self.options = ["--hh-store", "<store>", "--pages", "<pages>", "--as-of", source.cut,
+                            "--mirror-binary", "fwaste-mirror"]
+        self.programs = {name: digest(p.read_bytes()) for name, p in self.tools.items()}
         self.folder = Path(tempfile.mkdtemp(prefix="ka-", dir=parent))
         self.run_id = os.environ.get("FWASTE_E2E_RUN_ID") or "bd-024-" + uuid.uuid4().hex
         check(self.run_id.strip(), "empty run id")
         self.selector, self.ingest = selector, ingest
-        check(selector.name != ingest.name, "selector and calculator need separate names")
-        self.programs = {p.name: digest(p.read_bytes()) for p in (selector, ingest)}
         self.steps = []
         print("Private evidence", self.folder, file=sys.stderr)
 
@@ -191,36 +221,49 @@ class Replay:
             check(selected[0]["revision"] == int(args[1]), "selector ignored requested revision")
         self.log("select", command, start, code, dict(requested=requested, selected=selected))
         executed, verified, failures = [], [], []
+        filings = unavailable = None
         for row in selected:
             key = row["id"]
             start = time.monotonic_ns()
+            # One federal inventory (or one failure) for the whole selection.
+            # A separate state failure must not suppress the other calculation.
+            if key in bench.ARCHIVED and filings is None and unavailable is None:
+                try:
+                    filings = filing_sites(self.source or bench.WARC)
+                except REPLAY_ERRORS as exc:
+                    unavailable = exc
             try:
-                code, reply = evaluate(self.ingest, row, bench.cases([key]))
-            except (OSError, ValueError, KeyError, IndexError, TypeError, ArithmeticError,
-                    subprocess.SubprocessError) as exc:
-                missing = isinstance(exc, FileNotFoundError)
-                code = 5 if missing else 8
+                if key in bench.ARCHIVED and unavailable is not None:
+                    raise unavailable
+                archives = bench.cases([key], filings=filings)
+                code, reply = evaluate(self.ingest, row, archives, filings[1] if filings else None)
+            except REPLAY_ERRORS as exc:
+                code, issue = failure(exc)
                 reply = dict(id=key, revision=row["revision"], input_digest=bench.digest(row["inputs"]),
                              expected=row["expected"], actual=None, verified=False, executed=False,
-                             **problem(253 if missing else 531, "Replay could not complete: "+type(exc).__name__,
-                                       "Verify the native tools, source digests and local archive."))
-            self.log(key, [self.ingest.name, "<", reply["input_digest"]], start, code, reply)
+                             **issue)
+                if key in bench.ARCHIVED and filings:
+                    with_filing_source(reply, filings[1])
+            command = [self.ingest.name, "<", reply["input_digest"]]
+            if self.options and key in bench.ARCHIVED:
+                command = ["bash", "tests/e2e/bd-024/run.sh", key, str(row["revision"]), *self.options]
+            self.log(key, command, start, code, reply)
             if reply["executed"]:
                 executed.append(key)
             if reply["verified"]:
                 verified.append(key)
             else:
-                failures.append(code)
+                failures.append((code, int(reply["refusals"][0]["code"][-3:])))
         start = time.monotonic_ns()
         selected_ids = [r["id"] for r in selected]
         summary = dict(requested=requested, selected=selected_ids, executed=executed, verified=verified)
         if requested != selected_ids or requested != executed or requested != verified:
-            code = 8 if 8 in failures or not failures else failures[0]
-            summary.update(problem(531 if code == 8 else 253, "Incomplete KA replay.",
+            code, reason = next((f for f in failures if f[0] == 8), failures[0] if failures else (8, 531))
+            summary.update(problem(reason, "Incomplete KA replay.",
                                    "Resolve the unverified cases listed in the individual envelopes."))
         else:
             code = 0
-        self.log("reconcile", ["bash", "tests/e2e/bd-024/run.sh", *args], start, code, summary)
+        self.log("reconcile", ["bash", "tests/e2e/bd-024/run.sh", *args, *self.options], start, code, summary)
         print(bench.encoded(summary).decode(), file=sys.stderr)
         return code
 
@@ -257,8 +300,8 @@ class Replay:
             saved.write(stream)
         code, schema = invoke(self.selector, ["--check-steps", self.run_id], request=stream)
         check(code == 0 and schema == {"steps": len(self.steps)}, "invalid ADR-VER-04 step log")
-        for program in (self.selector, self.ingest):
-            check(compare_digest(digest(program.read_bytes()), self.programs[program.name]),
+        for name, program in self.tools.items():
+            check(compare_digest(digest(program.read_bytes()), self.programs[name]),
                   "executable changed during replay")
         for step in self.steps:
             body = (self.folder / step["envelope_digest"][7:]).read_bytes()
@@ -268,22 +311,51 @@ class Replay:
         print(f"Schema and envelope digests checked for {len(self.steps)} steps. {digest(stream)}", file=sys.stderr)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--matrix", action="store_true")
     parser.add_argument("--negative", action="store_true")
+    parser.add_argument("--hh-store", type=Path, help="read the HH filings from the admitted BD-001 store")
+    parser.add_argument("--pages", type=Path, help="new private directory or complete saved response set")
+    parser.add_argument("--as-of", help="UTC capture cut to the second")
+    parser.add_argument("--mirror-binary", help="path to fwaste-mirror (default: search PATH)")
     parser.add_argument("case", nargs="*")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if int(args.matrix)+int(args.negative)+bool(args.case)!=1 or len(args.case)>2:
         parser.error("supply --matrix, --negative or a KA id [revision]")
+    if any(v is not None for v in (args.hh_store, args.pages, args.as_of, args.mirror_binary)):
+        if not args.matrix and (not args.case or args.case[0] not in bench.ARCHIVED):
+            parser.error("the HH mirror applies only to KA-WST-76, KA-WST-92 or --matrix")
+        if not (args.hh_store and args.pages and args.as_of) or args.mirror_binary == "":
+            parser.error("supply --hh-store STORE --pages DIR --as-of UTC together")
+        try:
+            if datetime.strptime(args.as_of, "%Y-%m-%dT%H:%M:%SZ").isoformat()+"Z" != args.as_of:
+                raise ValueError
+        except ValueError:
+            parser.error("expected --as-of in UTC to the second, YYYY-MM-DDTHH:MM:SSZ")
+    return args
+
+
+def main():
+    args = parse_args(sys.argv[1:])
     os.umask(0o077)
     paths = [Path(os.environ.get(env, ROOT / "data/bin" / default)).resolve(strict=True)
              for env, default in (("FWASTE_KA_SELECT", "ka_select"), ("FWASTE_KA_TWIN", "ka_twin"))]
     for path in paths:
         check(path.is_file() and os.access(path, os.X_OK), "need both native executables")
     parent = ROOT/"data"
+    source = None
+    if args.hh_store is not None:
+        binary = shutil.which(args.mirror_binary or "fwaste-mirror")
+        if not binary:
+            raise Refusal(253, 5, "Missing native mirror executable.",
+                          "Pass --mirror-binary with the path to fwaste-mirror.")
+        if any(parent.resolve().is_relative_to(p.resolve()) for p in (args.hh_store, args.pages)):
+            raise Refusal(531, 8, "Private KA output would overlap the mirror inputs.",
+                          "Keep the store and the page directory separate from the output directory.")
+        source = FilingStore(args.hh_store, args.pages, str(Path(binary).resolve(strict=True)), args.as_of)
     parent.mkdir(mode=0o700, exist_ok=True)
-    runner = Replay(parent, *paths)
+    runner = Replay(parent, *paths, source)
     code = runner.negatives() if args.negative else runner.run(["--matrix"] if args.matrix else args.case)
     runner.save()
     return code
@@ -292,8 +364,7 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-        missing = isinstance(exc, FileNotFoundError)
-        print(bench.encoded(problem(253 if missing else 531, "Cannot run the KA check: "+type(exc).__name__,
-                                    "Check the binaries, archive and selector output.")).decode(), file=sys.stderr)
-        sys.exit(5 if missing else 8)
+    except REPLAY_ERRORS as exc:
+        code, issue = failure(exc)
+        print(bench.encoded(issue).decode(), file=sys.stderr)
+        sys.exit(code)

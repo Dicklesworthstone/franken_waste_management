@@ -85,7 +85,7 @@ def check_disposal(records, reference):
         raise ValueError("SWIS disposal activities differ from the P02 release")
 
 
-def read_activity(raw):
+def read_activity(raw, *, as_of=None):
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
         rows = [r for r in warcread.responses(stream, keep_limit=4 << 20) if r["url"] == URL]
     if len(rows) != 1 or rows[0]["status"] != 200 or not rows[0]["body"]:
@@ -93,9 +93,13 @@ def read_activity(raw):
     body = rows[0]["body"]
     if hashlib.sha256(body).hexdigest() != ACTIVITY_SHA:
         raise Refusal(530, 8, "SWIS activity digest mismatch", "Restore the anchored SWIS capture.")
+    stamp = rows[0]["date"]
+    if as_of is not None and as_of < stamp:
+        raise Refusal(253, 5, "California activity records were not yet available",
+                      f"Use --as-of {stamp} or later for the SWIS activity comparison.")
     records, size = parse_activity(body)
     check_disposal(records, saved(DISPOSAL, DISPOSAL_SHA))
-    return records, size, rows[0]["date"]
+    return records, size, stamp
 
 
 def join(sites, records):
@@ -273,10 +277,7 @@ def reconstruct(sites, records, reference):
 
 def replay(sites, archive, *, owners, as_of):
     """One checked join supplies both the cohort reports and the individual site view."""
-    records, count, stamp = read_activity(archive)
-    if as_of is not None and as_of < stamp:
-        raise Refusal(253, 5, "California activity records were not yet available",
-                      f"Use --as-of {stamp} or later for the SWIS activity comparison.")
+    records, count, stamp = read_activity(archive, as_of=as_of)
     joined = saved(JOINED, JOINED_SHA)
     report, links = reconstruct(sites, records, joined)
     roles = None

@@ -52,12 +52,14 @@ Cases 63 through 65 and the three negative tests need no source captures.
 a missing case 64c with its lock rows removed, and a changed lock. Rejection
 requires the expected code (541, 541 and 538 respectively) and exit 8.
 
-Cases 76 and 92 also need the private December 1, 2026 EPA archive
-`data/week1/week1-20261201/warc/epa.ghgrp_hh_tt-rows.warc.gz` and the P02 tables in
+Cases 76 and 92 need the December 1, 2026 EPA filings and the P02 tables in
 `.mor/run-20261130T2200Z/repro/P02-SB-landfill-identification/`. California reads
-`ca.swis-fetch.warc.gz` beside the EPA archive and `ca_swis_disposal_activities.csv`
+`data/week1/week1-20261201/warc/ca.swis-fetch.warc.gz` and `ca_swis_disposal_activities.csv`
 in P02. Texas needs `frs_tx_programs.csv`, `tx_as187_fy2024_landfills.csv` and
-`tx_joined.csv`. Keep these in the local, excluded trees. The runner works
+`tx_joined.csv`. By default the driver reads `epa.ghgrp_hh_tt-rows.warc.gz`
+and its index beside the California archive. You can also
+[read the admitted federal mirror](#replay-from-the-admitted-federal-mirror).
+Keep the files in the local, excluded trees. The runner works
 offline. It verifies the original input digests, rebuilds the joins and checks
 a second digest over the complete calculation inputs. An unavailable source
 cannot pass a case.
@@ -88,6 +90,42 @@ The [driver](../tests/e2e/bd-024/run.py) passes every log back through
 checks. The independent runner must still supply the trusted command bindings,
 execute the cases from a clean checkout and verify the resulting records.
 The matrix cannot close BD-024.
+
+## Replay from the admitted federal mirror
+
+If the original federal capture is offline, use the
+[restored store](../README.md#rebuild-the-native-twin-inputs-from-an-admitted-mirror)
+with the same private state files and the two native examples above.
+Supply a new directory for the pages or reuse a complete, private export.
+
+```bash
+hh=(--hh-store data/bd001-public/store --pages data/twin-pages
+    --mirror-binary data/bin/fwaste-mirror)
+bash tests/e2e/bd-024/run.sh KA-WST-92 "${hh[@]}" --as-of 2026-12-01T05:44:05Z
+bash tests/e2e/bd-024/run.sh --matrix "${hh[@]}" --as-of 2026-12-01T05:46:49Z
+```
+
+The first command reproduces the 54-site Texas calculation, including
+both negative balances. The second runs seven cases and returns exit 8.
+California still differs on the median, empty intersections, survivors,
+pair count and robust orders. The original B4 file remains unauthenticated.
+At a cut between those commands the California case returns exit 5 with
+the earliest SWIS capture time and the matrix continues through Texas.
+The cut applies to the admitted federal pages and California capture.
+It does not redate the P02 benchmarks or the historical B4 release.
+
+The driver checks the inventory and asks the native mirror to read all
+97 HH pages at the requested cut, even with saved pages. Both calculations
+use that one set of observations. An available EPA archive cannot stand
+in for a failed mirror read. Restore missing inputs on `FWASTE-REF-253`.
+On `FWASTE-REF-530`, compare the inventory and page digests with the
+admitted release before retrying in a fresh directory.
+
+Inspect `federal_mirror` for the actual cut, admission time, count and
+inventory digest. `programs` includes the mirror executable digest.
+`locked_projection_sources` retains the original archive identifiers that
+the register binds to the calculation. On this path `federal_archive_read`
+and `export_authorized` are both false. Keep the private evidence local.
 
 ## California and the unit conflict
 

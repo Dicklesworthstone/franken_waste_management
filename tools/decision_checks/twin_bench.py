@@ -17,6 +17,7 @@ import california as ca
 from ghgrp import DIGEST, WARC, read_sites, verified
 
 T_PER_ST = Fraction("0.90718474")
+ARCHIVED = ("KA-WST-76", "KA-WST-92")
 
 
 def encoded(value):
@@ -139,8 +140,8 @@ def ca_control(inputs, tonnes_per_unit, gap_multiple=0, keys=None):
     return {k: str(v) for k, v in result.items()}
 
 
-def california(sites):
-    records, _, captured = ca.read_activity(verified(ca.SWIS, ca.SWIS_SHA, 2 << 20))
+def california(sites, *, as_of=None):
+    records, _, captured = ca.read_activity(verified(ca.SWIS, ca.SWIS_SHA, 2 << 20), as_of=as_of)
     sample, inputs = [], []
     for k, volume, day in dated_landfills(sites, records):
         sample.append(dict(for_compiler(k, sites[k]), state_cy=str(volume), day=day.isoformat()))
@@ -157,12 +158,13 @@ def california(sites):
         omitted_years=sum(d.year > 2024 for _, d, _ in inputs))
 
 
-def cases(requested):
+def cases(requested, *, filings=None):
+    """The locked projection still names its original WARC, even on a verified mirror read."""
     result = {}
-    if {"KA-WST-76", "KA-WST-92"}.intersection(requested):
-        sites = read_sites()
+    if any(key in requested for key in ARCHIVED):
+        sites, receipt = filings if filings is not None else (read_sites(), None)
         if "KA-WST-76" in requested:
-            result["KA-WST-76"] = california(sites)
+            result["KA-WST-76"] = california(sites, as_of=receipt["as_known_at"] if receipt else None)
         if "KA-WST-92" in requested:
             result["KA-WST-92"] = texas(sites)
     return result

@@ -1,10 +1,51 @@
 """Boundary tests for checking locally retained evidence. No substitute worker."""
+from contextlib import redirect_stderr
+import io
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run
+
+
+class FilingOptions(unittest.TestCase):
+    pair = ["--hh-store", "private mirror", "--pages", "saved responses"]
+    cut = "2026-12-01T05:46:49Z"
+
+    def test_archive_remains_the_default_and_mirror_requires_a_dated_comparison(self):
+        for case in (["--matrix"], ["KA-WST-76", "2"], ["KA-WST-92"]):
+            self.assertIsNone(run.parse_args(case).hh_store)
+            args = run.parse_args(case + self.pair + ["--as-of", self.cut])
+            self.assertEqual((args.hh_store, args.pages, args.as_of),
+                             (Path("private mirror"), Path("saved responses"), self.cut))
+        self.assertIsNone(run.parse_args(["--negative"]).as_of)
+        self.assertIsNone(run.parse_args(["KA-WST-64c"]).pages)
+
+    def test_partial_flags_or_wrong_selection_fail_before_any_read(self):
+        options = self.pair + ["--as-of", self.cut]
+        invalid = [["--matrix", "--mirror-binary", "fwaste-mirror"],
+                   ["--negative", *options], ["KA-WST-64c", *options]]
+        for i in range(0, len(options), 2):
+            invalid.append(["KA-WST-76", *options[:i], *options[i+2:]])
+        for cut in ("2026-12-1T05:46:49Z", "2026-11-31T05:46:49Z", "2026-12-01T05:46:49+00:00", ""):
+            invalid.append(["--matrix", *self.pair, "--as-of", cut])
+        for argv in invalid:
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+                run.parse_args(argv)
+            self.assertEqual(exc.exception.code, 2)
+
+    def test_unsafe_source_location_has_a_specific_recovery_without_disclosing_paths(self):
+        private = Path(__file__).resolve()
+        for directory, expected, why in ((private, (8, "FWASTE-REF-531"), "--pages"),
+                                          (private.parent, (5, "FWASTE-REF-253"), "store")):
+            source = run.FilingStore(private, directory, "", self.cut)
+            with self.assertRaises(run.Refusal) as caught:
+                run.filing_sites(source)
+            status, issue = run.failure(caught.exception)
+            self.assertEqual((status, issue["refusals"][0]["code"]), expected)
+            self.assertIn(why, issue["next_actions"][0]["why"])
+            self.assertNotIn(str(private), str(issue))
 
 
 class Evidence(unittest.TestCase):
