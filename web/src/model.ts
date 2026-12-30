@@ -40,7 +40,12 @@ export const PRESETS: { name: string; offer: Offer }[] = [
   { name: "Site closing soon", offer: { ...E124, lifeLo: "5", lifeHi: "8" } },
 ];
 
-const plain = (s: string) => s.replace(/[,$\s]/g, "").replace(/^\./, "0.");
+/** Normalize grouping and leading zeros without turning a malformed price such as 8,5 into 85. */
+export function plain(s: string) {
+  const value = s.trim().replace(/^\$\s*/, "");
+  const amount = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(value) ? value.replaceAll(",", "") : value;
+  return amount.replace(/^\./, "0.").replace(/^0+(?=\d)/, "");
+}
 /** 7 becomes 0.07 without a detour through binary fractions. */
 const percent = (s: string) => {
   const [whole = "0", part = ""] = plain(s).split(".");
@@ -120,11 +125,16 @@ export const pack = (o: Offer) =>
   `#${KEYS.map((k) => `${SHORT[k]}=${encodeURIComponent(plain(o[k]))}`).join("&")}${o.approved ? "" : "&a=0"}`;
 export function unpack(hash: string): Offer | undefined {
   const q = new URLSearchParams(hash.replace(/^#/, ""));
-  if (!q.has("t") || !q.has("p")) return;
-  const o: Offer = { ...E124, approved: q.get("a") !== "0" };
+  if (!q.has("t") && !q.has("p")) return;
+  // Older approved links omit a. A conflicting or unknown approval never establishes one.
+  const approval = q.getAll("a");
+  const o: Offer = { ...E124, approved: !approval.length || (approval.length === 1 && approval[0] === "1") };
   for (const k of KEYS) {
-    const v = q.get(SHORT[k]);
-    if (v !== null) o[k] = v.slice(0, 16);
+    const values = q.getAll(SHORT[k]);
+    if (!values.length && k !== "tons" && k !== "price") continue;
+    // Show a required field rather than picking the first value or silently pricing a prefix.
+    const value = values.length === 1 ? values[0]! : "";
+    o[k] = value.length <= 16 ? value : "";
   }
   return o;
 }

@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { dial } from "../client/dial";
 import { load } from "../client/engine";
 import { LIVES, heroLine } from "../hero";
-import { count, E124, profile, tone, usd, WORD, type Offer } from "../model";
+import { count, E124, pack, profile, tone, usd, WORD, type Offer } from "../model";
 import type { Card } from "../engine";
 import { compiled } from "../models/shaders";
 import { plotting } from "../models/landfill-cell";
@@ -22,6 +22,8 @@ export default async function hero(root: HTMLElement) {
   const pins = $(box, ".pins");
   const console = $(root, ".console");
   const live = $(root, "[data-live]");
+  const open = $<HTMLAnchorElement>(root, "[data-open]");
+  const share = $<HTMLAnchorElement>(root, "[data-share]");
   let scene: Awaited<ReturnType<typeof view>> | undefined;
 
   /* ---------- The console ---------- */
@@ -55,11 +57,14 @@ export default async function hero(root: HTMLElement) {
     spoken = window.setTimeout(() => (live.textContent = `${WORD[t]}. ${$(console, "[data-short]").textContent}`), 900);
   };
   const price = () => engine.quote(profile(offer)).result!;
-  const soon = () =>
-    (queued ||= requestAnimationFrame(() => {
+  const soon = () => {
+    // Keep even a same-frame click on the exact price, density and life the visitor chose.
+    open.href = share.href = `/quote/${pack(offer)}`;
+    queued ||= requestAnimationFrame(() => {
       queued = 0;
       show(price());
-    }));
+    });
+  };
 
   /* ---------- The picture ---------- */
   show(price(), true);

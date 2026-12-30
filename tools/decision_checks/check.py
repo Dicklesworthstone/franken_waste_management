@@ -391,7 +391,16 @@ def main():
         print(json.dumps({"case": name, "refusals": [{"code": exc.code}],
                           "next_actions": [{"kind": "human", "argv": [], "why": str(exc)}]}))
         return 3
-    except (ReviewMismatch, e124.QuoteMismatch) as exc:
+    except e124.QuoteMismatch as exc:
+        action = ("Keep the originals. Run fwaste quote special --plan with the original --profile and "
+                  "--as-of time. Repeat the comparison with the new --quote."
+                  if args.quote is not None else
+                  "Recompute the comparison with the original profile and measurement scenario before reviewing it.")
+        print(json.dumps({"case": name, "unavailable": str(exc),
+                          "refusals": [{"code": "FWASTE-REF-531"}],
+                          "next_actions": [{"kind": "human", "argv": [], "why": action}]}))
+        return 8
+    except ReviewMismatch as exc:
         print(json.dumps({"case": name, "unavailable": str(exc),
                           "refusals": [{"code": "FWASTE-REF-531"}],
                           "next_actions": [{"kind": "cmd", "argv": ["fwaste", "replay", "diff"],

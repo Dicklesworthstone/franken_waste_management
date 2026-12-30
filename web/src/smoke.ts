@@ -511,6 +511,22 @@ const JOBS: Record<string, () => Promise<void>> = {
     );
     assert.equal(unnamed, 0, "Unnamed controls");
   },
+  async "the calculator opens the offer selected on the home page"() {
+    const page = await open("/#quote");
+    await page.locator("#fig-hero[data-ready]").waitFor();
+    await page.locator('.console [data-v="long"]').click();
+    await slide(page, '.console [data-range="auf"] input', 0.65);
+    await slide(page, ".console .dial input", 47);
+    await until(page, ".console [data-word]", /^Accept$/);
+    const href = await page.locator("#fig-hero [data-open]").getAttribute("href");
+    assert.ok(href?.startsWith("/quote/#"));
+    assert.equal(await page.locator("#fig-hero [data-share]").getAttribute("href"), href);
+    await page.locator("#fig-hero [data-open]").click();
+    await page.locator("#fig-quote[data-ready]").waitFor();
+    await until(page, "#fig-quote [data-word]", /^Accept$/);
+    for (const [key, value] of Object.entries({ price: "47.00", aufLo: "0.65", aufHi: "0.65", lifeLo: "20", lifeHi: "40" }))
+      assert.equal(await page.locator(`#fig-quote input[name="${key}"]`).inputValue(), value, key);
+  },
   async "the calculator answers, refuses and names a bad field"() {
     const page = await open("/quote/");
     await page.locator("#fig-quote[data-ready]").waitFor();
@@ -526,6 +542,14 @@ const JOBS: Record<string, () => Promise<void>> = {
       const offer = JSON.parse(body);
       assert.equal(!!offer.determination, approved);
       assert.equal(Number(offer.price_per_st), Number(await page.locator('#fig-quote input[name="price"]').inputValue()));
+      const [response] = await Promise.all([page.waitForEvent("download"), page.locator("#fig-quote [data-do=answer]").click()]);
+      assert.equal(response.suggestedFilename(), "my-quote.json");
+      let wire = "";
+      for await (const bytes of await response.createReadStream()) wire += bytes;
+      assert.deepEqual(JSON.parse(wire), answer);
+      assert.equal(await page.locator("#fig-quote [data-review]").evaluate((node) => node.hasAttribute("hidden")), !approved);
+      if (approved) assert.equal(Number(answer.result.inputs.price_per_st), Number(offer.price_per_st));
+      else assert.equal(answer.refusals[0].code, "FWASTE-REF-808");
       return stamp;
     };
     await page.locator('#fig-quote [data-preset="3"]').click();
@@ -539,6 +563,17 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.locator("#fig-quote [data-approved]").click();
     await page.locator('#fig-quote input[name="tons"]').fill("lots");
     await until(page, "#fig-quote #err-tons", /plain number/);
+    for (const part of ["[data-answers]", "[data-refused]", "[data-response]", "[data-chart-table]", ".bench-tools"])
+      assert.equal(await page.locator(`#fig-quote ${part}`).isVisible(), false, part);
+    assert.equal(await page.locator("#fig-quote [data-json]").textContent(), "");
+    assert.equal(await page.locator("#fig-quote [data-command]").textContent(), "");
+    assert.ok(!page.url().includes("lots"));
+    await page.reload();
+    await until(page, "#fig-quote #err-tons", /needed/);
+    await page.locator('#fig-quote input[name="tons"]').fill("97000");
+    await until(page, "#fig-quote [data-word]", /^Decline$/);
+    await download(true);
+    assert.equal(JSON.parse((await page.locator("#fig-quote [data-json]").textContent())!).result.inputs.tons_per_year, "97000");
   },
   async "an offer survives in the address"() {
     const page = await open("/quote/");

@@ -72,54 +72,17 @@ def cases():
     yield "restored", base, 0
 
 
-def rounded_life(q, density, last, pv_tons):
-    """Compare the unrounded root to half hundredths without a logarithm or binary float."""
-    offer = (q["price_per_st"] - q["variable_cost_per_st"]) * pv_tons
-    displaced = q["tons_per_year"] * q["years"] * q["displaced_contribution_per_cy"] / density
-    # T* = (m + 1/2) / 100 iff (1+r)^(2m+1) = (displaced/offer)^200.
-    target = (displaced / offer) ** 200
-    lo, hi = 0, last * 100
-    while lo < hi:
-        m = (lo + hi) // 2
-        at_half = (1 + q["rate"]) ** (2*m + 1)
-        if at_half < target or (at_half == target and m % 2):
-            lo = m + 1
-        else:
-            hi = m
-    return f"{lo // 100}.{lo % 100:02d}"
+# Also used by sweep.py and the independent half-cent boundary tests.
+rounded_life = e124.rounded_life
 
 
 def advice(profile, status):
     """The proposed actions come from the rational reference before either engine runs."""
-    def human(why):
-        return dict(kind="human", argv=[], why=why)
-
     if status == 2:
-        return [human('"displaced_contribution_per_cy" is positive')]
+        return [dict(kind="human", argv=[], why='"displaced_contribution_per_cy" is positive')]
     if status == 3:
         return [REVIEW]
-    prices, q, densities, lives, low, high, pv_tons = e124.valuation(canonical(profile))
-    worst, best = low[lives[0]], high[lives[-1]]
-    if worst > 0:
-        return []
-    price = e124.money(prices["first_strictly_positive_price_cents_per_st"])
-    counter = human(f"Counter at ${price}/st or more for positive net value across every stated life and density.")
-    if best < 0:
-        return [counter]
-    if worst == best == 0:
-        review = "The offer breaks even throughout the stated ranges. Review the price before deciding."
-    elif worst == 0 or best == 0:
-        review = "An endpoint breaks even. The stated range does not contain both a strict gain and a strict loss."
-    elif densities[0] != densities[1]:
-        if q["rate"] == 0 or len(lives) == 1:
-            review = "The sign depends on placed density. Verify the tons per cubic yard and quote again."
-        else:
-            review = "Check placed density and remaining life together. Quote again with the supported bounds."
-    else:
-        years = rounded_life(q, densities[0], lives[-1], pv_tons)
-        review = (f"Check remaining life against T* = {years} yr. The displayed threshold is rounded. "
-                  "Requote with the supported bounds.")
-    return [human(review), counter]
+    return e124.quote_actions(e124.valuation(canonical(profile)))
 
 
 def planned(kind, name, profile, status):

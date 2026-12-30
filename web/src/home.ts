@@ -282,7 +282,7 @@ function offer(engine: Engine) {
 <div class="wrap hero-copy" id="quote"><p class="kick"><span class="joint on" aria-hidden="true"></span><span class="num">${c.number}</span>${escape(c.label)}</p>
 <h2 class="d2" id="quote-title">${title(c.title)}</h2>
 <p class="lede">${escape(c.thesis)}</p>
-<div class="cta"><a class="btn go" href="/quote/">Open the calculator${icon("right")}</a><a class="sharer" href="${c.share}" data-share>${icon("link")}<span>Share this chapter</span></a></div></div>
+<div class="cta"><a class="btn go" href="/quote/" data-open>Open the calculator${icon("right")}</a><a class="sharer" href="${c.share}" data-share>${icon("link")}<span>Share this offer</span></a></div></div>
 <div class="wrap console-wrap"><div class="console" data-tone="${a.tone}">
 <div class="console-deal"><p class="micro">The offer</p><p class="deal"><b>500,000 tons</b> over five years</p></div>
 <div class="console-dials"><div class="hero-price"><p class="dial-head"><b>Gate price</b><output data-price>${usd(45)}/ton</output></p><div data-dial>${dial(E124, e.result!)}</div></div>

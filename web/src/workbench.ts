@@ -84,7 +84,13 @@ ${group("What the space earns otherwise", field(o, "margin", "Your usual margin"
 <dl class="facts3" data-facts>${a.facts.map(([label, value, note]) => row(label, value, note)).join("")}</dl>
 </div>
 <div class="refused" data-refused hidden></div>
-<div class="bench-tools"><button type="button" class="btn sm" data-do="link">${icon("link")}<span>Copy link</span></button><button type="button" class="btn sm" data-do="profile">${icon("down")}<span>Save as a profile</span></button>${full ? "" : `<a class="btn sm" href="/quote/" data-open>Open full page${icon("right")}</a>`}</div>
-${full ? `<details class="raw"><summary>Read the chart as a table</summary><table class="numbers"><thead><tr><th scope="col">Years until full</th><th scope="col">Worst case</th><th scope="col">Best case</th></tr></thead><tbody data-table></tbody></table></details>` : ""}<details class="raw"><summary>See the engine’s full answer</summary><p>Save the profile and use the matching CLI build to check the price or refusal at the same time. The CLI can add recovery advice.</p><p><code data-command>${escape(quoteCommand(e.as_of))}</code></p><div class="code"><button type="button" class="copy">Copy</button><pre tabindex="0"><code data-json>${escape(JSON.stringify(e, null, 2))}</code></pre></div></details>
+<div class="bench-tools"><button type="button" class="btn sm" data-do="link">${icon("link")}<span>Copy link</span></button><button type="button" class="btn sm" data-do="profile">${icon("down")}<span>Save profile</span></button><button type="button" class="btn sm" data-do="answer">${icon("down")}<span>Save answer</span></button>${full ? "" : `<a class="btn sm" href="/quote/" data-open>Open full page${icon("right")}</a>`}</div>
+${full ? `<details class="raw" data-chart-table><summary>Read the chart as a table</summary><table class="numbers"><thead><tr><th scope="col">Years until full</th><th scope="col">Worst case</th><th scope="col">Best case</th></tr></thead><tbody data-table></tbody></table></details>` : ""}
+<details class="raw" data-response><summary>See the engine’s full answer</summary><p>Save the profile and use the matching CLI build to check the price or refusal at the same time. The CLI can add recovery advice.</p><p><code data-command>${escape(quoteCommand(e.as_of))}</code></p>
+<div data-review><p>Save both files outside the project. From the project root, check the amounts with the command below. Adjust the paths if you saved the files elsewhere.</p>
+<div class="code"><button type="button" class="copy" aria-label="Copy the comparison command">Copy</button><pre tabindex="0"><code>python3 -I -B tools/decision_checks/check.py measurement \\
+  --profile "$HOME/Downloads/my-offer.json" \\
+  --quote "$HOME/Downloads/my-quote.json"</code></pre></div></div>
+<div class="code"><button type="button" class="copy">Copy</button><pre tabindex="0"><code data-json>${escape(JSON.stringify(e, null, 2))}</code></pre></div></details>
 </div><p class="sr" role="status" data-live></p></div>`;
 }

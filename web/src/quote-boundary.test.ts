@@ -80,6 +80,27 @@ test("advice distinguishes density uncertainty from a rounded lifetime crossing"
   expect(advice(E124, standard).join(" ")).not.toMatch(/13\.2|rule out|cheapest/);
 });
 
+test("ambiguous links and invalid groupings cannot turn a different price into an acceptance", () => {
+  for (const hash of ["#t=100000", "#t=100000&p=85.01&p=5", "#t=100000&p=0000000000085.019",
+                      "#t=100000&p=8%2C5", "#t=100000&p=8+5", "#t=100000&p=8%245"]) {
+    const o = unpack(hash)!;
+    expect(problems(o).price).toBeDefined();
+    expect(problems(unpack(pack(o))!).price).toBeDefined();
+  }
+  expect(problems(unpack("#p=85.01")!).tons).toBeDefined();
+  for (const approval of ["a=1&a=0", "a=0&a=1", "a=", "a=maybe"]) {
+    const offer = unpack(`${pack(flat)}&${approval}`)!;
+    expect(offer.approved).toBeFalse();
+    expect(engine.quote(profile(offer)).refusals[0]?.code).toBe("FWASTE-REF-808");
+  }
+  const offered = { ...flat, tons: "100,000", price: "$085.000001" };
+  expect(problems(offered)).toEqual({});
+  const clean = unpack(pack(offered))!;
+  expect(clean.price).toBe("85.000001");
+  expect(profile(clean)).toEqual(profile(offered));
+  expect(engine.quote(profile(clean)).result?.verdict).toBe("robust_accept");
+});
+
 test("the printed quote command uses the downloaded filename and the displayed answer's time", () => {
   expect(() => quoteCommand("2026-12-23T09:00:00Z extra")).toThrow(/UTC/);
   for (const full of [true, false]) {
@@ -88,6 +109,10 @@ test("the printed quote command uses the downloaded filename and the displayed a
     expect(stamp).toBe("2026-01-01T00:00:00Z");
     expect(page.includes(`fwaste quote special --profile my-offer.json --as-of ${stamp} --json</code>`)).toBe(true);
     expect(page.includes("prints this same envelope")).toBe(false);
+    expect(page).toContain('data-do="answer"');
+    expect(page).toContain("tools/decision_checks/check.py measurement");
+    expect(page).toContain("$HOME/Downloads/my-offer.json");
+    expect(page).toContain("$HOME/Downloads/my-quote.json");
     const expected = engine.quote(profile(E124), new Date("2026-01-01T00:00:00Z"));
     expect(page).toContain(`<code data-json>${escape(JSON.stringify(expected, null, 2))}</code>`);
   }

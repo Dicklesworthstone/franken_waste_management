@@ -18,7 +18,7 @@ import contradictions as audit
 import queue_review as bridge
 import texas
 import texas_review as reader
-from test_e124 import PROFILE, RAW, vector
+from test_e124 import PROFILE, RAW, current_vector, vector
 
 SCENARIO = Path(__file__).resolve().parents[2] / "tests/e2e/bd-234/scenario.json"
 
@@ -188,6 +188,10 @@ class Assembly(unittest.TestCase):
 
     def test_lifetime_never_turns_a_heuristic_or_a_wrong_quote_into_evidence(self):
         key = "task:example-e124"
+        planned = dict(current_vector(), as_of="2026-12-01T00:00:00Z")
+        planned["next_actions"][-1]["why"] = "Counter at $61.77/st for a guaranteed gain."
+        with self.assertRaisesRegex(bridge.e124.QuoteMismatch, "counter"):
+            bridge.lifetime_measurement(RAW, wire(planned), key, 1)
         with self.assertRaisesRegex(bridge.e124.QuoteMismatch, "postdates"):
             bridge.lifetime_measurement(RAW, wire(vector()), key, 1)
         quote = dict(vector(), as_of="2026-12-01T00:00:00Z")

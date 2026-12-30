@@ -2518,12 +2518,40 @@ fwaste quote special --profile "$profile" |
   python3 -I tools/decision_checks/check.py measurement --profile "$profile" --quote -
 ```
 
-Both inputs are limited to 64 KiB each. The comparison checks the economic inputs, no-claim flags,
-human review boundary, verdict, tight cent bounds on both net values and the first whole-cent
-price with strictly positive worst-case value. It rejects a discrepancy with `FWASTE-REF-531`,
-including a wider interval or a counter at exact break-even. At zero discount in J2, $85.00/st
-is a tie and the first strictly positive price is $85.01/st. The comparison does not authenticate
-a quote, certify λ or check approval records.
+Both inputs are limited to 64 KiB each. For a current quote the reader recomputes the verdict,
+offer and displaced values, airspace, annuity factor, net values and three price boundaries.
+It checks the no-claim flags and whether the proposed survey and counter follow from those
+inputs. At zero discount in J2, $85.00/st is a tie. A counter promising a gain there fails
+with `FWASTE-REF-531` (exit 8). The first strictly positive price is $85.01/st.
+An older one-price comparison checks its single price as a strict counter and checks the
+shape of the human actions. Use a current quote to check the wording too.
+
+Use `quote special --plan` to bind a file, including the determination reference. The reader
+checks the exact bytes against the plan and rejects effects, admissions and commit authority.
+Even a trailing newline changes the digest. An ordinary file quote without a plan carries
+the economic inputs but no digest of the original file. These checks do not authenticate
+the author, certify λ or validate approvals.
+
+### Check an offer from the calculator
+
+Set the price, packing density and remaining life on the home page. **Open the calculator**
+and **Share this offer** carry those terms to the full calculator. The link contains the
+assumptions. Share it only with someone allowed to see them. After the last edit, choose
+**Save profile** and **Save answer**. Keep both downloads outside the repository and use the
+filenames your browser assigned. From the project root, run
+
+```bash
+profile="$HOME/Downloads/my-offer.json"
+quote="$HOME/Downloads/my-quote.json"
+fwaste-verify envelope "$quote"
+fwaste quote special --profile "$profile" --as-of "$(jq -r .as_of "$quote")" --json
+python3 -I -B tools/decision_checks/check.py measurement --profile "$profile" --quote "$quote"
+```
+
+The first command checks the saved envelope. The second runs the profile at the displayed
+time. The third compares a successful quote with a separate calculation. With **Waste approval
+on file** off, the answer is a refusal. The CLI and the measurement reader return
+`FWASTE-REF-808` (exit 3) without a price. Neither the switch nor a download grants approval.
 
 The [quote card](crates/fwaste-cli/src/special.rs) reports three whole-cent boundaries per short ton.
 

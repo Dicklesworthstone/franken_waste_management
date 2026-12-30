@@ -2777,10 +2777,14 @@ button.tag[aria-pressed="true"] {
 .raw summary:hover {
   color: #fff;
 }
-.raw > p {
+.raw > p,
+.raw [data-review] > p {
   margin-bottom: 0.8rem;
   font-size: 0.88rem;
   color: var(--muted);
+}
+.raw [data-review] {
+  margin-bottom: 1rem;
 }
 .code pre {
   max-height: 22rem;
@@ -2819,10 +2823,6 @@ button.tag[aria-pressed="true"] {
 .numbers thead th {
   border: 0;
   color: var(--muted);
-}
-.stale .bench-out {
-  opacity: 0.4;
-  transition: opacity 0.2s;
 }
 .refused {
   margin-top: 1.4rem;

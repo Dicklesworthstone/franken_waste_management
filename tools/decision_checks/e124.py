@@ -4,6 +4,7 @@ from fractions import Fraction
 from hashlib import sha256
 import json
 from math import ceil, floor
+from pathlib import Path
 import re
 
 import measurement
@@ -120,8 +121,95 @@ def money(cents):
     return f"{sign}{abs(cents) // 100}.{abs(cents) % 100:02}"
 
 
+def rounded_life(q, density, last, pv_tons):
+    """Compare the unrounded root to half hundredths without a logarithm or binary float."""
+    offer = (q["price_per_st"] - q["variable_cost_per_st"]) * pv_tons
+    displaced = q["tons_per_year"] * q["years"] * q["displaced_contribution_per_cy"] / density
+    # T* = (m + 1/2) / 100 iff (1+r)^(2m+1) = (displaced/offer)^200.
+    target = (displaced / offer) ** 200
+    lo, hi = 0, last * 100
+    while lo < hi:
+        m = (lo + hi) // 2
+        at_half = (1 + q["rate"]) ** (2*m + 1)
+        if at_half < target or (at_half == target and m % 2):
+            lo = m + 1
+        else:
+            hi = m
+    return f"{lo // 100}.{lo % 100:02d}"
+
+
+def quote_actions(terms):
+    """Reconstruct the human advice from the profile, without trusting a card's stated flip."""
+    def human(why):
+        return dict(kind="human", argv=[], why=why)
+
+    prices, q, densities, lives, low, high, pv_tons = terms
+    worst, best = low[lives[0]], high[lives[-1]]
+    if worst > 0:
+        return []
+    price = money(prices["first_strictly_positive_price_cents_per_st"])
+    counter = human(f"Counter at ${price}/st or more for positive net value across every stated life and density.")
+    if best < 0:
+        return [counter]
+    if worst == best == 0:
+        review = "The offer breaks even throughout the stated ranges. Review the price before deciding."
+    elif worst == 0 or best == 0:
+        review = "An endpoint breaks even. The stated range does not contain both a strict gain and a strict loss."
+    elif densities[0] != densities[1]:
+        if q["rate"] == 0 or len(lives) == 1:
+            review = "The sign depends on placed density. Verify the tons per cubic yard and quote again."
+        else:
+            review = "Check placed density and remaining life together. Quote again with the supported bounds."
+    else:
+        years = rounded_life(q, densities[0], lives[-1], pv_tons)
+        review = (f"Check remaining life against T* = {years} yr. The displayed threshold is rounded. "
+                  "Requote with the supported bounds.")
+    return [human(review), counter]
+
+
+def check_plan(card, profile_digest):
+    pin = f"sha256:{profile_digest}"
+    if "plan" in card:
+        plan = card["plan"]
+        if (not isinstance(plan, dict) or plan.get("commit_supported") is not False
+                or plan != dict(verbs=["quote.special"], admissions=[], effects=[],
+                                commit_supported=False, profile_sha256=pin)):
+            raise QuoteMismatch("expected a read-only quote plan pinned to these exact profile bytes")
+    if "example" in card:
+        example = Path(__file__).resolve().parents[2] / "tests/e2e/gate-decide-01-m0-arm/e124.json"
+        if (card["example"] != dict(name="fwaste:example/e124", scope="synthetic", profile_sha256=pin)
+                or sha256(example.read_bytes()).hexdigest() != profile_digest):
+            raise QuoteMismatch("the quote's synthetic example differs from the bundled profile")
+
+
+def check_components(card, q, densities, pv_tons):
+    # Historical price-only comparisons did not include these supporting rows.
+    if not {"annuity_factor", "airspace_cy", "offer_pv", "displaced_value",
+            "quantity_claims", "plan", "example"}.intersection(card):
+        return
+
+    def tight(lo, hi):
+        return dict(lo=money(floor(lo*100)), hi=money(ceil(hi*100)))
+
+    annuity = pv_tons / q["tons_per_year"]
+    lower, upper = floor(annuity * 10**8), ceil(annuity * 10**8)
+    def factor_text(ticks):
+        whole, rest = divmod(ticks, 10**8)
+        return f"{whole}.{rest:08}"
+
+    factor = dict(lo=factor_text(lower), hi=factor_text(upper))
+    offer = pv_tons * (q["price_per_st"] - q["variable_cost_per_st"])
+    tons = q["tons_per_year"] * q["years"]
+    small, large = tons / densities[1], tons / densities[0]
+    value = q["displaced_contribution_per_cy"]
+    if (card.get("annuity_factor") != factor or card.get("offer_pv") != tight(offer, offer)
+            or card.get("airspace_cy") != tight(small, large)
+            or card.get("displaced_value") != tight(small * value, large * value)):
+        raise QuoteMismatch("quote annuity, offer PV, airspace or displaced contribution differs from the profile")
+
+
 def compare_quote(raw, p, worst, best, prices, best_nonnegative):
-    """Check only the fields consumed here. Do not authenticate the envelope or trust a stated flip."""
+    """Check the prices against caller-supplied corners, including the independent sweep oracle."""
     try:
         env = document(raw)
     except ValueError as exc:
@@ -189,6 +277,9 @@ def compare_quote(raw, p, worst, best, prices, best_nonnegative):
         last_loss = money(best_nonnegative - 1) if best_nonnegative > 1 else None
         if loss_key not in card or card[loss_key] != last_loss:
             raise QuoteMismatch("quote price differs from the last positive cent with strictly negative best net PV")
+    if not explicit and {"plan", "example", "quantity_claims"}.intersection(card):
+        raise QuoteMismatch("expected separate break-even and profitable prices on a current card")
+    return card, actions
 
 
 def payoffs(q, lives, auf):
@@ -231,15 +322,20 @@ def valuation(raw, quote=None):
     discount = 1 / (1 + q["rate"])
     pv_tons = q["tons_per_year"] * sum(discount**k for k in range(1, q["years"] + 1))
     prices = price_bounds(q, worst, pv_tons)
-    if quote is not None:
-        best_nonnegative = price_bounds(q, best, pv_tons)["first_nonnegative_price_cents_per_st"]
-        compare_quote(quote, p, worst, best, prices, best_nonnegative)
     result = dict(measurement.lifetime_table(low, high), profile=p["id"], profile_sha256=sha256(raw).hexdigest(),
                   quote_sha256=sha256(quote).hexdigest() if quote is not None else None,
                   worst_cents=measurement.cents(worst), best_cents=measurement.cents(best),
                   **prices, lambda_certified=False, action=None, execution_authorized=False,
                   waste_acceptance_determination=False)
-    return result, q, densities, lives, low, high, pv_tons
+    terms = result, q, densities, lives, low, high, pv_tons
+    if quote is not None:
+        best_nonnegative = price_bounds(q, best, pv_tons)["first_nonnegative_price_cents_per_st"]
+        card, actions = compare_quote(quote, p, worst, best, prices, best_nonnegative)
+        check_plan(card, result["profile_sha256"])
+        check_components(card, q, densities, pv_tons)
+        if "first_profitable_price_per_st" in card and actions != quote_actions(terms):
+            raise QuoteMismatch("the quoted counter or proposed measurement differs from the supported human review")
+    return terms
 
 
 def analyze(raw, quote=None, *, reading=None, error=None):
