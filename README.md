@@ -2833,6 +2833,27 @@ fixes `life_plus_bias_years` within a band, so the year and bias ranges cannot v
 independently. `infimum_attained` tells you whether the exact lower net value is possible
 before rounding to cents. Observations leave the original budget comparison unchanged.
 
+The same `conditional` object gives three prices in cents per short ton. For the
+readings above, compare the price of the job with these limits.
+
+| Feasible years and density | Last cent losing money throughout | First cent with no loss | First cent with a strictly positive lower bound |
+|---|---:|---:|---:|
+| 14 years at 0.40 st/cy | $42.83 | $42.84 | $42.84 |
+| 14 years at 0.35–0.40 or 11 years above 0.40 through 0.45 | $42.83 | $51.35 | $51.35 |
+
+The original J2 quote still shows $61.78 for the full 8–20 year range at 0.40 st/cy.
+The conditional check prices the feasible combinations together. Pairing 11 years
+with 0.35 st/cy would overstate the price needed to cover the risk.
+`last_strictly_negative_price_cents_per_st` is null when no positive cent loses
+money in every case.
+
+At zero discount, suppose an audit establishes that AUF is strictly above
+0.40 st/cy. At $85.00 every feasible case earns something, but the margin
+can be arbitrarily small. `first_nonnegative_price_cents_per_st` is 8500,
+`tie_possible_at_first_nonnegative_price` is false and
+`first_strictly_positive_price_cents_per_st` is 8501. That last price
+guarantees a positive lower bound. No price authorizes acceptance.
+
 A conflicting pair exits 4 with `FWASTE-REF-904` and shows the supplied readings and
 the feasible reports. A changed or incomplete comparison, an input mismatch or a review
 that runs out of time exits 8 with `FWASTE-REF-531`. The saved comparison may be up to
