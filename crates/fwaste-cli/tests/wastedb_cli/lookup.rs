@@ -293,6 +293,194 @@ fn a_tie_needs_the_role_or_grade_and_the_remedy_preserves_the_original_read() {
     }
 }
 
+fn open_args(next: &fwaste_wire::envelope::NextAction) -> Vec<&str> {
+    assert_eq!(next.kind, NextActionKind::Cmd, "{}", next.why);
+    assert_eq!(next.argv[0], "fwaste");
+    next.argv.iter().skip(1).map(String::as_str).collect()
+}
+
+#[test]
+fn follow_every_advertised_condition_from_a_narrow_grant_in_an_empty_directory() {
+    use std::collections::BTreeSet;
+    let t = PackRun::new();
+    let root = repo_root().join("wastedb");
+    let grant = "materials reviewer.json";
+    t.allow_review(grant, &["wastedb.query"]);
+    let cut = "2026-01-01T00:00:00Z";
+    let who = [
+        "--world",
+        "shadow",
+        "--principal",
+        "reviewer",
+        "--as-of",
+        cut,
+        "--mandate",
+        grant,
+    ];
+    for (flag, count) in [("--validity", 97), ("--list-states", 24)] {
+        let view = t.call(&root, &[], &[who.as_slice(), READ, &[flag]].concat(), 0);
+        let catalog = view.result.unwrap();
+        let claims = catalog["claims"].as_array().unwrap();
+        assert_eq!(claims.len(), count);
+        let pin = catalog["bundle_digest"].as_str().unwrap();
+        let mut properties: BTreeSet<_> = claims
+            .iter()
+            .map(|c| c["property"].as_str().unwrap())
+            .collect();
+        let mut remaining: BTreeSet<_> = claims
+            .iter()
+            .map(|c| c["claim_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(view.next_actions.len(), properties.len());
+        assert_eq!(remaining.len(), count);
+
+        for group in &view.next_actions {
+            let args = open_args(group);
+            assert!(args.contains(&flag));
+            assert!(args.windows(2).any(|pair| pair == ["--pin", pin]));
+            let filtered = t.call(&root, &[], &args, 0);
+            let table = filtered.result.unwrap();
+            assert_eq!(table["bundle_digest"], pin);
+            assert_eq!(table["mode"], catalog["mode"]);
+            let rows = table["claims"].as_array().unwrap();
+            let property = rows[0]["property"].as_str().unwrap();
+            assert!(properties.remove(property));
+            assert_eq!(rows.len(), filtered.next_actions.len());
+            for (row, next) in rows.iter().zip(&filtered.next_actions) {
+                assert_eq!(row["property"], property);
+                assert!(row.get("value").is_none());
+                let args = open_args(next);
+                assert!(!args.contains(&"--plan") && !args.contains(&"--commit"));
+                for (key, value) in [
+                    ("--material", row["material_id"].as_str().unwrap()),
+                    ("--property", property),
+                    ("--basis", row["basis"].as_str().unwrap()),
+                    ("--axes", row["axis"].as_str().unwrap()),
+                    ("--pin", pin),
+                ] {
+                    assert!(args.windows(2).any(|p| p == [key, value]), "{args:?}");
+                }
+                let read = t.call(&root, &[], &args, 0);
+                assert_eq!(read.world, World::Shadow);
+                assert_eq!(read.principal.as_deref(), Some("reviewer"));
+                assert_eq!(read.mandate.as_deref(), Some("grant.w0"));
+                assert_eq!(read.as_of, cut);
+                let result = read.result.unwrap();
+                assert!(claimcheck::check_result(&result).is_empty());
+                assert_eq!(result["bundle_digest"], pin);
+                assert_eq!(result["claim"]["claim_id"], row["claim_id"]);
+                assert_eq!(result["claim"]["claim_digest"], row["claim_digest"]);
+                assert_eq!(result["claim"]["source_ref"], row["source_ref"]);
+                assert!(remaining.remove(result["claim"]["claim_id"].as_str().unwrap()));
+                if property == "market_index_link" {
+                    assert_eq!(result["mode"], "link");
+                    assert!(result.get("representation").is_none());
+                }
+            }
+        }
+        assert!(properties.is_empty() && remaining.is_empty());
+    }
+    let missing = [READ, &["--validity", "--material", "unlisted"]].concat();
+    let empty = t.call(&root, &[], &missing, 0);
+    assert_eq!(empty.result.unwrap()["claim_count"], 0);
+    assert!(empty.next_actions.is_empty());
+}
+
+#[test]
+fn following_equal_estimates_rechecks_grant_pack_and_both_installation_pins() {
+    let t = PackRun::new();
+    let root = t.0.join("bales");
+    t.call(
+        &root,
+        &[],
+        &[REFERENCE, &["--out", root.to_str().unwrap()]].concat(),
+        0,
+    );
+    let grant = "reviewer.json";
+    let who = [
+        "--world",
+        "shadow",
+        "--principal",
+        "reviewer",
+        "--mandate",
+        grant,
+    ];
+    t.allow_review(grant, &["wastedb.query"]);
+    let inspect = [who.as_slice(), READ, &["--validity"], &OCC[..4]].concat();
+    let list = t.call(&root, &[], &inspect, 0);
+    let bundle = list.result.unwrap();
+    let [prior, grade] = list.next_actions.as_slice() else {
+        panic!("both sources must be offered")
+    };
+    let first = open_args(prior);
+    let second = open_args(grade);
+    let a = t.call(&root, &[], &first, 0).result.unwrap();
+    let b = t.call(&root, &[], &second, 0).result.unwrap();
+    assert_eq!(a["claim"]["claim_id"], "bd.occ.baled");
+    assert_eq!(b["claim"]["claim_id"], "paper.occ11.bale_density");
+    assert_eq!(a["representation"]["value"]["amount"], "593.3");
+    assert_eq!(
+        a["representation"]["value"]["amount"],
+        b["representation"]["value"]["amount"]
+    );
+    assert_ne!(a["claim"]["claim_digest"], b["claim"]["claim_digest"]);
+    let preview = [second.as_slice(), &["--plan"]].concat();
+    let plan = t.call(&root, &[], &preview, 0);
+    let result = plan.result.unwrap();
+    assert_eq!(result["plan"]["pin"], bundle["bundle_digest"]);
+    assert_eq!(result["plan"]["ready"], true);
+    assert!(result.get("representation").is_none());
+    assert_eq!(open_args(&plan.next_actions[0]), second);
+    t.allow_review(grant, &["wastedb.links"]);
+    assert_eq!(
+        t.call(&root, &[], &first, 7).refusals[0].code,
+        "FWASTE-REF-301"
+    );
+    t.allow_review(grant, &["wastedb.query"]);
+    let bad = format!("sha256:{}", "0".repeat(64));
+    for pin in [
+        "FWASTE_WASTEDB_EXPECTED_BUNDLE",
+        "FWASTE_WASTEDB_EXPECTED_SIDECAR",
+    ] {
+        let denied = t.call(&root, &[(pin, &bad)], &first, 8);
+        assert_eq!(denied.refusals[0].code, "FWASTE-REF-513");
+        assert!(denied.result.is_none());
+    }
+    // Keep the mandatory grade on the specification. Give the separate
+    // bulk prior that same selector to exercise a valid but ambiguous pack.
+    let file = root.join("packs/waste-v1/bulk_density_by_state.tsv");
+    let source = fs::read_to_string(&file).unwrap();
+    fs::write(
+        &file,
+        changed_row(
+            &source,
+            "bd.occ.baled",
+            "axis",
+            "volume_state=baled;grade=OCC-11",
+        ),
+    )
+    .unwrap();
+    let revised = t.call(&root, &[], &inspect, 0);
+    assert_ne!(
+        revised.result.unwrap()["bundle_digest"],
+        bundle["bundle_digest"]
+    );
+    assert_eq!(revised.next_actions.len(), 2);
+    assert!(
+        revised
+            .next_actions
+            .iter()
+            .all(|n| n.kind == NextActionKind::Human && n.argv.is_empty())
+    );
+    for args in [&first, &second, &preview] {
+        let refused = t.call(&root, &[], args, 8);
+        assert_eq!(refused.refusals[0].code, "FWASTE-REF-513");
+        assert_eq!(refused.refusals[0].next, refused.next_actions[0]);
+        assert_eq!(refused.next_actions[0].kind, NextActionKind::Human);
+        assert!(refused.result.is_none());
+    }
+}
+
 #[test]
 fn invalid_requests_and_crossed_pins_cannot_fall_back_to_the_catalog() {
     let t = PackRun::new();
@@ -301,6 +489,8 @@ fn invalid_requests_and_crossed_pins_cannot_fall_back_to_the_catalog() {
         vec!["--material", "msw_mixed"],
         vec!["--property", "bulk_density_loose"],
         vec!["--validity", "--list-states"],
+        vec!["--validity", "--pin", "sha256:00"],
+        [LOOSE, &["--pin", "not-a-pin", "--plan"]].concat(),
         vec!["--closure", "--validity"],
         vec!["--validity", "--require-validated"],
         vec!["--list-states", "--basis", "dry_mass"],

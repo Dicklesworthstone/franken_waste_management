@@ -115,8 +115,11 @@ def challenge(original):
         ("ambiguous-bale", ["result"], prior),
         ("ambiguous-bale", ["refusals", 0, "next", "argv"], ["fwaste", "wastedb", "query"]),
         ("ambiguous-bale-recovery", ["result", "claims", 0, "claim_digest"], "sha256:" + "0" * 64),
+        ("ambiguous-bale-recovery", ["next_actions", 0, "argv", 6], "sha256:" + "0" * 64),
+        ("ambiguous-bale-recovery", ["next_actions"], original["ambiguous-bale-recovery"]["next_actions"][1:]),
         ("solid-as-bulk", ["next_actions"], original["ambiguous-bale"]["next_actions"]),
         ("solid-as-bulk-recovery", ["result", "claims", 0], solid),
+        ("solid-as-bulk-recovery", ["next_actions", 0, "argv", 5], "--validity"),
         ("estimated-only", ["refusals", 0, "cause"], "The release is missing."),
         ("estimated-only", ["next_actions"], original["solid-as-bulk"]["next_actions"]),
     ]:

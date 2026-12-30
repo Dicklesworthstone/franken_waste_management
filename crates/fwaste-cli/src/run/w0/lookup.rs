@@ -3,7 +3,7 @@
 
 use super::ReadContext;
 use crate::grammar::Call;
-use crate::run::{envelope, usage, wastedb_result};
+use crate::run::{envelope, evidence_plan, is_sha256_digest, repeat_action, usage, wastedb_result};
 use crate::wastedb_cmd::{load_bundle, source_estimate, source_reference};
 use fwaste_core::claim::{
     Estimation, EvidenceClass, IntervalKind, KnowledgeStatus, Representation,
@@ -121,50 +121,94 @@ fn physical(c: &PackClaim) -> WastedbResult<Value> {
     }))
 }
 
-fn execute(request: Request<'_>, bundle: &WasteMaterialBundle) -> WastedbResult<Value> {
-    let query = match request {
-        Request::Discover {
-            material,
-            property,
-            states,
-        } => {
-            let claims: Vec<_> = bundle
-                .claims
-                .values()
-                .filter(|c| {
-                    material.is_none_or(|m| m == c.material_id)
-                        && property.is_none_or(|p| p == c.property)
-                        && (!states
-                            || (c.property.starts_with("bulk_density_")
-                                && !c.is_solid_false_friend()))
-                })
-                .map(|c| {
-                    let kinds: Vec<_> = bundle
-                        .sidecar
-                        .entries
-                        .iter()
-                        .filter(|e| e.claim_id == c.claim_id)
-                        .map(|e| &e.kind)
-                        .collect();
-                    let mut row = describe(c);
-                    row["sidecar_kinds"] = json!(kinds);
-                    row
-                })
-                .collect();
-            return Ok(json!({
-                "kind": "report", "mode": if states {"states"} else {"validity"},
-                "bundle_digest": bundle.bundle_digest, "claim_count": claims.len(), "claims": claims,
-            }));
+fn discover(
+    call: &Call,
+    context: ReadContext<'_>,
+    bundle: &WasteMaterialBundle,
+    material: Option<&str>,
+    property: Option<&str>,
+    states: bool,
+) -> Envelope {
+    let grouped = material.is_none() && property.is_none();
+    let mut properties = std::collections::BTreeSet::new();
+    let mut claims = Vec::new();
+    let mut next = Vec::new();
+    for c in bundle.claims.values().filter(|c| {
+        material.is_none_or(|m| m == c.material_id)
+            && property.is_none_or(|p| p == c.property)
+            && (!states || (c.property.starts_with("bulk_density_") && !c.is_solid_false_friend()))
+    }) {
+        let kinds: Vec<_> = bundle
+            .sidecar
+            .entries
+            .iter()
+            .filter(|e| e.claim_id == c.claim_id)
+            .map(|e| &e.kind)
+            .collect();
+        let mut row = describe(c);
+        row["sidecar_kinds"] = json!(kinds);
+        claims.push(row);
+
+        // Start with the properties actually present in this view. Within
+        // a filter, keep every condition set, including equal-valued priors.
+        if grouped && !properties.insert(c.property.as_str()) {
+            continue;
         }
-        Request::Select(query) => query,
-    };
+        let mut read = call.clone();
+        read.flags
+            .insert("--pin", Some(bundle.bundle_digest.clone()));
+        read.flags.insert("--property", Some(c.property.clone()));
+        let why = if grouped {
+            format!(
+                "Inspect the available conditions for {} in this W0 bundle.",
+                c.property
+            )
+        } else {
+            read.flags.remove("--list-states");
+            read.flags.remove("--validity");
+            read.flags.insert("--material", Some(c.material_id.clone()));
+            read.flags.insert("--basis", Some(c.basis.clone()));
+            read.flags.insert("--axes", Some(c.axis.clone()));
+            // A user-supplied pack can have overlapping condition sets.
+            // Never promise a point that this exact selection cannot return.
+            let unique = matches!(parse(&read), Ok(Request::Select(q))
+                if select(&q, bundle).is_ok_and(|v| v["claim"]["claim_id"] == c.claim_id));
+            if !unique {
+                next.push(NextAction::human(&format!(
+                    "Review {} with the pack owner. Its conditions do not select it uniquely for this use.", c.claim_id
+                )));
+                continue;
+            }
+            format!(
+                "Open {} with its stated basis, conditions and source attachments.",
+                c.claim_id
+            )
+        };
+        next.push(repeat_action(
+            &read,
+            context.globals,
+            Some(context.as_of),
+            false,
+            &why,
+        ));
+    }
+    let report = json!({
+        "kind": "report", "mode": if states {"states"} else {"validity"},
+        "bundle_digest": bundle.bundle_digest, "claim_count": claims.len(), "claims": claims,
+    });
+    let mut env = envelope(call.verb.id, context.as_of, ExitCode::Ok, Some(report));
+    env.next_actions = next;
+    env
+}
+
+fn select(query: &WastedbQuery, bundle: &WasteMaterialBundle) -> WastedbResult<Value> {
     if query.requested_basis.is_empty() || query.required_axes.is_empty() {
         return Err(WastedbRefusal::new(
             codes::REF_MISSING_BASIS_OR_AXIS,
             "A property lookup needs both --basis and --axes. Inspect the claim conditions before selecting a point.",
         ));
     }
-    let answer = bundle.query(&query)?;
+    let answer = bundle.query(query)?;
     let c = &answer.claim;
     // The numeric zeroes on an opaque link are format markers, never prices.
     let mut result = if c.property == "market_index_link" {
@@ -184,7 +228,7 @@ fn execute(request: Request<'_>, bundle: &WasteMaterialBundle) -> WastedbResult<
     Ok(result)
 }
 
-fn conditions(context: ReadContext<'_>, states: bool) -> NextAction {
+fn conditions(context: ReadContext<'_>, states: bool, pin: Option<&str>) -> NextAction {
     let (flag, why) = if states {
         (
             "--list-states",
@@ -196,16 +240,31 @@ fn conditions(context: ReadContext<'_>, states: bool) -> NextAction {
             "Check the material, property, basis, conditions and available sidecar fields in the selected W0 bundle.",
         )
     };
-    context.action(&["fwaste", "wastedb", "query", flag], why)
+    let mut args = vec!["fwaste", "wastedb", "query", flag];
+    if let Some(pin) = pin {
+        args.extend(["--pin", pin]);
+    }
+    context.action(&args, why)
 }
 
 pub(in crate::run) fn run(call: &Call, context: ReadContext<'_>) -> Envelope {
     let (id, at) = (call.verb.id, context.as_of);
+    let pin = call.flag("--pin");
+    if pin.is_some_and(|p| !is_sha256_digest(p)) {
+        return usage(
+            id,
+            at,
+            "--pin requires the W0 bundle digest, sha256: followed by 64 lowercase hex digits."
+                .into(),
+            vec![],
+        );
+    }
     let request = match parse(call) {
         Ok(r) => r,
-        Err(why) => return usage(id, at, why.into(), vec![conditions(context, false)]),
+        Err(why) => return usage(id, at, why.into(), vec![conditions(context, false, pin)]),
     };
-    if context.globals.plan {
+    // An unpinned plan describes the grammar even before installation.
+    if context.globals.plan && pin.is_none() {
         return envelope(
             id,
             at,
@@ -223,7 +282,29 @@ pub(in crate::run) fn run(call: &Call, context: ReadContext<'_>) -> Envelope {
             return out;
         }
     };
-    let mut out = wastedb_result(id, at, execute(request, &bundle));
+    // An argv pin is additional to both operator pins checked by load_bundle.
+    if let Some(pin) = pin
+        && let Err(e) = bundle.verify_binding(pin, &bundle.sidecar_root_digest)
+    {
+        let mut out = e.envelope(id, at);
+        let next = NextAction::human(
+            "Restore the reviewed W0 bundle and sidecar matching --pin. Check the installation pins with the release owner before retrying.",
+        );
+        out.refusals[0].next = next.clone();
+        out.next_actions = vec![next];
+        return out;
+    }
+    let mut out = match request {
+        Request::Discover {
+            material,
+            property,
+            states,
+        } => discover(call, context, &bundle, material, property, states),
+        Request::Select(query) => wastedb_result(id, at, select(&query, &bundle)),
+    };
+    if context.globals.plan && out.ok {
+        return evidence_plan(call, context.globals, at);
+    }
     // A rejected selection on an intact bundle needs a different remedy
     // from an unreadable installation or a crossed release pin.
     if let [refusal] = out.refusals.as_mut_slice() {
@@ -232,7 +313,8 @@ pub(in crate::run) fn run(call: &Call, context: ReadContext<'_>) -> Envelope {
                 // The regulatory purpose is part of the boundary refusal.
                 // stamp marks the registered action as M1. Keep the usable
                 // M0 inspection separate from that original action.
-                out.next_actions.push(conditions(context, false));
+                out.next_actions
+                    .push(conditions(context, false, Some(&bundle.bundle_digest)));
                 return out;
             }
             "FWASTE-REF-201" => NextAction::human(
@@ -244,7 +326,11 @@ pub(in crate::run) fn run(call: &Call, context: ReadContext<'_>) -> Envelope {
             "FWASTE-REF-210" => NextAction::human(
                 "Check the W0 source and attachments for missing evidence, basis or untyped numerical fields.",
             ),
-            code => conditions(context, code == "FWASTE-REF-212"),
+            code => conditions(
+                context,
+                code == "FWASTE-REF-212",
+                Some(&bundle.bundle_digest),
+            ),
         };
         refusal.next = next.clone();
         out.next_actions = vec![next];

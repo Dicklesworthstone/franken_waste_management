@@ -726,6 +726,27 @@ fwaste wastedb query --list-states --material occ_11
 fwaste wastedb query --validity --material msw_paper --property bmp_per_dry_mass
 ```
 
+An unfiltered list offers one command per property. A filtered list offers
+one action per row, in the same order. For example, inspect the two baled
+cardboard sources and the exact command for each.
+
+```bash
+fwaste wastedb query --validity --material occ_11 --property bulk_density_baled |
+  jq '. as $list | .result.claims | to_entries[] |
+      {id: .value.claim_id, source: .value.source_ref, action: $list.next_actions[.key]}'
+```
+
+Run a command action as an argument array. It carries the material, property,
+basis, conditions, caller, date and `--pin` for this bundle. If the selectors
+cannot reopen that row unambiguously, the action asks for a review. An empty
+list offers no commands. A changed table or sidecar invalidates the pin
+even when the reported value stays the same. The installation's bundle
+and sidecar pins still apply.
+
+Add `--plan` to a pinned lookup to check the installed release and selection
+without returning a measurement. Follow its command to recheck and read.
+Without `--pin`, a plan checks the request syntax before installation.
+
 For example, two estimates of baled OCC-11 have the same value, 593.3 kg/m³.
 The EPA prior and the paper grade specification have different sources.
 Supplying only `volume_state=baled` leaves two candidates and returns
@@ -919,7 +940,7 @@ timeout -k 10 120 python3 -I -B tests/e2e/bd-050/test_installed.py \
 Replay hashes the copy you supply without executing it. That copy may
 live elsewhere. The recorded commands must still use the proposed path,
 even if someone changed the log and every capture header together. Replay
-checks the original responses and challenges 50 altered copies in memory.
+checks the original responses and challenges 53 altered copies in memory.
 For older runs, omit both replay options to check the responses without
 verifying the executable. A proposal alone cannot prove which process ran
 or serve as a signed gate record.
