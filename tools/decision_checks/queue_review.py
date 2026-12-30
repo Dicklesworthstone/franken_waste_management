@@ -280,7 +280,7 @@ def marginal_reach(detail):
     return result
 
 
-def annotate(sites, ranked, *, reviews, stress_pct, method, costs=None, saved=None, milliseconds=100):
+def annotate(sites, ranked, *, reviews, stress_pct, method, costs=None, saved=None, milliseconds=100, proposed=()):
     """The queue is already verified. A failed search withdraws the entire optional choice."""
     raw = verified(texas.SOURCE, texas.DIGEST, 2 << 20)
     joined = {}
@@ -312,6 +312,8 @@ def annotate(sites, ranked, *, reviews, stress_pct, method, costs=None, saved=No
         "cost_basis": "equal_units",
         "linked_tasks": links(ranked, {"site:ghgrp-" + k for k in mandatory}),
     }
+    if proposed:
+        view["request"]["compare_sites"] = sorted(proposed)
     if costs is not None:
         amounts = audit.parse(costs)
         if len(costs) > reader.REPORT_LIMIT or not isinstance(amounts, dict):
@@ -345,7 +347,8 @@ def annotate(sites, ranked, *, reviews, stress_pct, method, costs=None, saved=No
                 + b"\n"
             )
         checked = reader.verify(
-            saved, raw, texas.DIGEST, reviews=reviews, stress_pct=stress_pct, method=method, seconds=seconds
+            saved, raw, texas.DIGEST, reviews=reviews, stress_pct=stress_pct, method=method,
+            seconds=seconds, proposed=proposed
         )
     except TimeoutError as exc:
         view.setdefault("unavailable", str(exc))
@@ -360,6 +363,8 @@ def annotate(sites, ranked, *, reviews, stress_pct, method, costs=None, saved=No
     detail = checked.pop("review")
     reader.require(detail.pop("sites"), joined, "Texas site details")
     detail["new_pairs_by_site"] = marginal_reach(detail)
+    if proposed:
+        detail["proposal"]["linked_tasks"] = links(ranked, {"site:ghgrp-" + k for k in [*mandatory, *proposed]})
     keys = mandatory + detail["selected"]
     view.update(
         checked,

@@ -81,13 +81,30 @@ def short_tons(tonnes):
     return [floor(amount), ceil(amount)]
 
 
-def explain(sites, pool, edges, width, row, method):
+def fixed_choices(pool, selected, proposed, graphs):
+    """Keep both shortlists fixed while widening the two balances. No new optimization."""
+    rows = []
+    for width in WIDTHS:
+        edges = graphs[width] if width in graphs else reversals(pool, width)
+        left = {e for e in edges if not selected.isdisjoint(e)}
+        right = {e for e in edges if not proposed.isdisjoint(e)}
+        rows.append(dict(stress_pct=width, conflicts=len(edges), selected=len(left),
+                         proposed=len(right), both=len(left & right)))
+    return rows
+
+
+def explain(sites, pool, edges, width, row, method, *, proposed=(), graphs=None):
     choice = row[method]
     selected = set(choice["ids"])
-    reached = []
+    other = set(proposed)
+    if proposed and (len(other) != len(proposed) or len(other) != len(selected) or not other.issubset(pool)):
+        raise ValueError("expected the same number of distinct optional Texas facilities")
+    reached, selected_only, proposed_only = [], [], []
     lo, hi = Fraction(100 - width, 100), Fraction(100 + width, 100)
     for pair in sorted(edges):
-        if selected.isdisjoint(pair):
+        by_method = not selected.isdisjoint(pair)
+        by_proposal = not other.isdisjoint(pair)
+        if not by_method and not by_proposal:
             continue
         # Both leads are positive even at the closest ends of the stressed ranges.
         a, b = sorted(pair, key=lambda i: pool[i][0])
@@ -95,16 +112,20 @@ def explain(sites, pool, edges, width, row, method):
         federal = lo * pool[a][1] - hi * pool[b][1]
         if min(state, federal) <= 0:
             raise ValueError("Texas pair lacks a strict reversal")
-        reached.append(
-            {
-                "higher_state": b,
-                "higher_federal": a,
-                "min_state_lead_st": short_tons(state),
-                "min_federal_lead_st": short_tons(federal),
-            }
-        )
+        item = {
+            "higher_state": b,
+            "higher_federal": a,
+            "min_state_lead_st": short_tons(state),
+            "min_federal_lead_st": short_tons(federal),
+        }
+        if by_method:
+            reached.append(item)
+            if other and not by_proposal:
+                selected_only.append(item)
+        else:
+            proposed_only.append(item)
     require(len(reached), choice["reached"], "distinct pairs reached")
-    return {
+    detail = {
         "stress_pct": width,
         "method": method,
         "selected": choice["ids"],
@@ -115,6 +136,23 @@ def explain(sites, pool, edges, width, row, method):
         "optimal_sets": row["co_optimal"],
         "best_reach": row["optimal"]["reached"],
     }
+    if other:
+        # Count shared edges once even if the two sets touch opposite endpoints.
+        both = len(reached) - len(selected_only)
+        count = both + len(proposed_only)
+        if count > detail["best_reach"]:
+            raise ValueError("Texas proposal exceeds the checked optimum")
+        detail["proposal"] = {
+            "ids": sorted(other),
+            "reached_count": count,
+            "both_count": both,
+            "neither_count": len(edges) - len(reached) - len(proposed_only),
+            "selected_only": selected_only,
+            "proposed_only": proposed_only,
+            "shortfall_from_best": detail["best_reach"] - count,
+            "fixed_sites_by_stress": fixed_choices(pool, selected, other, graphs or {width: edges}),
+        }
+    return detail
 
 
 def reversals(pool, width):
@@ -260,7 +298,7 @@ def cohort_fields(pool, mandatory, width, edges):
             "stress_pct": width, "pairs": comb(len(pool), 2), "conflicts": len(edges)}
 
 
-def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal", seconds=0.1):
+def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal", seconds=0.1, proposed=()):
     """Return the stress comparison only after every claim and both witnesses check."""
     require(sha256(raw).hexdigest(), digest, "source digest")
     if len(report) > REPORT_LIMIT:
@@ -284,6 +322,8 @@ def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal",
         raise ValueError("unsupported Texas review selection")
     sites = {} if reviews is not None else None
     total, mandatory, pool = read_join(raw, sites=sites)
+    if proposed and reviews is None:
+        raise ValueError("a proposed set needs a Texas review budget")
     # A stale cohort at any width is already a mismatch, even if the first
     # search would exhaust its budget. Check these facts before searching.
     graphs = {}
@@ -304,7 +344,9 @@ def verify(report, raw, digest, *, reviews=None, stress_pct=0, method="optimal",
         if width == 0:
             original = set(rows[-1]["optimal"]["ids"])
         if reviews is not None and width == stress_pct:
-            detail = explain(sites, pool, edges, width, rows[reviews - 1], method)
+            detail = explain(sites, pool, edges, width, rows[reviews - 1], method, proposed=proposed, graphs=graphs)
+            if proposed:
+                detail["balance_basis"] = "retained_cumulative_whole_tonnes"
         stress.append(
             {
                 "stress_pct": width,

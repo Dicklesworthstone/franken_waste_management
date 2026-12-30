@@ -2358,6 +2358,11 @@ With `--expected-sha256`, an incomplete replay fails verification with `FWASTE-R
 the 100 ms limit per width. You can still check the original ranking with
 `contradictions --queue FILE --report FILE` while the search is unavailable.
 
+For `texas-source` and `contradictions`, a withdrawn optional review leaves the audit and
+mandatory checks in place. With `--expected-sha256` it also returns `FWASTE-REF-531` and exit 8,
+even if the pin matches a previous withdrawal. To retry an existing ranking use its saved
+`--queue` and `--report` files. Keep the ranking directory intact.
+
 **Check a task against a quote.** The scenario includes a prospective measurement of remaining
 life for the J2 example. The following check uses the same simulation date as the mirror. The
 error bound describes the measurement being considered. There is no observed reading yet.
@@ -2499,6 +2504,36 @@ the largest gaps. Each pair in `.result.review.reached` names the site ranked hi
 and the smallest leads after widening. The site index retains all 76 identities and exclusion reasons.
 Capacity and cumulative amounts are metric tons. Fields ending in `_st` are short tons. Brackets round
 outward to whole short tons for display. Negative federal balances stay outside the optional comparison.
+
+#### Compare your own Texas shortlist
+
+Choose one to three distinct IDs from the 52 optional sites. The number of `--compare-site`
+arguments sets the review budget. If you also supply `--reviews`, the counts must agree.
+The example compares the three largest relative gaps with the best three-site set.
+
+```bash
+proposed=(--compare-site 1006538 --compare-site 1002514 --compare-site 1003044)
+python3 -I -B tools/decision_checks/check.py texas |
+  python3 -I -B tools/decision_checks/check.py texas-review --report - "${proposed[@]}" |
+  jq '.result.review | {selected, balance_basis, proposal}'
+```
+
+At zero stress the proposed sites touch 26 pairs and the selected sites touch 60. They have
+22 pairs in common, even when they reach a pair from different ends. `proposed_only` lists
+the four pairs you would give up by switching to the selected sites. `selected_only` lists
+the 38 you would gain. The other 108 pairs stay untouched. A review can flag a discrepancy
+without resolving it. `fixed_sites_by_stress` holds both lists fixed across all four widths.
+Change `--method` or `--stress-pct` to choose a different comparison.
+
+Use the same arguments on `texas-source` for the unrounded disposal series and its eight-month
+extension. The saved join uses cumulative metric tons rounded to whole tons. The site IDs
+agree in this example, but individual lead bounds can differ by a short ton.
+
+On a [checked queue](#review-texas-discrepancies-beside-the-ranked-queue), add the same
+arguments to `contradictions --queue FILE --report FILE`. Compare `.result.texas_review.linked_tasks`
+with `.result.texas_review.review.proposal.linked_tasks`. Both lists include the mandatory
+checks and preserve the original task ranks. Neither list changes a priority or assigns a
+monetary value to a pair.
 
 ### Does a $38 lift pay for the extra trip?
 

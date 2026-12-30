@@ -52,16 +52,28 @@ class ReviewMismatch(ValueError):
     pass
 
 
-def review(report, *, reviews=None, stress_pct=0, method="optimal", seconds=0.1):
+def review(report, *, reviews=None, stress_pct=0, method="optimal", seconds=0.1, proposed=()):
     raw = texas.SOURCE.read_bytes()
     observed = hashlib.sha256(raw).hexdigest()
     if observed != texas.DIGEST:
         raise texas.SourceMismatch(observed)
     try:
         return texas_review.verify(report, raw, texas.DIGEST, reviews=reviews,
-                                   stress_pct=stress_pct, method=method, seconds=seconds)
+                                   stress_pct=stress_pct, method=method, seconds=seconds, proposed=proposed)
     except ValueError as exc:
         raise ReviewMismatch(str(exc)) from exc
+
+
+def incomplete_review(name, result, reason):
+    """Keep the verified queue or site audit. A digest cannot certify a missing choice."""
+    action = "Keep the source checks. Retry with the full 100 ms review limit."
+    if name == "contradictions":
+        action = ("Keep the ranking. Reopen it with --queue and --report, a common cost for all optional "
+                  "reviews and the full 100 ms limit, or omit the optional review and its pin.")
+    print(json.dumps({"case": name, "diagnostic_only": True, "result": result,
+                      "refusals": [{"code": "FWASTE-REF-531", "why": "Incomplete Texas review. " + reason}],
+                      "next_actions": [{"kind": "human", "argv": [], "why": action}]}, sort_keys=True))
+    return 8
 
 
 def payload(name, result, *, point=False):
@@ -71,6 +83,21 @@ def payload(name, result, *, point=False):
         event["next_actions"] = [{"kind": "human", "argv": [],
                                   "why": "Omit --point and compare the dated source members."}]
     return json.dumps(event, sort_keys=True)
+
+
+def emit(name, result, *, point=False, expected=None):
+    if expected is not None:
+        if name == "texas-source" and "review_unavailable" in result:
+            return incomplete_review(name, result, result["review_unavailable"])
+        if name == "contradictions" and "unavailable" in result.get("texas_review", {}):
+            return incomplete_review(name, result, result["texas_review"]["unavailable"])
+    output = payload(name, result, point=point)
+    if expected is not None:
+        digest = hashlib.sha256((output + "\n").encode()).hexdigest()
+        if expected != digest:
+            return mismatch(name, digest)
+    print(output)
+    return 3 if point else 0
 
 
 def read_input(path, limit):
@@ -129,6 +156,8 @@ def main():
     parser.add_argument("--review-ms", type=int, help="lower the search limit per width to 0–100 ms")
     parser.add_argument("--reviews", type=int, choices=(1, 2, 3),
                         help="show sites and pairs for this many additional equal-cost Texas reviews")
+    parser.add_argument("--compare-site", action="append", default=[], metavar="ID",
+                        help="compare your optional Texas sites with the same number from --method (repeat up to 3)")
     parser.add_argument("--stress-pct", type=int, choices=texas_review.WIDTHS,
                         help="widen both Texas balances by this percentage (default 0)")
     parser.add_argument("--method", choices=texas_review.METHODS,
@@ -205,11 +234,22 @@ def main():
                 raise ValueError
         except ValueError:
             parser.error("expected --as-of in UTC to the second, YYYY-MM-DDTHH:MM:SSZ")
+    proposed = sorted(args.compare_site)
+    if proposed:
+        if name not in ("texas-review", "texas-source", "contradictions"):
+            parser.error("--compare-site requires texas-review, texas-source or a ranked contradictions queue")
+        if (len(proposed) > 3 or len(set(proposed)) != len(proposed)
+                or not all(re.fullmatch("[0-9]{7}", key) for key in proposed)):
+            parser.error("supply one to three distinct seven-digit IDs with --compare-site")
+        if args.reviews is not None and args.reviews != len(proposed):
+            parser.error("--reviews must equal the number of --compare-site IDs")
+        args.reviews = len(proposed)
     queued = name == "contradictions" and args.reviews is not None
     if (args.texas_report is not None or args.review_costs is not None) and not queued:
         parser.error("--texas-report and --review-costs require contradictions --reviews")
-    if args.review_ms is not None and not queued and name not in ("texas", "texas-review"):
-        parser.error("--review-ms requires texas, texas-review or contradictions --reviews")
+    if (args.review_ms is not None and not queued and name not in ("texas", "texas-review")
+            and not (name == "texas-source" and args.reviews is not None)):
+        parser.error("--review-ms requires a Texas comparison or review")
     if args.review_ms is not None and not 0 <= args.review_ms <= 100:
         parser.error("--review-ms must be between 0 and 100")
     review_ms = 100 if args.review_ms is None else args.review_ms
@@ -266,6 +306,14 @@ def main():
     if args.hh_store is not None:
         filings = FilingStore(args.hh_store, args.pages, args.mirror_binary or "fwaste-mirror", args.as_of)
     try:
+        if proposed:
+            # Validate before --rank-in or a mirror export can create any files.
+            balances = texas.read_pinned()
+            for key in proposed:
+                if key not in balances:
+                    parser.error(f"{key} is outside the open A/B Texas cohort with unshared permits")
+                if balances[key][1] < 0:
+                    parser.error(f"{key} is already mandatory. Choose a different optional --compare-site")
         if name == "f3":
             try:
                 result = f3.check(read_input(args.markets, f3.wire.LIMIT), read_input(args.report, f3.wire.LIMIT),
@@ -278,7 +326,7 @@ def main():
         elif name == "texas-review":
             report = read_input(args.report, texas_review.REPORT_LIMIT)
             result = review(report, reviews=args.reviews, stress_pct=args.stress_pct or 0,
-                            method=args.method or "optimal", seconds=review_ms / 1000)
+                            method=args.method or "optimal", seconds=review_ms / 1000, proposed=proposed)
         elif name == "contradictions":
             ranking = companion = price = None
             try:
@@ -297,7 +345,7 @@ def main():
                     limit = texas_review.REPORT_LIMIT
                     companion = partial(queue_review.annotate, reviews=args.reviews,
                                         stress_pct=args.stress_pct or 0, method=args.method or "optimal",
-                                        milliseconds=review_ms,
+                                        milliseconds=review_ms, proposed=proposed,
                                         costs=read_input(args.review_costs, limit) if args.review_costs else None,
                                         saved=read_input(args.texas_report, limit) if args.texas_report else None)
             except OSError as exc:
@@ -331,7 +379,8 @@ def main():
                                           owners=name == "california-owners", as_of=args.as_of)
         elif name == "texas-source":
             result = texas_source.challenge(filings, reviews=args.reviews,
-                                            stress_pct=args.stress_pct or 0, method=args.method or "optimal")
+                                            stress_pct=args.stress_pct or 0, method=args.method or "optimal",
+                                            seconds=review_ms / 1000, proposed=proposed)
         elif args.profile is not None:
             profile = read_input(args.profile, e124.LIMIT)
             quote = read_input(args.quote, e124.LIMIT) if args.quote else None
@@ -360,9 +409,9 @@ def main():
                 result = e124.analyze(profile, quote, reading=args.reading_years, error=args.error_years)
         else:
             result = diagnostics[name]()
-        output = payload(name, result, point=args.point)
         if name == "texas":
-            review(output.encode(), seconds=review_ms / 1000)
+            review(payload(name, result).encode(), seconds=review_ms / 1000)
+        return emit(name, result, point=args.point, expected=args.expected_sha256)
     except texas_source.ghgrp.Refusal as exc:
         print(json.dumps({"case": name, "refusals": [{"code": f"FWASTE-REF-{exc.code}", "why": str(exc)}],
                           "next_actions": [{"kind": "human", "argv": [], "why": exc.remedy}]}))
@@ -427,11 +476,6 @@ def main():
     except (ArithmeticError, OSError) as exc:
         print(json.dumps({"case": name, "unavailable": str(exc)}))
         return 8
-    digest = hashlib.sha256((output + "\n").encode()).hexdigest()
-    if args.expected_sha256 is not None and args.expected_sha256 != digest:
-        return mismatch(name, digest)
-    print(output)
-    return 3 if args.point else 0
 
 
 if __name__ == "__main__":
