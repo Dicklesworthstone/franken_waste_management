@@ -214,3 +214,41 @@ from the [native example](../README.md#review-texas-discrepancies-beside-the-ran
 Each task linked to one or more review sites appears once. The hashes
 refer to the unchanged bytes. The check cannot authenticate the supplied
 economics. The atlas pages contain no private queue.
+
+## Ask a saved edition
+
+If the current program reports a page or software mismatch, get the
+[approved reader and release](us-waste-twin.md#reopen-with-the-approved-reader)
+from the separate installation record. Use the recorded Python environment
+in a trusted checkout containing the approved Git commit. Keep the answers
+private.
+
+```bash
+tool=tools/decision_checks/capacity.py
+saved=(--reader "${APPROVED_READER:?Full trusted Git commit required}"
+       --expect "${APPROVED_RELEASE:?Recorded manifest SHA-256 required}"
+       --receipt "${SAVED_RECEIPT:?Saved CURRENT installation receipt required}")
+python3 -I -B "$tool" "${saved[@]}" check
+python3 -I -B "$tool" "${saved[@]}" review 1006538 1002514 1003044
+python3 -I -B "$tool" "${saved[@]}" review 1002514 1006465 1006817
+python3 -I -B "$tool" "${saved[@]}" shifts 1000046 1003918 --day 4
+```
+
+The two lists reach 26 and 60 disputed pairs at the original balances.
+Look at `.result.tests` for the counts as uncertainty increases. To
+include saved tasks, pass both queue files as above. The reader checks
+the exact task bytes against the saved study and rejects changes during
+the review. It leaves the ranks and the active edition alone.
+
+Omit `--receipt` to require the confirmed default and the current link to
+match the two pins throughout the read. In this mode `installed` is true.
+With an explicit receipt the answer applies only to the named snapshot
+and `installed` is false. A candidate receipt is insufficient. Either way,
+`edition` is `SNAPSHOT`. Check `reader`, `release`, `selection` and
+`study_pins` before comparing results across editions.
+
+All capacity commands accept these pins. The approved reader verifies the
+edition and answers from its saved studies in one isolated process.
+`replayed` is false. Rebuilding from the original captures requires the
+separate `--replay` procedure above. A successful read grants no export,
+operating or pricing authority.

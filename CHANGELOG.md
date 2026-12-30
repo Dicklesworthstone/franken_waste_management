@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-241 · [Ask a saved edition](docs/capacity-review.md#ask-a-saved-edition) | Query both capacity studies with the approved local reader and release. Check the receipt and snapshot through the read, detect switches away and back, and verify any linked queue without moving the active edition. |
 | Unreleased | 2026-12-30 UTC | BD-231 · [Compare a proposed Texas shortlist](README.md#compare-your-own-texas-shortlist) | Show the pairs reached by both choices, the pairs unique to each and their reach at four stress widths. Keep the original ranking, distinguish unrounded filings from the saved join and refuse to verify a missing optional review by digest. |
 | Unreleased | 2026-12-30 UTC | BD-238 · [Check the three prices at the queue](README.md#review-texas-discrepancies-beside-the-ranked-queue) | The queue replay checks break-even, the first profitable counter and the last price that always loses money. It verifies the altered counter against the original quote. The saved-run reader challenges each price by a cent. |
 | Unreleased | 2026-12-30 UTC | BD-001 · [Rebuild state comparisons from federal filings](README.md#rebuild-the-texas-comparison) | Read 97 admitted HH pages for Texas permits, California records, site reviews and the contradiction queue. The store can supply ECHO separately. Check the independent state and quote times and the retained Texas balances before accepting a replay. SWIS stays local. |
