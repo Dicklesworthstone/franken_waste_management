@@ -10,6 +10,7 @@ use fwaste_cli::verbs::VERBS;
 use fwaste_wire::envelope::Envelope;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -106,6 +107,14 @@ fn portable_examples_run_the_same_calculations_as_reviewed_files() {
         .unwrap();
     let examples = &page["examples"];
     let inputs = [
+        (
+            "sites",
+            include_str!("../../../tests/e2e/bd-043/pilot-index.json"),
+        ),
+        (
+            "state_cards",
+            include_str!("../../../tests/e2e/bd-043/pilot-cards.json"),
+        ),
         (
             "network",
             include_str!("../../../tests/e2e/bd-039/network.json"),
@@ -248,6 +257,129 @@ fn portable_examples_run_the_same_calculations_as_reviewed_files() {
 }
 
 #[test]
+fn installed_site_investigation_follows_the_state_revision_without_rewriting_history() {
+    let dir = fresh("portable sites");
+    let page = portable(&dir, "sites-tour", &["robot-docs", "tour"], 0)
+        .result
+        .unwrap();
+    let examples = &page["examples"];
+    let steps: Vec<_> = page["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["argv"][1] == "site")
+        .map(|s| json_argv(&s["argv"]))
+        .collect();
+    assert_eq!(steps.len(), 3);
+    let run = |step: &str, argv: &[String], code| {
+        verify_argv_binds(step, argv);
+        let args: Vec<_> = argv[1..].iter().map(String::as_str).collect();
+        portable(&dir, step, &args, code)
+    };
+    let search = run("find-listing", &steps[0], 0);
+    assert_eq!(search.next_actions.len(), 1);
+    let open = run("open-listing", &search.next_actions[0].argv, 0);
+    assert_eq!(open.as_of, search.as_of);
+    let filing = open.result.unwrap();
+    assert_eq!(filing["site"]["id"], "lmop:24");
+    assert_eq!(filing["site"]["reporter"]["id"], "hh:2000004");
+    assert_eq!(filing["index_digest"], examples["sites"]["sha256"]);
+    assert!(filing.get("state_file").is_none());
+    let early = run("filing-gap", &steps[1], 0);
+    let late = run("filing-overlap", &steps[2], 0);
+    assert_eq!(early.as_of, search.as_of);
+    assert_eq!(late.as_of, "2026-12-20T20:36:25Z");
+    for report in [
+        early.result.as_ref().unwrap(),
+        late.result.as_ref().unwrap(),
+    ] {
+        assert_eq!(report["scope"], "synthetic");
+        assert_eq!(report["export_authorized"], false);
+        assert_eq!(report["decision_grade"], false);
+        assert_eq!(report["index_digest"], examples["sites"]["sha256"]);
+        assert_eq!(
+            report["state_file"]["digest"],
+            examples["state_cards"]["sha256"]
+        );
+        assert_eq!(report["capacity_disclosure_claim"], false);
+        assert!(report["site"]["remaining"]["physical_capacity"].is_null());
+    }
+    let then = &early.result.as_ref().unwrap()["site"]["remaining"]["state_evidence"];
+    let now = &late.result.as_ref().unwrap()["site"]["remaining"]["state_evidence"];
+    assert_eq!(then["comparison"]["gap_st"], "856");
+    assert_eq!(then["comparison"]["state_st"], json!(["40", "90"]));
+    assert_eq!(now["comparison"]["state_st"], json!(["360", "810"]));
+    assert_eq!(now["status"], "overlap");
+    assert!(then.get("inputs").is_none() && now.get("inputs").is_none());
+    for (n, origin, summary) in [(1, &early, then), (2, &late, now)] {
+        assert_eq!(origin.next_actions.len(), 2);
+        let evidence = run(&format!("members-{n}"), &origin.next_actions[0].argv, 0);
+        assert_eq!(evidence.verb, "set.show");
+        assert_eq!(evidence.as_of, origin.as_of);
+        let detailed = evidence.result.unwrap();
+        let source = &detailed["state_evidence"];
+        assert_eq!(source["set"], summary["set"]);
+        assert_eq!(source["inputs"].as_array().unwrap().len(), 3);
+        let mut members = steps[n].clone();
+        let option = members.iter_mut().find(|s| s.as_str() == "--set").unwrap();
+        *option = "--members".into();
+        let site = run(&format!("site-members-{n}"), &members, 0)
+            .result
+            .unwrap();
+        assert_eq!(&site["site"]["remaining"]["state_evidence"], source);
+        if n == 1 {
+            assert_eq!(source["earlier"], json!([]));
+            assert_eq!(detailed["task"]["resolver"], "newer_state_measurement");
+            let command = json_argv(&detailed["task"]["next"]["argv"]);
+            let conflict = run("inspect-difference", &command, 0);
+            assert_eq!(conflict.verb, "twin.conflict.show");
+            assert_eq!(conflict.as_of, origin.as_of);
+            assert_eq!(&conflict.result.unwrap()["state_evidence"], source);
+        } else {
+            assert_eq!(source["earlier"][0]["comparison"], then["comparison"]);
+            assert!(detailed.get("task").is_none());
+        }
+        let owner = run(&format!("owner-{n}"), &origin.next_actions[1].argv, 0);
+        assert_eq!(owner.verb, "owner.show");
+        assert_eq!(owner.as_of, origin.as_of);
+        let recorded = owner.result.unwrap();
+        assert_eq!(recorded["owner"]["site"]["id"], "lmop:24");
+        assert_eq!(recorded["current_control_claim"], false);
+    }
+    assert_eq!(run("filing-gap-again", &steps[1], 0).result, early.result);
+
+    let mut argv = steps[2].clone();
+    let flag = |name: &str| steps[2].iter().position(|s| s == name).unwrap();
+    argv[flag("--set")] = "--point".into();
+    let refused = run("unidentified-point", &argv, 3);
+    assert_eq!(refused.refusals[0].code, "FWASTE-REF-230");
+    let recovered = run("recover-members", &refused.next_actions[0].argv, 0);
+    assert_eq!(recovered.as_of, late.as_of);
+    assert_eq!(
+        recovered.result.as_ref().unwrap()["site"]["remaining"]["state_evidence"]["set"],
+        now["set"]
+    );
+
+    let mut files = steps[2].clone();
+    for (name, input, pin) in [
+        ("sites", "--index", "--pin"),
+        ("state_cards", "--cards", "--cards-pin"),
+    ] {
+        let mut wrong = steps[2].clone();
+        wrong[flag(pin) + 1] = examples["network"]["sha256"].as_str().unwrap().into();
+        let mismatch = run(&format!("bad-{name}-pin"), &wrong, 8);
+        assert_eq!(mismatch.refusals[0].code, "FWASTE-REF-530");
+        assert!(mismatch.result.is_none());
+        let path = format!("local {name}.json");
+        files[flag(input) + 1] = path.clone();
+        let missing = run(&format!("missing-{name}"), &files, 8);
+        assert_eq!(missing.refusals[0].code, "FWASTE-REF-530");
+        fs::write(dir.0.join(path), examples[name]["text"].as_str().unwrap()).unwrap();
+    }
+    assert_eq!(run("reopen-local-files", &files, 0).result, late.result);
+}
+
+#[test]
 fn the_tour_separates_an_absent_installation_from_the_reference() {
     let dir = fresh("material recovery");
     let run = |step: &str, args: &[&str], exit| portable(&dir, step, args, exit);
@@ -280,6 +412,89 @@ fn the_tour_separates_an_absent_installation_from_the_reference() {
             );
         }
     }
+}
+
+fn check_domain_nouns(page: &Value) {
+    // Compare to the authored list, not a second copy of the catalog in the test.
+    let plan = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../COMPREHENSIVE_PLAN_FOR_FRANKEN_WASTE_MANAGEMENT.md"),
+    )
+    .unwrap();
+    let (_, rows) = plan.split_once("| Group | Nouns |\n|---|---|\n").unwrap();
+    let expected: BTreeSet<_> = rows
+        .lines()
+        .take_while(|r| r.starts_with('|'))
+        .flat_map(|row| {
+            let (group, terms) = row.trim_matches('|').split_once('|').unwrap();
+            terms
+                .split(',')
+                .map(move |term| (group.trim(), term.trim()))
+        })
+        .collect();
+    assert_eq!(expected.len(), 43);
+    let commands: BTreeMap<_, _> = page["nouns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|family| family["verbs"].as_array().unwrap())
+        .map(|verb| (verb["id"].as_str().unwrap(), verb))
+        .collect();
+    assert_eq!(commands.len(), VERBS.len());
+    let concepts = page["domain_nouns"].as_array().unwrap();
+    assert_eq!(concepts.len(), expected.len());
+    assert_eq!(page["domain_noun_count"], concepts.len());
+    let mut actual = BTreeSet::new();
+    for concept in concepts {
+        let name = concept["name"].as_str().unwrap();
+        let group = concept["group"].as_str().unwrap();
+        assert!(actual.insert((group, name)), "duplicate {name}");
+        for key in ["definition", "units", "support"] {
+            assert!(
+                !concept[key].as_str().unwrap().trim().is_empty(),
+                "{name} {key}"
+            );
+        }
+        let verbs = concept["verbs"].as_array().unwrap();
+        assert!(!verbs.is_empty(), "{name}");
+        let mut ids = BTreeSet::new();
+        for v in verbs {
+            let id = v["id"].as_str().unwrap();
+            assert!(ids.insert(id), "duplicate {id} under {name}");
+            assert_eq!(
+                v, commands[id],
+                "{name} must retain {id} grammar and availability"
+            );
+        }
+    }
+    assert_eq!(actual, expected);
+    let term = |name: &str| concepts.iter().find(|v| v["name"] == name).unwrap();
+    for unit in ["st/cy", "t/cy"] {
+        assert!(term("AUF")["units"].as_str().unwrap().contains(unit));
+    }
+    assert!(
+        term("AUF")["support"]
+            .as_str()
+            .unwrap()
+            .contains("NetApparent")
+    );
+    assert!(
+        term("ShadowPrice")["units"]
+            .as_str()
+            .unwrap()
+            .contains("USD/cy")
+    );
+    let links = |name: &str, id: &str| {
+        term(name)["verbs"]
+            .as_array()
+            .unwrap()
+            .contains(commands[id])
+    };
+    assert!(links("AUF", "airspace.auf"));
+    assert!(links("Site", "site.show"));
+    assert!(links("LiftClaim", "lift.ledger"));
+    assert_eq!(commands["site.show"]["built"], true);
+    assert_eq!(commands["lift.ledger"]["built"], false);
 }
 
 #[test]
@@ -333,6 +548,7 @@ fn bd_032_all_five_robot_docs_topics_and_embedded_commands_execute_cleanly() {
         }
     }
     assert_eq!(counted_verbs, VERBS.len());
+    check_domain_nouns(nouns);
 
     // 3. `robot-docs units` — every embedded example binds against the grammar AND runs with exit 0!
     let (exit, _, units_env) =

@@ -25,6 +25,18 @@ pub(crate) const NETWORK: Example = Example {
     text: include_str!("../../../tests/e2e/bd-039/network.json"),
 };
 
+// The paired synthetic files are built by test_state_cards.py. No capture
+// or operator records are shipped with the executable.
+pub(crate) const SITES: Example = Example {
+    name: "fwaste:example/sites",
+    text: include_str!("../../../tests/e2e/bd-043/pilot-index.json"),
+};
+
+pub(crate) const STATE_CARDS: Example = Example {
+    name: "fwaste:example/state-cards",
+    text: include_str!("../../../tests/e2e/bd-043/pilot-cards.json"),
+};
+
 impl Example {
     pub fn pin(&self) -> String {
         format!("sha256:{:x}", Sha256::digest(self.text.as_bytes()))

@@ -4,7 +4,7 @@ use super::source_fixture::digest;
 use super::{argv_of, cmd_argvs, fresh, fwaste, why};
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::claimcheck::check_result;
-use fwaste_wire::envelope::Envelope;
+use fwaste_wire::envelope::{Envelope, NextAction};
 use serde_json::{Value, json};
 
 const INDEX: &str = concat!(
@@ -219,6 +219,35 @@ fn a_figure_past_the_callers_age_limit_is_refused_and_still_shown() {
     let (exit, again) = fwaste("age-recover", &argv_of(&last.argv));
     assert_eq!(exit, 0);
     assert_eq!(again.result, old.result);
+}
+
+#[test]
+fn inspecting_a_refused_point_keeps_the_age_limit_until_the_dated_read() {
+    let point = read(
+        "old-point",
+        &["set", "show", TEXAS, "--point", "--max-age-days", "821"],
+        FIRST,
+        4,
+    );
+    assert_eq!(point.refusals[0].code, "FWASTE-REF-904");
+    let action = &point.next_actions[0];
+    assert_eq!(action, &point.refusals[0].next);
+    assert!(
+        action
+            .argv
+            .windows(2)
+            .any(|w| w == ["--max-age-days", "821"])
+    );
+    let (exit, conflict) = fwaste("old-inspect", &argv_of(&action.argv));
+    assert_eq!(exit, 4);
+    assert_eq!(conflict.refusals[0].code, "FWASTE-REF-231");
+    let report = conflict.result.as_ref().unwrap();
+    let task = &report["task"]["next"];
+    let next: NextAction = serde_json::from_value(task.clone()).unwrap();
+    assert!(next.why.contains("without an age limit"));
+    let (exit, opened) = fwaste("old-task", &argv_of(&next.argv));
+    assert_eq!(exit, 0);
+    assert_eq!(opened.result, conflict.result);
 }
 
 #[test]

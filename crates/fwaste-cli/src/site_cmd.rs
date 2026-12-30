@@ -1,7 +1,8 @@
 //! Pinned, read-only federal source records. A program ID links records, never owners or units.
+use crate::examples::{SITES, STATE_CARDS};
 use crate::grammar::Call;
 use crate::run::{ReadContext, envelope, usage};
-use crate::source_cmd::{hex, pinned};
+use crate::source_cmd::hex;
 use crate::twin_cmd::{self, Study};
 use fwaste_core::{RefCode, Refusal};
 use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
@@ -10,7 +11,6 @@ use fwaste_wire::exact::{Decimal, Exact};
 use fwaste_wire::site::{Index, Place, Point, Reporter};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
@@ -72,7 +72,7 @@ fn valid_report(r: &Reporter) -> bool {
 
 fn load(path: &str, pin: &str) -> Result<Index, RefCode> {
     let bad = RefCode::Ref530;
-    let bytes = pinned(Path::new(path), pin).ok_or(bad)?;
+    let bytes = SITES.read(path, pin).ok_or(bad)?;
     let index: Index = from_canonical_json(&bytes).map_err(|_| bad)?;
     if index.tier != "T1" || index.permitted_use != "internal_t1_lane" {
         return Err(RefCode::Ref250);
@@ -157,7 +157,7 @@ struct Record<'a> {
     reporter: Option<&'a str>,
 }
 
-fn search(index: &Index, call: &Call) -> Result<Value, &'static str> {
+fn search(index: &Index, call: &Call) -> Result<(Value, Vec<String>), &'static str> {
     let state = call.flag("--state").map(str::to_ascii_uppercase);
     let id = call.flag("--id").map(qualified);
     let query = call.flag("--name").map(|n| n.trim().to_lowercase());
@@ -232,16 +232,26 @@ fn search(index: &Index, call: &Call) -> Result<Value, &'static str> {
             .map(|k| format!("hh:{k}"));
         let hit = json!({"id":row.id,"place":row.place,"alias":row.alias,"meters":distance,
             "reporter":reporter,"lmop_candidates":candidates,"ambiguous":candidates.len()>1});
-        hits.push((distance, row.id, hit));
+        hits.push((distance, row.id, reporter, hit));
     }
     if in_scope == 0 {
         return Err("No records for this state. Use a two-letter US jurisdiction or omit --state.");
     }
     hits.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    Ok(
-        json!({"hits":hits.into_iter().map(|(_,_,hit)|hit).collect::<Vec<_>>(),
+    // Page the actions, never the evidence. A filing can account for several
+    // aliases. Keep the first matching listing so its exact ID opens the card.
+    let mut seen = BTreeSet::new();
+    let follow = hits
+        .iter()
+        .filter(|(_, id, reporter, _)| seen.insert(reporter.as_ref().unwrap_or(id)))
+        .take(3)
+        .map(|(_, id, _, _)| id.clone())
+        .collect();
+    Ok((
+        json!({"hits":hits.into_iter().map(|(_,_,_,hit)|hit).collect::<Vec<_>>(),
         "records_in_scope":in_scope,"skipped_missing_points":missing,"state":state}),
-    )
+        follow,
+    ))
 }
 
 pub(crate) fn valid_digest(s: &str) -> bool {
@@ -414,7 +424,8 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
     let cards = match (call.flag("--cards"), call.flag("--cards-pin")) {
         (None, None) => None,
         (Some(file), Some(digest)) => {
-            let loaded = pinned(Path::new(file), digest)
+            let loaded = STATE_CARDS
+                .read(file, digest)
                 .ok_or(RefCode::Ref530)
                 .and_then(|bytes| twin_cmd::load(&bytes, &index));
             match loaded {
@@ -490,11 +501,11 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
         };
     }
     if verb == "site.search" {
-        let hits = match search(&index, call) {
+        let (hits, follow) = match search(&index, call) {
             Ok(v) => v,
             Err(msg) => return bad(msg),
         };
-        if hits["hits"].as_array().is_some_and(Vec::is_empty) && !call.has("--near") {
+        if follow.is_empty() && !call.has("--near") {
             return missing();
         }
         if call.has("--near") {
@@ -502,6 +513,19 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
                 isa: std::env::consts::ARCH.to_owned(),
                 toolchain: format!("rust-std-{}-f64-haversine", std::env::consts::OS),
             };
+        }
+        // ReadContext binds each command to the caller and cut at dispatch.
+        for id in follow {
+            if let Some(denied) = context.denied("site.show") {
+                env.next_actions.push(denied);
+                break;
+            }
+            env.next_actions.push(NextAction::cmd(
+                &[
+                    "fwaste", "site", "show", &id, "--set", "--index", path, "--pin", pin,
+                ],
+                "Inspect the dated source records, candidate links and any gaps in the filing.",
+            ));
         }
         report["search"] = hits;
     } else {
@@ -517,7 +541,7 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
         let sets = ["--members", "--set", "--point", "--max-age-days"];
         let mut refused = None;
         if let (Some(s), Some(key), true) = (&study, key, sets.iter().any(|f| call.has(f))) {
-            match s.show(&key, call.has("--point")) {
+            match s.show(&key, call, &mut env.next_actions) {
                 Ok((v, r)) => {
                     report["site"]["remaining"]["state_evidence"] = v;
                     refused = r;
@@ -542,6 +566,14 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
             let next = &mut env.refusals[0].next;
             next.argv.extend(rerun);
             env.next_actions[0] = next.clone();
+        } else if let Some((_, file, digest)) = &cards {
+            // Look up the exact listing the caller selected. The owner
+            // reader takes the source pins, but no capacity assumptions.
+            env.next_actions.push(NextAction::cmd(
+                &["fwaste", "owner", "show", &id, "--index", path, "--pin", pin,
+                  "--cards", file, "--cards-pin", digest],
+                "See who each source names at this cut. A recorded role alone cannot establish current control.",
+            ));
         }
     }
     env.result = Some(report);

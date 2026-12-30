@@ -5,11 +5,12 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 cd "$ROOT" || exit 5
+source tests/e2e/bd-027/cargo_wait.sh || exit 5
 RUN_ID="${FWASTE_E2E_RUN_ID:-bd-032-$(date -u +%Y%m%dT%H%M%SZ)}"
 STEPS=15
 
 OUT="$(FWASTE_E2E_RUN_ID="$RUN_ID" RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID \
-  timeout -k 10 1800 cargo test -j 1 --locked \
+  timeout -k 10 "$(fwaste_trace_cargo_seconds)" cargo test -j 1 --locked \
     -p fwaste-cli --test robot_docs_bd032 \
     -- --nocapture --test-threads 1 2>&1)"
 rc=$?

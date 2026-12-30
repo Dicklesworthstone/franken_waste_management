@@ -488,7 +488,7 @@ bead polishing; they have been applied and do not run again.
 
 ### Try the installed CLI from any directory
 
-Run `fwaste robot-docs tour` from any directory. Its `examples` contain three synthetic input files with
+Run `fwaste robot-docs tour` from any directory. Its `examples` contain five synthetic input files with
 their SHA-256 digests. The tour's commands use the same readers and calculations as local files. The
 examples are separate scenarios. The quote uses the density and remaining life in its own profile.
 
@@ -514,6 +514,36 @@ pin="$(fwaste robot-docs tour | jq -er '.result.examples.network.sha256')"
 fwaste market paths --origin cell-17 --network fwaste:example/network --pin "$pin" \
   --as-of 2026-07-01T00:00:00Z |
   jq '.result | {priced_on, roads: .snapshot.as_of, paths: [.paths[] | {path, usd_per_st, stopped_by}]}'
+```
+
+The last two files pair a federal index with dated state records. Find a program listing and inspect
+the same filing on either side of a correction. These commands need no network or local data files.
+
+```bash
+tour="$(fwaste robot-docs tour)"
+sites="$(printf '%s' "$tour" | jq -er '.result.examples.sites.sha256')"
+cards="$(printf '%s' "$tour" | jq -er '.result.examples.state_cards.sha256')"
+fwaste site search --name 'Listed four' --index fwaste:example/sites --pin "$sites" \
+  --as-of 2026-12-20T20:36:24Z | jq '{hits: .result.search.hits, next: .next_actions}'
+for cut in 2026-12-20T20:36:24Z 2026-12-20T20:36:25Z; do
+  fwaste site show lmop:24 --set --index fwaste:example/sites --pin "$sites" \
+    --cards fwaste:example/state-cards --cards-pin "$cards" --as-of "$cut" |
+    jq '{reading: (.result.site.remaining.state_evidence | {status, comparison}), next: .next_actions}'
+done
+```
+
+The first state range is 40 to 90 short tons, leaving a gap of 856 short tons. One second later
+the revised range of 360 to 810 short tons overlaps the federal estimate. Use `--members` in
+place of `--set` to see the source rows and earlier comparison. Neither reading identifies
+a single physical capacity. The [state records guide](docs/state-records.md) follows the
+filings through to the named parties and the evidence needed to resolve a disagreement.
+
+To understand a term, look it up in the domain list. Each entry explains the units, what the
+observation covers and which commands this build implements. The separate `nouns` list groups
+all registered commands by their first word.
+
+```bash
+fwaste robot-docs nouns | jq '.result.domain_nouns[] | select(.name == "AUF")'
 ```
 
 To review or vary the quote, save the exact bytes to a new file. The example approval covers only this synthetic

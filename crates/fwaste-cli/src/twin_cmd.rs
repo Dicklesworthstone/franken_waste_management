@@ -549,6 +549,20 @@ impl Study<'_> {
         NextAction::cmd(&argv, why)
     }
 
+    /// Resolving a point refusal or opening a more detailed view does not
+    /// relax the caller's age limit.
+    fn keep_age(&self, next: &mut NextAction) {
+        if let Some(age) = self.max_age {
+            next.argv.extend(["--max-age-days".into(), age.to_string()]);
+        }
+    }
+
+    fn inspect(&self, words: &[&str], why: &str) -> NextAction {
+        let mut next = self.again(words, why);
+        self.keep_age(&mut next);
+        next
+    }
+
     /// The refusal a reading earns, or none. The caller keeps the evidence either way.
     fn refusal(&self, verb: &str, words: &[&str], c: &Comparison, point: bool) -> Option<Envelope> {
         if point {
@@ -556,6 +570,7 @@ impl Study<'_> {
             let mut env = refused.refusal.envelope(verb, self.as_of);
             let next = &mut env.refusals[0].next;
             next.argv.extend(self.rerun.iter().cloned());
+            self.keep_age(next);
             env.next_actions[0] = next.clone();
             return Some(env);
         }
@@ -579,12 +594,28 @@ impl Study<'_> {
     pub(crate) fn show(
         &self,
         key: &str,
-        point: bool,
+        call: &Call,
+        actions: &mut Vec<NextAction>,
     ) -> Result<(Value, Option<Envelope>), CoreError> {
-        let (v, c) = self.site(key, false)?;
+        let (v, comparison) = self.site(key, call.has("--members"))?;
+        let Some(c) = comparison else {
+            return Ok((v, None));
+        };
         let id = format!("hh:{key}");
-        let words = ["site", "show", id.as_str(), "--set"];
-        let refused = c.and_then(|c| self.refusal("site.show", &words, &c, point));
+        let detail = if call.has("--members") {
+            "--members"
+        } else {
+            "--set"
+        };
+        let words = ["site", "show", id.as_str(), detail];
+        let refused = self.refusal("site.show", &words, &c, call.has("--point"));
+        if refused.is_none() {
+            let set = format!("remaining:{id}");
+            actions.push(self.inspect(
+                &["set", "show", &set, "--members"],
+                "Trace each amount to its source row, compare earlier readings and inspect any disagreement.",
+            ));
+        }
         Ok((v, refused))
     }
 
@@ -699,10 +730,15 @@ impl Study<'_> {
             )
         };
         let set = format!("remaining:hh:{key}");
-        let mut next = self.again(
-            &["twin", "conflict", "show", &set],
-            "see both sides and the filings behind them",
-        );
+        let words = ["twin", "conflict", "show", &set];
+        // The dated evidence on REF-231 is the same report the caller
+        // can explicitly reopen. Do not embed the failed limit in its
+        // investigation task and send them straight back to REF-231.
+        let mut next = if self.max_age.is_some_and(|limit| self.age(c.on) <= limit) {
+            self.inspect(&words, "see both sides and the filings behind them")
+        } else {
+            self.again(&words, "inspect the dated filings without an age limit")
+        };
         context.bind(&mut next);
         json!({"id":format!("task:{set}"),"set_id":set,"site":self.name(key),"kind":c.kind(),"gap_st":c.gap().to_string(),
             "resolver":resolver,"why":why,"state_measured_on":c.on,"priced":false,

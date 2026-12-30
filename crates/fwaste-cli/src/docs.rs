@@ -5,11 +5,13 @@
 //! `robot-docs refusals`, these pages give a fresh agent everything it needs to operate `fwaste` without reading
 //! the plan document (`GATE-AGENT-01`).
 //!
-//! Every noun table and verb pointer here is derived directly from [`crate::verbs::VERBS`],
+//! The domain definitions follow §44.4. All command metadata comes from [`crate::verbs::VERBS`],
 //! [`fwaste_core::authz::classify_verb`], and [`fwaste_core::registry::REFUSALS`] so nothing drifts from the
 //! registries (ADR-SURF-01).
 
-use crate::examples::{LOADS, NETWORK, PROFILE};
+mod domain;
+
+use crate::examples::{LOADS, NETWORK, PROFILE, SITES, STATE_CARDS};
 use crate::grammar;
 use crate::run::BUILT;
 use crate::verbs::{MILESTONE, VERBS, VerbDef};
@@ -87,6 +89,8 @@ pub fn tour() -> Value {
             "loads": LOADS.description(),
             "e124": PROFILE.description(),
             "network": NETWORK.description(),
+            "sites": SITES.description(),
+            "state_cards": STATE_CARDS.description(),
         },
         "steps": [
             {
@@ -163,6 +167,24 @@ pub fn tour() -> Value {
             },
             {
                 "step": 13,
+                "title": "Find a synthetic landfill by its program listing",
+                "argv": ["fwaste", "site", "search", "--name", "Listed four", "--index", SITES.name, "--pin", SITES.pin(), "--as-of", "2026-12-20T20:36:24Z"],
+                "why": "Follow the matched listing to its federal filing. A link does not establish ownership."
+            },
+            {
+                "step": 14,
+                "title": "Compare the filing with the state record available at the cut",
+                "argv": ["fwaste", "site", "show", "lmop:24", "--set", "--index", SITES.name, "--pin", SITES.pin(), "--cards", STATE_CARDS.name, "--cards-pin", STATE_CARDS.pin(), "--as-of", "2026-12-20T20:36:24Z"],
+                "why": "Follow the set action to trace the gap to the filed amounts and see what would resolve it. The owner action lists the parties each source names."
+            },
+            {
+                "step": 15,
+                "title": "Read the same site one second later",
+                "argv": ["fwaste", "site", "show", "lmop:24", "--set", "--index", SITES.name, "--pin", SITES.pin(), "--cards", STATE_CARDS.name, "--cards-pin", STATE_CARDS.pin(), "--as-of", "2026-12-20T20:36:25Z"],
+                "why": "Open the set members to compare the state revision with the earlier reading. Overlapping intervals still do not justify a single physical capacity."
+            },
+            {
+                "step": 16,
                 "title": "Study the flight-school discipline and no-claims rules",
                 "argv": ["fwaste", "robot-docs", "study"],
                 "why": "Review Indeterminate refusals, world isolation, and verification rules before running tasks."
@@ -172,8 +194,20 @@ pub fn tour() -> Value {
     })
 }
 
-/// `fwaste robot-docs nouns`: machine-derived catalog of every noun (first word) in `registries/verbs.toml`, its
-/// verbs, milestones, plan sections, built flags, and `ADR-AUTH-01` action classes.
+fn verb_entry(v: &VerbDef) -> Value {
+    json!({
+        "id": v.id,
+        "command": grammar::synopsis(v),
+        "milestone": v.milestone,
+        "section": v.section,
+        "built": BUILT.contains(&v.id),
+        "class": action_class_label(classify_verb(v.id, false)),
+        "class_on_commit": action_class_label(classify_verb(v.id, true)),
+    })
+}
+
+/// Keep the first-word index for command discovery. Concepts such as AUF and LiftClaim
+/// are not command prefixes, so give them their own index with the same verb metadata.
 pub fn nouns() -> Value {
     let mut by_noun: BTreeMap<&'static str, Vec<&'static VerbDef>> = BTreeMap::new();
     for v in VERBS {
@@ -192,22 +226,7 @@ pub fn nouns() -> Value {
         let mut sections: Vec<&str> = verbs.iter().map(|v| v.section).collect();
         sections.sort_unstable();
         sections.dedup();
-        let verb_entries: Vec<Value> = verbs
-            .iter()
-            .map(|v| {
-                let class_default = action_class_label(classify_verb(v.id, false));
-                let class_commit = action_class_label(classify_verb(v.id, true));
-                json!({
-                    "id": v.id,
-                    "command": grammar::synopsis(v),
-                    "milestone": v.milestone,
-                    "section": v.section,
-                    "built": BUILT.contains(&v.id),
-                    "class": class_default,
-                    "class_on_commit": class_commit,
-                })
-            })
-            .collect();
+        let verb_entries: Vec<Value> = verbs.iter().map(|v| verb_entry(v)).collect();
         entries.push(json!({
             "noun": noun,
             "earliest_milestone": earliest_milestone,
@@ -218,9 +237,12 @@ pub fn nouns() -> Value {
         }));
     }
 
+    let domain_nouns = domain::catalog();
     json!({
         "kind": "report",
         "topic": "nouns",
+        "domain_noun_count": domain_nouns.len(),
+        "domain_nouns": domain_nouns,
         "build_milestone": MILESTONE,
         "noun_count": entries.len(),
         "verb_count": VERBS.len(),

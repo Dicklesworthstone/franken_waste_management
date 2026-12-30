@@ -52,6 +52,81 @@ fn ask(dir: &Path, step: &str, words: &[&str], flags: &[String], want: i32) -> E
 }
 
 #[test]
+fn search_result_actions_need_permission_to_open_the_dated_filing() {
+    let scratch = fresh("site-search-grant");
+    let dir = &scratch.0;
+    let words = ["site", "search", "--name", "Example"];
+    permit(dir, &["site.search"]);
+    let limited = ask(dir, "search-only", &words, &site::flags(), 0);
+    assert_eq!(limited.next_actions.len(), 1);
+    assert!(cmd_argvs(&limited).is_empty() && why(&limited).contains("site.show"));
+    permit(dir, &["site.search", "site.show"]);
+    let found = ask(dir, "search-authorized", &words, &site::flags(), 0);
+    assert_eq!(found.next_actions.len(), 3);
+    let next = &found.next_actions[0];
+    let shown = follow(dir, "search-open", next, &found, 0);
+    assert_eq!(shown.verb, "site.show");
+    assert_eq!(shown.result.unwrap()["site"]["id"], "hh:1000001");
+    permit(dir, &["site.search"]);
+    let denied = follow(dir, "search-revoked", next, &found, 7);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-301");
+    assert!(denied.result.is_none());
+}
+
+#[test]
+fn a_site_review_keeps_both_pins_and_only_the_applicable_conditions() {
+    let scratch = fresh("site-evidence-grant");
+    let dir = &scratch.0;
+    let words = [
+        "site",
+        "show",
+        "lmop:24",
+        "--set",
+        "--max-age-days",
+        "2000",
+        "--capacity-band-bps",
+        "25",
+    ];
+    let files = state::flags();
+    permit(dir, &["site.show"]);
+    let limited = ask(dir, "site-limited", &words, &files, 0);
+    assert!(cmd_argvs(&limited).is_empty());
+    assert!(why(&limited).contains("set.show") && why(&limited).contains("owner.show"));
+    permit(
+        dir,
+        &["site.show", "owner.show", "set.show", "twin.conflict.show"],
+    );
+    let site = ask(dir, "site-with-grant", &words, &files, 0);
+    let inspect = &site.next_actions[0];
+    let role = &site.next_actions[1];
+    let detailed = follow(dir, "site-drill", inspect, &site, 0);
+    let owner = follow(dir, "site-roles", role, &site, 0);
+    assert_eq!(owner.verb, "owner.show");
+    assert_eq!(detailed.verb, "set.show");
+    let result = detailed.result.as_ref().unwrap();
+    assert_eq!(
+        result["state_evidence"]["comparison"],
+        site.result.as_ref().unwrap()["site"]["remaining"]["state_evidence"]["comparison"]
+    );
+    let next: NextAction = serde_json::from_value(result["task"]["next"].clone()).unwrap();
+    for action in [inspect, &next, role] {
+        for pair in files.as_chunks::<2>().0 {
+            assert_eq!(action.argv.windows(2).filter(|w| *w == pair).count(), 1);
+        }
+    }
+    for flag in [["--max-age-days", "2000"], ["--capacity-band-bps", "25"]] {
+        assert!(inspect.argv.windows(2).any(|w| w == flag));
+        assert!(next.argv.windows(2).any(|w| w == flag));
+        assert!(!role.argv.iter().any(|w| w == flag[0]));
+    }
+    let conflict = follow(dir, "site-resolver", &next, &detailed, 0);
+    assert_eq!(
+        conflict.result.unwrap()["state_evidence"],
+        result["state_evidence"]
+    );
+}
+
+#[test]
 fn a_point_refusal_cannot_escape_to_an_anonymous_site_read() {
     let scratch = fresh("set-grant");
     let dir = &scratch.0;

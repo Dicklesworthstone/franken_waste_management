@@ -50,8 +50,17 @@ fwaste set show remaining:hh:1000046 --members --index "$INDEX" --pin "$PIN" --c
 fwaste owner show 1000046 --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN"
 ```
 
-`set show --members` lists each filed amount with its release, row, unit, date and notice, and the readings that
-earlier captures gave. `owner show` takes a site or a name. A name must match a printed name in full, apart from
+`site show --set` gives the current comparison at the requested date. When the sources can be compared,
+follow its `set show --members` action to see each amount with its release, row, unit, date and notice,
+plus any earlier readings. `site show --members` includes the same detail directly. If the ranges disagree,
+the detailed set's `task.next` opens the conflict and explains which evidence would help resolve it.
+The commands keep the two pins, the caller, the date and any selected capacity band.
+Opening a refused point as a set also keeps the age limit. If the measurement is too old,
+`FWASTE-REF-231` offers an explicit read of the dated filings without the limit. The report
+and its investigation task stay the same when you reopen it.
+
+The separate `owner show` action uses the exact listing and its source files. It leaves out the
+capacity assumptions. `owner show` takes a site or a name. A name must match a printed name in full, apart from
 case, periods and commas. Longer names that contain it are listed separately and never merged.
 
 Both sides are ranges in short tons on the date of the state's measurement:
