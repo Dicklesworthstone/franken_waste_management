@@ -441,6 +441,62 @@ fn a_monitor_breaches_when_the_model_trails_its_baseline() {
         monitor(1, "100", Vintage::Final).evaluate(&views).unwrap(),
         MonitorStatus::Insufficient { pairs: 0 }
     );
+    // Selecting a vintage must never change that row's denominator. One
+    // model release and one baseline-only correction both cover three
+    // registrations, even though neither can yet be paired.
+    use fwaste_ledger::forecast_score::comparison::{Exclusion, comparisons_in};
+    let corrected = Vintage::Named {
+        name: "recount".into(),
+    };
+    resolve(
+        &mut w,
+        OccurrenceId::from_bytes([n + 1; 16]),
+        World::Sim,
+        &ResolutionRecord {
+            forecast: keys[3].clone(),
+            vintage: corrected.clone(),
+            outcome: value("12500"),
+            published: published + 2 * DAY,
+            retrieved: published + 3 * DAY,
+        },
+        TxTime::from_unix_seconds(published + 2 * DAY),
+    )
+    .unwrap();
+    let read = |t| known_at(&dir.0, TxTime::from_unix_seconds(t)).unwrap();
+    let board = |v: &[_]| comparisons_in(&dir.0, v, Some("fcst-v1"), None).unwrap();
+    let earlier = board(&views);
+    assert_eq!(earlier.len(), 2);
+    assert_eq!(board(&read(published + 3 * DAY - 1)), earlier);
+    let mut later = read(published + 3 * DAY);
+    let all = board(&later);
+    assert_eq!(all.len(), 3);
+    for group in &all {
+        let m = monitor(1, "100", group.vintage.clone());
+        let (_, matched) = m.report_in(&dir.0, &later).unwrap();
+        assert_eq!(matched.as_slice(), std::slice::from_ref(group));
+        assert_eq!(group.observations.len(), 3);
+        match &group.vintage {
+            Vintage::FirstRelease => assert_eq!((group.scored, group.pairs), (3, 3)),
+            Vintage::Final => {
+                assert_eq!((group.scored, group.unresolved, group.pairs), (1, 2, 0));
+                assert_eq!(
+                    group.observations[0].excluded,
+                    Some(Exclusion::MissingBaselineResolution)
+                );
+            }
+            Vintage::Named { .. } => {
+                assert_eq!(group.vintage, corrected);
+                assert_eq!((group.scored, group.unresolved, group.pairs), (0, 3, 0));
+                assert_eq!(group.mean_excess, None);
+                for row in &group.observations {
+                    assert_eq!(row.excluded, Some(Exclusion::MissingModelResolution));
+                }
+                assert_eq!(group.observations[1].baseline_resolutions.len(), 1);
+            }
+        }
+    }
+    later.reverse();
+    assert_eq!(board(&later), all);
     let within = MonitorStatus::Within {
         pairs: 3,
         mean_excess: dec("0"),

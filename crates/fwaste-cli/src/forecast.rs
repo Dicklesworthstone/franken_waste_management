@@ -84,18 +84,81 @@ fn resolution(r: &ResolutionView) -> Value {
     })
 }
 
-fn view(v: &ForecastView) -> Value {
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TargetState {
+    NoResolution,
+    OtherVintageOnly,
+    AmbiguousResolutions,
+    Unresolved,
+    Resolved,
+}
+
+/// A forecast's declared target, separate from any revisions. The publication
+/// day is inclusive. A head read may include a whole simulated calendar, so
+/// it cannot tell us whether a deadline has passed at an observation cut.
+#[derive(serde::Serialize)]
+pub(crate) struct TargetReview<'a> {
+    pub(crate) vintage: Vintage,
+    pub(crate) state: TargetState,
+    resolution_seqs: Vec<u64>,
+    unresolved_reason: Option<&'a str>,
+    pub(crate) deadline_passed: Option<bool>,
+    published_after_deadline: Option<bool>,
+    retrieved_after_deadline: Option<bool>,
+    admitted_after_deadline: Option<bool>,
+}
+
+pub(crate) fn target_review(v: &ForecastView, cut: TxTime) -> TargetReview<'_> {
+    let vintage = v.record.target_vintage.declared();
+    let mut matching = v.resolutions.iter().filter(|r| r.record.vintage == vintage);
+    let first = matching.next();
+    let resolution_seqs: Vec<_> = first.into_iter().chain(matching).map(|r| r.seq).collect();
+    let (state, observed, reason) = match first {
+        None if v.resolutions.is_empty() => (TargetState::NoResolution, None, None),
+        None => (TargetState::OtherVintageOnly, None, None),
+        Some(_) if resolution_seqs.len() > 1 => (TargetState::AmbiguousResolutions, None, None),
+        Some(r) => match &r.record.outcome {
+            Outcome::Unresolved { reason } => {
+                (TargetState::Unresolved, None, Some(reason.as_str()))
+            }
+            _ => (TargetState::Resolved, Some(r), None),
+        },
+    };
+    let late = |t: i64| t.div_euclid(DAY) > v.record.publication_by.days_since_epoch();
+    TargetReview {
+        state,
+        resolution_seqs,
+        vintage,
+        unresolved_reason: reason,
+        deadline_passed: (cut != HEAD).then(|| late(cut.unix_seconds())),
+        published_after_deadline: observed.map(|r| late(r.record.published)),
+        retrieved_after_deadline: observed.map(|r| late(r.record.retrieved)),
+        admitted_after_deadline: observed.map(|r| late(r.tx_time)),
+    }
+}
+
+fn view(v: &ForecastView, cut: TxTime) -> Value {
     json!({
         "forecast": v.forecast.to_string(),
         "world": v.world,
         "record": v.record,
         "witness": witness(&v.witness),
+        "target": target_review(v, cut),
         "resolutions": v.resolutions.iter().map(resolution).collect::<Vec<_>>(),
         "may_back": {
             "internal": may_back(v, Audience::Internal),
             "public": may_back(v, Audience::Public),
         },
     })
+}
+
+fn observation_cut(cut: TxTime) -> Value {
+    if cut == HEAD {
+        json!("head")
+    } else {
+        instant(cut.unix_seconds())
+    }
 }
 
 /// What `forecast show` found.
@@ -119,8 +182,9 @@ pub fn show(run: &Path, cut: TxTime, only: Option<&EffectKey>) -> Result<Shown, 
     }
     Ok(Shown::Report(json!({
         "kind": "report",
+        "as_known_at": observation_cut(cut),
         "count": picked.len(),
-        "forecasts": picked.into_iter().map(view).collect::<Vec<_>>(),
+        "forecasts": picked.into_iter().map(|v| view(v, cut)).collect::<Vec<_>>(),
     })))
 }
 
@@ -147,6 +211,7 @@ pub fn monitor(run: &Path, cut: TxTime, m: &Monitor) -> Result<Value, LedgerErro
     Ok(json!({
         "kind": "report",
         "monitor": m,
+        "as_known_at": observation_cut(cut),
         "status": status,
         "comparisons": comparisons,
         "consequence": consequence,
@@ -707,6 +772,7 @@ pub fn leaderboard(
     Ok(json!({
         "kind": "report",
         "scope": "per_model_single_ledger",
+        "as_known_at": observation_cut(cut),
         "run": run.display().to_string(),
         "model_filter": model_filter,
         "vintage_filter": vintage_filter.map(vintage_label),

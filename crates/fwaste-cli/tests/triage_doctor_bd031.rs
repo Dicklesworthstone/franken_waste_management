@@ -368,6 +368,10 @@ fn triage_respects_bitemporal_cuts_inv_p13_over_live_forecast_ledger() {
             let waiting = val["result"]["forecasts_awaiting_resolution"]
                 .as_array()
                 .unwrap();
+            assert_eq!(
+                val["result"]["ledger"]["awaiting_past_publication_day"],
+                want_awaiting
+            );
             for (i, reason) in ["other_vintage_only", "unresolved", "ambiguous_resolutions"]
                 .into_iter()
                 .enumerate()
@@ -376,7 +380,19 @@ fn triage_respects_bitemporal_cuts_inv_p13_over_live_forecast_ledger() {
                 if i == 0 && want_awaiting == 2 {
                     assert!(item.is_none());
                 } else {
-                    assert_eq!(item.unwrap()["reason"], reason);
+                    let item = item.unwrap();
+                    assert_eq!(item["reason"], reason);
+                    assert_eq!(item["target"]["state"], reason);
+                    assert_eq!(item["target"]["vintage"], item["target_vintage"]);
+                    assert_eq!(item["target"]["deadline_passed"], true);
+                    assert_eq!(item["target"]["published_after_deadline"], Value::Null);
+                    assert_eq!(
+                        item["target"]["resolution_seqs"].as_array().unwrap().len(),
+                        i
+                    );
+                    if i == 1 {
+                        assert_eq!(item["target"]["unresolved_reason"], "not published");
+                    }
                 }
             }
             assert!(!waiting.iter().any(|r| r["forecast"] == keys[3]));
@@ -402,6 +418,19 @@ fn triage_respects_bitemporal_cuts_inv_p13_over_live_forecast_ledger() {
                 run_fwaste_env(&format!("{step}-follow-next"), &repo_root(), &args, &[]);
             assert_eq!(c, 0);
             assert_eq!(shown["result"]["count"], want_total);
+            assert_eq!(shown["result"]["as_known_at"], cut);
+            for waiting in val["result"]["forecasts_awaiting_resolution"]
+                .as_array()
+                .unwrap()
+            {
+                let details = shown["result"]["forecasts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v["forecast"] == waiting["forecast"])
+                    .unwrap();
+                assert_eq!(waiting["target"], details["target"]);
+            }
             if want_total == 6 {
                 let target = shown["result"]["forecasts"]
                     .as_array()
@@ -413,9 +442,38 @@ fn triage_respects_bitemporal_cuts_inv_p13_over_live_forecast_ledger() {
                     target["resolutions"].as_array().unwrap().len(),
                     if want_awaiting == 3 { 1 } else { 2 }
                 );
+                if want_awaiting == 2 {
+                    assert_eq!(target["target"]["state"], "resolved");
+                    assert_eq!(target["target"]["published_after_deadline"], true);
+                }
             }
         }
     }
+
+    // The June target is due through August 1 UTC. A ledger head includes
+    // simulated releases and is not a deadline check at the maximum timestamp.
+    for (step, cut, past_due) in [
+        ("deadline-day", "2027-08-01T23:59:59Z", 0),
+        ("deadline-passed", "2027-08-02T00:00:00Z", 1),
+    ] {
+        let (exit, _, reply, _, _) = run_fwaste_env(step, &repo_root(), &["--as-of", cut], &envs);
+        assert_eq!(exit, 0);
+        let result = &reply["result"];
+        assert_eq!(result["ledger"]["awaiting_past_publication_day"], past_due);
+        assert_eq!(result["ledger"]["forecasts_awaiting_resolution"], 4);
+        let june = &result["forecasts_awaiting_resolution"][0];
+        assert_eq!(june["forecast"], keys[0]);
+        assert_eq!(june["target"]["state"], "no_resolution");
+        assert_eq!(june["target"]["deadline_passed"], past_due == 1);
+        assert_eq!(june["target"]["resolution_seqs"], json!([]));
+    }
+    let (exit, _, head, _, _) = run_fwaste_env("deadline-head", &repo_root(), &[], &envs);
+    assert_eq!(exit, 0);
+    assert_eq!(head["result"]["ledger"]["forecasts_awaiting_resolution"], 2);
+    assert_eq!(
+        head["result"]["ledger"]["awaiting_past_publication_day"],
+        Value::Null
+    );
 }
 
 #[test]

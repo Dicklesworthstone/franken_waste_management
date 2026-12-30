@@ -11,6 +11,7 @@ use crate::forecast_registry::{
     Distribution, ForecastView, Outcome, Purpose, ResolutionView, ScoringRule, Vintage, VintageRule,
 };
 use fwaste_core::Ratio;
+use fwaste_core::time::Date;
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::envelope::World;
 use fwaste_wire::exact::Decimal;
@@ -98,15 +99,31 @@ pub enum Exclusion {
     DifferentObservation,
 }
 
-/// Registration keys and resolution sequence numbers name the original
-/// evidence even when no numeric comparison is permissible.
+/// Both losses are for the same published outcome. Preserve the original
+/// model-side decimal spelling and the exact inputs to the subtraction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PairedLoss {
+    pub published: i64,
+    pub outcome: Outcome,
+    pub model: Ratio,
+    pub baseline: Ratio,
+}
+
+/// Name the site and period as well as the original evidence. Never imply
+/// a comparison by reporting two losses from incompatible observations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Observation {
     pub forecast: String,
+    pub subject: String,
+    pub horizon_start: Date,
+    pub horizon_end: Date,
+    pub cut: String,
+    pub publication_by: Date,
     pub resolutions: Vec<u64>,
     pub baselines: Vec<String>,
     pub baseline_resolutions: Vec<u64>,
     pub excluded: Option<Exclusion>,
+    pub paired_loss: Option<PairedLoss>,
     pub excess: Option<Ratio>,
 }
 
@@ -274,10 +291,16 @@ impl Group {
         // forecast simply because its observation happens to agree.
         let mut row = Observation {
             forecast: v.forecast.to_string(),
+            subject: v.record.subject.clone(),
+            horizon_start: v.record.horizon_start,
+            horizon_end: v.record.horizon_end,
+            cut: v.record.cut.clone(),
+            publication_by: v.record.publication_by,
             resolutions: observed.iter().map(|s| s.seq).collect(),
             baselines: candidates.iter().map(|b| b.forecast.to_string()).collect(),
             baseline_resolutions: base.iter().map(|s| s.seq).collect(),
             excluded: None,
+            paired_loss: None,
             excess: None,
         };
         row.excluded = match (unique, candidates, observed.as_slice(), base.as_slice()) {
@@ -299,12 +322,16 @@ impl Group {
                 } else if !same_value(&a.outcome, &z.outcome) {
                     Some(Exclusion::DifferentObservation)
                 } else {
-                    let other = unique_score(b, y, raw_of)?;
-                    let excess = score
-                        .ok_or_else(|| usage("missing model score"))?
-                        .checked_sub(other)
-                        .map_err(arith)?;
+                    let model = score.ok_or_else(|| usage("missing model score"))?;
+                    let baseline = unique_score(b, y, raw_of)?;
+                    let excess = model.checked_sub(baseline).map_err(arith)?;
                     self.differences.add(excess)?;
+                    row.paired_loss = Some(PairedLoss {
+                        published: a.published,
+                        outcome: a.outcome.clone(),
+                        model,
+                        baseline,
+                    });
                     row.excess = Some(excess);
                     None
                 }
@@ -332,6 +359,21 @@ fn key(value: &impl Serialize) -> Result<Vec<u8>, LedgerError> {
 struct Target<'a> {
     basis: Basis,
     registrations: BTreeMap<&'a str, Vec<&'a ForecastView>>,
+}
+
+struct Pairing<'a> {
+    model: &'a ForecastView,
+    unique: bool,
+    candidates: &'a [&'a ForecastView],
+}
+
+/// Collect the releases for one model, declared baseline and scoring basis
+/// before scoring any of its registrations. A release can arrive on either
+/// side of one target while other subjects or periods are still waiting.
+#[derive(Default)]
+struct Series<'a> {
+    releases: BTreeMap<Vec<u8>, Group>,
+    pairings: Vec<Pairing<'a>>,
 }
 
 /// Build one deterministic index over registrations, including those with
@@ -362,8 +404,8 @@ pub(super) fn compare_with(
         });
         target.registrations.entry(&f.model).or_default().push(v);
     }
-    let mut groups = BTreeMap::new();
-    for mut target in targets.into_values() {
+    let mut series: BTreeMap<_, Series<'_>> = BTreeMap::new();
+    for target in targets.values_mut() {
         for registrations in target.registrations.values_mut() {
             registrations.sort_by_key(|v| v.forecast);
         }
@@ -380,28 +422,44 @@ pub(super) fn compare_with(
                     .registrations
                     .get(reference)
                     .map_or(&[][..], Vec::as_slice);
-                let mut vintages = BTreeMap::new();
+                let group = series
+                    .entry(key(&(name, reference, &target.basis))?)
+                    .or_default();
+                let mut include = |actual: &Vintage| -> Result<(), LedgerError> {
+                    group
+                        .releases
+                        .entry(key(actual)?)
+                        .or_insert_with(|| Group::new(v, &target.basis, actual));
+                    Ok(())
+                };
                 if let Some(wanted) = vintage {
-                    vintages.insert(key(wanted)?, wanted.clone());
+                    include(wanted)?;
                 } else {
-                    let first = target.basis.target_vintage.declared();
-                    vintages.insert(key(&first)?, first);
-                    for s in &v.resolutions {
-                        let actual = &s.record.vintage;
-                        vintages.insert(key(actual)?, actual.clone());
+                    include(&target.basis.target_vintage.declared())?;
+                    for source in std::iter::once(v).chain(candidates.iter().copied()) {
+                        for s in &source.resolutions {
+                            include(&s.record.vintage)?;
+                        }
                     }
                 }
-                for actual in vintages.into_values() {
-                    let id = key(&(name, reference, &target.basis, &actual))?;
-                    let g = groups
-                        .entry(id)
-                        .or_insert_with(|| Group::new(v, &target.basis, &actual));
-                    g.add(v, registrations.len() == 1, candidates, raw_of)?;
-                }
+                group.pairings.push(Pairing {
+                    model: v,
+                    unique: registrations.len() == 1,
+                    candidates,
+                });
             }
         }
     }
-    groups.into_values().map(Group::finish).collect()
+    let mut reports = Vec::new();
+    for group in series.into_values() {
+        for mut release in group.releases.into_values() {
+            for row in &group.pairings {
+                release.add(row.model, row.unique, row.candidates, raw_of)?;
+            }
+            reports.push(release.finish()?);
+        }
+    }
+    Ok(reports)
 }
 
 /// One row per comparable model, declared baseline, scoring basis and vintage.

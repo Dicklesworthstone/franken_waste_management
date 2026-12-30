@@ -1110,6 +1110,50 @@ Cleanup follows those references, and replay and offline verification check the 
 count. A missing or altered sample fails verification (FWASTE-REF-530). An authorized expiry
 retains the commitment and prevents scoring from those draws (FWASTE-REF-511).
 
+### Compare forecasts across releases
+
+Use the same observation cut when checking a monitor against the leaderboard.
+For example, to look at a final release for one model in a private run:
+
+```bash
+cut=2027-05-06T00:00:02Z
+fwaste forecast leaderboard --run "$run" --model "$model" --as-known-at "$cut" |
+  jq '.result.rows[] | select(.vintage == "final") | .comparison.observations[] |
+      {subject, horizon_start, horizon_end, paired_loss, excess, excluded}'
+fwaste forecast monitor "$run" --monitor "$monitor" --as-known-at "$cut" |
+  jq '.result | {status, comparisons}'
+```
+
+The monitor file selects the model, its declared baseline and the final vintage.
+The leaderboard includes a revision once either side of a matching target has
+received it. If February has a final value but March and April do not, all three
+months remain visible. Only eligible pairs contribute to the mean difference.
+An explicit `--vintage final` also lets you inspect the waiting list before the
+first final release arrives.
+
+For each pair, `paired_loss` shows the common outcome, its publication time in
+Unix seconds and the two losses used in the subtraction. With a single median
+of 110, an observation of 100 and a baseline of 100, the losses are 10 and 0.
+The excess is +10, so the model did worse. An ambiguous baseline or a different
+observation leaves both `paired_loss` and `excess` empty and supplies `excluded`.
+
+To follow an outstanding forecast, use its registration key from the row:
+
+```bash
+fwaste forecast show "$run" --forecast "$key" --as-known-at "$cut" |
+  jq '.result.forecasts[] | {target, resolutions, may_back}'
+```
+
+The target is the release declared at registration. A correction cannot satisfy
+a missing first release. The publication day runs through 23:59:59 UTC. A release
+published at that second and retrieved after midnight was published on time.
+The target reports publication, retrieval and ledger admission separately once
+the observation is visible. An explicit unresolved entry retains its reason.
+Bare triage with `FWASTE_TRIAGE_LEDGER` and `--as-of` uses the same target and
+counts outstanding forecasts past their publication day. At the ledger head
+`deadline_passed` is null because a simulation can hold future releases.
+A local sequence witness alone cannot support a public prospective claim.
+
 ### Seal and replay a terminal valuation
 
 Run these commands under the sealer account. Keep the store and evaluator input outside

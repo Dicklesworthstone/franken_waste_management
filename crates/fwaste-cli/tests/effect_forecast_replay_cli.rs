@@ -1022,6 +1022,13 @@ fn forecast_paired_readers_use_the_same_observations() {
         let obs = row["comparison"]["observations"].as_array().unwrap();
         assert_eq!(obs.len(), values.iter().filter(|r| r.0 == "test").count());
         assert!(obs.iter().all(|o| o["excluded"] == json!(reason)));
+        for o in obs {
+            assert_eq!(o["subject"], "test-only");
+            assert_eq!(o["horizon_start"], "2027-02-01");
+            assert_eq!(o["horizon_end"], "2027-03-01");
+            assert_eq!(o["publication_by"], "2027-05-01");
+            assert_eq!(o["cut"], format!("sha256:{}", "0".repeat(64)));
+        }
         let status = &m["result"]["status"];
         assert_eq!(
             m["result"]["claim_policy"],
@@ -1036,7 +1043,17 @@ fn forecast_paired_readers_use_the_same_observations() {
             assert_eq!(status, &json!({"state":"insufficient","pairs":0}));
             assert_eq!(row["mean_excess_over_baseline"], Value::Null);
             assert!(obs.iter().all(|o| o["excess"].is_null()));
+            assert!(obs.iter().all(|o| o["paired_loss"].is_null()));
         } else {
+            assert_eq!(
+                obs[0]["paired_loss"],
+                json!({
+                    "published":published,
+                    "outcome":{"kind":"value","value":"100"},
+                    "model":{"num":if name == "match" {"10"} else {"0"}, "den":"1"},
+                    "baseline":{"num":"0","den":"1"}
+                })
+            );
             let mean = if name == "match" {
                 "10.000000000000000000"
             } else {

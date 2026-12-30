@@ -22,7 +22,7 @@ use fwaste_core::registry::REFUSALS;
 use fwaste_core::time::TxTime;
 use fwaste_core::wastedb::MAX_W0_SIDECAR_SHARE_BPS;
 use fwaste_ledger::LedgerError;
-use fwaste_ledger::forecast_registry::{Outcome, Purpose, known_at};
+use fwaste_ledger::forecast_registry::{Purpose, known_at};
 use fwaste_runtime::lab::{check_lab_detects_planted_obligation_leak, run_lab_protocol};
 use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World};
 use fwaste_wire::noclaim::NoClaimFlags;
@@ -130,26 +130,21 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
         };
         match known_at(Path::new(ledger_str), cut) {
             Ok(views) => {
+                let mut past_due = 0_usize;
                 for v in &views {
                     if v.record.purpose == Purpose::Prospective {
-                        let target = v.record.target_vintage.declared();
-                        let mut matches =
-                            v.resolutions.iter().filter(|r| r.record.vintage == target);
-                        let reason = match (matches.next(), matches.next()) {
-                            (None, _) if v.resolutions.is_empty() => "no_resolution",
-                            (None, _) => "other_vintage_only",
-                            (Some(_), Some(_)) => "ambiguous_resolutions",
-                            (Some(r), None)
-                                if matches!(r.record.outcome, Outcome::Unresolved { .. }) =>
-                            {
-                                "unresolved"
-                            }
-                            (Some(_), None) => continue,
-                        };
+                        let target = forecast::target_review(v, cut);
+                        if target.state == forecast::TargetState::Resolved {
+                            continue;
+                        }
+                        if target.deadline_passed == Some(true) {
+                            past_due += 1;
+                        }
                         forecasts_awaiting.push(json!({
                             "forecast": v.forecast.to_string(),
-                            "target_vintage": target,
-                            "reason": reason,
+                            "target_vintage": target.vintage,
+                            "reason": target.state,
+                            "target": target,
                             "world": v.world,
                             "estimand": v.record.estimand,
                             "subject": v.record.subject,
@@ -166,6 +161,7 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
                     "as_of_cut": globals.as_of.as_deref().unwrap_or("head"),
                     "forecasts_total": views.len(),
                     "forecasts_awaiting_resolution": forecasts_awaiting.len(),
+                    "awaiting_past_publication_day": (cut != forecast::HEAD).then_some(past_due),
                 });
             }
             Err(LedgerError::Refused(r)) => {
