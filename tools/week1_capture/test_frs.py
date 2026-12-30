@@ -31,6 +31,14 @@ class Archive(unittest.TestCase):
         self.assertEqual((entry["warc"], entry["sha256"], entry["captured_at"], entry["status"]),
                          (path, frs.ZIP_SHA, frs.CAPTURED, 200))
 
+    def test_recovered_zip_must_be_pinned_before_opening_and_cannot_mask_an_archive(self):
+        with self.assertRaises(frs.ghgrp.Refusal) as failed:
+            frs.compare({}, None, downloaded=b"the wrong FRS response")
+        self.assertEqual((failed.exception.code, failed.exception.status), (530, 8))
+        for path, stage in ((frs.WARC, None), (None, Path(__file__))):
+            with self.assertRaisesRegex(ValueError, "either"):
+                frs.compare({}, path, stage=stage, downloaded=b"")
+
     def test_tail_checks_skipped_members_and_rejects_truncation_and_append(self):
         prefix = b"earlier" * 200_000
         body = b"FRS"

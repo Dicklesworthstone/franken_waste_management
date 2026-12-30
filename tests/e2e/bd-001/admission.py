@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tools/week1_capture"), str(ROOT / "tests/e2e")]
 import admission
 from admission import COUNTS, LAST_CAPTURE, canonical, require
+import frs
 import ghgrp
 import lmop
 from mirror_steps import import_args, run_step
@@ -102,6 +103,7 @@ def check_site_index(run, work, binary, rows):
             and canonical(restored) == canonical(archive | {"mirror": mirror}),
             "the federal index or receipt changed between archive and native reads")
     check_national(run, work / "store", binary, pages, mirror)
+    check_registry(run, work, binary, pages, mirror, rows)
 
 
 def check_national(run, store, binary, pages, mirror):
@@ -128,6 +130,41 @@ def check_national(run, store, binary, pages, mirror):
     expected = result | {"federal_mirror": mirror, "known_from": cut}
     require(canonical(restored) == canonical(archive | {"result": expected}),
             "the archive and mirror disagree on the histories or release receipt")
+
+
+def check_registry(run, work, binary, pages, mirror, rows):
+    """An unselected reporter still shares an ID. Neither a disagreement nor a missing ID may disappear."""
+    extra = work / "registry"
+    query = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/check.py", "national",
+             "--facility-id", "1001766", "--facility-id", "1000046", "--facility-id", "1004093"]
+    native = [*query, "--from-mirror", work / "store", "--mirror-binary", binary,
+              "--pages", pages, "--frs-pages", extra]
+    cut = frs.CAPTURED
+    early = run_step(run, "frs-before-admission", [*native, "--as-of", "2026-12-01T05:48:38Z"],
+                     mirror=False, bead="BD-001", expected=5, refusal=253)
+    require("result" not in early and not extra.exists() and "--as-of " + cut in early["next_actions"][0]["why"],
+            "an early registry check returned a result, published bytes or missed the next cut")
+    archive = run_step(run, "frs-archive", [*query, "--check-frs", "--as-of", cut], mirror=False, bead="BD-001")
+    before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
+    restored = run_step(run, "frs-mirror", [*native, "--as-of", cut], mirror=False, bead="BD-001")
+    require(before == {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}, "registry changed federal pages")
+    inputs = [r for r in rows if r["url"] == frs.URL]
+    require(len(inputs) == 1 and [p.name for p in extra.iterdir()] == [frs.ZIP_SHA], "wrong registry response set")
+    payload.verified(extra / frs.ZIP_SHA, frs.ZIP_SHA, inputs[0]["byte_len"])
+    result = archive["result"]
+    by_site = {key: row["registry"] for key, row in result["sites"].items()}
+    require(result["known_from"] == cut and result["export_authorized"] is False
+            and result["registry"]["comparisons"] == dict(same=902, different=213, missing_hh_id=10)
+            and result["registry"]["shared_ids"] == 6 and len(by_site) == 3
+            and by_site["1001766"]["other_hh_reporters"] == ["1001949"]
+            and by_site["1000046"]["comparison"] == "different"
+            and by_site["1004093"]["comparison"] == "missing_hh_id", "registry comparison lost evidence")
+    receipt = dict(as_known_at=cut, known_from=cut, pages=1,
+                   inventory_sha256=hashlib.sha256(canonical(inputs)).hexdigest())
+    expected = result | {"federal_mirror": mirror | {"as_known_at": cut},
+                         "registry": result["registry"] | {"mirror": receipt}}
+    require(canonical(restored) == canonical(archive | {"result": expected}),
+            "the mirror changed the crosswalk or the registry receipt")
 
 
 def recover_counts(call, work, rows):

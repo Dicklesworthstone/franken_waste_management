@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "week1_capture"))
 import admission
+import frs
 import ghgrp
 import lmop
 import payload
@@ -20,6 +21,9 @@ import payload
 # payloads, provenance, rights, parser and both clocks *before* any page export.
 MIRROR_INVENTORY = "70f4d4ae30d3dd7248bad5ff0d2f9a010adaf03b7e2577db6a7aa7f825cae9aa"
 MIRROR_CUT = "2026-12-01T05:46:24Z"
+# One ECHO response. Independently reproducible from admission.release("epa.echo-fetch", "epa.echo")
+# filtered to frs.URL. The ECHO capture completes after the federal site index.
+FRS_INVENTORY = "2a7f61213cd86f77e921575592c09d998fa92506d365e72dfd2e8213058c05f6"
 
 
 def mirror_result(raw, code, verb, source, cut, known):
@@ -74,7 +78,7 @@ def invoke(binary, verb, store, source, cut, *args):
         raise ghgrp.Refusal(531, 8, f"{source} {verb} timed out", "Check the store and retry.") from error
 
 
-def snapshot_rows(result, source, wanted, cut):
+def snapshot_rows(result, source, wanted, cut, *, known=MIRROR_CUT):
     rows = result.get("snapshots")
     admission.require(set(result) == {"as_known_at", "count", "snapshots"} and result["as_known_at"] == cut
                       and isinstance(rows, list) and type(result["count"]) is int and result["count"] == len(rows)
@@ -83,17 +87,21 @@ def snapshot_rows(result, source, wanted, cut):
     selected = [r for r in rows if r["url"] in wanted]
     if {r["url"] for r in selected} != wanted:
         raise ghgrp.Refusal(253, 5, f"incomplete {source} inventory at {cut}",
-                            f"Use the full BD-001 store with --as-known-at {MIRROR_CUT} or later.")
+                            f"Use the full BD-001 store with --as-known-at {known} or later.")
     admission.require(len(selected) == len(wanted), f"repeated page for {source}")
     return selected
 
 
-def mirror_inventory(store, binary, cut, *, from_store):
+def check_store(store, cut):
     if datetime.strptime(cut, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != cut:
         raise ValueError("expected a UTC --as-known-at to the second")
     db = store / "mirror.db"
     if store.is_symlink() or db.is_symlink() or not db.is_file() or not db.stat().st_size:
         raise ghgrp.Refusal(253, 5, "missing native mirror", "Choose an initialized BD-001 store.")
+
+
+def mirror_inventory(store, binary, cut, *, from_store):
+    check_store(store, cut)
     # Verify the exact workbook and HH page set, including pages with no RY2023 rows.
     # The last response in the LMOP archive is later than this workbook's retrieval time.
     inputs = []
@@ -143,22 +151,22 @@ def verified_body(path, row):
     return body
 
 
-def check_saved_pages(pages, inputs):
+def check_saved_pages(pages, inputs, *, flag="--pages"):
     """A previous export is read-only. Never fill holes in it or mix releases."""
     info = pages.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ghgrp.Refusal(531, 8, "unsafe federal page directory",
-                            "Use a private directory you own, without symlinks or group or public access.")
+                            f"Use a private {flag} directory you own, without symlinks or group or public access.")
     wanted = {r["payload_sha256"] for r in inputs}
     with os.scandir(pages) as files:
         for entry in files:
             if entry.name not in wanted or not entry.is_file(follow_symlinks=False):
                 raise ghgrp.Refusal(531, 8, "unexpected entry in federal pages",
-                                    "Use only the complete set from --from-mirror, or choose a new directory.")
+                                    f"Use only the complete set from --from-mirror, or choose a new {flag} directory.")
             wanted.remove(entry.name)
     if wanted:
         raise ghgrp.Refusal(253, 5, "missing federal pages",
-                            "Supply the complete export or use a new --pages directory to recover it.")
+                            f"Supply the complete export or use a new {flag} directory to recover it.")
 
 
 def check_destination(store, pages, output, *, reuse=False):
@@ -176,16 +184,18 @@ def check_destination(store, pages, output, *, reuse=False):
             raise ValueError("use distinct locations for the output and recovered pages")
 
 
-def read_mirror(store, binary, cut, pages=None, *, history=True, reuse=False):
-    """Verify every native read, including the ones whose HTTP bytes are already on disk."""
+def check_pages_location(store, pages, *, flag="--pages"):
     if pages is not None and pages.resolve().is_relative_to(store.resolve()):
         raise ghgrp.Refusal(531, 8, "pages inside the native store",
-                            "Choose a private --pages directory outside the store.")
-    inputs, receipt = mirror_inventory(store, binary, cut, from_store=pages is not None)
+                            f"Choose a private {flag} directory outside the store.")
+
+
+def page_reader(store, binary, cut, pages, inputs, *, reuse, flag="--pages"):
+    """Verify every native read, including the ones whose HTTP bytes are already on disk."""
     saved = pages is not None and reuse and (pages.is_symlink() or pages.exists())
     if pages is not None:
         if saved:
-            check_saved_pages(pages, inputs)
+            check_saved_pages(pages, inputs, flag=flag)
         else:
             pages.mkdir(mode=0o700)
 
@@ -199,6 +209,13 @@ def read_mirror(store, binary, cut, pages=None, *, history=True, reuse=False):
         if path is not None:
             return verified_body(path, row)
 
+    return read
+
+
+def read_mirror(store, binary, cut, pages=None, *, history=True, reuse=False):
+    check_pages_location(store, pages)
+    inputs, receipt = mirror_inventory(store, binary, cut, from_store=pages is not None)
+    read = page_reader(store, binary, cut, pages, inputs, reuse=reuse)
     if pages is None:
         for row in inputs:
             read(row)
@@ -209,3 +226,37 @@ def read_mirror(store, binary, cut, pages=None, *, history=True, reuse=False):
                       sha256=r["payload_sha256"], body=read(r)) for r in reports)
     sites = ghgrp.compile_sites(ghgrp.pages(responses), include_parents=True, history=history)
     return receipt, (sites, listings, max(r["retrieval_time"] for r in reports), workbook["retrieval_time"])
+
+
+def registry_reader(store, binary, cut, pages, frs_pages):
+    """Check the frozen ECHO inventory before exporting anything. Read the ZIP only when needed."""
+    check_pages_location(store, pages)
+    check_pages_location(store, frs_pages, flag="--frs-pages")
+    base, extra = pages.resolve(), frs_pages.resolve()
+    if base.is_relative_to(extra) or extra.is_relative_to(base):
+        raise ghgrp.Refusal(531, 8, "overlapping response directories",
+                            "Choose separate, non-nested --pages and --frs-pages directories.")
+    if cut < frs.CAPTURED:
+        raise ghgrp.Refusal(253, 5, "ECHO registry evidence was not yet available",
+                            f"Omit --frs-pages or select --as-of {frs.CAPTURED} or later.")
+    check_store(store, cut)
+    source = admission.public_sources()["epa.echo-fetch"]
+    at = frs.CAPTURED
+    job = invoke(binary, "snapshots", store, source, at)
+    result = mirror_result(job.stdout, job.returncode, "snapshots", source, at, at)
+    rows = snapshot_rows(result, source, {frs.URL}, at, known=at)
+    digest = hashlib.sha256(admission.canonical(rows)).hexdigest()
+    if digest != FRS_INVENTORY:
+        raise ghgrp.Refusal(530, 8, "ECHO registry inventory differs from BD-000",
+                            "Reconcile the mirror with the original EPA ECHO capture.")
+    receipt = dict(as_known_at=cut, known_from=at, pages=1, inventory_sha256=digest)
+
+    def recover():
+        try:
+            read = page_reader(store, binary, cut, frs_pages, rows, reuse=True, flag="--frs-pages")
+            return receipt, read(rows[0])
+        except FileNotFoundError as exc:
+            raise ghgrp.Refusal(253, 5, "missing registry page or parent directory",
+                                "Restore the full response or choose a new --frs-pages in an existing directory.") from exc
+
+    return recover

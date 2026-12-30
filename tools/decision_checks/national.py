@@ -243,11 +243,13 @@ class Mirror(NamedTuple):
     store: Path
     pages: Path
     binary: str
+    frs_pages: Path | None = None
 
 
 def challenge(hh_path=None, lmop_path=None, *, stage=None, echo=None, as_of=None, state_check=None,
               history=False, mirror=None, **selection):
     try:
+        recover_registry = None
         if echo is not None and as_of is not None and as_of < frs.CAPTURED:
             raise ghgrp.Refusal(253, 5, "ECHO registry evidence was not yet available",
                                 f"Omit the registry check or select a cut at or after {frs.CAPTURED}.")
@@ -259,6 +261,11 @@ def challenge(hh_path=None, lmop_path=None, *, stage=None, echo=None, as_of=None
             if not as_of or hh_path or lmop_path or stage:
                 raise ValueError("national mirror requires one explicit cut and no archive or stage")
             try:
+                if mirror.frs_pages is not None:
+                    if echo is not None:
+                        raise ValueError("choose a single registry source")
+                    recover_registry = federal_mirror.registry_reader(
+                        mirror.store, mirror.binary, as_of, mirror.pages, mirror.frs_pages)
                 receipt, records = federal_mirror.read_mirror(
                     mirror.store, mirror.binary, as_of, mirror.pages, history=history, reuse=True)
             except ghgrp.Refusal as exc:
@@ -274,9 +281,14 @@ def challenge(hh_path=None, lmop_path=None, *, stage=None, echo=None, as_of=None
             # Preserve both capture times. The mirror admitted the release later.
             result["federal_mirror"] = receipt
             result["known_from"] = max(result["known_from"], receipt["known_from"])
-        if echo is not None:
+        if echo is not None or recover_registry is not None:
             # Registry IDs can be shared with a reporter outside the requested state or batch.
-            registry = frs.compare(sites, echo, stage=stage)
+            if recover_registry is None:
+                registry = frs.compare(sites, echo, stage=stage)
+            else:
+                registry_receipt, body = recover_registry()
+                registry = frs.compare(sites, None, downloaded=body)
+                registry["mirror"] = registry_receipt
             records = registry.pop("sites")
             for key, card in result["sites"].items():
                 card["registry"] = records[key]

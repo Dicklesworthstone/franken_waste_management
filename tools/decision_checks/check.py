@@ -110,6 +110,8 @@ def main():
                           help="compare site registry IDs with the local EPA ECHO release")
     registry.add_argument("--echo-warc", dest="echo", type=Path,
                           help="compare registry IDs using another local copy of the pinned ECHO archive")
+    registry.add_argument("--frs-pages", type=Path,
+                          help="compare registry IDs from --from-mirror in a separate private response directory")
     parser.add_argument("--as-of", help="capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--report", type=Path, help="saved measurement, Texas, twin-tasks or twin-f3-eval output, or -")
     parser.add_argument("--markets", type=Path, help="original twin-f3-eval market roster, or - for stdin")
@@ -150,7 +152,7 @@ def main():
     if name != "national" and (args.stage is not None or args.lmop_warc is not None or args.all_sites
                                or args.lmop_id is not None):
         parser.error("--stage, --lmop-warc, --lmop-id and --all-sites require national")
-    if args.from_mirror is not None or args.pages is not None:
+    if args.from_mirror is not None or args.pages is not None or args.frs_pages is not None:
         if name != "national" or not (args.from_mirror and args.pages and args.as_of):
             parser.error("use national --from-mirror STORE --pages DIR --as-of UTC together")
         if args.warc or args.lmop_warc or args.stage:
@@ -299,7 +301,8 @@ def main():
                 state_check = national.StateCheck(args.swis_warc or california.SWIS, threshold)
             mirror = None
             if args.from_mirror:
-                mirror = national.Mirror(args.from_mirror, args.pages, args.mirror_binary or "fwaste-mirror")
+                mirror = national.Mirror(args.from_mirror, args.pages, args.mirror_binary or "fwaste-mirror",
+                                         args.frs_pages)
             result = national.challenge(args.warc, args.lmop_warc, mirror=mirror,
                                         ids=args.facility_id, name=args.name, state=args.state, as_of=args.as_of,
                                         stage=args.stage, all_sites=args.all_sites, echo=args.echo,

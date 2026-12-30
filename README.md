@@ -1782,8 +1782,28 @@ if needed. It never repairs or overwrites an existing directory. If the set is
 incomplete, choose a new path. The final source response needed for the lookup
 arrived at 05:46:21 UTC. The full release became available in the mirror three
 seconds later. `federal_mirror` records the inventory digest and admission time.
-Do not combine this mode with `--warc`, `--lmop-warc` or `--stage`. Registry and
-state comparisons still need their own local inputs. Keep their results private.
+Do not combine this mode with `--warc`, `--lmop-warc` or `--stage`.
+
+To check a registry ID without the ECHO archive, give the same store a separate
+private `--frs-pages` directory. Allow another 360 MiB for the response. Use a
+new directory or the complete earlier export. Leave the 98 site pages in place.
+
+```bash
+python3 -I -B tools/decision_checks/check.py national --facility-id 1001766 \
+  --from-mirror data/bd001-public/store --pages data/federal-pages \
+  --frs-pages data/registry-pages --as-of 2026-12-01T05:48:39Z |
+  jq '.result | {known_from, receipt: .registry.mirror, link: .sites["1001766"].registry}'
+```
+
+The command checks the ECHO snapshot and the pinned ZIP before reading both
+tables. It compares all 1,125 reporters even when you request just one.
+Reporter 1001766 agrees with its filing, but 1001949 shares the registry ID.
+Across the release, 902 IDs agree, 213 differ and 10 filings lack an ID.
+Six registry IDs cover multiple reporters. A shared ID cannot settle which
+physical unit a filing describes. `registry.mirror` records when the download
+became available and which cut the reader checked. Use `--check-frs` or
+`--echo-warc` instead of `--frs-pages` for an archive comparison. State
+comparisons still need their own local inputs. Keep their results private.
 
 `--all-sites` includes every record. The `sites` map holds RY2023 filings and all candidate
 program links. Searching for one candidate keeps its alternatives visible. The `lmop_only`

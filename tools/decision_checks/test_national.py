@@ -293,6 +293,9 @@ class Command(unittest.TestCase):
         store = ["--from-mirror", "absent-bd001-store"]
         pages = ["--pages", "absent-bd001-pages"]
         for args in (["site", "--state", "TX", *store, *pages, *cut],
+                     ["national", "--frs-pages", "registry", *cut],
+                     ["national", *store, *pages, *cut, "--frs-pages", "registry", "--check-frs"],
+                     ["national", *store, *pages, *cut, "--frs-pages", "registry", "--echo-warc", "other"],
                      ["national", *store, *cut], ["national", *pages, *cut],
                      ["national", *store, *pages], ["national", "--mirror-binary", "unused"],
                      ["national", *store, *pages, "--as-of", "2026-12-01"],
@@ -301,6 +304,27 @@ class Command(unittest.TestCase):
             with self.subTest(args=args):
                 run = self.cli(*args)
                 self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
+
+    def test_registry_needs_its_own_directory_and_later_admission_even_on_reuse(self):
+        store = Path(__file__).with_name("private-no-store")
+        base = store.with_name("private-no-pages")
+        for pages, at, status, code, remedy in (
+                (base, national.frs.CAPTURED, 8, 531, "--frs-pages"),
+                (base / "echo", national.frs.CAPTURED, 8, 531, "--frs-pages"),
+                (base.parent, national.frs.CAPTURED, 8, 531, "--frs-pages"),
+                (store / "echo", national.frs.CAPTURED, 8, 531, "--frs-pages"),
+                (base.with_name("frs"), "2026-12-01T05:48:38Z", 5, 253, national.frs.CAPTURED),
+                (base.with_name("frs"), national.frs.CAPTURED, 5, 253, "store")):
+            with self.subTest(output=pages, cut=at):
+                run = self.cli("national", "--facility-id", "1001766", "--from-mirror", store, "--pages", base,
+                               "--frs-pages", pages, "--mirror-binary", "unused", "--as-of", at)
+                self.assertEqual(run.returncode, status, run.stderr)
+                self.assertNotIn(store.name, run.stdout + run.stderr)
+                self.assertFalse(base.exists())
+                event = json.loads(run.stdout)
+                self.assertNotIn("result", event)
+                self.assertEqual(event["refusals"][0]["code"], f"FWASTE-REF-{code}")
+                self.assertIn(remedy, event["next_actions"][0]["why"])
 
     def test_mirror_refuses_missing_or_unsafe_inputs_without_fallback(self):
         store = Path(__file__).with_name("private-no-store")
