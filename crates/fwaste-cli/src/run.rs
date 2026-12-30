@@ -614,6 +614,10 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         let out = receipt_export(&call, &globals, loaded_mandate.as_ref(), &as_of);
         return stamp(out, world, principal_opt, mandate_id);
     }
+    if let Some(mut out) = evidence_read(&call, context) {
+        w0::bind_recovery(&mut out, context, false);
+        return stamp(out, world, principal_opt, mandate_id);
+    }
     if matches!(verb.id, "airspace.auf" | "airspace.status") {
         let out = crate::airspace_cmd::read(&call, &globals, loaded_mandate.as_ref(), &as_of);
         return stamp(out, world, principal_opt, mandate_id);
@@ -645,11 +649,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             "--out extracts a verified W0 reference into a new directory and requires --reference".into(),
             vec![w0::action(context)]), world, principal_opt, mandate_id);
     }
-    if globals.plan
-        && !matches!(verb.id, "quote.special" | "twin.card.export")
-        && !reference
-        && !material_output
-    {
+    if globals.plan && verb.id != "quote.special" && !reference && !material_output {
         if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
             let out = forecast_register(&call, &globals, caller, now, &as_of, RegisterMode::Plan);
             return stamp(out, world, principal_opt, mandate_id);
@@ -687,29 +687,6 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "robot-docs.verb.list" => verb_list(&call, &as_of),
         "robot-docs.refusals" => refusals(&call, &as_of),
         "robot-docs.schema" => robot_docs_schema(&call, &as_of),
-        "site.search"
-        | "site.show"
-        | "set.show"
-        | "owner.show"
-        | "twin.bench"
-        | "twin.bench.plan"
-        | "twin.card.export"
-        | "twin.conflict.show"
-        | "twin.contradictions"
-        | "twin.link.review"
-        | "twin.link.stats"
-        | "twin.tasks" => {
-            let mut env = context.finish(crate::site_cmd::read(&call, context));
-            if env.ok && globals.plan && verb.id == "twin.card.export" {
-                env.next_actions.push(repeat_action(
-                    &call, &globals, Some(&as_of), false,
-                    "Recheck both files and the destination, then write the redacted card at this cut. Compare the digest before sharing.",
-                ));
-            }
-            env
-        }
-        "source.status" | "source.snapshots" | "source.drift" | "source.rights"
-        | "source.sentinel" => context.finish(crate::source_cmd::read(&call, &as_of)),
         "replay" => replay(&call, &globals, &as_of),
         "replay.diff" => replay_diff_cmd(&call, &globals, &as_of),
         "effect.status" => effect_status_cmd(
@@ -719,9 +696,6 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             now,
             &as_of,
         ),
-        "claim.show" | "claim.why" | "claim.lineage" | "claim.diff" | "claim.fuse" => {
-            claim_read(&call, &globals, loaded_mandate.as_ref(), &as_of)
-        }
         "forecast.show" => forecast_show(&call, context),
         "forecast.monitor" => forecast_monitor(&call, context),
         "forecast.register" | "twin.forecast.register" => forecast_register(
@@ -770,6 +744,71 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
     }
     w0::bind_recovery(&mut out, context, reference);
     stamp(out, world, principal_opt, mandate_id)
+}
+
+/// Preview the same pinned evidence that the read will use. Keep refusal
+/// witnesses and recovery intact. A successful preview is neither a copy
+/// of the report nor a grant to skip checks on a subsequent invocation.
+fn evidence_read(call: &Call, context: ReadContext<'_>) -> Option<Envelope> {
+    let ReadContext { globals, as_of, .. } = context;
+    let verb = call.verb.id;
+    let read = match verb {
+        "claim.show" | "claim.why" | "claim.lineage" | "claim.diff" | "claim.fuse" => {
+            // Claims resolve an optional store and pin. They also bind their own recovery.
+            return Some(claim_read(call, globals, context.mandate, as_of));
+        }
+        "site.search"
+        | "site.show"
+        | "set.show"
+        | "owner.show"
+        | "twin.bench"
+        | "twin.bench.plan"
+        | "twin.card.export"
+        | "twin.conflict.show"
+        | "twin.contradictions"
+        | "twin.link.review"
+        | "twin.link.stats"
+        | "twin.tasks" => crate::site_cmd::read(call, context),
+        "source.status" | "source.snapshots" | "source.drift" | "source.rights"
+        | "source.sentinel" => crate::source_cmd::read(call, as_of),
+        _ => return None,
+    };
+    if !globals.plan || !read.ok {
+        return Some(context.finish(read));
+    }
+    if verb == "twin.card.export" {
+        // The export reader already checked the destination without writing.
+        let mut env = context.finish(read);
+        env.next_actions.push(repeat_action(
+            call, globals, Some(as_of), false,
+            "Recheck both files and the destination, then write the redacted card at this cut. Compare the digest before sharing.",
+        ));
+        return Some(env);
+    }
+    Some(evidence_plan(call, globals, as_of))
+}
+
+fn evidence_plan(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+    let verb = call.verb.id;
+    let mut plan = json!({"verbs":[verb],"effects":[],"admissions":[],"commit_supported":false,
+        "pin":call.flag("--pin"),"ready":true,"expected_exit":0,"expected_refusals":[]});
+    if let Some(pin) = call.flag("--cards-pin") {
+        plan["cards_pin"] = json!(pin);
+    }
+    let mut env = envelope(
+        verb,
+        as_of,
+        ExitCode::Ok,
+        Some(json!({"kind":"report","plan":plan})),
+    );
+    env.next_actions.push(repeat_action(
+        call,
+        globals,
+        Some(as_of),
+        false,
+        "Recheck the pins and read the same evidence at this cut.",
+    ));
+    env
 }
 
 fn wastedb_result(
@@ -1649,6 +1688,14 @@ fn claim_read(call: &Call, globals: &Globals, mandate: Option<&Mandate>, as_of: 
     };
     let pin = store.pin.clone();
     let mut env = claim_outcome(verb, as_of, store.query(call));
+    if globals.plan && env.ok {
+        // The next process may have a different FWASTE_CLAIM_STORE. Name the
+        // file and the digest of the very bytes checked by this query.
+        let mut request = call.clone();
+        request.flags.insert("--store", Some(path));
+        request.flags.insert("--pin", Some(pin));
+        return evidence_plan(&request, globals, as_of);
+    }
     if let Some(r) = env.refusals.first_mut()
         && let Some(action) = recovery::claim_action(call, globals, mandate, as_of, &path, &pin, r)
     {

@@ -1077,6 +1077,13 @@ reuse rights. Upstream qualification remains open.
 
 ### Follow a claim refusal
 
+To preview any claim read, add `--plan`. The CLI checks the requested operation
+at the selected cut, including the evidence and fusion rules. A successful
+preview returns `.result.plan.pin` for the bytes it read. The command in
+`.next_actions[0].argv` carries that pin and the file path even when the store
+came from `FWASTE_CLAIM_STORE`. A pin keeps the two reads on the same bytes.
+Review the source separately before relying on its claims.
+
 Keep the store and any mandate private. The response can contain paths to both. For example,
 when two methods disagree, inspect the set and both methods before using a single value.
 
@@ -1798,6 +1805,17 @@ fwaste site search --index "$index" --pin "$pin" --as-of "$cut" --id hh:1007615
 fwaste site show lmop:21203 --index "$index" --pin "$pin" --as-of "$cut" --members
 fwaste site show 1000090 --index "$index" --pin "$pin" --as-of "$cut" --set --capacity-band-bps 1000
 ```
+
+To check a lookup before opening it, add `--plan` to any of the commands above.
+The same check works for `set show`, `owner show`, read-only `twin` views and
+`source` catalog queries. It opens the pinned files and checks the requested
+operation at the given cut. An unavailable filing, denied use or request for
+a single number from conflicting evidence gives the same exit, evidence and
+recovery as the read. A successful preview returns `.result.plan.ready` and
+the pins, without copying the report. Run `.next_actions[0].argv` as an
+argument array to read it. The CLI rechecks the files and the grant on that
+call. These reads have no commit digest. A card export has its own preview
+that checks the destination before offering a write.
 
 The earliest complete cut is `2026-12-01T05:46:21Z`. Search results in `.result.search.hits`
 identify individual records. A bare seven-digit ID means HH. Use `lmop:` for a program listing.

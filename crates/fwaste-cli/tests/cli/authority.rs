@@ -399,7 +399,7 @@ fn denied_use_reopens_the_same_release_only_to_inspect_its_local_rights() {
             "--use",
             intended,
         ];
-        let denied = ask(dir, intended, &words, &[], 7);
+        let denied = preview(dir, intended, &words, &[], 7);
         assert_eq!(denied.refusals[0].code, code);
         assert!(denied.result.is_none());
         let next = &denied.refusals[0].next;
@@ -411,4 +411,134 @@ fn denied_use_reopens_the_same_release_only_to_inspect_its_local_rights() {
         assert_eq!(local["catalog_digest"], pin);
         assert_eq!(local["valid_at"], "2026-01-07");
     }
+    let words = [
+        "source",
+        "rights",
+        source_fixture::ISOLATED,
+        "--catalog",
+        ".",
+        "--pin",
+        &pin,
+        "--as-of",
+        source_fixture::CUT,
+        "--valid-at",
+        "2026-01-07",
+    ];
+    let planned = preview(dir, "rights-local", &words, &[], 0);
+    let result = planned.result.unwrap();
+    assert!(result.get("source").is_none());
+    assert_eq!(result["plan"]["pin"], pin);
+    assert!(result["plan"].get("cards_pin").is_none());
+}
+
+fn preview(dir: &Path, name: &str, words: &[&str], files: &[String], exit: i32) -> Envelope {
+    let read = ask(dir, name, words, files, exit);
+    let args = [&["--plan"][..], words].concat();
+    let planned = ask(dir, &format!("{name}-plan"), &args, files, exit);
+    if exit != 0 {
+        // Partial results, including conflicting sets, belong to the refusal.
+        assert_eq!(planned, read, "{name}");
+        return planned;
+    }
+    let result = planned.result.as_ref().unwrap();
+    assert_eq!(result["plan"]["verbs"], json!([read.verb]));
+    assert_eq!(result["plan"]["ready"], true);
+    assert_eq!(result["plan"]["expected_exit"], 0);
+    assert_eq!(result["plan"]["expected_refusals"], json!([]));
+    assert_eq!(result["plan"]["effects"], json!([]));
+    assert_eq!(result["plan"]["admissions"], json!([]));
+    assert_eq!(result["plan"]["commit_supported"], false);
+    assert!(planned.plan_digest.is_none() && planned.receipts.is_empty());
+    assert_eq!(planned.next_actions.len(), 1);
+    let next = &planned.next_actions[0];
+    assert!(
+        !next
+            .argv
+            .iter()
+            .any(|s| matches!(s.as_str(), "--plan" | "--commit"))
+    );
+    assert_eq!(
+        follow(dir, &format!("{name}-follow"), next, &planned, 0),
+        read
+    );
+    planned
+}
+
+#[test]
+fn a_read_preview_rechecks_both_pins_and_authority_at_the_same_cut() {
+    let scratch = fresh("plan-pinned");
+    let dir = &scratch.0;
+    let files = state::flags();
+    let cards = "reviewed records.json";
+    // A flag-shaped file must stay a value when the preview is followed.
+    fs::copy(&files[1], dir.join("--plan")).unwrap();
+    fs::copy(&files[5], dir.join(cards)).unwrap();
+    let words = [
+        "site",
+        "show",
+        "lmop:24",
+        "--set",
+        "--max-age-days",
+        "2000",
+        "--capacity-band-bps",
+        "25",
+        "--index=--plan",
+        "--pin",
+        &files[3],
+        "--cards",
+        cards,
+        "--cards-pin",
+        &files[7],
+        "--as-of",
+        "2026-12-20T20:36:24Z",
+    ];
+    permit(dir, &["site.show"]);
+    let planned = preview(dir, "paired", &words, &[], 0);
+    let result = planned.result.as_ref().unwrap();
+    assert!(result.get("site").is_none() && result.get("state_file").is_none());
+    assert_eq!(result["plan"]["pin"], files[3]);
+    assert_eq!(result["plan"]["cards_pin"], files[7]);
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+    let next = &planned.next_actions[0];
+    assert!(next.argv.iter().any(|w| w == "--index=--plan"));
+    permit(dir, &["owner.show"]);
+    let revoked = follow(dir, "paired-revoked", next, &planned, 7);
+    assert_eq!(revoked.refusals[0].code, "FWASTE-REF-301");
+    permit(dir, &["site.show"]);
+    fs::write(dir.join(cards), b"{}").unwrap();
+    let changed = follow(dir, "paired-changed", next, &planned, 8);
+    assert_eq!(changed.refusals[0].code, "FWASTE-REF-530");
+    assert_eq!(preview(dir, "paired-expired", &words, &[], 8), changed);
+}
+
+#[test]
+fn evidence_plans_preserve_usage_cuts_conflict_witnesses_and_recovery() {
+    let scratch = fresh("plan-checks");
+    let dir = &scratch.0;
+    permit(dir, &["site.show", "set.show", "twin.link.review"]);
+    let files = state::flags();
+    let site = ["site", "show", "2000001", "--set"];
+    for (step, at, value, exit, code) in [
+        ("absent", 1, "unknown.json", 8, "FWASTE-REF-530"),
+        ("wrong-index", 3, files[7].as_str(), 8, "FWASTE-REF-530"),
+        ("wrong-cards", 7, files[3].as_str(), 8, "FWASTE-REF-530"),
+        ("too-early", 9, "2020-01-01T00:00:00Z", 5, "FWASTE-REF-253"),
+    ] {
+        let mut changed = files.clone();
+        changed[at] = value.into();
+        let result = preview(dir, step, &site, &changed, exit);
+        assert_eq!(result.refusals[0].code, code);
+    }
+    let stale = ["set", "show", state::TEXAS, "--max-age-days", "821"];
+    let old = preview(dir, "stale", &stale, &files, 4);
+    assert_eq!(old.refusals[0].code, "FWASTE-REF-231");
+    let point = ["site", "show", "2000001", "--point"];
+    let conflict = preview(dir, "point", &point, &files, 4);
+    assert_eq!(conflict.refusals[0].code, "FWASTE-REF-904");
+    assert!(conflict.result.is_some());
+    let link = ["twin", "link", "review", "lmop:8/hh:1000001", "--relation"];
+    let unresolved = preview(dir, "no-relation", &link, &site::flags(), 4);
+    assert_eq!(unresolved.refusals[0].code, "FWASTE-REF-903");
+    let invalid = ["site", "show", "2000001", "--capacity-band-bps", "0"];
+    preview(dir, "zero-band", &invalid, &files, 2);
 }
