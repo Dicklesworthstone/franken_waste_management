@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { HOLES, LEVERS, truckCost } from "./art";
 import { balance as weigh, LIFE, verdict } from "./balance";
 import { chapterAlt } from "./cards";
-import { density, months } from "./density";
+import { cellBars, cellTiming, density, months, takeaway } from "./density";
 import { Engine } from "./engine";
 import { attempt, HONEST } from "./evidence";
 import { counts, refusals, verbs } from "./facts";
@@ -92,6 +92,54 @@ test("the density and airspace examples are KA-WST-05 and KA-WST-43", () => {
   expect(months(list)).toBe(21);
   expect([5, 40].map((t) => worth(32, 7, t).toFixed(2))).toEqual(["22.82", "2.14"]);
 });
+test("KA-WST-06 uses the constructed cell and unrounded annual volumes", () => {
+  const list = density(0.65, 120, 90);
+  expect(list.map((r) => r.auf.toFixed(4))).toEqual(["0.5623", "0.6256", "0.6500"]);
+  const { rows, state } = cellTiming(list, 9);
+  expect(state).toBe("indeterminate");
+  expect(rows.map((r) => r.months.toFixed(2))).toEqual(["8.10", "9.01", "9.36"]);
+  expect(rows.map((r) => r.slack)).toEqual([-261 / 289, 9 / 1039, 9 / 25]);
+  // A 9.01-month project misses the net deadline even though both times
+  // display as 9.01. The small gap must remain visible and signed.
+  expect(cellBars(list, 9)).toContain("6.3 h spare");
+  expect(cellBars(list, 9.01)).toContain("1.0 h short");
+  expect(cellTiming(list, 8).state).toBe("covered");
+  expect(cellTiming(list, 10).state).toBe("shortfall");
+  const equal = density(0.5, 0, 0);
+  expect(takeaway(equal)).toContain("all three readings agree");
+  expect(cellTiming(equal, 7.2).state).toBe("boundary");
+  expect(cellTiming(equal, 7.2).rows.map((r) => r.slack)).toEqual([0, 0, 0]);
+  for (const lead of [0, NaN, 17, 9.00001]) expect(() => cellTiming(list, lead)).toThrow();
+  for (const rho of [0, NaN, 0.9 + 0.01, 0.5623]) expect(() => density(rho, 120, 90)).toThrow();
+});
+
+test("every slider combination brackets its own last safe hundredth of a month", () => {
+  let checked = 0;
+  for (let r = 50; r <= 90; r++) {
+    for (let soil = 0; soil <= 300; soil += 10) {
+      for (let settled = 0; settled <= 200; settled += 10) {
+        const list = density(r / 100, soil, settled);
+        for (const [i, extra] of [soil, soil - settled, 0].entries()) {
+          // Independently count in thousands of cubic yards, indexed by
+          // hundredths of a month. BigInt division rounds down.
+          const limit = 720000n * BigInt(r);
+          const annual = 50000n + BigInt(extra * r);
+          const before = Math.min(1599, Number(limit / annual));
+          for (const tick of [before, before + 1]) {
+            const { slack } = cellTiming(list, tick / 100).rows[i]!;
+            const residual = limit - BigInt(tick) * annual;
+            if (Math.sign(slack) !== Math.sign(Number(residual))) {
+              throw new Error(`Wrong deadline for ${r}, ${soil}, ${settled}, basis ${i}, tick ${tick}`);
+            }
+            checked++;
+          }
+        }
+      }
+    }
+  }
+  expect(checked).toBe(41 * 31 * 21 * 3 * 2);
+});
+
 test("the atlas count on the page is still in the committed docs", () => {
   const read = (f: string) => readFileSync(join(root, "..", f), "utf8");
   expect(["README.md", "docs/us-waste-twin.md"].map(read).join("\n")).toContain("34,267");

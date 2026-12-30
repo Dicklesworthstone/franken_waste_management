@@ -25,7 +25,7 @@ import {
   type Side,
 } from "./art";
 import { balance, LIFE, verdict } from "./balance";
-import { density, densityBars } from "./density";
+import { cellBars, density, densityBars, takeaway } from "./density";
 import type { Engine } from "./engine";
 import { attempt, HONEST, STEPS } from "./evidence";
 import { areas, counts as n, EXITS, refusals, verbs } from "./facts";
@@ -223,6 +223,7 @@ function ask(no: number, yes: number, ref: Refs) {
 
 /* ---------- Space, under the twin ---------- */
 function room(ref: Refs) {
+  const readings = density(0.65, 120, 90);
   const near = worth(32, 7, 5);
   const far = worth(32, 7, 40);
   return `${section({
@@ -234,12 +235,19 @@ function room(ref: Refs) {
   ref,
   body: figure({
     name: "density",
-    live: `<p class="finding" data-takeaway>Same site, same trash: closing day moves by <b>21 months</b>.</p>`,
-    todo: "Move the soil and the settlement. The tonnage stays the same.",
+    live: `<p class="finding" data-takeaway>${takeaway(readings)}</p>`,
+    todo: "Change the cover or settlement, then check whether the next cell opens in time.",
     kind: "example",
-    how: "KA-WST-05, one of the project’s fixed worked examples: 500,000 short tons a year going into 10 million cubic yards of room.",
+    how: "KA-WST-05 and 06 assume 500,000 short tons each year. Divide the room by the annual volume under each definition. The whole site has 10 million yd³ left. The built cell has 600,000 yd³. Compare the time to fill that cell with the build time, using unrounded volumes and no safety buffer. Small margins use hours on a 365-day year. These comparisons grant no permission to take waste.",
     ref,
-    body: `<div class="controls">${range("rho", "Compacted waste", 0.5, 0.9, 0.01, 0.65, "0.65 tons/yd³")}${range("cover", "Cover soil", 0, 300, 10, 120, "120,000 yd³")}${range("settle", "Settlement", 0, 200, 10, 90, "90,000 yd³")}</div><div data-bars>${densityBars(density(0.65, 120, 90))}</div>`,
+    body: `<fieldset disabled class="controls" aria-label="Annual placements and settlement">${range("rho", "Compacted waste", 0.5, 0.9, 0.01, 0.65, "0.65 tons/yd³")}${range("cover", "Cover soil", 0, 300, 10, 120, "120,000 yd³")}${range("settle", "Settlement", 0, 200, 10, 90, "90,000 yd³")}</fieldset>
+<div data-bars>${densityBars(readings)}</div>
+<div class="cell-timing">
+<div class="cell-head"><div><h4>Will the next cell open in time?</h4>
+<p>The current cell has 600,000 yd³ left. Each bar ends when it fills. The white mark shows when construction finishes.</p></div>
+<fieldset disabled aria-label="Next cell">${range("lead", "Build time", 4, 16, 0.01, 9, "9.00 months")}</fieldset></div>
+<div data-window>${cellBars(readings, 9)}</div>
+</div>`,
   }),
 })}
 ${section({

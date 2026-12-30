@@ -457,8 +457,20 @@ const JOBS: Record<string, () => Promise<void>> = {
     assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "pack", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "tickets", "units", "wall", "evidence", "session"]);
     for (const id of ids) await show(page, id);
 
+    const lead = '#fig-density [data-range="lead"] input';
+    const margin = "#fig-density .cell-bars li:nth-child(2) strong";
+    await until(page, margin, /6\.3 h spare/);
+    await page.locator(lead).press("ArrowRight");
+    await until(page, margin, /1\.0 h short/);
+    await slide(page, lead, 10);
+    await until(page, "#fig-density [data-timing]", /All three estimates fall short/);
+    await slide(page, lead, 8);
+    await until(page, "#fig-density [data-timing]", /All three estimates leave time/);
+    await slide(page, lead, 9);
+    await until(page, "#fig-density [data-timing]", /readings disagree/);
     await slide(page, '#fig-density [data-range="cover"] input, #fig-density input[name="cover"]', 0);
     await until(page, "#fig-density [data-takeaway]", /\d+ months?/);
+    await until(page, "#fig-density [data-timing]", /All three estimates leave time/);
     await slide(page, '#fig-balance input[type="range"]', 20);
     await until(page, "#fig-balance [data-said]", /20 years.*\$6\.1M/);
     await page.locator("#fig-yard svg.yard").focus();
