@@ -297,10 +297,17 @@ def replay(sites, archive, *, owners, as_of):
     return report, roles, links, records
 
 
-def challenge(path=EPA, swis=SWIS, *, owners=False, as_of=None):
+def challenge(path=EPA, swis=SWIS, *, owners=False, basis=False, as_of=None):
     try:
+        if basis and owners:
+            raise ValueError("the B4 comparison does not establish ownership")
         archive = verified(swis, SWIS_SHA, 2 << 20)
         sites, receipt = filing_sites(path, include_parents=owners)
+        if basis:
+            from twin_bench import basis_review
+            report = basis_review(sites, archive, as_of)
+            report["federal_archive_read"] = receipt is None
+            return with_filing_source(report, receipt)
         report, roles, _, _ = replay(sites, archive, owners=owners, as_of=as_of)
         return with_filing_source(roles if owners else report, receipt)
     except Refusal as exc:

@@ -2155,6 +2155,12 @@ QA. It cannot establish what was known in 2024 or authorize a decision.
 
 ### Rebuild the California comparison
 
+To investigate why the 21-site [B4 comparison](docs/twin-known-answers.md#which-comparisons-change)
+misses the locked answer, run `python3 -I -B tools/decision_checks/check.py california-basis` locally.
+The result shows how changing the density assumption affects each pair, which disposal years are
+missing and which comparisons depend on filling those gaps. This study uses a different cohort
+from the 57-site pilot below. Neither study establishes a current capacity or ranking.
+
 Run this locally with the BD-000 EPA and CalRecycle captures. Use `--warc PATH` for a different
 location of the same EPA archive and `--swis-warc PATH` for the same SWIS archive.
 

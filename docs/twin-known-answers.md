@@ -169,6 +169,50 @@ comparison alone would still lack the requested B4 source authentication.
 Recover those source bytes and resolve the unit and date treatment by a new
 ruling before qualifying case 76.
 
+### Which comparisons change?
+
+Keep the same 20 eligible sites on both sides. Among their 190 pairs, 95 keep
+their strict order, 38 still overlap and 37 still lack two nonempty intervals.
+All 17 pairs involving one newly comparable site become readable. Fifteen
+have a strict order and two overlap. Three other pairs move from overlap to
+strict order. **No pair reverses.** An endpoint shared by two intervals counts
+as overlap.
+
+To see the changes, run the local diagnostic on the two pinned archives.
+Keep the output private under the SWIS terms. For a restored federal mirror,
+add the `"${hh[@]}"` arguments from the [mirror example](#replay-from-the-admitted-federal-mirror)
+instead of supplying `--warc`. Use `--swis-warc` for a different location of
+the same state archive.
+
+```bash
+python3 -I -B tools/decision_checks/check.py california-basis --as-of 2026-12-01T05:46:49Z |
+  jq '.result.sensitivity | {metric_to_short, metric_to_two_rates, omitted_site_years}'
+```
+
+Each changed pair identifies the left and right federal reporters.
+`left_shorter` means the entire left interval ends before the right interval
+begins. Read the two entries in `.result.sensitivity.sites` for the measurement
+dates, exclusion reasons, exact intervals in years and missing whole years.
+A null intersection cannot support an order. The only excluded reporter
+misses the mean-rate threshold. The median still includes it.
+
+There are two separate questions.
+
+- **What does the band mean?** A range of 0.50–0.90 st/cy is
+  0.45359237–0.816466266 metric t/cy. Converting both endpoints preserves
+  every site's interval. Reusing 0.50 and 0.90 with a different unit changes
+  the physical assumption and produces the 20 changed pairs above.
+- **What fills the missing years?** Four sites lack seven whole years in
+  total. Subtracting one or two annual loads at the 2021–23 mean for each
+  omitted year changes two short-ton intersections and no short-ton pair
+  relation. At twice the mean, one historical metric ordering becomes an
+  overlap, leaving 94 of 136. The checks hold eligibility fixed and assume a rate
+  for years without observations.
+
+The case 76 receipt includes aggregate counts under `controls.sensitivity`.
+The local diagnostic also shows the changed pairs and the site calculations.
+It can complete while the benchmark correctly refuses the comparison.
+
 ## Texas and the denominator
 
 Rebuild the Texas grade A/B links and compare them against the saved P02 rows.

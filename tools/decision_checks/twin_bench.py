@@ -3,7 +3,7 @@
 The archived programs have different join rules. Retain every EPA method row
 for the Rust compiler. No site-level data or resamples enter the register.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from fractions import Fraction
 from hashlib import sha256
@@ -112,26 +112,48 @@ def disjoint(intervals):
     return sum(b < c or d < a for (a, b), (c, d) in combinations(intervals, 2))
 
 
+CA_BAND = Fraction(1, 2), Fraction(9, 10)
+
+
+def exclusion(remaining, rate):
+    if remaining <= 0:
+        return "nonpositive federal balance"
+    if rate <= 50000:
+        return "2021–23 mean at or below 50000 metric t/yr"
+    return None
+
+
+def windows(row, tonnes_per_unit, gap_multiple=0, band=CA_BAND):
+    """Life in years. Hold the original eligible cohort fixed in the missing-year controls."""
+    volume, day, (capacity, remaining, rate) = row
+    if exclusion(remaining, rate):
+        return None, None, None
+    remaining -= gap_multiple * rate * max(0, day.year - 2024)
+    half_width = capacity * Fraction(1, 4)
+    federal = max(Fraction(0), remaining - half_width) / rate, (remaining + half_width) / rate
+    state = tuple(volume * tonnes_per_unit * density / rate for density in band)
+    lo, hi = max(federal[0], state[0]), min(federal[1], state[1])
+    return federal, state, (lo, hi) if lo <= hi else None
+
+
 def ca_control(inputs, tonnes_per_unit, gap_multiple=0, keys=None):
     """One change at a time. The active unit is st. Metric results are a historical control."""
     densities, federal, state, both = [], [], [], []
     trace = []
-    for i, (volume, day, (capacity, remaining, rate)) in enumerate(inputs):
+    for i, row in enumerate(inputs):
+        volume, _, (_, remaining, rate) = row
         densities.append(remaining / volume / tonnes_per_unit)
         if keys is not None:
             trace.append([keys[i], str(remaining), str(rate), str(densities[-1])])
-        if remaining <= 0 or rate <= 50000:
+        f, s, joint = windows(row, tonnes_per_unit, gap_multiple)
+        if f is None:
             continue
-        remaining -= gap_multiple * rate * max(0, day.year - 2024)
-        f = max(Fraction(0), remaining - capacity / 4) / rate, (remaining + capacity / 4) / rate
-        s = (volume * tonnes_per_unit / 2 / rate, volume * tonnes_per_unit * 9 / 10 / rate)
         if keys is not None:
             trace[-1].extend(map(str, f + s))
-        lo, hi = max(f[0], s[0]), min(f[1], s[1])
         federal.append(f)
         state.append(s)
-        if lo <= hi:
-            both.append((lo, hi))
+        if joint is not None:
+            both.append(joint)
     result = dict(sites=len(inputs), p50=median(densities), eligible=len(federal),
                   empty=len(federal) - len(both), survivors=len(both), pairs=len(both) * (len(both)-1) // 2,
                   robust=disjoint(both), federal_robust=disjoint(federal), state_robust=disjoint(state))
@@ -140,8 +162,97 @@ def ca_control(inputs, tonnes_per_unit, gap_multiple=0, keys=None):
     return {k: str(v) for k, v in result.items()}
 
 
+def relation(left, right):
+    if left is None or right is None:
+        return "unavailable"
+    if left[1] < right[0]:
+        return "left_shorter"
+    if right[1] < left[0]:
+        return "right_shorter"
+    return "overlap"
+
+
+def transitions(before, after, *, details=False):
+    """One common denominator, including pairs incident to empty intersections."""
+    if before.keys() != after.keys():
+        raise ValueError("comparison cohort changed")
+    counts, changed = Counter(), []
+    for a, b in combinations(sorted(before), 2):
+        old, new = (relation(d[a], d[b]) for d in (before, after))
+        if old == new:
+            kind = old if old in ("unavailable", "overlap") else "same_order"
+        elif "unavailable" in (old, new):
+            other = new if old == "unavailable" else old
+            kind = ("gained_" if old == "unavailable" else "lost_") + ("overlap" if other == "overlap" else "order")
+        elif old == "overlap":
+            kind = "overlap_to_order"
+        elif new == "overlap":
+            kind = "order_to_overlap"
+        else:
+            kind = "reversed"
+        counts[kind] += 1
+        if details and old != new:
+            changed.append(dict(left=a, right=b, before=old, after=new))
+    result = dict(pairs=sum(counts.values()), counts=dict(counts), reversed=counts["reversed"])
+    if details:
+        result["changed"] = changed
+    return result
+
+
+def sensitivity(keys, inputs, *, details=False):
+    """Changing the unit on the same numbers changes the premise. Convert both endpoints to preserve it."""
+    def years(bounds):
+        return list(map(str, bounds)) if bounds is not None else None
+
+    if len(keys) != len(inputs) or len(set(keys)) != len(keys):
+        raise ValueError("expected distinct sites for both mass bases")
+    metric, short, sites = {}, {}, {}
+    gaps = {name: {} for name in ("metric_one", "metric_two", "short_one", "short_two")}
+    metric_as_st = tuple(x / T_PER_ST for x in CA_BAND)
+    short_as_t = tuple(x * T_PER_ST for x in CA_BAND)
+    for key, row in zip(keys, inputs):
+        volume, day, (_, remaining, rate) = row
+        f, m, old = windows(row, Fraction(1))
+        _, s, new = windows(row, T_PER_ST)
+        if (windows(row, T_PER_ST, band=metric_as_st) != (f, m, old)
+                or windows(row, Fraction(1), band=short_as_t) != (f, s, new)):
+            raise ValueError("converting both density endpoints changed the life comparison")
+        if f is not None:
+            metric[key], short[key] = old, new
+            for basis, unit in (("metric", Fraction(1)), ("short", T_PER_ST)):
+                gaps[basis + "_one"][key] = windows(row, unit, 1)[2]
+                gaps[basis + "_two"][key] = windows(row, unit, 2)[2]
+        if details:
+            sites[key] = dict(measurement=day.isoformat(), b4_year_fraction=str(Fraction(day.timetuple().tm_yday, 365)),
+                              omitted_years=list(range(2024, day.year)), excluded=exclusion(remaining, rate),
+                              federal_balance_t=str(remaining), mean_t_per_year=str(rate),
+                              implied_t_cy=str(remaining / volume), implied_st_cy=str(remaining / volume / T_PER_ST),
+                              federal_years=years(f), metric_state_years=years(m), short_state_years=years(s),
+                              metric_intersection_years=years(old), short_intersection_years=years(new),
+                              with_gap_years={label: years(values.get(key)) for label, values in gaps.items()})
+    result = dict(eligible_sites=len(short), excluded_sites=len(keys) - len(short),
+                  omitted_site_years=sum(max(0, day.year - 2024) for _, day, _ in inputs),
+                  tonnes_per_st=str(T_PER_ST), numeric_band=list(map(str, CA_BAND)),
+                  metric_band_as_st_cy=list(map(str, metric_as_st)), short_band_as_t_cy=list(map(str, short_as_t)),
+                  physical_intervals_preserved=True,
+                  metric_to_short=transitions(metric, short, details=details))
+    for basis, original in (("metric", metric), ("short", short)):
+        for rate, label in (("one", "one_rate"), ("two", "two_rates")):
+            after = gaps[basis + "_" + rate]
+            change = transitions(original, after, details=details)
+            change["windows_changed"] = sum(original[k] != after[k] for k in original)
+            result[f"{basis}_to_{label}"] = change
+    if details:
+        result["sites"] = sites
+    return result
+
+
 def california(sites, *, as_of=None):
-    records, _, captured = ca.read_activity(verified(ca.SWIS, ca.SWIS_SHA, 2 << 20), as_of=as_of)
+    return california_comparison(sites, verified(ca.SWIS, ca.SWIS_SHA, 2 << 20), as_of)
+
+
+def california_comparison(sites, archive, as_of, *, details=False):
+    records, _, captured = ca.read_activity(archive, as_of=as_of)
     sample, inputs = [], []
     for k, volume, day in dated_landfills(sites, records):
         sample.append(dict(for_compiler(k, sites[k]), state_cy=str(volume), day=day.isoformat()))
@@ -150,12 +261,31 @@ def california(sites, *, as_of=None):
     # on Dec 1 is not the original Nov 30 B4 tab file.
     data = dict(sites=sample, captured_at=captured, sources={
         WARC.name: DIGEST, ca.SWIS.name: ca.SWIS_SHA, ca.DISPOSAL.name: ca.DISPOSAL_SHA})
-    return data, ca_control(inputs, T_PER_ST, keys=[r["site_id"] for r in sample]), dict(
+    keys = [r["site_id"] for r in sample]
+    return data, ca_control(inputs, T_PER_ST, keys=keys), dict(
+        sensitivity=sensitivity(keys, inputs, details=details),
         metric_control=ca_control(inputs, Fraction(1)),
         plus_one_rate=ca_control(inputs, Fraction(1), 1),
         plus_two_rates=ca_control(inputs, Fraction(1), 2),
+        short_plus_one_rate=ca_control(inputs, T_PER_ST, 1),
+        short_plus_two_rates=ca_control(inputs, T_PER_ST, 2),
         after_2023=sum(d.year > 2023 for _, d, _ in inputs),
         omitted_years=sum(d.year > 2024 for _, d, _ in inputs))
+
+
+def basis_review(sites, archive, as_of):
+    """Local explanation of KA-WST-76. Never substitute an alternative basis for a failed answer."""
+    data, active, controls = california_comparison(sites, archive, as_of, details=True)
+    return dict(known_from=data["captured_at"], as_of=as_of or data["captured_at"],
+                projection_sha256=digest(data), projection_sources=data["sources"],
+                swis_tier="T3", reporting_year=2023, requested_release="2026-11-30",
+                original_b4_authenticated=False, decision_grade=False, export_authorized=False,
+                capacity_disclosure_claim=False, benchmark="KA-WST-76", revision=2,
+                short_tons=active, **controls,
+                basis="The active assumption uses st/cy. The metric control uses t/cy with the same numbers.",
+                gap_test="Subtract one or two 2021–23 mean annual loads per omitted year from the original balance.",
+                next_check="Run tests/e2e/bd-024/run.sh KA-WST-76 2 with the same filings. "
+                           "Recover the original B4 inputs and unit ruling before changing any comparison.")
 
 
 def cases(requested, *, filings=None):

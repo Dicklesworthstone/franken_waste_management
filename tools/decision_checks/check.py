@@ -110,7 +110,7 @@ def read_input(path, limit):
 def main():
     diagnostics = {"bootstrap": bootstrap.challenge, "measurement": measurement.challenge}
     parser = argparse.ArgumentParser(description=__doc__)
-    california_cases = ("california-source", "california-owners")
+    california_cases = ("california-source", "california-owners", "california-basis")
     parser.add_argument("case", choices=[*diagnostics, "f3", "texas", "texas-review", "texas-source",
                                          *california_cases, "site", "national", "contradictions"])
     selector = parser.add_mutually_exclusive_group()
@@ -227,8 +227,8 @@ def main():
                                        or args.state not in (None, "CA")):
         parser.error("--swis-warc requires a California source comparison")
     if args.as_of is not None:
-        if not args.hh_store and name not in ("california-owners", "site", "national"):
-            parser.error("--as-of requires california-owners, site, national or --hh-store")
+        if not args.hh_store and name not in ("california-owners", "california-basis", "site", "national"):
+            parser.error("--as-of requires california-owners, california-basis, site, national or --hh-store")
         try:
             if datetime.strptime(args.as_of, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != args.as_of:
                 raise ValueError
@@ -376,7 +376,8 @@ def main():
                                          echo=args.echo, frs_pages=args.frs_pages)
         elif name in california_cases:
             result = california.challenge(filings, args.swis_warc or california.SWIS,
-                                          owners=name == "california-owners", as_of=args.as_of)
+                                          owners=name == "california-owners", basis=name == "california-basis",
+                                          as_of=args.as_of)
         elif name == "texas-source":
             result = texas_source.challenge(filings, reviews=args.reviews,
                                             stress_pct=args.stress_pct or 0, method=args.method or "optimal",
