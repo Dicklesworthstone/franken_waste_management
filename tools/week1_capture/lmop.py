@@ -163,9 +163,14 @@ def check_target(report):
 def crosswalk(hh_path, lmop_path, out=None, *, strict=False):
     lmop, captured = read_landfills(lmop_path)
     sites, latest_hh = ghgrp.read_release(hh_path)
+    return compile_rows(sites, lmop, latest_hh, captured, out=out, strict=strict)
+
+
+def compile_rows(sites, lmop, latest_hh, captured, *, out=None, strict=False, known_from=None):
     hh = facilities(sites)
     report = reconcile(hh, lmop)
-    cut = max(latest_hh, captured)
+    # A workbook may arrive before its archive is admitted.
+    cut = max(latest_hh, captured, known_from or captured)
     report.update(diagnostic_only=True, parser="lmop-2024-09-v1", lmop_release="2024-09",
                   target_unique=TARGET[0], target_met=(report["unique_program_ids"], report["hh_rows"]) == TARGET,
                   reporting_year=2023, ghgrp_warc_sha256=ghgrp.DIGEST, lmop_warc_sha256=DIGEST,
@@ -185,11 +190,18 @@ def crosswalk(hh_path, lmop_path, out=None, *, strict=False):
     return report
 
 
+def query(args):
+    if args.from_mirror is None:
+        return crosswalk(args.warc or ghgrp.WARC, args.lmop_warc or WARC, args.out, strict=args.check_target)
+    return ghgrp.from_mirror(args, lambda *records, known_from: compile_rows(
+        *records, out=args.out, strict=args.check_target, known_from=known_from))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ghgrp-warc", type=Path, default=ghgrp.WARC)
-    parser.add_argument("--lmop-warc", type=Path, default=WARC)
+    parser.add_argument("--ghgrp-warc", type=Path, dest="warc")
+    parser.add_argument("--lmop-warc", type=Path)
     parser.add_argument("--out", type=Path, help="new directory for both twin-crosswalk arrays")
     parser.add_argument("--check-target", action="store_true", help="require GATE-TWIN-02 unique ID count")
-    args = parser.parse_args()
-    sys.exit(ghgrp.run(lambda: crosswalk(args.ghgrp_warc, args.lmop_warc, args.out, strict=args.check_target)))
+    args = ghgrp.source_args(parser)
+    sys.exit(ghgrp.run(lambda: query(args)))

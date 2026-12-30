@@ -99,6 +99,34 @@ class Extraction(unittest.TestCase):
                 ghgrp.extract({"A": {"annual": []}}, key)
             self.assertEqual(exc.exception.code, code)
 
+    def test_twin_adapters_do_not_mix_archives_and_native_bytes_or_write_into_inputs(self):
+        with tempfile.TemporaryDirectory() as root:
+            store, pages, out = (Path(root) / name for name in ("store", "private pages", "rows"))
+            cut = ["--as-known-at", "2026-12-01T05:46:24Z"]
+            native = ["--from-mirror", store, "--pages", pages]
+            for tool, flags, warc in [
+                ("lmop.py", [], "--lmop-warc"),
+                ("ghgrp.py", ["--facility-id", "1005392"], "--warc"),
+            ]:
+                command = [sys.executable, "-I", "-B", Path(__file__).with_name(tool), *flags]
+                for options, dest, status, code in [
+                    (native, out, 2, None), (cut, out, 2, None),
+                    ([*native, *cut, warc, "ignored"], out, 2, None),
+                    ([*native, *cut], store / "rows", 8, 531),
+                    ([*native, *cut], pages / "rows", 8, 531),
+                    ([*native, *cut], out, 5, 253),
+                ]:
+                    with self.subTest(tool=tool, options=options, dest=dest):
+                        result = subprocess.run([*command, *options, "--out", dest], capture_output=True, timeout=30)
+                        self.assertEqual(result.returncode, status, result.stderr)
+                        if code:
+                            env = json.loads(result.stdout)
+                            self.assertEqual(env["refusals"][0]["code"], f"FWASTE-REF-{code}")
+                            self.assertTrue(env["next_actions"][0]["why"])
+                        else:
+                            self.assertEqual(result.stdout, b"")
+                        self.assertEqual(list(Path(root).iterdir()), [])
+
     def test_missing_and_wrong_archive_through_cli(self):
         for path, status, code in ((Path(__file__).with_name("absent.warc.gz"), 5, 253),
                                    (Path(__file__), 8, 530)):

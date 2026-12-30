@@ -68,8 +68,8 @@ def build(args):
     mirror, records = None, None
     store = args.from_mirror or args.check_mirror
     if store:
-        check_destination(store, args.pages, args.out)
-        mirror, records = read_mirror(store, args.mirror_binary, args.as_known_at, args.pages)
+        check_destination(store, args.pages, args.out, reuse=args.reuse_pages)
+        mirror, records = read_mirror(store, args.mirror_binary, args.as_known_at, args.pages, reuse=args.reuse_pages)
     if records is None:
         sites, hh_at = ghgrp.read_release(args.warc or ghgrp.WARC, include_parents=True, history=True,
                                          stage=args.stage)
@@ -93,6 +93,8 @@ if __name__ == "__main__":
     source.add_argument("--check-mirror", type=Path, help="require verified native reads before publishing")
     source.add_argument("--from-mirror", type=Path, help="rebuild from the BD-001 mirror alone, without WARCs")
     parser.add_argument("--pages", type=Path, help="new private directory for --from-mirror response bytes")
+    parser.add_argument("--reuse-pages", action="store_true",
+                        help="allow a complete private --pages directory after rechecking every native read")
     parser.add_argument("--mirror-binary")
     parser.add_argument("--as-known-at", help="UTC cut for --check-mirror or --from-mirror")
     parser.add_argument("--out", type=Path, required=True, help="new file under a private data directory")
@@ -100,6 +102,8 @@ if __name__ == "__main__":
     store = options.from_mirror or options.check_mirror
     if (options.from_mirror is None) != (options.pages is None):
         parser.error("supply --from-mirror and --pages together")
+    if options.reuse_pages and not options.from_mirror:
+        parser.error("--reuse-pages requires --from-mirror and --pages")
     if options.from_mirror and (options.warc or options.lmop_warc):
         parser.error("--from-mirror cannot be combined with archive paths")
     if (store is None) != (options.as_known_at is None):

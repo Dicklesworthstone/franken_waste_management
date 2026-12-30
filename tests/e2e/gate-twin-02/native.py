@@ -54,15 +54,31 @@ def records(path, key, expected):
     return rows
 
 
-def run(work, store, binary):
+def run(work, store, binary, pages=None):
+    if pages is not None:
+        # A test directory must not change the mirror or the saved release.
+        sys.path.insert(0, str(ROOT / "tools/decision_checks"))
+        from federal_mirror import check_destination, check_pages_location
+        check_pages_location(store, pages)
+        check_destination(store, pages, work, reuse=True)
     work.mkdir(mode=0o700)
     python = [sys.executable, "-I", "-B"]
-    checked = step("verify-inputs", [*python, "tools/decision_checks/site_index.py", "--check-mirror", store,
-                   "--mirror-binary", binary, "--as-known-at", CUT, "--out", work / "index.json"])
+    native = ["--from-mirror", store, "--pages", pages, "--mirror-binary", binary, "--as-known-at", CUT]
+    index = [*native, "--reuse-pages"] if pages is not None else [
+        "--check-mirror", store, "--mirror-binary", binary, "--as-known-at", CUT]
+    checked = step("verify-inputs", [*python, "tools/decision_checks/site_index.py", *index,
+                   "--out", work / "index.json"])
     require(checked["mirror"]["known_from"] == CUT and checked["mirror"]["pages"] == 98
             and checked["export_authorized"] is False, "unexpected federal release")
     arrays = work / "arrays"
-    source = step("program-ids", [*python, "tools/week1_capture/lmop.py", "--out", arrays])
+    source = step("program-ids", [*python, "tools/week1_capture/lmop.py", "--out", arrays,
+                                  *(native if pages is not None else [])])
+    if pages is not None:
+        require(source["mirror"] == checked["mirror"] and source["export_authorized"] is False
+                and source["mirror_argv"] == [str(binary), "twin-crosswalk", "--ghgrp", str(arrays / "ghgrp.json"),
+                                              "--lmop", str(arrays / "lmop.json"),
+                                              "--valid-from", CUT[:10], "--known-from", CUT],
+                "native crosswalk inputs lost their release, clock or command")
     gh, lp = arrays / "ghgrp.json", arrays / "lmop.json"
     hh = records(gh, "ghgrp_id", checked["hh"])
     listings = records(lp, "lmop_id", checked["lmop"])
@@ -135,10 +151,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path)
     parser.add_argument("--store", type=Path, required=True)
+    parser.add_argument("--pages", type=Path, help="restore from the mirror without access to the archives")
     parser.add_argument("--binary", default="fwaste-mirror")
     args = parser.parse_args()
     try:
-        run(args.work, args.store, args.binary)
-    except (OSError, KeyError, TypeError, IndexError, ValueError, AttributeError) as error:
+        run(args.work, args.store, args.binary, args.pages)
+    except (admission.payload.Refusal, OSError, KeyError, TypeError, IndexError, ValueError, AttributeError) as error:
         print(f"Crosswalk failed: {error}. Inspect the last step and the two pinned releases.", file=sys.stderr)
         sys.exit(8)

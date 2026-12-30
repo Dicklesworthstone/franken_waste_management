@@ -103,8 +103,39 @@ def check_site_index(run, work, binary, rows):
             and canonical(restored) == canonical(archive | {"mirror": mirror}),
             "the federal index or receipt changed between archive and native reads")
     history = check_national(run, work / "store", binary, pages, mirror)
+    check_twin_inputs(run, work, work / "store", binary, pages, mirror)
     check_citations(run, work, binary, pages, mirror, inputs, history)
     check_registry(run, work, binary, pages, mirror, rows)
+
+
+def check_twin_inputs(run, work, store, binary, pages, mirror):
+    """Compare both native input pairs to a separately decoded WARC release."""
+    before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
+    for tool, flags, names in (("ghgrp", ["--facility-id", "1005392"], ("historic", "annual")),
+                               ("lmop", [], ("ghgrp", "lmop"))):
+        cmd = [sys.executable, "-I", "-B", ROOT / f"tools/week1_capture/{tool}.py", *flags]
+        restored, original = work / f"mirror-{tool}", work / f"archive-{tool}"
+        recover = [*cmd, "--from-mirror", store, "--mirror-binary", binary,
+                   "--pages", pages, "--out", restored, "--as-known-at"]
+        early = run_step(run, f"{tool}-before-admission", [*recover, "2026-12-01T05:46:23Z"],
+                         bead="BD-001", mirror=False, expected=5, refusal=253)
+        cut = mirror["known_from"]
+        require(not restored.exists() and cut in early["next_actions"][0]["why"],
+                "saved pages bypassed admission or did not name the recovery cut")
+        archive = run_step(run, f"{tool}-archives", [*cmd, "--out", original], bead="BD-001", mirror=False)
+        read = run_step(run, f"{tool}-mirror", [*recover, cut], bead="BD-001", mirror=False)
+        argv = archive["mirror_argv"].copy()
+        argv[0] = str(binary)
+        for name in names:
+            a, b = (base / f"{name}.json" for base in (original, restored))
+            require(a.read_bytes() == b.read_bytes(), f"{tool} {name} arrays disagree")
+            argv[argv.index(str(a))] = str(b)
+        if tool == "lmop":
+            require(argv[-2:] == ["--known-from", "2026-12-01T05:46:21Z"], "wrong WARC cut")
+            argv[-1] = cut
+        require(canonical(read) == canonical(dict(archive, mirror=mirror, export_authorized=False, mirror_argv=argv)),
+                f"{tool} changed source evidence, output command or release")
+    require(before == {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}, "twin inputs changed saved pages")
 
 
 def check_national(run, store, binary, pages, mirror):

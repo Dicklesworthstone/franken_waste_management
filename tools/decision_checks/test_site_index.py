@@ -158,3 +158,7 @@ class Handoff(unittest.TestCase):
         job = subprocess.run([*command, *pages], capture_output=True, timeout=30)
         self.assertEqual(job.returncode, 5)
         self.assertEqual(json.loads(job.stdout)["refusals"][0]["code"], "FWASTE-REF-253")
+        for source in ([], ["--check-mirror", missing]):
+            job = subprocess.run([sys.executable, "-I", "-B", index.__file__, *source, "--out", FIXTURE / "unused",
+                                  "--reuse-pages"], capture_output=True, timeout=30)
+            self.assertEqual((job.returncode, job.stdout), (2, b""))

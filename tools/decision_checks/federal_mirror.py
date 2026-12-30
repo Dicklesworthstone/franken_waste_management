@@ -215,7 +215,7 @@ def page_reader(store, binary, cut, pages, inputs, *, reuse, flag="--pages", exi
     return read
 
 
-def read_mirror(store, binary, cut, pages=None, *, history=True, reuse=False):
+def read_mirror(store, binary, cut, pages=None, *, history=True, reuse=False, catalogue=True):
     check_pages_location(store, pages)
     inputs, receipt = mirror_inventory(store, binary, cut, from_store=pages is not None)
     read = page_reader(store, binary, cut, pages, inputs, reuse=reuse)
@@ -224,10 +224,10 @@ def read_mirror(store, binary, cut, pages=None, *, history=True, reuse=False):
             read(row)
         return receipt, None
     workbook, *reports = inputs
-    listings = lmop.workbook(read(workbook), catalogue=True)
+    listings = lmop.workbook(read(workbook), catalogue=catalogue)
     responses = (dict(url=r["url"], status=r["http_status"], date=r["retrieval_time"],
                       sha256=r["payload_sha256"], body=read(r)) for r in reports)
-    sites = ghgrp.compile_sites(ghgrp.pages(responses), include_parents=True, history=history)
+    sites = ghgrp.compile_sites(ghgrp.pages(responses), include_parents=catalogue, history=history)
     return receipt, (sites, listings, max(r["retrieval_time"] for r in reports), workbook["retrieval_time"])
 
 

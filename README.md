@@ -1208,6 +1208,38 @@ Quantities are metric tons. An empty source marker supplies no tonnage. With no 
 the reader returns `FWASTE-REF-260`. Source rows alone establish neither a site identity match
 nor a capacity estimate. Run `python3 -I -B -m unittest discover -s tools/week1_capture` without the archive.
 
+#### Rebuild the native twin inputs from an admitted mirror
+
+With the federal [BD-001 store](#reconcile-a-native-mirror-with-the-public-capture)
+available, either adapter can run without the two original WARCs. Pick a new private
+page directory or point both commands at the same complete set of 98 responses.
+Use a fresh output directory for each pair of arrays.
+
+```bash
+store=data/bd001-public/store
+pages=data/twin-pages
+cut=2026-12-01T05:46:24Z
+python3 -I -B tools/week1_capture/ghgrp.py --facility-id 1005392 \
+  --from-mirror "$store" --pages "$pages" --as-known-at "$cut" --out data/filing-1005392 |
+  jq '{mirror, rows_sha256, mirror_argv}'
+python3 -I -B tools/week1_capture/lmop.py \
+  --from-mirror "$store" --pages "$pages" --as-known-at "$cut" --out data/identity-arrays |
+  jq '{mirror, unique_program_ids, ambiguous, no_program_match, mirror_argv}'
+```
+
+Run the returned `mirror_argv` as separate arguments. Pass `--mirror-binary PATH` to use
+the same executable for the reads and the calculation. Check that its help lists
+`--require-through` and `--rows-sha256` before relying on the cumulative result.
+The page reader checks native access again and verifies both digests of each response.
+It leaves a partial or changed directory untouched. Use a new path to recover a damaged set.
+The original archive digests identify the source release. `mirror.inventory_sha256`
+identifies the admitted snapshots and `export_authorized` stays false.
+
+The last HH page arrived at `05:44:05Z` and the workbook at `05:46:21Z`. The full mirror
+release became available three seconds later. The restored crosswalk uses the later cut for `--known-from`,
+even if copied pages are already on disk. Omit `--out` to inspect a report without
+producing the compiler arrays. A new `--pages` directory still receives the response bytes.
+
 ### Reopen the EPA page behind a facility
 
 Each entry in `pages` identifies a response by URL, capture time and SHA-256. Feed one entry
@@ -1986,6 +2018,12 @@ reporter and reverses both arrays. Moving Fairless onto the GROWS coordinates mu
 leave both candidates at Grade C. Of the five reporters without matching program IDs,
 two have Grade B site matches and three remain unmatched. Neither Grade B match counts
 toward the target. The last step still fails on this release.
+
+To repeat all the controls after a restore, also set
+`FWASTE_BD040_PAGES=data/twin-pages` in that command and choose a new
+`FWASTE_BD040_WORK`. The site index, crosswalk arrays and strict target check all use the
+same admitted release. For an index alone, `site_index.py --from-mirror` accepts a
+previously recovered `--pages` directory with `--reuse-pages`.
 
 ### Compare filings and test an intake interruption
 
