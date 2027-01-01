@@ -17,7 +17,7 @@ def sha(data):
     return sha256(data).hexdigest()
 
 
-def rows(aerials=9868):
+def rows(aerials=9864):
     names = [*DECISION, *MACHINE]
     names.extend(f"illustrated/aerial/{i}.ground" for i in range(aerials))
     names.extend(f"illustrated/media/share/plan/{i}.jpg" for i in range(74))
@@ -77,7 +77,7 @@ class Selection(unittest.TestCase):
 
     def test_engine_mismatch_and_incomplete_kit_stop_before_checkout(self):
         manifest = rows()
-        images = [[f"{i}.ground", sha(f"illustrated/aerial/{i}.ground".encode())] for i in range(9868)]
+        images = [[f"{i}.ground", sha(f"illustrated/aerial/{i}.ground".encode())] for i in range(9864)]
         pin = sha(json.dumps(sorted(images), separators=(",", ":")).encode())
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -191,8 +191,8 @@ class Selection(unittest.TestCase):
 
     def test_reject_unknown_repeated_and_partial_names_even_under_a_new_pin(self):
         chosen = rows()
-        self.assertEqual(len(inventory(b"".join(chosen), sha(b"".join(chosen)))), 9947)
-        for wrong in (chosen[1:], chosen[:-1], chosen[:5], chosen + chosen[:1], rows(1464), rows(1846), rows(9867), rows(9869)):
+        self.assertEqual(len(inventory(b"".join(chosen), sha(b"".join(chosen)))), 9943)
+        for wrong in (chosen[1:], chosen[:-1], chosen[:5], chosen + chosen[:1], rows(1464), rows(1846), rows(9868), rows(9863), rows(9865)):
             raw = b"".join(wrong)
             with self.assertRaises(ValueError):
                 inventory(raw, sha(raw))
@@ -203,7 +203,7 @@ class Selection(unittest.TestCase):
                 inventory(raw, sha(raw))
 
     def test_aerial_selection_ignores_row_order_but_binds_names_and_digests(self):
-        names = sorted(f"{i}.ground" for i in range(9868))
+        names = sorted(f"{i}.ground" for i in range(9864))
         pairs = [[name, sha(f"illustrated/aerial/{name}".encode())] for name in names]
         pin = sha(json.dumps(pairs, separators=(",", ":")).encode())
         original = b"".join(reversed(rows()))

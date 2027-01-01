@@ -126,21 +126,30 @@ async function layered(work: string, bbox: string, to: string) {
   if (!(whole > 0.98)) return false;
   const flat = Bun.spawnSync(["magick", join(work, "all.png"), "-background", "black", "-alpha", "remove", "-alpha", "off", "png:-"]);
   if (flat.exitCode) throw Error(flat.stderr.toString());
+  // Over some bases the quads are whole but black: the survey is not shown there.
+  if (dark(flat.stdout, "png")) return false;
   const run = Bun.spawn(["cwebp", "-quiet", "-q", "68", "-m", "6", "-o", to, "--", "-"], { stdin: flat.stdout, stderr: "pipe" });
   if (await run.exited) throw Error(await new Response(run.stderr).text());
   return true;
+}
+/**
+ * Whether a square has black where the survey is missing or not shown: a square with more than 1% of its blocks of 16
+ * by 16 pixels black is not whole. The service's JPEG leaves missing ground near black, under 1.5%; dark water is near
+ * black too, but not across a whole block. The Planetary Computer's lossless PNG leaves it exactly black, which deep
+ * water is not: the prairie potholes around Devils Lake ND fill 2% of its blocks under 1.5%, and none at 0.
+ */
+export function dark(image: Uint8Array, format: "jpg" | "png") {
+  const below = format === "png" ? "0" : "1.5%";
+  const black = Bun.spawnSync(["magick", format + ":-", "-colorspace", "gray", "-scale", "64x64", "-threshold", below, "-negate", "-format", "%[fx:mean]", "info:"], { stdin: image });
+  return black.exitCode !== 0 || !(Number(black.stdout.toString()) < 0.01);
 }
 const window = (_: [number, number], to: string) => picture({ bbox: FLOWN.box.join(","), bboxSR: FLOWN.epsg, imageSR: FLOWN.epsg, size: "1600,1600" }, to);
 async function picture(where: { bbox: string; size: string } & Record<string, string>, to: string, whole = false) {
   const jpg = await get(NAIP, { ...where, format: "jpg", compressionQuality: "92" });
   // Where no survey flew, the service answers with an empty picture.
   if (jpg.length < 14_000) return false;
-  // And where one flew over only part of the square, the rest comes back black. Dark water is near black too, but not
-  // across a whole block of 16 by 16 pixels: a square with more than 1% of its blocks black is not whole.
-  if (whole) {
-    const black = Bun.spawnSync(["magick", "jpg:-", "-colorspace", "gray", "-scale", "64x64", "-threshold", "1.5%", "-negate", "-format", "%[fx:mean]", "info:"], { stdin: jpg });
-    if (black.exitCode || !(Number(black.stdout.toString()) < 0.01)) return false;
-  }
+  // And where one flew over only part of the square, the rest comes back black.
+  if (whole && dark(jpg, "jpg")) return false;
   const run = Bun.spawn(["cwebp", "-quiet", "-q", "68", "-m", "6", "-o", to, "--", "-"], { stdin: jpg, stderr: "pipe" });
   if (await run.exited) throw Error(await new Response(run.stderr).text());
   return true;
