@@ -69,12 +69,21 @@ const outreach = new Map<string, any>(national.records.filter((r: any) => r.sour
 const located = JSON.parse(readFileSync(join(import.meta.dir, "located.json"), "utf8")) as Record<string, { lmop: string; seen: string }>;
 /**
  * Each landfill as traced on the photograph of its square (see docs/website-twins.md, step 3): the point the square was
- * cut around, whether a landfill shows on it, the 50 m cells it covers, and what the tracer was unsure of.
+ * cut around, whether a landfill shows on it, the 50 m cells it covers, and what the tracer was unsure of. A landfill
+ * drawn by its ground alone was first looked at among others; one that the look found no landfill on, or could not
+ * tell, was not traced, and its entry says so with `glance`.
  */
 const footprints = JSON.parse(readFileSync(join(import.meta.dir, "footprints.json"), "utf8")) as Record<
   string,
-  { at: [number, number]; seen: "yes" | "edge" | "no" | "unsure"; rows: string; note: string }
+  { at: [number, number]; seen: "yes" | "edge" | "no" | "unsure"; rows: string; note: string; glance?: true }
 >;
+/** A footprint belongs to the square it was traced on. A landfill that has moved since needs tracing again. */
+const tracedAt = (id: string, at: [number, number]) => {
+  const traced = footprints[id];
+  if (traced && (traced.at[0] !== at[0] || traced.at[1] !== at[1]))
+    throw Error(`src/footprints.json: ${id} was traced around ${traced.at}, and now stands at ${at}. Trace it again.`);
+  return traced;
+};
 /** The record that places a filing: its own, or the LMOP record src/located.json names for it. */
 const placing = (id: string) => {
   const filed = records.get(id);
@@ -173,15 +182,10 @@ for (const [id, r] of Object.entries<any>(airspace.records)) {
   }
 
   Object.assign(site, drawn(terrain, site.at));
-  // A footprint belongs to the square it was traced on. A landfill that has moved since needs tracing again.
-  const traced = footprints[site.id];
-  if (traced && (traced.at[0] !== site.at[0] || traced.at[1] !== site.at[1]))
-    throw Error(`src/footprints.json: ${site.id} was traced around ${traced.at}, and now stands at ${site.at}. Trace it again.`);
+  const traced = tracedAt(site.id, site.at);
   if (traced && (traced.seen === "yes" || traced.seen === "edge") && traced.rows && site.grid !== undefined) site.foot = traced.rows;
   sites.push(site);
 }
-for (const id of Object.keys(footprints))
-  if (!sites.some((s) => s.id === id)) throw Error(`src/footprints.json: ${id} is not a landfill with a ledger. Check the entry.`);
 
 /**
  * Terrain and weather for a record: a whole 1.6 km window, and the newest whole year of daily rain at a gauge within
@@ -329,6 +333,13 @@ for (const { r, id } of listed) {
   plain.push({ id, name, city: nice(String(r.city ?? "")), state: r.state, at, from, kind, ...(open === "Y" || open === "N" ? { open: open === "Y" } : {}), ...ground });
 }
 if (new Set(plain.map((p) => p.id)).size !== plain.length) throw Error("Two landfills drawn by their ground alone share an identifier. Check src/extract.ts.");
+for (const p of plain) {
+  const traced = tracedAt(p.id, p.at);
+  if (traced && (traced.seen === "yes" || traced.seen === "edge") && traced.rows) p.foot = traced.rows;
+  else if (traced?.seen === "no") p.unseen = true;
+}
+for (const id of Object.keys(footprints))
+  if (!sites.some((s) => s.id === id) && !plain.some((p) => p.id === id)) throw Error(`src/footprints.json: ${id} is not a landfill the extract draws. Check the entry.`);
 const FROM = ["hh", "lmop", "tt", "rcra", "ddrt"];
 plain.sort((a, b) => (a.from === b.from ? a.id.localeCompare(b.id, "en", { numeric: true }) : FROM.indexOf(a.from) - FROM.indexOf(b.from)));
 /** The studies deflate some grids and not others. */
@@ -430,5 +441,5 @@ for (const name of extractFiles) {
   }
   console.log(name, `${(raw.length / 1024).toFixed(0)} KB`);
 }
-console.log(`${sites.length} landfills with a ledger, ${sites.filter((s) => s.gas).length} with gas, ${sites.filter((s) => s.foot).length} traced; ${plain.length} drawn by ground and rain alone (${plain.filter((p) => p.from === "hh").length} filing under HH, ${plain.filter((p) => p.from === "lmop").length} from LMOP, ${["tt", "rcra", "ddrt"].map((f) => `${plain.filter((p) => p.from === f).length} from ${f}`).join(", ")}; by kind ${["msw", "cd", "industrial", "hazardous"].map((k) => `${plain.filter((p) => p.kind === k).length} ${k}`).join(", ")}); ${grids.length} with terrain and rain, ${rain.length} gauges, ${dots.length} other places`);
+console.log(`${sites.length} landfills with a ledger, ${sites.filter((s) => s.gas).length} with gas, ${sites.filter((s) => s.foot).length} traced; ${plain.length} drawn by ground and rain alone, ${plain.filter((p) => p.foot).length} traced and ${plain.filter((p) => p.unseen).length} not seen on their photograph (${plain.filter((p) => p.from === "hh").length} filing under HH, ${plain.filter((p) => p.from === "lmop").length} from LMOP, ${["tt", "rcra", "ddrt"].map((f) => `${plain.filter((p) => p.from === f).length} from ${f}`).join(", ")}; by kind ${["msw", "cd", "industrial", "hazardous"].map((k) => `${plain.filter((p) => p.kind === k).length} ${k}`).join(", ")}); ${grids.length} with terrain and rain, ${rain.length} gauges, ${dots.length} other places`);
 console.log("left out:", skipped);

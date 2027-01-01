@@ -1514,7 +1514,8 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     below = engine.twin("terrain", { z }).below;
     Object.assign(plan, opens(z, below, "foot" in p ? p.foot : undefined));
     box.show(p);
-    const traced = "foot" in p && p.foot ? " The amber line is the landfill as traced on the photograph, and the cell opens on it." : "";
+    const traced = "foot" in p && p.foot ? " The amber line is the landfill as traced on the photograph, and the cell opens on it."
+      : "unseen" in p && p.unseen ? " The photograph of this square shows no landfill, so the record's point is likely off it; the cell opens on the busiest path near the middle." : "";
     $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: ${rainSource(ground)}, ${ground.year}.${traced}`;
     clear();
     rebuild(p);

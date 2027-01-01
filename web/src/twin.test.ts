@@ -16,7 +16,7 @@ import { flareFlow, heightOf, layers, MIDDLE, type Fill } from "./figures/mound"
 import { date, OPENING as WET, opens, PLAN as STORM, type Storm } from "./figures/storm";
 import { mapped } from "./geo";
 import { counts, matched } from "./stages";
-import { CELL, footing, GRID, pack, predict, restore, START, touching, TRACED, unpack, wettest, type Site } from "./twin";
+import { CELL, footing, GRID, pack, predict, restore, START, touching, TRACED, unpack, wettest, type Plain, type Site } from "./twin";
 
 const engine = new Engine(new WebAssembly.Module(readFileSync(resolve(import.meta.dir, "../engine/engine.wasm"))));
 interface Case {
@@ -136,7 +136,8 @@ describe("the storm twin gives the study's answers", () => {
     const FROM = ["hh", "lmop", "tt", "rcra", "ddrt"] as const;
     expect(FROM.map((f) => fleet.plain.filter((s) => s.from === f).length)).toEqual([441, 968, 185, 27, 1815]);
     const ledger = new Set(fleet.sites.map((s) => s.id));
-    const keys = ["at", "city", "from", "gauge", "grid", "id", "kind", "low", "name", "open", "state"];
+    // What its record says, and what a look at its photograph found (`foot`, `unseen`; src/footprints.json).
+    const keys = ["at", "city", "foot", "from", "gauge", "grid", "id", "kind", "low", "name", "open", "state", "unseen"];
     const ID = { hh: /^\d+$/, lmop: /^L\d+$/, tt: /^T\d+$/, rcra: /^R[A-Z0-9]+$/, ddrt: /^D\d+$/ };
     for (const s of fleet.plain) {
       expect(ledger.has(s.id)).toBe(false);
@@ -521,9 +522,8 @@ describe("a landfill's traced footprint", () => {
     for (let j = 0; j < GRID; j++) expect(row.slice(j * GRID, (j + 1) * GRID).every((v) => v === (j >= 2 && j <= 4 ? 1 : 0))).toBe(true);
     for (const bad of ["0:1", "33:1", "1:0", "1:33", "1:5-3", "1", "1:2:3", "1:a", "x:1", "1:1-2-3", ""]) expect(() => footing(bad)).toThrow();
   });
-  test("is drawn for every landfill whose square shows it, and opens the cell on it", () => {
-    const traced = fleet.sites.filter((s) => s.foot);
-    expect(traced.length).toBe(809);
+  /** Checks the cell opens on each traced landfill, and returns how many it opens at least half on. */
+  const opensOnIt = (traced: (Site | Plain)[]) => {
     const whole = (2 * STORM.half + 1) ** 2;
     const middle = (GRID - 1) / 2;
     let half = 0;
@@ -550,7 +550,12 @@ describe("a landfill's traced footprint", () => {
       else expect(got).toBe(most);
       if (got * 2 >= whole) half++;
     }
-    expect(half).toBeGreaterThan(traced.length * 0.9);
+    return half;
+  };
+  test("is drawn for every landfill whose square shows it, and opens the cell on it", () => {
+    const traced = fleet.sites.filter((s) => s.foot);
+    expect(traced.length).toBe(809);
+    expect(opensOnIt(traced)).toBeGreaterThan(traced.length * 0.9);
     // A landfill without a trace opens as before, on the busiest path near the middle.
     const plainOne = place(fleet.sites.find((s) => !s.foot && s.grid !== undefined)!);
     const g = ground(plainOne);
@@ -558,6 +563,16 @@ describe("a landfill's traced footprint", () => {
     expect(opens(g.z, below, undefined)).toEqual(wettest(g.z, below));
     expect(wettest(g.z, below, 16, new Uint8Array(GRID * GRID))).toEqual(wettest(g.z, below));
   }, 90_000);
+  test("is drawn too for the landfills drawn by their ground alone, and one the photograph does not show is marked", () => {
+    const traced = fleet.plain.filter((p) => p.foot);
+    expect(traced.length).toBe(1243);
+    expect(opensOnIt(traced)).toBeGreaterThan(traced.length * 0.9);
+    const unseen = fleet.plain.filter((p) => p.unseen);
+    expect(unseen.length).toBe(1081);
+    expect(unseen.some((p) => p.foot)).toBe(false);
+    // Neither mark is set on a landfill that was never looked at: one without a photograph.
+    expect(fleet.plain.filter((p) => (p.foot || p.unseen) && !place(p).aerial)).toEqual([]);
+  }, 150_000);
 });
 
 test("the extract unpacks to what went into it", () => {

@@ -83,6 +83,10 @@ export interface Plain {
   kind?: "msw" | "cd" | "industrial" | "hazardous";
   /** Whether it still takes waste, where the record says. */
   open?: boolean;
+  /** The landfill as traced on its photograph, where a landfill shows on its square, as for a landfill with a ledger. */
+  foot?: string;
+  /** Set where a look at the photograph found no landfill on its square: the record's point is likely off it. */
+  unseen?: true;
   grid: number;
   low: number;
   gauge: [index: number, km: number];

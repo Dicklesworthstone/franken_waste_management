@@ -168,8 +168,9 @@ physics wherever something moves. The steps below are in order, and each says wh
    0.95) when a gauge may file a day's rain under the next morning, as an observer who reads it at dawn does. All 4
    now have their photographed squares, from the USGS NAIP Plus service, since NAIP does not fly Hawaii or Puerto
    Rico.
-3. **Find each landfill's footprint.** *Done for the 894 with a ledger: 809 traced where the square shows the
-   landfill.* Four methods were tried, scored against footprints traced by eye on a 16 by 16 grid of 100 m cells over
+3. **Find each landfill's footprint.** *Done for the 894 with a ledger, 809 traced where the square shows the
+   landfill, and for the 3,416 photographed squares without one: 1,243 traced, 1,081 marked as showing none.* Four
+   methods were tried, scored against footprints traced by eye on a 16 by 16 grid of 100 m cells over
    each square:
    - Elevation alone, twice. The region above a morphological opening of the 3DEP square found 139 ha where 22 ha is
      filed (EPA 1000010). Growing the most prominent rise until it matched the filed area traced ridges, a factory and a
@@ -195,6 +196,20 @@ physics wherever something moves. The steps below are in order, and each says wh
    refuses one whose landfill has moved since. The Storm cell opens on the footprint, and the Storm ground draws its
    edge. The next step sets each edge from the 6.25 m ground and the photograph, since a 50 m cell is too coarse for a
    volume.
+
+   The landfills drawn without a ledger were looked at before any was traced. Helper agents judged all 3,416
+   photographed squares eight to a sheet, each square's photograph beside its hillshade, in an order shuffled across
+   the sources and without the record's name or source: 1,278 show a landfill plainly, 1,059 may show one and 1,079
+   show none (step 7 has them by source). A second look at the 64 squares of 8 sheets drawn at random agreed on 50,
+   and neither look ever answered yes where the other answered no. The 1,278 were then traced as the ledger landfills
+   were, with a note in the brief that many of them are small: 960 show the whole landfill, 283 show it running past
+   an edge, 33 were left unsure and 2 show none. A second trace of 30 of them drawn at random agreed on 28 about whether
+   a landfill shows, and where both marked one, the footprints overlapped by 0.88 on average (median 0.90, lowest
+   0.69). Every look and trace is again the same model, so this too is agreement, not an independent check. The 1,243
+   footprints ride in the extract with the others, and Storm opens on them: at least half the cell lies on the
+   footprint at 1,239, which is every one where any spot allows it. The 1,081 squares that show no landfill are marked
+   `unseen` in the extract, and their Storm source line says that the record's point is likely off the landfill.
+   Each look is in `web/src/footprints.json` too; one that found no landfill, or could not tell, carries `glance`.
 4. **Stand Space and Gas on the measured landfill.** *Not started; depends on steps 1 and 3.* Where a landfill has a footprint
    and a square, its surface will come from 3DEP and its photograph from NAIP, with the base estimated from the ground
    around it. The measured landfill will replace the model mound. The model mound stays only where no square exists,
@@ -241,7 +256,9 @@ physics wherever something moves. The steps below are in order, and each says wh
    Subpart TT's points are on the
    plant a landfill serves, and its landfill shows in 2 to 4. The rest show towns, farms, woods, desert, an airport
    and a highway interchange. Weighted by the size of each source, 16% to 48% of the 3,474 squares first drawn
-   showed their landfill; samples of 18 leave each figure uncertain by several squares. Step 1's method, a second point for the
+   showed their landfill; samples of 18 leave each figure uncertain by several squares. A look at all 3,416 squares
+   (step 3) then found the landfill plainly on 1,278 of them, 37%: 78% of those from subpart HH, 50% from LMOP, 42%
+   from RCRA, 23% from the states' lists and 18% from subpart TT. 1,059 more may show one, and 1,079 show none. Step 1's method, a second point for the
    same landfill with the photographs deciding, has moved 49 of the filings and is the way to move the rest. They have no years of tonnes, so they have no
    column on the map, and Space and Gas do not run on them; LMOP's own figures (waste in place, the tonnes it accepts
    a year, its design) could seed both. Most of the map's other points are not landfills: transfer stations,

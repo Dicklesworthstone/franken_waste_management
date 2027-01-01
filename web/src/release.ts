@@ -209,13 +209,13 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when each landfill with a ledger took the footprint traced on
- * the photograph of its square, from src/footprints.json (docs/website-twins.md, step 3): 809 of the 894, those whose
- * square shows the landfill. Compared field by field with the cut before it, those 809 gained the cells of their
- * footprint and nothing else changed; terrain, rain and the lidar pair are byte for byte the same. Changing the
- * federal cut requires reviewing all four public outputs together. */
+/** The reviewed output of src/extract.ts, last changed when the landfills drawn by their ground alone took what a look
+ * at the photograph of each square found, from src/footprints.json (docs/website-twins.md, step 3): 1,243 of the 3,436
+ * gained the footprint traced on their photograph, and 1,081 whose square shows no landfill gained `unseen`. Compared
+ * field by field with the cut before it, nothing else changed; terrain, rain and the lidar pair are byte for byte the
+ * same. Changing the federal cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "a54a8f33f36dfdf1be22bf5a29d5478fd0730de77c76a7593c14d25568322b9c",
+  "fleet.json.br": "bb4776fd3e4cf65ed35301a3bba53fc9f5a46f0e9f298f66f4c16241a5487735",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
   "rain.bin.br": "35c2ec351af2e595433378755e0e2a6dea9453990e6873fffaee1b125cc03eb1",
   "terrain.bin.br": "0994d146edfbf886c31d219a1b05bc2ff69d0af0f7855f4e0978289400725ba6",
