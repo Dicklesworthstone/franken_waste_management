@@ -21,7 +21,7 @@ import { compiled } from "../models/shaders";
 import { rigging, type Rig } from "../models/truck";
 import { slowly } from "../models/slowly";
 import { prepareWaste, wasteMaterial } from "../models/waste";
-import { ACROSS, bytes, CELL, FINE, GRID, rainSource, restore, unpack, wettest, type Place } from "../twin";
+import { ACROSS, bytes, CELL, FINE, footing, GRID, rainSource, restore, touching, unpack, wettest, type Place } from "../twin";
 import { $, $$, clamp, fit, fmt, glide, mix, player, range, reduced, rng, seg, smooth, took } from "./lib";
 import { finer, stage, type Pin, type View } from "./stage";
 
@@ -45,6 +45,12 @@ export const PLAN = {
 };
 /** What the page opens on: a small tank, and a treatment line that stays down for a week in the wettest spell. */
 export const OPENING = { ...PLAN, tank: 300, days: 7 };
+/**
+ * Where the cell opens at a landfill: on the landfill as traced on its photograph (src/footprints.json), anywhere the
+ * cell can be moved to, where there is a trace; else on the busiest drainage path near the middle of the window.
+ */
+export const opens = (z: number[], below: number[], foot?: string) =>
+  foot ? wettest(z, below, REACH, footing(foot), PLAN.half) : wettest(z, below);
 export interface Storm {
   hours: number;
   uphill_m2: number;
@@ -340,6 +346,13 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
   c = mix(c, c * vec3(.42,.78,1.22) + vec3(.0,.022,.062), on * uSoft);
 #ifndef LEAF
   c += vec3(.03,.24,.42) * smoothstep(.36, .5, r) * (1. - smoothstep(.5, .64, r)) * uSoft * 1.2;
+  /* The landfill as traced on the photograph: its edge, where half the cells round a sample are marked. A few metres
+     wide close up, and never thinner than a pixel and a half from far off. */
+  float f = texture2D(uReach, (map * ${GRID - 1}. + .5) / ${GRID}.).g;
+  float band = max(.07, fwidth(f) * 1.5), fromEdge = abs(f - .5);
+  /* A warm halo either side, then the line itself, bright enough to tell from a gravel road. */
+  c = mix(c, c * vec3(.62,.5,.36) + vec3(.09,.05,.0), (1. - smoothstep(band, band * 3.2, fromEdge)) * .5);
+  c = mix(c, vec3(1.,.62,.13) * (.8 + .45 * dot(c, vec3(.3,.55,.15))), (1. - smoothstep(band * .4, band, fromEdge)) * .92);
 #endif
   vec2 m = (map - .5) * ${heatSpan};
   vec4 h = texture2D(uHeat, m * ${(heatSide - 1).toFixed(1)} / ${heatSide.toFixed(1)} + .5);
@@ -655,6 +668,11 @@ void main() {
     rebuild = (p) => {
       const mine = ++turn;
       delete root.dataset.dressed;
+      // The traced footprint rides in the green of the texture that marks what drains to the cell.
+      const traced = "foot" in p && p.foot ? touching(p.foot) : undefined;
+      const tint = reach.image.data as Uint8Array;
+      for (let i = 0; i < GRID * GRID; i++) tint[i * 4 + 1] = traced ? Math.round(traced[i]! * 255) : 0;
+      reach.needsUpdate = true;
       const lay = (z: ArrayLike<number>, side: number) => {
         let low = Infinity;
         for (let i = 0; i < z.length; i++) low = Math.min(low, z[i]!);
@@ -1050,7 +1068,9 @@ void main() {
                 sum += on[(j + b) * GRID + i + a]! * k;
                 all += k;
               }
-            tint.set([Math.round((sum / all) * 255), 0, 0, 255], (j * GRID + i) * 4);
+            // Red for what drains to the cell; green holds the traced footprint.
+            tint[(j * GRID + i) * 4] = Math.round((sum / all) * 255);
+            tint[(j * GRID + i) * 4 + 3] = 255;
           }
         reach.needsUpdate = true;
         // A stream's width goes with the square root of its flow. This is for 30 mm in a day, a quarter of it running off.
@@ -1492,9 +1512,10 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     scrub.max = String(rain.length - 1);
     $(root, "[data-rain-year]").textContent = String(ground.year);
     below = engine.twin("terrain", { z }).below;
-    Object.assign(plan, wettest(z, below));
+    Object.assign(plan, opens(z, below, "foot" in p ? p.foot : undefined));
     box.show(p);
-    $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: ${rainSource(ground)}, ${ground.year}.`;
+    const traced = "foot" in p && p.foot ? " The amber line is the landfill as traced on the photograph, and the cell opens on it." : "";
+    $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: ${rainSource(ground)}, ${ground.year}.${traced}`;
     clear();
     rebuild(p);
     slots.set(String(plan.trucks));

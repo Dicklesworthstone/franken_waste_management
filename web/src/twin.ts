@@ -27,6 +27,11 @@ export interface Site {
   /** Square metres holding waste, and tonnes the site is designed for. */
   area: number;
   design: number;
+  /**
+   * The landfill as traced on its photograph, where a landfill shows on its square: the 50 m cells it covers, as
+   * footing reads them. From src/footprints.json.
+   */
+  foot?: string;
   gas?: Gas;
   /** Terrain: which grid, and the elevation its lowest sample stands at, in decimetres. */
   grid?: number;
@@ -236,17 +241,81 @@ export function restore(d: number[], width: number) {
 /**
  * Where the storm twin's cell opens, in samples east and north of the middle: on the busiest drainage path within
  * reach, so that there is something to fix. Paths carrying more than 40 hectares are streams, and no cell goes there.
+ *
+ * Given the samples on the landfill's traced footprint (`on`, from footing), the cell opens on the landfill: on the
+ * busiest such path among the spots within reach whose cell, `half` samples each way from its middle, lies at least
+ * half on the footprint. Where no spot does, it opens where its cell covers most of the footprint.
  */
-export function wettest(z: number[], below: number[], reach = 16): { east: number; north: number } {
+export function wettest(z: number[], below: number[], reach = 16, on?: Uint8Array, half = 4): { east: number; north: number } {
   const through = z.map(() => 1);
   for (const i of z.map((_, n) => n).sort((a, b) => z[b]! - z[a]!)) if (below[i]! >= 0) through[below[i]!]! += through[i]!;
   const middle = (GRID - 1) / 2;
+  const stream = (n: number) => (n * CELL * CELL) / 10_000 > 40;
+  if (on?.some((v) => v)) {
+    if (on.length !== GRID * GRID) throw Error("A footprint covers the window's 65 by 65 samples.");
+    if (reach + half > middle) throw Error("The cell would reach past the window.");
+    const whole = (2 * half + 1) ** 2;
+    let best: { n: number; cover: number; at: { east: number; north: number } } | undefined;
+    let most: typeof best;
+    for (let north = -reach; north <= reach; north++)
+      for (let east = -reach; east <= reach; east++) {
+        let cover = 0;
+        for (let dy = -half; dy <= half; dy++)
+          for (let dx = -half; dx <= half; dx++) cover += on[(middle - north + dy) * GRID + middle + east + dx]!;
+        const n = through[(middle - north) * GRID + middle + east]!;
+        const spot = { n, cover, at: { east, north } };
+        if (!stream(n) && cover * 2 >= whole && (!best || n > best.n)) best = spot;
+        if (!most || cover > most.cover || (cover === most.cover && !stream(n) && (stream(most.n) || n > most.n))) most = spot;
+      }
+    return (best ?? most)!.at;
+  }
   let [best, at] = [0, { east: 0, north: 0 }];
   for (let north = -reach; north <= reach; north++)
     for (let east = -reach; east <= reach; east++) {
       const n = through[(middle - north) * GRID + middle + east]!;
-      if (n > best && (n * CELL * CELL) / 10_000 <= 40) [best, at] = [n, { east, north }];
+      if (n > best && !stream(n)) [best, at] = [n, { east, north }];
     }
   return at;
 }
+/** Cells along a side of the grid a footprint is traced on, 50 m each. */
+export const TRACED = 32;
+/**
+ * How much of a landfill's traced footprint each sample of its window touches. `foot` lists the 50 m cells marked on
+ * its photograph as "row:cols;row:cols", rows 1 to 32 from the north edge and columns 1 to 32 from the west, with
+ * ranges such as 3-9. A sample sits in the middle of one cell, on the edge between two or on the corner of four; this
+ * is the share of those cells that are marked, so that the footprint's edge runs where it is one half.
+ */
+export function touching(foot: string): Float32Array {
+  const marked = new Uint8Array(TRACED * TRACED);
+  const cell = (s: string) => {
+    const v = Number(s);
+    if (!Number.isInteger(v) || v < 1 || v > TRACED) throw Error(`A footprint names cells 1 to ${TRACED}, not "${s}".`);
+    return v - 1;
+  };
+  for (const part of foot.split(";")) {
+    const [row, cols, ...extra] = part.split(":");
+    if (cols === undefined || extra.length) throw Error(`A footprint's rows read "row:cols", not "${part}".`);
+    const r = cell(row!);
+    for (const span of cols.split(",")) {
+      const [a, b = a, ...more] = span.split("-");
+      if (more.length) throw Error(`A footprint's columns read "a-b", not "${span}".`);
+      const [from, to] = [cell(a!), cell(b!)];
+      if (to < from) throw Error(`A footprint's columns run west to east, not "${span}".`);
+      for (let c = from; c <= to; c++) marked[r * TRACED + c] = 1;
+    }
+  }
+  const per = (GRID - 1) / TRACED;
+  // The cells a sample touches along one axis: its own where it sits inside one, both where it sits on an edge.
+  const touched = (k: number) => (k % per ? [Math.floor(k / per)] : [k / per - 1, k / per].filter((c) => c >= 0 && c < TRACED));
+  const share = new Float32Array(GRID * GRID);
+  for (let j = 0; j < GRID; j++)
+    for (let i = 0; i < GRID; i++) {
+      let [all, hit] = [0, 0];
+      for (const r of touched(j)) for (const c of touched(i)) [all, hit] = [all + 1, hit + marked[r * TRACED + c]!];
+      share[j * GRID + i] = hit / all;
+    }
+  return share;
+}
+/** The samples of a landfill's window that lie on its traced footprint: those at least half of whose cells are marked. */
+export const footing = (foot: string) => Uint8Array.from(touching(foot), (v) => (v >= 0.5 ? 1 : 0));
 export const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));

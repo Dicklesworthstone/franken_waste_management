@@ -11,8 +11,8 @@ import { join, resolve } from "node:path";
 import * as THREE from "three";
 import { aerial, byId, drawn, fleet, flown, ground as measured, place } from "../data";
 import { Engine } from "../engine";
-import { OPENING, PLAN, type Storm } from "../figures/storm";
-import { ACROSS, CELL, FINE, type Found, GRID, restore, START, SURVEY, SURVEYED, unpack, unpackTrees, wettest } from "../twin";
+import { OPENING, opens, PLAN, type Storm } from "../figures/storm";
+import { ACROSS, CELL, FINE, type Found, GRID, restore, START, SURVEY, SURVEYED, unpack, unpackTrees } from "../twin";
 import { courses, cover, credit, crowns, dropsPerCubicMetre, fallSpeed, graded, heightAt, held, makeGround, meet, slope, strips, veil, type Cover, type Land } from "./ground";
 import { SPECIES } from "./species";
 import { kinds, needles, pick } from "./woods";
@@ -500,10 +500,11 @@ test("a road is level across and a stream lies on what is under it", () => {
 
 /* ---------- Drainage ---------- */
 test.skipIf(!has(`${START}.ground`))("streams follow the engine's drainage, down the fine ground, to the cell", () => {
-  const g = measured(place(byId(START)));
+  const p = place(byId(START));
+  const g = measured(p);
   const { below } = engine.twin<{ below: number[] }>("terrain", { z: g.z });
-  // The cell where the page opens it, on the spot that the most ground drains to.
-  const out = engine.twin<Storm>("storm", { ...g, plan: { ...PLAN, ...OPENING, ...wettest(g.z, below) }, drain: null });
+  // The cell where the page opens it: on the landfill as traced, on the spot that the most ground drains to.
+  const out = engine.twin<Storm>("storm", { ...g, plan: { ...PLAN, ...OPENING, ...opens(g.z, below, p.foot) }, drain: null });
   const land = landOf(START);
   const lines = courses(land, below, out.uphill, GRID, 4);
   expect(lines.length).toBeGreaterThan(5);

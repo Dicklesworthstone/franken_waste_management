@@ -209,16 +209,13 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when src/located.json moved 92 more landfills with a ledger to
- * the LMOP record their filing names, 0.8 to 50 km, where two blind passes saw the landfill only in the LMOP square, and
- * a landfill so moved began to go by that record's name as well when the extract looks for the same landfill in other
- * lists (docs/website-twins.md, step 1). Compared field by field with the cut before it, gauges by what they hold rather
- * than where they sit in the list: those 92 changed their point, terrain base and gauge, and nothing else did. 43 LMOP
- * and listed landfills drawn beside moved landfills are now left out as the same landfills: 3,436 without a ledger,
- * 4,330 in all. 11 gauges are new and 27 no longer used; the states and the map's other places are unchanged. Changing
- * the federal cut requires reviewing all four public outputs together. */
+/** The reviewed output of src/extract.ts, last changed when each landfill with a ledger took the footprint traced on
+ * the photograph of its square, from src/footprints.json (docs/website-twins.md, step 3): 809 of the 894, those whose
+ * square shows the landfill. Compared field by field with the cut before it, those 809 gained the cells of their
+ * footprint and nothing else changed; terrain, rain and the lidar pair are byte for byte the same. Changing the
+ * federal cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "bee2779c84fad7774ced410bcb7366d40004a04c7d8512c22ab54dab734702ec",
+  "fleet.json.br": "a54a8f33f36dfdf1be22bf5a29d5478fd0730de77c76a7593c14d25568322b9c",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
   "rain.bin.br": "35c2ec351af2e595433378755e0e2a6dea9453990e6873fffaee1b125cc03eb1",
   "terrain.bin.br": "0994d146edfbf886c31d219a1b05bc2ff69d0af0f7855f4e0978289400725ba6",

@@ -13,10 +13,10 @@ import { months, OPENING, PLAN as FILL, verdict } from "./figures/fill";
 import { capture } from "./figures/gas";
 import { amount, fmt, rng } from "./figures/lib";
 import { flareFlow, heightOf, layers, MIDDLE, type Fill } from "./figures/mound";
-import { date, OPENING as WET, PLAN as STORM, type Storm } from "./figures/storm";
+import { date, OPENING as WET, opens, PLAN as STORM, type Storm } from "./figures/storm";
 import { mapped } from "./geo";
 import { counts, matched } from "./stages";
-import { CELL, GRID, pack, predict, restore, START, unpack, wettest, type Site } from "./twin";
+import { CELL, footing, GRID, pack, predict, restore, START, touching, TRACED, unpack, wettest, type Site } from "./twin";
 
 const engine = new Engine(new WebAssembly.Module(readFileSync(resolve(import.meta.dir, "../engine/engine.wasm"))));
 interface Case {
@@ -492,14 +492,72 @@ test("a bad request is refused, not answered", () => {
   expect(() => engine.twin("no-such-twin", {})).toThrow();
 });
 test("the opening scenes have something to show", () => {
-  const g = ground(place(byId(START)));
-  const at = wettest(g.z, engine.twin("terrain", { z: g.z }).below);
+  const p = place(byId(START));
+  const g = ground(p);
+  // Where the page opens the cell: on the landfill as traced on its photograph.
+  expect(p.foot).toBeTruthy();
+  const at = opens(g.z, engine.twin("terrain", { z: g.z }).below, p.foot);
   const r = engine.twin<Storm>("storm", { ...g, plan: { ...WET, ...at }, drain: null });
   expect(r.short).toBeGreaterThan(0);
   // Some number of tankers holds it.
   expect(r.by_trucks.some((v) => v < 0.5)).toBe(true);
   const f = engine.twin<Fill>("landfill", { site: site(byId(START)), plan: OPENING });
   expect(verdict(f, byId(START), OPENING).word).toBe("+19 months");
+});
+
+describe("a landfill's traced footprint", () => {
+  test("reads cell by cell, a sample on it where half the cells it touches are marked", () => {
+    const on = footing("1:1");
+    const at = (i: number, j: number) => on[j * GRID + i];
+    // The window's corner touches only the marked cell; the middle of that cell is on it; the edge it shares with the
+    // next cell touches one marked of two; the corner it shares with three others, one of four.
+    expect([at(0, 0), at(1, 1), at(2, 1), at(1, 2), at(2, 2), at(3, 1), at(1, 3)]).toEqual([1, 1, 1, 1, 0, 0, 0]);
+    expect(on.reduce((n, v) => n + v, 0)).toBe(8);
+    // The share it touches, which the page draws the edge from: one half on the edge, a quarter on the far corner.
+    const share = touching("1:1");
+    expect([share[1 * GRID + 1], share[1 * GRID + 2], share[2 * GRID + 2], share[1 * GRID + 3]]).toEqual([1, 0.5, 0.25, 0]);
+    // A whole row of cells covers the two rows of samples through it and the edge row south of it.
+    const row = footing(`2:1-${TRACED}`);
+    for (let j = 0; j < GRID; j++) expect(row.slice(j * GRID, (j + 1) * GRID).every((v) => v === (j >= 2 && j <= 4 ? 1 : 0))).toBe(true);
+    for (const bad of ["0:1", "33:1", "1:0", "1:33", "1:5-3", "1", "1:2:3", "1:a", "x:1", "1:1-2-3", ""]) expect(() => footing(bad)).toThrow();
+  });
+  test("is drawn for every landfill whose square shows it, and opens the cell on it", () => {
+    const traced = fleet.sites.filter((s) => s.foot);
+    expect(traced.length).toBe(809);
+    const whole = (2 * STORM.half + 1) ** 2;
+    const middle = (GRID - 1) / 2;
+    let half = 0;
+    for (const s of traced) {
+      const on = footing(s.foot!);
+      // Counted another way than the page counts it: from running sums over the window.
+      const sums = new Float64Array((GRID + 1) ** 2);
+      for (let j = 0; j < GRID; j++)
+        for (let i = 0; i < GRID; i++)
+          sums[(j + 1) * (GRID + 1) + i + 1] = on[j * GRID + i]! + sums[j * (GRID + 1) + i + 1]! + sums[(j + 1) * (GRID + 1) + i]! - sums[j * (GRID + 1) + i]!;
+      const cover = (east: number, north: number) => {
+        const [top, left] = [middle - north - STORM.half, middle + east - STORM.half];
+        const [bottom, right] = [top + 2 * STORM.half + 1, left + 2 * STORM.half + 1];
+        return sums[bottom * (GRID + 1) + right]! - sums[top * (GRID + 1) + right]! - sums[bottom * (GRID + 1) + left]! + sums[top * (GRID + 1) + left]!;
+      };
+      const g = ground(place(s));
+      const at = opens(g.z, engine.twin("terrain", { z: g.z }).below, s.foot);
+      // Anywhere the cell may be moved to, the most of the footprint any spot covers.
+      let most = 0;
+      for (let north = -24; north <= 24; north++) for (let east = -24; east <= 24; east++) most = Math.max(most, cover(east, north));
+      const got = cover(at.east, at.north);
+      // At least half the cell on the landfill wherever some spot allows it, else as much of the landfill as any spot.
+      if (most * 2 >= whole) expect(got * 2).toBeGreaterThanOrEqual(whole);
+      else expect(got).toBe(most);
+      if (got * 2 >= whole) half++;
+    }
+    expect(half).toBeGreaterThan(traced.length * 0.9);
+    // A landfill without a trace opens as before, on the busiest path near the middle.
+    const plainOne = place(fleet.sites.find((s) => !s.foot && s.grid !== undefined)!);
+    const g = ground(plainOne);
+    const below = engine.twin("terrain", { z: g.z }).below;
+    expect(opens(g.z, below, undefined)).toEqual(wettest(g.z, below));
+    expect(wettest(g.z, below, 16, new Uint8Array(GRID * GRID))).toEqual(wettest(g.z, below));
+  }, 90_000);
 });
 
 test("the extract unpacks to what went into it", () => {

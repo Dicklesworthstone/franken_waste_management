@@ -51,7 +51,9 @@ gauge that has either, or outside that grid 2025 in the 1 km Daymet cell under t
 Rico and on nClimGrid cells with no value (steps 2 and 7). It runs at 4,330 landfills: all 894 with a ledger, and the
 3,436 drawn by their ground and rain alone (step 7). The square is centred on the filed point, which misses some
 landfills (step 1 below), or on the point that the landfill's LMOP record or list gives. *Designed:* the cell, which
-opens on the wettest drainage path of 40 ha or less (`twin.ts`), and the site plan: pumps, a sump, a tank, two trucks,
+opens on the landfill as traced on its photograph (step 3), on the busiest drainage path of 40 ha or less where at
+least half the cell lies on the footprint, and elsewhere on the busiest such path near the middle (`twin.ts`), and the
+site plan: pumps, a sump, a tank, two trucks,
 and a treatment line that the page opens with down for a week in the wettest spell. *Computed by:* the site engine's
 `storm` twin, hour by hour for the year. The tanker's route search is JavaScript.
 
@@ -166,8 +168,9 @@ physics wherever something moves. The steps below are in order, and each says wh
    0.95) when a gauge may file a day's rain under the next morning, as an observer who reads it at dawn does. All 4
    now have their photographed squares, from the USGS NAIP Plus service, since NAIP does not fly Hawaii or Puerto
    Rico.
-3. **Find each landfill's footprint.** *Not done.* Four methods have been tried, scored against footprints traced by
-   eye on a 16 by 16 grid of 100 m cells over each square:
+3. **Find each landfill's footprint.** *Done for the 894 with a ledger: 809 traced where the square shows the
+   landfill.* Four methods were tried, scored against footprints traced by eye on a 16 by 16 grid of 100 m cells over
+   each square:
    - Elevation alone, twice. The region above a morphological opening of the 3DEP square found 139 ha where 22 ha is
      filed (EPA 1000010). Growing the most prominent rise until it matched the filed area traced ridges, a factory and a
      2 ha pile at the four landfills drawn over their photographs.
@@ -179,12 +182,26 @@ physics wherever something moves. The steps below are in order, and each says wh
      the main session traced the same square without seeing each other's, the footprints overlapped by 0.73 on average
      (0.51 to 0.91).
 
-   Tracing reads the photograph well, and the classifier does not. The next steps are to trace every landfill and then
-   set each edge from the 6.25 m ground and the photograph, since a 100 m cell is too coarse for a volume.
+   Tracing read the photograph well, and the classifier did not, so every landfill with a ledger was traced. Helper
+   agents marked the 50 m cells of a 32 by 32 grid that are more than half waste (capped mounds, working faces, lined
+   cells; not ponds, stockpiles, borrow pits, buildings, yards or roads) on a sheet that set the NAIP photograph beside
+   a hillshade of the 6.25 m 3DEP ground, each with the grid drawn over it and without the filed area. 452 squares show
+   the whole landfill, 357 show it running past an edge, 37 show none and 48 were left unsure. A second helper traced
+   50 squares drawn at random without seeing the first traces. The two agreed on all 50 about whether a landfill shows,
+   and where both marked one, their footprints overlapped by 0.80 on average (median 0.85, lowest 0.31). Both are the
+   same model, so that is agreement, not an independent check. Where the whole landfill shows, the traced area is 0.65
+   to 1.98 times the filed area from the 10th to the 90th percentile, median 1.19. The 809 footprints are in
+   `web/src/footprints.json`, each with the point its square was cut around and the tracer's note, and the extract
+   refuses one whose landfill has moved since. The Storm cell opens on the footprint, and the Storm ground draws its
+   edge. The next step sets each edge from the 6.25 m ground and the photograph, since a 50 m cell is too coarse for a
+   volume.
 4. **Stand Space and Gas on the measured landfill.** *Not started; depends on steps 1 and 3.* Where a landfill has a footprint
    and a square, its surface will come from 3DEP and its photograph from NAIP, with the base estimated from the ground
    around it. The measured landfill will replace the model mound. The model mound stays only where no square exists,
-   with a credit that says so.
+   with a credit that says so. The edge alone is not enough: over the 451 landfills a square shows whole, the ground
+   above a surface stretched across the footprint from its edge holds the filed tonnes at a median 1.69 t/m³ (0.89 to
+   5.19 from the 10th to the 90th percentile), where compacted waste weighs about 0.9 to 1.2. Most fill lies below the
+   old grade, or went in after the survey, so the base has to be estimated, not taken from the edge.
 5. **Measure the fill between two lidar surveys at every landfill flown twice.** *One landfill so far.* The Lidar twin
    covers Juniper Ridge. USGS has flown two or more surveys over 557 of the 926 EPA-reporting landfills in the lidar
    study, which so far has compared the 1 m elevation of two surveys at 47 places. Only at Juniper Ridge is the change
