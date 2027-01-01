@@ -253,8 +253,13 @@ const GENERIC = new Set(
   "landfill landfills sanitary county city facility disposal waste solid municipal recycling regional center management services company corporation authority district site town valley road avenue street the and cnty mswlf ldfl slf".split(" "),
 );
 const words = (name: string) => new Set((name.toLowerCase().match(/[a-z]+/g) ?? []).filter((w) => w.length >= 4 && !GENERIC.has(w)));
+/** A landfill moved to its LMOP record goes by that record's name too: Toro Energy of Ohio files for American LF. */
+const named = (s: { id: string; name: string }) => {
+  const moved = located[s.id];
+  return words(moved ? `${s.name} ${outreach.get(moved.lmop)?.name ?? ""}` : s.name);
+};
 /** Every landfill that files under HH, with a ledger or without: where it stands, and its name's words. */
-const filers = [...sites, ...plain].map((s) => ({ at: s.at, words: words(s.name) }));
+const filers = [...sites, ...plain].map((s) => ({ at: s.at, words: named(s) }));
 const sameAs = (at: [number, number], name: Set<string>) =>
   filers.some((f) => km(f.at, at) < 0.5 || (km(f.at, at) < 3 && [...name].some((w) => f.words.has(w))));
 /** Where the LMOP landfills drawn so far stand. */
@@ -282,7 +287,7 @@ for (const [id, r] of byNumber) {
 // filed point, as JUNIPER RIDGE LANDFILL - STATE OF MAINE DECD, and Jefferson County Landfill No. 1 1.7 km from it.
 const KIND: Record<string, Plain["kind"]> = { msw_landfill: "msw", cd_landfill: "cd", industrial_landfill: "industrial", hazardous_landfill: "hazardous", rcra_landfill: "hazardous" };
 const ORDER = ["msw", "hazardous", "industrial", "cd"] as const;
-const known = [...sites, ...plain].map((s) => ({ at: s.at, words: words(s.name) }));
+const known = [...sites, ...plain].map((s) => ({ at: s.at, words: named(s) }));
 const listed = national.records
   .filter((r: any) => ["tt", "rcra", "ddrt"].includes(r.source) && (r.kinds ?? []).some((k: string) => KIND[k]))
   .map((r: any) => ({ r, id: r.source === "ddrt" ? "D" + r.details?.["Object ID"] : (r.source === "tt" ? "T" : "R") + r.id.slice(r.id.indexOf(":") + 1) }))

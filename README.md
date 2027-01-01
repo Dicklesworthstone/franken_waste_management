@@ -6,7 +6,7 @@ data, and let agents operate the company in a gym. The runtime uses
 [franken_accounting](https://github.com/Dicklesworthstone/franken_accounting) and submitting waste materials to
 [FrankenSim](https://github.com/Dicklesworthstone/frankensim) are future milestones.
 
-[franken-waste.com](https://franken-waste.com) runs digital twins of 4,373 US landfills in the browser, and prices a
+[franken-waste.com](https://franken-waste.com) runs digital twins of 4,330 US landfills in the browser, and prices a
 special-waste offer, with this repository's Rust. [Build it](#build-the-website) from `web/`.
 
 Bookmark **`data/atlas/current/index.html`** for the [offline US Waste Atlas](#explore-the-us-waste-atlas).
@@ -3108,7 +3108,7 @@ staged images again with `bun src/site-proof.ts --aerial`.
 |---|---|
 | `decision/` | `engine.json` and `engine.wasm` from the pinned `bun run wasm` build |
 | `machine/` | `landfill.json`, `landfill.js` and `landfill.wasm` from the retained-module replay above, with the compiler and tool versions |
-| `illustrated/aerial/` | 9,852 files. Each of 4,353 landfills has a ground file and a photo, and 1,138 also have a tree survey. The national map and the two-flight survey each use four more files. |
+| `illustrated/aerial/` | 9,767 files. Each of 4,310 landfills has a ground file and a photo, and 1,139 also have a tree survey. The national map and the two-flight survey each use four more files. |
 | `illustrated/media/share/plan/` | The 74 section cards |
 
 From the root of the second checkout, before installing packages, run
@@ -3166,7 +3166,7 @@ retains 17,009 rounded federal locations beyond the landfill list. The map draws
 its bounds.
 
 The optional `web/aerial/` supplies the national map, the two-flight survey and imagery for sites with terrain.
-Without those inputs the site uses the level map. The illustrated edition pinned in `release.ts` has 9,852 files.
+Without those inputs the site uses the level map. The illustrated edition pinned in `release.ts` has 9,767 files.
 Run `bun src/site-proof.ts --aerial` in `web/` to inspect the count and SHA-256 of the sorted names
 and content digests. It prints `{"images":null}` for the level map. A release checks the selection
 before creating output and checks the bytes again as it copies them. To require an illustrated

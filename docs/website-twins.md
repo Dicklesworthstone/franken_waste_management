@@ -2,8 +2,8 @@
 
 Each twin on [franken-waste.com](https://franken-waste.com) combines three things: US federal data, a design that
 fills in what the data does not say, and an engine that computes what happens. This page says which part is which, so a
-reader can tell a measurement from a model. It describes the twins as this repository builds them on 2026-12-27,
-with the 133 landfills moved in step 1, the 195 added in step 2, and the 3,479 without a ledger added in step 7.
+reader can tell a measurement from a model. It describes the twins as this repository builds them on 2026-12-28,
+with the 225 landfills moved in step 1, the 195 added in step 2, and the 3,436 without a ledger added in step 7.
 When a twin changes, this page changes with it; an older description is replaced, not kept beside the new one.
 
 ## The data
@@ -13,13 +13,13 @@ in `web/data/`).
 
 | File | What it holds | Source | Coverage |
 |---|---|---|---|
-| `web/data/fleet.json.br` | Each landfill's name, place, first year, tonnes placed in every year since, waste area, design capacity and filed gas figures | EPA Greenhouse Gas Reporting Program, subpart HH; for 84 landfills whose filed point misses them, the place from EPA's LMOP record for the same landfill (`web/src/located.json`) | 894 landfills; 743 with gas figures |
-| the same file, `plain` | Each other landfill's name, place, whether it still takes waste, and what it takes where its record says | EPA subpart HH, for 441 landfills whose filings do not add up to a ledger; EPA LMOP, for 969 landfills that no subpart HH filing links to; EPA subpart TT, for 185 industrial waste landfills; RCRA, for 27 hazardous waste landfills; EPA's Disaster Debris Recovery Tool, which gathers the states' lists of landfills, for 1,857 more | 3,479 landfills; no tonnes |
+| `web/data/fleet.json.br` | Each landfill's name, place, first year, tonnes placed in every year since, waste area, design capacity and filed gas figures | EPA Greenhouse Gas Reporting Program, subpart HH; for 176 landfills whose filed point misses them, the place from EPA's LMOP record for the same landfill (`web/src/located.json`) | 894 landfills; 743 with gas figures |
+| the same file, `plain` | Each other landfill's name, place, whether it still takes waste, and what it takes where its record says | EPA subpart HH, for 441 landfills whose filings do not add up to a ledger; EPA LMOP, for 968 landfills that no subpart HH filing links to; EPA subpart TT, for 185 industrial waste landfills; RCRA, for 27 hazardous waste landfills; EPA's Disaster Debris Recovery Tool, which gathers the states' lists of landfills, for 1,815 more | 3,436 landfills; no tonnes |
 | the same file, `dots` | Other mapped landfill locations | LMOP, EIA, RCRA and four other federal record sets | points only, no twin |
-| `web/data/terrain.bin.br` | 65 × 65 heights, 25 m apart, around each landfill | USGS elevation | 4,373 landfills |
-| `web/data/rain.bin.br` | A year of daily rain at the nearest gauge within 25 km that has all of it: 2025, or 2024 where none has all of 2025. Where no gauge has either, 2025 in the nClimGrid-Daily cell that holds the landfill, or outside that grid the 1 km Daymet cell under it | NOAA; NOAA NCEI nClimGrid-Daily; NASA ORNL DAAC Daymet | 4,373 landfills |
-| `web/aerial/<id>.webp`, `<id>.ground` | A 1.6 km square: an aerial photograph at 1.6 m a pixel, and the ground every 6.25 m | USDA NAIP, from the Planetary Computer's copy or the USGS service; where NAIP does not fly (Alaska, Hawaii, Puerto Rico), the orthoimagery of the USGS NAIP Plus service; USGS 3DEP | 4,353 landfills |
-| `web/aerial/<id>.trees` | Every tree a laser survey met in that square, with its height and crown | USGS lidar | 1,138 landfills |
+| `web/data/terrain.bin.br` | 65 × 65 heights, 25 m apart, around each landfill | USGS elevation | 4,330 landfills |
+| `web/data/rain.bin.br` | A year of daily rain at the nearest gauge within 25 km that has all of it: 2025, or 2024 where none has all of 2025. Where no gauge has either, 2025 in the nClimGrid-Daily cell that holds the landfill, or outside that grid the 1 km Daymet cell under it | NOAA; NOAA NCEI nClimGrid-Daily; NASA ORNL DAAC Daymet | 4,330 landfills |
+| `web/aerial/<id>.webp`, `<id>.ground` | A 1.6 km square: an aerial photograph at 1.6 m a pixel, and the ground every 6.25 m | USDA NAIP, from the Planetary Computer's copy or the USGS service; where NAIP does not fly (Alaska, Hawaii, Puerto Rico), the orthoimagery of the USGS NAIP Plus service; USGS 3DEP | 4,310 landfills |
+| `web/aerial/<id>.trees` | Every tree a laser survey met in that square, with its height and crown | USGS lidar | 1,139 landfills |
 | `web/data/flown.json.br` and the `flown` files | One landfill's ground in two lidar surveys, 3 m apart, and the volume between them | USGS lidar projects ME_MidCoast_2021_B21 and ME_MidCentral_B23 | Juniper Ridge Landfill, Maine |
 
 `web/aerial/` stays out of git; `bun src/aerial.ts` fetches it from the Planetary Computer's copy of NAIP and the USGS
@@ -46,10 +46,10 @@ fills.
 
 **Storm** (`figures/storm.ts`). *Measured:* the ground (25 m for the engine; the 6.25 m square, the photograph and any
 surveyed trees are only drawn), and a year of daily rain: 2025 at the nearest gauge within 25 km that has all of it,
-or all 366 days of 2024 at the 371 landfills where none has, or 2025 in the nClimGrid-Daily cell over the 711 with no
-gauge that has either, or outside that grid 2025 in the 1 km Daymet cell under the 187 in Alaska, Hawaii and Puerto
-Rico and on nClimGrid cells with no value (steps 2 and 7). It runs at 4,373 landfills: all 894 with a ledger, and the
-3,479 drawn by their ground and rain alone (step 7). The square is centred on the filed point, which misses some
+or all 366 days of 2024 at the 366 landfills where none has, or 2025 in the nClimGrid-Daily cell over the 701 with no
+gauge that has either, or outside that grid 2025 in the 1 km Daymet cell under the 186 in Alaska, Hawaii and Puerto
+Rico and on nClimGrid cells with no value (steps 2 and 7). It runs at 4,330 landfills: all 894 with a ledger, and the
+3,436 drawn by their ground and rain alone (step 7). The square is centred on the filed point, which misses some
 landfills (step 1 below), or on the point that the landfill's LMOP record or list gives. *Designed:* the cell, which
 opens on the wettest drainage path of 40 ha or less (`twin.ts`), and the site plan: pumps, a sump, a tank, two trucks,
 and a treatment line that the page opens with down for a week in the wettest spell. *Computed by:* the site engine's
@@ -83,7 +83,7 @@ FrankenSim for the walking floor, the flare, the trees and the gulls.
 The goal is a twin of every US landfill from federal data: its real ground, photograph, filings and reports, with
 physics wherever something moves. The steps below are in order, and each says where it stands.
 
-1. **Put each landfill's square on the landfill.** *133 moved: 84 with a ledger and 49 without; about 120 to judge.* The square is cut around the point
+1. **Put each landfill's square on the landfill.** *225 moved: 176 with a ledger and 49 without. Every ledger landfill whose LMOP point lies outside its square has been judged.* The square is cut around the point
    in the landfill's GHGRP filing. EPA's Landfill Methane Outreach Program (LMOP) gives its own point for the same
    landfill, and the filing links to it. Of the 772 squares, 298 have the LMOP point 0.8 km or more from the filed
    point, which puts it outside the square; 153 have it beyond 1.6 km.
@@ -97,7 +97,7 @@ physics wherever something moves. The steps below are in order, and each says wh
    passes that do not see each other's answers. In the first round a helper agent looked at both squares for 24
    landfills and the main session looked again. Since then each pair is drawn side by side as "a" and "b" in random
    order, so neither pass knows which square comes from which point, and the key is opened only after both have
-   answered. On the 131 pairs drawn that way so far the passes gave the same answer 110 times and never chose opposite
+   answered. On the 131 pairs of the second round the passes gave the same answer 110 times and never chose opposite
    squares; in the other 21 one pass was unsure, saw no landfill, or saw it in both squares.
 
    Where both passes saw the landfill only in the LMOP square, `web/src/located.json` moves the twin there and records
@@ -109,10 +109,10 @@ physics wherever something moves. The steps below are in order, and each says wh
    Regional in Las Vegas NV among them (filed 38 km away, its square a highway interchange), were seen only in the LMOP
    square but stay put for now: at the LMOP points of two of them no gauge within 25 km has a whole year of rain, and at
    the third, Camino Real in Sunland Park NM, the relief study has no whole terrain window, so the extract cannot draw
-   them there. The other pairs are still to be judged, and some squares show no landfill at either point. The 191
+   them there. Some squares show no landfill at either point. The 191
    landfills first drawn in step 2 are cut at the filed point too. On contact sheets of their squares about 20 of the
    first 73 show no landfill plainly (a lakeshore suburb, open water at Baytown TX, forest, desert), and about 35 of the
-   118 drawn on gridded rain (towns, fields and forest), so they join the pairs to judge.
+   118 drawn on gridded rain (towns, fields and forest); they were judged in the third round below.
 
    The same test now covers the 441 landfills that file under subpart HH without a ledger (step 7). For 141 of them the
    LMOP record their filing names lies outside the square and has a whole terrain window and a year of rain. The main
@@ -127,6 +127,21 @@ physics wherever something moves. The steps below are in order, and each says wh
    Lexington/Fayette, and 12 from the states' lists, among them the 4 in Puerto Rico, which the lists place at LMOP's
    points. A site in Moncks Corner SC that the states' lists name for construction debris, hidden until now by a filed
    point, is drawn.
+
+   A third round judged every other landfill with a ledger whose filing names an LMOP record outside its square, where
+   that record has a whole terrain window: 199 pairs, the landfills of step 2 among them. The main session and a fresh
+   helper agent gave the same answer 178 times and again never chose opposite squares: the landfill only in the LMOP
+   square 93 times, only in the filed square 37, in both 26 and in neither 22. 92 of the 93 have moved, 0.8 to 50 km,
+   half of them 2.3 km or less. Lea County NM was filed among oil pads 50 km from its landfill at Eunice, Otero/Greentree
+   NM in Alamogordo 38 km away, Broad Canyon CO in forest 35 km away and Medley FL in a suburb 19 km away. The
+   ninety-third, Altamont in California, stays at its filed point, though its square shows hills and wind turbines: the
+   answers from the Python studies that the Storm twin is checked against were computed on that window, and they are
+   not recomputed here. A landfill moved to its LMOP record now also goes by that record's name when step 7 looks for
+   the same landfill in other lists. Toro Energy of Ohio files for American LF, which the states' lists call American
+   Landfill Inc, 1.13 km from LMOP's point; the same rule finds Chaffee Landfill 1.39 km from the filing of Waste
+   Management of New York, moved in the first round and until now drawn twice. With the 92 on their landfills, 43
+   records drawn beside moved landfills as other landfills are left out as the same ones: 42 from the states' lists,
+   such as Kirby Canyon CA, 0.0 km from its moved filing, and Jeffco #1 from LMOP, at the same point as Foothills CO.
 2. **Give a square to the 195 reporting landfills that had none.** *Done: all 195 drawn.* Each of them has a whole
    1.6 km terrain window in the relief study. What they lacked was rain: the Storm twin replays a year at the nearest
    NOAA gauge within 25 km that has all of that year's daily rain, and none of them had such a gauge for 2025. Each twin
@@ -179,28 +194,28 @@ physics wherever something moves. The steps below are in order, and each says wh
    landfill once step 1 has placed it, and to read the elevation tiles (about 3.5 MB each) in memory so that nothing
    piles up on disk.
 6. **Run Storm on the 6.25 m ground.** *Not started.* The engine runs on the 25 m grid; the finer square is only drawn.
-7. **Cover landfills that do not file under subpart HH.** *3,479 drawn for Storm; Space and Gas need tonnes.* The 894
+7. **Cover landfills that do not file under subpart HH.** *3,436 drawn for Storm; Space and Gas need tonnes.* The 894
    reporters with a ledger are the landfills large enough to file whose filings add up. 441 more file under subpart HH
    but have no ledger: 363 report an incomplete run of years, 76 have disposed of more than their design holds, and 2
    have an area that does not fit their tonnage. And 1,309 landfills in EPA's Landfill Methane Outreach Program have
    no subpart HH filing linked to them. Each of these now has a Storm twin on its own ground and rain wherever it has
-   a whole window and a year of rain, 441 from a filing and 969 from LMOP. It is named as its filing or LMOP record
+   a whole window and a year of rain, 441 from a filing and 968 from LMOP. It is named as its filing or LMOP record
    names it, and stands on that record's point, or for 49 filings on the LMOP point step 1 moved them to; LMOP's own
-   points are not checked. Left out are 316 LMOP landfills with no point. So are 16 LMOP landfills that are most likely ones that file: within 0.5
+   points are not checked. Left out are 316 LMOP landfills with no point. So are 17 LMOP landfills that are most likely ones that file: within 0.5
    km of one (Southern States-Bolton Road and Bolton Road Landfill, 0.18 km apart), or within 3 km and sharing a word
    of its name (Copper Ridge LF and Copper Ridge Landfill, LLC, 0.97 km). And so are 8 within 0.5 km of an LMOP
    landfill drawn before them, such as Tooele Army Depot LF #2 beside #1; the first of each group by LMOP number is
    drawn. Smaller landfills do not file under subpart HH, and LMOP lists only some of them. The states list them, and
    EPA's Disaster Debris Recovery Tool gathers the states' lists into one; subpart TT filings name industrial waste
-   landfills, and RCRA reports name hazardous waste landfills. 2,069 more landfills from these have a Storm twin: 185
-   from subpart TT, 27 from RCRA and 1,857 from the states' lists, of which 880 take household waste, 972 construction
+   landfills, and RCRA reports name hazardous waste landfills. 2,027 more landfills from these have a Storm twin: 185
+   from subpart TT, 27 from RCRA and 1,815 from the states' lists, of which 839 take household waste, 971 construction
    and demolition debris, 185 industrial waste and 32 hazardous waste. Each is named and placed as its record names
-   and places it, and the filings come first, then RCRA, then the states' lists. 1,539 listed records are left out as
+   and places it, and the filings come first, then RCRA, then the states' lists. 1,581 listed records are left out as
    most likely a landfill already drawn, by the rule LMOP's are: the states' lists name Juniper Ridge, at its filed
    point, as JUNIPER RIDGE LANDFILL - STATE OF MAINE DECD. So are 10 off the map, on Pacific islands it has no part
    for and at Adak and Shemya, out on the Aleutians past its relief; 3 without a whole window and rain; and 4 with no
    point. Of all the landfills drawn without a ledger, 183 replay Daymet's 2025 as in step 2, 168 of them in Alaska.
-   3,459 of them now stand on a photographed square and the ground every 6.25 m, fetched as the ledger landfills'
+   3,416 of them now stand on a photographed square and the ground every 6.25 m, fetched as the ledger landfills'
    were, and 334 on the trees a USGS laser survey found there. NAIP shows two squares black, both on bases (Edwards Air
    Force Base CA and the Nevada Test Site NV), so those two stand on the 25 m window alone. Apart from the 49
    moved in step 1, their points are not checked, and most of the squares miss their landfill. On contact sheets of 18 squares from each source, spread

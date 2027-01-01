@@ -29,9 +29,12 @@ export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(
 // squares black, at Edwards Air Force Base CA and the Nevada Test Site NV; aerial.ts now refuses such a square, and
 // theirs are left out. Then the squares of the 49 landfills without a ledger that src/located.json moves were fetched
 // at their new points, with the surveyed trees of 44 of them, and the square and trees of one listed landfill
-// drawn since. Those of 14 now left out as the same landfills were set aside: 9,852 files in all.
+// drawn since. Those of 14 now left out as the same landfills were set aside. Then the squares of the 92 landfills
+// with a ledger moved next were fetched at their new points, with the surveyed trees of 83 of them; their old
+// squares and trees, and those of 43 landfills now left out as the same landfills, were set aside: 9,767 files
+// in all.
 // Hash the sorted public names and digests, independent of filesystem enumeration order.
-const illustrated = "71a6fa57eef8b5c43f4866eeeb25707c599aa423cd162689d4bf645c8c084612";
+const illustrated = "aba64bb7ffd74f35f03a6facd5007f29f015eb9eb0db945afd85f3b101d72ec0";
 
 /** Take only names returned by aerialFiles. Check bytes again when copying so
  * that a long render does not mix two editions or hold all the photos in RAM. */
@@ -206,19 +209,19 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when src/located.json moved 49 landfills that file under subpart
- * HH without a ledger to the LMOP record their filing names, 0.8 to 78 km, where two blind passes saw the landfill only
- * in the LMOP square (docs/website-twins.md, step 1). Compared field by field with the cut before it, gauges by what
- * they hold rather than where they sit in the list: those 49 changed their point, terrain base and gauge, and nothing
- * else did. 14 LMOP and listed landfills drawn near the 49's new points are now left out as the same landfills, and one
- * listed landfill that an old point had hidden is drawn: 3,479 without a ledger, 4,373 in all. 4 gauges are new and 8
- * no longer used; the 894 with a ledger, the states and the map's other places are unchanged. Changing the federal
- * cut requires reviewing all four public outputs together. */
+/** The reviewed output of src/extract.ts, last changed when src/located.json moved 92 more landfills with a ledger to
+ * the LMOP record their filing names, 0.8 to 50 km, where two blind passes saw the landfill only in the LMOP square, and
+ * a landfill so moved began to go by that record's name as well when the extract looks for the same landfill in other
+ * lists (docs/website-twins.md, step 1). Compared field by field with the cut before it, gauges by what they hold rather
+ * than where they sit in the list: those 92 changed their point, terrain base and gauge, and nothing else did. 43 LMOP
+ * and listed landfills drawn beside moved landfills are now left out as the same landfills: 3,436 without a ledger,
+ * 4,330 in all. 11 gauges are new and 27 no longer used; the states and the map's other places are unchanged. Changing
+ * the federal cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "7c641cdb36a10c3120aaefcf7d817f56fb1678ac01f79901a11cdf7d65dfb770",
+  "fleet.json.br": "bee2779c84fad7774ced410bcb7366d40004a04c7d8512c22ab54dab734702ec",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
-  "rain.bin.br": "3d63ff70e1e1ba1edb5574f1faa586d3c8a73a4e4f63028abbe316b693656349",
-  "terrain.bin.br": "c9dd554c8f262a89a6167f3d9b2e579c04bff8ebc0ec8975aa3a573ca955ebd5",
+  "rain.bin.br": "35c2ec351af2e595433378755e0e2a6dea9453990e6873fffaee1b125cc03eb1",
+  "terrain.bin.br": "0994d146edfbf886c31d219a1b05bc2ff69d0af0f7855f4e0978289400725ba6",
 } as const;
 export type ExtractFile = keyof typeof federal;
 export const extractFiles = Object.keys(federal) as ExtractFile[];
