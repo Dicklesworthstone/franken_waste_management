@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { elsewhere, find, GROUND, LEDGER } from "./client/sites";
-import { atlas, byId, drawn, fleet, flown, ground, place } from "./data";
+import { atlas, byId, drawn, fleet, flown, ground, place, plainById } from "./data";
 import { Engine } from "./engine";
 import { closing, columns, LATEST, standing } from "./figures/atlas";
 import { months, OPENING, PLAN as FILL, verdict } from "./figures/fill";
@@ -111,7 +111,7 @@ describe("the storm twin gives the study's answers", () => {
   test("outside nClimGrid-Daily, the twin replays 2025 in the Daymet cell under the landfill, so every landfill with a ledger has one", () => {
     expect(fleet.sites.every((s) => s.grid !== undefined && s.gauge !== undefined)).toBe(true);
     const daymet = drawn.filter((s) => place(s).ground!.grid === "daymet");
-    expect(daymet.length).toBe(188);
+    expect(daymet.length).toBe(187);
     for (const s of daymet) {
       const p = place(s);
       const g = ground(p);
@@ -134,7 +134,7 @@ describe("the storm twin gives the study's answers", () => {
   });
   test("a landfill with no ledger is drawn by its ground and rain alone, from what its record says", () => {
     const FROM = ["hh", "lmop", "tt", "rcra", "ddrt"] as const;
-    expect(FROM.map((f) => fleet.plain.filter((s) => s.from === f).length)).toEqual([441, 971, 185, 27, 1868]);
+    expect(FROM.map((f) => fleet.plain.filter((s) => s.from === f).length)).toEqual([441, 969, 185, 27, 1857]);
     const ledger = new Set(fleet.sites.map((s) => s.id));
     const keys = ["at", "city", "from", "gauge", "grid", "id", "kind", "low", "name", "open", "state"];
     const ID = { hh: /^\d+$/, lmop: /^L\d+$/, tt: /^T\d+$/, rcra: /^R[A-Z0-9]+$/, ddrt: /^D\d+$/ };
@@ -159,6 +159,30 @@ describe("the storm twin gives the study's answers", () => {
       same(r.rain_mm, g.rain.reduce((a, b) => a + b, 0) / 10);
       expect(Math.abs(r.error)).toBeLessThan(1e-6);
     }
+  });
+  test("a landfill moved off its filed point stands on its own ground, apart from every other landfill that files", () => {
+    const located = JSON.parse(readFileSync(join(import.meta.dir, "located.json"), "utf8")) as Record<string, { lmop: string }>;
+    const filers = [...fleet.sites.filter((s) => s.grid !== undefined), ...fleet.plain.filter((s) => s.from === "hh")];
+    const km = (a: [number, number], b: [number, number]) => {
+      const d = Math.PI / 180;
+      return 6371 * Math.hypot((b[0] - a[0]) * d * Math.cos(((a[1] + b[1]) / 2) * d), (b[1] - a[1]) * d);
+    };
+    // 84 with a ledger and 49 without.
+    expect(Object.keys(located).length).toBe(133);
+    for (const [id, { lmop }] of Object.entries(located)) {
+      const s = filers.find((f) => f.id === id)!;
+      expect(ground(place(s)).rain.length).toBeGreaterThanOrEqual(365);
+      // The LMOP record it now stands on is not drawn a second time as a landfill of its own.
+      expect(drawn.some((d) => d.id === `L${lmop.slice(5)}`)).toBe(false);
+      expect(Math.min(...filers.filter((f) => f !== s).map((f) => km(f.at, s.at)))).toBeGreaterThanOrEqual(0.5);
+    }
+    // Mayaguez PR was filed on Mona Island, 78 km out. It stands on Puerto Rico, and the states' list record of the
+    // same landfill, which sits at its LMOP point, is not drawn beside it.
+    expect(plainById("1007578").at[0]).toBeGreaterThan(-67.3);
+    expect(drawn.some((d) => d.id === "D119574")).toBe(false);
+    // LMOP puts North Miramar at West Miramar's point, so it stays where it is filed.
+    expect(located["1007558"]).toBeUndefined();
+    expect(km(plainById("1007558").at, byId("1005061").at)).toBeGreaterThan(0.5);
   });
   test("a landfill that only the states' lists, subpart TT or RCRA name is drawn once, where no other landfill stands", () => {
     const listed = fleet.plain.filter((s) => s.from === "tt" || s.from === "rcra" || s.from === "ddrt");
@@ -373,9 +397,15 @@ test("a search finds each part of a name, however it is punctuated", () => {
   }
 }, fleetTimeout);
 test("an exact landfill name stays in reach ahead of larger prefix and city matches", () => {
-  const { sites } = atlas();
-  const target = sites.find((row) => row[1] === "S&S" && row[3] === "WV");
-  if (!target) throw Error("The Storm map lost S&S in West Virginia.");
+  // The states' list names S & S Grading's landfill in West Virginia "S&S". Now that the filing stands on it, that record
+  // is left out as the same landfill, so the short name goes on a copy of the filing's row, which then has to come first
+  // ahead of the filing's own longer name.
+  const { sites: map } = atlas();
+  const grading = map.find((row) => row[1] === "S & S Grading Inc Landfill" && row[3] === "WV");
+  if (!grading) throw Error("The Storm map lost S & S Grading in West Virginia.");
+  const target = structuredClone(grading);
+  target[1] = "S&S";
+  const sites = [...map, target];
   expect(target[9] & GROUND).toBe(GROUND);
   for (const query of ["S&S", " S & S, WV ", "s s west virginia"]) {
     const hits = find(sites, query, GROUND);

@@ -220,10 +220,6 @@ function drawn(terrain: string, at: [number, number]): Pick<Plain, "grid" | "low
   }
   return { low: patch.low_dm, grid, gauge: [gauges.get(key)!, Math.round(km(at, cell!.cell) * 10) / 10] };
 }
-// A moved landfill must still be on the map, with its terrain and rain.
-for (const id of Object.keys(located))
-  if (sites.find((s) => s.id === id)?.grid === undefined) throw Error(`src/located.json: ${id} is not drawn with terrain. Check the entry.`);
-
 /* ---------- Landfills drawn by their ground and rain alone ---------- */
 const plain: Plain[] = [];
 const rounded = (point: [number, number]) => point.map((v) => Math.round(v * 1e4) / 1e4) as [number, number];
@@ -236,6 +232,17 @@ for (const id of ledgerless) {
   if (!ground) { skip("no ledger, and no whole window and rain"); continue; }
   const r = records.get(id);
   plain.push({ id: id.slice(3), name: nice(airspace.records[id].name), city: nice(r.city ?? ""), state: airspace.records[id].state, at, from: "hh", ...(f.open === "Y" || f.open === "N" ? { open: f.open === "Y" } : {}), ...ground });
+}
+// A moved landfill must still be on the map, with its terrain and rain: with its ledger, or by its ground alone. And it
+// must stand apart from every other filer: LMOP puts West and North Miramar at one point, and one square cannot show
+// which landfill is which.
+const filed = [...sites.filter((s) => s.grid !== undefined), ...plain];
+for (const id of Object.keys(located)) {
+  if (sites.find((s) => s.id === id)?.grid === undefined && !plain.some((p) => p.from === "hh" && p.id === id))
+    throw Error(`src/located.json: ${id} is not drawn with terrain. Check the entry.`);
+  const at = filed.find((s) => s.id === id)!.at;
+  const other = filed.find((s) => s.id !== id && km(s.at, at) < 0.5);
+  if (other) throw Error(`src/located.json: ${id} would stand ${km(other.at, at).toFixed(2)} km from ${other.id}. Leave it at its filed point.`);
 }
 // LMOP landfills that no HH filing links to file nothing under subpart HH. Their LMOP record names them.
 const filedTo = new Set<string>();

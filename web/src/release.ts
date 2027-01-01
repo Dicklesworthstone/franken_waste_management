@@ -27,9 +27,11 @@ export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(
 // where NAIP does not fly, the USGS service's NAIP Plus, and the surveyed trees of 1,066 more landfills. Their points
 // are not checked, and about 10 of 24 on a contact sheet show a landfill plainly (step 7). NAIP shows two of those
 // squares black, at Edwards Air Force Base CA and the Nevada Test Site NV; aerial.ts now refuses such a square, and
-// theirs are left out: 9,864 files in all.
+// theirs are left out. Then the squares of the 49 landfills without a ledger that src/located.json moves were fetched
+// at their new points, with the surveyed trees of 44 of them, and the square and trees of one listed landfill
+// drawn since. Those of 14 now left out as the same landfills were set aside: 9,852 files in all.
 // Hash the sorted public names and digests, independent of filesystem enumeration order.
-const illustrated = "0d296b147d0a82abbac91e512a29719900d66b6cb9dba93506e26c8fa7943453";
+const illustrated = "71a6fa57eef8b5c43f4866eeeb25707c599aa423cd162689d4bf645c8c084612";
 
 /** Take only names returned by aerialFiles. Check bytes again when copying so
  * that a long render does not mix two editions or hold all the photos in RAM. */
@@ -204,17 +206,19 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when the landfills outside NOAA's nClimGrid-Daily (Alaska,
- * Hawaii, Puerto Rico) or on its cells with no value took 2025 from NASA's Daymet: 4 with a ledger, so that all 894
- * have a Storm twin, and 184 more drawn by their ground and rain alone, 168 of them in Alaska. Compared field by field
- * with the cut before it, gauges and terrain by what they hold rather than where they sit in the list, every other
- * landfill, gauge and map layer is unchanged; nClimGrid-Daily's gauges now say which grid they are. Changing the
- * federal cut requires reviewing all four public outputs together. */
+/** The reviewed output of src/extract.ts, last changed when src/located.json moved 49 landfills that file under subpart
+ * HH without a ledger to the LMOP record their filing names, 0.8 to 78 km, where two blind passes saw the landfill only
+ * in the LMOP square (docs/website-twins.md, step 1). Compared field by field with the cut before it, gauges by what
+ * they hold rather than where they sit in the list: those 49 changed their point, terrain base and gauge, and nothing
+ * else did. 14 LMOP and listed landfills drawn near the 49's new points are now left out as the same landfills, and one
+ * listed landfill that an old point had hidden is drawn: 3,479 without a ledger, 4,373 in all. 4 gauges are new and 8
+ * no longer used; the 894 with a ledger, the states and the map's other places are unchanged. Changing the federal
+ * cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "be0eb987ba74222f673720a01be0754e36f65977043d192549bc936fd5171fb8",
+  "fleet.json.br": "7c641cdb36a10c3120aaefcf7d817f56fb1678ac01f79901a11cdf7d65dfb770",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
-  "rain.bin.br": "27df7fcad29ec3197dda990cc22919864f5dcbda8160a59f6db2aecc317e44dd",
-  "terrain.bin.br": "fe6ec7ed0d9233bcf262da20d9288b4eb102e7cf8aa5720c028073bd2b6daf83",
+  "rain.bin.br": "3d63ff70e1e1ba1edb5574f1faa586d3c8a73a4e4f63028abbe316b693656349",
+  "terrain.bin.br": "c9dd554c8f262a89a6167f3d9b2e579c04bff8ebc0ec8975aa3a573ca955ebd5",
 } as const;
 export type ExtractFile = keyof typeof federal;
 export const extractFiles = Object.keys(federal) as ExtractFile[];
