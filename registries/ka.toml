@@ -435,6 +435,9 @@ text = [
   "**KA-WST-26** (B2). E118 DR1 inputs → C_d $68.4167; C_t $61.9167; save $6.5000; BE 36.087 min",
 ]
 units = "USD, min"
+inputs = { basis = "st", truck_payload = "10", truck_usd_hour = "115", direct_min = "70", direct_gate = "55", local_min = "20", wait_min = "0", handling = "8", trailer_payload = "24", haul_usd_hour = "145", round_trip_min = "120", destination_fee = "38", intake_left = "10", terms = "assumed_hourly_no_minimum" }
+expected = { direct_usd = "68.4167", transfer_usd = "61.9167", advantage_usd = "6.5000", break_even_min = "36.087" }
+runner = "fwaste-gaterun ka run KA-WST-26"
 
 [[ka]]
 id = "KA-WST-27"
@@ -448,6 +451,9 @@ text = [
   "**KA-WST-27** (B2). KA-26 + 15 min queue; trailer 24/21.6/20 t → C_t $64.7917; BE 51.087 min; haul $12.0833/$13.4259/$14.50",
 ]
 units = "t, USD, min"
+inputs = { basis = "t", truck_payload = "10", truck_usd_hour = "115", direct_min = "70", direct_gate = "55", local_min = "20", wait_min = "15", handling = "8", trailer_payload = "24", haul_usd_hour = "145", round_trip_min = "120", destination_fee = "38", intake_left = "10", terms = "assumed_hourly_no_minimum", middle_payload = "21.6", partial_payload = "20", compare_min = "45" }
+expected = { transfer_usd = "64.7917", break_even_min = "51.087", full_haul_usd = "12.0833", middle_haul_usd = "13.4259", partial_haul_usd = "14.50", unqueued_full_margin_usd = "1.71", unqueued_partial_margin_usd = "-0.71" }
+runner = "fwaste-gaterun ka run KA-WST-27"
 
 [[ka]]
 id = "KA-WST-28"
@@ -461,6 +467,9 @@ text = [
   "**KA-WST-28** (B2). 60 trucks/1 h, μ 40/h, $115/h, 250 d → Avg 15, max 30 min; $431,250/yr; M/M/1 at 24/h: 2.25 min",
 ]
 units = "trucks/h, min, USD/h, USD/yr"
+inputs = { early_trucks = "60", later_trucks = "0", staggered_early = "30", staggered_later = "30", band_min = "60", tail_min = "30", service_per_hour = "40", truck_usd_hour = "115", days = "250", mm1_cv = "1" }
+expected = { average_min = "15", maximum_min = "30", gross_year_usd = "431250", stationary_at_mean_min = "2.25" }
+runner = "fwaste-gaterun ka run KA-WST-28"
 
 [[ka]]
 id = "KA-WST-29"
@@ -474,6 +483,9 @@ text = [
   "**KA-WST-29** (B2). M/G/1, E[S] 1.5 min, cv 0.5 → λ 30/h: 2.8125 min; λ 36/h: 8.4375 min",
 ]
 units = "arrivals/h, min"
+inputs = { mean_service_min = "1.5", service_cv = "0.5", flat_factor = "1", base_per_hour = "30", busy_per_hour = "36" }
+expected = { base_wait_min = "2.8125", busy_wait_min = "8.4375" }
+runner = "fwaste-gaterun ka run KA-WST-29"
 
 [[ka]]
 id = "KA-WST-30"
@@ -830,6 +842,9 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
 units = "USD/h, st, USD/st, min"
+inputs = { truck_usd_hour = "115", truck_st = "10", available_usd_st = "61.9167", direct_gate_usd_st = "55", near_min = "30", middle_min = "45", reference_min = "70", far_min = "90" }
+expected = { near_limit = "56.17", middle_limit = "53.29", reference_limit = "48.50", far_limit = "44.67", break_even_min = "36.09" }
+runner = "fwaste-gaterun ka run KA-WST-49"
 
 [[ka]]
 id = "KA-WST-50"

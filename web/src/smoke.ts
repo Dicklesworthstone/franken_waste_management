@@ -455,7 +455,7 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "every figure mounts and its controls work"() {
     const page = await open("/");
     const ids = await page.locator("[data-fig]").evaluateAll((all) => all.map((e) => e.id));
-    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "pack", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "paid-stop", "tickets", "units", "wall", "evidence", "session"]);
+    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "pack", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "paid-stop", "transfer", "tickets", "units", "wall", "evidence", "session"]);
     for (const id of ids) await show(page, id);
 
     const lead = '#fig-density [data-range="lead"] input';
@@ -544,6 +544,55 @@ const JOBS: Record<string, () => Promise<void>> = {
       () => [...document.querySelectorAll<HTMLInputElement>("main input, main button")].filter((e) => !e.getAttribute("aria-label") && !e.labels?.length && !e.textContent?.trim()).length,
     );
     assert.equal(unnamed, 0, "Unnamed controls");
+  },
+  async "the transfer comparison keeps the same trucks and clears both prices on refusal"() {
+    for (const width of [390, 1440]) {
+      const page = await open("/", { viewport: { width, height: 860 }, reducedMotion: "reduce" });
+      await show(page, "fig-transfer");
+      const result = "#fig-transfer [data-trip-result]";
+      const prices = "#fig-transfer [data-trip-prices]";
+      const field = (name: string) => `#fig-transfer [data-range="${name}"] input`;
+      const saved = async () => {
+        const [download] = await Promise.all([page.waitForEvent("download"), page.locator("[data-trip-save]").click()]);
+        assert.equal(download.suggestedFilename(), "transfer.json");
+        let json = "";
+        for await (const block of await download.createReadStream()) json += block;
+        return JSON.parse(json);
+      };
+      await until(page, result, /disagree/);
+      await until(page, prices, /Transfer by \$1\.71.*Direct by \$1\.02/s);
+      const first = await saved();
+      assert.equal(first.answer.result.scenario.day.ranking_changes, true);
+      assert.equal(first.answer.result.cash_saving_usd, null);
+      assert.deepEqual(first.input.queue.arrival_minutes, Array(20).fill("59"));
+      const instructions = page.locator("#fig-transfer .trip-replay");
+      await instructions.locator("summary").press("Enter");
+      assert.equal(await instructions.locator("code").innerText(),
+        "python3 -I -B tools/decision_checks/check.py transfer --report transfer.json");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await instructions.locator("summary").press("Enter");
+      await page.locator('#fig-transfer [data-v="5"]').press("Enter");
+      await until(page, result, /Direct costs less/);
+      await until(page, prices, /12\.50 min in line.*14\.25 min in line/s);
+      await page.locator(field("spread")).press("End");
+      await until(page, result, /Transfer costs less/);
+      assert.equal(await page.locator("#fig-transfer .truck-bins li").count(), 12);
+      await slide(page, field("trailer"), 200);
+      await until(page, prices, /Direct by \$0\.71/);
+      await page.locator("#fig-transfer .stop-settings summary").click();
+      await page.locator(field("intake")).press("ArrowLeft");
+      await until(page, prices, /FWASTE-REF-845/);
+      assert.doesNotMatch(await text(page, prices), /\$/);
+      assert.equal(await page.locator("#fig-transfer .truck-bins").count(), 0);
+      const blocked = await saved();
+      assert.equal(blocked.input.intake_left, "9");
+      assert.equal(blocked.answer.result, null);
+      assert.equal(blocked.answer.exit, 7);
+      await page.locator("[data-trip-reset]").click();
+      await until(page, result, /disagree/);
+      assert.deepEqual(await saved(), first);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
   },
   async "the calculator opens the offer selected on the home page"() {
     const page = await open("/#quote");
@@ -949,6 +998,8 @@ const JOBS: Record<string, () => Promise<void>> = {
     // What the build wrote is the engine's answer already.
     assert.match(await text(page, "#storm [data-word]"), /m³ short/);
     assert.match(await text(page, "#space [data-word]"), /^\+/);
+    assert.match(await text(page, "#fig-transfer [data-trip-prices]"), /Transfer by \$1\.71.*Direct by \$1\.02/s);
+    assert.ok(await page.locator("#fig-transfer [data-trip-save]").isDisabled());
     const hidden = await page.locator("main h2, main h3, main .kicker, main .fig").evaluateAll((all) => all.filter((e) => getComputedStyle(e).opacity !== "1").length);
     assert.equal(hidden, 0, "Something waits for a script to show it");
     const quote = await open("/quote/", { javaScriptEnabled: false });

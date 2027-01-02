@@ -1,4 +1,4 @@
-//! BD-024. Resolve a locked §57.12 fixture or run the synthetic stream, airspace, route and value cases.
+//! BD-024. Resolve a locked §57.12 fixture or run the synthetic stream, airspace, route, transfer and value cases.
 use fwaste_core::refusal::{RefCode, Refusal};
 use serde_json::json;
 use std::io::{self, Read};
@@ -51,7 +51,7 @@ fn execute(
     if let [option, rest @ ..] = args
         && matches!(
             option.as_str(),
-            "--stream" | "--airspace" | "--route" | "--value"
+            "--stream" | "--airspace" | "--route" | "--transfer" | "--value"
         )
     {
         let usage = || {
@@ -73,6 +73,7 @@ fn execute(
         let answers = match option.as_str() {
             "--route" => register.route_answers(selected),
             "--stream" => register.stream_answers(selected),
+            "--transfer" => register.transfer_answers(selected),
             _ => register.airspace_answers(selected),
         };
         return answers.map(serde_json::Value::Array);

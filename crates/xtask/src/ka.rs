@@ -40,10 +40,12 @@ mod airspace;
 mod assignments;
 mod route;
 mod stream;
+mod transfer;
 mod value;
 pub use airspace::AIRSPACE_IDS;
 pub use route::ROUTE_IDS;
 pub use stream::STREAM_IDS;
+pub use transfer::TRANSFER_IDS;
 pub use value::VALUE_IDS;
 
 pub const REGISTER: &str = "registries/ka.toml";

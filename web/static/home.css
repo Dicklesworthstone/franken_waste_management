@@ -3114,6 +3114,85 @@ button.tag[aria-pressed="true"] {
   }
 }
 
+/* Show the trucks counted in each five-minute band on the same scale. */
+#fig-transfer {
+  font-variant-numeric: tabular-nums;
+}
+#fig-transfer .range output {
+  white-space: nowrap;
+}
+.truck-bins ol {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: clamp(3px, 0.8vw, 10px);
+  padding: 0;
+  margin-top: 1.2rem;
+}
+.truck-bins li {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 5rem;
+  background: var(--line);
+  text-align: center;
+}
+.truck-bins b {
+  font: 600 0.82rem/1.4 var(--mono);
+}
+.truck-bins i {
+  min-height: 1px;
+  background: var(--chapter);
+}
+.truck-bins > div, .trip-split, .trip-options li > div, .trip-options p, .trip-direct {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.18rem 0.7rem;
+  justify-content: space-between;
+}
+.truck-bins > div {
+  font: 0.78rem/1.8 var(--mono);
+  color: var(--muted);
+}
+.trip-split legend {
+  float: left;
+  padding-block: 0.5rem;
+  margin-right: auto;
+}
+.trip-split, [data-trip-prices] {
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--soft);
+}
+.trip-options {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+  margin-block: 0.6rem 1rem;
+}
+.trip-options li {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line-2);
+  border-radius: 0.65rem;
+}
+.trip-options strong {
+  font-size: 1.08rem;
+  color: var(--chapter);
+}
+.trip-options p {
+  padding-block: 0.45rem;
+}
+[data-trip-prices] b {
+  color: white;
+}
+.trip-block {
+  border-left: 3px solid var(--chapter);
+  padding-inline-start: 1rem;
+}
+
 /* The paid stop. Compare both days on the same clock. */
 #fig-paid-stop {
   font-variant-numeric: tabular-nums;
@@ -3135,6 +3214,12 @@ button.tag[aria-pressed="true"] {
 }
 .stop-settings details {
   flex: 1 1 14rem;
+}
+.trip-replay .code pre {
+  margin-block: 0.7rem;
+  padding-right: 4.5rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .stop-settings fieldset, .stop-all ul {
   margin-top: 1rem;

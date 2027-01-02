@@ -24,6 +24,7 @@ import site_card
 import texas
 import texas_review
 import texas_source
+import transfer
 from federal_mirror import FilingStore
 
 
@@ -108,12 +109,39 @@ def read_input(path, limit):
         return saved.read(limit + 1)
 
 
+def transfer_report(path, cut, expected):
+    def refused(code, message, **fields):
+        return json.dumps({"case": "transfer", "diagnostic_only": True, "result": None,
+                           **fields,
+                           "refusals": [{"code": f"FWASTE-REF-{code}"}],
+                           "next_actions": [{"kind": "human", "argv": [], "why": message}]}, sort_keys=True)
+
+    try:
+        saved = read_input(path, transfer.LIMIT)
+        output = payload("transfer", transfer.replay(saved, as_of=cut or transfer.START))
+        status = 0
+    except OSError:
+        print(refused(253, "Supply a readable transfer.json from the station example."))
+        return 5
+    except transfer.Mismatch as exc:
+        print(refused(531, f"{exc}. Save the station inputs and answer together and check the time."))
+        return 8
+    except transfer.Intake as exc:
+        output = refused(845, str(exc), saved_sha256=hashlib.sha256(saved).hexdigest())
+        status = 7
+    if expected is not None and hashlib.sha256((output + "\n").encode()).hexdigest() != expected:
+        print(refused(530, "Keep the original transfer file and compare it with the pinned replay."))
+        return 8
+    print(output)
+    return status
+
+
 def main():
     diagnostics = {"bootstrap": bootstrap.challenge, "measurement": measurement.challenge}
     parser = argparse.ArgumentParser(description=__doc__)
     california_cases = ("california-source", "california-owners", "california-basis")
     parser.add_argument("case", choices=[*diagnostics, "f3", "texas", "texas-review", "texas-source",
-                                         *california_cases, "site", "national", "contradictions"])
+                                         *california_cases, "site", "national", "contradictions", "transfer"])
     selector = parser.add_mutually_exclusive_group()
     selector.add_argument("--facility-id", action="append", help="seven-digit EPA ID, repeat for several sites")
     selector.add_argument("--lmop-id", help="look up a national LMOP landfill ID and any linked reporters")
@@ -144,7 +172,7 @@ def main():
     registry.add_argument("--frs-pages", type=Path,
                           help="compare registry IDs from the mirror in a separate private response directory")
     parser.add_argument("--as-of", help="capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
-    parser.add_argument("--report", type=Path, help="saved measurement, Texas, twin-tasks or twin-f3-eval output, or -")
+    parser.add_argument("--report", type=Path, help="stored measurement, transfer, Texas, twin-tasks or twin-f3-eval output, or -")
     parser.add_argument("--markets", type=Path, help="original twin-f3-eval market roster, or - for stdin")
     parser.add_argument("--exact-tail", action="store_true", help="compare the separate exact F3 law when supported")
     task_input = parser.add_mutually_exclusive_group()
@@ -232,8 +260,9 @@ def main():
                                        or args.measurements is not None or args.reading_years is not None):
         parser.error("use measurement --annual-cy CY with --profile, --quote and --as-of, without readings")
     if args.as_of is not None:
-        if not args.hh_store and name not in ("california-owners", "california-basis", "site", "national") and args.annual_cy is None:
-            parser.error("--as-of requires california-owners, california-basis, site, national, --annual-cy or --hh-store")
+        if (not args.hh_store and name not in ("california-owners", "california-basis", "site", "national", "transfer")
+                and args.annual_cy is None):
+            parser.error("--as-of requires california-owners, california-basis, site, national, transfer, --annual-cy or --hh-store")
         try:
             if datetime.strptime(args.as_of, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != args.as_of:
                 raise ValueError
@@ -280,8 +309,8 @@ def main():
     elif name == "measurement" and args.report is not None:
         if args.measurements is None:
             parser.error("measurement --report requires --profile and --measurements")
-    elif (name in ("texas-review", "f3")) != (args.report is not None):
-        parser.error("use --report FILE with texas-review, f3, contradictions or measurement")
+    elif (name in ("texas-review", "f3", "transfer")) != (args.report is not None):
+        parser.error("use --report FILE with texas-review, f3, transfer, contradictions or measurement")
     if args.observed and (name != "measurement" or args.report is None):
         parser.error("--observed requires a saved measurement --report")
     if args.reviews is not None and name not in ("texas-review", "texas-source", "contradictions"):
@@ -307,6 +336,8 @@ def main():
     if (args.profile, args.quote, args.measurements, args.queue, args.report, args.scenario, args.markets,
             args.texas_report, args.review_costs).count(Path("-")) > 1:
         parser.error("only one input may come from stdin")
+    if name == "transfer":
+        return transfer_report(args.report, args.as_of, args.expected_sha256)
     filings = args.warc or california.EPA
     if args.hh_store is not None:
         filings = FilingStore(args.hh_store, args.pages, args.mirror_binary or "fwaste-mirror", args.as_of)

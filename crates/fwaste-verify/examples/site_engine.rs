@@ -4,6 +4,7 @@
 //! and the ticket month, the refusal registry and the offline verifier are the library crates. The digital twins are
 //! the research calculators in `tools/decision_checks`, in Rust.
 //!
+//! - `transfer` compares a hypothetical trip to a station on one explicit mass and wait basis.
 //! - `quote` reads one profile on stdin, as `fwaste quote special --profile` does. `quotes` reads a JSON array of
 //!   profiles and prints an array of envelopes, so a page can draw a curve from one call.
 //!   `quote --annual-cy <cy>` compares annual and one-date displacement for the same profile.
@@ -49,7 +50,7 @@ const QUOTE: &str = "quote.special";
 const UNITS: &str = "units.convert";
 const TICKETS: &str = "sim.ticket-month";
 const USAGE: &str = "usage: site_engine quote [--annual-cy <cy>] | quotes | units <from> <to> | month | tickets <as-of> | \
-                     paid-stop [--require-lift] | refusal <code> | verify <fwaste-verify args> | twin <name> | build-inputs";
+                     paid-stop [--require-lift] | transfer | refusal <code> | verify <fwaste-verify args> | twin <name> | build-inputs";
 
 fn envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> Envelope {
     Envelope {
@@ -86,6 +87,23 @@ fn quote(profile: &[u8], annual_cy: Option<&str>, as_of: &str) -> Envelope {
         }
         Err(special::CardError::Refused(r)) => special::refusal(&r, as_of),
         Err(special::CardError::Usage(why)) => usage(QUOTE, as_of, &why),
+    }
+}
+
+fn transfer(input: &[u8], as_of: &str) -> Envelope {
+    const VERB: &str = "sim.transfer";
+    match fwaste_core::transfer::assess(input) {
+        Ok(comparison) => envelope(
+            VERB,
+            as_of,
+            ExitCode::Ok,
+            Some(json!({
+                "kind":"report", "synthetic":true, "scenario":comparison,
+                "cash_saving_usd":null, "action":null
+            })),
+        ),
+        Err(CoreError::Refused(reason)) => reason.envelope(VERB, as_of),
+        Err(error) => usage(VERB, as_of, &error.to_string()),
     }
 }
 
@@ -211,6 +229,7 @@ fn run(args: &[String], as_of: &str) -> Option<(Vec<u8>, i32)> {
             Some((serde_json::to_vec(&rows).ok()?, 0))
         }
         ["tickets", cut] => one(tickets(&stdin(), cut)),
+        ["transfer"] => one(transfer(&stdin(), as_of)),
         ["paid-stop"] => one(insertion(&stdin(), false)),
         ["paid-stop", "--require-lift"] => one(insertion(&stdin(), true)),
         ["refusal", code] => Some((refusal(code)?.to_string().into_bytes(), 0)),
@@ -234,6 +253,42 @@ fn main() -> Status {
         return Status::from(ExitCode::VerificationFailure.code());
     }
     Status::from(u8::try_from(code).unwrap_or(1))
+}
+
+#[test]
+fn transfer_can_cross_the_wire_for_a_report_and_a_refusal() {
+    let at = "2026-12-01T08:00:00Z";
+    let mut input = json!({
+        "basis":"st", "truck_payload":"10", "truck_usd_hour":"115",
+        "direct_min":"45", "direct_gate":"55", "local_min":"20", "handling":"8",
+        "trailer_payload":"24", "assumed_haul_usd_hour":"145", "round_trip_min":"120",
+        "destination_fee":"38", "intake_left":"10",
+        "queue":{"kind":"recorded", "bands":[{"minutes":"60", "arrivals":20}],
+            "bays":1, "service_min":"1.5", "arrival_minutes":vec!["59";20]}
+    });
+    let read = |input: &Value| {
+        let env = transfer(&serde_json::to_vec(input).unwrap(), at);
+        let bytes = env.to_canonical_bytes().unwrap();
+        let decoded = Envelope::<Value>::decode(&bytes).unwrap();
+        assert_eq!(decoded.verb, "sim.transfer");
+        assert_eq!(decoded.world, World::Sim);
+        assert_eq!(decoded.as_of, at);
+        assert!(decoded.receipts.is_empty());
+        decoded
+    };
+    let env = read(&input);
+    assert!(env.ok);
+    let r = env.result.unwrap();
+    assert_eq!(r["kind"], "report");
+    assert_eq!(r["synthetic"], true);
+    assert_eq!(r["scenario"]["day"]["ranking_changes"], true);
+    assert_eq!(r.get("action"), Some(&Value::Null));
+    assert_eq!(r.get("cash_saving_usd"), Some(&Value::Null));
+    input["intake_left"] = json!("9");
+    let denied = read(&input);
+    assert_eq!(denied.exit.code(), 7);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-845");
+    assert!(denied.result.is_none());
 }
 
 #[test]

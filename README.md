@@ -234,8 +234,8 @@ gaps and how to build and verify the current edition.
 >   November 30 B4 source bytes still need authentication.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
 >   `registries/ka.toml` must equal Appendix K.5's assignment for its base number. The 87 assigned base numbers
->   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 33 have a
->   runner declaration, including the unresolved case 76. The other 47 still need one.
+>   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 38 have a
+>   runner declaration, including the unresolved case 76. The other 42 still need one.
 >   `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
 >   run id.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
@@ -2767,6 +2767,34 @@ the truck reaches the scale at 08:50. Opening at 08:49 saves a minute only on th
 without the lift, so the lift loses $0.8333. At 08:50 it earns $1. At 08:51 the last
 unload finishes one minute too late.
 
+### When does queueing change the cheaper trip?
+
+In the home page’s transfer example, start with a 45-minute direct round trip,
+one bay and twenty trucks arriving at 08:59. Each unload takes 90 seconds.
+
+| View of the same hour | Mean wait | Cheaper trip |
+|---|---:|---|
+| Hourly count, spread uniformly | 0 min | Transfer by $1.71/st |
+| Counts in five-minute intervals | 12.50 min | Direct |
+| Individual arrivals | 14.25 min | Direct by $1.02/st |
+
+The last truck clears at 09:29. Move **Arrival window** to 60 minutes to space
+the trucks three minutes apart. Now the queue drains between arrivals. Try a
+second bay, then reduce **Intake left for this truck** to 9 st. The 10 st load
+must be held or diverted. That answer carries FWASTE-REF-845 and no prices.
+
+Save the example as `transfer.json`. From the repository root, run
+
+```bash
+python3 -I -B tools/decision_checks/check.py transfer --report transfer.json |
+  jq '.result | {grouped, recorded, same_arrivals_by_bay_count, arrivals_every_three_minutes}'
+```
+
+The [offline reader](tools/decision_checks/transfer.py) reconstructs the twenty waits
+and rechecks the original prices before comparing one, two and three bays. A changed
+answer fails with FWASTE-REF-531. Truck time is a gross cost in this simulation.
+Estimating cash savings would require local schedules, payroll and haul contracts.
+
 ### Price a lifetime measurement for an offer
 
 The offline calculation accepts the same profile as `fwaste quote special`. Start with the
@@ -3230,6 +3258,8 @@ timeout -k 10 90 ka_select --airspace
 timeout -k 10 90 ka_select --airspace KA-WST-05 4
 timeout -k 10 90 ka_select --route
 timeout -k 10 90 ka_select --route KA-WST-24 1
+timeout -k 10 90 ka_select --transfer
+timeout -k 10 90 ka_select --transfer KA-WST-49 2
 timeout -k 10 90 ka_select --value KA-WST-41 2
 timeout -k 10 90 ka_select --value KA-WST-86 1
 timeout -k 10 90 ka_select --assignments
@@ -3267,6 +3297,14 @@ The three route cases ask different questions about the same expense.
   For a load with a 0.72 st standard deviation the expected extra cost drops
   from $6.84 to $3.01 as the mean falls from 8.9 to 8.0 st. Dividing the dump
   cost across the full payload would assign $1.375 to each 0.15 st lift.
+
+Use `--transfer` for cases 26–29 and 49. Case 26 uses short tons and case 27
+uses metric tons. Keep the rate and payload on the same basis. For the peak
+in case 28, sixty arrivals spread over the first hour give 15 minutes of mean
+delay in a fluid calculation. Individual arrivals at one-minute intervals give
+14.75 minutes. The stationary formula needs utilization below 0.85 and a peak
+factor below 1.2. The 36-truck/hour control in case 29 reaches 0.90 utilization.
+Its 8.4375 minutes is a diagnostic. Using it as a stationary estimate gives FWASTE-REF-152.
 
 The nine `--value` cases cover 04, 40–45, 58 and 86. **Case 41 revision 2
 returns exit 8 with FWASTE-REF-531.** The two printed present values differ by

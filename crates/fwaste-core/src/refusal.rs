@@ -65,6 +65,12 @@ pub enum RefCode {
     Ref840,
     /// A pickup would exceed the truck's legal payload (BD-239).
     Ref841,
+    /// A stationary wait at or beyond either support boundary (INV-XFER-1).
+    Ref152,
+    /// Long-haul terms or a graded assumption are missing.
+    Ref154,
+    /// A transfer intake would exceed the remaining daily limit (INV-XFER-2).
+    Ref845,
     /// tons ↔ yd³ via a density with no named state.
     Ref141,
     /// Transfer price used as a decision input.
@@ -192,7 +198,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 87] = [
+    pub const ALL: [RefCode; 90] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -217,6 +223,9 @@ impl RefCode {
         RefCode::Ref815,
         RefCode::Ref840,
         RefCode::Ref841,
+        RefCode::Ref152,
+        RefCode::Ref154,
+        RefCode::Ref845,
         RefCode::Ref141,
         RefCode::Ref173,
         RefCode::Ref179,
@@ -316,6 +325,9 @@ impl RefCode {
             RefCode::Ref815 => 815,
             RefCode::Ref840 => 840,
             RefCode::Ref841 => 841,
+            RefCode::Ref152 => 152,
+            RefCode::Ref154 => 154,
+            RefCode::Ref845 => 845,
             RefCode::Ref126 => 126,
             RefCode::Ref170 => 170,
             RefCode::Ref171 => 171,
@@ -413,6 +425,9 @@ impl RefCode {
             RefCode::Ref815 => "FWASTE-REF-815",
             RefCode::Ref840 => "FWASTE-REF-840",
             RefCode::Ref841 => "FWASTE-REF-841",
+            RefCode::Ref152 => "FWASTE-REF-152",
+            RefCode::Ref154 => "FWASTE-REF-154",
+            RefCode::Ref845 => "FWASTE-REF-845",
             RefCode::Ref126 => "FWASTE-REF-126",
             RefCode::Ref170 => "FWASTE-REF-170",
             RefCode::Ref171 => "FWASTE-REF-171",
@@ -587,6 +602,9 @@ impl RefCode {
             | RefCode::Ref815
             | RefCode::Ref840
             | RefCode::Ref841
+            | RefCode::Ref152
+            | RefCode::Ref154
+            | RefCode::Ref845
             // WP-06 stream, custody, transformation, composition, and profile codes (BD-060..BD-064).
             | RefCode::Ref105
             | RefCode::Ref108

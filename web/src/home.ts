@@ -36,6 +36,7 @@ import { repo } from "./layout";
 import { big, E124, mid, profile, usd } from "./model";
 import { APRIL_1, APRIL_2, balance as reconcile, FLAGS, month } from "./month";
 import { knobs, morning, stopView } from "./paid-stop";
+import { controls as stationControls, station, transferInput, transferView } from "./transfer";
 import { chapterClose, chapterOpen, figure, icon, range, read, section, seg, title, toggle, type Chapter, type Refs, type Tile } from "./parts";
 import { entries, groups, words } from "./plan";
 import { edges, priceMap, sweepPack } from "./pricemap";
@@ -425,6 +426,44 @@ function paidStop(engine: Engine, ref: Refs) {
   });
 }
 
+function transfer(engine: Engine, ref: Refs) {
+  const initial = transferInput(station, 60);
+  const view = transferView(station, 60, engine.transfer(initial));
+  const sliders = stationControls.map(([key, name, min, max, format]) =>
+    range(key, name, min, max, 1, station[key], format(station[key])),
+  );
+  return section({
+    id: "transfer",
+    eyebrow: "The transfer station",
+    title: "Would you take the *shorter trip*?",
+    kicker: "Twenty trucks arrive between eight and nine. One bay can empty forty in an hour. Send all twenty at 08:59 and a line forms anyway.",
+    more: ["Transfer and long haul", "§20"],
+    ref,
+    body: figure({
+      name: "transfer",
+      kind: "engine",
+      live: `<p class="finding" data-trip-result role="status">${view.headline}</p>`,
+      todo: "Spread arrivals over the full hour. Then take four tons off the trailer.",
+      body: `<fieldset disabled class="controls" aria-label="Trips to the station">${sliders.slice(0, 3).join("")}</fieldset>
+<div data-trip-chart>${view.chart}</div>
+<fieldset disabled class="trip-split"><legend>Group arrivals for the average</legend>
+${seg("count", "Time per group", [["60", "One hour"], ["5", "Five minutes"]], "60")}</fieldset>
+<div data-trip-prices>${view.body}</div>
+<div class="stop-settings"><details><summary>Bays and remaining intake</summary>
+<fieldset disabled class="controls" aria-label="Station capacity">${sliders.slice(3).join("")}</fieldset></details>
+<button type="button" data-trip-reset disabled>Reset station</button>
+<button type="button" data-trip-save disabled>Save inputs and answer</button></div>
+<details class="stop-all trip-replay"><summary>Replay the 20 truck times offline</summary>
+<p>Save <b>transfer.json</b> and run this from the project folder. Use the path to your saved file.</p>
+<div class="code"><button type="button" class="copy" aria-label="Copy the truck replay command">Copy</button><pre tabindex="0"><code>python3 -I -B tools/decision_checks/check.py transfer --report transfer.json</code></pre></div>
+<p>See when each truck starts and finishes, in seconds after 08:00. Compare the same arrivals with one, two or three bays, then try a truck every three minutes. If the load exceeds remaining intake, the replay stops.</p></details>`,
+      note: "All costs are per short ton (st). The bars show trucks per five minutes. Grouped counts spread each batch evenly. Truck times keep the actual order, with 90 seconds per unload at the first open bay.",
+      how: "This example prices one 10-ton truck at $115 an hour. Direct haul pays $55 a ton at the gate. Transfer takes 20 minutes plus the average wait, $8 a ton for handling and $38 at the destination. A trailer costs $145 an hour for two hours with no minimum. The break-even trip is the direct round trip that costs the same. Compare before rounding. The intake limit applies after other loads. The example assumes clear floors and available trailers. Less truck time only frees cash if it cuts paid hours or removes a truck or route.",
+      ref,
+    }),
+  });
+}
+
 function moneyChapter(engine: Engine, ref: Refs) {
   const tiles: Tile[] = [
     { to: "levers", label: "Top of the list", value: "$1.2M", text: "a year from pricing by which customers might leave" },
@@ -451,6 +490,7 @@ ${section({
   }),
 })}
 ${paidStop(engine, ref)}
+${transfer(engine, ref)}
 ${section({
   id: "wrong",
   eyebrow: "Sounds wrong",
