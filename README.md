@@ -1306,6 +1306,11 @@ argument vector in `next_actions[0].argv` to read the result. It carries
 prefix. Both reads require the same two permissions. A matching digest
 identifies what you supplied. It does not verify source admission.
 
+Historical replay and replay comparisons check the committed journal through its
+current head. They verify the payloads and forecast samples needed at the requested
+cut. A missing object that first appeared later does not change the earlier answer.
+A damaged earlier object blocks it. Recorded retention expiry remains visible.
+
 ```bash
 series=tests/e2e/gate-data-02/monthly.json
 for cut in 2027-04-15T00:00:00Z 2027-06-15T00:00:00Z; do

@@ -93,33 +93,51 @@ struct LoadedRun {
 }
 
 fn load_run(dir: &Path, cut: Option<TxTime>) -> Result<LoadedRun, DiffError> {
-    let mut bundle_verified = false;
-    if dir.join(MANIFEST).is_file() {
-        fwaste_verify::verify_bundle(dir).map_err(DiffError::Verify)?;
-        bundle_verified = true;
-    }
-    match cut {
-        Some(t) => {
-            let k = journal::as_known_at(dir, t).map_err(DiffError::Ledger)?;
-            Ok(LoadedRun {
-                head: k.head,
-                records: k.records,
-                bundle_verified,
-            })
+    let verified = match dir.join(MANIFEST).symlink_metadata() {
+        Ok(meta) if meta.is_file() => {
+            Some(fwaste_verify::verify_bundle(dir).map_err(DiffError::Verify)?)
         }
-        None => {
-            let report = journal::replay(dir, true).map_err(DiffError::Ledger)?;
-            if let Err(r) = report.check() {
-                return Err(DiffError::Refused(r));
-            }
-            let records = journal::records(dir).map_err(DiffError::Ledger)?;
-            Ok(LoadedRun {
-                head: report.head,
-                records,
-                bundle_verified,
-            })
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        _ => {
+            return Err(DiffError::Refused(Refusal::new(
+                RefCode::Ref530,
+                format!(
+                    "Expected a readable regular {MANIFEST} for the bundle at {}",
+                    dir.display()
+                ),
+            )));
         }
+    };
+    // A bundle attests the whole journal. Check that the chain consumed
+    // by this reader ends at the same root the offline verifier saw before
+    // cutting it. A live ledger needs payloads only through the requested cut.
+    let through = if verified.is_some() {
+        crate::forecast::HEAD
+    } else {
+        cut.unwrap_or(crate::forecast::HEAD)
+    };
+    let view = journal::replay_at(dir, through).map_err(DiffError::Ledger)?;
+    if let Some(report) = &verified
+        && (report.journal_entries != Some(view.records.len() as u64)
+            || report.head.as_deref() != Some(view.head.0.to_string().as_str()))
+    {
+        return Err(DiffError::Refused(Refusal::new(
+            RefCode::Ref531,
+            "The journal being compared differs from the verified bundle. Reopen the original export on a stable path.",
+        )));
     }
+    let mut records = view.records;
+    if let Some(t) = cut {
+        records.truncate(records.partition_point(|(b, _)| b.tx_time <= t.unix_seconds()));
+    }
+    let head = records
+        .last()
+        .map_or_else(StateRoot::genesis, |(_, root)| *root);
+    Ok(LoadedRun {
+        head,
+        records,
+        bundle_verified: verified.is_some(),
+    })
 }
 
 fn record_diffs(a: &(CommitBody, StateRoot), b: &(CommitBody, StateRoot)) -> Vec<String> {

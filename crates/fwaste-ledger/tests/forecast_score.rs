@@ -816,6 +816,11 @@ fn a_sample_forecast_is_stored_scored_from_the_cas_and_monitored() {
     assert_eq!(replay.payload_failures.len(), 1);
     assert!(replay.payload_failures[0].contains(digest));
     assert_eq!(replay.check().unwrap_err().code, RefCode::Ref530);
+    assert!(is_530(journal::replay_at(&dir.0, cut).unwrap_err()));
+    assert_eq!(
+        journal::replay_at(&restored, cut).unwrap(),
+        journal::as_known_at(&restored, cut).unwrap()
+    );
     assert!(is_530(
         journal::backup(&dir.0, &dir.0.join("bad-copy")).unwrap_err()
     ));

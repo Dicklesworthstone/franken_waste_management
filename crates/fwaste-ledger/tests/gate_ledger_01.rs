@@ -558,6 +558,11 @@ fn torn_tails_are_truncated_and_mid_journal_damage_is_refused() {
     let rep = journal::replay(&dir, false).unwrap();
     assert!(!rep.mismatches.is_empty());
     assert_eq!(rep.check().unwrap_err().code, RefCode::Ref531);
+    // A historical cut cannot hide a malformed committed chain.
+    refused(
+        journal::replay_at(&dir, at(0)).unwrap_err(),
+        RefCode::Ref531,
+    );
     assert_eq!(std::fs::read(&path).unwrap(), bad, "readers never write");
     step(
         "torn_tails_are_truncated_and_mid_journal_damage_is_refused",
@@ -828,6 +833,10 @@ fn retention_holds_gc_and_backups_never_touch_the_journal() {
     let rep = journal::replay(&dir, true).unwrap();
     rep.check().unwrap();
     assert_eq!((rep.payloads_verified, rep.payloads_expired), (2, 1));
+    assert_eq!(
+        journal::replay_at(&dir, at(5)).unwrap(),
+        journal::as_known_at(&dir, at(5)).unwrap()
+    );
 
     // Reachability: an unreferenced object is collected unless held.
     let stray = w.cas().put("effect-payload", b"{\"stray\":1}").unwrap();

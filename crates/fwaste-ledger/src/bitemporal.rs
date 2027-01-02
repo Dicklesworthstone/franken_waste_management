@@ -898,7 +898,7 @@ pub fn replay_calibration(
         }
         history.record_in_memory(row)?;
     }
-    let journal_cut = journal::as_known_at(ledger_dir, cut.as_known_at)?;
+    let journal_cut = journal::replay_at(ledger_dir, cut.as_known_at)?;
     let snap = snapshot(
         ledger_dir,
         &journal_cut,

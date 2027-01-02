@@ -33,6 +33,8 @@ mod links;
 mod receipt_plan;
 #[path = "cli/register.rs"]
 mod register;
+#[path = "cli/replay_integrity.rs"]
+mod replay_integrity;
 #[path = "cli/site.rs"]
 mod site;
 #[path = "../../../tests/e2e/bd-037/fixture.rs"]

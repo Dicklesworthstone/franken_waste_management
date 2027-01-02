@@ -400,6 +400,33 @@ impl ReplayReport {
 /// Replay the journal: re-derive every root from the bytes, check sequence and occurrence uniqueness, and (with
 /// `payloads`) re-hash every stored payload (INV-LEDGER-2). Read-only; a torn tail is reported, not repaired.
 pub fn replay(ledger: &Path, payloads: bool) -> Result<ReplayReport, LedgerError> {
+    replay_into(ledger, payloads, None)
+}
+
+/// Return the rows from the same scan that verified their payloads, including
+/// any sample referenced by a forecast registration. The whole committed
+/// chain must be sound. A payload first committed after the cut is outside
+/// this replay, as is a torn tail. Recorded retention expirations still count
+/// as expired rather than damaged objects.
+pub fn replay_at(ledger: &Path, cut: TxTime) -> Result<KnownAt, LedgerError> {
+    let mut prefix = KnownAt {
+        cut,
+        records: Vec::new(),
+        head: StateRoot::genesis(),
+    };
+    replay_into(ledger, true, Some(&mut prefix))?
+        .check()
+        .map_err(LedgerError::Refused)?;
+    Ok(prefix)
+}
+
+// The report counts the entire chain. When collecting a prefix only its
+// rows contribute payload checks. Never return the later head to that reader.
+fn replay_into(
+    ledger: &Path,
+    payloads: bool,
+    mut prefix: Option<&mut KnownAt>,
+) -> Result<ReplayReport, LedgerError> {
     let (path, len) = synced_prefix(ledger)?;
     let cas = Cas::at(ledger);
     let retention = Retention::load(ledger).map_err(LedgerError::Io)?;
@@ -407,7 +434,14 @@ pub fn replay(ledger: &Path, payloads: bool) -> Result<ReplayReport, LedgerError
     let mut verified = 0;
     let mut expired = 0;
     let mut failures = Vec::new();
-    let s = scan_prefix(&path, Some(len), |b, _| {
+    let s = scan_prefix(&path, Some(len), |b, root| {
+        if let Some(view) = prefix.as_deref_mut() {
+            if b.tx_time > view.cut.unix_seconds() {
+                return Ok(());
+            }
+            view.records.push((b.clone(), root));
+            view.head = root;
+        }
         if payloads {
             match cas.get(&b.payload, &retention) {
                 Ok(bytes) => {

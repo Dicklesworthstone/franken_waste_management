@@ -1273,7 +1273,7 @@ fn replay_at(
     let id = call.verb.id;
     let failure = |e| Box::new(ledger_failure(id, as_of, e));
     let Some(path) = call.flag("--calibrate") else {
-        return journal::as_known_at(run, cut)
+        return journal::replay_at(run, cut)
             .map(|prefix| (prefix, None))
             .map_err(failure);
     };
