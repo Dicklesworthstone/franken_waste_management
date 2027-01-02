@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-31 UTC | BD-038 · [Preserve reported precision](docs/state-records.md#compare-two-assignments-for-a-tied-reporter) | Keep a reviewed site's annual disposal at the precision of the original filing, including a reported zero. Use the cohort's decimal places only when computing totals. |
 | Unreleased | 2026-12-31 UTC | BD-038 · [Replay the installed twin](docs/state-records.md#replay-the-installed-twin) | Follow one disputed site through a dated investigation, all three assignments, interrupted redacted export and one local forecast after a lost reply. The offline reader checks the original responses and the forecast journal before retry. |
 | Unreleased | 2026-12-31 UTC | BD-038 · BD-033 · [Compare a tied site assignment](docs/state-records.md#compare-two-assignments-for-a-tied-reporter) | Preview and save a conditional choice for one reporter under a Sim mandate. Reopen the exact choice against the original index and show how it changes the range while retaining the source evidence. |
 | Unreleased | 2026-12-31 UTC | BD-038 · [Count disposal once per reporter](docs/state-records.md#check-the-links) | Bound RY2023 disposal tied to LMOP listings. Group competing links by federal reporter, show the tonnage awaiting review and list missing filings separately. |

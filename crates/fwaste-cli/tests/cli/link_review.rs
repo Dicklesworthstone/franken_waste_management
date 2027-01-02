@@ -43,7 +43,10 @@ fn run(dir: &Path, step: &str, args: &[&str], status: i32) -> Envelope {
 }
 
 fn plan(dir: &Path, step: &str, out: &str, choice: &str) -> Vec<String> {
-    let flags = site::flags();
+    plan_with(dir, step, out, choice, &site::flags())
+}
+
+fn plan_with(dir: &Path, step: &str, out: &str, choice: &str, flags: &[String]) -> Vec<String> {
     let mut args = WHO.to_vec();
     args.extend([
         "twin",
@@ -161,6 +164,98 @@ fn a_review_survives_retries_and_only_conditions_the_reported_range() {
         run(dir, "original-again", &plain, 0).result.unwrap()["link_stats"],
         before
     );
+}
+
+#[test]
+fn an_absent_annual_filing_cannot_keep_a_complete_cumulative_balance() {
+    let tmp = fresh("inconsistent-annual");
+    let dir = &tmp.0;
+    permit(dir, json!({}));
+    let flags = site::flags();
+    let mut index: Value = serde_json::from_slice(&fs::read(&flags[1]).unwrap()).unwrap();
+    index["hh"]["1000001"]["annual_t"] = Value::Null;
+    let bytes = to_canonical_bytes(&index).unwrap();
+    let pin = digest(&bytes);
+    fs::write(dir.join("sites.json"), bytes).unwrap();
+    let mut args = WHO.to_vec();
+    args.extend([
+        "twin",
+        "link",
+        "review",
+        NEAR,
+        "--relation",
+        "--disposition",
+        "assign",
+        "--out",
+        OUT,
+        "--index",
+        "sites.json",
+        "--pin",
+        &pin,
+        "--as-of",
+        CUT,
+        "--plan",
+    ]);
+    let refused = run(dir, "inconsistent-balance", &args, 8);
+    assert_eq!(refused.refusals[0].code, "FWASTE-REF-530");
+    assert!(refused.result.is_none());
+    assert!(!dir.join(OUT).exists());
+}
+
+#[test]
+fn a_decision_preserves_the_filing_quantum_even_when_the_sum_uses_more_places() {
+    let mut flags = site::flags();
+    let mut index: Value = serde_json::from_slice(&fs::read(&flags[1]).unwrap()).unwrap();
+    // An unrelated site sets nine decimal places for the sum. The tied
+    // filing has no extra digits. Zero and a missing filing stay distinct.
+    index["hh"]["1000003"]["annual_t"] = json!("0.000000001");
+    flags[1] = "sites.json".into();
+    for (label, filed, quantum, added) in [
+        ("tenths", Some("66.3"), "0.1", "68.300000000"),
+        ("hundredths", Some("66.30"), "0.01", "68.300000000"),
+        ("zero", Some("0.0"), "0.1", "2.000000000"),
+        ("absent", None, "", "2.000000000"),
+    ] {
+        let tmp = fresh("choice-places");
+        let dir = &tmp.0;
+        permit(dir, json!({}));
+        let mut index = index.clone();
+        let row = &mut index["hh"]["1000001"];
+        row["annual_t"] = json!(filed);
+        if filed.is_none() {
+            // national.disposal withholds the cumulative balance when
+            // 2023 is missing. A filed zero still has a balance.
+            row["cumulative_t"] = Value::Null;
+            row["balance"] = json!("missing_2023_annual");
+            row["missing_years"] = json!([2023]);
+        }
+        let bytes = to_canonical_bytes(&index).unwrap();
+        flags[3] = digest(&bytes);
+        fs::write(dir.join(&flags[1]), bytes).unwrap();
+        for (decision, total) in [("assign", added), ("withhold", "2.000000000")] {
+            let tag = format!("{label}-{decision}");
+            let write = plan_with(dir, &format!("{tag}-preview"), decision, decision, &flags);
+            let saved = run(dir, &format!("{tag}-save"), &argv_of(&write), 0);
+            let read = cmd_argvs(&saved);
+            let result = run(dir, &format!("{tag}-read"), &argv_of(&read[0]), 0)
+                .result
+                .unwrap();
+            let mass = &result["link_stats"]["annual_disposal"];
+            let applied = &mass["if_applied"];
+            let expected = filed.map(|amount| {
+                json!({"amount":amount,"quantum":quantum,"unit":"t","basis":"as_disposed"})
+            });
+            assert_eq!(applied.get("annual_2023"), Some(&json!(expected)), "{tag}");
+            assert_eq!(applied["annual_2023"], mass["pending"][0]["annual_2023"]);
+            for endpoint in ["lo", "hi"] {
+                assert_eq!(
+                    applied["linked"][endpoint],
+                    json!({"amount":total,"quantum":"0.000000001","unit":"t","basis":"as_disposed"}),
+                    "{tag} {endpoint}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

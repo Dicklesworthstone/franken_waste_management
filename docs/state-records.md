@@ -216,7 +216,9 @@ fwaste twin link stats --index "$INDEX" --pin "$PIN" --world replay --as-of 2026
 Compare `annual_disposal.if_applied.linked` with `annual_disposal.linked`
 under `result.link_stats`. Assigning this reporter raises the lower end by
 3,283,985.3 metric tons. Withholding it lowers the upper end by the same
-amount. Each file describes one reporter. The original review queue and
+amount. The reporter's `annual_2023` retains the decimal places of the
+filing. The bounds use the common scale needed to add all the filings.
+Each file describes one reporter. The original review queue and
 source records stay intact. The cut dates the inputs. The digest checks
 the supplied scenario, without attesting who made it or resolving the
 identity question.

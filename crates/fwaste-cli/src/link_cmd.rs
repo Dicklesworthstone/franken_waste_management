@@ -241,7 +241,9 @@ fn annual_disposal(
         let amount = scaled(annual, scale)?;
         total = total.checked_add(amount)?;
         if choice.is_some_and(|c| c.reporter == *key) {
-            chosen_mass = Some(amount);
+            // Keep the filing's quantum. Only the addition to the cohort
+            // needs the common scale of all other reporting sites.
+            chosen_mass = Some((annual, amount));
         }
         if candidates.is_some() {
             high = high.checked_add(amount)?;
@@ -273,14 +275,14 @@ fn annual_disposal(
         // Restrict an existing interval. An absent filing is outside
         // both totals. Never turn it into a reported zero.
         let (lo, hi) = match chosen_mass {
-            Some(n) if choice.assigns() => (low.checked_add(n)?, high),
-            Some(n) => (low, high.checked_sub(n)?),
+            Some((_, n)) if choice.assigns() => (low.checked_add(n)?, high),
+            Some((_, n)) => (low, high.checked_sub(n)?),
             None => (low, high),
         };
         let conditional = (count > 0).then(|| json!({"lo":amount(lo),"hi":amount(hi)}));
         summary["if_applied"] = json!({
             "reporter":format!("hh:{}", choice.reporter),
-            "annual_2023":chosen_mass.and_then(amount),
+            "annual_2023":chosen_mass.map(|(filed, _)| tons(filed)),
             "linked":conditional,"remaining_reporters":pending.len().checked_sub(1)?
         });
     }
