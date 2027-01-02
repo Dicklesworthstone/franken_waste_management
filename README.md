@@ -3187,6 +3187,9 @@ The first command prints the proposed entry for the runner. The second runs the
 calculation, supplies a wrong digest and repeats the original check. The three expected
 exits are 0, 8 with `FWASTE-REF-530`, and 0. The `--wire` option on
 `tools/decision_checks/check.py bootstrap` wraps the result for the verifier.
+The registered run uses `tools/decision_checks/diagnostic.py bootstrap` with the
+same arguments and reply bytes. It needs only the eleven declared files, without
+the pricing and site adapters.
 Its `--expected-sha256` is the digest of the original plain report with its final
 newline. If a calculation reaches its five-second or 25,000-state limit, keep the
 registered decision and repeat the diagnostic within the same limits.

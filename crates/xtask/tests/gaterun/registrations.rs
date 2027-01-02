@@ -27,21 +27,26 @@ fn proposal(script: &str) -> Value {
     from_strict_json(&out.stdout).unwrap()
 }
 
-#[test]
-fn an_arm_selects_the_approved_row_and_never_changes_the_program_arguments() {
-    let d = scratch("rights-arm");
-    let (repo, home, out) = (d.join("repo"), d.join("home"), d.join("out"));
+fn approved_text(command: &Value) -> Vec<(&str, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let rights = proposal("tests/e2e/gate-twin-09-m0-arm/check.py");
-    let files: Vec<_> = rights["inputs"]
+    command["inputs"]
         .as_array()
         .unwrap()
         .iter()
         .map(|path| {
             let path = path.as_str().unwrap();
+            assert!(xtask::gaterun::is_input_path(path));
             (path, std::fs::read_to_string(root.join(path)).unwrap())
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn an_arm_selects_the_approved_row_and_never_changes_the_program_arguments() {
+    let d = scratch("rights-arm");
+    let (repo, home, out) = (d.join("repo"), d.join("home"), d.join("out"));
+    let rights = proposal("tests/e2e/gate-twin-09-m0-arm/check.py");
+    let files = approved_text(&rights);
     let mut inputs: Vec<_> = files.iter().map(|(p, text)| (*p, text.as_str())).collect();
     inputs.extend([("left", "same\n"), ("right", "same\n")]);
     let commit = repo_with(&repo, &inputs);
@@ -140,6 +145,44 @@ fn an_arm_selects_the_approved_row_and_never_changes_the_program_arguments() {
 }
 
 #[test]
+fn bootstrap_runs_from_only_the_approved_inputs_and_signs_three_steps() {
+    let d = scratch("bootstrap-inputs");
+    let (repo, home, out) = (d.join("repo"), d.join("home"), d.join("out"));
+    let command = proposal("tests/e2e/bd-230/replay.py");
+    // A complete developer checkout can mask an undeclared import.
+    let files = approved_text(&command);
+    let inputs: Vec<_> = files.iter().map(|(p, text)| (*p, text.as_str())).collect();
+    let commit = repo_with(&repo, &inputs);
+    let key = home_with(&home, vec![command]);
+    let call = |args: &[&str]| {
+        let mut words = vec![
+            "e2e",
+            "bd-230",
+            "--commit",
+            &commit,
+            "--repo",
+            repo.to_str().unwrap(),
+            "--home",
+            home.to_str().unwrap(),
+        ];
+        words.extend_from_slice(args);
+        cli_run(&words)
+    };
+    let (plan, status) = call(&["--plan"]);
+    assert_eq!(status, 0, "{plan}");
+    assert_eq!(plan["result"]["steps"], 3);
+    assert_eq!(plan["result"]["executed"], false);
+    let pin = plan["plan_digest"].as_str().unwrap();
+    let (run, status) = call(&["--candidate", pin, "--out", out.to_str().unwrap()]);
+    assert_eq!(status, 0, "{run}");
+    assert_eq!(run["plan_digest"], pin);
+    let trust = trust_for(&key, &["e2e:bd-230"]);
+    let record = verify_record(&out, "GATE-TWIN-01", &commit, &trust).unwrap();
+    assert!(record.counts);
+    assert_eq!(run["result"]["record"], record.record);
+}
+
+#[test]
 fn a_plan_shows_each_registered_step_and_approval_cannot_survive_a_shorter_run() {
     let specs = [
         (
@@ -160,15 +203,10 @@ fn a_plan_shows_each_registered_step_and_approval_cannot_survive_a_shorter_run()
     ];
     let d = scratch("proposals");
     let (repo, home) = (d.join("repo"), d.join("home"));
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut entries = specs.map(|(_, script, _, _)| proposal(script));
     let mut files = std::collections::BTreeMap::new();
     for entry in &entries {
-        for input in entry["inputs"].as_array().unwrap() {
-            let path = input.as_str().unwrap();
-            assert!(xtask::gaterun::is_input_path(path));
-            files.insert(path, std::fs::read_to_string(root.join(path)).unwrap());
-        }
+        files.extend(approved_text(entry));
     }
     let inputs: Vec<_> = files.iter().map(|(&p, text)| (p, text.as_str())).collect();
     let commit = repo_with(&repo, &inputs);

@@ -42,6 +42,12 @@ class RegisteredBootstrap(unittest.TestCase):
                 self.assertTrue(frame.startswith(line))
                 raw = frame[len(line):]
                 self.assertEqual(step["envelope_digest"], "sha256:" + sha256(raw).hexdigest())
+                if name != "recover":
+                    # Both entry points must issue precisely the same bytes, even for the refusal.
+                    pin = PIN if name == "reproduce" else "0" * 64
+                    full = subprocess.run([*CHECK, "bootstrap", "--wire", "--expected-sha256", pin],
+                                          cwd=ROOT, capture_output=True, timeout=20)
+                    self.assertEqual((full.returncode, full.stdout), (step["exit_code"], raw))
                 replies.append(json.loads(raw))
         first, denial, restored = replies
         self.assertEqual(first, restored)

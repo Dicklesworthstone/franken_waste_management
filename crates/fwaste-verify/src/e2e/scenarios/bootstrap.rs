@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 pub(super) const INPUTS: &[&str] = &[
     "tools/decision_checks/bootstrap.py",
     "tools/decision_checks/bootstrap_reference.py",
-    "tools/decision_checks/check.py",
+    "tools/decision_checks/diagnostic.py",
     "tools/decision_checks/e124.py",
+    "tools/decision_checks/measurement.py",
     "registries/refusals.toml",
     "tests/e2e/decision_replay.py",
     "tests/e2e/harness.py",
@@ -129,7 +130,7 @@ pub(in crate::e2e) fn inventory() -> Result<Vec<Answer>, String> {
         let wrong = name == "wrong-digest";
         let pin = if wrong { BAD } else { PIN };
         let command = format!(
-            "python3 -I -B tools/decision_checks/check.py bootstrap --wire --expected-sha256 {pin}"
+            "python3 -I -B tools/decision_checks/diagnostic.py bootstrap --wire --expected-sha256 {pin}"
         );
         let verb = "reference.bootstrap";
         let exit = if wrong { 8 } else { 0 };

@@ -17,13 +17,14 @@ from step_log import capture_steps, parse_step
 
 GATE, CASE, PIN = CASES["BD-230"]
 INPUTS = ["tools/decision_checks/bootstrap.py", "tools/decision_checks/bootstrap_reference.py",
-          "tools/decision_checks/check.py", "tools/decision_checks/e124.py", "registries/refusals.toml",
+          "tools/decision_checks/diagnostic.py", "tools/decision_checks/e124.py",
+          "tools/decision_checks/measurement.py", "registries/refusals.toml",
           "tests/e2e/decision_replay.py", "tests/e2e/harness.py", "tests/e2e/step_log.py",
           "tests/e2e/bd-230/replay.py", "tests/e2e/bd-230/run.sh"]
 
 
 def command(step):
-    return ["python3", "-I", "-B", "tools/decision_checks/check.py", CASE, "--wire",
+    return ["python3", "-I", "-B", "tools/decision_checks/diagnostic.py", CASE, "--wire",
             "--expected-sha256", "0" * 64 if step == "wrong-digest" else PIN]
 
 
