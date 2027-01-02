@@ -281,11 +281,20 @@ fn only_an_explicit_malformed_request_may_omit_a_refusal_at_exit_two() {
 
 #[test]
 fn mirror_approval_does_not_take_an_executable_from_the_checkout() {
+    check_installed_mirror("bd-001");
+}
+
+#[test]
+fn outage_approval_requires_the_installed_binary_and_original_count_pair() {
+    check_installed_mirror("bd-200");
+}
+
+fn check_installed_mirror(task: &str) {
     use std::os::unix::fs::{PermissionsExt, symlink};
-    let d = scratch("mirror-input");
+    let d = scratch(&format!("mirror-input-{task}"));
     let repo = d.join("source");
     let hd = d.join("home");
-    let spec = proposal("tests/e2e/bd-001/registered.py");
+    let spec = proposal(&format!("tests/e2e/{task}/registered.py"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut contents = Vec::new();
     for name in spec["inputs"].as_array().unwrap() {
@@ -306,7 +315,7 @@ fn mirror_approval_does_not_take_an_executable_from_the_checkout() {
     let select = |status: i32, code: &str| {
         let (env, exit) = cli_run(&[
             "e2e",
-            "bd-001",
+            task,
             "--home",
             hd.to_str().unwrap(),
             "--repo",
@@ -335,6 +344,9 @@ fn mirror_approval_does_not_take_an_executable_from_the_checkout() {
     let folder = repo.join("data/week1/week1-20261201/warc");
     std::fs::create_dir_all(&folder).unwrap();
     symlink(&binary, folder.join("ca.swis-fetch.warc.gz")).unwrap();
+    if task == "bd-200" {
+        symlink(&binary, folder.join("epa.echo-fetch.warc.gz")).unwrap();
+    }
     let missing = select(5, "FWASTE-REF-253");
     assert!(
         missing["refusals"][0]["cause"]
@@ -342,6 +354,15 @@ fn mirror_approval_does_not_take_an_executable_from_the_checkout() {
             .unwrap()
             .contains("/warc/epa.")
     );
+    if task == "bd-200" {
+        let cause = missing["refusals"][0]["cause"].as_str().unwrap();
+        assert!(cause.contains("/warc/epa.ghgrp_hh_tt-counts."), "{cause}");
+        for extension in ["cdx", "warc.gz"] {
+            let name = format!("epa.ghgrp_hh_tt-counts.{extension}");
+            symlink(&binary, folder.join(name)).unwrap();
+        }
+        select(8, "FWASTE-REF-530");
+    }
     assert!(
         !hd.join("records").exists()
             || std::fs::read_dir(hd.join("records"))
@@ -392,6 +413,7 @@ fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
         "tests/e2e/bd-037/check.py",
         "tests/e2e/bd-038/twin.py",
         "tests/e2e/bd-039/pilot.py",
+        "tests/e2e/bd-200/registered.py",
         "tests/e2e/bd-239/replay.py",
         "tests/e2e/bd-238/replay.py",
     ] {

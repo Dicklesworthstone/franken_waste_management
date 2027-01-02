@@ -13,6 +13,7 @@ pub(super) mod diagnostics;
 pub(super) mod forecast;
 pub(super) mod install;
 pub(super) mod mirror;
+pub(super) mod outage;
 pub(super) mod paid_stop;
 pub(super) mod quotes;
 pub(super) mod site;
@@ -115,6 +116,23 @@ pub(crate) static REVIEWED: &[Scenario] = &[
             ("BD-033", "GATE-AUTH-01"),
             ("BD-043", "KA-WST-76"),
             ("BD-043", "KA-WST-92"),
+        ],
+    },
+    Scenario {
+        task: "BD-200",
+        command: "e2e:bd-200",
+        gate: "GATE-DATA-05",
+        milestone: "M0",
+        inputs: outage::INPUTS,
+        prerequisites: &[
+            ("BD-000", "GATE-DATA-01"),
+            ("BD-001", "e2e:bd-001"),
+            ("BD-002", "e2e:bd-002"),
+            ("BD-003", "GATE-TWIN-09 (M0 arm)"),
+            ("BD-004", "GATE-DATA-02"),
+            ("BD-005", "GATE-DATA-03"),
+            ("BD-006", "GATE-DATA-05"),
+            ("BD-037", "e2e:bd-037"),
         ],
     },
     Scenario {
@@ -271,7 +289,7 @@ pub fn check_selection(
         "BD-001" => mirror::ARGV.to_vec(),
         "BD-018" => vec!["bash", "tests/e2e/gate-data-02/bd-018.sh", "--registered"],
         // The standalone modes also accept operator-selected inputs or seeds.
-        "BD-016" | "BD-039" => vec!["bash", script.as_str(), "--registered"],
+        "BD-016" | "BD-039" | "BD-200" => vec!["bash", script.as_str(), "--registered"],
         _ => vec!["bash", script.as_str()],
     };
     if gate != spec.gate || milestone != spec.milestone || argv != launch || inputs != spec.inputs {
@@ -313,6 +331,7 @@ impl Scenario {
                 .into_iter()
                 .map(|row| row.step)
                 .collect(),
+            "BD-200" => outage::steps(),
             "BD-016" | "BD-202" => forecast::steps(self.task)?,
             "BD-240" => site::steps(),
             "BD-241" => atlas::steps(),

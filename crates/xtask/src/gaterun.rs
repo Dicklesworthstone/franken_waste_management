@@ -332,7 +332,7 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
         // A gate's own command signs that gate's records, and a record counts only when its class, rung and
         // milestone are a row of the gate register (`fwaste-verify`'s `verify_registered`, REF-536). Refuse a
         // command that could only sign records that never count.
-        if (kind == Kind::Gate || matches!(id, "e2e:bd-001" | "e2e:bd-018"))
+        if (kind == Kind::Gate || week1::uses_mirror(id) || id == "e2e:bd-018")
             && !gates::record_rows(gate, id)
                 .any(|r| (r.class, r.rung, r.milestone) == (class, rung, milestone))
         {
@@ -760,7 +760,7 @@ fn run_selected(
         if let Some(capture) = &selected.capture {
             command.env(week1::SOURCE, &capture.source);
         }
-        if id == "e2e:bd-001" {
+        if week1::uses_mirror(id) {
             if expected.is_none() {
                 return Err(RunError::Unapproved("Approve the retained release and the runner's bin/fwaste-mirror with --plan before replay.".into()));
             }
@@ -884,7 +884,7 @@ fn input_manifest<'a>(
     cmd.inputs
         .iter()
         .map(|path| {
-            if cmd.id == "e2e:bd-001" && path == week1::MIRROR {
+            if week1::uses_mirror(&cmd.id) && path == week1::MIRROR {
                 let bytes = week1::mirror_bytes(home)?;
                 return Ok((path.as_str(), digest(INPUT_KIND, &bytes)));
             }

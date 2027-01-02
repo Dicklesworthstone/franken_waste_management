@@ -289,6 +289,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
     let pin = pin(&p, "quality");
     for (task, why) in [
         ("BD-001", "e2e:bd-001"),
+        ("BD-002", "weekly"),
         ("BD-009", "GATE-SUB-SAFE-01"),
         ("BD-084", "GATE-DECIDE-01 (M1 arm)"),
         ("BD-024", "KA-WST-64c"),
@@ -298,6 +299,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-037", "e2e:bd-037"),
         ("BD-038", "e2e:bd-038"),
         ("BD-039", "e2e:bd-039"),
+        ("BD-200", "e2e:bd-200"),
         ("BD-043", "KA-WST-76"),
         ("BD-202", "e2e:bd-202"),
         ("BD-203", "e2e:bd-203"),

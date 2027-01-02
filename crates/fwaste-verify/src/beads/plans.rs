@@ -40,6 +40,12 @@ pub(super) fn requirements(bead: &Bead, selected: bool) -> Result<Vec<Check>, St
             gate("GATE-SUB-QUAL-01", None)?,
             gate("GATE-SUB-SAFE-01", None)?,
         ]),
+        // §57.2 assigns the day-one record exclusively to BD-000. A
+        // successful counts replay cannot establish weekly coverage of
+        // GHGRP, LMOP, ECHO and SWIS. Require a separate reviewed run.
+        "BD-002" => Err(
+            "BD-002 needs an approved weekly mirror run (e2e:bd-002) covering every source".into(),
+        ),
         "BD-003" => Ok(vec![gate("GATE-TWIN-09", Some("M0 arm"))?]),
         "BD-040b" => Ok(vec![gate("GATE-TWIN-09", Some("M1 arm"))?]),
         "BD-043" => Ok(vec![Check::Ka("KA-WST-76"), Check::Ka("KA-WST-92")]),
@@ -395,6 +401,48 @@ mod tests {
             let mut partial = rows.clone();
             partial.remove(i);
             assert!(!supported(partial, &[*twin]).contains(&key));
+        }
+    }
+
+    #[test]
+    fn restore_needs_both_the_original_inventory_and_a_separate_weekly_run() {
+        assert_eq!(requirements_for("BD-200"), ["e2e:bd-200"]);
+        let key = ("BD-200".to_owned(), "e2e:bd-200".to_owned());
+        let mut proofs = vec![key.clone()];
+        for (task, check) in [
+            ("BD-000", "GATE-DATA-01"),
+            ("BD-001", "e2e:bd-001"),
+            ("BD-002", "e2e:bd-002"),
+            ("BD-003", "GATE-TWIN-09 (M0 arm)"),
+            ("BD-004", "GATE-DATA-02"),
+            ("BD-005", "GATE-DATA-03"),
+            ("BD-006", "GATE-DATA-05"),
+            ("BD-037", "e2e:bd-037"),
+            ("BD-015", "GATE-LEDGER-01"),
+            ("BD-018", "e2e:bd-018"),
+            ("BD-030", "GATE-SURF-01"),
+            ("BD-033", "GATE-AUTH-01"),
+        ] {
+            if task != "BD-002" {
+                assert!(
+                    requirements_for(task).iter().any(|name| name == check),
+                    "{task}"
+                );
+            }
+            proofs.push((task.to_owned(), check.to_owned()));
+        }
+        for _ in 0..2 {
+            assert!(supported(proofs.clone(), REVIEWED).contains(&key));
+            for i in 0..proofs.len() {
+                let mut partial = proofs.clone();
+                let missing = partial.remove(i);
+                partial.push(("BD-002".into(), "GATE-DATA-01".into()));
+                assert!(
+                    !supported(partial, REVIEWED).contains(&key),
+                    "accepted without {missing:?}"
+                );
+            }
+            proofs.reverse();
         }
     }
 

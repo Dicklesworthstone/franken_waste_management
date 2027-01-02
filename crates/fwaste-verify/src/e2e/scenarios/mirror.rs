@@ -34,7 +34,7 @@ pub(super) const ARGV: &[&str] = &[
 ];
 
 const ROOT: &str = "data/retained-admission";
-const SOURCE: &str = "epa.ghgrp_hh_tt";
+pub(super) const SOURCE: &str = "epa.ghgrp_hh_tt";
 const FIRST: &str = "snap:e321cef62865488b47af8a8d";
 const END: &str = "2026-12-01T05:48:39Z";
 const START: &str = "2026-12-01T05:29:54Z";
@@ -50,20 +50,35 @@ const WARC: &str = "6465d3950dafe93c3b7d93a235ca081bc4c6e08cda987987ef7278eada64
 const REPORT: &str = "6192f115d168c09df14803feba39637720ca2697d9030df4b6164b2e46ecaafe";
 
 fn step(name: &str, verb: &str, command: String, code: Option<RefCode>) -> Value {
-    let mut row = json!({"bead":"BD-001","step":name,"command":command,"verb":verb,
+    mirror_step("BD-001", name, verb, command, code)
+}
+
+pub(super) fn mirror_step(
+    bead: &str,
+    name: &str,
+    verb: &str,
+    command: String,
+    code: Option<RefCode>,
+) -> Value {
+    let mut row = json!({"bead":bead,"step":name,"command":command,"verb":verb,
         "exit_code":0,"refusal_codes":[],"next_actions":[]});
     if verb.is_empty() {
         row["verb"] = Value::Null;
     }
     if let Some(c) = code {
-        let next = if c == RefCode::Ref250 {
-            NextAction::human(
+        let next = match c {
+            RefCode::Ref250 => NextAction::human(
                 "Run fwaste-mirror lint-rights on the same store and cut. Check the source, registered release, tier and local use before exporting a new catalog.",
-            )
-        } else {
-            Refusal::new(c, "mirror proof")
+            ),
+            RefCode::Ref254 => NextAction::human(
+                "Run fwaste-mirror quarantine on the same store and cut. Inspect the schema and revalidate the parser before reading this release.",
+            ),
+            RefCode::Ref256 => NextAction::human(
+                "Run fwaste-mirror quarantine on the same store and cut. Retry the failed or incomplete fetch before treating this release as complete.",
+            ),
+            _ => Refusal::new(c, "mirror proof")
                 .with_arg("<src>", SOURCE)
-                .next()
+                .next(),
         };
         row["exit_code"] = json!(c.def().exit);
         row["refusal_codes"] = json!([c.code()]);

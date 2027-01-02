@@ -18,6 +18,68 @@ const BUNDLE: &str = "evidence/bootstrap/BD-000/MANIFEST.sha256";
 const REPORT: &str = "evidence/bootstrap/BD-000/report.json";
 pub(super) const MIRROR: &str = "bin/fwaste-mirror";
 
+pub(super) fn uses_mirror(id: &str) -> bool {
+    matches!(id, "e2e:bd-001" | "e2e:bd-200")
+}
+
+// The companion drill needs just the original counts pair and this later
+// public observation. Never discover the files by listing a data directory.
+const LATER: &str = "data/refresh/counts-20261220";
+const OBSERVATION: &str = "76e5213d00bdcecd7aac3e21c9b7f81a6428768119d2c83c6c8b423a132afe1e";
+
+fn pinned_bytes(
+    root: &Path,
+    path: &str,
+    expected: &str,
+    absent: fn(String) -> RunError,
+    invalid: fn(String) -> RunError,
+) -> Result<u64, RunError> {
+    let source = checked_file(root, path)
+        .map_err(invalid)?
+        .ok_or_else(|| absent(format!("{path} is missing")))?;
+    let mut input = File::open(source).map_err(|e| absent(format!("{path}: {e}")))?;
+    let mut hash = Sha256::new();
+    let count = std::io::copy(&mut input, &mut hash).map_err(|e| absent(format!("{path}: {e}")))?;
+    if format!("{:x}", hash.finalize()) != expected {
+        return Err(invalid(format!("{path} changed")));
+    }
+    Ok(count)
+}
+
+fn later_counts(root: &Path) -> Result<u64, RunError> {
+    let missing = |why: String| {
+        RunError::Capture(
+            RefCode::Ref253,
+            format!("{why}. Restore the December 20 counts observation under {LATER}."),
+        )
+    };
+    let changed = |why: String| {
+        RunError::Capture(
+            RefCode::Ref530,
+            format!("{why}. Check the December 20 counts files against observation {OBSERVATION}."),
+        )
+    };
+    let mut bytes = 0_u64;
+    for (file, expected) in [
+        ("observation.json", OBSERVATION),
+        (
+            "epa.ghgrp_hh_tt-counts.cdx",
+            "6f0bd3f8748925bad8d59bb4d8b204f6435c2a8225483e7895e7f135ec41e93a",
+        ),
+        (
+            "epa.ghgrp_hh_tt-counts.warc.gz",
+            "16a8a83bbe7d1e846ea9a1baeabde5aae9610ca0d81b3ab245dd9a5e84785b0e",
+        ),
+    ] {
+        let rel = format!("{LATER}/{file}");
+        let n = pinned_bytes(root, &rel, expected, missing, changed)?;
+        bytes = bytes
+            .checked_add(n)
+            .ok_or_else(|| changed("observation size overflow".into()))?;
+    }
+    Ok(bytes)
+}
+
 // Only the runner's own reviewed binary is selectable. The checkout and
 // the retained source repository cannot provide an executable of this name.
 pub(super) fn mirror_bytes(home: &Path) -> Result<Vec<u8>, RunError> {
@@ -92,7 +154,7 @@ pub(super) fn verify(
             }
             run.as_str()
         }
-        "e2e:bd-001" => "week1-20261201",
+        id if uses_mirror(id) => "week1-20261201",
         _ => return Ok(None),
     };
     let bound = |name: &str| {
@@ -117,7 +179,8 @@ pub(super) fn verify(
         ));
     }
     let source = repo.canonicalize().map_err(missing)?;
-    let selected = if cmd.id == "e2e:bd-001" {
+    let drill = cmd.id == "e2e:bd-200";
+    let selected = if uses_mirror(&cmd.id) {
         let report = bound(REPORT)?;
         let report_pin = format!("{:x}", Sha256::digest(report.as_bytes()));
         if pin != "4a33a527109d54bb974b55fb2875ae5e15ac32d1f39825bd71d2c1867c8d6e17"
@@ -131,15 +194,27 @@ pub(super) fn verify(
                 "the mirror requires the anchored December capture and rights tiers",
             ));
         }
-        Some(public_files(&report)?)
+        let mut public = public_files(&report)?;
+        if drill {
+            let stem = format!("data/week1/{run}/warc/epa.ghgrp_hh_tt-counts");
+            let counts = BTreeSet::from([format!("{stem}.cdx"), format!("{stem}.warc.gz")]);
+            if !counts.is_subset(&public) {
+                return Err(changed("the original count pair is not public"));
+            }
+            public = counts;
+        }
+        Some(public)
     } else {
         None
     };
     let (files, bytes) = check_files(&source, run, &warc, selected.as_ref())?;
-    Ok(Some(Capture {
-        source,
-        summary: json!({"manifest":WARC, "sha256":pin, "files":files, "bytes":bytes}),
-    }))
+    let mut summary = json!({"manifest":WARC, "sha256":pin, "files":files, "bytes":bytes});
+    if drill {
+        let size = later_counts(&source)?;
+        summary["observation"] = json!({"manifest":format!("{LATER}/observation.json"),
+            "sha256":OBSERVATION, "files":3, "bytes":size});
+    }
+    Ok(Some(Capture { source, summary }))
 }
 
 fn offline_only() -> RunError {
@@ -221,16 +296,7 @@ fn check_files(
         {
             return Err(invalid());
         }
-        let source = checked_file(root, path)
-            .map_err(changed)?
-            .ok_or_else(|| missing(format!("{path} is missing")))?;
-        let mut input = File::open(source).map_err(|e| missing(format!("{path}: {e}")))?;
-        let mut hash = Sha256::new();
-        let count =
-            std::io::copy(&mut input, &mut hash).map_err(|e| missing(format!("{path}: {e}")))?;
-        if format!("{:x}", hash.finalize()) != expected {
-            return Err(changed(format!("{path} changed")));
-        }
+        let count = pinned_bytes(root, path, expected, missing, changed)?;
         bytes = bytes
             .checked_add(count)
             .ok_or_else(|| changed("capture size overflow"))?;
@@ -274,6 +340,23 @@ fn check_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_checks_each_pin_and_distinguishes_absent_bytes_from_a_changed_file() {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pin = "6192f115d168c09df14803feba39637720ca2697d9030df4b6164b2e46ecaafe";
+        let size = pinned_bytes(&project, REPORT, pin, missing, changed).unwrap();
+        assert_eq!(size, project.join(REPORT).metadata().unwrap().len());
+        assert!(matches!(
+            pinned_bytes(&project, REPORT, OBSERVATION, missing, changed),
+            Err(RunError::Capture(RefCode::Ref530, _))
+        ));
+        // The tracked bundle is never a source of the later observation.
+        assert!(matches!(
+            later_counts(&project.join("evidence/bootstrap/BD-000")),
+            Err(RunError::Capture(RefCode::Ref253, why)) if why.contains(LATER)
+        ));
+    }
 
     #[test]
     fn retained_mirror_reads_only_the_public_pairs() {

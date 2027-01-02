@@ -3,8 +3,8 @@
 
 use super::check_steps;
 use super::scenarios::{
-    atlas::Recovery, calibration, diagnostics, forecast, install, mirror, paid_stop::PaidStop,
-    quotes::QuotePairs, site, source, trace, twin,
+    atlas::Recovery, calibration, diagnostics, forecast, install, mirror, outage,
+    paid_stop::PaidStop, quotes::QuotePairs, site, source, trace, twin,
 };
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
@@ -278,6 +278,14 @@ pub(super) fn checked_lines<'a>(
     } else {
         None
     };
+    let drill = steps.iter().any(|step| step.fields["bead"] == "BD-200");
+    let mut replies = outage::REPLIES.lines();
+    if drill
+        && (count != replies.clone().count()
+            || steps != expectations(&Value::Array(outage::steps()))?)
+    {
+        return Err("expected the complete two-release BD-200 drill".into());
+    }
     let mut actual = stream.split_terminator('\n');
     let mut lines = Vec::with_capacity(count);
     for (i, expected) in steps.iter().enumerate() {
@@ -342,6 +350,18 @@ pub(super) fn checked_lines<'a>(
                 expected.name
             ));
         }
+        if drill {
+            let (name, pin) = replies
+                .next()
+                .and_then(|line| line.split_once(' '))
+                .ok_or("missing BD-200 reply")?;
+            if name != expected.name || digest != format!("sha256:{pin}") {
+                return Err(format!(
+                    "step {} ({name}) differs from the retained releases",
+                    i + 1
+                ));
+            }
+        }
         lines.push((line, digest));
     }
     if actual.next().is_some() {
@@ -367,6 +387,11 @@ impl ExpectedStep {
         let Some(verb) = self.verb.as_deref() else {
             if self.fields["bead"] == "BD-001" {
                 return mirror::receipt(&self.name, output);
+            }
+            if self.fields["bead"] == "BD-200" && self.name == "drill" {
+                // checked_lines pins the complete plain receipt, including
+                // both prefixes, the filing keys and the original archive.
+                return Ok(());
             }
             if self.fields["bead"] == "BD-018" {
                 return calibration::fixture(&self.name, output);

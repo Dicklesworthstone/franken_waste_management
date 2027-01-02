@@ -193,9 +193,9 @@ gaps and how to build and verify the current edition.
 >   all 46 integration rows in §57.21 with their scenario sections and required commands.
 >   `result.scenario_commands` lists the assignments.
 >   [BD-037](#inspect-a-mirror-publication-offline), [BD-038](docs/state-records.md#replay-the-installed-twin),
->   [BD-039](docs/haul-paths.md#check-it), BD-202, BD-203 and BD-238 through BD-241 have compiled
->   step inventories. Run
->   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 37 remaining scenarios.
+>   [BD-039](docs/haul-paths.md#check-it), [BD-200](#verify-the-december-outage-drill), BD-202,
+>   BD-203 and BD-238 through BD-241 have compiled step inventories. Run
+>   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 36 remaining scenarios.
 >   `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
@@ -1714,6 +1714,28 @@ page=$(jq -er .result.written_to "$work/series-2.read")
 The same reader accepts `--series ghgrp`, `lmop` or `echo`. Supply the full
 history using one `--observation DIR SHA256` per later release, oldest first.
 Keep the read envelopes, headers and all restored stores private.
+
+### Verify the December outage drill
+
+For this fixed replay use the December 1 count WARC and CDX in their original
+BD-000 paths. Put the December 20 `observation.json`, count WARC and CDX in
+`data/refresh/counts-20261220/` under the same retained source root. The
+expected manifest digest starts with `76e5213d00bd`. The runner checks the
+full digest of each file. It uses its own reviewed `bin/fwaste-mirror`.
+
+```bash
+bash tests/e2e/bd-200/run.sh --registration
+python3 -I -B tests/e2e/bd-200/check_answers.py "$FWASTE_WEEK1_SOURCE/data/refresh/counts-20261220"
+fwaste-gaterun e2e bd-200 --repo "$FWASTE_WEEK1_SOURCE" --plan
+```
+
+Set `FWASTE_WEEK1_SOURCE` to the absolute retained root for the Python check.
+For the runner select that repository with `--repo`. The offline reader
+checks ten response digests, including both cuts, both citations and five
+refusals. The 93 internal steps stay private. Checking the answers or
+running the drill locally grants no export rights. Closure still requires
+the approved GATE-DATA-05 scenario record and all eight prerequisites in
+§57.21, including a separate weekly mirror run.
 
 ### Capture a later release and reopen both dates
 
