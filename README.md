@@ -630,6 +630,20 @@ such as `record <batch1>`, the response gives a human action because the wire fo
 reserves angle brackets for placeholders. Pass the path as one argument to
 `fwaste-verify bundle`. The copy already exists.
 
+To hand off that export, send the verified directory and give the recipient
+`result.manifest_digest` through a separate trusted channel. The printed
+`result.portable_check.argv` runs from inside the received copy. It has no sender
+paths. With the original `sha256:` value in `pin`, run
+
+```bash
+fwaste-verify bundle . --receipt-pin "$pin"
+```
+
+The digest covers the exact bytes of `MANIFEST.sha256`. The verifier requires
+the full receipt sequence, the journal and the listed files. An empty destination
+gives exit 5 before import. A different valid export, an unlisted file or a missing
+receipt fails verification with exit 8. Keep the original pin when retrying.
+
 To check this against a matching M0 binary on your path, run from the repository root with Python 3.11 or newer.
 
 ```bash

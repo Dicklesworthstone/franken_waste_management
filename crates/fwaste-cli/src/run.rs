@@ -1539,11 +1539,16 @@ fn receipt_export(
         ));
         return env;
     }
-    match export::export(Path::new(run), Path::new(out)) {
-        Ok(report) => {
+    match export::export_pinned(Path::new(run), Path::new(out)) {
+        Ok((report, pin)) => {
             let mut result = report.to_json();
             result["run"] = json!(call.args[0]);
             result["bundle"] = json!(out);
+            result["portable_check"] = json!(NextAction::cmd(
+                &["fwaste-verify", "bundle", ".", "--receipt-pin", &pin],
+                "From inside the received directory, check all receipts against the sender's reviewed manifest. Obtain this pin separately from the bundle.",
+            ));
+            result["manifest_digest"] = json!(pin);
             let mut env = envelope(id, as_of, ExitCode::Ok, Some(result));
             env.next_actions.push(recovery::bundle_check(out));
             env

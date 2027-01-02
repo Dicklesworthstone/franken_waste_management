@@ -1,0 +1,83 @@
+//! A recipient can know which self-consistent bundle was reviewed without
+//! learning the sender's paths. The expected pin must arrive independently.
+use super::{Report, VERB, VerifyError, base_envelope, envelope_with, is_digest, verify_contents};
+use fwaste_wire::envelope::{Envelope, ExitCode, NextAction, NextActionKind};
+use serde_json::json;
+use std::path::Path;
+
+const FORMAT: &str = "Give --receipt-pin the sender's sha256: digest of MANIFEST.sha256 with 64 lowercase hex digits.";
+
+fn valid(pin: &str) -> Result<(), VerifyError> {
+    if is_digest(pin) {
+        Ok(())
+    } else {
+        Err(VerifyError::Usage(FORMAT.into()))
+    }
+}
+
+/// Check an exact receipt transfer. A general bundle may hold a subset of
+/// the receipts or include unreviewed files. A receipt export must cover
+/// every committed row and leave no unlisted files.
+pub fn verify_receipt_bundle(bundle: &Path, pin: &str) -> Result<Report, VerifyError> {
+    valid(pin)?;
+    verify_contents(bundle, Some(pin), |_, _| {})
+}
+
+fn retry(args: &[String], why: &str) -> NextAction {
+    let mut argv = vec!["fwaste-verify".to_string(), "bundle".to_string()];
+    argv.extend_from_slice(args);
+    let action = NextAction {
+        kind: NextActionKind::Cmd,
+        argv,
+        why: why.to_string(),
+    };
+    if action.check().is_ok() {
+        action
+    } else {
+        NextAction::human(why)
+    }
+}
+
+pub(super) fn check_transfer(
+    path: &str,
+    pin: &str,
+    as_of: &str,
+    args: &[String],
+) -> (Envelope, i32) {
+    if let Err(error) = valid(pin) {
+        return envelope_with(VERB, Err(&error), as_of);
+    }
+    let dir = Path::new(path);
+    // A recipient can try the printed check before import. A nonempty
+    // directory missing its manifest is damaged and must fail verification.
+    if matches!(dir.try_exists(), Ok(false))
+        || dir
+            .read_dir()
+            .is_ok_and(|mut entries| entries.next().is_none())
+    {
+        let mut env = base_envelope(VERB, as_of, ExitCode::MissingInput, None);
+        env.next_actions.push(retry(
+            args,
+            "Import the reviewed receipt directory here and rerun with the original pin.",
+        ));
+        return (env, i32::from(ExitCode::MissingInput.code()));
+    }
+    let report = verify_receipt_bundle(dir, pin);
+    let result = report.as_ref().map(|r| {
+        let mut body = r.to_json();
+        body["manifest_digest"] = json!(pin);
+        body
+    });
+    let (mut env, exit) = envelope_with(VERB, result, as_of);
+    if !env.refusals.is_empty() {
+        let action = retry(
+            args,
+            "Keep this copy separate. Restore the reviewed receipt directory and recheck it against the original pin.",
+        );
+        for refusal in &mut env.refusals {
+            refusal.next = action.clone();
+        }
+        env.next_actions = vec![action];
+    }
+    (env, exit)
+}

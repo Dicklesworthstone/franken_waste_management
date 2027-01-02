@@ -165,6 +165,17 @@ fn preview_is_a_read_even_with_retention_and_a_torn_tail() {
         assert_eq!(result[field], plan[field], "{field}");
     }
     let bundle = dir.join(OUT);
+    let raw = fs::read(bundle.join(fwaste_verify::MANIFEST)).unwrap();
+    let pin = format!("sha256:{:x}", <sha2::Sha256 as sha2::Digest>::digest(&raw));
+    assert_eq!(result["manifest_digest"], pin);
+    let portable = &result["portable_check"];
+    assert_eq!(portable["kind"], "cmd");
+    assert_eq!(
+        portable["argv"],
+        json!(["fwaste-verify", "bundle", ".", "--receipt-pin", pin])
+    );
+    assert!(!portable.to_string().contains(OUT) && !portable.to_string().contains(GRANT));
+    assert!(plan.get("portable_check").is_none());
     assert_eq!(fs::read(bundle.join("journal.jsonl")).unwrap(), prefix);
     assert_eq!(fs::read(filename).unwrap(), before);
     let report = fwaste_verify::verify_bundle(&bundle).unwrap();

@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-205 · BD-014 · [Verify a delivered receipt directory](README.md#follow-a-milestone-refusal) | Print a path-free check with the digest of the exact manifest. Verify every committed receipt and reject additional files, missing rows and substitutions. |
 | Unreleased | 2027-01-01 UTC | BD-014 · BD-016 · [Reopen a reviewed report](README.md#follow-a-milestone-refusal) | Carry the resolved ledger, cutoff and caller into the printed action. Reauthorize and compare the answer before returning it. |
 | Unreleased | 2027-01-01 UTC | BD-018 · BD-202 · [Verify a historical replay](README.md#replay-a-calibration-at-a-historical-cut) | Check each payload and forecast sample within the cut. Continue checking the chain beyond it without reading later payloads into the historical answer. |
 | Unreleased | 2027-01-01 UTC | BD-015 · BD-202 · Read one committed effect | Return the receipt and its exact journal row from one authorized scan. Check the rest of the chain and keep equal payloads on different effects distinct. |

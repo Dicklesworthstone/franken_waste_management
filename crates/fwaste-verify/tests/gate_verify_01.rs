@@ -22,6 +22,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "gate_verify_01/links.rs"]
 mod links;
+#[path = "gate_verify_01/transfer.rs"]
+mod transfer;
 
 const T0: i64 = 1_800_000_000;
 const AS_OF: &str = "2027-01-15T08:00:00Z";

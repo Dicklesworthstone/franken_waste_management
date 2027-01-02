@@ -56,6 +56,9 @@ pub mod e2e;
 pub mod gates;
 pub mod plan;
 mod presentation;
+mod receipt;
+
+pub use receipt::verify_receipt_bundle;
 
 pub const MANIFEST: &str = "MANIFEST.sha256";
 pub const JOURNAL: &str = "journal.jsonl";
@@ -189,6 +192,14 @@ pub fn verify_bundle(bundle: &Path) -> Result<Report, VerifyError> {
 /// only `Ok` is.
 pub fn verify_bundle_with(
     bundle: &Path,
+    on_payload: impl FnMut(&str, &[u8]),
+) -> Result<Report, VerifyError> {
+    verify_contents(bundle, None, on_payload)
+}
+
+fn verify_contents(
+    bundle: &Path,
+    receipt_pin: Option<&str>,
     mut on_payload: impl FnMut(&str, &[u8]),
 ) -> Result<Report, VerifyError> {
     if !bundle.is_dir() {
@@ -202,7 +213,21 @@ pub fn verify_bundle_with(
 
     let mut found = BTreeSet::new();
     walk(bundle, "", &mut found, &mut f);
-    let listed = read_manifest(bundle, &mut f);
+    let listed = if found.contains(MANIFEST) {
+        read_manifest(bundle, receipt_pin, &mut f)
+    } else {
+        // The walk already diagnosed links, FIFOs and other non-files.
+        // In particular, never open one as the manifest.
+        f.bad(format!("{MANIFEST}: missing regular manifest"));
+        BTreeMap::new()
+    };
+    if receipt_pin.is_some() {
+        for required in [JOURNAL, RECEIPTS] {
+            if !listed.contains_key(required) {
+                f.bad(format!("{required}: required in a portable receipt export"));
+            }
+        }
+    }
     for path in found.iter().filter(|p| p.as_str() != MANIFEST) {
         if listed.contains_key(path) {
             continue;
@@ -211,7 +236,9 @@ pub fn verify_bundle_with(
             || [OBJECTS, census::FOLDS, census::CENSUS, census::PROOFS]
                 .iter()
                 .any(|d| path.starts_with(&format!("{d}/")));
-        if read_here {
+        if receipt_pin.is_some() {
+            f.bad(format!("{path}: outside the reviewed receipt manifest"));
+        } else if read_here {
             f.bad(format!(
                 "{path}: present but not in the manifest, and this tool reads it"
             ));
@@ -248,6 +275,15 @@ pub fn verify_bundle_with(
     } else if !receipts.is_empty() {
         f.receipts
             .push(format!("{} receipt(s) but no journal", receipts.len()));
+    }
+    if receipt_pin.is_some()
+        && let Some(n) = report.journal_entries
+        && report.receipts != n
+    {
+        f.receipts.push(format!(
+            "{RECEIPTS}: {} reproduced for {n} journal entries",
+            report.receipts
+        ));
     }
     let folds = census::check_bundle(bundle, &found);
     f.bytes.extend(folds.bytes);
@@ -342,7 +378,7 @@ fn plain_relative(p: &str) -> bool {
         && p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
 }
 
-fn read_manifest(bundle: &Path, f: &mut Findings) -> BTreeMap<String, String> {
+fn read_manifest(bundle: &Path, pin: Option<&str>, f: &mut Findings) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let bytes = match std::fs::read(bundle.join(MANIFEST)) {
         Ok(b) => b,
@@ -351,6 +387,13 @@ fn read_manifest(bundle: &Path, f: &mut Findings) -> BTreeMap<String, String> {
             return out;
         }
     };
+    // Compare the very bytes we parse, including the order and final LF.
+    if let Some(expected) = pin {
+        let actual = format!("sha256:{:x}", Sha256::digest(&bytes));
+        if actual != expected {
+            f.bad(format!("{MANIFEST}: reviewed {expected}, found {actual}"));
+        }
+    }
     let Ok(text) = String::from_utf8(bytes) else {
         f.bad(format!("{MANIFEST}: not UTF-8"));
         return out;
@@ -852,15 +895,10 @@ pub fn envelope(outcome: &Result<Report, VerifyError>, as_of: &str) -> (Envelope
     envelope_with(VERB, outcome.as_ref().map(Report::to_json), as_of)
 }
 
-/// The `FMT-ENV-1` envelope for `verb`'s outcome (its report as JSON, or why it stopped), and the exit code.
-pub fn envelope_with(
-    verb: &str,
-    outcome: Result<Value, &VerifyError>,
-    as_of: &str,
-) -> (Envelope, i32) {
-    let base = |ok: bool, exit: ExitCode, result: Option<Value>| Envelope {
+fn base_envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> Envelope {
+    Envelope {
         fmt: FmtEnv1,
-        ok,
+        ok: exit == ExitCode::Ok,
         exit,
         verb: verb.to_string(),
         world: World::Sim,
@@ -874,23 +912,31 @@ pub fn envelope_with(
         next_actions: Vec::new(),
         receipts: Vec::new(),
         no_claim: NoClaimFlags::NONE,
-    };
+    }
+}
+
+/// The `FMT-ENV-1` envelope for `verb`'s outcome (its report as JSON, or why it stopped), and the exit code.
+pub fn envelope_with(
+    verb: &str,
+    outcome: Result<Value, &VerifyError>,
+    as_of: &str,
+) -> (Envelope, i32) {
     match outcome {
-        Ok(report) => (base(true, ExitCode::Ok, Some(report)), 0),
+        Ok(report) => (base_envelope(verb, as_of, ExitCode::Ok, Some(report)), 0),
         Err(VerifyError::Refused(r)) => {
             let env = r.envelope(verb, as_of);
             let code = i32::from(env.exit.code());
             (env, code)
         }
         Err(VerifyError::Usage(why)) => {
-            let mut env = base(false, ExitCode::Usage, None);
+            let mut env = base_envelope(verb, as_of, ExitCode::Usage, None);
             env.next_actions.push(NextAction::human(why));
             (env, i32::from(ExitCode::Usage.code()))
         }
     }
 }
 
-pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwaste-verify census <manifest> \
+pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--receipt-pin <digest>] [--as-of <t>] | fwaste-verify census <manifest> \
                          [--as-of <t>] | fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> \
                          [--candidate <digest>] [--as-of <t>] | fwaste-verify beads audit <issues.jsonl> [--root <dir>] \
                          [--records <dir> --trust <file> [--plans <file>]] [--as-of <t>] | fwaste-verify gates [--milestone <m>] \
@@ -954,6 +1000,8 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         &["--as-of", "--gate", "--checkout", "--trust", "--candidate"]
     } else if verb == beads::VERB {
         &["--as-of", "--root", "--records", "--trust", "--plans"]
+    } else if verb == VERB {
+        &["--as-of", "--receipt-pin"]
     } else {
         &["--as-of"]
     };
@@ -969,6 +1017,9 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         None => utc_now(),
     };
     if verb == VERB {
+        if let Some(pin) = flags.get("--receipt-pin") {
+            return receipt::check_transfer(path, pin, &as_of, rest);
+        }
         let outcome = verify_bundle(Path::new(path));
         return envelope_with(verb, outcome.as_ref().map(Report::to_json), &as_of);
     }
