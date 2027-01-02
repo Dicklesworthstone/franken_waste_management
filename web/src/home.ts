@@ -89,7 +89,9 @@ export const CHAPTERS: Chapter[] = [
     label: "Lidar",
     colour: "#3fd0b4",
     title: "Weigh a landfill *from the air*.",
-    thesis: "Two USGS laser surveys of one landfill in Maine. Drag the box over any part of it and read how much ground went in between the flights.",
+    thesis: twins.flown
+      ? `Two USGS laser surveys of Juniper Ridge in Maine, and of ${twins.flown.toLocaleString("en-US")} more landfills flown twice. Drag the box over any part of one and read how much ground went in between the flights.`
+      : "Two USGS laser surveys of one landfill in Maine. Drag the box over any part of it and read how much ground went in between the flights.",
     share: "/lidar/",
   },
   {

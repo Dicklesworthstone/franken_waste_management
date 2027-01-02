@@ -117,6 +117,8 @@ interface Drawn {
   aerial?: true;
   /** How many trees a laser survey found there, where one has. */
   trees?: number;
+  /** Set where src/flights.ts has drawn the two lidar surveys of its `grew`, each alone, for the Lidar twin. */
+  flights?: true;
   ground?: {
     /** Decimetres above sea level of the lowest sample, then 65 by 65 heights above it, packed. */
     low: number;
@@ -132,7 +134,8 @@ interface Drawn {
   };
 }
 /**
- * One landfill on the map. `has` adds 1 for gas, 2 for a whole window of ground and rain, and 4 for a ledger; without the
+ * One landfill on the map. `has` adds 1 for gas, 2 for a whole window of ground and rain, 4 for a ledger, and 8 for the
+ * two lidar surveys of what it gained (`flights`); without the
  * ledger, `start` and `design` are 0 and `tons` is empty, and `open` is 1 only where the record says it takes waste.
  */
 export type Row = [id: string, name: string, city: string, state: string, lon: number, lat: number, start: number, open: 0 | 1, design: number, has: number, tons: number[]];
@@ -169,6 +172,14 @@ export const ACROSS = (GRID - 1) * CELL;
 export const SURVEY = 331;
 /** Longitude and latitude of the landfill in them. */
 export const SURVEYED: [number, number] = [-68.7247, 44.9813];
+/** That landfill, Juniper Ridge, as its filings number it. */
+export const STUDIED = "1005253";
+/** The two surveys in a landfill's .flights file (src/flights.ts), in decimetres above sea level, earlier first. */
+export function surveysIn(raw: Uint8Array): [number[], number[]] {
+  const all = unpack(raw);
+  if (all.length !== 2 * FINE * FINE) throw Error(`expected ${2 * FINE * FINE} heights, got ${all.length}`);
+  return [restore(all.slice(0, FINE * FINE), FINE), restore(all.slice(FINE * FINE), FINE)];
+}
 
 /** Whole numbers as zigzag varints. */
 export function pack(values: number[]): Uint8Array {
@@ -527,6 +538,36 @@ export function apart(on: Uint8Array, n: number): Float32Array {
  * more than 2 % of the footprint, or fewer than 500 samples of the ground around it have both.
  */
 export function gain(a: ArrayLike<number>, b: ArrayLike<number>, foot: string): Gain | undefined {
+  const l = levelling(a, b, foot);
+  if (!l) return undefined;
+  const { on, both, change, kept, valid, plane } = l;
+  const n = FINE;
+  let squares = 0;
+  for (const k of kept) squares += (change(k) - plane(k)) ** 2;
+  const cell = (ACROSS / (n - 1)) ** 2;
+  let [rise, fall, level] = [0, 0, 0];
+  for (let k = 0; k < n * n; k++) {
+    if (!on[k] || !both(k)) continue;
+    const h = change(k) - plane(k);
+    if (h > 0) rise += h;
+    else fall -= h;
+    level += plane(k);
+  }
+  return {
+    gained: Math.round((rise - fall) * cell) || 0,
+    rise: Math.round(rise * cell),
+    fall: Math.round(fall * cell),
+    bias: Math.round((level / valid) * 1000),
+    rms: Math.round(Math.sqrt(squares / kept.length) * 1000),
+    ring: kept.length,
+  };
+}
+/**
+ * The plane `gain` takes off the change from `a` to `b`, in metres at each sample, with what it was found from: the
+ * footprint, which samples both surveys have, the change, the samples of the ground around it fitted, and how many of
+ * the footprint's samples both have. Undefined where `gain` is.
+ */
+export function levelling(a: ArrayLike<number>, b: ArrayLike<number>, foot: string) {
   const n = FINE;
   const on = footing(foot, n);
   const far = apart(on, n);
@@ -560,25 +601,44 @@ export function gain(a: ArrayLike<number>, b: ArrayLike<number>, foot: string): 
     const [x, y] = at(k);
     return p + q * x + r * y;
   };
-  let squares = 0;
-  for (const k of kept) squares += (change(k) - plane(k)) ** 2;
-  const cell = (ACROSS / (n - 1)) ** 2;
-  let [rise, fall, level] = [0, 0, 0];
-  for (let k = 0; k < n * n; k++) {
-    if (!on[k] || !both(k)) continue;
-    const h = change(k) - plane(k);
-    if (h > 0) rise += h;
-    else fall -= h;
-    level += plane(k);
-  }
-  return {
-    gained: Math.round((rise - fall) * cell) || 0,
-    rise: Math.round(rise * cell),
-    fall: Math.round(fall * cell),
-    bias: Math.round((level / valid) * 1000),
-    rms: Math.round(Math.sqrt(squares / kept.length) * 1000),
-    ring: kept.length,
-  };
+  return { on, both, change, kept, valid, plane };
+}
+/**
+ * Heights in metres as whole decimetres, NaN kept, each the nearest but for the fewest needed to keep the total over the
+ * samples `keep` marks within half a decimetre of the heights' own: those that stood nearest a half go the other way,
+ * ties in a scattered order. Rounding each alone drifts where a survey gives many samples one height, as over water it
+ * flattened: 1,125 samples at 1.0437 m all lose 4.4 cm.
+ */
+export function decimetres(z: ArrayLike<number>, keep: (k: number) => boolean): number[] {
+  const out = Array.from(z, (v) => Math.round(v * 10));
+  const marked: number[] = [];
+  let drift = 0;
+  for (let k = 0; k < out.length; k++)
+    if (keep(k)) {
+      marked.push(k);
+      drift += z[k]! * 10 - out[k]!;
+    }
+  const turns = Math.round(drift);
+  if (!turns) return out;
+  const left = (k: number) => z[k]! * 10 - out[k]!;
+  const scatter = (k: number) => Math.imul(k + 1, 0x9e3779b1) >>> 0;
+  const order = marked.filter((k) => Math.sign(left(k)) === Math.sign(turns)).sort((p, q) => Math.abs(left(q)) - Math.abs(left(p)) || scatter(p) - scatter(q));
+  for (const k of order.slice(0, Math.abs(turns))) out[k]! += Math.sign(turns);
+  return out;
+}
+/**
+ * m³ more on the footprint in `after` than in `before`, two surveys of the 6.25 m square in decimetres as a .flights
+ * holds them, and how far that may stand from `gain` on the surveys they were kept from: `decimetres` keeps each
+ * survey's total over the samples both have within half a decimetre, a sample only one has takes the other's height and
+ * so adds nothing, and the two totals are rounded to the cubic metre, so 0.1 m over one 6.25 m sample and two halves:
+ * 4.9 m³ at most, allowed as 5.
+ */
+export function onFootprint(before: ArrayLike<number>, after: ArrayLike<number>, foot: string) {
+  const on = footing(foot, FINE);
+  const cell = (ACROSS / (FINE - 1)) ** 2;
+  let dm = 0;
+  for (let k = 0; k < FINE * FINE; k++) if (on[k]) dm += after[k]! - before[k]!;
+  return { gained: Math.round((dm / 10) * cell), within: Math.ceil(0.1 * cell + 1) };
 }
 /**
  * One surface from several surveys of the same samples, newest first, NaN where a survey has no height: the first where it

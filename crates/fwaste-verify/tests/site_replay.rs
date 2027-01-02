@@ -184,7 +184,7 @@ fn photographed() -> Value {
     selected
 }
 
-fn current() -> Value {
+fn releveled() -> Value {
     let mut selected = photographed();
     selected["count"] = json!(9846);
     selected["aerial"] = json!("018ebfd2334b986126c17c4daebd7a121dd5968b982eded651e2a6f1dab3f113");
@@ -197,8 +197,22 @@ fn current() -> Value {
     selected
 }
 
-fn editions() -> [Value; 5] {
-    [earlier(), nclimgrid(), daymet(), photographed(), current()]
+fn current() -> Value {
+    let mut selected = releveled();
+    selected["count"] = json!(10908);
+    selected["aerial"] = json!("a5f88e4cbe9ad627399a873d6eb21e09f3d1866dcf4378553b0e615e1d88f30f");
+    selected
+}
+
+fn editions() -> [Value; 6] {
+    [
+        earlier(),
+        nclimgrid(),
+        daymet(),
+        photographed(),
+        releveled(),
+        current(),
+    ]
 }
 
 #[test]
@@ -273,7 +287,8 @@ fn site_counts_and_test_coverage_follow_the_selected_edition() {
         (nclimgrid(), "2297", 1846, "7159", 432),
         (daymet(), "4386", 1846, "7159", 434),
         (photographed(), "4386", 9868, "7159", 436),
-        (current(), "4330", 9767, "7181", 476),
+        (releveled(), "4330", 9767, "7181", 476),
+        (current(), "4330", 10829, "7181", 487),
     ] {
         let level = LEVEL.replace("894", sites).replace("7081", links);
         let illustrated = level.replace("0 aerial", &format!("{images} aerial"));
@@ -287,7 +302,7 @@ fn site_counts_and_test_coverage_follow_the_selected_edition() {
             assert!(paired(&spec, &old, step, raw).is_err());
         }
         assert!(paired(&spec, &selected, "level-build", LEVEL).is_err());
-        for other in [1464, 1846, 9868, 9767] {
+        for other in [1464, 1846, 9868, 9767, 10829] {
             if other != images {
                 let wrong = level.replace("0 aerial", &format!("{other} aerial"));
                 assert!(paired(&spec, &selected, "illustrated-build", &wrong).is_err());

@@ -34,8 +34,10 @@ export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(
 // squares and trees, and those of 43 landfills now left out as the same landfills, were set aside: 9,767 files
 // in all. On December 30 src/surveyed.ts drew each square's ground again from the newest USGS lidar over it, and
 // 1,770 of the 4,310 grounds changed; src/surveyed.json records each one's SHA-256.
+// Then src/flights.ts added the two USGS lidar surveys behind each traced landfill's gain, 1,062 .flights files
+// recorded in src/flights.json: 10,829 files in all.
 // Hash the sorted public names and digests, independent of filesystem enumeration order.
-const illustrated = "018ebfd2334b986126c17c4daebd7a121dd5968b982eded651e2a6f1dab3f113";
+const illustrated = "a5f88e4cbe9ad627399a873d6eb21e09f3d1866dcf4378553b0e615e1d88f30f";
 
 /** Take only names returned by aerialFiles. Check bytes again when copying so
  * that a long render does not mix two editions or hold all the photos in RAM. */

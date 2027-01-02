@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { mapped } from "./geo";
 import { checkExtract, checkFederal, extractFiles, type ExtractFile } from "./release";
-import { GRID, pack, restore, treesIn, unpack, type Atlas, type Fleet, type Flown, type Bare, type Filed, type Place, type Plain, type Row, type Site } from "./twin";
+import { GRID, pack, restore, STUDIED, treesIn, unpack, type Atlas, type Fleet, type Flown, type Bare, type Filed, type Place, type Plain, type Row, type Site } from "./twin";
 
 const dir = resolve(import.meta.dir, "..", "data");
 export { checkExtract };
@@ -13,6 +13,8 @@ export { checkExtract };
 export const aerial = resolve(import.meta.dir, "..", "aerial");
 export const photographed = (id: string) => ["webp", "ground"].every((kind) => existsSync(join(aerial, `${id}.${kind}`)));
 export const lasered = (id: string) => photographed(id) && existsSync(join(aerial, `${id}.trees`));
+/** Where src/flights.ts has drawn both lidar surveys of what the landfill gained between them. */
+export const flies = (id: string) => photographed(id) && existsSync(join(aerial, `${id}.flights`));
 /** How many trees the laser survey of a square found (src/laser.ts), where there is one. Each file is read once:
  * place() asks again for every landfill each time it is called. */
 const counted = new Map<string, number>();
@@ -70,7 +72,7 @@ export function aerialFiles(folder = aerial): string[] {
     "nation.ground", "nation.webp", "nation-small.webp", "nation.json",
     "flown-before.ground", "flown-after.ground", "flown.webp", "flown.trees",
   ]);
-  for (const site of drawn) for (const ext of ["webp", "ground", "trees"]) allowed.add(`${site.id}.${ext}`);
+  for (const site of drawn) for (const ext of ["webp", "ground", "trees", "flights"]) allowed.add(`${site.id}.${ext}`);
   const files: string[] = [];
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
     if (entry.isDirectory()) continue;
@@ -104,7 +106,7 @@ export function place(site: Site | Plain): Place {
     return rest;
   }
   const g = fleet.gauges[gauge[0]]!;
-  return { ...rest, ...(photographed(site.id) && { aerial: true as const }), ...(lasered(site.id) && { trees: surveyed(site.id) }), ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], ...(g.grid && { grid: g.grid }), year: g.year, rain: base64(rain[gauge[0]]!) } };
+  return { ...rest, ...(photographed(site.id) && { aerial: true as const }), ...(lasered(site.id) && { trees: surveyed(site.id) }), ...(flies(site.id) && { flights: true as const }), ground: { low: low!, z: base64(grids[grid]!), gauge: g.name, km: gauge[1], ...(g.grid && { grid: g.grid }), year: g.year, rain: base64(rain[gauge[0]]!) } };
 }
 /** Heights in decimetres above sea level, and daily rain in tenths of a millimetre. */
 export function ground(p: Place) {
@@ -138,8 +140,8 @@ export function atlas(): Atlas {
   }
   return {
     sites: [
-      ...fleet.sites.map((s): Row => [s.id, s.name, s.city, s.state, s.at[0], s.at[1], s.start, s.open ? 1 : 0, s.design, (s.gas ? 1 : 0) + (s.grid === undefined ? 0 : 2) + 4, s.tons]),
-      ...fleet.plain.map((s): Row => [s.id, s.name, s.city, s.state, s.at[0], s.at[1], 0, s.open ? 1 : 0, 0, 2, []]),
+      ...fleet.sites.map((s): Row => [s.id, s.name, s.city, s.state, s.at[0], s.at[1], s.start, s.open ? 1 : 0, s.design, (s.gas ? 1 : 0) + (s.grid === undefined ? 0 : 2) + 4 + (flies(s.id) || s.id === STUDIED ? 8 : 0), s.tons]),
+      ...fleet.plain.map((s): Row => [s.id, s.name, s.city, s.state, s.at[0], s.at[1], 0, s.open ? 1 : 0, 0, 2 + (flies(s.id) ? 8 : 0), []]),
     ],
     states: { ...fleet.states, GU: [GUAM] },
     dots: base64(pack(steps)),

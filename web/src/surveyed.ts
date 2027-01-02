@@ -77,7 +77,7 @@ export interface Surveyed {
 }
 
 /** The rasters over a square, by survey or seamless layer. */
-async function catalog(at: [number, number]) {
+export async function catalog(at: [number, number]) {
   const [w, s, e, n] = box(at, ACROSS / 2).split(",").map(Number) as [number, number, number, number];
   const q = new URLSearchParams({
     geometry: JSON.stringify({ xmin: w, ymin: s, xmax: e, ymax: n, spatialReference: { wkid: 4326 } }),
@@ -115,7 +115,7 @@ async function catalog(at: [number, number]) {
   }
 }
 /** One raster alone over the square, sampled as src/aerial.ts samples it: NaN where it has no height. */
-async function drawn(at: [number, number], ids: number[]) {
+export async function drawn(at: [number, number], ids: number[]) {
   const step = ACROSS / (FINE - 1);
   const raw = await get(DEM, {
     bbox: box(at, ACROSS / 2 + step / 2),

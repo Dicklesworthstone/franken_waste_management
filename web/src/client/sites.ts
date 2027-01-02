@@ -98,6 +98,8 @@ export const GAS = 1;
 export const GROUND = 2;
 /** A ledger: filings that add up, which the Fill and Gas twins run on. */
 export const LEDGER = 4;
+/** Both lidar surveys of what a traced landfill gained between them, which the Lidar twin runs on. */
+export const FLOWN = 8;
 /** Letters and figures only, with each part of a hyphenated name a word of its own: "salem" finds Winston-Salem. */
 const flat = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\p{M}.'’]/gu, "").replace(/[^a-z0-9]+/g, " ");
 // Typing another letter should not normalize every city and landfill a second time.

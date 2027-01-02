@@ -1,12 +1,14 @@
 /**
  * One landfill as two USGS lidar surveys saw it. The ground slides from the first to the second, coloured by how far
- * it rose or sank; the visitor's box measures the volume between them.
+ * it rose or sank; the visitor's box measures the volume between them. It opens on the 1 m study of Juniper Ridge,
+ * and takes any landfill picked that src/flights.ts has both surveys of, on its 6.25 m square.
  */
 import * as THREE from "three";
 import { load } from "../client/engine";
-import { heightAt, makeGround, putCredit, type Land } from "../models/ground";
+import { choose, chosen, FLOWN, listen, picker, place } from "../client/sites";
+import { heightAt, holdCredit, makeGround, putCredit, type Land } from "../models/ground";
 import { CLEAR } from "../models/light";
-import { restore, SURVEY, SURVEYED, unpack, type Flown } from "../twin";
+import { ACROSS, FINE, footing, restore, STUDIED, SURVEY, SURVEYED, surveysIn, unpack, type Flown, type Place } from "../twin";
 import { $, $$, clamp, fit, fmt, mix, player, reduced, smooth, took } from "./lib";
 import { finer, stage } from "./stage";
 
@@ -40,14 +42,53 @@ export const verdict = (r: Measured, box: Box, step: number) => ({
   fall: `${fmt(r.fall_m3)} m³`,
   top: `${fmt(r.top_mm / 1000, 1)} m`,
 });
+/** The line under the twin: whose surveys, how they are drawn and measured, and the years they flew. */
+export const credited = (name: string, state: string, spans: readonly (readonly [string, string])[], how: string) =>
+  `Two USGS 3DEP lidar surveys of ${name}, ${state}, ${how}: ${flewIn(spans[0]!)} and ${flewIn(spans[1]!)}.`;
+/** The years a survey flew, as the page gives them: 2021–22 for one flown across a new year. */
+export const flewIn = ([a, b]: readonly [string, string]) =>
+  a.slice(0, 4) === b.slice(0, 4) ? a.slice(0, 4) : `${a.slice(0, 4)}–${a.slice(0, 2) === b.slice(0, 2) ? b.slice(2, 4) : b.slice(0, 4)}`;
+/** Cells along a side of a 6.25 m square as the twin measures it: 10 m apart, as in the study. */
+export const MEASURED = ACROSS / 10 + 1;
+/** A survey of a 6.25 m square, in decimetres, at the cells it is measured on: millimetres above `low`, between samples. */
+export function onCells(z: ArrayLike<number>, low: number) {
+  const out: number[] = new Array(MEASURED * MEASURED);
+  const s = (FINE - 1) / (MEASURED - 1);
+  for (let j = 0; j < MEASURED; j++)
+    for (let i = 0; i < MEASURED; i++) {
+      const [x, y] = [i * s, j * s];
+      const [u, v] = [Math.min(FINE - 2, Math.floor(x)), Math.min(FINE - 2, Math.floor(y))];
+      const [fx, fy] = [x - u, y - v];
+      const at = (p: number, q: number) => z[q * FINE + p]!;
+      const h = (at(u, v) * (1 - fx) + at(u + 1, v) * fx) * (1 - fy) + (at(u, v + 1) * (1 - fx) + at(u + 1, v + 1) * fx) * fy;
+      out[j * MEASURED + i] = Math.round((h - low) * 100);
+    }
+  return out;
+}
+/** The box round a traced landfill: its footprint and 50 m beyond, as shares of the square. */
+export function around(foot: string) {
+  const on = footing(foot, FINE);
+  let [x0, y0, x1, y1] = [FINE, FINE, -1, -1];
+  for (let k = 0; k < on.length; k++) {
+    if (!on[k]) continue;
+    const [i, j] = [k % FINE, Math.floor(k / FINE)];
+    [x0, y0, x1, y1] = [Math.min(x0, i), Math.min(y0, j), Math.max(x1, i), Math.max(y1, j)];
+  }
+  const share = (v: number) => String(Math.round((clamp(v, 0, FINE - 1) / (FINE - 1)) * 1000) / 1000);
+  return [x0 - 8, y0 - 8, x1 + 8, y1 + 8].map(share).join(",");
+}
 
 export default async function (root: HTMLElement) {
   const url = document.querySelector<HTMLMetaElement>('meta[name="fwaste-flown"]')!.content;
   const [engine, d] = await Promise.all([load(), fetch(url).then((r) => (r.ok ? (r.json() as Promise<Flown>) : Promise.reject(Error(`${url}: ${r.status}`))))]);
-  const { size } = d;
-  const metresAcross = (size - 1) * d.step;
+  // The study's cells to begin with, and a picked landfill's since: how many along a side, and metres apart.
+  let [size, spacing] = [d.size, d.step];
+  let metresAcross = (size - 1) * spacing;
   // Cells one survey missed take the other's height, so that nothing there seems to move.
-  const [a, b] = [0, 1].map((k) => d.mm[k as 0 | 1].map((v, i) => (v < 0 ? Math.max(0, d.mm[(1 - k) as 0 | 1][i]!) : v))) as [number[], number[]];
+  const filledIn = [0, 1].map((k) => d.mm[k as 0 | 1].map((v, i) => (v < 0 ? Math.max(0, d.mm[(1 - k) as 0 | 1][i]!) : v))) as [number[], number[]];
+  let [a, b] = filledIn;
+  /** What the engine measures: the study's cells as surveyed, with a cell one survey missed counting for neither. */
+  let measuredOn: [number[], number[]] = d.mm;
   let box = cells(size, BOXES["The landfill"]);
   let mixAt = reduced ? 1 : 0;
   let hold = 0.8;
@@ -101,9 +142,9 @@ export default async function (root: HTMLElement) {
   const put = (name: string, text: string) => ($(root, `[data-n="${name}"]`).textContent = text);
   const measure = () => {
     const from = performance.now();
-    const r = engine.twin<Measured>("surveys", { size, before: d.mm[0], after: d.mm[1], ...box });
+    const r = engine.twin<Measured>("surveys", { size, before: measuredOn[0], after: measuredOn[1], ...box });
     const ms = performance.now() - from;
-    const v = verdict(r, box, d.step);
+    const v = verdict(r, box, spacing);
     $(root, "[data-word]").textContent = v.word;
     $(root, "[data-why]").textContent = v.why;
     for (const name of ["rise", "fall", "top"] as const) put(name, v[name]);
@@ -155,6 +196,16 @@ export default async function (root: HTMLElement) {
     },
   });
   let shape = () => {};
+  /** A picked landfill's two surveys, in metres on its 6.25 m square, as the scene draws them. */
+  interface Picked {
+    id: string;
+    state: string;
+    at: [number, number];
+    trees?: number;
+    before: number[];
+    after: number[];
+  }
+  let redraw = async (_p?: Picked, _room?: Element | null) => {};
   let settle = (_dt: number) => {};
   let rest = () => {};
   const step = (dt: number) => {
@@ -220,12 +271,12 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
     /** A tree on ground that rose or sank can't have stood there through both flights. */
     const stand = () =>
       ground.thin((x, z) => Math.abs(heightAt(delta, x, z)) < 1.2 && (!sparse || Math.abs(Math.sin(x * 12.9 + z * 78.2) * 43758.5) % 1 > 0.55));
-    /** Two surveys in metres, drawn as steep as they are. */
-    const lay = (before: ArrayLike<number>, after: ArrayLike<number>, side: number) => {
+    /** Two surveys in metres, drawn as steep as they are, in the colours of the state's ground. */
+    const lay = (before: ArrayLike<number>, after: ArrayLike<number>, side: number, state: string) => {
       let low = Infinity;
       for (const z of [before, after]) for (let i = 0; i < z.length; i++) low = Math.min(low, z[i]!);
       const [from, to] = [before, after].map((z) => Float32Array.from(z, (v) => v - low)) as [Float32Array, Float32Array];
-      ground.set({ side, across: metresAcross, z: from }, d.state, to);
+      ground.set({ side, across: metresAcross, z: from }, state, to);
       delta = { side, across: metresAcross, z: to.map((v, i) => v - from[i]!) };
       moved.value.dispose();
       moved.value = new THREE.DataTexture(delta.z as Float32Array<ArrayBuffer>, side, side, THREE.RedFormat, THREE.FloatType);
@@ -233,40 +284,54 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
       look.uChanged.value = side;
       stand();
     };
-    // The cells being measured, until the surveys behind them and the photograph arrive.
-    const [za, zb] = [a, b].map((s) => finer(s.map((v) => v / 1000), size, 3)) as [ReturnType<typeof finer>, ReturnType<typeof finer>];
-    lay(za.z, zb.z, za.side);
     const base = document.querySelector<HTMLMetaElement>('meta[name="fwaste-aerial"]')?.content;
-    const there = st.wait();
-    if (!base) there();
-    else {
-      const survey = async (name: string) => {
-        const r = await fetch(`${base}flown-${name}.ground`);
-        if (!r.ok) throw Error(`${r.status}`);
-        return restore(unpack(new Uint8Array(await r.arrayBuffer())), SURVEY).map((v) => v / 10);
-      };
-      void Promise.all([survey("before"), survey("after")])
-        .then(async ([before, after]) => {
-          lay(before, after, SURVEY);
+    let turn = 0;
+    /**
+     * The study, or the landfill picked: drawn from what is in hand at once, then dressed in its photograph and trees
+     * as they come. Of several picked in a hurry, only the last is dressed.
+     */
+    redraw = async (p, room) => {
+      const mine = ++turn;
+      delete root.dataset.dressed;
+      try {
+        if (p) lay(p.before, p.after, FINE, p.state);
+        else {
+          // The cells being measured, until the surveys behind them and the photograph arrive.
+          const [za, zb] = [a, b].map((s) => finer(s.map((v) => v / 1000), size, 3)) as [ReturnType<typeof finer>, ReturnType<typeof finer>];
+          lay(za.z, zb.z, za.side, d.state);
           shape();
-          st.poke();
-          const wood = await ground.dress(`${base}flown.webp`, d.state, SURVEYED, { autumn: true, trees: `${base}flown.trees` });
-          if (!wood) return;
-          // Into the room the page was built with (stages.ts), which holds the credit's place in the line until now.
-          putCredit(root.querySelector("[data-site] .held"), wood);
-          // A scene at rest draws no frames for it to fade in over.
-          if (!st.running) ground.step(1);
-          renderer.shadowMap.needsUpdate = true;
-          st.poke();
-          root.dataset.dressed = d.id;
-        })
-        .catch(() => {})
-        .finally(() => {
-          // A credit that never came keeps no room.
-          putCredit(root.querySelector("[data-site] .held"), false);
-          there();
-        });
-    }
+          if (!base) return;
+          const survey = async (name: string) => {
+            const r = await fetch(`${base}flown-${name}.ground`);
+            if (!r.ok) throw Error(`${r.status}`);
+            return restore(unpack(new Uint8Array(await r.arrayBuffer())), SURVEY).map((v) => v / 10);
+          };
+          const [before, after] = await Promise.all([survey("before"), survey("after")]);
+          if (mine !== turn) return;
+          lay(before, after, SURVEY, d.state);
+        }
+        shape();
+        st.poke();
+        if (!base) return;
+        const wood = p
+          ? await ground.dress(`${base}${p.id}.webp`, p.state, p.at, { trees: p.trees ? `${base}${p.id}.trees` : undefined })
+          : await ground.dress(`${base}flown.webp`, d.state, SURVEYED, { autumn: true, trees: `${base}flown.trees` });
+        if (!wood || mine !== turn) return;
+        // Into the room held for it in the line, by the page as built (stages.ts) or as a pick wrote it.
+        putCredit(room, wood);
+        // A scene at rest draws no frames for it to fade in over.
+        if (!st.running) ground.step(1);
+        renderer.shadowMap.needsUpdate = true;
+        st.poke();
+        root.dataset.dressed = p ? p.id : d.id;
+      } catch {
+        // What came is drawn; what did not leaves the ground as it was.
+      } finally {
+        // A credit that never came keeps no room.
+        if (mine === turn) putCredit(room, false);
+      }
+    };
+    void redraw(undefined, root.querySelector("[data-site] .held")).finally(st.wait());
     settle = ground.step;
     rest = () => {
       sparse = true;
@@ -390,6 +455,63 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
     shape();
     measure();
   });
+
+  /* ---------- Another landfill ---------- */
+  const line = $(root, "[data-site]");
+  // The line as the page was built, with the room it holds for the study's trees.
+  const studyLine = line.innerHTML;
+  const flew = $$(root, ".morph .dial-head b");
+  // The study's years as the page set them.
+  const studyYears = flew.map((el) => el.textContent ?? "");
+  const whole = $$<HTMLElement>(root, "[data-box]").find((el) => el.textContent === "The landfill")!;
+  let picks = 0;
+  /** The study for Juniper Ridge; for another landfill picked with both surveys drawn, those, on its square. */
+  const show = async (p: Place) => {
+    const pair = p.grew?.flown;
+    if (p.id !== STUDIED && !(p.flights && pair)) return;
+    const mine = ++picks;
+    let spans: readonly (readonly [string, string])[] = d.spans;
+    let landfill = BOXES["The landfill"];
+    let drawn: Picked | undefined;
+    if (p.id === STUDIED) {
+      [size, spacing, metresAcross] = [d.size, d.step, (d.size - 1) * d.step];
+      [a, b] = filledIn;
+      measuredOn = d.mm;
+      line.innerHTML = studyLine;
+      shown.show(p);
+    } else {
+      const base = document.querySelector<HTMLMetaElement>('meta[name="fwaste-aerial"]')!.content;
+      const raw = await fetch(`${base}${p.id}.flights`)
+        .then((r) => (r.ok ? r.arrayBuffer() : undefined))
+        .catch(() => undefined);
+      // Another picked while this one came.
+      if (mine !== picks) return;
+      if (!raw) throw Error(`${p.id}.flights did not come`);
+      const [before, after] = surveysIn(new Uint8Array(raw));
+      shown.show(p);
+      let low = Infinity;
+      for (const z of [before, after]) for (const v of z) low = Math.min(low, v);
+      [a, b] = [onCells(before, low), onCells(after, low)];
+      measuredOn = [a, b];
+      [size, spacing, metresAcross] = [MEASURED, 10, ACROSS];
+      spans = pair!;
+      if ("foot" in p && p.foot) landfill = around(p.foot);
+      line.textContent = credited(p.name, p.state, spans, "each drawn alone every 6.25 m, levelled on the ground 50 to 200 m round the landfill and measured on 10 m cells");
+      drawn = { id: p.id, state: p.state, at: p.at, trees: p.trees, before: before.map((v) => v / 10), after: after.map((v) => v / 10) };
+    }
+    flew.forEach((el, i) => (el.textContent = drawn ? flewIn(spans[i]!) : studyYears[i]!));
+    whole.dataset.box = landfill;
+    box = cells(size, landfill);
+    press(whole);
+    void redraw(drawn, drawn ? (st && p.trees ? holdCredit(line, p.trees) : undefined) : line.querySelector(".held"));
+    say();
+    section();
+    shape();
+    measure();
+  };
+  // Its own search box lists the landfills it has both surveys of; any of them picked in another twin comes here too.
+  const shown = picker($(root, "[data-picker]"), FLOWN, async (id) => (id === chosen() ? show(await place(id)) : choose(id)));
+  listen((p) => void show(p).catch(() => {}), root);
   say();
   measure();
   change.play(!reduced);

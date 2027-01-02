@@ -240,6 +240,19 @@ const EDITIONS: &[Edition] = &[
         minimum_tests: 476,
         ..DAYMET
     },
+    // On January 2 the two lidar surveys behind each traced landfill's gain joined the same photos and federal files.
+    Edition {
+        fleet: "819618a368a1106b6e9e48e664be6be27bbb2feb5d1422446a3ee0fbe1a8f4c4",
+        rain: "35c2ec351af2e595433378755e0e2a6dea9453990e6873fffaee1b125cc03eb1",
+        terrain: "0994d146edfbf886c31d219a1b05bc2ff69d0af0f7855f4e0978289400725ba6",
+        aerial: "a5f88e4cbe9ad627399a873d6eb21e09f3d1866dcf4378553b0e615e1d88f30f",
+        images: 10829,
+        places: 4330,
+        references: 7181,
+        browser_files: 62,
+        minimum_tests: 487,
+        ..DAYMET
+    },
 ];
 
 impl Edition {

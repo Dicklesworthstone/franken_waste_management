@@ -6,11 +6,11 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { STATES } from "./client/sites";
-import { aerial, atlas, byId, fleet, flown, ground, place, surveyed } from "./data";
+import { aerial, atlas, byId, flies, fleet, flown, ground, place, surveyed } from "./data";
 import type { Engine } from "./engine";
 import { closing, columns, LATEST, standing } from "./figures/atlas";
 import { credit, OPENING, PLAN as FILL, pounds as tight, verdict as space, wonBack, worked as filled } from "./figures/fill";
-import { BOXES, cells, verdict as measured, worked as compared } from "./figures/flown";
+import { BOXES, cells, credited, flewIn, verdict as measured, worked as compared } from "./figures/flown";
 import { capture, verdict as gas, worked as decayed } from "./figures/gas";
 import { amount, fmt, took } from "./figures/lib";
 import type { Fill } from "./figures/mound";
@@ -20,13 +20,13 @@ import { date, eve, OPENING as STORM, siteLine, verdict as storm, worked as ran,
 import { escape } from "./html";
 import { held } from "./models/ground";
 import { copy, icon, range, seg, title, type Chapter } from "./parts";
-import { rainSource, START, wettest } from "./twin";
+import { rainSource, START, STUDIED, wettest } from "./twin";
 
 const site = place(byId(START));
 const total = site.tons.reduce((a, b) => a + b, 0);
 
 /** A search box over the landfills in the extract. */
-const picker = (id: string, label: string) => `<div class="picker" data-picker><label for="pick-${id}">${escape(label)}</label><div>${icon("search")}<input id="pick-${id}" type="text" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-${id}" autocomplete="off" spellcheck="false" value="${escape(site.name)}" data-name="${escape(site.name)}"></div><ul id="list-${id}" role="listbox" aria-label="Landfills" hidden></ul></div>`;
+const picker = (id: string, label: string, name = site.name) => `<div class="picker" data-picker><label for="pick-${id}">${escape(label)}</label><div>${icon("search")}<input id="pick-${id}" type="text" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-${id}" autocomplete="off" spellcheck="false" value="${escape(name)}" data-name="${escape(name)}"></div><ul id="list-${id}" role="listbox" aria-label="Landfills" hidden></ul></div>`;
 const playButton = (what: string) =>
   `<button type="button" class="play" data-play aria-pressed="true" aria-label="Play ${what}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="pause" d="M9 5v14M15 5v14"/><path class="play" d="M8 5.5v13l10.5-6.5z"/></svg></button>`;
 const strip = (label: string, min: number, max: number, step: number, value: number) =>
@@ -193,19 +193,20 @@ export function flownStage(engine: Engine, c: Chapter) {
   const box = cells(d.size, BOXES[start]);
   const r = engine.twin("surveys", { size: d.size, before: d.mm[0], after: d.mm[1], ...box });
   const says = measured(r, box, d.step);
-  const years = d.spans.map(([a, b]) => (a.slice(0, 4) === b.slice(0, 4) ? a.slice(0, 4) : `${a.slice(0, 4)}–${b.slice(2, 4)}`));
+  const years = d.spans.map(flewIn);
   return stage(c, {
     fig: "flown",
     alt: "A landfill measured from the air twice, with the ground that rose between the two flights in orange inside a white measuring box.",
     hint: "Drag a corner of the box to measure.",
-    panel: `<div class="morph"><p class="dial-head"><b>${years[0]}</b><b>${years[1]}</b></p><div class="morph-row">${playButton("the change")}<input type="range" min="0" max="1" step="0.01" value="1" style="--p:100%" data-morph aria-label="From the first survey to the second"></div></div>
+    panel: `${picker("flown", "Two lidar surveys of", byId(STUDIED).name)}
+<div class="morph"><p class="dial-head"><b>${years[0]}</b><b>${years[1]}</b></p><div class="morph-row">${playButton("the change")}<input type="range" min="0" max="1" step="0.01" value="1" style="--p:100%" data-morph aria-label="From the first survey to the second"></div></div>
 <div class="rowed"><p class="dial-head"><b>Measure</b></p><div class="tags" data-boxes role="group" aria-label="Measuring box">${Object.entries(BOXES).map(([name, share]) => `<button type="button" class="tag" data-box="${share}" aria-pressed="${name === start}">${name}</button>`).join("")}</div></div>
 <div class="rowed"><p class="keyed"><i style="--c:#ffb454"></i>Rose<i style="--c:#6cc8f7"></i>Sank</p></div>`,
     word: says.word,
     why: says.why,
     facts: [["rise", "Added", says.rise], ["fall", "Removed or settled", says.fall], ["top", "Most in one spot", says.top]],
     strip: `<div class="when"><p class="bigyear"><b>Section</b><span>west to east through the box</span></p></div><div class="track" data-strip><canvas aria-hidden="true"></canvas></div>`,
-    source: `Two USGS 3DEP lidar surveys of ${d.name}, ${d.state}, on 10 m cells: ${years[0]} and ${years[1]}.`,
+    source: credited(d.name, d.state, d.spans, "on 10 m cells"),
     ...(existsSync(join(aerial, "flown.trees")) && { held: surveyed("flown") }),
     ms: compared(r.cells),
     took: took(1),
@@ -219,6 +220,8 @@ export const counts = {
   ground: fleet.sites.filter((s) => s.grid !== undefined).length + fleet.plain.length,
   /** Of those, the ones drawn by their ground alone. */
   plain: fleet.plain.length,
+  /** Landfills besides the study that the Lidar twin has both surveys of. */
+  flown: [...fleet.sites, ...fleet.plain].filter((t) => t.id !== STUDIED && flies(t.id)).length,
 };
 /** How many of the filed gas figures the engine lands within a hundredth of. */
 export function matched(engine: Engine) {

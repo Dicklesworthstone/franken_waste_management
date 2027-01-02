@@ -20,6 +20,7 @@ in `web/data/`).
 | `web/data/rain.bin.br` | A year of daily rain at the nearest gauge within 25 km that has all of it: 2025, or 2024 where none has all of 2025. Where no gauge has either, 2025 in the nClimGrid-Daily cell that holds the landfill, or outside that grid the 1 km Daymet cell under it | NOAA; NOAA NCEI nClimGrid-Daily; NASA ORNL DAAC Daymet | 4,330 landfills |
 | `web/aerial/<id>.webp`, `<id>.ground` | A 1.6 km square: an aerial photograph at 1.6 m a pixel, and the ground every 6.25 m from the newest USGS lidar over each part of it, or 3DEP's seamless ground where no survey reaches (`web/src/surveyed.ts`, which records each survey and file in `web/src/surveyed.json`) | USDA NAIP, from the Planetary Computer's copy or the USGS service; where NAIP does not fly (Alaska, Hawaii, Puerto Rico), the orthoimagery of the USGS NAIP Plus service; USGS 3DEP | 4,310 landfills |
 | `web/aerial/<id>.trees` | Every tree a laser survey met in that square, with its height and crown | USGS lidar | 1,139 landfills |
+| `web/aerial/<id>.flights` | At a traced landfill flown twice, the two USGS lidar surveys its gain was measured between, each drawn alone every 6.25 m and kept to the decimetre, the later levelled onto the earlier (`web/src/flights.ts`, which records each file in `web/src/flights.json`) | USGS 3DEP lidar | 1,062 landfills |
 | `web/data/flown.json.br` and the `flown` files | One landfill's ground in two lidar surveys, 3 m apart, and the volume between them | USGS lidar projects ME_MidCoast_2021_B21 and ME_MidCentral_B23 | Juniper Ridge Landfill, Maine |
 
 `web/aerial/` stays out of git; `bun src/aerial.ts` fetches it from the Planetary Computer's copy of NAIP and the USGS
@@ -78,8 +79,11 @@ mound; 60 % capture where no recovered figure is filed; where no well count is f
 size. *Computed by:* the site engine's `landfill` twin with gas, and FrankenSim's `Burner` for the flame.
 
 **Lidar** (`figures/flown.ts`). *Measured:* all of it. Two USGS lidar surveys of Juniper Ridge Landfill, flown in 2021–22
-and in 2023, and the 1,276,477 m³ net change between them. *Designed:* only presentation: cells one survey missed take the other's
-height, and changes under 0.5 m draw as plain ground. *Computed by:* the site engine's `surveys` twin.
+and in 2023, and the 1,276,477 m³ net change between them. Picked in its own search box or in any other twin, each of
+the 1,061 other traced landfills flown twice (step 5): the two USGS surveys its gain was measured between, each
+drawn alone every 6.25 m and the later levelled onto the earlier, measured on 10 m cells, the 161 a side the engine
+takes. *Designed:* only presentation: cells one survey missed take the other's height, and changes under 0.5 m draw as
+plain ground. *Computed by:* the site engine's `surveys` twin.
 
 **Hero** (`figures/hero.ts`, `figures/landfill.ts`). *Measured:* nothing. *Designed:* an invented side-hill cell
 (`models/landfill-cell.ts`) and its ten-minute traffic round. *Computed by:* the quote engine for the offer, and
@@ -253,7 +257,7 @@ physics wherever something moves. The steps below are in order, and each says wh
    cannot see waste below the old grade, so neither figure is the landfill's volume. The drawing comes next: the
    6.25 m surface and its photograph in place of the model mound.
 5. **Measure the fill between two lidar surveys at every landfill flown twice.** *Measured at 1,062 traced
-   landfills; the Lidar twin shows one.* The Lidar twin
+   landfills, and the Lidar twin shows each of them.* The Lidar twin
    covers Juniper Ridge. USGS has flown two or more surveys over 557 of the 926 EPA-reporting landfills in the lidar
    study, which so far has compared the 1 m elevation of two surveys at 47 places. Only at Juniper Ridge is the change
    around the edge of the 1 km window near zero (8 mm). Elsewhere the ground at the edge moved 3 to 9 cm between
@@ -278,6 +282,17 @@ physics wherever something moves. The steps below are in order, and each says wh
    flights come to a median 1.18 t for each m³ gained (0.95 to 1.58 from the 25th to the 75th
    percentile). Compacted waste with its cover weighs about 0.9 to 1.2 t/m³; settling of the older fill, and waste
    placed outside the footprint, pull the figure either way. The Space credit and Storm's source line give the gain.
+
+   The Lidar twin shows them. `src/flights.ts` asks the 3DEP service again for the two surveys behind each landfill's
+   gain, each drawn alone, and refuses a landfill where `gain` on what comes back is not the gain the extract recorded.
+   It levels the later survey onto the earlier by the plane `gain` fitted, keeps both to the decimetre in
+   `web/aerial/<id>.flights` with each survey's total on the footprint held within half a decimetre (`decimetres`),
+   so that a pond a survey flattened to one height does not tip it, and refuses again where the file's change on the
+   footprint stands more than 5 m³ from the recorded gain: it stands a median 1 m³ from it, and 4 m³ at most.
+   1,062 landfills have the file. The later survey began a median 8 years
+   after the earlier ended (0.2 to 23.7). The twin's engine takes 200 cells a side at most, 10 m apart, so each
+   square is measured on 161 cells resampled from the 6.25 m samples; the box it opens on, the footprint and 50 m round
+   it, reads close to the footprint's gain but not exactly it.
 6. **Run Storm on the 6.25 m ground.** *Not started.* The engine runs on the 25 m grid; the finer square is only drawn.
 7. **Cover landfills that do not file under subpart HH.** *3,436 drawn for Storm; Space and Gas need tonnes.* The 894
    reporters with a ledger are the landfills large enough to file whose filings add up. 441 more file under subpart HH
