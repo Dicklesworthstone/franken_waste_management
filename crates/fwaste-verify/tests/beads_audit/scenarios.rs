@@ -295,6 +295,8 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-152", "dated signed record"),
         ("BD-016", "e2e:bd-016"),
         ("BD-018", "e2e:bd-018"),
+        ("BD-038", "e2e:bd-038"),
+        ("BD-043", "KA-WST-76"),
         ("BD-202", "e2e:bd-202"),
         ("BD-203", "e2e:bd-203"),
         ("BD-238", "e2e:bd-238"),

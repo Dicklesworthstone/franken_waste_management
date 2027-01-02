@@ -4,7 +4,7 @@
 use super::check_steps;
 use super::scenarios::{
     atlas::Recovery, calibration, forecast, install, mirror, paid_stop::PaidStop,
-    quotes::QuotePairs, site, trace,
+    quotes::QuotePairs, site, trace, twin,
 };
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
@@ -317,6 +317,7 @@ struct Outputs {
     atlas: Recovery,
     forecast: forecast::Review,
     install: install::Tour,
+    twin: twin::Visit,
     site: site::Rebuild,
     quotes: QuotePairs,
     paid: PaidStop,
@@ -334,6 +335,9 @@ impl ExpectedStep {
             }
             if self.fields["bead"] == "BD-202" {
                 return outputs.forecast.observation(&self.name, output);
+            }
+            if self.fields["bead"] == "BD-038" {
+                return outputs.twin.observation(&self.name, output);
             }
             if self.fields["bead"] == "BD-240" {
                 return outputs.site.output(&self.name, output);
@@ -381,6 +385,7 @@ impl ExpectedStep {
         match (self.fields["bead"].as_str(), verb) {
             (Some("BD-001"), _) => mirror::response(&self.name, env)?,
             (Some("BD-018"), _) => calibration::response(&self.name, env)?,
+            (Some("BD-038"), _) => outputs.twin.response(&self.name, env)?,
             (Some("BD-016" | "BD-202"), _) => outputs.forecast.check(&self.name, env)?,
             (Some("BD-240"), "site.rebuild" | "quote.special") => site::response(&self.name, env)?,
             (Some("BD-241"), "atlas.rehearsal") => outputs.atlas.response(&self.name, env)?,

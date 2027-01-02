@@ -42,6 +42,7 @@ pub(super) fn requirements(bead: &Bead, selected: bool) -> Result<Vec<Check>, St
         ]),
         "BD-003" => Ok(vec![gate("GATE-TWIN-09", Some("M0 arm"))?]),
         "BD-040b" => Ok(vec![gate("GATE-TWIN-09", Some("M1 arm"))?]),
+        "BD-043" => Ok(vec![Check::Ka("KA-WST-76"), Check::Ka("KA-WST-92")]),
         "BD-084" => Ok(vec![gate("GATE-DECIDE-01", Some("M1 arm"))?]),
         "BD-084a" => Ok(vec![gate("GATE-DECIDE-01", Some("M0 arm"))?]),
         "BD-024" => Ok(known_answers("KA-01/02/03, 60–66, 76 and 92")?
@@ -313,6 +314,27 @@ mod tests {
                 requirements_for(task).iter().any(|s| s == check),
                 "{task} requires {check}"
             );
+        }
+    }
+
+    #[test]
+    fn a_twin_investigation_needs_both_pilots_authority_sources_and_a_registry() {
+        assert_eq!(requirements_for("BD-038"), ["e2e:bd-038"]);
+        assert_eq!(requirements_for("BD-043"), ["KA-WST-76", "KA-WST-92"]);
+        let twin = REVIEWED.iter().find(|s| s.task == "BD-038").unwrap();
+        let key = ("BD-038".to_owned(), "e2e:bd-038".to_owned());
+        let mut rows = vec![key.clone()];
+        rows.extend(
+            twin.prerequisites
+                .iter()
+                .map(|&(a, b)| (a.to_owned(), b.to_owned())),
+        );
+        assert_eq!(rows.len(), 6);
+        assert!(supported(rows.clone(), &[*twin]).contains(&key));
+        for i in 1..rows.len() {
+            let mut partial = rows.clone();
+            partial.remove(i);
+            assert!(!supported(partial, &[*twin]).contains(&key));
         }
     }
 

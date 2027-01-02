@@ -273,6 +273,40 @@ reporting year 2023, which were not published (`FWASTE-REF-902`): name a state s
 A disagreement shows that the listed assumptions cannot all hold. It does not say which source is wrong, that a
 landfill has room to sell, or who controls it today. A name is what a source printed on a date.
 
+## Replay the installed twin
+
+The synthetic pilot runs in a fresh directory with a Sim mandate. It uses no
+operator files. Two listings point to a reporter with 120 metric tonnes in
+2023. Assigning that reporter to either listing gives 240 tonnes linked in
+total. Withholding the match leaves 120. The exercise also interrupts a
+card replacement and closes the reply pipe on a real forecast registration.
+The retry must leave one journal entry. The local sequence cannot support a
+public prospective claim.
+
+```bash
+bash tests/e2e/bd-038/run.sh --registration
+bash tests/e2e/bd-038/run.sh
+```
+
+The first command prints the proposed runner entry for `e2e:bd-038`.
+The second runs the installed CLI test and checks all 43 observations.
+To recheck saved responses with an installed `replay_steps` example, use
+a new private directory for each run.
+
+```bash
+trial=$(mktemp -d)
+mkdir -m 700 "$trial/captures"
+export FWASTE_E2E_RUN_ID="local-038-$(date -u +%Y%m%dT%H%M%SZ)"
+FWASTE_E2E_CAPTURE="$trial/captures" bash tests/e2e/bd-038/run.sh > "$trial/steps.jsonl"
+replay_steps e2e:bd-038 "$FWASTE_E2E_RUN_ID" "$trial/captures" < "$trial/steps.jsonl"
+```
+
+Only an independent runner can approve and execute the registered
+`fwaste-gaterun e2e bd-038` command for closure. It also requires the
+forecast registry, authorization and source scenarios and both state
+known answers. This drill establishes no national coverage or identity
+accuracy.
+
 ## Check it against the archives
 
 Use Python 3.11 or later and a matching `fwaste` binary. Supply the same

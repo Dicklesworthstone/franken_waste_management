@@ -191,9 +191,10 @@ gaps and how to build and verify the current edition.
 >   tools and their prerequisites from §57, adds the day-one capture and checks these 11 tasks against
 >   the offline verifier's list. See `result.bootstrap_tasks` for their IDs. The checker pairs
 >   all 46 integration rows in §57.21 with their scenario sections and required commands.
->   `result.scenario_commands` lists the assignments. BD-202, BD-203 and BD-238 through BD-241 have compiled
->   step inventories. Run `fwaste-verify plan check | jq '.result.scenarios_without_steps'`
->   to see which scenarios still need one (currently 40). `fwaste-gaterun`
+>   `result.scenario_commands` lists the assignments. [BD-038](docs/state-records.md#replay-the-installed-twin),
+>   BD-202, BD-203 and BD-238 through BD-241 have compiled step inventories. Run
+>   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 39 remaining scenarios.
+>   `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.

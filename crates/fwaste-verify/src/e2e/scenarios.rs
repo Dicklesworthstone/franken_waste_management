@@ -16,6 +16,7 @@ pub(super) mod paid_stop;
 pub(super) mod quotes;
 pub(super) mod site;
 pub(super) mod trace;
+pub(super) mod twin;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Scenario {
@@ -70,6 +71,20 @@ pub(crate) static REVIEWED: &[Scenario] = &[
             "tests/e2e/bd-027/cargo_wait.sh",
         ],
         prerequisites: &[("BD-015", "GATE-LEDGER-01"), ("BD-001", "e2e:bd-001")],
+    },
+    Scenario {
+        task: "BD-038",
+        command: "e2e:bd-038",
+        gate: "GATE-SURF-01",
+        milestone: "M0",
+        inputs: twin::INPUTS,
+        prerequisites: &[
+            ("BD-016", "e2e:bd-016"),
+            ("BD-033", "GATE-AUTH-01"),
+            ("BD-037", "e2e:bd-037"),
+            ("BD-043", "KA-WST-76"),
+            ("BD-043", "KA-WST-92"),
+        ],
     },
     Scenario {
         task: "BD-202",
@@ -258,6 +273,7 @@ impl Scenario {
         let rows = match self.task {
             "BD-001" => mirror::steps(),
             "BD-018" => calibration::steps(),
+            "BD-038" => twin::steps()?,
             "BD-016" | "BD-202" => forecast::steps(self.task)?,
             "BD-240" => site::steps(),
             "BD-241" => atlas::steps(),

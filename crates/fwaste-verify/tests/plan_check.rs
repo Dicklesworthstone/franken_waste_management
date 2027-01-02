@@ -143,7 +143,9 @@ fn the_plan_passes_its_own_check() {
         assert_eq!(command, &format!("e2e:{}", task.to_ascii_lowercase()));
     }
     let unmatched = res["scenarios_without_steps"].as_array().unwrap();
-    assert_eq!(unmatched.len(), 40);
+    assert_eq!(unmatched.len(), 39);
+    assert!(!unmatched.contains(&json!("BD-038")));
+    assert!(unmatched.contains(&json!("BD-037")));
     assert!(!unmatched.contains(&json!("BD-202")));
     assert!(!unmatched.contains(&json!("BD-203")));
     assert!(!unmatched.contains(&json!("BD-241")));
