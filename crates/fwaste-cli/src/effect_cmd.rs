@@ -168,12 +168,31 @@ fn record_diffs(a: &(CommitBody, StateRoot), b: &(CommitBody, StateRoot)) -> Vec
             ba.payload.digest, bb.payload.digest
         ));
     }
-    if ba.parents != bb.parents {
+    if ba.payload.kind != bb.payload.kind {
         fields.push(format!(
-            "parents: {} vs {}",
-            ba.parents.len(),
-            bb.parents.len()
+            "payload kind: {:?} vs {:?}",
+            ba.payload.kind, bb.payload.kind
         ));
+    }
+    if ba.payload.len != bb.payload.len {
+        fields.push(format!(
+            "payload length: {} vs {}",
+            ba.payload.len, bb.payload.len
+        ));
+    }
+    if ba.parents != bb.parents {
+        let i = ba
+            .parents
+            .iter()
+            .zip(&bb.parents)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let key = |row: &CommitBody| {
+            row.parents
+                .get(i)
+                .map_or_else(|| "missing".to_owned(), ToString::to_string)
+        };
+        fields.push(format!("parents[{i}]: {} vs {}", key(ba), key(bb)));
     }
     if ba.valid_start != bb.valid_start || ba.valid_end != bb.valid_end {
         fields.push(format!(
@@ -184,10 +203,152 @@ fn record_diffs(a: &(CommitBody, StateRoot), b: &(CommitBody, StateRoot)) -> Vec
     if ba.tx_time != bb.tx_time {
         fields.push(format!("tx_time: {} vs {}", ba.tx_time, bb.tx_time));
     }
+    if ba.fence != bb.fence {
+        fields.push(format!("writer fence: {} vs {}", ba.fence, bb.fence));
+    }
+    if ba.prior != bb.prior {
+        fields.push(format!("prior: {} vs {}", ba.prior.0, bb.prior.0));
+    }
     if ra != rb {
         fields.push(format!("root: {} vs {}", ra.0, rb.0));
     }
     fields
+}
+
+/// The same two verified reads supply the equality check, the first
+/// mismatch and the exact boundary a recipient may inspect. Never reopen
+/// a mutable path between finding a mismatch and pinning its diagnosis.
+pub(crate) struct Comparison<'a> {
+    a: LoadedRun,
+    b: LoadedRun,
+    a_dir: &'a Path,
+    b_dir: &'a Path,
+    cut_text: Option<&'a str>,
+    shared: usize,
+}
+
+impl<'a> Comparison<'a> {
+    pub(crate) fn read(
+        a_dir: &'a Path,
+        b_dir: &'a Path,
+        cut: Option<TxTime>,
+        cut_text: Option<&'a str>,
+    ) -> Result<Self, DiffError> {
+        let a = load_run(a_dir, cut)?;
+        let b = load_run(b_dir, cut)?;
+        let shared = a
+            .records
+            .iter()
+            .zip(&b.records)
+            .take_while(|(left, right)| left == right)
+            .count();
+        Ok(Self {
+            a,
+            b,
+            a_dir,
+            b_dir,
+            cut_text,
+            shared,
+        })
+    }
+
+    fn equal(&self) -> bool {
+        self.a.head == self.b.head
+            && self.shared == self.a.records.len()
+            && self.shared == self.b.records.len()
+    }
+
+    /// A successful boundary read never certifies a divergent suffix. Two
+    /// commits can share a second, so use sequence numbers, not a time guess.
+    pub(crate) fn prefix(&self) -> Value {
+        let side = |dir: &Path, run: &LoadedRun| {
+            let next = run.records.get(self.shared).map(|(body, root)| {
+                json!({
+                    "seq":body.seq, "key":body.key().to_string(), "tx_time":body.tx_time,
+                    "prior":body.prior.0.to_string(), "root":root.0.to_string()
+                })
+            });
+            json!({"run":dir.display().to_string(), "bundle_verified":run.bundle_verified,
+                "entries":run.records.len(), "head":run.head.0.to_string(),
+                "unmatched_entries":run.records.len()-self.shared, "first_unmatched":next})
+        };
+        let common_head = self
+            .shared
+            .checked_sub(1)
+            .map_or_else(StateRoot::genesis, |i| self.a.records[i].1);
+        let difference = match (
+            self.a.records.get(self.shared),
+            self.b.records.get(self.shared),
+        ) {
+            (None, None) => Value::Null,
+            (Some(_), None) => json!({"seq":self.shared,"kind":"only_a"}),
+            (None, Some(_)) => json!({"seq":self.shared,"kind":"only_b"}),
+            (Some(a), Some(b)) => {
+                json!({"seq":self.shared,"kind":"changed","fields":record_diffs(a,b)})
+            }
+        };
+        json!({
+            "kind":"report", "report":"common_prefix", "match":self.equal(),
+            "as_known_at":self.cut_text,
+            "common":{"entries":self.shared,"head":common_head.0.to_string()},
+            "a":side(self.a_dir,&self.a),"b":side(self.b_dir,&self.b),
+            "first_difference":difference,
+        })
+    }
+
+    pub(crate) fn require_match(&self) -> Result<Value, Refusal> {
+        let Self {
+            a,
+            b,
+            a_dir,
+            b_dir,
+            cut_text,
+            ..
+        } = self;
+        if self.equal() {
+            return Ok(json!({
+                "kind": "report",
+                "match": true,
+                "determinism": "bitwise",
+                "a": a_dir.display().to_string(),
+                "b": b_dir.display().to_string(),
+                "a_bundle_verified": a.bundle_verified,
+                "b_bundle_verified": b.bundle_verified,
+                "as_known_at": cut_text,
+                "entries": a.records.len(),
+                "head": a.head.0.to_string(),
+            }));
+        }
+        let mut r = Refusal::new(
+            RefCode::Ref531,
+            format!(
+                "replay mismatch between {} (entries={}, head={}) and {} (entries={}, head={})",
+                a_dir.display(),
+                a.records.len(),
+                a.head.0,
+                b_dir.display(),
+                b.records.len(),
+                b.head.0
+            ),
+        )
+        .with_evidence(format!("a: entries={} head={}", a.records.len(), a.head.0))
+        .with_evidence(format!("b: entries={} head={}", b.records.len(), b.head.0));
+        let common = self.shared;
+        if let (Some(left), Some(right)) = (a.records.get(common), b.records.get(common)) {
+            let diffs = record_diffs(left, right);
+            r = r.with_evidence(format!(
+                "first diverging seq={common}: {}",
+                diffs.join("; ")
+            ));
+        } else {
+            r = r.with_evidence(format!(
+                "prefix of {common} entry(ies) matches, length differs ({} vs {})",
+                a.records.len(),
+                b.records.len()
+            ));
+        }
+        Err(r)
+    }
 }
 
 /// Compare two verified ledger directories or exported bundles at `cut` (or full committed history when `None`).
@@ -198,57 +359,7 @@ pub fn replay_diff(
     cut: Option<TxTime>,
     cut_text: Option<&str>,
 ) -> Result<Value, DiffError> {
-    let a = load_run(a_dir, cut)?;
-    let b = load_run(b_dir, cut)?;
-
-    let common = a.records.len().min(b.records.len());
-    let mut first_div: Option<(u64, Vec<String>)> = None;
-    for i in 0..common {
-        let diffs = record_diffs(&a.records[i], &b.records[i]);
-        if !diffs.is_empty() {
-            first_div = Some((a.records[i].0.seq, diffs));
-            break;
-        }
-    }
-
-    if a.head == b.head && a.records.len() == b.records.len() && first_div.is_none() {
-        return Ok(json!({
-            "kind": "report",
-            "match": true,
-            "determinism": "bitwise",
-            "a": a_dir.display().to_string(),
-            "b": b_dir.display().to_string(),
-            "a_bundle_verified": a.bundle_verified,
-            "b_bundle_verified": b.bundle_verified,
-            "as_known_at": cut_text,
-            "entries": a.records.len(),
-            "head": a.head.0.to_string(),
-        }));
-    }
-
-    let mut r = Refusal::new(
-        RefCode::Ref531,
-        format!(
-            "replay mismatch between {} (entries={}, head={}) and {} (entries={}, head={})",
-            a_dir.display(),
-            a.records.len(),
-            a.head.0,
-            b_dir.display(),
-            b.records.len(),
-            b.head.0
-        ),
-    )
-    .with_evidence(format!("a: entries={} head={}", a.records.len(), a.head.0))
-    .with_evidence(format!("b: entries={} head={}", b.records.len(), b.head.0));
-
-    if let Some((seq, diffs)) = first_div {
-        r = r.with_evidence(format!("first diverging seq={seq}: {}", diffs.join("; ")));
-    } else {
-        r = r.with_evidence(format!(
-            "prefix of {common} entry(ies) matches, length differs ({} vs {})",
-            a.records.len(),
-            b.records.len()
-        ));
-    }
-    Err(DiffError::Refused(r))
+    Comparison::read(a_dir, b_dir, cut, cut_text)?
+        .require_match()
+        .map_err(DiffError::Refused)
 }

@@ -1333,6 +1333,28 @@ For the closure audit keep both GATE-LEDGER-01 scenarios, `e2e:bd-016` and
 `e2e:bd-202`, and each prerequisite’s own evidence. A local run exercises the
 commands and offline checks. Only an authorized runner can sign the record.
 
+### Find where two journals first disagree
+
+Run a strict comparison on two ledgers or receipt exports. Add the same
+`--as-known-at` cutoff to either command to limit the histories under review.
+
+```bash
+fwaste replay diff --a "$left" --b "$right"
+fwaste replay diff --a "$left" --b "$right" --common-prefix
+```
+
+The strict comparison exits 8 with `FWASTE-REF-531` when verified histories
+differ. Follow its printed arguments to inspect that exact difference. They
+include `--common-prefix` and a read pin covering both histories. If either
+history changes within the cut, review the new comparison.
+
+The second command asks where agreement ends. A successful inspection can
+report `match: false`. Compare `common.head` and `common.entries` with each
+side’s `first_unmatched`. A null entry means that side ended at the common
+root. Sequence numbers distinguish entries committed in the same second.
+A damaged input still blocks inspection. Reconcile the source records and
+repeat the strict comparison before relying on the disputed entries.
+
 ### Replay a calibration at a historical cut
 
 Use a local Sim ledger with read access to both replay and forecast show.

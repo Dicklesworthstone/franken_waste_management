@@ -743,7 +743,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "robot-docs.refusals" => refusals(&call, &as_of),
         "robot-docs.schema" => robot_docs_schema(&call, &as_of),
         "replay" => replay(&call, &globals, &as_of),
-        "replay.diff" => replay_diff_cmd(&call, &globals, &as_of),
+        "replay.diff" => replay_diff_cmd(&call, context, world),
         "effect.status" => effect_status_cmd(
             &call,
             effective_principal,
@@ -1926,8 +1926,9 @@ fn effect_status_cmd(
     }
 }
 
-/// `fwaste replay diff [--a <dir> --b <dir> --as-known-at <t>]` (plan §13.4; `FWASTE-REF-531` next action).
-fn replay_diff_cmd(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+/// `fwaste replay diff --a <dir> --b <dir> [--as-known-at <t>] [--common-prefix]` (plan §13.4).
+fn replay_diff_cmd(call: &Call, context: ReadContext<'_>, world: World) -> Envelope {
+    let ReadContext { globals, as_of, .. } = context;
     let id = call.verb.id;
     let cut = match known_at_cut(call, globals, as_of) {
         Ok(c) => c,
@@ -1942,12 +1943,35 @@ fn replay_diff_cmd(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
             Vec::new(),
         );
     };
-    match effect_cmd::replay_diff(Path::new(a), Path::new(b), cut, call.flag("--as-known-at")) {
+    let pair = match effect_cmd::Comparison::read(
+        Path::new(a),
+        Path::new(b),
+        cut,
+        call.flag("--as-known-at"),
+    ) {
+        Ok(pair) => pair,
+        Err(DiffError::Refused(r) | DiffError::Verify(VerifyError::Refused(r))) => {
+            return r.envelope(id, as_of);
+        }
+        Err(DiffError::Ledger(e)) => return ledger_failure(id, as_of, e),
+        Err(DiffError::Verify(VerifyError::Usage(why))) => {
+            return usage(id, as_of, why, Vec::new());
+        }
+    };
+    if call.has("--common-prefix") {
+        return envelope(id, as_of, ExitCode::Ok, Some(pair.prefix()));
+    }
+    match pair.require_match() {
         Ok(r) => envelope(id, as_of, ExitCode::Ok, Some(r)),
-        Err(DiffError::Refused(r)) => r.envelope(id, as_of),
-        Err(DiffError::Ledger(e)) => ledger_failure(id, as_of, e),
-        Err(DiffError::Verify(VerifyError::Refused(r))) => r.envelope(id, as_of),
-        Err(DiffError::Verify(VerifyError::Usage(why))) => usage(id, as_of, why, Vec::new()),
+        Err(r) => {
+            let mut env = r.envelope(id, as_of);
+            let action = read_review::prefix_action(call, context, world, pair.prefix());
+            for refusal in &mut env.refusals {
+                refusal.next = action.clone();
+            }
+            env.next_actions = vec![action];
+            env
+        }
     }
 }
 

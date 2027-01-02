@@ -1219,7 +1219,7 @@ id = "replay.diff"
 words = ["replay", "diff"]
 milestone = "M0"
 section = "13.4"
-flags = ["--a <dir>", "--b <dir>", "--as-known-at <t>", "--read-pin <digest>"]
+flags = ["--a <dir>", "--b <dir>", "--as-known-at <t>", "--read-pin <digest>", "--common-prefix"]
 
 [[verb]]
 id = "robot-docs"

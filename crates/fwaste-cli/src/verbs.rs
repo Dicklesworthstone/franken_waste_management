@@ -200,7 +200,7 @@ pub static VERBS: &[VerbDef] = &[
     VerbDef { id: "remote.footprint", words: &["remote", "footprint"], milestone: "M2", section: "38.3", args: &[], flags: &["--site <id>"], required: &[] },
     VerbDef { id: "remote.plumes", words: &["remote", "plumes"], milestone: "M2", section: "38.3", args: &[], flags: &["--site <id>"], required: &[] },
     VerbDef { id: "replay", words: &["replay"], milestone: "M0", section: "13.4", args: &["run"], flags: &["--as-known-at <t>", "--calibrate <file>", "--calibration-pin <digest>", "--ledger-root <digest>"], required: &[] },
-    VerbDef { id: "replay.diff", words: &["replay", "diff"], milestone: "M0", section: "13.4", args: &[], flags: &["--a <dir>", "--b <dir>", "--as-known-at <t>", "--read-pin <digest>"], required: &[] },
+    VerbDef { id: "replay.diff", words: &["replay", "diff"], milestone: "M0", section: "13.4", args: &[], flags: &["--a <dir>", "--b <dir>", "--as-known-at <t>", "--read-pin <digest>", "--common-prefix"], required: &[] },
     VerbDef { id: "robot-docs", words: &["robot-docs"], milestone: "M0", section: "44.5", args: &[], flags: &[], required: &[] },
     VerbDef { id: "robot-docs.gym.seal", words: &["robot-docs", "gym", "seal"], milestone: "M1", section: "42.9", args: &[], flags: &[], required: &[] },
     VerbDef { id: "robot-docs.nouns", words: &["robot-docs", "nouns"], milestone: "M0", section: "44.5", args: &[], flags: &[], required: &[] },

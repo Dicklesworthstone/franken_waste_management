@@ -89,17 +89,69 @@ pub(super) fn quote_inputs(call: &Call, globals: &super::Globals, as_of: &str) -
     None
 }
 
+fn pin(
+    request: &Call,
+    context: ReadContext<'_>,
+    world: World,
+    cut: Option<&str>,
+    read: &Envelope,
+) -> Result<String, String> {
+    let mut reviewed = json!({
+        "verb":request.verb.id, "args":request.args, "flags":request.flags,
+        "world":world, "principal":context.globals.principal,
+        "mandate":context.mandate.map(|m| &m.id), "as_of":cut,
+        "result":read.result, "receipts":read.receipts
+    });
+    if request.verb.id == "quote.special" {
+        // Bind the grant filename and the actual human review instructions
+        // as well as the inputs. A second reader can check this offline.
+        let action = repeat_action(request, context.globals, cut, false, "Reopen this quote.");
+        if action.kind != super::NextActionKind::Cmd {
+            return Err(action.why);
+        }
+        reviewed["argv"] = json!(action.argv);
+        reviewed["next_actions"] = json!(read.next_actions);
+    }
+    let bytes = to_canonical_bytes(&reviewed).map_err(|_| {
+        "Use paths and identifiers in Unicode NFC for a reproducible read.".to_owned()
+    })?;
+    Ok(fwaste_verify::digest("read_result", &bytes))
+}
+
+/// Reuse the successful read protocol for a different question about the
+/// same runs. The comparison itself must retain its original refusal.
+pub(super) fn prefix_action(
+    call: &Call,
+    context: ReadContext<'_>,
+    world: World,
+    prefix: serde_json::Value,
+) -> super::NextAction {
+    let mut request = call.clone();
+    request.flags.remove("--read-pin");
+    request.flags.insert("--common-prefix", None);
+    let read = envelope(call.verb.id, context.as_of, ExitCode::Ok, Some(prefix));
+    let cut = context.globals.as_of.as_deref();
+    let digest = match pin(&request, context, world, cut, &read) {
+        Ok(d) => d,
+        Err(why) => return super::NextAction::human(&why),
+    };
+    request.flags.insert("--read-pin", Some(digest));
+    repeat_action(
+        &request,
+        context.globals,
+        cut,
+        false,
+        "Inspect the last shared root and the first unmatched entry on each side. Reconcile the difference before relying on either suffix.",
+    )
+}
+
 pub(super) fn finish(
     call: &Call,
     context: ReadContext<'_>,
     world: World,
     mut read: Envelope,
 ) -> Envelope {
-    let ReadContext {
-        globals,
-        as_of,
-        mandate,
-    } = context;
+    let ReadContext { globals, as_of, .. } = context;
     let expected = call.flag("--read-pin");
     if !read.ok || (!globals.plan && expected.is_none()) {
         return read;
@@ -137,32 +189,10 @@ pub(super) fn finish(
         };
         request.flags.insert("--run", Some(run.to_owned()));
     }
-    let mut reviewed = json!({
-        "verb":verb, "args":request.args, "flags":request.flags,
-        "world":world, "principal":globals.principal,
-        "mandate":mandate.map(|m| &m.id), "as_of":cut,
-        "result":result, "receipts":read.receipts
-    });
-    if quote {
-        // Bind the grant filename and the actual human review instructions
-        // as well as the inputs. A second reader can check this offline.
-        let action = repeat_action(&request, globals, cut, false, "Reopen this quote.");
-        if action.kind != super::NextActionKind::Cmd {
-            return usage(verb, as_of, action.why, Vec::new());
-        }
-        reviewed["argv"] = json!(action.argv);
-        reviewed["next_actions"] = json!(read.next_actions);
-    }
-    let bytes = to_canonical_bytes(&reviewed);
-    let Ok(bytes) = bytes else {
-        return usage(
-            verb,
-            as_of,
-            "Use paths and identifiers in Unicode NFC for a reproducible read.".into(),
-            Vec::new(),
-        );
+    let pin = match pin(&request, context, world, cut, &read) {
+        Ok(digest) => digest,
+        Err(why) => return usage(verb, as_of, why, Vec::new()),
     };
-    let pin = fwaste_verify::digest("read_result", &bytes);
     if expected.is_some_and(|e| e != pin) {
         let mut env = monitor::mismatch(verb, as_of, "read matching --read-pin");
         if quote {
