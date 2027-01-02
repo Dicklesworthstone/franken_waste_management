@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 pub(super) mod atlas;
 pub(super) mod bootstrap;
 pub(super) mod calibration;
+pub mod capacity;
 pub(super) mod diagnostics;
 pub(super) mod f3;
 pub(super) mod forecast;
@@ -126,6 +127,18 @@ pub(crate) static REVIEWED: &[Scenario] = &[
             ("BD-033", "GATE-AUTH-01"),
             ("BD-043", "KA-WST-76"),
             ("BD-043", "KA-WST-92"),
+        ],
+    },
+    Scenario {
+        task: "BD-140a",
+        command: "e2e:bd-140a",
+        gate: "GATE-TWIN-01",
+        milestone: "M1",
+        inputs: capacity::INPUTS,
+        prerequisites: &[
+            ("BD-043", "KA-WST-76"),
+            ("BD-043", "KA-WST-92"),
+            ("BD-005", "GATE-DATA-03"),
         ],
     },
     Scenario {
@@ -336,7 +349,7 @@ pub fn check_selection(
         "BD-001" => mirror::ARGV.to_vec(),
         "BD-018" => vec!["bash", "tests/e2e/gate-data-02/bd-018.sh", "--registered"],
         // The standalone modes also accept operator-selected inputs or seeds.
-        "BD-016" | "BD-039" | "BD-200" | "BD-227" | "BD-228" | "BD-229" | "BD-230" => {
+        "BD-016" | "BD-039" | "BD-140a" | "BD-200" | "BD-227" | "BD-228" | "BD-229" | "BD-230" => {
             vec!["bash", script.as_str(), "--registered"]
         }
         _ => vec!["bash", script.as_str()],
@@ -380,6 +393,7 @@ impl Scenario {
                 .into_iter()
                 .map(|row| row.step)
                 .collect(),
+            "BD-140a" => capacity::steps(capacity::CLOCK),
             "BD-200" => outage::steps(),
             "BD-227" => f3::inventory()?.into_iter().map(|row| row.step).collect(),
             "BD-228" => regional::inventory()
@@ -430,7 +444,7 @@ impl Scenario {
             ));
         }
         let expected = self.steps()?;
-        let bound = super::registered::bind_triage(&expected, stream)?;
+        let bound = super::registered::bind_clock(&expected, stream)?;
         checked_lines(stream, run, self.gate, &bound, &expected)?;
         Ok(())
     }

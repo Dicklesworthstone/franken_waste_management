@@ -3,8 +3,8 @@
 
 use super::complete_steps;
 use super::scenarios::{
-    atlas::Recovery, bootstrap, calibration, diagnostics, f3, forecast, install, mirror, outage,
-    paid_stop::PaidStop, quotes::QuotePairs, regional, site, source, trace, twin,
+    atlas::Recovery, bootstrap, calibration, capacity, diagnostics, f3, forecast, install, mirror,
+    outage, paid_stop::PaidStop, quotes::QuotePairs, regional, site, source, trace, twin,
 };
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
@@ -195,13 +195,20 @@ pub(super) fn task_number(s: &str) -> bool {
         && s.as_bytes()[3..].iter().all(u8::is_ascii_lowercase)
 }
 
-/// Bare triage reads the clock before it can propose any commands. Resolve
-/// only the four reviewed steps, from one validated UTC second. All three
-/// recoveries and the original envelope must independently agree with it.
-pub(super) fn bind_triage<'a>(
+/// Resolve only reviewed clock parameters. All appearances must agree
+/// with the same UTC second, including each recovery.
+pub(super) fn bind_clock<'a>(
     steps: &'a [ExpectedStep],
     stream: &str,
 ) -> Result<Cow<'a, [ExpectedStep]>, String> {
+    if steps.first().is_some_and(|s| s.fields["bead"] == "BD-140a") {
+        if steps != expectations(&Value::Array(capacity::steps(capacity::CLOCK)))? {
+            return Err("unreviewed Michigan controls".into());
+        }
+        let clock = capacity::observation(stream)?;
+        let bound = expectations(&Value::Array(capacity::steps(&clock)))?;
+        return Ok(Cow::Owned(bound));
+    }
     if !steps
         .first()
         .is_some_and(|s| s.fields["bead"] == "BD-203" && s.name == "bare-triage")
@@ -235,7 +242,7 @@ pub fn check_registered(
     steps: &[ExpectedStep],
     mut read_capture: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<usize, String> {
-    let steps = bind_triage(steps, stream)?;
+    let steps = bind_clock(steps, stream)?;
     let lines = checked_lines(stream, run, gate, &steps, &[])?;
     let mut outputs = Outputs::default();
     for (i, (expected, (line, digest))) in steps.iter().zip(lines).enumerate() {
@@ -309,6 +316,8 @@ pub(super) fn checked_lines<'a>(
     };
     let committed = if steps.iter().any(|step| step.fields["bead"] == "BD-039") {
         Some(("BD-039 pilot", diagnostics::inventory()?))
+    } else if steps.iter().any(|step| step.fields["bead"] == "BD-140a") {
+        Some(("BD-140a state table", capacity::inventory(stream)?))
     } else if steps.iter().any(|step| step.fields["bead"] == "BD-227") {
         Some(("BD-227 F3", f3::inventory()?))
     } else if steps.iter().any(|step| step.fields["bead"] == "BD-228") {

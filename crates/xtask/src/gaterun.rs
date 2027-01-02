@@ -70,6 +70,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod holdout;
 mod locks;
 mod matrix;
 mod steps;
@@ -99,6 +100,8 @@ pub enum RunError {
     Unapproved(String),
     /// The selected day-one inputs are absent or disagree with the bundle.
     Capture(fwaste_core::RefCode, String),
+    /// The retained Michigan release is missing, backdated or unauthorized.
+    Holdout(fwaste_core::RefCode, &'static str),
 }
 
 /// What a registered command is for. Its id is `<kind>:<arg>`, and each kind has its verb (ADR-VER-02).
@@ -162,7 +165,7 @@ pub struct Registered {
     pub rung: String,
     pub argv: Vec<String>,
     pub timeout: Duration,
-    /// Paths inside the checkout whose digests the record's `inputs` binds, in registration order.
+    /// Checkout and named runner inputs in the order bound by the record.
     pub inputs: Vec<String>,
     /// A legacy entry remains readable, but cannot run an e2e script without its independent expectations.
     pub steps: Vec<ExpectedStep>,
@@ -755,6 +758,9 @@ fn run_selected(
         }
         let preamble = &selected.preamble;
         command
+            .stdin(Stdio::null())
+            .env_remove(holdout::KNOWN)
+            .env_remove(holdout::SHA)
             .env_remove(week1::SOURCE)
             .env_remove("FWASTE_MIRROR");
         if let Some(capture) = &selected.capture {
@@ -776,6 +782,9 @@ fn run_selected(
                 &cmd.steps,
             )
             .map_err(RunError::Unapproved)?;
+        }
+        if id == holdout::ID {
+            holdout::load(&home.dir)?.select(&mut command, &selected.input_files)?;
         }
         let run_id =
             (cmd.kind == Kind::E2e).then(|| format!("{label}-{}-{}", &commit[..12], nanos()));
@@ -881,9 +890,18 @@ fn input_manifest<'a>(
     commit: &str,
     home: &Path,
 ) -> Result<Vec<(&'a str, String)>, RunError> {
+    let release = (cmd.id == holdout::ID)
+        .then(|| holdout::load(home))
+        .transpose()?;
     cmd.inputs
         .iter()
         .map(|path| {
+            if let Some((_, hash)) = release
+                .as_ref()
+                .and_then(|r| r.files.iter().find(|(name, _)| *name == path.as_str()))
+            {
+                return Ok((path.as_str(), hash.clone()));
+            }
             if week1::uses_mirror(&cmd.id) && path == week1::MIRROR {
                 let bytes = week1::mirror_bytes(home)?;
                 return Ok((path.as_str(), digest(INPUT_KIND, &bytes)));
@@ -946,7 +964,6 @@ fn run_logged(
         .map_err(|e| RunError::Usage(format!("{}: {e}", log.display())))?;
     command
         .current_dir(dir)
-        .stdin(Stdio::null())
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(err));
     if let Some(r) = run_id {
@@ -1040,6 +1057,15 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
             RunError::Missing(w) => (ExitCode::MissingInput, w),
             RunError::Capture(code, why) => {
                 let refusal = fwaste_core::Refusal::new(code, why).with_arg("<src>", "BD-000");
+                return (
+                    refusal.envelope(verb, &utc_now()),
+                    i32::from(refusal.exit().code()),
+                );
+            }
+            RunError::Holdout(code, why) => {
+                let refusal = fwaste_core::Refusal::new(code, why)
+                    .with_arg("<src>", "mi.rswl")
+                    .with_arg("<u>", "internal_t3_isolated_lane");
                 return (
                     refusal.envelope(verb, &utc_now()),
                     i32::from(refusal.exit().code()),

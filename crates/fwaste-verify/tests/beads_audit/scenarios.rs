@@ -61,7 +61,7 @@ impl Case {
             "BD-001" => &[("BD-000", "GATE-DATA-01")],
             "BD-018" => &[("BD-015", "GATE-LEDGER-01"), ("BD-000", "GATE-DATA-01")],
             "BD-240" => &[("BD-030", "GATE-SURF-01")],
-            "BD-241" => &[("BD-011", "GATE-CORE-03")],
+            "BD-140a" | "BD-241" => &[("BD-011", "GATE-CORE-03")],
             "BD-227" | "BD-228" | "BD-229" => {
                 &[("BD-011", "GATE-CORE-03"), ("BD-012", "GATE-CORE-01")]
             }
@@ -122,6 +122,16 @@ impl Case {
                 // This test only signs a log. There is no executable on this
                 // path in the checkout and no assertion of actual execution.
                 digest("gate_input", b"synthetic runner executable identity")
+            } else if path == "retained/mi.rswl/known-from.txt" {
+                digest("gate_input", b"2026-12-02T00:00:00Z\n")
+            } else if matches!(
+                path,
+                "retained/mi.rswl/rights.json" | "retained/mi.rswl/table4.csv"
+            ) {
+                digest(
+                    "gate_input",
+                    format!("synthetic input for {path}").as_bytes(),
+                )
             } else {
                 digest("gate_input", &std::fs::read(root().join(path)).unwrap())
             };
@@ -314,6 +324,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-037", "e2e:bd-037"),
         ("BD-038", "e2e:bd-038"),
         ("BD-039", "e2e:bd-039"),
+        ("BD-140a", "e2e:bd-140a"),
         ("BD-200", "e2e:bd-200"),
         ("BD-043", "KA-WST-76"),
         ("BD-202", "e2e:bd-202"),
@@ -664,6 +675,65 @@ fn f3_needs_the_complete_roster_exercise_and_both_core_records() {
         c.run("twice-f3", &c.log(&duplicate), &c.prerequisites, true),
         "step 2",
     );
+}
+
+#[test]
+fn table_record_requires_the_selected_observation_all_controls_and_dialect_evidence() {
+    // Test signatures only. The pins come from the independent Table 4
+    // summary and the Python refusal calculations at this synthetic cut.
+    let mut c = Case::new("tests/e2e/bd-140a/installed.py");
+    assert_eq!(c.steps.len(), 6);
+    let known = "2026-12-02T00:00:00Z";
+    for row in &mut c.steps {
+        row["command"] = json!(
+            row["command"]
+                .as_str()
+                .unwrap()
+                .replace("<known-from>", known)
+        );
+        let pin = match row["step"].as_str().unwrap() {
+            "table" | "reordered" | "recover" => {
+                "1e67013f1319579805948aa2e984be8d716efd94e7278f47a6c0fa9013e7dede"
+            }
+            "backdated" => "2a9ab50589af1bce185ca4de5bab9148c0d04df8390e569d7c4924e5bad3b1d4",
+            "changed" => "317036596678bea25242890f251e6ea38522361e976333c3f485fddc1d302393",
+            "stale" => "3b983c7e177832dad2bec6d890904ef9421c5d0fb2b488ebf8dbee65c9a48e85",
+            other => panic!("unexpected control {other}"),
+        };
+        row["envelope_digest"] = json!(format!("sha256:{pin}"));
+    }
+    let original = c.log(&c.steps);
+    let (exit, env) = c.run("table", &original, &[], true);
+    assert_eq!(exit, 8, "{env:?}");
+    let evidence = env.refusals[0].evidence.join(" ");
+    for missing in ["KA-WST-76", "KA-WST-92", "BD-005"] {
+        assert!(evidence.contains(missing), "{evidence}");
+    }
+    assert_eq!(c.inspect_record("table").0, 0);
+    assert_eq!(c.check_record("table").0, 0);
+    let mut swapped = c.steps.clone();
+    swapped[3]["envelope_digest"] = c.steps[4]["envelope_digest"].clone();
+    for (name, attack, why) in [
+        ("no-table-recovery", c.log(&c.steps[..5]), "recover"),
+        ("wrong-refusal", c.log(&swapped), "step 4"),
+        (
+            "moved-observation",
+            original.replace(known, "2026-12-02T00:00:01Z"),
+            "observation",
+        ),
+        (
+            "before-publication",
+            original.replace(known, "2026-03-10T23:59:59Z"),
+            "observation",
+        ),
+    ] {
+        assert_ne!(attack, original);
+        refused(c.run(name, &attack, &[], true), why);
+        for (status, report) in [c.inspect_record(name), c.check_record(name)] {
+            assert_eq!(status, 8, "{report:?}");
+            assert_eq!(report.refusals[0].code, "FWASTE-REF-536");
+        }
+    }
 }
 
 #[test]

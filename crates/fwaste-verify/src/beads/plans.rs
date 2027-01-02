@@ -408,6 +408,7 @@ mod tests {
     #[test]
     fn regional_review_needs_calibration_state_rights_and_the_original_score() {
         assert_eq!(requirements_for("BD-228"), ["e2e:bd-228"]);
+        assert_eq!(requirements_for("BD-140a"), ["e2e:bd-140a"]);
         let key = ("BD-228".to_owned(), "e2e:bd-228".to_owned());
         let mut proofs = vec![key.clone()];
         for (task, check) in [
@@ -420,6 +421,9 @@ mod tests {
             ("BD-000", "GATE-DATA-01"),
             ("BD-040b", "GATE-TWIN-09 (M1 arm)"),
             ("BD-140a", "e2e:bd-140a"),
+            ("BD-043", "KA-WST-76"),
+            ("BD-043", "KA-WST-92"),
+            ("BD-005", "GATE-DATA-03"),
         ] {
             proofs.push((task.to_owned(), check.to_owned()));
         }

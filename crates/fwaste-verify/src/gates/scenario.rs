@@ -3,7 +3,7 @@
 //! Recompute the ordered manifest to check paths, content and registration.
 
 use super::{RecordReport, digest, is_digest, json, to_canonical_bytes};
-use crate::e2e::scenarios::by_command;
+use crate::e2e::scenarios::{by_command, capacity};
 use std::collections::BTreeSet;
 
 impl RecordReport {
@@ -55,6 +55,15 @@ impl RecordReport {
             return Err(
                 "scenario registration and ordered inputs differ from the approved manifest".into(),
             );
+        }
+        if scenario.task == "BD-140a" {
+            let pin = capacity::observation_pin(stream, self.field("at"))?;
+            if !files
+                .iter()
+                .any(|(name, hash)| **name == capacity::OBSERVATION && *hash == pin.as_str())
+            {
+                return Err("Michigan observation differs from the selected input".into());
+            }
         }
         scenario.check_log(stream, self.field("checkout"))
     }

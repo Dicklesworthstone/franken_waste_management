@@ -19,7 +19,10 @@ const REPORT: &str = "evidence/bootstrap/BD-000/report.json";
 pub(super) const MIRROR: &str = "bin/fwaste-mirror";
 
 pub(super) fn uses_mirror(id: &str) -> bool {
-    matches!(id, "e2e:bd-227" | "e2e:bd-228" | "e2e:bd-229") || uses_retained_mirror(id)
+    matches!(
+        id,
+        super::holdout::ID | "e2e:bd-227" | "e2e:bd-228" | "e2e:bd-229"
+    ) || uses_retained_mirror(id)
 }
 
 // The F3 exercises use the approved binary on synthetic rosters only.

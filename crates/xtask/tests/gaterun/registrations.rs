@@ -452,6 +452,131 @@ fn check_installed_mirror(task: &str) {
 }
 
 #[test]
+fn the_state_bench_requires_isolated_release_rights_and_the_selected_files() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let d = scratch("michigan-plan");
+    let (repo, home) = (d.join("repo"), d.join("home"));
+    let spec = proposal("tests/e2e/bd-140a/installed.py");
+    // Only public inputs are available from the checkout. Even a matching
+    // name under retained/ cannot replace the separately approved files.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let named = spec["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| {
+            let name = name.as_str().unwrap();
+            let bytes = if name.starts_with("retained/") || name.starts_with("bin/") {
+                "unapproved checkout copy".to_owned()
+            } else {
+                std::fs::read_to_string(root.join(name)).unwrap()
+            };
+            (name, bytes)
+        })
+        .collect::<Vec<_>>();
+    let paths = named
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect::<Vec<_>>();
+    repo_with(&repo, &paths);
+    home_with(&home, vec![spec.clone()]);
+    let call = |extra: &[&str]| {
+        let mut args = vec![
+            "e2e",
+            "bd-140a",
+            "--home",
+            home.to_str().unwrap(),
+            "--repo",
+            repo.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        cli_run(&args)
+    };
+    let refused = |args: &[&str], status: i32, code: &str| {
+        let (env, exit) = call(args);
+        assert_eq!(exit, status, "{env}");
+        assert_eq!(env["refusals"][0]["code"], code);
+        assert!(!env["next_actions"].as_array().unwrap().is_empty());
+        assert!(env["result"].is_null());
+        assert!(!env.to_string().contains("private-marker"));
+        assert!(!home.join("records").exists());
+    };
+    std::fs::create_dir(home.join("bin")).unwrap();
+    let binary = home.join("bin/fwaste-mirror");
+    // Selection only. The test never executes this binary as a mirror.
+    std::fs::copy(env!("CARGO_BIN_EXE_fwaste-gaterun"), &binary).unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let retained = home.join("retained/mi.rswl");
+    std::fs::create_dir_all(&retained).unwrap();
+    let rights = retained.join("rights.json");
+    let clock = retained.join("known-from.txt");
+    let table = retained.join("table4.csv");
+    let plan = &["--plan"];
+    refused(plan, 5, "FWASTE-REF-253");
+    // Synthetic permissions for selection tests only, never a release grant.
+    let terms = json!({
+        "rights_ref":"rights:mi.rswl@FY2025:table4", "release":"FY2025:table4",
+        "licence":"facts_only_state", "tier_summary":"T3", "t3_isolated_lane":true,
+        "attribution":{"kind":"required","notice":"private-marker"},
+        "redistribution":"prohibited","derivative_db":"prohibited","commercial":"prohibited",
+        "tenant_confidential":false, "export":"prohibited"
+    });
+    for (field, other) in [
+        ("licence", json!("unresolved")),
+        ("export", json!("rights_unresolved")),
+        ("release", json!("FY2024:table4")),
+        ("rights_ref", json!("rights:nc.swar@FY2025:table4")),
+        ("theme", json!("other")),
+        ("t3_isolated_lane", json!(false)),
+    ] {
+        let mut unreviewed = terms.clone();
+        unreviewed[field] = other;
+        std::fs::write(&rights, unreviewed.to_string()).unwrap();
+        refused(plan, 7, "FWASTE-REF-250");
+    }
+    std::fs::write(&rights, terms.to_string()).unwrap();
+    for when in [
+        "2026-03-10T23:59:59Z\n",
+        "9999-01-01T00:00:00Z\n",
+        "2026-03-11T00:00:00Z",
+    ] {
+        std::fs::write(&clock, when).unwrap();
+        refused(plan, 3, "FWASTE-REF-208");
+    }
+    std::fs::write(&clock, "2026-03-11T00:00:00Z\n").unwrap();
+    refused(plan, 5, "FWASTE-REF-253");
+    symlink(repo.join("retained/mi.rswl/table4.csv"), &table).unwrap();
+    refused(plan, 7, "FWASTE-REF-539");
+    std::fs::rename(&table, retained.join("old-link")).unwrap();
+    std::fs::write(&table, "private-marker").unwrap();
+    let (env, exit) = call(plan);
+    assert_eq!(exit, 0, "{env}");
+    assert_eq!(env["result"]["executed"], false);
+    assert_eq!(env["result"]["steps"], 6);
+    assert!(env["result"].get("scenario_mismatch").is_none());
+    assert!(!env.to_string().contains("private-marker"));
+    let files = env["result"]["input_files"].as_array().unwrap();
+    for name in ["rights.json", "known-from.txt", "table4.csv"] {
+        let hash = fwaste_verify::digest(INPUT_KIND, &std::fs::read(retained.join(name)).unwrap());
+        assert!(files.contains(&json!([format!("retained/mi.rswl/{name}"), hash])));
+    }
+    let pin = env["plan_digest"].as_str().unwrap();
+    refused(&[], 7, "FWASTE-REF-539");
+    let changed_terms = format!("{terms}\n");
+    for (path, new) in [
+        (&table, "different"),
+        (&clock, "2026-03-11T00:00:01Z\n"),
+        (&rights, changed_terms.as_str()),
+    ] {
+        let original = std::fs::read(path).unwrap();
+        std::fs::write(path, new).unwrap();
+        refused(&["--candidate", pin], 7, "FWASTE-REF-539");
+        std::fs::write(path, original).unwrap();
+    }
+    assert_eq!(call(plan).0["plan_digest"], pin);
+}
+
+#[test]
 fn calibration_registration_has_only_one_m0_fixture_row() {
     let spec = proposal("tests/e2e/gate-data-02/check.py");
     let mut policy = json!({"format":xtask::gaterun::COMMANDS_FORMAT,"commands":[spec]});
@@ -492,6 +617,7 @@ fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
         "tests/e2e/bd-037/check.py",
         "tests/e2e/bd-038/twin.py",
         "tests/e2e/bd-039/pilot.py",
+        "tests/e2e/bd-140a/installed.py",
         "tests/e2e/bd-200/registered.py",
         "tests/e2e/bd-227/registered.py",
         "tests/e2e/bd-228/replay.py",

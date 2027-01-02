@@ -2,8 +2,11 @@
 # Run the synthetic holdout controls and compare the original worker replies.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.." || exit 5
+if [[ $# == 1 && ( $1 == --registration || $1 == --registered ) ]]; then
+  exec timeout -k 10 400 python3 -I -B tests/e2e/bd-140a/installed.py "$1"
+fi
 if [[ $# -ne 0 ]]; then
-  echo 'usage: tests/e2e/bd-140a/run.sh' >&2
+  echo 'usage: tests/e2e/bd-140a/run.sh [--registration | --registered]' >&2
   exit 2
 fi
 export FWASTE_E2E_RUN_ID="${FWASTE_E2E_RUN_ID:-bd-140a-$(date -u +%Y%m%dT%H%M%SZ)-$$}"

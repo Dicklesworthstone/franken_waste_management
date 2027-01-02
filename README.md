@@ -3330,6 +3330,41 @@ The script checks all 24 original
 replies across the two state readers and the mirror, including refusals and
 successful recovery.
 
+#### Run the isolated state check
+
+`fwaste-gaterun e2e bd-140a` uses a separate, private runner home. It
+never reads the state files from the checkout. Install the reviewed
+`bin/fwaste-mirror` and place these three files under
+`retained/mi.rswl/` inside that home.
+
+| File | What the operator reviews |
+|---|---|
+| `rights.json` | The release's [DatasetRights](crates/fwaste-core/src/rights.rs) for `rights:mi.rswl@FY2025:table4`, release `FY2025:table4`, theme absent or `table4`. The rights must admit `internal_t3_isolated_lane` and select that route. |
+| `known-from.txt` | The actual UTC observation second in `YYYY-MM-DDTHH:MM:SSZ` followed by one LF. It must fall between publication and the time of the check. |
+| `table4.csv` | The private transcription with the facility and agency year columns and the printed totals. Use the [dated table check](#check-the-dated-state-table) first. |
+
+Leave unresolved permissions on hold. Review the original document,
+transcription and permission independently before approving a plan.
+A digest identifies selected bytes. It cannot authenticate the source PDF.
+
+```bash
+bash tests/e2e/bd-140a/run.sh --registration
+fwaste-gaterun e2e bd-140a --home "$private_home" --plan
+fwaste-gaterun e2e bd-140a --home "$private_home" --candidate "$pin"
+```
+
+The runner passes the checked table to the approved command on stdin.
+Each successful comparison checks the complete mirror reply locally. Only
+the summary or a checked refusal goes to the private step captures.
+The record includes the observation time, step details and digests.
+Reordering the rows must preserve the summary. Moving one facility's
+own projection must fail even if both totals still agree. The last step
+must recover the original summary.
+
+To count this record, the auditor also needs the BD-005 dialect check
+and both BD-043 known answers. A match alone gives no authority to
+publish the state data or use the table as proof of a regional ranking.
+
 #### Check the market draws
 
 Add `--compare-pairs` to `fwaste-mirror twin-f3-eval --markets "$markets"`.
