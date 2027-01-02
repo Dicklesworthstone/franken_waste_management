@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-046 · [Look up a printed reporting parent](docs/state-records.md#check-the-57-california-ownership-comparisons) | Accept fractional and blank shares without stripping malformed suffixes. Keep visually similar digits distinct in the independent reader. Verify refusal and recovery in the CLI. |
 | Unreleased | 2027-01-01 UTC | BD-230 · Group equal error rates exactly | Compare integer numerators on a common denominator, reduce the final quantile and count only mass strictly above five percent. Keep draws with no distinct pair at zero. |
 | Unreleased | 2027-01-01 UTC | BD-230 · Reuse the counts for placing the next market | Calculate the available slots and their weights once per draw length. Keep zero-copy choices and open endpoints in the state budget. Check all 231 placements for two markets in 20 slots. |
 | Unreleased | 2027-01-01 UTC | BD-230 · [Count repeated market pairs](README.md#replay-the-exact-bootstrap-diagnostic) | Count the free slots and possible labelings as each matched pair is placed. Keep the separate occupancy check, every exact count and the original limits. |

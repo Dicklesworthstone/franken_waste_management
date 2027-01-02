@@ -1292,11 +1292,25 @@ impl Statement {
 fn split_share(part: &str) -> (&str, Option<&str>) {
     let part = part.trim();
     match part.strip_suffix("%)").and_then(|p| p.rsplit_once('(')) {
-        Some((name, share)) if share.bytes().all(|b| b.is_ascii_digit() || b == b'.') => {
+        Some((name, share)) if printed_share(share) => {
             (name.trim(), (!share.is_empty()).then_some(share))
         }
         _ => (part, None),
     }
+}
+
+fn printed_share(share: &str) -> bool {
+    // The source uses (%) for an unknown share. A malformed suffix
+    // belongs to the printed name and must not create an alias.
+    let mut point = false;
+    for byte in share.bytes() {
+        match byte {
+            b'0'..=b'9' => {}
+            b'.' if !point => point = true,
+            _ => return false,
+        }
+    }
+    share != "."
 }
 
 /// The whole organization name with its legal suffix. Only case, periods, commas and spacing are set aside, and a
@@ -1414,6 +1428,16 @@ mod tests {
     #[test]
     fn a_name_keeps_its_suffix_and_gives_up_only_its_share() {
         assert_eq!(split_share(" A B INC (66.7%) "), ("A B INC", Some("66.7")));
+        assert_eq!(split_share("A B INC (.5%)"), ("A B INC", Some(".5")));
+        for printed in ["A B INC (6.6.7%)", "A B INC (.%)", "A B INC (０%)"] {
+            assert_eq!(split_share(printed), (printed, None));
+            assert_ne!(organization(printed), organization("A B INC"));
+        }
+        assert_ne!(
+            organization("Example １ Inc"),
+            organization("Example 1 Inc")
+        );
+        assert_ne!(organization("Example ① Inc"), organization("Example 1 Inc"));
         assert_eq!(split_share("US GOVERNMENT (%)"), ("US GOVERNMENT", None));
         assert_eq!(split_share("ACME (USA) INC"), ("ACME (USA) INC", None));
         assert_eq!(organization("Acme  Waste, Co."), "ACME WASTE COMPANY");

@@ -4,7 +4,6 @@ from datetime import datetime
 import gzip
 import io
 import re
-import unicodedata
 
 from ghgrp import Refusal
 import warcread
@@ -81,7 +80,9 @@ def historical_label(name):
 
 def organization(name):
     """Keep the whole organization and legal suffix, with limited spelling normalization."""
-    text = re.sub(r"\s*\(\d+%\)$", "", unicodedata.normalize("NFKC", name).upper().strip())
+    # A printed share can be fractional or blank. Compatibility folding
+    # would also equate distinct printed names such as ① and 1.
+    text = re.sub(r"\s*\((?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)?%\)$", "", name.upper().strip())
     words = re.sub(r"[.,]", " ", text).split()
     if words and words[-1] == "CO":
         words[-1] = "COMPANY"

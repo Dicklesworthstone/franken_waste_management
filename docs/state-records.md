@@ -179,6 +179,13 @@ capacity assumptions. `owner show` takes a site or a name. A name must match a p
 case, periods, commas, spacing and a final `Co` or `Company`. Longer names that contain it are listed
 separately and never merged.
 
+You can paste a reporting parent with its printed share. `Example Co (66.7%)`
+finds `Example Company`. A blank `(%)` leaves the share unknown. A malformed
+suffix such as `(6.6.7%)` stays part of the search text. The name search
+keeps different characters distinct, including a circled digit and an
+ordinary digit. Check each statement's role, filing date and source row
+before treating a name match as evidence.
+
 For a site, read `result.owner.statements`. Each parent keeps its reporting
 year and share. Each owner and operator has a separate statement, even if
 both give the same name. A California role cites its table, row, response

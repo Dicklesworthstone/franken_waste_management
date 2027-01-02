@@ -544,6 +544,22 @@ fn owners_are_what_each_source_printed_at_the_cut() {
     );
     let said = sites[0]["statements"].as_array().unwrap();
     assert_eq!((said.len(), &said[0]["share"]), (2, &json!("100")));
+    let mut expected = later.clone();
+    let fields = expected.as_object_mut().unwrap();
+    assert!(fields.remove("parent_comparison").is_some());
+    assert_eq!(swis_owner(&sites[2]).unwrap(), expected);
+    assert_eq!(named("fractional", "Example Waste Inc (66.7%)"), owner);
+    for (step, name) in [
+        ("bad-share", "Example Waste Inc (6.6.7%)"),
+        ("empty-share", "Example Waste Inc (.%)"),
+        ("other-company", "Ｅxample Waste Inc"),
+    ] {
+        let none = read(step, &["owner", "show", name], LATER, 5);
+        assert!(none.result.is_none());
+        assert_eq!(none.refusals[0].code, "FWASTE-REF-253");
+        assert!(!none.next_actions.is_empty());
+    }
+    assert_eq!(named("recover-owner", "Example Waste Inc"), owner);
     // A joint owner keeps its own share.
     let county = named("half", "Example County");
     assert_eq!(county["sites"][0]["statements"][0]["share"], "50");
