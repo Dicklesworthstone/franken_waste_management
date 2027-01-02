@@ -23,8 +23,11 @@
 pub mod airspace;
 pub mod authz;
 pub mod claim;
+pub mod collect;
+pub mod disposal;
 pub mod gates;
 pub mod geo;
+pub mod gym_math;
 pub mod ids;
 pub mod money;
 pub mod ratio;

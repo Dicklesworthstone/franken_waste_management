@@ -244,8 +244,8 @@ gaps and how to build and verify the current edition.
 >   November 30 B4 source bytes still need authentication.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
 >   `registries/ka.toml` must equal Appendix K.5's assignment for its base number. The 87 assigned base numbers
->   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 38 have a
->   runner declaration, including the unresolved case 76. The other 42 still need one.
+>   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 53 have a
+>   runner declaration, including the unresolved case 76. The other 27 still need one.
 >   `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
 >   run id.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
@@ -4470,6 +4470,8 @@ timeout -k 10 90 ka_select --stream
 timeout -k 10 90 ka_select --stream KA-WST-91 1
 timeout -k 10 90 ka_select --airspace
 timeout -k 10 90 ka_select --airspace KA-WST-05 4
+timeout -k 10 90 ka_select --domain
+timeout -k 10 90 ka_select --domain KA-WST-25 1
 timeout -k 10 90 ka_select --route
 timeout -k 10 90 ka_select --route KA-WST-24 1
 timeout -k 10 90 ka_select --transfer
@@ -4479,7 +4481,7 @@ timeout -k 10 90 ka_select --value KA-WST-86 1
 timeout -k 10 90 ka_select --assignments
 ```
 
-For all 31 synthetic cases run `ka_select --synthetic`. Thirty agree with the
+For all 46 synthetic cases run `ka_select --synthetic`. Forty-five agree with the
 active answers. The valuation comparison below
 explains why case 41 yields exit 8. The failure retains all calculations in
 `answers`, including those that passed. Use `ka_select --synthetic KA-WST-05 4`
@@ -4505,6 +4507,18 @@ unrounded rates into the next cell. Compare 600,000 cubic yards with a nine-mont
 
 The timing remains indeterminate across these definitions. The site total cannot
 establish that a particular cell is ready for waste.
+
+Fifteen cases belong to crates that open at M1. Their arithmetic sits in `fwaste-core` until then:
+[disposal and closure](crates/fwaste-core/src/disposal.rs) (07, 08, 16, 17, 19, 71, 72),
+[fleet size and route removal](crates/fwaste-core/src/collect.rs) (20, 21, 25, 83) and the
+[gym's statistics and traps](crates/fwaste-core/src/gym_math.rs) (69, 70, 73, 74).
+
+- Case 25 has twelve routes of 8.64 hours. Pooled hours say one truck can go. Its two
+  neighbors cannot absorb the work, but all eleven remaining routes on the ring can. Two
+  separate rings of six cannot.
+- Case 83 adds a 40-minute bridge detour. The flow screen still passes, and no assignment
+  of the work fits the shift. Passing the screen is never permission to remove a truck:
+  that needs a schedule with times and hours of service for every affected route.
 
 The three route cases ask different questions about the same expense.
 

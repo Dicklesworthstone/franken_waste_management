@@ -54,7 +54,13 @@ fn execute(
     if let [option, rest @ ..] = args
         && matches!(
             option.as_str(),
-            "--synthetic" | "--stream" | "--airspace" | "--route" | "--transfer" | "--value"
+            "--synthetic"
+                | "--stream"
+                | "--airspace"
+                | "--domain"
+                | "--route"
+                | "--transfer"
+                | "--value"
         )
     {
         let usage = || {
@@ -78,6 +84,7 @@ fn execute(
             return Ok(serde_json::Value::Array(std::mem::take(measured)));
         }
         let answers = match option.as_str() {
+            "--domain" => register.domain_answers(selected),
             "--route" => register.route_answers(selected),
             "--stream" => register.stream_answers(selected),
             "--transfer" => register.transfer_answers(selected),

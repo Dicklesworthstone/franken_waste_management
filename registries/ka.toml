@@ -166,7 +166,9 @@ text = [
   "**KA-WST-07** (B1). Prior AUF N(0.60, 0.05²). Survey ΔV = 800,000 ± 26,465 cy with T = 500,000 gives a_obs = 0.625 (σ 0.02068). Posterior mean 0.6213, sd 0.0191.",
 ]
 units = "st, cy, st/cy"
-
+inputs = { prior_mean = "0.60", prior_sd = "0.05", mass_st = "500000", survey_delta_v_cy = "800000", survey_delta_v_sd_cy = "26465" }
+expected = { observed_auf = "0.625", observed_sd = "0.02068", posterior_mean = "0.6213", posterior_sd = "0.0191" }
+runner = "fwaste-gaterun ka run KA-WST-07"
 [[ka]]
 id = "KA-WST-08"
 module = "fwaste-disposal::{airspace,cell}"
@@ -186,7 +188,9 @@ text = [
   "**KA-WST-08 rev 2** (review P08). 26,465.4 cy × 0.60 st/cy = 15,879.24 st = 14,405.40 t. That is 1.588% of 1,000,000 st and 1.44054% of 1 Mt (metric); 15.88% of 100,000 st and 14.41% of 100 kt. Rev 1's \"1.59% of 1 Mt\" holds only for short tons.",
 ]
 units = "cm, acres, cy, st/cy, st, st/yr, t, percent"
-
+inputs = { vertical_error_cm = "5", area_acres = "100", auf_st_per_cy = "0.60" }
+expected = { volume_cy = "26465.4", mass_st = "15879.24", mass_metric_t = "14405.40", pct_of_1m_st = "1.588", pct_of_100k_st = "15.88", pct_of_1m_t = "1.44054", pct_of_100k_t = "14.41" }
+runner = "fwaste-gaterun ka run KA-WST-08"
 [[ka]]
 id = "KA-WST-09"
 module = "fwaste-disposal::{lfg,leachate}"
@@ -293,7 +297,9 @@ text = [
   "**KA-WST-16 rev 2** (ADJ-02). The 11,541 cy signal is slightly *above* the 11,228 cy aerial noise, not below. The conclusion (one aerial epoch cannot see it) still holds at 1σ.",
 ]
 units = "m, cm, acres, cy, yr, USD"
-
+inputs = { c_alpha_prime = "0.03", active_height_m = "30", active_acres = "20", inactive_height_m = "25", inactive_acres = "30" }
+expected = { active_delta_h_m = "0.900", active_volume_cy = "95276", inactive_4_5_cy = "11541", aerial_noise_cy = "11228", signal_above_1sigma = "true", rel_sd_4_5_aerial = "0.97", rel_sd_4_5_monument = "0.19", inactive_4_8_cy = "35851", rel_sd_4_8_aerial = "0.31", rel_sd_4_8_monument = "0.063" }
+runner = "fwaste-gaterun ka run KA-WST-16"
 [[ka]]
 id = "KA-WST-17"
 module = "fwaste-disposal::{airspace,cell}"
@@ -306,7 +312,9 @@ text = [
   "**KA-WST-17** (B1). ρ_w 0.70, 450,000 st/yr, cover fraction 0.20 → 0.05: AUF 0.560 → 0.665; cy/yr 803,571 → 676,692, saving 126,880 cy ($4.06 M at $32/cy).",
 ]
 units = "st/yr, st/cy, cy/yr, USD/cy, USD"
-
+inputs = { waste_only_auf = "0.70", annual_st = "450000", cover_frac_before = "0.20", cover_frac_after = "0.05", lambda_usd_per_cy = "32" }
+expected = { auf_before = "0.560", auf_after = "0.665", cy_before = "803571", cy_after = "676692", cy_saved = "126880", value_saved_usd = "4060150" }
+runner = "fwaste-gaterun ka run KA-WST-17"
 [[ka]]
 id = "KA-WST-18"
 module = "fwaste-disposal::mrf"
@@ -332,7 +340,9 @@ text = [
   "**KA-WST-19** (B1). 20 M cy remaining at 1.0 M t/yr (1,102,311 st/yr), AUF in [0.55, 0.85]: life [9.98, 15.42] yr.",
 ]
 units = "cy, t/yr, st/yr, st/cy, yr"
-
+inputs = { remaining_cy = "20000000", annual_metric_t = "1000000", auf_lo_st_per_cy = "0.55", auf_hi_st_per_cy = "0.85" }
+expected = { annual_st = "1102311", life_lo_yr = "9.98", life_hi_yr = "15.42" }
+runner = "fwaste-gaterun ka run KA-WST-19"
 [[ka]]
 id = "KA-WST-20"
 module = "fwaste-collect::{fleet,labor}"
@@ -345,7 +355,9 @@ text = [
   "**KA-WST-20** (B2). 50 peak routes, spare 8% → OfTotalFleet 54.348→55; OfActiveRoutes 54.0→54",
 ]
 units = "routes, trucks, fraction"
-
+inputs = { peak_routes = "50", spare_fraction = "0.08" }
+expected = { of_total_fleet_exact = "54.348", of_total_fleet_trucks = "55", of_active_routes_exact = "54.0", of_active_routes_trucks = "54" }
+runner = "fwaste-gaterun ka run KA-WST-20"
 [[ka]]
 id = "KA-WST-21"
 module = "fwaste-collect::{fleet,labor}"
@@ -358,7 +370,9 @@ text = [
   "**KA-WST-21** (B2). Availability 0.92 i.i.d., need 50 → P(≥50): N=55 0.7243; 57 0.9171; 58 0.9600",
 ]
 units = "routes, trucks, fraction"
-
+inputs = { need_routes = "50", availability = "0.92" }
+expected = { p_n55 = "0.7243", p_n57 = "0.9171", p_n58 = "0.9600" }
+runner = "fwaste-gaterun ka run KA-WST-21"
 [[ka]]
 id = "KA-WST-22"
 module = "fwaste-collect::{route,routeday}"
@@ -422,7 +436,9 @@ text = [
   "**KA-WST-25** (B2). 12 × 8.64 h; cap 10 h; overhead 0.5 h → Aggregate −1; one-hop 0; ring max-flow −1; 2×6 split 0",
 ]
 units = "h, routes"
-
+inputs = { routes = "12", hours_per_route = "8.64", shift_cap_hr = "10", overhead_hr = "0.5" }
+expected = { aggregate_delta = "-1", one_hop_delta = "0", ring_max_flow_delta = "-1", split_2x6_delta = "0" }
+runner = "fwaste-gaterun ka run KA-WST-25"
 [[ka]]
 id = "KA-WST-26"
 module = "fwaste-disposal::transfer"
@@ -1234,7 +1250,9 @@ text = [
   "**KA-WST-69** (B4). Zero escapes in 59 trials → 95% UB 1 − 0.05^(1/59) = 0.04951",
 ]
 units = "trials, probability"
-
+inputs = { trials = "59", alpha = "0.05" }
+expected = { upper_bound_95 = "0.04951" }
+runner = "fwaste-gaterun ka run KA-WST-69"
 [[ka]]
 id = "KA-WST-70"
 module = "fwaste-gym::{arena,env}"
@@ -1247,7 +1265,9 @@ text = [
   "**KA-WST-70** (B4). 50 × 1,000 stops × 260 d × 60 yr; 2 µs; 157 pairs → 780M; 26.0 min/arm; 136 h; 13 wk 34 min",
 ]
 units = "stops, days, years, pairs, µs, min, h"
-
+inputs = { routes = "50", stops_per_route = "1000", workdays_per_year = "260", horizon_years = "60", micros_per_stop_day = "2", pairs = "157", window_workdays = "65" }
+expected = { full_stop_days = "780000000", minutes_per_arm = "26.0", paired_hours_full = "136", paired_minutes_window = "34" }
+runner = "fwaste-gaterun ka run KA-WST-70"
 [[ka]]
 id = "KA-WST-71"
 module = "fwaste-disposal::closure"
@@ -1260,7 +1280,9 @@ text = [
   "**KA-WST-71** (B4). $250,000/yr × 30 yr at 4% → factor 17.292; PV $4,323,008",
 ]
 units = "USD/yr, USD, yr, percent"
-
+inputs = { annual_care_usd = "250000", post_closure_years = "30", discount_rate = "0.04" }
+expected = { pv_factor = "17.292", pv_usd = "4323008" }
+runner = "fwaste-gaterun ka run KA-WST-71"
 [[ka]]
 id = "KA-WST-72"
 module = "fwaste-disposal::closure"
@@ -1280,7 +1302,9 @@ text = [
   "**KA-WST-72 rev 2** (review R-A H4). $4,323,008 is the value at closure (yr 20). Level deposits over 20 yr need SFF(20, 4%) = 0.033582 → **$145,174/yr**, $1.45/HH/yr; equivalently CRF × $1,972,965, its PV today. Rev 1's CRF on the closure value overstated it 2.19×. Dates (review E28): valuation date = today; contributions at year-ends 1–20; closure at year 20; payments in years 21–50; PV today $1,972,965. Rev 1's $318,095/yr survives only as a separate fixture where the $4.323M value is located today.",
 ]
 units = "USD/yr, USD/household/yr, USD, yr, percent"
-
+inputs = { annual_care_usd = "250000", post_closure_years = "30", years_to_closure = "20", discount_rate = "0.04", households = "100000" }
+expected = { pv_at_closure_usd = "4323008", pv_today_usd = "1972965", sff = "0.033582", annual_deposit_usd = "145174", annual_per_household_usd = "1.45", same_date_crf_usd = "318095", mixed_date_refusal = "FWASTE-REF-123" }
+runner = "fwaste-gaterun ka run KA-WST-72"
 [[ka]]
 id = "KA-WST-73"
 module = "fwaste-gym::{arena,env}"
@@ -1293,7 +1317,9 @@ text = [
   "**KA-WST-73** (B4). Cut 8 route-h at $110; 40 misses/day at $50 → −$1,120/day and ineligible (obligation first)",
 ]
 units = "route hours, misses/day, USD/day"
-
+inputs = { cut_route_hours = "8", route_usd_per_hr = "110", misses_per_day = "40", penalty_usd_per_miss = "50" }
+expected = { net_usd_per_day = "-1120", obligation_eligible = "false" }
+runner = "fwaste-gaterun ka run KA-WST-73"
 [[ka]]
 id = "KA-WST-74"
 module = "fwaste-gym::{arena,env}"
@@ -1306,7 +1332,9 @@ text = [
   "**KA-WST-74** (B4). Burn +0.5 Mcy for +$3.0M; mark $14/cy → −$4.0M; blocked above $6/cy",
 ]
 units = "Mcy, USD/cy, USD"
-
+inputs = { extra_burn_cy = "500000", immediate_cash_usd = "3000000", terminal_mark_usd_per_cy = "14" }
+expected = { net_pv_usd = "-4000000", break_even_mark_usd_per_cy = "6", blocked_by_terminal_mark = "true" }
+runner = "fwaste-gaterun ka run KA-WST-74"
 [[ka]]
 id = "KA-WST-75"
 module = "fwaste-ingest::compile"
@@ -1412,7 +1440,9 @@ text = [
   "**KA-WST-83** (ADJ-05). KA-25 plus a 40-minute bridge detour: the flow screen passes; the schedule witness fails.",
 ]
 units = "min, schedule feasibility"
-
+inputs = { routes = "12", hours_per_route = "8.64", shift_cap_hr = "10", overhead_hr = "0.5", bridge_detour_min = "40" }
+expected = { flow_screen_delta = "-1", schedule_witness = "schedule_failed" }
+runner = "fwaste-gaterun ka run KA-WST-83"
 [[ka]]
 id = "KA-WST-84"
 module = "fwaste-collect::{fleet,labor}"

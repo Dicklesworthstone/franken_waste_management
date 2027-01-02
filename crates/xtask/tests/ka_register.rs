@@ -193,7 +193,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         revisions += row.revision.len();
         fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
     }
-    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 38));
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 53));
     let mut executable = reg
         .rows()
         .iter()
@@ -210,9 +210,17 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-04",
             "KA-WST-05",
             "KA-WST-06",
+            "KA-WST-07",
+            "KA-WST-08",
+            "KA-WST-16",
+            "KA-WST-17",
+            "KA-WST-19",
+            "KA-WST-20",
+            "KA-WST-21",
             "KA-WST-22",
             "KA-WST-23",
             "KA-WST-24",
+            "KA-WST-25",
             "KA-WST-26",
             "KA-WST-27",
             "KA-WST-28",
@@ -236,9 +244,16 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-64c",
             "KA-WST-65",
             "KA-WST-66",
+            "KA-WST-69",
+            "KA-WST-70",
+            "KA-WST-71",
+            "KA-WST-72",
+            "KA-WST-73",
+            "KA-WST-74",
             "KA-WST-76",
             "KA-WST-80",
             "KA-WST-81",
+            "KA-WST-83",
             "KA-WST-86",
             "KA-WST-91",
             "KA-WST-92",
@@ -636,7 +651,7 @@ fn an_inconsistent_register_or_reference_is_refused_with_ref_541() {
             2,
             "undefined reference: KA-WST-66 has no revision 2",
         ),
-        ("KA-WST-07", 1, "KA-WST-07 rev 1 has no executable fixture"),
+        ("KA-WST-10", 1, "KA-WST-10 rev 1 has no executable fixture"),
         ("KA-WST-04", 2, "KA-WST-04 rev 2 is stale: rev 3 is active"),
         ("KA-WST-01", 1, "KA-WST-01 rev 1 is stale: rev 2 is active"),
     ] {
@@ -1127,10 +1142,10 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     let inventory = reg.assignments_at(&root()).unwrap();
     assert_eq!(inventory["M1"]["base_numbers"], 76);
     assert_eq!(inventory["M1"]["cases"], 80);
-    assert_eq!(inventory["M1"]["declared"], 38);
+    assert_eq!(inventory["M1"]["declared"], 53);
     assert_eq!(
         inventory["M1"]["without_runner"].as_array().unwrap().len(),
-        42
+        27
     );
     assert_eq!(inventory["M1"]["without_module"], json!([]));
     assert_eq!(inventory["M1"]["milestone_target"], "2027-05-31");
@@ -1169,8 +1184,8 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     assert_eq!(assigned("KA-WST-76")["outstanding_provider"], json!(null));
     assert_eq!(assigned("KA-WST-04")["outstanding_provider"], json!(null));
     assert_eq!(
-        assigned("KA-WST-07")["outstanding_provider"],
-        "fwaste-disposal::{airspace,cell}"
+        assigned("KA-WST-09")["outstanding_provider"],
+        "fwaste-disposal::{lfg,leachate}"
     );
     assert_eq!(assigned("KA-WST-04")["milestone_target"], "2027-05-31");
     assert_eq!(assigned("KA-WST-87")["outstanding_provider"], json!(null));
@@ -1253,5 +1268,49 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
             "envelope_digest": format!("sha256:{:x}", Sha256::digest(&bytes)),
             "duration_ms": u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX),
             "exit_code": 0, "refusal_codes": [], "next_actions": []})
+    );
+}
+
+#[test]
+fn the_fifteen_disposal_fleet_and_gym_cases_run_at_their_active_revision_only() {
+    let started = Instant::now();
+    let reg = register();
+    let results = reg
+        .domain_answers(None)
+        .unwrap_or_else(|r| panic!("{}", shown(&r)));
+    let ids: Vec<_> = results.iter().map(|v| v["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, xtask::ka::DOMAIN_IDS);
+    for entry in &results {
+        assert_eq!(entry["synthetic"], true);
+        assert_eq!(entry["signed"], false);
+        let claims = entry["no_claim"].as_object().unwrap();
+        assert!(claims.len() == 8 && claims.values().all(|v| v == false));
+    }
+    let actual = |id: &str| &results.iter().find(|v| v["id"] == id).unwrap()["actual"];
+    // Revision 2 multiplies the volume as reported, 26,465.4 cy, not the longer product behind it.
+    assert_eq!(actual("KA-WST-08")["mass_st"], "15879.24");
+    assert_eq!(actual("KA-WST-72")["mixed_date_refusal"], "FWASTE-REF-123");
+    assert_eq!(actual("KA-WST-83")["flow_screen_delta"], "-1");
+    assert_eq!(actual("KA-WST-83")["schedule_witness"], "schedule_failed");
+
+    // A superseded revision, and a case another runner owns, are refused.
+    for (id, revision) in [
+        ("KA-WST-08", Some(1)),
+        ("KA-WST-16", Some(1)),
+        ("KA-WST-72", Some(1)),
+        ("KA-WST-05", None),
+        ("KA-WST-01", None),
+    ] {
+        let err = reg.domain_answers(Some((id, revision))).unwrap_err();
+        assert_eq!(err.code, RefCode::Ref541, "{id} {revision:?}");
+        assert_eq!(envelope(&err)["exit"], 8);
+    }
+
+    let bytes = serde_json::to_vec(&results).unwrap();
+    step(
+        "the_fifteen_disposal_fleet_and_gym_cases_run_at_their_active_revision_only",
+        started,
+        &bytes,
+        &[],
     );
 }

@@ -38,12 +38,14 @@ pub use fwaste_verify::plan::{Bullet, appendix_k, ids_in, is_ka_id};
 
 mod airspace;
 mod assignments;
+mod domain;
 mod route;
 mod stream;
 mod transfer;
 mod units;
 mod value;
 pub use airspace::AIRSPACE_IDS;
+pub use domain::DOMAIN_IDS;
 pub use route::ROUTE_IDS;
 pub use stream::STREAM_IDS;
 pub use transfer::TRANSFER_IDS;

@@ -7,7 +7,8 @@ use fwaste_core::{RefCode, Refusal};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use xtask::ka::{
-    AIRSPACE_IDS, ROUTE_IDS, Register, STREAM_IDS, TRANSFER_IDS, TWIN_IDS, UNIT_IDS, VALUE_IDS,
+    AIRSPACE_IDS, DOMAIN_IDS, ROUTE_IDS, Register, STREAM_IDS, TRANSFER_IDS, TWIN_IDS, UNIT_IDS,
+    VALUE_IDS,
 };
 
 pub(super) fn run(
@@ -46,6 +47,9 @@ pub(super) fn run(
     }
     if includes(&AIRSPACE_IDS) {
         measured.extend(reg.airspace_answers(requested)?);
+    }
+    if includes(&DOMAIN_IDS) {
+        measured.extend(reg.domain_answers(requested)?);
     }
     if includes(&ROUTE_IDS) {
         measured.extend(reg.route_answers(requested)?);
