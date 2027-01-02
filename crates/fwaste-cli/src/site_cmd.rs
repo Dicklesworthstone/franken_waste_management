@@ -485,7 +485,7 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
     }
     if verb.starts_with("twin.link.") {
         let state = cards.as_ref().map(|(c, _, _)| c);
-        return crate::link_cmd::read(call, as_of, &index, state, &rerun, report);
+        return crate::link_cmd::read(call, context, &index, state, &rerun, report);
     }
     let study = cards.as_ref().map(|(cards, _, _)| Study {
         index: &index,

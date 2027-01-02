@@ -7,8 +7,8 @@ use fwaste_wire::envelope::Envelope;
 use serde_json::{Value, json};
 
 pub(super) const CLEAN: &str = "lmop:10/hh:1000002";
-const NEAR: &str = "lmop:7/hh:1000001";
-const FAR: &str = "lmop:8/hh:1000001";
+pub(super) const NEAR: &str = "lmop:7/hh:1000001";
+pub(super) const FAR: &str = "lmop:8/hh:1000001";
 
 fn read(step: &str, args: &[&str], expected: i32) -> Envelope {
     let opts = flags();

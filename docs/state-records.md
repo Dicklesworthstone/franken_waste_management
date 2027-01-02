@@ -186,6 +186,41 @@ one copy per listing would count that amount twice.
 two records of one site. It cannot join permitted units, and it says nothing about ownership. A pair more than 10 km
 apart is refused with both records shown.
 
+### Compare two assignments for a tied reporter
+
+To see how a tie affects the amount, save one local Sim scenario. The
+example uses one of two listings for the same reporter. Supply a current
+Sim mandate for the named reviewer that permits `twin.link.review` and
+`twin.link.stats`. Keep the file private.
+
+```bash
+fwaste twin link review lmop:21203/hh:1007615 --index "$INDEX" --pin "$PIN" --world sim --principal "$REVIEWER" --mandate "$GRANT" --as-of 2026-12-01T05:46:55Z --disposition assign --out assigned.json --plan
+```
+
+Inspect `result.plan.review.scenario` and the alternative edges. Run the
+returned `next_actions[0].argv` to save exactly those bytes. The command
+checks the grant again, including its current expiry. A retry accepts an
+identical file and leaves any other file intact. To compare against
+leaving the reporter unassigned, repeat the preview with
+`--disposition withhold --out withheld.json`. Use the digest for that
+choice. Both choices require a tied edge with coordinates in the same
+state no more than 10 km apart.
+
+The save returns a statistics command if the grant permits it. A separate
+reader can also supply the file and its `result.review.digest` in Replay.
+
+```bash
+fwaste twin link stats --index "$INDEX" --pin "$PIN" --world replay --as-of 2026-12-01T05:46:55Z --review assigned.json --review-pin "$REVIEW_PIN"
+```
+
+Compare `annual_disposal.if_applied.linked` with `annual_disposal.linked`
+under `result.link_stats`. Assigning this reporter raises the lower end by
+3,283,985.3 metric tons. Withholding it lowers the upper end by the same
+amount. Each file describes one reporter. The original review queue and
+source records stay intact. The cut dates the inputs. The digest checks
+the supplied scenario, without attesting who made it or resolving the
+identity question.
+
 ## Export a card
 
 Preview the redacted file before writing it. The preview reads both pinned inputs and checks the site,

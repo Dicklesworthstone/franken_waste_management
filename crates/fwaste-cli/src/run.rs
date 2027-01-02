@@ -480,6 +480,21 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         }
     };
 
+    // A plain link comparison is public. Saving a local assignment is a
+    // governed Sim evidence request, never a change to the identity spine.
+    let save_review = crate::link_cmd::saving(&call);
+    let replay_review =
+        verb.id == "twin.link.stats" && (call.has("--review") || call.has("--review-pin"));
+    if (save_review && world != World::Sim)
+        || (replay_review && !matches!(world, World::Sim | World::Replay))
+    {
+        return AuthzRefusal::new(
+            authz_codes::REF_WORLD_DISALLOWS,
+            "Save a link scenario only in Sim. Read it in Sim or Replay. Omit the review flags for the original comparison.",
+        )
+        .envelope_with_context(verb.id, world, &as_of, None, principal_opt.map(str::to_string));
+    }
+
     // Load optional Charter mandate and run full authorization for governed actions or whenever a mandate is attached.
     let loaded_mandate = match mandate_arg {
         Some(path) => match load_mandate(path, verb.id, world, &as_of, principal_opt) {
@@ -501,7 +516,12 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         now_secs: effective_now_secs,
         receipt_world_for_reality_guard: None,
     };
-    let allowed = authorize_call(&auth).and_then(|()| {
+    let permission = if save_review {
+        authorize(&auth).map(|_| ())
+    } else {
+        authorize_call(&auth)
+    };
+    let allowed = permission.and_then(|()| {
         if verb.id == "claim.show" && call.has("--monitor") {
             monitor::authorize_read(auth, "forecast.monitor")?;
         } else if verb.id == "replay" && call.has("--calibrate") {
@@ -794,6 +814,9 @@ fn evidence_read(call: &Call, context: ReadContext<'_>, world: World) -> Option<
         | "source.sentinel" => crate::source_cmd::read(call, as_of),
         _ => return None,
     };
+    if read.ok && crate::link_cmd::saving(call) {
+        return Some(crate::link_cmd::follow(call, context, read));
+    }
     if !globals.plan || !read.ok {
         return Some(context.finish(read));
     }
@@ -822,6 +845,9 @@ fn evidence_plan(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         "pin":call.flag("--pin"),"ready":true,"expected_exit":0,"expected_refusals":[]});
     if let Some(pin) = call.flag("--cards-pin") {
         plan["cards_pin"] = json!(pin);
+    }
+    if let Some(pin) = call.flag("--review-pin") {
+        plan["review_pin"] = json!(pin);
     }
     if verb == "claim.show" && call.has("--monitor") {
         plan["verbs"] = json!([verb, "forecast.monitor"]);

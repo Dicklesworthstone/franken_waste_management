@@ -25,6 +25,8 @@ mod authority;
 mod cli_step;
 #[path = "cli/geo.rs"]
 mod geo;
+#[path = "cli/link_review.rs"]
+mod link_review;
 #[path = "cli/links.rs"]
 mod links;
 #[path = "cli/receipt_plan.rs"]

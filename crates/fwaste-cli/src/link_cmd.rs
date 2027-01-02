@@ -1,7 +1,7 @@
 //! Program IDs that join an LMOP listing to a federal reporter, and what each join can support.
 //! A shared ID is a site-level crosswalk. It never joins units, and it says nothing about owners.
 use crate::grammar::Call;
-use crate::run::{envelope, usage};
+use crate::run::{ReadContext, envelope, usage};
 use crate::site_cmd::{meters, scaled, tons};
 use fwaste_core::{RefCode, Refusal};
 use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, NextAction};
@@ -10,6 +10,9 @@ use fwaste_wire::site::{Cards, Index, Listing, Place, Reporter};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+
+mod review;
+pub(crate) use review::{follow, saving};
 
 /// Two records of one site this far apart cannot both be right (FWASTE-REF-903).
 const DEFECT_M: u32 = 10_000;
@@ -211,6 +214,7 @@ fn annual_disposal(
     index: &Index,
     reporters: &[(&String, &Reporter)],
     listings: &BTreeMap<&str, Vec<&Link<'_>>>,
+    choice: Option<&review::Review>,
 ) -> Option<Value> {
     let scale = reporters
         .iter()
@@ -219,6 +223,7 @@ fn annual_disposal(
         .unwrap_or_default();
     let mut missing = Vec::new();
     let mut pending = Vec::new();
+    let mut chosen_mass = None;
     let (mut low, mut high, mut total) = (0i128, 0i128, 0i128);
     for &(key, r) in reporters {
         let candidates = listings.get(key.as_str());
@@ -235,6 +240,9 @@ fn annual_disposal(
         };
         let amount = scaled(annual, scale)?;
         total = total.checked_add(amount)?;
+        if choice.is_some_and(|c| c.reporter == *key) {
+            chosen_mass = Some(amount);
+        }
         if candidates.is_some() {
             high = high.checked_add(amount)?;
             if !disputed {
@@ -250,7 +258,7 @@ fn annual_disposal(
         (count > 0).then(|| tons(Decimal::new(n, scale).expect("scale from annual filing")))
     };
     let linked = (count > 0).then(|| json!({"lo":amount(low),"hi":amount(high)}));
-    Some(json!({
+    let mut summary = json!({
         "basis":{"mass":"as_disposed","year":"RY2023","geography":"reporter_state",
             "assignment":"at_most_one_listing_per_reporter"},
         "evidence":{"class":"derived","hh_release":index.hh_sha256,"lmop_release":index.lmop_sha256},
@@ -260,7 +268,23 @@ fn annual_disposal(
         "with_annual":count,"missing_annual":missing,"reported":amount(total),
         "without_listing":amount(total - high),"awaiting_review":amount(high - low),
         "linked":linked,"pending":pending
-    }))
+    });
+    if let Some(choice) = choice {
+        // Restrict an existing interval. An absent filing is outside
+        // both totals. Never turn it into a reported zero.
+        let (lo, hi) = match chosen_mass {
+            Some(n) if choice.assigns() => (low.checked_add(n)?, high),
+            Some(n) => (low, high.checked_sub(n)?),
+            None => (low, high),
+        };
+        let conditional = (count > 0).then(|| json!({"lo":amount(lo),"hi":amount(hi)}));
+        summary["if_applied"] = json!({
+            "reporter":format!("hh:{}", choice.reporter),
+            "annual_2023":chosen_mass.and_then(amount),
+            "linked":conditional,"remaining_reporters":pending.len().checked_sub(1)?
+        });
+    }
+    Some(summary)
 }
 
 enum StatsError {
@@ -273,6 +297,8 @@ fn stats(
     cards: Option<&Cards>,
     as_of: &str,
     state: Option<&str>,
+    all: &[Link<'_>],
+    choice: Option<&review::Review>,
 ) -> Result<Value, StatsError> {
     let here = |p: &Place| state.is_none_or(|s| p.state == s);
     let listings: Vec<_> = index.lmop.values().filter(|l| here(&l.place)).collect();
@@ -280,12 +306,11 @@ fn stats(
     if listings.is_empty() && reporters.is_empty() {
         return Err(StatsError::NoRecords);
     }
-    let all = links(index);
     let mut joined = BTreeMap::<&str, Vec<&Link<'_>>>::new();
-    for link in &all {
+    for link in all {
         joined.entry(link.reporter).or_default().push(link);
     }
-    let annual = annual_disposal(index, &reporters, &joined).ok_or(StatsError::Overflow)?;
+    let annual = annual_disposal(index, &reporters, &joined, choice).ok_or(StatsError::Overflow)?;
     let mut found: Vec<&Link<'_>> = all.iter().filter(|l| l.within(state)).collect();
     let count = |test: &dyn Fn(&Link<'_>) -> bool| found.iter().filter(|l| test(l)).count();
     let far = |lo: u32, hi: u32| count(&|l| l.meters.is_some_and(|m| m > lo && m <= hi));
@@ -330,17 +355,30 @@ fn stats(
 
 pub(crate) fn read(
     call: &Call,
-    as_of: &str,
+    context: ReadContext<'_>,
     index: &Index,
     cards: Option<&Cards>,
     rerun: &[String],
     mut report: Value,
 ) -> Envelope {
     let verb = call.verb.id;
+    let as_of = context.as_of;
     let mut env = envelope(verb, as_of, ExitCode::Ok, None);
+    let all = links(index);
     if verb == "twin.link.stats" {
         let state = call.flag("--state").map(str::to_ascii_uppercase);
-        report["link_stats"] = match stats(index, cards, as_of, state.as_deref()) {
+        let choice = match review::open(call, as_of, index, &all, state.as_deref(), &mut report) {
+            Ok(choice) => choice,
+            Err(env) => return *env,
+        };
+        report["link_stats"] = match stats(
+            index,
+            cards,
+            as_of,
+            state.as_deref(),
+            &all,
+            choice.as_ref(),
+        ) {
             Ok(found) => found,
             Err(StatsError::NoRecords) => {
                 let why =
@@ -356,7 +394,6 @@ pub(crate) fn read(
         };
     } else {
         let asked = &call.args[0];
-        let all = links(index);
         let Some(link) = all.iter().find(|l| l.id() == *asked) else {
             let why =
                 "No link has that ID. Use lmop:N/hh:NNNNNNN as printed by fwaste twin link stats.";
@@ -389,6 +426,12 @@ pub(crate) fn read(
             "compared":link.compare(),"needs_review":link.reasons(),"also_claimed_by":link.rivals});
         if call.has("--relation") {
             report["link"]["relations"] = link.relations();
+        }
+        if !link.defect()
+            && saving(call)
+            && let Err(blocked) = review::save(call, context, link, index, &mut report)
+        {
+            return *blocked;
         }
     }
     // Distances use the platform's sine and square root.

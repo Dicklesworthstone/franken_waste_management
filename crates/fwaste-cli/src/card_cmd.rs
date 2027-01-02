@@ -8,6 +8,7 @@
 //! The file is written beside its destination and published whole. A new name must still be
 //! free. Only a reproducible export of the same site is ever replaced.
 use crate::grammar::Call;
+use crate::local_file::{destination, digest, put, standing};
 use crate::run::{envelope, is_sha256_digest, usage};
 use crate::site_cmd::{filing, qualified};
 use crate::twin_cmd::Study;
@@ -15,15 +16,9 @@ use fwaste_core::{RefCode, Refusal};
 use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
 use fwaste_wire::envelope::{Envelope, ExitCode, NextAction, check_as_of};
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 
 const FORMAT: &str = "fwaste-card-export-v1";
-/// Far above any card. A larger file at the destination is something else and isn't read.
-const LARGEST: u64 = 1 << 20;
 /// What a state release can say about a site. The export lists these and gives none of them.
 const WITHHELD: [&str; 5] = [
     "remaining_capacity",
@@ -32,10 +27,6 @@ const WITHHELD: [&str; 5] = [
     "owner_and_operator_names",
     "comparison_with_federal_filing",
 ];
-
-fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
-}
 
 impl Study<'_> {
     /// The federal record of `hh:<key>`, and the state releases it leaves out.
@@ -189,89 +180,4 @@ impl Study<'_> {
         }
         env
     }
-}
-
-/// Read a bounded regular file for validation and the last check before publication.
-fn standing(out: &Path) -> Result<Option<Vec<u8>>, String> {
-    let about = match fs::symlink_metadata(out) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("could not be looked at ({e})")),
-        Ok(about) => about,
-    };
-    if !about.is_file() {
-        return Err("is not a regular file".into());
-    }
-    if about.len() > LARGEST {
-        return Err("is too large to be a card".into());
-    }
-    let mut bytes = Vec::new();
-    File::open(out)
-        .and_then(|f| f.take(LARGEST + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("could not be read ({e})"))?;
-    if bytes.len() as u64 > LARGEST {
-        return Err("grew beyond the size of a card".into());
-    }
-    Ok(Some(bytes))
-}
-
-/// Inspect only. A preview cannot reserve a name or guarantee a later write.
-fn destination(out: &Path) -> io::Result<&Path> {
-    if out.file_name().is_none() || out.as_os_str().as_encoded_bytes().ends_with(b"/") {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "it names no file",
-        ));
-    }
-    let dir = match out.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
-    let meta = fs::metadata(dir)?;
-    if !meta.is_dir() || meta.permissions().readonly() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "unwritable parent",
-        ));
-    }
-    Ok(dir)
-}
-
-/// Publish the completed file. Return false if another writer changed the destination.
-fn put(dir: &Path, out: &Path, before: Option<&[u8]>, bytes: &[u8]) -> io::Result<bool> {
-    let name = out.file_name().expect("destination checks the file name");
-    let mut part = OsString::from(".");
-    part.push(name);
-    part.push(format!(".{}.part", std::process::id()));
-    let part = dir.join(part);
-    // Opened outside the cleanup below: a file already there is another run's.
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&part)?;
-    let moved = file
-        .write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| {
-            if before.is_none() {
-                // A rename would overwrite a concurrent first writer even after an absence check.
-                return match fs::hard_link(&part, out) {
-                    Ok(()) => Ok(true),
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-                    Err(e) => Err(e),
-                };
-            }
-            if standing(out).map_err(io::Error::other)?.as_deref() != before {
-                return Ok(false);
-            }
-            fs::rename(&part, out).map(|()| true)
-        });
-    // A link leaves a second name for the same file. A failed publication leaves only our part.
-    if before.is_none() || !matches!(moved, Ok(true)) {
-        fs::remove_file(&part)?;
-    }
-    let published = moved?;
-    if published {
-        File::open(dir)?.sync_all()?;
-    }
-    Ok(published)
 }

@@ -1554,7 +1554,7 @@ words = ["twin", "link", "review"]
 milestone = "M0"
 section = "36.5"
 args = ["edge"]
-flags = ["--index <file>", "--pin <digest>", "--relation"]
+flags = ["--index <file>", "--pin <digest>", "--relation", "--disposition <assign|withhold>", "--out <file>", "--review-pin <digest>"]
 required = ["--index", "--pin"]
 
 [[verb]]
@@ -1562,7 +1562,7 @@ id = "twin.link.stats"
 words = ["twin", "link", "stats"]
 milestone = "M0"
 section = "36.5"
-flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--state <state>"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--state <state>", "--review <file>", "--review-pin <digest>"]
 required = ["--index", "--pin"]
 
 [[verb]]
