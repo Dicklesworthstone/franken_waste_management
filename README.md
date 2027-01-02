@@ -1917,6 +1917,13 @@ A changed rights file requires a new export and pin. Omit `--use` to see the per
 route and required notices. A matching digest binds these files to the operator's receipt.
 It cannot establish that a newer policy has been supplied.
 
+For a source in the M0 registry, the reader also compares every grant with the terms of
+that release, including releases outside the current cut. A new digest cannot move an
+isolated release into the federal lane or add redistribution rights. The reader returns
+`FWASTE-REF-250` even on a preview if the terms differ. Get a fresh pair and its pin
+from the operator. For a feed outside the registry, the reader checks the format and
+routing rules. The operator remains responsible for its terms.
+
 `--as-of` includes publications and retrievals through that UTC second, capped at the export
 cut. `--valid-at` selects business dates up to and including that day and defaults to the UTC
 date of `--as-of`. Add `--max-age-days N` to refuse a release older than N days at that

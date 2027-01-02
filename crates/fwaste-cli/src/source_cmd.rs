@@ -2,6 +2,7 @@
 //! the catalog and its separate rights file. Neither the mirror DB nor the network is opened.
 use crate::grammar::Call;
 use crate::run::{envelope, usage};
+use fwaste_core::rights::builtin_m0;
 use fwaste_core::time::{Date, TxTime};
 use fwaste_core::{RefCode, Refusal};
 use fwaste_wire::canonical::from_canonical_json;
@@ -37,6 +38,72 @@ pub(crate) fn hex(s: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// An operator pin establishes byte identity. Known sources also have
+/// immutable release terms. Check them once per grant, including entries
+/// attached to quarantined pages and ones outside the requested time cut.
+fn valid_grants(rights: &Rights) -> bool {
+    let registry: Vec<_> = builtin_m0().collect();
+    rights.iter().all(|(reference, policy)| {
+        let Some(source) = rights_source(reference) else {
+            return false;
+        };
+        if policy.source != source {
+            return false;
+        }
+        if let Some(record) = registry.iter().find(|r| r.rights_ref == *reference) {
+            return record.catalog_release(source).as_ref() == Ok(policy);
+        }
+        // A new key cannot move a registered source into another lane.
+        // Independently pinned feeds outside this registry still have to
+        // meet the wire contract. Never infer an export right from a tier.
+        !registry
+            .iter()
+            .any(|r| rights_source(&r.rights_ref) == Some(source))
+            && valid_external(policy)
+    })
+}
+
+fn valid_external(policy: &Release) -> bool {
+    use fwaste_core::rights::LicenceId::*;
+    let public = [
+        PublicDomainUsFederal,
+        OpenGovernment,
+        CcBy,
+        Cc0,
+        Apache2,
+        CdlaPermissive2,
+        Odbl,
+        FactsOnlyState,
+        FoiaCopy,
+    ];
+    let odbl = policy.licence == Odbl.as_str();
+    let isolated = policy.t3_isolated_lane;
+    let mut uses = BTreeSet::new();
+    public
+        .iter()
+        .any(|licence| policy.licence == licence.as_str())
+        && matches!(policy.tier.as_str(), "T1" | "T2" | "T3")
+        && !policy.release.trim().is_empty()
+        && policy.theme.as_ref().is_none_or(|s| !s.trim().is_empty())
+        && policy.attributions.iter().all(|s| !s.trim().is_empty())
+        && policy
+            .permitted_uses
+            .iter()
+            .all(|u| USES.contains(&u.as_str()) && uses.insert(u))
+        && allows(policy, local_use(policy))
+        && (!isolated || (policy.tier == "T3" && !allows(policy, "internal_t1_lane")))
+        && policy.share_alike_odbl == odbl
+        && policy.open_geo_1_review_required == odbl
+        && policy.route
+            == if odbl {
+                "isolated_open_road_odbl"
+            } else if isolated {
+                "isolated_t3_lane"
+            } else {
+                "standard_permissive"
+            }
+}
+
 fn load(dir: &Path, pin: &str) -> Result<(Catalog, Rights), RefCode> {
     let corrupt = RefCode::Ref530;
     let denied = RefCode::Ref250;
@@ -47,30 +114,13 @@ fn load(dir: &Path, pin: &str) -> Result<(Catalog, Rights), RefCode> {
     }
     let bytes = pinned(&dir.join("rights.json"), &catalog.rights_digest).ok_or(denied)?;
     let rights: Rights = from_canonical_json(&bytes).map_err(|_| denied)?;
+    if !valid_grants(&rights) {
+        return Err(denied);
+    }
     let mut ids = BTreeSet::new();
     for row in &catalog.snapshots {
         let policy = rights.get(&row.rights_ref).ok_or(denied)?;
-        if row.source != policy.source
-            || rights_source(&row.rights_ref) != Some(row.source.as_str())
-            || !matches!(policy.tier.as_str(), "T1" | "T2" | "T3")
-            || policy.release.trim().is_empty()
-            || policy.licence.trim().is_empty()
-            || !policy
-                .permitted_uses
-                .iter()
-                .all(|u| USES.contains(&u.as_str()))
-            || !allows(policy, local_use(policy))
-            || (policy.t3_isolated_lane
-                && (policy.tier != "T3" || allows(policy, "internal_t1_lane")))
-            || policy.route
-                != if policy.share_alike_odbl {
-                    "isolated_open_road_odbl"
-                } else if policy.t3_isolated_lane {
-                    "isolated_t3_lane"
-                } else {
-                    "standard_permissive"
-                }
-        {
+        if row.source != policy.source {
             return Err(denied);
         }
         if !row.id.strip_prefix("snap:").is_some_and(|v| hex(v, 24))

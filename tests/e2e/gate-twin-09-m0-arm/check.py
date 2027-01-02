@@ -48,7 +48,8 @@ def registration():
                         "tests/e2e/bd-037/fixture.rs", "ingest/crates/fwaste-mirror/src/catalog.rs",
                         "ingest/crates/fwaste-mirror/src/lib.rs",
                         "tests/e2e/bd-027/cargo_wait.sh", "registries/refusals.toml",
-                        "crates/fwaste-wire/src/source.rs", "ingest/crates/fwaste-ingest/src/licence.rs",
+                        "crates/fwaste-wire/src/source.rs", "crates/fwaste-core/src/rights.rs",
+                        "ingest/crates/fwaste-ingest/src/licence.rs",
                         "ingest/crates/fwaste-ingest/tests/gate_twin_09_m0.rs",
                         "ingest/crates/fwaste-mirror/tests/mirror_cli.rs"])
 

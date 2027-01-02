@@ -30,6 +30,7 @@ pub mod money;
 pub mod ratio;
 pub mod refusal;
 pub mod registry;
+pub mod rights;
 pub mod route;
 pub mod stream;
 pub mod time;

@@ -1,13 +1,13 @@
 //! Build an offline, release-bound source catalog without linking ingest into the agent.
 use super::{Flags, err_envelope, ok_envelope};
-use fwaste_ingest::licence::{IntendedUse, RightsRegistry, ServiceRoute, evaluate_use};
+use fwaste_ingest::licence::RightsRegistry;
 use fwaste_ingest::mirror::{DB_FILE, MirrorStore};
 use fwaste_ingest::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use fwaste_ingest::sources::{FetchStatus, KnownAtCut, LicenceTier, SourceSnapshot};
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::envelope::{Envelope, ExitCode, NextAction};
 use fwaste_wire::source::{
-    Catalog, FORMAT, MAX_FILE_BYTES, Release, Rights, Snapshot, Status, USES, rights_source,
+    Catalog, FORMAT, MAX_FILE_BYTES, Release, Rights, Snapshot, Status, rights_source,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -33,40 +33,9 @@ fn release(registry: &RightsRegistry, snap: &SourceSnapshot) -> IngestResult<Rel
     {
         return Err(denied().into());
     }
-    let local = if record.t3_isolated_lane {
-        IntendedUse::InternalT3IsolatedLane
-    } else {
-        IntendedUse::InternalT1Lane
-    };
-    let obligations = evaluate_use(record, &snap.source, local)?;
-    let mut permitted_uses = Vec::new();
-    for name in USES {
-        let usage = IntendedUse::parse(name)?;
-        match evaluate_use(record, &snap.source, usage) {
-            Ok(_) => permitted_uses.push(name.to_owned()),
-            Err(IngestError::Refused(r))
-                if matches!(r.code, codes::REF_RIGHTS_DENIED | codes::REF_T3_ISOLATED) => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(Release {
-        source: snap.source.clone(),
-        release: record.release.clone(),
-        theme: record.theme.clone(),
-        licence: record.licence.as_str().to_owned(),
-        tier: snap.tier.as_str().to_owned(),
-        permitted_uses,
-        route: match obligations.route {
-            ServiceRoute::StandardPermissive => "standard_permissive",
-            ServiceRoute::IsolatedT3Lane => "isolated_t3_lane",
-            ServiceRoute::IsolatedOpenRoadOdbl => "isolated_open_road_odbl",
-        }
-        .to_owned(),
-        attributions: obligations.attributions.into_iter().collect(),
-        share_alike_odbl: obligations.share_alike_odbl,
-        open_geo_1_review_required: obligations.open_geo_1_review_required,
-        t3_isolated_lane: obligations.t3_isolated_lane,
-    })
+    record
+        .catalog_release(&snap.source)
+        .map_err(IngestError::from)
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> IngestResult<()> {

@@ -73,7 +73,7 @@ impl Status {
 /// Keyed by the exact rights reference, never by tier alone.
 pub type Rights = BTreeMap<String, Release>;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Release {
     pub source: String,

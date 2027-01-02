@@ -287,6 +287,158 @@ fn a_new_catalog_pin_cannot_turn_a_malformed_key_into_a_grant() {
 }
 
 #[test]
+fn a_new_pin_cannot_rewrite_the_terms_of_a_registered_release() {
+    let dir = Files::new("grants");
+    let (mut catalog, original) = expected();
+    let local = "internal_t3_isolated_lane";
+    let sharing = "redistribute_derived_database";
+    let public = fixture::PUBLIC_REF;
+    let isolated = fixture::ISOLATED_REF;
+    for (reference, change) in [
+        (public, json!({"licence":"unresolved"})),
+        (public, json!({"licence":"invented"})),
+        (public, json!({"licence":"commercial_restricted"})),
+        (public, json!({"licence":"odbl"})),
+        (
+            public,
+            json!({"permitted_uses":["internal_t1_lane","internal_t1_lane"]}),
+        ),
+        (public, json!({"open_geo_1_review_required":true})),
+        (public, json!({"theme":"transportation"})),
+        (public, json!({"release":"other-year"})),
+        (isolated, json!({"tier":"T2"})),
+        (isolated, json!({"attributions":[" "]})),
+        (isolated, json!({"attributions":[]})),
+        (isolated, json!({"attributions":["some other release"]})),
+        (
+            isolated,
+            json!({"permitted_uses":[local,"commercial_internal",sharing]}),
+        ),
+        (
+            isolated,
+            json!({"t3_isolated_lane":false,"route":"standard_permissive",
+                         "permitted_uses":["internal_t1_lane",local,"commercial_internal"]}),
+        ),
+    ] {
+        let mut rights = original.clone();
+        rights[reference]
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        catalog["rights_digest"] = json!(digest(&serde_json::to_vec(&rights).unwrap()));
+        let pin = dir.save(&catalog, &rights);
+        for args in [
+            &["rights", ISOLATED, "--use", sharing][..],
+            &["status", PUBLIC],
+            &["snapshots", PUBLIC],
+            &["sentinel"],
+            &["drift", PUBLIC],
+            &["rights", ISOLATED, "--plan"],
+        ] {
+            let env = dir.inspect(&pin, CUT, args);
+            assert_eq!(env.exit.code(), 7, "{change} {args:?}");
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-250");
+            assert!(env.result.is_none() && !env.next_actions.is_empty());
+        }
+    }
+    let (catalog, rights) = expected();
+    let pin = dir.save(&catalog, &rights);
+    assert!(dir.inspect(&pin, CUT, &["rights", ISOLATED, "--plan"]).ok);
+    assert!(
+        dir.inspect(&pin, CUT, &["rights", PUBLIC, "--use", sharing])
+            .ok
+    );
+    assert!(dir.inspect(&pin, CUT, &["rights", ISOLATED]).ok);
+}
+
+#[test]
+fn every_m0_release_keeps_its_own_route_and_uses_in_the_offline_reader() {
+    use fwaste_core::rights::builtin_m0;
+    use fwaste_wire::source::{USES, rights_source};
+
+    let dir = Files::new("registry");
+    let (fixture, terms) = expected();
+    let mut tested = 0;
+    for record in builtin_m0() {
+        let key = &record.rights_ref;
+        let source = rights_source(key).unwrap();
+        let mut snapshot = fixture["snapshots"][0].clone();
+        snapshot["rights_ref"] = json!(key);
+        snapshot["source"] = json!(source);
+        let mut catalog = fixture.clone();
+        catalog["snapshots"] = json!([snapshot]);
+        let save = |mut policy: Value| {
+            policy["source"] = json!(source);
+            let rights = json!({(key): policy});
+            let mut c = catalog.clone();
+            c["rights_digest"] = json!(digest(&serde_json::to_vec(&rights).unwrap()));
+            dir.save(&c, &rights)
+        };
+        let projection = record.catalog_release(source);
+        if matches!(
+            source,
+            "paid.eref" | "tenant.private_rates" | "unresolved.pending_review"
+        ) {
+            assert!(projection.is_err());
+            // A repinned public grant cannot reclassify a withheld source.
+            let pin = save(terms[fixture::PUBLIC_REF].clone());
+            let env = dir.inspect(&pin, CUT, &["rights", source]);
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-250");
+            assert!(env.result.is_none());
+            continue;
+        }
+        let mut policy = serde_json::to_value(projection.unwrap()).unwrap();
+        let pin = save(policy.clone());
+        let isolated = source == ISOLATED;
+        let open_road = matches!(source, "overture.transportation" | "ms.building_footprints");
+        assert_eq!(policy["share_alike_odbl"], open_road);
+        assert_eq!(policy["open_geo_1_review_required"], open_road);
+        assert_eq!(policy["t3_isolated_lane"], isolated);
+        assert_eq!(
+            policy["route"],
+            if open_road {
+                "isolated_open_road_odbl"
+            } else if isolated {
+                "isolated_t3_lane"
+            } else {
+                "standard_permissive"
+            }
+        );
+        for usage in USES {
+            let env = dir.inspect(&pin, CUT, &["rights", source, "--use", usage]);
+            if isolated && !matches!(usage, "internal_t3_isolated_lane" | "commercial_internal") {
+                assert_eq!(env.exit.code(), 7);
+                assert_eq!(
+                    env.refusals[0].code,
+                    if usage == "internal_t1_lane" {
+                        "FWASTE-REF-252"
+                    } else {
+                        "FWASTE-REF-250"
+                    }
+                );
+            } else {
+                assert!(env.ok, "{source} {usage}");
+                assert_eq!(env.result.unwrap()["source"]["rights"], policy);
+            }
+            tested += 1;
+        }
+        // Supply a coherent alternate route *and* a matching pin. Even
+        // valid combinations of fields must match this release exactly.
+        if open_road {
+            policy["route"] = json!("standard_permissive");
+            policy["share_alike_odbl"] = json!(false);
+            policy["open_geo_1_review_required"] = json!(false);
+            policy["licence"] = json!("cdla_permissive_2");
+        } else {
+            policy["release"] = json!("another-revision");
+        }
+        let env = dir.inspect(&save(policy), CUT, &["rights", source]);
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-250");
+    }
+    assert_eq!(tested, 10 * USES.len());
+}
+
+#[test]
 fn stale_tied_partial_and_invalid_inputs() {
     let dir = Files::new("invalid");
     let (mut catalog, mut rights) = expected();

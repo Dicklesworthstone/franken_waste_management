@@ -171,6 +171,23 @@ impl IngestError {
     }
 }
 
+impl From<fwaste_core::CoreError> for IngestError {
+    fn from(error: fwaste_core::CoreError) -> Self {
+        use fwaste_core::CoreError;
+        match error {
+            CoreError::Refused(r) => IngestRefusal {
+                code: r.code.number(),
+                cause: r.cause,
+                evidence: r.evidence,
+                args: r.args,
+            }
+            .into(),
+            CoreError::Invalid(message) => Self::Usage(message),
+            CoreError::Arith(e) => Self::Usage(e.to_string()),
+        }
+    }
+}
+
 impl From<IngestRefusal> for IngestError {
     fn from(r: IngestRefusal) -> Self {
         IngestError::Refused(r)
