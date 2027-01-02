@@ -19,6 +19,11 @@ const REPORT: &str = "evidence/bootstrap/BD-000/report.json";
 pub(super) const MIRROR: &str = "bin/fwaste-mirror";
 
 pub(super) fn uses_mirror(id: &str) -> bool {
+    id == "e2e:bd-227" || uses_retained_mirror(id)
+}
+
+// The F3 exercise uses the approved binary on synthetic rosters only.
+fn uses_retained_mirror(id: &str) -> bool {
     matches!(id, "e2e:bd-001" | "e2e:bd-200")
 }
 
@@ -154,7 +159,7 @@ pub(super) fn verify(
             }
             run.as_str()
         }
-        id if uses_mirror(id) => "week1-20261201",
+        id if uses_retained_mirror(id) => "week1-20261201",
         _ => return Ok(None),
     };
     let bound = |name: &str| {
@@ -180,7 +185,7 @@ pub(super) fn verify(
     }
     let source = repo.canonicalize().map_err(missing)?;
     let drill = cmd.id == "e2e:bd-200";
-    let selected = if uses_mirror(&cmd.id) {
+    let selected = if uses_retained_mirror(&cmd.id) {
         let report = bound(REPORT)?;
         let report_pin = format!("{:x}", Sha256::digest(report.as_bytes()));
         if pin != "4a33a527109d54bb974b55fb2875ae5e15ac32d1f39825bd71d2c1867c8d6e17"

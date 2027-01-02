@@ -791,6 +791,77 @@ fn cli_keeps_two_retrieval_days_at_a_single_release_cut() {
 }
 
 #[test]
+fn cli_end_to_end_bd_227_registered_roster() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local-f3".into());
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let dir = base.join(format!("bd-227-{}", std::process::id()));
+    fs::create_dir_all(base).unwrap();
+    fs::create_dir(&dir).unwrap();
+    let capture = TempDir(dir);
+    let output = Command::new("timeout")
+        .args([
+            "-k",
+            "10",
+            "780",
+            "bash",
+            "tests/e2e/bd-227/run.sh",
+            "--registered",
+        ])
+        .current_dir(root)
+        .env("FWASTE_E2E_RUN_ID", &run)
+        .env("FWASTE_E2E_CAPTURE", capture.path())
+        .env("FWASTE_MIRROR", env!("CARGO_BIN_EXE_fwaste-mirror"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = String::from_utf8(output.stdout).unwrap();
+    assert!(log.ends_with('\n'));
+    assert_eq!(log.lines().count(), 257);
+    assert_eq!(fs::read_dir(capture.path()).unwrap().count(), 257);
+    let mut names = std::collections::BTreeSet::new();
+    for (i, line) in log.lines().enumerate() {
+        let step: Value = serde_json::from_str(line).unwrap();
+        let name = step["step"].as_str().unwrap();
+        assert!(names.insert(name.to_owned()), "repeated {name}");
+        assert_eq!(step["bead"], "BD-227");
+        assert_eq!(step["gate"], "GATE-TWIN-01");
+        assert_eq!(step["run_id"], run);
+        let exit = match i {
+            246..=252 => 2,
+            255 => 8,
+            _ => 0,
+        };
+        assert_eq!(step["exit_code"], exit, "{name}");
+        let file = format!("{:x}", Sha256::digest(name.as_bytes()));
+        let frame = fs::read(capture.path().join(file)).unwrap();
+        let raw = frame
+            .strip_prefix(format!("{line}\n").as_bytes())
+            .expect("logged capture");
+        let env = Envelope::<Value>::decode(raw).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(i32::from(env.exit.code()), exit);
+        assert_eq!(
+            step["envelope_digest"],
+            format!("sha256:{:x}", Sha256::digest(raw))
+        );
+        if i == 255 {
+            assert_eq!(name, "altered-bound");
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-531");
+        }
+        // The host can feed the original synthetic replies to step_log.worker_outputs
+        // and fwaste-verify steps after a remote --show-output test.
+        println!("{line}");
+        let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        println!("BD227-OUTPUT {name} {hex}");
+    }
+    assert_eq!(names.len(), 257);
+}
+
+#[test]
 fn cli_end_to_end_bd_004_pages_at_one_cut() {
     let tmp = TempDir::new("bd004");
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/e2e/bd-004/batch.py");

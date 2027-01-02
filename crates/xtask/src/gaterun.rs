@@ -762,7 +762,7 @@ fn run_selected(
         }
         if week1::uses_mirror(id) {
             if expected.is_none() {
-                return Err(RunError::Unapproved("Approve the retained release and the runner's bin/fwaste-mirror with --plan before replay.".into()));
+                return Err(RunError::Unapproved("Approve the selected inputs and the runner's bin/fwaste-mirror with --plan before replay.".into()));
             }
             week1::select_mirror(&mut command, &home.dir, work, &selected.input_files)?;
         }

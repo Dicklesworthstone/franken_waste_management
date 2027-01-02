@@ -328,6 +328,11 @@ fn outage_approval_requires_the_installed_binary_and_original_count_pair() {
     check_installed_mirror("bd-200");
 }
 
+#[test]
+fn f3_approval_needs_the_installed_binary_and_no_capture() {
+    check_installed_mirror("bd-227");
+}
+
 fn check_installed_mirror(task: &str) {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let d = scratch(&format!("mirror-input-{task}"));
@@ -351,16 +356,20 @@ fn check_installed_mirror(task: &str) {
         .collect::<Vec<_>>();
     repo_with(&repo, &files);
     home_with(&hd, vec![spec]);
-    let select = |status: i32, code: &str| {
-        let (env, exit) = cli_run(&[
+    let call = |extra: &[&str]| {
+        let mut args = vec![
             "e2e",
             task,
             "--home",
             hd.to_str().unwrap(),
             "--repo",
             repo.to_str().unwrap(),
-            "--plan",
-        ]);
+        ];
+        args.extend_from_slice(extra);
+        cli_run(&args)
+    };
+    let select = |status: i32, code: &str| {
+        let (env, exit) = call(&["--plan"]);
         assert_eq!(exit, status, "{env:?}");
         assert_eq!(env["refusals"][0]["code"], code, "{env:?}");
         assert!(env["result"].is_null());
@@ -378,6 +387,29 @@ fn check_installed_mirror(task: &str) {
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o400)).unwrap();
     select(7, "FWASTE-REF-539");
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if task == "bd-227" {
+        let (env, exit) = call(&["--plan"]);
+        assert_eq!(exit, 0, "{env}");
+        let result = &env["result"];
+        assert_eq!(result["executed"], false);
+        assert_eq!(result["steps"], 257);
+        assert!(result.get("retained_capture").is_none());
+        assert!(result.get("scenario_mismatch").is_none());
+        let reviewed = fwaste_verify::digest(INPUT_KIND, &std::fs::read(&binary).unwrap());
+        assert_eq!(
+            result["input_files"].as_array().unwrap().last(),
+            Some(&json!(["bin/fwaste-mirror", reviewed]))
+        );
+        let pin = env["plan_digest"].as_str().unwrap();
+        assert_eq!(call(&[]).1, 7);
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(&binary, b"changed after review").unwrap();
+        let (denied, status) = call(&["--candidate", pin]);
+        assert_eq!(status, 7, "{denied}");
+        assert_eq!(denied["refusals"][0]["code"], "FWASTE-REF-539");
+        assert!(!hd.join("records").exists());
+        return;
+    }
     // A linked, unapproved SWIS file is not even inspected. No public data
     // exists here, so selection must stop at the first missing T1 input.
     let folder = repo.join("data/week1/week1-20261201/warc");
@@ -453,6 +485,7 @@ fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
         "tests/e2e/bd-038/twin.py",
         "tests/e2e/bd-039/pilot.py",
         "tests/e2e/bd-200/registered.py",
+        "tests/e2e/bd-227/registered.py",
         "tests/e2e/bd-239/replay.py",
         "tests/e2e/bd-238/replay.py",
     ] {

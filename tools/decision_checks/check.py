@@ -25,7 +25,7 @@ import texas
 import texas_review
 import texas_source
 import transfer
-from diagnostic import checked_bootstrap, mismatch, payload
+from diagnostic import TAIL_REMEDY, checked_bootstrap, checked_f3, mismatch, payload, read_input
 from federal_mirror import FilingStore
 
 
@@ -76,11 +76,9 @@ def emit(name, result, *, point=False, expected=None):
         if name == "f3" and "unavailable" in result.get("exact_diagnostic", {}):
             # A reproducible notice cannot stand in for the requested calculation.
             reason = result["exact_diagnostic"]["unavailable"]
-            action = ("Keep the registered 200-draw decision. To check it separately, omit --exact-tail "
-                      "and use the digest for that report. Retry a timeout with the original limits.")
             print(json.dumps({"case": name, "diagnostic_only": True, "result": result,
                               "refusals": [{"code": "FWASTE-REF-531", "why": "No exact tail. " + reason}],
-                              "next_actions": [{"kind": "human", "argv": [], "why": action}]}, sort_keys=True))
+                              "next_actions": [{"kind": "human", "argv": [], "why": TAIL_REMEDY}]}, sort_keys=True))
             return 8
         if name == "texas-source" and "review_unavailable" in result:
             return incomplete_review(name, result, result["review_unavailable"])
@@ -93,13 +91,6 @@ def emit(name, result, *, point=False, expected=None):
             return mismatch(name, digest)
     print(output)
     return 3 if point else 0
-
-
-def read_input(path, limit):
-    if path == Path("-"):
-        return sys.stdin.buffer.read(limit + 1)
-    with path.open("rb") as saved:
-        return saved.read(limit + 1)
 
 
 def transfer_report(path, cut, expected):
@@ -198,11 +189,11 @@ def main():
                         help="condition a verified measurement report on one or two readings")
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     parser.add_argument("--wire", action="store_true",
-                        help="wrap a pinned bootstrap diagnostic in an FMT-ENV-1 simulation reply")
+                        help="wrap a pinned bootstrap or F3 diagnostic in an FMT-ENV-1 simulation reply")
     args = parser.parse_args()
     name = args.case
-    if args.wire and (name != "bootstrap" or args.expected_sha256 is None):
-        parser.error("--wire requires bootstrap and --expected-sha256")
+    if args.wire and (name not in ("bootstrap", "f3") or args.expected_sha256 is None):
+        parser.error("--wire requires bootstrap and --expected-sha256, or f3 and --expected-sha256")
     if args.near:
         if name != "national":
             parser.error("--near requires national")
@@ -341,6 +332,8 @@ def main():
         return transfer_report(args.report, args.as_of, args.expected_sha256)
     if name == "bootstrap" and args.expected_sha256 is not None:
         return checked_bootstrap(args.expected_sha256, wire=args.wire)
+    if name == "f3" and args.wire:
+        return checked_f3(args)
     filings = args.warc or california.EPA
     if args.hh_store is not None:
         filings = FilingStore(args.hh_store, args.pages, args.mirror_binary or "fwaste-mirror", args.as_of)

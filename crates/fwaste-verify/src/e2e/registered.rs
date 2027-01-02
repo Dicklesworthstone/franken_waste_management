@@ -3,7 +3,7 @@
 
 use super::complete_steps;
 use super::scenarios::{
-    atlas::Recovery, bootstrap, calibration, diagnostics, forecast, install, mirror, outage,
+    atlas::Recovery, bootstrap, calibration, diagnostics, f3, forecast, install, mirror, outage,
     paid_stop::PaidStop, quotes::QuotePairs, site, source, trace, twin,
 };
 use fwaste_core::registry;
@@ -299,6 +299,8 @@ pub(super) fn checked_lines<'a>(
     };
     let committed = if steps.iter().any(|step| step.fields["bead"] == "BD-039") {
         Some(("BD-039 pilot", diagnostics::inventory()?))
+    } else if steps.iter().any(|step| step.fields["bead"] == "BD-227") {
+        Some(("BD-227 F3", f3::inventory()?))
     } else if steps.iter().any(|step| step.fields["bead"] == "BD-230") {
         Some(("BD-230 bootstrap", bootstrap::inventory()?))
     } else {
@@ -464,17 +466,16 @@ impl ExpectedStep {
         let env = crate::presentation::checked_envelope(output)
             .map_err(|_| "invalid FMT-ENV-1 response")?;
         if self.usage_error {
-            // The mirror puts its usage diagnostic in a report. This one
-            // deterministic reply is also byte-checked by checked_lines.
-            let diagnostic = self.fields["bead"] == "BD-037"
-                && self.name == "refuse-overwrite"
-                && verb == "mirror.export-catalog"
-                && env.result
-                    == Some(serde_json::json!({"kind":"report","error":source::OCCUPIED}));
-            if (env.result.is_some() && !diagnostic)
-                || env.plan_digest.is_some()
-                || !env.receipts.is_empty()
-            {
+            // Only these exact mirror diagnostics may carry a report. Their
+            // complete response digests are also checked by checked_lines.
+            let diagnostic = match (self.fields["bead"].as_str(), verb) {
+                (Some("BD-037"), "mirror.export-catalog") if self.name == "refuse-overwrite" => {
+                    Some(serde_json::json!({"kind":"report","error":source::OCCUPIED}))
+                }
+                (Some("BD-227"), "mirror.twin-f3-eval") => f3::usage(&self.name),
+                _ => None,
+            };
+            if env.result != diagnostic || env.plan_digest.is_some() || !env.receipts.is_empty() {
                 return Err("a usage error cannot supply a result, plan digest or receipt");
             }
         }

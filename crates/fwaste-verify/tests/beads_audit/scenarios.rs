@@ -62,6 +62,7 @@ impl Case {
             "BD-018" => &[("BD-015", "GATE-LEDGER-01"), ("BD-000", "GATE-DATA-01")],
             "BD-240" => &[("BD-030", "GATE-SURF-01")],
             "BD-241" => &[("BD-011", "GATE-CORE-03")],
+            "BD-227" => &[("BD-011", "GATE-CORE-03"), ("BD-012", "GATE-CORE-01")],
             "BD-230" => &[("BD-012", "GATE-CORE-01")],
             "BD-238" => &[("BD-012", "GATE-CORE-01"), ("BD-030", "GATE-SURF-01")],
             "BD-239" => &[("BD-012", "GATE-CORE-01"), ("BD-015", "GATE-LEDGER-01")],
@@ -320,6 +321,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-043", "KA-WST-76"),
         ("BD-202", "e2e:bd-202"),
         ("BD-203", "e2e:bd-203"),
+        ("BD-227", "e2e:bd-227"),
         ("BD-230", "e2e:bd-230"),
         ("BD-238", "e2e:bd-238"),
         ("BD-239", "e2e:bd-239"),
@@ -566,6 +568,87 @@ fn the_archive_record_needs_the_selected_mirror_and_a_complete_reconciliation() 
     stale[1]["command"] = json!("fwaste-mirror snapshots --store other");
     refused(
         c.run("other-store", &c.log(&stale), &c.prerequisites, true),
+        "step 2",
+    );
+}
+
+#[test]
+fn f3_needs_the_complete_roster_exercise_and_both_core_records() {
+    let mut c = Case::new("tests/e2e/bd-227/registered.py");
+    // Test signatures only. Compute expectations from the Python evaluator.
+    // The separate ingest test runs every actual mirror invocation.
+    let out = Command::new("timeout")
+        .args([
+            "-k",
+            "10",
+            "125",
+            "python3",
+            "-I",
+            "-B",
+            "tests/e2e/bd-227/reference.py",
+        ])
+        .current_dir(root())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut pins: std::collections::BTreeMap<String, String> =
+        serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(c.steps.len(), 257);
+    for row in &mut c.steps {
+        let expected = pins.remove(row["step"].as_str().unwrap()).unwrap();
+        row["envelope_digest"] = json!(expected);
+    }
+    assert!(pins.is_empty());
+    let log = c.log(&c.steps);
+    let (exit, outcome) = c.run("correct-f3", &log, &c.prerequisites, true);
+    assert_eq!(exit, 0, "{outcome:?}");
+    assert_eq!(c.inspect_record("correct-f3").0, 0);
+    assert_eq!(c.check_record("correct-f3").0, 0);
+    refused(
+        c.run("no-wire", &log, &c.prerequisites[1..], true),
+        "BD-011",
+    );
+    refused(
+        c.run("no-core", &log, &c.prerequisites[..1], true),
+        "BD-012",
+    );
+    for (i, other) in [
+        (0, 226),
+        (225, 226),
+        (231, 0),
+        (247, 248),
+        (253, 247),
+        (255, 254),
+        (256, 255),
+    ] {
+        let mut changed = c.steps.clone();
+        let digest = &c.steps[other]["envelope_digest"];
+        assert_ne!(changed[i]["envelope_digest"], *digest);
+        changed[i]["envelope_digest"] = digest.clone();
+        let name = format!("different-answer-{i}");
+        refused(
+            c.run(&name, &c.log(&changed), &c.prerequisites, true),
+            &format!("step {} (", i + 1),
+        );
+        for (exit, env) in [c.inspect_record(&name), c.check_record(&name)] {
+            assert_eq!(exit, 8, "{env:?}");
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-536");
+        }
+    }
+    let mut short = c.steps.clone();
+    short.remove(225);
+    refused(
+        c.run("short-f3", &c.log(&short), &c.prerequisites, true),
+        "order-226",
+    );
+    let mut duplicate = c.steps.clone();
+    duplicate[1] = duplicate[0].clone();
+    refused(
+        c.run("twice-f3", &c.log(&duplicate), &c.prerequisites, true),
         "step 2",
     );
 }

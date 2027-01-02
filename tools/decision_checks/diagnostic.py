@@ -12,6 +12,15 @@ import e124
 
 QUARANTINE = {"kind": "cmd", "argv": ["fwaste-verify", "bundle"],
               "why": "Quarantine the run and check the original bundle."}
+TAIL_REMEDY = ("Keep the registered 200-draw decision. To check it separately, omit --exact-tail "
+               "and use the digest for that report. Retry a timeout with the original limits.")
+
+
+def read_input(path, limit):
+    if path == Path("-"):
+        return sys.stdin.buffer.read(limit + 1)
+    with path.open("rb") as saved:
+        return saved.read(limit + 1)
 
 
 def mismatch(name, digest):
@@ -55,14 +64,16 @@ def checked_bootstrap(expected, *, wire):
         report["observed_sha256"] = observed
         if observed == expected:
             report["result"] = law
-            code = None
+            return wire_reply(report)
         else:
             code, cause, action = "FWASTE-REF-530", "bootstrap digest mismatch", QUARANTINE
+    return wire_reply(report, 8, code, cause, action)
 
-    status = 8 if code else 0
+
+def wire_reply(report, status=0, code=None, cause=None, action=None):
     refusal = [dict(code=code, exit=status, cause=cause, evidence=[], next=action,
                     retry="after_input_change")] if code else []
-    reply = dict(fmt="FMT-ENV-1", verb="reference.bootstrap", ok=status == 0, exit=status,
+    reply = dict(fmt="FMT-ENV-1", verb="reference." + report["case"], ok=status == 0, exit=status,
                  world="sim", as_of="2026-12-02T00:00:00Z", determinism="bitwise",
                  principal=None, mandate=None, plan_digest=None, receipts=[],
                  result=dict(kind="report", **report), refusals=refusal,
@@ -71,10 +82,45 @@ def checked_bootstrap(expected, *, wire):
     return status
 
 
+def checked_f3(args):
+    """Verify the submitted native report before comparing the independent diagnostic digest."""
+    import f3
+    report = dict(case="f3", diagnostic_only=True)
+    try:
+        try:
+            markets = read_input(args.markets, f3.wire.LIMIT)
+            raw = read_input(args.report, f3.wire.LIMIT)
+        except OSError as exc:
+            raise f3.Refusal(253, 5, "unreadable F3 inputs",
+                             "Supply readable markets and a complete mirror report.") from exc
+        result = f3.check(markets, raw, exact=args.exact_tail)
+        tail = result.get("exact_diagnostic", {})
+        if "unavailable" in tail:
+            raise f3.Refusal(531, 8, "No exact tail. " + tail["unavailable"], TAIL_REMEDY)
+    except f3.Refusal as exc:
+        return wire_reply(report, exc.status, f"FWASTE-REF-{exc.code}", str(exc),
+                          dict(kind="human", argv=[], why=exc.remedy))
+    observed = hashlib.sha256((payload("f3", result) + "\n").encode()).hexdigest()
+    report["observed_sha256"] = observed
+    if observed != args.expected_sha256:
+        return wire_reply(report, 8, "FWASTE-REF-530", "F3 digest mismatch", QUARANTINE)
+    report["result"] = result
+    return wire_reply(report)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("case", choices=["bootstrap"])
+    parser.add_argument("case", choices=["bootstrap", "f3"])
     parser.add_argument("--wire", action="store_true")
     parser.add_argument("--expected-sha256", required=True)
+    parser.add_argument("--markets", type=Path)
+    parser.add_argument("--report", type=Path)
+    parser.add_argument("--exact-tail", action="store_true")
     args = parser.parse_args()
+    if args.case == "f3":
+        if not args.wire or args.markets is None or args.report is None or args.markets == args.report == Path("-"):
+            parser.error("supply --wire, --markets and --report with at most one input on stdin")
+        sys.exit(checked_f3(args))
+    if args.markets is not None or args.report is not None or args.exact_tail:
+        parser.error("only f3 accepts --markets, --report or --exact-tail")
     sys.exit(checked_bootstrap(args.expected_sha256, wire=args.wire))

@@ -3,6 +3,7 @@
 import json
 import shutil
 import sys
+import time
 from copy import deepcopy
 from hashlib import sha256
 from itertools import combinations
@@ -91,10 +92,21 @@ def invalid(source):
     yield [dict(source[0], twin_life=dict(source[0]["twin_life"], unit="st")), *source[1:]]
 
 
-def run(mirror):
+def run(mirror, *, observe=None):
     binary = shutil.which(mirror)
     if not binary:
         raise ValueError("Set FWASTE_MIRROR to the installed fwaste-mirror")
+
+    def measure(name, case, *, usage=False):
+        start = time.monotonic_ns()
+        try:
+            raw = invoke(binary, case, usage=usage)
+        except (ValueError, OSError) as error:
+            raise ValueError(f"{name}: {error}") from error
+        if observe is not None:
+            observe(name, raw, (time.monotonic_ns() - start) // 1_000_000)
+        return raw
+
     rows = f3.wire.parse((HERE / "markets.json").read_bytes())
     archived = (HERE / "mirror.json").read_bytes()
     f3.check((HERE / "markets.json").read_bytes(), archived)
@@ -103,23 +115,23 @@ def run(mirror):
     before = sha256(Path(binary).read_bytes()).hexdigest()
     count = 0
     for count, order in enumerate(reorderings(rows), 1):
-        if invoke(binary, order) != original:
+        if measure(f"order-{count:03}", order) != original:
             raise ValueError(f"native answer changed at permutation {count}")
     checked = {}
     for name, case in boundaries(rows):
-        native = invoke(binary, case)
+        native = measure(name, case)
         reverse = list(reversed(case))
-        if invoke(binary, reverse) != native:
+        if measure(name + "-reverse", reverse) != native:
             raise ValueError(f"native answer changed after reversing {name}")
         result = f3.check(json.dumps(reverse).encode(), native)
         checked[name] = [result["determinate_pairs"], len(result["wrong_pairs"]), result["wrong_robust_ub95"]]
     rejected = 0
     for bad in invalid(rows):
-        invoke(binary, bad, usage=True)
+        measure(f"invalid-{rejected + 1}", bad, usage=True)
         rejected += 1
     if (count, len(checked), rejected) != (226, 10, 7):
         raise ValueError("incomplete F3 controls")
-    if invoke(binary, rows) != original or sha256(Path(binary).read_bytes()).hexdigest() != before:
+    if measure("restore-roster", rows) != original or sha256(Path(binary).read_bytes()).hexdigest() != before:
         raise ValueError("lost the original verdict or the mirror changed during replay")
     return {
         "diagnostic_only": True,

@@ -143,7 +143,7 @@ fn the_plan_passes_its_own_check() {
         assert_eq!(command, &format!("e2e:{}", task.to_ascii_lowercase()));
     }
     let unmatched = res["scenarios_without_steps"].as_array().unwrap();
-    assert_eq!(unmatched.len(), 35);
+    assert_eq!(unmatched.len(), 34);
     for task in unmatched {
         let id = commands[task.as_str().unwrap()].as_str().unwrap();
         let why = fwaste_verify::e2e::scenarios::check_selection(
@@ -182,6 +182,7 @@ fn the_plan_passes_its_own_check() {
     assert!(unmatched.contains(&json!("BD-242")));
     assert!(!unmatched.contains(&json!("BD-239")));
     assert!(!unmatched.contains(&json!("BD-238")));
+    assert!(!unmatched.contains(&json!("BD-227")));
     assert!(!unmatched.contains(&json!("BD-230")));
     assert!(unmatched.contains(&json!("BD-237")));
     assert_eq!(

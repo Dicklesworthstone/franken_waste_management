@@ -197,8 +197,9 @@ gaps and how to build and verify the current edition.
 >   `result.scenario_commands` lists the assignments.
 >   [BD-037](#inspect-a-mirror-publication-offline), [BD-038](docs/state-records.md#replay-the-installed-twin),
 >   [BD-039](docs/haul-paths.md#check-it), [BD-200](#verify-the-december-outage-drill), BD-202,
->   BD-203, [BD-230](#replay-the-exact-bootstrap-diagnostic) and BD-238 through BD-241 have compiled step inventories. Run
->   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 35 remaining scenarios.
+>   BD-203, [BD-227](#replay-the-installed-f3-mirror), [BD-230](#replay-the-exact-bootstrap-diagnostic)
+>   and BD-238 through BD-241 have compiled step inventories. Run
+>   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 34 remaining scenarios.
 >   `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
@@ -3137,6 +3138,36 @@ and recomputes the fallback digest. A changed result is refused with `FWASTE-REF
 arithmetic cannot establish when the holdout was chosen or authorize publication. Run
 `bash tests/e2e/bd-227/native.sh` with `FWASTE_MIRROR` set to the installed binary to exercise
 226 reorderings, invalid inputs, an altered bound and recovery.
+
+#### Replay the installed F3 mirror
+
+From the repository root, inspect the proposed registration. The runner operator
+installs the reviewed executable at `bin/fwaste-mirror` in the runner home and
+selects the proposed command in that home's `commands.json`. The checkout cannot
+supply the executable. No capture archive or operator data is needed.
+
+```bash
+bash tests/e2e/bd-227/run.sh --registration
+fwaste-gaterun e2e bd-227 --plan
+```
+
+After reviewing the checkout, binary and inputs, run
+`fwaste-gaterun e2e bd-227 --candidate "$pin"` with the approved plan digest.
+For a standalone check, set `FWASTE_MIRROR` to the absolute path of the installed
+executable and run `bash tests/e2e/bd-227/run.sh --registered`.
+
+Expect 257 steps. The first 226 must give the same answer. Ten boundary cases
+run in both directions, then seven invalid rosters return usage errors. The
+original roster must work again. Finally the independent reader checks the
+actual mirror response, refuses the same response with its bound changed to
+5% and accepts the original again. A changed input needs a new comparison.
+For a pinned comparison in the wire format add `--wire --expected-sha256 "$digest"`
+to the `check.py f3` example above. Use the digest of the independently reviewed
+plain diagnostic including its final newline.
+
+The synthetic run checks row order and the fallback. It cannot qualify the
+holdout or clear the field gate. Closure also requires verified BD-011 and BD-012
+records. The no-argument script still runs the twelve Rust evaluator tests.
 
 Run these offline checks from the repository root with Python 3.10 or later.
 
