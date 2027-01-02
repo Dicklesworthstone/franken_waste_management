@@ -169,7 +169,8 @@ def worked(f):
         minutes = None if None in out else plus(*(span(l["minutes"]) for l in out))
         miles = None if None in out else sum(Q(l["miles"]) for l in out)
         cost = None
-        if None not in every and all(l["allows"] for l in p["law"]):
+        daily = p.get("st_per_day")
+        if None not in every and all(l["allows"] for l in p["law"]) and (daily is None or Q(daily) > 0):
             cost = plus(*(span(c) for c in p["usd_per_st"].values()))
             for s in p["stages"]:
                 trip, rate = plus(*(span(l["minutes"]) for l in way(s["out"]) + way(s["back"]))), span(s["usd_per_minute"])
@@ -214,7 +215,65 @@ def check_network(name, path):
         want = ("unreachable" if us is None else "lost" if any(r[1] < us[0] for r in them)
                 else "dominated" if all(us[1] < r[0] for r in them) else "contested")
         caught = run(f"{name}-catchment-{node}", ["market", "catchment", "show", node, "--paths"], "--network", path)
-        assert caught["catchment"]["origins"][0]["standing"] == want, (node, want)
+        actual = caught["catchment"]["origins"][0]
+        assert actual["standing"] == want and caught["catchment"]["legal_market"] is False, (node, want)
+        assert [r["path"] for r in caught["paths"]] == [key for key, r in rows.items() if r["node"] == node]
+        if us is not None:
+            holds(actual["usd_per_st"], us, 2, node)
+        else:
+            assert actual["usd_per_st"] is None
+        assert set(actual["others_usd_per_st"]) == set(least) - {node}
+        for rival, price in actual["others_usd_per_st"].items():
+            holds(price, least[rival], 2, rival)
+
+
+def check_constraints(path):
+    """Keep the roads fixed while capacity and transfer eligibility change."""
+    f = json.loads((HERE / "network.json").read_text())
+    direct, through, southern = f["path_set"]["paths"]
+    paths = ["market", "paths", "--origin", "cell-17"]
+    north = ["market", "catchment", "show", "north-landfill", "--paths"]
+    south = ["market", "catchment", "show", "south-landfill", "--paths"]
+    time = ["geo", "time", "--from", "cell-17", "--to", "north-landfill"]
+    direct["st_per_day"] = "0.000"
+    path.write_text(json.dumps(f))
+    priced = run("closed-direct", paths, "--network", path)["paths"]
+    assert priced[0]["stopped_by"] == ["zero_capacity"] and not priced[0]["usable"]
+    assert priced[0]["usd_per_st"] is None and priced[0]["assumes"]["st_per_day"] == "0.000"
+    assert priced[1]["stopped_by"] == [{"law": "flow_control"}]
+    assert priced[2]["usd_per_st"] == {"lo": "45.88", "hi": "57.39"}
+    row = run("closed-north", north, "--network", path)
+    assert row["paths"] == priced[:2] and row["catchment"]["origins"][0]["standing"] == "unreachable"
+    row = run("closed-south", south, "--network", path)["catchment"]["origins"][0]
+    assert row["standing"] == "dominated" and row["others_usd_per_st"] == {}
+    # A lawful transfer now supplies the northern price. Its daily figure
+    # is a filed constraint, not an assurance of uncommitted capacity.
+    through["law"][0]["allows"] = True
+    path.write_text(json.dumps(f))
+    check_network("alternative", path)
+    southern["service"] = "clean fill only"
+    path.write_text(json.dumps(f))
+    distinct = run("separate-services", paths, "--network", path)["paths"]
+    assert distinct[1]["assumes"]["service"] != distinct[2]["assumes"]["service"]
+    for label, extra in (("mixed", []), ("mixed-preview", ["--plan"])):
+        assert run(label, north + extra, "--network", path, 3, "FWASTE-REF-210") is None
+
+    f = json.loads((HERE / "network.json").read_text())
+    snapshot = f["snapshots"][0]
+    reverse = snapshot["legs"].pop(1)
+    assert (reverse["from"], reverse["to"]) == ("junction-4", "cell-17")
+    bind(f)
+    path.write_text(json.dumps(f))
+    rows = run("return-only", paths, "--network", path)["paths"]
+    assert rows[0]["stopped_by"] == [{"no_road": ["junction-4", "cell-17"]}]
+    assert [r["usd_per_st"] for r in rows] == [r["usd_per_st"] for r in priced]
+    loaded = run("loaded-drive", time, "--network", path)["paths"][0]
+    assert loaded["minutes"] == {"lo": "30.00", "hi": "39.00"} and loaded["miles"] == "21.50"
+    snapshot["legs"][0]["miles"] = "-70"
+    bind(f)
+    path.write_text(json.dumps(f))
+    for label, extra in (("bad-distance", []), ("bad-distance-preview", ["--plan"])):
+        assert run(label, time + extra, "--network", path, 4, "FWASTE-REF-254") is None
 
 
 def bind(f):
@@ -296,6 +355,7 @@ def main():
         bind(f)
         put(f)
         check_network("worked-again", path)
+        check_constraints(path)
         rng = random.Random(options.seed)
         for i in range(options.random):
             put(random_survey(rng))

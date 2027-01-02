@@ -53,6 +53,11 @@ pub fn drive<'a>(legs: impl IntoIterator<Item = &'a Leg>) -> CoreResult<Drive> {
         miles: Ratio::ZERO,
     };
     for leg in legs {
+        if leg.miles.is_negative() || leg.minutes.lo().is_negative() {
+            return Err(CoreError::Invalid(
+                "drive distance and minutes must be nonnegative".into(),
+            ));
+        }
         sum.minutes = sum.minutes.plus(leg.minutes)?;
         sum.miles = sum.miles.checked_add(leg.miles)?;
     }
@@ -112,6 +117,7 @@ pub struct Haul {
 pub enum Stop {
     Law(LawKind),
     NoRoad([String; 2]),
+    ZeroCapacity,
 }
 
 impl Haul {
@@ -163,16 +169,33 @@ impl Haul {
         why
     }
 
-    /// Dollars a short ton, delivered: driving out and back over the load, and every charge on the way. A path that
-    /// cannot be used has none.
-    pub fn delivered(&self, legs: &[Leg]) -> CoreResult<Option<Span>> {
-        if !self.stopped_by(legs).is_empty() {
-            return Ok(None);
+    /// A path with no daily figure has no *recorded* capacity stop. A positive
+    /// figure is not evidence that any of it remains uncommitted.
+    pub fn quote(&self, legs: &[Leg], st_per_day: Option<Ratio>) -> CoreResult<Delivery> {
+        self.check()?;
+        if st_per_day.is_some_and(|n| n.is_negative()) {
+            return Err(CoreError::Invalid(format!(
+                "path {:?} has negative daily capacity",
+                self.id
+            )));
+        }
+        let mut stops = self.stopped_by(legs);
+        if st_per_day == Some(Ratio::ZERO) {
+            stops.push(Stop::ZeroCapacity);
+        }
+        if !stops.is_empty() {
+            return Ok(Delivery::Blocked(stops));
         }
         let mut sum = Span::ZERO;
         for s in &self.stages {
-            let ways = [&s.out, &s.back].map(|way| along(legs, way).unwrap_or_default());
-            let trip = times(drive(ways.concat())?.minutes, s.per_minute)?.per(s.load)?;
+            let minutes = |way: &[String]| {
+                let route = along(legs, way).map_err(|_| {
+                    CoreError::Invalid(format!("path {:?} is missing a road", self.id))
+                })?;
+                Ok::<_, CoreError>(drive(route)?.minutes)
+            };
+            let round_trip = minutes(&s.out)?.plus(minutes(&s.back)?)?;
+            let trip = times(round_trip, s.per_minute)?.per(s.load)?;
             let Some(most) = trip.hi else {
                 return Err(CoreError::Invalid(format!(
                     "path {:?} has a load of zero",
@@ -184,7 +207,36 @@ impl Haul {
         for c in &self.charges {
             sum = sum.plus(*c)?;
         }
-        Ok(Some(sum))
+        Ok(Delivery::Priced(sum))
+    }
+
+    /// Delivered cost for a path without a filed daily limit.
+    pub fn delivered(&self, legs: &[Leg]) -> CoreResult<Option<Span>> {
+        Ok(self.quote(legs, None)?.cost())
+    }
+}
+
+/// A stopped path carries its reasons instead of a price. Both the path
+/// report and the catchment comparison consume this same decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delivery {
+    Priced(Span),
+    Blocked(Vec<Stop>),
+}
+
+impl Delivery {
+    pub fn cost(&self) -> Option<Span> {
+        match self {
+            Self::Priced(cost) => Some(*cost),
+            Self::Blocked(_) => None,
+        }
+    }
+
+    pub fn stops(&self) -> &[Stop] {
+        match self {
+            Self::Priced(_) => &[],
+            Self::Blocked(stops) => stops,
+        }
     }
 }
 

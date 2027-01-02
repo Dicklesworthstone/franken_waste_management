@@ -516,6 +516,8 @@ shows 40 to 60 short tons of remaining capacity. Run it one second earlier to se
 The [haul example](docs/haul-paths.md) follows one origin to two landfills. The roads are dated June 30.
 The prices and the recorded paths first appear on July 1. The direct trip north costs $52.80 to $61.07
 per short ton delivered. Flow control rules out the transfer to the same landfill.
+If the direct route has a daily limit of zero, the northern landfill is unreachable on these terms.
+Allowing the transfer would bring it back at $60.24 to $69.14, above the southern route's $45.88 to $57.39.
 
 ```bash
 pin="$(fwaste robot-docs tour | jq -er '.result.examples.network.sha256')"

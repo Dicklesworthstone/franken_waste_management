@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-31 UTC | BD-039 · [Honor recorded haul capacity](docs/haul-paths.md) | Keep a path with zero daily capacity out of delivered prices and competing offers. Show all reasons it stopped, retain loaded drive time and compare like services at each origin. |
 | Unreleased | 2026-12-31 UTC | BD-037 · [Verify the catalog handoff](crates/fwaste-verify/src/e2e/scenarios/source.rs) | Bind all 30 commands to the original response bytes. Recompute the six snapshots, export receipt, page selection and rights decisions in the offline verifier. |
 | Unreleased | 2026-12-31 UTC | BD-037 · [Read the mirror's two files](tests/e2e/bd-037/run.sh) | Pass the synthetic export between the two workspaces. Check the exact files, both clocks, quarantine, last successful read and isolation. Give callers a remedy they can use after an outage or a stale release. |
 | Unreleased | 2026-12-31 UTC | BD-037 · BD-003 · [Check the terms of each release](README.md#inspect-a-mirror-publication-offline) | Share the M0 rights table between the mirror and the reader. Reject altered terms on any registered release even when the catalog, rights file and operator pin agree with each other. |
