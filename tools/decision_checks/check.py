@@ -89,6 +89,15 @@ def payload(name, result, *, point=False):
 
 def emit(name, result, *, point=False, expected=None):
     if expected is not None:
+        if name == "f3" and "unavailable" in result.get("exact_diagnostic", {}):
+            # A reproducible notice cannot stand in for the requested calculation.
+            reason = result["exact_diagnostic"]["unavailable"]
+            action = ("Keep the registered 200-draw decision. To check it separately, omit --exact-tail "
+                      "and use the digest for that report. Retry a timeout with the original limits.")
+            print(json.dumps({"case": name, "diagnostic_only": True, "result": result,
+                              "refusals": [{"code": "FWASTE-REF-531", "why": "No exact tail. " + reason}],
+                              "next_actions": [{"kind": "human", "argv": [], "why": action}]}, sort_keys=True))
+            return 8
         if name == "texas-source" and "review_unavailable" in result:
             return incomplete_review(name, result, result["review_unavailable"])
         if name == "contradictions" and "unavailable" in result.get("texas_review", {}):

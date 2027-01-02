@@ -4,15 +4,18 @@ import json
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stdout
 from copy import deepcopy
 from fractions import Fraction
 from hashlib import sha256
+from io import StringIO
 from itertools import combinations
 from pathlib import Path
 from random import Random
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import check
 import f3
 from ghgrp import Refusal
 
@@ -168,6 +171,41 @@ class Registered(unittest.TestCase):
             got, _ = evaluate(rows)
             self.assertIn("unavailable", f3.exact_diagnostic(f3.roster(data(rows)), got))
             self.assertEqual(got["gate_outcome"]["outcome"], "kill_twin_cap_triggered")
+
+    def test_pinning_the_unavailability_notice_cannot_verify_an_exact_tail(self):
+        def emit(result, pin):
+            buf = StringIO()
+            with redirect_stdout(buf):
+                status = check.emit("f3", result, expected=pin)
+            return status, json.loads(buf.getvalue())
+
+        for order in ([0, 0, *range(2, 20)], [2, 1, 0, *range(3, 20)], list(range(19, -1, -1))):
+            rows = deepcopy(ROWS)
+            for row, index in zip(rows, order, strict=True):
+                row["twin_life"] = life(index)
+            report, _ = evaluate(rows)
+            wire = data(f3.wire.success("twin-f3-eval", report))
+            basic = f3.check(data(rows), wire)
+            extra = f3.check(data(rows), wire, exact=True)
+            reason = extra["exact_diagnostic"]["unavailable"]
+            self.assertEqual(extra, dict(basic, exact_diagnostic={"unavailable": reason}))
+            self.assertEqual(basic["gate_outcome"], report["gate_outcome"])
+            self.assertEqual(basic["registered_draws"], 200)
+            with self.subTest(reason=reason):
+                read, notice = emit(extra, None)
+                self.assertEqual(read, 0)
+                pin = sha256((json.dumps(notice, sort_keys=True) + "\n").encode()).hexdigest()
+                for supplied in (pin, "0" * 64):
+                    status, refused = emit(extra, supplied)
+                    self.assertEqual(status, 8)
+                    self.assertEqual(refused["result"], extra)
+                    self.assertIs(refused["diagnostic_only"], True)
+                    self.assertEqual([r["code"] for r in refused["refusals"]], ["FWASTE-REF-531"])
+                    self.assertIn(reason, refused["refusals"][0]["why"])
+                    self.assertIn("--exact-tail", refused["next_actions"][0]["why"])
+                # A separate approval of the original 200 draws still works.
+                raw = check.payload("f3", basic) + "\n"
+                self.assertEqual(emit(basic, sha256(raw.encode()).hexdigest()), (0, json.loads(raw)))
 
 
 class Integrity(unittest.TestCase):

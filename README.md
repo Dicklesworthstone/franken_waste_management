@@ -3125,6 +3125,13 @@ The optional `--exact-tail` calculation gives **1/20** and leaves that decision 
 all pairs to be determinate and at most four reversals, either disjoint pairs or pairs sharing one
 market. When the exact calculation is unavailable the registered result stands.
 
+A read with `--exact-tail` explains an unavailable result under
+`result.exact_diagnostic`. Adding `--expected-sha256` asks to verify a complete
+answer. If only the notice is available, the check returns exit 8 with
+`FWASTE-REF-531`, even for the digest of that notice. Keep the decision and
+fallback. To check the original 200 draws separately, omit `--exact-tail` and
+use the independently approved digest for the report without the extra calculation.
+
 The reader counts repeated draws by market ID, checks the full risk curve and both fallback lists,
 and recomputes the fallback digest. A changed result is refused with `FWASTE-REF-531`. Matching
 arithmetic cannot establish when the holdout was chosen or authorize publication. Run

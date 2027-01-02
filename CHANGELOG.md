@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-227 · BD-230 · Verify the requested tail | Refuse an unavailable exact calculation even when its notice matches the supplied digest. Keep the 200 draws, outcome and fallback available for separate review. |
 | Unreleased | 2027-01-01 UTC | BD-201 · Compare an installed M0 candidate | Check 22 approved exits with both installed readers. Replay the reviewed command, withdraw an early exit, replace an approval and expire a signer. Retain a private, independently readable log. |
 | Unreleased | 2027-01-01 UTC | BD-152 · Preserve the upstream filing | Check the archived body and dated header together. Reject a rewritten reference even with a matching inline digest. Keep the original WM-03 discrepancy visible. |
 | Unreleased | 2027-01-01 UTC | BD-023 · BD-022 · Check signed scenario logs before counting a pass | Inspect the authenticated bytes once for record, status and closure checks. Reject incomplete E2E passes even without a plan pin. Keep failed attempts available for diagnosis. |
