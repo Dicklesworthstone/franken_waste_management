@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-31 UTC | BD-038 · [Preserve an existing card](docs/state-records.md#export-a-card) | Before replacing a local file, reproduce the complete earlier card from the pinned inputs at its recorded date. Preserve annotated, unrecognized and newer files. |
 | Unreleased | 2026-12-31 UTC | BD-038 · [Compare like quantities](docs/state-records.md#see-how-the-two-sources-agree-overall) | Refuse a statewide benchmark that would mix ratios and densities. An empty sample reports its exclusions without assigning a unit or quartiles. |
 | Unreleased | 2026-12-31 UTC | BD-038 · BD-043 · [Read a state cohort at a cut](docs/state-records.md#find-the-disagreements) | Limit source notices to the cards in force at the requested time and in the requested state. Reconcile each benchmark plan with the independently joined sites, including every reason for leaving one out. |
 | Unreleased | 2026-12-31 UTC | BD-202 · BD-016 · [Recheck forecast recovery](crates/fwaste-cli/tests/recover_forecast.rs) | Check the recorded step names before looking up private replies. Exercise a renamed step and a duplicate, then replay both original histories after all substitutions. |

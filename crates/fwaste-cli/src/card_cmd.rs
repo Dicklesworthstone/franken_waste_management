@@ -6,19 +6,19 @@
 //! would give the date away.
 //!
 //! The file is written beside its destination and renamed over it, so a reader finds the last complete export or the
-//! new one. Only an export of the same site is ever replaced.
+//! new one. Only a reproducible export of the same site is ever replaced.
 use crate::grammar::Call;
 use crate::run::{envelope, usage};
 use crate::site_cmd::{filing, qualified};
 use crate::twin_cmd::Study;
 use fwaste_core::{RefCode, Refusal};
-use fwaste_wire::canonical::to_canonical_bytes;
-use fwaste_wire::envelope::{Envelope, ExitCode, NextAction};
+use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
+use fwaste_wire::envelope::{Envelope, ExitCode, NextAction, check_as_of};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 
 const FORMAT: &str = "fwaste-card-export-v1";
@@ -76,6 +76,25 @@ impl Study<'_> {
             "capacity_disclosure_claim":false,"decision_grade":false})
     }
 
+    /// A matching tag and site ID alone could belong to an annotated file.
+    /// Recreate the earlier export with the two pinned inputs at its original cut.
+    fn reproducible(&self, key: &str, bytes: &[u8]) -> bool {
+        let Ok(card) = from_canonical_json::<Value>(bytes) else {
+            return false;
+        };
+        let Some(as_of) = card["known_at"].as_str() else {
+            return false;
+        };
+        if check_as_of(as_of).is_err()
+            || as_of < self.index.hh_at.as_str()
+            || as_of < self.index.lmop_at.as_str()
+            || as_of > self.as_of
+        {
+            return false;
+        }
+        card == Study { as_of, ..*self }.redacted(key)
+    }
+
     pub(crate) fn export(&self, call: &Call, mut report: Value, preview: bool) -> Envelope {
         let verb = call.verb.id;
         let out = call.flag("--out").expect("--out is a required flag");
@@ -95,7 +114,13 @@ impl Study<'_> {
         let card = self.redacted(key);
         let bytes = to_canonical_bytes(&card).expect("a card of strings, whole numbers and flags");
         let path = Path::new(out);
-        let replaced = match standing(path, &id) {
+        let replaced = match standing(path) {
+            Ok(Some(prior)) if !self.reproducible(key, &prior) => {
+                let why = format!(
+                    "Cannot reproduce {out} as an earlier export of {id} with these inputs. Nothing was written. Choose another --out."
+                );
+                return usage(verb, self.as_of, why, Vec::new());
+            }
             Ok(before) => before,
             Err(why) => {
                 let why = format!("{out} {why}. Nothing was written. Choose another --out.");
@@ -121,7 +146,7 @@ impl Study<'_> {
                 "commit_supported":false,"written":false,"export":output});
             return envelope(verb, self.as_of, ExitCode::Ok, Some(report));
         }
-        if let Err(e) = put(parent, path, &id, replaced.as_deref(), &bytes) {
+        if let Err(e) = put(parent, path, replaced.as_deref(), &bytes) {
             let mut env = envelope(verb, self.as_of, ExitCode::MissingInput, None);
             env.next_actions.push(NextAction::human(&format!(
                 "Could not finish writing {out} ({e}). Verify the file and its digest before retrying."
@@ -141,8 +166,8 @@ impl Study<'_> {
     }
 }
 
-/// The export of this site already at `out`, or none if nothing is there. Anything else is an error.
-fn standing(out: &Path, site: &str) -> Result<Option<Vec<u8>>, String> {
+/// Read a bounded regular file for validation and the last check before publication.
+fn standing(out: &Path) -> Result<Option<Vec<u8>>, String> {
     let about = match fs::symlink_metadata(out) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("could not be looked at ({e})")),
@@ -151,14 +176,17 @@ fn standing(out: &Path, site: &str) -> Result<Option<Vec<u8>>, String> {
     if !about.is_file() {
         return Err("is not a regular file".into());
     }
-    if about.len() <= LARGEST {
-        let bytes = fs::read(out).map_err(|e| format!("could not be read ({e})"))?;
-        let card: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-        if card["format"] == FORMAT && card["site"]["id"] == site {
-            return Ok(Some(bytes));
-        }
+    if about.len() > LARGEST {
+        return Err("is too large to be a card".into());
     }
-    Err(format!("exists and is not an export of {site}"))
+    let mut bytes = Vec::new();
+    File::open(out)
+        .and_then(|f| f.take(LARGEST + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("could not be read ({e})"))?;
+    if bytes.len() as u64 > LARGEST {
+        return Err("grew beyond the size of a card".into());
+    }
+    Ok(Some(bytes))
 }
 
 /// Inspect only. A preview cannot reserve a name or guarantee a later write.
@@ -184,7 +212,7 @@ fn destination(out: &Path) -> io::Result<&Path> {
 }
 
 /// Write `bytes` beside `out`, make them durable, then rename them into place.
-fn put(dir: &Path, out: &Path, site: &str, before: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+fn put(dir: &Path, out: &Path, before: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
     let name = out.file_name().expect("destination checks the file name");
     let mut part = OsString::from(".");
     part.push(name);
@@ -199,7 +227,7 @@ fn put(dir: &Path, out: &Path, site: &str, before: Option<&[u8]>, bytes: &[u8]) 
         .write_all(bytes)
         .and_then(|()| file.sync_all())
         .and_then(|()| {
-            if standing(out, site).map_err(io::Error::other)?.as_deref() != before {
+            if standing(out).map_err(io::Error::other)?.as_deref() != before {
                 return Err(io::Error::other("the destination changed during export"));
             }
             fs::rename(&part, out)

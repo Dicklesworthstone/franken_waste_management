@@ -185,7 +185,11 @@ The file holds the site's EPA filing and LMOP listings with their releases. It l
 releases it left out with their notices. It doesn't say whether the two sources agree, because that is a fact about the
 state's figure. Disposal is the total as filed, since carrying it to the state's date would give that date away.
 
-An export replaces only an earlier export of the same site. If it is interrupted, the earlier file is still whole.
+An existing file can be replaced only if the current inputs reproduce every
+byte for the same site at the file's recorded time. Choose a fresh path for
+an annotated file, a newer card, or one whose original releases are absent
+from the pinned inputs. The check keeps those files intact. If writing the
+new card is interrupted, the earlier file is still whole.
 
 ## Register a forecast about a site
 

@@ -768,6 +768,59 @@ fn an_export_holds_the_federal_filing_and_nothing_of_the_states() {
 }
 
 #[test]
+fn an_export_leaves_unrecognized_or_newer_bytes_intact_even_with_the_right_site_id() {
+    let dir = fresh("keep-card");
+    let original = dir.0.join("original.json");
+    let id = "hh:2000004";
+    assert_eq!(export("kept", id, &original, CARDS, FIRST).0, 0);
+    let raw = std::fs::read(&original).unwrap();
+    let card: Value = serde_json::from_slice(&raw).unwrap();
+    let mut annotated = card.clone();
+    annotated["note"] = json!("private annotation");
+    let mut edited = card.clone();
+    edited["federal"]["annual_2023"]["amount"] = json!("999");
+    let mut altered = card.clone();
+    altered["state"]["withheld"][0]["release"]["attribution"] = json!("private annotation");
+    let mut early = card.clone();
+    early["known_at"] = json!("2026-11-30T23:59:59Z");
+    let tag = json!({"format":card["format"],"site":{"id":id}});
+    let mut duplicate = raw.clone();
+    assert_eq!(duplicate.pop(), Some(b'}'));
+    duplicate.extend_from_slice(format!(",\"site\":{}}}", card["site"]).as_bytes());
+    let newer = dir.0.join("later.json");
+    assert_eq!(export("kept-later", id, &newer, CARDS, LATER).0, 0);
+    for (case, bytes) in [
+        ("tag", to_canonical_bytes(&tag).unwrap()),
+        ("note", to_canonical_bytes(&annotated).unwrap()),
+        ("change", to_canonical_bytes(&edited).unwrap()),
+        ("source", to_canonical_bytes(&altered).unwrap()),
+        ("early", to_canonical_bytes(&early).unwrap()),
+        ("duplicate", duplicate),
+        ("trailing", [raw.as_slice(), b"\n"].concat()),
+        ("later", std::fs::read(&newer).unwrap()),
+    ] {
+        let file = dir.0.join(format!("keep-{case}.json"));
+        std::fs::write(&file, &bytes).unwrap();
+        let opts = files(CARDS, FIRST);
+        let name = file.to_str().unwrap();
+        let mut argv = vec!["twin", "card", "export", id, "--out", name];
+        argv.extend(opts.iter().map(String::as_str));
+        for action in ["write", "preview"] {
+            if action == "preview" {
+                argv.push("--plan");
+            }
+            let (exit, env) = fwaste(&format!("keep-{case}-{action}"), &argv);
+            assert_eq!(exit, 2, "{case} {action}");
+            assert!(env.result.is_none() && cmd_argvs(&env).is_empty());
+            assert!(why(&env).contains("Nothing was written"));
+            let encoded = serde_json::to_string(&env).unwrap();
+            assert!(!encoded.contains("private annotation"));
+            assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
 fn an_export_replaces_only_an_export_of_the_same_site() {
     let dir = fresh("export-over");
     let out = dir.0.join("card.json");
