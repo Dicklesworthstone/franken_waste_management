@@ -314,8 +314,8 @@ vec3 gOver(vec3 c, vec2 map, vec3 at){
         st.poke();
         if (!base) return;
         const wood = p
-          ? await ground.dress(`${base}${p.id}.webp`, p.state, p.at, { trees: p.trees ? `${base}${p.id}.trees` : undefined })
-          : await ground.dress(`${base}flown.webp`, d.state, SURVEYED, { autumn: true, trees: `${base}flown.trees` });
+          ? await ground.dress(`${base}${p.id}.webp`, p.state, p.at, { trees: p.trees ? `${base}${p.id}.trees` : undefined, shown: () => st.poke() })
+          : await ground.dress(`${base}flown.webp`, d.state, SURVEYED, { autumn: true, trees: `${base}flown.trees`, shown: () => st.poke() });
         if (!wood || mine !== turn) return;
         // Into the room held for it in the line, by the page as built (stages.ts) or as a pick wrote it.
         putCredit(room, wood);

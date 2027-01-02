@@ -904,9 +904,10 @@ export interface Ground {
   grade(pads: Pad[]): void;
   /**
    * Puts a photograph on the ground and plants what it shows, or the trees a laser found there if `trees` names their file.
+   * The photograph goes on as soon as it is read, and `shown` is called then; the trees rise once they are planted.
    * Tells which it did, or false if the photograph can't be had or newer ground came first.
    */
-  dress(url: string, state: string, at: [lon: number, lat: number], how?: { autumn?: boolean; trees?: string }): Promise<false | Dressed>;
+  dress(url: string, state: string, at: [lon: number, lat: number], how?: { autumn?: boolean; trees?: string; shown?: () => void }): Promise<false | Dressed>;
   /** Fells the trees where `stands` says no, given each trunk's place and crown radius in metres. */
   thin(stands: (x: number, z: number, radius: number) => boolean): void;
   /** Draws the trees within `reach` metres of a place in full, instead of as they look from far off. */
@@ -914,7 +915,7 @@ export interface Ground {
   /** Scene height at a scene position, and where a ray meets the ground. */
   high(x: number, z: number): number;
   hit(ray: THREE.Ray): THREE.Vector3 | undefined;
-  /** Fades a new photograph in and moves the trees near the camera, once a frame. */
+  /** Fades a new photograph in, then the trees on it, and moves the trees near the camera, once a frame. */
   step(dt: number): void;
 }
 
@@ -944,6 +945,8 @@ export function makeGround(o: GroundOptions): Ground {
     uPhoto: { value: blank as THREE.Texture },
     uCover: { value: blank as THREE.Texture },
     uShown: { value: 0 },
+    /** The trees and the shade under them, which come after the photograph: 0 to 1. */
+    uWoods: { value: 0 },
     uWet: { value: 0 },
     uBlack: { value: new THREE.Vector3() },
     uWhite: { value: new THREE.Vector3(1, 1, 1) },
@@ -973,7 +976,7 @@ vec3 objectNormal = normalize(vec3(gLand(gAt - ivec2(1,0)) - gLand(gAt + ivec2(1
         "#include <common>",
         `#include <common>
 varying vec3 vAt; varying vec3 vUpward; varying vec2 vMap;
-uniform sampler2D uPhoto; uniform sampler2D uCover; uniform float uShown; uniform float uWet; uniform vec3 uBlack; uniform vec3 uWhite; uniform float uGain; uniform float uRelief; uniform float uUnit;
+uniform sampler2D uPhoto; uniform sampler2D uCover; uniform float uShown; uniform float uWoods; uniform float uWet; uniform vec3 uBlack; uniform vec3 uWhite; uniform float uGain; uniform float uRelief; uniform float uUnit;
 float gBump; float gPool;
 ${NOISE}
 ${CLOSE}
@@ -1003,7 +1006,7 @@ ${over.glsl}`,
   seen = mix(seen, vec3(mix(seen.r, warmest, .6), seen.g, min(seen.b, warmest * .8)), shadow);
   vec4 what = texture2D(uCover, vMap);
   /* Between the trees is shade, leaf litter and fern. */
-  float woods = what.r * uShown;
+  float woods = what.r * uWoods;
   seen = mix(seen, seen * .42 + vec3(.012,.013,.006), woods);
   c = mix(c, seen, uShown);
   gPool = what.g * uShown;
@@ -1155,6 +1158,8 @@ ${NOISE}`,
   };
   /** The photograph's own pixels, for what is too fine for `cover`. */
   let shot: { size: number; data: Uint8ClampedArray } | undefined;
+  /** Whether the trees the photograph shows are planted, so that they and their shade fade in. */
+  let planted = false;
   /** The color of the turf at a place, by the same rules as the shader's `gClose`. Nothing where the ground is bare. */
   const turfAt = (x: number, z: number): THREE.Color | undefined => {
     if (!shot || !ground.cover) return;
@@ -1237,7 +1242,7 @@ ${NOISE}`,
       drawn.set(species, (d = distant(renderer, species, {
         px: o.coarse ? 64 : 128,
         uniforms: { ...u, ...over.uniforms },
-        rise: ["attribute float aStand; uniform float uShown;", "aStand * uShown * (2. - uShown)"],
+        rise: ["attribute float aStand; uniform float uWoods;", "aStand * uWoods * (2. - uWoods)"],
         shade: [
           `uniform float uWet; uniform float uAcross;\n${NOISE}\n#define LEAF\n${over.glsl}`,
           "diffuseColor.rgb = gOver(diffuseColor.rgb * (1. - .2 * uWet), vTree.xz / uAcross + .5, vTree.xyz);",
@@ -1319,7 +1324,8 @@ ${NOISE}`,
       ground.cover = shot = undefined;
       ground.trees = [];
       plant([]);
-      u.uShown.value = 0;
+      planted = false;
+      u.uShown.value = u.uWoods.value = 0;
       unit = o.span / land.across;
       let relief = 0;
       for (const z of [land.z, later ?? []]) for (const v of z) relief = Math.max(relief, v);
@@ -1398,7 +1404,7 @@ ${NOISE}`,
         u[k].value.needsUpdate = true;
       }
     },
-    async dress(url, state, at, { autumn = false, trees: file } = {}) {
+    async dress(url, state, at, { autumn = false, trees: file, shown } = {}) {
       const mine = turn;
       const { across } = ground.land;
       const flown = file
@@ -1416,20 +1422,8 @@ ${NOISE}`,
       flat.drawImage(image, 0, 0);
       const { data } = flat.getImageData(0, 0, image.width, image.height);
       const seen = await slowly(covering(data, image.width, natural, autumn));
-      const found = await flown;
-      const trees = mine === turn && (await slowly(planting(seen, kinds(state, at), across, o.most, 5, found)));
-      if (!trees || mine !== turn) return false;
-      if (o.renderer) {
-        const all = [...new Set(trees.map((t) => t.kind.species))];
-        await prepareTrees(all, DISTANT);
-        for (const species of all) {
-          if (mine !== turn) return false;
-          await prepareDistant(o.renderer, species, o.coarse ? 64 : 128);
-          draw(o.renderer, species);
-          await new Promise((go) => setTimeout(go, 0));
-        }
-        if (mine !== turn) return false;
-      }
+      if (mine !== turn) return false;
+      // The photograph first: it lies on the ground while the trees it shows are planted, which can take seconds.
       const photo = new THREE.CanvasTexture(canvas);
       photo.colorSpace = THREE.SRGBColorSpace;
       photo.anisotropy = 8;
@@ -1458,9 +1452,25 @@ ${NOISE}`,
       u.uGain.value = Math.min(1, 0.25 / (mean / n));
       ground.cover = seen;
       shot = { size: image.width, data };
+      image.close();
+      shown?.();
+      const found = await flown;
+      const trees = mine === turn && (await slowly(planting(seen, kinds(state, at), across, o.most, 5, found)));
+      if (!trees || mine !== turn) return false;
+      if (o.renderer) {
+        const all = [...new Set(trees.map((t) => t.kind.species))];
+        await prepareTrees(all, DISTANT);
+        for (const species of all) {
+          if (mine !== turn) return false;
+          await prepareDistant(o.renderer, species, o.coarse ? 64 : 128);
+          draw(o.renderer, species);
+          await new Promise((go) => setTimeout(go, 0));
+        }
+        if (mine !== turn) return false;
+      }
       ground.trees = trees;
       plant(trees, autumn);
-      image.close();
+      planted = true;
       return { trees: trees.length, found: trees.filter((t) => t.found).length };
     },
     thin(fn) {
@@ -1483,6 +1493,7 @@ ${NOISE}`,
     },
     step(dt) {
       if (ground.cover) u.uShown.value = Math.min(1, u.uShown.value + dt / 0.7);
+      if (planted) u.uWoods.value = Math.min(1, u.uWoods.value + dt / 0.7);
       if (grown?.forest.group.visible) grown.forest.step(dt);
     },
   };

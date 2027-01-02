@@ -701,7 +701,7 @@ void main() {
           if (mine !== turn) return;
           lay(fineZ, FINE);
           if (out) redraw();
-          const wood = await ground.dress(`${base}${p.id}.webp`, p.state, p.at, { trees: p.trees ? `${base}${p.id}.trees` : undefined });
+          const wood = await ground.dress(`${base}${p.id}.webp`, p.state, p.at, { trees: p.trees ? `${base}${p.id}.trees` : undefined, shown: () => st.poke() });
           if (!wood) return;
           putCredit(room, wood);
           // A scene at rest draws no frames for it to fade in over.
