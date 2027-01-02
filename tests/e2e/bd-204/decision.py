@@ -248,6 +248,9 @@ if __name__ == "__main__":
     parser.add_argument("--swis", nargs=2, action="append", required=True, metavar=("DIR", "SHA256"))
     try:
         replay(parser.parse_args())
+    except exports.DiagnosticChange as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(8)
     except (ValueError, TypeError, KeyError, OSError, AttributeError, IndexError, StopIteration, state.ghgrp.Refusal):
         print("Decision replay failed. Check the original index, ordered SWIS captures, card file and binary.",
               file=sys.stderr)

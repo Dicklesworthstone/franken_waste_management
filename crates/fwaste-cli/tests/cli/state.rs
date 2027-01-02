@@ -1397,6 +1397,49 @@ fn an_export_leaves_unrecognized_or_newer_bytes_intact_even_with_the_right_site_
 }
 
 #[test]
+fn an_unrecognized_destination_does_not_identify_the_reporter() {
+    let dir = fresh("private-note");
+    let note = dir.0.join("inspector's private file");
+    let written = b"local annotation to keep";
+    std::fs::write(&note, written).unwrap();
+    let mut first = None;
+    for (i, site) in ["hh:2000001", "hh:2000004"].into_iter().enumerate() {
+        let mut args = vec![
+            "twin",
+            "card",
+            "export",
+            site,
+            "--out",
+            note.to_str().unwrap(),
+        ];
+        for phase in ["write", "preview"] {
+            if phase == "preview" {
+                args.push("--plan");
+            }
+            let reply = read(&format!("unrecognized-{i}-{phase}"), &args, LATER, 2);
+            let text = serde_json::to_string(&reply).unwrap();
+            for private in [
+                "2000001",
+                "2000004",
+                "inspector's private file",
+                "local annotation",
+            ] {
+                assert!(!text.contains(private));
+            }
+            assert!(why(&reply).contains("Nothing was written"));
+            assert!(why(&reply).contains("--out"));
+            assert!(reply.result.is_none() && cmd_argvs(&reply).is_empty());
+            assert_eq!(std::fs::read(&note).unwrap(), written);
+            if let Some(expected) = &first {
+                assert_eq!(&reply, expected);
+            } else {
+                first = Some(reply);
+            }
+        }
+    }
+}
+
+#[test]
 fn an_export_replaces_only_an_export_of_the_same_site() {
     let dir = fresh("export-over");
     let out = dir.0.join("card.json");

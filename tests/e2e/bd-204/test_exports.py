@@ -18,6 +18,26 @@ FIRST, LATER = (v["known_from"] for v in CARDS["sites"][KEY])
 
 
 class Redaction(unittest.TestCase):
+    def test_a_changed_remedy_identifies_the_operation_without_echoing_the_evidence(self):
+        seen = {}
+        initial = {"refusals": [], "next_actions": [{"kind": "human", "why": "Keep the existing note."}]}
+        exports.check_diagnostics(seen, "note-plan", initial)
+        exports.check_diagnostics(seen, "note-plan", deepcopy(initial))
+        for field in ("refusals", "kind", "why", "count"):
+            changed = deepcopy(initial)
+            if field == "refusals":
+                changed[field].append({"why": "private-marker"})
+            elif field == "count":
+                changed["next_actions"] *= 2
+            else:
+                changed["next_actions"][0][field] = "private-marker hh:2000004"
+            with self.subTest(field=field), self.assertRaises(exports.DiagnosticChange) as caught:
+                exports.check_diagnostics(seen, "note-plan", changed)
+            self.assertIn("note-plan", str(caught.exception))
+            self.assertNotIn("private-marker", str(caught.exception))
+            self.assertNotIn("2000004", str(caught.exception))
+            exports.check_diagnostics(seen, "note-plan", initial)
+
     def test_only_the_in_force_notices_can_change_the_file(self):
         def card(cut):
             return exports.card(INDEX, CARDS, KEY, cut)

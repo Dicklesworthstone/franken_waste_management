@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-204 · BD-038 · Keep export diagnostics private | Withhold the requested reporter on an unrelated destination. Compare direct and preview replies across sites and identify the failing operation without repeating the private note. |
 | Unreleased | 2027-01-01 UTC | BD-205 · BD-014 · [Locate a missing custody reversal](README.md#repeat-the-installed-demonstration) | Check a two-entry ledger against the three verified receipts before and after the reversal. Independently derive the printed read pin and compare the recovered key and root. |
 | Unreleased | 2027-01-01 UTC | BD-014 · BD-015 · [Find where two journals first disagree](README.md#find-where-two-journals-first-disagree) | Replace the incomplete replay command with a pinned diagnostic. Report the last shared root and first unmatched entry on each side, even within the same second. |
 | Unreleased | 2027-01-01 UTC | BD-205 · [Check local imports](README.md#try-the-installed-cli-from-any-directory) | Require regular files for the transferred profile and local grant. Reject a linked receipt root before reading its contents. Keep ordinary quote reads compatible with existing paths. |

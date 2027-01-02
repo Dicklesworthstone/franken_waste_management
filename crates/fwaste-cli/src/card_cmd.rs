@@ -114,10 +114,14 @@ impl Study<'_> {
         let path = Path::new(out);
         let replaced = match standing(path) {
             Ok(Some(prior)) if !self.reproducible(key, &prior) => {
-                let why = format!(
-                    "Cannot reproduce the existing file as an earlier export of {id} with these inputs. Nothing was written. Choose another --out."
+                // A rejected destination may contain private notes. Keep
+                // both the filename and the requested reporter out of logs.
+                return usage(
+                    verb,
+                    self.as_of,
+                    "The existing file could not be verified as a prior export for this reporter and these inputs. Nothing was written. Choose another --out.".into(),
+                    Vec::new(),
                 );
-                return usage(verb, self.as_of, why, Vec::new());
             }
             Ok(before) => before,
             Err(why) => {

@@ -133,6 +133,23 @@ def check_reply(env, label, cut, expected, dest, action=None):
     require(all(not a["argv"] for a in env["next_actions"] if a["kind"] == "human"), "hidden arguments")
 
 
+class DiagnosticChange(ValueError):
+    """Report the operation, never a raw response, reporter or destination."""
+
+
+def check_diagnostics(previous, tag, env):
+    # The caller already checked the site-specific file and command arguments.
+    # Keep the entire refusal and the order, type and wording of every remedy.
+    cues = [env["refusals"], [(a["kind"], a["why"]) for a in env["next_actions"]]]
+    try:
+        same(cues, previous.setdefault(tag, cues), "site-specific export diagnostic")
+    except ValueError:
+        raise DiagnosticChange(
+            f"Export diagnostics differed at {tag}. Check the refusal and next actions for "
+            "reporter or file details before repeating the run in a new private directory."
+        ) from None
+
+
 def exercise(folder, index, cards, files, run, sites, cuts):
     note = prepare(folder)
     pin = files[7]
@@ -157,9 +174,7 @@ def exercise(folder, index, cards, files, run, sites, cuts):
 
                 def verify(env):
                     check_reply(env, grant, cut, wanted, path, write if preview and code == 0 else None)
-                    # Only the declared output and the reviewed command vary between sites.
-                    cues = [env["refusals"], [(a["kind"], a["why"]) for a in env["next_actions"]]]
-                    same(cues, diagnostics.setdefault(tag, cues), "site-specific export diagnostic")
+                    check_diagnostics(diagnostics, tag, env)
 
                 return run(label + "-" + tag, argv, code, refusal, verify=verify)
 
