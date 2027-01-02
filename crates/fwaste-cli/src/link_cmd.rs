@@ -2,9 +2,10 @@
 //! A shared ID is a site-level crosswalk. It never joins units, and it says nothing about owners.
 use crate::grammar::Call;
 use crate::run::{envelope, usage};
-use crate::site_cmd::meters;
+use crate::site_cmd::{meters, scaled, tons};
 use fwaste_core::{RefCode, Refusal};
 use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, NextAction};
+use fwaste_wire::exact::Decimal;
 use fwaste_wire::site::{Cards, Index, Listing, Place, Reporter};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
@@ -126,6 +127,14 @@ impl Link<'_> {
                 None,
                 "Several listings carry this reporter ID. Settle which of them are one site.",
             ),
+            _ if self.from.place.state != self.to.place.state => (
+                None,
+                "The records report different states. Check both locations before joining sites.",
+            ),
+            _ if self.meters.is_none() => (
+                None,
+                "One record lacks a point. Verify the site against both source records.",
+            ),
             _ => (
                 Some(true),
                 "Both records carry the same federal reporter ID.",
@@ -194,25 +203,99 @@ fn words(name: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn stats(index: &Index, cards: Option<&Cards>, as_of: &str, state: Option<&str>) -> Option<Value> {
+/// Bound only the mass in the annual filings. A cross-state edge is visible
+/// from either end, but the reporter's state owns the amount. Every disputed
+/// group can contribute nothing or its reporter's amount once, never once per
+/// rival. Even the upper bound confers no permission to merge records.
+fn annual_disposal(
+    index: &Index,
+    reporters: &[(&String, &Reporter)],
+    listings: &BTreeMap<&str, Vec<&Link<'_>>>,
+) -> Option<Value> {
+    let scale = reporters
+        .iter()
+        .filter_map(|(_, r)| r.annual_t.map(|d| d.scale()))
+        .max()
+        .unwrap_or_default();
+    let mut missing = Vec::new();
+    let mut pending = Vec::new();
+    let (mut low, mut high, mut total) = (0i128, 0i128, 0i128);
+    for &(key, r) in reporters {
+        let candidates = listings.get(key.as_str());
+        let disputed = candidates.is_some_and(|set| set.iter().any(|l| !l.reasons().is_empty()));
+        if let Some(set) = candidates.filter(|_| disputed) {
+            let mut edges: Vec<_> = set.iter().map(|l| l.id()).collect();
+            edges.sort();
+            pending.push(json!({"reporter":format!("hh:{key}"),
+                "annual_2023":r.annual_t.map(tons),"edges":edges}));
+        }
+        let Some(annual) = r.annual_t else {
+            missing.push(format!("hh:{key}"));
+            continue;
+        };
+        let amount = scaled(annual, scale)?;
+        total = total.checked_add(amount)?;
+        if candidates.is_some() {
+            high = high.checked_add(amount)?;
+            if !disputed {
+                low = low.checked_add(amount)?;
+            }
+        }
+    }
+
+    let count = reporters.len() - missing.len();
+    let amount = |n| {
+        // scale comes from a validated Decimal. Zero has meaning only if
+        // at least one annual amount was actually reported.
+        (count > 0).then(|| tons(Decimal::new(n, scale).expect("scale from annual filing")))
+    };
+    let linked = (count > 0).then(|| json!({"lo":amount(low),"hi":amount(high)}));
+    Some(json!({
+        "basis":{"mass":"as_disposed","year":"RY2023","geography":"reporter_state",
+            "assignment":"at_most_one_listing_per_reporter"},
+        "evidence":{"class":"derived","hh_release":index.hh_sha256,"lmop_release":index.lmop_sha256},
+        "knowledge":{"availability":if count > 0 && missing.is_empty() {"reported_inputs"} else {"incomplete"},
+            "freshness":"historical","consistency":if pending.is_empty() {"no_link_conflict"} else {"needs_review"},
+            "visibility":"internal_t1_lane","estimation":"conditional"},
+        "with_annual":count,"missing_annual":missing,"reported":amount(total),
+        "without_listing":amount(total - high),"awaiting_review":amount(high - low),
+        "linked":linked,"pending":pending
+    }))
+}
+
+enum StatsError {
+    NoRecords,
+    Overflow,
+}
+
+fn stats(
+    index: &Index,
+    cards: Option<&Cards>,
+    as_of: &str,
+    state: Option<&str>,
+) -> Result<Value, StatsError> {
     let here = |p: &Place| state.is_none_or(|s| p.state == s);
     let listings: Vec<_> = index.lmop.values().filter(|l| here(&l.place)).collect();
     let reporters: Vec<_> = index.hh.iter().filter(|(_, r)| here(&r.place)).collect();
     if listings.is_empty() && reporters.is_empty() {
-        return None;
+        return Err(StatsError::NoRecords);
     }
     let all = links(index);
-    let joined: BTreeSet<&str> = all.iter().map(|l| l.reporter).collect();
+    let mut joined = BTreeMap::<&str, Vec<&Link<'_>>>::new();
+    for link in &all {
+        joined.entry(link.reporter).or_default().push(link);
+    }
+    let annual = annual_disposal(index, &reporters, &joined).ok_or(StatsError::Overflow)?;
     let mut found: Vec<&Link<'_>> = all.iter().filter(|l| l.within(state)).collect();
     let count = |test: &dyn Fn(&Link<'_>) -> bool| found.iter().filter(|l| test(l)).count();
     let far = |lo: u32, hi: u32| count(&|l| l.meters.is_some_and(|m| m > lo && m <= hi));
-    let mut out = json!({"state":state,
+    let mut out = json!({"state":state,"annual_disposal":annual,
         "listings":{"total":listings.len(),
             "without_a_reporter_id":listings.iter().filter(|l| l.ghgrp_id.is_none()).count(),
             "id_absent_from_this_release":listings.iter()
                 .filter(|l| l.ghgrp_id.as_ref().is_some_and(|h| !index.hh.contains_key(h))).count()},
         "reporters":{"total":reporters.len(),
-            "without_a_listing":reporters.iter().filter(|(k, _)| !joined.contains(k.as_str())).count()},
+            "without_a_listing":reporters.iter().filter(|(k, _)| !joined.contains_key(k.as_str())).count()},
         "links":{"total":found.len(),"one_to_one":count(&|l| l.rivals.is_empty()),
             "shared_reporter":count(&|l| !l.rivals.is_empty()),"grade":"A","basis":"same_ghgrp_id"},
         "distance":{"within_1_km":count(&|l| l.meters.is_some_and(|m| m <= NEAR_M)),
@@ -242,7 +325,7 @@ fn stats(index: &Index, cards: Option<&Cards>, as_of: &str, state: Option<&str>)
         }
         out["state_record_grades"] = json!(grades);
     }
-    Some(out)
+    Ok(out)
 }
 
 pub(crate) fn read(
@@ -257,12 +340,20 @@ pub(crate) fn read(
     let mut env = envelope(verb, as_of, ExitCode::Ok, None);
     if verb == "twin.link.stats" {
         let state = call.flag("--state").map(str::to_ascii_uppercase);
-        let Some(found) = stats(index, cards, as_of, state.as_deref()) else {
-            let why =
-                "No records for this state. Use a two-letter US jurisdiction or omit --state.";
-            return usage(verb, as_of, why.to_owned(), Vec::new());
+        report["link_stats"] = match stats(index, cards, as_of, state.as_deref()) {
+            Ok(found) => found,
+            Err(StatsError::NoRecords) => {
+                let why =
+                    "No records for this state. Use a two-letter US jurisdiction or omit --state.";
+                return usage(verb, as_of, why.to_owned(), Vec::new());
+            }
+            Err(StatsError::Overflow) => {
+                let why = "The annual mass exceeds the exact range. Check the amounts and decimal places in the federal index.";
+                let mut blocked = Refusal::new(RefCode::Ref530, why).envelope(verb, as_of);
+                blocked.next_actions.push(NextAction::human(why));
+                return blocked;
+            }
         };
-        report["link_stats"] = found;
     } else {
         let asked = &call.args[0];
         let all = links(index);

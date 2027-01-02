@@ -32,10 +32,11 @@ fn valid_place(p: &Place) -> bool {
 
 // Keep the reported decimal scale and multiply before dividing. The two optional
 // scenario endpoints use an extra four places so a basis point is exact.
-fn scaled(value: Decimal, scale: u8) -> Option<i128> {
+pub(crate) fn scaled(value: Decimal, scale: u8) -> Option<i128> {
+    let places = scale.checked_sub(value.scale())?;
     value
         .mantissa()
-        .checked_mul(10i128.pow((scale - value.scale()).into()))
+        .checked_mul(10i128.checked_pow(places.into())?)
 }
 
 fn valid_report(r: &Reporter) -> bool {
@@ -266,7 +267,7 @@ pub(crate) fn qualified(s: &str) -> String {
     }
 }
 
-fn tons(d: Decimal) -> Exact {
+pub(crate) fn tons(d: Decimal) -> Exact {
     let quantum = Decimal::new(1, d.scale()).expect("scale from validated decimal");
     Exact::new(d, quantum, "t", "as_disposed").expect("one decimal quantum")
 }

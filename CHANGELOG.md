@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-31 UTC | BD-038 · [Count disposal once per reporter](docs/state-records.md#check-the-links) | Bound RY2023 disposal tied to LMOP listings. Group competing links by federal reporter, show the tonnage awaiting review and list missing filings separately. |
 | Unreleased | 2026-12-31 UTC | BD-038 · BD-033 · [Write a reviewed card](docs/state-records.md#export-a-card) | Carry the destination digest or absence from a preview into its executable command. Require a fresh review if another valid export arrived in the meantime. |
 | Unreleased | 2026-12-31 UTC | BD-038 · [Preserve an existing card](docs/state-records.md#export-a-card) | Before replacing a local file, reproduce the complete earlier card from the pinned inputs at its recorded date. Preserve annotated, unrecognized and newer files. |
 | Unreleased | 2026-12-31 UTC | BD-038 · [Compare like quantities](docs/state-records.md#see-how-the-two-sources-agree-overall) | Refuse a statewide benchmark that would mix ratios and densities. An empty sample reports its exclusions without assigning a unit or quartiles. |

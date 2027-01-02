@@ -164,6 +164,24 @@ one reporter, or two points more than 10 km apart. In the December 1 release 1,1
 reporter in it. Two of them share one reporter, and 42 sit more than 10 km from theirs. Another 211 listings carry an
 ID the release does not hold.
 
+Read `result.link_stats.annual_disposal` for the RY2023 disposal reported in
+metric tons as disposed. Each reporter contributes at most once. `linked.lo`
+counts reporters with one link and no review flag. `linked.hi` also counts
+each pending reporter once if a reviewer can confirm a match. The difference
+is `awaiting_review`. Follow the edge IDs in `pending` to see the competing
+listings. Confirmation would establish a site match only.
+
+The bounds cover reported amounts only. `missing_annual` lists reporters
+whose amount is unknown. If no amount is known, the totals and bounds are
+null. A filing of zero still counts. With `--state`, the amount belongs to
+the reporter's state even if a listing gives a different state. The review
+queue shows a cross-state edge from either side.
+
+In the December 1 index, 926 reporters supplied an annual figure and 199
+did not. The 45 flagged links involve 44 reporters. The two listings that
+share a reporter point to a single filing of 3,283,985.3 metric tons. Adding
+one copy per listing would count that amount twice.
+
 `link review` puts the two records side by side. With `--relation` it says what a shared ID can support. It can join
 two records of one site. It cannot join permitted units, and it says nothing about ownership. A pair more than 10 km
 apart is refused with both records shown.
