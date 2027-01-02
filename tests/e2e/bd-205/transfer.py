@@ -16,7 +16,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from reference import (BEAD, BUNDLE, EARLY, FILES, GATE, INVENTORY, LATE, LOAD_CUT, LOAD_PREVIOUS,
                        MANIFEST, NAME, PIN, ROOT, check_conflict, check_gates, check_loads,
-                       check_site, digest, e124, encode, inputs, ledger, paths, pilot, require, same)
+                       check_site, correction, digest, e124, encode, inputs, ledger, paths, pilot, require, same)
 from step_log import distinct, integer
 
 TOOLS = ("fwaste", "fwaste-verify")
@@ -308,6 +308,19 @@ def produce(trial, sender, data, bundle, report):
     same(diff["result"], dict(a="ledger", b="receipts", a_bundle_verified=False, b_bundle_verified=True,
          as_known_at=None, determinism="bitwise", entries=3, head=report["head"], kind="report", match=True),
          "original and exported journals")
+    previous, agreement, boundary, review_pin = correction(bundle)
+    trial.put(sender / "earlier", previous)
+    compare = ["fwaste", "replay", "diff", "--a", "earlier", "--b", "receipts", "--as-known-at"]
+    earlier = call("before-reversal", sender, [*compare, agreement["as_known_at"]], "replay.diff")
+    same(earlier["result"], agreement, "agreement before reversal")
+    divergence = call("missing-reversal", sender, [*compare, boundary["as_known_at"]], "replay.diff", 8, 531)
+    remedy = one(divergence, ["fwaste", "replay", "diff", "--a", "earlier", "--as-known-at",
+                              boundary["as_known_at"], "--b", "receipts", "--common-prefix",
+                              "--read-pin", review_pin])
+    resolved = call("inspect-reversal", sender, remedy, "replay.diff")
+    same(resolved["result"], boundary, "last common root and first unmatched reversal")
+    if not trial.reading:
+        inventory(sender / "earlier", previous)
     checks = dict(paths=(drive, network), loads=(weigh, loads), site=(show, site), quote=(quote, offer))
     return commands, files, checks, portable, bundle
 

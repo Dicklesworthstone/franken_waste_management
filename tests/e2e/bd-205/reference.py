@@ -1,4 +1,5 @@
 """Independent answers for the installed demonstration. No CLI or output files are opened here."""
+from datetime import datetime, timezone
 from fractions import Fraction
 from hashlib import sha256
 import json
@@ -87,6 +88,42 @@ def ledger():
                   journal_entries=len(bodies), payloads_expired=0, payloads_verified=len(payloads),
                   proofs_verified=0, receipts=len(receipts), unattested=[])
     return files, bundle, report
+
+
+def correction(bundle):
+    """Derive the earlier two-row ledger and the exact missing reversal from custody bytes."""
+    bodies = golden_journal.records()
+    require(bundle["journal.jsonl"] == golden_journal.chain(bodies), "unexpected custody events or roots")
+    rows = [json.loads(line) for line in bundle["journal.jsonl"].splitlines()]
+    previous = {"journal.jsonl": golden_journal.chain(bodies[:-1])}
+    for body in bodies[:-1]:
+        address = body["payload"]["digest"]
+        name = "cas/objects/" + address[7:9] + "/" + address[9:]
+        same(golden_journal.digest("effect-payload", bundle[name]), address, "earlier payload")
+        previous[name] = bundle[name]
+    old, new = rows[-2], rows[-1]
+    first = new["body"]
+    same(first["prior"], old["root"], "root before reversal")
+    known = [datetime.fromtimestamp(row["body"]["tx_time"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+             for row in (old, new)]
+    same(first["tx_time"] - old["body"]["tx_time"], 1, "reversal clock")
+    agreement = dict(a="earlier", b="receipts", a_bundle_verified=False, b_bundle_verified=True,
+                     as_known_at=known[0], determinism="bitwise", entries=2, head=old["root"],
+                     kind="report", match=True)
+    key = first["occurrence"] + ":" + first["payload"]["digest"]
+    next_row = dict(seq=2, prior=old["root"], root=new["root"], key=key, tx_time=first["tx_time"])
+    boundary = dict(kind="report", report="common_prefix", match=False, as_known_at=known[1],
+                    common=dict(entries=2, head=old["root"]),
+                    a=dict(run="earlier", bundle_verified=False, entries=2, head=old["root"],
+                           unmatched_entries=0, first_unmatched=None),
+                    b=dict(run="receipts", bundle_verified=True, entries=3, head=new["root"],
+                           unmatched_entries=1, first_unmatched=next_row),
+                    first_difference=dict(seq=2, kind="only_b"))
+    flags = {"--a": "earlier", "--b": "receipts", "--as-known-at": known[1], "--common-prefix": None}
+    reviewed = dict(verb="replay.diff", args=[], flags=flags, world="sim", principal=None, mandate=None,
+                    as_of=None, result=boundary, receipts=[])
+    pin = digest(b"fwaste\0read_result\0v1\0" + encode(reviewed))
+    return previous, agreement, boundary, pin
 
 
 def site_result(data, cut):

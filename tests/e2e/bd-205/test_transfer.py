@@ -33,6 +33,32 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(receipt["root"], event["root"])
             self.assertEqual(receipt["key"], event["body"]["occurrence"] + ":" + event["body"]["payload"]["digest"])
 
+    def test_prefix_diagnosis_locates_the_reversal_from_the_verified_rows(self):
+        _, bundle, report = ref.ledger()
+        previous, agreement, boundary, pin = ref.correction(bundle)
+        self.assertEqual(len(previous), 3)
+        receipts = [json.loads(line) for line in bundle["receipts.jsonl"].splitlines()]
+        self.assertEqual(previous["journal.jsonl"], b"".join(bundle["journal.jsonl"].splitlines(keepends=True)[:2]))
+        self.assertEqual(agreement["head"], receipts[1]["root"])
+        self.assertEqual(boundary["common"], {"entries": 2, "head": receipts[1]["root"]})
+        self.assertFalse(boundary["match"])
+        self.assertEqual(boundary["b"]["first_unmatched"]["key"], receipts[2]["key"])
+        self.assertEqual(boundary["b"]["head"], report["head"])
+        self.assertEqual(boundary["b"]["first_unmatched"]["prior"], receipts[1]["root"])
+        self.assertIsNone(boundary["a"]["first_unmatched"])
+        self.assertRegex(pin, r"^sha256:[a-f0-9]{64}$")
+        for path, raw in previous.items():
+            changed = dict(bundle)
+            changed[path] = raw if path == "journal.jsonl" else raw + b" "
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                ref.correction(changed)
+        changed = dict(bundle)
+        rows = [json.loads(row) for row in bundle["journal.jsonl"].splitlines()]
+        rows[1]["root"] = rows[0]["root"]
+        changed["journal.jsonl"] = b"".join(ref.encode(r) + b"\n" for r in rows)
+        with self.assertRaises(ValueError):
+            ref.correction(changed)
+
     def test_the_second_before_the_new_filing_and_the_exclusion(self):
         first = ref.site_result(self.data, ref.EARLY)[3]
         second = ref.site_result(self.data, ref.LATE)[3]
