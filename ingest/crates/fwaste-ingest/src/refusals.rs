@@ -261,6 +261,8 @@ pub mod codes {
     pub const REF_EXPIRED: u16 = 511;
     /// CAS digest mismatch (exit 8).
     pub const REF_CAS_MISMATCH: u16 = 530;
+    /// Two implementations did not complete the same deterministic replay (exit 8).
+    pub const REF_REPLAY_MISMATCH: u16 = 531;
     /// Shadow data routed to public twin or another tenant (`ADR-FIELD-04`, `INV-FIELD-2`; exit 7).
     pub const REF_SHADOW_TO_TWIN_OR_TENANT: u16 = 705;
     /// Identity merge below grade B (`INV-TWIN-4`, `BD-040`; exit 3).

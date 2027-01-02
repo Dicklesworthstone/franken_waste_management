@@ -3139,6 +3139,25 @@ arithmetic cannot establish when the holdout was chosen or authorize publication
 `bash tests/e2e/bd-227/native.sh` with `FWASTE_MIRROR` set to the installed binary to exercise
 226 reorderings, invalid inputs, an altered bound and recovery.
 
+#### Check the market draws
+
+Add `--compare-pairs` to `fwaste-mirror twin-f3-eval --markets "$markets"`.
+The mirror checks two ways of counting the same 200 market draws. It visits
+each pair of positions, then checks the count obtained by multiplying the
+number of copies of each market. Two copies of the same market never count.
+
+Read `result.draws` in seed order. Each row gives the pair count across
+different IDs, the number with a determined order and the number ordered
+incorrectly. The agreement rate uses the second count as its denominator.
+The wrong-order rate uses the first. An empty denominator gives zero.
+`result.report` is the ordinary decision. The point comparison still has
+190 pairs.
+
+A mismatch or an unfinished comparison within 250 ms returns
+`FWASTE-REF-531`. Inspect the first affected draw, then omit
+`--compare-pairs` to use the original loop. The comparison is diagnostic
+and cannot authorize a regional claim.
+
 #### Replay the installed F3 mirror
 
 From the repository root, inspect the proposed registration. The runner operator

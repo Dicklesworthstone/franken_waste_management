@@ -33,6 +33,8 @@ use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use unicode_normalization::is_nfc;
 
+mod resampling;
+
 /// Frozen F3 market count (`N = 20` predeclared top disposal markets -> `C(20, 2) = 190` pairs).
 pub const F3_PREDECLARED_MARKETS: usize = 20;
 /// Frozen F3 pair denominator (`C(20, 2) = 190`, v1.2 E24).
@@ -505,6 +507,26 @@ pub fn evaluate_f3_gate_twin_01(
     markets: &[F3Market],
     policy: KillTriggerPolicy,
 ) -> IngestResult<F3EvaluationReport> {
+    evaluate(markets, policy, resampling::Method::Direct)
+}
+
+/// Replay both counting methods on one roster. Each row holds the number of
+/// distinct-ID copy pairs, determined pairs and wrong orders, in draw order.
+/// The accompanying report still uses the direct loop and the selected policy.
+pub fn replay_f3_pairs(
+    markets: &[F3Market],
+    policy: KillTriggerPolicy,
+) -> IngestResult<(F3EvaluationReport, Vec<[u8; 3]>)> {
+    let mut draws = Vec::with_capacity(F3_BOOTSTRAP_REPLICATES);
+    let report = evaluate(markets, policy, resampling::Method::Compare(&mut draws))?;
+    Ok((report, draws))
+}
+
+fn evaluate(
+    markets: &[F3Market],
+    policy: KillTriggerPolicy,
+    method: resampling::Method<'_>,
+) -> IngestResult<F3EvaluationReport> {
     if markets.len() != F3_PREDECLARED_MARKETS {
         return Err(IngestError::Usage(format!(
             "GATE-TWIN-01 requires exactly {F3_PREDECLARED_MARKETS} predeclared markets (190-pair frozen denominator), got {}",
@@ -696,59 +718,16 @@ pub fn evaluate_f3_gate_twin_01(
             .map_err(|e| IngestError::Usage(e.to_string()))?
     };
 
-    // Market-block bootstrap (pairs share markets and are NOT independent -> cluster by market!).
-    let mut rng = SplitMix64(0x00F3_0001_2026_1203);
-    let mut boot_agreements: Vec<Ratio> = Vec::with_capacity(F3_BOOTSTRAP_REPLICATES);
-    let mut boot_wrongs: Vec<Ratio> = Vec::with_capacity(F3_BOOTSTRAP_REPLICATES);
-    for _ in 0..F3_BOOTSTRAP_REPLICATES {
-        let mut sample = [0usize; F3_PREDECLARED_MARKETS];
-        for slot in &mut sample {
-            *slot = rng.next_index(F3_PREDECLARED_MARKETS);
-        }
-        let mut b_den = 0u64;
-        let mut b_det = 0u64;
-        let mut b_ok = 0u64;
-        let mut b_wrong = 0u64;
-        for a in 0..F3_PREDECLARED_MARKETS {
-            for b in (a + 1)..F3_PREDECLARED_MARKETS {
-                let ia = sample[a];
-                let ib = sample[b];
-                if ia == ib {
-                    continue;
-                }
-                b_den += 1;
-                if let Some(pair) = pair_verdict(
-                    parsed_twin[ia],
-                    parsed_twin[ib],
-                    markets[ia].holdout_scarcity_rank,
-                    markets[ib].holdout_scarcity_rank,
-                ) {
-                    b_det += 1;
-                    b_ok += u64::from(pair.correct);
-                    b_wrong += u64::from(!pair.correct);
-                }
-            }
-        }
-        let agr = if b_det == 0 {
-            Ratio::ZERO
-        } else {
-            Ratio::new(i128::from(b_ok), i128::from(b_det))
-                .map_err(|e| IngestError::Usage(e.to_string()))?
-        };
-        let wr = if b_den == 0 {
-            Ratio::ZERO
-        } else {
-            Ratio::new(i128::from(b_wrong), i128::from(b_den))
-                .map_err(|e| IngestError::Usage(e.to_string()))?
-        };
-        boot_agreements.push(agr);
-        boot_wrongs.push(wr);
-    }
-    boot_agreements.sort();
-    boot_wrongs.sort();
-    // Conservative 5th percentile for LB95 (index 9 of 200) and 95th percentile for UB95 (index 190 of 200).
-    let agreement_lb95 = boot_agreements[(F3_BOOTSTRAP_REPLICATES / 20).saturating_sub(1)];
-    let wrong_ub95 = boot_wrongs[(F3_BOOTSTRAP_REPLICATES * 19) / 20];
+    // Resample markets, since a single market can appear in many pairs.
+    let (agreement_lb95, wrong_ub95) = resampling::bounds(method, |i, j| {
+        pair_verdict(
+            parsed_twin[i],
+            parsed_twin[j],
+            markets[i].holdout_scarcity_rank,
+            markets[j].holdout_scarcity_rank,
+        )
+        .map(|pair| pair.correct)
+    })?;
 
     // A threshold can only select a whole separation class. Using correctness to
     // split ties would let the held-out answers determine which pairs we report.

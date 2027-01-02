@@ -791,6 +791,40 @@ fn cli_keeps_two_retrieval_days_at_a_single_release_cut() {
 }
 
 #[test]
+fn compare_pairs_reports_the_original_verdict_and_200_integer_triples() {
+    let markets = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/e2e/bd-227/markets.json"
+    );
+    let run = |step: &str, extra: &[&str]| {
+        let mut args = vec!["twin-f3-eval", "--markets", markets];
+        args.extend_from_slice(extra);
+        run_mirror("GATE-TWIN-01", "BD-229", step, &args)
+    };
+    let (status, mut original) = run("original", &[]);
+    assert_eq!(status, 0);
+    assert_eq!(original["result"]["kind"], "report");
+    let result = original["result"].as_object_mut().unwrap();
+    result.remove("kind");
+    assert!(!result.contains_key("draws"));
+    let (status, comparison) = run("compare", &["--compare-pairs"]);
+    assert_eq!(status, 0);
+    assert_eq!(comparison["result"]["report"], original["result"]);
+    assert_eq!(comparison["result"]["diagnostic_only"], true);
+    let trace: Vec<[u8; 3]> =
+        serde_json::from_value(comparison["result"]["draws"].clone()).unwrap();
+    assert_eq!(trace.len(), 200);
+    assert_eq!(
+        hex_lower(&Sha256::digest(trace.as_flattened())),
+        "8caa2809ed8c87491431b09d97d2b655817c1968352fcfbb9faddb55f72f4c1a"
+    );
+    let (status, invalid) = run("duplicate-flag", &["--compare-pairs", "--compare-pairs"]);
+    assert_eq!(status, 2);
+    assert!(!invalid["next_actions"].as_array().unwrap().is_empty());
+    assert_eq!(run("recover", &["--compare-pairs"]), (0, comparison));
+}
+
+#[test]
 fn cli_end_to_end_bd_227_registered_roster() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local-f3".into());

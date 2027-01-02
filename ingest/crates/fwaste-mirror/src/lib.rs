@@ -14,7 +14,9 @@ use fwaste_ingest::compile::check_staleness_clock;
 use fwaste_ingest::compile::cumulative::{
     AnnualTableInput, FacilityYearTotal, compile_cumulative_disposal,
 };
-use fwaste_ingest::compile::f3_eval::{F3Market, KillTriggerPolicy, evaluate_f3_gate_twin_01};
+use fwaste_ingest::compile::f3_eval::{
+    F3Market, KillTriggerPolicy, evaluate_f3_gate_twin_01, replay_f3_pairs,
+};
 use fwaste_ingest::compile::forecast_tape::{
     ForecastTapeCandidate, register_forecast_tape_n, verify_forecast_tape_offline,
 };
@@ -246,6 +248,9 @@ fn err_envelope(verb: &str, as_of: &str, err: IngestError) -> (ExitCode, Envelop
             let mut env = r.envelope(verb, &instant(as_of));
             // These operators are inspecting a store without an agent catalog or pin.
             let repair = match (verb, r.code) {
+                ("mirror.twin-f3-eval", codes::REF_REPLAY_MISMATCH) => {
+                    "Keep the direct evaluation. Run fwaste-mirror twin-f3-eval on the same markets without --compare-pairs and inspect the first divergent draw or timeout."
+                }
                 ("mirror.export-catalog", codes::REF_RIGHTS_DENIED | codes::REF_T3_ISOLATED) => {
                     "Run fwaste-mirror lint-rights on the same store and cut. Check the source, registered release, tier and local use before exporting a new catalog."
                 }
@@ -1509,13 +1514,21 @@ fn cmd_twin_forecast_tape(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_twin_f3_eval(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &["markets"], &[])?;
+    let f = Flags::parse(args, &["markets"], &["compare-pairs"])?;
     let markets_path = Path::new(f.req("markets")?);
     let raw = fs::read(markets_path)
         .map_err(|e| IngestError::Missing(format!("{}: {e}", markets_path.display())))?;
     let markets: Vec<F3Market> = serde_json::from_slice(&raw)
         .map_err(|e| IngestError::Usage(format!("invalid --markets JSON: {e}")))?;
-    let report = evaluate_f3_gate_twin_01(&markets, KillTriggerPolicy::AnyGateFailureTriggersKill)?;
+    let policy = KillTriggerPolicy::AnyGateFailureTriggersKill;
+    if f.has("compare-pairs") {
+        let (report, draws) = replay_f3_pairs(&markets, policy)?;
+        return Ok((
+            DEFAULT_AS_OF.to_string(),
+            json!({"diagnostic_only": true, "draws": draws, "report": report}),
+        ));
+    }
+    let report = evaluate_f3_gate_twin_01(&markets, policy)?;
     let val = serde_json::to_value(&report)
         .map_err(|e| IngestError::Io(format!("encode F3EvaluationReport: {e}")))?;
     Ok((DEFAULT_AS_OF.to_string(), val))
