@@ -13,6 +13,68 @@ import state
 
 
 class StateReplay(unittest.TestCase):
+    def test_named_roles_retain_cut_spelling_and_source(self):
+        cards = json.loads((HERE / "pilot-cards.json").read_bytes())
+        first, later = cards["sites"]["2000004"]
+        cut = later["known_from"]
+        owner = dict(role="owner", name="Example Waste Inc", source="ca.swis", row=8,
+                     release="ca.swis.owner@2026-12-20", grade="A", started_on="2026-12-10", timing="started",
+                     known_from=cut, attribution="Example notice", sha256="e"*64, captured_at=cut)
+        hit = dict(site=dict(id="hh:2000004"), statements=[owner])
+        answer = dict(name="EXAMPLE WASTE INC", sites=[hit], site_count=1, spelled={"Example Waste Inc": 1})
+
+        def check(report, at=cut):
+            state.check_named_roles(report, cards, at, "Example Waste, Inc.")
+
+        check(answer)
+        with self.assertRaisesRegex(ValueError, "no SWIS statement"):
+            check(answer, first["known_from"])
+        for field, value in (("grade", "B"), ("row", 9), ("timing", "starts_later"),
+                             ("captured_at", state.FIRST), ("sha256", "d"*64), ("role", "operator"),
+                             ("release", "ca.swis.owner@2026-12-01"), ("name", "Example Waste Inc East")):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check(dict(answer, sites=[dict(hit, statements=[dict(owner, **{field: value})])]))
+        for bad in (dict(answer, site_count=True), dict(answer, spelled={"Example Waste Inc": True}),
+                    dict(answer, sites=[]), dict(answer, sites=[hit, hit]),
+                    dict(answer, sites=[dict(hit, statements=[owner, owner])])):
+            with self.assertRaises(ValueError):
+                check(bad)
+        check(answer)
+
+    def test_named_lookup_covers_all_sites_for_the_whole_name(self):
+        cards = json.loads((HERE / "pilot-cards.json").read_bytes())
+        first, later = cards["sites"]["2000004"]
+        cards["sites"]["2000005"] = [deepcopy(first)]
+        cards["sites"]["2000005"][0]["roles"][1]["name"] = "EXAMPLE COUNTY."
+        rows = state.role_rows(first, cards["sources"], state.FIRST)
+        hit = dict(site=dict(id="hh:2000004"), statements=[rows[1]])
+        other = dict(site=dict(id="hh:2000005"), statements=[dict(rows[1], name="EXAMPLE COUNTY.")])
+
+        def check(hits, cut):
+            fields = [r["statements"][0]["name"] for r in hits]
+            report = dict(name="EXAMPLE COUNTY", sites=hits, site_count=len(hits), spelled=dict.fromkeys(fields, 1))
+            state.check_named_roles(report, cards, cut, "Example County")
+
+        check([hit, other], state.FIRST)
+        with self.assertRaises(ValueError):
+            check([hit], state.FIRST)
+        check([other], later["known_from"])
+        with self.assertRaises(ValueError):
+            check([hit, other], later["known_from"])
+
+    def test_member_lookup_keeps_excluded_rows_from_the_requested_edition(self):
+        cards = json.loads((HERE / "pilot-cards.json").read_bytes())
+        first, later = cards["sites"]["2000004"]
+        excluded = [r for r in later["records"] if r["excluded_for"] is not None]
+        detail = dict(excluded_records=excluded)
+        self.assertEqual(len(excluded), 1)
+        state.check_excluded_records(detail, later)
+        with self.assertRaises(ValueError):
+            state.check_excluded_records(detail, first)
+        for rows in ([], excluded*2, [dict(excluded[0], row=1)], [dict(excluded[0], excluded_for=None)]):
+            with self.assertRaises(ValueError):
+                state.check_excluded_records(dict(excluded_records=rows), later)
+
     def test_an_excluded_source_row_and_every_old_version_are_bound(self):
         original = HERE / "pilot-cards.json"
         compiled = json.loads(original.read_bytes())

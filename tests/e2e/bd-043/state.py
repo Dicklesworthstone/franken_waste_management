@@ -22,6 +22,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tests/e2e"), str(ROOT / "tools/decision_checks"), str(ROOT / "tools/week1_capture")]
 import california as ca
+import california_owners
 import ghgrp
 import harness
 import io
@@ -152,6 +153,53 @@ def check_receipt(step, before, after, eligible_before, eligible_after):
 def at_cut(compiled, cut):
     return {key: next((v for v in reversed(versions) if v["known_from"] <= cut), None)
             for key, versions in compiled["sites"].items()}
+
+
+def role_rows(card, sources, cut):
+    """Reconstruct the dated role statements from the selected admission."""
+    expected = []
+    for row in card["roles"]:
+        source = sources[row["source"]]
+        start = row["started_on"]
+        timing = "start_unknown" if start is None else "started" if start <= cut[:10] else "starts_later"
+        expected.append(dict(role=row["role"], name=row["name"], source=source["source"], row=row["row"],
+                             release=row["source"], grade=card["grade"], started_on=start, timing=timing,
+                             known_from=card["known_from"], attribution=source["attribution"],
+                             sha256=source["sha256"], captured_at=source["captured_at"]))
+    return expected
+
+
+def check_named_roles(answer, compiled, cut, name):
+    """An exact name must lead back to every visible SWIS statement, with its own citation."""
+    wanted = california_owners.organization(name)
+    require(wanted and answer["name"] == wanted, "different owner name")
+    expected = {}
+    for key, card in at_cut(compiled, cut).items():
+        if card:
+            rows = [r for r in role_rows(card, compiled["sources"], cut)
+                    if r["source"] == "ca.swis" and california_owners.organization(r["name"]) == wanted]
+            if rows:
+                expected["hh:" + key] = rows
+    require(expected, "no SWIS statement for the name at this cut")
+    seen, observed, spelled = set(), {}, Counter()
+    for match in answer["sites"]:
+        ident, rows = match["site"]["id"], match["statements"]
+        require(ident not in seen and rows and all(california_owners.organization(r["name"]) == wanted for r in rows),
+                "duplicate site, empty match or another organization")
+        seen.add(ident)
+        spelled.update(r["name"] for r in rows)
+        if state := [r for r in rows if r["source"] == "ca.swis"]:
+            observed[ident] = state
+    # Keep wire types, even when a boolean would compare equal to a row number.
+    actual = [answer["site_count"], answer["spelled"], observed]
+    require(json.dumps(actual, sort_keys=True) == json.dumps([len(seen), spelled, expected], sort_keys=True),
+            "owner lookup changed the site count, spellings or dated role evidence")
+
+
+def check_excluded_records(detail, card):
+    excluded = [r for r in card["records"] if r["excluded_for"] is not None]
+    require(json.dumps(detail["excluded_records"], sort_keys=True) == json.dumps(excluded, sort_keys=True),
+            "different excluded state rows")
 
 
 def check_notices(report, compiled, cut):
@@ -324,6 +372,7 @@ def replay(options):
         require(v["known_from"] == versions[-1]["known_from"] and
                 [r["known_from"] for r in v["earlier"]] ==
                 [x["known_from"] for x in versions[:-1] if not x["excluded_for"]], "wrong history")
+        check_excluded_records(v, versions[-1])
         expected_inputs = [r for r in versions[-1]["records"] if r["excluded_for"] is None]
         require([(r["source"]["id"], r["source"]["row"], r["valid_on"], Fraction(r["value"]["amount"]))
                  for r in v["inputs"][2:]] ==
@@ -369,6 +418,7 @@ def replay(options):
     name = next(s["name"] for s in said if s["source"] == "ca.swis" and s["role"] == "owner")
     report, _ = run("owner-name", ["fwaste", "owner", "show", name, *files, "--as-of", latest])
     require("hh:1000046" in [s["site"]["id"] for s in report["owner"]["sites"]], "the name does not lead back")
+    check_named_roles(report["owner"], compiled, latest, name)
     for (cut, band), (total, clash) in counts.items():
         print(f"{cut[:10]}, design band {band} bps: {clash} of {total} comparable sites disagree", file=sys.stderr)
 

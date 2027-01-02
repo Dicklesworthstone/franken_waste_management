@@ -31,17 +31,8 @@ def comparison(parent, name):
 
 
 def state_rows(parent, card, sources, cut):
-    expected = []
-    for row in card["roles"]:
-        source = sources[row["source"]]
-        start = row["started_on"]
-        timing = "start_unknown" if start is None else "started" if start <= cut[:10] else "starts_later"
-        expected.append(dict(role=row["role"], name=row["name"], source=source["source"], row=row["row"],
-                             release=row["source"], grade=card["grade"], started_on=start, timing=timing,
-                             known_from=card["known_from"], attribution=source["attribution"],
-                             sha256=source["sha256"], captured_at=source["captured_at"],
-                             parent_comparison=comparison(parent, row["name"])))
-    return expected
+    return [dict(row, parent_comparison=comparison(parent, row["name"]))
+            for row in state.role_rows(card, sources, cut)]
 
 
 def changed(before, after):
