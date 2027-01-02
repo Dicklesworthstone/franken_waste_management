@@ -70,11 +70,11 @@ def checked_bootstrap(expected, *, wire):
     return wire_reply(report, 8, code, cause, action)
 
 
-def wire_reply(report, status=0, code=None, cause=None, action=None):
+def wire_reply(report, status=0, code=None, cause=None, action=None, *, as_of="2026-12-02T00:00:00Z"):
     refusal = [dict(code=code, exit=status, cause=cause, evidence=[], next=action,
                     retry="after_input_change")] if code else []
     reply = dict(fmt="FMT-ENV-1", verb="reference." + report["case"], ok=status == 0, exit=status,
-                 world="sim", as_of="2026-12-02T00:00:00Z", determinism="bitwise",
+                 world="sim", as_of=as_of, determinism="bitwise",
                  principal=None, mandate=None, plan_digest=None, receipts=[],
                  result=dict(kind="report", **report), refusals=refusal,
                  next_actions=[action] if code else [], no_claim=dict.fromkeys(e124.FLAGS, False))

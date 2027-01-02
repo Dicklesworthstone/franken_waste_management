@@ -3171,6 +3171,28 @@ A printed zero is a value. Facility names identify rows within this report
 only. The raw digest changes with CSV formatting. The digest of sorted cells
 changes with a different projection even if both totals stay the same.
 
+#### Freeze the regional predictions
+
+Run the freeze before opening the label release. Supply the full eligibility
+list and exactly 20 predictions in `fwaste.f3_predictions.v1`. The reader
+ranks disposal short tons in descending order and breaks ties by exact market
+ID. The evaluator indexes the selected IDs in ascending order. Market, member
+and unknown-site list order have no effect on the commitment.
+
+This synthetic example prints a complete input and prepares a witness request.
+
+```bash
+python3 -I -B tests/e2e/bd-228/predictions.py MI |
+  python3 -I -B tools/decision_checks/f3_review.py freeze -
+```
+
+For a private review, pass the prediction file path in place of `-`. Retain the
+original bytes and the request outside the checkout. Record the method digests,
+source vintages and cells, both clocks, catchments, geometry, baseline and twin
+intervals in years. An empty interval requires a reason. Use the exact site IDs
+for unmatched members. Neither missing support nor an unmatched site is zero
+capacity. The request cannot establish when an independent observer saw it.
+
 #### Check the dated state table
 
 Keep the state files and replies in a local T3 directory outside the checkout.
