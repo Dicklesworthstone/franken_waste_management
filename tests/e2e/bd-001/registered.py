@@ -64,13 +64,12 @@ def expected(name, argv, refusal):
     if refusal:
         status, args, why = {
             253: (5, ["fwaste", "source", "status", SOURCE], "`fwaste source status <src>`"),
-            250: (7, ["fwaste", "source", "rights", SOURCE, "--use", "internal_t1_lane"],
-                  "`fwaste source rights <src> --use <u>`"),
+            250: (7, [], "Run fwaste-mirror lint-rights on the same store and cut. Check the source, registered release, tier and local use before exporting a new catalog."),
             530: (8, ["fwaste-verify", "bundle"], "quarantine the run; `fwaste-verify bundle`"),
             531: (8, ["fwaste", "replay", "diff"], "`fwaste replay diff`"),
         }[refusal]
         row.update(exit_code=status, refusal_codes=[f"FWASTE-REF-{refusal}"],
-                   next_actions=[dict(kind="cmd", argv=args, why=why)])
+                   next_actions=[dict(kind="cmd" if args else "human", argv=args, why=why)])
     return row
 
 
@@ -99,7 +98,11 @@ def check_response(name, body, raw, row, verb):
         failure, = body["refusals"]
         require(result is None and [failure["next"]] == row["next_actions"] and failure["exit"] == body["exit"],
                 f"wrong recovery at {name}")
-        if name != "no-grant":
+        if name == "no-grant":
+            require(failure["evidence"] == ["source=" + SOURCE]
+                    and "catalog requires matching registered release" in failure["cause"],
+                    "missing source or different catalog refusal")
+        else:
             require(SOURCE in failure["cause"] or any(SOURCE in e for e in failure["evidence"]),
                     f"missing source at {name}")
         reason = {"truncated": "unexpected EOF in gzip", "missing-response": "expected 21 responses, found 20",

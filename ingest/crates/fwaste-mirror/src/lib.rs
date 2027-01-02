@@ -241,7 +241,32 @@ fn usage_envelope(verb: &str, msg: &str) -> (ExitCode, Envelope) {
 fn err_envelope(verb: &str, as_of: &str, err: IngestError) -> (ExitCode, Envelope) {
     let exit = err.exit();
     let (msg, next) = match err {
-        IngestError::Refused(r) => return (exit, r.envelope(verb, &instant(as_of))),
+        IngestError::Refused(r) => {
+            let mut env = r.envelope(verb, &instant(as_of));
+            // These checks have no published catalog or pin for an agent command.
+            if matches!(
+                verb,
+                "mirror.lint-rights" | "mirror.check-rights" | "mirror.export-catalog"
+            ) && matches!(r.code, codes::REF_RIGHTS_DENIED | codes::REF_T3_ISOLATED)
+            {
+                let next = if verb == "mirror.export-catalog" {
+                    NextAction::human(
+                        "Run fwaste-mirror lint-rights on the same store and cut. Check the source, registered release, tier and local use before exporting a new catalog.",
+                    )
+                } else if r.code == codes::REF_T3_ISOLATED {
+                    NextAction::human(
+                        "Keep this release isolated. Check internal_t3_isolated_lane with fwaste-mirror check-rights.",
+                    )
+                } else {
+                    NextAction::human(
+                        "Match the source, release and intended use to the registered grant. Run fwaste-mirror check-rights before using the data.",
+                    )
+                };
+                env.refusals[0].next = next.clone();
+                env.next_actions = vec![next];
+            }
+            return (exit, env);
+        }
         IngestError::Usage(msg) => (
             msg,
             NextAction::human("Run fwaste-mirror help to check flags and subcommands."),
@@ -756,8 +781,10 @@ fn cmd_lint_rights(args: &[String]) -> IngestResult<(String, Value)> {
                 first.detail
             ),
         )
-        .with_arg("<src>", &first.source)
-        .with_arg("<u>", intended.map(|u| u.as_str()).unwrap_or("store_lint"));
+        .with_arg("<src>", &first.source);
+        if let Some(use_case) = intended {
+            r = r.with_arg("<u>", use_case.as_str());
+        }
         for finding in &report.findings {
             r = r.with_evidence(format!(
                 "{} {} ({}): {}",

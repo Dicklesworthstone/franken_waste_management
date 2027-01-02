@@ -1770,6 +1770,35 @@ Omitting `--snapshot-id` requests the latest snapshot at that cut. A supplied ID
 back to the latest. Both paths enforce fetch status, retention, integrity and any requested
 staleness limit. Choose a new path for each `--out`.
 
+### Check a release before use
+
+A public tier or a capture manifest alone grants no permission. The mirror can retain
+a response until its rights are known. Before using it, match the exact source to its
+registered `rights:<source>@<release>` and check the intended use. Repeating an identical
+registration is safe. A change to the terms requires a new release key.
+
+```bash
+fwaste-mirror check-rights --source overture.transportation \
+  --rights-ref rights:overture.transportation@2026-10 --use commercial_internal
+fwaste-mirror lint-rights --store "$store" --as-known-at "$KNOWN_FROM"
+fwaste-mirror lint-rights --store "$store" --as-known-at "$KNOWN_FROM" --use internal_t1_lane
+```
+
+The first command reports the isolated road route, the attribution and the share-alike
+obligation. A Places grant on Transportation gives exit 7 and `FWASTE-REF-250`. Asking
+to use the isolated EIP copy in the T1 lane gives exit 7 and `FWASTE-REF-252`. Lint checks
+every visible snapshot even when you omit `--use`. A mismatched grant blocks publication
+of that selection. The refusal identifies the source so you can check its release in the
+original store. A later mismatch leaves an earlier clean cut unchanged.
+
+Run `bash tests/e2e/gate-twin-09-m0-arm/bd-003.sh` for the release checks. Use
+`--registration` to inspect the proposed M0 command and input paths. Only the independent
+runner operator can approve the command. The script exercises two routes, crossed grants,
+a private series, an isolated copy, two cuts of a real store and a refused export.
+It checks the original replies against the expected sources, obligations, snapshot
+contents and explanations for each refusal. It also changes individual fields and
+recomputes their digests to check that a different decision fails replay.
+
 ### Inspect a mirror publication offline
 
 The operator can hand the agent a metadata catalog without giving it the mirror database.

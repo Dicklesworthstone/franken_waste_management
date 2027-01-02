@@ -7,7 +7,8 @@ use fwaste_core::{RefCode, Refusal};
 use fwaste_wire::canonical::from_canonical_json;
 use fwaste_wire::envelope::{Envelope, ExitCode, NextAction};
 use fwaste_wire::source::{
-    Catalog, FORMAT, MAX_FILE_BYTES, Release, Rights, Snapshot, Status, USES,
+    Catalog, FORMAT, MAX_FILE_BYTES, Release, Rights, Snapshot, Status, USES, is_source_id,
+    rights_source,
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -36,13 +37,6 @@ pub(crate) fn hex(s: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn source_id(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
-
 fn load(dir: &Path, pin: &str) -> Result<(Catalog, Rights), RefCode> {
     let corrupt = RefCode::Ref530;
     let denied = RefCode::Ref250;
@@ -56,11 +50,8 @@ fn load(dir: &Path, pin: &str) -> Result<(Catalog, Rights), RefCode> {
     let mut ids = BTreeSet::new();
     for row in &catalog.snapshots {
         let policy = rights.get(&row.rights_ref).ok_or(denied)?;
-        if !source_id(&row.source)
-            || row.source != policy.source
-            || !row
-                .rights_ref
-                .starts_with(&format!("rights:{}@", row.source))
+        if row.source != policy.source
+            || rights_source(&row.rights_ref) != Some(row.source.as_str())
             || !matches!(policy.tier.as_str(), "T1" | "T2" | "T3")
             || policy.release.trim().is_empty()
             || policy.licence.trim().is_empty()
@@ -321,7 +312,7 @@ pub(crate) fn read(call: &Call, as_of: &str) -> Envelope {
     let (Some(dir), Some(pin)) = (call.flag("--catalog"), call.flag("--pin")) else {
         return bad("Supply --catalog DIR and --pin sha256:… from fwaste-mirror export-catalog.");
     };
-    if call.args.first().is_some_and(|s| !source_id(s)) {
+    if call.args.first().is_some_and(|s| !is_source_id(s)) {
         return bad("Supply a registered source identifier.");
     }
     if call.flag("--use").is_some_and(|u| !USES.contains(&u)) {

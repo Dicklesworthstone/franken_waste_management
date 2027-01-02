@@ -8,6 +8,25 @@ use std::collections::BTreeMap;
 pub const FORMAT: &str = "fwaste-source-v1";
 pub const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
+pub fn is_source_id(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with('-')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+/// A grant names exactly one source and release. Other references on stored
+/// snapshots (for example a capture manifest) establish provenance only.
+pub fn rights_source(reference: &str) -> Option<&str> {
+    let (source, release) = reference.strip_prefix("rights:")?.split_once('@')?;
+    (is_source_id(source)
+        && !release.is_empty()
+        && !release
+            .chars()
+            .any(|c| c == '@' || c.is_whitespace() || c.is_control()))
+    .then_some(source)
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {

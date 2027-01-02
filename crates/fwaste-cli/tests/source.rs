@@ -253,6 +253,40 @@ fn drift_covers_every_page_and_preserves_release_obligations() {
 }
 
 #[test]
+fn a_new_catalog_pin_cannot_turn_a_malformed_key_into_a_grant() {
+    let dir = Files::new("release-key");
+    let args = ["rights", PUBLIC];
+    for invalid in [
+        "rights:epa.ghgrp_hh_tt@",
+        "rights:epa.ghgrp_hh_tt@ry2023@other",
+        "rights:epa.ghgrp_hh_tt@ry2023 ",
+        "rights:epa.lmop@ry2023",
+    ] {
+        let (mut catalog, mut rights) = expected();
+        let policy = rights
+            .as_object_mut()
+            .unwrap()
+            .remove(fixture::PUBLIC_REF)
+            .unwrap();
+        rights[invalid] = policy;
+        for row in catalog["snapshots"].as_array_mut().unwrap() {
+            if row["source"] == PUBLIC {
+                row["rights_ref"] = json!(invalid);
+            }
+        }
+        catalog["rights_digest"] = json!(digest(&serde_json::to_vec(&rights).unwrap()));
+        let pin = dir.save(&catalog, &rights);
+        let env = dir.inspect(&pin, CUT, &args);
+        assert_eq!(env.exit.code(), 7);
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-250");
+        assert!(env.result.is_none());
+    }
+    let (catalog, rights) = expected();
+    let restored = dir.save(&catalog, &rights);
+    assert!(dir.inspect(&restored, CUT, &args).ok);
+}
+
+#[test]
 fn stale_tied_partial_and_invalid_inputs() {
     let dir = Files::new("invalid");
     let (mut catalog, mut rights) = expected();

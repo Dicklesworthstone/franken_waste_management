@@ -260,6 +260,21 @@ fn catalog_refuses_borrowed_rights_and_damaged_content_before_writing() {
         );
         assert_eq!(error["as_of"], CUT);
         assert!(error["result"].is_null());
+        if expected == 250 {
+            let refusal = &error["refusals"][0];
+            assert_eq!(
+                refusal["evidence"],
+                serde_json::json!([format!("source={source}")])
+            );
+            assert_eq!(refusal["next"]["kind"], "human");
+            assert!(
+                refusal["next"]["why"]
+                    .as_str()
+                    .unwrap()
+                    .contains("fwaste-mirror lint-rights")
+            );
+            assert_eq!(refusal["next"], error["next_actions"][0]);
+        }
         assert!(!dest.exists());
     }
 }
@@ -292,9 +307,23 @@ impl Drop for TempDir {
 }
 
 fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value) {
+    run_mirror_in(gate, bead, step, args, None)
+}
+
+fn run_mirror_in(
+    gate: &str,
+    bead: &str,
+    step: &str,
+    args: &[&str],
+    dir: Option<&Path>,
+) -> (i32, Value) {
     let bin = env!("CARGO_BIN_EXE_fwaste-mirror");
+    let mut command = Command::new(bin);
+    if let Some(path) = dir {
+        command.current_dir(path);
+    }
     let start = Instant::now();
-    let out = Command::new(bin)
+    let out = command
         .args(args)
         .output()
         .expect("spawn fwaste-mirror binary");
@@ -336,7 +365,12 @@ fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value)
 
     let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
     let mut h = Sha256::new();
-    h.update(stdout.trim().as_bytes());
+    if bead == "BD-003" {
+        h.update(stdout.as_bytes());
+        println!("BD003-OUTPUT {step} {}", hex_lower(stdout.as_bytes()));
+    } else {
+        h.update(stdout.trim().as_bytes());
+    }
     let digest = format!("sha256:{}", hex_lower(&h.finalize()));
     let refusal_codes: Vec<&str> = env["refusals"]
         .as_array()
@@ -785,14 +819,14 @@ fn cli_end_to_end_bd_001_warc_import_read_and_fetch_failed() {
 #[test]
 fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     let tmp = TempDir::new("bd003");
-    let store = tmp.path().join("store");
     let data_file = tmp.path().join("sample.csv");
     fs::write(&data_file, b"id,val\n1,10\n").unwrap();
 
+    let run = |step: &str, args: &[&str]| {
+        run_mirror_in("GATE-TWIN-09", "BD-003", step, args, Some(tmp.path()))
+    };
     // Overture Places vs Overture Transportation routes differ; ODbL commercial is admitted.
-    let (c1, e1) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    let (c1, e1) = run(
         "check_overture_places",
         &[
             "check-rights",
@@ -807,9 +841,7 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     assert_eq!(c1, 0);
     assert_eq!(e1["result"]["obligations"]["route"], "standard_permissive");
 
-    let (c2, e2) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    let (c2, e2) = run(
         "check_overture_transportation",
         &[
             "check-rights",
@@ -829,9 +861,7 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     assert_eq!(e2["result"]["obligations"]["share_alike_odbl"], true);
 
     // EIP RY2024 in T1 lane -> exit 7 FWASTE-REF-252
-    let (c3, e3) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    let (c3, e3) = run(
         "refuse_eip_t1_lane",
         &[
             "check-rights",
@@ -847,9 +877,7 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     assert_eq!(e3["refusals"][0]["code"], "FWASTE-REF-252");
 
     // Private tenant rates aggregate export -> exit 7 FWASTE-REF-250
-    let (c4, e4) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    let (c4, e4) = run(
         "refuse_private_aggregate_export",
         &[
             "check-rights",
@@ -864,21 +892,19 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     assert_eq!(c4, 7);
     assert_eq!(e4["refusals"][0]["code"], "FWASTE-REF-250");
 
-    // Store lint passes on clean T1 store, then catches T3 isolated entry.
-    let (c5, _) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    // An LMOP row cannot borrow GHGRP's grant even on the same tier.
+    let (c5, _) = run(
         "put_t1_snapshot",
         &[
             "put",
             "--store",
-            store.to_str().unwrap(),
+            "store",
             "--source",
             "epa.ghgrp_hh_tt",
             "--url",
             "https://epa.gov/ghgrp",
             "--file",
-            data_file.to_str().unwrap(),
+            "sample.csv",
             "--tier",
             "T1",
             "--rights-ref",
@@ -893,14 +919,12 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     );
     assert_eq!(c5, 0);
 
-    let (c6, _) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    let (c6, clean) = run(
         "lint_clean_store",
         &[
             "lint-rights",
             "--store",
-            store.to_str().unwrap(),
+            "store",
             "--as-known-at",
             "2026-12-01T10:00:00Z",
             "--use",
@@ -908,6 +932,136 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
         ],
     );
     assert_eq!(c6, 0);
+    assert_eq!(clean["result"]["snapshots_checked"], 1);
+    assert_eq!(clean["result"]["findings"], serde_json::json!([]));
+
+    for (step, source, grant, usage) in [
+        (
+            "refuse_crossed_theme",
+            "overture.transportation",
+            "rights:overture.places@2026-10",
+            "commercial_internal",
+        ),
+        (
+            "refuse_public_for_private",
+            "tenant.private_rates",
+            fixture::PUBLIC_REF,
+            "aggregate_external_export",
+        ),
+        (
+            "refuse_crossed_release",
+            "ms.building_footprints",
+            "rights:ms.global_ml_building_footprints@current-cdla2",
+            "redistribute_derived_database",
+        ),
+    ] {
+        let (code, refused) = run(
+            step,
+            &[
+                "check-rights",
+                "--source",
+                source,
+                "--rights-ref",
+                grant,
+                "--use",
+                usage,
+            ],
+        );
+        assert_eq!(code, 7);
+        assert_eq!(refused["refusals"][0]["code"], "FWASTE-REF-250");
+        let cause = refused["refusals"][0]["cause"].as_str().unwrap();
+        assert!(cause.contains(source) && cause.contains(grant));
+        assert!(refused["result"].is_null());
+        assert_eq!(refused["next_actions"][0]["kind"], "human");
+    }
+    let earlier = "2026-12-01T10:00:00Z";
+    let later = "2026-12-01T10:00:01Z";
+    let (code, staged) = run(
+        "stage_unmatched",
+        &[
+            "put",
+            "--store",
+            "store",
+            "--source",
+            "epa.lmop",
+            "--url",
+            "https://example.invalid/lmop",
+            "--file",
+            "sample.csv",
+            "--tier",
+            "T1",
+            "--rights-ref",
+            fixture::PUBLIC_REF,
+            "--parser",
+            "p1",
+            "--valid-from",
+            "2026-12-01",
+            "--known-from",
+            later,
+        ],
+    );
+    assert_eq!(code, 0);
+    let id = staged["result"]["snapshot"]["id"].as_str().unwrap();
+    for (step, extra) in [
+        ("lint_unmatched", &[][..]),
+        ("lint_unmatched_for_use", &["--use", "internal_t1_lane"][..]),
+    ] {
+        let (code, refused) = run(
+            step,
+            &[
+                &["lint-rights", "--store", "store", "--as-known-at", later][..],
+                extra,
+            ]
+            .concat(),
+        );
+        assert_eq!(code, 7);
+        assert!(refused["result"].is_null());
+        let failure = &refused["refusals"][0];
+        assert_eq!(failure["code"], "FWASTE-REF-250");
+        let [finding] = failure["evidence"].as_array().unwrap().as_slice() else {
+            panic!("expected one mismatched snapshot")
+        };
+        let text = finding.as_str().unwrap();
+        assert!(
+            text.contains(id) && text.contains("epa.lmop") && text.contains(fixture::PUBLIC_REF)
+        );
+        assert_eq!(failure["next"]["kind"], "human");
+        assert!(
+            failure["next"]["why"]
+                .as_str()
+                .unwrap()
+                .contains("fwaste-mirror check-rights")
+        );
+    }
+    let (code, denied) = run(
+        "refuse_mixed_catalog",
+        &[
+            "export-catalog",
+            "--store",
+            "store",
+            "--as-known-at",
+            later,
+            "--out",
+            "denied",
+        ],
+    );
+    assert_eq!(code, 7);
+    assert_eq!(denied["refusals"][0]["code"], "FWASTE-REF-250");
+    assert!(!tmp.path().join("denied").exists());
+    let (code, repeat) = run(
+        "earlier_store",
+        &[
+            "lint-rights",
+            "--store",
+            "store",
+            "--as-known-at",
+            earlier,
+            "--use",
+            "internal_t1_lane",
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(repeat, clean);
 }
 
 #[test]

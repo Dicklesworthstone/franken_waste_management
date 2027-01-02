@@ -20,6 +20,7 @@
 use crate::mirror::MirrorStore;
 use crate::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use crate::sources::{KnownAtCut, LicenceTier};
+use fwaste_wire::source::rights_source;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -134,8 +135,19 @@ pub struct DatasetRights {
 impl DatasetRights {
     /// Validate internal invariants of a `DatasetRights` record.
     pub fn validate(&self) -> IngestResult<()> {
-        if self.rights_ref.trim().is_empty() {
-            return Err(IngestError::Usage("rights_ref must not be empty".into()));
+        if rights_source(&self.rights_ref).is_none() {
+            return Err(IngestError::Usage(
+                "expected rights:<source>@<release>".into(),
+            ));
+        }
+        if self
+            .access_contract
+            .as_deref()
+            .is_some_and(|id| id.trim().is_empty())
+        {
+            return Err(IngestError::Usage(
+                "an access contract needs an identifier".into(),
+            ));
         }
         if self.release.trim().is_empty() {
             return Err(IngestError::Usage("release must not be empty".into()));
@@ -345,6 +357,17 @@ pub fn evaluate_use(
     source: &str,
     intended: IntendedUse,
 ) -> IngestResult<ObligationSet> {
+    if rights_source(&rights.rights_ref) != Some(source) {
+        return Err(ref_250(
+            source,
+            intended,
+            format!(
+                "rights reference {:?} does not name source {source:?}",
+                rights.rights_ref
+            ),
+        )
+        .into());
+    }
     rights.validate()?;
 
     // 1. T3 isolated lane separation (FWASTE-REF-252).
@@ -551,8 +574,19 @@ impl RightsRegistry {
         Self::default()
     }
 
+    /// Exact replays are idempotent. Changing the terms under an existing
+    /// reference would silently change the rights of historical snapshots.
     pub fn register(&mut self, rights: DatasetRights) -> IngestResult<()> {
         rights.validate()?;
+        if let Some(previous) = self.get(&rights.rights_ref) {
+            if previous == &rights {
+                return Ok(());
+            }
+            return Err(IngestError::Usage(format!(
+                "conflicting rights for {:?}, register a distinct release instead",
+                rights.rights_ref
+            )));
+        }
         self.entries.insert(rights.rights_ref.clone(), rights);
         Ok(())
     }
@@ -860,6 +894,19 @@ pub fn lint_store(
             });
             continue;
         };
+        if rights_source(&rights.rights_ref) != Some(snap.source.as_str()) {
+            findings.push(RightsLintFinding {
+                snapshot_id: snap.id.clone(),
+                source: snap.source.clone(),
+                rights_ref: snap.rights_ref.clone(),
+                code: "FWASTE-REF-250".into(),
+                detail: format!(
+                    "rights reference {:?} does not name source {:?}",
+                    snap.rights_ref, snap.source
+                ),
+            });
+            continue;
+        }
         if rights.is_unresolved() {
             findings.push(RightsLintFinding {
                 snapshot_id: snap.id.clone(),
@@ -903,4 +950,76 @@ pub fn lint_store(
         snapshots_checked: snapshots.len() as u64,
         findings,
     })
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    fn every_registered_source_rejects_every_other_sources_grants() {
+        let reg = RightsRegistry::builtin_m0();
+        let mut crossed = 0;
+        for policy in reg.entries.values() {
+            let own = rights_source(&policy.rights_ref).unwrap();
+            for reference in reg.entries.keys() {
+                let source = rights_source(reference).unwrap();
+                if source == own {
+                    continue;
+                }
+                for name in fwaste_wire::source::USES {
+                    let usage = IntendedUse::parse(name).unwrap();
+                    let err = evaluate_use(policy, source, usage).unwrap_err();
+                    let refusal = err.refusal().unwrap();
+                    assert_eq!(refusal.code, codes::REF_RIGHTS_DENIED);
+                    assert!(refusal.cause.contains(source));
+                    assert!(refusal.cause.contains(&policy.rights_ref));
+                    assert_eq!(refusal.next().argv[3], source);
+                    assert_eq!(refusal.next().argv[5], name);
+                    crossed += 1;
+                }
+            }
+        }
+        assert!(crossed >= 13 * 12 * 7);
+    }
+
+    #[test]
+    fn identical_registration_is_a_retry_but_a_revision_needs_its_own_key() {
+        let mut reg = RightsRegistry::builtin_m0();
+        let key = "rights:overture.transportation@2026-10";
+        let original = reg.get(key).unwrap().clone();
+        let n = reg.len();
+        reg.register(original.clone()).unwrap();
+        let mut changed = original.clone();
+        changed.theme = Some("places".into());
+        assert!(reg.register(changed).is_err());
+        let mut changed = original.clone();
+        changed.export = RightState::Prohibited;
+        assert_ne!(changed.export, original.export);
+        assert!(reg.register(changed).is_err());
+        for invalid in [
+            "opaque",
+            "rights:epa.echo@",
+            "rights:@weekly",
+            "rights:epa.echo@weekly@later",
+            "rights:-x@y",
+            "rights:epa.echo@weekly ",
+            "rights:epa.echo@a\nb",
+        ] {
+            let mut record = original.clone();
+            record.rights_ref = invalid.into();
+            assert!(reg.register(record).is_err(), "{invalid:?}");
+        }
+        let mut invalid = original.clone();
+        invalid.access_contract = Some(" ".into());
+        assert!(reg.register(invalid).is_err());
+        assert_eq!(reg.get(key), Some(&original));
+        assert_eq!(reg.len(), n);
+        let mut later = original.clone();
+        later.rights_ref = "rights:overture.transportation@2026-11".into();
+        later.release = "overture-2026-11".into();
+        reg.register(later).unwrap();
+        assert_eq!(reg.get(key), Some(&original));
+        assert_eq!(reg.len(), n + 1);
+    }
 }

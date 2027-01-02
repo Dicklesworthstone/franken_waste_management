@@ -3,7 +3,7 @@
 use fwaste_core::{RefCode, Refusal};
 use fwaste_wire::{
     canonical::{from_strict_json, to_canonical_bytes},
-    envelope::{Determinism, Envelope, World},
+    envelope::{Determinism, Envelope, NextAction, World},
 };
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -56,10 +56,15 @@ fn step(name: &str, verb: &str, command: String, code: Option<RefCode>) -> Value
         row["verb"] = Value::Null;
     }
     if let Some(c) = code {
-        let next = Refusal::new(c, "mirror proof")
-            .with_arg("<src>", SOURCE)
-            .with_arg("<u>", "internal_t1_lane")
-            .next();
+        let next = if c == RefCode::Ref250 {
+            NextAction::human(
+                "Run fwaste-mirror lint-rights on the same store and cut. Check the source, registered release, tier and local use before exporting a new catalog.",
+            )
+        } else {
+            Refusal::new(c, "mirror proof")
+                .with_arg("<src>", SOURCE)
+                .next()
+        };
         row["exit_code"] = json!(c.def().exit);
         row["refusal_codes"] = json!([c.code()]);
         row["next_actions"] = json!([next]);
@@ -207,6 +212,7 @@ pub(in crate::e2e) fn response(name: &str, env: Envelope) -> Checked<()> {
         };
         if env.result.is_some()
             || !failure.cause.contains(reason)
+            || (name == "no-grant" && failure.evidence != [format!("source={SOURCE}")])
             || (name != "no-grant"
                 && !failure.cause.contains(SOURCE)
                 && !failure.evidence.iter().any(|e| e.contains(SOURCE)))

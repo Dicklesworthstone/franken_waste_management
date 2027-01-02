@@ -94,9 +94,16 @@ fn gate_twin_09_microsoft_releases_keep_their_own_licence() {
     assert!(!cur_ob.share_alike_odbl);
     assert_eq!(cur_ob.route, ServiceRoute::StandardPermissive);
 
-    let arc_ob = evaluate_use(
+    let alias = evaluate_use(
         archive,
         "ms.building_footprints_archive",
+        IntendedUse::RedistributeDerivedDatabase,
+    )
+    .expect_err("an unregistered alias cannot borrow the archive grant");
+    assert_eq!(alias.refusal().unwrap().code_str(), "FWASTE-REF-250");
+    let arc_ob = evaluate_use(
+        archive,
+        "ms.building_footprints",
         IntendedUse::RedistributeDerivedDatabase,
     )
     .expect("archived ODbL release admitted with share-alike obligations");
@@ -207,11 +214,18 @@ fn ref_250_private_rates_and_unresolved_holding_state_and_open_twin_4() {
     let unresolved = reg.get("rights:unresolved.pending_review@draft").unwrap();
     let unres_err = evaluate_use(
         unresolved,
-        "state.draft_portal",
+        "unresolved.pending_review",
         IntendedUse::CommercialInternal,
     )
     .expect_err("RightsUnresolved must refuse with REF-250");
     assert_eq!(unres_err.refusal().unwrap().code_str(), "FWASTE-REF-250");
+    assert!(
+        unres_err
+            .refusal()
+            .unwrap()
+            .cause
+            .contains("RightsUnresolved")
+    );
 
     // OPEN-TWIN-4: lndfil_surface_containing_wste is refused (unit unknown; not used).
     let open4_err = guard_open_twin_4_column("lndfil_surface_containing_wste", "epa.ghgrp_hh")
@@ -268,7 +282,7 @@ fn lint_store_scans_every_snapshot_and_catches_t3_in_t1_and_unresolved() {
         "2026-12-01T10:05:00Z",
     );
     put(
-        "state.draft",
+        "unresolved.pending_review",
         LicenceTier::T3,
         "rights:unresolved.pending_review@draft",
         "2026-12-01T10:06:00Z",
@@ -278,7 +292,49 @@ fn lint_store_scans_every_snapshot_and_catches_t3_in_t1_and_unresolved() {
     assert!(!dirty.ok());
     assert_eq!(dirty.findings.len(), 2);
     assert!(dirty.findings.iter().any(|f| f.code == "FWASTE-REF-252"));
-    assert!(dirty.findings.iter().any(|f| f.code == "FWASTE-REF-250"));
+    assert!(
+        dirty
+            .findings
+            .iter()
+            .any(|f| f.code == "FWASTE-REF-250" && f.detail.contains("RightsUnresolved"))
+    );
+
+    // A later correct release neither excuses a foreign grant nor changes
+    // what the reader saw before it. Same display tier, distinct sources.
+    put(
+        "epa.lmop",
+        LicenceTier::T1,
+        "rights:epa.ghgrp_hh_tt@ry2023",
+        "2026-12-01T10:07:00Z",
+    );
+    put(
+        "epa.lmop",
+        LicenceTier::T1,
+        "rights:epa.lmop@2024-09",
+        "2026-12-01T10:08:00Z",
+    );
+    for intended in [None, Some(IntendedUse::InternalT1Lane)] {
+        for (time, n, crossed) in [("10:06:59", 3, 0), ("10:07:00", 4, 1), ("10:08:00", 5, 1)] {
+            let cut = KnownAtCut::parse(&format!("2026-12-01T{time}Z")).unwrap();
+            let report = lint_store(&store, &reg, cut, intended).unwrap();
+            assert_eq!(report.snapshots_checked, n);
+            let findings: Vec<_> = report
+                .findings
+                .iter()
+                .filter(|f| f.source == "epa.lmop")
+                .collect();
+            assert_eq!(findings.len(), crossed);
+            for finding in findings {
+                assert_eq!(finding.code, "FWASTE-REF-250");
+                assert_eq!(finding.rights_ref, "rights:epa.ghgrp_hh_tt@ry2023");
+                assert!(finding.detail.contains("epa.lmop"));
+            }
+        }
+    }
+    assert_eq!(
+        lint_store(&store, &reg, cut1, Some(IntendedUse::InternalT1Lane)).unwrap(),
+        clean
+    );
 }
 
 proptest! {
@@ -341,7 +397,7 @@ proptest! {
     fn prop_inv_twin_5_unresolved_never_admits(tier_idx in 0usize..4) {
         let tiers = [LicenceTier::T1, LicenceTier::T2, LicenceTier::T3, LicenceTier::T4];
         let r = DatasetRights {
-            rights_ref: "rights:prop@unresolved".into(),
+            rights_ref: "rights:prop.src@unresolved".into(),
             release: "prop-rel".into(),
             theme: None,
             licence: LicenceId::OpenGovernment,

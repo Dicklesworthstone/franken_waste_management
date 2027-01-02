@@ -44,11 +44,21 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
             f"{step} envelope disagrees with command")
     if refusal:
         item = env["refusals"][0]
-        human = refusal in (208, 260, 511)
+        rights_check = refusal in (250, 252) and verb in (
+            "mirror.check-rights", "mirror.lint-rights", "mirror.export-catalog")
+        human = refusal in (208, 260, 511) or rights_check
         require(env["result"] is None and item["exit"] == code and actions == [item["next"]]
                 and actions[0]["why"].strip() and actions[0]["kind"] == ("human" if human else "cmd")
                 and bool(actions[0]["argv"]) is not human,
                 f"{step} refusal lacks recovery details")
+        if rights_check:
+            repair = "lint-rights" if verb == "mirror.export-catalog" else "check-rights"
+            require("fwaste-mirror " + repair in actions[0]["why"] and actions[0]["argv"] == [],
+                    f"{step} missing operator recovery")
+            if verb == "mirror.export-catalog":
+                require(len(item["evidence"]) == 1 and item["evidence"][0].startswith("source=")
+                        and item["evidence"][0].removeprefix("source=").strip(),
+                        f"{step} missing catalog source")
         if source:
             require(source in item["cause"] or any(source in s for s in item["evidence"]),
                     f"{step} refusal does not identify {source}")

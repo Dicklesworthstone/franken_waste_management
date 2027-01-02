@@ -7,7 +7,7 @@ use fwaste_ingest::sources::{FetchStatus, KnownAtCut, LicenceTier, SourceSnapsho
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::envelope::{Envelope, ExitCode, NextAction};
 use fwaste_wire::source::{
-    Catalog, FORMAT, MAX_FILE_BYTES, Release, Rights, Snapshot, Status, USES,
+    Catalog, FORMAT, MAX_FILE_BYTES, Release, Rights, Snapshot, Status, USES, rights_source,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -23,11 +23,10 @@ fn release(registry: &RightsRegistry, snap: &SourceSnapshot) -> IngestResult<Rel
         )
         .with_arg("<src>", &snap.source)
         .with_arg("<u>", "internal_t1_lane")
+        .with_evidence(format!("source={}", snap.source))
     };
     let record = registry.get(&snap.rights_ref).ok_or_else(denied)?;
-    if !snap
-        .rights_ref
-        .starts_with(&format!("rights:{}@", snap.source))
+    if rights_source(&snap.rights_ref) != Some(snap.source.as_str())
         || record.tier_summary != snap.tier
         || record.tenant_confidential
         || snap.tier == LicenceTier::T4
