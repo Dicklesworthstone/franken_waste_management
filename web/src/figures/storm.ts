@@ -83,6 +83,17 @@ const hectares = (m2: number) => fmt(m2 / 10_000, m2 < 100_000 ? 1 : 0);
 /** What a run means, in the words beside it. */
 /** What the engine's timing says the scene has run, before the time it took (stages.ts builds the page with it). */
 export const worked = (hours: number) => `${fmt(hours)} hours`;
+/**
+ * Storm's source line for a landfill: its ground and rain, and what its photograph and the lidar show of it. The page
+ * as built says it of the first landfill (stages.ts), so that the line is as long from the first frame as when the
+ * scene writes it: written only by the scene, it took a third line at 1100 px and moved the twin's hint, and on a phone
+ * the chapters below, by 19 px.
+ */
+export function siteLine(p: Place) {
+  const traced = "foot" in p && p.foot ? ` The amber line is the landfill as traced on the photograph, and the cell opens on it.${rises(p.measured)}${grown(p.grew, p.measured?.edge)}`
+    : "unseen" in p && p.unseen ? " The photograph of this square shows no landfill, so the record's point is likely off it; the cell opens on the busiest path near the middle." : "";
+  return `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: ${rainSource(p.ground!)}, ${p.ground!.year}.${traced}`;
+}
 export function verdict(out: Storm, tank: number) {
   const dry = out.short < 0.5;
   const need = out.by_trucks.findIndex((v) => v < 0.5);
@@ -1514,9 +1525,7 @@ void main() { gl_FragColor = vec4(.80,.88,.94, uAlpha * vThin * (1. - vAcross.x 
     below = engine.twin("terrain", { z }).below;
     Object.assign(plan, opens(z, below, "foot" in p ? p.foot : undefined));
     box.show(p);
-    const traced = "foot" in p && p.foot ? ` The amber line is the landfill as traced on the photograph, and the cell opens on it.${rises(p.measured)}${grown(p.grew, p.measured?.edge)}`
-      : "unseen" in p && p.unseen ? " The photograph of this square shows no landfill, so the record's point is likely off it; the cell opens on the busiest path near the middle." : "";
-    $(root, "[data-site]").textContent = `Ground: USGS, 1.6 km around ${p.name}, ${p.state}. Rain: ${rainSource(ground)}, ${ground.year}.${traced}`;
+    $(root, "[data-site]").textContent = siteLine(p);
     clear();
     rebuild(p);
     slots.set(String(plan.trucks));

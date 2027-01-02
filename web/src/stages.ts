@@ -16,7 +16,7 @@ import { amount, fmt, took } from "./figures/lib";
 import type { Fill } from "./figures/mound";
 import { day, feet, high, OPENING as ROLL, pounds, rise, verdict as pack, worked as rolled, type Run } from "./figures/pack-job";
 import { RELIEF } from "./geo";
-import { date, eve, OPENING as STORM, verdict as storm, worked as ran, type Storm } from "./figures/storm";
+import { date, eve, OPENING as STORM, siteLine, verdict as storm, worked as ran, type Storm } from "./figures/storm";
 import { escape } from "./html";
 import { held } from "./models/ground";
 import { copy, icon, range, seg, title, type Chapter } from "./parts";
@@ -114,8 +114,7 @@ ${range("open", "Working face", 5, 100, 5, STORM.open, `${STORM.open}% open`)}${
     ...says,
     facts: [["uphill", "Uphill area", says.uphill], ["runon", "Runoff in", says.runon], ["treated", "Treated", says.treated], ["trips", "Tanker trips", says.trips]],
     strip: `<div class="when">${playButton("the year")}<p class="bigyear"><b data-date>${date(day, g.rain.length)}</b><span data-rain-year>${site.ground!.year}</span></p><dl class="facts"><div><dt>Rain</dt><dd data-rain>${fmt(g.rain[day]! / 10, 1)} mm</dd></div><div><dt>In the tank</dt><dd data-tank>${fmt(r.tank_hourly[day * 24]!)} m³</dd></div></dl></div>${strip("Day of the year", 0, g.rain.length - 1, 1, day)}<p class="keys"><i class="rain"></i>Rain<i class="fill"></i>Tank level<i class="down"></i>Treatment down</p>`,
-    // As the scene writes it (storm.ts), so that the line is as long from the first frame.
-    source: `Ground: USGS, 1.6 km around ${site.name}, ${site.state}. Rain: ${rainSource(site.ground!)}, ${site.ground!.year}.${"foot" in site && site.foot ? " The amber line is the landfill as traced on the photograph, and the cell opens on it." : "unseen" in site && site.unseen ? " The photograph of this square shows no landfill, so the record's point is likely off it; the cell opens on the busiest path near the middle." : ""}`,
+    source: siteLine(site),
     ...(site.trees ? { held: site.trees } : {}),
     ms: ran(r.hours),
     took: took(1),
