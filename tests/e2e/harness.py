@@ -205,10 +205,10 @@ def step(a) -> int:
         return 8
 
 
-def execute(a, run_id, capture) -> int:
+def execute(a, run_id, capture, *, input_bytes=None) -> int:
     started = time.monotonic()
     try:
-        code, out, err, expired = run(a.command, a.timeout)
+        code, out, err, expired = run(a.command, a.timeout, input_bytes=input_bytes)
     except OSError as e:
         print(f"harness: step {a.step}: cannot run {a.command[0]!r}: {e}", file=sys.stderr)
         return 5

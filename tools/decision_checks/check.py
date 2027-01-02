@@ -25,7 +25,7 @@ import texas
 import texas_review
 import texas_source
 import transfer
-from diagnostic import TAIL_REMEDY, checked_bootstrap, checked_f3, mismatch, payload, read_input
+from diagnostic import TAIL_REMEDY, checked_bootstrap, checked_f3, checked_texas, mismatch, payload, read_input
 from federal_mirror import FilingStore
 
 
@@ -190,11 +190,12 @@ def main():
                         help="condition a verified measurement report on one or two readings")
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
     parser.add_argument("--wire", action="store_true",
-                        help="wrap a pinned bootstrap or F3 diagnostic in an FMT-ENV-1 simulation reply")
+                        help="wrap a pinned bootstrap, F3 or Texas diagnostic in an FMT-ENV-1 simulation reply")
     args = parser.parse_args()
     name = args.case
-    if args.wire and (name not in ("bootstrap", "f3") or args.expected_sha256 is None):
-        parser.error("--wire requires bootstrap and --expected-sha256, or f3 and --expected-sha256")
+    if args.wire and (name not in ("bootstrap", "f3", "texas", "texas-review") or args.expected_sha256 is None):
+        parser.error("--wire requires bootstrap and --expected-sha256, or f3, texas or texas-review "
+                     "with --expected-sha256")
     if args.near:
         if name != "national":
             parser.error("--near requires national")
@@ -335,6 +336,10 @@ def main():
         return checked_bootstrap(args.expected_sha256, wire=args.wire)
     if name == "f3" and args.wire:
         return checked_f3(args)
+    if args.wire and name in ("texas", "texas-review"):
+        return checked_texas(name, args.expected_sha256, args.report, milliseconds=review_ms,
+                             reviews=args.reviews, stress_pct=args.stress_pct or 0,
+                             method=args.method or "optimal", proposed=proposed)
     filings = args.warc or california.EPA
     if args.hh_store is not None:
         filings = FilingStore(args.hh_store, args.pages, args.mirror_binary or "fwaste-mirror", args.as_of)

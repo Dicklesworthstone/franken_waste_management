@@ -199,9 +199,10 @@ gaps and how to build and verify the current edition.
 >   [BD-039](docs/haul-paths.md#check-it), [BD-200](#verify-the-december-outage-drill), BD-202,
 >   BD-203, [BD-227](#replay-the-installed-f3-mirror), [BD-228](#check-the-installed-regional-review),
 >   [BD-229](#replay-the-installed-market-comparison),
->   [BD-230](#replay-the-exact-bootstrap-diagnostic) and BD-238 through BD-241 have compiled
+>   [BD-230](#replay-the-exact-bootstrap-diagnostic), [BD-231 and BD-232](#replay-the-texas-review)
+>   and BD-238 through BD-241 have compiled
 >   step inventories. Run `fwaste-verify plan check | jq '.result.scenarios_without_steps'`
->   to see the 32 remaining scenarios.
+>   to see the 30 remaining scenarios.
 >   `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
@@ -3524,6 +3525,27 @@ subtracting shared edges. It also checks the 31-site cover against 21 disjoint c
 comparison, pass its path to `texas-review --report` in place of `-`. The summary shows how many disagreements
 the original choices still reach as both estimates widen, alongside the best choices at each width.
 At 20% the best single review changes to `1006465`. The widths are stress assumptions.
+
+#### Replay the Texas review
+
+Run these checks locally in a checkout containing the tracked November 30, 2026 join.
+The first command tests the four equal-cost strategies. The second changes the cover and the
+stress assumptions one at a time and checks the restored answer.
+
+```bash
+bash tests/e2e/bd-231/run.sh --registered
+bash tests/e2e/bd-232/run.sh --registered
+```
+
+Use `--registration` to inspect either proposal without reading the CSV. The nine comparison
+steps and ten certificate steps each log the digest of the actual reply. The reviewer reads
+the saved comparison on stdin and reports its digest separately from the checked summary.
+A time limit cannot stand in for a rejected certificate. Add `--wire` and `--expected-sha256`
+to `texas` or `texas-review` to check the original diagnostic and return a simulation envelope.
+
+The runner and offline verifier require the registered source bytes. BD-231 needs the BD-012
+core record. BD-232 also needs the signed comparison. These runs cannot establish the
+GATE-TWIN-06 queue ordering or put a price on a disagreement.
 
 To inspect the permits and balances behind a choice, add `--reviews 1`, `2` or `3` to the saved-report
 check. For example, this prints the two mandatory reviews followed by the three additional sites.

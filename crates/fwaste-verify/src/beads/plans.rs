@@ -406,6 +406,27 @@ mod tests {
     }
 
     #[test]
+    fn a_texas_cover_needs_the_actual_comparison_and_its_numeric_prerequisite() {
+        assert_eq!(requirements_for("BD-231"), ["e2e:bd-231"]);
+        assert_eq!(requirements_for("BD-232"), ["e2e:bd-232"]);
+        let key = ("BD-232".to_owned(), "e2e:bd-232".to_owned());
+        let mut proofs = vec![
+            key.clone(),
+            ("BD-231".to_owned(), "e2e:bd-231".to_owned()),
+            ("BD-012".to_owned(), "GATE-CORE-01".to_owned()),
+        ];
+        for _ in 0..2 {
+            assert!(supported(proofs.clone(), REVIEWED).contains(&key));
+            for i in 0..proofs.len() {
+                let mut partial = proofs.clone();
+                partial[i].1 = "GATE-TWIN-06".to_owned();
+                assert!(!supported(partial, REVIEWED).contains(&key));
+            }
+            proofs.reverse();
+        }
+    }
+
+    #[test]
     fn regional_review_needs_calibration_state_rights_and_the_original_score() {
         assert_eq!(requirements_for("BD-228"), ["e2e:bd-228"]);
         assert_eq!(requirements_for("BD-140a"), ["e2e:bd-140a"]);

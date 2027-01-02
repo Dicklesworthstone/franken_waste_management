@@ -3,7 +3,7 @@
 //! Recompute the ordered manifest to check paths, content and registration.
 
 use super::{RecordReport, digest, is_digest, json, to_canonical_bytes};
-use crate::e2e::scenarios::{by_command, capacity};
+use crate::e2e::scenarios::{by_command, capacity, texas};
 use std::collections::BTreeSet;
 
 impl RecordReport {
@@ -43,6 +43,7 @@ impl RecordReport {
         let mut files = Vec::new();
         for path in scenario.inputs {
             let hash = read(&format!("input {path}"))?;
+            texas::check_input(command, path, hash)?;
             inputs.insert(hash);
             files.push((path, hash));
         }

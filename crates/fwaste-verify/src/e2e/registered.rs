@@ -4,7 +4,7 @@
 use super::complete_steps;
 use super::scenarios::{
     atlas::Recovery, bootstrap, calibration, capacity, diagnostics, f3, forecast, install, mirror,
-    outage, paid_stop::PaidStop, quotes::QuotePairs, regional, site, source, trace, twin,
+    outage, paid_stop::PaidStop, quotes::QuotePairs, regional, site, source, texas, trace, twin,
 };
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
@@ -326,6 +326,10 @@ pub(super) fn checked_lines<'a>(
         Some(("BD-229 market draw", f3::pair_inventory()))
     } else if steps.iter().any(|step| step.fields["bead"] == "BD-230") {
         Some(("BD-230 bootstrap", bootstrap::inventory()?))
+    } else if steps.iter().any(|step| step.fields["bead"] == "BD-231") {
+        Some(("BD-231 comparison", texas::inventory(false)))
+    } else if steps.iter().any(|step| step.fields["bead"] == "BD-232") {
+        Some(("BD-232 cover", texas::inventory(true)))
     } else {
         None
     };

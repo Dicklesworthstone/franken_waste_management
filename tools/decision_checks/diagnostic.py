@@ -7,7 +7,6 @@ import sys
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-import bootstrap
 import e124
 
 QUARANTINE = {"kind": "cmd", "argv": ["fwaste-verify", "bundle"],
@@ -41,6 +40,7 @@ def payload(name, result, *, point=False):
 
 def checked_bootstrap(expected, *, wire):
     """Pin the original diagnostic bytes, with or without an envelope."""
+    import bootstrap
     report = dict(case="bootstrap", diagnostic_only=True)
     try:
         law = bootstrap.challenge()
@@ -87,6 +87,48 @@ def wire_reply(report, status=0, code=None, cause=None, action=None, *, as_of="2
     return status
 
 
+def checked_texas(name, expected, path, *, milliseconds=100, reviews=None, stress_pct=0,
+                  method="optimal", proposed=()):
+    """Check the original diagnostic digest and retain the submitted bytes' identity on refusal."""
+    import texas
+    import texas_review
+
+    report = dict(case=name, diagnostic_only=True)
+    try:
+        raw = texas.SOURCE.read_bytes()
+        report["source_sha256"] = hashlib.sha256(raw).hexdigest()
+        if report["source_sha256"] != texas.DIGEST:
+            return wire_reply(report, 8, "FWASTE-REF-530", "Texas source digest mismatch", QUARANTINE)
+        balances = texas.pinned_balances(raw)
+        report["mandatory"] = sorted(i for i, (_, g) in balances.items() if g < 0)
+        seconds = milliseconds / 1000
+        if name == "texas":
+            result = texas.comparison(raw, seconds=seconds)
+        else:
+            saved = read_input(path, texas_review.REPORT_LIMIT)
+            if len(saved) > texas_review.REPORT_LIMIT:
+                raise ValueError("oversized Texas report")
+            report["report_sha256"] = hashlib.sha256(saved).hexdigest()
+            result = texas_review.verify(saved, raw, texas.DIGEST, reviews=reviews, stress_pct=stress_pct,
+                                         method=method, proposed=proposed, seconds=seconds)
+    except TimeoutError as exc:
+        reason = str(exc)
+    except OSError:
+        return wire_reply(report, 5, "FWASTE-REF-253", "unreadable Texas input",
+                          dict(kind="human", argv=[], why="Restore the pinned join and any saved comparison."))
+    except (ArithmeticError, ValueError, RecursionError):
+        reason = "Texas replay did not verify"
+    else:
+        observed = hashlib.sha256((payload(name, result) + "\n").encode()).hexdigest()
+        report["observed_sha256"] = observed
+        if observed != expected:
+            return wire_reply(report, 8, "FWASTE-REF-530", "Texas digest mismatch", QUARANTINE)
+        report["result"] = result
+        return wire_reply(report)
+    action = dict(kind="human", argv=[], why="Keep the mandatory reviews. Check the original comparison and repeat the full 100 ms search.")
+    return wire_reply(report, 8, "FWASTE-REF-531", reason, action)
+
+
 def checked_f3(args):
     """Verify the submitted native report before comparing the independent diagnostic digest."""
     import f3
@@ -115,14 +157,25 @@ def checked_f3(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("case", choices=["bootstrap", "f3"])
+    parser.add_argument("case", choices=["bootstrap", "f3", "texas", "texas-review"])
     parser.add_argument("--wire", action="store_true")
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--markets", type=Path)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--exact-tail", action="store_true")
     parser.add_argument("--compare-pairs", action="store_true", help="verify every submitted F3 draw")
+    parser.add_argument("--review-ms", type=int)
     args = parser.parse_args()
+    if args.case in ("texas", "texas-review"):
+        if (not args.wire or (args.case == "texas-review") != (args.report is not None)
+                or args.exact_tail or args.compare_pairs or args.markets is not None):
+            parser.error("supply --wire and a digest, plus --report only for texas-review")
+        limit = 100 if args.review_ms is None else args.review_ms
+        if not 0 <= limit <= 100:
+            parser.error("--review-ms must be between 0 and 100")
+        sys.exit(checked_texas(args.case, args.expected_sha256, args.report, milliseconds=limit))
+    if args.review_ms is not None:
+        parser.error("only texas and texas-review accept --review-ms")
     if args.case == "f3":
         if not args.wire or args.markets is None or args.report is None or args.markets == args.report == Path("-"):
             parser.error("supply --wire, --markets and --report with at most one input on stdin")

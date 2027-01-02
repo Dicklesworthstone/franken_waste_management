@@ -20,6 +20,10 @@ struct Case {
 
 impl Case {
     fn new(script: &str) -> Self {
+        Self::with_join(script, false)
+    }
+
+    fn with_join(script: &str, changed_join: bool) -> Self {
         let mut p = planted();
         // Use a scenario-only directory. The other fixture has unrelated
         // rejected attempts signed by an author outside this trust file.
@@ -65,7 +69,7 @@ impl Case {
             "BD-227" | "BD-228" | "BD-229" => {
                 &[("BD-011", "GATE-CORE-03"), ("BD-012", "GATE-CORE-01")]
             }
-            "BD-230" => &[("BD-012", "GATE-CORE-01")],
+            "BD-230" | "BD-231" | "BD-232" => &[("BD-012", "GATE-CORE-01")],
             "BD-238" => &[("BD-012", "GATE-CORE-01"), ("BD-030", "GATE-SURF-01")],
             "BD-239" => &[("BD-012", "GATE-CORE-01"), ("BD-015", "GATE-LEDGER-01")],
             "BD-027" => &[
@@ -81,7 +85,7 @@ impl Case {
             approvals[id] = json!({(gate):pin(&p,id)});
             prerequisites.push(bead(id, id, "closed", gate, false, &reason, None));
         }
-        if matches!(task.as_str(), "BD-018" | "BD-229") {
+        if matches!(task.as_str(), "BD-018" | "BD-229" | "BD-232") {
             // A prerequisite scenario needs its own signed header and steps.
             let (prior, gate, import) = if task == "BD-018" {
                 (
@@ -89,6 +93,8 @@ impl Case {
                     "GATE-DATA-02",
                     Self::new("tests/e2e/bd-001/registered.py"),
                 )
+            } else if task == "BD-232" {
+                ("BD-231", "GATE-TWIN-06", texas_case(false, false))
             } else {
                 ("BD-227", "GATE-TWIN-01", f3_case(false))
             };
@@ -122,6 +128,13 @@ impl Case {
                 // This test only signs a log. There is no executable on this
                 // path in the checkout and no assertion of actual execution.
                 digest("gate_input", b"synthetic runner executable identity")
+            } else if path.ends_with("/tx_joined.csv") {
+                if changed_join {
+                    digest("gate_input", b"substitute join\n")
+                } else {
+                    "sha256:64579c4fbf1b83494daf18eb9d1918e5afc12aff1f550b6ae16c2758ddef9201"
+                        .to_owned()
+                }
             } else if path == "retained/mi.rswl/known-from.txt" {
                 digest("gate_input", b"2026-12-02T00:00:00Z\n")
             } else if matches!(
@@ -333,6 +346,8 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-228", "e2e:bd-228"),
         ("BD-229", "e2e:bd-229"),
         ("BD-230", "e2e:bd-230"),
+        ("BD-231", "e2e:bd-231"),
+        ("BD-232", "e2e:bd-232"),
         ("BD-238", "e2e:bd-238"),
         ("BD-239", "e2e:bd-239"),
         ("BD-240", "e2e:bd-240"),
@@ -899,6 +914,105 @@ fn exact_bootstrap_requires_its_own_calculation_refusal_recovery_and_core_record
         c.run("replace-refusal", &c.log(&repeated), &c.prerequisites, true),
         "step 2",
     );
+}
+
+fn texas_case(cover: bool, changed: bool) -> Case {
+    // Independent captures from the two installed comparisons. No CSV,
+    // operator file or state capture is required by a worker-side audit.
+    let (script, hashes): (&str, &[&str]) = if cover {
+        (
+            "tests/e2e/bd-232/cover.py",
+            &[
+                "6039dd203b4f3ea1da0dc0cb8958f3e970d3f70484383c0c27de68f2b09ffca0",
+                "b225e31c3c88512de5b60bc53a25faed3b8b7cfaad971dd246614ee8624238ef",
+                "4a77ce91d87887e41296cefd2e4d1070236e37859c87ad5cbf13cdea7bd5a1c2",
+                "b7a07d33ca68f4fd3ea1f5939bccfe3bf01ec64db81576734c2ac74bc5597e10",
+                "7e5c34d0fa512589b23b8b22025c18f6370651611433f4d5b360382e2308eb03",
+                "fa417fd8c392ca9e92a8ef74161b39651d53dfa82dacedea6c2478c3d2d33139",
+                "e40d2dd7bd5431fd27d98d32f85f7a916eb878a3aa270d3d8721236999d6b7f1",
+                "b9b3a0246a22ba8f90c7378ed3aab75bbe999b8f8a906773f9dd0b18d5002190",
+                "bc1789bd6eb65579428dcfb67023ffc43a28956528d0228308c9c29e9f5d6cf7",
+                "4a77ce91d87887e41296cefd2e4d1070236e37859c87ad5cbf13cdea7bd5a1c2",
+            ],
+        )
+    } else {
+        (
+            "tests/e2e/bd-231/replay.py",
+            &[
+                "6039dd203b4f3ea1da0dc0cb8958f3e970d3f70484383c0c27de68f2b09ffca0",
+                "03e809374e510600ca8b1318dc6758a3d7dafeaf109352dae8d585b090e58c56",
+                "00c18dfbdc032983c2a2e0728e3caee620a68b30afb46ca1b0c00a9349d45528",
+                "4a77ce91d87887e41296cefd2e4d1070236e37859c87ad5cbf13cdea7bd5a1c2",
+                "ec83e231ba6ce93de24354750e284591accddef1d565563fb7da7f8c178e9474",
+                "64218c4b21f0b2819c1a18779855c8cb09396706a156f2353341cb370a9345e5",
+                "716eb781573fa4153d7a49f08d5dcaee60ec7f4d72e6e902c668053b08c90f15",
+                "0cb55adc062ba20affba737f3b447777bfbdb0095a1b04e59c56a91b774f9eab",
+                "4a77ce91d87887e41296cefd2e4d1070236e37859c87ad5cbf13cdea7bd5a1c2",
+            ],
+        )
+    };
+    let mut case = Case::with_join(script, changed);
+    assert_eq!(hashes.len(), case.steps.len());
+    for (row, hash) in case.steps.iter_mut().zip(hashes) {
+        row["envelope_digest"] = json!(format!("sha256:{hash}"));
+    }
+    case
+}
+
+#[test]
+fn texas_records_bind_the_original_join_search_stress_and_recovery() {
+    for (cover, prerequisite, label) in [
+        (false, "BD-012", "BD-231 comparison"),
+        (true, "BD-231", "BD-232 cover"),
+    ] {
+        let c = texas_case(cover, false);
+        let log = c.log(&c.steps);
+        let (exit, env) = c.run("checked", &log, &c.prerequisites, true);
+        assert_eq!(exit, 0, "{env:?}");
+        assert_eq!(c.check_record("checked").0, 0);
+        refused(
+            c.run(
+                "no-prior",
+                &log,
+                &c.prerequisites[..c.prerequisites.len() - 1],
+                true,
+            ),
+            prerequisite,
+        );
+
+        let mut changed = c.steps.clone();
+        // Reuse a genuine but different refusal that has the same code,
+        // command and status. A schema check alone would accept it.
+        let i = changed.len() - 2;
+        assert_eq!(changed[i]["refusal_codes"], changed[i - 1]["refusal_codes"]);
+        assert_eq!(changed[i]["command"], changed[i - 1]["command"]);
+        changed[i]["envelope_digest"] = c.steps[i - 1]["envelope_digest"].clone();
+        refused(
+            c.run("old-refusal", &c.log(&changed), &c.prerequisites, true),
+            label,
+        );
+        assert_eq!(c.inspect_record("old-refusal").0, 8);
+        let mut missing = c.steps.clone();
+        missing.pop();
+        refused(
+            c.run("missing-recovery", &c.log(&missing), &c.prerequisites, true),
+            "recover",
+        );
+
+        // Change the file hash, rebuild both the ordered manifest and
+        // candidate, and sign all of it with the accepted test key.
+        let stale = texas_case(cover, true);
+        refused(
+            stale.run(
+                "fresh-approval",
+                &stale.log(&stale.steps),
+                &stale.prerequisites,
+                true,
+            ),
+            "Texas comparison needs the registered",
+        );
+        assert_eq!(stale.check_record("fresh-approval").0, 8);
+    }
 }
 
 #[test]

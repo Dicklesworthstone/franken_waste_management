@@ -909,7 +909,10 @@ fn input_manifest<'a>(
             let bytes = read_input(work, path).map_err(|e| {
                 RunError::Missing(format!("input {path} in the checkout at {commit}: {e}"))
             })?;
-            Ok((path.as_str(), digest(INPUT_KIND, &bytes)))
+            let hash = digest(INPUT_KIND, &bytes);
+            fwaste_verify::e2e::scenarios::texas::check_input(&cmd.id, path, &hash)
+                .map_err(RunError::Unapproved)?;
+            Ok((path.as_str(), hash))
         })
         .collect()
 }

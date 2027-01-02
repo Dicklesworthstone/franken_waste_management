@@ -22,6 +22,7 @@ pub(super) mod quotes;
 pub(super) mod regional;
 pub(super) mod site;
 pub(super) mod source;
+pub mod texas;
 pub(super) mod trace;
 pub(super) mod twin;
 
@@ -271,6 +272,22 @@ pub(crate) static REVIEWED: &[Scenario] = &[
         prerequisites: &[("BD-012", "GATE-CORE-01")],
     },
     Scenario {
+        task: "BD-231",
+        command: "e2e:bd-231",
+        gate: "GATE-TWIN-06",
+        milestone: "M1",
+        inputs: texas::COMPARISON,
+        prerequisites: &[("BD-012", "GATE-CORE-01")],
+    },
+    Scenario {
+        task: "BD-232",
+        command: "e2e:bd-232",
+        gate: "GATE-TWIN-06",
+        milestone: "M1",
+        inputs: texas::COVER,
+        prerequisites: &[("BD-231", "e2e:bd-231")],
+    },
+    Scenario {
         task: "BD-238",
         command: "e2e:bd-238",
         gate: "GATE-DECIDE-01",
@@ -349,7 +366,8 @@ pub fn check_selection(
         "BD-001" => mirror::ARGV.to_vec(),
         "BD-018" => vec!["bash", "tests/e2e/gate-data-02/bd-018.sh", "--registered"],
         // The standalone modes also accept operator-selected inputs or seeds.
-        "BD-016" | "BD-039" | "BD-140a" | "BD-200" | "BD-227" | "BD-228" | "BD-229" | "BD-230" => {
+        "BD-016" | "BD-039" | "BD-140a" | "BD-200" | "BD-227" | "BD-228" | "BD-229" | "BD-230"
+        | "BD-231" | "BD-232" => {
             vec!["bash", script.as_str(), "--registered"]
         }
         _ => vec!["bash", script.as_str()],
@@ -405,6 +423,10 @@ impl Scenario {
                 .map(|row| row.step)
                 .collect(),
             "BD-230" => bootstrap::inventory()?
+                .into_iter()
+                .map(|row| row.step)
+                .collect(),
+            "BD-231" | "BD-232" => texas::inventory(self.task == "BD-232")
                 .into_iter()
                 .map(|row| row.step)
                 .collect(),

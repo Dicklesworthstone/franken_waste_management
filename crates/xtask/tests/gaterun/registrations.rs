@@ -622,6 +622,9 @@ fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
         "tests/e2e/bd-227/registered.py",
         "tests/e2e/bd-228/replay.py",
         "tests/e2e/bd-229/pair_replay.py",
+        "tests/e2e/bd-230/replay.py",
+        "tests/e2e/bd-231/replay.py",
+        "tests/e2e/bd-232/cover.py",
         "tests/e2e/bd-239/replay.py",
         "tests/e2e/bd-238/replay.py",
     ] {
@@ -664,6 +667,55 @@ fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
         let mut shuffled = c.clone();
         shuffled.steps.swap(0, 1);
         assert!(check(&shuffled).is_err());
+    }
+}
+
+#[test]
+fn a_texas_proposal_cannot_select_another_cut_even_in_a_fresh_checkout() {
+    for (task, script) in [
+        ("bd-231", "tests/e2e/bd-231/replay.py"),
+        ("bd-232", "tests/e2e/bd-232/cover.py"),
+    ] {
+        let d = scratch(task);
+        let (repo, home) = (d.join("repo"), d.join("home"));
+        let command = proposal(script);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let files: Vec<_> = command["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|input| {
+                let path = input.as_str().unwrap();
+                let text = if path.ends_with("/tx_joined.csv") {
+                    "substitute join\n".to_owned()
+                } else {
+                    std::fs::read_to_string(root.join(path)).unwrap()
+                };
+                (path, text)
+            })
+            .collect();
+        let inputs: Vec<_> = files.iter().map(|(p, text)| (*p, text.as_str())).collect();
+        let commit = repo_with(&repo, &inputs);
+        home_with(&home, vec![command]);
+        let (denied, status) = cli_run(&[
+            "e2e",
+            task,
+            "--commit",
+            &commit,
+            "--repo",
+            repo.to_str().unwrap(),
+            "--home",
+            home.to_str().unwrap(),
+            "--plan",
+        ]);
+        assert_eq!(status, 7, "{denied}");
+        assert_eq!(denied["refusals"][0]["code"], "FWASTE-REF-539");
+        assert!(
+            denied["refusals"][0]["cause"]
+                .as_str()
+                .unwrap()
+                .contains("registered 20261130T2200Z join")
+        );
     }
 }
 
