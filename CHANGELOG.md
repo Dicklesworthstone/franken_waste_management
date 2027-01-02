@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-31 UTC | BD-037 · [Verify the catalog handoff](crates/fwaste-verify/src/e2e/scenarios/source.rs) | Bind all 30 commands to the original response bytes. Recompute the six snapshots, export receipt, page selection and rights decisions in the offline verifier. |
 | Unreleased | 2026-12-31 UTC | BD-037 · [Read the mirror's two files](tests/e2e/bd-037/run.sh) | Pass the synthetic export between the two workspaces. Check the exact files, both clocks, quarantine, last successful read and isolation. Give callers a remedy they can use after an outage or a stale release. |
 | Unreleased | 2026-12-31 UTC | BD-037 · BD-003 · [Check the terms of each release](README.md#inspect-a-mirror-publication-offline) | Share the M0 rights table between the mirror and the reader. Reject altered terms on any registered release even when the catalog, rights file and operator pin agree with each other. |
 | Unreleased | 2026-12-31 UTC | BD-038 · [Verify both sides of a dispute](tests/e2e/bd-038/twin.py) | Recompute each pilot range from the two dated filings. Reject changed federal or state endpoints, survey dates and design margins even when a copied gap still agrees. |

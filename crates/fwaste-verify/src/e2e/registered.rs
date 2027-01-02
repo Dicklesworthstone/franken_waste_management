@@ -4,7 +4,7 @@
 use super::check_steps;
 use super::scenarios::{
     atlas::Recovery, calibration, forecast, install, mirror, paid_stop::PaidStop,
-    quotes::QuotePairs, site, trace, twin,
+    quotes::QuotePairs, site, source, trace, twin,
 };
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
@@ -262,6 +262,13 @@ pub(super) fn checked_lines<'a>(
             steps.len()
         ));
     }
+    // The complete synthetic handoff is deterministic, including each
+    // mirror prefix and the two original files read on the second worker.
+    let handoff = if steps.iter().any(|step| step.fields["bead"] == "BD-037") {
+        source::inventory()?
+    } else {
+        Vec::new()
+    };
     let mut actual = stream.split_terminator('\n');
     let mut lines = Vec::with_capacity(count);
     for (i, expected) in steps.iter().enumerate() {
@@ -303,6 +310,19 @@ pub(super) fn checked_lines<'a>(
                 "step {} differs from the reviewed trace card",
                 i + 1
             ));
+        }
+        if row["bead"] == "BD-037" {
+            let spec = expected.to_json();
+            if !handoff
+                .iter()
+                .any(|item| item.step == spec && digest == item.digest)
+            {
+                return Err(format!(
+                    "step {} ({}) differs from the dated source handoff",
+                    i + 1,
+                    expected.name
+                ));
+            }
         }
         lines.push((line, digest));
     }
@@ -369,10 +389,20 @@ impl ExpectedStep {
         };
         let env = crate::presentation::checked_envelope(output)
             .map_err(|_| "invalid FMT-ENV-1 response")?;
-        if self.usage_error
-            && (env.result.is_some() || env.plan_digest.is_some() || !env.receipts.is_empty())
-        {
-            return Err("a usage error cannot supply a result, plan digest or receipt");
+        if self.usage_error {
+            // The mirror puts its usage diagnostic in a report. This one
+            // deterministic reply is also byte-checked by checked_lines.
+            let diagnostic = self.fields["bead"] == "BD-037"
+                && self.name == "refuse-overwrite"
+                && verb == "mirror.export-catalog"
+                && env.result
+                    == Some(serde_json::json!({"kind":"report","error":source::OCCUPIED}));
+            if (env.result.is_some() && !diagnostic)
+                || env.plan_digest.is_some()
+                || !env.receipts.is_empty()
+            {
+                return Err("a usage error cannot supply a result, plan digest or receipt");
+            }
         }
         let codes: Vec<_> = env.refusals.iter().map(|r| &r.code).collect();
         if env.verb != verb

@@ -15,6 +15,7 @@ pub(super) mod mirror;
 pub(super) mod paid_stop;
 pub(super) mod quotes;
 pub(super) mod site;
+pub(super) mod source;
 pub(super) mod trace;
 pub(super) mod twin;
 
@@ -71,6 +72,22 @@ pub(crate) static REVIEWED: &[Scenario] = &[
             "tests/e2e/bd-027/cargo_wait.sh",
         ],
         prerequisites: &[("BD-015", "GATE-LEDGER-01"), ("BD-001", "e2e:bd-001")],
+    },
+    Scenario {
+        task: "BD-037",
+        command: "e2e:bd-037",
+        gate: "GATE-SURF-01",
+        milestone: "M0",
+        inputs: source::INPUTS,
+        prerequisites: &[
+            ("BD-001", "e2e:bd-001"),
+            ("BD-003", "GATE-TWIN-09 (M0 arm)"),
+            ("BD-004", "GATE-DATA-02"),
+            ("BD-005", "GATE-DATA-03"),
+            ("BD-018", "e2e:bd-018"),
+            ("BD-030", "GATE-SURF-01"),
+            ("BD-033", "GATE-AUTH-01"),
+        ],
     },
     Scenario {
         task: "BD-038",
@@ -273,6 +290,10 @@ impl Scenario {
         let rows = match self.task {
             "BD-001" => mirror::steps(),
             "BD-018" => calibration::steps(),
+            "BD-037" => source::inventory()?
+                .into_iter()
+                .map(|item| item.step)
+                .collect(),
             "BD-038" => twin::steps()?,
             "BD-016" | "BD-202" => forecast::steps(self.task)?,
             "BD-240" => site::steps(),

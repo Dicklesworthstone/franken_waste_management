@@ -191,9 +191,10 @@ gaps and how to build and verify the current edition.
 >   tools and their prerequisites from §57, adds the day-one capture and checks these 11 tasks against
 >   the offline verifier's list. See `result.bootstrap_tasks` for their IDs. The checker pairs
 >   all 46 integration rows in §57.21 with their scenario sections and required commands.
->   `result.scenario_commands` lists the assignments. [BD-038](docs/state-records.md#replay-the-installed-twin),
+>   `result.scenario_commands` lists the assignments.
+>   [BD-037](#inspect-a-mirror-publication-offline), [BD-038](docs/state-records.md#replay-the-installed-twin),
 >   BD-202, BD-203 and BD-238 through BD-241 have compiled step inventories. Run
->   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 39 remaining scenarios.
+>   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 38 remaining scenarios.
 >   `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
@@ -1941,6 +1942,11 @@ passes only the two checked files to the reader. It compares both copies, querie
 original and backdated releases, checks an outage and recovery, then changes and restores
 the rights file. The returned step log includes the two file reads. No live store or
 operator data is needed.
+
+Use `bash tests/e2e/bd-037/run.sh --registration` to inspect the 30 expected commands
+without running them. The verifier checks the exact responses, including the page and
+prefix digests, refusal codes and next actions. A script run alone does not establish the
+upstream gate results.
 
 ### Back up the mirror and reopen the same citation
 

@@ -318,6 +318,39 @@ mod tests {
     }
 
     #[test]
+    fn the_source_handoff_needs_both_time_checks_and_the_original_mirror() {
+        assert_eq!(requirements_for("BD-037"), ["e2e:bd-037"]);
+        let source = REVIEWED.iter().find(|s| s.task == "BD-037").unwrap();
+        let key = (source.task.to_owned(), source.command.to_owned());
+        let mut proofs = vec![key.clone()];
+        assert_eq!(source.prerequisites.len(), 7);
+        for &(task, check) in source.prerequisites {
+            assert!(
+                requirements_for(task).iter().any(|name| name == check),
+                "{task} {check}"
+            );
+            proofs.push((task.to_owned(), check.to_owned()));
+        }
+        // The cited import and bitemporal scenario carry their own
+        // prerequisites even when the export lists the reader first.
+        for (task, check) in [("BD-000", "GATE-DATA-01"), ("BD-015", "GATE-LEDGER-01")] {
+            proofs.push((task.to_owned(), check.to_owned()));
+        }
+        for _ in 0..2 {
+            assert!(supported(proofs.clone(), REVIEWED).contains(&key));
+            for i in 0..proofs.len() {
+                let mut partial = proofs.clone();
+                let absent = partial.remove(i);
+                assert!(
+                    !supported(partial, REVIEWED).contains(&key),
+                    "missing {absent:?}"
+                );
+            }
+            proofs.reverse();
+        }
+    }
+
+    #[test]
     fn a_twin_investigation_needs_both_pilots_authority_sources_and_a_registry() {
         assert_eq!(requirements_for("BD-038"), ["e2e:bd-038"]);
         assert_eq!(requirements_for("BD-043"), ["KA-WST-76", "KA-WST-92"]);
