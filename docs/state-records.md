@@ -362,3 +362,27 @@ admission, with zero and ten percent design allowances. It checks the preceding
 second, the order of the investigation tasks, the site and set lookups, and
 both kinds of point refusal and recovery. The transcript includes a lookup by
 the name printed in a state record. Keep it private.
+
+### Check the 57 California ownership comparisons
+
+Use the same index and cards, and supply each later SWIS capture in order.
+Omit both `--swis` pairs for the first edition. Keep the input filenames and
+transcript private.
+
+```bash
+python3 -I -B -m unittest discover -s tests/e2e/bd-046
+python3 -I -B tests/e2e/bd-046/owners.py --index "$INDEX" --cards "$CARDS" \
+  --swis "$SWIS" "$SWIS_PIN" --swis "$NEXT_SWIS" "$NEXT_SWIS_PIN"
+```
+
+The replay checks every reporting parent and its share against the federal
+index, then compares the owner and operator statements with each capture.
+The original study included 57 open sites with an A or B link. Reporter
+1004010 has activity records measured on different dates, so only 56 enter
+the capacity comparison.
+
+The historical figures need care. Of 41 agreements, 32 came from grouping
+public bodies together. Five more sites had a name or brand signal, giving
+the study's corrected 46 of 57. Looking only for a full name or a supported
+brand prefix gives a signal at **15** sites. Neither count measures how
+often two filings describe the same legal entity.

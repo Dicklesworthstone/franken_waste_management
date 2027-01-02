@@ -122,7 +122,7 @@ def check_context(env, argv, cards_pin):
             and all(result[k] is False for k in ("export_authorized", "current_control_claim",
                                                  "capacity_disclosure_claim", "decision_grade")),
             "wrong federal pin, scope or authority")
-    if verb == "site.search":
+    if verb == "site.search" and "--cards" not in argv:
         require("state_file" not in result, "state data on a federal search")
     else:
         state = dict(digest=cards_pin, tier="T3", states=["CA", "TX"], permitted_use="internal_state_facts")
@@ -189,27 +189,32 @@ def bench_plan(sites, compiled, cut, texas, california):
     return rows
 
 
-def replay(options):
-    run_id = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
+def inputs(options, observations):
+    """Bind the original index and all editions, even ones that no longer contribute a measurement."""
     sites, hh_at = ghgrp.read_release(ghgrp.WARC, include_parents=True)
-    observations = [(options.swis, options.swis_pin), *options.later_swis]
     pending = state_cards.observations(observations, None)
     compiled, editions = state_cards.assemble(sites, hh_at, pending, None)
     with options.index.open("rb") as index:
         require("sha256:" + hashlib.file_digest(index, "sha256").hexdigest() == INDEX_PIN,
                 "use the federal index from the original capture")
-    cards_pin = checked_pin(options.cards, compiled)
-    updates = state_cards.changes(sites, editions)["steps"]
+    return sites, compiled, editions, checked_pin(options.cards, compiled)
+
+
+def reader(options, compiled, cards_pin, *, bead, gate="GATE-TWIN-02", timeout=45):
+    run_id = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
     files = ["--index", str(options.index), "--pin", INDEX_PIN, "--cards", str(options.cards), "--cards-pin", cards_pin]
 
     def run(step, argv, exit_code=0, refusal=None):
         start = time.monotonic()
-        code, stdout, stderr, late = harness.run([options.binary, *argv[1:]], 45)
+        code, stdout, stderr, late = harness.run([options.binary, *argv[1:]], timeout)
         env, line = harness.envelope_of(stdout)
         require(env and not late and not stderr and stdout == (line + "\n").encode(),
                 f"{step} expected one complete reply, exit {code}")
         codes, actions = harness.evidence(env)
-        print(json.dumps(dict(log="ADR-VER-04", gate="GATE-TWIN-02", bead="BD-043", run_id=run_id, step=step,
+        # An unexpected suggestion could carry a role name into an otherwise numeric lookup log.
+        if argv[1:3] == ["owner", "show"] and argv[3].startswith("hh:"):
+            require(not actions, f"{step} unexpected action on a reporter lookup")
+        print(json.dumps(dict(log="ADR-VER-04", gate=gate, bead=bead, run_id=run_id, step=step,
                               command=shlex.join(argv), exit_code=code,
                               duration_ms=int((time.monotonic() - start) * 1000),
                               envelope_digest="sha256:" + hashlib.sha256(stdout).hexdigest(), refusal_codes=codes,
@@ -225,6 +230,14 @@ def replay(options):
     def read(step, words, cut, *extra, **expect):
         return run(step, ["fwaste", *words.split(), *files, "--as-of", cut, *extra], **expect)
 
+    return files, run, read
+
+
+def replay(options):
+    observations = [(options.swis, options.swis_pin), *options.later_swis]
+    sites, compiled, editions, cards_pin = inputs(options, observations)
+    updates = state_cards.changes(sites, editions)["steps"]
+    files, run, read = reader(options, compiled, cards_pin, bead="BD-043")
     links, _ = tx.join(sites, tx.read_csv(tx.FRS), tx.read_csv(tx.STATE))
     texas = {k: (g, (s, s)) for k, (s, g) in tx.reconstruct(sites, links)[1].items()}
     headers, first = activities(swis_refresh.baseline(), None)

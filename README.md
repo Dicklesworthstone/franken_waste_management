@@ -550,6 +550,10 @@ place of `--set` to see the source rows and earlier comparison. Neither reading 
 a single physical capacity. The [state records guide](docs/state-records.md) follows the
 filings through to the named parties and the evidence needed to resolve a disagreement.
 
+The [ownership replay](docs/state-records.md#check-the-57-california-ownership-comparisons)
+checks the original 57 California sites. A public-sector label explained
+32 of the historical agreements. Only 15 sites have a direct name or brand clue.
+
 To find the reporters that need a fresh look after a SWIS update, use
 [`state_cards.py --changes`](docs/state-records.md#find-what-changed-at-each-release).
 It compares each release to its predecessor and separates new disagreements,
