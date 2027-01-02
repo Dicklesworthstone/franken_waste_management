@@ -147,6 +147,25 @@ files pinned. The requirement follows the suggested set and conflict
 lookups. It leaves the evidence, contradiction and age checks intact.
 These comparisons describe historical filings. They cannot authorize a load.
 
+### Replay both state decisions
+
+Run the installed reader against the original federal index and the state
+file built above. Pass the December correction first, then each later
+capture used in that file. Keep the step log and summary private.
+
+```bash
+tests/e2e/bd-204/run.sh --installed --binary fwaste \
+  --index "$INDEX" --cards "$CARDS" \
+  --swis "$SWIS" "$SWIS_PIN" --swis "$NEXT_SWIS" "$NEXT_SWIS_PIN"
+```
+
+The replay follows the commands returned by the reader for a Texas and a
+California reporter. It checks the decision on both sides of each admission
+against calculations from the original releases. It also inspects omitted
+rows at other comparable sites and enumerates the shared Texas permits
+from each reporter's side. Running the script without arguments keeps the
+original frozen source study.
+
 The separate `owner show` action uses the exact listing and its source files. It leaves out the
 capacity assumptions. `owner show` takes a site or a name. A name must match a printed name in full, apart from
 case, periods, commas, spacing and a final `Co` or `Company`. Longer names that contain it are listed
