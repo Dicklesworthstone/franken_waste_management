@@ -23,7 +23,7 @@ use fwaste_wire::envelope::{Envelope, ExitCode, NextAction, check_as_of};
 use fwaste_wire::exact::{Decimal, Exact};
 use fwaste_wire::site::{Card, Cards, Index, Listing, Place, Reporter, StateRecord};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Both sources are annual filings. A figure older than one reporting year is marked stale. Only `--max-age-days`
 /// turns that mark into a refusal.
@@ -75,7 +75,8 @@ pub(crate) fn load(bytes: &[u8], index: &Index) -> Result<Cards, RefCode> {
     {
         return Err(bad);
     }
-    for versions in cards.sites.values() {
+    let mut role_rows = BTreeSet::new();
+    for (key, versions) in &cards.sites {
         if versions.is_empty()
             || versions
                 .windows(2)
@@ -83,6 +84,22 @@ pub(crate) fn load(bytes: &[u8], index: &Index) -> Result<Cards, RefCode> {
             || !versions.iter().all(|c| valid_card(c, &cards, index))
         {
             return Err(bad);
+        }
+        // The v1 compiler attaches each SWIS role row to at most one reporter. The owner and
+        // operator exports have separate row numbers, even when both print the same name.
+        for card in versions {
+            for r in &card.roles {
+                let release = &cards.sources[&r.source];
+                if index.hh[key].place.state != "CA"
+                    || !matches!(card.grade.as_deref(), Some("A" | "B"))
+                    || release.source != "ca.swis"
+                    || r.source != format!("ca.swis.{}@{}", r.role, &release.captured_at[..10])
+                    || r.row < 2
+                    || !role_rows.insert((&r.source, r.row))
+                {
+                    return Err(bad);
+                }
+            }
         }
     }
     Ok(cards)
@@ -111,7 +128,7 @@ fn valid_card(card: &Card, cards: &Cards, index: &Index) -> bool {
         || card.roles.iter().any(|r| {
             !known(&r.source)
                 || !matches!(r.role.as_str(), "owner" | "operator")
-                || r.name.trim().is_empty()
+                || organization(&r.name).is_empty()
                 || r.started_on
                     .as_deref()
                     .is_some_and(|d| Date::parse(d).is_err())
@@ -794,27 +811,35 @@ impl Study<'_> {
                 }
             }
         }
+        out.retain(|s| !s.key.is_empty());
         if let Some(card) = hh.and_then(|k| self.known(k).last()) {
-            let today = self.today();
-            for r in &card.roles {
-                let start = r.started_on.as_deref().and_then(|d| Date::parse(d).ok());
-                let timing = match start {
+            out.extend(self.state_roles(card, self.as_of));
+        }
+        out
+    }
+
+    /// A capture can precede the date printed in its Started On column. Neither date implies
+    /// when the previous owner stopped, or who controls the facility today.
+    fn state_roles(&self, card: &Card, cut: &str) -> Vec<Statement> {
+        card.roles
+            .iter()
+            .map(|r| {
+                let timing = match r.started_on.as_deref() {
                     None => "start_unknown",
-                    Some(d) if d.days_since_epoch() > today.days_since_epoch() => "starts_later",
+                    Some(d) if d > &cut[..10] => "starts_later",
                     Some(_) => "started",
                 };
                 let release = &self.cards.sources[&r.source];
-                out.push(Statement::new(
+                Statement::new(
                     &r.role,
                     &r.name,
                     &release.source,
                     json!({"started_on":r.started_on,"timing":timing,"known_from":card.known_from,
-                        "release":r.source,"row":r.row,"attribution":release.attribution}),
-                ));
-            }
-        }
-        out.retain(|s| !s.key.is_empty());
-        out
+                    "release":r.source,"row":r.row,"attribution":release.attribution,
+                    "captured_at":release.captured_at,"sha256":release.sha256,"grade":card.grade}),
+                )
+            })
+            .collect()
     }
 
     fn owner(&self, asked: &str) -> Result<Value, Vec<String>> {
@@ -839,7 +864,29 @@ impl Study<'_> {
                     .filter(|k| self.index.hh.contains_key(*k));
                 (hh, &l.place, vec![(row_id, l)])
             };
-            let said = self.statements(hh, &rows);
+            let mut said = self.statements(hh, &rows);
+            // The federal parents are common to all observations in this pinned index. Compare
+            // each role with them independently, including when no parent name matches.
+            let n = said
+                .iter()
+                .take_while(|s| s.body["role"] == "parent")
+                .count();
+            let (parents, others) = said.split_at_mut(n);
+            let index = Parents::from_statements(parents);
+            index.compare(others);
+            let mut earlier = Vec::new();
+            if let Some(k) = hh {
+                for pair in self.known(k).windows(2) {
+                    let prev = &pair[0];
+                    let mut roles = self.state_roles(prev, &prev.known_from);
+                    index.compare(&mut roles);
+                    earlier.push(
+                        json!({"known_from":prev.known_from, "next_known_from":pair[1].known_from,
+                        "statements":roles.into_iter().map(|r| r.body).collect::<Vec<_>>(),
+                        "changed_roles":changed_roles(prev, &pair[1])}),
+                    );
+                }
+            }
             let mut names = BTreeMap::<&str, Vec<&str>>::new();
             for s in &said {
                 names
@@ -851,8 +898,11 @@ impl Study<'_> {
                 sources.sort_unstable();
                 sources.dedup();
             }
-            return Ok(json!({"site":site_line(&id, place),"distinct_names":names,
-                "statements":said.iter().map(|s| &s.body).collect::<Vec<_>>()}));
+            return Ok(
+                json!({"site":site_line(&id, place),"distinct_names":names,"earlier":earlier,
+                "parent_statements":{"names":index.names,"brands":index.brands},
+                "statements":said.iter().map(|s| &s.body).collect::<Vec<_>>()}),
+            );
         }
         // A name: every site where a source printed exactly that organization.
         let wanted = organization(asked);
@@ -1063,6 +1113,82 @@ struct Statement {
     body: Value,
 }
 
+/// Reordering a table or citing a new release is not a change of role. Preserve multiplicity,
+/// spelling and missing dates so that even a correction to one of two identical rows is visible.
+fn changed_roles(before: &Card, after: &Card) -> Vec<&'static str> {
+    fn entries<'a>(card: &'a Card, role: &str) -> Vec<(&'a str, Option<&'a str>)> {
+        let mut rows: Vec<_> = card
+            .roles
+            .iter()
+            .filter(|r| r.role == role)
+            .map(|r| (r.name.as_str(), r.started_on.as_deref()))
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+    ["owner", "operator"]
+        .into_iter()
+        .filter(|role| entries(before, role) != entries(after, role))
+        .collect()
+}
+
+/// Group parent statement positions once. Each role can cite the matching names and
+/// brands without expanding all possible pairs of shareholders and role rows.
+#[derive(Default)]
+struct Parents {
+    names: BTreeMap<String, Vec<usize>>,
+    brands: BTreeMap<&'static str, Vec<usize>>,
+}
+
+impl Parents {
+    fn from_statements(parents: &[Statement]) -> Self {
+        let mut out = Self::default();
+        for (index, parent) in parents.iter().enumerate() {
+            out.names.entry(parent.key.clone()).or_default().push(index);
+            if let Some(prefix) = brand(&parent.key) {
+                out.brands.entry(prefix).or_default().push(index);
+            }
+        }
+        out
+    }
+
+    fn compare(&self, others: &mut [Statement]) {
+        for row in others {
+            let name = self
+                .names
+                .contains_key(row.key.as_str())
+                .then_some(&row.key);
+            let prefix = brand(&row.key).filter(|b| self.brands.contains_key(b));
+            let signal = if name.is_some() {
+                "normalized_name"
+            } else if prefix.is_some() {
+                "shared_brand"
+            } else if self.names.is_empty() {
+                "no_reported_parent"
+            } else {
+                "unresolved"
+            };
+            row.body["parent_comparison"] = json!({"signal":signal,"name":name,"brand":prefix});
+        }
+    }
+}
+
+/// C024's four explicit prefixes, matched on whole words. The broad PUBLIC
+/// category used in the original tabulation supplies no evidence of identity.
+fn brand(name: &str) -> Option<&'static str> {
+    [
+        "REPUBLIC SERVICES",
+        "RECOLOGY",
+        "WASTE MANAGEMENT",
+        "WASTE CONNECTIONS",
+    ]
+    .into_iter()
+    .find(|&prefix| {
+        name.strip_prefix(prefix)
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with(' '))
+    })
+}
+
 impl Statement {
     fn new(role: &str, name: &str, source: &str, mut body: Value) -> Statement {
         body["role"] = json!(role);
@@ -1101,6 +1227,79 @@ fn organization(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_signals_keep_the_parent_citation_and_the_unresolved_alternative() {
+        let parent = |name| Statement::new("parent", name, "epa.ghgrp_hh_tt", json!({}));
+        let parents = [
+            parent("Recology Example, Co."),
+            parent("Recology Two LLC"),
+            parent("Example City"),
+        ];
+        let mut roles = [Statement::new(
+            "operator",
+            "Recology Example Company",
+            "ca.swis",
+            json!({}),
+        )];
+        let index = Parents::from_statements(&parents);
+        index.compare(&mut roles);
+        assert_eq!(
+            roles[0].body["parent_comparison"],
+            json!({
+                "signal":"normalized_name","name":"RECOLOGY EXAMPLE COMPANY","brand":"RECOLOGY"
+            })
+        );
+        assert_eq!(index.names["RECOLOGY EXAMPLE COMPANY"], [0]);
+        assert_eq!(index.brands["RECOLOGY"], [0, 1]);
+        for (name, signal) in [
+            ("Recology Two", "shared_brand"),
+            ("RecologyX", "unresolved"),
+            ("Example County", "unresolved"),
+            ("Example City", "normalized_name"),
+        ] {
+            let mut others = [Statement::new("owner", name, "ca.swis", json!({}))];
+            index.compare(&mut others);
+            assert_eq!(others[0].body["parent_comparison"]["signal"], signal);
+        }
+        Parents::default().compare(&mut roles);
+        assert_eq!(
+            roles[0].body["parent_comparison"]["signal"],
+            "no_reported_parent"
+        );
+        assert_eq!(brand("REPUBLIC SERVICES INC"), Some("REPUBLIC SERVICES"));
+        assert_eq!(brand("WM"), None);
+        assert_eq!(brand("WASTE MANAGEMENT"), Some("WASTE MANAGEMENT"));
+        assert_eq!(brand("WASTE CONNECTIONS US"), Some("WASTE CONNECTIONS"));
+    }
+
+    #[test]
+    fn an_added_or_corrected_filing_changes_only_its_role() {
+        let file = || serde_json::from_str::<Cards>(crate::examples::STATE_CARDS.text).unwrap();
+        let first = file();
+        let before = &first.sites["2000004"][0];
+        let mut later = file();
+        let after = &mut later.sites.get_mut("2000004").unwrap()[0];
+        after.roles.reverse();
+        for r in &mut after.roles {
+            r.row += 10;
+            r.source.push_str("-reissued");
+        }
+        assert!(changed_roles(before, after).is_empty());
+        let duplicate = file().sites.get_mut("2000004").unwrap()[0]
+            .roles
+            .pop()
+            .unwrap();
+        after.roles.push(duplicate);
+        after.roles[2].row += 1;
+        assert_eq!(changed_roles(before, after), ["owner"]);
+        after.roles[1].started_on = Some("2026-12-01".to_owned());
+        assert_eq!(changed_roles(before, after), ["owner", "operator"]);
+        after.roles.truncate(2);
+        assert_eq!(changed_roles(before, after), ["operator"]);
+        after.roles.clear();
+        assert_eq!(changed_roles(before, after), ["owner", "operator"]);
+    }
 
     #[test]
     fn a_name_keeps_its_suffix_and_gives_up_only_its_share() {

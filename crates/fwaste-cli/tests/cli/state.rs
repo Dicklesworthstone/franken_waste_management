@@ -327,15 +327,43 @@ fn owners_are_what_each_source_printed_at_the_cut() {
     let first = site(FIRST);
     assert_eq!(swis_owner(&first).unwrap()["name"], "Example County");
     assert_eq!(swis_owner(&first).unwrap()["timing"], "start_unknown");
+    assert_eq!(first["earlier"], json!([]));
+    let county = swis_owner(&first).unwrap();
+    assert_eq!(county["row"], 8);
+    assert_eq!(county["sha256"], "e".repeat(64));
+    assert_eq!(county["captured_at"], FIRST);
+    assert_eq!(county["release"], "ca.swis.owner@2026-12-01");
+    assert_eq!(county["grade"], "A");
+    assert_eq!(
+        county["parent_comparison"],
+        json!({"name":"EXAMPLE COUNTY","brand":null,"signal":"normalized_name"})
+    );
+    assert_eq!(
+        first["parent_statements"]["names"]["EXAMPLE COUNTY"],
+        json!([0])
+    );
+    assert_eq!(first["statements"][0]["role"], "parent");
+    assert_eq!(first["statements"][0]["share"], "100");
     // Three sources print the county's name. That is agreement on a name, not three owners.
     assert_eq!(
         first["distinct_names"]["EXAMPLE COUNTY"],
         json!(["ca.swis", "epa.ghgrp_hh_tt", "epa.lmop"])
     );
-    let later = swis_owner(&site(LATER)).unwrap();
+    let latest = site(LATER);
+    let previous = &latest["earlier"][0];
+    assert_eq!(latest["earlier"].as_array().unwrap().len(), 1);
+    assert_eq!(previous["known_from"], FIRST);
+    assert_eq!(previous["next_known_from"], LATER);
+    assert_eq!(previous["changed_roles"], json!(["owner"]));
+    assert_eq!(swis_owner(previous).unwrap(), county);
+    let later = swis_owner(&latest).unwrap();
     assert_eq!(later["name"], "Example Waste Inc");
     assert_eq!(later["started_on"], "2026-12-10");
     assert_eq!(later["timing"], "started");
+    assert_eq!(later["parent_comparison"]["signal"], "unresolved");
+    let listing = report("same-site", &["owner", "show", "lmop:24"], LATER);
+    assert_eq!(listing["owner"]["earlier"], latest["earlier"]);
+    assert_eq!(swis_owner(&listing["owner"]).unwrap(), later);
 
     // By name: one exact organization, whatever its case or commas. Likeness never merges.
     let named =
@@ -377,6 +405,61 @@ fn owners_are_what_each_source_printed_at_the_cut() {
         let none = read(step, &["owner", "show", name], LATER, 5);
         assert!(!cmd_argvs(&none).iter().any(|a| a[1] == "owner"), "{step}");
     }
+}
+
+#[test]
+fn publication_and_start_are_independent_and_both_inclusive() {
+    let mut body: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    let roles = body["sites"]["2000004"][1]["roles"].as_array_mut().unwrap();
+    let owner = roles.iter_mut().find(|r| r["role"] == "owner").unwrap();
+    owner["started_on"] = json!("2026-12-21");
+    let mut later = owner.clone();
+    later["row"] = json!(12);
+    later["started_on"] = json!("2026-12-22");
+    later["name"] = json!("Another Company");
+    roles.push(later);
+    let dir = fresh("transfer");
+    let file = dir.0.join("state");
+    std::fs::write(&file, to_canonical_bytes(&body).unwrap()).unwrap();
+    let look = |cut: &str| {
+        let opts = files(file.to_str().unwrap(), cut);
+        let mut argv = vec!["owner", "show", "2000004"];
+        argv.extend(opts.iter().map(String::as_str));
+        let (exit, env) = fwaste("owners-at-cut", &argv);
+        assert_eq!(exit, 0, "{}", why(&env));
+        let report = env.result.unwrap();
+        assert_eq!(report["current_control_claim"], false);
+        let mut seen = Vec::new();
+        for r in report["owner"]["statements"].as_array().unwrap() {
+            if r["source"] == "ca.swis" && r["role"] == "owner" {
+                seen.push(json!([r["name"], r["timing"]]));
+            }
+        }
+        json!(seen)
+    };
+    let before = look("2026-12-20T20:36:24Z");
+    assert_eq!(before, json!([["Example County", "start_unknown"]]));
+    let pending = json!([
+        ["Example Waste Inc", "starts_later"],
+        ["Another Company", "starts_later"]
+    ]);
+    assert_eq!(look(LATER), pending);
+    assert_eq!(look("2026-12-20T23:59:59Z"), pending);
+    assert_eq!(
+        look("2026-12-21T00:00:00Z"),
+        json!([
+            ["Example Waste Inc", "started"],
+            ["Another Company", "starts_later"]
+        ])
+    );
+    assert_eq!(
+        look("2026-12-22T00:00:00Z"),
+        json!([
+            ["Example Waste Inc", "started"],
+            ["Another Company", "started"]
+        ])
+    );
+    assert_eq!(look("2026-12-20T20:36:24Z"), before);
 }
 
 #[test]
@@ -438,6 +521,43 @@ fn a_changed_incomplete_or_disallowed_state_file_is_never_read() {
         ("scope", "/scope", json!("bd-000"), corrupt),
         ("release", "/hh_sha256", json!("9".repeat(64)), corrupt),
         ("empty", "/sites/2000001", json!([]), corrupt),
+        (
+            "no-role-row",
+            &format!("{last}/roles/0/row"),
+            json!(0),
+            corrupt,
+        ),
+        (
+            "role-header",
+            &format!("{last}/roles/1/row"),
+            json!(1),
+            corrupt,
+        ),
+        (
+            "role-channel",
+            &format!("{last}/roles/0/role"),
+            json!("owner"),
+            corrupt,
+        ),
+        (
+            "reused-role",
+            &format!("{last}/roles/1/source"),
+            json!("ca.swis.owner@2026-12-01"),
+            corrupt,
+        ),
+        ("role-grade", &format!("{last}/grade"), json!("C"), corrupt),
+        (
+            "role-name",
+            &format!("{last}/roles/0/name"),
+            json!("., "),
+            corrupt,
+        ),
+        (
+            "bad-start",
+            &format!("{last}/roles/0/started_on"),
+            json!("2026-02-29"),
+            corrupt,
+        ),
         (
             "density",
             "/auf_st_per_cy",

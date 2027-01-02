@@ -94,7 +94,31 @@ and its investigation task stay the same when you reopen it.
 
 The separate `owner show` action uses the exact listing and its source files. It leaves out the
 capacity assumptions. `owner show` takes a site or a name. A name must match a printed name in full, apart from
-case, periods and commas. Longer names that contain it are listed separately and never merged.
+case, periods, commas, spacing and a final `Co` or `Company`. Longer names that contain it are listed
+separately and never merged.
+
+For a site, read `result.owner.statements`. Each parent keeps its reporting
+year and share. Each owner and operator has a separate statement, even if
+both give the same name. A California role cites its table, row, response
+digest, capture time and site match grade. The grade applies to the site
+link alone. `known_from` is when the whole card became available. A recorded
+start counts from the beginning of that UTC date. Until then the statement
+says `starts_later`. A missing date stays `start_unknown`.
+
+Follow a role's `parent_comparison.name` or `.brand` in
+`owner.parent_statements.names` or `.brands`. The values are zero-based
+positions in `owner.statements`, so joint parents retain their own shares
+and citations. An exact normalized name is the strongest signal. A shared
+prefix is a weaker clue limited to Republic Services, Recology, Waste
+Management and Waste Connections. The comparison says `unresolved` when
+neither applies, or `no_reported_parent` when there was no name to check.
+These clues establish neither a legal relationship nor present control.
+
+`owner.earlier` gives each previous state filing as it stood on admission.
+Read `changed_roles` to see which filings changed at `next_known_from`.
+Changing a start date counts. Renumbering the same rows leaves the list
+empty. A missing row in a new filing supplies no end date for an old role.
+Use the earlier `known_from` as `--as-of` to repeat a name search then.
 
 Both sides are ranges in short tons on the date of the state's measurement:
 

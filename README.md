@@ -2238,6 +2238,9 @@ The radius takes latitude, longitude and inclusive whole meters. Each point comp
 own, with missing points counted separately. Only Fairless falls inside the sample radius.
 Its detail at `.result.site` also retains GROWS, the other candidate for reporter 1007615.
 Reported parent, owner and operator refer to their own releases. None establishes current control.
+With state cards, `owner show` compares the names each source prints and
+shows which roles changed at the next filing. A missing start date stays
+unknown. Follow `parent_statements` to read each reporting parent’s share.
 
 Use `--members` for the design capacity, deduplicated cumulative disposal and 2023 annual
 disposal in metric tons. The [history lookup](#look-up-a-landfill-nationwide) below traces
