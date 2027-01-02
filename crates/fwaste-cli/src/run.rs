@@ -11,6 +11,7 @@
 //!
 //! Every outcome is one `FMT-ENV-1` envelope (ADR-SURF-02 rule 9); its `exit` is the process exit code.
 
+mod monitor;
 mod recovery;
 pub(crate) use recovery::{ReadContext, context_action, repeat_action};
 pub(crate) mod w0;
@@ -37,7 +38,6 @@ use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::registry::{NextDef, REFUSALS};
 use fwaste_core::time::TxTime;
 use fwaste_ledger::forecast_registry::ResolutionRecord;
-use fwaste_ledger::forecast_score::Monitor;
 use fwaste_ledger::journal;
 use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
 use fwaste_verify::VerifyError;
@@ -489,7 +489,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         None => None,
     };
     let mandate_id = loaded_mandate.as_ref().map(|m| m.id.as_str());
-    if let Err(refusal) = authorize_call(&AuthzRequest {
+    let auth = AuthzRequest {
         verb: verb.id,
         world,
         action_class: action_class.clone(),
@@ -500,7 +500,14 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         requested_exposure: None,
         now_secs: effective_now_secs,
         receipt_world_for_reality_guard: None,
-    }) {
+    };
+    let allowed = authorize_call(&auth).and_then(|()| {
+        if verb.id == "claim.show" && call.has("--monitor") {
+            monitor::authorize_read(auth)?;
+        }
+        Ok(())
+    });
+    if let Err(refusal) = allowed {
         return refusal.envelope_with_context(
             verb.id,
             world,
@@ -614,7 +621,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         let out = receipt_export(&call, &globals, loaded_mandate.as_ref(), &as_of);
         return stamp(out, world, principal_opt, mandate_id);
     }
-    if let Some(mut out) = evidence_read(&call, context) {
+    if let Some(mut out) = evidence_read(&call, context, world) {
         w0::bind_recovery(&mut out, context, false);
         return stamp(out, world, principal_opt, mandate_id);
     }
@@ -697,7 +704,7 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             &as_of,
         ),
         "forecast.show" => forecast_show(&call, context),
-        "forecast.monitor" => forecast_monitor(&call, context),
+        "forecast.monitor" => forecast_monitor(&call, context, world),
         "forecast.register" | "twin.forecast.register" => forecast_register(
             &call,
             &globals,
@@ -749,13 +756,13 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
 /// Preview the same pinned evidence that the read will use. Keep refusal
 /// witnesses and recovery intact. A successful preview is neither a copy
 /// of the report nor a grant to skip checks on a subsequent invocation.
-fn evidence_read(call: &Call, context: ReadContext<'_>) -> Option<Envelope> {
+fn evidence_read(call: &Call, context: ReadContext<'_>, world: World) -> Option<Envelope> {
     let ReadContext { globals, as_of, .. } = context;
     let verb = call.verb.id;
     let read = match verb {
         "claim.show" | "claim.why" | "claim.lineage" | "claim.diff" | "claim.fuse" => {
             // Claims resolve an optional store and pin. They also bind their own recovery.
-            return Some(claim_read(call, globals, context.mandate, as_of));
+            return Some(claim_read(call, context, world));
         }
         "site.search"
         | "site.show"
@@ -794,6 +801,11 @@ fn evidence_plan(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         "pin":call.flag("--pin"),"ready":true,"expected_exit":0,"expected_refusals":[]});
     if let Some(pin) = call.flag("--cards-pin") {
         plan["cards_pin"] = json!(pin);
+    }
+    if verb == "claim.show" && call.has("--monitor") {
+        plan["verbs"] = json!([verb, "forecast.monitor"]);
+        plan["monitor_pin"] = json!(call.flag("--monitor-pin"));
+        plan["ledger_root"] = json!(call.flag("--ledger-root"));
     }
     let mut env = envelope(
         verb,
@@ -968,23 +980,43 @@ fn context_flags(g: &Globals) -> impl Iterator<Item = (&'static str, &str)> {
 /// `fwaste forecast show <run> [--forecast <key>] [--as-known-at <t>]` ([`forecast::show`]).
 fn forecast_show(call: &Call, context: ReadContext<'_>) -> Envelope {
     let ReadContext { globals, as_of, .. } = context;
-    let id = call.verb.id;
     let cut = match known_at_cut(call, globals, as_of) {
         Ok(c) => c.unwrap_or(forecast::HEAD),
         Err(env) => return *env,
     };
-    let only = match call.flag("--forecast").map(EffectKey::parse).transpose() {
+    let only = match forecast_key(call, context) {
         Ok(k) => k,
-        Err(e) => {
-            return usage(
-                id,
-                as_of,
+        Err(env) => return *env,
+    };
+    forecast_result(
+        call,
+        context,
+        forecast::show(Path::new(&call.args[0]), cut, only.as_ref()),
+    )
+}
+
+fn forecast_key(call: &Call, context: ReadContext<'_>) -> Result<Option<EffectKey>, Box<Envelope>> {
+    call.flag("--forecast")
+        .map(EffectKey::parse)
+        .transpose()
+        .map_err(|e| {
+            Box::new(usage(
+                call.verb.id,
+                context.as_of,
                 format!("--forecast takes a registration key, <occurrence>:sha256:<hex>: {e}"),
                 vec![context.show_action(&call.args[0], call.flag("--as-known-at"), None)],
-            );
-        }
-    };
-    match forecast::show(Path::new(&call.args[0]), cut, only.as_ref()) {
+            ))
+        })
+}
+
+fn forecast_result(
+    call: &Call,
+    context: ReadContext<'_>,
+    result: Result<Shown, LedgerError>,
+) -> Envelope {
+    let id = call.verb.id;
+    let as_of = context.as_of;
+    match result {
         Err(e) => ledger_failure(id, as_of, e),
         Ok(Shown::Report(r)) => envelope(id, as_of, ExitCode::Ok, Some(r)),
         Ok(Shown::NoSuchForecast(k)) => {
@@ -1043,52 +1075,45 @@ fn gate_status(call: &Call, as_of: &str) -> Envelope {
     }
 }
 
-/// `fwaste forecast monitor <run> --monitor <file> [--as-known-at <t>]` ([`forecast::monitor`]).
-fn forecast_monitor(call: &Call, context: ReadContext<'_>) -> Envelope {
+/// `fwaste forecast monitor <run> --monitor <file> [--forecast <key>] [--as-known-at <t>]`.
+/// A monitored claim can also pin the input file and ledger prefix for this view.
+fn forecast_monitor(call: &Call, context: ReadContext<'_>, world: World) -> Envelope {
     let ReadContext { globals, as_of, .. } = context;
-    let id = call.verb.id;
     let cut = match known_at_cut(call, globals, as_of) {
         Ok(c) => c.unwrap_or(forecast::HEAD),
         Err(env) => return *env,
     };
-    let file = call
-        .flag("--monitor")
-        .expect("--monitor is a required flag");
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) => {
-            let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
-            env.next_actions.push(NextAction::human(&format!(
-                "the monitor file {file:?} could not be read ({e}); name a JSON file holding the declared monitor"
-            )));
-            return env;
-        }
+    let key = match forecast_key(call, context) {
+        Ok(k) => k,
+        Err(env) => return *env,
     };
-    let m: Monitor = match from_strict_json(text.as_bytes()) {
-        Ok(m) => m,
-        Err(e) => {
-            return usage(
-                id,
-                as_of,
-                format!(
-                    "--monitor {file:?} is not a monitor ({e}); it names model, baseline, vintage, min_pairs and threshold"
-                ),
-                Vec::new(),
-            );
-        }
+    let (m, pin) = match monitor::load(call, as_of) {
+        Ok(loaded) => loaded,
+        Err(env) => return *env,
     };
-    match forecast::monitor(Path::new(&call.args[0]), cut, &m) {
-        Err(e) => ledger_failure(id, as_of, e),
-        Ok(r) => {
-            let mut env = envelope(id, as_of, ExitCode::Ok, Some(r));
-            env.next_actions.push(context.show_action(
-                &call.args[0],
-                call.flag("--as-known-at"),
-                None,
-            ));
-            env
+    let run = Path::new(&call.args[0]);
+    let report = match key {
+        Some(key) => forecast::monitor_for(run, cut, &m, key, world),
+        None => forecast::monitor(run, cut, &m).map(Shown::Report),
+    };
+    let mut env = forecast_result(call, context, report);
+    if env.ok
+        && let Some(result) = &mut env.result
+    {
+        if call
+            .flag("--ledger-root")
+            .is_some_and(|want| result["ledger_root"] != want)
+        {
+            return monitor::mismatch(call.verb.id, as_of, "ledger prefix matching --ledger-root");
         }
+        result["monitor_pin"] = json!(pin);
+        env.next_actions.push(context.show_action(
+            &call.args[0],
+            call.flag("--as-known-at"),
+            call.flag("--forecast"),
+        ));
     }
+    env
 }
 
 /// `fwaste replay <run> [--as-known-at <t>]`: re-derive every committed root of the ledger at `<run>` and re-hash
@@ -1655,8 +1680,35 @@ fn claim_outcome(verb: &str, as_of: &str, res: Result<Value, ClaimCmdError>) -> 
     }
 }
 
-fn claim_read(call: &Call, globals: &Globals, mandate: Option<&Mandate>, as_of: &str) -> Envelope {
+fn claim_read(call: &Call, context: ReadContext<'_>, world: World) -> Envelope {
+    let ReadContext {
+        globals,
+        mandate,
+        as_of,
+    } = context;
     let verb = call.verb.id;
+    if verb == "claim.show" {
+        if !call.has("--monitor")
+            && ["--run", "--monitor-pin", "--ledger-root", "--widened"]
+                .iter()
+                .any(|flag| call.has(flag))
+        {
+            return usage(
+                verb,
+                as_of,
+                "Use --monitor <file> with the ledger and any wider estimate.".into(),
+                vec![],
+            );
+        }
+        if call.has("--monitor") && call.has("--read-absence") {
+            return usage(
+                verb,
+                as_of,
+                "A monitor applies to a forecast value. Inspect an absence separately.".into(),
+                vec![],
+            );
+        }
+    }
     let path = match resolve_claim_store(call, as_of) {
         Ok(s) => s,
         Err(env) => return *env,
@@ -1687,11 +1739,15 @@ fn claim_read(call: &Call, globals: &Globals, mandate: Option<&Mandate>, as_of: 
         }
     };
     let pin = store.pin.clone();
-    let mut env = claim_outcome(verb, as_of, store.query(call));
+    let mut request = call.clone();
+    let mut env = if call.has("--monitor") {
+        monitor::read_claim(&store, &mut request, world, context, cut)
+    } else {
+        claim_outcome(verb, as_of, store.query(call))
+    };
     if globals.plan && env.ok {
         // The next process may have a different FWASTE_CLAIM_STORE. Name the
         // file and the digest of the very bytes checked by this query.
-        let mut request = call.clone();
         request.flags.insert("--store", Some(path));
         request.flags.insert("--pin", Some(pin));
         return evidence_plan(&request, globals, as_of);

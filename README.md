@@ -1212,6 +1212,38 @@ counts outstanding forecasts past their publication day. At the ledger head
 `deadline_passed` is null because a simulation can hold future releases.
 A local sequence witness alone cannot support a public prospective claim.
 
+### Check a forecast-backed claim after a breach
+
+A bare `claim show` reads the historical record. For a forecast-backed value it shows
+`monitor_review.state` as `unchecked`. To use that value as Known internally, review the
+linked registration in the same world and run. The grant must allow both `claim.show`
+and `forecast.monitor`. Use the ID in the claim store for `$claim` and the corresponding
+registration key for `$key`.
+
+```bash
+fwaste forecast monitor "$run" --forecast "$key" --monitor "$monitor" --as-known-at "$cut" |
+  jq '.result | {status, first_breach, recalibration_required, comparisons}'
+fwaste claim show "$claim" --store "$store" --run "$run" --monitor "$monitor" \
+  --as-of "$cut" --require-known
+```
+
+The forecast key selects the scoring basis. A different instrument can have the opposite
+loss on the same day. Its result cannot cancel a breach on this basis. Read `first_breach`
+even when the current status is `within`. The first breach visible at the cut still calls for
+recalibration and a new registration. A later good score cannot restore Known status.
+
+After a breach, `--require-known` returns `FWASTE-REF-201`. To inspect a wider estimate,
+replace that flag with `--widened "$estimate"`. The store must already contain a record
+that supersedes the original, was recorded at or after the breach, and keeps the forecast,
+basis, evidence and lineage. The interval under named assumptions must contain the original
+point or interval and extend it on at least one side. Missing or inadequate bounds give
+`FWASTE-REF-202`. The command writes nothing.
+
+Add `--plan` to review the read before opening the result. The suggested command binds
+`--pin` to the store, `--monitor-pin` to the monitor file and `--ledger-root` to the ledger
+prefix at that cut. Recheck the files and time if a pin fails. The successful claim read
+offers a second command to inspect the exact pairs and loss history.
+
 ### Seal and replay a terminal valuation
 
 Run these commands under the sealer account. Keep the store and evaluator input outside

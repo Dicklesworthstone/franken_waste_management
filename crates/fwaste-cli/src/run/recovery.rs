@@ -202,7 +202,7 @@ impl ReadContext<'_> {
 }
 
 /// A path supplied with --run= or --out= may become a positional argument.
-fn positional_path(path: &str) -> String {
+pub(super) fn positional_path(path: &str) -> String {
     if path.starts_with('-') {
         format!("./{path}")
     } else {

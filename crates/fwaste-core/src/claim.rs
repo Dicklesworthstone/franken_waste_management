@@ -585,6 +585,100 @@ impl ClaimRecord {
         self.supersedes.as_ref()
     }
 
+    pub fn forecast(&self) -> Option<&RefId> {
+        self.forecast.as_ref()
+    }
+
+    pub fn evidence_cut(&self) -> &RefId {
+        &self.cut
+    }
+
+    pub fn validity(&self) -> (Date, Date) {
+        (self.valid_from, self.valid_to)
+    }
+
+    pub fn as_of(&self) -> &str {
+        &self.as_of
+    }
+
+    /// An ADR-FCST-03 response is another checked claim, never a percentage
+    /// added to the original. Keep its subject, units, support and lineage.
+    /// The interval must contain the entire earlier value and add width.
+    pub fn check_wider_estimate(&self, next: &Self, demoted: &KnowledgeStatus) -> CoreResult<()> {
+        let refuse = |why: &str| {
+            claim_refusal(
+                RefCode::Ref202,
+                &self.id,
+                format!("claim {} cannot widen {}: {why}", next.id, self.id),
+            )
+        };
+        if next.id == self.id
+            || next.supersedes() != Some(&self.id)
+            || next.world != self.world
+            || next.subject != self.subject
+            || next.measurand != self.measurand
+            || next.support != self.support
+            || next.validity() != self.validity()
+            || self.forecast.is_none()
+            || next.forecast != self.forecast
+            || next.cut != self.cut
+            || next.basis != self.basis
+            || next.evidence != self.evidence
+            || next.as_of < self.as_of
+        {
+            return Err(refuse(
+                "supply a superseding estimate for the same forecast, quantity and evidence cut",
+            ));
+        }
+        let mut required = self.knowledge.clone();
+        required.estimation = Estimation::Estimated;
+        if self.knowledge.estimation == Estimation::Unknown
+            || demoted != &required
+            || next.knowledge() != demoted
+        {
+            return Err(refuse(
+                "only estimation may change, and the replacement must be Estimated",
+            ));
+        }
+        if !self.lineage.iter().all(|item| next.lineage.contains(item))
+            || !self
+                .ancestry
+                .iter()
+                .all(|item| next.ancestry.contains(item))
+            || (next.verification.is_some() && next.verification != self.verification)
+        {
+            return Err(refuse(
+                "preserve the cited observations and ancestry without raising verification",
+            ));
+        }
+        let (a, b) = match &self.value {
+            Representation::Point { value } => (value, value),
+            Representation::Interval { lo, hi, .. } => (lo, hi),
+            _ => return Err(refuse("only a point or interval can be widened this way")),
+        };
+        let Representation::Interval {
+            interval: IntervalKind::UncertaintyUnderAssumptions { .. },
+            lo,
+            hi,
+        } = &next.value
+        else {
+            return Err(refuse(
+                "supply an uncertainty interval under named assumptions",
+            ));
+        };
+        if a.unit() != lo.unit() || a.basis() != lo.basis() {
+            return Err(refuse("use the original unit and quantity basis"));
+        }
+        let lower = cmp_exact(lo, a)?;
+        let upper = cmp_exact(hi, b)?;
+        if lower.is_gt() || upper.is_lt() || (lower.is_eq() && upper.is_eq()) {
+            return Err(refuse(
+                "the new bounds must strictly contain the prior range",
+            ));
+        }
+        Ok(())
+    }
+
     /// Resolve a declared absence in a particular evidence cut. The supporting observation
     /// must already have existed and cover the period of the absent row. This checks the
     /// reference and its scope, not the underlying reporting threshold.

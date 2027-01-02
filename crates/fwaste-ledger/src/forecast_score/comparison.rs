@@ -19,6 +19,9 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+mod history;
+pub(super) use history::first_breach;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Support {
@@ -51,7 +54,9 @@ pub fn normalized(x: Decimal) -> Decimal {
 }
 
 impl Basis {
-    fn of(v: &ForecastView) -> Self {
+    /// The same scoring population as the leaderboard. Different subjects
+    /// and periods can contribute pairs, different instruments cannot.
+    pub fn of(v: &ForecastView) -> Self {
         let f = &v.record;
         let rule = match &f.rule {
             ScoringRule::IntervalScore { alpha } => ScoringRule::IntervalScore {
@@ -376,15 +381,8 @@ struct Series<'a> {
     pairings: Vec<Pairing<'a>>,
 }
 
-/// Build one deterministic index over registrations, including those with
-/// no resolution at the cut. Keep revised vintages on their own rows.
-pub(super) fn compare_with(
-    views: &[ForecastView],
-    model: Option<&str>,
-    baseline: Option<&str>,
-    vintage: Option<&Vintage>,
-    raw_of: &RawOf<'_>,
-) -> Result<Vec<Comparison>, LedgerError> {
+/// Include registrations with no resolution. They still affect uniqueness.
+fn indexed(views: &[ForecastView]) -> Result<BTreeMap<Vec<u8>, Target<'_>>, LedgerError> {
     u32::try_from(views.len()).map_err(|_| usage("too many forecasts"))?;
     let mut targets = BTreeMap::new();
     for v in views {
@@ -404,6 +402,19 @@ pub(super) fn compare_with(
         });
         target.registrations.entry(&f.model).or_default().push(v);
     }
+    Ok(targets)
+}
+
+/// Build one deterministic index over registrations, including those with
+/// no resolution at the cut. Keep revised vintages on their own rows.
+pub(super) fn compare_with(
+    views: &[ForecastView],
+    model: Option<&str>,
+    baseline: Option<&str>,
+    vintage: Option<&Vintage>,
+    raw_of: &RawOf<'_>,
+) -> Result<Vec<Comparison>, LedgerError> {
+    let mut targets = indexed(views)?;
     let mut series: BTreeMap<_, Series<'_>> = BTreeMap::new();
     for target in targets.values_mut() {
         for registrations in target.registrations.values_mut() {

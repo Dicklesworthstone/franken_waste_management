@@ -778,6 +778,15 @@ pub struct ForecastView {
 /// Every forecast registered at or before `cut`, with the resolutions committed at or before it. A resolution or
 /// revision recorded after the cut never appears (INV-P13; GATE-DATA-02).
 pub fn known_at(ledger: &Path, cut: TxTime) -> Result<Vec<ForecastView>, LedgerError> {
+    known_at_with_root(ledger, cut).map(|(_, views)| views)
+}
+
+/// Return the root of the exact prefix used for these views. A second read to
+/// discover the head could instead see another commit at the same timestamp.
+pub fn known_at_with_root(
+    ledger: &Path,
+    cut: TxTime,
+) -> Result<(StateRoot, Vec<ForecastView>), LedgerError> {
     let k = journal::as_known_at(ledger, cut)?;
     let mut out: Vec<ForecastView> = Vec::new();
     for (b, root) in &k.records {
@@ -819,7 +828,7 @@ pub fn known_at(ledger: &Path, cut: TxTime) -> Result<Vec<ForecastView>, LedgerE
             _ => {}
         }
     }
-    Ok(out)
+    Ok((k.head, out))
 }
 
 /// Who a prospective claim is made to.

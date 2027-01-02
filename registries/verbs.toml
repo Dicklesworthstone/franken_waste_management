@@ -281,7 +281,7 @@ words = ["claim", "show"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
-flags = ["--store <file>", "--pin <digest>", "--require-known", "--cite-as-measured", "--read-absence <reading>"]
+flags = ["--store <file>", "--pin <digest>", "--require-known", "--cite-as-measured", "--read-absence <reading>", "--run <dir>", "--monitor <file>", "--monitor-pin <digest>", "--ledger-root <digest>", "--widened <id>"]
 
 [[verb]]
 id = "claim.why"
@@ -543,7 +543,7 @@ words = ["forecast", "monitor"]
 milestone = "M0"
 section = "11.3"
 args = ["run"]
-flags = ["--monitor <file>", "--as-known-at <t>"]
+flags = ["--monitor <file>", "--forecast <key>", "--as-known-at <t>", "--monitor-pin <digest>", "--ledger-root <digest>"]
 required = ["--monitor"]
 
 [[verb]]

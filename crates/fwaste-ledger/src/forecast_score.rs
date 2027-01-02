@@ -376,6 +376,16 @@ pub enum MonitorStatus {
     },
 }
 
+/// The point-in-time score and the first time this declared comparison
+/// breached. Register a new model identity after recalibration. A later
+/// improvement under the same identity does not lift the earlier restriction.
+#[derive(Debug)]
+pub struct MonitorReview {
+    pub current: MonitorStatus,
+    pub comparisons: Vec<Comparison>,
+    pub first_breach: Option<(i64, MonitorStatus)>,
+}
+
 impl MonitorStatus {
     /// On breach, downgrade Known to Estimated. Never promote Unknown or change other dimensions.
     pub fn demote(&self, k: &KnowledgeStatus) -> KnowledgeStatus {
@@ -418,6 +428,36 @@ impl Monitor {
         self.evaluate_with(views, &|rec, o| raw_in(ledger, rec, o))
     }
 
+    /// Use the complete views from one `known_at` read. The current status
+    /// retains its usual meaning. The historical consequence is separate.
+    pub fn review_in(
+        &self,
+        ledger: &Path,
+        views: &[ForecastView],
+    ) -> Result<MonitorReview, LedgerError> {
+        let (current, comparisons) = self.report_in(ledger, views)?;
+        let first_breach = comparison::first_breach(self, views, &|rec, o| raw_in(ledger, rec, o))?;
+        Ok(MonitorReview {
+            current,
+            comparisons,
+            first_breach,
+        })
+    }
+
+    /// Evaluate the whole history on the selected registration's scoring
+    /// basis. Keep every candidate on that basis, including duplicate and
+    /// still unresolved baselines. Filtering only the final mean could hide
+    /// a prior breach when two instruments resolved in the same second.
+    pub fn review_basis_in(
+        &self,
+        ledger: &Path,
+        mut views: Vec<ForecastView>,
+        basis: &comparison::Basis,
+    ) -> Result<MonitorReview, LedgerError> {
+        views.retain(|v| comparison::Basis::of(v) == *basis);
+        self.review_in(ledger, &views)
+    }
+
     fn evaluate_with(
         &self,
         views: &[ForecastView],
@@ -448,21 +488,24 @@ impl Monitor {
         let status = match eligible.next() {
             None => MonitorStatus::Insufficient { pairs: 0 },
             Some(_) if eligible.next().is_some() => MonitorStatus::Incomparable,
-            Some(g) if g.pairs < self.min_pairs => MonitorStatus::Insufficient { pairs: g.pairs },
-            Some(g) => {
-                let pairs = g.pairs;
-                let mean = g.mean_excess.ok_or_else(|| usage("missing paired mean"))?;
-                let mean_excess = mean
-                    .to_decimal(SCORE_SCALE, Rounding::HalfEven)
-                    .map_err(arith)?;
-                if mean > r(&self.threshold)? {
-                    MonitorStatus::Breached { pairs, mean_excess }
-                } else {
-                    MonitorStatus::Within { pairs, mean_excess }
-                }
-            }
+            Some(g) => self.classify(g.pairs, g.mean_excess)?,
         };
         Ok((status, groups))
+    }
+
+    fn classify(&self, pairs: u32, mean: Option<Ratio>) -> Result<MonitorStatus, LedgerError> {
+        if pairs < self.min_pairs {
+            return Ok(MonitorStatus::Insufficient { pairs });
+        }
+        let mean = mean.ok_or_else(|| usage("missing paired mean"))?;
+        let mean_excess = mean
+            .to_decimal(SCORE_SCALE, Rounding::HalfEven)
+            .map_err(arith)?;
+        Ok(if mean > r(&self.threshold)? {
+            MonitorStatus::Breached { pairs, mean_excess }
+        } else {
+            MonitorStatus::Within { pairs, mean_excess }
+        })
     }
 }
 #[cfg(test)]

@@ -9,6 +9,8 @@
 
 #[path = "support/cli_step.rs"]
 mod cli_step;
+#[path = "cli/monitored.rs"]
+mod monitored;
 
 use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_ledger::journal::{Intent, Writer};

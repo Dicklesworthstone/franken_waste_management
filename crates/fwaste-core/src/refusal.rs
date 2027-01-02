@@ -113,6 +113,8 @@ pub enum RefCode {
     Ref541,
     /// An `Estimated` value used where the consumer's ceiling requires a `Known` one (BD-013).
     Ref201,
+    /// Unstated uncertainty, including missing justified bounds after a monitor breach (ADR-FCST-03).
+    Ref202,
     /// A claim without an evidence class or basis (INV-P2, INV-CLAIM-1; BD-013).
     Ref210,
     /// Statistical or structural set members intersected without a jointly valid basis or a named fusion rule (ADR-CLAIM-05; BD-013).
@@ -180,7 +182,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 81] = [
+    pub const ALL: [RefCode; 82] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -228,6 +230,7 @@ impl RefCode {
         RefCode::Ref540,
         RefCode::Ref541,
         RefCode::Ref201,
+        RefCode::Ref202,
         RefCode::Ref210,
         RefCode::Ref213,
         RefCode::Ref214,
@@ -326,6 +329,7 @@ impl RefCode {
             RefCode::Ref540 => 540,
             RefCode::Ref541 => 541,
             RefCode::Ref201 => 201,
+            RefCode::Ref202 => 202,
             RefCode::Ref210 => 210,
             RefCode::Ref213 => 213,
             RefCode::Ref214 => 214,
@@ -417,6 +421,7 @@ impl RefCode {
             RefCode::Ref540 => "FWASTE-REF-540",
             RefCode::Ref541 => "FWASTE-REF-541",
             RefCode::Ref201 => "FWASTE-REF-201",
+            RefCode::Ref202 => "FWASTE-REF-202",
             RefCode::Ref210 => "FWASTE-REF-210",
             RefCode::Ref213 => "FWASTE-REF-213",
             RefCode::Ref214 => "FWASTE-REF-214",
@@ -523,6 +528,7 @@ impl RefCode {
             | RefCode::Ref541
             // The claim codes (BD-013).
             | RefCode::Ref201
+            | RefCode::Ref202
             | RefCode::Ref210
             | RefCode::Ref213
             | RefCode::Ref214

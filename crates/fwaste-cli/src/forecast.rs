@@ -9,7 +9,6 @@
 //!   [`register`] / [`resolve`].
 
 use fwaste_core::authz::Mandate;
-use fwaste_core::claim::{Estimation, KnowledgeStatus};
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::time::{Date, TxTime};
 use fwaste_core::{Ratio, Rounding};
@@ -18,10 +17,10 @@ use fwaste_ledger::forecast_registry::{
     ResolutionView, ScoringRule, TimeWitness, Vintage, WitnessStrength, check_prospective_claim,
     known_at, read_sample, register_with_draws, resolve as ledger_resolve, sample_distribution,
 };
-use fwaste_ledger::forecast_score::comparison::{comparisons_in, normalized};
-use fwaste_ledger::forecast_score::{Monitor, MonitorStatus, SCORE_SCALE, score_in};
+use fwaste_ledger::forecast_score::comparison::{Basis, comparisons_in, normalized};
+use fwaste_ledger::forecast_score::{Monitor, MonitorReview, MonitorStatus, SCORE_SCALE, score_in};
 use fwaste_ledger::journal::Writer;
-use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
+use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId, StateRoot};
 use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
 use fwaste_wire::envelope::World;
 use fwaste_wire::exact::Decimal;
@@ -161,7 +160,7 @@ fn observation_cut(cut: TxTime) -> Value {
     }
 }
 
-/// What `forecast show` found.
+/// What a registration or monitor read found.
 pub enum Shown {
     Report(Value),
     /// `--forecast <key>` names no forecast the ledger held at the cut.
@@ -189,14 +188,50 @@ pub fn show(run: &Path, cut: TxTime, only: Option<&EffectKey>) -> Result<Shown, 
 }
 
 /// `fwaste forecast monitor <run> --monitor <file>`: a declared monitor (ADR-FCST-03) evaluated over the forecasts the
-/// ledger held at `cut`. Report the policy triggered at this cut. This read cannot persist a demotion,
-/// widen intervals or clear an earlier breach. Sample forecasts are scored from the run's CAS.
+/// ledger held at `cut`. Show the current score and any prior breach separately.
+/// Sample forecasts are scored from the run's CAS.
 pub fn monitor(run: &Path, cut: TxTime, m: &Monitor) -> Result<Value, LedgerError> {
-    let (status, comparisons) = m.report_in(run, &known_at(run, cut)?)?;
-    let demotion = status.demote(&KnowledgeStatus::observed(Estimation::Known));
+    let (root, views) = fwaste_ledger::forecast_registry::known_at_with_root(run, cut)?;
+    let review = m.review_in(run, &views)?;
+    Ok(monitor_report(root, cut, m, review))
+}
+
+/// A key selects one scoring basis, never just the one outcome. Include
+/// every compatible subject and its baseline visible at the cut.
+pub(crate) fn monitor_for(
+    run: &Path,
+    cut: TxTime,
+    m: &Monitor,
+    key: EffectKey,
+    world: World,
+) -> Result<Shown, LedgerError> {
+    let (root, views) = fwaste_ledger::forecast_registry::known_at_with_root(run, cut)?;
+    let Some(anchor) = views.iter().find(|v| v.forecast == key && v.world == world) else {
+        return Ok(Shown::NoSuchForecast(key.to_string()));
+    };
+    if anchor.record.model != m.model || anchor.record.baseline != m.baseline {
+        return Err(LedgerError::Usage(
+            "Select a registration of the monitored model with its declared baseline.".into(),
+        ));
+    }
+    let basis = Basis::of(anchor);
+    let review = m.review_basis_in(run, views, &basis)?;
+    let mut report = monitor_report(root, cut, m, review);
+    report["basis_forecast"] = json!(key.to_string());
+    Ok(Shown::Report(report))
+}
+
+fn monitor_report(root: StateRoot, cut: TxTime, m: &Monitor, review: MonitorReview) -> Value {
+    let status = review.current;
+    // The mean describes this cut. A later win cannot lift a restriction
+    // that already applies to this model's claims (ADR-FCST-03).
+    let restricted = review.first_breach.is_some();
     let consequence = match status {
+        _ if restricted && !matches!(status, MonitorStatus::Breached { .. }) => {
+            "The earlier breach still applies to this model. Read its claims with the same monitor and justified wider bounds until recalibration and a new registration."
+        }
         MonitorStatus::Incomparable => {
-            "The eligible comparisons use different scoring bases. Review each group separately."
+            "The eligible comparisons use different scoring bases. Use --forecast with a registration key to inspect its group and prior breaches."
         }
         MonitorStatus::Breached { .. } => {
             "Known claims from this model must be demoted to estimated with wider intervals until recalibration and registration. This read changes no claims."
@@ -208,19 +243,24 @@ pub fn monitor(run: &Path, cut: TxTime, m: &Monitor) -> Result<Value, LedgerErro
             "Too few scored pairs to test the threshold. This read changes no claims."
         }
     };
-    Ok(json!({
+    json!({
         "kind": "report",
         "monitor": m,
         "as_known_at": observation_cut(cut),
         "status": status,
-        "comparisons": comparisons,
+        "ledger_root": root.0.to_string(),
+        "comparisons": review.comparisons,
+        "first_breach": review.first_breach.as_ref().map(|(at, status)| json!({
+            "as_known_at": instant(*at), "status": status
+        })),
+        "recalibration_required": restricted,
         "consequence": consequence,
         "claim_policy": {
             "read_only": true,
-            "demote_known_at_this_cut": demotion.estimation == Estimation::Estimated,
-            "widen_intervals_at_this_cut": matches!(status, MonitorStatus::Breached { .. }),
+            "demote_known_at_this_cut": restricted,
+            "widen_intervals_at_this_cut": restricted,
         },
-    }))
+    })
 }
 
 /// Derive a deterministic 128-bit `OccurrenceId` from a tag and canonical payload bytes when `--occurrence` is omitted,
