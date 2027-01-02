@@ -13,6 +13,10 @@ fn sha(bytes: &[u8]) -> String {
 }
 
 fn check(root: &Path, pin: &str, more: &[&str], exit: i32) -> Envelope {
+    check_at(root, pin, CAP, more, exit)
+}
+
+fn check_at(root: &Path, pin: &str, captures: &str, more: &[&str], exit: i32) -> Envelope {
     let out = Command::new(env!("CARGO_BIN_EXE_fwaste-verify"))
         .current_dir(root)
         .args([
@@ -21,7 +25,7 @@ fn check(root: &Path, pin: &str, more: &[&str], exit: i32) -> Envelope {
             "--run-id",
             RUN,
             "--captures",
-            CAP,
+            captures,
             "--log-pin",
             pin,
             "--as-of",
@@ -104,6 +108,37 @@ fn a_separate_pin_checks_the_bytes_and_recovery_without_conferring_approval() {
     assert_eq!(result["scenario_checked"], false);
     assert_eq!(result["attestation_checked"], false);
     assert!(!guest.join("bundle").exists());
+
+    // Even a fresh digest of a complete JSON value cannot restore the
+    // last byte of the original transcript. The private frames still have it.
+    let full = fs::read(guest.join(LOG)).unwrap();
+    let short = full.strip_suffix(b"\n").unwrap();
+    fs::write(guest.join(LOG), short).unwrap();
+    let rejection = check(&guest, &sha(short), &[], 8);
+    assert_eq!(rejection.refusals[0].code, "FWASTE-REF-531");
+    assert!(rejection.refusals[0].cause.contains("line feed"));
+    assert_eq!(record(&guest, &rows), pin);
+    check(&guest, &pin, &[], 0);
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(CAP, guest.join("linked")).unwrap();
+        for suffix in ["", "/", "/."] {
+            let alias = format!("linked{suffix}");
+            let actual = format!("{CAP}{suffix}");
+            let refused = check_at(&guest, &pin, &alias, &[], 8);
+            assert_eq!(refused.refusals[0].code, "FWASTE-REF-530");
+            check_at(&guest, &pin, &actual, &[], 0);
+            let err = fwaste_verify::e2e::replay_files(
+                "e2e:bd-241",
+                RUN,
+                std::str::from_utf8(&full).unwrap(),
+                &guest.join(alias),
+            )
+            .unwrap_err();
+            assert!(err.contains("original capture directory"));
+        }
+    }
 
     check(&guest, "sha256:bad", &[], 2);
     check(&guest, &pin, &["--captures", "other"], 2);

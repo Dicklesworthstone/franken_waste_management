@@ -3963,6 +3963,13 @@ and recovery actions. It cannot certify the command list or the business results
 Check `result.scenario_checked` and `result.log_pin_checked` to tell which checks
 ran. Neither mode verifies a runner signature. Use `fwaste-verify record` for that.
 
+Keep the final line feed in `steps.jsonl` and use the original capture directory.
+A symbolic link to it fails even if the path ends in `/` or `/.`. If a reviewed
+sequence is short or out of order, look up the reported step number in the
+registration. The expected exit and refusal code identify which outcome went
+missing. Keep the original log intact and repeat the complete exercise in a new
+private directory.
+
 ### Inspect the active known answers
 
 From the root, use a build worker matching your host for the [selector](crates/xtask/examples/ka_select.rs).

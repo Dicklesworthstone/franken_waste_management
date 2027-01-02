@@ -927,6 +927,14 @@ fn an_e2e_script_passes_only_with_well_formed_steps_under_its_own_run_id() {
         "{}",
         reason("stale")
     );
+    assert!(!reason("stale").contains("e2e-good-000000000000-1"));
+    let mut changed: Value =
+        serde_json::from_str(log.lines().find(|l| l.contains("ADR-VER-04")).unwrap()).unwrap();
+    changed["step"] = json!("private-note-must-stay-in-log");
+    changed["envelope_digest"] = json!("broken");
+    let why = check_steps(&format!("{changed}\n"), run_id).unwrap_err();
+    assert!(why.contains("log line 1") && why.contains("envelope_digest"));
+    assert!(!why.contains("private-note"));
     assert!(
         !detail["partial"].0 && reason("partial").contains("envelope_digest"),
         "{}",
@@ -1036,6 +1044,16 @@ fn a_runner_attests_only_the_complete_selected_script() {
             json!([expected("one"), required_refusal]),
         ),
         ("abbreviated", first.clone(), correct.clone()),
+        (
+            "no-final-lf",
+            format!("{first} && line=$({second}) && printf '%s' \"$line\""),
+            correct.clone(),
+        ),
+        (
+            "omitted-middle",
+            format!("{first} && {}", logged("last")),
+            json!([expected("one"), required_refusal, expected("last")]),
+        ),
         ("reordered", format!("{second} && {first}"), correct.clone()),
         ("borrowed", both.clone(), json!([expected("one"), borrowed])),
         ("truncated", format!("{both} && echo '{{'"), correct.clone()),
@@ -1093,6 +1111,20 @@ fn a_runner_attests_only_the_complete_selected_script() {
                 detail.contains("step 2") && detail.contains("order"),
                 "{detail}"
             );
+        }
+        if matches!(*name, "duplicate-instead-of-refusal" | "omitted-middle") {
+            let detail = report.body["result"]["detail"].as_str().unwrap();
+            for needle in ["step 2", "BD-028", "exit 3", "FWASTE-REF-230"] {
+                assert!(detail.contains(needle), "{detail}");
+            }
+            assert!(!detail.contains("lmop:24") && !detail.contains("Read the interval."));
+        }
+        if matches!(*name, "no-final-lf" | "abbreviated") {
+            let detail = report.body["result"]["detail"].as_str().unwrap();
+            assert!(detail.contains("step 2"), "{detail}");
+            if *name == "no-final-lf" {
+                assert!(detail.contains("line feed"), "{detail}");
+            }
         }
         assert_eq!(
             result.e2e.unwrap().1,

@@ -1,7 +1,7 @@
 //! Binding a run to the runner's independently selected step inventory. Checking the line schema
 //! alone cannot tell whether a script lost its last step or substituted a different successful command.
 
-use super::check_steps;
+use super::complete_steps;
 use super::scenarios::{
     atlas::Recovery, calibration, diagnostics, forecast, install, mirror, outage,
     paid_stop::PaidStop, quotes::QuotePairs, site, source, trace, twin,
@@ -46,6 +46,20 @@ pub fn expectations(value: &Value) -> Result<Vec<ExpectedStep>, String> {
 }
 
 impl ExpectedStep {
+    /// Identify the expected operation without quoting the submitted log,
+    /// a private step name, the command line or the recipient's files.
+    fn position(&self, index: usize) -> String {
+        let bead = self.fields["bead"].as_str().expect("validated bead");
+        let code = self.fields["exit_code"].as_u64().expect("validated exit");
+        let mut label = format!("step {} ({bead}, exit {code}", index + 1);
+        if let Some(cause) = self.fields["refusal_codes"][0].as_str() {
+            label.push_str(", ");
+            label.push_str(cause);
+        }
+        label.push(')');
+        label
+    }
+
     /// Show exactly the expectations that will be compared with the log and capture.
     /// A plain tool's explicit null verb is part of its registration too.
     pub fn to_json(&self) -> Value {
@@ -225,12 +239,13 @@ pub fn check_registered(
     let lines = checked_lines(stream, run, gate, &steps)?;
     let mut outputs = Outputs::default();
     for (i, (expected, (line, digest))) in steps.iter().zip(lines).enumerate() {
-        let captured = read_capture(&expected.name)?;
+        let at = |why: &str| format!("{}: {why}", expected.position(i));
+        let captured = read_capture(&expected.name).map_err(|why| at(&why))?;
         let output = captured
             .strip_prefix(line.as_bytes())
             .and_then(|s| s.strip_prefix(b"\n"))
             .filter(|s| !s.is_empty())
-            .ok_or("step log differs from its capture or has no payload")?;
+            .ok_or_else(|| at("step log differs from its capture or has no payload"))?;
         if digest != format!("sha256:{:x}", Sha256::digest(output)) {
             return Err(format!(
                 "step {} envelope_digest does not match stdout",
@@ -255,10 +270,23 @@ pub(super) fn checked_lines<'a>(
     if run.trim().is_empty() || gate.trim().is_empty() || steps.is_empty() {
         return Err("missing run, gate or registered steps".into());
     }
-    let count = check_steps(stream, run)?;
+    let count = complete_steps(stream, run)?;
     if count != steps.len() {
+        // A deletion in the middle changes the count too. Locate the
+        // first displaced row before any private capture is opened.
+        let mut actual = stream.split_terminator('\n');
+        let first = steps.iter().enumerate().find(|(_, expected)| {
+            let row = actual
+                .next()
+                .and_then(|line| from_strict_json::<Value>(line.as_bytes()).ok());
+            row.as_ref().and_then(|v| v["step"].as_str()) != Some(expected.name.as_str())
+        });
+        let reason = first.map_or_else(
+            || format!("unexpected output at step {}", steps.len() + 1),
+            |(i, expected)| format!("missing or out of order at {}", expected.position(i)),
+        );
         return Err(format!(
-            "expected {} registered steps, got {count}",
+            "expected {} registered steps, got {count}: {reason}",
             steps.len()
         ));
     }
@@ -308,8 +336,8 @@ pub(super) fn checked_lines<'a>(
             .ok_or("missing envelope_digest")?;
         if row != expected.fields {
             return Err(format!(
-                "step {} differs from the registered task, order, command, status or recovery",
-                i + 1
+                "{} differs from the registered task, order, command, status or recovery",
+                expected.position(i)
             ));
         }
         if row["bead"] == "BD-001" && expected.name == "admit" && digest != mirror::INVENTORY {

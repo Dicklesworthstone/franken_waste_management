@@ -37,7 +37,7 @@ fn inventory(dir: &Path, count: usize) -> Result<usize, String> {
 /// Check the complete reviewed scenario and exact set of captured responses.
 /// This diagnostic neither approves a registration nor signs a record.
 pub fn replay_files(command: &str, run: &str, stream: &str, dir: &Path) -> Result<usize, String> {
-    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+    if !crate::directory_entry(dir).is_ok_and(|m| m.is_dir()) {
         return Err("supply the original capture directory".into());
     }
     let count = scenarios::replay(command, run, stream, |name| {
@@ -60,7 +60,7 @@ fn identifier(value: &str) -> bool {
 fn pinned(stream: &str, run: &str, dir: &Path) -> Result<usize, String> {
     // check_steps accepts a mixed diagnostic stream. Here every byte must
     // belong to an original step and every line must have exactly one copy.
-    super::check_steps(stream, run).map_err(|_| "invalid ADR-VER-04 log or a foreign run")?;
+    super::complete_steps(stream, run)?;
     let mut names = BTreeSet::new();
     let mut identity = None;
     for (i, line) in stream.split_terminator('\n').enumerate() {
@@ -148,7 +148,7 @@ pub(crate) fn inspect(path: &str, flags: &BTreeMap<&str, &str>, at: &str) -> (En
     }
     let log = Path::new(path);
     let dir = Path::new(captures);
-    let meta = [log.symlink_metadata(), dir.symlink_metadata()];
+    let meta = [log.symlink_metadata(), crate::directory_entry(dir)];
     if meta[0].as_ref().is_ok_and(|m| !m.is_file())
         || meta[1].as_ref().is_ok_and(|m| !m.is_dir())
         || meta.iter().any(|m| {
@@ -185,9 +185,7 @@ pub(crate) fn inspect(path: &str, flags: &BTreeMap<&str, &str>, at: &str) -> (En
         );
     }
     let checked = match command {
-        Some(c) => super::check_steps(&stream, run)
-            .map_err(|_| "invalid ADR-VER-04 log or a foreign run".to_string())
-            .and_then(|_| replay_files(c, run, &stream, dir)),
+        Some(c) => replay_files(c, run, &stream, dir),
         None => pinned(&stream, run, dir),
     };
     let count = match checked {

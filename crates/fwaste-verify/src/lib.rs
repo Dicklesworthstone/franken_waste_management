@@ -60,6 +60,14 @@ mod receipt;
 
 pub use receipt::verify_receipt_bundle;
 
+/// Inspect the directory itself, even with a trailing slash or '/.'.
+/// A metadata lookup on the original spelling could follow a final link.
+fn directory_entry(path: &Path) -> std::io::Result<std::fs::Metadata> {
+    path.components()
+        .collect::<std::path::PathBuf>()
+        .symlink_metadata()
+}
+
 pub const MANIFEST: &str = "MANIFEST.sha256";
 pub const JOURNAL: &str = "journal.jsonl";
 pub const RECEIPTS: &str = "receipts.jsonl";
