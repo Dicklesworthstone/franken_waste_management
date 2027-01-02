@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-230 · Group equal error rates exactly | Compare integer numerators on a common denominator, reduce the final quantile and count only mass strictly above five percent. Keep draws with no distinct pair at zero. |
 | Unreleased | 2027-01-01 UTC | BD-230 · Reuse the counts for placing the next market | Calculate the available slots and their weights once per draw length. Keep zero-copy choices and open endpoints in the state budget. Check all 231 placements for two markets in 20 slots. |
 | Unreleased | 2027-01-01 UTC | BD-230 · [Count repeated market pairs](README.md#replay-the-exact-bootstrap-diagnostic) | Count the free slots and possible labelings as each matched pair is placed. Keep the separate occupancy check, every exact count and the original limits. |
 | Unreleased | 2027-01-01 UTC | BD-227 · [Check each submitted roster](README.md#replay-the-installed-f3-mirror) | Check the ordered bytes of all 254 mirror requests before emitting a successful replay. A repeated valid roster can have the same answer as a missing permutation. |

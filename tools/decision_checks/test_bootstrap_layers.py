@@ -3,6 +3,7 @@
 import sys
 import unittest
 from collections import Counter
+from fractions import Fraction
 from itertools import combinations_with_replacement
 from math import comb, factorial, prod
 from pathlib import Path
@@ -38,6 +39,20 @@ def counted_layers(n, edges):
 
 
 class InsertionLimits(unittest.TestCase):
+    def test_first_exact_quantile_and_strict_tail_use_all_denominators(self):
+        for n, k in ((2, 0), (2, 1), (7, 3), (20, 4)):
+            ranks = [i ^ 1 if i < 2*k else i for i in range(n)]
+            result = bootstrap.exact_tail([i + 1 for i in ranks])
+            hist = bootstrap_reference.histogram(n, "matching", k, deadline=monotonic() + 5)
+            rates = [(Fraction(w, d) if d else Fraction(), mass) for (d, w), mass in hist.items()]
+            quantile = Fraction(result["q95"])
+            below = sum(mass for rate, mass in rates if rate < quantile)
+            through = sum(mass for rate, mass in rates if rate <= quantile)
+            self.assertLess(20 * below, 19 * n**n)
+            self.assertGreaterEqual(20 * through, 19 * n**n)
+            above = sum(mass for rate, mass in rates if rate > Fraction(1, 20))
+            self.assertEqual(result["above_five_percent"], str(above))
+
     def test_twenty_slot_insertions_keep_every_shorter_draw_and_endpoint(self):
         # Two IDs, one still open. A string with c copies of the open ID
         # has exactly C(used, c) orders, even if all slots are the same ID.

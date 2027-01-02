@@ -3,7 +3,7 @@ from collections import Counter
 from collections.abc import Mapping, Set
 from fractions import Fraction
 from itertools import combinations, islice
-from math import comb, isfinite
+from math import comb, isfinite, lcm
 from time import monotonic
 
 import bootstrap_reference
@@ -129,18 +129,23 @@ def exact_tail(ranks, *, expected_errors=None, pattern=None):
     hist = distribution(n, errors, seconds=deadline - monotonic())
     if pattern is not None:
         bootstrap_reference.check(hist, n, pattern, len(errors), deadline=deadline)
+    # Every nonzero denominator is at most C(n, 2). A common denominator
+    # lets equal rates coalesce and sort exactly without reducing each bin.
+    limit = comb(n, 2)
+    scale = lcm(*range(1, limit + 1))
+    units = [0] + [scale // den for den in range(1, limit + 1)]
     rates = Counter()
     for (den, wrong), mass in hist.items():
-        rates[Fraction(wrong, den) if den else Fraction()] += mass
+        rates[wrong * units[den]] += mass
     total = n**n
     cumulative = 0
     for rate, mass in sorted(rates.items()):
         cumulative += mass
         if 20 * cumulative >= 19 * total:
-            above = sum(m for r, m in rates.items() if 20 * r > 1)
+            above = sum(m for r, m in rates.items() if 20 * r > scale)
             if monotonic() >= deadline:
                 raise TimeoutError("exact tail unavailable within time budget")
-            return {"wrong": len(errors), "pairs": comb(n, 2), "q95": str(rate),
+            return {"wrong": len(errors), "pairs": limit, "q95": str(Fraction(rate, scale)),
                     "above_five_percent": str(above),
                     "strings": str(total)}
     raise ArithmeticError("empty bootstrap law")
