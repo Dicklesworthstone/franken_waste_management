@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-202 · [Recover a committed forecast after a lost reply](README.md#register-and-check-a-sample-forecast) | Use the committed journal prefix to recover an exact registration or resolution without replacing the active writer. Check retained data, preserve the first witness and withhold the original digest on a conflict. |
 | Unreleased | 2026-12-30 UTC | BD-203 · [Follow a quote through a fresh installation](README.md#audit-a-quote-a-paid-stop-or-a-ticket-trace) | Exercise the extracted W0 table in isolation. Check 31 installed CLI responses and the nine-step ticket trace. Recompute the price, pin the material bundle and require the complete prerequisite history in either export order. |
 | Unreleased | 2026-12-30 UTC | BD-024 · [Measure all synthetic cases with one selector](README.md#inspect-the-active-known-answers) | Recompute 31 active cases and compare their assigned units, fixtures and answers. Keep the evidence requirements for the seven landfill cases separate. |
 | Unreleased | 2026-12-30 UTC | BD-090 · [Replay all twenty arrivals at a transfer station](README.md#when-does-queueing-change-the-cheaper-trip) | Run cases 26–29 and 49. Show the change in cost when arrivals cluster and check the downloaded input and answer against a separate schedule. Keep the intake refusal ahead of pricing. |

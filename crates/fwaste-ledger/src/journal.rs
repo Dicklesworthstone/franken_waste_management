@@ -459,6 +459,7 @@ pub fn replay(ledger: &Path, payloads: bool) -> Result<ReplayReport, LedgerError
 #[derive(Debug, Clone, Copy)]
 pub struct Requester<'a> {
     pub principal: &'a str,
+    /// Exclusive expiry, as for a Charter mandate.
     pub authorized_until: TxTime,
 }
 
@@ -471,7 +472,7 @@ pub fn status(
     who: &Requester,
     now: TxTime,
 ) -> Result<Option<Receipt>, LedgerError> {
-    if who.authorized_until < now {
+    if who.authorized_until <= now {
         return Err(LedgerError::refused(
             RefCode::Ref301,
             format!(
@@ -481,36 +482,99 @@ pub fn status(
             ),
         ));
     }
+    let Some((body, root)) = committed_record(ledger, key.occurrence)? else {
+        return Ok(None);
+    };
+    if body.key() != *key {
+        return Err(occurrence_conflict());
+    }
+    Ok(Some(Receipt {
+        key: *key,
+        seq: body.seq,
+        root,
+    }))
+}
+
+// A caller already knows the occurrence. Returning the stored payload digest
+// on a conflict would disclose the complete original effect key.
+fn occurrence_conflict() -> LedgerError {
+    LedgerError::refused(
+        RefCode::Ref532,
+        "This occurrence was committed with a different payload or intent.",
+    )
+}
+
+/// Keep only the matching row, but verify the entire synced prefix before
+/// answering. A torn suffix cannot acknowledge a new effect.
+fn committed_record(
+    ledger: &Path,
+    occurrence: OccurrenceId,
+) -> Result<Option<(CommitBody, StateRoot)>, LedgerError> {
     let (path, len) = synced_prefix(ledger)?;
-    let mut found: Option<Result<Receipt, Digest>> = None;
+    let mut found = None;
     let s = scan_prefix(&path, Some(len), |b, root| {
-        if b.occurrence == key.occurrence {
-            found = Some(if b.payload.digest == key.payload.0 {
-                Ok(Receipt {
-                    key: *key,
-                    seq: b.seq,
-                    root,
-                })
-            } else {
-                Err(b.payload.digest)
-            });
+        if b.occurrence == occurrence {
+            found = Some((b.clone(), root));
         }
         Ok(())
     })?;
     if !s.mismatches.is_empty() {
         return Err(mismatch_refusal(&path, &s.mismatches));
     }
-    match found {
-        None => Ok(None),
-        Some(Ok(r)) => Ok(Some(r)),
-        Some(Err(other)) => Err(LedgerError::refused(
-            RefCode::Ref532,
-            format!(
-                "occurrence {} is committed with payload {other}, not {}",
-                key.occurrence, key.payload.0
-            ),
-        )),
+    Ok(found)
+}
+
+/// A restarted consumer can recover an already admitted intent without
+/// fencing the live writer. A miss is never permission to write. The writer
+/// must still check the occurrence under its own lease.
+pub(crate) fn committed_retry(
+    ledger: &Path,
+    it: &Intent<'_>,
+) -> Result<Option<(Receipt, i64)>, LedgerError> {
+    if !ledger
+        .join(JOURNAL)
+        .try_exists()
+        .map_err(io(ledger.display()))?
+    {
+        return Ok(None);
     }
+    qualify_filesystem(ledger)?;
+    let Some((b, root)) = committed_record(ledger, it.occurrence)? else {
+        return Ok(None);
+    };
+    let key = b.key();
+    if key.payload != PayloadDigest::of(it.payload)
+        || b.kind != it.kind
+        || b.world != it.world
+        || b.cell != it.cell
+        || b.parents != it.parents
+        || b.valid_start != it.valid.start()
+        || b.valid_end != it.valid.end()
+    {
+        return Err(occurrence_conflict());
+    }
+    // Do not silently replace a damaged object with the caller's copy.
+    // Authorized expiry preserves the historical acknowledgement even if
+    // the object itself has since been collected.
+    let retention = Retention::load(ledger).map_err(LedgerError::Io)?;
+    if retention.expired(&b.payload.digest).is_none() {
+        let cas = Cas::at(ledger);
+        let stored = cas.get(&b.payload, &retention)?;
+        if b.kind == EffectKind::ForecastRegistration
+            && let Some((digest, n)) = registration_sample(&stored)?
+            && retention.expired(&digest).is_none()
+        {
+            read_draws(&cas, &retention, digest, n)?;
+        }
+    }
+    Ok(Some((
+        Receipt {
+            key,
+            seq: b.seq,
+            root,
+        },
+        b.tx_time,
+    )))
 }
 
 /// Check a receipt against the ledger: the record at the receipt's sequence number must hold its key and root. An
@@ -1098,30 +1162,17 @@ impl Writer {
             payload,
         };
         if let Some(i) = self.index.get(&it.occurrence) {
-            return if i.payload != payload {
-                Err(LedgerError::refused(
-                    RefCode::Ref532,
-                    format!(
-                        "occurrence {} is committed with payload {}, not {}",
-                        it.occurrence, i.payload.0, payload.0
-                    ),
-                ))
-            } else if i.intent
-                != intent_digest(
-                    it.kind,
-                    it.world,
-                    it.cell,
-                    it.parents,
-                    (it.valid.start(), it.valid.end()),
-                )
+            return if i.payload != payload
+                || i.intent
+                    != intent_digest(
+                        it.kind,
+                        it.world,
+                        it.cell,
+                        it.parents,
+                        (it.valid.start(), it.valid.end()),
+                    )
             {
-                Err(LedgerError::refused(
-                    RefCode::Ref532,
-                    format!(
-                        "occurrence {} is committed with this payload but a different kind, world, cell, parents or valid time",
-                        it.occurrence
-                    ),
-                ))
+                Err(occurrence_conflict())
             } else {
                 Ok(self.receipt(it.occurrence, payload).expect("indexed"))
             };

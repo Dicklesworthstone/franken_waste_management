@@ -15,11 +15,12 @@ use fwaste_core::{Ratio, Rounding};
 use fwaste_ledger::forecast_registry::{
     Audience, Distribution, ForecastRecord, ForecastView, Outcome, Purpose, ResolutionRecord,
     ResolutionView, ScoringRule, TimeWitness, Vintage, WitnessStrength, check_prospective_claim,
-    known_at, read_sample, register_with_draws, resolve as ledger_resolve, sample_distribution,
+    known_at, read_sample, register_with_draws, registration_retry, resolution_retry,
+    resolve as ledger_resolve, sample_distribution,
 };
 use fwaste_ledger::forecast_score::comparison::{Basis, comparisons_in, normalized};
 use fwaste_ledger::forecast_score::{Monitor, MonitorReview, MonitorStatus, SCORE_SCALE, score_in};
-use fwaste_ledger::journal::Writer;
+use fwaste_ledger::journal::{Receipt, Writer};
 use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId, StateRoot};
 use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
 use fwaste_wire::envelope::World;
@@ -533,13 +534,16 @@ pub(crate) fn commit_register_with_draws(
     if commit_digest != expected {
         return Err(changed_plan());
     }
-    // An old preview cannot start an empty store after the horizon opens.
-    // Existing stores must still allow a retry of an earlier admission.
-    if !run.exists() {
+    // A duplicate read must not fence a still-running writer. Only look up
+    // the receipt after checking the caller's plan and current authorization.
+    let reg = if let Some(original) = registration_retry(run, occ, world, rec)? {
+        original
+    } else {
+        // An old preview cannot start a new admission after the horizon opens.
         plan_register(asked, now)?;
-    }
-    let (mut writer, _rec) = Writer::open(run, asked.caller.principal, now, CLI_LEASE_SECS)?;
-    let reg = register_with_draws(&mut writer, occ, world, rec, draws, now)?;
+        let (mut writer, _) = Writer::open(run, asked.caller.principal, now, CLI_LEASE_SECS)?;
+        register_with_draws(&mut writer, occ, world, rec, draws, now)?
+    };
     let fv = ForecastView {
         forecast: reg.forecast,
         world,
@@ -628,7 +632,7 @@ pub fn preview_score(
     res: &ResolutionRecord,
     occurrence: Option<OccurrenceId>,
 ) -> Result<PlanOutcome, LedgerError> {
-    score_plan(run, caller, res, occurrence, None)
+    score_plan(run, caller, res, occurrence, None).map(|(preview, _)| preview)
 }
 
 fn score_plan(
@@ -637,7 +641,7 @@ fn score_plan(
     res: &ResolutionRecord,
     occurrence: Option<OccurrenceId>,
     committing: Option<&str>,
-) -> Result<PlanOutcome, LedgerError> {
+) -> Result<(PlanOutcome, Option<Receipt>), LedgerError> {
     let world = caller.world;
     let key = EffectKey::parse(&res.forecast)
         .map_err(|e| LedgerError::Usage(format!("forecast {:?}: {e:?}", res.forecast)))?;
@@ -677,6 +681,14 @@ fn score_plan(
     } else {
         caller.bind(&proposal)?
     };
+    let prior = if let Some(digest) = committing {
+        if digest != plan_digest {
+            return Err(changed_plan());
+        }
+        resolution_retry(run, occ, fv, res)?
+    } else {
+        None
+    };
     let result = json!({
         "kind": "report",
         "phase": "scored_preview",
@@ -693,12 +705,15 @@ fn score_plan(
         "score": computed,
         "committed": false,
     });
-    Ok(PlanOutcome {
-        plan_digest,
-        occurrence: occ,
-        result,
-        receipt_key: None,
-    })
+    Ok((
+        PlanOutcome {
+            plan_digest,
+            occurrence: occ,
+            result,
+            receipt_key: None,
+        },
+        prior,
+    ))
 }
 
 /// Commit a resolved outcome and proper score into the ledger at `run` via [`ledger_resolve`].
@@ -710,12 +725,13 @@ pub fn commit_score(
     commit_digest: &str,
     now: TxTime,
 ) -> Result<PlanOutcome, LedgerError> {
-    let preview = score_plan(run, caller, res, occurrence, Some(commit_digest))?;
-    if commit_digest != preview.plan_digest {
-        return Err(changed_plan());
-    }
-    let (mut writer, _rec) = Writer::open(run, caller.principal, now, CLI_LEASE_SECS)?;
-    let receipt = ledger_resolve(&mut writer, preview.occurrence, caller.world, res, now)?;
+    let (preview, prior) = score_plan(run, caller, res, occurrence, Some(commit_digest))?;
+    let receipt = if let Some(receipt) = prior {
+        receipt
+    } else {
+        let (mut writer, _) = Writer::open(run, caller.principal, now, CLI_LEASE_SECS)?;
+        ledger_resolve(&mut writer, preview.occurrence, caller.world, res, now)?
+    };
     let mut result = preview.result;
     result["phase"] = json!("committed");
     result["committed"] = json!(true);

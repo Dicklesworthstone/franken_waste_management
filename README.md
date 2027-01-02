@@ -285,7 +285,8 @@ gaps and how to build and verify the current edition.
 >   vintages never reach an earlier cut. Each resolution is scored by its registered rule (CRPS, Brier, interval
 >   or log score). The leaderboard and monitor compare unique pairs on the same published outcome.
 >   A breach requires downgrading the model's known claims to `Estimated` and widening intervals until
->   recalibration. The read-only monitor reports that requirement. Applying it to claims remains open.
+>   recalibration. The [claim check](#check-a-forecast-backed-claim-after-a-breach) can inspect a
+>   superseding estimate. Reading the monitor leaves the original claim untouched.
 >   [A sample forecast](#register-and-check-a-sample-forecast) stores its draws before registration.
 >   The score is the exact CRPS of its empirical distribution. Historical follow-up commands keep the
 >   observation cut. The triage list keeps a forecast pending until its declared vintage has one
@@ -1186,6 +1187,17 @@ Keep the receipt bundle private. It includes the actual draws for committed fore
 Cleanup follows those references, and replay and offline verification check the bytes and
 count. A missing or altered sample fails verification (FWASTE-REF-530). An authorized expiry
 retains the commitment and prevents scoring from those draws (FWASTE-REF-511).
+
+If the reply goes missing, repeat the original authorized commit with the same
+occurrence and reviewed plan. For both registrations and resolutions the CLI checks
+the journal first. A matching commit returns its original sequence, root and receipt
+without taking the active writer’s lease. If the occurrence has a different intent,
+FWASTE-REF-532 calls for reconciliation. The refusal withholds the stored digest.
+A new occurrence represents a new effect, so check the original before issuing one.
+
+Recovering an acknowledgement does not restore expired data. An unexpired
+payload or sample must still match its stored digest. The caller’s copy cannot
+silently replace a damaged object.
 
 ### Compare forecasts across releases
 

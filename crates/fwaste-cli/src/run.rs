@@ -1646,7 +1646,12 @@ fn effect_status_cmd(
         Ok(d) => d,
         Err(env) => return *env,
     };
-    let authorized_until = mandate.map_or(now, |m| TxTime::from_unix_seconds(m.expires_at_secs));
+    // A plain read was authorized for this invocation. Journal expiry is
+    // exclusive and the dispatcher and ledger use the same whole second.
+    let authorized_until = TxTime::from_unix_seconds(mandate.map_or_else(
+        || now.unix_seconds().saturating_add(1),
+        |m| m.expires_at_secs,
+    ));
     match effect_cmd::effect_status(Path::new(&run), &key, principal, authorized_until, now) {
         Ok(rep) => {
             let mut env = envelope(id, as_of, ExitCode::Ok, Some(rep.result));

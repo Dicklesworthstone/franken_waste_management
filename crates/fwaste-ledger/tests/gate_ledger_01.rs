@@ -231,6 +231,19 @@ fn identity_cases_each_have_one_expected_result() {
     let e = w.admit(&intent(occ(4), &ticket(40)), at(8)).unwrap_err();
     let r532 = refused(e, RefCode::Ref532);
     assert_eq!(keys(&dir), before);
+    let conflicting = EffectKey {
+        occurrence: a.key.occurrence,
+        payload: fwaste_ledger::PayloadDigest::of(&ticket(40)),
+    };
+    let status_conflict = refused(
+        journal::status(&dir, &conflicting, &current("ops"), at(8)).unwrap_err(),
+        RefCode::Ref532,
+    );
+    for denied in [&r532, &status_conflict] {
+        assert!(!denied.cause.contains(&a.key.payload.0.to_string()));
+        assert!(!denied.cause.contains(&a.root.0.to_string()));
+        assert!(denied.evidence.is_empty());
+    }
 
     // 5. Concurrent duplicate submissions. One writer serves a ledger (the lease), so callers on many threads share
     // it; they get one entry and one receipt. A second writer is refused below; fencing and another process's
@@ -261,6 +274,27 @@ fn identity_cases_each_have_one_expected_result() {
         principal: "agent-7",
         authorized_until: at(5),
     };
+    // At the expiry second even a missing ledger and a never-used key
+    // must be indistinguishable from a committed effect.
+    let missing = dir.join("absent");
+    let unseen = EffectKey {
+        occurrence: occ(79),
+        payload: fwaste_ledger::PayloadDigest::of(&ticket(79)),
+    };
+    let denied = |run: &Path, key: &EffectKey| {
+        refused(
+            journal::status(run, key, &expired, at(5)).unwrap_err(),
+            RefCode::Ref301,
+        )
+    };
+    let at_expiry = denied(&dir, &receipts[0].key);
+    assert_eq!(at_expiry, denied(&dir, &unseen));
+    assert_eq!(at_expiry, denied(&missing, &unseen));
+    assert!(!missing.exists());
+    assert_eq!(
+        journal::status(&dir, &receipts[0].key, &expired, at(4)).unwrap(),
+        Some(receipts[0])
+    );
     let e = journal::status(&dir, &receipts[0].key, &expired, at(11)).unwrap_err();
     let r301 = refused(e, RefCode::Ref301);
     assert!(!r301.cause.contains(&receipts[0].key.to_string()));
