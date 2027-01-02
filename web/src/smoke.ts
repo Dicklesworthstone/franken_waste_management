@@ -1,6 +1,7 @@
 /**
  * Drives a running site in Chrome: every figure mounts, the controls change what they should, search works, nothing
- * overflows at any width, and the page still says everything without scripts or WebGL.
+ * overflows at any width, and the page still says everything without scripts or WebGL. One job runs in WebKit as well,
+ * which keeps the page still where Chrome does not.
  *
  *   bun run smoke                              # a fresh server over out/
  *   bun run smoke https://franken-waste.com    # a deployment
@@ -10,7 +11,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { chromium, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page } from "playwright-core";
+import { chromium, webkit, type Browser, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page } from "playwright-core";
 import { serve } from "./serve";
 
 const [given, only = ""] = process.argv.slice(2);
@@ -18,12 +19,14 @@ const server = given ? undefined : serve(0);
 const base = given ? new URL(given).origin : `http://127.0.0.1:${server!.port}`;
 const gpu = ["--use-gl=angle", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"];
 const browser = await chromium.launch({ channel: "chrome", args: gpu });
+/** WebKit, for the job that differs there. It starts with that job. */
+let other: Browser | undefined;
 const errors: string[] = [];
 /** What each job has opened. A page left open goes on drawing, and slows the others down. */
 const opened = new AsyncLocalStorage<BrowserContext[]>();
 
-async function open(path: string, options: BrowserContextOptions = {}) {
-  const context = await browser.newContext({
+async function open(path: string, options: BrowserContextOptions = {}, using: Browser = browser) {
+  const context = await using.newContext({
     baseURL: base,
     viewport: { width: 1440, height: 900 },
     ...options,
@@ -73,6 +76,14 @@ const show = async (page: Page, id: string) => {
   await page.evaluate((x) => document.getElementById(x)!.scrollIntoView({ block: "center", behavior: "instant" }), id);
   await page.locator(`#${id}[data-ready]`).waitFor();
 };
+
+/** Where a twin's picker is on screen, and the height of each of the page's blocks above the twin. */
+const place = (page: Page, id: string) =>
+  page.evaluate((x) => {
+    const at = document.getElementById(x)!;
+    const above = [...document.querySelectorAll("main > *")].filter((b) => !b.contains(at) && b.compareDocumentPosition(at) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return { top: at.querySelector("[data-picker]")!.getBoundingClientRect().top, above: above.map((b) => b.getBoundingClientRect().height) };
+  }, id);
 
 /** What covers something else in a scene, or leaves the screen, in any frame of two seconds, or of 20 frames on a busy machine. */
 const collisions = (page: Page, id: string) =>
@@ -208,6 +219,44 @@ const JOBS: Record<string, () => Promise<void>> = {
     assert.equal(await page.locator('#gas [role="option"][aria-selected="true"]').getAttribute("id"), await page.locator("#pick-gas").getAttribute("aria-activedescendant"));
     await page.keyboard.press("Enter");
     await until(page, "#atlas .one h2", /Lanchester/);
+  },
+  async "a landfill picked in one twin leaves that twin where it was, in Chrome and in WebKit"() {
+    // Every twin takes the pick, and each one's text is as long as the landfill's names and sources make it, so the
+    // twins above the one in use change height. Chrome keeps the one in use still by itself; WebKit moved it by all of
+    // it, 18.5 px on a wide screen and 21 to 55 px on a phone, until client/anchor.ts. Picking Union Parish grows
+    // Storm's source line on a wide screen, and changes the twins above on a phone.
+    other ??= await webkit.launch();
+    const cases = [
+      [browser, 1440, "lidar"],
+      [browser, 390, "lidar"],
+      [other, 1440, "lidar"],
+      [other, 390, "lidar"],
+      [other, 390, "storm"],
+    ] as const;
+    for (const [using, width, id] of cases) {
+      if (!TWINS.includes(id)) continue;
+      const where = `${using === browser ? "Chrome" : "WebKit"} at ${width} px, picked in ${id}`;
+      const page = await open("/", { viewport: { width, height: width < 700 ? 844 : 900 } }, using);
+      // A reader comes down to it past the twins above, each drawing the landfill it opens on.
+      for (const t of TWINS.slice(0, TWINS.indexOf(id) + 1)) await stage(page, t);
+      const input = page.locator(`#${id} [data-picker] input`);
+      await input.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await input.fill("Union Parish");
+      const option = page.locator(`#${id} [role="option"][data-id="1004298"]`);
+      // Brought into view first, so that the click itself scrolls nothing.
+      await option.hover();
+      await page.waitForTimeout(300);
+      const name = (await option.locator("b").textContent())!;
+      const before = await place(page, id);
+      await option.click();
+      await until(page, "#atlas .one h2", new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+      await page.waitForTimeout(3000);
+      const after = await place(page, id);
+      const changed = after.above.reduce((sum, h, i) => sum + Math.abs(h - before.above[i]!), 0);
+      assert.ok(changed >= 10, `${where}: nothing above it changed height (${changed.toFixed(1)} px), so this shows nothing`);
+      assert.ok(Math.abs(after.top - before.top) <= 2, `${where}: it moved ${(after.top - before.top).toFixed(1)} px on screen`);
+      await page.context().close();
+    }
   },
   async "a twin opens on the first landfill when the one picked lacks what it needs"() {
     const page = await open("/");
@@ -1172,6 +1221,7 @@ try {
   for (const e of new Set(errors)) console.log("error", e);
 } finally {
   await browser.close();
+  await other?.close();
   server?.stop(true);
 }
 if (failed || errors.length) process.exit(1);

@@ -1,10 +1,12 @@
 /** The home page: figures that load as they come near, and the chapter marker in the header. */
+import { holdPlace } from "./anchor";
 import { placeHints } from "./hints";
 import { paintInWorkers } from "./paint";
 import { mountAll } from "./reveal";
 
 placeHints();
 paintInWorkers();
+holdPlace([...document.querySelectorAll<HTMLElement>("main > *")]);
 mountAll({
   atlas: () => import("../figures/atlas"),
   storm: () => import("../figures/storm"),
