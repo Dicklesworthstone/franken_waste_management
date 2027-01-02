@@ -1155,8 +1155,21 @@ fn replay_at(
             "--calibrate takes one JSON request of at most 8 MiB".into(),
         ));
     }
-    let request = from_strict_json(&bytes)
-        .map_err(|e| LedgerError::Usage(format!("invalid calibration input {path:?}: {e}")))?;
+    let request = from_strict_json(&bytes).map_err(|e| {
+        // Give the reader a stable repair, without quoting an observation's
+        // value in a transcript. Keep ordinary syntax diagnostics precise.
+        if e.detail.starts_with("duplicate key ") {
+            return LedgerError::Usage("Use each JSON key once in the calibration request.".into());
+        }
+        if from_strict_json::<Value>(&bytes).is_ok_and(|input| {
+            input["observations"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row["value"].is_number()))
+        }) {
+            return LedgerError::Usage("Write each calibration value as a decimal string.".into());
+        }
+        LedgerError::Usage(format!("invalid calibration input {path:?}: {e}"))
+    })?;
     let (prefix, result) = replay_calibration(run, BitemporalCut::new(cut), request)?;
     Ok((prefix, Some(result)))
 }

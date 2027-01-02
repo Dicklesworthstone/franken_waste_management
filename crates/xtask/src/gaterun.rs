@@ -332,7 +332,7 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
         // A gate's own command signs that gate's records, and a record counts only when its class, rung and
         // milestone are a row of the gate register (`fwaste-verify`'s `verify_registered`, REF-536). Refuse a
         // command that could only sign records that never count.
-        if kind == Kind::Gate
+        if (kind == Kind::Gate || id == "e2e:bd-018")
             && !gates::record_rows(gate, id)
                 .any(|r| (r.class, r.rung, r.milestone) == (class, rung, milestone))
         {

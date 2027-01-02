@@ -168,9 +168,37 @@ fn only_an_explicit_malformed_request_may_omit_a_refusal_at_exit_two() {
 }
 
 #[test]
+fn calibration_registration_has_only_one_m0_fixture_row() {
+    let spec = proposal("tests/e2e/gate-data-02/check.py");
+    let mut policy = json!({"format":xtask::gaterun::COMMANDS_FORMAT,"commands":[spec]});
+    let check = |policy: &Value| parse_commands(policy.to_string().as_bytes());
+    assert!(check(&policy).is_ok());
+    for (field, changed) in [
+        ("gate", "GATE-LEDGER-01"),
+        ("rung", "KA"),
+        ("class", "monitor"),
+        ("milestone", "M1"),
+    ] {
+        let old = policy["commands"][0][field].clone();
+        policy["commands"][0][field] = json!(changed);
+        assert!(check(&policy).is_err(), "{field}");
+        policy["commands"][0][field] = old;
+    }
+    let rows = |command: &str| {
+        fwaste_verify::gates::record_rows("GATE-DATA-02", command)
+            .map(|g| (g.milestone, g.arm))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows("e2e:bd-018"), [("M0", Some("M0 fixture"))]);
+    assert_eq!(rows("gate:GATE-DATA-02"), [("M1", None)]);
+    assert_eq!(rows("e2e:bd-018-other"), [("M1", None)]);
+}
+
+#[test]
 fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
     use fwaste_verify::e2e::scenarios::check_selection;
     for script in [
+        "tests/e2e/gate-data-02/check.py",
         "tests/e2e/bd-027/check_trace.py",
         "tests/e2e/bd-239/replay.py",
         "tests/e2e/bd-238/replay.py",

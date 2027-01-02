@@ -3,7 +3,8 @@
 
 use super::check_steps;
 use super::scenarios::{
-    atlas::Recovery, forecast, install, paid_stop::PaidStop, quotes::QuotePairs, site, trace,
+    atlas::Recovery, calibration, forecast, install, paid_stop::PaidStop, quotes::QuotePairs, site,
+    trace,
 };
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
@@ -319,6 +320,9 @@ struct Outputs {
 impl ExpectedStep {
     fn check_output(&self, output: &[u8], outputs: &mut Outputs) -> Result<(), &'static str> {
         let Some(verb) = self.verb.as_deref() else {
+            if self.fields["bead"] == "BD-018" {
+                return calibration::fixture(&self.name, output);
+            }
             if self.fields["bead"] == "BD-202" {
                 return outputs.forecast.observation(&self.name, output);
             }
@@ -366,6 +370,7 @@ impl ExpectedStep {
             return Err("captured verb, status or recovery differs from the registered result");
         }
         match (self.fields["bead"].as_str(), verb) {
+            (Some("BD-018"), _) => calibration::response(&self.name, env)?,
             (Some("BD-016" | "BD-202"), _) => outputs.forecast.check(&self.name, env)?,
             (Some("BD-240"), "site.rebuild" | "quote.special") => site::response(&self.name, env)?,
             (Some("BD-241"), "atlas.rehearsal") => outputs.atlas.response(&self.name, env)?,

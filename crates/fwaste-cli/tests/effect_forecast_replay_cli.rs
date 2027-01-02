@@ -9,6 +9,8 @@
 
 #[path = "cli/calibration.rs"]
 mod calibration;
+#[path = "support/capture.rs"]
+mod capture;
 #[path = "support/cli_step.rs"]
 mod cli_step;
 #[path = "cli/monitored.rs"]

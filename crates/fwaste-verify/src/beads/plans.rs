@@ -248,6 +248,7 @@ mod tests {
             ["GATE-SUB-ADMIT-01", "GATE-SUB-STABLE-01"]
         );
         assert_eq!(requirements_for("BD-016"), ["e2e:bd-016"]);
+        assert_eq!(requirements_for("BD-018"), ["e2e:bd-018"]);
         let mut all = vec![(spec.task.to_owned(), spec.command.to_owned())];
         for &(task, check) in spec.prerequisites {
             assert!(requirements_for(task).iter().any(|k| k == check));

@@ -1,4 +1,5 @@
 """Check the ledger, replay and triage portions of the BD-018 M0 fixture."""
+import json
 import os
 from pathlib import Path
 import re
@@ -6,7 +7,7 @@ import shlex
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from step_log import parse_step, step_candidate
+from step_log import capture_steps, distinct, parse_step, step_candidate, worker_outputs
 
 EARLY = "2027-04-15T00:00:00Z"
 LATE = "2027-06-15T00:00:00Z"
@@ -164,11 +165,96 @@ def check(lines, run):
     return raw
 
 
+def registration():
+    """Only the responses on DATA-02 are signed here. Check SURF-01 separately."""
+    steps = []
+    # libtest in single-thread mode runs persistence, refusals, then the harness.
+    order = ["fault-torn-tail-and-tamper-ref-530", *list(LEDGER)[:4], "gate-data-02-m0-fixture"]
+    remedies = {
+        **{code: ("human", [], why) for code, why in ACTIONS.items()},
+        530: ("cmd", ["fwaste-verify", "bundle"], "quarantine the run; `fwaste-verify bundle`"),
+        301: ("cmd", ["fwaste", "mandate", "show"], "`fwaste mandate show`"),
+        100: ("human", [], "Name the basis, st or t for mass, HHV or LHV for energy. "
+              "For kt, confirm the basis and multiply the quantity by 1000 before entering st or t."),
+    }
+    usage = {"calibration-no-cut": "--calibrate requires an explicit --as-known-at <t>",
+             "calibration-numeric": "Write each calibration value as a decimal string.",
+             "calibration-duplicate": "Use each JSON key once in the calibration request."}
+
+    def add(name, command, verb, status, code):
+        row = dict(step=name, bead="BD-018", command=command, verb=verb, exit_code=status,
+                   refusal_codes=[], next_actions=[])
+        if status == 2:
+            row.update(usage_error=True, next_actions=[dict(kind="human", argv=[], why=usage[name])])
+        elif code:
+            kind, argv, why = remedies[code]
+            row.update(refusal_codes=[f"FWASTE-REF-{code}"], next_actions=[dict(kind=kind, argv=argv, why=why)])
+        steps.append(row)
+
+    for name in order:
+        command, code = LEDGER[name]
+        verb = "forecast.register" if code == 206 else "replay" if code else None
+        add(name, command, verb, 8 if code == 530 else 3 if code else 0, code)
+    for key, cut, status, refusal in CALIBRATION:
+        argv = ["fwaste"]
+        if key in ("mandate", "plain-replay"):
+            argv.extend(["--principal", "reader", "--mandate", "reader.json"])
+        argv.extend(["replay", "ticket ledger"])
+        if cut:
+            argv.extend(["--as-known-at", cut])
+        if key != "plain-replay":
+            argv.extend(["--calibrate", "monthly observations.json"])
+        add("calibration-" + key, shlex.join(argv), "replay", status, refusal)
+    return {"id": "e2e:bd-018", "gate": "GATE-DATA-02", "class": "exit", "rung": "FI",
+            "milestone": "M0", "argv": ["bash", "tests/e2e/gate-data-02/bd-018.sh", "--registered"],
+            "inputs": ["registries/verbs.toml", "registries/refusals.toml", "tests/e2e/gate-data-02/monthly.json",
+                       "tests/e2e/gate-data-02/check.py", "tests/e2e/step_log.py", "tests/e2e/bd-027/cargo_wait.sh"],
+            "steps": steps}
+
+
+def registered(stream, run):
+    spec = registration()
+    names = [step["step"] for step in spec["steps"]]
+    noise, outputs = worker_outputs(stream, "BD018-OUTPUT", names)
+    # Require the whole 36-step exercise before writing any private captures.
+    lines = [line for line in check(noise, run) if parse_step(line, "fixture")["bead"] == "BD-018"]
+    if list(outputs) != names:
+        raise ValueError("missing or reordered original BD-018 responses")
+    for line, expected in zip(lines, spec["steps"], strict=True):
+        name = expected["step"]
+        verb = expected.pop("verb")
+        expected.pop("usage_error", None)
+        row = parse_step(line, name)
+        row.pop("envelope_digest")
+        if row != dict(expected, log="ADR-VER-04", gate=spec["gate"], run_id=run):
+            raise ValueError(f"different registered action, status or command at {name}")
+        result = json.loads(outputs[name], object_pairs_hook=distinct)
+        if not isinstance(result, dict):
+            raise ValueError(f"invalid response at {name}")
+        if verb is not None:
+            if (result["verb"] != verb or result["world"] != "sim"
+                    or result["exit"] != row["exit_code"] or result["next_actions"] != row["next_actions"]
+                    or [r["code"] for r in result["refusals"]] != row["refusal_codes"]):
+                raise ValueError(f"wrong original response at {name}")
+        elif (result.get("cut") != EARLY or result.get("total", {}).get("amount") != "3300"
+              or result.get("exact_mean", {}).get("amount") != "1100"):
+            raise ValueError("wrong original M0 calibration")
+    capture_steps(lines, outputs)
+    return lines
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--registration"]:
+        print(json.dumps(registration(), indent=2))
+        sys.exit(0)
+    if sys.argv[1:] not in ([], ["--registered"]):
+        sys.exit("usage: check.py [--registration|--registered]")
     try:
-        verified = check(sys.stdin, os.environ.get("FWASTE_E2E_RUN_ID", ""))
-    except (ValueError, RecursionError) as exc:
+        run = os.environ.get("FWASTE_E2E_RUN_ID", "")
+        verified = registered(sys.stdin, run) if sys.argv[1:] else check(sys.stdin, run)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         print(f"BD-018: {exc}", file=sys.stderr)
         sys.exit(8)
     print(*verified, sep="\n")
-    print(f"BD-018 M0 fixture checked {len(verified)} steps, including BD-031 triage.", file=sys.stderr)
+    if not sys.argv[1:]:
+        print(f"BD-018 M0 fixture checked {len(verified)} steps, including BD-031 triage.", file=sys.stderr)

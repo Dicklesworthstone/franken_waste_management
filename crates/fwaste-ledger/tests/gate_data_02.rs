@@ -72,6 +72,14 @@ fn log_step(
     refusal_codes: &[&str],
     next_actions: Vec<serde_json::Value>,
 ) {
+    if std::env::var_os("FWASTE_E2E_RUN_ID").is_some() {
+        use std::fmt::Write as _;
+        let mut bytes = String::new();
+        for byte in envelope_bytes {
+            write!(bytes, "{byte:02x}").unwrap();
+        }
+        println!("\nBD018-OUTPUT {step} {bytes}");
+    }
     println!(
         "\n{}",
         json!({

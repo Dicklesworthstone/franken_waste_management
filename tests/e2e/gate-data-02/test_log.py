@@ -1,5 +1,6 @@
 """Challenge check.py with an actual successful bd-018.sh transcript on stdin."""
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -51,7 +52,52 @@ def challenge(lines, run):
     return trials
 
 
+def challenge_registered(stream, run):
+    """Require the original responses as well as the 15 separate triage controls."""
+    raw = list(stream)
+    lines, outputs = check.worker_outputs(raw, "BD018-OUTPUT", [
+        s["step"] for s in check.registration()["steps"]])
+    expected = check.registered(raw, run)
+    if len(expected) != 21:
+        raise AssertionError("incomplete registration")
+    tries = challenge(lines, run)
+    packets = [line for line in raw if line.startswith("BD018-OUTPUT ")]
+
+    def reject(bad):
+        nonlocal tries
+        try:
+            check.registered(bad, run)
+        except ValueError:
+            tries += 1
+        else:
+            raise AssertionError(f"accepted modified capture {tries + 1}")
+
+    controls = [line for line in lines if check.step_candidate(line)]
+    for index in range(len(controls)):
+        reject(packets + controls[:index] + controls[index+1:])
+    for index, (name, payload) in enumerate(outputs.items()):
+        before, after = packets[:index], packets[index+1:]
+        packet = packets[index]
+        reject(controls + before + after)
+        reject(controls + before + [packet, packet] + after)
+        reject(controls + before + [packet.rstrip()[:-1]] + after)
+        reject(controls + before + ["prefix " + packet] + after)
+        # Whitespace preserves the JSON, but these are not the bytes emitted.
+        changed = f"BD018-OUTPUT {name} {payload.hex()}20\n"
+        reject(controls + before + [changed] + after)
+    reject(controls + packets[::-1])
+    if check.registered(raw, run) != expected:
+        raise AssertionError("could not recover the registered run")
+    return tries
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("pass a run id and the original BD-018 log on stdin")
-    print(f"BD-018 rejected {challenge(sys.stdin, sys.argv[1])} changes and replayed the original")
+    if len(sys.argv) == 2:
+        reader = challenge
+    elif sys.argv[1:2] == ["--registered"] and len(sys.argv) == 3:
+        if "FWASTE_E2E_CAPTURE" in os.environ:
+            sys.exit("challenge a copy outside the runner capture directory")
+        reader = challenge_registered
+    else:
+        sys.exit("pass [--registered] and a run id with the original BD-018 stream on stdin")
+    print(f"BD-018 rejected {reader(sys.stdin, sys.argv[-1])} changes and replayed the original")

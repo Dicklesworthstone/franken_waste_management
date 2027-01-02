@@ -1312,9 +1312,27 @@ derived. Its knowledge state is Estimated, even when the supplied amounts
 give an exact mean. The arithmetic cannot establish the accuracy of the
 underlying tickets.
 
-The local M0 exercise runs with `bash tests/e2e/gate-data-02/bd-018.sh`.
-It checks six ledger steps, fifteen replay steps and fifteen triage steps.
-Only a separately verified M1 run can satisfy GATE-DATA-02.
+Use decimal strings for amounts and give each JSON key once. Both errors
+return exit 2 with a repair that omits the input value.
+
+```bash
+bash tests/e2e/gate-data-02/bd-018.sh
+bash tests/e2e/gate-data-02/bd-018.sh --registration
+bash tests/e2e/gate-data-02/bd-018.sh --registered
+```
+
+The first command prints all 36 steps. The second prints the registration for
+`e2e:bd-018`. The third runs the same checks and emits the six ledger and
+fifteen replay steps for GATE-DATA-02. It also requires all fifteen triage
+steps on GATE-SURF-01. Those belong to BD-031 and stay out of this record.
+
+Before signing, the runner checks the original responses against the registered
+observations. It reconstructs the ticket history at each cut, the stored
+forecast witness, the selected revisions and both bounds of the mean.
+For the forecast recovery audit, supply the approved M0 fixture record for
+BD-018 alongside the BD-016 and BD-202 records and their prerequisites.
+The fixture earns no milestone credit. Only the full M1 run can satisfy
+the GATE-DATA-02 exit.
 
 ### Check a forecast-backed claim after a breach
 

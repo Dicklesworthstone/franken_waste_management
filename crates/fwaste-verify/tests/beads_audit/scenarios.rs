@@ -20,7 +20,11 @@ struct Case {
 
 impl Case {
     fn new(script: &str) -> Self {
-        let p = planted();
+        let mut p = planted();
+        // Use a scenario-only directory. The other fixture has unrelated
+        // rejected attempts signed by an author outside this trust file.
+        p.records = p.root.join("scenario-records");
+        std::fs::create_dir(&p.records).unwrap();
         let out = Command::new("timeout")
             .args([
                 "-k",
@@ -44,12 +48,17 @@ impl Case {
             .split_once('/')
             .unwrap()
             .0;
-        assert_eq!(command, format!("e2e:{directory}"), "{script}");
+        let expected = match directory {
+            "gate-data-02" => "bd-018",
+            other => other,
+        };
+        assert_eq!(command, format!("e2e:{expected}"), "{script}");
         let task = command.strip_prefix("e2e:").unwrap().to_uppercase();
         let mut approvals = json!({});
         let mut prerequisites = Vec::new();
         let mut commands = vec![command.to_string()];
         let deps: &[(&str, &str)] = match task.as_str() {
+            "BD-018" => &[("BD-015", "GATE-LEDGER-01")],
             "BD-240" => &[("BD-030", "GATE-SURF-01")],
             "BD-241" => &[("BD-011", "GATE-CORE-03")],
             "BD-238" => &[("BD-012", "GATE-CORE-01"), ("BD-030", "GATE-SURF-01")],
@@ -144,6 +153,17 @@ impl Case {
     }
 
     fn run(&self, name: &str, log: &str, deps: &[Value], selected: bool) -> (i32, Envelope) {
+        self.run_ordered(name, log, deps, selected, false)
+    }
+
+    fn run_ordered(
+        &self,
+        name: &str,
+        log: &str,
+        deps: &[Value],
+        selected: bool,
+        dependencies_first: bool,
+    ) -> (i32, Envelope) {
         let mut b = self.candidate.clone();
         b["log"] = json!(digest(LOG_KIND, log.as_bytes()));
         let id = signed_with_log(&self.p.records, name, b, RUNNER_SEED, log.as_bytes());
@@ -161,6 +181,9 @@ impl Case {
             None,
         )];
         tasks.extend_from_slice(deps);
+        if dependencies_first {
+            tasks.reverse();
+        }
         approvals
             .as_object_mut()
             .unwrap()
@@ -232,6 +255,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-024", "KA-WST-64c"),
         ("BD-152", "dated signed record"),
         ("BD-016", "e2e:bd-016"),
+        ("BD-018", "e2e:bd-018"),
         ("BD-202", "e2e:bd-202"),
         ("BD-203", "e2e:bd-203"),
         ("BD-238", "e2e:bd-238"),
@@ -274,6 +298,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
 #[test]
 fn selected_scenarios_require_their_own_signed_run_and_verified_prerequisites() {
     for script in [
+        "tests/e2e/gate-data-02/check.py",
         "tests/e2e/bd-238/replay.py",
         "tests/e2e/bd-239/replay.py",
         "tests/e2e/bd-240/replay.py",
@@ -322,6 +347,81 @@ fn selected_scenarios_require_their_own_signed_run_and_verified_prerequisites() 
             "lacks verified prerequisites",
         );
     }
+}
+
+#[test]
+fn the_m0_calibration_is_a_fixture_and_never_the_m1_exit() {
+    let mut c = Case::new("tests/e2e/gate-data-02/check.py");
+    let log = c.log(&c.steps);
+    assert_eq!(c.steps.len(), 21);
+    let (exit, env) = c.run_ordered("fixture", &log, &c.prerequisites, true, true);
+    assert_eq!(exit, 0, "{env:?}");
+    assert_eq!(env.result.unwrap()["standing"], c.prerequisites.len() + 1);
+    for date in ["M0", "M1"] {
+        let (exit, env) = verify(
+            &format!("fixture-{date}"),
+            &[
+                "gates",
+                "--milestone",
+                date,
+                "--records",
+                s(&c.p.records),
+                "--trust",
+                s(&c.p.trust_file),
+            ],
+        );
+        assert_eq!(exit, 0, "{env:?}");
+        let view = env.result.unwrap();
+        assert_eq!(view["rejected"], json!([]));
+        let withheld = view["not_counting"].as_array().unwrap();
+        assert!(
+            withheld
+                .iter()
+                .any(|a| a["dir"] == "fixture" && a["why"] == "not a whole-gate run")
+        );
+        if date == "M1" {
+            let row = view["gates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["gate"] == "GATE-DATA-02")
+                .unwrap();
+            assert_eq!(row["records"], json!([]));
+        } else {
+            assert!(
+                view["fixture_only"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["task"] == "BD-018" && row["counts"] == false)
+            );
+        }
+    }
+    for (name, rows) in [("cli-only", &c.steps[6..]), ("ledger-only", &c.steps[..6])] {
+        refused(
+            c.run(name, &c.log(rows), &c.prerequisites, true),
+            "expected 21",
+        );
+    }
+    let mut changed = c.steps.clone();
+    changed.swap(9, 10);
+    refused(
+        c.run("retrieval", &c.log(&changed), &c.prerequisites, true),
+        "step 10",
+    );
+    let foreign = log.replace("e2e-bd-018-0123456789ab-", "e2e-bd-018-ffffffffffff-");
+    assert_ne!(log, foreign);
+    refused(
+        c.run("other-build", &foreign, &c.prerequisites, true),
+        "run id",
+    );
+    c.candidate["milestone"] = json!("M1");
+    let (exit, env) = c.run("later", &log, &c.prerequisites, true);
+    assert_eq!(exit, 8, "{env:?}");
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-537");
+    let (exit, env) = c.check_record("later");
+    assert_eq!(exit, 8, "{env:?}");
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-536");
 }
 
 #[test]
