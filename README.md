@@ -676,6 +676,16 @@ the 193 later verbs under a grant that permits only the listing and follows each
 It checks the caller, eight claim flags and the exact 59 available verbs. This covers the verb
 examples. GATE-CORE-02 also requires checking recovery for every registered refusal code.
 
+To see which verbs do their work, and not only parse or refuse, run the CLI suite and count its logged calls.
+
+```bash
+bash tests/e2e/gate-surf-01/census.sh
+```
+
+It prints, for each milestone, how many verbs are registered, built, worked and refused. A verb worked only if one of
+its own calls exited 0 or 4. Help, a `--plan` preview and a usage error do not count. Exit 8 names each built verb
+without such a call and each later verb whose refusal no call shows.
+
 ### Trace a result
 
 | Starting point | Follow the evidence |

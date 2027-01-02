@@ -2,6 +2,8 @@
 #[path = "support/cli_step.rs"]
 mod cli_step;
 
+use fwaste_cli::BUILT;
+use fwaste_cli::verbs::VERBS;
 use fwaste_core::authz::{DeskKind, Mandate};
 use fwaste_wire::envelope::{Envelope, NextActionKind, World};
 use std::fs;
@@ -149,6 +151,34 @@ fn a_spelling_hint_and_a_listing_need_separate_authority() {
         assert_eq!(code, 2);
         assert!(invalid.next_actions.iter().all(|n| n.argv.is_empty()));
     }
+}
+
+/// Every registered verb is denied once, and every later one names the milestone listing it may still read.
+/// `tests/e2e/gate-surf-01/census.sh` counts these refusals beside the calls that worked.
+#[test]
+fn every_registered_verb_refuses_and_every_offered_listing_runs() {
+    let scratch = Scratch::new();
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local-bd014".into());
+    let out = Command::new("timeout")
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .env("FWASTE_E2E_RUN_ID", &run)
+        .env("CARGO_TARGET_TMPDIR", &scratch.0)
+        .args(["-k", "10", "600", "python3", "-I", "-B"])
+        .arg("tests/e2e/gate-core-02/verbs.py")
+        .args(["--binary", env!("CARGO_BIN_EXE_fwaste")])
+        .output()
+        .unwrap();
+    let log = String::from_utf8(out.stdout).unwrap();
+    println!("\n{log}");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The schema read, one denial per verb, and two more calls for each verb of a later milestone.
+    let later = VERBS.iter().filter(|v| !BUILT.contains(&v.id)).count();
+    let steps = 1 + VERBS.len() + 2 * later;
+    assert_eq!(fwaste_verify::e2e::check_steps(&log, &run), Ok(steps));
 }
 
 #[test]
